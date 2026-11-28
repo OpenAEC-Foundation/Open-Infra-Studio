@@ -3080,6 +3080,8 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
     egui::ComboBox::from_id_salt(id)
         .width(ui.available_width().min(520.0))
         .height(480.0)
+        // The list holds a filter field: a click in it must not close the list.
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .selected_text(current.map(|s| s.name.clone()).unwrap_or_else(|| crate::lang::tr("— kies een server —", "— choose a server —").into()))
         .show_ui(ui, |ui| {
             // Hundreds of presets worldwide: a filter on name, country and URL.
@@ -3104,6 +3106,7 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
                 let label = if s.kind == ServerKind::Xyz { format!("{}   [{}]", s.name, crate::lang::tr("tegels", "tiles")) } else { s.name.clone() };
                 if ui.selectable_label(current.is_some_and(|c| c.id == s.id), label).clicked() {
                     picked = Some(s.clone());
+                    ui.close();
                 }
             }
         });
