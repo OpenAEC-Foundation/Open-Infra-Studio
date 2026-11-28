@@ -892,6 +892,73 @@ mod tests {
     }
 
     #[test]
+    fn scan_name_avoids_a_case_insensitive_clash() {
+        // Open CAD Studio compares scan paths without regard to case.
+        let stamp = "20261128-120000";
+        assert_eq!(scan_name("meeting", stamp, &[]), "meeting_20261128-120000.rcs");
+        let taken = ["MEETING_20261128-120000.rcs".to_string()];
+        assert_eq!(scan_name("meeting", stamp, &taken), "meeting_20261128-120000-2.rcs");
+        let taken = ["Meeting_20261128-120000.RCS".to_string(), "meeting_20261128-120000-2.Rcs".to_string()];
+        assert_eq!(scan_name("meeting", stamp, &taken), "meeting_20261128-120000-3.rcs");
+        // A name without the time stamp never clashes with a new one.
+        assert_eq!(scan_name("meeting", stamp, &["Meeting_2.rcs".to_string(), "meeting.rcs".to_string()]), "meeting_20261128-120000.rcs");
+    }
+
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn publish_never_replaces_and_removes_only_its_temporary_file() {
+        let dir = std::env::temp_dir().join(format!("oi-rcs-publish-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file already there under the final name stays as it is.
+        std::fs::write(dir.join("scan.rcs"), b"keep").unwrap();
+        assert!(publish_new(&dir, "scan.rcs", |f| f.write_all(b"new")).is_err());
+        assert_eq!(std::fs::read(dir.join("scan.rcs")).unwrap(), b"keep");
+        assert_eq!(files_in(&dir), ["scan.rcs"]);
+        // A write error leaves no final file and no temporary file.
+        assert!(publish_new(&dir, "fail.rcs", |_| Err(std::io::Error::other("disk full"))).is_err());
+        assert_eq!(files_in(&dir), ["scan.rcs"]);
+        // A good write appears whole under its name, without leftovers.
+        let p = publish_new(&dir, "ok.rcs", |f| f.write_all(b"data")).unwrap();
+        assert_eq!(p, dir.join("ok.rcs"));
+        assert_eq!(std::fs::read(&p).unwrap(), b"data");
+        assert_eq!(files_in(&dir), ["ok.rcs", "scan.rcs"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_count_without_any_tile_is_not_a_count_of_zero() {
+        assert!(ahn_index(Vec::new(), 2).is_err());
+        let i = ahn_index(vec![tile()], 1).unwrap();
+        assert_eq!((i.tiles.len(), i.missing), (1, 1));
+    }
+
+    #[test]
+    fn import_stops_when_the_index_changed_since_the_count() {
+        // The page counted while one tile was missing: 6.8 million, under
+        // the limit, no warning. At import the tile is there: 8.2 million.
+        let shown = AhnIndex { tiles: vec![tile(); 5], missing: 1 };
+        let now = AhnIndex { tiles: vec![tile(); 6], missing: 0 };
+        assert!(recheck(&shown, &now, 0.25, false).is_err());
+        // With the tick the warning was not shown either: stop as well.
+        assert!(recheck(&shown, &now, 0.25, true).is_err());
+        // The same choice: go, with the plan from the index read now.
+        let p = recheck(&now, &now, 0.25, false).unwrap();
+        assert_eq!(p.spacing, 0.5);
+        let more = AhnIndex { tiles: vec![tile(); 7], missing: 0 };
+        // Over the limit both times and confirmed: still the choice shown.
+        assert_eq!(recheck(&now, &more, 0.25, true).unwrap().spacing, 0.25);
+        // Coarser now than shown (0.5 m for six tiles, 1 m for 30): stop.
+        let many = AhnIndex { tiles: vec![tile(); 30], missing: 0 };
+        assert!(recheck(&now, &many, 0.25, false).is_err());
+    }
+
+    #[test]
     fn rcs_never_replaces_an_existing_file() {
         // The drawing keeps the path of an attached scan: a later import of
         // the same area must get its own file and leave the first intact.

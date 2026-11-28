@@ -357,7 +357,7 @@ mod cloud_choice_tests {
         // Spacing and classes do not change the count, edition and place do.
         assert_eq!(cloud_area(&request(&s, |o| o.spacing = 0.5)), area);
         assert_ne!(cloud_area(&request(&s, |o| o.edition = Edition::Ahn4)), area);
-        let tiles = vec![pointcloud::TileLevels { copc_spacing: 8.0, per_level: vec![10] }];
+        let tiles = pointcloud::AhnIndex { tiles: vec![pointcloud::TileLevels { copc_spacing: 8.0, per_level: vec![10] }], missing: 0 };
         // Still counting: wait.
         assert!(cloud_import_wait(cloud_count(None, &area)).is_some());
         // A count of another place: wait for this one.
