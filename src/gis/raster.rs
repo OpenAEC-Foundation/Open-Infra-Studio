@@ -29,9 +29,12 @@ pub struct Options {
     /// Ground resolution, metres per pixel.
     pub resolution: f64,
     pub format: String,
+    /// The user confirmed an image above [`MAX_TOTAL_PX`] (manual import only).
+    pub confirmed_large: bool,
 }
 
 const MAX_TILE_PX: u32 = 2048;
+/// Above this a manual import asks the user to confirm first.
 pub const MAX_TOTAL_PX: f64 = 64e6;
 // 50 Mpx costs at most 191 MiB of RGBA pixels in the host's renderer.
 const MAX_AERIAL_PX: u64 = 50_000_000;
@@ -172,6 +175,16 @@ fn pixel_count([width, height]: [u32; 2]) -> u64 {
     u64::from(width) * u64::from(height)
 }
 
+/// The most pixels an import may have. Automatic imports stay at the aerial
+/// limit; a manual one may exceed the soft limit once the user confirmed it.
+fn pixel_budget(automatic: bool, confirmed_large: bool) -> u64 {
+    match (automatic, confirmed_large) {
+        (true, _) => MAX_AERIAL_PX,
+        (false, false) => MAX_TOTAL_PX as u64,
+        (false, true) => u64::MAX,
+    }
+}
+
 fn finest_size(span: [f64; 2], finest: f64, fits: impl Fn([u32; 2]) -> bool) -> [u32; 2] {
     // Finding the limit on the integer grid also handles long, thin areas.
     let native = raster_size(span, finest);
@@ -219,7 +232,7 @@ pub(crate) fn import_aerial_wms(
     out_dir: &Path,
     progress: &dyn Fn(String),
 ) -> Result<WmsImport, String> {
-    let opt = Options { resolution: finest, format: default_format(caps, &layer.name) };
+    let opt = Options { resolution: finest, format: default_format(caps, &layer.name), confirmed_large: false };
     import_wms_mosaic(site, caps, layer, &opt, true, out_dir, progress)
 }
 
@@ -412,7 +425,7 @@ fn import_wms_mosaic(
         (source, Some(measure))
     };
     let source_size = |px| displacement.map_or(px, |measure| projected_source_size(measure, span, px));
-    let budget = if automatic { MAX_AERIAL_PX } else { MAX_TOTAL_PX as u64 };
+    let budget = pixel_budget(automatic, opt.confirmed_large);
     let fits = |px| pixel_count(px) <= budget && pixel_count(source_size(px)) <= budget;
     let native = raster_size(span, opt.resolution);
     let px = if automatic { finest_size(span, opt.resolution, fits) } else { native };
@@ -541,14 +554,19 @@ fn below_min_zoom(server: &MapServer, z: i32) -> Result<(), String> {
     }
 }
 
+/// The image a tile import makes: at most 4096 px on the long side.
+pub fn xyz_size(site: &Site, resolution: f64) -> [u32; 2] {
+    let res = resolution.max(site.width.max(site.height) / 4096.0);
+    [site.width, site.height].map(|length| ((length / res).round() as u32).max(1))
+}
+
 pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let bbox = site.bbox();
     if super::arcgis::is_tile_cache(&server.url) {
         let (canvas, crs, src_bbox) = super::arcgis::fetch(site, &server.url, opt.resolution, MAX_TILES, progress)?;
         progress(format!("Herprojecteren naar {}…", site.crs));
-        let res = opt.resolution.max(site.width.max(site.height) / 4096.0);
-        let (w, h) = ((site.width / res).round() as u32, (site.height / res).round() as u32);
+        let [w, h] = xyz_size(site, opt.resolution);
         let img = warp(&canvas, &crs, src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
         let path = out_dir.join(format!("{}_{}.png", slug(&server.id), stamp()));
         save(&img, &path, false)?;
@@ -596,8 +614,7 @@ pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path
         ORIGIN - y0 as f64 * size,
     ];
     progress(format!("Herprojecteren naar {}…", site.crs));
-    let res = opt.resolution.max(site.width.max(site.height) / 4096.0);
-    let (w, h) = ((site.width / res).round() as u32, (site.height / res).round() as u32);
+    let [w, h] = xyz_size(site, opt.resolution);
     let img = warp(&canvas, "EPSG:3857", src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
     let path = out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp()));
     save(&img, &path, false)?;
@@ -610,6 +627,29 @@ mod tests {
 
     fn aerial_size(span: [f64; 2], resolution: f64) -> [u32; 2] {
         finest_size(span, resolution, |px| pixel_count(px) <= MAX_AERIAL_PX)
+    }
+
+    #[test]
+    fn pixel_budget_lifts_the_soft_limit_only_after_confirmation() {
+        assert_eq!(pixel_budget(false, false), MAX_TOTAL_PX as u64);
+        assert_eq!(pixel_budget(false, true), u64::MAX);
+        assert_eq!(pixel_budget(true, false), MAX_AERIAL_PX);
+        assert_eq!(pixel_budget(true, true), MAX_AERIAL_PX);
+    }
+
+    #[test]
+    fn xyz_size_keeps_at_least_one_pixel_per_side() {
+        let site = Site { width: 10.0, height: 2000.0, ..Site::default() };
+        assert_eq!(xyz_size(&site, 25.0), [1, 80]);
+    }
+
+    #[test]
+    fn unconfirmed_large_wms_is_refused_before_any_request() {
+        // 8000 × 8001 px at 1 m/px: just over the soft limit.
+        let site = Site { width: 8000.0, height: 8001.0, ..Site::default() };
+        let (result, requests, _) = wms_fixture(vec![], TINY_WMS, None, &site, 1.0, "image/png");
+        assert!(result.is_err());
+        assert!(requests.is_empty());
     }
 
     #[test]
@@ -778,7 +818,7 @@ mod tests {
         });
         let mut caps = super::super::caps::parse_wms(source_url.unwrap_or(&url), caps_xml).unwrap();
         caps.get_map_url = url;
-        let opt = Options { resolution, format: format.into() };
+        let opt = Options { resolution, format: format.into(), confirmed_large: false };
         let dir = std::env::temp_dir().join(format!("ois-wms-test-{}-{:?}-{}", std::process::id(), std::thread::current().id(), stamp()));
         let result = import_wms(site, &caps, &caps.layers[0], &opt, &dir, &|_| {});
         if worker.is_finished() {

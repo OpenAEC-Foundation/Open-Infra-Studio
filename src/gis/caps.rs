@@ -5,7 +5,7 @@ use roxmltree::{Document, Node};
 use super::crs::normalize;
 use super::http;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WmsLayer {
     pub name: String,
     pub title: String,
