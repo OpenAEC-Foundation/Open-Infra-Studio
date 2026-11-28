@@ -267,7 +267,15 @@ pub fn profile(route: &[XY], step: f64, surface: bool, cell: f64, progress: &dyn
         out.push(Station { chainage, at, ground, surface });
     }
     if out.iter().all(|s| s.ground.is_none() && s.surface.is_none()) {
-        return Err(dtm.error.or(dsm.error).unwrap_or_else(|| "AHN heeft geen hoogtes langs deze lijn (buiten Nederland?)".into()));
+        // The tiles came back, so the line is inside the AHN area: the gaps
+        // are water and buildings, where the AHN has no ground points.
+        return Err(dtm.error.or(dsm.error).unwrap_or_else(|| {
+            crate::lang::tr(
+                "AHN heeft geen hoogtes langs deze lijn: die ligt helemaal over water of onder gebouwen, en daar meet het AHN niet",
+                "AHN has no heights along this line: it lies entirely over water or under buildings, where the AHN does not measure",
+            )
+            .into()
+        }));
     }
     Ok(out)
 }
