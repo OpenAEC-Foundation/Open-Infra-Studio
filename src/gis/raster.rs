@@ -557,7 +557,7 @@ fn below_min_zoom(server: &MapServer, z: i32) -> Result<(), String> {
 /// The image a tile import makes: at most 4096 px on the long side.
 pub fn xyz_size(site: &Site, resolution: f64) -> [u32; 2] {
     let res = resolution.max(site.width.max(site.height) / 4096.0);
-    [(site.width / res).round() as u32, (site.height / res).round() as u32]
+    [site.width, site.height].map(|length| ((length / res).round() as u32).max(1))
 }
 
 pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {

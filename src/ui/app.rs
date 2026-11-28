@@ -150,27 +150,42 @@ struct RasterPage {
     preview_texture: Option<(TextureHandle, [LonLat; 4])>,
     preview_job: Option<Job<Preview>>,
     run: Option<Job<String>>,
-    /// Area and resolution for which the user confirmed a very large image.
-    large_ok: Option<[f64; 5]>,
+    /// The request for which the user confirmed a very large image.
+    large_ok: Option<RasterRequest>,
 }
 
-/// What a confirmation for a very large image applies to: the bounds of the
-/// area and the resolution.
-fn raster_size_key(site: &Site, resolution: f64) -> [f64; 5] {
-    let [w, s, e, n] = site.bbox();
-    [w, s, e, n, resolution]
+/// Everything that decides which image an import fetches: the whole project
+/// location (CRS, origin, size), resolution, format, server and layer. A
+/// confirmation for a very large image holds for exactly one of these.
+#[derive(Clone, Debug, PartialEq)]
+struct RasterRequest {
+    site: Site,
+    resolution: f64,
+    format: String,
+    server: Option<MapServer>,
+    layer: Option<WmsLayer>,
 }
 
-/// The confirmation lapses as soon as the area or resolution differs, and a
+fn raster_request(page: &RasterPage, site: &Site) -> RasterRequest {
+    RasterRequest {
+        site: site.clone(),
+        resolution: page.resolution,
+        format: page.format.clone(),
+        server: page.server.clone(),
+        layer: page.layer.clone(),
+    }
+}
+
+/// The confirmation lapses as soon as the request differs in anything, and a
 /// return to the old values does not bring it back. Checked every frame.
-fn keep_large_ok(large_ok: Option<[f64; 5]>, key: Option<[f64; 5]>) -> Option<[f64; 5]> {
-    large_ok.filter(|ok| Some(*ok) == key)
+fn keep_large_ok(large_ok: Option<RasterRequest>, now: Option<&RasterRequest>) -> Option<RasterRequest> {
+    large_ok.filter(|ok| Some(ok) == now)
 }
 
 /// The raster import may start: within the soft limit, or confirmed for
-/// exactly this area and resolution.
-fn raster_size_ok(pixels: f64, large_ok: Option<[f64; 5]>, key: [f64; 5]) -> bool {
-    pixels <= MAX_TOTAL_PX || large_ok == Some(key)
+/// exactly this request.
+fn raster_size_ok(pixels: f64, large_ok: Option<&RasterRequest>, now: &RasterRequest) -> bool {
+    pixels <= MAX_TOTAL_PX || large_ok == Some(now)
 }
 
 /// The image size the import makes. A tile server is capped at 4096 px on
@@ -1488,9 +1503,9 @@ impl App {
                     ui.label("Pixels");
                     let xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
                     let [w, h] = raster_page_px(&site, self.raster.resolution, xyz);
-                    let key = raster_size_key(&site, self.raster.resolution);
+                    let key = raster_request(&self.raster, &site);
                     let large = w * h > MAX_TOTAL_PX;
-                    too_big = !raster_size_ok(w * h, self.raster.large_ok, key);
+                    too_big = !raster_size_ok(w * h, self.raster.large_ok.as_ref(), &key);
                     ui.label(RichText::new(tr_format!("{w:.0} × {h:.0} px voor {} × {} m{}", "{w:.0} × {h:.0} px for {} × {} m{}", site.width, site.height, if too_big { tr(" — te groot: verhoog de resolutie of verklein het gebied", " — too large: increase metres per pixel or reduce the area") } else { "" }))
                         .color(if too_big { ERR_RED } else { ui.visuals().weak_text_color() }));
                     ui.end_row();
@@ -1502,7 +1517,7 @@ impl App {
                                 "Zeer groot aantal pixels ({millions:.0} miljoen). Dit kan veel werkgeheugen kosten.",
                                 "Very large number of pixels ({millions:.0} million). This can use a lot of memory.",
                             ));
-                            let mut on = self.raster.large_ok == Some(key);
+                            let mut on = self.raster.large_ok.as_ref() == Some(&key);
                             if ui.checkbox(&mut on, tr("Toch importeren", "Import anyway")).changed() {
                                 self.raster.large_ok = on.then_some(key);
                             }
@@ -1858,10 +1873,10 @@ impl App {
     fn raster_actions(&mut self, ui: &mut egui::Ui) {
         let Some(site) = bridge::site() else { return };
         let is_xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
-        let key = raster_size_key(&site, self.raster.resolution);
+        let key = raster_request(&self.raster, &site);
         let [w, h] = raster_page_px(&site, self.raster.resolution, is_xyz);
-        let too_big = !raster_size_ok(w * h, self.raster.large_ok, key);
-        let confirmed_large = w * h > MAX_TOTAL_PX && self.raster.large_ok == Some(key);
+        let too_big = !raster_size_ok(w * h, self.raster.large_ok.as_ref(), &key);
+        let confirmed_large = w * h > MAX_TOTAL_PX && self.raster.large_ok.as_ref() == Some(&key);
         let ready = self.raster.server.is_some() && (is_xyz || self.raster.layer.is_some());
         button_bar(ui, |ui| {
             if ui.add_enabled(ready && !too_big && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
@@ -3250,8 +3265,9 @@ fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
 
 impl App {
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
-        let key = bridge::site().map(|site| raster_size_key(&site, self.raster.resolution));
-        self.raster.large_ok = keep_large_ok(self.raster.large_ok, key);
+        let now = bridge::site().map(|site| raster_request(&self.raster, &site));
+        let large_ok = self.raster.large_ok.take();
+        self.raster.large_ok = keep_large_ok(large_ok, now.as_ref());
         egui::Panel::left("nav").exact_size(196.0).resizable(false).show(ui, |ui| {
             ui.add_space(8.0);
             let civil = super::product() == Product::Civiel;
