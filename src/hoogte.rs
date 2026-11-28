@@ -612,6 +612,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_coarser_cloud_is_named_in_the_summary() {
+        assert_eq!(coarser_note(0.25, 0.25), None);
+        let note = coarser_note(0.25, 0.5).unwrap();
+        let expected = crate::lang::tr_format!(
+            "Puntenwolk grover gemaakt: {} m in plaats van {} m, om onder 8 miljoen punten te blijven.",
+            "Point cloud made coarser: {} m instead of {} m, to stay under 8 million points.",
+            decimal(0.5),
+            decimal(0.25),
+        );
+        assert_eq!(note, expected);
+        assert_eq!(millions(8_190_000), decimal(8.2));
+    }
+
+    #[test]
     fn formats_and_steps() {
         assert_eq!(nap(2.434, 2), "+2,43");
         assert_eq!(nap(-4.5, 2), "-4,50");

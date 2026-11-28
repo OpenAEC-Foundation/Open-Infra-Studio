@@ -208,6 +208,25 @@ impl Default for AhnPage {
     }
 }
 
+#[cfg(test)]
+mod cloud_choice_tests {
+    use super::*;
+
+    #[test]
+    fn all_points_need_confirmation_for_this_area_edition_and_spacing() {
+        let b = [104000.0, 425000.0, 104637.0, 425677.0];
+        let now = Some((b, Edition::Ahn5, 0.25));
+        assert!(!cloud_all_points(None, now));
+        assert!(cloud_all_points(now, now));
+        // Another spacing, edition or area asks again.
+        assert!(!cloud_all_points(Some((b, Edition::Ahn5, 0.1)), now));
+        assert!(!cloud_all_points(Some((b, Edition::Ahn4, 0.25)), now));
+        assert!(!cloud_all_points(Some(([104000.0, 425000.0, 104640.0, 425677.0], Edition::Ahn5, 0.25)), now));
+        // Without an RD area nothing is confirmed.
+        assert!(!cloud_all_points(None, None));
+    }
+}
+
 /// Blue (low) to red (high).
 fn height_colour(t: f64) -> Color32 {
     let t = t.clamp(0.0, 1.0);

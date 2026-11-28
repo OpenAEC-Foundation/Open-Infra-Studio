@@ -655,6 +655,96 @@ mod tests {
         assert_eq!(Edition::Ahn5.tile_url(104000, 425000), "https://fsn1.your-objectstorage.com/hwh-ahn/AHN5_KM/01_LAZ/AHN5_C_104000_425000.COPC.LAZ");
     }
 
+    /// A 1 km AHN-like tile: root spacing 8 m, four times as many points per
+    /// level (a surface), so 0.25 m reads levels 0..=5.
+    fn tile() -> TileLevels {
+        TileLevels { copc_spacing: 8.0, per_level: vec![1_000, 4_000, 16_000, 64_000, 256_000, 1_024_000] }
+    }
+
+    #[test]
+    fn levels_follow_the_copc_reader() {
+        // copc-rs: levels 0 .. max(1, ceil(log2(spacing_root / spacing)) + 1).
+        assert_eq!(levels_for(8.0, 0.25), 6);
+        assert_eq!(levels_for(8.0, 0.5), 5);
+        assert_eq!(levels_for(8.0, 0.3), 6);
+        assert_eq!(levels_for(8.0, 8.0), 1);
+        assert_eq!(levels_for(8.0, 100.0), 1);
+    }
+
+    #[test]
+    fn count_sums_the_levels_the_spacing_reads() {
+        let t = [tile(), tile()];
+        assert_eq!(count_at(&t, 0.25), 2 * 1_365_000);
+        assert_eq!(count_at(&t, 0.5), 2 * 341_000);
+        assert_eq!(count_at(&t, 8.0), 2 * 1_000);
+    }
+
+    #[test]
+    fn within_the_limit_the_chosen_spacing_stays() {
+        let p = plan(&[tile()], 0.25, POINT_LIMIT, false);
+        assert_eq!(p.spacing, 0.25);
+        assert_eq!(p.points, 1_365_000);
+        assert!(!p.coarsened());
+    }
+
+    #[test]
+    fn over_the_limit_the_spacing_doubles_until_it_fits() {
+        // Six tiles at 0.25 m: 8.19 million, over the limit; 0.5 m fits.
+        let t = vec![tile(); 6];
+        assert!(count_at(&t, 0.25) > POINT_LIMIT);
+        let p = plan(&t, 0.25, POINT_LIMIT, false);
+        assert_eq!(p.spacing, 0.5);
+        assert_eq!(p.points, 6 * 341_000);
+        assert_eq!(p.requested_points, 6 * 1_365_000);
+        assert!(p.coarsened());
+        // A tighter limit goes on doubling.
+        let p = plan(&t, 0.25, 100_000, false);
+        assert_eq!(p.spacing, 4.0);
+        assert_eq!(p.points, 6 * 5_000);
+    }
+
+    #[test]
+    fn confirmed_all_points_keep_the_chosen_spacing() {
+        let t = vec![tile(); 6];
+        let p = plan(&t, 0.25, POINT_LIMIT, true);
+        assert_eq!(p.spacing, 0.25);
+        assert_eq!(p.points, 6 * 1_365_000);
+        assert!(!p.coarsened());
+    }
+
+    #[test]
+    fn coarsening_stops_at_the_root_level() {
+        // Even the root nodes hold more than the limit: take the coarsest.
+        let t = [TileLevels { copc_spacing: 8.0, per_level: vec![500, 2_000] }];
+        let p = plan(&t, 0.25, 100, false);
+        assert_eq!(levels_for(8.0, p.spacing), 1);
+        assert_eq!(p.points, 500);
+    }
+
+    #[test]
+    fn gather_keeps_every_point_of_the_area() {
+        // No cut-off: every point the stream gives ends up in the cloud.
+        let opt = Options { classes: Some(vec![2, 6]), ..Options::default() };
+        let cloud = gather(&opt, |visit| {
+            let mut pass = Pass::default();
+            for i in 0..10 {
+                pass.read += 1;
+                let s = Sample { xyz: [i as f64 * 100.0, 0.0, 1.0], class: Some(if i % 2 == 0 { 2 } else { 6 }), rgb: None, intensity: 0 };
+                if !visit(&s) {
+                    pass.stopped = true;
+                    break;
+                }
+            }
+            // One class the options leave out.
+            let other = Sample { xyz: [0.0, 0.0, 0.0], class: Some(1), rgb: None, intensity: 0 };
+            assert!(visit(&other), "a skipped class must not stop the stream");
+            Ok(pass)
+        })
+        .unwrap();
+        assert_eq!(cloud.xyz.len(), 10);
+        assert_eq!(cloud.xyz.last().unwrap()[0], 900.0);
+    }
+
     #[test]
     fn rcs_layout_matches_the_reader() {
         // Re-read with the layout Open CAD Studio's decoder uses.
@@ -770,5 +860,18 @@ mod tests {
         let zmax = c.xyz.iter().map(|p| p[2]).fold(f64::MIN, f64::max);
         println!("{} points, classes {classes:?}, rgb {}, z max {zmax:.1}", c.xyz.len(), c.rgb.is_some());
         assert!(c.xyz.len() > 100);
+    }
+
+    /// Against the object storage: the index count is an upper bound of
+    /// what the same box streams at the same spacing.
+    #[test]
+    #[ignore]
+    fn ahn_index_count_bounds_the_stream() {
+        let b = [104880.0, 425300.0, 104920.0, 425340.0];
+        let tiles = tile_levels(b, Edition::Ahn5, &|m| println!("{m}")).unwrap();
+        let estimate = count_at(&tiles, 1.0);
+        let pass = stream_ahn(b, Edition::Ahn5, 1.0, 16, &|_| {}, &mut |_| true).unwrap();
+        println!("index {estimate}, streamed {}", pass.read);
+        assert!(pass.read > 100 && pass.read <= estimate);
     }
 }
