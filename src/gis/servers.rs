@@ -29,7 +29,7 @@ impl ServerKind {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MapServer {
     pub id: String,
     pub kind: ServerKind,

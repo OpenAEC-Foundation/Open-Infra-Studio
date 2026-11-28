@@ -138,7 +138,7 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
 pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>, wfs_caps: Option<&WfsCaps>, layer: Option<&str>, resolution: f64, limit: usize, progress: &dyn Fn(String)) -> Result<String, String> {
     let wanted = layer.filter(|l| !l.is_empty()).or((!server.default_layer.is_empty()).then_some(server.default_layer.as_str()));
     match server.kind {
-        ServerKind::Xyz => xyz(site, server, &RasterOptions { resolution, format: "image/png".into() }, 0, progress),
+        ServerKind::Xyz => xyz(site, server, &RasterOptions { resolution, format: "image/png".into(), confirmed_large: false }, 0, progress),
         ServerKind::Wms => {
             let fetched;
             let c = match wms_caps {
@@ -152,7 +152,7 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
             let l = c.layers.iter().find(|l| Some(l.name.as_str()) == wanted).or(c.layers.first()).ok_or("de dienst heeft geen lagen")?;
             // Keep the image within the pixel limit for large areas.
             let res = resolution.max((site.width * site.height / raster::MAX_TOTAL_PX).sqrt());
-            wms(site, server, c, l, &RasterOptions { resolution: res, format: raster::default_format(c, &l.name) }, 0, progress)
+            wms(site, server, c, l, &RasterOptions { resolution: res, format: raster::default_format(c, &l.name), confirmed_large: false }, 0, progress)
         }
         ServerKind::Wfs => {
             let fetched;
@@ -296,7 +296,7 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
             // import of 30 km at 25 cm would be billions of pixels).
             let cap = |fine: f64| fine.max(site.width.max(site.height) / 4096.0);
             if srv.kind == ServerKind::Xyz {
-                let opt = RasterOptions { resolution: cap(0.5), format: "image/png".into() };
+                let opt = RasterOptions { resolution: cap(0.5), format: "image/png".into(), confirmed_large: false };
                 let images = raster::import_xyz(site, &srv, &opt, &bridge::image_dir(), progress)?;
                 let layer = emit::layer_name("GIS", &srv.name);
                 let former = emit::layer_name_before_160("GIS", &srv.name);
@@ -306,7 +306,7 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
             }
             let caps = caps::fetch_wms(&srv.url)?;
             let layer = caps.layers.iter().find(|l| l.name == srv.default_layer).or(caps.layers.first()).cloned().ok_or("geen lagen")?;
-            let opt = RasterOptions { resolution: cap(0.25), format: raster::default_format(&caps, &layer.name) };
+            let opt = RasterOptions { resolution: cap(0.25), format: raster::default_format(&caps, &layer.name), confirmed_large: false };
             prepare_wms(site, &srv, &caps, &layer, &opt, progress)
         }
         Dataset::Wfs { server, typename, label, aci } => {
@@ -382,7 +382,7 @@ pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, 
     // Large areas: no more pixels than a 4096-wide image.
     let auto = |fine: f64| res.unwrap_or(fine).max(site.width.max(site.height) / 4096.0);
     match srv.kind {
-        ServerKind::Xyz => xyz(site, &srv, &RasterOptions { resolution: auto(0.5), format: "image/png".into() }, 0, progress),
+        ServerKind::Xyz => xyz(site, &srv, &RasterOptions { resolution: auto(0.5), format: "image/png".into(), confirmed_large: false }, 0, progress),
         ServerKind::Wms => {
             let caps = caps::fetch_wms(&srv.url)?;
             let want = layer.unwrap_or(&srv.default_layer);
@@ -392,7 +392,7 @@ pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, 
             if want.contains(',') && l.name == first {
                 l.name = want.to_string();
             }
-            let opt = RasterOptions { resolution: auto(0.25), format: raster::default_format(&caps, &l.name) };
+            let opt = RasterOptions { resolution: auto(0.25), format: raster::default_format(&caps, &l.name), confirmed_large: false };
             wms(site, &srv, &caps, &l, &opt, 0, progress)
         }
         ServerKind::Wfs => {
