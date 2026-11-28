@@ -276,18 +276,65 @@ fn cloud_all_points(confirmed: Option<CloudChoice>, now: Option<CloudChoice>) ->
 mod cloud_choice_tests {
     use super::*;
 
+    fn site() -> Site {
+        Site { crs: "EPSG:28992".into(), origin_e: 104_000.0, origin_n: 425_000.0, width: 637.0, height: 677.0, ..Site::default() }
+    }
+
+    fn request(site: &Site, f: impl FnOnce(&mut pointcloud::Options)) -> CloudRequest {
+        let mut opt = pointcloud::Options::default();
+        f(&mut opt);
+        cloud_request(site, &opt)
+    }
+
     #[test]
-    fn all_points_need_confirmation_for_this_area_edition_and_spacing() {
-        let b = [104000.0, 425000.0, 104637.0, 425677.0];
-        let now = Some((b, Edition::Ahn5, 0.25));
-        assert!(!cloud_all_points(None, now));
-        assert!(cloud_all_points(now, now));
-        // Another spacing, edition or area asks again.
-        assert!(!cloud_all_points(Some((b, Edition::Ahn5, 0.1)), now));
-        assert!(!cloud_all_points(Some((b, Edition::Ahn4, 0.25)), now));
-        assert!(!cloud_all_points(Some(([104000.0, 425000.0, 104640.0, 425677.0], Edition::Ahn5, 0.25)), now));
-        // Without an RD area nothing is confirmed.
-        assert!(!cloud_all_points(None, None));
+    fn all_points_confirmation_lapses_and_does_not_come_back() {
+        let s = site();
+        let key = request(&s, |_| {});
+        assert!(!cloud_all_points(None, &key));
+        assert!(cloud_all_points(Some(&key), &key));
+        // The confirmation itself is not part of the request.
+        assert_eq!(request(&s, |o| o.all_points = true), key);
+        let others = [
+            request(&s, |o| o.spacing = 0.5),
+            request(&s, |o| o.edition = Edition::Ahn4),
+            request(&s, |o| o.classes = Some(vec![2])),
+            request(&Site { width: 640.0, ..s.clone() }, |_| {}),
+            request(&Site { origin_e: s.origin_e + 700.0, ..s.clone() }, |_| {}),
+            // Same numbers in another CRS: another place.
+            request(&Site { crs: "EPSG:25831".into(), ..s.clone() }, |_| {}),
+        ];
+        for other in others {
+            assert_ne!(other, key);
+            let mut ok = keep_confirmed(Some(key.clone()), Some(&key));
+            assert_eq!(ok.as_ref(), Some(&key));
+            ok = keep_confirmed(ok, Some(&other));
+            assert_eq!(ok, None, "{other:?}");
+            // Going back does not bring it back.
+            ok = keep_confirmed(ok, Some(&key));
+            assert!(!cloud_all_points(ok.as_ref(), &key), "{other:?}");
+        }
+        assert_eq!(keep_confirmed(Some(key), None), None);
+    }
+
+    #[test]
+    fn point_cloud_import_waits_for_the_count_of_this_selection() {
+        let s = site();
+        let area = cloud_area(&request(&s, |_| {}));
+        // Spacing and classes do not change the count, edition and place do.
+        assert_eq!(cloud_area(&request(&s, |o| o.spacing = 0.5)), area);
+        assert_ne!(cloud_area(&request(&s, |o| o.edition = Edition::Ahn4)), area);
+        let tiles = vec![pointcloud::TileLevels { copc_spacing: 8.0, per_level: vec![10] }];
+        // Still counting: wait.
+        assert!(cloud_import_wait(cloud_count(None, &area)).is_some());
+        // A count of another place: wait for this one.
+        let elsewhere = (cloud_area(&request(&Site { width: 640.0, ..s.clone() }, |_| {})), Ok(tiles.clone()));
+        assert!(cloud_import_wait(cloud_count(Some(&elsewhere), &area)).is_some());
+        // A failed count holds the import until it is read again.
+        let failed = (area.clone(), Err("netwerk".to_string()));
+        assert!(cloud_import_wait(cloud_count(Some(&failed), &area)).is_some());
+        // The count of this selection: go.
+        let read = (area.clone(), Ok(tiles));
+        assert_eq!(cloud_import_wait(cloud_count(Some(&read), &area)), None);
     }
 }
 

@@ -862,14 +862,42 @@ mod tests {
     }
 
     #[test]
+    fn rcs_never_replaces_an_existing_file() {
+        // The drawing keeps the path of an attached scan: a later import of
+        // the same area must get its own file and leave the first intact.
+        let dir = std::env::temp_dir().join(format!("oi-rcs-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pts = |n: usize| -> Vec<[f64; 3]> { (0..n).map(|i| [104000.0 + i as f64, 425000.0, 1.0]).collect() };
+        let first = write_rcs(&dir, "ahn5_104000_425000_637x677", &pts(1000), &[], &[]).unwrap();
+        let before = std::fs::read(&first).unwrap();
+        let second = write_rcs(&dir, "ahn5_104000_425000_637x677", &pts(10), &[], &[]).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(&first).unwrap(), before);
+        assert!(std::fs::read(&second).unwrap().len() < before.len());
+        // A file that was already there, whoever wrote it, stays as it is.
+        let foreign = dir.join("scan.rcs");
+        std::fs::write(&foreign, b"keep").unwrap();
+        let third = write_rcs(&dir, "scan", &pts(10), &[], &[]).unwrap();
+        assert_ne!(third, foreign);
+        assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
+        for p in [&first, &second, &third] {
+            assert_eq!(p.extension().and_then(|e| e.to_str()), Some("rcs"));
+            assert_eq!(p.parent(), Some(dir.as_path()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn rcs_layout_matches_the_reader() {
         // Re-read with the layout Open CAD Studio's decoder uses.
         let pts: Vec<[f64; 3]> = (0..1000).map(|i| [104000.0 + i as f64 * 0.37, 425000.0 + (i % 50) as f64, 2.0 + (i % 7) as f64]).collect();
         let cols: Vec<[u8; 3]> = (0..1000).map(|i| [i as u8, 0, 255]).collect();
-        let path = std::env::temp_dir().join("open-infra-test.rcs");
-        write_rcs(&path, &pts, &cols, &vec![65535; 1000]).unwrap();
+        let dir = std::env::temp_dir().join(format!("oi-rcs-layout-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = write_rcs(&dir, "open-infra-test", &pts, &cols, &vec![65535; 1000]).unwrap();
         let b = std::fs::read(&path).unwrap();
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(&b[0..5], b"ADOCT");
         let u64_at = |at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
         let u32_at = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
