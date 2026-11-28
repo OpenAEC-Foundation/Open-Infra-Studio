@@ -3080,6 +3080,8 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
     egui::ComboBox::from_id_salt(id)
         .width(ui.available_width().min(520.0))
         .height(480.0)
+        // The list holds a filter field: a click in it must not close the list.
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .selected_text(current.map(|s| s.name.clone()).unwrap_or_else(|| crate::lang::tr("— kies een server —", "— choose a server —").into()))
         .show_ui(ui, |ui| {
             // Hundreds of presets worldwide: a filter on name, country and URL.
@@ -3104,6 +3106,7 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
                 let label = if s.kind == ServerKind::Xyz { format!("{}   [{}]", s.name, crate::lang::tr("tegels", "tiles")) } else { s.name.clone() };
                 if ui.selectable_label(current.is_some_and(|c| c.id == s.id), label).clicked() {
                     picked = Some(s.clone());
+                    ui.close();
                 }
             }
         });
@@ -3260,5 +3263,113 @@ impl App {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod server_combo_tests {
+    use super::*;
+
+    fn server(id: &str, name: &str) -> MapServer {
+        MapServer {
+            id: id.into(),
+            kind: ServerKind::Wms,
+            name: name.into(),
+            region: "Testland".into(),
+            url: format!("https://{id}.invalid/wms"),
+            attribution: String::new(),
+            default_layer: String::new(),
+            max_zoom: None,
+            min_zoom: None,
+            builtin: true,
+        }
+    }
+
+    /// One frame of `server_combo`; returns the pick and the combo button id.
+    fn frame(ctx: &egui::Context, servers: &[MapServer], events: Vec<egui::Event>) -> (Option<MapServer>, egui::Id) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1024.0, 768.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = None;
+        ctx.run_ui(input, |ui| {
+            let button = ui.make_persistent_id(egui::IdSalt::new("wms_srv")); // as ComboBox::from_id_salt
+            out = Some((server_combo(ui, "wms_srv", servers, &[ServerKind::Wms], None), button));
+        }).drop_without_applying_deltas();
+        out.unwrap()
+    }
+
+    fn click(ctx: &egui::Context, servers: &[MapServer], pos: egui::Pos2) -> Option<MapServer> {
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame(ctx, servers, vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(ctx, servers, vec![button(false)]).0
+    }
+
+    /// Focusable widgets inside the open popup, top to bottom (labels select text, but take no focus).
+    fn popup_widgets(ctx: &egui::Context, popup: egui::Id) -> Vec<egui::WidgetRect> {
+        let mut w: Vec<_> = ctx.viewport(|vp| {
+            vp.prev_pass.widgets.layers().filter(|(l, _)| l.id == popup).flat_map(|(_, w)| w.to_vec()).collect()
+        });
+        w.retain(|w| w.sense.is_focusable());
+        w.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        w
+    }
+
+    #[test]
+    fn filter_field_keeps_the_server_list_open_and_a_pick_closes_it() {
+        let ctx = egui::Context::default();
+        let servers = vec![server("a", "Alfa"), server("b", "Bravo")];
+        let (_, button) = frame(&ctx, &servers, vec![]);
+        let popup = button.with("popup");
+        let button_rect = ctx.read_response(button).expect("combo button").rect;
+        click(&ctx, &servers, button_rect.center());
+        frame(&ctx, &servers, vec![]);
+        frame(&ctx, &servers, vec![]);
+        assert!(egui::Popup::is_id_open(&ctx, popup), "the list opens on a click on the button");
+
+        // The filter field is the focusable widget that also senses drag (text selection).
+        let filter = popup_widgets(&ctx, popup).into_iter().find(|w| w.sense.senses_drag()).expect("filter field");
+        click(&ctx, &servers, filter.rect.center());
+        frame(&ctx, &servers, vec![]);
+        assert!(egui::Popup::is_id_open(&ctx, popup), "a click in the filter field must not close the list");
+        assert_eq!(ctx.memory(|m| m.focused()), Some(filter.id), "the filter field takes keyboard focus");
+
+        frame(&ctx, &servers, vec![egui::Event::Text("brav".into())]);
+        frame(&ctx, &servers, vec![]);
+        assert!(egui::Popup::is_id_open(&ctx, popup), "typing keeps the list open");
+        let rows: Vec<_> = popup_widgets(&ctx, popup).into_iter().filter(|w| !w.sense.senses_drag()).collect();
+        assert_eq!(rows.len(), 1, "the filter leaves only Bravo");
+
+        let picked = click(&ctx, &servers, rows[0].rect.center());
+        assert_eq!(picked.map(|s| s.id), Some("b".to_string()));
+        frame(&ctx, &servers, vec![]);
+        assert!(!egui::Popup::is_id_open(&ctx, popup), "picking a server closes the list");
+    }
+
+    #[test]
+    fn escape_and_a_click_outside_still_close_the_server_list() {
+        let ctx = egui::Context::default();
+        let servers = vec![server("a", "Alfa")];
+        let (_, button) = frame(&ctx, &servers, vec![]);
+        let popup = button.with("popup");
+        let button_rect = ctx.read_response(button).expect("combo button").rect;
+        let open = |ctx: &egui::Context| {
+            click(ctx, &servers, button_rect.center());
+            frame(ctx, &servers, vec![]);
+            frame(ctx, &servers, vec![]);
+            assert!(egui::Popup::is_id_open(ctx, popup));
+        };
+
+        open(&ctx);
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&ctx, &servers, vec![esc]);
+        frame(&ctx, &servers, vec![]);
+        assert!(!egui::Popup::is_id_open(&ctx, popup), "Escape closes the list");
+
+        open(&ctx);
+        click(&ctx, &servers, egui::pos2(1000.0, 740.0));
+        frame(&ctx, &servers, vec![]);
+        assert!(!egui::Popup::is_id_open(&ctx, popup), "a click outside closes the list");
     }
 }
