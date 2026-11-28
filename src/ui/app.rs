@@ -200,12 +200,30 @@ struct AhnPage {
     preview: Option<AhnPreview>,
     test: Option<Job<AhnPreview>>,
     run: Option<Job<String>>,
+    /// The AHN octree index being read, and the last one read, for the
+    /// point count before an import.
+    index: Option<(CloudArea, Job<Vec<pointcloud::TileLevels>>)>,
+    counted: Option<(CloudArea, Result<Vec<pointcloud::TileLevels>, String>)>,
+    /// Area, edition and spacing for which the user confirmed all points.
+    all_points_ok: Option<CloudChoice>,
 }
 
 impl Default for AhnPage {
     fn default() -> Self {
-        Self { spots: false, contours: true, cloud: false, preview: None, test: None, run: None }
+        Self { spots: false, contours: true, cloud: false, preview: None, test: None, run: None, index: None, counted: None, all_points_ok: None }
     }
+}
+
+/// The RD box and edition an AHN index count belongs to.
+type CloudArea = ([f64; 4], Edition);
+/// What a confirmation of all points applies to: area, edition and spacing.
+type CloudChoice = ([f64; 4], Edition, f64);
+
+/// The import keeps every point at the chosen spacing only when the user
+/// confirmed exactly this area, edition and spacing; otherwise a cloud over
+/// the limit comes in coarser.
+fn cloud_all_points(confirmed: Option<CloudChoice>, now: Option<CloudChoice>) -> bool {
+    now.is_some() && confirmed == now
 }
 
 #[cfg(test)]
@@ -2156,6 +2174,10 @@ impl App {
                 Err(e) => self.err(e),
             }
         }
+        if let Some(r) = self.ahn.index.as_ref().and_then(|(_, job)| job.take()) {
+            let (area, _) = self.ahn.index.take().unwrap();
+            self.ahn.counted = Some((area, r));
+        }
         page_header(ui, "ahn", tr("AHN-hoogtes, profielen en puntenwolk", "AHN elevations, profiles and point cloud"), tr("Actueel Hoogtebestand Nederland: hoogtepunten, hoogtelijnen en lengteprofielen uit AHN4, de puntenwolk uit AHN5.", "Dutch elevation data: spot heights, contours and longitudinal profiles from AHN4, and point clouds from AHN5."));
         let Some(site) = self.saved_site(ui) else { return };
         let lines = self.ahn.preview.as_ref().map(|p| p.0.clone()).unwrap_or_default();
@@ -2276,9 +2298,7 @@ impl App {
                         }
                     }
                 });
-                let area = site.width * site.height;
-                let estimate = area * (1.0 / (o.cloud.spacing * o.cloud.spacing)).min(20.0);
-                ui.label(RichText::new(tr_format!("Ongeveer {:.1} miljoen punten voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.", "About {:.1} million points for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.", estimate / 1e6, site.width, site.height)).small().weak());
+                self.cloud_estimate(ui, &site, &o.cloud);
             });
         });
         // Keep the shared settings in step: the ribbon buttons use them too.
@@ -2286,6 +2306,41 @@ impl App {
             pointcloud::CLASSES.iter().zip(class_on).filter(|(_, on)| *on).map(|(c, _)| c.0).collect()
         });
         hoogte::set_settings(o);
+    }
+
+    /// The point count of the import, from the AHN octree index (read in
+    /// the background, no points), with the choice above the limit.
+    fn cloud_estimate(&mut self, ui: &mut egui::Ui, site: &Site, opt: &pointcloud::Options) {
+        let rd = basisdata::rd_bbox(site).ok();
+        let area = rd.map(|b| (b, opt.edition));
+        if self.ahn.cloud && area.is_some() && self.ahn.index.is_none() && self.ahn.counted.as_ref().map(|c| Some(c.0)) != Some(area) {
+            let (b, edition) = area.unwrap();
+            self.ahn.index = Some(((b, edition), Job::spawn(tr("AHN-index lezen…", "Reading the AHN index…"), move |p| pointcloud::tile_levels(b, edition, p))));
+        }
+        let tiles = match &self.ahn.counted {
+            Some((a, Ok(t))) if Some(*a) == area => Some(t),
+            _ => None,
+        };
+        let Some(tiles) = tiles else {
+            let estimate = site.width * site.height * (1.0 / (opt.spacing * opt.spacing)).min(20.0);
+            let reading = if self.ahn.index.is_some() { tr(" AHN-index lezen…", " Reading the AHN index…") } else { "" };
+            ui.label(RichText::new(tr_format!("Ongeveer {:.1} miljoen punten voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.{}", "About {:.1} million points for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.{}", estimate / 1e6, site.width, site.height, reading)).small().weak());
+            return;
+        };
+        let plan = pointcloud::plan(tiles, opt.spacing, pointcloud::POINT_LIMIT, false);
+        if plan.requested_points <= pointcloud::POINT_LIMIT {
+            ui.label(RichText::new(tr_format!("Ten hoogste {} miljoen punten (AHN-index, alle klassen) voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.", "At most {} million points (AHN index, all classes) for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.", hoogte::millions(plan.requested_points), site.width, site.height)).small().weak());
+            return;
+        }
+        let choice = rd.map(|b| (b, opt.edition, opt.spacing));
+        ui.colored_label(WARN, tr_format!("Zeer groot aantal punten ({} miljoen). Dit kan veel werkgeheugen kosten.", "Very large number of points ({} million). This can use a lot of memory.", hoogte::millions(plan.requested_points)));
+        let mut on = cloud_all_points(self.ahn.all_points_ok, choice);
+        if ui.checkbox(&mut on, tr("Toch alle punten importeren", "Import all points anyway")).changed() {
+            self.ahn.all_points_ok = if on { choice } else { None };
+        }
+        if !on {
+            ui.label(RichText::new(tr_format!("Zonder vinkje komt het hele gebied binnen met {} m puntafstand (ten hoogste {} miljoen punten).", "Without the tick the whole area comes in at {} m point spacing (at most {} million points).", hoogte::decimal(plan.spacing), hoogte::millions(plan.points))).small().weak());
+        }
     }
 
     fn ahn_actions(&mut self, ui: &mut egui::Ui) {
@@ -2300,7 +2355,9 @@ impl App {
                 import.clone().on_disabled_hover_text(tr("Kies ten minste één puntenwolkklasse.", "Select at least one point cloud class."));
             }
             if import.clicked() {
-                let (s, opt, spots, contours, cloud) = (site.clone(), settings.clone(), self.ahn.spots, self.ahn.contours, self.ahn.cloud);
+                let (s, mut opt, spots, contours, cloud) = (site.clone(), settings.clone(), self.ahn.spots, self.ahn.contours, self.ahn.cloud);
+                let choice = basisdata::rd_bbox(&site).ok().map(|b| (b, opt.cloud.edition, opt.cloud.spacing));
+                opt.cloud.all_points = cloud_all_points(self.ahn.all_points_ok, choice);
                 self.ahn.run = Some(Job::spawn("AHN…", move |p| {
                     let mut done = Vec::new();
                     if contours {

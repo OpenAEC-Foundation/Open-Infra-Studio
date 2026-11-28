@@ -589,15 +589,44 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     let path = file.to_string_lossy().into_owned();
     bridge::attach_imported_cloud(&path, &emit::layer_name("GIS", &format!("{} puntenwolk", c.edition.short())))?;
     bridge::note_source(&format!("{} puntenwolk (Het Waterschapshuis, CC0)", c.edition.short()));
-    Ok(format!(
-        "{} puntenwolk: {} punten{} uit {} tegel(s){}, gekoppeld als {}.",
+    let mut msg = format!(
+        "{} puntenwolk: {} punten uit {} tegel(s){}, gekoppeld als {}.",
         c.edition.short(),
         xyz.len(),
-        if cloud.truncated { " (limiet bereikt)" } else { "" },
         cloud.tiles,
         if cloud.fallback_tiles > 0 { format!(" waarvan {} uit AHN4 (AHN5 nog niet beschikbaar)", cloud.fallback_tiles) } else { String::new() },
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    );
+    if let Some(note) = coarser_note(c.spacing.max(0.05), cloud.spacing) {
+        msg.push(' ');
+        msg.push_str(&note);
+    }
+    Ok(msg)
+}
+
+/// The summary sentence when the cloud came in coarser than asked.
+fn coarser_note(requested: f64, used: f64) -> Option<String> {
+    if used == requested {
+        return None;
+    }
+    let limit = pointcloud::POINT_LIMIT / 1_000_000;
+    Some(crate::lang::tr_format!(
+        "Puntenwolk grover gemaakt: {} m in plaats van {} m, om onder {limit} miljoen punten te blijven.",
+        "Point cloud made coarser: {} m instead of {} m, to stay under {limit} million points.",
+        decimal(used),
+        decimal(requested),
     ))
+}
+
+/// A number as written in the interface language (decimal comma in Dutch).
+pub fn decimal(v: f64) -> String {
+    let s = format!("{v}");
+    if crate::lang::current() == crate::lang::Lang::Nl { s.replace('.', ",") } else { s }
+}
+
+/// A count in millions with one decimal.
+pub fn millions(n: u64) -> String {
+    decimal((n as f64 / 1e5).round() / 10.0)
 }
 
 /// AHN heights at one RD point, for Punt info: (maaiveld, oppervlak).

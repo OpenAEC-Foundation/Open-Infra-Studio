@@ -82,15 +82,21 @@ pub struct Options {
     pub spacing: f64,
     /// ASPRS classes to keep. None keeps all; an empty list keeps none.
     pub classes: Option<Vec<u8>>,
-    pub max_points: usize,
     pub colouring: Colouring,
+    /// The user confirmed more than [`POINT_LIMIT`] points: keep `spacing`
+    /// instead of making the cloud coarser.
+    pub all_points: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { edition: Edition::default(), spacing: 0.25, classes: None, max_points: 8_000_000, colouring: Colouring::default() }
+        Self { edition: Edition::default(), spacing: 0.25, classes: None, colouring: Colouring::default(), all_points: false }
     }
 }
+
+/// Soft limit on the points of one import. Above it the whole area comes in
+/// at a coarser spacing, unless the user confirms all points.
+pub const POINT_LIMIT: u64 = 8_000_000;
 
 impl Options {
     pub fn keeps_class(&self, class: u8) -> bool {
@@ -110,8 +116,9 @@ pub struct Cloud {
     pub class: Vec<u8>,
     pub intensity: Vec<u16>,
     pub rgb: Option<Vec<[u8; 3]>>,
-    /// The point limit cut the result short.
-    pub truncated: bool,
+    /// The spacing (m) actually read: coarser than asked to stay under
+    /// [`POINT_LIMIT`].
+    pub spacing: f64,
     pub tiles: usize,
 }
 
@@ -228,42 +235,17 @@ pub struct Pass {
 /// detail of `spacing` m (0 = full resolution). Only the octree nodes that
 /// touch the box are downloaded. `visit` returns false to stop.
 pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
-    let tiles = tiles_for(bbox);
-    if tiles.is_empty() {
-        return Err(crate::lang::tr("leeg gebied", "empty area").into());
-    }
-    if tiles.len() > max_tiles {
-        return Err(format!("{} {} {}", crate::lang::tr("het gebied raakt", "the area touches"), tiles.len(), crate::lang::tr("AHN-tegels van 1 km²; kies een kleiner gebied", "AHN tiles of 1 km²; choose a smaller area")));
-    }
+    let tiles = ahn_tiles(bbox, max_tiles)?;
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let mut pass = Pass { tiles: tiles.len(), ..Pass::default() };
     let lod = || if spacing > 0.0 { LodSelection::Resolution(spacing.max(0.05)) } else { LodSelection::All };
     for (k, (tx, ty)) in tiles.iter().enumerate() {
         progress(format!("{} tegel {}/{} ({}_{})…", edition.short(), k + 1, tiles.len(), tx, ty));
-        // AHN5 is not complete yet: a tile it lacks comes from AHN4.
-        let mut editions = vec![edition];
-        if edition == Edition::Ahn5 {
-            editions.push(Edition::Ahn4);
+        let Some((mut copc, fallback)) = open_tile(edition, *tx, *ty, &fetched)? else { continue };
+        if fallback {
+            pass.fallback_tiles += 1;
         }
-        let mut reader = None;
-        for (i, ed) in editions.iter().enumerate() {
-            match RangeReader::open(&ed.tile_url(*tx, *ty), fetched.clone()) {
-                Ok(r) => {
-                    if i > 0 {
-                        pass.fallback_tiles += 1;
-                    }
-                    reader = Some(r);
-                    break;
-                }
-                // A tile at sea or outside the edition simply isn't there.
-                Err(e) if e.contains("404") || e.contains("403") => continue,
-                Err(e) => return Err(e),
-            }
-        }
-        let Some(reader) = reader else { continue };
-        let mut copc = CopcReader::new(reader).map_err(|e| format!("{}: {e}", edition.short()))?;
-        let bounds = copc_rs::Bounds { min: Vector { x: bbox[0], y: bbox[1], z: -200.0 }, max: Vector { x: bbox[2], y: bbox[3], z: 2000.0 } };
-        let points = copc.points(lod(), BoundsSelection::Within(bounds)).map_err(|e| format!("{}: {e}", edition.short()))?;
+        let points = copc.points(lod(), BoundsSelection::Within(ahn_bounds(bbox))).map_err(|e| format!("{}: {e}", edition.short()))?;
         // The COPC reader panics on a broken read; keep that inside this tile.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             for p in points {
@@ -300,22 +282,156 @@ pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usi
     Ok(pass)
 }
 
-/// Points of the AHN point cloud inside an RD box.
+/// The 1 km tiles of an AHN box, at most `max_tiles`.
+fn ahn_tiles(bbox: [f64; 4], max_tiles: usize) -> Result<Vec<(i64, i64)>, String> {
+    let tiles = tiles_for(bbox);
+    if tiles.is_empty() {
+        return Err(crate::lang::tr("leeg gebied", "empty area").into());
+    }
+    if tiles.len() > max_tiles {
+        return Err(format!("{} {} {}", crate::lang::tr("het gebied raakt", "the area touches"), tiles.len(), crate::lang::tr("AHN-tegels van 1 km²; kies een kleiner gebied", "AHN tiles of 1 km²; choose a smaller area")));
+    }
+    Ok(tiles)
+}
+
+/// The COPC query box of an RD box (all heights).
+fn ahn_bounds(bbox: [f64; 4]) -> copc_rs::Bounds {
+    copc_rs::Bounds { min: Vector { x: bbox[0], y: bbox[1], z: -200.0 }, max: Vector { x: bbox[2], y: bbox[3], z: 2000.0 } }
+}
+
+/// Open one AHN tile: its header and octree index. AHN5 is not complete
+/// yet: a tile it lacks comes from AHN4 (`true`). `None`: no such tile.
+fn open_tile(edition: Edition, tx: i64, ty: i64, fetched: &Arc<std::sync::atomic::AtomicU64>) -> Result<Option<(CopcReader<RangeReader>, bool)>, String> {
+    let mut editions = vec![edition];
+    if edition == Edition::Ahn5 {
+        editions.push(Edition::Ahn4);
+    }
+    for (i, ed) in editions.iter().enumerate() {
+        match RangeReader::open(&ed.tile_url(tx, ty), fetched.clone()) {
+            Ok(r) => {
+                let copc = CopcReader::new(r).map_err(|e| format!("{}: {e}", edition.short()))?;
+                return Ok(Some((copc, i > 0)));
+            }
+            // A tile at sea or outside the edition simply isn't there.
+            Err(e) if e.contains("404") || e.contains("403") => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(None)
+}
+
+/// Points per octree level of one COPC tile, in the nodes that touch the
+/// import box: what each level of detail would read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TileLevels {
+    /// Root point spacing of the tile (COPC info, m).
+    pub copc_spacing: f64,
+    pub per_level: Vec<u64>,
+}
+
+/// Deepest octree level looked at; AHN tiles stop well before it.
+const MAX_LEVEL: i32 = 24;
+
+/// The octree index of the AHN tiles in a box: per tile the point count of
+/// each level. Reads only headers and the index, no points. Nodes on the
+/// edge of the box count whole, so the count is an upper bound, and it
+/// counts every class.
+pub fn tile_levels(bbox: [f64; 4], edition: Edition, progress: &dyn Fn(String)) -> Result<Vec<TileLevels>, String> {
+    let tiles = ahn_tiles(bbox, AHN_MAX_TILES)?;
+    let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mut out = Vec::new();
+    for (k, (tx, ty)) in tiles.iter().enumerate() {
+        progress(format!("{} {} {}/{}…", edition.short(), crate::lang::tr("index tegel", "index tile"), k + 1, tiles.len()));
+        let Some((mut copc, _)) = open_tile(edition, *tx, *ty, &fetched)? else { continue };
+        let copc_spacing = copc.copc_info().spacing;
+        let mut per_level = Vec::new();
+        for level in 0..=MAX_LEVEL {
+            // The iterator's size is the sum of the selected nodes' counts;
+            // making it decompresses nothing.
+            let n = copc.points(LodSelection::Level(level), BoundsSelection::Within(ahn_bounds(bbox))).map_err(|e| format!("{}: {e}", edition.short()))?.size_hint().0;
+            per_level.push(n as u64);
+        }
+        while per_level.last() == Some(&0) {
+            per_level.pop();
+        }
+        out.push(TileLevels { copc_spacing, per_level });
+    }
+    Ok(out)
+}
+
+/// Octree levels (0 ..) a COPC read at `spacing` m takes, as copc-rs
+/// computes it for `LodSelection::Resolution`. 0 or less: all levels.
+pub fn levels_for(copc_spacing: f64, spacing: f64) -> usize {
+    if spacing <= 0.0 {
+        return usize::MAX;
+    }
+    1.max((copc_spacing / spacing).log2().ceil() as i32 + 1) as usize
+}
+
+/// Points the tiles give at `spacing` m.
+pub fn count_at(tiles: &[TileLevels], spacing: f64) -> u64 {
+    tiles.iter().map(|t| t.per_level.iter().take(levels_for(t.copc_spacing, spacing)).sum::<u64>()).sum()
+}
+
+/// The spacing an import reads at, with its point counts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plan {
+    pub spacing: f64,
+    pub points: u64,
+    /// Points at the spacing the user chose.
+    pub requested_points: u64,
+    pub requested_spacing: f64,
+}
+
+impl Plan {
+    pub fn coarsened(&self) -> bool {
+        self.spacing != self.requested_spacing
+    }
+}
+
+/// The spacing for the whole area: the one asked for when it stays within
+/// `limit` or the user confirmed all points, else doubled (one octree level
+/// less each time) until it fits or only the root level is left.
+pub fn plan(tiles: &[TileLevels], requested: f64, limit: u64, all_points: bool) -> Plan {
+    let requested_points = count_at(tiles, requested);
+    let mut p = Plan { spacing: requested, points: requested_points, requested_points, requested_spacing: requested };
+    if all_points || requested <= 0.0 {
+        return p;
+    }
+    while p.points > limit && tiles.iter().any(|t| levels_for(t.copc_spacing, p.spacing) > 1) {
+        p.spacing *= 2.0;
+        p.points = count_at(tiles, p.spacing);
+    }
+    p
+}
+
+/// Tiles one AHN point cloud import may touch.
+const AHN_MAX_TILES: usize = 16;
+
+/// Points of the AHN point cloud inside an RD box: always the whole box, at
+/// the spacing asked for, or coarser to stay under [`POINT_LIMIT`] unless
+/// `all_points` is set.
 pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result<Cloud, String> {
     if !opt.has_selected_classes() {
         return Err(crate::lang::tr("Kies ten minste één puntenwolkklasse.", "Select at least one point cloud class.").into());
     }
-    let mut cloud = Cloud { fallback_tiles: 0, xyz: Vec::new(), class: Vec::new(), intensity: Vec::new(), rgb: None, truncated: false, tiles: 0 };
+    let tiles = tile_levels(bbox, opt.edition, progress)?;
+    let p = plan(&tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
+    let mut cloud = gather(opt, |visit| stream_ahn(bbox, opt.edition, p.spacing, AHN_MAX_TILES, progress, visit))?;
+    cloud.spacing = p.spacing;
+    Ok(cloud)
+}
+
+/// Collect the points a stream gives that the options keep: all of them,
+/// with no cap, so the whole area arrives.
+fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String>) -> Result<Cloud, String> {
+    let mut cloud = Cloud { fallback_tiles: 0, xyz: Vec::new(), class: Vec::new(), intensity: Vec::new(), rgb: None, spacing: opt.spacing, tiles: 0 };
     let mut rgb: Vec<[u8; 3]> = Vec::new();
     let mut any_rgb = false;
-    let pass = stream_ahn(bbox, opt.edition, opt.spacing.max(0.05), 16, progress, &mut |s| {
+    let pass = stream(&mut |s| {
         let class = s.class.unwrap_or(0);
         if !opt.keeps_class(class) {
             return true;
-        }
-        if cloud.xyz.len() >= opt.max_points {
-            cloud.truncated = true;
-            return false;
         }
         cloud.xyz.push(s.xyz);
         cloud.class.push(class);

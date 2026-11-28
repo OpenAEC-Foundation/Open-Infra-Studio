@@ -553,7 +553,7 @@ fn locaties_online() {
         rapport.bron(&l, "puntenwolk", l.puntenwolk, || {
             let b = rd.clone()?;
             let (cx, cy) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
-            let opt = pointcloud::Options { spacing: 1.0, max_points: 200_000, ..pointcloud::Options::default() };
+            let opt = pointcloud::Options { spacing: 1.0, ..pointcloud::Options::default() };
             let c = pointcloud::fetch([cx - 20.0, cy - 20.0, cx + 20.0, cy + 20.0], &opt, &|_| {})?;
             let mut klassen: Vec<u8> = c.class.clone();
             klassen.sort();
