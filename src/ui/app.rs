@@ -249,7 +249,7 @@ struct AhnPage {
     run: Option<Job<String>>,
     /// The AHN octree index being read, and the last one read, for the
     /// point count before an import.
-    index: Option<(CloudArea, Job<Vec<pointcloud::TileLevels>>)>,
+    index: Option<(CloudArea, Job<pointcloud::AhnIndex>)>,
     counted: Option<CloudCount>,
     /// The request for which the user confirmed all points.
     all_points_ok: Option<CloudRequest>,
@@ -285,20 +285,20 @@ fn cloud_all_points(confirmed: Option<&CloudRequest>, now: &CloudRequest) -> boo
 /// What an AHN index count depends on: the location and the edition.
 type CloudArea = (Site, Edition);
 /// An index count, or why it failed, for one area.
-type CloudCount = (CloudArea, Result<Vec<pointcloud::TileLevels>, String>);
+type CloudCount = (CloudArea, Result<pointcloud::AhnIndex, String>);
 
 fn cloud_area(r: &CloudRequest) -> CloudArea {
     (r.site.clone(), r.cloud.edition)
 }
 
 /// The count read for this area; `None` while it is not (yet) read.
-fn cloud_count<'a>(counted: Option<&'a CloudCount>, now: &CloudArea) -> Option<&'a Result<Vec<pointcloud::TileLevels>, String>> {
+fn cloud_count<'a>(counted: Option<&'a CloudCount>, now: &CloudArea) -> Option<&'a Result<pointcloud::AhnIndex, String>> {
     counted.filter(|c| &c.0 == now).map(|c| &c.1)
 }
 
 /// Why a point cloud import cannot start yet: the user first sees the count
 /// and, above the limit, the choice. `None` when it can.
-fn cloud_import_wait(count: Option<&Result<Vec<pointcloud::TileLevels>, String>>) -> Option<&'static str> {
+fn cloud_import_wait(count: Option<&Result<pointcloud::AhnIndex, String>>) -> Option<&'static str> {
     match count {
         None => Some(tr("Wacht tot de AHN-index gelezen is.", "Wait until the AHN index is read.")),
         Some(Err(_)) => Some(tr("De AHN-index kon niet worden gelezen; probeer het opnieuw.", "The AHN index could not be read. Try again.")),
@@ -2391,6 +2391,9 @@ impl App {
             }
         }
         if let Some(r) = poll(&mut self.ahn.run) {
+            // Count again after every import: the tiles may have changed,
+            // and an import that found another index stopped on it.
+            self.ahn.counted = None;
             match r {
                 Ok(m) => self.ok(m),
                 Err(e) => self.err(e),
@@ -2555,7 +2558,10 @@ impl App {
                 return;
             }
         };
-        let plan = pointcloud::plan(tiles, opt.spacing, pointcloud::POINT_LIMIT, false);
+        if tiles.missing > 0 {
+            ui.label(RichText::new(tr_format!("{} tegel(s) van dit gebied niet gevonden (zee, buiten AHN, of even niet bereikbaar); die tellen niet mee.", "{} tile(s) of this area not found (sea, outside AHN, or not reachable just now). They are not counted.", tiles.missing)).small().color(WARN));
+        }
+        let plan = pointcloud::plan(&tiles.tiles, opt.spacing, pointcloud::POINT_LIMIT, false);
         if plan.requested_points <= pointcloud::POINT_LIMIT {
             ui.label(RichText::new(tr_format!("Ten hoogste {} miljoen punten (AHN-index, alle klassen) voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.", "At most {} million points (AHN index, all classes) for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.", hoogte::millions(plan.requested_points), site.width, site.height)).small().weak());
             return;
@@ -2602,7 +2608,7 @@ impl App {
                         done.push(hoogte::spot_heights(&s, &opt, p)?);
                     }
                     if cloud {
-                        done.push(hoogte::point_cloud(&s, &opt, index.as_deref(), p)?);
+                        done.push(hoogte::point_cloud(&s, &opt, index.as_ref(), p)?);
                     }
                     Ok(done.join(" "))
                 }));

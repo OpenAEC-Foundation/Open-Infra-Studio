@@ -329,6 +329,23 @@ pub struct TileLevels {
     pub per_level: Vec<u64>,
 }
 
+/// The octree index of the AHN tiles of a box, and how many of its tiles
+/// were not there (sea, outside the edition, or not reachable just then).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AhnIndex {
+    pub tiles: Vec<TileLevels>,
+    pub missing: usize,
+}
+
+/// An index with at least one tile. None found at all is a failed count,
+/// not a count of zero points.
+fn ahn_index(tiles: Vec<TileLevels>, missing: usize) -> Result<AhnIndex, String> {
+    if tiles.is_empty() {
+        return Err(crate::lang::tr("geen AHN-tegels gevonden voor dit gebied (zee, buiten Nederland, of de server gaf ze nu niet)", "no AHN tiles found for this area (sea, outside the Netherlands, or the server did not return them just now)").into());
+    }
+    Ok(AhnIndex { tiles, missing })
+}
+
 /// Deepest octree level looked at; AHN tiles stop well before it.
 const MAX_LEVEL: i32 = 24;
 
@@ -336,13 +353,17 @@ const MAX_LEVEL: i32 = 24;
 /// each level. Reads only headers and the index, no points. Nodes on the
 /// edge of the box count whole, so the count is an upper bound, and it
 /// counts every class.
-pub fn tile_levels(bbox: [f64; 4], edition: Edition, progress: &dyn Fn(String)) -> Result<Vec<TileLevels>, String> {
+pub fn tile_levels(bbox: [f64; 4], edition: Edition, progress: &dyn Fn(String)) -> Result<AhnIndex, String> {
     let tiles = ahn_tiles(bbox, AHN_MAX_TILES)?;
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let mut out = Vec::new();
+    let mut missing = 0;
     for (k, (tx, ty)) in tiles.iter().enumerate() {
         progress(format!("{} {} {}/{}…", edition.short(), crate::lang::tr("index tegel", "index tile"), k + 1, tiles.len()));
-        let Some((mut copc, _)) = open_tile(edition, *tx, *ty, &fetched)? else { continue };
+        let Some((mut copc, _)) = open_tile(edition, *tx, *ty, &fetched)? else {
+            missing += 1;
+            continue;
+        };
         let copc_spacing = copc.copc_info().spacing;
         let mut per_level = Vec::new();
         for level in 0..=MAX_LEVEL {
@@ -356,7 +377,7 @@ pub fn tile_levels(bbox: [f64; 4], edition: Edition, progress: &dyn Fn(String)) 
         }
         out.push(TileLevels { copc_spacing, per_level });
     }
-    Ok(out)
+    ahn_index(out, missing)
 }
 
 /// Octree levels (0 ..) a COPC read at `spacing` m takes, as copc-rs
@@ -405,26 +426,42 @@ pub fn plan(tiles: &[TileLevels], requested: f64, limit: u64, all_points: bool) 
     p
 }
 
+/// The plan from the index read at import, when it makes the choice the
+/// window showed from its earlier count: the same spacing, and the warning
+/// above [`POINT_LIMIT`] shown or not shown alike. Else the user has to see
+/// the new count first.
+pub fn recheck(shown: &AhnIndex, now: &AhnIndex, spacing: f64, all_points: bool) -> Result<Plan, String> {
+    let before = plan(&shown.tiles, spacing, POINT_LIMIT, all_points);
+    let after = plan(&now.tiles, spacing, POINT_LIMIT, all_points);
+    let warned = |p: &Plan| p.requested_points > POINT_LIMIT;
+    if before.spacing != after.spacing || warned(&before) != warned(&after) {
+        return Err(crate::lang::tr(
+            "De AHN-index is veranderd sinds de telling op de pagina (er zijn nu andere tegels beschikbaar). Er is niets geïmporteerd; bekijk de nieuwe telling en importeer opnieuw.",
+            "The AHN index changed since the count on the page (other tiles are available now). Nothing was imported. Check the new count and import again.",
+        )
+        .into());
+    }
+    Ok(after)
+}
+
 /// Tiles one AHN point cloud import may touch.
 const AHN_MAX_TILES: usize = 16;
 
 /// Points of the AHN point cloud inside an RD box: always the whole box, at
 /// the spacing asked for, or coarser to stay under [`POINT_LIMIT`] unless
-/// `all_points` is set. `index` is the [`tile_levels`] of this box and
-/// edition when the caller already read it (and showed it); else it is read.
-pub fn fetch(bbox: [f64; 4], opt: &Options, index: Option<&[TileLevels]>, progress: &dyn Fn(String)) -> Result<Cloud, String> {
+/// `all_points` is set. The index is always read here, from the tiles the
+/// import opens; `shown` is the count the window showed the choice from,
+/// and the import stops when the index now leads to another choice.
+pub fn fetch(bbox: [f64; 4], opt: &Options, shown: Option<&AhnIndex>, progress: &dyn Fn(String)) -> Result<Cloud, String> {
     if !opt.has_selected_classes() {
         return Err(crate::lang::tr("Kies ten minste één puntenwolkklasse.", "Select at least one point cloud class.").into());
     }
-    let read;
-    let tiles = match index {
-        Some(t) => t,
-        None => {
-            read = tile_levels(bbox, opt.edition, progress)?;
-            &read
-        }
+    let now = tile_levels(bbox, opt.edition, progress)?;
+    let spacing = opt.spacing.max(0.05);
+    let p = match shown {
+        Some(shown) => recheck(shown, &now, spacing, opt.all_points)?,
+        None => plan(&now.tiles, spacing, POINT_LIMIT, opt.all_points),
     };
-    let p = plan(tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
     let mut cloud = gather(opt, |visit| stream_ahn(bbox, opt.edition, p.spacing, AHN_MAX_TILES, progress, visit))?;
     cloud.spacing = p.spacing;
     Ok(cloud)
@@ -642,9 +679,10 @@ const HEADER: usize = 0x200;
 /// Write points (drawing coordinates, already scaled) as an indexed scan
 /// ("ADOCT" version 3), the layout Open CAD Studio's point cloud reader
 /// takes: one node per 200 m cube, every record carrying its own position.
-/// Always a new file in `dir`: `{stem}.rcs`, else `{stem}_2.rcs` and on. An
-/// existing scan is never replaced, since a drawing that attached it keeps
-/// reading that path. Returns the path written.
+/// Always a new file in `dir`, named `{stem}_{local time}.rcs`
+/// ([`scan_name`]) and published whole without replacing anything
+/// ([`publish_new`]): a drawing that attached an earlier scan keeps reading
+/// that path. Returns the path written.
 pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: &[u16]) -> Result<std::path::PathBuf, String> {
     if xyz.is_empty() {
         return Err("geen punten".into());
@@ -733,30 +771,54 @@ pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], 
     entry(&mut header, 0x12D, 1, data_at, data.len() as u64);
     entry(&mut header, 0x12D + 24, 2, dir_at, directory.len() as u64);
 
-    let (mut f, path) = new_file(dir, stem, "rcs")?;
-    for part in [&header, &data, &directory] {
-        if let Err(e) = f.write_all(part) {
-            // Only the file just created here goes; nothing else is touched.
-            drop(f);
-            let _ = std::fs::remove_file(&path);
-            return Err(format!("{}: {e}", path.display()));
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let taken: Vec<String> = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    publish_new(dir, &scan_name(stem, &stamp, &taken), |f| {
+        for part in [&header, &data, &directory] {
+            f.write_all(part)?;
         }
-    }
-    Ok(path)
+        Ok(())
+    })
 }
 
-/// Create a file that did not exist: `{stem}.{ext}`, else `{stem}_2.{ext}`
-/// and on. `create_new` makes the check and the creation one step.
-fn new_file(dir: &Path, stem: &str, ext: &str) -> Result<(std::fs::File, std::path::PathBuf), String> {
-    for n in 1..10_000 {
-        let path = if n == 1 { dir.join(format!("{stem}.{ext}")) } else { dir.join(format!("{stem}_{n}.{ext}")) };
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(f) => return Ok((f, path)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        }
-    }
-    Err(format!("{}: {}", dir.join(format!("{stem}.{ext}")).display(), crate::lang::tr("geen vrije bestandsnaam", "no free file name")))
+/// The name of a new scan: `{stem}_{stamp}.rcs`, with `-2`, `-3` … after
+/// the stamp only when a file in `taken` has that name in any case (Open
+/// CAD Studio compares scan paths without regard to case).
+fn scan_name(stem: &str, stamp: &str, taken: &[String]) -> String {
+    let taken: Vec<String> = taken.iter().map(|t| t.to_lowercase()).collect();
+    (1..)
+        .map(|n| if n == 1 { format!("{stem}_{stamp}.rcs") } else { format!("{stem}_{stamp}-{n}.rcs") })
+        .find(|name| !taken.contains(&name.to_lowercase()))
+        .unwrap()
+}
+
+/// Write a new file `name` in `dir` without ever replacing one: the data
+/// goes to a temporary file with a random name beside it, is synced, and
+/// is then hard-linked to `name`, which fails when `name` exists. Only the
+/// temporary file is removed, on success and on any error.
+fn publish_new(dir: &Path, name: &str, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> Result<std::path::PathBuf, String> {
+    let target = dir.join(name);
+    let fail = |e: std::io::Error| format!("{}: {e}", target.display());
+    let tmp = dir.join(format!(".{name}.tmp-{:016x}", random_u64()));
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(fail)?;
+    let written = write(&mut f).and_then(|_| f.sync_all());
+    drop(f);
+    let published = written.and_then(|_| std::fs::hard_link(&tmp, &target));
+    let _ = std::fs::remove_file(&tmp);
+    published.map_err(fail)?;
+    Ok(target)
+}
+
+/// A random number from the standard library's hasher seed, the time and
+/// a counter: enough to keep temporary names apart.
+fn random_u64() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    h.write_u32(std::process::id());
+    h.finish()
 }
 
 /// A stable "{…}" identifier for the scan from its size and position.
@@ -1110,7 +1172,7 @@ mod tests {
     fn ahn_index_count_bounds_the_stream() {
         let b = [104880.0, 425300.0, 104920.0, 425340.0];
         let tiles = tile_levels(b, Edition::Ahn5, &|m| println!("{m}")).unwrap();
-        let estimate = count_at(&tiles, 1.0);
+        let estimate = count_at(&tiles.tiles, 1.0);
         let pass = stream_ahn(b, Edition::Ahn5, 1.0, 16, &|_| {}, &mut |_| true).unwrap();
         println!("index {estimate}, streamed {}", pass.read);
         assert!(pass.read > 100 && pass.read <= estimate);
