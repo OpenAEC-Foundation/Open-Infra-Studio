@@ -954,16 +954,16 @@ mod tests {
     }
 
     #[test]
-    fn scan_name_avoids_a_case_insensitive_clash() {
-        // Open CAD Studio compares scan paths without regard to case.
-        let stamp = "20261128-120000";
-        assert_eq!(scan_name("meeting", stamp, &[]), "meeting_20261128-120000.rcs");
-        let taken = ["MEETING_20261128-120000.rcs".to_string()];
-        assert_eq!(scan_name("meeting", stamp, &taken), "meeting_20261128-120000-2.rcs");
-        let taken = ["Meeting_20261128-120000.RCS".to_string(), "meeting_20261128-120000-2.Rcs".to_string()];
-        assert_eq!(scan_name("meeting", stamp, &taken), "meeting_20261128-120000-3.rcs");
-        // A name without the time stamp never clashes with a new one.
-        assert_eq!(scan_name("meeting", stamp, &["Meeting_2.rcs".to_string(), "meeting.rcs".to_string()]), "meeting_20261128-120000.rcs");
+    fn scan_names_are_lowercase_stamped_and_capped() {
+        assert_eq!(scan_name("Meeting", "20261128-120000", "0a1b2c3d"), "meeting_20261128-120000-0a1b2c3d.rcs");
+        // Anything outside a-z, 0-9, '-', '_' and '.' becomes '_'.
+        assert_eq!(scan_name("Brug Zuid/é", "20261128-120000", "00000000"), "brug_zuid___20261128-120000-00000000.rcs");
+        assert_eq!(scan_name("", "20261128-120000", "00000000"), "puntenwolk_20261128-120000-00000000.rcs");
+        // A 224-byte LAS name: the whole scan name stays within 200 bytes.
+        let long = "A".repeat(224);
+        let name = scan_name(&long, "20261128-120000", "0a1b2c3d");
+        assert!(name.len() <= 200, "{}", name.len());
+        assert!(name.starts_with("aaaa") && name.ends_with("_20261128-120000-0a1b2c3d.rcs"));
     }
 
     fn files_in(dir: &Path) -> Vec<String> {
@@ -972,24 +972,73 @@ mod tests {
         v
     }
 
-    #[test]
-    fn publish_never_replaces_and_removes_only_its_temporary_file() {
-        let dir = std::env::temp_dir().join(format!("oi-rcs-publish-{}", std::process::id()));
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("oi-rcs-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        // A file already there under the final name stays as it is.
+        dir
+    }
+
+    #[test]
+    fn a_name_equal_in_any_case_to_an_existing_file_is_skipped() {
+        let dir = scratch("case");
+        // A user's file that differs only in case from the first candidate.
+        let taken = vec!["MEETING_20261128-120000-AAAA0000.RCS".to_string()];
+        let mut next = ["aaaa0000", "bbbb0000"].into_iter().map(String::from);
+        let (_, path) = create_scan(&dir, "meeting", "20261128-120000", &taken, &mut || next.next().unwrap()).unwrap();
+        assert_eq!(path, dir.join("meeting_20261128-120000-bbbb0000.rcs"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_name_taken_after_the_listing_takes_another_suffix() {
+        let dir = scratch("exists");
+        // The folder listing missed it: create_new still refuses it.
+        std::fs::write(dir.join("meeting_20261128-120000-aaaa0000.rcs"), b"keep").unwrap();
+        let mut next = ["aaaa0000", "bbbb0000"].into_iter().map(String::from);
+        let (_, path) = create_scan(&dir, "meeting", "20261128-120000", &[], &mut || next.next().unwrap()).unwrap();
+        assert_eq!(path, dir.join("meeting_20261128-120000-bbbb0000.rcs"));
+        assert_eq!(std::fs::read(dir.join("meeting_20261128-120000-aaaa0000.rcs")).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_imports_of_the_same_name_get_their_own_files() {
+        let dir = scratch("threads");
+        let pts: Vec<[f64; 3]> = (0..100).map(|i| [104000.0 + i as f64, 425000.0, 1.0]).collect();
+        let paths: Vec<std::path::PathBuf> = std::thread::scope(|s| {
+            let a = s.spawn(|| write_rcs(&dir, "Meeting", &pts, &[], &[]).unwrap());
+            let b = s.spawn(|| write_rcs(&dir, "meeting", &pts, &[], &[]).unwrap());
+            vec![a.join().unwrap(), b.join().unwrap()]
+        });
+        let lower: Vec<String> = paths.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_lowercase()).collect();
+        assert_ne!(lower[0], lower[1]);
+        for p in &paths {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            assert_eq!(name, name.to_lowercase());
+            assert!(std::fs::metadata(p).unwrap().len() > 0);
+        }
+        assert_eq!(files_in(&dir).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_error_empties_only_its_own_file() {
+        let dir = scratch("fail");
         std::fs::write(dir.join("scan.rcs"), b"keep").unwrap();
-        assert!(publish_new(&dir, "scan.rcs", |f| f.write_all(b"new")).is_err());
+        let err = write_scan(&dir, "scan", |f| {
+            f.write_all(b"half")?;
+            Err(std::io::Error::other("disk full"))
+        })
+        .unwrap_err();
+        // The new file stays, empty, and the message names it; nothing is
+        // removed by name, and the file already there is untouched.
+        let files = files_in(&dir);
+        assert_eq!(files.len(), 2);
+        let new = files.iter().find(|f| *f != "scan.rcs").unwrap();
+        assert!(err.contains(new.as_str()), "{err}");
+        assert_eq!(std::fs::metadata(dir.join(new)).unwrap().len(), 0);
         assert_eq!(std::fs::read(dir.join("scan.rcs")).unwrap(), b"keep");
-        assert_eq!(files_in(&dir), ["scan.rcs"]);
-        // A write error leaves no final file and no temporary file.
-        assert!(publish_new(&dir, "fail.rcs", |_| Err(std::io::Error::other("disk full"))).is_err());
-        assert_eq!(files_in(&dir), ["scan.rcs"]);
-        // A good write appears whole under its name, without leftovers.
-        let p = publish_new(&dir, "ok.rcs", |f| f.write_all(b"data")).unwrap();
-        assert_eq!(p, dir.join("ok.rcs"));
-        assert_eq!(std::fs::read(&p).unwrap(), b"data");
-        assert_eq!(files_in(&dir), ["ok.rcs", "scan.rcs"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -998,26 +1047,6 @@ mod tests {
         assert!(ahn_index(Vec::new(), 2).is_err());
         let i = ahn_index(vec![tile()], 1).unwrap();
         assert_eq!((i.tiles.len(), i.missing), (1, 1));
-    }
-
-    #[test]
-    fn import_stops_when_the_index_changed_since_the_count() {
-        // The page counted while one tile was missing: 6.8 million, under
-        // the limit, no warning. At import the tile is there: 8.2 million.
-        let shown = AhnIndex { tiles: vec![tile(); 5], missing: 1 };
-        let now = AhnIndex { tiles: vec![tile(); 6], missing: 0 };
-        assert!(recheck(&shown, &now, 0.25, false).is_err());
-        // With the tick the warning was not shown either: stop as well.
-        assert!(recheck(&shown, &now, 0.25, true).is_err());
-        // The same choice: go, with the plan from the index read now.
-        let p = recheck(&now, &now, 0.25, false).unwrap();
-        assert_eq!(p.spacing, 0.5);
-        let more = AhnIndex { tiles: vec![tile(); 7], missing: 0 };
-        // Over the limit both times and confirmed: still the choice shown.
-        assert_eq!(recheck(&now, &more, 0.25, true).unwrap().spacing, 0.25);
-        // Coarser now than shown (0.5 m for six tiles, 1 m for 30): stop.
-        let many = AhnIndex { tiles: vec![tile(); 30], missing: 0 };
-        assert!(recheck(&now, &many, 0.25, false).is_err());
     }
 
     #[test]

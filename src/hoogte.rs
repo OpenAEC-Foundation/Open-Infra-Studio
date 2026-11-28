@@ -643,6 +643,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_tiles_are_named_in_the_summary() {
+        assert_eq!(missing_note(0), None);
+        let note = missing_note(2).unwrap();
+        assert_eq!(note, crate::lang::tr_format!(
+            "{} AHN-tegel(s) ontbreken (zee of buiten de editie) en zijn overgeslagen.",
+            "{} AHN tile(s) are missing (sea or outside the edition) and were skipped.",
+            2,
+        ));
+    }
+
+    #[test]
     fn a_coarser_cloud_is_named_in_the_summary() {
         assert_eq!(coarser_note(0.25, 0.25), None);
         let note = coarser_note(0.25, 0.5).unwrap();
