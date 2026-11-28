@@ -307,6 +307,58 @@ fn cloud_import_wait(count: Option<&Result<pointcloud::AhnIndex, String>>) -> Op
 }
 
 #[cfg(test)]
+mod ahn_parts_tests {
+    use super::*;
+
+    #[test]
+    fn a_retry_after_a_partial_import_repeats_only_the_failed_part() {
+        let mut page = AhnPage { contours: true, spots: false, cloud: true, ..AhnPage::default() };
+        let mut runs: Vec<AhnPart> = Vec::new();
+        let mut run = |part: AhnPart| -> Result<String, String> {
+            runs.push(part);
+            match part {
+                AhnPart::Cloud => Err("pad geblokkeerd".into()),
+                _ => Ok(format!("{part:?} klaar")),
+            }
+        };
+        let first = run_ahn_parts(&ahn_parts(&page), &mut run);
+        let (ok, msg) = settle_ahn(&mut page, &first);
+        assert!(!ok);
+        assert!(msg.contains("Contours klaar") && msg.contains("pad geblokkeerd"), "{msg}");
+        // The placed part is unticked, the failed one stays.
+        assert!(!page.contours && page.cloud);
+        let second = run_ahn_parts(&ahn_parts(&page), &mut |part| {
+            runs.push(part);
+            Ok(format!("{part:?} klaar"))
+        });
+        assert_eq!(runs, [AhnPart::Contours, AhnPart::Cloud, AhnPart::Cloud]);
+        let (ok, _) = settle_ahn(&mut page, &second);
+        assert!(ok);
+    }
+
+    #[test]
+    fn every_part_runs_on_its_own_and_a_full_success_keeps_the_ticks() {
+        let mut page = AhnPage { contours: true, spots: true, cloud: true, ..AhnPage::default() };
+        // The first part failing does not keep the others from running.
+        let out = run_ahn_parts(&ahn_parts(&page), &mut |part| if part == AhnPart::Contours { Err("geen hoogtes".into()) } else { Ok("klaar".into()) });
+        assert_eq!(out.iter().map(|o| o.0).collect::<Vec<_>>(), [AhnPart::Contours, AhnPart::Spots, AhnPart::Cloud]);
+        let (ok, _) = settle_ahn(&mut page, &out);
+        assert!(!ok);
+        assert!(page.contours && !page.spots && !page.cloud);
+        // All placed: the selection stays as it was.
+        let mut page = AhnPage { contours: true, spots: true, cloud: false, ..AhnPage::default() };
+        let out = run_ahn_parts(&ahn_parts(&page), &mut |_| Ok("klaar".into()));
+        assert!(settle_ahn(&mut page, &out).0);
+        assert!(page.contours && page.spots);
+        // All failed: nothing to untick.
+        let mut page = AhnPage { contours: true, spots: false, cloud: true, ..AhnPage::default() };
+        let out = run_ahn_parts(&ahn_parts(&page), &mut |_| Err("netwerk".into()));
+        assert!(!settle_ahn(&mut page, &out).0);
+        assert!(page.contours && page.cloud);
+    }
+}
+
+#[cfg(test)]
 mod cloud_choice_tests {
     use super::*;
 

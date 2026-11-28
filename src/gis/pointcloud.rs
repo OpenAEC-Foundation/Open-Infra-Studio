@@ -966,6 +966,29 @@ mod tests {
     }
 
     #[test]
+    fn tiles_are_opened_one_at_a_time_after_the_previous_one_streamed() {
+        // A TIN may touch 64 tiles: only one is open at a time.
+        let log = std::cell::RefCell::new(Vec::new());
+        let tiles = [(0, 0), (1000, 0), (2000, 0), (3000, 0)];
+        let missing = one_by_one(
+            &tiles,
+            |x, _| {
+                log.borrow_mut().push(format!("open {x}"));
+                Ok((x != 1000).then_some(x))
+            },
+            |x| {
+                log.borrow_mut().push(format!("stream {x}"));
+                Ok(x != 2000)
+            },
+        )
+        .unwrap();
+        // 1000 is not there; streaming 2000 stopped the pass, so 3000 is
+        // never opened.
+        assert_eq!(missing, 1);
+        assert_eq!(*log.borrow(), ["open 0", "stream 0", "open 1000", "open 2000", "stream 2000"]);
+    }
+
+    #[test]
     fn gather_keeps_every_point_of_the_area() {
         // No cut-off: every point the stream gives ends up in the cloud.
         let opt = Options { classes: Some(vec![2, 6]), ..Options::default() };
