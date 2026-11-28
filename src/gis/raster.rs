@@ -638,6 +638,12 @@ mod tests {
     }
 
     #[test]
+    fn xyz_size_keeps_at_least_one_pixel_per_side() {
+        let site = Site { width: 10.0, height: 2000.0, ..Site::default() };
+        assert_eq!(xyz_size(&site, 25.0), [1, 80]);
+    }
+
+    #[test]
     fn unconfirmed_large_wms_is_refused_before_any_request() {
         // 8000 × 8001 px at 1 m/px: just over the soft limit.
         let site = Site { width: 8000.0, height: 8001.0, ..Site::default() };

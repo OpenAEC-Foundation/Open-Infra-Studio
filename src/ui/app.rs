@@ -683,37 +683,63 @@ mod close_reopen_tests {
 mod raster_size_tests {
     use super::*;
 
+    fn wms_page(resolution: f64) -> RasterPage {
+        let mut page = App::new().raster;
+        page.server = crate::gis::servers::find("pdok-luchtfoto");
+        assert!(page.server.is_some());
+        page.layer = Some(WmsLayer { name: "Actueel_orthoHR".into(), title: "Luchtfoto".into(), crs: vec!["EPSG:28992".into()], bbox: None });
+        page.resolution = resolution;
+        page
+    }
+
+    fn wms_request(site: &Site, resolution: f64) -> RasterRequest {
+        raster_request(&wms_page(resolution), site)
+    }
+
     #[test]
     fn large_raster_needs_confirmation_for_this_area_and_resolution() {
         let site = Site { width: 637.0, height: 677.0, ..Site::default() };
-        let key = raster_size_key(&site, 0.08);
+        let key = wms_request(&site, 0.08);
         let pixels = (637.0 / 0.08) * (677.0 / 0.08);
         assert!(pixels > MAX_TOTAL_PX);
-        assert!(!raster_size_ok(pixels, None, key));
-        assert!(raster_size_ok(pixels, Some(key), key));
+        assert!(!raster_size_ok(pixels, None, &key));
+        assert!(raster_size_ok(pixels, Some(&key), &key));
         // Another resolution or area asks again.
-        assert!(!raster_size_ok(pixels, Some(key), raster_size_key(&site, 0.07)));
+        assert!(!raster_size_ok(pixels, Some(&key), &wms_request(&site, 0.07)));
         let wider = Site { width: 640.0, ..site.clone() };
-        assert!(!raster_size_ok(pixels, Some(key), raster_size_key(&wider, 0.08)));
+        assert!(!raster_size_ok(pixels, Some(&key), &wms_request(&wider, 0.08)));
         // Within the soft limit no confirmation is needed.
-        assert!(raster_size_ok(MAX_TOTAL_PX, None, key));
+        assert!(raster_size_ok(MAX_TOTAL_PX, None, &key));
     }
 
     #[test]
     fn large_raster_confirmation_lapses_and_does_not_come_back() {
-        let site = Site { width: 637.0, height: 677.0, ..Site::default() };
+        let site = Site { crs: "EPSG:25831".into(), origin_e: 650_000.0, origin_n: 5_750_000.0, width: 637.0, height: 677.0, ..Site::default() };
         let pixels = (637.0 / 0.08) * (677.0 / 0.08);
-        let key = raster_size_key(&site, 0.08);
+        let key = wms_request(&site, 0.08);
         let wider = Site { width: 640.0, ..site.clone() };
         let moved = Site { origin_e: site.origin_e + 700.0, ..site.clone() };
-        for other in [raster_size_key(&site, 0.25), raster_size_key(&wider, 0.08), raster_size_key(&moved, 0.08)] {
+        // A UTM-zone correction: same numbers, another place.
+        let other_zone = Site { crs: "EPSG:25832".into(), ..site.clone() };
+        let mut page = wms_page(0.08);
+        page.layer.as_mut().unwrap().name = "Actueel_ortho25".into();
+        let other_layer = raster_request(&page, &site);
+        let mut page = wms_page(0.08);
+        page.server = crate::gis::servers::find("pdok-top10nl-wms");
+        assert!(page.server.is_some());
+        let other_server = raster_request(&page, &site);
+        let others = [
+            wms_request(&site, 0.25), wms_request(&wider, 0.08), wms_request(&moved, 0.08),
+            wms_request(&other_zone, 0.08), other_layer, other_server,
+        ];
+        for other in others {
             assert_ne!(other, key);
-            let mut ok = keep_large_ok(Some(key), Some(key));
-            assert_eq!(ok, Some(key));
-            ok = keep_large_ok(ok, Some(other));
-            assert_eq!(ok, None);
-            ok = keep_large_ok(ok, Some(key));
-            assert!(!raster_size_ok(pixels, ok, key));
+            let mut ok = keep_large_ok(Some(key.clone()), Some(&key));
+            assert_eq!(ok.as_ref(), Some(&key));
+            ok = keep_large_ok(ok, Some(&other));
+            assert_eq!(ok, None, "{other:?}");
+            ok = keep_large_ok(ok, Some(&key));
+            assert!(!raster_size_ok(pixels, ok.as_ref(), &key));
         }
         assert_eq!(keep_large_ok(Some(key), None), None);
     }
