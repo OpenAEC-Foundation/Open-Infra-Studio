@@ -681,6 +681,33 @@ mod raster_size_tests {
         // Within the soft limit no confirmation is needed.
         assert!(raster_size_ok(MAX_TOTAL_PX, None, key));
     }
+
+    #[test]
+    fn large_raster_confirmation_lapses_and_does_not_come_back() {
+        let site = Site { width: 637.0, height: 677.0, ..Site::default() };
+        let pixels = (637.0 / 0.08) * (677.0 / 0.08);
+        let key = raster_size_key(&site, 0.08);
+        let wider = Site { width: 640.0, ..site.clone() };
+        let moved = Site { origin_e: site.origin_e + 700.0, ..site.clone() };
+        for other in [raster_size_key(&site, 0.25), raster_size_key(&wider, 0.08), raster_size_key(&moved, 0.08)] {
+            assert_ne!(other, key);
+            let mut ok = keep_large_ok(Some(key), Some(key));
+            assert_eq!(ok, Some(key));
+            ok = keep_large_ok(ok, Some(other));
+            assert_eq!(ok, None);
+            ok = keep_large_ok(ok, Some(key));
+            assert!(!raster_size_ok(pixels, ok, key));
+        }
+        assert_eq!(keep_large_ok(Some(key), None), None);
+    }
+
+    #[test]
+    fn tile_server_page_shows_the_capped_size() {
+        let site = Site { width: 637.0, height: 677.0, ..Site::default() };
+        assert_eq!(raster_page_px(&site, 0.08, true), [3854.0, 4096.0]);
+        let [w, h] = raster_page_px(&site, 0.08, false);
+        assert!(w * h > MAX_TOTAL_PX);
+    }
 }
 
 #[cfg(test)]
