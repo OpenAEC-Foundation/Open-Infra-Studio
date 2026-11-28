@@ -554,14 +554,19 @@ fn below_min_zoom(server: &MapServer, z: i32) -> Result<(), String> {
     }
 }
 
+/// The image a tile import makes: at most 4096 px on the long side.
+pub fn xyz_size(site: &Site, resolution: f64) -> [u32; 2] {
+    let res = resolution.max(site.width.max(site.height) / 4096.0);
+    [(site.width / res).round() as u32, (site.height / res).round() as u32]
+}
+
 pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let bbox = site.bbox();
     if super::arcgis::is_tile_cache(&server.url) {
         let (canvas, crs, src_bbox) = super::arcgis::fetch(site, &server.url, opt.resolution, MAX_TILES, progress)?;
         progress(format!("Herprojecteren naar {}…", site.crs));
-        let res = opt.resolution.max(site.width.max(site.height) / 4096.0);
-        let (w, h) = ((site.width / res).round() as u32, (site.height / res).round() as u32);
+        let [w, h] = xyz_size(site, opt.resolution);
         let img = warp(&canvas, &crs, src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
         let path = out_dir.join(format!("{}_{}.png", slug(&server.id), stamp()));
         save(&img, &path, false)?;
@@ -609,8 +614,7 @@ pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path
         ORIGIN - y0 as f64 * size,
     ];
     progress(format!("Herprojecteren naar {}…", site.crs));
-    let res = opt.resolution.max(site.width.max(site.height) / 4096.0);
-    let (w, h) = ((site.width / res).round() as u32, (site.height / res).round() as u32);
+    let [w, h] = xyz_size(site, opt.resolution);
     let img = warp(&canvas, "EPSG:3857", src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
     let path = out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp()));
     save(&img, &path, false)?;

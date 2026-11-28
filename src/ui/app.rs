@@ -151,19 +151,36 @@ struct RasterPage {
     preview_job: Option<Job<Preview>>,
     run: Option<Job<String>>,
     /// Area and resolution for which the user confirmed a very large image.
-    large_ok: Option<[f64; 3]>,
+    large_ok: Option<[f64; 5]>,
 }
 
-/// What a confirmation for a very large image applies to: the area and the
-/// resolution. Changing either asks again.
-fn raster_size_key(site: &Site, resolution: f64) -> [f64; 3] {
-    [site.width, site.height, resolution]
+/// What a confirmation for a very large image applies to: the bounds of the
+/// area and the resolution.
+fn raster_size_key(site: &Site, resolution: f64) -> [f64; 5] {
+    let [w, s, e, n] = site.bbox();
+    [w, s, e, n, resolution]
+}
+
+/// The confirmation lapses as soon as the area or resolution differs, and a
+/// return to the old values does not bring it back. Checked every frame.
+fn keep_large_ok(large_ok: Option<[f64; 5]>, key: Option<[f64; 5]>) -> Option<[f64; 5]> {
+    large_ok.filter(|ok| Some(*ok) == key)
 }
 
 /// The raster import may start: within the soft limit, or confirmed for
 /// exactly this area and resolution.
-fn raster_size_ok(pixels: f64, large_ok: Option<[f64; 3]>, key: [f64; 3]) -> bool {
+fn raster_size_ok(pixels: f64, large_ok: Option<[f64; 5]>, key: [f64; 5]) -> bool {
     pixels <= MAX_TOTAL_PX || large_ok == Some(key)
+}
+
+/// The image size the import makes. A tile server is capped at 4096 px on
+/// the long side, so it never needs a confirmation.
+fn raster_page_px(site: &Site, resolution: f64, xyz: bool) -> [f64; 2] {
+    if xyz {
+        raster::xyz_size(site, resolution).map(f64::from)
+    } else {
+        [site.width / resolution, site.height / resolution]
+    }
 }
 
 struct WfsPage {
@@ -1443,7 +1460,8 @@ impl App {
                     });
                     ui.end_row();
                     ui.label("Pixels");
-                    let (w, h) = (site.width / self.raster.resolution, site.height / self.raster.resolution);
+                    let xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
+                    let [w, h] = raster_page_px(&site, self.raster.resolution, xyz);
                     let key = raster_size_key(&site, self.raster.resolution);
                     let large = w * h > MAX_TOTAL_PX;
                     too_big = !raster_size_ok(w * h, self.raster.large_ok, key);
@@ -1813,11 +1831,11 @@ impl App {
 
     fn raster_actions(&mut self, ui: &mut egui::Ui) {
         let Some(site) = bridge::site() else { return };
-        let key = raster_size_key(&site, self.raster.resolution);
-        let pixels = (site.width / self.raster.resolution) * (site.height / self.raster.resolution);
-        let too_big = !raster_size_ok(pixels, self.raster.large_ok, key);
-        let confirmed_large = pixels > MAX_TOTAL_PX && self.raster.large_ok == Some(key);
         let is_xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
+        let key = raster_size_key(&site, self.raster.resolution);
+        let [w, h] = raster_page_px(&site, self.raster.resolution, is_xyz);
+        let too_big = !raster_size_ok(w * h, self.raster.large_ok, key);
+        let confirmed_large = w * h > MAX_TOTAL_PX && self.raster.large_ok == Some(key);
         let ready = self.raster.server.is_some() && (is_xyz || self.raster.layer.is_some());
         button_bar(ui, |ui| {
             if ui.add_enabled(ready && !too_big && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
@@ -3206,6 +3224,8 @@ fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
 
 impl App {
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
+        let key = bridge::site().map(|site| raster_size_key(&site, self.raster.resolution));
+        self.raster.large_ok = keep_large_ok(self.raster.large_ok, key);
         egui::Panel::left("nav").exact_size(196.0).resizable(false).show(ui, |ui| {
             ui.add_space(8.0);
             let civil = super::product() == Product::Civiel;
