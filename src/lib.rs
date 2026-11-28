@@ -479,7 +479,7 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str) {
         let result = match verb.as_str() {
             "GIS_SPOT_HEIGHTS" => hoogte::spot_heights(&site, &opt, &progress),
             "GIS_CONTOURS" => hoogte::contour_lines(&site, &opt, &progress),
-            _ => hoogte::point_cloud(&site, &opt, &progress),
+            _ => hoogte::point_cloud(&site, &opt, None, &progress),
         };
         match result {
             Ok(m) => bridge::info(&m),

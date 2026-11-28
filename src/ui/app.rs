@@ -176,10 +176,11 @@ fn raster_request(page: &RasterPage, site: &Site) -> RasterRequest {
     }
 }
 
-/// The confirmation lapses as soon as the request differs in anything, and a
-/// return to the old values does not bring it back. Checked every frame.
-fn keep_large_ok(large_ok: Option<RasterRequest>, now: Option<&RasterRequest>) -> Option<RasterRequest> {
-    large_ok.filter(|ok| Some(ok) == now)
+/// A confirmation (of a very large raster, of all points of a point cloud)
+/// lapses as soon as the request differs in anything, and a return to the
+/// old values does not bring it back. Checked every frame.
+fn keep_confirmed<T: PartialEq>(confirmed: Option<T>, now: Option<&T>) -> Option<T> {
+    confirmed.filter(|ok| Some(ok) == now)
 }
 
 /// The raster import may start: within the soft limit, or confirmed for
@@ -249,9 +250,9 @@ struct AhnPage {
     /// The AHN octree index being read, and the last one read, for the
     /// point count before an import.
     index: Option<(CloudArea, Job<Vec<pointcloud::TileLevels>>)>,
-    counted: Option<(CloudArea, Result<Vec<pointcloud::TileLevels>, String>)>,
-    /// Area, edition and spacing for which the user confirmed all points.
-    all_points_ok: Option<CloudChoice>,
+    counted: Option<CloudCount>,
+    /// The request for which the user confirmed all points.
+    all_points_ok: Option<CloudRequest>,
 }
 
 impl Default for AhnPage {
@@ -260,16 +261,49 @@ impl Default for AhnPage {
     }
 }
 
-/// The RD box and edition an AHN index count belongs to.
-type CloudArea = ([f64; 4], Edition);
-/// What a confirmation of all points applies to: area, edition and spacing.
-type CloudChoice = ([f64; 4], Edition, f64);
+/// Everything that decides an AHN point cloud import: the whole project
+/// location (CRS, origin, size) and the point cloud options. A confirmation
+/// of all points holds for exactly one of these.
+#[derive(Clone, Debug, PartialEq)]
+struct CloudRequest {
+    site: Site,
+    cloud: pointcloud::Options,
+}
+
+fn cloud_request(site: &Site, opt: &pointcloud::Options) -> CloudRequest {
+    // The confirmation is the answer, not part of the question.
+    CloudRequest { site: site.clone(), cloud: pointcloud::Options { all_points: false, ..opt.clone() } }
+}
 
 /// The import keeps every point at the chosen spacing only when the user
-/// confirmed exactly this area, edition and spacing; otherwise a cloud over
-/// the limit comes in coarser.
-fn cloud_all_points(confirmed: Option<CloudChoice>, now: Option<CloudChoice>) -> bool {
-    now.is_some() && confirmed == now
+/// confirmed exactly this request; otherwise a cloud over the limit comes
+/// in coarser.
+fn cloud_all_points(confirmed: Option<&CloudRequest>, now: &CloudRequest) -> bool {
+    confirmed == Some(now)
+}
+
+/// What an AHN index count depends on: the location and the edition.
+type CloudArea = (Site, Edition);
+/// An index count, or why it failed, for one area.
+type CloudCount = (CloudArea, Result<Vec<pointcloud::TileLevels>, String>);
+
+fn cloud_area(r: &CloudRequest) -> CloudArea {
+    (r.site.clone(), r.cloud.edition)
+}
+
+/// The count read for this area; `None` while it is not (yet) read.
+fn cloud_count<'a>(counted: Option<&'a CloudCount>, now: &CloudArea) -> Option<&'a Result<Vec<pointcloud::TileLevels>, String>> {
+    counted.filter(|c| &c.0 == now).map(|c| &c.1)
+}
+
+/// Why a point cloud import cannot start yet: the user first sees the count
+/// and, above the limit, the choice. `None` when it can.
+fn cloud_import_wait(count: Option<&Result<Vec<pointcloud::TileLevels>, String>>) -> Option<&'static str> {
+    match count {
+        None => Some(tr("Wacht tot de AHN-index gelezen is.", "Wait until the AHN index is read.")),
+        Some(Err(_)) => Some(tr("De AHN-index kon niet worden gelezen; probeer het opnieuw.", "The AHN index could not be read. Try again.")),
+        Some(Ok(_)) => None,
+    }
 }
 
 #[cfg(test)]
@@ -833,14 +867,14 @@ mod raster_size_tests {
         ];
         for other in others {
             assert_ne!(other, key);
-            let mut ok = keep_large_ok(Some(key.clone()), Some(&key));
+            let mut ok = keep_confirmed(Some(key.clone()), Some(&key));
             assert_eq!(ok.as_ref(), Some(&key));
-            ok = keep_large_ok(ok, Some(&other));
+            ok = keep_confirmed(ok, Some(&other));
             assert_eq!(ok, None, "{other:?}");
-            ok = keep_large_ok(ok, Some(&key));
+            ok = keep_confirmed(ok, Some(&key));
             assert!(!raster_size_ok(pixels, ok.as_ref(), &key));
         }
-        assert_eq!(keep_large_ok(Some(key), None), None);
+        assert_eq!(keep_confirmed(Some(key), None), None);
     }
 
     #[test]
@@ -2499,32 +2533,37 @@ impl App {
     /// The point count of the import, from the AHN octree index (read in
     /// the background, no points), with the choice above the limit.
     fn cloud_estimate(&mut self, ui: &mut egui::Ui, site: &Site, opt: &pointcloud::Options) {
-        let rd = basisdata::rd_bbox(site).ok();
-        let area = rd.map(|b| (b, opt.edition));
-        if self.ahn.cloud && area.is_some() && self.ahn.index.is_none() && self.ahn.counted.as_ref().map(|c| Some(c.0)) != Some(area) {
-            let (b, edition) = area.unwrap();
-            self.ahn.index = Some(((b, edition), Job::spawn(tr("AHN-index lezen…", "Reading the AHN index…"), move |p| pointcloud::tile_levels(b, edition, p))));
+        let request = cloud_request(site, opt);
+        let area = cloud_area(&request);
+        if self.ahn.cloud && self.ahn.index.is_none() && cloud_count(self.ahn.counted.as_ref(), &area).is_none() {
+            let (s, edition) = area.clone();
+            self.ahn.index = Some((area.clone(), Job::spawn(tr("AHN-index lezen…", "Reading the AHN index…"), move |p| pointcloud::tile_levels(basisdata::rd_bbox(&s)?, edition, p))));
         }
-        let tiles = match &self.ahn.counted {
-            Some((a, Ok(t))) if Some(*a) == area => Some(t),
-            _ => None,
-        };
-        let Some(tiles) = tiles else {
-            let estimate = site.width * site.height * (1.0 / (opt.spacing * opt.spacing)).min(20.0);
-            let reading = if self.ahn.index.is_some() { tr(" AHN-index lezen…", " Reading the AHN index…") } else { "" };
-            ui.label(RichText::new(tr_format!("Ongeveer {:.1} miljoen punten voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.{}", "About {:.1} million points for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.{}", estimate / 1e6, site.width, site.height, reading)).small().weak());
-            return;
+        let tiles = match cloud_count(self.ahn.counted.as_ref(), &area) {
+            Some(Ok(t)) => t,
+            Some(Err(e)) => {
+                ui.colored_label(ERR_RED, tr_format!("AHN-index niet gelezen: {}", "AHN index not read: {}", e));
+                if ui.button(tr("Opnieuw lezen", "Read again")).clicked() {
+                    self.ahn.counted = None;
+                }
+                return;
+            }
+            None => {
+                let reading = if self.ahn.cloud { tr(" AHN-index lezen…", " Reading the AHN index…") } else { "" };
+                let estimate = site.width * site.height * (1.0 / (opt.spacing * opt.spacing)).min(20.0);
+                ui.label(RichText::new(tr_format!("Ongeveer {:.1} miljoen punten voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.{}", "About {:.1} million points for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.{}", estimate / 1e6, site.width, site.height, reading)).small().weak());
+                return;
+            }
         };
         let plan = pointcloud::plan(tiles, opt.spacing, pointcloud::POINT_LIMIT, false);
         if plan.requested_points <= pointcloud::POINT_LIMIT {
             ui.label(RichText::new(tr_format!("Ten hoogste {} miljoen punten (AHN-index, alle klassen) voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.", "At most {} million points (AHN index, all classes) for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.", hoogte::millions(plan.requested_points), site.width, site.height)).small().weak());
             return;
         }
-        let choice = rd.map(|b| (b, opt.edition, opt.spacing));
         ui.colored_label(WARN, tr_format!("Zeer groot aantal punten ({} miljoen). Dit kan veel werkgeheugen kosten.", "Very large number of points ({} million). This can use a lot of memory.", hoogte::millions(plan.requested_points)));
-        let mut on = cloud_all_points(self.ahn.all_points_ok, choice);
+        let mut on = cloud_all_points(self.ahn.all_points_ok.as_ref(), &request);
         if ui.checkbox(&mut on, tr("Toch alle punten importeren", "Import all points anyway")).changed() {
-            self.ahn.all_points_ok = if on { choice } else { None };
+            self.ahn.all_points_ok = on.then_some(request);
         }
         if !on {
             ui.label(RichText::new(tr_format!("Zonder vinkje komt het hele gebied binnen met {} m puntafstand (ten hoogste {} miljoen punten).", "Without the tick the whole area comes in at {} m point spacing (at most {} million points).", hoogte::decimal(plan.spacing), hoogte::millions(plan.points))).small().weak());
@@ -2537,15 +2576,23 @@ impl App {
         let any = self.ahn.spots || self.ahn.contours || self.ahn.cloud;
         let settings = hoogte::settings();
         let missing_classes = self.ahn.cloud && !settings.cloud.has_selected_classes();
+        let request = cloud_request(&site, &settings.cloud);
+        let count = cloud_count(self.ahn.counted.as_ref(), &cloud_area(&request));
+        let wait = if self.ahn.cloud { cloud_import_wait(count) } else { None };
+        let index = match count {
+            Some(Ok(t)) => Some(t.clone()),
+            _ => None,
+        };
         button_bar(ui, |ui| {
-            let import = ui.add_enabled(any && !busy && !missing_classes, primary_button(tr("OK en importeren", "OK and import")));
+            let import = ui.add_enabled(any && !busy && !missing_classes && wait.is_none(), primary_button(tr("OK en importeren", "OK and import")));
             if missing_classes {
                 import.clone().on_disabled_hover_text(tr("Kies ten minste één puntenwolkklasse.", "Select at least one point cloud class."));
+            } else if let Some(why) = wait {
+                import.clone().on_disabled_hover_text(why);
             }
             if import.clicked() {
                 let (s, mut opt, spots, contours, cloud) = (site.clone(), settings.clone(), self.ahn.spots, self.ahn.contours, self.ahn.cloud);
-                let choice = basisdata::rd_bbox(&site).ok().map(|b| (b, opt.cloud.edition, opt.cloud.spacing));
-                opt.cloud.all_points = cloud_all_points(self.ahn.all_points_ok, choice);
+                opt.cloud.all_points = cloud_all_points(self.ahn.all_points_ok.as_ref(), &request);
                 self.ahn.run = Some(Job::spawn("AHN…", move |p| {
                     let mut done = Vec::new();
                     if contours {
@@ -2555,7 +2602,7 @@ impl App {
                         done.push(hoogte::spot_heights(&s, &opt, p)?);
                     }
                     if cloud {
-                        done.push(hoogte::point_cloud(&s, &opt, p)?);
+                        done.push(hoogte::point_cloud(&s, &opt, index.as_deref(), p)?);
                     }
                     Ok(done.join(" "))
                 }));
@@ -3393,7 +3440,10 @@ impl App {
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
         let now = bridge::site().map(|site| raster_request(&self.raster, &site));
         let large_ok = self.raster.large_ok.take();
-        self.raster.large_ok = keep_large_ok(large_ok, now.as_ref());
+        self.raster.large_ok = keep_confirmed(large_ok, now.as_ref());
+        let cloud_now = bridge::site().map(|site| cloud_request(&site, &hoogte::settings().cloud));
+        let all_points_ok = self.ahn.all_points_ok.take();
+        self.ahn.all_points_ok = keep_confirmed(all_points_ok, cloud_now.as_ref());
         egui::Panel::left("nav").exact_size(196.0).resizable(false).show(ui, |ui| {
             ui.add_space(8.0);
             let civil = super::product() == Product::Civiel;

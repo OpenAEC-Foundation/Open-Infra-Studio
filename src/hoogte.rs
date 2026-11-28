@@ -560,14 +560,16 @@ fn nice_step(v: f64) -> f64 {
 
 // ── Point cloud ─────────────────────────────────────────────────────────────
 
-pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, String> {
+/// `index`: the AHN index count of this site and edition when the window
+/// already read it (and showed the choice); `None` reads it here.
+pub fn point_cloud(site: &Site, opt: &AhnOptions, index: Option<&[pointcloud::TileLevels]>, progress: &dyn Fn(String)) -> Result<String, String> {
     let f = target_factor()?;
     if !crs::in_netherlands(site.lon, site.lat) {
         return Err(tr("de AHN-puntenwolk is alleen beschikbaar in Nederland", "the AHN point cloud is only available in the Netherlands").into());
     }
     let b = rd_bbox(site)?;
     let c = &opt.cloud;
-    let cloud = pointcloud::fetch(b, c, progress)?;
+    let cloud = pointcloud::fetch(b, c, index, progress)?;
     progress(format!("{} punten omzetten…", cloud.xyz.len()));
     let to = rd_to_drawing(site, f)?;
     let colours = pointcloud::colours(&cloud, c.colouring);
@@ -583,9 +585,9 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     }
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let file = dir.join(format!("{}_{:.0}_{:.0}_{:.0}x{:.0}.rcs", c.edition.short().to_lowercase(), b[0], b[1], b[2] - b[0], b[3] - b[1]));
+    let stem = format!("{}_{:.0}_{:.0}_{:.0}x{:.0}", c.edition.short().to_lowercase(), b[0], b[1], b[2] - b[0], b[3] - b[1]);
     progress(format!("Puntenwolk schrijven ({:.0} MB)…", xyz.len() as f64 * 20.0 / 1e6));
-    pointcloud::write_rcs(&file, &xyz, &cols, &inten)?;
+    let file = pointcloud::write_rcs(&dir, &stem, &xyz, &cols, &inten)?;
     let path = file.to_string_lossy().into_owned();
     bridge::attach_imported_cloud(&path, &emit::layer_name("GIS", &format!("{} puntenwolk", c.edition.short())))?;
     bridge::note_source(&format!("{} puntenwolk (Het Waterschapshuis, CC0)", c.edition.short()));

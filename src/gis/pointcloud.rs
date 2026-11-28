@@ -75,7 +75,7 @@ impl Colouring {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     pub edition: Edition,
     /// Point spacing to aim for (m): the COPC level of detail.
@@ -410,13 +410,21 @@ const AHN_MAX_TILES: usize = 16;
 
 /// Points of the AHN point cloud inside an RD box: always the whole box, at
 /// the spacing asked for, or coarser to stay under [`POINT_LIMIT`] unless
-/// `all_points` is set.
-pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result<Cloud, String> {
+/// `all_points` is set. `index` is the [`tile_levels`] of this box and
+/// edition when the caller already read it (and showed it); else it is read.
+pub fn fetch(bbox: [f64; 4], opt: &Options, index: Option<&[TileLevels]>, progress: &dyn Fn(String)) -> Result<Cloud, String> {
     if !opt.has_selected_classes() {
         return Err(crate::lang::tr("Kies ten minste één puntenwolkklasse.", "Select at least one point cloud class.").into());
     }
-    let tiles = tile_levels(bbox, opt.edition, progress)?;
-    let p = plan(&tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
+    let read;
+    let tiles = match index {
+        Some(t) => t,
+        None => {
+            read = tile_levels(bbox, opt.edition, progress)?;
+            &read
+        }
+    };
+    let p = plan(tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
     let mut cloud = gather(opt, |visit| stream_ahn(bbox, opt.edition, p.spacing, AHN_MAX_TILES, progress, visit))?;
     cloud.spacing = p.spacing;
     Ok(cloud)
@@ -634,7 +642,10 @@ const HEADER: usize = 0x200;
 /// Write points (drawing coordinates, already scaled) as an indexed scan
 /// ("ADOCT" version 3), the layout Open CAD Studio's point cloud reader
 /// takes: one node per 200 m cube, every record carrying its own position.
-pub fn write_rcs(path: &Path, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: &[u16]) -> Result<(), String> {
+/// Always a new file in `dir`: `{stem}.rcs`, else `{stem}_2.rcs` and on. An
+/// existing scan is never replaced, since a drawing that attached it keeps
+/// reading that path. Returns the path written.
+pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: &[u16]) -> Result<std::path::PathBuf, String> {
     if xyz.is_empty() {
         return Err("geen punten".into());
     }
@@ -722,11 +733,30 @@ pub fn write_rcs(path: &Path, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: 
     entry(&mut header, 0x12D, 1, data_at, data.len() as u64);
     entry(&mut header, 0x12D + 24, 2, dir_at, directory.len() as u64);
 
-    let mut f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (mut f, path) = new_file(dir, stem, "rcs")?;
     for part in [&header, &data, &directory] {
-        f.write_all(part).map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Err(e) = f.write_all(part) {
+            // Only the file just created here goes; nothing else is touched.
+            drop(f);
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("{}: {e}", path.display()));
+        }
     }
-    Ok(())
+    Ok(path)
+}
+
+/// Create a file that did not exist: `{stem}.{ext}`, else `{stem}_2.{ext}`
+/// and on. `create_new` makes the check and the creation one step.
+fn new_file(dir: &Path, stem: &str, ext: &str) -> Result<(std::fs::File, std::path::PathBuf), String> {
+    for n in 1..10_000 {
+        let path = if n == 1 { dir.join(format!("{stem}.{ext}")) } else { dir.join(format!("{stem}_{n}.{ext}")) };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(f) => return Ok((f, path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Err(format!("{}: {}", dir.join(format!("{stem}.{ext}")).display(), crate::lang::tr("geen vrije bestandsnaam", "no free file name")))
 }
 
 /// A stable "{…}" identifier for the scan from its size and position.
@@ -748,7 +778,7 @@ fn empty_class_selection_stays_empty_until_a_class_is_selected() {
     opt.classes.as_mut().unwrap().clear();
     assert!(!opt.has_selected_classes());
     assert!(!opt.keeps_class(2) && !opt.keeps_class(6));
-    let result = fetch([104000.0, 425000.0, 105000.0, 426000.0], &opt, &|_| {
+    let result = fetch([104000.0, 425000.0, 105000.0, 426000.0], &opt, None, &|_| {
         panic!("an empty class selection started a fetch");
     });
     assert_eq!(
@@ -996,7 +1026,7 @@ mod tests {
     #[ignore]
     fn reads_ahn5_copc() {
         let opt = Options { spacing: 1.0, ..Options::default() };
-        let c = fetch([104880.0, 425300.0, 104920.0, 425340.0], &opt, &|m| println!("{m}")).unwrap();
+        let c = fetch([104880.0, 425300.0, 104920.0, 425340.0], &opt, None, &|m| println!("{m}")).unwrap();
         let mut classes: HashMap<u8, usize> = HashMap::new();
         for k in &c.class {
             *classes.entry(*k).or_default() += 1;
