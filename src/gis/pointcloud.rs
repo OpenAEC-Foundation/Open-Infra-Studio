@@ -237,11 +237,48 @@ pub struct Pass {
 
 /// Stream the AHN points inside an RD box, tile by tile, at a COPC level of
 /// detail of `spacing` m (0 = full resolution). Only the octree nodes that
-/// touch the box are downloaded. `visit` returns false to stop.
+/// touch the box are downloaded. Each tile is opened only after the one
+/// before it is streamed and dropped. `visit` returns false to stop.
 pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
+    let tiles = ahn_tiles(bbox, max_tiles)?;
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (tiles, missing) = open_ahn(bbox, edition, max_tiles, &fetched, progress)?;
-    stream_open(tiles, missing, bbox, edition, spacing, &fetched, progress, visit)
+    let n = tiles.len();
+    let mut pass = Pass::default();
+    // The place of the tile being opened or streamed, for the progress line.
+    let k = std::cell::Cell::new(0);
+    let missing = one_by_one(
+        &tiles,
+        |tx, ty| {
+            k.set(k.get() + 1);
+            progress(format!("{} tegel {}/{} ({}_{})…", edition.short(), k.get(), n, tx, ty));
+            open_tile(edition, tx, ty, &fetched).map(|t| t.map(|(copc, fallback)| OpenTile { copc, fallback }))
+        },
+        |tile| {
+            stream_tile(tile, (k.get() - 1, n), bbox, edition, spacing, &fetched, progress, visit, &mut pass)?;
+            Ok(!pass.stopped)
+        },
+    )?;
+    pass.missing_tiles = missing;
+    pass.bytes = fetched.load(std::sync::atomic::Ordering::Relaxed);
+    Ok(pass)
+}
+
+/// Open and stream tiles one at a time: a tile is opened only after the one
+/// before it was streamed (and dropped). `open` gives `None` for a tile
+/// that is not there; `stream` returns false to stop. Returns the tiles not
+/// there.
+fn one_by_one<T>(tiles: &[(i64, i64)], mut open: impl FnMut(i64, i64) -> Result<Option<T>, String>, mut stream: impl FnMut(T) -> Result<bool, String>) -> Result<usize, String> {
+    let mut missing = 0;
+    for (tx, ty) in tiles {
+        let Some(tile) = open(*tx, *ty)? else {
+            missing += 1;
+            continue;
+        };
+        if !stream(tile)? {
+            break;
+        }
+    }
+    Ok(missing)
 }
 
 /// One AHN tile, opened: its header and octree index are read.
@@ -251,8 +288,9 @@ struct OpenTile {
     fallback: bool,
 }
 
-/// Open the AHN tiles of a box, each once. A tile that is not there is
-/// counted as missing; nothing opens it later.
+/// Open the AHN tiles of a box, each once, all before streaming: the import
+/// needs their count first. A tile that is not there is counted as missing;
+/// nothing opens it later.
 fn open_ahn(bbox: [f64; 4], edition: Edition, max_tiles: usize, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String)) -> Result<(Vec<OpenTile>, usize), String> {
     let tiles = ahn_tiles(bbox, max_tiles)?;
     let mut open = Vec::new();
@@ -272,48 +310,56 @@ fn open_ahn(bbox: [f64; 4], edition: Edition, max_tiles: usize, fetched: &Arc<st
 #[allow(clippy::too_many_arguments)]
 fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], edition: Edition, spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
     let n = tiles.len();
-    let mut pass = Pass { tiles: n, missing_tiles: missing, ..Pass::default() };
-    let lod = || if spacing > 0.0 { LodSelection::Resolution(spacing.max(0.05)) } else { LodSelection::All };
-    for (k, mut tile) in tiles.into_iter().enumerate() {
+    let mut pass = Pass { missing_tiles: missing, ..Pass::default() };
+    for (k, tile) in tiles.into_iter().enumerate() {
         progress(format!("{} tegel {}/{}…", edition.short(), k + 1, n));
-        if tile.fallback {
-            pass.fallback_tiles += 1;
-        }
-        let points = tile.copc.points(lod(), BoundsSelection::Within(ahn_bounds(bbox))).map_err(|e| format!("{}: {e}", edition.short()))?;
-        // The COPC reader panics on a broken read; keep that inside this tile.
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            for p in points {
-                let p = p.map_err(|e| e.to_string())?;
-                pass.read += 1;
-                let s = Sample { xyz: [p.x, p.y, p.z], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
-                if !visit(&s) {
-                    pass.stopped = true;
-                    break;
-                }
-                if pass.read.is_multiple_of(250_000) {
-                    progress(format!(
-                        "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…",
-                        edition.short(),
-                        k + 1,
-                        n,
-                        pass.read,
-                        fetched.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6
-                    ));
-                }
-            }
-            Ok::<(), String>(())
-        }));
-        match result {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(format!("{}: {}: {e}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen", "the point cloud could not be read"))),
-            Err(_) => return Err(format!("{}: {}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen (netwerk?)", "the point cloud could not be read (network?)"))),
-        }
+        stream_tile(tile, (k, n), bbox, edition, spacing, fetched, progress, visit, &mut pass)?;
         if pass.stopped {
             break;
         }
     }
     pass.bytes = fetched.load(std::sync::atomic::Ordering::Relaxed);
     Ok(pass)
+}
+
+/// Stream the points of one opened tile into `pass` (`at`: its place among
+/// the tiles, for the progress line). The tile is dropped afterwards.
+#[allow(clippy::too_many_arguments)]
+fn stream_tile(mut tile: OpenTile, at: (usize, usize), bbox: [f64; 4], edition: Edition, spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool, pass: &mut Pass) -> Result<(), String> {
+    pass.tiles += 1;
+    if tile.fallback {
+        pass.fallback_tiles += 1;
+    }
+    let lod = if spacing > 0.0 { LodSelection::Resolution(spacing.max(0.05)) } else { LodSelection::All };
+    let points = tile.copc.points(lod, BoundsSelection::Within(ahn_bounds(bbox))).map_err(|e| format!("{}: {e}", edition.short()))?;
+    // The COPC reader panics on a broken read; keep that inside this tile.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        for p in points {
+            let p = p.map_err(|e| e.to_string())?;
+            pass.read += 1;
+            let s = Sample { xyz: [p.x, p.y, p.z], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
+            if !visit(&s) {
+                pass.stopped = true;
+                break;
+            }
+            if pass.read.is_multiple_of(250_000) {
+                progress(format!(
+                    "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…",
+                    edition.short(),
+                    at.0 + 1,
+                    at.1,
+                    pass.read,
+                    fetched.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6
+                ));
+            }
+        }
+        Ok::<(), String>(())
+    }));
+    match result {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(format!("{}: {}: {e}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen", "the point cloud could not be read"))),
+        Err(_) => Err(format!("{}: {}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen (netwerk?)", "the point cloud could not be read (network?)"))),
+    }
 }
 
 /// The 1 km tiles of an AHN box, at most `max_tiles`.

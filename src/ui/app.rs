@@ -246,7 +246,7 @@ struct AhnPage {
     cloud: bool,
     preview: Option<AhnPreview>,
     test: Option<Job<AhnPreview>>,
-    run: Option<Job<String>>,
+    run: Option<Job<AhnOutcome>>,
     /// The AHN octree index being read, and the last one read, for the
     /// point count before an import.
     index: Option<(CloudArea, Job<pointcloud::AhnIndex>)>,
@@ -259,6 +259,77 @@ impl Default for AhnPage {
     fn default() -> Self {
         Self { spots: false, contours: true, cloud: false, preview: None, test: None, run: None, index: None, counted: None, all_points_ok: None }
     }
+}
+
+/// One part of the combined AHN import, in the order the import places them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AhnPart {
+    Contours,
+    Spots,
+    Cloud,
+}
+
+impl AhnPart {
+    fn label(self) -> &'static str {
+        match self {
+            AhnPart::Contours => tr("Hoogtelijnen", "Contours"),
+            AhnPart::Spots => tr("Hoogtepunten", "Spot heights"),
+            AhnPart::Cloud => tr("Puntenwolk", "Point cloud"),
+        }
+    }
+
+    /// As the object of "importeren".
+    fn object(self) -> &'static str {
+        match self {
+            AhnPart::Contours => tr("de hoogtelijnen", "the contours"),
+            AhnPart::Spots => tr("de hoogtepunten", "the spot heights"),
+            AhnPart::Cloud => tr("de puntenwolk", "the point cloud"),
+        }
+    }
+}
+
+/// What each part of one AHN import did.
+type AhnOutcome = Vec<(AhnPart, Result<String, String>)>;
+
+/// The ticked parts of the AHN page.
+fn ahn_parts(page: &AhnPage) -> Vec<AhnPart> {
+    [(page.contours, AhnPart::Contours), (page.spots, AhnPart::Spots), (page.cloud, AhnPart::Cloud)].into_iter().filter(|(on, _)| *on).map(|(_, p)| p).collect()
+}
+
+/// Run every part on its own: one failing does not keep the others back.
+fn run_ahn_parts(parts: &[AhnPart], run: &mut dyn FnMut(AhnPart) -> Result<String, String>) -> AhnOutcome {
+    parts.iter().map(|&p| (p, run(p))).collect()
+}
+
+/// The message for an AHN import, and whether all of it was placed. When
+/// some parts were placed and others failed, the placed ones are unticked,
+/// so that clicking again repeats only the failed parts and nothing is
+/// placed twice.
+fn settle_ahn(page: &mut AhnPage, outcome: &AhnOutcome) -> (bool, String) {
+    let failed: Vec<AhnPart> = outcome.iter().filter(|o| o.1.is_err()).map(|o| o.0).collect();
+    if failed.is_empty() {
+        return (true, outcome.iter().filter_map(|o| o.1.as_ref().ok().cloned()).collect::<Vec<_>>().join(" "));
+    }
+    let partial = failed.len() < outcome.len();
+    let mut lines = Vec::new();
+    for (part, result) in outcome {
+        match result {
+            Ok(m) => {
+                lines.push(tr_format!("{} geplaatst: {}", "{} placed: {}", part.label(), m));
+                match part {
+                    AhnPart::Contours => page.contours = false,
+                    AhnPart::Spots => page.spots = false,
+                    AhnPart::Cloud => page.cloud = false,
+                }
+            }
+            Err(e) => lines.push(tr_format!("{} mislukt: {}", "{} failed: {}", part.label(), e)),
+        }
+    }
+    if partial {
+        let what = failed.iter().map(|p| p.object()).collect::<Vec<_>>().join(tr(" en ", " and "));
+        lines.push(tr_format!("Klik opnieuw op OK en importeren om alleen {} te importeren.", "Click OK and import again to import only {}.", what));
+    }
+    (false, lines.join(" "))
 }
 
 /// Everything that decides an AHN point cloud import: the whole project
@@ -2446,7 +2517,10 @@ impl App {
             // Count again after every import: the tiles may have changed.
             self.ahn.counted = None;
             match r {
-                Ok(m) => self.ok(m),
+                Ok(outcome) => match settle_ahn(&mut self.ahn, &outcome) {
+                    (true, m) => self.ok(m),
+                    (false, m) => self.err(m),
+                },
                 Err(e) => self.err(e),
             }
         }
@@ -2644,20 +2718,14 @@ impl App {
                 import.clone().on_disabled_hover_text(why);
             }
             if import.clicked() {
-                let (s, mut opt, spots, contours, cloud) = (site.clone(), settings.clone(), self.ahn.spots, self.ahn.contours, self.ahn.cloud);
+                let (s, mut opt, parts) = (site.clone(), settings.clone(), ahn_parts(&self.ahn));
                 opt.cloud.all_points = cloud_all_points(self.ahn.all_points_ok.as_ref(), &request);
                 self.ahn.run = Some(Job::spawn("AHN…", move |p| {
-                    let mut done = Vec::new();
-                    if contours {
-                        done.push(hoogte::contour_lines(&s, &opt, p)?);
-                    }
-                    if spots {
-                        done.push(hoogte::spot_heights(&s, &opt, p)?);
-                    }
-                    if cloud {
-                        done.push(hoogte::point_cloud(&s, &opt, p)?);
-                    }
-                    Ok(done.join(" "))
+                    Ok(run_ahn_parts(&parts, &mut |part| match part {
+                        AhnPart::Contours => hoogte::contour_lines(&s, &opt, p),
+                        AhnPart::Spots => hoogte::spot_heights(&s, &opt, p),
+                        AhnPart::Cloud => hoogte::point_cloud(&s, &opt, p),
+                    }))
                 }));
             }
             if ui.add_enabled(!busy, egui::Button::new(tr("Test — hoogtelijnen op de kaart", "Test — contours on map"))).clicked() {
