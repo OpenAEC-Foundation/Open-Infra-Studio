@@ -29,9 +29,12 @@ pub struct Options {
     /// Ground resolution, metres per pixel.
     pub resolution: f64,
     pub format: String,
+    /// The user confirmed an image above [`MAX_TOTAL_PX`] (manual import only).
+    pub confirmed_large: bool,
 }
 
 const MAX_TILE_PX: u32 = 2048;
+/// Above this a manual import asks the user to confirm first.
 pub const MAX_TOTAL_PX: f64 = 64e6;
 // 50 Mpx costs at most 191 MiB of RGBA pixels in the host's renderer.
 const MAX_AERIAL_PX: u64 = 50_000_000;
@@ -172,6 +175,16 @@ fn pixel_count([width, height]: [u32; 2]) -> u64 {
     u64::from(width) * u64::from(height)
 }
 
+/// The most pixels an import may have. Automatic imports stay at the aerial
+/// limit; a manual one may exceed the soft limit once the user confirmed it.
+fn pixel_budget(automatic: bool, confirmed_large: bool) -> u64 {
+    match (automatic, confirmed_large) {
+        (true, _) => MAX_AERIAL_PX,
+        (false, false) => MAX_TOTAL_PX as u64,
+        (false, true) => u64::MAX,
+    }
+}
+
 fn finest_size(span: [f64; 2], finest: f64, fits: impl Fn([u32; 2]) -> bool) -> [u32; 2] {
     // Finding the limit on the integer grid also handles long, thin areas.
     let native = raster_size(span, finest);
@@ -219,7 +232,7 @@ pub(crate) fn import_aerial_wms(
     out_dir: &Path,
     progress: &dyn Fn(String),
 ) -> Result<WmsImport, String> {
-    let opt = Options { resolution: finest, format: default_format(caps, &layer.name) };
+    let opt = Options { resolution: finest, format: default_format(caps, &layer.name), confirmed_large: false };
     import_wms_mosaic(site, caps, layer, &opt, true, out_dir, progress)
 }
 
@@ -412,7 +425,7 @@ fn import_wms_mosaic(
         (source, Some(measure))
     };
     let source_size = |px| displacement.map_or(px, |measure| projected_source_size(measure, span, px));
-    let budget = if automatic { MAX_AERIAL_PX } else { MAX_TOTAL_PX as u64 };
+    let budget = pixel_budget(automatic, opt.confirmed_large);
     let fits = |px| pixel_count(px) <= budget && pixel_count(source_size(px)) <= budget;
     let native = raster_size(span, opt.resolution);
     let px = if automatic { finest_size(span, opt.resolution, fits) } else { native };
@@ -795,7 +808,7 @@ mod tests {
         });
         let mut caps = super::super::caps::parse_wms(source_url.unwrap_or(&url), caps_xml).unwrap();
         caps.get_map_url = url;
-        let opt = Options { resolution, format: format.into() };
+        let opt = Options { resolution, format: format.into(), confirmed_large: false };
         let dir = std::env::temp_dir().join(format!("ois-wms-test-{}-{:?}-{}", std::process::id(), std::thread::current().id(), stamp()));
         let result = import_wms(site, &caps, &caps.layers[0], &opt, &dir, &|_| {});
         if worker.is_finished() {
