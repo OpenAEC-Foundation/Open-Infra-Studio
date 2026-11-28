@@ -613,6 +613,23 @@ mod tests {
     }
 
     #[test]
+    fn pixel_budget_lifts_the_soft_limit_only_after_confirmation() {
+        assert_eq!(pixel_budget(false, false), MAX_TOTAL_PX as u64);
+        assert_eq!(pixel_budget(false, true), u64::MAX);
+        assert_eq!(pixel_budget(true, false), MAX_AERIAL_PX);
+        assert_eq!(pixel_budget(true, true), MAX_AERIAL_PX);
+    }
+
+    #[test]
+    fn unconfirmed_large_wms_is_refused_before_any_request() {
+        // 8000 × 8001 px at 1 m/px: just over the soft limit.
+        let site = Site { width: 8000.0, height: 8001.0, ..Site::default() };
+        let (result, requests, _) = wms_fixture(vec![], TINY_WMS, None, &site, 1.0, "image/png");
+        assert!(result.is_err());
+        assert!(requests.is_empty());
+    }
+
+    #[test]
     fn aerial_tiles_share_one_grid_at_the_source_resolution() {
         let bbox = [120000.13, 425000.17, 120401.16, 425210.20];
         let span = [bbox[2] - bbox[0], bbox[3] - bbox[1]];

@@ -649,6 +649,27 @@ mod close_reopen_tests {
 }
 
 #[cfg(test)]
+mod raster_size_tests {
+    use super::*;
+
+    #[test]
+    fn large_raster_needs_confirmation_for_this_area_and_resolution() {
+        let site = Site { width: 637.0, height: 677.0, ..Site::default() };
+        let key = raster_size_key(&site, 0.08);
+        let pixels = (637.0 / 0.08) * (677.0 / 0.08);
+        assert!(pixels > MAX_TOTAL_PX);
+        assert!(!raster_size_ok(pixels, None, key));
+        assert!(raster_size_ok(pixels, Some(key), key));
+        // Another resolution or area asks again.
+        assert!(!raster_size_ok(pixels, Some(key), raster_size_key(&site, 0.07)));
+        let wider = Site { width: 640.0, ..site.clone() };
+        assert!(!raster_size_ok(pixels, Some(key), raster_size_key(&wider, 0.08)));
+        // Within the soft limit no confirmation is needed.
+        assert!(raster_size_ok(MAX_TOTAL_PX, None, key));
+    }
+}
+
+#[cfg(test)]
 mod qgis_preview_tests {
     use super::*;
 
