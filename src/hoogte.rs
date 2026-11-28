@@ -560,16 +560,14 @@ fn nice_step(v: f64) -> f64 {
 
 // ── Point cloud ─────────────────────────────────────────────────────────────
 
-/// `shown`: the AHN index count the window showed the choice from; the
-/// import stops when the index it reads now leads to another choice.
-pub fn point_cloud(site: &Site, opt: &AhnOptions, shown: Option<&pointcloud::AhnIndex>, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let f = target_factor()?;
     if !crs::in_netherlands(site.lon, site.lat) {
         return Err(tr("de AHN-puntenwolk is alleen beschikbaar in Nederland", "the AHN point cloud is only available in the Netherlands").into());
     }
     let b = rd_bbox(site)?;
     let c = &opt.cloud;
-    let cloud = pointcloud::fetch(b, c, shown, progress)?;
+    let cloud = pointcloud::fetch(b, c, progress)?;
     progress(format!("{} punten omzetten…", cloud.xyz.len()));
     let to = rd_to_drawing(site, f)?;
     let colours = pointcloud::colours(&cloud, c.colouring);
@@ -599,11 +597,20 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, shown: Option<&pointcloud::Ahn
         if cloud.fallback_tiles > 0 { format!(" waarvan {} uit AHN4 (AHN5 nog niet beschikbaar)", cloud.fallback_tiles) } else { String::new() },
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     );
-    if let Some(note) = coarser_note(c.spacing.max(0.05), cloud.spacing) {
+    for note in [missing_note(cloud.missing_tiles), coarser_note(c.spacing.max(0.05), cloud.spacing)].into_iter().flatten() {
         msg.push(' ');
         msg.push_str(&note);
     }
     Ok(msg)
+}
+
+/// The summary sentence for tiles of the area that were not there.
+fn missing_note(n: usize) -> Option<String> {
+    (n > 0).then(|| crate::lang::tr_format!(
+        "{} AHN-tegel(s) ontbreken (zee of buiten de editie) en zijn overgeslagen.",
+        "{} AHN tile(s) are missing (sea or outside the edition) and were skipped.",
+        n,
+    ))
 }
 
 /// The summary sentence when the cloud came in coarser than asked.

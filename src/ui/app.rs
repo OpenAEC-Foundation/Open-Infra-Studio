@@ -2391,8 +2391,7 @@ impl App {
             }
         }
         if let Some(r) = poll(&mut self.ahn.run) {
-            // Count again after every import: the tiles may have changed,
-            // and an import that found another index stopped on it.
+            // Count again after every import: the tiles may have changed.
             self.ahn.counted = None;
             match r {
                 Ok(m) => self.ok(m),
@@ -2585,10 +2584,6 @@ impl App {
         let request = cloud_request(&site, &settings.cloud);
         let count = cloud_count(self.ahn.counted.as_ref(), &cloud_area(&request));
         let wait = if self.ahn.cloud { cloud_import_wait(count) } else { None };
-        let index = match count {
-            Some(Ok(t)) => Some(t.clone()),
-            _ => None,
-        };
         button_bar(ui, |ui| {
             let import = ui.add_enabled(any && !busy && !missing_classes && wait.is_none(), primary_button(tr("OK en importeren", "OK and import")));
             if missing_classes {
@@ -2608,7 +2603,7 @@ impl App {
                         done.push(hoogte::spot_heights(&s, &opt, p)?);
                     }
                     if cloud {
-                        done.push(hoogte::point_cloud(&s, &opt, index.as_ref(), p)?);
+                        done.push(hoogte::point_cloud(&s, &opt, p)?);
                     }
                     Ok(done.join(" "))
                 }));
