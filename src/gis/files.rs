@@ -1347,7 +1347,7 @@ mod tests {
     fn sol_gpkg_circular_string_keeps_readable_rows_and_other_layer() {
         let path = mixed_layer_gpkg("sol-curve", &circular_string());
         assert_readable_neighbours_and_layers(&path);
-        let data = read(&path, None).unwrap();
+        let data = read(&path, Some("a_mix")).unwrap();
         std::fs::remove_file(path).unwrap();
         assert_eq!(data.features.len(), 2);
         assert_eq!(data.warnings.len(), 1);
@@ -1359,7 +1359,7 @@ mod tests {
     fn sol_gpkg_truncated_wkb_keeps_readable_rows_and_other_layer() {
         let path = mixed_layer_gpkg("sol-truncated", &WKB_LINE[..10]);
         assert_readable_neighbours_and_layers(&path);
-        let data = read(&path, None).unwrap();
+        let data = read(&path, Some("a_mix")).unwrap();
         std::fs::remove_file(path).unwrap();
         assert_eq!(data.features.len(), 2);
         assert_eq!(data.warnings.len(), 1);
@@ -1370,7 +1370,7 @@ mod tests {
     fn sol_gpkg_broken_collection_keeps_readable_rows_and_other_layer() {
         let path = mixed_layer_gpkg("sol-collection", &broken_collection());
         assert_readable_neighbours_and_layers(&path);
-        let data = read(&path, None).unwrap();
+        let data = read(&path, Some("a_mix")).unwrap();
         std::fs::remove_file(path).unwrap();
         assert_eq!(data.features.len(), 2);
         assert_eq!(data.features[1].points.len(), 1);
@@ -1378,15 +1378,34 @@ mod tests {
     }
 
     #[test]
-    fn gpkg_unreadable_default_layer_keeps_healthy_layer_selectable() {
+    fn gpkg_unreadable_first_layer_keeps_the_healthy_layer() {
         let path = mixed_layer_gpkg("empty-default", &broken_collection());
         let db = rusqlite::Connection::open(&path).unwrap();
         db.execute("DELETE FROM a_mix WHERE id != 2", []).unwrap();
         drop(db);
+        // All layers by default: the healthy one is read, the broken row reported.
         let data = read(&path, None).unwrap();
-        assert!(data.features.is_empty());
+        assert_eq!(data.features.len(), 1);
+        assert_eq!(data.features[0].props[GPKG_TABLE], "b_good");
+        assert_eq!((data.skipped, data.warnings.len()), (1, 1));
+        assert!(read(&path, Some("a_mix")).unwrap().features.is_empty());
         assert_eq!(data.layers, vec!["a_mix", "b_good"]);
         assert_eq!(read(&path, Some("b_good")).unwrap().features[0].points, vec![[2600000.25, 1200000.5]]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn gpkg_layer_in_another_crs_is_left_out_of_all_layers_with_a_warning() {
+        let path = mixed_layer_gpkg("other-crs", &WKB_POINT);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("UPDATE gpkg_geometry_columns SET srs_id = 4326 WHERE table_name = 'b_good'", []).unwrap();
+        drop(db);
+        let data = read(&path, None).unwrap();
+        assert_eq!(data.crs.as_deref(), Some("EPSG:2056"));
+        assert!(data.features.iter().all(|f| f.props[GPKG_TABLE] == "a_mix"));
+        assert_eq!((data.skipped, data.warnings.len()), (0, 1));
+        assert!(data.warnings[0].contains("b_good") && data.warnings[0].contains("EPSG:4326"));
+        assert_eq!(read(&path, Some("b_good")).unwrap().crs.as_deref(), Some("EPSG:4326"));
         std::fs::remove_file(path).unwrap();
     }
 
@@ -1425,7 +1444,7 @@ mod tests {
     fn gpkg_truncated_circular_string_is_corrupt_instead_of_unsupported() {
         let curve = circular_string();
         let path = mixed_layer_gpkg("truncated-curve", &curve[..curve.len() - 1]);
-        let data = read(&path, None).unwrap();
+        let data = read(&path, Some("a_mix")).unwrap();
         std::fs::remove_file(path).unwrap();
         assert_eq!(data.features.len(), 2);
         assert_eq!(data.warnings.len(), 1);
