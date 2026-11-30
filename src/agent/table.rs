@@ -66,6 +66,8 @@ pub struct Arg {
     pub ty: Ty,
     pub doc: &'static str,
     pub required: bool,
+    /// Written when the argument is not given (`ALLES=ja`).
+    pub default: Option<&'static str>,
 }
 
 pub struct Cmd {
@@ -75,16 +77,28 @@ pub struct Cmd {
 }
 
 const fn k(name: &'static str, key: &'static str, ty: Ty, doc: &'static str) -> Arg {
-    Arg { name, emit: Emit::Key(key), ty, doc, required: false }
+    Arg { name, emit: Emit::Key(key), ty, doc, required: false, default: None }
 }
 const fn w(name: &'static str, ty: Ty, doc: &'static str) -> Arg {
-    Arg { name, emit: Emit::Word, ty, doc, required: false }
+    Arg { name, emit: Emit::Word, ty, doc, required: false, default: None }
 }
 const fn f(name: &'static str, word: &'static str, doc: &'static str) -> Arg {
-    Arg { name, emit: Emit::Flag(word), ty: Ty::Bool, doc, required: false }
+    Arg { name, emit: Emit::Flag(word), ty: Ty::Bool, doc, required: false, default: None }
 }
 const fn req(a: Arg) -> Arg {
     Arg { required: true, ..a }
+}
+/// Without the argument, this token goes on the command line.
+const fn or(a: Arg, token: &'static str) -> Arg {
+    Arg { default: Some(token), ..a }
+}
+
+/// Commands that need one of these arguments: without them they wait for
+/// clicks in the drawing, which a tool call cannot give.
+static ONE_OF: &[(&str, &[&str])] = &[("GIS_INFRA_PLACE", &["at", "path", "connect"])];
+
+pub fn one_of(command: &str) -> Option<&'static [&'static str]> {
+    ONE_OF.iter().find(|(c, _)| *c == command).map(|(_, a)| *a)
 }
 
 impl Ty {
@@ -190,7 +204,13 @@ impl Ty {
             Ty::Bool => one(if v.as_bool().ok_or_else(|| format!("{v}: true or false"))? { "ja" } else { "nee" }.into()),
             Ty::Point => one(point(v)?),
             Ty::Points => one(arr(v)?.iter().map(point).collect::<Result<Vec<_>, _>>()?.join(";")),
-            Ty::Coords => Ok(Text::Words(arr(v)?.iter().map(point).collect::<Result<Vec<_>, _>>()?)),
+            Ty::Coords => {
+                let a = arr(v)?;
+                if a.is_empty() {
+                    return Err("give at least one point".into());
+                }
+                Ok(Text::Words(a.iter().map(point).collect::<Result<Vec<_>, _>>()?))
+            }
             Ty::Nums => one(arr(v)?.iter().map(num).collect::<Result<Vec<_>, _>>()?.join(";")),
             Ty::Colon(n) => {
                 let a = arr(v)?;
@@ -327,7 +347,8 @@ const CORRIDOR_ARGS: &[Arg] = &[
     k("superelevation_pct", "VERKANTING", Ty::Num, "Superelevation in curves (%)"),
     k("reach", "REIKWIJDTE", Ty::Num, "How far the daylight searches for the ground (m)"),
     k("frequency", "FREQUENTIE", Ty::Num, "A section every … m"),
-    k("sections", "DWARSPROFIELEN", Ty::Bool, "Also draw section views"),
+    k("sections", "DWARSPROFIELEN", Ty::Bool, "Also draw section views, placed beside the drawing"),
+    k("sections_at", "DWARSPROFIELEN", Ty::Point, "Also draw section views, at this point (instead of sections)"),
 ];
 
 const SOIL_PROFILE_ARGS: &[Arg] = &[LINE, SOIL_SOURCE, SOIL_RADIUS, k("max", "MAX", Ty::Int, "Most BRO columns"), SOIL_MIN, NAME, SOIL_OVERRIDES, AT];
@@ -403,7 +424,7 @@ pub static COMMANDS: &[Cmd] = &[
             w("height", Ty::Num, "Height of the area (m); needs width"),
             w("crs", Ty::Text, "Project CRS as EPSG:code (RD with rd=true)"),
             f("relative", "RELATIEF", "The centre becomes 0,0 in the drawing (default: CRS coordinates)"),
-            w("name", Ty::Text, "Name of the location (title block)"),
+            k("name", "NAAM", Ty::Text, "Name of the location (title block)"),
         ],
     },
     Cmd { name: "GIS_Q_BGT", doc: "Import the BGT (Dutch large-scale topography) of the project area on NLCS layers.", args: &[] },
@@ -444,7 +465,7 @@ pub static COMMANDS: &[Cmd] = &[
             f("here", "HIER", "Only services covering the project location"),
             k("lon", "LON", Ty::Num, "Only services covering this longitude (with lat)"),
             k("lat", "LAT", Ty::Num, "Latitude (with lon)"),
-            k("limit", "LIMIET", Ty::Int, "Most results, default 50"),
+            or(k("limit", "LIMIET", Ty::Int, "Most results, default 50"), "LIMIET=50"),
         ],
     },
     Cmd {
@@ -479,7 +500,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_INFRA_PLACE",
-        doc: "Place a parametric infrastructure item, or attach it to an existing instance. Coordinates in project metres, rotation in degrees. Items with a source conflict need confirm and explicit design parameters. Returns instance, handles, ports and warnings.",
+        doc: "Place a parametric infrastructure item at a point or along a path, or attach it to a connector of an existing instance. Coordinates in project metres, rotation in degrees. Items with a source conflict need confirm and explicit design parameters. Returns instance, handles, ports and warnings. Attach example: {\"item\": \"opsluitband-150x250\", \"instance\": \"band-2\", \"connect\": \"band-1\", \"port\": \"out\", \"own\": \"in\"}.",
         args: &[
             req(k("item", "ITEM", Ty::Text, "Item from GIS_INFRA_CATALOG")),
             k("at", "AT", Ty::Point, "Insertion point"),
@@ -488,10 +509,10 @@ pub static COMMANDS: &[Cmd] = &[
             k("scale", "SCALE", Ty::Num, "Scale"),
             STATUS,
             k("discipline", "DISCIPLINE", Ty::Text, "Discipline"),
-            k("instance", "INSTANCE", Ty::Text, "Existing instance to attach to"),
-            k("connect", "CONNECT", Ty::Text, "Connector of that instance"),
-            k("port", "PORT", Ty::Text, "Own connector"),
-            k("own", "OWN", Ty::Text, "Owner"),
+            k("instance", "INSTANCE", Ty::Text, "Id of the new instance (unique in the drawing); default a generated id"),
+            k("connect", "CONNECT", Ty::Text, "Id of the existing instance to attach to"),
+            k("port", "PORT", Ty::Text, "Connector of that existing instance, default out"),
+            k("own", "OWN", Ty::Text, "Connector of the new item that joins it, default in"),
             k("confirm", "CONFIRM", Ty::Bool, "Accept a source conflict"),
             k("parameters", "", Ty::Params, "Numeric parameters with the keys of the catalogue"),
         ],
@@ -514,7 +535,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "CIV_POINT", doc: "Place survey points; without z the ground height (TIN or AHN) is used.", args: &[req(w("points", Ty::Coords, "Points [[x, y(, z)], …]")), k("number", "NR", Ty::Text, "Point number"), k("code", "CODE", Ty::Text, "Point code")] },
     Cmd { name: "CIV_POINTS_EXPORT", doc: "Export the drawing's points (or the selection) to a point file.", args: &[k("path", "PAD", Ty::Path, "Output file"), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout")] },
     Cmd { name: "CIV_LANDXML", doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals).", args: &[req(w("path", Ty::Path, "LandXML file"))] },
-    Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, k("all", "ALLES", Ty::Bool, "true: everything; otherwise only the selected objects")] },
+    Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects"), "ALLES=ja")] },
     // Terrain.
     Cmd {
         name: "CIV_TIN",

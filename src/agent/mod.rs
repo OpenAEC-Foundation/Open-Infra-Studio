@@ -15,9 +15,12 @@
 //! would then wait for the call that waits for it. Every write a command makes
 //! is its own undo step, the same as when it is typed.
 //!
-//! In managed mode (`OPENAEC_BEHEERD=1`) only the commands of the table run,
-//! file arguments must lie in the work folder (`OPENAEC_MAP`, see
-//! [`Mode::confine`]), and an assembly is named, never a file.
+//! `run` takes only the commands of [`table`]: the table knows their
+//! arguments, and which inputs would make a command wait for clicks in the
+//! drawing instead of answering. In managed mode (`OPENAEC_BEHEERD=1`) file
+//! arguments must lie in the work folder (`OPENAEC_MAP`, see
+//! [`Mode::confine`]), the work folder is checked for links before every
+//! command, and an assembly is named, never a file.
 
 pub mod table;
 
@@ -65,8 +68,7 @@ pub fn tools(prefix: &str) -> Vec<PluginTool> {
                 "type": "object",
                 "properties": {
                     "command": {"type": "string", "pattern": format!("^{prefix}[A-Z0-9_]+$"), "description": format!("Command name; listed: {}", names.join(", "))},
-                    "args": {"type": "object", "description": "Arguments by name, as the commands tool lists them"},
-                    "words": {"type": "array", "items": {"type": "string"}, "description": "Only for a command the table does not list: loose words after the command name"}
+                    "args": {"type": "object", "description": "Arguments by name, as the commands tool lists them"}
                 },
                 "required": ["command"],
                 "additionalProperties": false
@@ -128,7 +130,7 @@ fn commands(prefix: &str, a: &Map<String, Value>) -> Result<Value, String> {
         "count": list.len(),
         "commands": list,
         "next": "commands with name for the arguments; then run",
-        "other": format!("{prefix}HELP lists every command line; outside managed mode run also takes an unlisted {prefix} command with raw KEY arguments and words"),
+        "other": format!("run takes only these commands; {prefix}HELP lists every command line for typing"),
     }))
 }
 
@@ -161,7 +163,13 @@ fn detail(cmd: &Cmd) -> Value {
             v
         })
         .collect();
-    let example: Map<String, Value> = cmd.args.iter().filter(|a| a.required).map(|a| (a.name.to_string(), a.ty.example())).collect();
+    let first_of = table::one_of(cmd.name).and_then(|n| n.first().copied());
+    let example: Map<String, Value> = cmd
+        .args
+        .iter()
+        .filter(|a| a.required || Some(a.name) == first_of)
+        .map(|a| (a.name.to_string(), a.ty.example()))
+        .collect();
     json!({
         "name": cmd.name,
         "description": cmd.doc,
@@ -172,6 +180,9 @@ fn detail(cmd: &Cmd) -> Value {
 }
 
 fn run(prefix: &str, a: &Map<String, Value>, dispatch: &mut dyn FnMut(&str)) -> Result<Value, String> {
+    if let Some(k) = a.keys().find(|k| !matches!(k.as_str(), "command" | "args")) {
+        return Err(format!("run takes command and args, not '{k}'"));
+    }
     let mode = Mode::from_env()?;
     let command = a.get("command").and_then(Value::as_str).ok_or("command is missing")?.trim().to_ascii_uppercase();
     let command = crate::commands::normalise(&command);
@@ -184,22 +195,16 @@ fn run(prefix: &str, a: &Map<String, Value>, dispatch: &mut dyn FnMut(&str)) -> 
         Some(Value::Object(m)) => m,
         Some(_) => return Err("args must be an object".into()),
     };
-    let words = match a.get("words") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(w)) => w.iter().map(|v| v.as_str().map(str::to_string).ok_or("words: only text")).collect::<Result<Vec<_>, _>>()?,
-        Some(_) => return Err("words must be a list of text".into()),
-    };
-    let line = match table::find(&command) {
-        Some(cmd) => {
-            if !words.is_empty() {
-                return Err(format!("{command}: give its arguments in args (the commands tool lists them), not in words"));
-            }
-            command_line(cmd, args, &mode)?
-        }
-        None if mode.managed() => return Err(format!("{command}: in managed mode only the commands the commands tool lists")),
-        None => raw_line(&command, args, &words)?,
-    };
-    let job = jobs::start(&command);
+    // Only listed commands: the table knows they answer, and which inputs
+    // would start a desktop interaction instead.
+    let cmd = table::find(&command).filter(|c| c.name.starts_with(prefix)).ok_or_else(|| {
+        format!("{command}: not a command the tools run; the commands tool lists them")
+    })?;
+    if mode.managed() {
+        mode.check_links()?;
+    }
+    let line = command_line(cmd, args, &mode)?;
+    let job = jobs::start(&command)?;
     dispatch(&format!("{line} ID={job}"));
     // A command that answers at once (an argument error, a quick command)
     // has its outcome already.
@@ -225,6 +230,11 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
             return Err("CIV_KLIC3D: geef in beheerde modus het pad van een bestaande levering in de werkmap".into());
         }
     }
+    if let Some(names) = table::one_of(cmd.name) {
+        if !names.iter().any(|n| args.iter().any(|(k, v)| !v.is_null() && arg(cmd, k).is_some_and(|a| a.name == *n))) {
+            return Err(format!("{}: give one of {} (without them the command waits for clicks in the drawing)", cmd.name, names.join(", ")));
+        }
+    }
     for key in args.keys() {
         if arg(cmd, key).is_none() {
             let known: Vec<&str> = cmd.args.iter().map(|a| a.name).collect();
@@ -237,6 +247,10 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
     for a in cmd.args {
         let value = args.iter().find(|(k, _)| arg(cmd, k).is_some_and(|x| std::ptr::eq(x, a))).map(|(_, v)| v).filter(|v| !v.is_null());
         let Some(value) = value else {
+            if let Some(token) = a.default {
+                out.push(token.to_string());
+                continue;
+            }
             if a.required {
                 return Err(format!("{}: argument '{}' is required", cmd.name, a.name));
             }
@@ -297,27 +311,6 @@ fn arg<'a>(cmd: &'a Cmd, name: &str) -> Option<&'a Arg> {
     cmd.args.iter().find(|a| a.name == name).or_else(|| cmd.args.iter().find(|a| matches!(a.emit, Emit::Key(k) if k.eq_ignore_ascii_case(name))))
 }
 
-/// An unlisted command: raw `KEY=value` arguments and loose words.
-fn raw_line(command: &str, args: &Map<String, Value>, words: &[String]) -> Result<String, String> {
-    let mut out = vec![command.to_string()];
-    for w in words {
-        out.push(quote(&check_text(w)?));
-    }
-    for (k, v) in args {
-        if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return Err(format!("{command}: argument '{k}': a key is letters, digits and _"));
-        }
-        let v = match v {
-            Value::String(s) => check_text(s)?,
-            Value::Number(n) => number(n.as_f64().ok_or("not a number")?)?,
-            Value::Bool(b) => (if *b { "ja" } else { "nee" }).to_string(),
-            _ => return Err(format!("{command}: {k}: give text, a number or true/false")),
-        };
-        out.push(format!("{}={}", k.to_ascii_uppercase(), quote(&v)));
-    }
-    Ok(out.join(" "))
-}
-
 /// The text of one argument value.
 pub enum Text {
     One(String),
@@ -345,9 +338,10 @@ pub fn number(v: f64) -> Result<String, String> {
     if !v.is_finite() {
         return Err("not a finite number".into());
     }
-    let s = format!("{v:.6}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    Ok(if s == "-0" { "0".into() } else { s.to_string() })
+    // Shortest text that reads back as the same number, never an exponent:
+    // 1e-8 stays 0.00000001 (a consolidation coefficient), not 0.
+    let s = v.to_string();
+    Ok(if s == "-0" { "0".into() } else { s })
 }
 
 // ── Managed mode ─────────────────────────────────────────────────────────────
@@ -382,6 +376,16 @@ impl Mode {
 
     pub fn managed(&self) -> bool {
         self.root.is_some()
+    }
+
+    /// Managed mode: the work folder holds no symbolic link and no file with
+    /// several hard links. Checked before every command, also one without a
+    /// file argument: a command can write beside the drawing.
+    pub fn check_links(&self) -> Result<(), String> {
+        match &self.root {
+            Some(root) => no_links(root),
+            None => Ok(()),
+        }
     }
 
     /// A file argument. Outside managed mode as given; in managed mode the
@@ -464,7 +468,7 @@ pub mod jobs {
     /// Jobs kept; older ones are forgotten.
     pub const KEEP: usize = 64;
     /// Every job id starts with this; `civiel::api::write` keeps such an
-    /// answer here instead of writing a file.
+    /// answer here and never writes it to a file.
     pub const PREFIX: &str = "job-";
 
     struct Job {
@@ -476,25 +480,27 @@ pub mod jobs {
 
     static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
 
-    pub fn start(command: &str) -> String {
+    /// A new job. Finished jobs make room for it, oldest first; a running
+    /// job is kept until it answers.
+    pub fn start(command: &str) -> Result<String, String> {
         let id = format!("{PREFIX}{:016x}", random());
         let mut jobs = JOBS.lock().unwrap();
-        if jobs.len() >= KEEP {
-            jobs.pop_front();
+        while jobs.len() >= KEEP {
+            match jobs.iter().position(|j| j.answer.is_some()) {
+                Some(i) => {
+                    jobs.remove(i);
+                }
+                None => return Err(format!("{KEEP} jobs are still running; wait for them with the status tool")),
+            }
         }
         jobs.push_back(Job { id: id.clone(), command: command.to_string(), started: std::time::Instant::now(), answer: None });
-        id
+        Ok(id)
     }
 
-    /// Keep a command's answer; false when `id` is not a job of this plugin.
-    pub fn finish(id: &str, answer: Value) -> bool {
-        let mut jobs = JOBS.lock().unwrap();
-        match jobs.iter_mut().find(|j| j.id == id) {
-            Some(j) => {
-                j.answer = Some(answer);
-                true
-            }
-            None => false,
+    /// Keep a command's answer.
+    pub fn finish(id: &str, answer: Value) {
+        if let Some(j) = JOBS.lock().unwrap().iter_mut().find(|j| j.id == id) {
+            j.answer = Some(answer);
         }
     }
 

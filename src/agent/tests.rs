@@ -64,7 +64,7 @@ fn command_lines() {
     assert_eq!(line("CIV_STATION", json!({"axis": "E9E", "points": [[1, 2], [3, 4, 5]]})).unwrap(), "CIV_STATION AS=E9E 1,2 3,4,5");
     assert_eq!(
         line("GIS_SITE", json!({"rd": true, "x": 104900, "y": 425350, "width": 1200, "height": 1000, "name": "Dordrecht binnenstad"})).unwrap(),
-        "GIS_SITE RD 104900 425350 1200 1000 Dordrecht binnenstad"
+        "GIS_SITE RD 104900 425350 1200 1000 NAAM=\"Dordrecht binnenstad\""
     );
     assert_eq!(
         line("GIS_INFRA_PLACE", json!({"item": "zitbank", "at": [100, 200], "parameters": {"width": 1.8}})).unwrap(),
@@ -78,6 +78,17 @@ fn command_lines() {
     );
     assert_eq!(line("CIV_ROUNDABOUT", json!({"axes": ["A1", "0xb2"]})).unwrap(), "CIV_ROUNDABOUT ASSEN=A1;B2");
     assert_eq!(line("CIV_BGT3D", json!({"groups": ["wegen", "WATER"]})).unwrap(), "CIV_BGT3D GROEPEN=wegen;water");
+    // Small coefficients keep their value.
+    assert_eq!(line("CIV_SETTLEMENT", json!({"overrides": {"klei": {"cv": 1e-8}}})).unwrap(), "CIV_SETTLEMENT GROND=klei:cv=0.00000001");
+    // Defaults the Python tools had.
+    assert_eq!(line("CIV_LANDXML_EXPORT", json!({})).unwrap(), "CIV_LANDXML_EXPORT ALLES=ja");
+    assert_eq!(line("CIV_LANDXML_EXPORT", json!({"all": false})).unwrap(), "CIV_LANDXML_EXPORT ALLES=nee");
+    assert_eq!(line("GIS_SERVICES", json!({})).unwrap(), "GIS_SERVICES LIMIET=50");
+    assert_eq!(line("CIV_CORRIDOR", json!({"axis": "A", "sections_at": [10, 20]})).unwrap(), "CIV_CORRIDOR AS=A DWARSPROFIELEN=10,20");
+    assert_eq!(
+        line("GIS_INFRA_PLACE", json!({"item": "b", "instance": "band-2", "connect": "band-1", "confirm": true})).unwrap(),
+        "GIS_INFRA_PLACE ITEM=b INSTANCE=band-2 CONNECT=band-1 CONFIRM=ja"
+    );
 }
 
 #[test]
@@ -91,12 +102,16 @@ fn refusals() {
     assert!(line("CIV_TIN", json!({"layer": "a\tb"})).unwrap_err().contains("whitespace"));
     assert!(line("CIV_WATER_LEVEL", json!({"level": "hoog"})).unwrap_err().contains("not a number"));
     // Words found by their form need no position.
-    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft"})).unwrap(), "GIS_SITE 4.5 52 Delft");
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft 2025 RELATIEF"})).unwrap(), "GIS_SITE 4.5 52 NAAM=\"Delft 2025 RELATIEF\"");
     // A positional number after a missing one would shift.
     assert!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "height": 100})).unwrap_err().contains("needs width"));
     // Two arguments for one key.
     assert!(line("CIV_SLOPE_STABILITY", json!({"phreatic": 1, "phreatic_points": [[0, 1]]})).unwrap_err().contains("FREATISCH"));
-    assert!(line("GIS_INFRA_PLACE", json!({"item": "x", "parameters": {"a b": 1}})).unwrap_err().contains("letters"));
+    assert!(line("GIS_INFRA_PLACE", json!({"item": "x", "at": [0, 0], "parameters": {"a b": 1}})).unwrap_err().contains("letters"));
+    // Inputs that would wait for clicks in the drawing.
+    assert!(line("GIS_INFRA_PLACE", json!({"item": "x"})).unwrap_err().contains("one of at, path, connect"));
+    assert!(line("CIV_POINT", json!({"points": []})).unwrap_err().contains("at least one point"));
+    assert!(line("CIV_CORRIDOR", json!({"sections": true, "sections_at": [1, 2]})).unwrap_err().contains("DWARSPROFIELEN"));
 }
 
 #[test]
@@ -127,6 +142,9 @@ fn managed_mode_keeps_files_in_the_work_folder() {
     {
         std::os::unix::fs::symlink("/etc", root.join("link")).unwrap();
         assert!(mode.confine("in/punten.csv").unwrap_err().contains("link"));
+        // Also a command without a file argument may not run.
+        assert!(mode.check_links().unwrap_err().contains("link"));
+        assert!(Mode::free().check_links().is_ok());
     }
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -181,10 +199,8 @@ fn run_and_status() {
     let recent: Value = serde_json::from_str(&call("CIV_", "status", "{}", &mut |_| {}).unwrap()).unwrap();
     assert!(recent["jobs"].as_array().unwrap().iter().any(|j| j["job"] == later.as_str()));
 
-    // Unlisted commands take raw keys and words; listed ones only their arguments.
-    let mut raw = String::new();
-    call("CIV_", "run", r#"{"command":"CIV_HELP","words":["GEOTECHNIEK"],"args":{"x":1}}"#, &mut |l| raw = l.to_string()).unwrap();
-    assert!(raw.starts_with("CIV_HELP GEOTECHNIEK X=1 ID=job-"), "{raw}");
+    // Only listed commands run.
+    assert!(call("CIV_", "run", r#"{"command":"CIV_HELP"}"#, &mut |_| panic!("dispatched")).unwrap_err().contains("not a command the tools run"));
     assert!(call("CIV_", "run", r#"{"command":"CIV_TIN","words":["AHN"]}"#, &mut |_| {}).is_err());
     assert!(call("CIV_", "run", r#"{"command":"GIS_Q_BGT"}"#, &mut |_| {}).is_err());
     assert!(call("CIV_", "run", r#"{"command":"CIV_TIN; QSAVE"}"#, &mut |_| {}).is_err());

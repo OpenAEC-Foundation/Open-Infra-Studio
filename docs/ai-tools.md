@@ -40,7 +40,8 @@ Views, captures, opening, saving and undo are Open CAD Studio's own tools
 `run` turns the arguments into the command line the command already reads,
 with `ID=<job>`, and hands it to the plugin as if it were typed. The command's
 answer, the same `{ok, message, data}` a script gets with `ID=`, stays in the
-plugin's memory under the job (the last 64 jobs) instead of in a file.
+plugin's memory under the job instead of in a file. A running job is kept
+until it answers; of the finished ones the last 64 are kept.
 
 `run` never waits for a command. Most commands work on a worker that asks the
 host for the drawing; a tool call holds the host until it answers, so waiting
@@ -56,18 +57,21 @@ for agents and the command-line key it becomes (`axis` → `AS=`); `run` accepts
 both. The table checks types, required arguments, choices and handles before
 anything runs, and quotes text so it stays one argument.
 
-A command that is not in the table still runs: from the command line, and
-through `run` with raw `args` (`KEY: value`) and `words`, except in managed
-mode. Add a command to the table to make it findable and checked.
+`run` takes only the commands of the table. The table also knows which inputs
+would make a command wait for clicks in the drawing (`GIS_INFRA_PLACE` without
+`at`, `path` or `connect`, `CIV_POINT` without points) and refuses them, so
+every job gets an answer. A command that is not in the table still runs from
+the command line; add it to the table to make it available to agents.
 
 ## Managed mode
 
 With `OPENAEC_BEHEERD=1` (the OpenAEC SuperCloud):
 
-- only the commands of the table run;
+- before every command the work folder is checked for symbolic links and files
+  with more than one hard link, also when the command has no file argument:
+  a command can write beside the drawing;
 - every file argument must lie in the work folder `OPENAEC_MAP`, as a real path
-  after symbolic links; the work folder may hold no symbolic link and no file
-  with more than one hard link;
+  after symbolic links;
 - a corridor assembly is named, never read from a file;
 - `CIV_KLIC3D` needs the path of an existing delivery in the work folder;
 - the plugins themselves still refuse a command on a drawing outside the work

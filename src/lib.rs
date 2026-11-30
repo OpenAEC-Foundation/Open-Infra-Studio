@@ -890,7 +890,12 @@ fn quick(host: &mut dyn HostApi, q: &'static Quick, label: &'static str) {
 /// `GIS_SITE RD <x> <y> [breedte] [hoogte] [RELATIEF] [naam]`: set the project
 /// location from a script, without the window.
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
-    let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
+    // Loose words by position; NAAM=<label> names the location without
+    // being read as a number, CRS or option.
+    let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or("");
+    let parsed = civiel::api::Args::parse(rest);
+    let named = parsed.str("NAAM").or(parsed.str("NAME")).map(str::to_string);
+    let args: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
     let mut site = bridge::site().unwrap_or_else(||Site::for_region(localisation::current()));
     let rd = args.first().is_some_and(|a| a.eq_ignore_ascii_case("RD"));
@@ -928,7 +933,9 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         .filter(|a| a.replace(',', ".").parse::<f64>().is_err() && !a.to_ascii_uppercase().starts_with("EPSG:") && !a.eq_ignore_ascii_case("RELATIEF") && !a.eq_ignore_ascii_case("ABSOLUUT"))
         .copied()
         .collect();
-    site.label = if !name.is_empty() {
+    site.label = if let Some(n) = named.filter(|n| !n.trim().is_empty()) {
+        n
+    } else if !name.is_empty() {
         name.join(" ")
     } else if rd {
         format!("RD {a:.0} {b:.0}")

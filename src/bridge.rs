@@ -538,19 +538,46 @@ pub fn reply(ok: bool, msg: &str) {
 }
 
 /// `ID=<name>` out of a command line: the command without it, and the name.
+/// Only the `ID=` word goes; the rest of the line keeps its spacing, also
+/// inside a quoted path.
 pub fn split_id(cmd: &str) -> (String, Option<String>) {
     let mut id = None;
-    let rest: Vec<&str> = cmd
-        .split_whitespace()
-        .filter(|w| match w.split_once('=') {
-            Some((k, v)) if k.eq_ignore_ascii_case("ID") => {
-                id = crate::civiel::api::Args::parse(&format!("ID={v}")).id();
-                false
+    let mut out = String::with_capacity(cmd.len());
+    let mut quoted = false;
+    let mut start = 0;
+    let bytes: Vec<(usize, char)> = cmd.char_indices().collect();
+    let mut i = 0;
+    while i <= bytes.len() {
+        let end = bytes.get(i).map_or(cmd.len(), |b| b.0);
+        let at_break = match bytes.get(i) {
+            None => true,
+            Some((_, c)) => {
+                if *c == '"' {
+                    quoted = !quoted;
+                }
+                c.is_whitespace() && !quoted
             }
-            _ => true,
-        })
-        .collect();
-    (rest.join(" "), id)
+        };
+        if at_break {
+            let word = &cmd[start..end];
+            match word.split_once('=') {
+                Some((k, v)) if k.eq_ignore_ascii_case("ID") && !word.contains('"') => {
+                    id = crate::civiel::api::Args::parse(&format!("ID={v}")).id();
+                    // Drop the word and one separator before it.
+                    if out.ends_with(char::is_whitespace) {
+                        out.pop();
+                    }
+                }
+                _ => out.push_str(word),
+            }
+            if let Some((_, c)) = bytes.get(i) {
+                out.push(*c);
+            }
+            start = bytes.get(i + 1).map_or(cmd.len(), |b| b.0);
+        }
+        i += 1;
+    }
+    (out.trim().to_string(), id)
 }
 
 pub fn ensure_layer(name: &str, color: Color) {
@@ -1849,6 +1876,15 @@ pub fn image_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_id_keeps_the_rest_of_the_line() {
+        assert_eq!(split_id("GIS_PLAN_GML \"Study  Area.gml\" ID=job-1"), ("GIS_PLAN_GML \"Study  Area.gml\"".to_string(), Some("job-1".to_string())));
+        assert_eq!(split_id("GIS_X ID=a B=1"), ("GIS_X B=1".to_string(), Some("a".to_string())));
+        assert_eq!(split_id("GIS_X NAAM=\"ID=x\""), ("GIS_X NAAM=\"ID=x\"".to_string(), None));
+        assert_eq!(split_id("GIS_X ID=../x"), ("GIS_X".to_string(), None));
+        assert_eq!(split_id("GIS_Q_BGT"), ("GIS_Q_BGT".to_string(), None));
+    }
 
     #[test]
     fn raster_import_preserves_existing_stacking() {
