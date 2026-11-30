@@ -418,7 +418,7 @@ impl InteractiveCommand for ProfileCmd {
             let opt = hoogte::settings();
             match hoogte::profile(&site, &route, at, &opt, &|_| {}) {
                 Ok(m) => bridge::info(&m),
-                Err(e) => bridge::error(&format!("Profiel: {e}")),
+                Err(e) => bridge::error(&format!("{}: {e}", lang::tr("Profiel", "Profile"))),
             }
         });
         CommandStep::Done
