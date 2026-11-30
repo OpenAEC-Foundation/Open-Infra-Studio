@@ -270,30 +270,48 @@ pub type Window = [XY; 4];
 /// windows; without it (a drawing too large for it) the elements in that
 /// rectangle come in pages. The host finds an element by its extents; it
 /// counts only when its geometry reaches into a window itself, and a legend
-/// sample of an earlier sheet never does (see [`counts_for_legend`]). When
-/// the drawing cannot be read, the layers drawn in this session, as before,
-/// and the note says so.
+/// sample of an earlier sheet never does (see [`legend_layers_of`]). A
+/// block reference, on any layer (layer 0 too), puts in the legend the
+/// layers of what it shows in a window: one more query, for the block
+/// references in that rectangle. When the drawing cannot be read, the
+/// layers drawn in this session, as before, and the note says so.
 pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legend {
     let session = bridge::nlcs_layers();
     let table = source.map(|s| &s.layers);
     let corners = windows.iter().flatten();
     let area = corners.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
-    let keep = |e: &EntityType| counts_for_legend(e, windows, source.map(|s| &s.blocks));
-    let read = match table {
-        _ if windows.is_empty() => Ok(Vec::new()),
-        Some(table) => {
-            let mut candidates: Vec<String> = Vec::new();
-            for name in table.names().chain(session.iter().map(|spec| spec.name.as_str())) {
-                if let Some(name) = legend_name(name) {
-                    if !candidates.iter().any(|c| c.eq_ignore_ascii_case(&name)) {
-                        candidates.push(name);
+    let shown = |e: &EntityType| legend_layers_of(e, windows, source.map(|s| &s.blocks));
+    let read = || -> Result<Vec<String>, String> {
+        if windows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut found = match table {
+            Some(table) => {
+                let mut candidates: Vec<String> = Vec::new();
+                for name in table.names().chain(session.iter().map(|spec| spec.name.as_str())) {
+                    if let Some(name) = legend_name(name) {
+                        if !candidates.iter().any(|c| c.eq_ignore_ascii_case(&name)) {
+                            candidates.push(name);
+                        }
                     }
                 }
+                let mut found = Vec::new();
+                for name in candidates {
+                    if bridge::layer_touches(&name, area, &|e: &EntityType| shown(e).iter().any(|l| l.eq_ignore_ascii_case(&name)))? {
+                        found.push(name);
+                    }
+                }
+                found
             }
-            candidates.into_iter().filter_map(|name| bridge::layer_touches(&name, area, &keep).map(|hit| hit.then_some(name)).transpose()).collect()
-        }
-        None => bridge::layers_touching(area, &keep),
+            None => bridge::layers_touching(serde_json::json!({"layer": "*-*-*-*-*"}), area, &shown)?,
+        };
+        // Block references on a layer of any name: the layers of the
+        // elements they show (a member on layer 0 on the reference's layer).
+        let placed = |e: &EntityType| if matches!(e, EntityType::Insert(_)) { shown(e) } else { Vec::new() };
+        found.extend(bridge::layers_touching(serde_json::json!({"type": "INSERT"}), area, &placed)?);
+        Ok(found)
     };
+    let read = read();
     match read {
         Ok(found) => {
             let mut layers: Vec<Layer> = Vec::new();
@@ -322,44 +340,59 @@ pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legen
     }
 }
 
-/// Whether element `e`, found by its extents in the rectangle around
-/// `windows`, puts its layer in the legend: not a legend sample (a sheet
-/// made before the samples moved to the legend layer left them on their
-/// source layer), not an element of a paper space or a block definition
-/// (the host searches those too), and its geometry reaches into one of the
-/// windows, not only into the rectangle around them (see [`shows`]).
-/// Without the drawing's `blocks` (a drawing too large to read whole),
-/// whose element it is stays unknown.
-fn counts_for_legend(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>) -> bool {
-    if is_legend_sample(e) || blocks.is_some_and(|b| b.elsewhere.contains(&e.common().owner_handle)) {
-        return false;
+/// The layers element `e`, found by its extents in the rectangle around
+/// `windows`, puts in the legend: none for a legend sample (a sheet made
+/// before the samples moved to the legend layer left them on their source
+/// layer) or an element of a paper space or a block definition (the host
+/// searches those too); else the layers of what a window shows of it,
+/// not only the rectangle around them (see [`shown_layers`]). Without the
+/// drawing's `blocks` (a drawing too large to read whole), whose element
+/// it is stays unknown.
+fn legend_layers_of(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>) -> Vec<String> {
+    let mut layers = Vec::new();
+    if !is_legend_sample(e) && !blocks.is_some_and(|b| b.elsewhere.contains(&e.common().owner_handle)) {
+        shown_layers(e, windows, blocks, 0, &mut layers);
     }
-    shows(e, windows, blocks, 0)
+    layers
 }
 
 /// Deepest nesting of blocks the legend follows, as Open CAD Studio does.
 const MAX_NESTING: usize = 16;
 
-/// Whether a window shows element `e`: its outline (see [`outline`])
-/// reaches into one. A block reference shows what its definition in
-/// `blocks` draws, placed as the reference places it (scale, rotation,
-/// array); a block the legend does not know (a drawing too large to read
-/// whole, or a block defined after it was read) by its insertion points.
-fn shows(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>, depth: usize) -> bool {
-    if let EntityType::Insert(insert) = e {
-        return match blocks.and_then(|b| b.defs.get(&insert.block_name.to_uppercase())) {
-            Some(def) => depth < MAX_NESTING && insert.explode(def).iter().any(|part| shows(part, windows, blocks, depth + 1)),
+/// The layers a window shows element `e` on, added to `layers`: its own
+/// when its outline (see [`outline`]) reaches into one. A block reference
+/// shows what its definition in `blocks` draws, placed as the reference
+/// places it (scale, rotation, array), each member on its own layer and a
+/// member on layer 0 on the reference's; a block the legend does not know
+/// (a drawing too large to read whole, or a block defined after it was
+/// read) shows on the reference's layer by its insertion points.
+fn shown_layers(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>, depth: usize, layers: &mut Vec<String>) {
+    let show = match e {
+        EntityType::Insert(insert) => match blocks.and_then(|b| b.defs.get(&insert.block_name.to_uppercase())) {
+            Some(def) => {
+                if depth < MAX_NESTING {
+                    // `explode` puts a member on layer 0 on the reference's layer.
+                    for part in insert.explode(def) {
+                        shown_layers(&part, windows, blocks, depth + 1, layers);
+                    }
+                }
+                false
+            }
             None => {
                 let to = Matrix3::arbitrary_axis(insert.normal);
                 let points = Outline { paths: insert.array_points().into_iter().map(|p| vec![xy(to * p)]).collect(), filled: false };
                 windows.iter().any(|w| points.touches(w))
             }
-        };
-    }
-    match outline(e) {
-        Some(o) => windows.iter().any(|w| o.touches(w)),
-        // Nothing to place it by: as the host found it.
-        None => true,
+        },
+        _ => match outline(e) {
+            Some(o) => windows.iter().any(|w| o.touches(w)),
+            // Nothing to place it by: as the host found it.
+            None => true,
+        },
+    };
+    let layer = &e.common().layer;
+    if show && !layers.iter().any(|l| l.eq_ignore_ascii_case(layer)) {
+        layers.push(layer.clone());
     }
 }
 
@@ -896,6 +929,34 @@ fn fit((object, suffix): &(String, String), chars: usize) -> String {
     format!("{}{suffix}", clip(object, room))
 }
 
+/// Labels `labels` (see [`legend_labels`]) fitted to `chars` characters
+/// (see [`fit`]). Rows of one main group (`groups`) that fitting makes
+/// alike, such as two catalogue variants of one kerb, keep the end of
+/// their label, where they differ, after its start and an ellipsis.
+fn fitted_labels(labels: &[(String, String)], groups: &[&str], chars: usize) -> Vec<String> {
+    let mut texts: Vec<String> = labels.iter().map(|label| fit(label, chars)).collect();
+    for i in 0..texts.len() {
+        let alike: Vec<usize> = (0..texts.len()).filter(|&j| groups[j] == groups[i] && texts[j] == texts[i]).collect();
+        if alike.len() < 2 {
+            continue;
+        }
+        let whole: Vec<Vec<char>> = alike.iter().map(|&j| format!("{}{}", labels[j].0, labels[j].1).chars().collect()).collect();
+        let common = (0..whole[0].len()).take_while(|&k| whole.iter().all(|w| w.get(k) == Some(&whole[0][k]))).count();
+        // The differing end and the character before it, past a start of
+        // at least four characters.
+        let tail = (whole.iter().map(|w| w.len() - common).max().unwrap_or(0) + 1).min(chars.saturating_sub(5));
+        for (&j, w) in alike.iter().zip(&whole) {
+            if w.len() <= chars || tail == 0 {
+                continue;
+            }
+            let head: String = w[..chars - 1 - tail].iter().collect();
+            let end: String = w[w.len() - tail..].iter().collect();
+            texts[j] = format!("{head}…{end}");
+        }
+    }
+    texts
+}
+
 /// Legend of the NLCS `drawn` layers (see [`legend_layers`]), grouped by
 /// main group, in two columns: one row per layer. A long legend closes its
 /// rows up; layers that still do not fit are counted on its last line.
@@ -922,13 +983,14 @@ fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) ->
     let col_w = (x1 - x0) / 2.0;
     // 1.8 mm text runs about 1.25 mm a character (as in the title block).
     let (label_chars, heading_chars) = (((col_w - 18.0) / 1.25).max(4.0) as usize, ((col_w - 2.0) / 1.75).max(4.0) as usize);
+    let texts = fitted_labels(&labels, &groups, label_chars);
     let mut shown = 0;
     for slot in &slots {
         match slot {
             Slot::Heading(x, y, g) => s.text("LEGENDA", *x, *y, &clip(&format!("{g} — {}", nlcs::group_name(g)), heading_chars), 2.5, true),
             Slot::Layer(x, y, i) => {
                 s.sample(layers[*i], *x, *y);
-                s.text("LEGENDA", x + 16.0, *y, &fit(&labels[*i], label_chars), 1.8, true);
+                s.text("LEGENDA", x + 16.0, *y, &texts[*i], 1.8, true);
                 shown += 1;
             }
         }
@@ -1520,7 +1582,7 @@ mod tests {
     fn an_element_counts_by_its_geometry_in_a_turned_window() {
         use ocs_plugin_api::host::codec::{Arc, Vector3};
         let w = &DIAMOND[0];
-        let shows = |e: EntityType| counts_for_legend(&e, DIAMOND, None);
+        let shows = |e: EntityType| !legend_layers_of(&e, DIAMOND, None).is_empty();
         let line = |a: XY, b: XY| element("0", [a[0], a[1], b[0], b[1]]);
         assert!(shows(line([990.0, 2060.0], [1110.0, 2060.0])), "a line through the window");
         assert!(!shows(line([1080.0, 2005.0], [1099.0, 2030.0])), "a line in the lower right corner");
@@ -1587,6 +1649,52 @@ mod tests {
         for label in ["Et hs aarding cu vertind 25 (B)", "Et hs aarding cu vertind 25 (R)"] {
             assert!(texts.iter().any(|t| t == label), "{label} in {texts:?}");
         }
+    }
+
+    /// Two catalogue variants of one kerb, each an object of its own, cut
+    /// to an A3 column alike: each keeps the end where they differ.
+    #[test]
+    fn catalogue_kerbs_keep_labels_of_their_own() {
+        let keys: Vec<_> = ["B-XX-VH-KANTOPSLUITING_TROTTOIRBAND_180X200-G", "B-XX-VH-KANTOPSLUITING_TROTTOIRBAND_180X200-OP DE KOP-G"].iter().map(|n| legend_key(n)).collect();
+        assert_ne!(keys[0].1, keys[1].1, "two objects");
+        let labels = legend_labels(&keys);
+        assert_eq!(fit(&labels[0], 31), fit(&labels[1], 31), "alike when only cut");
+        let groups: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
+        let texts = fitted_labels(&labels, &groups, 31);
+        assert_ne!(texts[0], texts[1], "{texts:?}");
+        for text in &texts {
+            assert_eq!(text.chars().count(), 31, "{text}");
+            assert!(text.starts_with("Kantopsluiting"), "{text}");
+        }
+        assert!(texts[1].to_lowercase().ends_with("op de kop"), "{texts:?}");
+        // Labels that fit, or rows of other main groups, stay as fitted.
+        assert_eq!(fitted_labels(&labels, &groups, 80), [fit(&labels[0], 80), fit(&labels[1], 80)]);
+        assert_eq!(fitted_labels(&labels, &["VH", "GR"], 31), [fit(&labels[0], 31), fit(&labels[1], 31)]);
+    }
+
+    /// A block placed on layer 0 puts the layers of the members a window
+    /// shows in the legend; a copy of its definition at the same place is
+    /// no element of the plan, and a block placed outside shows nothing.
+    #[test]
+    fn a_placed_block_puts_the_layers_of_its_members_in_the_legend() {
+        let asphalt = drawn("VH", "GESLOTENVERHARDING_ASFALT", Element::G);
+        let grass = drawn("GR", "GRAS", Element::G);
+        let mut doc = CadDocument::new();
+        for spec in [&asphalt, &grass] {
+            let _ = doc.layers.add(Layer::new(&spec.name));
+        }
+        define(&mut doc, "VAK", vec![element(&asphalt.name, [0.0, 0.0, 10.0, 10.0])]);
+        define(&mut doc, "ELDERS", vec![element(&grass.name, [0.0, 0.0, 10.0, 10.0])]);
+        let mut copy = element(&asphalt.name, [1010.0, 2010.0, 1020.0, 2020.0]);
+        copy.common_mut().owner_handle = doc.block_records.get("VAK").unwrap().handle;
+        let source = LegendSource::of(doc.clone());
+        let unplaced = Drawing { entities: vec![copy.clone()], ..drawing(&[]) }.with_blocks(&doc);
+        let (legend, _) = in_drawing(9_117, unplaced, || legend_layers(WINDOW, Some(&source)));
+        assert!(legend.layers.is_empty(), "{:?}", names(&legend));
+        let entities = vec![copy, symbol("0", "VAK", [1010.0, 2010.0], 0.0), symbol("0", "ELDERS", [3000.0, 3000.0], 0.0)];
+        let placed = Drawing { entities, ..drawing(&[]) }.with_blocks(&doc);
+        let (legend, _) = in_drawing(9_118, placed, || legend_layers(WINDOW, Some(&source)));
+        assert_eq!(names(&legend), vec![asphalt.name.clone()]);
     }
 
     /// A label too long for its column keeps the suffix that tells it from

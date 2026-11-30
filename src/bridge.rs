@@ -813,20 +813,21 @@ pub fn layer_touches(name: &str, area: [f64; 4], keep: &dyn Fn(&EntityType) -> b
     }
 }
 
-/// The layers of the elements whose extents touch `area` and that `keep`
-/// accepts, for a drawing whose layer names cannot be read: the elements
-/// on a layer named like `A-B-C-D-E` come in pages and only their layer is
-/// kept.
-pub fn layers_touching(area: [f64; 4], keep: &dyn Fn(&EntityType) -> bool) -> Result<Vec<String>, String> {
-    let mut query = serde_json::json!({"layer": "*-*-*-*-*", "bounds": area, "limit": 1000});
+/// The layers `layers_of` gives the elements that match host query
+/// `filter` (a layer pattern, a type) and whose extents touch `area`: the
+/// elements come in pages and only those layers are kept.
+pub fn layers_touching(filter: serde_json::Value, area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<String>) -> Result<Vec<String>, String> {
+    let mut query = filter;
+    query["bounds"] = serde_json::json!(area);
+    query["limit"] = 1000.into();
     let mut layers: Vec<String> = Vec::new();
     let mut offset = 0u64;
     loop {
         query["offset"] = offset.into();
         let page = query_page(&query)?;
-        for e in page.entities.iter().filter(|e| keep(*e)) {
-            if !layers.iter().any(|l| l == &e.common().layer) {
-                layers.push(e.common().layer.clone());
+        for layer in page.entities.iter().flat_map(|e| layers_of(e)) {
+            if !layers.contains(&layer) {
+                layers.push(layer);
             }
         }
         match page.next_offset {
