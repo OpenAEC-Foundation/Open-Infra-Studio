@@ -62,7 +62,17 @@ fn from_host() -> Option<Option<Lang>> {
 /// The interface language, decided once per session.
 pub fn current() -> Lang {
     static L: OnceLock<Lang> = OnceLock::new();
-    *L.get_or_init(|| from_supercloud().or_else(from_settings).or_else(|| from_host().flatten()).unwrap_or_else(from_locale))
+    *L.get_or_init(resolve)
+}
+
+/// The language the next session starts in: [`current`] read afresh, so it
+/// shows a choice saved during this session.
+pub fn next() -> Lang {
+    resolve()
+}
+
+fn resolve() -> Lang {
+    from_supercloud().or_else(from_settings).or_else(|| from_host().flatten()).unwrap_or_else(from_locale)
 }
 
 /// Store the language for the next session (the ribbon is built at load).
