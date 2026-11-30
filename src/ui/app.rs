@@ -216,7 +216,7 @@ struct WfsPage {
     place: Option<Job<String>>,
 }
 
-type OsmFetched = (Vec<&'static str>, Vec<Vec<Feature>>, Vec<(Vec<LonLat>, Color32)>);
+type OsmFetched = (Vec<&'static str>, crate::gis::osm::Fetched, Vec<(Vec<LonLat>, Color32)>);
 
 struct OsmPage {
     on: Vec<bool>,
@@ -2001,7 +2001,7 @@ impl App {
         if let Some(r) = poll(&mut self.osm.fetch) {
             match r {
                 Ok(f) => {
-                    let n: usize = f.1.iter().map(Vec::len).sum();
+                    let n: usize = f.1.per_theme.iter().map(Vec::len).sum();
                     self.message = Some((true, tr_format!("{n} OpenStreetMap-objecten opgehaald — zie de kaart.", "{n} OpenStreetMap features fetched — see the map.")));
                     self.osm.fetched = Some(f);
                 }
@@ -2038,7 +2038,7 @@ impl App {
                 ui.add(egui::DragValue::new(&mut self.osm.text_m).speed(0.1).range(0.1..=50.0).prefix(tr("hoogte ", "height ")).suffix(" m"));
             });
             ui.checkbox(&mut self.osm.clip, tr("Bijsnijden op het importgebied", "Clip to the import area"));
-            ui.label(RichText::new(tr("Data © OpenStreetMap-bijdragers (ODbL), via de Overpass API. Publieke Overpass-servers zijn soms druk; ophalen kan een minuut duren.", "Data © OpenStreetMap contributors (ODbL), via the Overpass API. Public Overpass servers can be busy. Fetching data can take a minute.")).small().weak());
+            ui.label(RichText::new(tr("Data © OpenStreetMap-bijdragers (ODbL). Gebouwen, wegen, spoor, water, kunstwerken, landgebruik en huisnummers via OpenFreeMap (OpenFreeMap © OpenMapTiles Data from OpenStreetMap, hooguit ongeveer een week oud, op enkele decimeters nauwkeurig); kabels, leidingen en terreingrenzen via de Overpass API, waarvan de publieke servers soms druk zijn.", "Data © OpenStreetMap contributors (ODbL). Buildings, roads, rail, water, structures, land use and house numbers via OpenFreeMap (OpenFreeMap © OpenMapTiles Data from OpenStreetMap, up to about a week old, accurate to a few decimetres); cables, pipelines and boundaries via the Overpass API, whose public servers can be busy.")).small().weak());
         });
 
     }
@@ -2273,23 +2273,23 @@ impl App {
                 let cached = self.osm.fetched.take().filter(|f| f.0 == ids).map(|f| f.1);
                 let (s, ids2, labels, h, clip) = (site.clone(), ids.clone(), self.osm.labels, self.osm.text_m, self.osm.clip);
                 self.osm.run = Some(Job::spawn("OpenStreetMap…", move |p| {
-                    let per_theme = match cached {
+                    let fetched = match cached {
                         Some(c) => c,
                         None => import::osm_fetch(&s, &ids2, p)?,
                     };
-                    import::osm_place(&s, &ids2, &per_theme, labels, h, clip)
+                    import::osm_place(&s, &ids2, &fetched, labels, h, clip)
                 }));
             }
             if ui.add_enabled(!ids.is_empty() && !busy, egui::Button::new(tr("Test — ophalen en tonen", "Test — fetch and display"))).clicked() {
                 let (s, ids2) = (site.clone(), ids.clone());
                 self.osm.fetch = Some(Job::spawn(tr("OpenStreetMap ophalen…", "Fetching OpenStreetMap data…"), move |p| {
-                    let per_theme = import::osm_fetch(&s, &ids2, p)?;
+                    let fetched = import::osm_fetch(&s, &ids2, p)?;
                     let mut lines = Vec::new();
-                    for (id, feats) in ids2.iter().zip(&per_theme) {
+                    for (id, feats) in ids2.iter().zip(&fetched.per_theme) {
                         let color = THEMES.iter().find(|t| t.id == *id).map(|t| aci_color(t.aci)).unwrap_or(Color32::GRAY);
                         lines.extend(vector::preview_lines(&s, "EPSG:4326", feats)?.into_iter().map(|l| (l, color)));
                     }
-                    Ok((ids2, per_theme, lines))
+                    Ok((ids2, fetched, lines))
                 }));
             }
             job_status(ui, &self.osm.run);
