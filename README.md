@@ -328,7 +328,7 @@ The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets
   - The cloud is coloured by class (ground, buildings, water, structures, other), by height or by RGB.
   - It is saved as `.rcs` next to the drawing and attached with POINTCLOUDATTACH.
   - Example: 300 × 250 m at 0.25 m spacing is about 1.4 million points and a 29 MB file.
-  - Above 8 million points at the chosen spacing, the import first asks in a popup: the whole area at a coarser spacing that fits (the default), all points at the chosen spacing (which can use a lot of memory), or cancel. The ribbon command counts first and asks in the GIS window too. A script (`ID=`) is not asked: it gets the coarser cloud, and the reply says so. A WMS image above 64 million pixels asks the same way, with a coarser resolution as the default.
+  - Above 8 million points at the chosen spacing, the import first asks in a popup: the whole area at a coarser spacing that fits (the default), all points at the chosen spacing (which can use a lot of memory), or cancel. The ribbon command counts first and asks in the GIS window too; when that window cannot open, it imports the coarser cloud. A script (`ID=`) is not asked: it gets the coarser cloud, and the reply says so. A WMS image above 64 million pixels (or a source image of that size, when it is reprojected) asks the same way, with the finest whole-centimetre resolution that fits as the default.
 - **Punt info** also reports the AHN ground and surface height of the picked point.
 - **Point clouds in the civil tools:** a TIN, length profiles and cross sections, a ground filter and 3D meshes from AHN or E57/PLY/PTS/XYZ/LAS files: see [docs/civiel-puntenwolk.md](docs/civiel-puntenwolk.md).
 

@@ -479,7 +479,7 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str) {
         let result = match verb.as_str() {
             "GIS_SPOT_HEIGHTS" => hoogte::spot_heights(&site, &opt, &progress),
             "GIS_CONTOURS" => hoogte::contour_lines(&site, &opt, &progress),
-            _ if ask_point_cloud(&site, &opt.cloud) => {
+            _ if ask_point_cloud(&site, &opt) => {
                 bridge::push_info(lang::tr("GIS_POINT_CLOUD: kies in het GIS-venster hoe de puntenwolk binnenkomt.", "GIS_POINT_CLOUD: choose in the GIS window how the point cloud comes in."));
                 return;
             }
@@ -492,13 +492,25 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str) {
 /// GIS_POINT_CLOUD over the point limit: count first and ask in the GIS
 /// window, with the same popup as the AHN page; its answer starts the
 /// import. True when the question was put. A script (`ID=`) cannot answer
-/// and no window may not come: then nothing is asked, and the import comes
-/// in coarser and says so in its reply.
-fn ask_point_cloud(site: &gis::site::Site, cloud: &gis::pointcloud::Options) -> bool {
-    let can_ask = !bridge::scripted() && !cfg!(target_os = "macos");
+/// and a workbench that cannot open its window cannot ask: then nothing is
+/// asked, and the import comes in coarser and says so in its reply. The
+/// same holds when the window fails to open after the question was put.
+fn ask_point_cloud(site: &gis::site::Site, opt: &hoogte::AhnOptions) -> bool {
+    let cloud = &opt.cloud;
+    let can_ask = !bridge::scripted() && ui::available();
     let count = || gis::pointcloud::tile_levels(basisdata::rd_bbox(site)?, cloud.edition, &|_| {});
     let Some(plan) = gis::pointcloud::ask_first(can_ask, cloud.spacing, count) else { return false };
-    ui::open(ui::Tab::Ahn).is_ok() && ui::send(ui::UiMsg::AskPointCloud { site: site.clone(), cloud: cloud.clone(), plan })
+    let Some(target) = bridge::target() else { return false };
+    let (s, o) = (site.clone(), opt.clone());
+    let coarser: ui::Fallback = Box::new(move || {
+        // On the workbench thread: import on a worker for the same drawing.
+        std::thread::spawn(move || {
+            bridge::with_command_context(target, Some(s.clone()), None, || {
+                report_ahn("GIS_POINT_CLOUD", hoogte::point_cloud(&s, &o, &|_| {}));
+            });
+        });
+    });
+    ui::ask(ui::UiMsg::AskPointCloud { site: site.clone(), cloud: cloud.clone(), plan }, coarser).is_ok()
 }
 
 /// The outcome of an AHN command on the command line (and to a waiting script).

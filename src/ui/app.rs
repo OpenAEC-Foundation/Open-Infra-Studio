@@ -185,11 +185,31 @@ fn keep_confirmed<T: PartialEq>(confirmed: Option<T>, now: Option<&T>) -> Option
     confirmed.filter(|ok| Some(ok) == now)
 }
 
-/// The finest resolution, in whole centimetres per pixel, at which a WMS
-/// image of the area stays within the soft limit; never finer than asked.
-fn raster_fit(site: &Site, resolution: f64) -> f64 {
-    let fit = (site.width * site.height / MAX_TOTAL_PX).sqrt();
-    resolution.max((fit * 100.0).ceil() / 100.0)
+/// A WMS import over the soft limit, sized as the importer sizes it
+/// ([`raster::wms_size`]): the grids at the chosen resolution, and the
+/// coarser choice with its grids.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RasterLimit {
+    size: raster::WmsSize,
+    fit: f64,
+    fit_size: raster::WmsSize,
+}
+
+/// Whether a WMS import first asks, and what: `None` within the soft limit,
+/// for a tile server (capped at 4096 px), without a layer, or while the
+/// layer's CRS is not loaded (the import then loads it and checks itself).
+fn raster_limit(r: &RasterRequest) -> Option<RasterLimit> {
+    if !r.server.as_ref().is_some_and(|s| s.kind != ServerKind::Xyz) {
+        return None;
+    }
+    let layer = r.layer.as_ref()?;
+    let size = raster::wms_size(&r.site, layer, r.resolution).ok()?;
+    if size.within_limit() {
+        return None;
+    }
+    let fit = raster::wms_fit(&r.site, layer, r.resolution).ok()?;
+    let fit_size = raster::wms_size(&r.site, layer, fit).ok()?;
+    Some(RasterLimit { size, fit, fit_size })
 }
 
 /// The answer to an import over its soft limit.
@@ -213,10 +233,15 @@ struct LimitPopup {
 }
 
 /// The modal question before an import over its soft limit, shared by the
-/// point cloud and the WMS image. Enter takes the default (coarser);
-/// Escape or a click beside it cancels.
+/// point cloud and the WMS image. Enter takes the default (coarser) from
+/// the popup's second frame on, so the Enter that pressed the import button
+/// does not answer it too; Escape or a click beside it cancels.
 fn limit_popup(ctx: &egui::Context, id: &str, p: &LimitPopup) -> Option<LimitAnswer> {
-    let shown = egui::Modal::new(egui::Id::new(("open-infra-limit", id))).show(ctx, |ui| {
+    let id = egui::Id::new(("open-infra-limit", id));
+    let (shown_at, pass) = (id.with("shown"), ctx.cumulative_pass_nr());
+    let armed = ctx.data(|d| d.get_temp::<u64>(shown_at)).is_some_and(|last| last + 1 == pass);
+    ctx.data_mut(|d| d.insert_temp(shown_at, pass));
+    let shown = egui::Modal::new(id).show(ctx, |ui| {
         ui.set_max_width(460.0);
         ui.label(RichText::new(p.title).size(16.0).strong());
         ui.add_space(4.0);
@@ -240,7 +265,7 @@ fn limit_popup(ctx: &egui::Context, id: &str, p: &LimitPopup) -> Option<LimitAns
                 answer = Some(LimitAnswer::Cancel);
             }
         });
-        if answer.is_none() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if answer.is_none() && armed && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             answer = Some(LimitAnswer::Coarser);
         }
         answer
@@ -249,24 +274,29 @@ fn limit_popup(ctx: &egui::Context, id: &str, p: &LimitPopup) -> Option<LimitAns
 }
 
 /// The popup for a very large WMS image.
-fn raster_popup(r: &RasterRequest) -> LimitPopup {
-    let [w, h] = raster_page_px(&r.site, r.resolution, false);
-    let fit = raster_fit(&r.site, r.resolution);
-    let [fw, fh] = raster_page_px(&r.site, fit, false);
-    let millions = (w * h / 1e6).round();
+fn raster_popup(r: &RasterRequest, l: &RasterLimit) -> LimitPopup {
+    let [w, h] = l.size.image;
+    let [fw, fh] = l.fit_size.image;
+    let millions = hoogte::millions(l.size.pixels());
     let limit = MAX_TOTAL_PX / 1e6;
+    let [sw, sh] = l.size.source;
+    let source = if l.size.source == l.size.image {
+        String::new()
+    } else {
+        tr_format!(", herprojecteerd uit een bronbeeld van {sw} × {sh} px", ", reprojected from a source image of {sw} × {sh} px")
+    };
     LimitPopup {
         title: tr("Zeer grote afbeelding", "Very large image"),
         text: tr_format!(
-            "Het importgebied van {:.0} × {:.0} m wordt bij {} m/px een afbeelding van {w:.0} × {h:.0} px ({millions:.0} miljoen pixels). Dat is meer dan de grens van {limit:.0} miljoen.",
-            "The import area of {:.0} × {:.0} m makes an image of {w:.0} × {h:.0} px at {} m/px ({millions:.0} million pixels). That is above the limit of {limit:.0} million.",
+            "Het importgebied van {:.0} × {:.0} m wordt bij {} m/px een afbeelding van {w} × {h} px{source}: {millions} miljoen pixels. Dat is meer dan de grens van {limit:.0} miljoen.",
+            "The import area of {:.0} × {:.0} m makes an image of {w} × {h} px at {} m/px{source}: {millions} million pixels. That is above the limit of {limit:.0} million.",
             r.site.width,
             r.site.height,
             hoogte::decimal(r.resolution),
         ),
-        coarser: tr_format!("Het hele gebied met {} m/px: {fw:.0} × {fh:.0} px, binnen de grens.", "The whole area at {} m/px: {fw:.0} × {fh:.0} px, within the limit.", hoogte::decimal(fit)),
+        coarser: tr_format!("Het hele gebied met {} m/px: {fw} × {fh} px, binnen de grens.", "The whole area at {} m/px: {fw} × {fh} px, within the limit.", hoogte::decimal(l.fit)),
         all_label: tr("Alle pixels importeren", "Import all pixels"),
-        all: tr_format!("{} m/px, {millions:.0} miljoen pixels. Dit kan veel werkgeheugen kosten.", "{} m/px, {millions:.0} million pixels. This can use a lot of memory.", hoogte::decimal(r.resolution)),
+        all: tr_format!("{} m/px, {millions} miljoen pixels. Dit kan veel werkgeheugen kosten.", "{} m/px, {millions} million pixels. This can use a lot of memory.", hoogte::decimal(r.resolution)),
     }
 }
 
@@ -1245,33 +1275,53 @@ mod raster_size_tests {
         raster_request(&wms_page(resolution), site)
     }
 
+    fn layer_in(request: &mut RasterRequest, crs: &str) {
+        request.layer.as_mut().unwrap().crs = vec![crs.into()];
+    }
+
     #[test]
-    fn the_coarser_resolution_fits_and_is_never_finer_than_asked() {
-        for (w, h, res) in [(637.0, 677.0, 0.08), (1000.0, 1000.0, 0.02), (5000.0, 300.0, 0.1), (2000.0, 2000.0, 0.25), (8000.0, 8000.0, 1.0)] {
-            let site = Site { width: w, height: h, ..Site::default() };
-            let fit = raster_fit(&site, res);
-            assert!(fit >= res, "{w}×{h} at {res}: {fit}");
-            let [fw, fh] = raster_page_px(&site, fit, false);
-            assert!(fw * fh <= MAX_TOTAL_PX, "{w}×{h} at {res}: {fit} gives {} px", fw * fh);
-            // Whole centimetres, and one centimetre finer would not fit.
-            assert!(((fit * 100.0).round() - fit * 100.0).abs() < 1e-9, "{fit}");
-            if fit - 0.01 >= res {
-                let [cw, ch] = raster_page_px(&site, fit - 0.01, false);
-                assert!(cw * ch > MAX_TOTAL_PX, "{w}×{h}: {fit} is not the finest that fits");
-            }
-        }
-        // Within the limit the chosen resolution stays.
-        assert_eq!(raster_fit(&Site { width: 637.0, height: 677.0, ..Site::default() }, 0.25), 0.25);
+    fn the_popup_asks_and_recommends_as_the_import_checks() {
+        // 800 × 800 m in Web Mercator from a layer that only offers lon/lat:
+        // at 0.10 m/px the image is 8000 × 8000 px but its source is larger.
+        let site = Site { crs: "EPSG:3857".into(), origin_e: 500_000.0, origin_n: 6_800_000.0, width: 800.0, height: 800.0, ..Site::default() };
+        let mut at_10 = wms_request(&site, 0.10);
+        layer_in(&mut at_10, "EPSG:4326");
+        let limit = raster_limit(&at_10).expect("over the limit at 0.10 m/px: ask");
+        assert_eq!(limit.size.image, [8000, 8000]);
+        assert_eq!(limit.fit, 0.11);
+        let mut at_8 = wms_request(&site, 0.08);
+        layer_in(&mut at_8, "EPSG:4326");
+        let limit = raster_limit(&at_8).unwrap();
+        assert_eq!(limit.fit, 0.11, "not 0.10: its source does not fit");
+        assert!(limit.fit_size.within_limit());
+        // The whole pixel grid counts, not the area: 2000.1 × 2000 m fits
+        // at 0.25 m/px (8000 × 8000 px).
+        let wide = Site { width: 2000.1, height: 2000.0, ..Site::default() };
+        assert_eq!(raster_limit(&wms_request(&wide, 0.24)).map(|l| l.fit), Some(0.25));
+        assert_eq!(raster_limit(&wms_request(&wide, 0.25)), None);
+        // A tile server stays below the limit by itself.
+        let mut xyz = wms_request(&wide, 0.01);
+        xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
+        assert_eq!(raster_limit(&xyz), None);
     }
 
     #[test]
     fn the_raster_popup_names_the_size_and_both_ways() {
         let site = Site { width: 637.0, height: 677.0, ..Site::default() };
-        let p = raster_popup(&wms_request(&site, 0.08));
-        let [w, h] = raster_page_px(&site, 0.08, false);
-        assert!(p.text.contains(&format!("{w:.0} × {h:.0} px")) && p.text.contains("637"), "{}", p.text);
+        let r = wms_request(&site, 0.08);
+        let limit = raster_limit(&r).unwrap();
+        let p = raster_popup(&r, &limit);
+        assert!(p.text.contains("7962 × 8462 px") && p.text.contains("637"), "{}", p.text);
+        assert!(!p.text.contains(tr("bronbeeld", "source image")), "{}", p.text);
         assert!(p.coarser.contains(&hoogte::decimal(0.09)), "{}", p.coarser);
         assert!(p.all.contains(&hoogte::decimal(0.08)) && p.all.contains(tr("werkgeheugen", "memory")), "{}", p.all);
+        // A reprojected import names the source image it needs.
+        let mercator = Site { crs: "EPSG:3857".into(), origin_e: 500_000.0, origin_n: 6_800_000.0, width: 800.0, height: 800.0, ..Site::default() };
+        let mut r = wms_request(&mercator, 0.10);
+        layer_in(&mut r, "EPSG:4326");
+        let p = raster_popup(&r, &raster_limit(&r).unwrap());
+        assert!(p.text.contains(tr("bronbeeld", "source image")), "{}", p.text);
+        assert!(p.coarser.contains(&hoogte::decimal(0.11)), "{}", p.coarser);
     }
 
     #[test]
@@ -2053,15 +2103,15 @@ impl App {
                     let [w, h] = raster_page_px(&site, self.raster.resolution, xyz);
                     ui.label(RichText::new(tr_format!("{w:.0} × {h:.0} px voor {} × {} m", "{w:.0} × {h:.0} px for {} × {} m", site.width, site.height)).weak());
                     ui.end_row();
-                    if w * h > MAX_TOTAL_PX {
+                    if let Some(limit) = raster_limit(&raster_request(&self.raster, &site)) {
                         ui.label("");
                         ui.vertical(|ui| {
-                            let millions = (w * h / 1e6).round();
+                            let millions = hoogte::millions(limit.size.pixels());
                             ui.colored_label(WARN, tr_format!(
-                                "Zeer groot aantal pixels ({millions:.0} miljoen). Dit kan veel werkgeheugen kosten.",
-                                "Very large number of pixels ({millions:.0} million). This can use a lot of memory.",
+                                "Zeer groot aantal pixels ({millions} miljoen). Dit kan veel werkgeheugen kosten.",
+                                "Very large number of pixels ({millions} million). This can use a lot of memory.",
                             ));
-                            let fit = hoogte::decimal(raster_fit(&site, self.raster.resolution));
+                            let fit = hoogte::decimal(limit.fit);
                             ui.label(RichText::new(tr_format!(
                                 "Bij OK en importeren kiest u: grover ({fit} m/px) of toch alle pixels.",
                                 "When you click OK and import, you choose: coarser ({fit} m/px) or all pixels anyway.",
@@ -2418,13 +2468,13 @@ impl App {
     fn raster_actions(&mut self, ui: &mut egui::Ui) {
         let Some(site) = bridge::site() else { return };
         let is_xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
-        let [w, h] = raster_page_px(&site, self.raster.resolution, is_xyz);
         let ready = self.raster.server.is_some() && (is_xyz || self.raster.layer.is_some());
         button_bar(ui, |ui| {
             if ui.add_enabled(ready && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
                 // Over the soft limit the popup asks first ([`Self::limit_questions`]).
-                if w * h > MAX_TOTAL_PX {
-                    self.raster.question = Some(raster_request(&self.raster, &site));
+                let request = raster_request(&self.raster, &site);
+                if raster_limit(&request).is_some() {
+                    self.raster.question = Some(request);
                 } else {
                     self.start_raster(site.clone(), self.raster.resolution, false);
                 }
@@ -2455,12 +2505,11 @@ impl App {
         }));
     }
 
-    fn answer_raster(&mut self, key: RasterRequest, answer: LimitAnswer) {
+    fn answer_raster(&mut self, key: RasterRequest, limit: &RasterLimit, answer: LimitAnswer) {
         match answer {
             LimitAnswer::Coarser => {
-                let fit = raster_fit(&key.site, key.resolution);
-                self.raster.resolution = fit;
-                self.start_raster(key.site, fit, false);
+                self.raster.resolution = limit.fit;
+                self.start_raster(key.site, limit.fit, false);
             }
             LimitAnswer::All => self.start_raster(key.site, key.resolution, true),
             LimitAnswer::Cancel => {}
@@ -3123,9 +3172,15 @@ impl App {
                 self.answer_cloud(q, answer);
             }
         } else if let Some(key) = &self.raster.question {
-            if let Some(answer) = limit_popup(ctx, "wms-image", &raster_popup(key)) {
+            // The same request sizes the same: asked, so over the limit.
+            let Some(limit) = raster_limit(key) else {
                 let key = self.raster.question.take().unwrap();
-                self.answer_raster(key, answer);
+                self.start_raster(key.site, key.resolution, false);
+                return;
+            };
+            if let Some(answer) = limit_popup(ctx, "wms-image", &raster_popup(key, &limit)) {
+                let key = self.raster.question.take().unwrap();
+                self.answer_raster(key, &limit, answer);
             }
         }
     }
@@ -4133,6 +4188,13 @@ mod limit_popup_tests {
             assert_eq!(frame(&ctx, vec![]), None);
             assert_eq!(frame(&ctx, vec![key(k)]), Some(answer), "{k:?}");
         }
+        // The Enter that opens the popup (on the import button) does not
+        // answer it as well, also not after an earlier popup lapsed.
+        let ctx = egui::Context::default();
+        assert_eq!(frame(&ctx, vec![key(egui::Key::Enter)]), None);
+        assert_eq!(frame(&ctx, vec![key(egui::Key::Enter)]), Some(LimitAnswer::Coarser));
+        ctx.run_ui(egui::RawInput::default(), |_| {}).drop_without_applying_deltas();
+        assert_eq!(frame(&ctx, vec![key(egui::Key::Enter)]), None);
     }
 }
 
