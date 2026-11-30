@@ -104,10 +104,13 @@ pub fn parse_layer(name: &str) -> Result<LayerName, String> {
 /// design: AL (algemeen) or ZZ (hulp) as discipline or as main group. Open
 /// Infra Studio writes them as main group (`B-XX-AL-PROFIELBALK-G`,
 /// `B-XX-ZZ-NAP-G`), other programs often as discipline (`B-AL-ZZ-KADER-G`).
-/// Read by field position, so names NLCS does not know count too.
+/// Read by field position, so names NLCS does not know count too, but only
+/// when the first field is shaped like a status (one capital letter): an
+/// imported GIS layer such as `GIS-ROADS-AL-2025` is design, not a sheet.
 pub fn is_sheet_layer(name: &str) -> bool {
     let parts: Vec<&str> = name.split('-').collect();
-    parts.len() >= 4 && parts[1..3].iter().any(|p| matches!(*p, "AL" | "ZZ"))
+    let status = parts[0].len() == 1 && parts[0].bytes().all(|b| b.is_ascii_uppercase());
+    status && parts.len() >= 4 && parts[1..3].iter().any(|p| matches!(*p, "AL" | "ZZ"))
 }
 
 /// Element codes for annotation, allowed on every object: text, dimensions,
@@ -661,7 +664,11 @@ mod tests {
         for name in ["B-AL-ZZ-KADER-G", "B-AL-VH-WEG-G", "N-ZZ-VH-WEG-G", "X-AL-FOO-G", "N-XX-AL-LEGENDA"] {
             assert!(is_sheet_layer(name), "{name}");
         }
-        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G"] {
+        // Imported GIS layers (`GIS-` + file or service name) are design, even
+        // when the name happens to hold AL or ZZ as a field.
+        let gis = crate::emit::layer_name("GIS", "roads-al-2025");
+        assert_eq!(gis, "GIS-ROADS-AL-2025");
+        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X"] {
             assert!(!is_sheet_layer(name), "{name}");
         }
     }
