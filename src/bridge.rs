@@ -1654,24 +1654,51 @@ fn run_on_target(line: &str) -> Result<(), String> {
     }
 }
 
+/// An import that failed, and whether the drawing still holds something of
+/// it: then importing again would place it twice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportError {
+    pub message: String,
+    pub left_output: bool,
+}
+
+impl From<String> for ImportError {
+    fn from(message: String) -> Self {
+        Self { message, left_output: false }
+    }
+}
+
+impl From<&str> for ImportError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+impl From<ImportError> for String {
+    fn from(e: ImportError) -> Self {
+        e.message
+    }
+}
+
 /// Attach a point cloud on its own layer. OCS's native command always uses
 /// the current layer and creates the definition and reactor itself. It
 /// reads the insertion point in the current UCS, so the cloud is then set
 /// at the world origin with the world axes and scale 1, where the points
-/// were written (#158: about 21 m off).
-pub(crate) fn attach_imported_cloud(path: &str, layer: &str) -> Result<(), String> {
+/// were written (#158: about 21 m off). On an error the drawing itself
+/// says whether a new cloud stayed behind.
+pub(crate) fn attach_imported_cloud(path: &str, layer: &str) -> Result<(), ImportError> {
     use ocs_plugin_api::host::HostSettingValue;
     use crate::lang::tr;
 
     // The command line keeps a quoted path whole; a quote inside cannot be.
     if path.contains('"') {
-        return Err(format!("{}: {path}", tr("Het pad bevat een aanhalingsteken: koppel het bestand met POINTCLOUDATTACH", "The path holds a quote: attach the file with POINTCLOUDATTACH")));
+        return Err(format!("{}: {path}", tr("Het pad bevat een aanhalingsteken: koppel het bestand met POINTCLOUDATTACH", "The path holds a quote: attach the file with POINTCLOUDATTACH")).into());
     }
     let label = tr("Puntenwolk importeren", "Import point cloud");
+    let before: HashSet<Handle> = point_clouds()?.iter().map(|e| e.common().handle).collect();
     with_import_layers(label, |layers| {
         ensure_layer(layer, Color::from_index(7));
         layers.unlock([layer.to_owned()])?;
-        let before: HashSet<Handle> = point_clouds()?.iter().map(|e| e.common().handle).collect();
         let get = PluginRequest::GetSystemVariable { name: "CLAYER".into() };
         let PluginResponse::SystemVariable(Some(HostSettingValue::Text(previous))) = request(get)? else {
             return Err(tr("OCS gaf de huidige laag niet terug", "OCS did not return the current layer").into());
@@ -1725,6 +1752,12 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str) -> Result<(), Strin
         }
         layers.mark_written(layer);
         Ok(())
+    })
+    .map_err(|message| {
+        // Whatever failed, a cloud the drawing still holds stays counted;
+        // when the drawing cannot be read, assume it might.
+        let left_output = point_clouds().map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
+        ImportError { message, left_output }
     })
 }
 

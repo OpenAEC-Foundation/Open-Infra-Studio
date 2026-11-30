@@ -15,7 +15,7 @@ use eframe::egui::{self, Color32, RichText, TextureHandle, Vec2};
 use super::jobs::{poll, Job};
 use super::map::{LonLat, MapEvent, MapView, Overlay};
 use super::{Product, Tab, UiMsg};
-use crate::bridge;
+use crate::bridge::{self, ImportError};
 use crate::lang::{tr, tr_format};
 use crate::gis::caps::{self, WfsCaps, WfsType, WmsCaps, WmsLayer};
 use crate::gis::crs::{self, CrsInfo, Transformer};
@@ -289,7 +289,7 @@ impl AhnPart {
 }
 
 /// What each part of one AHN import did.
-type AhnOutcome = Vec<(AhnPart, Result<String, String>)>;
+type AhnOutcome = Vec<(AhnPart, Result<String, ImportError>)>;
 
 /// The ticked parts of the AHN page.
 fn ahn_parts(page: &AhnPage) -> Vec<AhnPart> {
@@ -297,36 +297,58 @@ fn ahn_parts(page: &AhnPage) -> Vec<AhnPart> {
 }
 
 /// Run every part on its own: one failing does not keep the others back.
-fn run_ahn_parts(parts: &[AhnPart], run: &mut dyn FnMut(AhnPart) -> Result<String, String>) -> AhnOutcome {
+fn run_ahn_parts(parts: &[AhnPart], run: &mut dyn FnMut(AhnPart) -> Result<String, ImportError>) -> AhnOutcome {
     parts.iter().map(|&p| (p, run(p))).collect()
 }
 
 /// The message for an AHN import, and whether all of it was placed. When
-/// some parts were placed and others failed, the placed ones are unticked,
-/// so that clicking again repeats only the failed parts and nothing is
-/// placed twice.
+/// something failed, every part that put anything in the drawing is
+/// unticked (placed, or failed but left part of itself behind), so that
+/// clicking again never places a part twice. Only failed parts that left
+/// nothing are offered for clicking again; for the others the message
+/// asks to clean up first.
 fn settle_ahn(page: &mut AhnPage, outcome: &AhnOutcome) -> (bool, String) {
-    let failed: Vec<AhnPart> = outcome.iter().filter(|o| o.1.is_err()).map(|o| o.0).collect();
-    if failed.is_empty() {
+    if outcome.iter().all(|o| o.1.is_ok()) {
         return (true, outcome.iter().filter_map(|o| o.1.as_ref().ok().cloned()).collect::<Vec<_>>().join(" "));
     }
-    let partial = failed.len() < outcome.len();
     let mut lines = Vec::new();
+    let mut again = Vec::new();
+    let mut in_drawing = false;
     for (part, result) in outcome {
-        match result {
+        let left = match result {
             Ok(m) => {
                 lines.push(tr_format!("{} geplaatst: {}", "{} placed: {}", part.label(), m));
-                match part {
-                    AhnPart::Contours => page.contours = false,
-                    AhnPart::Spots => page.spots = false,
-                    AhnPart::Cloud => page.cloud = false,
-                }
+                true
             }
-            Err(e) => lines.push(tr_format!("{} mislukt: {}", "{} failed: {}", part.label(), e)),
+            Err(e) if e.left_output => {
+                lines.push(tr_format!(
+                    "{} mislukt: {}. Er staat al een deel van in de tekening: ruim dat eerst op, en vink {} daarna opnieuw aan om het nog eens te importeren.",
+                    "{} failed: {}. Part of it is already in the drawing: clean that up first, then tick {} again to import it again.",
+                    part.label(),
+                    e.message,
+                    part.object(),
+                ));
+                true
+            }
+            Err(e) => {
+                lines.push(tr_format!("{} mislukt: {}", "{} failed: {}", part.label(), e.message));
+                again.push(*part);
+                false
+            }
+        };
+        if left {
+            in_drawing = true;
+            match part {
+                AhnPart::Contours => page.contours = false,
+                AhnPart::Spots => page.spots = false,
+                AhnPart::Cloud => page.cloud = false,
+            }
         }
     }
-    if partial {
-        let what = failed.iter().map(|p| p.object()).collect::<Vec<_>>().join(tr(" en ", " and "));
+    // With nothing in the drawing, the selection stays and the user simply
+    // tries again; otherwise name what clicking again will import.
+    if in_drawing && !again.is_empty() {
+        let what = again.iter().map(|p| p.object()).collect::<Vec<_>>().join(tr(" en ", " and "));
         lines.push(tr_format!("Klik opnieuw op OK en importeren om alleen {} te importeren.", "Click OK and import again to import only {}.", what));
     }
     (false, lines.join(" "))
@@ -369,11 +391,25 @@ fn cloud_count<'a>(counted: Option<&'a CloudCount>, now: &CloudArea) -> Option<&
 
 /// Why a point cloud import cannot start yet: the user first sees the count
 /// and, above the limit, the choice. `None` when it can.
-fn cloud_import_wait(count: Option<&Result<pointcloud::AhnIndex, String>>) -> Option<&'static str> {
+/// A failed count holds back only the point cloud: other parts still run,
+/// and the cloud reports the count error as its outcome ([`cloud_part`]).
+fn ahn_import_wait(parts: &[AhnPart], count: Option<&Result<pointcloud::AhnIndex, String>>) -> Option<&'static str> {
+    if !parts.contains(&AhnPart::Cloud) {
+        return None;
+    }
     match count {
         None => Some(tr("Wacht tot de AHN-index gelezen is.", "Wait until the AHN index is read.")),
-        Some(Err(_)) => Some(tr("De AHN-index kon niet worden gelezen; probeer het opnieuw.", "The AHN index could not be read. Try again.")),
-        Some(Ok(_)) => None,
+        Some(Err(_)) if parts.len() == 1 => Some(tr("De AHN-index kon niet worden gelezen; probeer het opnieuw.", "The AHN index could not be read. Try again.")),
+        Some(_) => None,
+    }
+}
+
+/// The point cloud part of an import: after a failed count, that error and
+/// nothing placed; else `run`.
+fn cloud_part(count: Option<&Result<pointcloud::AhnIndex, String>>, run: impl FnOnce() -> Result<String, ImportError>) -> Result<String, ImportError> {
+    match count {
+        Some(Err(e)) => Err(tr_format!("de AHN-index kon niet worden gelezen: {}", "the AHN index could not be read: {}", e).into()),
+        _ => run(),
     }
 }
 
@@ -2763,7 +2799,8 @@ impl App {
         let missing_classes = self.ahn.cloud && !settings.cloud.has_selected_classes();
         let request = cloud_request(&site, &settings.cloud);
         let count = cloud_count(self.ahn.counted.as_ref(), &cloud_area(&request));
-        let wait = if self.ahn.cloud { cloud_import_wait(count) } else { None };
+        let wait = ahn_import_wait(&ahn_parts(&self.ahn), count);
+        let count = count.cloned();
         button_bar(ui, |ui| {
             let import = ui.add_enabled(any && !busy && !missing_classes && wait.is_none(), primary_button(tr("OK en importeren", "OK and import")));
             if missing_classes {
@@ -2776,9 +2813,9 @@ impl App {
                 opt.cloud.all_points = cloud_all_points(self.ahn.all_points_ok.as_ref(), &request);
                 self.ahn.run = Some(Job::spawn("AHN…", move |p| {
                     Ok(run_ahn_parts(&parts, &mut |part| match part {
-                        AhnPart::Contours => hoogte::contour_lines(&s, &opt, p),
-                        AhnPart::Spots => hoogte::spot_heights(&s, &opt, p),
-                        AhnPart::Cloud => hoogte::point_cloud(&s, &opt, p),
+                        AhnPart::Contours => hoogte::contour_lines(&s, &opt, p).map_err(ImportError::from),
+                        AhnPart::Spots => hoogte::spot_heights(&s, &opt, p).map_err(ImportError::from),
+                        AhnPart::Cloud => cloud_part(count.as_ref(), || hoogte::point_cloud(&s, &opt, p)),
                     }))
                 }));
             }

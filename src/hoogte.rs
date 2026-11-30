@@ -560,7 +560,8 @@ fn nice_step(v: f64) -> f64 {
 
 // ── Point cloud ─────────────────────────────────────────────────────────────
 
-pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, String> {
+/// A failed import says whether the drawing still holds part of it.
+pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
     if !crs::in_netherlands(site.lon, site.lat) {
         return Err(tr("de AHN-puntenwolk is alleen beschikbaar in Nederland", "the AHN point cloud is only available in the Netherlands").into());

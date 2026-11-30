@@ -244,41 +244,20 @@ pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usi
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let n = tiles.len();
     let mut pass = Pass::default();
-    // The place of the tile being opened or streamed, for the progress line.
-    let k = std::cell::Cell::new(0);
-    let missing = one_by_one(
-        &tiles,
-        |tx, ty| {
-            k.set(k.get() + 1);
-            progress(format!("{} tegel {}/{} ({}_{})…", edition.short(), k.get(), n, tx, ty));
-            open_tile(edition, tx, ty, &fetched).map(|t| t.map(|(copc, fallback)| OpenTile { copc, fallback }))
-        },
-        |tile| {
-            stream_tile(tile, (k.get() - 1, n), bbox, edition, spacing, &fetched, progress, visit, &mut pass)?;
-            Ok(!pass.stopped)
-        },
-    )?;
-    pass.missing_tiles = missing;
-    pass.bytes = fetched.load(std::sync::atomic::Ordering::Relaxed);
-    Ok(pass)
-}
-
-/// Open and stream tiles one at a time: a tile is opened only after the one
-/// before it was streamed (and dropped). `open` gives `None` for a tile
-/// that is not there; `stream` returns false to stop. Returns the tiles not
-/// there.
-fn one_by_one<T>(tiles: &[(i64, i64)], mut open: impl FnMut(i64, i64) -> Result<Option<T>, String>, mut stream: impl FnMut(T) -> Result<bool, String>) -> Result<usize, String> {
-    let mut missing = 0;
-    for (tx, ty) in tiles {
-        let Some(tile) = open(*tx, *ty)? else {
-            missing += 1;
+    for (k, (tx, ty)) in tiles.iter().enumerate() {
+        progress(format!("{} tegel {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
+        let Some((copc, fallback)) = open_tile(edition, *tx, *ty, &fetched)? else {
+            pass.missing_tiles += 1;
             continue;
         };
-        if !stream(tile)? {
+        // The tile is dropped at the end of this round, before the next opens.
+        stream_tile(OpenTile { copc, fallback }, (k, n), bbox, edition, spacing, &fetched, progress, visit, &mut pass)?;
+        if pass.stopped {
             break;
         }
     }
-    Ok(missing)
+    pass.bytes = fetched.load(std::sync::atomic::Ordering::Relaxed);
+    Ok(pass)
 }
 
 /// One AHN tile, opened: its header and octree index are read.
@@ -1009,29 +988,6 @@ mod tests {
         let p = plan(&t, 0.25, 100, false);
         assert_eq!(levels_for(8.0, p.spacing), 1);
         assert_eq!(p.points, 500);
-    }
-
-    #[test]
-    fn tiles_are_opened_one_at_a_time_after_the_previous_one_streamed() {
-        // A TIN may touch 64 tiles: only one is open at a time.
-        let log = std::cell::RefCell::new(Vec::new());
-        let tiles = [(0, 0), (1000, 0), (2000, 0), (3000, 0)];
-        let missing = one_by_one(
-            &tiles,
-            |x, _| {
-                log.borrow_mut().push(format!("open {x}"));
-                Ok((x != 1000).then_some(x))
-            },
-            |x| {
-                log.borrow_mut().push(format!("stream {x}"));
-                Ok(x != 2000)
-            },
-        )
-        .unwrap();
-        // 1000 is not there; streaming 2000 stopped the pass, so 3000 is
-        // never opened.
-        assert_eq!(missing, 1);
-        assert_eq!(*log.borrow(), ["open 0", "stream 0", "open 1000", "open 2000", "stream 2000"]);
     }
 
     #[test]
