@@ -1,3 +1,11 @@
+**New in 2026.49.0 — Open CAD Studio v2026.48, large WMS images and survey code tables**
+
+- **Requires Open CAD Studio v2026.48 or newer** (#181, plugin API 33). Neither the GIS nor the Civiel plugin loads in older versions. For Open CAD Studio v2026.47, download [Open Infra Studio v2026.48.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.48.0).
+- **Large WMS images after confirmation** (#176): a WMS import above 64 million pixels is no longer blocked. The import page warns that the image can use a lot of memory and offers **Import anyway**. The confirmation applies only to that request: changing the location, size, resolution, format, server or layer clears it. Tile servers (XYZ) keep their limit of 4096 pixels on the long side, and the import page now shows the size after that limit.
+- **Server filter in the GIS workbench** (#175): clicking the filter field of the predefined-server list on the WMS/TMS and WFS pages no longer closes the list, so you can type to filter. Picking a server still closes it.
+- **Clearer AHN profile errors** (#178): a profile whose sample points get no AHN heights now says so and names water as the likely cause; the ground model (DTM) also has no heights under buildings. The old message wrongly suggested the line was outside the Netherlands. A route without length, such as the same point twice, now asks for two distinct points, for AHN and Terrain Tiles alike. The "Profile:" error prefix follows the language setting.
+- **Survey points with a custom code table** (#168, #169, #155 partly): an empty code in a custom code table is skipped with a warning in the command result, and the valid codes are still applied. A symbol no longer gets an empty object record that made the saved DWG unreadable. `CIV_POINTS_IMPORT CODES=JA` now checks the code table before it writes any point, so a table without valid codes no longer leaves the points behind and a second import no longer doubles them.
+
 **New in 2026.48.0 — Open CAD Studio v2026.47, drawing location and import fixes**
 
 - **Requires Open CAD Studio v2026.47 or newer** (#161, plugin API 28). Neither the GIS nor the Civiel plugin loads in older versions. For Open CAD Studio v2026.46, download [Open Infra Studio v2026.47.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.47.0).
@@ -37,11 +45,11 @@
 - **MCP over HTTP** (#101): binding outside loopback requires a token. Requests check Host, Origin and JSON content type; loopback detection no longer resolves hostnames twice. External deployments must set `OI_MCP_TOKEN` and any required `OI_MCP_HOSTS` or `OI_MCP_ORIGINS` entries.
 - **Known limitations** (#115 and the fixes above): review follow-ups are recorded in `knownbugs.md`.
 
-Open Infra Studio — open-source GIS and civil design for **Open CAD Studio v2026.47** (plugin API 28), for infrastructure and civil engineering anywhere in the world. It is a free alternative to commercial civil-CAD and desktop-GIS suites: project location and coordinate systems worldwide, web map services and OpenStreetMap, and civil design from survey points and TIN to alignments, corridors and earthworks, all scriptable and agent-ready. Plus deep integration with Dutch base data (BGT, BRK, KLIC, AHN, 3D BAG) and the NLCS drawing standard. Two plugins: the **GIS** ribbon tab and the **Civiel** (civil) ribbon tab.
+Open Infra Studio — open-source GIS and civil design for **Open CAD Studio v2026.48** (plugin API 33), for infrastructure and civil engineering anywhere in the world. It is a free alternative to commercial civil-CAD and desktop-GIS suites: project location and coordinate systems worldwide, web map services and OpenStreetMap, and civil design from survey points and TIN to alignments, corridors and earthworks, all scriptable and agent-ready. Plus deep integration with Dutch base data (BGT, BRK, KLIC, AHN, 3D BAG) and the NLCS drawing standard. Two plugins: the **GIS** ribbon tab and the **Civiel** (civil) ribbon tab.
 
 **Installing**
 
-1. Update Open CAD Studio to [v2026.47](https://github.com/HakanSeven12/OpenCADStudio/releases/tag/v2026.47) or a newer version with the same plugin compatibility.
+1. Update Open CAD Studio to [v2026.48](https://github.com/HakanSeven12/OpenCADStudio/releases/tag/v2026.48) or a newer version with the same plugin compatibility.
 2. **GIS plugin:** in Open CAD Studio, run `PLUGINS` (Plugin Manager), pick **Open Infra Studio** from the list (or choose *Add a repository* and enter `OpenAEC-Foundation/Open-Infra-Studio`), pick this release and click *Install*. By hand: put `openaec.open-infra-<platform>` and `plugin.toml` from this release in `<config>/OpenCADStudio/plugins/openaec.open-infra/`.
 3. **Civiel plugin:** unzip `open-infra-civiel-<platform>.zip` into `<config>/OpenCADStudio/plugins/`. That gives the folder `openaec.open-infra-civiel` with its library and `plugin.toml`.
 4. Restart Open CAD Studio. The ribbon shows the tabs **GIS** and **Civiel**.
