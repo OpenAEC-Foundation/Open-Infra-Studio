@@ -3,33 +3,44 @@ name: host-pin
 # Hourly: when Open CAD Studio has published a new release, open a pull request
 # that pins both plugins to it (as #161 and #181 did by hand) and bumps the
 # version with release notes (as #166 and #183 did), so one merge leaves main
-# ready to release; release-tag.yml then tags it and starts release.yml.
+# ready to release; release-tag.yml then tags it, which starts release.yml.
 # When the plugins do not build or pass their tests against the new host, the
 # pull request still opens, as a draft with the failure, for a person to finish.
 #
-# The pull request is opened with the secret HOST_PIN_TOKEN, a fine-grained
-# token of Nozzit: one opened with GITHUB_TOKEN gets no CI, so the reviewer
-# would never see it green. Without that secret the branch is still pushed and
-# an issue links it, so a person can open the pull request with one click.
+# Two jobs, because the build runs code from the new, unreviewed host: `build`
+# pins, builds and tests with a read-only token and no secret, and hands over
+# only the allow-listed files plus a result. `publish` checks that hand-over on
+# a fresh checkout and commits it with the secret HOST_PIN_TOKEN (a
+# fine-grained token of Nozzit): a pull request opened with GITHUB_TOKEN gets
+# no CI. Without that secret the branch is still pushed and an issue links it.
 on:
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
 
-permissions:
-  contents: write # push the branch with GITHUB_TOKEN when HOST_PIN_TOKEN is missing
-  issues: write
+permissions: {}
 
 concurrency:
   group: host-pin
   cancel-in-progress: false
 
+# GitHub runs `shell: bash` as `bash -eo pipefail`, so a failing command
+# before `| tee` fails its step; the default shell would hide it.
+defaults:
+  run:
+    shell: bash
+
 env:
   RUST_TOOLCHAIN: "1.99.1"
 
 jobs:
-  pin:
+  build:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.host.outputs.release }}
+      packaged: ${{ steps.package.outcome == 'success' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -52,7 +63,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRANCH: host-pin/${{ steps.host.outputs.release }}
         run: |
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --silent 2>/dev/null; then
             echo "$BRANCH already exists; nothing to do"
           else
@@ -73,7 +83,8 @@ jobs:
         if: steps.todo.outputs.go == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/pin_host.py pin "$RUNNER_TEMP/body.md" | tee -a "$GITHUB_OUTPUT"
+        run: python3 scripts/pin_host.py pin "$RUNNER_TEMP/pin"
+      # A failing build or test does not stop the job: it makes the pull request a draft.
       - name: Wire-schema hash of this build
         id: schema
         if: steps.pin.outcome == 'success'
@@ -87,41 +98,53 @@ jobs:
           cargo test --lib --tests --locked -p open-infra -p nlcspp 2>&1 | tee -a "$RUNNER_TEMP/build.log"
           cargo test --lib --locked -p open-infra-civiel 2>&1 | tee -a "$RUNNER_TEMP/build.log"
           python3 -m unittest tests.test_host_api 2>&1 | tee -a "$RUNNER_TEMP/build.log"
-      - name: Report the checks in the PR body
-        id: report
+      - name: Hand over the changed files and the outcomes
+        id: package
         if: steps.pin.outcome == 'success'
         env:
-          RELEASE: ${{ steps.host.outputs.release }}
-          SCHEMA: ${{ steps.schema.outcome }}
+          BUILD: ${{ steps.schema.outcome }}
           TESTS: ${{ steps.tests.outcome }}
-          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          body="$RUNNER_TEMP/body.md"
-          if [ "$SCHEMA" = success ] && [ "$TESTS" = success ]; then
-            {
-              echo "- \`pin_host.py\` ran the check of \`scripts/check_host_api.py\` on the result: both plugins match $RELEASE, including the locked codec sources."
-              echo "- $(grep -m1 'wire.schema' "$RUNNER_TEMP/build.log")."
-              echo "- \`cargo test --lib --tests --locked -p open-infra -p nlcspp\`, \`cargo test --lib --locked -p open-infra-civiel\` and \`tests.test_host_api\` pass in [the run that opened this]($RUN). The full CI runs on this pull request."
-            } >> "$body"
-            echo "draft=false" >> "$GITHUB_OUTPUT"
-          else
-            {
-              echo "**The plugins do not build or pass their tests against $RELEASE, so this pull request is a draft.** The pin itself is done; what fails needs a person. From [the run that opened this]($RUN):"
-              echo
-              python3 scripts/pin_host.py failed "$RUNNER_TEMP/build.log"
-            } >> "$body"
-            echo "draft=true" >> "$GITHUB_OUTPUT"
-          fi
-          echo "Opened by \`.github/workflows/host-pin.yml\`." >> "$body"
+        run: python3 scripts/pin_host.py package "$RUNNER_TEMP/pin" "$RUNNER_TEMP/build.log" "$BUILD" "$TESTS"
+      - if: steps.package.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: host-pin
+          path: ${{ runner.temp }}/pin/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: needs.build.outputs.packaged == 'true'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write # push the branch with GITHUB_TOKEN when HOST_PIN_TOKEN is missing
+      issues: write
+    steps:
+      # A fresh checkout of the same commit: nothing the build job ran can reach it.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: host-pin
+          path: ${{ runner.temp }}/pin/
+      - name: Check the hand-over and apply it
+        id: apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/pin_host.py apply "$RUNNER_TEMP/pin" "$RUNNER_TEMP/body.md" | tee -a "$GITHUB_OUTPUT"
       - name: Commit the pin to its branch and open the pull request
-        if: steps.report.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.HOST_PIN_TOKEN || github.token }}
           ISSUE_TOKEN: ${{ github.token }}
           HAS_PIN_TOKEN: ${{ secrets.HOST_PIN_TOKEN != '' }}
-          BRANCH: ${{ steps.todo.outputs.branch }}
-          DRAFT: ${{ steps.report.outputs.draft }}
-          TITLE: Pin both plugins to Open CAD Studio ${{ steps.host.outputs.release }} (API ${{ steps.pin.outputs.api }}), version ${{ steps.pin.outputs.version }}
+          BRANCH: ${{ steps.apply.outputs.branch }}
+          DRAFT: ${{ steps.apply.outputs.draft }}
+          TITLE: ${{ steps.apply.outputs.title }}
         run: |
           printf '%s\n\nMade by .github/workflows/host-pin.yml.\n' "$TITLE" > "$RUNNER_TEMP/message.txt"
           git diff --name-only -z | xargs -0 python3 scripts/api_commit.py "$BRANCH" "$RUNNER_TEMP/message.txt"
@@ -143,13 +166,22 @@ jobs:
             truncate -s '<60000' "$RUNNER_TEMP/issue.md"
             GH_TOKEN="$ISSUE_TOKEN" gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/issue.md"
           fi
-      - name: Ask a person when the pin itself fails
-        if: failure() && steps.host.outputs.release != ''
+
+  # A failed pin (the build job) or a failed hand-over or publication.
+  issue:
+    needs: [build, publish]
+    if: failure() && needs.build.outputs.release != ''
+    runs-on: ubuntu-22.04
+    permissions:
+      issues: write
+    steps:
+      - name: Ask a person to pin by hand
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: "host-pin: Open CAD Studio ${{ steps.host.outputs.release }} needs a pin by hand"
+          TITLE: "host-pin: Open CAD Studio ${{ needs.build.outputs.release }} needs a pin by hand"
+          BRANCH: host-pin/${{ needs.build.outputs.release }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number -q length)
           [ "$open" != 0 ] || gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" \
-            --body "The workflow host-pin could not pin both plugins to the new Open CAD Studio release. See [the run]($RUN). It tries again every hour."
+            --body "The workflow host-pin could not pin both plugins to the new Open CAD Studio release and open its pull request. See [the run]($RUN). It tries again every hour while the branch \`$BRANCH\` does not exist; if that branch exists without a pull request, open one from it or delete it."

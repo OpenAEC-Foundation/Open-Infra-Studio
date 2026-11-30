@@ -1,16 +1,27 @@
 #!/usr/bin/env python3
 """Move both plugins to the latest Open CAD Studio release, as #161 and #181 did by hand.
 
-  pin_host.py status            release=… and pinned=true|false, for $GITHUB_OUTPUT
-  pin_host.py pin BODY          pin manifests, Cargo.lock and README to the latest release,
-                                set the next version, add release notes, write the PR body
-                                to BODY and print release=, api=, version= (no-op when pinned)
-  pin_host.py schema            put the wire-schema hash this build reports into src/lib.rs
-  pin_host.py failed LOG        the lines of a failed cargo log worth reading, as Markdown
+host-pin.yml runs this in two jobs. The build job runs cargo against the new,
+unreviewed host, so it gets no write token; it only hands over a directory:
+
+  pin_host.py status                 release=… and pinned=true|false, for $GITHUB_OUTPUT
+  pin_host.py pin OUT                pin manifests, Cargo.lock and README to the latest release,
+                                     set the next version, add release notes; write OUT/result.json
+                                     with the PR body (no-op when already pinned)
+  pin_host.py schema                 put the wire-schema hash this build reports into src/lib.rs
+  pin_host.py package OUT LOG BUILD TESTS
+                                     copy the changed files (only those in ALLOWED) to OUT/files and
+                                     record the outcomes of the build and test steps
+
+The publishing job, on a fresh checkout and with the token, trusts nothing in OUT:
+
+  pin_host.py apply OUT BODY         check OUT (paths, sizes, fields), copy its files in, check
+                                     them against the released host, write the PR body to BODY
+                                     and print title=, branch=, draft=
 
 The host lookup and the final check are those of check_host_api.py, which
-release.yml runs as its gate. The workflow host-pin.yml runs this hourly.
-Requires Python 3.11+, gh (GH_TOKEN in Actions), git and cargo.
+release.yml runs as its gate. Requires Python 3.11+, gh (GH_TOKEN in Actions),
+git and cargo.
 """
 import base64
 import difflib
@@ -29,9 +40,23 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 HOST = gate.HOST
 REPO = os.environ.get('GITHUB_REPOSITORY', 'OpenAEC-Foundation/Open-Infra-Studio')
-PATCH_BUDGET = 50000
+PATCH_BUDGET = 50000  # characters of host diff in the PR body; GitHub allows 65536 in all
 # Host crate files that define what a plugin sees, shown first in the PR body.
-CONTRACT = ('src/manifest.rs', 'src/host.rs', 'src/version_info.rs', 'src/lib.rs', 'src/ipc/protocol.rs')  # characters of host diff in the PR body; GitHub allows 65536 in all
+CONTRACT = ('src/manifest.rs', 'src/host.rs', 'src/version_info.rs', 'src/lib.rs', 'src/ipc/protocol.rs')
+# The only files a pin may change, and so the only ones the publishing job accepts.
+ALLOWED = ('Cargo.toml', 'civiel/Cargo.toml', 'Cargo.lock', 'plugin.toml', 'civiel/plugin.toml',
+           'README.md', 'RELEASE_NOTES.md', 'src/lib.rs', 'mcp/open_infra_mcp.py')
+MAX_FILE = 1_000_000  # bytes; Cargo.lock, the largest, is about 130 kB
+FIELDS = {  # result.json: field -> check
+    'release': lambda v: isinstance(v, str) and re.fullmatch(r'v\d{4}\.\d{1,2}(\.\d{1,3})?', v),
+    'api': lambda v: type(v) is int and 0 < v < 10000,
+    'version': lambda v: isinstance(v, str) and re.fullmatch(r'\d{4}\.[1-9]\d?\.\d{1,3}', v),
+    'body': lambda v: isinstance(v, str) and len(v) <= 60000,
+    'build': lambda v: type(v) is bool,
+    'tests': lambda v: type(v) is bool,
+    'schema': lambda v: isinstance(v, str) and len(v) <= 300 and '\n' not in v,
+    'failure': lambda v: isinstance(v, str) and len(v) <= 8000,
+}
 
 
 def sub1(pattern, repl, text, name):
@@ -210,7 +235,7 @@ def status():
     print(f"release={host['release']}\npinned={str(pinned).lower()}")
 
 
-def pin(body_path):
+def pin(out):
     host = gate.latest_host()
     release, revision, api = host['release'], host['revision'], host['api_version']
     cargo = (ROOT / 'Cargo.toml').read_text()
@@ -244,7 +269,7 @@ def pin(body_path):
     notes.write_text(set_notes(notes.read_text(), notes_entry(version, release, api, old_release, previous, changes), release, api))
 
     lock_lines = [f"- {p['name']} {p['version']} from `{p.get('source', '')}`" for p in host['host_lock']['package'] if p['name'] in gate.CODEC]
-    Path(body_path).write_text('\n'.join([
+    body = '\n'.join([
         f'Open CAD Studio released {release} (plugin API {api}) at `{revision[:12]}`. Its wire-schema check refuses '
         f'plugins built for {old_release or old[:12]}, so this pull request pins both plugins to it and makes main a '
         f'release: once it merges, `release-tag.yml` tags v{version} and starts the release.', '',
@@ -256,7 +281,10 @@ def pin(body_path):
         f'- Version {version} (`scripts/version.sh`), a release-notes entry, the README badges, pin sentence and download table.',
         '',
         api_changes(old, revision, old_api, api),
-        '## Checked', '']))
+        '## Checked', ''])
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / 'result.json').write_text(json.dumps({'release': release, 'api': api, 'version': version, 'body': body}))
     print(f'release={release}\napi={api}\nversion={version}')
 
 
@@ -275,6 +303,81 @@ def schema():
     print(f'The wire schema of this build is {digest}')
 
 
+def package(out, log, build, tests):
+    """Hand the pin over: the changed files, which must all be in ALLOWED, and the outcomes."""
+    out = Path(out)
+    changed = run('git', 'diff', '--name-only').split()
+    if stray := sorted(set(changed) - set(ALLOWED)):
+        sys.exit(f'The pin changed files outside the allow-list: {stray}')
+    for name in changed:
+        dest = out / 'files' / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes((ROOT / name).read_bytes())
+    text = Path(log).read_text(errors='replace') if Path(log).exists() else ''
+    result = json.loads((out / 'result.json').read_text())
+    schema_line = next((l for l in text.splitlines() if 'wire schema' in l or 'wire-schema' in l), '')
+    result.update(build=build == 'success', tests=tests == 'success', schema=schema_line[:300],
+                  failure='' if build == tests == 'success' else failure_summary(text))
+    (out / 'result.json').write_text(json.dumps(result))
+
+
+def validate(out):
+    """result.json and the files in OUT, checked as untrusted input. Returns (result, files)."""
+    out = Path(out)
+    found = sorted(p for p in out.rglob('*') if p.is_file() or p.is_symlink())
+    allowed = {out / 'result.json'} | {out / 'files' / n for n in ALLOWED}
+    if bad := [str(p.relative_to(out)) for p in found if p not in allowed or p.is_symlink()]:
+        raise ValueError(f'Not allowed in the pin: {bad}')
+    if big := [str(p.relative_to(out)) for p in found if p.stat().st_size > MAX_FILE]:
+        raise ValueError(f'Too large: {big}')
+    result = json.loads((out / 'result.json').read_text(encoding='utf-8'))
+    if not isinstance(result, dict) or set(result) != set(FIELDS):
+        raise ValueError(f'result.json must have exactly the fields {sorted(FIELDS)}')
+    if bad := [k for k, ok in FIELDS.items() if not ok(result[k])]:
+        raise ValueError(f'result.json: invalid {bad}')
+    files = {str(p.relative_to(out / 'files')): p.read_text(encoding='utf-8') for p in found if p != out / 'result.json'}
+    if not files:
+        raise ValueError('The pin changes no file')
+    return result, files
+
+
+def pr_text(result, run_url):
+    """(title, body, draft) of the pull request for a validated result."""
+    title = (f"Pin both plugins to Open CAD Studio {result['release']} (API {result['api']}), "
+             f"version {result['version']}")
+    ok = result['build'] and result['tests']
+    if ok:
+        checks = [
+            f"- `pin_host.py` ran the check of `scripts/check_host_api.py` on the result, and the publishing job ran it "
+            f"again: both plugins match {result['release']}, including the locked codec sources.",
+            f"- {result['schema']}.",
+            '- `cargo test --lib --tests --locked -p open-infra -p nlcspp`, `cargo test --lib --locked -p open-infra-civiel` '
+            f'and `tests.test_host_api` pass in [the run that opened this]({run_url}). The full CI runs on this pull request.']
+    else:
+        checks = [f"**The plugins do not build or pass their tests against {result['release']}, so this pull request is a "
+                  f'draft.** The pin itself is done; what fails needs a person. From [the run that opened this]({run_url}):',
+                  '', result['failure']]
+    body = result['body'] + '\n'.join(checks) + '\n\nOpened by `.github/workflows/host-pin.yml`.\n'
+    return title, body, not ok
+
+
+def apply(out, body_path):
+    result, files = validate(out)
+    for name, text in files.items():
+        (ROOT / name).write_text(text, encoding='utf-8')
+    host = gate.latest_host()
+    if host['release'] != result['release']:
+        sys.exit(f"The pin is for {result['release']}, but the latest host release is {host['release']}")
+    gate.check(ROOT, host['revision'], host['host_lock'], host['api_version'])
+    version = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version']
+    if version != result['version']:
+        sys.exit(f"Cargo.toml has version {version}, the pin says {result['version']}")
+    run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{REPO}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
+    title, body, draft = pr_text(result, run_url)
+    Path(body_path).write_text(body)
+    print(f"title={title}\nbranch=host-pin/{result['release']}\ndraft={str(draft).lower()}")
+
+
 def main():
     cmd, *args = sys.argv[1:] or ['']
     if cmd == 'status':
@@ -283,8 +386,10 @@ def main():
         pin(args[0])
     elif cmd == 'schema':
         schema()
-    elif cmd == 'failed' and len(args) == 1:
-        print(failure_summary(Path(args[0]).read_text(errors='replace')))
+    elif cmd == 'package' and len(args) == 4:
+        package(*args)
+    elif cmd == 'apply' and len(args) == 2:
+        apply(*args)
     else:
         sys.exit(__doc__)
 
