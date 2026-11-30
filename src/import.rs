@@ -479,15 +479,13 @@ mod import_layer_tests {
                 Q::RemoveEntity { handle } => A::Bool(doc.remove_entity(handle).is_some()),
                 Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
                 Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
-                // The import layers' sources and what is on a layer (#143).
+                // The import records and layer groups (#143): a new source
+                // reads the drawing's groups from a snapshot.
                 Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
                 Q::UpdateXRecord { .. } => A::XRecordUpdateResult(Ok(Handle::new(1002))),
-                Q::QueryEntities { query } => {
-                    let query: serde_json::Value = serde_json::from_str(&query).unwrap();
-                    let layer = query["layer"].as_str().expect("a query by layer");
-                    let count = doc.model_space_entities().filter(|e| e.common().layer.eq_ignore_ascii_case(layer)).count();
-                    A::EntityPage(Ok(ocs_plugin_api::host::EntityPage { count: count as u64, entities: Vec::new(), next_offset: None }))
-                }
+                Q::OpenDocumentViewV4 { .. } => A::Error("no shared view in the test host".into()),
+                Q::CloseDocumentViewV4 { .. } => A::Ok,
+                Q::DocumentSnapshot => A::Document(Box::new(doc.clone().into())),
                 Q::TableOperation { operation: ocs_plugin_api::host::TableOperation::LayerRename { from, .. } } => {
                     A::TableResult(Err(if doc.layers.contains(&from) { "the new layer name is the same as the current one".into() } else { format!("layer {from:?} does not exist") }))
                 }

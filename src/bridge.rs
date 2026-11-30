@@ -2534,10 +2534,10 @@ mod tests {
                         self.clouds.lock().unwrap().push(cloud(0xE13, Vector3::new(-18.8, -10.66, 0.0)));
                         PluginResponse::CommandResult(Ok(CommandOutcome { status: "completed".into(), added: 1, ..Default::default() }))
                     }
-                    // The cloud's layer is empty before the import (#143).
-                    PluginRequest::QueryEntities { query } if query.contains(r#""layer""#) => {
-                        PluginResponse::EntityPage(Ok(EntityPage { count: 0, entities: Vec::new(), next_offset: None }))
-                    }
+                    // A new source reads the drawing's layer groups: none (#143).
+                    PluginRequest::OpenDocumentViewV4 { .. } => PluginResponse::Error("no shared view in the test host".into()),
+                    PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
+                    PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
                     PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
                     PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::new(1))),
                     PluginRequest::QueryEntities { query } => {
@@ -2659,10 +2659,10 @@ mod tests {
                         self.clouds.lock().unwrap().push(cloud(handle, SHIFTED));
                         PluginResponse::CommandResult(Ok(CommandOutcome { status: "completed".into(), added: 1, ..Default::default() }))
                     }
-                    // The cloud's layer is empty before the import (#143).
-                    PluginRequest::QueryEntities { query } if query.contains(r#""layer""#) => {
-                        PluginResponse::EntityPage(Ok(EntityPage { count: 0, entities: Vec::new(), next_offset: None }))
-                    }
+                    // A new source reads the drawing's layer groups: none (#143).
+                    PluginRequest::OpenDocumentViewV4 { .. } => PluginResponse::Error("no shared view in the test host".into()),
+                    PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
+                    PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
                     PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
                     PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::new(1))),
                     PluginRequest::QueryEntities { .. } if me == "a" => {

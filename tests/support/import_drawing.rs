@@ -32,13 +32,10 @@ impl PluginRequestSender for Drawing {
             }
             PluginRequest::ModifyLayer(config) if self.layers.lock().unwrap().contains(&config.name) => PluginResponse::Bool(true),
             PluginRequest::WriteRecord { .. } => PluginResponse::Bool(true),
-            // What is on a layer, before an import puts it in its layer group (#143).
-            PluginRequest::QueryEntities { query } => {
-                let query: serde_json::Value = serde_json::from_str(&query).unwrap();
-                let layer = query["layer"].as_str().expect("a query by layer");
-                let count = self.entities.lock().unwrap().iter().filter(|e| e.common().layer.eq_ignore_ascii_case(layer)).count();
-                PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { count: count as u64, entities: Vec::new(), next_offset: None }))
-            }
+            // A new source reads the drawing's layer groups: none (#143).
+            PluginRequest::OpenDocumentViewV4 { .. } => PluginResponse::Error("no shared view in the test host".into()),
+            PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
+            PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
             PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
             PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::from(1002u64))),
             PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,

@@ -718,8 +718,10 @@ mod tests {
                         self.lines.lock().unwrap().push(line);
                         PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() }))
                     }
-                    // A new layer, and no layer of a group yet (#143).
-                    PluginRequest::QueryEntities { .. } => PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { count: 0, entities: Vec::new(), next_offset: None })),
+                    // A new source reads the drawing's layer groups: none (#143).
+                    PluginRequest::OpenDocumentViewV4 { .. } => PluginResponse::Error("no shared view in the test host".into()),
+                    PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
+                    PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
                     PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
                     PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::new(2))),
                     other => panic!("unexpected request: {other:?}"),
