@@ -240,7 +240,8 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
             if a.required {
                 return Err(format!("{}: argument '{}' is required", cmd.name, a.name));
             }
-            if matches!(a.emit, Emit::Word) {
+            // Numbers are read by position: a later one would shift.
+            if matches!(a.emit, Emit::Word) && matches!(a.ty, Ty::Num | Ty::Int) {
                 skipped_word.get_or_insert(a.name);
             }
             continue;
@@ -273,7 +274,7 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
                 Text::Words(_) => return Err(format!("{}: {}: not a single value", cmd.name, a.name)),
             },
             Emit::Word => {
-                if let Some(earlier) = skipped_word {
+                if let (Some(earlier), Ty::Num | Ty::Int) = (skipped_word, a.ty) {
                     return Err(format!("{}: {} needs {earlier} as well (both are positional)", cmd.name, a.name));
                 }
                 match text {

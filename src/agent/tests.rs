@@ -90,7 +90,9 @@ fn refusals() {
     assert!(line("CIV_TIN", json!({"layer": "a\"b"})).unwrap_err().contains("quotes"));
     assert!(line("CIV_TIN", json!({"layer": "a\tb"})).unwrap_err().contains("whitespace"));
     assert!(line("CIV_WATER_LEVEL", json!({"level": "hoog"})).unwrap_err().contains("not a number"));
-    // A positional argument after a missing one would shift.
+    // Words found by their form need no position.
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft"})).unwrap(), "GIS_SITE 4.5 52 Delft");
+    // A positional number after a missing one would shift.
     assert!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "height": 100})).unwrap_err().contains("needs width"));
     // Two arguments for one key.
     assert!(line("CIV_SLOPE_STABILITY", json!({"phreatic": 1, "phreatic_points": [[0, 1]]})).unwrap_err().contains("FREATISCH"));
