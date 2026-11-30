@@ -1,8 +1,8 @@
 # Open Infra Studio — GIS, NLCS and civil design for Open CAD Studio
 
 [![Release](https://img.shields.io/github/v/release/OpenAEC-Foundation/Open-Infra-Studio?label=release)](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/latest)
-[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.47-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
-[![Plugin API](https://img.shields.io/badge/plugin%20API-28-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
+[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.48-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
+[![Plugin API](https://img.shields.io/badge/plugin%20API-33-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
 [![NLCS](https://img.shields.io/badge/NLCS-5.02-98c379)](https://www.nlcs.nl)
 [![Licence](https://img.shields.io/badge/licence-GPL--3.0--only-lightgrey)](LICENSE)
 
@@ -571,7 +571,7 @@ The test set ([`tests/`](tests/README.md)) covers 16 locations: Dutch cities, a 
 
 It also lists the host issues still open in Open CAD Studio.
 
-`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.47 release tag. For a newer Open CAD Studio, move the `rev` to that release's tag; `scripts/check_host_api.py` checks this against the latest release.
+`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.48 release tag. For a newer Open CAD Studio, move the `rev` to that release's tag; `scripts/check_host_api.py` checks this against the latest release.
 
 For development against a local Open CAD Studio checkout, add a `.cargo/config.toml` (not committed):
 
