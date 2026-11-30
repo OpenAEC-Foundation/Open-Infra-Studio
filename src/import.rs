@@ -20,8 +20,9 @@ fn target() -> Result<Target, String> {
 pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, opt: &RasterOptions, fade: u8, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = target()?;
     let result = raster::import_wms(site, caps, layer, opt, &bridge::image_dir(), progress)?;
-    let (layer_name, former) = bridge::map_layer("GIS-WMS", &layer.title);
-    place_map(site, std::slice::from_ref(&result.image), &layer_name, former.as_deref(), &format!("WMS-{}", layer.title), t.unit_factor, fade, &format!("GIS WMS {}", layer.title))?;
+    let group = format!("WMS-{}", layer.title);
+    let (layer_name, former) = bridge::map_layer("GIS-WMS", &layer.title, &group);
+    place_map(site, std::slice::from_ref(&result.image), &layer_name, former.as_deref(), &group, t.unit_factor, fade, &format!("GIS WMS {}", layer.title))?;
     bridge::zoom_extents();
     Ok(wms_summary(server, &layer_name, &result))
 }
@@ -46,8 +47,9 @@ fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
 pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = target()?;
     let placed = raster::import_xyz(site, server, opt, &bridge::image_dir(), progress)?;
-    let (layer_name, former) = bridge::map_layer("GIS", &server.name);
-    place_map(site, &placed, &layer_name, former.as_deref(), &format!("XYZ-{}", server.name), t.unit_factor, fade, &format!("GIS {}", server.name))?;
+    let group = format!("XYZ-{}", server.name);
+    let (layer_name, former) = bridge::map_layer("GIS", &server.name, &group);
+    place_map(site, &placed, &layer_name, former.as_deref(), &group, t.unit_factor, fade, &format!("GIS {}", server.name))?;
     bridge::zoom_extents();
     Ok(format!("{} op laag {layer_name} ({}).", server.name, server.attribution))
 }
@@ -126,8 +128,9 @@ pub fn wfs_place(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &Vec
 
 fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorStyle) -> Result<String, String> {
     let name = ft.name.rsplit(':').next().unwrap_or(&ft.name);
-    let layer = bridge::gis_layer("GIS", name);
-    let n = place_features(site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &format!("WFS-{name}"), style, true)?;
+    let group = format!("WFS-{name}");
+    let layer = bridge::gis_layer("GIS", name, &group);
+    let n = place_features(site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true)?;
     Ok(format!("{n} objecten van {} op laag {layer}.", ft.title))
 }
 
@@ -306,10 +309,11 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
             if srv.kind == ServerKind::Xyz {
                 let opt = RasterOptions { resolution: cap(0.5), format: "image/png".into(), confirmed_large: false };
                 let images = raster::import_xyz(site, &srv, &opt, &bridge::image_dir(), progress)?;
-                let (layer, former) = bridge::map_layer("GIS", &srv.name);
+                let group = format!("XYZ-{}", srv.name);
+                let (layer, former) = bridge::map_layer("GIS", &srv.name, &group);
                 let label = format!("GIS {}", srv.name);
                 let summary = format!("{} op laag {layer} ({}).", srv.name, srv.attribution);
-                return Ok(PreparedDataset::Map { images, layer, former, group: format!("XYZ-{}", srv.name), label, summary });
+                return Ok(PreparedDataset::Map { images, layer, former, group, label, summary });
             }
             let caps = caps::fetch_wms(&srv.url)?;
             let layer = caps.layers.iter().find(|l| l.name == srv.default_layer).or(caps.layers.first()).cloned().ok_or("geen lagen")?;
@@ -334,7 +338,8 @@ fn prepare_wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer
 }
 
 fn prepared_wms(server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial: bool) -> PreparedDataset {
-    let (name, former) = bridge::map_layer("GIS-WMS", &layer.title);
+    let group = format!("WMS-{}", layer.title);
+    let (name, former) = bridge::map_layer("GIS-WMS", &layer.title, &group);
     let label = format!("GIS WMS {}", layer.title);
     let mut summary = wms_summary(server, &name, &result);
     if aerial {
@@ -345,7 +350,7 @@ fn prepared_wms(server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial:
         let resolution = if x == y { x } else { format!("{x} × {y}") };
         summary = format!("{} {resolution} m/px. {summary}", crate::lang::tr("Luchtfoto op", "Aerial photo at"));
     }
-    PreparedDataset::Map { images: vec![result.image], layer: name, former, group: format!("WMS-{}", layer.title), label, summary }
+    PreparedDataset::Map { images: vec![result.image], layer: name, former, group, label, summary }
 }
 
 pub(crate) fn place_datasets(site: &Site, label: &str, origin: bool, datasets: Vec<PreparedDataset>) -> Result<Vec<String>, String> {
@@ -474,6 +479,19 @@ mod import_layer_tests {
                 Q::RemoveEntity { handle } => A::Bool(doc.remove_entity(handle).is_some()),
                 Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
                 Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
+                // The import layers' sources and what is on a layer (#143).
+                Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
+                Q::UpdateXRecord { .. } => A::XRecordUpdateResult(Ok(Handle::new(1002))),
+                Q::QueryEntities { query } => {
+                    let query: serde_json::Value = serde_json::from_str(&query).unwrap();
+                    let layer = query["layer"].as_str().expect("a query by layer");
+                    let count = doc.model_space_entities().filter(|e| e.common().layer.eq_ignore_ascii_case(layer)).count();
+                    A::EntityPage(Ok(ocs_plugin_api::host::EntityPage { count: count as u64, entities: Vec::new(), next_offset: None }))
+                }
+                Q::TableOperation { operation: ocs_plugin_api::host::TableOperation::LayerRename { from, .. } } => {
+                    A::TableResult(Err(if doc.layers.contains(&from) { "the new layer name is the same as the current one".into() } else { format!("layer {from:?} does not exist") }))
+                }
+                Q::PushInfo(_) => A::Ok,
                 other => panic!("unexpected host request: {other:?}"),
             })
         }

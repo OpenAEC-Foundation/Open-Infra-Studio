@@ -77,6 +77,8 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     let typed = opt.layer.trim();
     let generated = typed == emit::layer_name("GIS", stem);
     let old_base = emit::spaced_layer_name("GIS", stem);
+    // A file is its own source: its layers are named after it, so is its group.
+    let group = format!("Bestand-{stem}");
     let text_h = opt.text_m * f;
     let mut layers: Vec<String> = Vec::new();
     // Each value's layer from before #143, with the layer drawn on.
@@ -107,7 +109,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
                 layer
             }
             None => {
-                let layer = bridge::import_layer(&value.as_deref().map_or_else(|| typed.to_string(), |v| emit::layer_name(typed, v)), &old);
+                let layer = bridge::import_layer(&value.as_deref().map_or_else(|| typed.to_string(), |v| emit::layer_name(typed, v)), &old, &group);
                 chosen.push((old, layer.clone()));
                 layer
             }
@@ -142,8 +144,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         for l in &layers {
             bridge::ensure_layer(l, Color::from_index(opt.aci));
         }
-        // A file is its own source: its layers are named after it, so is its group.
-        bridge::add_imported_entities(&label, &format!("Bestand-{stem}"), out)
+        bridge::add_imported_entities(&label, &group, out)
     })?;
     bridge::note_source(source);
     bridge::zoom_extents();

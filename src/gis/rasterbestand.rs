@@ -269,11 +269,12 @@ pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Resul
             let file = dir.join(format!("{name}.png"));
             img.save(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let placed = PlacedImage { path: file.clone(), bbox, px: [img.width(), img.height()] };
-            let layer = bridge::gis_layer("GIS", &name);
+            let group = format!("Bestand-{name}");
+            let layer = bridge::gis_layer("GIS", &name, &group);
             let label = format!("Raster {name}");
             let n = bridge::with_import_undo(&label, || {
                 bridge::ensure_layer(&layer, ocs_plugin_api::host::codec::Color::ByLayer);
-                Ok(bridge::add_imported_entities(&label, &format!("Bestand-{name}"), emit::images(site, &[placed], &layer, f, 0))?.len())
+                Ok(bridge::add_imported_entities(&label, &group, emit::images(site, &[placed], &layer, f, 0))?.len())
             })?;
             Ok(format!("{name}: {}×{} px geplaatst ({crs}) — {n} element op {layer}.", img.width(), img.height()))
         }
@@ -301,7 +302,8 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, dir: &Path, f: f64, 
     let (shade, sbbox) = to_site(site, shade, bbox, crs)?;
     let file = dir.join(format!("{name}_relief.png"));
     shade.save(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let relief_layer = bridge::gis_layer("GIS", &format!("{name} relief"));
+    let group = format!("Bestand-{name}");
+    let relief_layer = bridge::gis_layer("GIS", &format!("{name} relief"), &group);
     let mut ents = emit::images(site, &[PlacedImage { path: file, bbox: sbbox, px: [shade.width(), shade.height()] }], &relief_layer, f, 0);
     // Contours: about twenty levels over the range.
     let interval = crate::civiel::nice_step(((hi - lo) / 20.0).max(0.01));
@@ -331,7 +333,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, dir: &Path, f: f64, 
     let n = bridge::with_import_undo(&label, || {
         bridge::ensure_layer(&relief_layer, ocs_plugin_api::host::codec::Color::ByLayer);
         bridge::ensure_nlcs_layer(&spec);
-        Ok(bridge::add_imported_entities(&label, &format!("Bestand-{name}"), ents)?.len())
+        Ok(bridge::add_imported_entities(&label, &group, ents)?.len())
     })?;
     Ok(format!(
         "{name}: hoogtemodel {}×{} cellen van {} m, {} tot {} m — reliëf en {count} hoogtelijnen om de {} m ({n} elementen).",
@@ -422,7 +424,8 @@ fn point_cloud(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<St
     crate::civiel::api::note("crs", crs.clone());
     crate::civiel::api::note("rcs", file.to_string_lossy().into_owned());
     let p = file.to_string_lossy().into_owned();
-    bridge::attach_imported_cloud(&p, &bridge::gis_layer("GIS", stem), &format!("Bestand-{stem}"))?;
+    let group = format!("Bestand-{stem}");
+    bridge::attach_imported_cloud(&p, &bridge::gis_layer("GIS", stem, &group), &group)?;
     let thinned = if stride > 1 { crate::civiel::puntenwolk::trf!(", elke {}e", ", every {}th", stride) } else { String::new() };
     Ok(crate::civiel::puntenwolk::trf!(
         "{}: {} van {} punten ({} uit {}{}) gekoppeld als {}.",

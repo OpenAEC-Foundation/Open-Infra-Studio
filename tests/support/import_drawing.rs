@@ -32,6 +32,13 @@ impl PluginRequestSender for Drawing {
             }
             PluginRequest::ModifyLayer(config) if self.layers.lock().unwrap().contains(&config.name) => PluginResponse::Bool(true),
             PluginRequest::WriteRecord { .. } => PluginResponse::Bool(true),
+            // What is on a layer, before an import puts it in its layer group (#143).
+            PluginRequest::QueryEntities { query } => {
+                let query: serde_json::Value = serde_json::from_str(&query).unwrap();
+                let layer = query["layer"].as_str().expect("a query by layer");
+                let count = self.entities.lock().unwrap().iter().filter(|e| e.common().layer.eq_ignore_ascii_case(layer)).count();
+                PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { count: count as u64, entities: Vec::new(), next_offset: None }))
+            }
             PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
             PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::from(1002u64))),
             PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
