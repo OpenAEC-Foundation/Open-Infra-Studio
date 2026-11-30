@@ -118,8 +118,10 @@ impl Out {
         }
     }
     /// Write as one undo step; an import (`group`) as an import in that
-    /// layer group, a drawing as a drawing.
-    fn write(self, label: &str, group: Option<&str>) -> Result<usize, String> {
+    /// layer group, a drawing as a drawing. Any error from here on (a later
+    /// batch, the layer relock, closing the undo step) may come after OCS
+    /// took part of the elements, so it counts as having left output.
+    fn write(self, label: &str, group: Option<&str>) -> Result<usize, bridge::ImportError> {
         bridge::with_import_undo(label, || {
             let mut all = Vec::new();
             let mut first_data = None;
@@ -139,6 +141,7 @@ impl Out {
             }
             Ok(handles.len())
         })
+        .map_err(|message| bridge::ImportError { message, left_output: true })
     }
 }
 
@@ -180,7 +183,8 @@ fn target_factor() -> Result<f64, String> {
 
 // ── Spot heights ────────────────────────────────────────────────────────────
 
-pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, String> {
+/// An error before the writer starts left nothing in the drawing.
+pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
     let src = Source::for_site(site, opt.model);
     let b = src.bbox(site)?;
@@ -230,7 +234,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
         y += step;
     }
     if n == 0 {
-        return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")));
+        return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")).into());
     }
     let written = out.write(tr("Hoogtepunten", "Spot heights"), Some(src.short()))?;
     bridge::note_source(src.attribution());
@@ -239,7 +243,8 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
 
 // ── Contours ────────────────────────────────────────────────────────────────
 
-pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, String> {
+/// An error before the writer starts left nothing in the drawing.
+pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
     let src = Source::for_site(site, Model::Dtm);
     let b = src.bbox(site)?;
@@ -308,7 +313,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
         }
     }
     if count == 0 {
-        return Err(format!("{} {interval} m ({} {:.2} m)", tr("geen hoogtelijnen met interval", "no contour lines at an interval of"), tr("hoogteverschil", "height range"), range.1 - range.0));
+        return Err(format!("{} {interval} m ({} {:.2} m)", tr("geen hoogtelijnen met interval", "no contour lines at an interval of"), tr("hoogteverschil", "height range"), range.1 - range.0).into());
     }
     let written = out.write(tr("Hoogtelijnen", "Contour lines"), Some(src.short()))?;
     bridge::note_source(src.attribution());
@@ -562,7 +567,8 @@ fn nice_step(v: f64) -> f64 {
 
 // ── Point cloud ─────────────────────────────────────────────────────────────
 
-pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, String> {
+/// A failed import says whether the drawing still holds part of it.
+pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
     if !crs::in_netherlands(site.lon, site.lat) {
         return Err(tr("de AHN-puntenwolk is alleen beschikbaar in Nederland", "the AHN point cloud is only available in the Netherlands").into());
@@ -585,24 +591,60 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     }
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let file = dir.join(format!("{}_{:.0}_{:.0}_{:.0}x{:.0}.rcs", c.edition.short().to_lowercase(), b[0], b[1], b[2] - b[0], b[3] - b[1]));
+    let stem = format!("{}_{:.0}_{:.0}_{:.0}x{:.0}", c.edition.short().to_lowercase(), b[0], b[1], b[2] - b[0], b[3] - b[1]);
     progress(format!("Puntenwolk schrijven ({:.0} MB)…", xyz.len() as f64 * 20.0 / 1e6));
-    pointcloud::write_rcs(&file, &xyz, &cols, &inten)?;
+    let file = pointcloud::write_rcs(&dir, &stem, &xyz, &cols, &inten)?;
     let path = file.to_string_lossy().into_owned();
-    if path.contains(char::is_whitespace) {
-        return Ok(format!("{} punten opgeslagen in {path}. Het pad bevat spaties: koppel het bestand met POINTCLOUDATTACH.", xyz.len()));
-    }
     bridge::attach_imported_cloud(&path, &bridge::gis_layer("GIS", &format!("{} puntenwolk", c.edition.short())), "AHN")?;
     bridge::note_source(&format!("{} puntenwolk (Het Waterschapshuis, CC0)", c.edition.short()));
-    Ok(format!(
-        "{} puntenwolk: {} punten{} uit {} tegel(s){}, gekoppeld als {}.",
+    let mut msg = format!(
+        "{} puntenwolk: {} punten uit {} tegel(s){}, gekoppeld als {}.",
         c.edition.short(),
         xyz.len(),
-        if cloud.truncated { " (limiet bereikt)" } else { "" },
         cloud.tiles,
         if cloud.fallback_tiles > 0 { format!(" waarvan {} uit AHN4 (AHN5 nog niet beschikbaar)", cloud.fallback_tiles) } else { String::new() },
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    );
+    for note in missing_note(cloud.missing_tiles).into_iter().chain([spacing_note(c.spacing.max(0.05), cloud.spacing)]) {
+        msg.push(' ');
+        msg.push_str(&note);
+    }
+    Ok(msg)
+}
+
+/// The summary sentence for tiles of the area that were not there.
+fn missing_note(n: usize) -> Option<String> {
+    (n > 0).then(|| crate::lang::tr_format!(
+        "{} AHN-tegel(s) ontbreken (zee of buiten de editie) en zijn overgeslagen.",
+        "{} AHN tile(s) are missing (sea or outside the edition) and were skipped.",
+        n,
     ))
+}
+
+/// The summary sentence for the spacing the cloud came in at, with the
+/// reason when that is coarser than asked.
+fn spacing_note(requested: f64, used: f64) -> String {
+    if used == requested {
+        return crate::lang::tr_format!("Puntafstand {} m.", "Point spacing {} m.", decimal(used));
+    }
+    let limit = pointcloud::POINT_LIMIT / 1_000_000;
+    crate::lang::tr_format!(
+        "Puntenwolk grover gemaakt: {} m in plaats van {} m, om onder {limit} miljoen punten te blijven.",
+        "Point cloud made coarser: {} m instead of {} m, to stay under {limit} million points.",
+        decimal(used),
+        decimal(requested),
+    )
+}
+
+/// A number as written in the interface language (decimal comma in Dutch).
+pub fn decimal(v: f64) -> String {
+    let s = format!("{v}");
+    if crate::lang::current() == crate::lang::Lang::Nl { s.replace('.', ",") } else { s }
+}
+
+/// A count in millions with one decimal.
+pub fn millions(n: u64) -> String {
+    decimal((n as f64 / 1e5).round() / 10.0)
 }
 
 /// AHN heights at one RD point, for Punt info: (maaiveld, oppervlak).
@@ -615,6 +657,89 @@ pub fn heights_at(p: XY) -> (Option<f64>, Option<f64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_tiles_are_named_in_the_summary() {
+        assert_eq!(missing_note(0), None);
+        let note = missing_note(2).unwrap();
+        assert_eq!(note, crate::lang::tr_format!(
+            "{} AHN-tegel(s) ontbreken (zee of buiten de editie) en zijn overgeslagen.",
+            "{} AHN tile(s) are missing (sea or outside the edition) and were skipped.",
+            2,
+        ));
+    }
+
+    #[test]
+    fn the_cloud_summary_names_its_spacing() {
+        assert_eq!(spacing_note(0.25, 0.25), crate::lang::tr_format!("Puntafstand {} m.", "Point spacing {} m.", decimal(0.25)));
+        let note = spacing_note(0.25, 0.5);
+        let expected = crate::lang::tr_format!(
+            "Puntenwolk grover gemaakt: {} m in plaats van {} m, om onder 8 miljoen punten te blijven.",
+            "Point cloud made coarser: {} m instead of {} m, to stay under 8 million points.",
+            decimal(0.5),
+            decimal(0.25),
+        );
+        assert_eq!(note, expected);
+        assert_eq!(millions(8_190_000), decimal(8.2));
+    }
+
+    /// OCS took the first batch of spot heights and refused the next: the
+    /// drawing holds part of the import, so the error must say it may have
+    /// left output (no direct retry, which would place them twice).
+    #[test]
+    fn a_writer_error_after_an_accepted_batch_may_have_left_output() {
+        use std::sync::{Arc, Mutex};
+        use ocs_plugin_api::host::codec::Handle;
+        use ocs_plugin_api::host::{PluginRequestError, PluginRequestSender};
+        use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
+
+        #[derive(Default)]
+        struct Host {
+            batches: Mutex<Vec<usize>>,
+            lines: Mutex<Vec<String>>,
+        }
+        impl PluginRequestSender for Host {
+            fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+                Ok(match req {
+                    PluginRequest::AddEntities(entities) => {
+                        let mut batches = self.batches.lock().unwrap();
+                        batches.push(entities.len());
+                        if batches.len() > 1 {
+                            // The connection drops on the second batch.
+                            return Err(PluginRequestError("disconnected".into()));
+                        }
+                        PluginResponse::Handles((1..=entities.len() as u64).map(Handle::new).collect())
+                    }
+                    PluginRequest::AddLayer(_) => PluginResponse::OptHandle(None),
+                    PluginRequest::TableOperation { .. } => PluginResponse::TableResult(Ok(Handle::new(1))),
+                    PluginRequest::WriteRecord { .. } | PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    PluginRequest::RunCommand { request: ocs_plugin_api::host::CommandRequest::RunQuiet { line } } => {
+                        self.lines.lock().unwrap().push(line);
+                        PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() }))
+                    }
+                    other => panic!("unexpected request: {other:?}"),
+                })
+            }
+        }
+
+        let spec = layer("OG", "HOOGTEPUNT", &NlcsOptions::default(), Element::S).unwrap();
+        let mut out = Out::new();
+        let crosses = (0..2500).map(|i| {
+            let mut l = EntityType::Line(Line::from_points(Vector3::new(i as f64, 0.0, 1.0), Vector3::new(i as f64, 1.0, 1.0)));
+            l.common_mut().layer = spec.name.clone();
+            l
+        }).collect();
+        out.put(&spec, crosses);
+        let host = Arc::new(Host::default());
+        let target = bridge::Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None };
+        let result = bridge::with_command_context(target, None, None, || out.write("Hoogtepunten", Some("AHN")));
+        let error: bridge::ImportError = result.unwrap_err().into();
+        assert_eq!(host.batches.lock().unwrap().len(), 2, "the first batch was accepted before the error");
+        assert!(error.left_output, "a writer error is taken as having left output: {}", error.message);
+        // What the first batch drew stays, in its layer group (#143).
+        assert_eq!(host.lines.lock().unwrap().first().map(String::as_str), Some(format!("LAYERGROUP ADD AHN {}", spec.name).as_str()));
+    }
 
     #[test]
     fn formats_and_steps() {

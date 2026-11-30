@@ -475,7 +475,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
     super::api::note("hoogte_max", zmax / ctx.f);
     progress("Terrein tekenen…".into());
     // From AHN (or Terrain Tiles) in that source's layer group (#143). One
-    // undo step with the drawing's index; the group follows it.
+    // undo step with the drawing's index and the group.
     let status = faces.name.chars().next().unwrap_or('B').to_string();
     let handles = crate::bridge::with_import_undo(&name, || {
         let handles = match group {

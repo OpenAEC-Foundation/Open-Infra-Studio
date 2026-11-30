@@ -15,7 +15,7 @@ use eframe::egui::{self, Color32, RichText, TextureHandle, Vec2};
 use super::jobs::{poll, Job};
 use super::map::{LonLat, MapEvent, MapView, Overlay};
 use super::{Product, Tab, UiMsg};
-use crate::bridge;
+use crate::bridge::{self, ImportError};
 use crate::lang::{tr, tr_format};
 use crate::gis::caps::{self, WfsCaps, WfsType, WmsCaps, WmsLayer};
 use crate::gis::crs::{self, CrsInfo, Transformer};
@@ -150,6 +150,53 @@ struct RasterPage {
     preview_texture: Option<(TextureHandle, [LonLat; 4])>,
     preview_job: Option<Job<Preview>>,
     run: Option<Job<String>>,
+    /// The request for which the user confirmed a very large image.
+    large_ok: Option<RasterRequest>,
+}
+
+/// Everything that decides which image an import fetches: the whole project
+/// location (CRS, origin, size), resolution, format, server and layer. A
+/// confirmation for a very large image holds for exactly one of these.
+#[derive(Clone, Debug, PartialEq)]
+struct RasterRequest {
+    site: Site,
+    resolution: f64,
+    format: String,
+    server: Option<MapServer>,
+    layer: Option<WmsLayer>,
+}
+
+fn raster_request(page: &RasterPage, site: &Site) -> RasterRequest {
+    RasterRequest {
+        site: site.clone(),
+        resolution: page.resolution,
+        format: page.format.clone(),
+        server: page.server.clone(),
+        layer: page.layer.clone(),
+    }
+}
+
+/// A confirmation (of a very large raster, of all points of a point cloud)
+/// lapses as soon as the request differs in anything, and a return to the
+/// old values does not bring it back. Checked every frame.
+fn keep_confirmed<T: PartialEq>(confirmed: Option<T>, now: Option<&T>) -> Option<T> {
+    confirmed.filter(|ok| Some(ok) == now)
+}
+
+/// The raster import may start: within the soft limit, or confirmed for
+/// exactly this request.
+fn raster_size_ok(pixels: f64, large_ok: Option<&RasterRequest>, now: &RasterRequest) -> bool {
+    pixels <= MAX_TOTAL_PX || large_ok == Some(now)
+}
+
+/// The image size the import makes. A tile server is capped at 4096 px on
+/// the long side, so it never needs a confirmation.
+fn raster_page_px(site: &Site, resolution: f64, xyz: bool) -> [f64; 2] {
+    if xyz {
+        raster::xyz_size(site, resolution).map(f64::from)
+    } else {
+        [site.width / resolution, site.height / resolution]
+    }
 }
 
 struct WfsPage {
@@ -199,12 +246,342 @@ struct AhnPage {
     cloud: bool,
     preview: Option<AhnPreview>,
     test: Option<Job<AhnPreview>>,
-    run: Option<Job<String>>,
+    run: Option<Job<AhnOutcome>>,
+    /// The AHN octree index being read, and the last one read, for the
+    /// point count before an import.
+    index: Option<(CloudArea, Job<pointcloud::AhnIndex>)>,
+    counted: Option<CloudCount>,
+    /// The request for which the user confirmed all points.
+    all_points_ok: Option<CloudRequest>,
 }
 
 impl Default for AhnPage {
     fn default() -> Self {
-        Self { spots: false, contours: true, cloud: false, preview: None, test: None, run: None }
+        Self { spots: false, contours: true, cloud: false, preview: None, test: None, run: None, index: None, counted: None, all_points_ok: None }
+    }
+}
+
+/// One part of the combined AHN import, in the order the import places them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AhnPart {
+    Contours,
+    Spots,
+    Cloud,
+}
+
+impl AhnPart {
+    fn label(self) -> &'static str {
+        match self {
+            AhnPart::Contours => tr("Hoogtelijnen", "Contours"),
+            AhnPart::Spots => tr("Hoogtepunten", "Spot heights"),
+            AhnPart::Cloud => tr("Puntenwolk", "Point cloud"),
+        }
+    }
+
+    /// As the object of "importeren".
+    fn object(self) -> &'static str {
+        match self {
+            AhnPart::Contours => tr("de hoogtelijnen", "the contours"),
+            AhnPart::Spots => tr("de hoogtepunten", "the spot heights"),
+            AhnPart::Cloud => tr("de puntenwolk", "the point cloud"),
+        }
+    }
+}
+
+/// What each part of one AHN import did.
+type AhnOutcome = Vec<(AhnPart, Result<String, ImportError>)>;
+
+/// The ticked parts of the AHN page.
+fn ahn_parts(page: &AhnPage) -> Vec<AhnPart> {
+    [(page.contours, AhnPart::Contours), (page.spots, AhnPart::Spots), (page.cloud, AhnPart::Cloud)].into_iter().filter(|(on, _)| *on).map(|(_, p)| p).collect()
+}
+
+/// Run every part on its own: one failing does not keep the others back.
+fn run_ahn_parts(parts: &[AhnPart], run: &mut dyn FnMut(AhnPart) -> Result<String, ImportError>) -> AhnOutcome {
+    parts.iter().map(|&p| (p, run(p))).collect()
+}
+
+/// The message for an AHN import, and whether all of it was placed. When
+/// something failed, every part that put anything in the drawing is
+/// unticked (placed, or failed but left part of itself behind), so that
+/// clicking again never places a part twice. Only failed parts that left
+/// nothing are offered for clicking again; for the others the message
+/// asks to clean up first.
+fn settle_ahn(page: &mut AhnPage, outcome: &AhnOutcome) -> (bool, String) {
+    if outcome.iter().all(|o| o.1.is_ok()) {
+        return (true, outcome.iter().filter_map(|o| o.1.as_ref().ok().cloned()).collect::<Vec<_>>().join(" "));
+    }
+    let mut lines = Vec::new();
+    let mut again = Vec::new();
+    let mut in_drawing = false;
+    for (part, result) in outcome {
+        let left = match result {
+            Ok(m) => {
+                lines.push(tr_format!("{} geplaatst: {}", "{} placed: {}", part.label(), m));
+                true
+            }
+            Err(e) if e.left_output => {
+                lines.push(tr_format!(
+                    "{} mislukt: {}. Er staat al een deel van in de tekening: ruim dat eerst op, en vink {} daarna opnieuw aan om het nog eens te importeren.",
+                    "{} failed: {}. Part of it is already in the drawing: clean that up first, then tick {} again to import it again.",
+                    part.label(),
+                    e.message,
+                    part.object(),
+                ));
+                true
+            }
+            Err(e) => {
+                lines.push(tr_format!("{} mislukt: {}", "{} failed: {}", part.label(), e.message));
+                again.push(*part);
+                false
+            }
+        };
+        if left {
+            in_drawing = true;
+            match part {
+                AhnPart::Contours => page.contours = false,
+                AhnPart::Spots => page.spots = false,
+                AhnPart::Cloud => page.cloud = false,
+            }
+        }
+    }
+    // With nothing in the drawing, the selection stays and the user simply
+    // tries again; otherwise name what clicking again will import.
+    if in_drawing && !again.is_empty() {
+        let what = again.iter().map(|p| p.object()).collect::<Vec<_>>().join(tr(" en ", " and "));
+        lines.push(tr_format!("Klik opnieuw op OK en importeren om alleen {} te importeren.", "Click OK and import again to import only {}.", what));
+    }
+    (false, lines.join(" "))
+}
+
+/// Everything that decides an AHN point cloud import: the whole project
+/// location (CRS, origin, size) and the point cloud options. A confirmation
+/// of all points holds for exactly one of these.
+#[derive(Clone, Debug, PartialEq)]
+struct CloudRequest {
+    site: Site,
+    cloud: pointcloud::Options,
+}
+
+fn cloud_request(site: &Site, opt: &pointcloud::Options) -> CloudRequest {
+    // The confirmation is the answer, not part of the question.
+    CloudRequest { site: site.clone(), cloud: pointcloud::Options { all_points: false, ..opt.clone() } }
+}
+
+/// The import keeps every point at the chosen spacing only when the user
+/// confirmed exactly this request; otherwise a cloud over the limit comes
+/// in coarser.
+fn cloud_all_points(confirmed: Option<&CloudRequest>, now: &CloudRequest) -> bool {
+    confirmed == Some(now)
+}
+
+/// What an AHN index count depends on: the location and the edition.
+type CloudArea = (Site, Edition);
+/// An index count, or why it failed, for one area.
+type CloudCount = (CloudArea, Result<pointcloud::AhnIndex, String>);
+
+fn cloud_area(r: &CloudRequest) -> CloudArea {
+    (r.site.clone(), r.cloud.edition)
+}
+
+/// The count read for this area; `None` while it is not (yet) read.
+fn cloud_count<'a>(counted: Option<&'a CloudCount>, now: &CloudArea) -> Option<&'a Result<pointcloud::AhnIndex, String>> {
+    counted.filter(|c| &c.0 == now).map(|c| &c.1)
+}
+
+/// Why a point cloud import cannot start yet: the user first sees the count
+/// and, above the limit, the choice. `None` when it can.
+/// A failed count holds back only the point cloud: other parts still run,
+/// and the cloud reports the count error as its outcome ([`cloud_part`]).
+fn ahn_import_wait(parts: &[AhnPart], count: Option<&Result<pointcloud::AhnIndex, String>>) -> Option<&'static str> {
+    if !parts.contains(&AhnPart::Cloud) {
+        return None;
+    }
+    match count {
+        None => Some(tr("Wacht tot de AHN-index gelezen is.", "Wait until the AHN index is read.")),
+        Some(Err(_)) if parts.len() == 1 => Some(tr("De AHN-index kon niet worden gelezen; probeer het opnieuw.", "The AHN index could not be read. Try again.")),
+        Some(_) => None,
+    }
+}
+
+/// The point cloud part of an import: after a failed count, that error and
+/// nothing placed; else `run`.
+fn cloud_part(count: Option<&Result<pointcloud::AhnIndex, String>>, run: impl FnOnce() -> Result<String, ImportError>) -> Result<String, ImportError> {
+    match count {
+        Some(Err(e)) => Err(tr_format!("de AHN-index kon niet worden gelezen: {}", "the AHN index could not be read: {}", e).into()),
+        _ => run(),
+    }
+}
+
+#[cfg(test)]
+mod ahn_parts_tests {
+    use super::*;
+
+    #[test]
+    fn a_retry_after_a_partial_import_repeats_only_the_failed_part() {
+        let mut page = AhnPage { contours: true, spots: false, cloud: true, ..AhnPage::default() };
+        let mut runs: Vec<AhnPart> = Vec::new();
+        let mut run = |part: AhnPart| -> Result<String, ImportError> {
+            runs.push(part);
+            match part {
+                AhnPart::Cloud => Err(ImportError::from("pad geblokkeerd".to_string())),
+                _ => Ok(format!("{part:?} klaar")),
+            }
+        };
+        let first = run_ahn_parts(&ahn_parts(&page), &mut run);
+        let (ok, msg) = settle_ahn(&mut page, &first);
+        assert!(!ok);
+        assert!(msg.contains("Contours klaar") && msg.contains("pad geblokkeerd"), "{msg}");
+        // The placed part is unticked, the failed one stays.
+        assert!(!page.contours && page.cloud);
+        let second = run_ahn_parts(&ahn_parts(&page), &mut |part| {
+            runs.push(part);
+            Ok(format!("{part:?} klaar"))
+        });
+        assert_eq!(runs, [AhnPart::Contours, AhnPart::Cloud, AhnPart::Cloud]);
+        let (ok, _) = settle_ahn(&mut page, &second);
+        assert!(ok);
+    }
+
+    #[test]
+    fn every_part_runs_on_its_own_and_a_full_success_keeps_the_ticks() {
+        let mut page = AhnPage { contours: true, spots: true, cloud: true, ..AhnPage::default() };
+        // The first part failing does not keep the others from running.
+        let out = run_ahn_parts(&ahn_parts(&page), &mut |part| if part == AhnPart::Contours { Err(ImportError::from("geen hoogtes".to_string())) } else { Ok("klaar".into()) });
+        assert_eq!(out.iter().map(|o| o.0).collect::<Vec<_>>(), [AhnPart::Contours, AhnPart::Spots, AhnPart::Cloud]);
+        let (ok, _) = settle_ahn(&mut page, &out);
+        assert!(!ok);
+        assert!(page.contours && !page.spots && !page.cloud);
+        // All placed: the selection stays as it was.
+        let mut page = AhnPage { contours: true, spots: true, cloud: false, ..AhnPage::default() };
+        let out = run_ahn_parts(&ahn_parts(&page), &mut |_| Ok("klaar".into()));
+        assert!(settle_ahn(&mut page, &out).0);
+        assert!(page.contours && page.spots);
+        // All failed: nothing to untick.
+        let mut page = AhnPage { contours: true, spots: false, cloud: true, ..AhnPage::default() };
+        let out = run_ahn_parts(&ahn_parts(&page), &mut |_| Err(ImportError::from("netwerk".to_string())));
+        assert!(!settle_ahn(&mut page, &out).0);
+        assert!(page.contours && page.cloud);
+    }
+
+    #[test]
+    fn a_failed_part_that_left_output_is_not_offered_for_a_retry() {
+        // Contours placed; the cloud failed after it was attached (locked,
+        // could not be corrected or removed): clicking again would attach a
+        // second cloud.
+        let mut page = AhnPage { contours: true, spots: false, cloud: true, ..AhnPage::default() };
+        let out = vec![
+            (AhnPart::Contours, Ok("45 hoogtelijnen".to_string())),
+            (AhnPart::Cloud, Err(ImportError { message: "vergrendeld".into(), left_output: true })),
+        ];
+        let (ok, msg) = settle_ahn(&mut page, &out);
+        assert!(!ok);
+        assert!(!page.contours && !page.cloud, "nothing is left to retry by clicking again");
+        assert!(msg.contains("vergrendeld"), "{msg}");
+        assert!(!msg.contains(&tr_format!("Klik opnieuw op OK en importeren om alleen {} te importeren.", "Click OK and import again to import only {}.", AhnPart::Cloud.object())), "{msg}");
+        assert!(msg.contains(tr("ruim dat eerst op", "clean that up first")), "{msg}");
+        // Next to it, a part that failed without output is still offered.
+        let mut page = AhnPage { contours: true, spots: true, cloud: true, ..AhnPage::default() };
+        let out = vec![
+            (AhnPart::Contours, Ok("45 hoogtelijnen".to_string())),
+            (AhnPart::Spots, Err(ImportError::from("geen hoogtes".to_string()))),
+            (AhnPart::Cloud, Err(ImportError { message: "vergrendeld".into(), left_output: true })),
+        ];
+        let (_, msg) = settle_ahn(&mut page, &out);
+        assert!(!page.contours && page.spots && !page.cloud);
+        assert!(msg.contains(&tr_format!("Klik opnieuw op OK en importeren om alleen {} te importeren.", "Click OK and import again to import only {}.", AhnPart::Spots.object())), "{msg}");
+    }
+
+    #[test]
+    fn a_failed_cloud_count_does_not_block_the_elevation_parts() {
+        let failed: Result<pointcloud::AhnIndex, String> = Err("het gebied raakt 25 AHN-tegels".into());
+        // Contours and cloud: the import runs; the cloud reports the count.
+        assert_eq!(ahn_import_wait(&[AhnPart::Contours, AhnPart::Cloud], Some(&failed)), None);
+        // The cloud alone has nothing to run.
+        assert!(ahn_import_wait(&[AhnPart::Cloud], Some(&failed)).is_some());
+        // While counting, the import waits (the warning is not known yet).
+        assert!(ahn_import_wait(&[AhnPart::Contours, AhnPart::Cloud], None).is_some());
+        // Without the cloud the count does not matter.
+        assert_eq!(ahn_import_wait(&[AhnPart::Contours], None), None);
+        // The cloud part reports the count error as its own outcome and
+        // does not start the import.
+        let mut started = false;
+        let r = cloud_part(Some(&failed), || {
+            started = true;
+            Ok(String::new())
+        });
+        assert!(!started);
+        let e = r.unwrap_err();
+        assert!(e.message.contains("25 AHN-tegels") && !e.left_output, "{}", e.message);
+        let read = Ok(pointcloud::AhnIndex { tiles: Vec::new(), missing: 0 });
+        assert_eq!(cloud_part(Some(&read), || Ok("geplaatst".into())).unwrap(), "geplaatst");
+    }
+}
+
+#[cfg(test)]
+mod cloud_choice_tests {
+    use super::*;
+
+    fn site() -> Site {
+        Site { crs: "EPSG:28992".into(), origin_e: 104_000.0, origin_n: 425_000.0, width: 637.0, height: 677.0, ..Site::default() }
+    }
+
+    fn request(site: &Site, f: impl FnOnce(&mut pointcloud::Options)) -> CloudRequest {
+        let mut opt = pointcloud::Options::default();
+        f(&mut opt);
+        cloud_request(site, &opt)
+    }
+
+    #[test]
+    fn all_points_confirmation_lapses_and_does_not_come_back() {
+        let s = site();
+        let key = request(&s, |_| {});
+        assert!(!cloud_all_points(None, &key));
+        assert!(cloud_all_points(Some(&key), &key));
+        // The confirmation itself is not part of the request.
+        assert_eq!(request(&s, |o| o.all_points = true), key);
+        let others = [
+            request(&s, |o| o.spacing = 0.5),
+            request(&s, |o| o.edition = Edition::Ahn4),
+            request(&s, |o| o.classes = Some(vec![2])),
+            request(&Site { width: 640.0, ..s.clone() }, |_| {}),
+            request(&Site { origin_e: s.origin_e + 700.0, ..s.clone() }, |_| {}),
+            // Same numbers in another CRS: another place.
+            request(&Site { crs: "EPSG:25831".into(), ..s.clone() }, |_| {}),
+        ];
+        for other in others {
+            assert_ne!(other, key);
+            let mut ok = keep_confirmed(Some(key.clone()), Some(&key));
+            assert_eq!(ok.as_ref(), Some(&key));
+            ok = keep_confirmed(ok, Some(&other));
+            assert_eq!(ok, None, "{other:?}");
+            // Going back does not bring it back.
+            ok = keep_confirmed(ok, Some(&key));
+            assert!(!cloud_all_points(ok.as_ref(), &key), "{other:?}");
+        }
+        assert_eq!(keep_confirmed(Some(key), None), None);
+    }
+
+    #[test]
+    fn point_cloud_import_waits_for_the_count_of_this_selection() {
+        let s = site();
+        let area = cloud_area(&request(&s, |_| {}));
+        // Spacing and classes do not change the count, edition and place do.
+        assert_eq!(cloud_area(&request(&s, |o| o.spacing = 0.5)), area);
+        assert_ne!(cloud_area(&request(&s, |o| o.edition = Edition::Ahn4)), area);
+        let tiles = pointcloud::AhnIndex { tiles: vec![pointcloud::TileLevels { copc_spacing: 8.0, per_level: vec![10] }], missing: 0 };
+        let cloud = [AhnPart::Cloud];
+        // Still counting: wait.
+        assert!(ahn_import_wait(&cloud, cloud_count(None, &area)).is_some());
+        // A count of another place: wait for this one.
+        let elsewhere = (cloud_area(&request(&Site { width: 640.0, ..s.clone() }, |_| {})), Ok(tiles.clone()));
+        assert!(ahn_import_wait(&cloud, cloud_count(Some(&elsewhere), &area)).is_some());
+        // A failed count holds a cloud-only import until it is read again.
+        let failed = (area.clone(), Err("netwerk".to_string()));
+        assert!(ahn_import_wait(&cloud, cloud_count(Some(&failed), &area)).is_some());
+        // The count of this selection: go.
+        let read = (area.clone(), Ok(tiles));
+        assert_eq!(ahn_import_wait(&cloud, cloud_count(Some(&read), &area)), None);
     }
 }
 
@@ -649,6 +1026,80 @@ mod close_reopen_tests {
 }
 
 #[cfg(test)]
+mod raster_size_tests {
+    use super::*;
+
+    fn wms_page(resolution: f64) -> RasterPage {
+        let mut page = App::new().raster;
+        page.server = crate::gis::servers::find("pdok-luchtfoto");
+        assert!(page.server.is_some());
+        page.layer = Some(WmsLayer { name: "Actueel_orthoHR".into(), title: "Luchtfoto".into(), crs: vec!["EPSG:28992".into()], bbox: None });
+        page.resolution = resolution;
+        page
+    }
+
+    fn wms_request(site: &Site, resolution: f64) -> RasterRequest {
+        raster_request(&wms_page(resolution), site)
+    }
+
+    #[test]
+    fn large_raster_needs_confirmation_for_this_area_and_resolution() {
+        let site = Site { width: 637.0, height: 677.0, ..Site::default() };
+        let key = wms_request(&site, 0.08);
+        let pixels = (637.0 / 0.08) * (677.0 / 0.08);
+        assert!(pixels > MAX_TOTAL_PX);
+        assert!(!raster_size_ok(pixels, None, &key));
+        assert!(raster_size_ok(pixels, Some(&key), &key));
+        // Another resolution or area asks again.
+        assert!(!raster_size_ok(pixels, Some(&key), &wms_request(&site, 0.07)));
+        let wider = Site { width: 640.0, ..site.clone() };
+        assert!(!raster_size_ok(pixels, Some(&key), &wms_request(&wider, 0.08)));
+        // Within the soft limit no confirmation is needed.
+        assert!(raster_size_ok(MAX_TOTAL_PX, None, &key));
+    }
+
+    #[test]
+    fn large_raster_confirmation_lapses_and_does_not_come_back() {
+        let site = Site { crs: "EPSG:25831".into(), origin_e: 650_000.0, origin_n: 5_750_000.0, width: 637.0, height: 677.0, ..Site::default() };
+        let pixels = (637.0 / 0.08) * (677.0 / 0.08);
+        let key = wms_request(&site, 0.08);
+        let wider = Site { width: 640.0, ..site.clone() };
+        let moved = Site { origin_e: site.origin_e + 700.0, ..site.clone() };
+        // A UTM-zone correction: same numbers, another place.
+        let other_zone = Site { crs: "EPSG:25832".into(), ..site.clone() };
+        let mut page = wms_page(0.08);
+        page.layer.as_mut().unwrap().name = "Actueel_ortho25".into();
+        let other_layer = raster_request(&page, &site);
+        let mut page = wms_page(0.08);
+        page.server = crate::gis::servers::find("pdok-top10nl-wms");
+        assert!(page.server.is_some());
+        let other_server = raster_request(&page, &site);
+        let others = [
+            wms_request(&site, 0.25), wms_request(&wider, 0.08), wms_request(&moved, 0.08),
+            wms_request(&other_zone, 0.08), other_layer, other_server,
+        ];
+        for other in others {
+            assert_ne!(other, key);
+            let mut ok = keep_confirmed(Some(key.clone()), Some(&key));
+            assert_eq!(ok.as_ref(), Some(&key));
+            ok = keep_confirmed(ok, Some(&other));
+            assert_eq!(ok, None, "{other:?}");
+            ok = keep_confirmed(ok, Some(&key));
+            assert!(!raster_size_ok(pixels, ok.as_ref(), &key));
+        }
+        assert_eq!(keep_confirmed(Some(key), None), None);
+    }
+
+    #[test]
+    fn tile_server_page_shows_the_capped_size() {
+        let site = Site { width: 637.0, height: 677.0, ..Site::default() };
+        assert_eq!(raster_page_px(&site, 0.08, true), [3854.0, 4096.0]);
+        let [w, h] = raster_page_px(&site, 0.08, false);
+        assert!(w * h > MAX_TOTAL_PX);
+    }
+}
+
+#[cfg(test)]
 mod qgis_preview_tests {
     use super::*;
 
@@ -761,7 +1212,7 @@ impl App {
             fit_pending: true,
             message: None,
             loc: LocationPage::default(),
-            raster: RasterPage { server: None, caps: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None },
+            raster: RasterPage { server: None, caps: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None, large_ok: None },
             wfs: WfsPage { server: None, caps: None, caps_job: None, ft: None, filter: String::new(), limit: 5000, fetch: None, result: None, preview: Vec::new(), label: String::new(), text_m: 1.0, aci: 2, clip: true, place: None },
             osm: OsmPage { on: THEMES.iter().map(|t| t.default_on).collect(), labels: true, text_m: 2.0, clip: true, fetch: None, fetched: None, run: None },
             pdok: PdokPage { on: PDOK.iter().map(|d| d.default_on).collect(), run: None },
@@ -1381,11 +1832,29 @@ impl App {
                     });
                     ui.end_row();
                     ui.label("Pixels");
-                    let (w, h) = (site.width / self.raster.resolution, site.height / self.raster.resolution);
-                    too_big = w * h > MAX_TOTAL_PX;
+                    let xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
+                    let [w, h] = raster_page_px(&site, self.raster.resolution, xyz);
+                    let key = raster_request(&self.raster, &site);
+                    let large = w * h > MAX_TOTAL_PX;
+                    too_big = !raster_size_ok(w * h, self.raster.large_ok.as_ref(), &key);
                     ui.label(RichText::new(tr_format!("{w:.0} × {h:.0} px voor {} × {} m{}", "{w:.0} × {h:.0} px for {} × {} m{}", site.width, site.height, if too_big { tr(" — te groot: verhoog de resolutie of verklein het gebied", " — too large: increase metres per pixel or reduce the area") } else { "" }))
                         .color(if too_big { ERR_RED } else { ui.visuals().weak_text_color() }));
                     ui.end_row();
+                    if large {
+                        ui.label("");
+                        ui.vertical(|ui| {
+                            let millions = (w * h / 1e6).round();
+                            ui.colored_label(WARN, tr_format!(
+                                "Zeer groot aantal pixels ({millions:.0} miljoen). Dit kan veel werkgeheugen kosten.",
+                                "Very large number of pixels ({millions:.0} million). This can use a lot of memory.",
+                            ));
+                            let mut on = self.raster.large_ok.as_ref() == Some(&key);
+                            if ui.checkbox(&mut on, tr("Toch importeren", "Import anyway")).changed() {
+                                self.raster.large_ok = on.then_some(key);
+                            }
+                        });
+                        ui.end_row();
+                    }
                     ui.label(tr("Vervagen", "Fade"));
                     ui.add(egui::Slider::new(&mut self.raster.fade, 0..=80).suffix(" %"));
                     ui.end_row();
@@ -1734,13 +2203,16 @@ impl App {
 
     fn raster_actions(&mut self, ui: &mut egui::Ui) {
         let Some(site) = bridge::site() else { return };
-        let too_big = (site.width / self.raster.resolution) * (site.height / self.raster.resolution) > MAX_TOTAL_PX;
         let is_xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
+        let key = raster_request(&self.raster, &site);
+        let [w, h] = raster_page_px(&site, self.raster.resolution, is_xyz);
+        let too_big = !raster_size_ok(w * h, self.raster.large_ok.as_ref(), &key);
+        let confirmed_large = w * h > MAX_TOTAL_PX && self.raster.large_ok.as_ref() == Some(&key);
         let ready = self.raster.server.is_some() && (is_xyz || self.raster.layer.is_some());
         button_bar(ui, |ui| {
             if ui.add_enabled(ready && !too_big && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
                 let server = self.raster.server.clone().unwrap();
-                let opt = raster::Options { resolution: self.raster.resolution, format: self.raster.format.clone() };
+                let opt = raster::Options { resolution: self.raster.resolution, format: self.raster.format.clone(), confirmed_large };
                 let (fade, caps, layer, s) = (self.raster.fade, self.raster.caps.clone(), self.raster.layer.clone(), site.clone());
                 self.raster.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| match server.kind {
                     ServerKind::Xyz => import::xyz(&s, &server, &opt, fade, p),
@@ -2132,10 +2604,19 @@ impl App {
             }
         }
         if let Some(r) = poll(&mut self.ahn.run) {
+            // Count again after every import: the tiles may have changed.
+            self.ahn.counted = None;
             match r {
-                Ok(m) => self.ok(m),
+                Ok(outcome) => match settle_ahn(&mut self.ahn, &outcome) {
+                    (true, m) => self.ok(m),
+                    (false, m) => self.err(m),
+                },
                 Err(e) => self.err(e),
             }
+        }
+        if let Some(r) = self.ahn.index.as_ref().and_then(|(_, job)| job.take()) {
+            let (area, _) = self.ahn.index.take().unwrap();
+            self.ahn.counted = Some((area, r));
         }
         page_header(ui, "ahn", tr("AHN-hoogtes, profielen en puntenwolk", "AHN elevations, profiles and point cloud"), tr("Actueel Hoogtebestand Nederland: hoogtepunten, hoogtelijnen en lengteprofielen uit AHN4, de puntenwolk uit AHN5.", "Dutch elevation data: spot heights, contours and longitudinal profiles from AHN4, and point clouds from AHN5."));
         let Some(site) = self.saved_site(ui) else { return };
@@ -2257,9 +2738,7 @@ impl App {
                         }
                     }
                 });
-                let area = site.width * site.height;
-                let estimate = area * (1.0 / (o.cloud.spacing * o.cloud.spacing)).min(20.0);
-                ui.label(RichText::new(tr_format!("Ongeveer {:.1} miljoen punten voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.", "About {:.1} million points for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.", estimate / 1e6, site.width, site.height)).small().weak());
+                self.cloud_estimate(ui, &site, &o.cloud);
             });
         });
         // Keep the shared settings in step: the ribbon buttons use them too.
@@ -2269,31 +2748,75 @@ impl App {
         hoogte::set_settings(o);
     }
 
+    /// The point count of the import, from the AHN octree index (read in
+    /// the background, no points), with the choice above the limit.
+    fn cloud_estimate(&mut self, ui: &mut egui::Ui, site: &Site, opt: &pointcloud::Options) {
+        let request = cloud_request(site, opt);
+        let area = cloud_area(&request);
+        if self.ahn.cloud && self.ahn.index.is_none() && cloud_count(self.ahn.counted.as_ref(), &area).is_none() {
+            let (s, edition) = area.clone();
+            self.ahn.index = Some((area.clone(), Job::spawn(tr("AHN-index lezen…", "Reading the AHN index…"), move |p| pointcloud::tile_levels(basisdata::rd_bbox(&s)?, edition, p))));
+        }
+        let tiles = match cloud_count(self.ahn.counted.as_ref(), &area) {
+            Some(Ok(t)) => t,
+            Some(Err(e)) => {
+                ui.colored_label(ERR_RED, tr_format!("AHN-index niet gelezen: {}", "AHN index not read: {}", e));
+                if ui.button(tr("Opnieuw lezen", "Read again")).clicked() {
+                    self.ahn.counted = None;
+                }
+                return;
+            }
+            None => {
+                let reading = if self.ahn.cloud { tr(" AHN-index lezen…", " Reading the AHN index…") } else { "" };
+                let estimate = site.width * site.height * (1.0 / (opt.spacing * opt.spacing)).min(20.0);
+                ui.label(RichText::new(tr_format!("Ongeveer {:.1} miljoen punten voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.{}", "About {:.1} million points for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.{}", estimate / 1e6, site.width, site.height, reading)).small().weak());
+                return;
+            }
+        };
+        if tiles.missing > 0 {
+            ui.label(RichText::new(tr_format!("{} tegel(s) van dit gebied niet gevonden (zee, buiten AHN, of even niet bereikbaar); die tellen niet mee.", "{} tile(s) of this area not found (sea, outside AHN, or not reachable just now). They are not counted.", tiles.missing)).small().color(WARN));
+        }
+        let plan = pointcloud::plan(&tiles.tiles, opt.spacing, pointcloud::POINT_LIMIT, false);
+        if plan.requested_points <= pointcloud::POINT_LIMIT {
+            ui.label(RichText::new(tr_format!("Ten hoogste {} miljoen punten (AHN-index, alle klassen) voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.", "At most {} million points (AHN index, all classes) for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.", hoogte::millions(plan.requested_points), site.width, site.height)).small().weak());
+            return;
+        }
+        ui.colored_label(WARN, tr_format!("Zeer groot aantal punten ({} miljoen). Dit kan veel werkgeheugen kosten.", "Very large number of points ({} million). This can use a lot of memory.", hoogte::millions(plan.requested_points)));
+        let mut on = cloud_all_points(self.ahn.all_points_ok.as_ref(), &request);
+        if ui.checkbox(&mut on, tr("Toch alle punten importeren", "Import all points anyway")).changed() {
+            self.ahn.all_points_ok = on.then_some(request);
+        }
+        if !on {
+            ui.label(RichText::new(tr_format!("Zonder vinkje komt het hele gebied binnen met {} m puntafstand (ten hoogste {} miljoen punten).", "Without the tick the whole area comes in at {} m point spacing (at most {} million points).", hoogte::decimal(plan.spacing), hoogte::millions(plan.points))).small().weak());
+        }
+    }
+
     fn ahn_actions(&mut self, ui: &mut egui::Ui) {
         let Some(site) = bridge::site() else { return };
         let busy = self.ahn.test.is_some() || self.ahn.run.is_some();
         let any = self.ahn.spots || self.ahn.contours || self.ahn.cloud;
         let settings = hoogte::settings();
         let missing_classes = self.ahn.cloud && !settings.cloud.has_selected_classes();
+        let request = cloud_request(&site, &settings.cloud);
+        let count = cloud_count(self.ahn.counted.as_ref(), &cloud_area(&request));
+        let wait = ahn_import_wait(&ahn_parts(&self.ahn), count);
+        let count = count.cloned();
         button_bar(ui, |ui| {
-            let import = ui.add_enabled(any && !busy && !missing_classes, primary_button(tr("OK en importeren", "OK and import")));
+            let import = ui.add_enabled(any && !busy && !missing_classes && wait.is_none(), primary_button(tr("OK en importeren", "OK and import")));
             if missing_classes {
                 import.clone().on_disabled_hover_text(tr("Kies ten minste één puntenwolkklasse.", "Select at least one point cloud class."));
+            } else if let Some(why) = wait {
+                import.clone().on_disabled_hover_text(why);
             }
             if import.clicked() {
-                let (s, opt, spots, contours, cloud) = (site.clone(), settings.clone(), self.ahn.spots, self.ahn.contours, self.ahn.cloud);
+                let (s, mut opt, parts) = (site.clone(), settings.clone(), ahn_parts(&self.ahn));
+                opt.cloud.all_points = cloud_all_points(self.ahn.all_points_ok.as_ref(), &request);
                 self.ahn.run = Some(Job::spawn("AHN…", move |p| {
-                    let mut done = Vec::new();
-                    if contours {
-                        done.push(hoogte::contour_lines(&s, &opt, p)?);
-                    }
-                    if spots {
-                        done.push(hoogte::spot_heights(&s, &opt, p)?);
-                    }
-                    if cloud {
-                        done.push(hoogte::point_cloud(&s, &opt, p)?);
-                    }
-                    Ok(done.join(" "))
+                    Ok(run_ahn_parts(&parts, &mut |part| match part {
+                        AhnPart::Contours => hoogte::contour_lines(&s, &opt, p),
+                        AhnPart::Spots => hoogte::spot_heights(&s, &opt, p),
+                        AhnPart::Cloud => cloud_part(count.as_ref(), || hoogte::point_cloud(&s, &opt, p)),
+                    }))
                 }));
             }
             if ui.add_enabled(!busy, egui::Button::new(tr("Test — hoogtelijnen op de kaart", "Test — contours on map"))).clicked() {
@@ -3080,6 +3603,8 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
     egui::ComboBox::from_id_salt(id)
         .width(ui.available_width().min(520.0))
         .height(480.0)
+        // The list holds a filter field: a click in it must not close the list.
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .selected_text(current.map(|s| s.name.clone()).unwrap_or_else(|| crate::lang::tr("— kies een server —", "— choose a server —").into()))
         .show_ui(ui, |ui| {
             // Hundreds of presets worldwide: a filter on name, country and URL.
@@ -3104,6 +3629,7 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
                 let label = if s.kind == ServerKind::Xyz { format!("{}   [{}]", s.name, crate::lang::tr("tegels", "tiles")) } else { s.name.clone() };
                 if ui.selectable_label(current.is_some_and(|c| c.id == s.id), label).clicked() {
                     picked = Some(s.clone());
+                    ui.close();
                 }
             }
         });
@@ -3124,6 +3650,12 @@ fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
 
 impl App {
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
+        let now = bridge::site().map(|site| raster_request(&self.raster, &site));
+        let large_ok = self.raster.large_ok.take();
+        self.raster.large_ok = keep_confirmed(large_ok, now.as_ref());
+        let cloud_now = bridge::site().map(|site| cloud_request(&site, &hoogte::settings().cloud));
+        let all_points_ok = self.ahn.all_points_ok.take();
+        self.ahn.all_points_ok = keep_confirmed(all_points_ok, cloud_now.as_ref());
         egui::Panel::left("nav").exact_size(196.0).resizable(false).show(ui, |ui| {
             ui.add_space(8.0);
             let civil = super::product() == Product::Civiel;
@@ -3260,5 +3792,113 @@ impl App {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod server_combo_tests {
+    use super::*;
+
+    fn server(id: &str, name: &str) -> MapServer {
+        MapServer {
+            id: id.into(),
+            kind: ServerKind::Wms,
+            name: name.into(),
+            region: "Testland".into(),
+            url: format!("https://{id}.invalid/wms"),
+            attribution: String::new(),
+            default_layer: String::new(),
+            max_zoom: None,
+            min_zoom: None,
+            builtin: true,
+        }
+    }
+
+    /// One frame of `server_combo`; returns the pick and the combo button id.
+    fn frame(ctx: &egui::Context, servers: &[MapServer], events: Vec<egui::Event>) -> (Option<MapServer>, egui::Id) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1024.0, 768.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = None;
+        ctx.run_ui(input, |ui| {
+            let button = ui.make_persistent_id(egui::IdSalt::new("wms_srv")); // as ComboBox::from_id_salt
+            out = Some((server_combo(ui, "wms_srv", servers, &[ServerKind::Wms], None), button));
+        }).drop_without_applying_deltas();
+        out.unwrap()
+    }
+
+    fn click(ctx: &egui::Context, servers: &[MapServer], pos: egui::Pos2) -> Option<MapServer> {
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame(ctx, servers, vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(ctx, servers, vec![button(false)]).0
+    }
+
+    /// Focusable widgets inside the open popup, top to bottom (labels select text, but take no focus).
+    fn popup_widgets(ctx: &egui::Context, popup: egui::Id) -> Vec<egui::WidgetRect> {
+        let mut w: Vec<_> = ctx.viewport(|vp| {
+            vp.prev_pass.widgets.layers().filter(|(l, _)| l.id == popup).flat_map(|(_, w)| w.to_vec()).collect()
+        });
+        w.retain(|w| w.sense.is_focusable());
+        w.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        w
+    }
+
+    #[test]
+    fn filter_field_keeps_the_server_list_open_and_a_pick_closes_it() {
+        let ctx = egui::Context::default();
+        let servers = vec![server("a", "Alfa"), server("b", "Bravo")];
+        let (_, button) = frame(&ctx, &servers, vec![]);
+        let popup = button.with("popup");
+        let button_rect = ctx.read_response(button).expect("combo button").rect;
+        click(&ctx, &servers, button_rect.center());
+        frame(&ctx, &servers, vec![]);
+        frame(&ctx, &servers, vec![]);
+        assert!(egui::Popup::is_id_open(&ctx, popup), "the list opens on a click on the button");
+
+        // The filter field is the focusable widget that also senses drag (text selection).
+        let filter = popup_widgets(&ctx, popup).into_iter().find(|w| w.sense.senses_drag()).expect("filter field");
+        click(&ctx, &servers, filter.rect.center());
+        frame(&ctx, &servers, vec![]);
+        assert!(egui::Popup::is_id_open(&ctx, popup), "a click in the filter field must not close the list");
+        assert_eq!(ctx.memory(|m| m.focused()), Some(filter.id), "the filter field takes keyboard focus");
+
+        frame(&ctx, &servers, vec![egui::Event::Text("brav".into())]);
+        frame(&ctx, &servers, vec![]);
+        assert!(egui::Popup::is_id_open(&ctx, popup), "typing keeps the list open");
+        let rows: Vec<_> = popup_widgets(&ctx, popup).into_iter().filter(|w| !w.sense.senses_drag()).collect();
+        assert_eq!(rows.len(), 1, "the filter leaves only Bravo");
+
+        let picked = click(&ctx, &servers, rows[0].rect.center());
+        assert_eq!(picked.map(|s| s.id), Some("b".to_string()));
+        frame(&ctx, &servers, vec![]);
+        assert!(!egui::Popup::is_id_open(&ctx, popup), "picking a server closes the list");
+    }
+
+    #[test]
+    fn escape_and_a_click_outside_still_close_the_server_list() {
+        let ctx = egui::Context::default();
+        let servers = vec![server("a", "Alfa")];
+        let (_, button) = frame(&ctx, &servers, vec![]);
+        let popup = button.with("popup");
+        let button_rect = ctx.read_response(button).expect("combo button").rect;
+        let open = |ctx: &egui::Context| {
+            click(ctx, &servers, button_rect.center());
+            frame(ctx, &servers, vec![]);
+            frame(ctx, &servers, vec![]);
+            assert!(egui::Popup::is_id_open(ctx, popup));
+        };
+
+        open(&ctx);
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&ctx, &servers, vec![esc]);
+        frame(&ctx, &servers, vec![]);
+        assert!(!egui::Popup::is_id_open(&ctx, popup), "Escape closes the list");
+
+        open(&ctx);
+        click(&ctx, &servers, egui::pos2(1000.0, 740.0));
+        frame(&ctx, &servers, vec![]);
+        assert!(!egui::Popup::is_id_open(&ctx, popup), "a click outside closes the list");
     }
 }

@@ -562,6 +562,19 @@ pub fn ensure_layer(name: &str, color: Color) {
     let _ = request(PluginRequest::AddLayer(LayerConfig { name: name.into(), color: Some(color), ..Default::default() }));
 }
 
+/// Rename the layer an earlier import made under the name from before #160
+/// to `new`, with its entities, so a re-import keeps one layer. Without that
+/// layer, or with `new` already there, nothing changes.
+pub(crate) fn adopt_layer(old: &str, new: &str) -> Result<(), String> {
+    let operation = TableOperation::LayerRename { from: old.into(), to: new.into() };
+    match request(PluginRequest::TableOperation { operation })? {
+        PluginResponse::TableResult(Ok(_)) => Ok(()),
+        PluginResponse::TableResult(Err(e)) if e.contains("does not exist") || e.contains("already exists") => Ok(()),
+        PluginResponse::TableResult(Err(e)) => Err(format!("{old} → {new}: {e}")),
+        other => Err(format!("LayerRename: {other:?}")),
+    }
+}
+
 /// Application name of the object data (XDATA) on imported entities.
 pub const XDATA_APP: &str = "OPENINFRA";
 
@@ -764,7 +777,7 @@ pub fn query(mut query: serde_json::Value) -> Result<Vec<EntityType>, String> {
     let mut out = Vec::new();
     let mut offset = 0u64;
     loop {
-        // Pages small enough for one host message (64 MiB).
+        // Pages well under the 1 GiB limit of one host message.
         query["offset"] = offset.into();
         query["limit"] = 500.into();
         match request(PluginRequest::QueryEntities { query: query.to_string() })? {
@@ -1095,15 +1108,15 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
         IMPORT_UNDO_OPEN.set(true);
         let _close = CloseUndo;
         let result = write();
+        // Since OCS v2026.48 a command the plug-in runs inside its held undo
+        // group joins that group: the import's layer groups are part of its
+        // one undo step (#143).
+        flush_layer_groups(false);
         let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
             PluginResponse::Ok => Ok(()),
             other => Err(format!("EndUndoGroup: {other:?}")),
         });
         IMPORT_UNDO_OPEN.set(false);
-        // OCS's LAYERGROUP closes a held undo group: the import's layer
-        // groups follow its step, with the write lock still held (#143,
-        // knownbugs.md 153).
-        flush_layer_groups();
         result.and_then(|value| closed.map(|()| value))
     })
 }
@@ -1343,7 +1356,7 @@ fn with_layer_writes<R>(
                 errors.push(error);
             }
         }
-        // Made once the import's undo step is closed (`with_import_undo`),
+        // Made at the end of the import's undo step (`with_import_undo`),
         // also after a failed write: what it drew stays in the drawing.
         for (group, drawn) in layers.members {
             queue_layer_group(&group, drawn.into_values());
@@ -1378,6 +1391,14 @@ struct WaitingGroup {
 /// The layer of a GIS import ([`emit::layer_name`]), see [`import_layer`].
 pub(crate) fn gis_layer(prefix: &str, raw: &str) -> String {
     import_layer(&crate::emit::layer_name(prefix, raw), &crate::emit::spaced_layer_name(prefix, raw))
+}
+
+/// The layer of a map ([`gis_layer`]) and its name from before #160
+/// (`former`), which writing the map renames to that layer inside the
+/// import's undo step (`import::ensure_map_layer`), so it joins the map's
+/// group.
+pub(crate) fn map_layer(prefix: &str, raw: &str) -> (String, Option<String>) {
+    (gis_layer(prefix, raw), crate::emit::layer_name_before_160(prefix, raw))
 }
 
 /// The layer an import draws on: `name`, unless the drawing has only `old`,
@@ -1442,20 +1463,23 @@ fn layer_group_lines(group: &str, layers: &[String]) -> Vec<String> {
 /// How long a worker waits before it asks OCS again for a waiting group.
 const GROUP_RETRY: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 20 } else { 2000 });
 
-/// Make the waiting layer groups of the target drawing. API 23 offers layer
-/// groups only through the LAYERGROUP command, which closes a held undo
-/// group and records its own step: call this with [`WRITING`] held, after
-/// the import's undo group closed. OCS runs a command only in the active
-/// drawing and while no other command runs: until then a worker asks again.
-/// A group whose import is no longer in the drawing (undone) lapses.
-fn flush_layer_groups() {
+/// Make the layer groups of the target drawing. API 33 offers layer groups
+/// only through the LAYERGROUP command; run inside the import's held undo
+/// group, it joins that step. Call this with [`WRITING`] held. OCS runs a
+/// command only in the active drawing and while no other command runs:
+/// until then the group waits (`deferred`) and a worker asks again, each
+/// time as a step of its own (knownbugs.md 153). An import leaves the
+/// groups that wait for an earlier one to that worker (`deferred` false);
+/// the worker makes them all (`deferred` true). A waiting group whose
+/// import is no longer in the drawing (undone) lapses.
+fn flush_layer_groups(deferred: bool) {
     use crate::lang::{tr, tr_format};
 
     let Some(target) = target() else { return };
     let tab = target.tab_id;
     let waiting: Vec<WaitingGroup> = {
         let mut s = shared().lock().unwrap();
-        let (mine, rest) = std::mem::take(&mut s.layer_groups).into_iter().partition(|g| g.tab == tab);
+        let (mine, rest) = std::mem::take(&mut s.layer_groups).into_iter().partition(|g| g.tab == tab && (deferred || !g.deferred));
         s.layer_groups = rest;
         mine
     };
@@ -1515,7 +1539,7 @@ fn retry_layer_groups() {
                 return;
             }
         }
-        flush_layer_groups();
+        flush_layer_groups(true);
     }
 }
 
@@ -1854,58 +1878,146 @@ fn run_on_target(line: &str) -> Result<(), String> {
     }
 }
 
+/// An import that failed, and whether the drawing still holds something of
+/// it: then importing again would place it twice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportError {
+    pub message: String,
+    pub left_output: bool,
+}
+
+impl From<String> for ImportError {
+    fn from(message: String) -> Self {
+        Self { message, left_output: false }
+    }
+}
+
+impl From<&str> for ImportError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+impl From<ImportError> for String {
+    fn from(e: ImportError) -> Self {
+        e.message
+    }
+}
+
 /// Attach a point cloud on its own layer. OCS's native command always uses
-/// the current layer and creates the definition and reactor itself.
-pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Result<(), String> {
-    use ocs_plugin_api::host::{CommandRequest, HostSettingValue};
+/// the current layer and creates the definition and reactor itself. It
+/// reads the insertion point in the current UCS, so the cloud is then set
+/// at the world origin with the world axes and scale 1, where the points
+/// were written (#158: about 21 m off). On an error the drawing itself
+/// says whether a new cloud stayed behind. The write lock is held from the
+/// snapshot of the clouds already there to that answer, so a cloud another
+/// import attaches meanwhile is never taken for this one. The new cloud is
+/// also the proof for its layer group `group` (#143).
+pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Result<(), ImportError> {
+    use ocs_plugin_api::host::HostSettingValue;
     use crate::lang::tr;
 
+    // The command line keeps a quoted path whole; a quote inside cannot be.
+    if path.contains('"') {
+        return Err(format!("{}: {path}", tr("Het pad bevat een aanhalingsteken: koppel het bestand met POINTCLOUDATTACH", "The path holds a quote: attach the file with POINTCLOUDATTACH")).into());
+    }
     let label = tr("Puntenwolk importeren", "Import point cloud");
-    with_import_layers(label, Some(group), |layers| {
-        ensure_layer(layer, Color::from_index(7));
-        layers.unlock([layer.to_owned()])?;
-        let get = PluginRequest::GetSystemVariable { name: "CLAYER".into() };
-        let PluginResponse::SystemVariable(Some(HostSettingValue::Text(previous))) = request(get)? else {
-            return Err(tr("OCS gaf de huidige laag niet terug", "OCS did not return the current layer").into());
-        };
-        let current = |name: &str| {
-            match request(PluginRequest::SetSystemVariable {
-                name: "CLAYER".into(), value: HostSettingValue::Text(name.into()),
-            })? {
-                PluginResponse::SystemVariableResult(Ok(_)) => Ok(()),
-                PluginResponse::SystemVariableResult(Err(error)) => Err(error),
-                other => Err(format!("CLAYER: {other:?}")),
-            }
-        };
-        current(layer)?;
-        let result = request(PluginRequest::RunCommand {
-            request: CommandRequest::RunQuiet { line: format!("-POINTCLOUDATTACH {path} 0,0,0 1 0") },
-        });
-        let restore = current(&previous);
-        match result? {
-            PluginResponse::CommandResult(Ok(outcome)) if outcome.added == 1 && outcome.error.is_none() => {
-                // The command names no handle: the newest element on the
-                // layer is the cloud, the proof for its layer group.
-                match query(serde_json::json!({"layer": layer})).ok().and_then(|found| found.iter().map(|e| e.common().handle).max()) {
-                    Some(cloud) => layers.drew(layer, cloud),
-                    None => layers.mark_written(layer),
+    with_writes_held(|| {
+        let before: HashSet<Handle> = point_clouds()?.iter().map(|e| e.common().handle).collect();
+        with_import_layers(label, Some(group), |layers| {
+            ensure_layer(layer, Color::from_index(7));
+            layers.unlock([layer.to_owned()])?;
+            let get = PluginRequest::GetSystemVariable { name: "CLAYER".into() };
+            let PluginResponse::SystemVariable(Some(HostSettingValue::Text(previous))) = request(get)? else {
+                return Err(tr("OCS gaf de huidige laag niet terug", "OCS did not return the current layer").into());
+            };
+            let current = |name: &str| {
+                match request(PluginRequest::SetSystemVariable {
+                    name: "CLAYER".into(), value: HostSettingValue::Text(name.into()),
+                })? {
+                    PluginResponse::SystemVariableResult(Ok(_)) => Ok(()),
+                    PluginResponse::SystemVariableResult(Err(error)) => Err(error),
+                    other => Err(format!("CLAYER: {other:?}")),
                 }
-                restore
+            };
+            current(layer)?;
+            let result = request(PluginRequest::RunCommand {
+                request: CommandRequest::RunQuiet { line: format!("-POINTCLOUDATTACH \"{path}\" 0,0,0 1 0") },
+            });
+            let restore = current(&previous);
+            match result? {
+                PluginResponse::CommandResult(Ok(outcome)) if outcome.added == 1 && outcome.error.is_none() => {}
+                PluginResponse::CommandResult(Ok(outcome)) => {
+                    restore?;
+                    return Err(outcome.error.unwrap_or_else(|| tr("OCS heeft de puntenwolk niet gekoppeld", "OCS did not attach the point cloud").into()));
+                }
+                PluginResponse::CommandResult(Err(error)) => {
+                    restore?;
+                    return Err(error);
+                }
+                other => {
+                    restore?;
+                    return Err(format!("POINTCLOUDATTACH: {other:?}"));
+                }
             }
-            PluginResponse::CommandResult(Ok(outcome)) => {
-                restore?;
-                Err(outcome.error.unwrap_or_else(|| tr("OCS heeft de puntenwolk niet gekoppeld", "OCS did not attach the point cloud").into()))
+            restore?;
+            let Some(mut cloud) = point_clouds()?.into_iter().find(|e| !before.contains(&e.common().handle)) else {
+                return Err(tr("OCS gaf de gekoppelde puntenwolk niet terug", "OCS did not return the attached point cloud").into());
+            };
+            if !at_world_origin(&mut cloud) {
+                // A cloud that cannot be placed does not stay behind, off its points.
+                if let Err(error) = update_entities(label, vec![cloud.clone()]) {
+                    // A cloud attached locked (POINTCLOUDLOCK 1) refuses both.
+                    let removed = matches!(request(PluginRequest::RemoveEntity { handle: cloud.common().handle }), Ok(PluginResponse::Bool(true)));
+                    if removed {
+                        return Err(error);
+                    }
+                    return Err(format!("{error}. {}", tr(
+                        "De puntenwolk is vergrendeld gekoppeld (POINTCLOUDLOCK 1) en staat in de huidige UCS, niet op zijn coördinaten. Ontgrendel en verplaats hem, of verwijder hem en importeer opnieuw met UCS Wereld",
+                        "The point cloud was attached locked (POINTCLOUDLOCK 1) and sits in the current UCS, not at its coordinates. Unlock and move it, or erase it and import again in the World UCS",
+                    )));
+                }
             }
-            PluginResponse::CommandResult(Err(error)) => {
-                restore?;
-                Err(error)
-            }
-            other => {
-                restore?;
-                Err(format!("POINTCLOUDATTACH: {other:?}"))
-            }
-        }
+            layers.drew(layer, cloud.common().handle);
+            Ok(())
+        })
+        .map_err(|message| {
+            // Whatever failed, a cloud the drawing still holds stays counted;
+            // when the drawing cannot be read, assume it might.
+            let left_output = point_clouds().map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
+            ImportError { message, left_output }
+        })
     })
+}
+
+/// The point clouds in the drawing (OCS matches the class name).
+fn point_clouds() -> Result<Vec<EntityType>, String> {
+    use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
+
+    let found = query(serde_json::json!({"type": "ACDBPOINTCLOUDEX"}))?;
+    Ok(found
+        .into_iter()
+        .filter(|e| matches!(e, EntityType::Extended(x) if matches!(x.data, ExtendedEntityData::PointCloudEx(_))))
+        .collect())
+}
+
+/// Put the cloud at the world origin with the world axes and scale 1;
+/// whether it was there already.
+fn at_world_origin(cloud: &mut EntityType) -> bool {
+    use ocs_plugin_api::host::codec::{entities::ExtendedEntityData, Vector3};
+
+    let EntityType::Extended(extended) = cloud else { return true };
+    let ExtendedEntityData::PointCloudEx(data) = &mut extended.data else { return true };
+    let world = [Vector3::ZERO, Vector3::UNIT_X, Vector3::UNIT_Y, Vector3::UNIT_Z];
+    let placed = [data.ucs_origin, data.ucs_x_direction, data.ucs_y_direction, data.ucs_z_direction];
+    if placed == world {
+        return true;
+    }
+    data.ucs_origin = Vector3::ZERO;
+    data.ucs_x_direction = Vector3::UNIT_X;
+    data.ucs_y_direction = Vector3::UNIT_Y;
+    data.ucs_z_direction = Vector3::UNIT_Z;
+    false
 }
 
 /// Run a command line in the active drawing (tokens answer its prompts).
@@ -1998,6 +2110,325 @@ mod tests {
             raster_draw_order(older, &[new], Some(&current)),
             [under_vector(vec![older_bottom, older_top]), under_vector(vec![new])],
         );
+    }
+
+    /// A point cloud as OCS returns it, set in the UCS at `origin`.
+    pub(super) fn cloud(handle: u64, origin: ocs_plugin_api::host::codec::Vector3) -> EntityType {
+        use ocs_plugin_api::host::codec::entities::{EntityCommon, ExtendedEntity, ExtendedEntityData, PointCloudExData};
+        use ocs_plugin_api::host::codec::Vector3;
+
+        let mut common = EntityCommon::new();
+        common.handle = Handle::new(handle);
+        common.layer = "GIS-AHN5 PUNTENWOLK".into();
+        EntityType::Extended(Box::new(ExtendedEntity {
+            common,
+            data: ExtendedEntityData::PointCloudEx(PointCloudExData {
+                class_version: 1,
+                extents_min: Vector3::ZERO,
+                extents_max: Vector3::new(883.0, 294.0, 30.0),
+                ucs_origin: origin,
+                ucs_x_direction: Vector3::UNIT_X,
+                ucs_y_direction: Vector3::UNIT_Y,
+                ucs_z_direction: Vector3::UNIT_Z,
+                locked: false,
+                definition_handle: Handle::NULL,
+                reactor_handle: Handle::NULL,
+                name: "ahn5".into(),
+                show_intensity: false,
+                show_cropping: true,
+                hidden_scans: Vec::new(),
+                hidden_regions: Vec::new(),
+                stylization_type: 1,
+                intensity_color_scheme: String::new(),
+                current_color_scheme: String::new(),
+                classification_color_scheme: String::new(),
+                elevation_min: 0.0,
+                elevation_max: 0.0,
+                intensity_min: 0,
+                intensity_max: 100,
+                intensity_out_of_range_behavior: 1,
+                elevation_out_of_range_behavior: 1,
+                elevation_apply_to_fixed_range: false,
+                intensity_as_gradient: true,
+                elevation_as_gradient: false,
+                croppings: Vec::new(),
+            }),
+        }))
+    }
+
+    /// #158: a path with a space goes quoted, the command runs on the
+    /// cloud's layer, and a cloud the UCS moved is set back at the world
+    /// origin; one the host will not place is removed again.
+    #[test]
+    fn an_attached_cloud_is_put_on_its_layer_at_the_origin() {
+        use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
+        use ocs_plugin_api::host::codec::Vector3;
+        use ocs_plugin_api::host::{CommandOutcome, EntityPage, HostSettingValue};
+
+        #[derive(Default)]
+        struct Host {
+            clouds: Mutex<Vec<EntityType>>,
+            lines: Mutex<Vec<String>>,
+            updated: Mutex<Vec<EntityType>>,
+            layers: Mutex<Vec<String>>,
+            removed: Mutex<Vec<Handle>>,
+            refuse: bool,
+            locked: bool,
+        }
+        impl PluginRequestSender for Host {
+            fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+                Ok(match req {
+                    PluginRequest::RunCommand { request: CommandRequest::RunQuiet { line } } => {
+                        self.lines.lock().unwrap().push(line);
+                        self.clouds.lock().unwrap().push(cloud(0xE13, Vector3::new(-18.8, -10.66, 0.0)));
+                        PluginResponse::CommandResult(Ok(CommandOutcome { status: "completed".into(), added: 1, ..Default::default() }))
+                    }
+                    PluginRequest::QueryEntities { query } => {
+                        assert!(query.contains(r#""type":"ACDBPOINTCLOUDEX""#), "{query}");
+                        let entities = self.clouds.lock().unwrap().clone();
+                        PluginResponse::EntityPage(Ok(EntityPage { count: entities.len() as u64, entities, next_offset: None }))
+                    }
+                    PluginRequest::UpdateEntitiesTransaction { entities, .. } => {
+                        self.updated.lock().unwrap().extend(entities);
+                        PluginResponse::EntityTransactionResult(if self.refuse { Err("refused".into()) } else { Ok(()) })
+                    }
+                    PluginRequest::GetSystemVariable { .. } => PluginResponse::SystemVariable(Some(HostSettingValue::Text("0".into()))),
+                    PluginRequest::SetSystemVariable { value: HostSettingValue::Text(layer), .. } => {
+                        self.layers.lock().unwrap().push(layer.clone());
+                        PluginResponse::SystemVariableResult(Ok(HostSettingValue::Text(layer)))
+                    }
+                    PluginRequest::AddLayer(_) => PluginResponse::OptHandle(None),
+                    PluginRequest::AddEntity(_) => PluginResponse::Handle(Handle::new(0xF00)),
+                    PluginRequest::RemoveEntity { handle } => {
+                        let refused = self.locked && handle == Handle::new(0xE13);
+                        if !refused {
+                            self.removed.lock().unwrap().push(handle);
+                            self.clouds.lock().unwrap().retain(|c| c.common().handle != handle);
+                        }
+                        PluginResponse::Bool(!refused)
+                    }
+                    // Relocking an imported layer, when the setting is on.
+                    PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    // The layer with a space stays out of group AHN (#143).
+                    PluginRequest::PushInfo(_) => PluginResponse::Ok,
+                    other => panic!("unexpected request: {other:?}"),
+                })
+            }
+        }
+
+        let run = |refuse: bool, locked: bool| {
+            let host = Arc::new(Host { refuse, locked, ..Host::default() });
+            // An earlier cloud of the same drawing stays as it is.
+            host.clouds.lock().unwrap().push(cloud(0xA0, Vector3::new(5.0, 5.0, 0.0)));
+            let target = Target { sender: host.clone(), tab_id: 158, unit_factor: 1.0, doc_path: None };
+            let result = with_command_context(target, None, None, || attach_imported_cloud("/home/x/OIS leerproject_GIS/ahn5.rcs", "GIS-AHN5 PUNTENWOLK", "AHN"));
+            (host, result)
+        };
+
+        let (host, result) = run(false, false);
+        result.unwrap();
+        assert_eq!(*host.lines.lock().unwrap(), [r#"-POINTCLOUDATTACH "/home/x/OIS leerproject_GIS/ahn5.rcs" 0,0,0 1 0"#]);
+        assert_eq!(*host.layers.lock().unwrap(), ["GIS-AHN5 PUNTENWOLK", "0"]);
+        let updated = host.updated.lock().unwrap();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].common().handle, Handle::new(0xE13));
+        assert_eq!(updated[0].common().layer, "GIS-AHN5 PUNTENWOLK");
+        let EntityType::Extended(extended) = &updated[0] else { panic!("not a point cloud") };
+        let ExtendedEntityData::PointCloudEx(data) = &extended.data else { panic!("not a point cloud") };
+        assert_eq!(data.ucs_origin, Vector3::ZERO);
+        assert!(host.removed.lock().unwrap().iter().all(|h| *h == Handle::new(0xF00)));
+        drop(updated);
+
+        // A refused cloud is removed again: the drawing holds nothing of it.
+        let (host, result) = run(true, false);
+        let error = result.unwrap_err();
+        assert!(!error.message.contains("POINTCLOUDLOCK") && !error.left_output);
+        assert!(host.removed.lock().unwrap().contains(&Handle::new(0xE13)));
+
+        // A locked cloud stays; the message says so and what to do, and
+        // the error says the drawing now holds it.
+        let (host, result) = run(true, true);
+        let error = result.unwrap_err();
+        assert!(error.message.contains("POINTCLOUDLOCK 1") && error.left_output);
+        assert!(!host.removed.lock().unwrap().contains(&Handle::new(0xE13)));
+
+        let refused = Target { sender: Arc::new(Host::default()), tab_id: 158, unit_factor: 1.0, doc_path: None };
+        let quoted = with_command_context(refused, None, None, || attach_imported_cloud("/home/x/a\"b.rcs", "GIS-X", "AHN"));
+        let error = quoted.unwrap_err();
+        assert!(error.message.contains("POINTCLOUDATTACH") && !error.left_output);
+    }
+
+    /// Two cloud imports into one drawing, in a shifted UCS: the second
+    /// starts while the first takes its snapshot of the clouds already
+    /// there, or asks after a failure what stayed behind. Each import must
+    /// correct its own cloud and judge only its own failure.
+    #[test]
+    fn overlapping_cloud_imports_each_handle_their_own_cloud() {
+        use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
+        use ocs_plugin_api::host::codec::Vector3;
+        use ocs_plugin_api::host::{CommandOutcome, EntityPage, HostSettingValue};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        const SHIFTED: Vector3 = Vector3::new(-18.8, -10.66, 0.0);
+        let handle_of = |path: &str| Handle::new(if path.contains("a.rcs") { 0xA1 } else { 0xB1 });
+
+        struct Host {
+            clouds: Mutex<Vec<EntityType>>,
+            /// Updates per import: (thread, cloud).
+            updated: Mutex<Vec<(String, Handle)>>,
+            refuse: Option<Handle>,
+            /// Import a pauses at this cloud query (1 = its snapshot),
+            /// and answers it before the pause or after it.
+            pause_at: usize,
+            answer_after: bool,
+            queries: Mutex<usize>,
+            paused: Mutex<Option<mpsc::Sender<()>>>,
+            resume: Mutex<Option<mpsc::Receiver<()>>>,
+        }
+        impl Host {
+            fn page(&self) -> PluginResponse {
+                let entities = self.clouds.lock().unwrap().clone();
+                PluginResponse::EntityPage(Ok(EntityPage { count: entities.len() as u64, entities, next_offset: None }))
+            }
+        }
+        impl PluginRequestSender for Host {
+            fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+                let me = std::thread::current().name().unwrap_or_default().to_string();
+                Ok(match req {
+                    PluginRequest::RunCommand { request: CommandRequest::RunQuiet { line } } => {
+                        let handle = if line.contains("a.rcs") { 0xA1 } else { 0xB1 };
+                        self.clouds.lock().unwrap().push(cloud(handle, SHIFTED));
+                        PluginResponse::CommandResult(Ok(CommandOutcome { status: "completed".into(), added: 1, ..Default::default() }))
+                    }
+                    PluginRequest::QueryEntities { .. } if me == "a" => {
+                        let n = { let mut q = self.queries.lock().unwrap(); *q += 1; *q };
+                        if n != self.pause_at {
+                            return Ok(self.page());
+                        }
+                        let before = self.page();
+                        self.paused.lock().unwrap().take().unwrap().send(()).unwrap();
+                        // Without the write lock import b runs now; with it,
+                        // b waits and this times out.
+                        let _ = self.resume.lock().unwrap().take().unwrap().recv_timeout(Duration::from_millis(500));
+                        if self.answer_after { self.page() } else { before }
+                    }
+                    PluginRequest::QueryEntities { .. } => self.page(),
+                    PluginRequest::UpdateEntitiesTransaction { entities, .. } => {
+                        let mut clouds = self.clouds.lock().unwrap();
+                        for e in entities {
+                            let handle = e.common().handle;
+                            self.updated.lock().unwrap().push((me.clone(), handle));
+                            if self.refuse == Some(handle) {
+                                return Ok(PluginResponse::EntityTransactionResult(Err("refused".into())));
+                            }
+                            for c in clouds.iter_mut().filter(|c| c.common().handle == handle) {
+                                *c = e.clone();
+                            }
+                        }
+                        PluginResponse::EntityTransactionResult(Ok(()))
+                    }
+                    PluginRequest::GetSystemVariable { .. } => PluginResponse::SystemVariable(Some(HostSettingValue::Text("0".into()))),
+                    PluginRequest::SetSystemVariable { value, .. } => PluginResponse::SystemVariableResult(Ok(value)),
+                    PluginRequest::AddLayer(_) => PluginResponse::OptHandle(None),
+                    PluginRequest::AddEntity(_) => PluginResponse::Handle(Handle::new(0xF00)),
+                    PluginRequest::RemoveEntity { handle } => {
+                        self.clouds.lock().unwrap().retain(|c| c.common().handle != handle);
+                        PluginResponse::Bool(true)
+                    }
+                    PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    // The layer with a space stays out of group AHN (#143).
+                    PluginRequest::PushInfo(_) => PluginResponse::Ok,
+                    other => panic!("unexpected request: {other:?}"),
+                })
+            }
+        }
+
+        // Import a runs until its pause; import b then starts and tells a
+        // when it is done.
+        let run = |refuse: Option<Handle>, pause_at: usize, answer_after: bool| {
+            let (paused_tx, paused_rx) = mpsc::channel();
+            let (resume_tx, resume_rx) = mpsc::channel();
+            let host = Arc::new(Host {
+                clouds: Mutex::new(vec![cloud(0xA0, Vector3::new(5.0, 5.0, 0.0))]),
+                updated: Mutex::default(),
+                refuse,
+                pause_at,
+                answer_after,
+                queries: Mutex::new(0),
+                paused: Mutex::new(Some(paused_tx)),
+                resume: Mutex::new(Some(resume_rx)),
+            });
+            let import = |name: &str, host: &Arc<Host>| {
+                let target = Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None };
+                let path = format!("/home/x/{name}.rcs");
+                std::thread::Builder::new().name(name.into()).spawn(move || {
+                    with_command_context(target, None, None, || attach_imported_cloud(&path, "GIS-AHN5 PUNTENWOLK", "AHN"))
+                }).unwrap()
+            };
+            let a = import("a", &host);
+            paused_rx.recv_timeout(Duration::from_secs(10)).expect("import a reached its pause");
+            let b = import("b", &host);
+            let b = std::thread::spawn(move || {
+                let result = b.join().unwrap();
+                let _ = resume_tx.send(());
+                result
+            });
+            let (a, b) = (a.join().unwrap(), b.join().unwrap());
+            (host, a, b)
+        };
+        let origin = |host: &Host, handle: Handle| {
+            let clouds = host.clouds.lock().unwrap();
+            let c = clouds.iter().find(|c| c.common().handle == handle).expect("cloud in the drawing");
+            let EntityType::Extended(x) = c else { panic!("not a point cloud") };
+            let ExtendedEntityData::PointCloudEx(data) = &x.data else { panic!("not a point cloud") };
+            data.ucs_origin
+        };
+
+        // b attaches while a takes its snapshot: a must still correct its
+        // own cloud, not b's.
+        let (host, a, b) = run(None, 1, false);
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(origin(&host, handle_of("a.rcs")), Vector3::ZERO, "a's cloud left in the UCS: {:?}", host.updated.lock().unwrap());
+        assert_eq!(origin(&host, handle_of("b.rcs")), Vector3::ZERO);
+        let mut updated = host.updated.lock().unwrap().clone();
+        updated.sort();
+        assert_eq!(updated, [("a".to_string(), handle_of("a.rcs")), ("b".to_string(), handle_of("b.rcs"))]);
+
+        // a's cloud is refused and removed again; b attaches while a asks
+        // what stayed behind: b's cloud is not a's leftover.
+        let (host, a, b) = run(Some(handle_of("a.rcs")), 3, true);
+        let error = a.unwrap_err();
+        assert!(!error.left_output, "b's cloud counted as a's leftover: {}", error.message);
+        b.unwrap();
+        assert_eq!(origin(&host, handle_of("b.rcs")), Vector3::ZERO);
+    }
+
+    /// The rename of a layer from before #160 passes when there is nothing
+    /// to rename, and reports any other refusal.
+    #[test]
+    fn adopt_layer_reports_only_a_real_refusal() {
+        struct Sender(&'static str);
+        impl PluginRequestSender for Sender {
+            fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+                let PluginRequest::TableOperation { operation: TableOperation::LayerRename { from, to } } = req else {
+                    panic!("unexpected request: {req:?}");
+                };
+                assert_eq!((from.as_str(), to.as_str()), ("GIS-WMS-DTM 0-5M", "GIS-WMS-DTM 0.5M"));
+                Ok(PluginResponse::TableResult(if self.0.is_empty() { Ok(Handle::new(7)) } else { Err(self.0.into()) }))
+            }
+        }
+        let adopt = |answer| {
+            let target = Target { sender: Arc::new(Sender(answer)), tab_id: 160, unit_factor: 1.0, doc_path: None };
+            with_command_context(target, None, None, || adopt_layer("GIS-WMS-DTM 0-5M", "GIS-WMS-DTM 0.5M"))
+        };
+        assert_eq!(adopt(""), Ok(()));
+        assert_eq!(adopt(r#"layer "GIS-WMS-DTM 0-5M" does not exist"#), Ok(()));
+        assert_eq!(adopt(r#"layer "GIS-WMS-DTM 0.5M" already exists"#), Ok(()));
+        assert!(adopt("the layer could not be renamed").is_err());
     }
 
     #[test]
@@ -2324,9 +2755,10 @@ pub(crate) mod replacement_test_host {
                     if line.starts_with("LAYERGROUP ") {
                         self.layer_group(&doc, &line);
                     } else if line.starts_with("-POINTCLOUDATTACH ") {
-                        let mut cloud = ocs_plugin_api::host::codec::Point::default();
-                        cloud.common.layer = self.clayer.lock().unwrap().clone();
-                        doc.add_entity(EntityType::Point(cloud)).unwrap();
+                        let mut cloud = super::tests::cloud(0, ocs_plugin_api::host::codec::Vector3::ZERO);
+                        cloud.common_mut().handle = Handle::new(0);
+                        cloud.common_mut().layer = self.clayer.lock().unwrap().clone();
+                        doc.add_entity(cloud).unwrap();
                         added = 1;
                     }
                     A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), added, ..Default::default() }))
@@ -2340,8 +2772,11 @@ pub(crate) mod replacement_test_host {
                 }
                 Q::QueryEntities { query } => {
                     let query: serde_json::Value = serde_json::from_str(&query).unwrap();
-                    let layer = query["layer"].as_str().unwrap();
-                    let entities: Vec<EntityType> = doc.model_space_entities().filter(|e| e.common().layer == layer).cloned().collect();
+                    let entities: Vec<EntityType> = match (query["layer"].as_str(), query["type"].as_str()) {
+                        (Some(layer), _) => doc.model_space_entities().filter(|e| e.common().layer == layer).cloned().collect(),
+                        (None, Some("ACDBPOINTCLOUDEX")) => doc.model_space_entities().filter(|e| matches!(e, EntityType::Extended(_))).cloned().collect(),
+                        _ => panic!("unexpected query: {query}"),
+                    };
                     A::EntityPage(Ok(ocs_plugin_api::host::EntityPage { count: entities.len() as u64, entities, next_offset: None }))
                 }
                 Q::BeginUndoGroup { .. } => {
@@ -2820,8 +3255,9 @@ mod layer_group_tests {
         });
     }
 
-    /// Each import fills the layer group of its source (#143), after its
-    /// undo step: OCS's LAYERGROUP closes a held undo group.
+    /// Each import fills the layer group of its source (#143), inside its
+    /// undo step: since OCS v2026.48 a LAYERGROUP the plug-in runs inside its
+    /// held undo group joins that group.
     #[test]
     fn an_import_fills_its_own_layer_group_and_a_reimport_the_same_one() {
         in_drawing(143_001, |drawing| {
@@ -2831,9 +3267,9 @@ mod layer_group_tests {
             add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-RIJBAAN-T"), on("B-XX-WE-RIJBAAN-G")]).unwrap();
             assert_eq!(drawing.log.lock().unwrap()[..4], [
                 "begin",
-                "end",
                 "LAYERGROUP ADD BGT B-XX-WE-RIJBAAN-G B-XX-WE-RIJBAAN-T",
                 "LAYERGROUP NEW BGT B-XX-WE-RIJBAAN-G B-XX-WE-RIJBAAN-T",
+                "end",
             ]);
             // Again into existing layers and one new layer: still one group.
             add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-RIJBAAN-G"), on("B-XX-WE-FIETSPAD-G")]).unwrap();
@@ -2860,6 +3296,27 @@ mod layer_group_tests {
             let info = drawing.info.lock().unwrap();
             assert_eq!(info.len(), 1, "one note, not one per attempt: {info:?}");
             assert!(info[0].contains("Luchtfoto"), "{info:?}");
+        });
+    }
+
+    /// A group that waits for an earlier import is left to its worker: it
+    /// does not join the undo step of the next import, which an undo of
+    /// that import would take with it (#143).
+    #[test]
+    fn a_waiting_layer_group_stays_out_of_the_next_import_step() {
+        in_drawing(143_010, |drawing| {
+            for layer in ["B-XX-KG-PERCEEL-G", "B-XX-WE-RIJBAAN-G"] {
+                ensure_layer(layer, Color::from_index(7));
+            }
+            let earlier = WaitingGroup { tab: 143_010, name: "Kadaster".into(), layers: vec![("B-XX-KG-PERCEEL-G".into(), Handle::new(1))], deferred: true };
+            shared().lock().unwrap().layer_groups.push(earlier);
+            add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-RIJBAAN-G")]).unwrap();
+            let log = drawing.log.lock().unwrap().clone();
+            assert!(log.iter().all(|line| !line.contains("Kadaster")), "{log:?}");
+            assert_eq!(groups(drawing), [("BGT".to_string(), vec!["B-XX-WE-RIJBAAN-G".to_string()])]);
+            let mut s = shared().lock().unwrap();
+            assert!(s.layer_groups.iter().any(|g| g.tab == 143_010 && g.name == "Kadaster"), "the worker still makes it");
+            s.layer_groups.retain(|g| g.tab != 143_010);
         });
     }
 
@@ -2902,9 +3359,9 @@ mod layer_group_tests {
     }
 
     /// Maps and features placed together (PDOK, one Ctrl+Z, #141): each
-    /// fills its own group, all after the one undo step (#143).
+    /// fills its own group, all in the one undo step (#143).
     #[test]
-    fn the_datasets_of_one_import_fill_their_groups_after_its_one_undo_step() {
+    fn the_datasets_of_one_import_fill_their_groups_in_its_one_undo_step() {
         in_drawing(143_007, |drawing| {
             for layer in ["GIS-WMS-LUCHTFOTO", "GIS-OSM_WEGEN"] {
                 ensure_layer(layer, Color::from_index(7));
@@ -2919,8 +3376,8 @@ mod layer_group_tests {
             })
             .unwrap();
             let log = drawing.log.lock().unwrap().clone();
-            assert_eq!(log[..2], ["begin", "end"], "{log:?}");
-            assert!(log[2..].iter().all(|line| line.starts_with("LAYERGROUP ")), "{log:?}");
+            assert_eq!((log.first().map(String::as_str), log.last().map(String::as_str)), (Some("begin"), Some("end")), "{log:?}");
+            assert!(log.len() > 2 && log[1..log.len() - 1].iter().all(|line| line.starts_with("LAYERGROUP ")), "{log:?}");
             let mut made = groups(drawing);
             made.sort();
             assert_eq!(made, [("Luchtfoto".to_string(), vec!["GIS-WMS-LUCHTFOTO".to_string()]), ("OSM".to_string(), vec!["GIS-OSM_WEGEN".to_string()])]);

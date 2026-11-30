@@ -495,8 +495,7 @@ pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) 
         api::note("opgehaald_mb", g.pass.bytes as f64 / 1e6);
     }
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
-    // One undo step with the drawing's index; the layer group follows it
-    // (#143).
+    // One undo step with the drawing's index and the layer group (#143).
     let status = faces_l.name.chars().next().unwrap_or('B').to_string();
     let handles = bridge::with_import_undo(&name, || {
         let handles = out.write_from(&name, &bron.invoer.group())?;

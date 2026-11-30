@@ -1,8 +1,8 @@
 # Open Infra Studio — GIS, NLCS and civil design for Open CAD Studio
 
 [![Release](https://img.shields.io/github/v/release/OpenAEC-Foundation/Open-Infra-Studio?label=release)](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/latest)
-[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.46-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
-[![Plugin API](https://img.shields.io/badge/plugin%20API-23-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
+[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.48-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
+[![Plugin API](https://img.shields.io/badge/plugin%20API-33-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
 [![NLCS](https://img.shields.io/badge/NLCS-5.02-98c379)](https://www.nlcs.nl)
 [![Licence](https://img.shields.io/badge/licence-GPL--3.0--only-lightgrey)](LICENSE)
 
@@ -112,7 +112,7 @@ The ribbon tab **"Open Infra — GIS"** puts the worldwide tools first. Everythi
 Each import puts its layers in its own layer group in Open CAD Studio's Layer Manager. Right-click the group in the tree to turn all its layers on or off, freeze or thaw them, or lock or unlock them in one go. Click the group to list only its layers, for instance to delete them together.
 
 - **Name:** the source, as the layers are named after it: `BGT` (also *BGT update* and BGT in 3D), `Kadaster`, `KLIC`, `GWSW`, `BRO`, `AHN`, `Tekenblad`. A source named by its data has its kind in front: a WMS map's title (`WMS-Luchtfoto_2025`), an XYZ map (`XYZ-…`), a WFS feature type (`WFS-pand`), a file's name without extension (`Bestand-wegen`). Open CAD Studio compares group names without regard to case, so a file `bgt.csv` gets `Bestand-bgt` and never joins the BGT group. A terrain made from AHN or a point cloud joins that source's group. Importing the same source again, also at another project location, fills the same group, because it draws on the same layers. A layer that two sources share is in both groups.
-- **Undo:** when an import changes a group, Open CAD Studio records that change as its own step after the import: the first Ctrl+Z removes the group change, the next one the import. Sources imported together in one step (the PDOK page) add one step per group they change. An import that changes no group (the same file again) is one step, except the first time after the drawing was opened: Open CAD Studio then records the unchanged group as a step of its own as well.
+- **Undo:** an import and its layer groups are one step: one Ctrl+Z takes back both (Open CAD Studio v2026.48 or later). Only when the import finished while another drawing was active or a command ran does its group follow later, as a step of its own.
 - **No spaces:** Open CAD Studio reads group and layer names on its command line word by word. Spaces become `_`, also in the layer names Open Infra makes (`GIS-WMS-LUCHTFOTO_2025`). When a drawing from before layer groups has only the old layer with spaces (`GIS-WMS-LUCHTFOTO 2025`), the import draws on it as before and renames nothing; that layer stays out of the group and the command line says so. The layer name you type for a file import stays as you type it; next to the field the dialog shows the name the import draws on (`becomes Ontwerp_wegen`).
 - **Busy:** if another drawing is active or a command is running when the import finishes, the command line says so and the group follows as soon as the drawing is active and free again. If the import is undone before then, the group lapses.
 - **Not locked:** the drawing sheet and a terrain from an outside source go into their group without being locked, also with *Lock imported layers* on.
@@ -537,7 +537,18 @@ Open CAD Studio runs plugins out-of-process and has no dialog API for plugins, s
 
 ## Installing
 
-Use Open CAD Studio's **Plugin Manager** (`PLUGINS`): Open Infra Studio is in its list of plugins. Pick it and install the [latest release](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/latest); in an older Open CAD Studio, choose *Add a repository* and enter `OpenAEC-Foundation/Open-Infra-Studio`. This installs the GIS plugin.
+Choose the Open Infra Studio download that matches your Open CAD Studio version. Open CAD Studio checks the plugin API and the format of the data exchanged with the plugin.
+
+| Open CAD Studio | Open Infra Studio download |
+| --- | --- |
+| v2026.47 (API 28) | [v2026.48.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.48.0) |
+| v2026.46 (API 23) | [v2026.47.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.47.0) |
+| v2026.45 (API 16) | [v2026.46.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.46.1) |
+| v2026.44 | [v2026.46.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.46.0) or v2026.45.1–v2026.45.4 |
+| v2026.43 | Windows: [v2026.44.5](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.44.5) (GIS DLL and Civiel ZIP). Linux and macOS: [v2026.45.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.45.0). |
+| v2026.42 | [v2026.44.2](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.44.2) or earlier |
+
+To install the GIS plugin, open the **Plugin Manager** (`PLUGINS`), select **Open Infra Studio**, and pick the release from the table. If Open Infra Studio is missing from the list, choose *Add a repository* and enter `OpenAEC-Foundation/Open-Infra-Studio`.
 
 Or install by hand:
 1. Download `openaec.open-infra-<platform>` and `plugin.toml` from the release.
@@ -546,7 +557,7 @@ Or install by hand:
 
 The Civiel plugin comes as `open-infra-civiel-<platform>.zip` in the same release: unzip it into `<config>/OpenCADStudio/plugins/` (it holds the folder `openaec.open-infra-civiel`) and restart. `<config>` is `%APPDATA%` on Windows, `~/.config` on Linux and `~/Library/Application Support` on macOS.
 
-Release numbers follow Open CAD Studio's calendar numbering. The current code is built for **Open CAD Studio v2026.46** (plugin API 23) and does not load in older versions; 2026.46.1 was for v2026.45 (API 16), 2026.45.1 to 2026.46.0 for v2026.44, 2026.44.3 to 2026.45.0 for v2026.43 and 2026.44.2 and earlier for v2026.42. A host refuses a plugin whose API is newer than its own, or whose exchanged data has a different shape. Each Open Infra release is therefore pinned to the latest Open CAD Studio release.
+Release numbers follow Open CAD Studio's calendar numbering. Each Open Infra release is pinned to the latest Open CAD Studio release available when it is built.
 
 ## Building
 
@@ -570,7 +581,7 @@ The test set ([`tests/`](tests/README.md)) covers 16 locations: Dutch cities, a 
 
 It also lists the host issues still open in Open CAD Studio.
 
-`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.46 release tag. For a newer Open CAD Studio, move the `rev` to that release's tag; `scripts/check_host_api.py` checks this against the latest release.
+`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.48 release tag. For a newer Open CAD Studio, move the `rev` to that release's tag; `scripts/check_host_api.py` checks this against the latest release.
 
 For development against a local Open CAD Studio checkout, add a `.cargo/config.toml` (not committed):
 

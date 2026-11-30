@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('host_api', ROOT / 'scripts/check_host_api.py')
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
-REV = '8b4d27046040b27eb07d3faed7b7472bd7bdaea9'
-API = 23
+REV = 'fe7adfcef1475a785961500cdce7965ce2fb0a2a'
+API = 33
 
 
 class HostApiTest(unittest.TestCase):
@@ -26,7 +26,7 @@ class HostApiTest(unittest.TestCase):
         lock = tomllib.loads((ROOT / 'Cargo.lock').read_text())
         self.host = {'package': [p for p in lock['package'] if p['name'] in
                      ('opencaddocument', 'serde-reflection') or
-                     (p['name'] == 'acadrust' and p['version'] == '0.6.8')]}
+                     (p['name'] == 'acadrust' and p['version'] == '0.6.9')]}
 
     def test_matching(self):
         gate.check(self.root, REV, self.host, API)

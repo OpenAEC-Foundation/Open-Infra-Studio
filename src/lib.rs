@@ -418,7 +418,7 @@ impl InteractiveCommand for ProfileCmd {
             let opt = hoogte::settings();
             match hoogte::profile(&site, &route, at, &opt, &|_| {}) {
                 Ok(m) => bridge::info(&m),
-                Err(e) => bridge::error(&format!("Profiel: {e}")),
+                Err(e) => bridge::error(&format!("{}: {e}", lang::tr("Profiel", "Profile"))),
             }
         });
         CommandStep::Done
@@ -480,7 +480,8 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str) {
             "GIS_SPOT_HEIGHTS" => hoogte::spot_heights(&site, &opt, &progress),
             "GIS_CONTOURS" => hoogte::contour_lines(&site, &opt, &progress),
             _ => hoogte::point_cloud(&site, &opt, &progress),
-        };
+        }
+        .map_err(String::from);
         match result {
             Ok(m) => bridge::info(&m),
             Err(e) => bridge::error(&format!("{verb}: {e}")),
@@ -1497,10 +1498,10 @@ mod macos_plugin {
 #[cfg(test)]
 mod gis_worker_tests;
 
-// OCS v2026.46, revision 8b4d27046040; the released host schema (see #122).
+// OCS v2026.48, revision fe7adfcef147; the released host schema (see #122).
 // Runs in the offline lane and in every release platform before publication.
 #[cfg(test)]
 #[test]
 fn released_host_wire_schema() {
-    assert_eq!(ocs_plugin_api::version_info::wire_schema(), "ffa5d441fec79097");
+    assert_eq!(ocs_plugin_api::version_info::wire_schema(), "41d34bfbff82b9d1");
 }

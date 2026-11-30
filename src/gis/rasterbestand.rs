@@ -415,22 +415,13 @@ fn point_cloud(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<St
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("puntenwolk");
-    let file: PathBuf = dir.join(format!("{stem}.rcs"));
     progress(format!("{} ({})…", crate::lang::tr("Puntenwolk schrijven", "Writing the point cloud"), xyz.len()));
-    super::pointcloud::write_rcs(&file, &xyz, &cols, &inten)?;
+    let file: PathBuf = super::pointcloud::write_rcs(&dir, stem, &xyz, &cols, &inten)?;
     crate::civiel::api::note("punten", xyz.len());
     crate::civiel::api::note("punten_bestand", pass.read);
     crate::civiel::api::note("crs", crs.clone());
     crate::civiel::api::note("rcs", file.to_string_lossy().into_owned());
     let p = file.to_string_lossy().into_owned();
-    if p.contains(char::is_whitespace) {
-        return Ok(crate::civiel::puntenwolk::trf!(
-            "{} punten opgeslagen in {}. Het pad bevat spaties: koppel het bestand met POINTCLOUDATTACH.",
-            "{} points saved in {}. The path holds spaces: attach the file with POINTCLOUDATTACH.",
-            xyz.len(),
-            p
-        ));
-    }
     bridge::attach_imported_cloud(&p, &bridge::gis_layer("GIS", stem), &format!("Bestand-{stem}"))?;
     let thinned = if stride > 1 { crate::civiel::puntenwolk::trf!(", elke {}e", ", every {}th", stride) } else { String::new() };
     Ok(crate::civiel::puntenwolk::trf!(

@@ -57,24 +57,51 @@ pub fn images(site: &Site, placed: &[PlacedImage], layer: &str, unit_factor: f64
         .collect()
 }
 
-/// Characters a DWG layer name may not have.
-const NOT_IN_NAMES: &str = "<>/\\\":;?*|,=`";
-
-/// A layer or layer group name: no `<>/\":;?*|,=` characters and no
-/// whitespace, as OCS reads `LAYERGROUP ADD <group> <layers>` word by word.
+/// A layer or layer group name: characters a DWG layer name cannot hold
+/// (`<>/\":;?*|,=` and the backquote) become '-', except a decimal comma:
+/// it becomes a point, so the PDOK title "… 0,5m" keeps reading as half a
+/// metre (#160). Whitespace becomes '_', as OCS reads
+/// `LAYERGROUP ADD <group> <layers>` word by word (#143).
 pub(crate) fn clean_name(name: &str) -> String {
-    name.chars().map(|c| if NOT_IN_NAMES.contains(c) { '-' } else if c.is_whitespace() { '_' } else { c }).collect()
+    clean(name, true, false)
 }
 
-/// DWG layer names (see [`clean_name`]), upper case like the rest.
+/// Layer for imported data: `PREFIX-NAME` ([`clean_name`]) in capitals, at
+/// most 60 bytes.
 pub fn layer_name(prefix: &str, name: &str) -> String {
     cut(clean_name(&format!("{prefix}-{name}")).to_uppercase())
 }
 
 /// The name [`layer_name`] gave before #143, spaces kept.
 pub(crate) fn spaced_layer_name(prefix: &str, name: &str) -> String {
-    let clean: String = name.chars().map(|c| if NOT_IN_NAMES.contains(c) { '-' } else { c }).collect();
-    cut(format!("{prefix}-{clean}").to_uppercase())
+    cut(format!("{prefix}-{}", clean(name, true, true)).to_uppercase())
+}
+
+/// The name [`layer_name`] gave before #160 (and #143), when it differs
+/// from [`spaced_layer_name`]: a decimal comma became '-' ("… 0-5M").
+pub fn layer_name_before_160(prefix: &str, name: &str) -> Option<String> {
+    let old = cut(format!("{prefix}-{}", clean(name, false, true)).to_uppercase());
+    (old != spaced_layer_name(prefix, name)).then_some(old)
+}
+
+fn clean(name: &str, decimal_point: bool, keep_spaces: bool) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let digit = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(char::is_ascii_digit);
+    chars
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            if decimal_point && c == ',' && digit(i.checked_sub(1)) && digit(Some(i + 1)) {
+                '.'
+            } else if "<>/\\\":;?*|,=`".contains(c) {
+                '-'
+            } else if c.is_whitespace() && !keep_spaces {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 /// At most 60 bytes, cut between characters.
@@ -211,5 +238,22 @@ mod tests {
         let cut = super::layer_name("GIS", &name);
         assert_eq!(cut, format!("GIS-{}_", "A".repeat(54)));
         assert!(super::spaced_layer_name("GIS", &name).len() <= 60);
+    }
+
+    /// "0,5m" means half a metre: the decimal comma becomes a point (#160).
+    /// Other commas and characters a layer name cannot hold still become
+    /// '-'; a long name is cut on a whole character.
+    #[test]
+    fn a_layer_name_keeps_the_decimal_comma_as_a_point() {
+        use super::{layer_name, layer_name_before_160};
+        let title = "Digital Terrain Model (DTM) 0,5m";
+        assert_eq!(layer_name("GIS-WMS", title), "GIS-WMS-DIGITAL_TERRAIN_MODEL_(DTM)_0.5M");
+        assert_eq!(super::spaced_layer_name("GIS-WMS", title), "GIS-WMS-DIGITAL TERRAIN MODEL (DTM) 0.5M");
+        assert_eq!(layer_name_before_160("GIS-WMS", title).as_deref(), Some("GIS-WMS-DIGITAL TERRAIN MODEL (DTM) 0-5M"));
+        assert_eq!(layer_name("GIS", "Kabels, leidingen 1,5,"), "GIS-KABELS-_LEIDINGEN_1.5-");
+        assert_eq!(layer_name_before_160("GIS", "Luchtfoto 8 cm"), None);
+        assert_eq!(layer_name("GIS", "a<b>c/d\\e\"f:g;h?i*j|k=l`m,n"), "GIS-A-B-C-D-E-F-G-H-I-J-K-L-M-N");
+        let long = layer_name("GIS", &format!("{}ë", "x".repeat(55)));
+        assert_eq!(long, format!("GIS-{}", "X".repeat(55)));
     }
 }

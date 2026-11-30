@@ -672,10 +672,9 @@ mod tests {
     use super::*;
 
     /// A LandXML import is one undo step, the index of its points, surface
-    /// and axis included, and its layer group follows it (#143,
-    /// knownbugs.md 153).
+    /// and axis and its layer group included (#143).
     #[test]
-    fn a_landxml_import_registers_its_axis_before_its_layer_group() {
+    fn a_landxml_import_is_one_undo_step_with_its_index_and_layer_group() {
         use crate::bridge::replacement_test_host::Drawing;
         use ocs_plugin_api::host::codec::CadDocument;
         crate::settings::with_test_file(|| {
@@ -685,7 +684,7 @@ mod tests {
             let options = super::super::CivielOptions { point_labels: false, ..Default::default() };
             crate::bridge::with_command_context(target, None, None, || import(&path, &options, &|_| {}).unwrap());
             let group = "LandXML B-XX-AM-AS-G B-XX-OG-GRENS-G B-XX-OG-HOOGTEPUNT-S B-XX-OG-TRIANGULATIE-G";
-            assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", "record", "record", "end", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}")]);
+            assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", "record", "record", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}"), "end"]);
         });
     }
 

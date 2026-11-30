@@ -118,11 +118,11 @@ impl Source {
         match self.kind {
             Kind::Ahn => ahn::profile(route, step, surface, ahn::NATIVE_CELL, progress),
             Kind::Terrarium => {
-                if route.len() < 2 {
-                    return Err(tr("een profiel heeft minstens twee punten nodig", "a profile needs at least two points").into());
+                let positions = ahn::stations(route, step.max(1.0));
+                if positions.is_empty() {
+                    return Err(tr("een profiel heeft twee verschillende punten nodig", "a profile needs two distinct points").into());
                 }
                 let to_ll = Transformer::new(&self.crs, "EPSG:4326")?;
-                let positions = ahn::stations(route, step.max(1.0));
                 let lat = to_ll.apply(route[0]).map(|p| p[1]).unwrap_or(0.0);
                 let mut mosaic = Mosaic::new(zoom_for(lat, 10.0));
                 let n = positions.len();
