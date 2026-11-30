@@ -931,8 +931,9 @@ fn fit((object, suffix): &(String, String), chars: usize) -> String {
 
 /// Labels `labels` (see [`legend_labels`]) fitted to `chars` characters
 /// (see [`fit`]). Rows of one main group (`groups`) that fitting makes
-/// alike, such as two catalogue variants of one kerb, keep the end of
-/// their label, where they differ, after its start and an ellipsis.
+/// alike, such as two catalogue variants of one kerb or of one glare
+/// screen, keep the words where their objects differ (see [`distinct`]),
+/// with the start of the object before them and the suffix after.
 fn fitted_labels(labels: &[(String, String)], groups: &[&str], chars: usize) -> Vec<String> {
     let mut texts: Vec<String> = labels.iter().map(|label| fit(label, chars)).collect();
     for i in 0..texts.len() {
@@ -940,21 +941,65 @@ fn fitted_labels(labels: &[(String, String)], groups: &[&str], chars: usize) -> 
         if alike.len() < 2 {
             continue;
         }
-        let whole: Vec<Vec<char>> = alike.iter().map(|&j| format!("{}{}", labels[j].0, labels[j].1).chars().collect()).collect();
-        let common = (0..whole[0].len()).take_while(|&k| whole.iter().all(|w| w.get(k) == Some(&whole[0][k]))).count();
-        // The differing end and the character before it, past a start of
-        // at least four characters.
-        let tail = (whole.iter().map(|w| w.len() - common).max().unwrap_or(0) + 1).min(chars.saturating_sub(5));
-        for (&j, w) in alike.iter().zip(&whole) {
-            if w.len() <= chars || tail == 0 {
-                continue;
+        let objects: Vec<Vec<char>> = alike.iter().map(|&j| labels[j].0.chars().collect()).collect();
+        let shortest = objects.iter().map(Vec::len).min().unwrap_or(0);
+        let prefix = (0..shortest).take_while(|&k| objects.iter().all(|o| o[k] == objects[0][k])).count();
+        let suffix = (0..shortest - prefix).take_while(|&k| objects.iter().all(|o| o[o.len() - 1 - k] == objects[0][objects[0].len() - 1 - k])).count();
+        let made: Vec<Option<String>> = alike
+            .iter()
+            .zip(&objects)
+            .map(|(&j, object)| distinct(object, prefix, object.len() - suffix, chars.saturating_sub(labels[j].1.chars().count())).map(|text| text + &labels[j].1))
+            .collect();
+        let unique = made.iter().enumerate().all(|(k, m)| m.is_some() && !made[..k].contains(m));
+        if unique {
+            for (&j, text) in alike.iter().zip(made) {
+                texts[j] = text.unwrap_or_default();
             }
-            let head: String = w[..chars - 1 - tail].iter().collect();
-            let end: String = w[w.len() - tail..].iter().collect();
-            texts[j] = format!("{head}…{end}");
         }
     }
     texts
+}
+
+/// Object `object` in `room` characters, keeping whole the words of
+/// `object[from..to]`, where it differs from objects alike: the start of
+/// the object before them (cut with an ellipsis), the rest after them if
+/// it fits, else an ellipsis. `None` when those words alone do not fit.
+fn distinct(object: &[char], from: usize, to: usize, room: usize) -> Option<String> {
+    let gap = |c: char| c == ' ' || c == '-';
+    let (mut a, mut b) = (from, to.max(from));
+    if a > 0 && a < object.len() && !gap(object[a - 1]) && !gap(object[a]) {
+        while a > 0 && !gap(object[a - 1]) {
+            a -= 1;
+        }
+    }
+    if b > 0 && b < object.len() && !gap(object[b - 1]) && !gap(object[b]) {
+        while b < object.len() && !gap(object[b]) {
+            b += 1;
+        }
+    }
+    // An object that is the start of another differs by ending: its last word.
+    if a >= b {
+        b = a;
+        while a > 0 && !gap(object[a - 1]) {
+            a -= 1;
+        }
+    }
+    if a >= b || object.len() <= room {
+        return None;
+    }
+    let (head, middle, tail) = (&object[..a], &object[a..b], &object[b..]);
+    // At least four characters of the start, and its ellipsis.
+    let least = if head.len() <= 4 { head.len() } else { 5 };
+    let left = room.checked_sub(middle.len() + least)?;
+    let end: String = if tail.len() <= left { tail.iter().collect() } else { "…".into() };
+    let room = room.checked_sub(middle.len() + end.chars().count())?;
+    if room < least {
+        return None;
+    }
+    let mut text: String = if head.len() <= room { head.iter().collect() } else { head[..room - 1].iter().collect::<String>() + "…" };
+    text.extend(middle);
+    text.push_str(&end);
+    Some(text)
 }
 
 /// Legend of the NLCS `drawn` layers (see [`legend_layers`]), grouped by
@@ -1670,6 +1715,31 @@ mod tests {
         // Labels that fit, or rows of other main groups, stay as fitted.
         assert_eq!(fitted_labels(&labels, &groups, 80), [fit(&labels[0], 80), fit(&labels[1], 80)]);
         assert_eq!(fitted_labels(&labels, &["VH", "GR"], 31), [fit(&labels[0], 31), fit(&labels[1], 31)]);
+    }
+
+    /// Two glare screens of the catalogue, one on a barrier and one on a
+    /// rail, each in status B and N, cut to an A3 column alike: each row
+    /// keeps the word that tells barrier from rail, and its status.
+    #[test]
+    fn catalogue_glare_screens_keep_labels_of_their_own() {
+        let names = [
+            "B-XX-BV-GELEIDECONSTRUCTIE_GELEIDEBARRIER_ANTIVERBLINDINGSSCHERM-G",
+            "B-XX-BV-GELEIDECONSTRUCTIE_GELEIDERAIL_ANTIVERBLINDINGSSCHERM-G",
+            "N-XX-BV-GELEIDECONSTRUCTIE_GELEIDEBARRIER_ANTIVERBLINDINGSSCHERM-G",
+            "N-XX-BV-GELEIDECONSTRUCTIE_GELEIDERAIL_ANTIVERBLINDINGSSCHERM-G",
+        ];
+        let keys: Vec<_> = names.iter().map(|n| legend_key(n)).collect();
+        let labels = legend_labels(&keys);
+        let groups: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
+        assert_eq!(fit(&labels[0], 31), fit(&labels[1], 31), "alike when only cut");
+        let texts = fitted_labels(&labels, &groups, 31);
+        for (i, text) in texts.iter().enumerate() {
+            assert!(text.chars().count() <= 31, "{text}");
+            assert!(text.starts_with("Gele"), "{text}");
+            assert!(text.contains(if i % 2 == 0 { "geleidebarrier" } else { "geleiderail" }), "{texts:?}");
+            assert!(text.ends_with(if i < 2 { " (B)" } else { " (N)" }), "{texts:?}");
+            assert!(!texts[..i].contains(text), "{texts:?}");
+        }
     }
 
     /// A block placed on layer 0 puts the layers of the members a window
