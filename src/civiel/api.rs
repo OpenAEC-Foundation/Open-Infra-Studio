@@ -250,6 +250,12 @@ pub fn result_dir() -> PathBuf {
 
 /// Write `<config>/api/<id>.json`: {"ok", "message", "data"}.
 pub fn write(id: &str, ok: bool, message: &str, data: Map<String, Value>) {
+    // A job of the run tool: the answer stays in memory for the status tool.
+    if id.starts_with(crate::agent::jobs::PREFIX)
+        && crate::agent::jobs::finish(id, serde_json::json!({ "ok": ok, "message": message, "data": Value::Object(data.clone()) }))
+    {
+        return;
+    }
     let dir = result_dir();
     let _ = std::fs::create_dir_all(&dir);
     let body = serde_json::json!({ "ok": ok, "message": message, "data": Value::Object(data) });

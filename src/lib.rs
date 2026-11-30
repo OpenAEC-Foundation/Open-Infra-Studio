@@ -10,6 +10,7 @@
 
 #![cfg_attr(not(feature = "plugin"), allow(dead_code))]
 
+pub mod agent;
 pub mod bridge;
 pub mod commands;
 pub mod civiel;
@@ -1221,6 +1222,17 @@ impl BuiltinPlugin for OpenInfra {
 
     fn on_notification(&mut self, _command_id: Option<u64>, notification: ocs_plugin_api::host::HostNotification) {
         bridge::handle_document_notification(notification);
+    }
+
+    /// The AI tools (API v25): `commands`, `run` and `status`; see `open_infra::agent`.
+    fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {
+        crate::agent::tools("GIS_")
+    }
+
+    fn call_tool(&mut self, host: &mut dyn HostApi, name: &str, arguments: &str) -> Result<String, String> {
+        crate::agent::call("GIS_", name, arguments, &mut |line| {
+            self.dispatch(host, line);
+        })
     }
 
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {

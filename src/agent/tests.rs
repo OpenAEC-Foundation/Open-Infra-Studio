@@ -1,0 +1,189 @@
+use super::table::{self, Emit, COMMANDS};
+use super::*;
+
+fn args(v: Value) -> Map<String, Value> {
+    v.as_object().cloned().unwrap()
+}
+
+fn line(name: &str, v: Value) -> Result<String, String> {
+    command_line(table::find(name).unwrap(), &args(v), &Mode::free())
+}
+
+#[test]
+fn table_is_consistent() {
+    let mut names = std::collections::HashSet::new();
+    for c in COMMANDS {
+        assert!(c.name.starts_with("GIS_") || c.name.starts_with("CIV_"), "{}", c.name);
+        assert!(names.insert(c.name), "{} twice", c.name);
+        // The table uses the command's own name, never an older alias.
+        assert_eq!(crate::commands::normalise(c.name), c.name);
+        assert!(!c.doc.is_empty(), "{}", c.name);
+        let mut args = std::collections::HashSet::new();
+        for a in c.args {
+            assert!(a.name.chars().all(|ch| ch.is_ascii_lowercase() || ch == '_'), "{}: {}", c.name, a.name);
+            assert!(args.insert(a.name), "{}: {} twice", c.name, a.name);
+            if let Emit::Key(k) = a.emit {
+                assert!(k.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_'), "{}: {k}", c.name);
+            }
+            assert!(!matches!((a.emit, a.ty), (Emit::Word, table::Ty::Bool)), "{}: {}", c.name, a.name);
+        }
+        // The example the commands tool gives builds a command line.
+        let d = detail(c);
+        command_line(c, d["run"]["args"].as_object().unwrap(), &Mode::free()).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+#[test]
+fn tools_have_valid_schemas() {
+    for prefix in ["GIS_", "CIV_"] {
+        let t = tools(prefix);
+        assert_eq!(t.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["commands", "run", "status"]);
+        for tool in &t {
+            let s: Value = serde_json::from_str(&tool.input_schema).unwrap();
+            assert_eq!(s["type"], "object", "{}", tool.name);
+        }
+    }
+}
+
+#[test]
+fn command_lines() {
+    assert_eq!(
+        line("CIV_CORRIDOR", json!({"axis": "2f1", "assembly": "weg", "sections": true})).unwrap(),
+        "CIV_CORRIDOR AS=2F1 SJABLOON=weg DWARSPROFIELEN=ja"
+    );
+    // The command-line key works as well as the name.
+    assert_eq!(line("CIV_CORRIDOR", json!({"AS": "2F1", "frequency": 12.5})).unwrap(), "CIV_CORRIDOR AS=2F1 FREQUENTIE=12.5");
+    assert_eq!(
+        line("CIV_DESIGN_PROFILE", json!({"axis": "E9E", "pvis": [[0, 1.5], [400, 3.0]], "curve_length": 120})).unwrap(),
+        "CIV_DESIGN_PROFILE AS=E9E PVI=0:1.5;400:3 BOOG=120"
+    );
+    assert_eq!(
+        line("CIV_ALIGNMENT", json!({"pis": [[104350, 424900], [104800.25, 424950], [105300, 424900]], "radii": [200], "name": "Rondweg Zuid"})).unwrap(),
+        "CIV_ALIGNMENT PI=104350,424900;104800.25,424950;105300,424900 R=200 NAAM=\"Rondweg Zuid\""
+    );
+    assert_eq!(line("CIV_STATION", json!({"axis": "E9E", "points": [[1, 2], [3, 4, 5]]})).unwrap(), "CIV_STATION AS=E9E 1,2 3,4,5");
+    assert_eq!(
+        line("GIS_SITE", json!({"rd": true, "x": 104900, "y": 425350, "width": 1200, "height": 1000, "name": "Dordrecht binnenstad"})).unwrap(),
+        "GIS_SITE RD 104900 425350 1200 1000 Dordrecht binnenstad"
+    );
+    assert_eq!(
+        line("GIS_INFRA_PLACE", json!({"item": "zitbank", "at": [100, 200], "parameters": {"width": 1.8}})).unwrap(),
+        "GIS_INFRA_PLACE ITEM=zitbank AT=100,200 WIDTH=1.8"
+    );
+    assert_eq!(line("CIV_SEE_THROUGH", json!({"off": true})).unwrap(), "CIV_SEE_THROUGH UIT");
+    assert_eq!(line("CIV_SEE_THROUGH", json!({"percent": 50, "all": false})).unwrap(), "CIV_SEE_THROUGH PCT=50");
+    assert_eq!(
+        line("CIV_SLOPE_STABILITY", json!({"line": "A1", "load": [10, 2, 6], "layers": [[0.5, "Kz"], [-3, "Zs"]], "overrides": {"Kz": {"phi": 22.5}}})).unwrap(),
+        "CIV_SLOPE_STABILITY LIJN=A1 BELASTING=10:2:6 LAGEN=0.5:Kz;-3:Zs GROND=Kz:phi=22.5"
+    );
+    assert_eq!(line("CIV_ROUNDABOUT", json!({"axes": ["A1", "0xb2"]})).unwrap(), "CIV_ROUNDABOUT ASSEN=A1;B2");
+    assert_eq!(line("CIV_BGT3D", json!({"groups": ["wegen", "WATER"]})).unwrap(), "CIV_BGT3D GROEPEN=wegen;water");
+}
+
+#[test]
+fn refusals() {
+    let err = line("CIV_CORRIDOR", json!({"axle": "2F1"})).unwrap_err();
+    assert!(err.contains("unknown argument 'axle'") && err.contains("axis"), "{err}");
+    assert!(line("CIV_WATER_LEVEL", json!({})).unwrap_err().contains("'level' is required"));
+    assert!(line("CIV_CORRIDOR", json!({"axis": "XYZ"})).unwrap_err().contains("hexadecimal"));
+    assert!(line("CIV_CORRIDOR", json!({"assembly": "pad"})).unwrap_err().contains("one of"));
+    assert!(line("CIV_TIN", json!({"layer": "a\"b"})).unwrap_err().contains("quotes"));
+    assert!(line("CIV_TIN", json!({"layer": "a\tb"})).unwrap_err().contains("whitespace"));
+    assert!(line("CIV_WATER_LEVEL", json!({"level": "hoog"})).unwrap_err().contains("not a number"));
+    // A positional argument after a missing one would shift.
+    assert!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "height": 100})).unwrap_err().contains("needs width"));
+    // Two arguments for one key.
+    assert!(line("CIV_SLOPE_STABILITY", json!({"phreatic": 1, "phreatic_points": [[0, 1]]})).unwrap_err().contains("FREATISCH"));
+    assert!(line("GIS_INFRA_PLACE", json!({"item": "x", "parameters": {"a b": 1}})).unwrap_err().contains("letters"));
+}
+
+#[test]
+fn managed_mode_keeps_files_in_the_work_folder() {
+    let root = std::env::temp_dir().join(format!("oi-agent-beheerd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("in")).unwrap();
+    std::fs::write(root.join("in/punten.csv"), "1,0,0,0").unwrap();
+    let mode = Mode::managed_in(&root).unwrap();
+    let real = root.canonicalize().unwrap();
+    let cmd = table::find("CIV_POINTS_IMPORT").unwrap();
+    let ok = command_line(cmd, &args(json!({"path": "in/punten.csv"})), &mode).unwrap();
+    assert_eq!(ok, format!("CIV_POINTS_IMPORT {}", real.join("in/punten.csv").display()));
+    // A new file may not exist yet.
+    assert_eq!(mode.confine("uit/nieuw.xml").unwrap(), real.join("uit/nieuw.xml").to_string_lossy());
+    for bad in ["../buiten.csv", "/etc/passwd", "in/../../x", ""] {
+        assert!(command_line(cmd, &args(json!({"path": bad})), &mode).is_err(), "{bad}");
+    }
+    // An assembly is a name, never a file.
+    let corridor = table::find("CIV_CORRIDOR").unwrap();
+    assert!(command_line(corridor, &args(json!({"assembly_name": "eigen.json"})), &mode).unwrap_err().contains("op naam"));
+    assert!(command_line(corridor, &args(json!({"assembly_name": "eigen.json"})), &Mode::free()).is_ok());
+    // KLIC 3D needs an existing delivery in the work folder.
+    let klic = table::find("CIV_KLIC3D").unwrap();
+    assert!(command_line(klic, &args(json!({})), &mode).is_err());
+    assert!(command_line(klic, &args(json!({"path": "in"})), &mode).is_ok());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/etc", root.join("link")).unwrap();
+        assert!(mode.confine("in/punten.csv").unwrap_err().contains("link"));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn commands_tool() {
+    let all: Value = serde_json::from_str(&call("CIV_", "commands", "{}", &mut |_| {}).unwrap()).unwrap();
+    let n = all["count"].as_u64().unwrap() as usize;
+    assert_eq!(n, table::of("CIV_").count());
+    let found: Value = serde_json::from_str(&call("CIV_", "commands", r#"{"search":"corridor assembly"}"#, &mut |_| {}).unwrap()).unwrap();
+    assert!(found["commands"].as_array().unwrap().iter().any(|c| c["name"] == "CIV_CORRIDOR"), "{found}");
+    // An older (Dutch) name finds the command.
+    let one: Value = serde_json::from_str(&call("CIV_", "commands", r#"{"name":"civ_as"}"#, &mut |_| {}).unwrap()).unwrap();
+    assert_eq!(one["name"], "CIV_ALIGNMENT");
+    assert_eq!(one["schema"]["properties"]["pis"]["type"], "array");
+    // The other plugin's commands are not this plugin's.
+    assert!(call("GIS_", "commands", r#"{"name":"CIV_TIN"}"#, &mut |_| {}).is_err());
+    assert!(call("CIV_", "frobnicate", "{}", &mut |_| {}).is_err());
+}
+
+#[test]
+fn run_and_status() {
+    // A dispatch that answers at once, as an argument error or a quick command does.
+    let mut seen = Vec::new();
+    let out = call("CIV_", "run", r#"{"command":"CIV_WATER_LEVEL","args":{"level":1.25}}"#, &mut |l| {
+        seen.push(l.to_string());
+        let id = l.rsplit("ID=").next().unwrap();
+        let mut data = Map::new();
+        data.insert("onder".into(), json!(0.4));
+        crate::civiel::api::write(id, true, "Waterpeil 1.25 m", data);
+    })
+    .unwrap();
+    let out: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(out["state"], "done", "{out}");
+    assert_eq!(out["data"]["onder"], 0.4);
+    let job = out["job"].as_str().unwrap();
+    assert!(seen[0].starts_with("CIV_WATER_LEVEL PEIL=1.25 ID=job-"), "{seen:?}");
+    // The answer stays in memory: no file for a job.
+    assert!(!crate::civiel::api::result_dir().join(format!("{job}.json")).exists());
+
+    // A command on a worker answers later.
+    let mut later = String::new();
+    let out: Value = serde_json::from_str(&call("CIV_", "run", r#"{"command":"civ_tin","args":{"source":"AHN"}}"#, &mut |l| later = l.rsplit("ID=").next().unwrap().to_string()).unwrap()).unwrap();
+    assert_eq!(out["state"], "running");
+    let status = |id: &str| -> Value { serde_json::from_str(&call("CIV_", "status", &json!({"job": id}).to_string(), &mut |_| {}).unwrap()).unwrap() };
+    assert_eq!(status(&later)["state"], "running");
+    crate::civiel::api::write(&later, false, "TIN maken: geen projectlocatie", Map::new());
+    let done = status(&later);
+    assert_eq!(done["state"], "failed");
+    assert_eq!(done["message"], "TIN maken: geen projectlocatie");
+    assert_eq!(status("job-onbekend")["state"], "unknown");
+    let recent: Value = serde_json::from_str(&call("CIV_", "status", "{}", &mut |_| {}).unwrap()).unwrap();
+    assert!(recent["jobs"].as_array().unwrap().iter().any(|j| j["job"] == later.as_str()));
+
+    // Unlisted commands take raw keys and words; listed ones only their arguments.
+    let mut raw = String::new();
+    call("CIV_", "run", r#"{"command":"CIV_HELP","words":["GEOTECHNIEK"],"args":{"x":1}}"#, &mut |l| raw = l.to_string()).unwrap();
+    assert!(raw.starts_with("CIV_HELP GEOTECHNIEK X=1 ID=job-"), "{raw}");
+    assert!(call("CIV_", "run", r#"{"command":"CIV_TIN","words":["AHN"]}"#, &mut |_| {}).is_err());
+    assert!(call("CIV_", "run", r#"{"command":"GIS_Q_BGT"}"#, &mut |_| {}).is_err());
+    assert!(call("CIV_", "run", r#"{"command":"CIV_TIN; QSAVE"}"#, &mut |_| {}).is_err());
+}

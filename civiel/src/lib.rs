@@ -1169,6 +1169,17 @@ impl BuiltinPlugin for OpenInfraCiviel {
         bridge::handle_document_notification(notification);
     }
 
+    /// The AI tools (API v25): `commands`, `run` and `status`; see `open_infra::agent`.
+    fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {
+        open_infra::agent::tools("CIV_")
+    }
+
+    fn call_tool(&mut self, host: &mut dyn HostApi, name: &str, arguments: &str) -> Result<String, String> {
+        open_infra::agent::call("CIV_", name, arguments, &mut |line| {
+            self.dispatch(host, line);
+        })
+    }
+
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
         // The English name from here on, also for an older (Dutch) alias.
         let cmd = open_infra::commands::normalise(cmd);
