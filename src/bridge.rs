@@ -792,25 +792,39 @@ fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityP
     }
 }
 
-/// Whether an element on layer `name` (ignoring case) has extents that
-/// touch `area` (drawing units, `[x0, y0, x1, y1]`): one host query that
-/// sends back one element at most, for drawings of any size.
-pub fn layer_touches(name: &str, area: [f64; 4]) -> Result<bool, String> {
-    let page = query_page(&serde_json::json!({"layer": name, "bounds": area, "limit": 1}))?;
-    Ok(page.count > 0 || !page.entities.is_empty())
+/// Whether an element on layer `name` (ignoring case) whose extents touch
+/// `area` (drawing units, `[x0, y0, x1, y1]`) is one `keep` accepts: one
+/// host query that sends back one element at most, for drawings of any
+/// size; past an element `keep` turns down, the rest come in pages.
+pub fn layer_touches(name: &str, area: [f64; 4], keep: &dyn Fn(&EntityType) -> bool) -> Result<bool, String> {
+    let mut query = serde_json::json!({"layer": name, "bounds": area, "limit": 1});
+    let mut offset = 0u64;
+    loop {
+        let page = query_page(&query)?;
+        if page.entities.iter().any(|e| keep(e)) {
+            return Ok(true);
+        }
+        match page.next_offset {
+            Some(next) if next > offset => offset = next,
+            _ => return Ok(false),
+        }
+        query["offset"] = offset.into();
+        query["limit"] = 500.into();
+    }
 }
 
-/// The layers of the elements whose extents touch `area`, for a drawing
-/// whose layer names cannot be read: the elements on a layer named like
-/// `A-B-C-D-E` come in pages and only their layer is kept.
-pub fn layers_touching(area: [f64; 4]) -> Result<Vec<String>, String> {
+/// The layers of the elements whose extents touch `area` and that `keep`
+/// accepts, for a drawing whose layer names cannot be read: the elements
+/// on a layer named like `A-B-C-D-E` come in pages and only their layer is
+/// kept.
+pub fn layers_touching(area: [f64; 4], keep: &dyn Fn(&EntityType) -> bool) -> Result<Vec<String>, String> {
     let mut query = serde_json::json!({"layer": "*-*-*-*-*", "bounds": area, "limit": 1000});
     let mut layers: Vec<String> = Vec::new();
     let mut offset = 0u64;
     loop {
         query["offset"] = offset.into();
         let page = query_page(&query)?;
-        for e in &page.entities {
+        for e in page.entities.iter().filter(|e| keep(*e)) {
             if !layers.iter().any(|l| l == &e.common().layer) {
                 layers.push(e.common().layer.clone());
             }

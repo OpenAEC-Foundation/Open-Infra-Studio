@@ -38,7 +38,7 @@ Each sheet is a real paper-space layout, named `<alignment>_<paper>_blad_01`, `â
   - "BLAD n VAN N" and the stretch's stations;
   - the scale bar, and the profile's horizontal and vertical scales;
   - the north arrow, turned as the plan is;
-  - the legend of the NLCS layers with elements in the plan windows, read from the drawing (if it cannot be read: the layers drawn in this session, with a note in the command result).
+  - the legend of the NLCS layers with elements in the plan windows, read from the drawing (if it cannot be read: the layers drawn in this session, with a note in the command result). Only elements inside a turned plan window count, not those in the corners of the rectangle around the windows. A legend too long for its column says on the sheet and in the command result how many of its layers it shows.
 
 In model space, the command draws:
 

@@ -199,36 +199,46 @@ pub struct Legend {
     pub note: Option<String>,
 }
 
-/// The NLCS layers with elements in the map window `area` (drawing units,
-/// `[x0, y0, x1, y1]`), read from the drawing, each with its pen in
-/// `table` (see [`layer_pens`]). With the table, one query per layer it
-/// names (and per layer drawn in this session, which an import that this
-/// sheet is part of drew after the table was read) asks the host whether
-/// that layer has an element in the window; without it (a drawing too
-/// large for it) the elements in the window come in pages. When the
-/// drawing cannot be read, the layers drawn in this session, as before,
-/// and the note says so.
-pub fn legend_layers(area: [f64; 4], table: Option<&Table<Layer>>) -> Legend {
+/// A map window in drawing units: its corners in order. A plan window of a
+/// sheet set is turned with its alignment.
+pub type Window = [XY; 4];
+
+/// The NLCS layers with elements in the map `windows`, read from the
+/// drawing, each with its pen in `table` (see [`layer_pens`]). With the
+/// table, one query per layer it names (and per layer drawn in this
+/// session, which an import that this sheet is part of drew after the
+/// table was read) asks the host whether that layer has an element in the
+/// rectangle around the windows; without it (a drawing too large for it)
+/// the elements in that rectangle come in pages. Only an element whose
+/// extents touch a window itself counts, and a legend sample of an earlier
+/// sheet never does (see [`counts_for_legend`]). When the drawing cannot
+/// be read, the layers drawn in this session, as before, and the note says
+/// so.
+pub fn legend_layers(windows: &[Window], table: Option<&Table<Layer>>) -> Legend {
     let session = bridge::nlcs_layers();
+    let corners = windows.iter().flatten();
+    let area = corners.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+    let keep = |e: &EntityType| counts_for_legend(e, windows);
     let read = match table {
+        _ if windows.is_empty() => Ok(Vec::new()),
         Some(table) => {
             let mut candidates: Vec<String> = Vec::new();
             for name in table.names().chain(session.iter().map(|spec| spec.name.as_str())) {
                 if let Some(name) = legend_name(name) {
-                    if !candidates.contains(&name) {
+                    if !candidates.iter().any(|c| c.eq_ignore_ascii_case(&name)) {
                         candidates.push(name);
                     }
                 }
             }
-            candidates.into_iter().filter_map(|name| bridge::layer_touches(&name, area).map(|hit| hit.then_some(name)).transpose()).collect()
+            candidates.into_iter().filter_map(|name| bridge::layer_touches(&name, area, &keep).map(|hit| hit.then_some(name)).transpose()).collect()
         }
-        None => bridge::layers_touching(area),
+        None => bridge::layers_touching(area, &keep),
     };
     match read {
         Ok(found) => {
             let mut layers: Vec<Layer> = Vec::new();
             for name in found.iter().filter_map(|name| legend_name(name)) {
-                if !layers.iter().any(|l| l.name == name) {
+                if !layers.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
                     layers.extend(legend_layer(&name, table, &session));
                 }
             }
@@ -252,22 +262,69 @@ pub fn legend_layers(area: [f64; 4], table: Option<&Table<Layer>>) -> Legend {
     }
 }
 
-/// The NLCS name of layer `name` (in capitals) when a legend shows it.
+/// Whether element `e`, found in the rectangle around `windows`, puts its
+/// layer in the legend: not a legend sample (a sheet made before the
+/// samples moved to the legend layer left them on their source layer),
+/// and its extents touch one of the windows, not only the rectangle
+/// around them. A block reference counts as the host found it: its own
+/// extents are its insertion point only.
+fn counts_for_legend(e: &EntityType, windows: &[Window]) -> bool {
+    if is_legend_sample(e) {
+        return false;
+    }
+    if matches!(e, EntityType::Insert(_)) {
+        return true;
+    }
+    let b = e.as_entity().bounding_box();
+    let extents = [b.min.x, b.min.y, b.max.x, b.max.y];
+    !extents.iter().all(|v| v.is_finite()) || windows.iter().any(|w| touches(extents, w))
+}
+
+/// Whether box `b` (`[x0, y0, x1, y1]`) and window `w` (convex) touch:
+/// they overlap along both axes and along the normals of the window's
+/// edges.
+fn touches(b: [f64; 4], w: &Window) -> bool {
+    let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+    let span = |pts: &[XY], n: XY| pts.iter().map(|p| p[0] * n[0] + p[1] * n[1]).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let edges = (0..4).map(|i| {
+        let (p, q) = (w[i], w[(i + 1) % 4]);
+        [p[1] - q[1], q[0] - p[0]]
+    });
+    [[1.0, 0.0], [0.0, 1.0]].into_iter().chain(edges).all(|n| {
+        let ((b0, b1), (w0, w1)) = (span(&corners, n), span(w, n));
+        // A little room for the rounding of a turned window's corners.
+        let eps = 1e-9 * (b1 - b0).abs().max(w1 - w0).max(1.0);
+        b0 <= w1 + eps && w0 <= b1 + eps
+    })
+}
+
+/// The NLCS name of layer `name` when a legend shows it: an NLCS name in
+/// capitals, or an NLCS++ cables-and-pipes name (status `R` for revision
+/// included) as the drawing writes it.
 fn legend_name(name: &str) -> Option<String> {
-    let name = name.to_uppercase();
+    let upper = name.to_uppercase();
     // The host reads `*` and `?` in a layer filter as wildcards.
-    (in_legend(&name) && !name.contains(['*', '?']) && nlcs::parse_layer(&name).is_ok()).then_some(name)
+    if !in_legend(&upper) || name.contains(['*', '?']) {
+        return None;
+    }
+    if nlcs::parse_layer(&upper).is_ok() {
+        return Some(upper);
+    }
+    nlcspp::layer::parse(name).map(|_| name.to_string())
 }
 
 /// Legend layer `name` (an NLCS name, see [`legend_name`]): its pen in
-/// `table`, else the pen this session gave it, else its NLCS pen.
+/// `table`, else the pen this session gave it, else its NLCS pen (for an
+/// NLCS++ layer: the pen its import gives it).
 fn legend_layer(name: &str, table: Option<&Table<Layer>>, session: &[LayerSpec]) -> Option<Layer> {
-    let spec = session.iter().find(|spec| spec.name == name).cloned().or_else(|| {
+    let catalogue = || -> Option<LayerSpec> {
         let parts = nlcs::parse_layer(name).ok()?;
         let mut spec = nlcs::layer(nlcs::object_by_name(&parts.group, &parts.object)?, parts.status, &parts.discipline, Element::G);
         spec.name = name.to_string();
         Some(spec)
-    });
+    };
+    let from_nlcspp = || nlcspp::layer::parse(name).map(|_| crate::nlcspp_host::spec(name));
+    let spec = session.iter().find(|spec| spec.name.eq_ignore_ascii_case(name)).cloned().map(|spec| LayerSpec { name: name.to_string(), ..spec }).or_else(catalogue).or_else(from_nlcspp);
     match spec {
         Some(spec) => Some(as_drawn(spec, table)),
         // Not in the NLCS catalogue: the pen the drawing gives it.
@@ -334,8 +391,8 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, pens: Option<&Tabl
     // part of has placed its elements: short queries of one element each
     // (pages only in a drawing too large for its layer table), unlike the
     // full snapshot behind `pens`, which is read before that import.
-    let (lo, hi) = (s.at(ma.x0, ma.y0), s.at(ma.x1, ma.y1));
-    let drawn = legend_layers([lo[0], lo[1], hi[0], hi[1]], pens);
+    let window = [s.at(ma.x0, ma.y0), s.at(ma.x1, ma.y0), s.at(ma.x1, ma.y1), s.at(ma.x0, ma.y1)];
+    let drawn = legend_layers(&[window], pens);
     let (shown, total) = legend(&mut s, &drawn.layers, sx + 5.0, pw - 15.0, 10.0 + TITLE_H + 5.0, ph - 15.0);
 
     let label = "NLCS-tekenblad";
@@ -535,23 +592,51 @@ fn clip(text: &str, chars: usize) -> String {
     out
 }
 
+/// The row of layer `name` in a legend: its main group, its object (with
+/// any hyphens, as in `WATERGANG-WERK`) and the parts that can tell two
+/// rows of one object apart (status, discipline, element).
+fn legend_key(name: &str) -> (String, String, [String; 3]) {
+    if let Ok(p) = nlcs::parse_layer(&name.to_uppercase()) {
+        return (p.group, p.object, [p.status.code().to_string(), p.discipline, p.element]);
+    }
+    if let Some(p) = nlcspp::layer::parse(name) {
+        let body = name.split_once("-OI-KL-").and_then(|(_, rest)| rest.rsplit_once('-')).map_or("", |(body, _)| body);
+        return ("KL".into(), body.to_string(), [p.status, "OI".into(), p.element]);
+    }
+    let parts: Vec<&str> = name.splitn(5, '-').collect();
+    let part = |i: usize| parts.get(i).copied().unwrap_or("").to_string();
+    (part(2), part(3), [part(0), part(1), part(4)])
+}
+
+/// The labels of legend rows `keys` (see [`legend_key`]): the object, and
+/// for rows of one object the parts that differ between them, so each
+/// layer has a row of its own that says which it is.
+fn legend_labels(keys: &[(String, String, [String; 3])]) -> Vec<String> {
+    keys.iter()
+        .map(|(group, object, parts)| {
+            let same: Vec<&[String; 3]> = keys.iter().filter(|k| &k.0 == group && &k.1 == object).map(|k| &k.2).collect();
+            let differ: Vec<&str> = (0..3).filter(|i| same.iter().any(|o| o[*i] != parts[*i])).map(|i| parts[i].as_str()).collect();
+            let label = nlcs::humanize(object);
+            if differ.is_empty() {
+                label
+            } else {
+                format!("{label} ({})", differ.join(", "))
+            }
+        })
+        .collect()
+}
+
 /// Legend of the NLCS `drawn` layers (see [`legend_layers`]), grouped by
-/// main group, in two columns. A long legend closes its rows up; layers
-/// that still do not fit are counted on its last line. Returns the number
-/// of layers shown and the number the legend has.
+/// main group, in two columns: one row per layer. A long legend closes its
+/// rows up; layers that still do not fit are counted on its last line.
+/// Returns the number of layers shown and the number the legend has.
 fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) -> (usize, usize) {
-    let mut layers: Vec<&Layer> = drawn.iter().collect();
-    let key = |l: &Layer| {
-        let parts: Vec<&str> = l.name.splitn(5, '-').collect();
-        (parts.get(2).copied().unwrap_or("").to_string(), parts.get(3).copied().unwrap_or("").to_string(), l.name.clone())
-    };
-    layers.sort_by_key(|l| key(l));
-    layers.dedup_by(|a, b| {
-        let (ka, kb) = (key(a), key(b));
-        ka.0 == kb.0 && ka.1 == kb.1
-    });
+    let mut rows: Vec<(&Layer, (String, String, [String; 3]))> = drawn.iter().map(|l| (l, legend_key(&l.name))).collect();
+    rows.sort_by(|(la, ka), (lb, kb)| (&ka.0, &ka.1, &la.name).cmp(&(&kb.0, &kb.1, &lb.name)));
+    rows.dedup_by(|a, b| a.0.name.eq_ignore_ascii_case(&b.0.name));
+    let (layers, keys): (Vec<&Layer>, Vec<(String, String, [String; 3])>) = rows.into_iter().unzip();
+    let labels = legend_labels(&keys);
     s.text("LEGENDA", x0, y1 - 3.0, "LEGENDA", 3.5, true);
-    let keys: Vec<(String, String, String)> = layers.iter().map(|l| key(l)).collect();
     let groups: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
     let top = y1 - 12.0;
     let total = layers.len();
@@ -573,7 +658,7 @@ fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) ->
             Slot::Heading(x, y, g) => s.text("LEGENDA", *x, *y, &clip(&format!("{g} — {}", nlcs::group_name(g)), heading_chars), 2.5, true),
             Slot::Layer(x, y, i) => {
                 s.sample(layers[*i], *x, *y);
-                s.text("LEGENDA", x + 16.0, *y, &clip(&nlcs::humanize(&keys[*i].1), label_chars), 1.8, true);
+                s.text("LEGENDA", x + 16.0, *y, &clip(&labels[*i], label_chars), 1.8, true);
                 shown += 1;
             }
         }
@@ -640,6 +725,107 @@ impl Parts {
     /// The entities per NLCS layer.
     pub fn finish(self) -> Vec<(LayerSpec, Vec<EntityType>)> {
         self.0.out
+    }
+}
+
+/// A drawing in a fake host, for the legend's tests here and in
+/// `civiel::bladen`.
+#[cfg(test)]
+pub(crate) mod test_drawing {
+    use super::*;
+    use ocs_plugin_api::host::codec::{Line, Vector3};
+    use ocs_plugin_api::host::{ExtendedDataRecord, PluginRequestSender};
+    use ocs_plugin_api::ipc::protocol::{PluginRequest as Q, PluginResponse as A};
+
+    /// Entities answering the host's spatial query as Open CAD Studio
+    /// does: layer pattern ignoring case, extents touching `bounds`, pages.
+    pub(crate) struct Drawing {
+        pub entities: Vec<EntityType>,
+        pub unreadable: bool,
+        pub queries: std::sync::Mutex<Vec<serde_json::Value>>,
+    }
+
+    fn matches(name: &str, pattern: &str) -> bool {
+        let (n, p) = (name.to_lowercase(), pattern.to_lowercase());
+        match p.split_once('*') {
+            None => n == p,
+            Some(_) => {
+                // Only the patterns the plug-in sends: parts joined by '*'.
+                let mut rest = n.as_str();
+                for (i, part) in p.split('*').enumerate() {
+                    match rest.find(part) {
+                        Some(at) if i > 0 || at == 0 => rest = &rest[at + part.len()..],
+                        _ => return false,
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    impl PluginRequestSender for Drawing {
+        fn request(&self, req: Q) -> Result<A, ocs_plugin_api::host::PluginRequestError> {
+            use ocs_plugin_api::host::EntityPage;
+            Ok(match req {
+                Q::QueryEntities { query } => {
+                    let q: serde_json::Value = serde_json::from_str(&query).unwrap();
+                    self.queries.lock().unwrap().push(q.clone());
+                    if self.unreadable {
+                        return Ok(A::EntityPage(Err("query: drawing busy".into())));
+                    }
+                    let b: Vec<f64> = q["bounds"].as_array().expect("a spatial query").iter().map(|v| v.as_f64().unwrap()).collect();
+                    let hits: Vec<EntityType> = self
+                        .entities
+                        .iter()
+                        .filter(|e| q["layer"].as_str().is_none_or(|p| matches(&e.common().layer, p)))
+                        .filter(|e| {
+                            let x = e.as_entity().bounding_box();
+                            !(x.max.x < b[0] || x.max.y < b[1] || x.min.x > b[2] || x.min.y > b[3])
+                        })
+                        .cloned()
+                        .collect();
+                    let (offset, limit) = (q["offset"].as_u64().unwrap_or(0) as usize, q["limit"].as_u64().unwrap_or(1000) as usize);
+                    let count = hits.len();
+                    let page: Vec<EntityType> = hits.into_iter().skip(offset).take(limit).collect();
+                    let next = (offset + page.len() < count).then_some((offset + page.len()) as u64);
+                    A::EntityPage(Ok(EntityPage { entities: page, count: count as u64, next_offset: next }))
+                }
+                Q::AddLayer(_) => A::OptHandle(None),
+                Q::TableOperation { .. } => A::TableResult(Ok(ocs_plugin_api::host::codec::Handle::NULL)),
+                Q::PushInfo(_) => A::Ok,
+                other => panic!("unexpected request: {other:?}"),
+            })
+        }
+    }
+
+    /// An element on `layer` with extents `e` (`[x0, y0, x1, y1]`): a line
+    /// from corner to corner.
+    pub(crate) fn element(layer: &str, e: [f64; 4]) -> EntityType {
+        let mut line = EntityType::Line(Line::from_points(Vector3::new(e[0], e[1], 0.0), Vector3::new(e[2], e[3], 0.0)));
+        line.common_mut().layer = layer.to_string();
+        line
+    }
+
+    /// A legend sample as a sheet saved it before the samples moved to the
+    /// legend layer: on the layer it explains, marked as sheet.
+    pub(crate) fn legacy_sample(layer: &str, e: [f64; 4]) -> EntityType {
+        let mut sample = element(layer, e);
+        let mut record = ExtendedDataRecord::new(bridge::XDATA_APP);
+        record.add_value(XDataValue::String(format!("{}={}", SAMPLE.0, SAMPLE.1)));
+        sample.common_mut().extended_data.add_record(record);
+        sample
+    }
+
+    pub(crate) fn drawing(entities: &[(&str, [f64; 4])]) -> Drawing {
+        Drawing { entities: entities.iter().map(|(l, e)| element(l, *e)).collect(), unreadable: false, queries: Default::default() }
+    }
+
+    /// `f` against `drawing` as the active drawing (tab `tab`: its own
+    /// session layers).
+    pub(crate) fn in_drawing<R>(tab: u64, drawing: Drawing, f: impl FnOnce() -> R) -> (R, std::sync::Arc<Drawing>) {
+        let host = std::sync::Arc::new(drawing);
+        let target = bridge::Target { sender: host.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
+        (bridge::with_command_context(target, None, None, f), host)
     }
 }
 
@@ -753,84 +939,10 @@ mod tests {
         assert_eq!(samples[0].common().line_weight, DEFAULT_WEIGHT);
         assert_eq!(DEFAULT_WEIGHT, LineWeight::Value(25));
     }
-    /// A drawing in a fake host: entities as (layer, extents), answering
-    /// the host's spatial query as Open CAD Studio does (layer pattern
-    /// ignoring case, extents touching `bounds`, pages).
-    struct Drawing {
-        entities: Vec<(String, [f64; 4])>,
-        unreadable: bool,
-        queries: std::sync::Mutex<Vec<serde_json::Value>>,
-    }
-
-    fn matches(name: &str, pattern: &str) -> bool {
-        let (n, p) = (name.to_lowercase(), pattern.to_lowercase());
-        match p.split_once('*') {
-            None => n == p,
-            Some(_) => {
-                // Only the patterns the plug-in sends: parts joined by '*'.
-                let mut rest = n.as_str();
-                for (i, part) in p.split('*').enumerate() {
-                    match rest.find(part) {
-                        Some(at) if i > 0 || at == 0 => rest = &rest[at + part.len()..],
-                        _ => return false,
-                    }
-                }
-                true
-            }
-        }
-    }
-
-    impl ocs_plugin_api::host::PluginRequestSender for Drawing {
-        fn request(&self, req: ocs_plugin_api::ipc::protocol::PluginRequest) -> Result<ocs_plugin_api::ipc::protocol::PluginResponse, ocs_plugin_api::host::PluginRequestError> {
-            use ocs_plugin_api::host::{codec::Point, EntityPage};
-            use ocs_plugin_api::ipc::protocol::{PluginRequest as Q, PluginResponse as A};
-            Ok(match req {
-                Q::QueryEntities { query } => {
-                    let q: serde_json::Value = serde_json::from_str(&query).unwrap();
-                    self.queries.lock().unwrap().push(q.clone());
-                    if self.unreadable {
-                        return Ok(A::EntityPage(Err("query: drawing busy".into())));
-                    }
-                    let b: Vec<f64> = q["bounds"].as_array().expect("a spatial query").iter().map(|v| v.as_f64().unwrap()).collect();
-                    let hits: Vec<EntityType> = self
-                        .entities
-                        .iter()
-                        .filter(|(layer, _)| q["layer"].as_str().is_none_or(|p| matches(layer, p)))
-                        .filter(|(_, e)| !(e[2] < b[0] || e[3] < b[1] || e[0] > b[2] || e[1] > b[3]))
-                        .map(|(layer, _)| {
-                            let mut e = EntityType::Point(Point::default());
-                            e.common_mut().layer = layer.clone();
-                            e
-                        })
-                        .collect();
-                    let (offset, limit) = (q["offset"].as_u64().unwrap_or(0) as usize, q["limit"].as_u64().unwrap_or(1000) as usize);
-                    let count = hits.len();
-                    let page: Vec<EntityType> = hits.into_iter().skip(offset).take(limit).collect();
-                    let next = (offset + page.len() < count).then_some((offset + page.len()) as u64);
-                    A::EntityPage(Ok(EntityPage { entities: page, count: count as u64, next_offset: next }))
-                }
-                Q::AddLayer(_) => A::OptHandle(None),
-                Q::TableOperation { .. } => A::TableResult(Ok(ocs_plugin_api::host::codec::Handle::NULL)),
-                Q::PushInfo(_) => A::Ok,
-                other => panic!("unexpected request: {other:?}"),
-            })
-        }
-    }
+    use test_drawing::{drawing, element, in_drawing, legacy_sample, Drawing};
 
     /// The map window of the tests, in drawing units.
-    const WINDOW: [f64; 4] = [1000.0, 2000.0, 1100.0, 2080.0];
-
-    /// `f` against `drawing` as the active drawing (tab `tab`: its own
-    /// session layers).
-    fn in_drawing<R>(tab: u64, drawing: Drawing, f: impl FnOnce() -> R) -> (R, std::sync::Arc<Drawing>) {
-        let host = std::sync::Arc::new(drawing);
-        let target = bridge::Target { sender: host.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
-        (bridge::with_command_context(target, None, None, f), host)
-    }
-
-    fn drawing(entities: &[(&str, [f64; 4])]) -> Drawing {
-        Drawing { entities: entities.iter().map(|(l, e)| (l.to_string(), *e)).collect(), unreadable: false, queries: Default::default() }
-    }
+    const WINDOW: &[Window] = &[[[1000.0, 2000.0], [1100.0, 2000.0], [1100.0, 2080.0], [1000.0, 2080.0]]];
 
     fn names(legend: &Legend) -> Vec<String> {
         let mut n: Vec<String> = legend.layers.iter().map(|l| l.name.clone()).collect();
@@ -957,5 +1069,94 @@ mod tests {
             _ => None,
         }).collect();
         assert!(texts.iter().any(|t| t.contains(&(total - shown).to_string())), "the rest is counted: {texts:?}");
+    }
+
+    /// The texts of a legend of `layers`.
+    fn legend_texts(layers: &[Layer]) -> Vec<String> {
+        let mut parts = Parts::new([0.0, 0.0], 1.0, &NlcsOptions::default());
+        parts.legend(layers, 0.0, 170.0, 0.0, 200.0);
+        parts
+            .finish()
+            .into_iter()
+            .flat_map(|(_, e)| e)
+            .filter_map(|e| match e {
+                EntityType::Text(t) => Some(t.value),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A sheet made before the samples moved to the legend layer left them
+    /// on the layers they explain. In that drawing reopened, a sample alone
+    /// does not put its layer in a new legend, in either lookup; past a
+    /// sample, an element of that layer still does.
+    #[test]
+    fn a_legacy_legend_sample_is_no_element_of_its_layer() {
+        let asphalt = drawn("VH", "GESLOTENVERHARDING_ASFALT", Element::G);
+        let grass = drawn("GR", "GRAS", Element::G);
+        let mut doc = CadDocument::new();
+        for spec in [&asphalt, &grass] {
+            let _ = doc.layers.add(Layer::new(&spec.name));
+        }
+        let inside = [1010.0, 2010.0, 1020.0, 2020.0];
+        let only_sample = || Drawing { entities: vec![legacy_sample(&asphalt.name, inside), element(&grass.name, inside)], ..drawing(&[]) };
+        let sample_first = || Drawing { entities: vec![legacy_sample(&asphalt.name, inside), element(&asphalt.name, inside)], ..drawing(&[]) };
+        for (tab, table) in [(9_107u64, Some(&doc.layers)), (9_108, None)] {
+            let (legend, _) = in_drawing(tab, only_sample(), || legend_layers(WINDOW, table));
+            assert_eq!(names(&legend), vec![grass.name.clone()], "with the layer table: {}", table.is_some());
+        }
+        for (tab, table) in [(9_109u64, Some(&doc.layers)), (9_110, None)] {
+            let (legend, _) = in_drawing(tab, sample_first(), || legend_layers(WINDOW, table));
+            assert_eq!(names(&legend), vec![asphalt.name.clone()], "with the layer table: {}", table.is_some());
+        }
+    }
+
+    /// An NLCS++ layer with status R (revision), as its import makes it:
+    /// in the legend in both lookups, with the pen of the drawing, else of
+    /// this session.
+    #[test]
+    fn an_nlcspp_revision_layer_stays_in_the_legend() {
+        let revision = "R-OI-KL-DATA_TELECOM_AANSLUITNET-G";
+        let mut doc = CadDocument::new();
+        let mut layer = Layer::new(revision);
+        layer.color = Color::Index(200);
+        let _ = doc.layers.add(layer);
+        let host = || drawing(&[(revision, [1010.0, 2010.0, 1020.0, 2020.0])]);
+        let (legend, _) = in_drawing(9_111, host(), || legend_layers(WINDOW, Some(&doc.layers)));
+        assert_eq!(names(&legend), vec![revision.to_string()]);
+        assert_eq!(legend.layers[0].color, Color::Index(200));
+        let spec = crate::nlcspp_host::spec(revision);
+        let (legend, _) = in_drawing(9_112, host(), || {
+            bridge::ensure_nlcs_layer(&spec);
+            legend_layers(WINDOW, None)
+        });
+        assert_eq!(names(&legend), vec![revision.to_string()]);
+        assert_eq!(legend.layers[0].color, bridge::nlcs_color(&spec));
+        assert_eq!(samples(&legend.layers).len(), 1);
+        assert!(legend_texts(&legend.layers).iter().any(|t| t == "Data telecom aansluitnet"), "{:?}", legend_texts(&legend.layers));
+    }
+
+    /// Existing and new grass in one window, with different pens, and the
+    /// distinct objects WATERGANG and WATERGANG-WERK: a row each, the two
+    /// grass rows told apart by their status, and all of them counted.
+    #[test]
+    fn each_layer_has_a_row_of_its_own() {
+        let grass = drawn("GR", "GRAS", Element::G);
+        let new_grass = nlcs::layer(nlcs::object_by_name("GR", "GRAS").unwrap(), nlcs::Status::N, "XX", Element::G);
+        let canal = drawn("GW", "WATERGANG", Element::G);
+        let works = drawn("GW", "WATERGANG-WERK", Element::G);
+        let mut doc = CadDocument::new();
+        let mut pen = Layer::new(&new_grass.name);
+        pen.color = Color::Index(200);
+        let _ = doc.layers.add(pen);
+        let layers: Vec<Layer> = [&grass, &new_grass, &canal, &works].into_iter().map(|spec| as_drawn(spec.clone(), Some(&doc.layers))).collect();
+        // `samples` checks that the legend shows and counts all four.
+        let colors: Vec<Color> = samples(&layers).iter().map(|e| e.common().color).collect();
+        assert_eq!(colors.len(), 4);
+        assert_eq!(colors.iter().filter(|c| **c == Color::Index(200)).count(), 1, "{colors:?}");
+        let texts = legend_texts(&layers);
+        for label in ["Gras (B)", "Gras (N)", "Watergang", "Watergang-werk"] {
+            assert!(texts.iter().any(|t| t == label), "{label} in {texts:?}");
+        }
     }
 }
