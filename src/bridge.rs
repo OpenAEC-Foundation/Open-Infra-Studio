@@ -772,7 +772,7 @@ pub fn query(mut query: serde_json::Value) -> Result<Vec<EntityType>, String> {
     let mut out = Vec::new();
     let mut offset = 0u64;
     loop {
-        // Pages small enough for one host message (64 MiB).
+        // Pages well under the 1 GiB limit of one host message.
         query["offset"] = offset.into();
         query["limit"] = 500.into();
         match request(PluginRequest::QueryEntities { query: query.to_string() })? {
