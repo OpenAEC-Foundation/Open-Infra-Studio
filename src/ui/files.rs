@@ -117,17 +117,15 @@ impl FilesPage {
             });
             ui.end_row();
             ui.label(RichText::new(tr("Laag", "Layer")).weak());
-            // Kept as typed, so a re-import finds the layer an import from
-            // before #143 made with it; drawn without spaces, as a layer
-            // group cannot hold a layer with one (#143).
+            // Drawn on as typed; a layer group cannot name a layer with a
+            // space, so such a layer stays out of this file's group (#143).
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut opt.layer).desired_width(260.0));
-                let drawn = crate::emit::clean_name(opt.layer.trim());
-                if drawn != opt.layer {
-                    ui.label(RichText::new(format!("{} {drawn}", tr("wordt", "becomes"))).small().color(Color32::GRAY))
+                if opt.layer.trim().contains(char::is_whitespace) {
+                    ui.label(RichText::new(tr("buiten de laaggroep", "outside the layer group")).small().color(Color32::GRAY))
                         .on_hover_text(tr(
-                            "Zonder spaties, zodat de laag in de laaggroep van dit bestand past. Heeft de tekening de laag al met spaties, dan tekent de import daarop, buiten de groep.",
-                            "Without spaces, so the layer fits in this file's layer group. If the drawing already has the layer with spaces, the import draws on that one, outside the group.",
+                            "Een laag met een spatie in de naam kan niet in de laaggroep van dit bestand. Laat de spatie weg (bijvoorbeeld Ontwerp_wegen) om de laag in de groep te krijgen.",
+                            "A layer with a space in its name cannot be in this file's layer group. Leave out the space (for instance Ontwerp_wegen) to have the layer in the group.",
                         ));
                 }
             });

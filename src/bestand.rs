@@ -68,11 +68,15 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     crate::gis::crs::ensure(&opt.crs)?;
     let to_site = vector::data_to_site(site, &opt.crs, &data.features)?;
     let stem = Path::new(source).file_stem().and_then(|s| s.to_str()).unwrap_or("file");
-    // No spaces: a layer group cannot name such a layer (#143).
-    let base = emit::clean_name(opt.layer.trim());
-    // The name a drawing from before #143 has for it: the layer as typed,
-    // the default one with the spaces of the file's name.
-    let old_base = if opt.layer.trim() == emit::layer_name("GIS", stem) { emit::spaced_layer_name("GIS", stem) } else { opt.layer.clone() };
+    // The default layer, named after the file, has no spaces, so its layer
+    // group can name it (#143); a drawing from before #143 has it with the
+    // spaces of the file's name. A layer name the user typed is drawn on
+    // exactly as typed, as on main: cleaning it could land on someone's
+    // own layer (`Ontwerp wegen` on `Ontwerp_wegen`) and put that in the
+    // import's group. One with a space stays out of the group.
+    let typed = opt.layer.trim();
+    let generated = typed == emit::layer_name("GIS", stem);
+    let old_base = emit::spaced_layer_name("GIS", stem);
     let text_h = opt.text_m * f;
     let mut layers: Vec<String> = Vec::new();
     // Each value's layer from before #143, with the layer drawn on.
@@ -89,11 +93,21 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         }
         n_features += 1;
         let value = opt.split_by.as_ref().and_then(|k| feat.props.get(k)).and_then(emit::attribute_text);
-        let old = value.as_deref().map_or_else(|| old_base.clone(), |v| emit::spaced_layer_name(&old_base, v));
+        let old = match (&value, generated) {
+            (Some(v), true) => emit::spaced_layer_name(&old_base, v),
+            (None, true) => old_base.clone(),
+            (Some(v), false) => emit::spaced_layer_name(typed, v),
+            (None, false) => typed.to_string(),
+        };
         let layer = match chosen.iter().find(|(o, _)| *o == old) {
             Some((_, layer)) => layer.clone(),
+            None if !generated => {
+                let layer = value.as_deref().map_or_else(|| typed.to_string(), |v| emit::spaced_layer_name(typed, v));
+                chosen.push((old, layer.clone()));
+                layer
+            }
             None => {
-                let layer = bridge::import_layer(&value.as_deref().map_or_else(|| base.clone(), |v| emit::layer_name(&base, v)), &old);
+                let layer = bridge::import_layer(&value.as_deref().map_or_else(|| typed.to_string(), |v| emit::layer_name(typed, v)), &old);
                 chosen.push((old, layer.clone()));
                 layer
             }
@@ -227,8 +241,8 @@ mod tests {
         assert!(!doc.layers.contains("GIS-WEGEN_WEST-DICHT_ASFALT"));
     }
 
-    /// A typed layer name that, cleaned, is the file's default: a re-import
-    /// still finds the layer made from the name as typed (#143).
+    /// A typed layer name that, cleaned, is the file's default: the import
+    /// draws on the name as typed (#143).
     #[test]
     fn a_typed_name_like_the_default_finds_its_layer_with_spaces() {
         let mut doc = CadDocument::new();
@@ -257,8 +271,10 @@ mod tests {
             opt.layer = "Ontwerp wegen".into();
             opt.split_by = Some("soort".into());
         });
-        assert_eq!(groups(&drawing), [group("Bestand-wegen", &["ONTWERP_WEGEN-OPEN_ASFALT"])]);
+        assert!(groups(&drawing).is_empty(), "{:?}", groups(&drawing));
         let doc = drawing.doc.lock().unwrap();
+        assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "ONTWERP WEGEN-OPEN ASFALT").count(), 1);
+        assert!(!doc.layers.contains("ONTWERP_WEGEN-OPEN_ASFALT"));
         assert_eq!(doc.get_entity(line).unwrap().common().layer, "ONTWERP WEGEN-DICHT ASFALT");
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "ONTWERP WEGEN-DICHT ASFALT").count(), 2);
     }
@@ -299,14 +315,32 @@ mod tests {
         }
     }
 
-    /// A layer name typed with a space: the import draws on it without the
-    /// space, in its layer group, and names that layer (#143).
+    /// A layer name typed with a space is drawn on as typed, as on main,
+    /// also when the drawing has someone's own work on the same name with an
+    /// underscore: that layer stays as it is and out of the import's layer
+    /// group, so deleting the group's layers cannot take it (#143).
     #[test]
-    fn a_typed_layer_name_with_a_space_is_drawn_without_it() {
+    fn a_typed_layer_name_with_a_space_is_drawn_as_typed() {
+        let mut doc = CadDocument::new();
+        doc.layers.add(Layer::new("Ontwerp_wegen")).unwrap();
+        let line = doc.add_entity(by_hand("Ontwerp_wegen")).unwrap();
+        let drawing = Arc::new(Drawing::new(doc, false));
+        let message = import(&drawing, 143_203, "metingen.csv", &one_feature(&[]), |opt| opt.layer = "Ontwerp wegen".into());
+        assert!(message.ends_with("Ontwerp wegen."), "{message}");
+        assert!(groups(&drawing).is_empty(), "{:?}", groups(&drawing));
+        let doc = drawing.doc.lock().unwrap();
+        assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "Ontwerp wegen").count(), 1);
+        assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "Ontwerp_wegen").count(), 1);
+        assert_eq!(doc.get_entity(line).unwrap().common().layer, "Ontwerp_wegen");
+    }
+
+    /// A typed layer name without spaces is the user's choice of layer: the
+    /// import draws on it and puts it in its layer group (#143).
+    #[test]
+    fn a_typed_layer_name_without_spaces_fills_the_group() {
         let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
-        let message = import(&drawing, 143_203, "wegen.gpkg", &one_feature(&[]), |opt| opt.layer = "Ontwerp wegen".into());
+        let message = import(&drawing, 143_209, "wegen.gpkg", &one_feature(&[]), |opt| opt.layer = "Ontwerp_wegen".into());
         assert!(message.ends_with("Ontwerp_wegen."), "{message}");
         assert_eq!(groups(&drawing), [group("Bestand-wegen", &["Ontwerp_wegen"])]);
-        assert!(!drawing.doc.lock().unwrap().layers.contains("Ontwerp wegen"));
     }
 }

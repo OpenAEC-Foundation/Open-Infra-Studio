@@ -1433,8 +1433,10 @@ fn queue_layer_group(group: &str, layers: impl IntoIterator<Item = (String, Hand
         return;
     }
     let mut s = shared().lock().unwrap();
-    match s.layer_groups.iter_mut().find(|g| g.tab == tab && g.name.eq_ignore_ascii_case(&name)) {
-        // A new import into a waiting group: its elements are the proof now.
+    // Several writes of one import share its entry. A group that waits for
+    // an earlier import keeps its own: made with this import's step, it
+    // would go with an undo of this import (#143).
+    match s.layer_groups.iter_mut().find(|g| g.tab == tab && !g.deferred && g.name.eq_ignore_ascii_case(&name)) {
         Some(waiting) => {
             for (layer, handle) in layers {
                 match waiting.layers.iter_mut().find(|(w, _)| normalize_name(w) == normalize_name(&layer)) {
@@ -1442,7 +1444,6 @@ fn queue_layer_group(group: &str, layers: impl IntoIterator<Item = (String, Hand
                     None => waiting.layers.push((layer, handle)),
                 }
             }
-            waiting.deferred = false;
         }
         None => s.layer_groups.push(WaitingGroup { tab, name, layers, deferred: false }),
     }
@@ -3320,6 +3321,27 @@ mod layer_group_tests {
         });
     }
 
+    /// The same source imported again while its first group still waits:
+    /// the re-import's step holds only its own layers, so undoing it leaves
+    /// the first import's group to its worker (#143).
+    #[test]
+    fn a_reimport_leaves_the_waiting_group_of_the_same_source_alone() {
+        in_drawing(143_011, |drawing| {
+            for layer in ["B-XX-WE-RIJBAAN-G", "B-XX-WE-FIETSPAD-G"] {
+                ensure_layer(layer, Color::from_index(7));
+            }
+            let earlier = WaitingGroup { tab: 143_011, name: "BGT".into(), layers: vec![("B-XX-WE-RIJBAAN-G".into(), Handle::new(1))], deferred: true };
+            shared().lock().unwrap().layer_groups.push(earlier);
+            add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-FIETSPAD-G")]).unwrap();
+            let log = drawing.log.lock().unwrap().clone();
+            assert!(log.iter().all(|line| !line.contains("RIJBAAN")), "{log:?}");
+            assert_eq!(groups(drawing), [("BGT".to_string(), vec!["B-XX-WE-FIETSPAD-G".to_string()])]);
+            let mut s = shared().lock().unwrap();
+            assert!(s.layer_groups.iter().any(|g| g.tab == 143_011 && g.deferred && g.layers[0].0 == "B-XX-WE-RIJBAAN-G"), "the worker still makes it");
+            s.layer_groups.retain(|g| g.tab != 143_011);
+        });
+    }
+
     /// An import undone while its group waits: the group lapses, and does
     /// not come along with a later import.
     #[test]
@@ -3342,8 +3364,8 @@ mod layer_group_tests {
     }
 
     /// Imported again while its group waits, and the first elements gone
-    /// after that (as when a re-import replaces them): the group follows the
-    /// new import and does not lapse.
+    /// after that (as when a re-import replaces them): the first import's
+    /// group lapses, the new import's group follows.
     #[test]
     fn a_reimport_into_a_waiting_group_keeps_it() {
         in_drawing(143_006, |drawing| {
