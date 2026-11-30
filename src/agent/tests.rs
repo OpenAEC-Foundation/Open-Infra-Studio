@@ -102,9 +102,10 @@ fn refusals() {
     assert!(line("CIV_TIN", json!({"layer": "a\tb"})).unwrap_err().contains("whitespace"));
     assert!(line("CIV_WATER_LEVEL", json!({"level": "hoog"})).unwrap_err().contains("not a number"));
     // Words found by their form need no position.
-    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft 2025 RELATIEF"})).unwrap(), "GIS_SITE 4.5 52 NAAM=\"Delft 2025 RELATIEF\"");
-    // A positional number after a missing one would shift.
-    assert!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "height": 100})).unwrap_err().contains("needs width"));
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft 2025 RELATIEF"})).unwrap(), "GIS_SITE 4.5 52 300 250 NAAM=\"Delft 2025 RELATIEF\"");
+    // The extent of the Python tool: 300 × 250 m, or a square of the width.
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "height": 100})).unwrap(), "GIS_SITE 4.5 52 300 100");
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "width": 800})).unwrap(), "GIS_SITE 4.5 52 800 800");
     // Two arguments for one key.
     assert!(line("CIV_SLOPE_STABILITY", json!({"phreatic": 1, "phreatic_points": [[0, 1]]})).unwrap_err().contains("FREATISCH"));
     assert!(line("GIS_INFRA_PLACE", json!({"item": "x", "at": [0, 0], "parameters": {"a b": 1}})).unwrap_err().contains("letters"));
@@ -116,8 +117,8 @@ fn refusals() {
     // A key that two arguments share goes by their names.
     assert!(line("CIV_CORRIDOR", json!({"axis": "2F1", "DWARSPROFIELEN": [1, 2]})).unwrap_err().contains("unknown argument 'DWARSPROFIELEN'"));
     // GIS_SITE: false says absolute, also for a location that was relative.
-    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "relative": false})).unwrap(), "GIS_SITE 4.5 52 ABSOLUUT");
-    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "relative": true})).unwrap(), "GIS_SITE 4.5 52 RELATIEF");
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "relative": false})).unwrap(), "GIS_SITE 4.5 52 300 250 ABSOLUUT");
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "relative": true})).unwrap(), "GIS_SITE 4.5 52 300 250 RELATIEF");
 }
 
 #[test]
@@ -140,6 +141,10 @@ fn managed_mode_keeps_files_in_the_work_folder() {
     let corridor = table::find("CIV_CORRIDOR").unwrap();
     assert!(command_line(corridor, &args(json!({"assembly_name": "eigen.json"})), &mode).unwrap_err().contains("op naam"));
     assert!(command_line(corridor, &args(json!({"assembly_name": "eigen.json"})), &Mode::free()).is_ok());
+    // A copy of an assembly would land in the library outside the work folder.
+    let assembly = table::find("CIV_ASSEMBLY").unwrap();
+    assert!(command_line(assembly, &args(json!({"name": "weg", "copy_to": "mijn weg"})), &mode).unwrap_err().contains("copy_to"));
+    assert!(command_line(assembly, &args(json!({"name": "weg"})), &mode).is_ok());
     // KLIC 3D needs an existing delivery in the work folder.
     let klic = table::find("CIV_KLIC3D").unwrap();
     assert!(command_line(klic, &args(json!({})), &mode).is_err());
@@ -210,6 +215,23 @@ fn run_and_status() {
     assert_eq!(status("job-onbekend")["state"], "unknown");
     let recent: Value = serde_json::from_str(&call("CIV_", "status", "{}", &mut |_| {}).unwrap()).unwrap();
     assert!(recent["jobs"].as_array().unwrap().iter().any(|j| j["job"] == later.as_str()));
+
+    // A slow job stays while others finish, and once finished it stays among
+    // the last finished jobs, also after many quick ones.
+    let mut slow = String::new();
+    call("CIV_", "run", r#"{"command":"CIV_TIN","args":{"source":"AHN"}}"#, &mut |l| slow = l.rsplit("ID=").next().unwrap().to_string()).unwrap();
+    let quick = |n: usize| {
+        for _ in 0..n {
+            call("CIV_", "run", r#"{"command":"CIV_WATER_LEVEL","args":{"level":1}}"#, &mut |l| crate::civiel::api::write(l.rsplit("ID=").next().unwrap(), true, "ok", Map::new())).unwrap();
+        }
+    };
+    quick(jobs::KEEP + 5);
+    assert_eq!(status(&slow)["state"], "running");
+    crate::civiel::api::write(&slow, true, "TIN klaar", Map::new());
+    quick(jobs::KEEP - 1);
+    assert_eq!(status(&slow)["state"], "done");
+    quick(1);
+    assert_eq!(status(&slow)["state"], "unknown");
 
     // Only listed commands run.
     assert!(call("CIV_", "run", r#"{"command":"CIV_HELP"}"#, &mut |_| panic!("dispatched")).unwrap_err().contains("not a command the tools run"));

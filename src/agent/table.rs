@@ -417,7 +417,7 @@ pub static COMMANDS: &[Cmd] = &[
             req(w("x", Ty::Num, "RD x, or longitude")),
             req(w("y", Ty::Num, "RD y, or latitude")),
             w("width", Ty::Num, "Width of the area (m), default 300"),
-            w("height", Ty::Num, "Height of the area (m); needs width"),
+            w("height", Ty::Num, "Height of the area (m), default 250, or the width when that is given"),
             w("crs", Ty::Text, "Project CRS as EPSG:code (RD with rd=true)"),
             sw("relative", "RELATIEF", "ABSOLUUT", "true: the centre becomes 0,0 in the drawing; false: CRS coordinates. Empty: a new location uses CRS coordinates, a location already set keeps its choice"),
             k("name", "NAAM", Ty::Text, "Name of the location (title block)"),
@@ -579,7 +579,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_ASSEMBLY",
         doc: "One corridor assembly in detail; copy_to copies it as a start for your own; at draws it as a template section.",
-        args: &[req(k("name", "NAAM", Ty::Assembly, "Assembly name")), k("copy_to", "KOPIE", Ty::Text, "Name of the copy"), k("at", "PLAATS", Ty::Point, "Where to draw the template section")],
+        args: &[req(k("name", "NAAM", Ty::Assembly, "Assembly name")), k("copy_to", "KOPIE", Ty::Text, "Name of the copy, in the user's assembly library (not in managed mode)"), k("at", "PLAATS", Ty::Point, "Where to draw the template section")],
     },
     Cmd {
         name: "CIV_JUNCTION",

@@ -157,8 +157,11 @@ fn detail(cmd: &Cmd) -> Value {
             if a.required {
                 v["required"] = json!(true);
             }
+            // The key, when it names only this argument (`run` takes it then).
             if let Emit::Key(k) = a.emit {
-                v["key"] = json!(k);
+                if cmd.args.iter().filter(|b| matches!(b.emit, Emit::Key(l) if l == k)).count() == 1 {
+                    v["key"] = json!(k);
+                }
             }
             v
         })
@@ -202,6 +205,8 @@ fn run(prefix: &str, a: &Map<String, Value>, dispatch: &mut dyn FnMut(&str)) -> 
     })?;
     if mode.managed() {
         mode.check_links()?;
+        // The work folder this check saw is the one the command writes in.
+        crate::output::pin(&mode)?;
     }
     let line = command_line(cmd, args, &mode)?;
     let job = jobs::start(&command)?;
@@ -213,7 +218,7 @@ fn run(prefix: &str, a: &Map<String, Value>, dispatch: &mut dyn FnMut(&str)) -> 
 
 fn status(prefix: &str, job: Option<&str>) -> Value {
     match job {
-        Some(id) => jobs::state(id).unwrap_or_else(|| json!({"job": id, "state": "unknown", "message": format!("no {prefix} job '{id}' in this session (kept: the last {})", jobs::KEEP)})),
+        Some(id) => jobs::state(id).unwrap_or_else(|| json!({"job": id, "state": "unknown", "message": format!("no {prefix} job '{id}' in this session (kept: the running jobs and the last {} finished)", jobs::KEEP)})),
         None => json!({"jobs": jobs::recent()}),
     }
 }
@@ -230,6 +235,29 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
             return Err("CIV_KLIC3D: geef in beheerde modus het pad van een bestaande levering in de werkmap".into());
         }
     }
+    // A copy of an assembly goes to the user's assembly library, outside the
+    // work folder.
+    if mode.managed() && cmd.name == "CIV_ASSEMBLY" && args.iter().any(|(k, v)| !v.is_null() && arg(cmd, k).is_some_and(|a| a.name == "copy_to")) {
+        return Err("CIV_ASSEMBLY: copy_to schrijft in de eigen profieltypen, buiten de werkmap; dat kan niet in beheerde modus".into());
+    }
+    // GIS_SITE: the extent of the Python tool it replaces, 300 × 250 m, or a
+    // square of the given width; the typed command keeps a saved extent.
+    let filled;
+    let args = if cmd.name == "GIS_SITE" {
+        let mut m = args.clone();
+        let given = |m: &Map<String, Value>, k: &str| m.get(k).filter(|v| !v.is_null()).cloned();
+        let width = given(&m, "width");
+        if given(&m, "height").is_none() {
+            m.insert("height".into(), width.clone().unwrap_or(json!(250)));
+        }
+        if width.is_none() {
+            m.insert("width".into(), json!(300));
+        }
+        filled = m;
+        &filled
+    } else {
+        args
+    };
     if let Some(names) = table::one_of(cmd.name) {
         if !names.iter().any(|n| args.iter().any(|(k, v)| !v.is_null() && arg(cmd, k).is_some_and(|a| a.name == *n))) {
             return Err(format!("{}: give one of {} (without them the command waits for clicks in the drawing)", cmd.name, names.join(", ")));
@@ -480,8 +508,10 @@ pub mod jobs {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    /// Jobs kept; older ones are forgotten.
+    /// Finished jobs kept, by when they finished; older ones are forgotten.
     pub const KEEP: usize = 64;
+    /// Jobs running at once.
+    pub const RUNNING: usize = 64;
     /// Every job id starts with this.
     pub const PREFIX: &str = "job-";
 
@@ -490,24 +520,22 @@ pub mod jobs {
         command: String,
         started: std::time::Instant,
         answer: Option<Value>,
+        /// The order in which jobs finished.
+        finished: u64,
     }
 
     static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
+    static FINISHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-    /// A new job. Finished jobs make room for it, oldest first; a running
-    /// job is kept until it answers.
+    /// A new job. A running job is kept until it answers; at most
+    /// [`RUNNING`] run at once.
     pub fn start(command: &str) -> Result<String, String> {
         let id = format!("{PREFIX}{:016x}", random());
         let mut jobs = JOBS.lock().unwrap();
-        while jobs.len() >= KEEP {
-            match jobs.iter().position(|j| j.answer.is_some()) {
-                Some(i) => {
-                    jobs.remove(i);
-                }
-                None => return Err(format!("{KEEP} jobs are still running; wait for them with the status tool")),
-            }
+        if jobs.iter().filter(|j| j.answer.is_none()).count() >= RUNNING {
+            return Err(format!("{RUNNING} jobs are still running; wait for them with the status tool"));
         }
-        jobs.push_back(Job { id: id.clone(), command: command.to_string(), started: std::time::Instant::now(), answer: None });
+        jobs.push_back(Job { id: id.clone(), command: command.to_string(), started: std::time::Instant::now(), answer: None, finished: 0 });
         Ok(id)
     }
 
@@ -515,13 +543,16 @@ pub mod jobs {
     /// for any other id, such as a script's, whose answer goes to its file.
     /// A running job is never forgotten, so a job's answer always lands here.
     pub fn finish(id: &str, answer: Value) -> bool {
-        match JOBS.lock().unwrap().iter_mut().find(|j| j.id == id) {
-            Some(j) => {
-                j.answer = Some(answer);
-                true
-            }
-            None => false,
+        let mut jobs = JOBS.lock().unwrap();
+        let Some(j) = jobs.iter_mut().find(|j| j.id == id) else { return false };
+        j.answer = Some(answer);
+        j.finished = FINISHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        // The last KEEP finished jobs stay, by when they finished.
+        while jobs.iter().filter(|j| j.answer.is_some()).count() > KEEP {
+            let Some(i) = jobs.iter().enumerate().filter(|(_, j)| j.answer.is_some()).min_by_key(|(_, j)| j.finished).map(|(i, _)| i) else { break };
+            jobs.remove(i);
         }
+        true
     }
 
     /// Whether `id` is a job of the run tool.

@@ -893,21 +893,20 @@ fn quick(host: &mut dyn HostApi, q: &'static Quick, label: &'static str) {
 /// `GIS_SITE RD <x> <y> [breedte] [hoogte] [RELATIEF] [naam]`: set the project
 /// location from a script, without the window.
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
-    // Loose words by position; NAAM=<label> names the location without
-    // being read as a number, CRS or option. Other words keep an `=`: an
-    // older label such as `Delft Zone=A` stays whole.
+    // Loose words by position. A last word NAAM=<label> (as the AI tools
+    // write it, quoted) names the location without being read as a number,
+    // CRS or option. Other words keep an `=`: older labels such as
+    // `Delft Zone=A` or `Delft NAME=Zone A` stay whole.
     let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or("");
-    let mut named = None;
-    let words: Vec<String> = civiel::api::split(rest)
-        .into_iter()
-        .filter(|w| match w.split_once('=') {
-            Some((k, v)) if k.eq_ignore_ascii_case("NAAM") || k.eq_ignore_ascii_case("NAME") => {
-                named = Some(v.to_string());
-                false
-            }
-            _ => true,
-        })
-        .collect();
+    let mut words = civiel::api::split(rest);
+    let named = words
+        .last()
+        .and_then(|w| w.split_once('='))
+        .filter(|(k, _)| k.eq_ignore_ascii_case("NAAM") || k.eq_ignore_ascii_case("NAME"))
+        .map(|(_, v)| v.to_string());
+    if named.is_some() {
+        words.pop();
+    }
     let args: Vec<&str> = words.iter().map(String::as_str).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
     let mut site = bridge::site().unwrap_or_else(||Site::for_region(localisation::current()));
