@@ -96,8 +96,9 @@ def set_readme(text, release, api, version):
 
 def notes_entry(version, release, api, old_release, previous, changes):
     lines = [f'**New in {version} — Open CAD Studio {release}**', '',
-             f'- **Requires Open CAD Studio {release} or newer** (plugin API {api}). Neither the GIS nor the '
-             'Civiel plugin loads in older versions.'
+             f'- **Requires Open CAD Studio {release}** (plugin API {api}), the release it is built and tested '
+             'against; neither the GIS nor the Civiel plugin loads in older versions. For other versions, see '
+             f'the compatibility table in the [README](https://github.com/{REPO}#readme).'
              + (f' For Open CAD Studio {old_release}, download [Open Infra Studio {previous}]'
                 f'(https://github.com/{REPO}/releases/tag/{previous}).' if old_release and previous else '')]
     lines += [f'- {title} (#{number}).' for number, title in changes]
