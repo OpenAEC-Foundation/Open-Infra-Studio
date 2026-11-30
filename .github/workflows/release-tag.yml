@@ -1,17 +1,16 @@
 name: release-tag
 
 # When main carries a version that has no tag yet (a release pull request or a
-# host-pin pull request merged), tag that commit and start release.yml on it.
-# A tag created with GITHUB_TOKEN starts no workflow, but a workflow_dispatch
-# does, so the release runs on the tag just as for a tag pushed by hand. A tag
-# pushed by hand first is left alone.
+# host-pin pull request merged), tag that commit; the tag push starts
+# release.yml exactly as a tag pushed by hand does. The tag is made with the
+# secret HOST_PIN_TOKEN (a fine-grained token of Nozzit), because a tag made
+# with GITHUB_TOKEN starts no workflow. A tag pushed by hand first is left alone.
 on:
   push:
     branches: [main]
 
 permissions:
-  contents: write # create the tag
-  actions: write # start release.yml
+  contents: read
 
 concurrency:
   group: release-tag
@@ -46,12 +45,15 @@ jobs:
         run: python3 scripts/check_host_api.py
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Tag this commit and start the release
+      - name: Tag this commit, which starts release.yml
         if: steps.version.outputs.new == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.HOST_PIN_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::The repository secret HOST_PIN_TOKEN is missing, so $TAG is not tagged: a tag made with GITHUB_TOKEN would not start release.yml. Add the secret and re-run this job, or push the tag by hand."
+            exit 1
+          fi
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
-          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
-          echo "Tagged $GITHUB_SHA as $TAG and started release.yml"
+          echo "Tagged $GITHUB_SHA as $TAG; the tag push starts release.yml"
