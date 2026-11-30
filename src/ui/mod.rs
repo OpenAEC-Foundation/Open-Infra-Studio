@@ -75,6 +75,9 @@ pub enum UiMsg {
     File(std::path::PathBuf),
     /// Run the page's action (validation, quantities) right away.
     Run(Tab),
+    /// GIS_POINT_CLOUD from the ribbon counted more points than the limit:
+    /// ask what to do; the answer starts the import.
+    AskPointCloud { site: crate::gis::site::Site, cloud: crate::gis::pointcloud::Options, plan: crate::gis::pointcloud::Plan },
 }
 
 struct Message {

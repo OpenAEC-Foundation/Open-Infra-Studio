@@ -481,6 +481,20 @@ pub fn plan(tiles: &[TileLevels], requested: f64, limit: u64, all_points: bool) 
     p
 }
 
+/// Whether an import must first ask what to do: over [`POINT_LIMIT`] at the
+/// chosen spacing, with someone to ask. Then the plan for the question (the
+/// coarser spacing that fits, and the count at the chosen one); `None` lets
+/// the import start at once, coarser above the limit as it decides itself.
+/// Without anyone to ask (a script) nothing is counted beforehand, and a
+/// failed count leaves the decision to the import's own read.
+pub fn ask_first(can_ask: bool, spacing: f64, count: impl FnOnce() -> Result<AhnIndex, String>) -> Option<Plan> {
+    if !can_ask {
+        return None;
+    }
+    let p = plan(&count().ok()?.tiles, spacing.max(0.05), POINT_LIMIT, false);
+    (p.requested_points > POINT_LIMIT).then_some(p)
+}
+
 /// Tiles one AHN point cloud import may touch.
 const AHN_MAX_TILES: usize = 16;
 
@@ -979,6 +993,26 @@ mod tests {
         assert_eq!(p.spacing, 0.25);
         assert_eq!(p.points, 6 * 1_365_000);
         assert!(!p.coarsened());
+    }
+
+    #[test]
+    fn only_an_interactive_import_over_the_limit_asks_first() {
+        let index = |n| AhnIndex { tiles: vec![tile(); n], missing: 0 };
+        // Within the limit: import at once.
+        assert_eq!(ask_first(true, 0.25, || Ok(index(5))), None);
+        // Over it: ask, with the coarser spacing that fits and the count at
+        // the chosen one.
+        let p = ask_first(true, 0.25, || Ok(index(6))).unwrap();
+        assert_eq!((p.requested_spacing, p.requested_points), (0.25, 6 * 1_365_000));
+        assert_eq!((p.spacing, p.points), (0.5, 6 * 341_000));
+        // The same spacing the import reads with: never finer than 5 cm.
+        assert_eq!(ask_first(true, 0.0, || Ok(index(6))).map(|p| p.requested_spacing), Some(0.05));
+        // A script cannot answer: no count, the import goes coarser itself.
+        let mut counted = false;
+        assert_eq!(ask_first(false, 0.25, || { counted = true; Ok(index(6)) }), None);
+        assert!(!counted);
+        // A failed count leaves it to the import's own read.
+        assert_eq!(ask_first(true, 0.25, || Err("netwerk".into())), None);
     }
 
     #[test]

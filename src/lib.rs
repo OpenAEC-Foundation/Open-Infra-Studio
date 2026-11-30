@@ -479,14 +479,34 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str) {
         let result = match verb.as_str() {
             "GIS_SPOT_HEIGHTS" => hoogte::spot_heights(&site, &opt, &progress),
             "GIS_CONTOURS" => hoogte::contour_lines(&site, &opt, &progress),
+            _ if ask_point_cloud(&site, &opt.cloud) => {
+                bridge::push_info(lang::tr("GIS_POINT_CLOUD: kies in het GIS-venster hoe de puntenwolk binnenkomt.", "GIS_POINT_CLOUD: choose in the GIS window how the point cloud comes in."));
+                return;
+            }
             _ => hoogte::point_cloud(&site, &opt, &progress),
-        }
-        .map_err(String::from);
-        match result {
-            Ok(m) => bridge::info(&m),
-            Err(e) => bridge::error(&format!("{verb}: {e}")),
-        }
+        };
+        report_ahn(&verb, result);
     });
+}
+
+/// GIS_POINT_CLOUD over the point limit: count first and ask in the GIS
+/// window, with the same popup as the AHN page; its answer starts the
+/// import. True when the question was put. A script (`ID=`) cannot answer
+/// and no window may not come: then nothing is asked, and the import comes
+/// in coarser and says so in its reply.
+fn ask_point_cloud(site: &gis::site::Site, cloud: &gis::pointcloud::Options) -> bool {
+    let can_ask = !bridge::scripted() && !cfg!(target_os = "macos");
+    let count = || gis::pointcloud::tile_levels(basisdata::rd_bbox(site)?, cloud.edition, &|_| {});
+    let Some(plan) = gis::pointcloud::ask_first(can_ask, cloud.spacing, count) else { return false };
+    ui::open(ui::Tab::Ahn).is_ok() && ui::send(ui::UiMsg::AskPointCloud { site: site.clone(), cloud: cloud.clone(), plan })
+}
+
+/// The outcome of an AHN command on the command line (and to a waiting script).
+pub(crate) fn report_ahn(verb: &str, result: Result<String, bridge::ImportError>) {
+    match result.map_err(String::from) {
+        Ok(m) => bridge::info(&m),
+        Err(e) => bridge::error(&format!("{verb}: {e}")),
+    }
 }
 
 /// `GIS_QUANTITIES_TABLE`: pick the top-left corner of the bill of
