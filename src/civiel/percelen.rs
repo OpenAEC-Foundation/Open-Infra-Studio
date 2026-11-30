@@ -726,14 +726,21 @@ pub fn parcels(opt: &super::CivielOptions, req: Request) -> Result<String, Strin
     // The boundaries come first (their layer was used first).
     let bounds: Vec<Handle> = handles.iter().take(parcels.len()).copied().collect();
     crate::bridge::index_add("percelen", &plot_name, &bounds, true);
-    let csv_path = match &req.id {
-        Some(id) => super::api::result_dir().join(format!("{id}.csv")),
-        None => crate::bridge::beside_drawing("percelen.csv"),
+    // A script's id: the table beside its answer file. Otherwise (also a job
+    // of the run tool) beside the drawing.
+    let csv_path = match req.id.as_deref().filter(|id| !crate::agent::jobs::known(id)) {
+        Some(id) => {
+            let path = super::api::result_dir().join(format!("{id}.csv"));
+            let _ = std::fs::create_dir_all(super::api::result_dir());
+            std::fs::write(&path, &csv).map_err(|e| format!("{}: {e}", path.display()))?;
+            path
+        }
+        None => {
+            let path = crate::bridge::beside_drawing("percelen.csv");
+            crate::output::write(&path, &csv)?;
+            path
+        }
     };
-    if let Some(dir) = csv_path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    std::fs::write(&csv_path, &csv).map_err(|e| format!("{}: {e}", csv_path.display()))?;
     let total: f64 = parcels.iter().map(|p| p.area).sum();
     super::api::note(
         "percelen",

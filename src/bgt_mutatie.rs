@@ -1454,9 +1454,9 @@ pub fn export(bronhouder: &str, as_built: bool, only: Option<std::collections::H
     if m.features.is_empty() {
         let _ = std::fs::remove_file(&gml_path);
     } else {
-        std::fs::write(&gml_path, gml(&m, &opt.now)).map_err(|e| format!("{}: {e}", gml_path.display()))?;
+        crate::output::write(&gml_path, gml(&m, &opt.now))?;
     }
-    std::fs::write(&md_path, markdown(&m, &crate::bridge::drawing_name(), &gml_name, &opt.now)).map_err(|e| format!("{}: {e}", md_path.display()))?;
+    crate::output::write(&md_path, markdown(&m, &crate::bridge::drawing_name(), &gml_name, &opt.now))?;
     crate::civiel::api::note("bronhouder", m.bronhouder.clone());
     crate::civiel::api::note("nieuw", m.count(Kind::Nieuw));
     crate::civiel::api::note("gewijzigd", m.count(Kind::Gewijzigd));

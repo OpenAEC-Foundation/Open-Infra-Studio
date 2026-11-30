@@ -36,6 +36,7 @@ pub mod bgt_mutatie;
 pub mod planning_commands;
 pub mod nlcs;
 pub mod nlcs_check;
+pub mod output;
 pub mod tekenblad;
 pub mod xmldoc;
 pub mod ui;
@@ -547,7 +548,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 "GIS_QUANTITIES" => {
                     let q = hoeveelheden::compute(&doc, t.unit_factor, None);
                     let path = bridge::beside_drawing("hoeveelheden.csv");
-                    std::fs::write(&path, hoeveelheden::csv(&q)).map_err(|e| format!("{}: {e}", path.display()))?;
+                    output::write(&path, hoeveelheden::csv(&q))?;
                     let rows = hoeveelheden::per_object(&q);
                     let top: Vec<String> = rows.iter().take(6).map(|r| {
                         let (v, u) = r.main();
@@ -559,7 +560,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 _ => {
                     let r = nlcs_check::check(&doc, &opt);
                     let path = bridge::beside_drawing("nlcs-controle.md");
-                    std::fs::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt)).map_err(|e| format!("{}: {e}", path.display()))?;
+                    output::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt))?;
                     Ok(format!(
                         "NLCS-controle: {} conform — {}, {}, {}. Rapport: {}",
                         r.score_label(),
@@ -651,11 +652,13 @@ fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
             gis::geodata::set_geodata(&mut doc, &site, t.unit_factor)?;
             let path = if arg.is_empty() { bridge::beside_drawing("geodata.dwg") } else { std::path::PathBuf::from(&arg) };
             let dxf = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dxf"));
-            if dxf {
-                ocs_plugin_api::host::codec::DxfWriter::new(&doc).write_to_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            } else {
-                ocs_plugin_api::host::codec::DwgWriter::write_to_file(&path, &doc).map_err(|e| format!("{}: {e}", path.display()))?;
-            }
+            output::by_path(&path, |p| {
+                if dxf {
+                    ocs_plugin_api::host::codec::DxfWriter::new(&doc).write_to_file(p).map_err(|e| format!("{}: {e}", path.display()))
+                } else {
+                    ocs_plugin_api::host::codec::DwgWriter::write_to_file(p, &doc).map_err(|e| format!("{}: {e}", path.display()))
+                }
+            })?;
             civiel::api::note("bestand", path.to_string_lossy().into_owned());
             Ok(format!(
                 "{} {} ({}, {} {:.3} {:.3}{}): {}",
@@ -756,13 +759,13 @@ fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             civiel::api::note("waarschuwingen", b);
             civiel::api::note("informerend", c);
             let report = bridge::beside_drawing("nlcspp-controle.md");
-            std::fs::write(&report, nlcspp::check::markdown(&findings, &format!("{} ({operator})", bridge::drawing_name()))).map_err(|e| format!("{}: {e}", report.display()))?;
+            output::write(&report, nlcspp::check::markdown(&findings, &format!("{} ({operator})", bridge::drawing_name())))?;
             let summary = format!("NLCS++ ({operator}, V12.1): {n} objecten — {a} fout(en), {b} waarschuwing(en), {c} informerend. Rapport: {}", report.display());
             if verb == "GIS_NLCSPP_CHECK" {
                 return Ok(summary);
             }
             let out = path.map(std::path::PathBuf::from).unwrap_or_else(|| bridge::beside_drawing("nlcspp.xml"));
-            std::fs::write(&out, xml).map_err(|e| format!("{}: {e}", out.display()))?;
+            output::write(&out, xml)?;
             civiel::api::note("bestand", out.to_string_lossy().into_owned());
             Ok(format!("{summary} Levering: {} (met de DWG, minimaal R2000, als tekening; Handle = CAD-handle).", out.display()))
         };
@@ -800,9 +803,9 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             }
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             if geojson {
-                std::fs::write(&path, geoexport::geojson(&feats, &site)?).map_err(|e| format!("{}: {e}", path.display()))?;
+                output::write(&path, geoexport::geojson(&feats, &site)?)?;
             } else {
-                geoexport::geopackage(&feats, &site, &path)?;
+                output::by_path(&path, |p| geoexport::geopackage(&feats, &site, p))?;
             }
             let (p, l, a) = geoexport::counts(&feats);
             civiel::api::note("punten", p);
@@ -891,11 +894,21 @@ fn quick(host: &mut dyn HostApi, q: &'static Quick, label: &'static str) {
 /// location from a script, without the window.
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
     // Loose words by position; NAAM=<label> names the location without
-    // being read as a number, CRS or option.
+    // being read as a number, CRS or option. Other words keep an `=`: an
+    // older label such as `Delft Zone=A` stays whole.
     let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or("");
-    let parsed = civiel::api::Args::parse(rest);
-    let named = parsed.str("NAAM").or(parsed.str("NAME")).map(str::to_string);
-    let args: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
+    let mut named = None;
+    let words: Vec<String> = civiel::api::split(rest)
+        .into_iter()
+        .filter(|w| match w.split_once('=') {
+            Some((k, v)) if k.eq_ignore_ascii_case("NAAM") || k.eq_ignore_ascii_case("NAME") => {
+                named = Some(v.to_string());
+                false
+            }
+            _ => true,
+        })
+        .collect();
+    let args: Vec<&str> = words.iter().map(String::as_str).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
     let mut site = bridge::site().unwrap_or_else(||Site::for_region(localisation::current()));
     let rd = args.first().is_some_and(|a| a.eq_ignore_ascii_case("RD"));

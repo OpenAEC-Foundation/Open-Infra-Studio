@@ -156,11 +156,10 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>, date: &str, 
 
 /// Writes the tables into `dir` (created); returns the files.
 pub fn write(dir: &Path, tables: &BTreeMap<&'static str, String>) -> Result<Vec<PathBuf>, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut out = Vec::new();
     for name in FILES {
         let path = dir.join(format!("{name}.csv"));
-        std::fs::write(&path, tables.get(name).map(String::as_str).unwrap_or("")).map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::output::write(&path, tables.get(name).map(String::as_str).unwrap_or(""))?;
         out.push(path);
     }
     Ok(out)

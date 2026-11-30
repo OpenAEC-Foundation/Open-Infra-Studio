@@ -1527,7 +1527,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     }
     let file = name.replace(' ', "_").to_lowercase();
     let csv_path = crate::bridge::beside_drawing(&format!("corridor_{file}.csv"));
-    let _ = std::fs::write(&csv_path, csv);
+    let _ = crate::output::write(&csv_path, csv);
     // The material list.
     let layer_name = |id: NlcsId| nlcs_layer(&ctx, id, Element::G).map(|s| s.name).unwrap_or_default();
     let mut mcsv = String::from(crate::lang::tr("Soort;Materiaal;NLCS-laag;Hoeveelheid;Eenheid\n", "Kind;Material;NLCS layer;Quantity;Unit\n"));
@@ -1550,7 +1550,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     }
     let mcsv_path = crate::bridge::beside_drawing(&format!("corridor_{file}_materialen.csv"));
     if !qty.layers.is_empty() || !qty.kerbs.is_empty() {
-        let _ = std::fs::write(&mcsv_path, mcsv);
+        let _ = crate::output::write(&mcsv_path, mcsv);
         super::api::note("materialen_csv", mcsv_path.to_string_lossy().into_owned());
     }
     super::api::note("corridor", format!("Corridor {name}"));

@@ -24,7 +24,7 @@ pub struct Args {
 }
 
 /// Split on whitespace, keeping "quoted parts" together.
-fn split(s: &str) -> Vec<String> {
+pub fn split(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;
@@ -250,14 +250,14 @@ pub fn result_dir() -> PathBuf {
 
 /// Write `<config>/api/<id>.json`: {"ok", "message", "data"}.
 pub fn write(id: &str, ok: bool, message: &str, data: Map<String, Value>) {
+    let body = serde_json::json!({ "ok": ok, "message": message, "data": Value::Object(data) });
     // A job of the run tool: the answer stays in memory for the status tool.
-    if id.starts_with(crate::agent::jobs::PREFIX) {
-        crate::agent::jobs::finish(id, serde_json::json!({ "ok": ok, "message": message, "data": Value::Object(data) }));
+    // Any other id is a script's, also one that looks like a job.
+    if crate::agent::jobs::finish(id, body.clone()) {
         return;
     }
     let dir = result_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let body = serde_json::json!({ "ok": ok, "message": message, "data": Value::Object(data) });
     let tmp = dir.join(format!(".{id}.tmp"));
     if std::fs::write(&tmp, serde_json::to_vec_pretty(&body).unwrap_or_default()).is_ok() {
         let _ = std::fs::rename(&tmp, dir.join(format!("{id}.json")));

@@ -139,13 +139,16 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
     image::load_from_memory(bytes).map(|i| i.to_rgba8()).map_err(|e| format!("afbeelding onleesbaar: {e}"))
 }
 
-fn save(img: &RgbaImage, path: &Path, jpeg: bool) -> Result<(), String> {
+/// An image as PNG or JPEG, written through `output` (beside the drawing).
+pub(crate) fn save(img: &RgbaImage, path: &Path, jpeg: bool) -> Result<(), String> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
     if jpeg {
-        image::DynamicImage::ImageRgba8(img.clone()).to_rgb8().save_with_format(path, ImageFormat::Jpeg)
+        image::DynamicImage::ImageRgba8(img.clone()).to_rgb8().write_to(&mut bytes, ImageFormat::Jpeg)
     } else {
-        img.save_with_format(path, ImageFormat::Png)
+        img.write_to(&mut bytes, ImageFormat::Png)
     }
-    .map_err(|e| format!("{}: {e}", path.display()))
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::output::write(path, bytes.into_inner())
 }
 
 fn slug(s: &str) -> String {
@@ -500,7 +503,7 @@ fn save_wms_mosaic(img: &RgbaImage, layer: &str, out_dir: &Path, jpeg: bool) -> 
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let ext = if jpeg { "jpg" } else { "png" };
     let path = out_dir.join(format!("{}_{stamp:x}.{ext}", slug(layer)));
-    let file = std::fs::File::create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = crate::output::create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut file = std::io::BufWriter::new(file);
     let result = if jpeg {
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 90).encode_image(img)

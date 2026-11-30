@@ -111,7 +111,13 @@ fn refusals() {
     // Inputs that would wait for clicks in the drawing.
     assert!(line("GIS_INFRA_PLACE", json!({"item": "x"})).unwrap_err().contains("one of at, path, connect"));
     assert!(line("CIV_POINT", json!({"points": []})).unwrap_err().contains("at least one point"));
+    assert!(line("CIV_FEATURE_LINE_POINT", json!({"line": "2F1"})).unwrap_err().contains("'at' is required"));
     assert!(line("CIV_CORRIDOR", json!({"sections": true, "sections_at": [1, 2]})).unwrap_err().contains("DWARSPROFIELEN"));
+    // A key that two arguments share goes by their names.
+    assert!(line("CIV_CORRIDOR", json!({"axis": "2F1", "DWARSPROFIELEN": [1, 2]})).unwrap_err().contains("unknown argument 'DWARSPROFIELEN'"));
+    // GIS_SITE: false says absolute, also for a location that was relative.
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "relative": false})).unwrap(), "GIS_SITE 4.5 52 ABSOLUUT");
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "relative": true})).unwrap(), "GIS_SITE 4.5 52 RELATIEF");
 }
 
 #[test]
@@ -184,6 +190,12 @@ fn run_and_status() {
     assert!(seen[0].starts_with("CIV_WATER_LEVEL PEIL=1.25 ID=job-"), "{seen:?}");
     // The answer stays in memory: no file for a job.
     assert!(!crate::civiel::api::result_dir().join(format!("{job}.json")).exists());
+    // A script's id that looks like a job's still gets its file.
+    let script = format!("job-script-{}", std::process::id());
+    crate::civiel::api::write(&script, true, "klaar", Map::new());
+    let file = crate::civiel::api::result_dir().join(format!("{script}.json"));
+    assert!(file.exists(), "{}", file.display());
+    let _ = std::fs::remove_file(file);
 
     // A command on a worker answers later.
     let mut later = String::new();

@@ -842,7 +842,7 @@ fn create_scan(dir: &Path, stem: &str, stamp: &str, taken: &[String], suffix: &m
             continue;
         }
         let path = dir.join(&name);
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        match crate::output::create_new(&path) {
             Ok(f) => return Ok((f, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("{}: {e}", path.display())),

@@ -59,8 +59,8 @@ anything runs, and quotes text so it stays one argument.
 
 `run` takes only the commands of the table. The table also knows which inputs
 would make a command wait for clicks in the drawing (`GIS_INFRA_PLACE` without
-`at`, `path` or `connect`, `CIV_POINT` without points) and refuses them, so
-every job gets an answer. A command that is not in the table still runs from
+`at`, `path` or `connect`, `CIV_POINT` without points, `CIV_FEATURE_LINE_POINT`
+without `at`) and refuses them, so every job gets an answer. A command that is not in the table still runs from
 the command line; add it to the table to make it available to agents.
 
 ## Managed mode
@@ -72,6 +72,12 @@ With `OPENAEC_BEHEERD=1` (the OpenAEC SuperCloud):
   a command can write beside the drawing;
 - every file argument must lie in the work folder `OPENAEC_MAP`, as a real path
   after symbolic links;
+- every export and report a command writes, at a given path or beside the
+  drawing, is written anchored to the work folder ([`src/output.rs`](../src/output.rs)):
+  each folder on the way is opened from the work folder without following a
+  link, and the file is written under a temporary name and then renamed over
+  the destination. A link made while the command runs cannot lead the write
+  outside, and an existing file is replaced, never written through;
 - a corridor assembly is named, never read from a file;
 - `CIV_KLIC3D` needs the path of an existing delivery in the work folder;
 - the plugins themselves still refuse a command on a drawing outside the work

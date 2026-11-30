@@ -225,3 +225,34 @@ fn saved_ribbon_buttons_keep_their_ids_and_run_english_commands() {
         assert_eq!(cmd, open_infra::commands::canonical(id), "{id}: ribbon must run its English command");
     }
 }
+
+#[test]
+fn a_tool_job_never_waits_for_clicks() {
+    let _one = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use ocs_plugin_api::host::codec::{Line, Vector3};
+    let (done, finished) = mpsc::channel();
+    let entity = EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(100.0, 0.0, 0.0)));
+    let drawing = Drawing { entity, pause: Arc::new(Mutex::new(None)), done, messages: Arc::new(Mutex::new(Vec::new())) };
+    let mut host = Host { tab: 103010, path: PathBuf::from("/werkmap/a.dwg"), drawing, interactive: None, errors: Vec::new() };
+    // From the ribbon, with one line selected, the command waits for clicks…
+    assert!(OpenInfraCiviel.dispatch(&mut host, "CIV_FEATURE_LINE_POINT"));
+    assert!(host.interactive.take().is_some(), "the ribbon command picks its points");
+    // …the run tool refuses that input before it reaches the command.
+    let err = OpenInfraCiviel.call_tool(&mut host, "run", r#"{"command":"CIV_FEATURE_LINE_POINT","args":{"line":"1"}}"#).unwrap_err();
+    assert!(err.contains("'at' is required"), "{err}");
+    assert!(host.interactive.is_none(), "a tool job started a click command");
+    // With a point it is a job that answers through the real dispatch.
+    let out: serde_json::Value = serde_json::from_str(&OpenInfraCiviel.call_tool(&mut host, "run", r#"{"command":"CIV_FEATURE_LINE_POINT","args":{"line":"1","at":[40,5]}}"#).unwrap()).unwrap();
+    assert!(host.interactive.is_none(), "a tool job started a click command");
+    let job = out["job"].as_str().unwrap_or_else(|| panic!("{out}")).to_string();
+    let _ = finished.recv_timeout(Duration::from_secs(10));
+    let mut state = serde_json::Value::Null;
+    for _ in 0..500 {
+        state = serde_json::from_str(&OpenInfraCiviel.call_tool(&mut host, "status", &serde_json::json!({"job": job}).to_string()).unwrap()).unwrap();
+        if state["state"] != "running" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(state["state"] == "done" || state["state"] == "failed", "{state}");
+}

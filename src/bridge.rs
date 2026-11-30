@@ -561,7 +561,9 @@ pub fn split_id(cmd: &str) -> (String, Option<String>) {
         if at_break {
             let word = &cmd[start..end];
             match word.split_once('=') {
-                Some((k, v)) if k.eq_ignore_ascii_case("ID") && !word.contains('"') => {
+                // `ID=x` or `ID="x"`; a quoted word (`"ID=x"`, `NAAM="ID=x"`)
+                // has another key and stays.
+                Some((k, v)) if k.eq_ignore_ascii_case("ID") => {
                     id = crate::civiel::api::Args::parse(&format!("ID={v}")).id();
                     // Drop the word and one separator before it.
                     if out.ends_with(char::is_whitespace) {
@@ -1883,6 +1885,8 @@ mod tests {
         assert_eq!(split_id("GIS_X ID=a B=1"), ("GIS_X B=1".to_string(), Some("a".to_string())));
         assert_eq!(split_id("GIS_X NAAM=\"ID=x\""), ("GIS_X NAAM=\"ID=x\"".to_string(), None));
         assert_eq!(split_id("GIS_X ID=../x"), ("GIS_X".to_string(), None));
+        assert_eq!(split_id("GIS_SERVICES LIMIET=1 ID=\"report-1\""), ("GIS_SERVICES LIMIET=1".to_string(), Some("report-1".to_string())));
+        assert_eq!(split_id("GIS_X \"ID=x\""), ("GIS_X \"ID=x\"".to_string(), None));
         assert_eq!(split_id("GIS_Q_BGT"), ("GIS_Q_BGT".to_string(), None));
     }
 

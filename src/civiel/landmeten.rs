@@ -322,7 +322,7 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>) -> R
     }
     let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("punten.csv"));
     let format = if opt.format == Format::Auto { Format::Penzd } else { opt.format };
-    std::fs::write(&path, write(&points, format)).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::output::write(&path, write(&points, format))?;
     super::api::note("punten", points.len());
     super::api::note("bestand", path.to_string_lossy().into_owned());
     Ok(format!("{} punten ({}) opgeslagen in {}.", points.len(), format.short(), path.display()))

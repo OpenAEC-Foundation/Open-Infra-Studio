@@ -3,9 +3,9 @@
 //! has an English name for agents and the command-line key it becomes
 //! (`axis` → `AS=`); [`super::command_line`] builds the command line from it.
 //!
-//! A command missing here still runs from the command line, and through the
-//! `run` tool with raw keys outside managed mode. Add a command here to make
-//! it findable and checked.
+//! The `run` tool runs only the commands here; a command missing here still
+//! runs from the command line. Add a command here to make it available to
+//! agents, checked.
 
 use serde_json::{json, Value};
 
@@ -58,6 +58,8 @@ pub enum Emit {
     Word,
     /// This word when the value is true.
     Flag(&'static str),
+    /// One word for true, another for false: `RELATIEF` or `ABSOLUUT`.
+    Switch(&'static str, &'static str),
 }
 
 pub struct Arg {
@@ -84,6 +86,9 @@ const fn w(name: &'static str, ty: Ty, doc: &'static str) -> Arg {
 }
 const fn f(name: &'static str, word: &'static str, doc: &'static str) -> Arg {
     Arg { name, emit: Emit::Flag(word), ty: Ty::Bool, doc, required: false, default: None }
+}
+const fn sw(name: &'static str, on: &'static str, off: &'static str, doc: &'static str) -> Arg {
+    Arg { name, emit: Emit::Switch(on, off), ty: Ty::Bool, doc, required: false, default: None }
 }
 const fn req(a: Arg) -> Arg {
     Arg { required: true, ..a }
@@ -396,16 +401,7 @@ const SETTLEMENT_ARGS: &[Arg] = &[
     SOIL_RADIUS,
 ];
 
-const FEATURE_LINE_EDIT: &[Arg] = &[
-    k("line", "KANTLIJN", Ty::Handle, "Handle of the feature line; empty: the selection"),
-    k("corner", "PUNT", Ty::Int, "Corner number, from 1"),
-    k("at", "BIJ", Ty::Point, "A point near the corner, or where to insert"),
-    k("z", "Z", Ty::Num, "Level (m)"),
-    k("dz", "DZ", Ty::Num, "Raise (+) or lower (−) all corners (m)"),
-    k("from_corner", "VAN", Ty::Int, "First corner of a grade"),
-    k("to_corner", "TOT", Ty::Int, "Last corner of a grade"),
-    k("grade_pct", "HELLING", Ty::Num, "Constant grade between the corners (%)"),
-];
+const FEATURE_LINE: Arg = k("line", "KANTLIJN", Ty::Handle, "Handle of the feature line; empty: the selection");
 
 const EXPORT_FILE: Arg = k("path", "BESTAND", Ty::Path, "Output file; empty: beside the drawing");
 
@@ -423,7 +419,7 @@ pub static COMMANDS: &[Cmd] = &[
             w("width", Ty::Num, "Width of the area (m), default 300"),
             w("height", Ty::Num, "Height of the area (m); needs width"),
             w("crs", Ty::Text, "Project CRS as EPSG:code (RD with rd=true)"),
-            f("relative", "RELATIEF", "The centre becomes 0,0 in the drawing (default: CRS coordinates)"),
+            sw("relative", "RELATIEF", "ABSOLUUT", "true: the centre becomes 0,0 in the drawing; false: CRS coordinates. Empty: a new location uses CRS coordinates, a location already set keeps its choice"),
             k("name", "NAAM", Ty::Text, "Name of the location (title block)"),
         ],
     },
@@ -535,7 +531,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "CIV_POINT", doc: "Place survey points; without z the ground height (TIN or AHN) is used.", args: &[req(w("points", Ty::Coords, "Points [[x, y(, z)], …]")), k("number", "NR", Ty::Text, "Point number"), k("code", "CODE", Ty::Text, "Point code")] },
     Cmd { name: "CIV_POINTS_EXPORT", doc: "Export the drawing's points (or the selection) to a point file.", args: &[k("path", "PAD", Ty::Path, "Output file"), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout")] },
     Cmd { name: "CIV_LANDXML", doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals).", args: &[req(w("path", Ty::Path, "LandXML file"))] },
-    Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects"), "ALLES=ja")] },
+    Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects, and with nothing selected everything"), "ALLES=ja")] },
     // Terrain.
     Cmd {
         name: "CIV_TIN",
@@ -601,10 +597,23 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "3D feature line (object data) from a line or points: heights from the ground (with grade breaks), from a start level and grades per segment (%), or fixed levels at corners ('2.5;;3' or '1:2.5;4:3').",
         args: &[LINE, POINTS, k("heights", "HOOGTE", Ty::Choice(&["MAAIVELD", "ONTWERP", "EIGEN"]), "Where the heights come from"), k("grade_breaks", "TUSSENPUNTEN", Ty::Bool, "Add grade breaks of the ground"), k("start_level", "START", Ty::Num, "Start level (m)"), k("grades_pct", "HELLING", Ty::Nums, "Grade per segment (%)"), k("levels", "PEILEN", Ty::Text, "Levels at corners, '2.5;;3' or '1:2.5;4:3'"), k("closed", "GESLOTEN", Ty::Bool, "Closed"), NAME],
     },
-    Cmd { name: "CIV_FEATURE_LINE_LEVEL", doc: "Set the level of one corner of a feature line (corner number, or the corner nearest at).", args: FEATURE_LINE_EDIT },
-    Cmd { name: "CIV_FEATURE_LINE_RAISE", doc: "Raise or lower a whole feature line by dz.", args: FEATURE_LINE_EDIT },
-    Cmd { name: "CIV_FEATURE_LINE_POINT", doc: "Insert a height point in a feature line at a point.", args: FEATURE_LINE_EDIT },
-    Cmd { name: "CIV_FEATURE_LINE_GRADE", doc: "A constant grade between two corners of a feature line.", args: FEATURE_LINE_EDIT },
+    Cmd {
+        name: "CIV_FEATURE_LINE_LEVEL",
+        doc: "Set the level of one corner of a feature line (corner number, or the corner nearest at).",
+        args: &[FEATURE_LINE, k("corner", "PUNT", Ty::Int, "Corner number, from 1"), k("at", "BIJ", Ty::Point, "A point near the corner"), req(k("z", "Z", Ty::Num, "Level (m)"))],
+    },
+    Cmd { name: "CIV_FEATURE_LINE_RAISE", doc: "Raise or lower a whole feature line by dz.", args: &[FEATURE_LINE, req(k("dz", "DZ", Ty::Num, "Raise (+) or lower (−) all corners (m)"))] },
+    // Without at the command waits for clicks on the line.
+    Cmd {
+        name: "CIV_FEATURE_LINE_POINT",
+        doc: "Insert a height point in a feature line at a point.",
+        args: &[FEATURE_LINE, req(k("at", "BIJ", Ty::Point, "Where to insert the height point")), k("z", "Z", Ty::Num, "Level (m); empty: from the line")],
+    },
+    Cmd {
+        name: "CIV_FEATURE_LINE_GRADE",
+        doc: "A constant grade between two corners of a feature line.",
+        args: &[FEATURE_LINE, req(k("from_corner", "VAN", Ty::Int, "First corner of the grade")), req(k("to_corner", "TOT", Ty::Int, "Last corner of the grade")), k("grade_pct", "HELLING", Ty::Num, "Constant grade between the corners (%); empty: straight between their levels")],
+    },
     Cmd {
         name: "CIV_PLATEAU",
         doc: "Building plot plateau from a closed line or points at a level, optionally with a fall (% towards N/NE/E/…/NW or degrees), sloping to the existing ground with separate cut and fill slopes (1:n); joins the combined design surface (N).",

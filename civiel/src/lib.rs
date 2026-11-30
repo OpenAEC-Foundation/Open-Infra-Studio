@@ -335,13 +335,22 @@ impl CadModule for CivielModule {
 /// Run an engine function on a worker (the callback runs inside the host's
 /// input handling; network and big drawings take longer than its timeout).
 fn job(host: &mut dyn HostApi, label: &str, id: Option<String>, f: impl FnOnce(&dyn Fn(String)) -> Result<String, String> + Send + 'static) {
-    let Some(target) = bridge::target() else { return };
+    // Every command with an ID answers, also when it cannot start or panics:
+    // a job of the run tool would otherwise stay running.
+    let Some(target) = bridge::target() else {
+        if let Some(id) = id {
+            api::write(&id, false, &format!("{label}: {}", tr("geen tekening actief", "no active drawing")), Default::default());
+        }
+        return;
+    };
     let site = bridge::site();
     host.push_info(&format!("[Open Infra] {label} …"));
     let label = label.to_string();
     std::thread::spawn(move || bridge::with_command_context(target, site, None, || {
         let _ = api::take();
-        let r = f(&|_| {});
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&|_| {}))).unwrap_or_else(|p| {
+            Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
+        });
         let data = api::take();
         match &r {
             Ok(m) => bridge::info(m),

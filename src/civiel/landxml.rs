@@ -623,7 +623,7 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
     let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("landxml.xml"));
     progress(tr("LandXML schrijven…", "Writing LandXML…").into());
     let text = write(&m, &Stamp::now());
-    std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::output::write(&path, &text)?;
     use serde_json::json;
     use super::api::note as api;
     api("bestand", path.to_string_lossy().into_owned());

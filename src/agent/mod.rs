@@ -260,11 +260,12 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
             }
             continue;
         };
-        if let Emit::Flag(word) = a.emit {
-            match value.as_bool() {
-                Some(true) => out.push(word.to_string()),
-                Some(false) => {}
-                None => return Err(format!("{}: {}: true or false", cmd.name, a.name)),
+        if let Emit::Flag(_) | Emit::Switch(..) = a.emit {
+            match (value.as_bool(), a.emit) {
+                (Some(true), Emit::Flag(on) | Emit::Switch(on, _)) => out.push(on.to_string()),
+                (Some(false), Emit::Switch(_, off)) => out.push(off.to_string()),
+                (Some(false), _) => {}
+                _ => return Err(format!("{}: {}: true or false", cmd.name, a.name)),
             }
             continue;
         }
@@ -300,15 +301,24 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
                     Text::Pairs(_) => return Err(format!("{}: {}: not a single value", cmd.name, a.name)),
                 }
             }
-            Emit::Flag(_) => unreachable!("handled above"),
+            Emit::Flag(_) | Emit::Switch(..) => unreachable!("handled above"),
         }
     }
     Ok(out.join(" "))
 }
 
-/// The argument a client names: by its name, or by its command-line key.
+/// The argument a client names: by its name, or by its command-line key
+/// when only one argument has that key (`DWARSPROFIELEN` is both `sections`
+/// and `sections_at`: those go by name).
 fn arg<'a>(cmd: &'a Cmd, name: &str) -> Option<&'a Arg> {
-    cmd.args.iter().find(|a| a.name == name).or_else(|| cmd.args.iter().find(|a| matches!(a.emit, Emit::Key(k) if k.eq_ignore_ascii_case(name))))
+    if let Some(a) = cmd.args.iter().find(|a| a.name == name) {
+        return Some(a);
+    }
+    let mut by_key = cmd.args.iter().filter(|a| matches!(a.emit, Emit::Key(k) if k.eq_ignore_ascii_case(name)));
+    match (by_key.next(), by_key.next()) {
+        (Some(a), None) => Some(a),
+        _ => None,
+    }
 }
 
 /// The text of one argument value.
@@ -378,6 +388,11 @@ impl Mode {
         self.root.is_some()
     }
 
+    /// The work folder in managed mode.
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
     /// Managed mode: the work folder holds no symbolic link and no file with
     /// several hard links. Checked before every command, also one without a
     /// file argument: a command can write beside the drawing.
@@ -410,7 +425,7 @@ impl Mode {
 
 /// The real path of a file that may not exist yet: the longest existing
 /// part resolved, the rest appended; `None` when the rest climbs (`..`).
-fn real_path(p: &Path) -> Option<PathBuf> {
+pub(crate) fn real_path(p: &Path) -> Option<PathBuf> {
     let mut tail = Vec::new();
     let mut head = p.to_path_buf();
     loop {
@@ -467,8 +482,7 @@ pub mod jobs {
 
     /// Jobs kept; older ones are forgotten.
     pub const KEEP: usize = 64;
-    /// Every job id starts with this; `civiel::api::write` keeps such an
-    /// answer here and never writes it to a file.
+    /// Every job id starts with this.
     pub const PREFIX: &str = "job-";
 
     struct Job {
@@ -497,11 +511,22 @@ pub mod jobs {
         Ok(id)
     }
 
-    /// Keep a command's answer.
-    pub fn finish(id: &str, answer: Value) {
-        if let Some(j) = JOBS.lock().unwrap().iter_mut().find(|j| j.id == id) {
-            j.answer = Some(answer);
+    /// Keep a command's answer when `id` is a job of the run tool; `false`
+    /// for any other id, such as a script's, whose answer goes to its file.
+    /// A running job is never forgotten, so a job's answer always lands here.
+    pub fn finish(id: &str, answer: Value) -> bool {
+        match JOBS.lock().unwrap().iter_mut().find(|j| j.id == id) {
+            Some(j) => {
+                j.answer = Some(answer);
+                true
+            }
+            None => false,
         }
+    }
+
+    /// Whether `id` is a job of the run tool.
+    pub fn known(id: &str) -> bool {
+        JOBS.lock().unwrap().iter().any(|j| j.id == id)
     }
 
     fn view(j: &Job) -> Value {
