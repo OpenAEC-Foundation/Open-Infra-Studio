@@ -385,10 +385,10 @@ mod ahn_parts_tests {
     fn a_retry_after_a_partial_import_repeats_only_the_failed_part() {
         let mut page = AhnPage { contours: true, spots: false, cloud: true, ..AhnPage::default() };
         let mut runs: Vec<AhnPart> = Vec::new();
-        let mut run = |part: AhnPart| -> Result<String, String> {
+        let mut run = |part: AhnPart| -> Result<String, ImportError> {
             runs.push(part);
             match part {
-                AhnPart::Cloud => Err("pad geblokkeerd".into()),
+                AhnPart::Cloud => Err(ImportError::from("pad geblokkeerd".to_string())),
                 _ => Ok(format!("{part:?} klaar")),
             }
         };
@@ -411,7 +411,7 @@ mod ahn_parts_tests {
     fn every_part_runs_on_its_own_and_a_full_success_keeps_the_ticks() {
         let mut page = AhnPage { contours: true, spots: true, cloud: true, ..AhnPage::default() };
         // The first part failing does not keep the others from running.
-        let out = run_ahn_parts(&ahn_parts(&page), &mut |part| if part == AhnPart::Contours { Err("geen hoogtes".into()) } else { Ok("klaar".into()) });
+        let out = run_ahn_parts(&ahn_parts(&page), &mut |part| if part == AhnPart::Contours { Err(ImportError::from("geen hoogtes".to_string())) } else { Ok("klaar".into()) });
         assert_eq!(out.iter().map(|o| o.0).collect::<Vec<_>>(), [AhnPart::Contours, AhnPart::Spots, AhnPart::Cloud]);
         let (ok, _) = settle_ahn(&mut page, &out);
         assert!(!ok);
@@ -423,9 +423,62 @@ mod ahn_parts_tests {
         assert!(page.contours && page.spots);
         // All failed: nothing to untick.
         let mut page = AhnPage { contours: true, spots: false, cloud: true, ..AhnPage::default() };
-        let out = run_ahn_parts(&ahn_parts(&page), &mut |_| Err("netwerk".into()));
+        let out = run_ahn_parts(&ahn_parts(&page), &mut |_| Err(ImportError::from("netwerk".to_string())));
         assert!(!settle_ahn(&mut page, &out).0);
         assert!(page.contours && page.cloud);
+    }
+
+    #[test]
+    fn a_failed_part_that_left_output_is_not_offered_for_a_retry() {
+        // Contours placed; the cloud failed after it was attached (locked,
+        // could not be corrected or removed): clicking again would attach a
+        // second cloud.
+        let mut page = AhnPage { contours: true, spots: false, cloud: true, ..AhnPage::default() };
+        let out = vec![
+            (AhnPart::Contours, Ok("45 hoogtelijnen".to_string())),
+            (AhnPart::Cloud, Err(ImportError { message: "vergrendeld".into(), left_output: true })),
+        ];
+        let (ok, msg) = settle_ahn(&mut page, &out);
+        assert!(!ok);
+        assert!(!page.contours && !page.cloud, "nothing is left to retry by clicking again");
+        assert!(msg.contains("vergrendeld"), "{msg}");
+        assert!(!msg.contains(&tr_format!("Klik opnieuw op OK en importeren om alleen {} te importeren.", "Click OK and import again to import only {}.", AhnPart::Cloud.object())), "{msg}");
+        assert!(msg.contains(tr("ruim dat eerst op", "clean that up first")), "{msg}");
+        // Next to it, a part that failed without output is still offered.
+        let mut page = AhnPage { contours: true, spots: true, cloud: true, ..AhnPage::default() };
+        let out = vec![
+            (AhnPart::Contours, Ok("45 hoogtelijnen".to_string())),
+            (AhnPart::Spots, Err(ImportError::from("geen hoogtes".to_string()))),
+            (AhnPart::Cloud, Err(ImportError { message: "vergrendeld".into(), left_output: true })),
+        ];
+        let (_, msg) = settle_ahn(&mut page, &out);
+        assert!(!page.contours && page.spots && !page.cloud);
+        assert!(msg.contains(&tr_format!("Klik opnieuw op OK en importeren om alleen {} te importeren.", "Click OK and import again to import only {}.", AhnPart::Spots.object())), "{msg}");
+    }
+
+    #[test]
+    fn a_failed_cloud_count_does_not_block_the_elevation_parts() {
+        let failed: Result<pointcloud::AhnIndex, String> = Err("het gebied raakt 25 AHN-tegels".into());
+        // Contours and cloud: the import runs; the cloud reports the count.
+        assert_eq!(ahn_import_wait(&[AhnPart::Contours, AhnPart::Cloud], Some(&failed)), None);
+        // The cloud alone has nothing to run.
+        assert!(ahn_import_wait(&[AhnPart::Cloud], Some(&failed)).is_some());
+        // While counting, the import waits (the warning is not known yet).
+        assert!(ahn_import_wait(&[AhnPart::Contours, AhnPart::Cloud], None).is_some());
+        // Without the cloud the count does not matter.
+        assert_eq!(ahn_import_wait(&[AhnPart::Contours], None), None);
+        // The cloud part reports the count error as its own outcome and
+        // does not start the import.
+        let mut started = false;
+        let r = cloud_part(Some(&failed), || {
+            started = true;
+            Ok(String::new())
+        });
+        assert!(!started);
+        let e = r.unwrap_err();
+        assert!(e.message.contains("25 AHN-tegels") && !e.left_output, "{}", e.message);
+        let read = Ok(pointcloud::AhnIndex { tiles: Vec::new(), missing: 0 });
+        assert_eq!(cloud_part(Some(&read), || Ok("geplaatst".into())).unwrap(), "geplaatst");
     }
 }
 
@@ -481,17 +534,18 @@ mod cloud_choice_tests {
         assert_eq!(cloud_area(&request(&s, |o| o.spacing = 0.5)), area);
         assert_ne!(cloud_area(&request(&s, |o| o.edition = Edition::Ahn4)), area);
         let tiles = pointcloud::AhnIndex { tiles: vec![pointcloud::TileLevels { copc_spacing: 8.0, per_level: vec![10] }], missing: 0 };
+        let cloud = [AhnPart::Cloud];
         // Still counting: wait.
-        assert!(cloud_import_wait(cloud_count(None, &area)).is_some());
+        assert!(ahn_import_wait(&cloud, cloud_count(None, &area)).is_some());
         // A count of another place: wait for this one.
         let elsewhere = (cloud_area(&request(&Site { width: 640.0, ..s.clone() }, |_| {})), Ok(tiles.clone()));
-        assert!(cloud_import_wait(cloud_count(Some(&elsewhere), &area)).is_some());
-        // A failed count holds the import until it is read again.
+        assert!(ahn_import_wait(&cloud, cloud_count(Some(&elsewhere), &area)).is_some());
+        // A failed count holds a cloud-only import until it is read again.
         let failed = (area.clone(), Err("netwerk".to_string()));
-        assert!(cloud_import_wait(cloud_count(Some(&failed), &area)).is_some());
+        assert!(ahn_import_wait(&cloud, cloud_count(Some(&failed), &area)).is_some());
         // The count of this selection: go.
         let read = (area.clone(), Ok(tiles));
-        assert_eq!(cloud_import_wait(cloud_count(Some(&read), &area)), None);
+        assert_eq!(ahn_import_wait(&cloud, cloud_count(Some(&read), &area)), None);
     }
 }
 

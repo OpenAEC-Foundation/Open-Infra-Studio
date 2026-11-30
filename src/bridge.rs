@@ -1937,6 +1937,7 @@ mod tests {
                         let refused = self.locked && handle == Handle::new(0xE13);
                         if !refused {
                             self.removed.lock().unwrap().push(handle);
+                            self.clouds.lock().unwrap().retain(|c| c.common().handle != handle);
                         }
                         PluginResponse::Bool(!refused)
                     }
@@ -1971,18 +1972,23 @@ mod tests {
         assert!(host.removed.lock().unwrap().iter().all(|h| *h == Handle::new(0xF00)));
         drop(updated);
 
+        // A refused cloud is removed again: the drawing holds nothing of it.
         let (host, result) = run(true, false);
-        assert!(!result.unwrap_err().contains("POINTCLOUDLOCK"));
+        let error = result.unwrap_err();
+        assert!(!error.message.contains("POINTCLOUDLOCK") && !error.left_output);
         assert!(host.removed.lock().unwrap().contains(&Handle::new(0xE13)));
 
-        // A locked cloud stays; the message says so and what to do.
+        // A locked cloud stays; the message says so and what to do, and
+        // the error says the drawing now holds it.
         let (host, result) = run(true, true);
-        assert!(result.unwrap_err().contains("POINTCLOUDLOCK 1"));
+        let error = result.unwrap_err();
+        assert!(error.message.contains("POINTCLOUDLOCK 1") && error.left_output);
         assert!(!host.removed.lock().unwrap().contains(&Handle::new(0xE13)));
 
         let refused = Target { sender: Arc::new(Host::default()), tab_id: 158, unit_factor: 1.0, doc_path: None };
         let quoted = with_command_context(refused, None, None, || attach_imported_cloud("/home/x/a\"b.rcs", "GIS-X"));
-        assert!(quoted.unwrap_err().contains("POINTCLOUDATTACH"));
+        let error = quoted.unwrap_err();
+        assert!(error.message.contains("POINTCLOUDATTACH") && !error.left_output);
     }
 
     /// The rename of a layer from before #160 passes when there is nothing
