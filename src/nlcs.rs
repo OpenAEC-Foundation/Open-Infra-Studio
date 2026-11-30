@@ -107,9 +107,12 @@ pub fn parse_layer(name: &str) -> Result<LayerName, String> {
 /// Read by field position, so names NLCS does not know count too, but only
 /// when the first field is shaped like a status (one capital letter): an
 /// imported GIS layer such as `GIS-ROADS-AL-2025` is design, not a sheet.
-/// A boundary in the ZZ main group (GRENS, GRENS_WERK: the KLIC excavation
-/// boundary and precaution areas, `B-OI-ZZ-GRENS_WERK-G`) is measured work,
-/// not a sheet graphic.
+/// Two kinds of ZZ object are measured work, not sheet graphics: a boundary
+/// (GRENS, GRENS_WERK: the KLIC excavation boundary and precaution areas,
+/// `B-OI-ZZ-GRENS_WERK-G`), and a detail area that belongs to a discipline
+/// (the KLIC extra detailinfo outline, `B-OI-ZZ-DETAIL1-G`). Under XX a
+/// DETAIL line is a plain sheet line weight. Their text, dimensions and
+/// leaders (the attachment's name at a detail) stay annotation.
 pub fn is_sheet_layer(name: &str) -> bool {
     let parts: Vec<&str> = name.split('-').collect();
     let status = parts[0].len() == 1 && parts[0].bytes().all(|b| b.is_ascii_uppercase());
@@ -118,7 +121,9 @@ pub fn is_sheet_layer(name: &str) -> bool {
     }
     let (discipline, group, object) = (parts[1], parts[2], parts[3]);
     let boundary = object == "GRENS" || object.starts_with("GRENS_");
-    matches!(discipline, "AL" | "ZZ") || group == "AL" || (group == "ZZ" && !boundary)
+    let detail_area = object.starts_with("DETAIL") && discipline != "XX";
+    let label = parts.len() >= 5 && ANNOTATION_ELEMENTS.contains(&parts[parts.len() - 1]);
+    matches!(discipline, "AL" | "ZZ") || group == "AL" || (group == "ZZ" && (!(boundary || detail_area) || label))
 }
 
 /// Element codes for annotation, allowed on every object: text, dimensions,
@@ -676,8 +681,13 @@ mod tests {
         // when the name happens to hold AL or ZZ as a field.
         let gis = crate::emit::layer_name("GIS", "roads-al-2025");
         assert_eq!(gis, "GIS-ROADS-AL-2025");
-        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X", "B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-G", "B-OI-ZZ-GRENS-A", "B-OI-ZZ-GRENS"] {
+        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X", "B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-G", "B-OI-ZZ-GRENS-A", "B-OI-ZZ-GRENS", "B-OI-ZZ-DETAIL1-G", "B-OI-ZZ-DETAIL1"] {
             assert!(!is_sheet_layer(name), "{name}");
+        }
+        // The attachment's name at a KLIC detail is a label, and a DETAIL
+        // line without a discipline is a sheet line weight.
+        for name in ["B-OI-ZZ-DETAIL1-T", "B-OI-ZZ-GRENS-T", "B-XX-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL3-G"] {
+            assert!(is_sheet_layer(name), "{name}");
         }
     }
 }

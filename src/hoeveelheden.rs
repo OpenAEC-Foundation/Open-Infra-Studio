@@ -600,6 +600,27 @@ mod tests {
         assert_eq!(objects, ["GRENS", "GRENS_WERK"]);
     }
 
+    /// A closed KLIC detail outline is measured (perimeter and area), also
+    /// when it is the only selected entity, and stays in the CSV and the
+    /// per-object totals.
+    #[test]
+    fn klic_detail_area_is_a_quantity() {
+        let mut doc = CadDocument::new();
+        let mut outline = square(0.0);
+        outline.common_mut().layer = "B-OI-ZZ-DETAIL1-G".into();
+        let detail = doc.add_entity(outline).unwrap();
+        let _ = doc.add_entity(line((0.0, 20.0), (10.0, 20.0), "B-XX-ZZ-NAP-G"));
+        let only = HashSet::from([detail]);
+        for q in [compute(&doc, 1.0, None), compute(&doc, 1.0, Some(&only))] {
+            let row = q.rows.iter().find(|r| r.layer == "B-OI-ZZ-DETAIL1-G").expect("the detail outline");
+            assert!(!row.annotation());
+            assert!((row.length - 40.0).abs() < 1e-9 && (row.area - 100.0).abs() < 1e-9, "{} {}", row.length, row.area);
+            let table = csv(&q);
+            assert_eq!(table.lines().count(), 2, "the header and the detail: {table}");
+            assert_eq!(per_object(&q).into_iter().map(|r| r.object).collect::<Vec<_>>(), ["DETAIL1"]);
+        }
+    }
+
     fn line(a: (f64, f64), b: (f64, f64), layer: &str) -> EntityType {
         let mut l = ocs_plugin_api::host::codec::Line::from_points(Vector3::new(a.0, a.1, 0.0), Vector3::new(b.0, b.1, 0.0));
         l.common.layer = layer.into();
