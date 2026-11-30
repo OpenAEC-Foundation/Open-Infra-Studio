@@ -571,7 +571,9 @@ The test set ([`tests/`](tests/README.md)) covers 16 locations: Dutch cities, a 
 
 It also lists the host issues still open in Open CAD Studio.
 
-`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.48 release tag. For a newer Open CAD Studio, move the `rev` to that release's tag; `scripts/check_host_api.py` checks this against the latest release.
+`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.48 release tag. `scripts/check_host_api.py` checks this against the latest release.
+
+A new Open CAD Studio release needs no one to notice it. Every hour the `host-pin` workflow looks for one and opens a pull request, made with `scripts/pin_host.py`. That pull request moves the pin, `Cargo.lock`, `api_version` and the wire-schema hash, sets the next version and adds release notes. If the plugins fail to build or test against the new host, it opens as a draft that shows the failure. When a new version reaches `main` (from this pull request or a release pull request), `release-tag.yml` tags it and starts the release. Without the repository secret `HOST_PIN_TOKEN`, the workflow pushes the branch and opens an issue instead of the pull request.
 
 For development against a local Open CAD Studio checkout, add a `.cargo/config.toml` (not committed):
 

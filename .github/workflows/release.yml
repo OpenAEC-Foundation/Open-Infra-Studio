@@ -4,9 +4,13 @@ name: release
 # organisation's credentials and attach them plus plugin.toml to a GitHub
 # Release on a v* tag whose commit is already in main. Open CAD Studio's
 # Plugin Manager picks the asset for the user's platform and installs it.
+# release-tag.yml creates the tag when a new version reaches main and starts
+# this workflow on it by dispatch, since its tag push starts nothing. A
+# dispatch on anything but a v* tag does nothing.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,7 +23,7 @@ env:
 
 jobs:
   source:
-    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     outputs:
       commit: ${{ steps.source.outputs.commit }}

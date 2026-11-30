@@ -1,6 +1,9 @@
 # Ondertekening van releases
 
 De releaseworkflow start alleen voor een nieuwe `v*`-tag.
+Die tag pusht iemand met de hand, of `release-tag.yml` maakt hem zodra een nieuwe versie op `main` staat.
+In dat tweede geval start `release-tag.yml` de releaseworkflow op die tag met `workflow_dispatch`.
+Een dispatch op iets anders dan een `v*`-tag doet niets.
 Een eerste taak controleert of de commit al in `main` zit.
 Alle platformtaken bouwen daarna dezelfde gecontroleerde commit.
 De platformtaken behouden de bestaande ondertekening en controles.
