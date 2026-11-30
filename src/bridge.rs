@@ -3832,6 +3832,8 @@ mod layer_group_tests {
             }
             add_imported_entities("LandXML terrein.xml", "LandXML", vec![on(POINTS), on(SURFACE)]).unwrap();
             assert_eq!(groups(drawing), [("LandXML".to_string(), vec![POINTS.to_string(), SURFACE.to_string()])]);
+            // The import locked its layers; the user opens this one for the design.
+            change_layer_lock(SURFACE, false).unwrap();
             add_entities_handles("Corridor", vec![on(SURFACE)]).unwrap();
             assert_eq!(groups(drawing), [("LandXML".to_string(), vec![POINTS.to_string()])]);
             // A design appended through the import writer (a junction) too.

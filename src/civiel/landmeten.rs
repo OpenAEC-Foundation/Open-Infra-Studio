@@ -1152,7 +1152,7 @@ mod tests {
                 import_coded(&file, &super::super::CivielOptions::default(), Some(CodeOptions { table: None })).unwrap();
             });
             let _ = std::fs::remove_file(&file);
-            let group = "Landmeten B-XX-OG-HOOGTEPUNT-S B-XX-OG-HOOGTEPUNT-T B-XX-GR-BOOM-S B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G";
+            let group = "Landmeten B-XX-GR-BOOM-S B-XX-OG-HOOGTEPUNT-S B-XX-OG-HOOGTEPUNT-T B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G";
             assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", "record", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}"), "end"]);
         });
     }
