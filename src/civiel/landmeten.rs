@@ -873,7 +873,7 @@ pub fn symbol_shapes(name: &str) -> Vec<SymbolShape> {
 
 /// The block of a symbol, defined once per drawing (layer 0, ByBlock, in
 /// paper millimetres: inserts scale it to the drawing scale).
-fn ensure_symbol(name: &str) -> Result<String, String> {
+pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, Color, LineWeight, LwPolyline, Vector2, Vector3};
     use ocs_plugin_api::host::TableOperation;
     use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};

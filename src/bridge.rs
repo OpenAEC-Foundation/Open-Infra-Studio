@@ -585,19 +585,40 @@ pub fn ensure_nlcs_layer(spec: &crate::nlcs::LayerSpec) {
             s.nlcs_layers.push((tab, spec.clone()));
         }
     }
+    ensure_styled_layer(spec);
+}
+
+/// Create a layer with the colour, lineweight and linetype of `spec`, which
+/// need not be an NLCS layer (`object_id` 0): an NLCS linetype is defined
+/// when the drawing lacks it, another name is used as the drawing has it,
+/// and a linetype the drawing cannot give leaves the layer Continuous.
+pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) {
     // Undo can remove a layer or linetype while the plugin stays loaded.
-    let linetype = ensure_linetype(&spec.linetype);
+    let linetype = ensure_linetype(&spec.linetype)
+        .or_else(|| (!spec.linetype.is_empty() && !spec.linetype.eq_ignore_ascii_case("CONTINUOUS")).then(|| spec.linetype.clone()));
     let config = |linetype: Option<String>| LayerConfig {
         name: spec.name.clone(),
         color: Some(nlcs_color(spec)),
         linetype,
         lineweight: spec.lineweight.map(LineWeight::from_value),
-        description: Some(format!("NLCS object {}", spec.object_id)),
+        description: (spec.object_id != 0).then(|| format!("NLCS object {}", spec.object_id)),
         ..Default::default()
     };
     let made = matches!(request(PluginRequest::AddLayer(config(linetype.clone()))), Ok(PluginResponse::OptHandle(Some(_))));
     if !made && linetype.is_some() {
         let _ = request(PluginRequest::AddLayer(config(None)));
+    }
+}
+
+/// Whether the active drawing defines block `name`. Asked as an empty
+/// change, which the host refuses without changing anything, but only
+/// after it found the block.
+pub fn block_exists(name: &str) -> bool {
+    let op = TableOperation::BlockModify { name: name.to_string(), description: None, explodable: None, scale_uniformly: None };
+    match request(PluginRequest::TableOperation { operation: op }) {
+        Ok(PluginResponse::TableResult(Err(e))) => !e.contains("does not exist"),
+        Ok(PluginResponse::TableResult(Ok(_))) => true,
+        _ => false,
     }
 }
 

@@ -1,6 +1,6 @@
 // Kleine testhost voor de echte bestandsimport en de importpagina.
 use std::sync::Mutex;
-use ocs_plugin_api::host::{codec::{EntityType, Handle}, PluginRequestError, PluginRequestSender, TableOperation};
+use ocs_plugin_api::host::{codec::{EntityType, Handle}, LayerConfig, PluginRequestError, PluginRequestSender, TableOperation};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
 #[derive(Default)]
@@ -8,6 +8,10 @@ pub struct Drawing {
     pub entities: Mutex<Vec<EntityType>>,
     pub undo: Mutex<Vec<String>>,
     pub layers: Mutex<Vec<String>>,
+    /// The layers as asked for, with their style.
+    pub layer_configs: Mutex<Vec<LayerConfig>>,
+    /// Blocks the drawing defines.
+    pub blocks: Mutex<Vec<String>>,
     pub unexpected: Mutex<Vec<String>>,
 }
 
@@ -15,8 +19,12 @@ impl PluginRequestSender for Drawing {
     fn request(&self, request: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
         Ok(match request {
             PluginRequest::AddLayer(layer) => {
-                self.layers.lock().unwrap().push(layer.name);
+                self.layers.lock().unwrap().push(layer.name.clone());
+                self.layer_configs.lock().unwrap().push(layer);
                 PluginResponse::OptHandle(Some(Handle::from(1000u64)))
+            }
+            PluginRequest::TableOperation { operation: TableOperation::BlockModify { name, description: None, explodable: None, scale_uniformly: None } } => {
+                PluginResponse::TableResult(Err(if self.blocks.lock().unwrap().contains(&name) { "no block properties to change".into() } else { format!("block {name:?} does not exist") }))
             }
             PluginRequest::TableOperation { operation: TableOperation::LinetypeCreate { .. } } => PluginResponse::TableResult(Ok(Handle::from(1001u64))),
             PluginRequest::PushUndo { label } | PluginRequest::BeginUndoGroup { label } => {

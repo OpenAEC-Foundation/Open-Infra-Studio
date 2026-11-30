@@ -10,6 +10,8 @@ use serde_json::{Map, Value};
 use crate::lang::tr;
 
 use super::crs::XY;
+
+type P3 = [f64; 3];
 use super::vector::{self, Feature};
 
 /// What a file held.
@@ -19,7 +21,7 @@ pub struct FileData {
     pub features: Vec<Feature>,
     /// The CRS the file declares (`EPSG:xxxx`), if it does.
     pub crs: Option<String>,
-    /// Layers in a GeoPackage (the one read is the first, or the asked one).
+    /// Layers in a GeoPackage (all are read, unless one is asked for).
     pub layers: Vec<String>,
     /// Read diagnostics, kept separate from object attributes.
     pub warnings: Vec<String>,
@@ -48,7 +50,7 @@ impl FileData {
 
     /// Attribute names, in first-seen order.
     pub fn fields(&self) -> Vec<String> {
-        vector::property_names(&self.features).into_iter().filter(|k| !k.starts_with("__imro_")).collect()
+        vector::property_names(&self.features).into_iter().filter(|k| !k.starts_with("__imro_") && k != GPKG_TABLE).collect()
     }
 }
 
@@ -252,9 +254,9 @@ impl Wkb<'_> {
         Some(if le { f64::from_le_bytes(s) } else { f64::from_be_bytes(s) })
     }
 
-    /// One geometry into `f`. ISO (1001, 2001, 3001) and EWKB-style flag
-    /// dimensions are both read; Z and M are skipped.
-    fn geometry(&mut self, f: &mut Feature) -> Result<Option<u32>, GpkgGeometryError> {
+    /// One geometry into `out`. ISO (1001, 2001, 3001) and EWKB-style flag
+    /// dimensions are both read; Z is kept (0 without it), M is skipped.
+    fn geometry(&mut self, out: &mut Shapes) -> Result<Option<u32>, GpkgGeometryError> {
         use GpkgGeometryError::{Corrupt, Unsupported};
         // WKB stores children immediately after each collection header. A
         // count of pending geometries consumes that preorder stream without
@@ -265,36 +267,38 @@ impl Wkb<'_> {
             pending -= 1;
             let le = match self.u8().ok_or(Corrupt)? { 0 => false, 1 => true, _ => return Err(Corrupt) };
             let raw = self.u32(le).ok_or(Corrupt)?;
-            let (base, dims) = match raw {
-                r if r & 0x8000_0000 != 0 || r & 0x4000_0000 != 0 => (r & 0xFFFF, 2 + (r & 0x8000_0000 != 0) as usize + (r & 0x4000_0000 != 0) as usize),
-                r if r >= 3000 => (r - 3000, 4),
-                r if r >= 2000 => (r - 2000, 3),
-                r if r >= 1000 => (r - 1000, 3),
-                r => (r, 2),
+            let (base, dims, has_z) = match raw {
+                r if r & 0x8000_0000 != 0 || r & 0x4000_0000 != 0 => (r & 0xFFFF, 2 + (r & 0x8000_0000 != 0) as usize + (r & 0x4000_0000 != 0) as usize, r & 0x8000_0000 != 0),
+                r if r >= 3000 => (r - 3000, 4, true),
+                r if r >= 2000 => (r - 2000, 3, false),
+                r if r >= 1000 => (r - 1000, 3, true),
+                r => (r, 2, false),
             };
-            let point = |w: &mut Self| -> Option<XY> {
+            let point = |w: &mut Self| -> Option<P3> {
                 let x = w.f64(le)?;
                 let y = w.f64(le)?;
-                for _ in 2..dims { w.f64(le)?; }
-                Some([x, y])
+                let z = if has_z { w.f64(le)? } else { 0.0 };
+                for _ in 2 + has_z as usize..dims { w.f64(le)?; }
+                Some([x, y, if z.is_finite() { z } else { 0.0 }])
             };
-            let line = |w: &mut Self| -> Option<Vec<XY>> {
+            let line = |w: &mut Self| -> Option<Vec<P3>> {
                 let n = w.u32(le)? as usize;
                 if n.checked_mul(dims * 8)? > w.b.len().saturating_sub(w.i) { return None; }
-                let points: Vec<XY> = (0..n).map(|_| point(w)).collect::<Option<_>>()?;
-                points.iter().flatten().all(|v| v.is_finite()).then_some(points)
+                let points: Vec<P3> = (0..n).map(|_| point(w)).collect::<Option<_>>()?;
+                points.iter().all(|p| p[0].is_finite() && p[1].is_finite()).then_some(points)
             };
             match base {
                 1 => {
                     let p = point(self).ok_or(Corrupt)?;
-                    if p[0].is_finite() && p[1].is_finite() { f.points.push(p); }
-                    else if !p.iter().all(|v| v.is_nan()) { return Err(Corrupt); }
+                    if p[0].is_finite() && p[1].is_finite() { out.points.push(p); }
+                    else if !(p[0].is_nan() && p[1].is_nan()) { return Err(Corrupt); }
                 }
-                2 => f.lines.push((line(self).ok_or(Corrupt)?, false)),
+                2 => out.lines.push(line(self).ok_or(Corrupt)?),
                 3 => {
                     let rings = self.u32(le).ok_or(Corrupt)? as usize;
                     if rings > self.b.len().saturating_sub(self.i) / 4 { return Err(Corrupt); }
-                    for _ in 0..rings { f.lines.push((line(self).ok_or(Corrupt)?, true)); }
+                    let polygon = (0..rings).map(|_| line(self).ok_or(Corrupt)).collect::<Result<Vec<_>, _>>()?;
+                    out.polygons.push(polygon);
                 }
                 4..=7 => {
                     let count = self.u32(le).ok_or(Corrupt)? as usize;
@@ -314,6 +318,15 @@ impl Wkb<'_> {
     }
 }
 
+/// The parts of one geometry with their heights (0 where the file has none):
+/// points, line strings and polygons (outer ring first, then islands).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shapes {
+    pub points: Vec<P3>,
+    pub lines: Vec<Vec<P3>>,
+    pub polygons: Vec<Vec<Vec<P3>>>,
+}
+
 /// A GeoPackage geometry blob: the `GP` header (with an optional envelope),
 /// then standard WKB.
 pub fn gpkg_geometry(blob: &[u8], f: &mut Feature) -> bool {
@@ -321,6 +334,28 @@ pub fn gpkg_geometry(blob: &[u8], f: &mut Feature) -> bool {
 }
 
 fn gpkg_geometry_result(blob: &[u8], f: &mut Feature) -> Result<(), GpkgGeometryError> {
+    let parsed = gpkg_shapes_result(blob)?;
+    let xy = |p: &P3| [p[0], p[1]];
+    f.points.extend(parsed.points.iter().map(xy));
+    f.lines.extend(parsed.lines.iter().map(|l| (l.iter().map(xy).collect(), false)));
+    f.lines.extend(parsed.polygons.iter().flatten().map(|r| (r.iter().map(xy).collect(), true)));
+    Ok(())
+}
+
+/// A GeoPackage geometry blob with its heights, or why it cannot be read.
+pub fn gpkg_shapes(blob: &[u8]) -> Result<Shapes, String> {
+    gpkg_shapes_result(blob).map_err(gpkg_error_text)
+}
+
+fn gpkg_error_text(error: GpkgGeometryError) -> String {
+    match error {
+        GpkgGeometryError::Corrupt => tr("onleesbare geometrie", "unreadable geometry").to_string(),
+        GpkgGeometryError::Unsupported(kind) => format!("{} {kind}", tr("niet ondersteunde geometriesoort", "unsupported geometry type")),
+        GpkgGeometryError::UnsupportedEncoding => tr("niet ondersteunde uitgebreide geometrie", "unsupported extended geometry").to_string(),
+    }
+}
+
+fn gpkg_shapes_result(blob: &[u8]) -> Result<Shapes, GpkgGeometryError> {
     use GpkgGeometryError::{Corrupt, Unsupported, UnsupportedEncoding};
     let mut extended = false;
     let bytes = if blob.starts_with(b"GP") {
@@ -335,7 +370,7 @@ fn gpkg_geometry_result(blob: &[u8], f: &mut Feature) -> Result<(), GpkgGeometry
         };
         blob.get(8 + envelope..).ok_or(Corrupt)?
     } else { blob };
-    let mut parsed = Feature::default();
+    let mut parsed = Shapes::default();
     let mut wkb = Wkb { b: bytes, i: 0 };
     let kind = match wkb.geometry(&mut parsed) {
         Err(Corrupt) if extended => return Err(UnsupportedEncoding),
@@ -345,71 +380,108 @@ fn gpkg_geometry_result(blob: &[u8], f: &mut Feature) -> Result<(), GpkgGeometry
     // unknown extended payload is unsupported; standard WKB must be complete.
     if wkb.i != bytes.len() { return Err(if extended { UnsupportedEncoding } else { Corrupt }); }
     if let Some(kind) = kind { return Err(Unsupported(kind)); }
-    f.points.extend(parsed.points);
-    f.lines.extend(parsed.lines);
-    Ok(())
+    Ok(parsed)
 }
 
+/// The feature tables of a GeoPackage: name, geometry column and srs id,
+/// alphabetically.
+pub fn gpkg_tables(db: &rusqlite::Connection) -> Result<Vec<(String, String, i64)>, String> {
+    let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
+    let mut st = db.prepare("SELECT c.table_name, g.column_name, g.srs_id FROM gpkg_contents c JOIN gpkg_geometry_columns g ON g.table_name = c.table_name WHERE c.data_type = 'features' ORDER BY c.table_name").map_err(err)?;
+    let tables = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?.filter_map(Result::ok).collect();
+    Ok(tables)
+}
+
+/// `EPSG:xxxx` of a GeoPackage srs id.
+pub fn gpkg_crs(db: &rusqlite::Connection, srs: i64) -> Option<String> {
+    db.query_row("SELECT organization, organization_coordsys_id FROM gpkg_spatial_ref_sys WHERE srs_id = ?1", [srs], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+        .ok()
+        .and_then(|(org, id)| org.eq_ignore_ascii_case("EPSG").then(|| format!("EPSG:{id}")))
+        .or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")))
+}
+
+/// Quote an SQLite identifier.
+pub fn sql_name(s: &str) -> String {
+    format!("\"{}\"", s.replace('"', "\"\""))
+}
+
+/// The feature tables of a GeoPackage: `layer`, or all of them (in the CRS
+/// of the first; a table in another CRS is left out with a warning). Each
+/// feature of a file with several tables carries its table as
+/// [`GPKG_TABLE`].
 pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
     use rusqlite::{types::ValueRef, Connection, OpenFlags};
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
-    let mut st = db.prepare("SELECT c.table_name, g.column_name, g.srs_id FROM gpkg_contents c JOIN gpkg_geometry_columns g ON g.table_name = c.table_name WHERE c.data_type = 'features' ORDER BY c.table_name").map_err(err)?;
-    let tables: Vec<(String, String, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?.filter_map(Result::ok).collect();
+    let tables = gpkg_tables(&db)?;
     let layers: Vec<String> = tables.iter().map(|t| t.0.clone()).collect();
-    let (table, geom_col, srs) = match layer {
-        Some(l) => tables.iter().find(|t| t.0 == l).cloned().ok_or_else(|| format!("GeoPackage: no layer {l}"))?,
-        None => tables.first().cloned().ok_or("GeoPackage: no feature layers")?,
+    let chosen: Vec<(String, String, i64)> = match layer {
+        Some(l) => vec![tables.iter().find(|t| t.0 == l).cloned().ok_or_else(|| format!("GeoPackage: no layer {l}"))?],
+        None if tables.is_empty() => return Err("GeoPackage: no feature layers".into()),
+        None => tables.clone(),
     };
-    let crs = db
-        .query_row("SELECT organization, organization_coordsys_id FROM gpkg_spatial_ref_sys WHERE srs_id = ?1", [srs], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
-        .ok()
-        .and_then(|(org, id)| org.eq_ignore_ascii_case("EPSG").then(|| format!("EPSG:{id}")))
-        .or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")));
-    let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    let mut st = db.prepare(&format!("SELECT * FROM {}", q(&table))).map_err(err)?;
-    let names: Vec<String> = st.column_names().into_iter().map(str::to_string).collect();
-    let gi = names.iter().position(|n| n.eq_ignore_ascii_case(&geom_col)).ok_or("GeoPackage: geometry column missing")?;
-    let mut rows = st.query([]).map_err(err)?;
+    let crs = gpkg_crs(&db, chosen[0].2);
     let mut features = Vec::new();
     let mut warnings = Vec::new();
-    let mut row_index = 0;
-    'rows: while let Some(row) = rows.next().map_err(err)? {
-        row_index += 1;
-        let mut f = Feature::default();
-        for (i, n) in names.iter().enumerate() {
-            let v = row.get_ref(i).map_err(err)?;
-            if i == gi {
-                if let ValueRef::Blob(b) = v {
-                    if let Err(error) = gpkg_geometry_result(b, &mut f) {
-                        let reason = match error {
-                            GpkgGeometryError::Corrupt => tr("onleesbare geometrie", "unreadable geometry").to_string(),
-                            GpkgGeometryError::Unsupported(kind) => format!("{} {kind}", tr("niet ondersteunde geometriesoort", "unsupported geometry type")),
-                            GpkgGeometryError::UnsupportedEncoding => tr("niet ondersteunde uitgebreide geometrie", "unsupported extended geometry").to_string(),
-                        };
-                        warnings.push(format!("GeoPackage: {} {table}, {} {row_index} {}: {reason}", tr("laag", "layer"), tr("rij", "row"), tr("overgeslagen", "skipped")));
+    let mut skipped = 0;
+    for (table, geom_col, srs) in &chosen {
+        let table_crs = gpkg_crs(&db, *srs);
+        if table_crs != crs {
+            warnings.push(format!(
+                "GeoPackage: {} {table} {}: {} ({}); {}",
+                tr("laag", "layer"),
+                tr("overgeslagen", "skipped"),
+                tr("ander coördinatenstelsel", "another coordinate system"),
+                table_crs.as_deref().unwrap_or("?"),
+                tr("kies die laag apart", "choose that layer on its own")
+            ));
+            continue;
+        }
+        let mut st = db.prepare(&format!("SELECT * FROM {}", sql_name(table))).map_err(err)?;
+        let names: Vec<String> = st.column_names().into_iter().map(str::to_string).collect();
+        let gi = names.iter().position(|n| n.eq_ignore_ascii_case(geom_col)).ok_or("GeoPackage: geometry column missing")?;
+        let mut rows = st.query([]).map_err(err)?;
+        let mut row_index = 0;
+        'rows: while let Some(row) = rows.next().map_err(err)? {
+            row_index += 1;
+            let mut f = Feature::default();
+            for (i, n) in names.iter().enumerate() {
+                let v = row.get_ref(i).map_err(err)?;
+                if i == gi {
+                    if let ValueRef::Blob(b) = v {
+                        if let Err(error) = gpkg_geometry_result(b, &mut f) {
+                            warnings.push(format!("GeoPackage: {} {table}, {} {row_index} {}: {}", tr("laag", "layer"), tr("rij", "row"), tr("overgeslagen", "skipped"), gpkg_error_text(error)));
+                            skipped += 1;
+                            continue 'rows;
+                        }
+                    } else if !matches!(v, ValueRef::Null) {
+                        warnings.push(format!("GeoPackage: {} {table}, {} {row_index} {}: {}", tr("laag", "layer"), tr("rij", "row"), tr("overgeslagen", "skipped"), tr("geometrie is geen blob", "geometry is not a blob")));
+                        skipped += 1;
                         continue 'rows;
                     }
-                } else if !matches!(v, ValueRef::Null) {
-                    warnings.push(format!("GeoPackage: {} {table}, {} {row_index} {}: {}", tr("laag", "layer"), tr("rij", "row"), tr("overgeslagen", "skipped"), tr("geometrie is geen blob", "geometry is not a blob")));
-                    continue 'rows;
+                    continue;
                 }
-                continue;
+                let val = match v {
+                    ValueRef::Null => Value::Null,
+                    ValueRef::Integer(x) => Value::from(x),
+                    ValueRef::Real(x) => serde_json::Number::from_f64(x).map(Value::Number).unwrap_or(Value::Null),
+                    ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
+                    ValueRef::Blob(_) => continue,
+                };
+                f.props.insert(n.clone(), val);
             }
-            let val = match v {
-                ValueRef::Null => Value::Null,
-                ValueRef::Integer(x) => Value::from(x),
-                ValueRef::Real(x) => serde_json::Number::from_f64(x).map(Value::Number).unwrap_or(Value::Null),
-                ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
-                ValueRef::Blob(_) => continue,
-            };
-            f.props.insert(n.clone(), val);
+            if chosen.len() > 1 {
+                f.props.insert(GPKG_TABLE.into(), Value::String(table.clone()));
+            }
+            features.push(f);
         }
-        features.push(f);
     }
-    let skipped = warnings.len();
     Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped })
 }
+
+/// The table a feature came from, when a GeoPackage is read with all its
+/// tables. Hidden: not an attribute of the object.
+pub const GPKG_TABLE: &str = "__gpkg_table";
 
 // ── KML / KMZ / GPX ─────────────────────────────────────────────────────────
 

@@ -15,6 +15,7 @@ pub mod commands;
 pub mod civiel;
 pub mod emit;
 pub mod geoexport;
+pub mod geoimport;
 pub mod nlcspp_host;
 pub mod hoeveelheden;
 pub mod hoogte;
@@ -797,11 +798,14 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             if feats.is_empty() {
                 return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").into());
             }
+            // A large drawing's layers come without their styles: leave them
+            // out, and an import back takes the NLCS styles.
+            let layers = if bridge::partial() { geoexport::Layers::new() } else { geoexport::layer_styles(&doc, &feats) };
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             if geojson {
-                std::fs::write(&path, geoexport::geojson(&feats, &site)?).map_err(|e| format!("{}: {e}", path.display()))?;
+                std::fs::write(&path, geoexport::geojson(&feats, &site, &layers)?).map_err(|e| format!("{}: {e}", path.display()))?;
             } else {
-                geoexport::geopackage(&feats, &site, &path)?;
+                geoexport::geopackage(&feats, &site, &path, &layers)?;
             }
             let (p, l, a) = geoexport::counts(&feats);
             civiel::api::note("punten", p);
