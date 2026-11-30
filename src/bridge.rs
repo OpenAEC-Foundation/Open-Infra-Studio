@@ -1685,7 +1685,9 @@ impl From<ImportError> for String {
 /// reads the insertion point in the current UCS, so the cloud is then set
 /// at the world origin with the world axes and scale 1, where the points
 /// were written (#158: about 21 m off). On an error the drawing itself
-/// says whether a new cloud stayed behind.
+/// says whether a new cloud stayed behind. The write lock is held from the
+/// snapshot of the clouds already there to that answer, so a cloud another
+/// import attaches meanwhile is never taken for this one.
 pub(crate) fn attach_imported_cloud(path: &str, layer: &str) -> Result<(), ImportError> {
     use ocs_plugin_api::host::HostSettingValue;
     use crate::lang::tr;
@@ -1695,69 +1697,71 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str) -> Result<(), Impor
         return Err(format!("{}: {path}", tr("Het pad bevat een aanhalingsteken: koppel het bestand met POINTCLOUDATTACH", "The path holds a quote: attach the file with POINTCLOUDATTACH")).into());
     }
     let label = tr("Puntenwolk importeren", "Import point cloud");
-    let before: HashSet<Handle> = point_clouds()?.iter().map(|e| e.common().handle).collect();
-    with_import_layers(label, |layers| {
-        ensure_layer(layer, Color::from_index(7));
-        layers.unlock([layer.to_owned()])?;
-        let get = PluginRequest::GetSystemVariable { name: "CLAYER".into() };
-        let PluginResponse::SystemVariable(Some(HostSettingValue::Text(previous))) = request(get)? else {
-            return Err(tr("OCS gaf de huidige laag niet terug", "OCS did not return the current layer").into());
-        };
-        let current = |name: &str| {
-            match request(PluginRequest::SetSystemVariable {
-                name: "CLAYER".into(), value: HostSettingValue::Text(name.into()),
-            })? {
-                PluginResponse::SystemVariableResult(Ok(_)) => Ok(()),
-                PluginResponse::SystemVariableResult(Err(error)) => Err(error),
-                other => Err(format!("CLAYER: {other:?}")),
-            }
-        };
-        current(layer)?;
-        let result = request(PluginRequest::RunCommand {
-            request: CommandRequest::RunQuiet { line: format!("-POINTCLOUDATTACH \"{path}\" 0,0,0 1 0") },
-        });
-        let restore = current(&previous);
-        match result? {
-            PluginResponse::CommandResult(Ok(outcome)) if outcome.added == 1 && outcome.error.is_none() => {}
-            PluginResponse::CommandResult(Ok(outcome)) => {
-                restore?;
-                return Err(outcome.error.unwrap_or_else(|| tr("OCS heeft de puntenwolk niet gekoppeld", "OCS did not attach the point cloud").into()));
-            }
-            PluginResponse::CommandResult(Err(error)) => {
-                restore?;
-                return Err(error);
-            }
-            other => {
-                restore?;
-                return Err(format!("POINTCLOUDATTACH: {other:?}"));
-            }
-        }
-        restore?;
-        let Some(mut cloud) = point_clouds()?.into_iter().find(|e| !before.contains(&e.common().handle)) else {
-            return Err(tr("OCS gaf de gekoppelde puntenwolk niet terug", "OCS did not return the attached point cloud").into());
-        };
-        if !at_world_origin(&mut cloud) {
-            // A cloud that cannot be placed does not stay behind, off its points.
-            if let Err(error) = update_entities(label, vec![cloud.clone()]) {
-                // A cloud attached locked (POINTCLOUDLOCK 1) refuses both.
-                let removed = matches!(request(PluginRequest::RemoveEntity { handle: cloud.common().handle }), Ok(PluginResponse::Bool(true)));
-                if removed {
+    with_writes_held(|| {
+        let before: HashSet<Handle> = point_clouds()?.iter().map(|e| e.common().handle).collect();
+        with_import_layers(label, |layers| {
+            ensure_layer(layer, Color::from_index(7));
+            layers.unlock([layer.to_owned()])?;
+            let get = PluginRequest::GetSystemVariable { name: "CLAYER".into() };
+            let PluginResponse::SystemVariable(Some(HostSettingValue::Text(previous))) = request(get)? else {
+                return Err(tr("OCS gaf de huidige laag niet terug", "OCS did not return the current layer").into());
+            };
+            let current = |name: &str| {
+                match request(PluginRequest::SetSystemVariable {
+                    name: "CLAYER".into(), value: HostSettingValue::Text(name.into()),
+                })? {
+                    PluginResponse::SystemVariableResult(Ok(_)) => Ok(()),
+                    PluginResponse::SystemVariableResult(Err(error)) => Err(error),
+                    other => Err(format!("CLAYER: {other:?}")),
+                }
+            };
+            current(layer)?;
+            let result = request(PluginRequest::RunCommand {
+                request: CommandRequest::RunQuiet { line: format!("-POINTCLOUDATTACH \"{path}\" 0,0,0 1 0") },
+            });
+            let restore = current(&previous);
+            match result? {
+                PluginResponse::CommandResult(Ok(outcome)) if outcome.added == 1 && outcome.error.is_none() => {}
+                PluginResponse::CommandResult(Ok(outcome)) => {
+                    restore?;
+                    return Err(outcome.error.unwrap_or_else(|| tr("OCS heeft de puntenwolk niet gekoppeld", "OCS did not attach the point cloud").into()));
+                }
+                PluginResponse::CommandResult(Err(error)) => {
+                    restore?;
                     return Err(error);
                 }
-                return Err(format!("{error}. {}", tr(
-                    "De puntenwolk is vergrendeld gekoppeld (POINTCLOUDLOCK 1) en staat in de huidige UCS, niet op zijn coördinaten. Ontgrendel en verplaats hem, of verwijder hem en importeer opnieuw met UCS Wereld",
-                    "The point cloud was attached locked (POINTCLOUDLOCK 1) and sits in the current UCS, not at its coordinates. Unlock and move it, or erase it and import again in the World UCS",
-                )));
+                other => {
+                    restore?;
+                    return Err(format!("POINTCLOUDATTACH: {other:?}"));
+                }
             }
-        }
-        layers.mark_written(layer);
-        Ok(())
-    })
-    .map_err(|message| {
-        // Whatever failed, a cloud the drawing still holds stays counted;
-        // when the drawing cannot be read, assume it might.
-        let left_output = point_clouds().map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
-        ImportError { message, left_output }
+            restore?;
+            let Some(mut cloud) = point_clouds()?.into_iter().find(|e| !before.contains(&e.common().handle)) else {
+                return Err(tr("OCS gaf de gekoppelde puntenwolk niet terug", "OCS did not return the attached point cloud").into());
+            };
+            if !at_world_origin(&mut cloud) {
+                // A cloud that cannot be placed does not stay behind, off its points.
+                if let Err(error) = update_entities(label, vec![cloud.clone()]) {
+                    // A cloud attached locked (POINTCLOUDLOCK 1) refuses both.
+                    let removed = matches!(request(PluginRequest::RemoveEntity { handle: cloud.common().handle }), Ok(PluginResponse::Bool(true)));
+                    if removed {
+                        return Err(error);
+                    }
+                    return Err(format!("{error}. {}", tr(
+                        "De puntenwolk is vergrendeld gekoppeld (POINTCLOUDLOCK 1) en staat in de huidige UCS, niet op zijn coördinaten. Ontgrendel en verplaats hem, of verwijder hem en importeer opnieuw met UCS Wereld",
+                        "The point cloud was attached locked (POINTCLOUDLOCK 1) and sits in the current UCS, not at its coordinates. Unlock and move it, or erase it and import again in the World UCS",
+                    )));
+                }
+            }
+            layers.mark_written(layer);
+            Ok(())
+        })
+        .map_err(|message| {
+            // Whatever failed, a cloud the drawing still holds stays counted;
+            // when the drawing cannot be read, assume it might.
+            let left_output = point_clouds().map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
+            ImportError { message, left_output }
+        })
     })
 }
 

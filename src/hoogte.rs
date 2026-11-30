@@ -117,7 +117,10 @@ impl Out {
             None => self.layers.push((spec.clone(), e)),
         }
     }
-    fn write(self, label: &str, imported: bool) -> Result<usize, String> {
+    /// Any error from here on (a later batch, the layer relock, closing
+    /// the undo step) may come after OCS took part of the elements, so it
+    /// counts as having left output.
+    fn write(self, label: &str, imported: bool) -> Result<usize, bridge::ImportError> {
         bridge::with_import_undo(label, || {
             let mut all = Vec::new();
             let mut first_data = None;
@@ -137,6 +140,7 @@ impl Out {
             }
             Ok(handles.len())
         })
+        .map_err(|message| bridge::ImportError { message, left_output: true })
     }
 }
 
@@ -178,7 +182,8 @@ fn target_factor() -> Result<f64, String> {
 
 // ── Spot heights ────────────────────────────────────────────────────────────
 
-pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, String> {
+/// An error before the writer starts left nothing in the drawing.
+pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
     let src = Source::for_site(site, opt.model);
     let b = src.bbox(site)?;
@@ -228,7 +233,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
         y += step;
     }
     if n == 0 {
-        return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")));
+        return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")).into());
     }
     let written = out.write(tr("Hoogtepunten", "Spot heights"), true)?;
     bridge::note_source(src.attribution());
@@ -237,7 +242,8 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
 
 // ── Contours ────────────────────────────────────────────────────────────────
 
-pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, String> {
+/// An error before the writer starts left nothing in the drawing.
+pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
     let src = Source::for_site(site, Model::Dtm);
     let b = src.bbox(site)?;
@@ -306,7 +312,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
         }
     }
     if count == 0 {
-        return Err(format!("{} {interval} m ({} {:.2} m)", tr("geen hoogtelijnen met interval", "no contour lines at an interval of"), tr("hoogteverschil", "height range"), range.1 - range.0));
+        return Err(format!("{} {interval} m ({} {:.2} m)", tr("geen hoogtelijnen met interval", "no contour lines at an interval of"), tr("hoogteverschil", "height range"), range.1 - range.0).into());
     }
     let written = out.write(tr("Hoogtelijnen", "Contour lines"), true)?;
     bridge::note_source(src.attribution());
@@ -598,7 +604,7 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
         if cloud.fallback_tiles > 0 { format!(" waarvan {} uit AHN4 (AHN5 nog niet beschikbaar)", cloud.fallback_tiles) } else { String::new() },
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     );
-    for note in [missing_note(cloud.missing_tiles), coarser_note(c.spacing.max(0.05), cloud.spacing)].into_iter().flatten() {
+    for note in missing_note(cloud.missing_tiles).into_iter().chain([spacing_note(c.spacing.max(0.05), cloud.spacing)]) {
         msg.push(' ');
         msg.push_str(&note);
     }
@@ -614,18 +620,19 @@ fn missing_note(n: usize) -> Option<String> {
     ))
 }
 
-/// The summary sentence when the cloud came in coarser than asked.
-fn coarser_note(requested: f64, used: f64) -> Option<String> {
+/// The summary sentence for the spacing the cloud came in at, with the
+/// reason when that is coarser than asked.
+fn spacing_note(requested: f64, used: f64) -> String {
     if used == requested {
-        return None;
+        return crate::lang::tr_format!("Puntafstand {} m.", "Point spacing {} m.", decimal(used));
     }
     let limit = pointcloud::POINT_LIMIT / 1_000_000;
-    Some(crate::lang::tr_format!(
+    crate::lang::tr_format!(
         "Puntenwolk grover gemaakt: {} m in plaats van {} m, om onder {limit} miljoen punten te blijven.",
         "Point cloud made coarser: {} m instead of {} m, to stay under {limit} million points.",
         decimal(used),
         decimal(requested),
-    ))
+    )
 }
 
 /// A number as written in the interface language (decimal comma in Dutch).

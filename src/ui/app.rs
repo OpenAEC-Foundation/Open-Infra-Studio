@@ -2813,8 +2813,8 @@ impl App {
                 opt.cloud.all_points = cloud_all_points(self.ahn.all_points_ok.as_ref(), &request);
                 self.ahn.run = Some(Job::spawn("AHN…", move |p| {
                     Ok(run_ahn_parts(&parts, &mut |part| match part {
-                        AhnPart::Contours => hoogte::contour_lines(&s, &opt, p).map_err(ImportError::from),
-                        AhnPart::Spots => hoogte::spot_heights(&s, &opt, p).map_err(ImportError::from),
+                        AhnPart::Contours => hoogte::contour_lines(&s, &opt, p),
+                        AhnPart::Spots => hoogte::spot_heights(&s, &opt, p),
                         AhnPart::Cloud => cloud_part(count.as_ref(), || hoogte::point_cloud(&s, &opt, p)),
                     }))
                 }));
