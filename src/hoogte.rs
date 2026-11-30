@@ -595,7 +595,7 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     progress(format!("Puntenwolk schrijven ({:.0} MB)…", xyz.len() as f64 * 20.0 / 1e6));
     let file = pointcloud::write_rcs(&dir, &stem, &xyz, &cols, &inten)?;
     let path = file.to_string_lossy().into_owned();
-    bridge::attach_imported_cloud(&path, &bridge::gis_layer("GIS", &format!("{} puntenwolk", c.edition.short()), "AHN"), "AHN")?;
+    bridge::attach_imported_cloud(&path, &bridge::gis_layer("GIS", &format!("{} puntenwolk", c.edition.short())), "AHN")?;
     bridge::note_source(&format!("{} puntenwolk (Het Waterschapshuis, CC0)", c.edition.short()));
     let mut msg = format!(
         "{} puntenwolk: {} punten uit {} tegel(s){}, gekoppeld als {}.",

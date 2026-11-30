@@ -64,9 +64,10 @@ struct CommandContext { target: Option<Target>, site: Option<Site>, reply: Optio
 thread_local! { static COMMAND_CONTEXT: std::cell::RefCell<Option<CommandContext>> = const { std::cell::RefCell::new(None) }; }
 thread_local! { static IMPORT_UNDO_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static WRITES_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-/// What the open import undo step does to the layer groups (#143): every
-/// write inside one step shares it, also a write nested in another.
-thread_local! { static STEP_GROUPS: std::cell::RefCell<Option<GroupWrites>> = const { std::cell::RefCell::new(None) }; }
+/// What the open import undo step drew, for its layer groups and import
+/// records (#143): every write inside one step shares it, also a write
+/// nested in another.
+thread_local! { static STEP_IMPORTS: std::cell::RefCell<Option<StepImports>> = const { std::cell::RefCell::new(None) }; }
 
 /// Bind a queued worker to its originating document and result ID, even if the active tab changes.
 pub fn with_command_context<R>(target: Target, site: Option<Site>, reply: Option<String>, f: impl FnOnce() -> R) -> R {
@@ -157,8 +158,9 @@ struct Shared {
     sources: Vec<(u64, String)>,
     /// Layer groups imports still have to make (#143).
     layer_groups: Vec<WaitingGroup>,
-    /// Drawings with a worker that asks OCS again for their layer groups.
-    group_retries: HashSet<u64>,
+    /// Drawings ([`drawing_key`]) with a worker that asks OCS again for
+    /// their layer groups.
+    group_retries: HashSet<usize>,
 }
 
 fn shared() -> &'static Mutex<Shared> {
@@ -712,13 +714,18 @@ const SNAPSHOT_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg
 /// send it within [`SNAPSHOT_WAIT`]. Ask it only for a drawing whose shared
 /// view is below [`SNAPSHOT_SAFE`].
 fn full_snapshot() -> Result<Box<ocs_plugin_api::host::Document>, String> {
+    full_snapshot_within(SNAPSHOT_WAIT)
+}
+
+/// [`full_snapshot`], waiting at most `wait`.
+fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api::host::Document>, String> {
     let t = target().ok_or("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad")?;
     let (tx, rx) = std::sync::mpsc::channel();
     // A request that never gets its answer keeps this thread, not the command.
     std::thread::spawn(move || {
         let _ = tx.send(with_command_context(t, None, None, || request(PluginRequest::DocumentSnapshot)));
     });
-    match rx.recv_timeout(SNAPSHOT_WAIT) {
+    match rx.recv_timeout(wait) {
         Ok(Ok(PluginResponse::Document(doc))) => Ok(doc),
         Ok(Ok(other)) => Err(format!("onverwacht antwoord op de tekeningopvraag: {other:?}")),
         Ok(Err(e)) => Err(e),
@@ -1103,7 +1110,7 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
         struct CloseUndo;
         impl Drop for CloseUndo {
             fn drop(&mut self) {
-                STEP_GROUPS.take();
+                STEP_IMPORTS.take();
                 if IMPORT_UNDO_OPEN.replace(false) {
                     let _ = request(PluginRequest::EndUndoGroup);
                 }
@@ -1111,11 +1118,11 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
         }
         IMPORT_UNDO_OPEN.set(true);
         let _close = CloseUndo;
-        STEP_GROUPS.set(Some(GroupWrites::default()));
+        STEP_IMPORTS.set(Some(StepImports::default()));
         let result = write();
         // Also after a failed write: what it drew stays in the drawing.
-        if let Some(groups) = STEP_GROUPS.take() {
-            groups.finish();
+        if let Some(imports) = STEP_IMPORTS.take() {
+            imports.finish();
         }
         // Since OCS v2026.48 a command the plug-in runs inside its held undo
         // group joins that group: the import's layer groups are part of its
@@ -1184,13 +1191,7 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
     with_import_undo(label, || {
         let mut handles = Vec::with_capacity(entities.len());
         entity_batches(entities, |chunk| {
-            // Drawn on by something other than an import, a layer leaves
-            // the layer group of the source that had it (#143).
-            let layers: Vec<String> = chunk.iter().map(|e| e.common().layer.clone()).collect();
-            step_groups(|groups| layers.iter().for_each(|layer| groups.prepare(None, layer)));
-            let added = confirmed_entities(send_entities(chunk)?)?;
-            step_groups(|groups| layers.iter().zip(&added).for_each(|(layer, handle)| groups.drew(None, layer, *handle)));
-            handles.extend(added);
+            handles.extend(confirmed_entities(send_entities(chunk)?)?);
             Ok(())
         })?;
         let _ = request(PluginRequest::SetDirty);
@@ -1237,8 +1238,10 @@ pub(crate) struct ImportLayers {
     relock: BTreeMap<String, String>,
     auto_lock: bool,
     registered: bool,
-    /// The layer group of what this write draws next (#143).
+    /// The source of what this write draws next (#143): its layers join
+    /// that source's layer group, its elements form an import of it.
     pub(crate) group: Option<String>,
+    label: String,
 }
 
 impl ImportLayers {
@@ -1277,25 +1280,24 @@ impl ImportLayers {
         }
     }
 
-    /// Before this write first draws on `layer`, or moves elements onto it:
-    /// see [`GroupWrites::prepare`].
-    pub(crate) fn prepare(&mut self, layer: &str) {
-        step_groups(|groups| groups.prepare(self.group.as_deref(), layer));
-    }
-
-    /// This write drew `handle` on `layer` (or moved it there).
+    /// This write drew `handle` on `layer`: part of its import.
     pub(crate) fn drew(&mut self, layer: &str, handle: Handle) {
         self.mark_written(layer);
-        step_groups(|groups| groups.drew(self.group.as_deref(), layer, handle));
+        if let Some(source) = &self.group {
+            step_imports(|imports| imports.drew(source, &self.label, layer, handle, true));
+        }
+    }
+
+    /// This write moved `handle`, an element of an earlier import, onto
+    /// `layer`: the layer joins the group, the element stays that import's.
+    pub(crate) fn moved(&mut self, layer: &str, handle: Handle) {
+        self.mark_written(layer);
+        if let Some(source) = &self.group {
+            step_imports(|imports| imports.drew(source, &self.label, layer, handle, false));
+        }
     }
 
     fn add(&mut self, chunk: Vec<EntityType>, added: &mut Vec<Handle>) -> Result<(), String> {
-        let mut seen = HashSet::new();
-        for entity in &chunk {
-            if seen.insert(entity.common().layer.as_str()) {
-                self.prepare(&entity.common().layer);
-            }
-        }
         let mut handles = send_entities(chunk.clone())?;
         let start = added.len();
         added.extend(handles.iter().copied().filter(|h| !h.is_null()));
@@ -1346,9 +1348,10 @@ impl ImportLayers {
     }
 }
 
-/// Write an import as one undo step. The layers it draws on go into layer
-/// group `group` (see [`layer_group_name`]); `None` for a write that only
-/// removes or moves what an earlier import drew.
+/// Write an import as one undo step. `group` is its source: the layers it
+/// draws on go into that source's layer group ([`GroupRecord::group_name`]),
+/// and what it draws is recorded as an import of it ([`ImportRecord`]);
+/// `None` for a write that only removes what an earlier import drew.
 pub(crate) fn with_import_layers<R>(
     label: &str,
     group: Option<&str>,
@@ -1370,6 +1373,7 @@ fn with_layer_writes<R>(
             auto_lock,
             registered: false,
             group: group.map(str::to_owned),
+            label: label.to_owned(),
         };
         let result = write(&mut layers);
         let mut errors = Vec::new();
@@ -1397,235 +1401,326 @@ fn begin_layer_undo(label: &str) -> Result<(), String> {
     }
 }
 
-/// A change to a layer group that an import still has to make (#143).
+// ── Layer groups and import records (#143) ──────────────────────────────────
+//
+// A layer group is for overview: the layers one source drew on, to turn on
+// or off, freeze or lock together. A layer can be in the groups of several
+// sources, and can hold other work too; a group is never a way to remove an
+// import. That is `GIS_IMPORT_REMOVE`, which removes only the elements an
+// import's record names ([`ImportRecord`]).
+
+/// A change to a layer group that an import still has to make.
 struct WaitingGroup {
+    /// The drawing ([`drawing_key`]); a drawing opened again in the same tab
+    /// is another drawing.
+    drawing: usize,
     tab: u64,
     name: String,
-    /// The layers, each with one element the write drew there.
+    /// The layers, each with one element the import drew there: while one
+    /// of them is in the drawing, so is the import.
     layers: Vec<(String, Handle)>,
-    /// The layers leave the group: something else was drawn on them.
-    leaving: bool,
     /// OCS refused it before: the drawing was not active, or busy.
     deferred: bool,
 }
 
-/// The drawing's record of its import layers (#143), kept in the drawing
+/// Which drawing `target` writes to, for as long as it is open: the identity
+/// of its sender. A drawing opened again in the same tab has another one.
+fn drawing_key(target: &Target) -> usize {
+    Arc::as_ptr(&target.sender) as *const () as usize
+}
+
+/// The layer groups Open Infra made in the drawing, kept in the drawing
 /// (`OPENINFRA/LAAGGROEPEN`) so that it holds after saving and reopening:
-/// per layer the source whose imports alone drew on it, and per layer group
-/// the source it stands for. A source is the layer group an import names
-/// (`BGT`, `Bestand-wegen west`), before cleaning.
+/// per group name, the source it stands for. An import extends only a group
+/// of this record; a group someone made by hand is left alone, also when it
+/// has the source's name.
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-struct LayerOwners {
-    /// Per layer ([`normalize_name`]), its source.
-    #[serde(default)]
-    layers: BTreeMap<String, String>,
-    /// Per layer group name, its source.
+struct GroupRecord {
     #[serde(default)]
     groups: BTreeMap<String, String>,
 }
 
-const OWNERS_RECORD: &str = "LAAGGROEPEN";
+const GROUPS_RECORD: &str = "LAAGGROEPEN";
 
-impl LayerOwners {
+impl GroupRecord {
     fn read() -> Self {
-        json_record_read(OWNERS_RECORD).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+        json_record_read(GROUPS_RECORD).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
     }
 
     fn write(&self) -> Result<(), String> {
-        json_record_write(OWNERS_RECORD, &serde_json::to_string(self).map_err(|e| e.to_string())?)
+        json_record_write(GROUPS_RECORD, &serde_json::to_string(self).map_err(|e| e.to_string())?)
     }
 
-    fn owner(&self, layer: &str) -> Option<&str> {
-        self.layers.get(&normalize_name(layer)).map(String::as_str)
-    }
-
-    /// The name of `source`'s layer group, recorded: [`layer_group_name`],
-    /// or that with a code of the source ([`coded`]) when the name already
-    /// stands for another source here (OCS compares group names without
-    /// case), so two sources never share a group.
-    fn group_name(&mut self, source: &str) -> String {
-        let mut name = layer_group_name(source);
-        if self.groups.iter().any(|(group, other)| group.eq_ignore_ascii_case(&name) && other != source) {
-            name = coded(&crate::emit::clean_name(source), source, GROUP_NAME_LEN);
+    /// The name of `source`'s layer group: the one recorded for it, else the
+    /// first free one of [`layer_group_name`] and that name with a code
+    /// ([`coded`]), which is then recorded. A name is free when neither this
+    /// record nor the drawing has a group of that name (OCS compares group
+    /// names without case). `drawing` holds the drawing's group names once
+    /// read; when they cannot be read (a drawing too large to send whole),
+    /// the plain name is passed over, as it may be someone's own group.
+    fn group_name(&mut self, source: &str, drawing: &mut Option<Option<Vec<String>>>) -> String {
+        if let Some((name, _)) = self.groups.iter().find(|(_, other)| *other == source) {
+            return name.clone();
         }
+        let existing = drawing.get_or_insert_with(drawing_group_names);
+        let name = {
+            let taken = |name: &str| self.groups.keys().chain(existing.iter().flatten()).any(|group| group.eq_ignore_ascii_case(name));
+            let plain = layer_group_name(source);
+            if existing.is_some() && !taken(plain.as_str()) {
+                plain
+            } else {
+                let text = crate::emit::clean_name(source);
+                (0u32..)
+                    .map(|n| coded(&text, &if n == 0 { source.to_owned() } else { format!("{source}\n{n}") }, GROUP_NAME_LEN))
+                    .find(|name| !taken(name.as_str()))
+                    .unwrap_or_default()
+            }
+        };
         self.groups.insert(name.clone(), source.to_owned());
         name
     }
+}
 
-    /// The name `source`'s layer group was given, without recording one.
-    fn group_of(&self, source: &str) -> String {
-        self.groups.iter().find(|(_, other)| *other == source).map_or_else(|| layer_group_name(source), |(group, _)| group.clone())
+/// The names of the drawing's layer groups, from a full snapshot; `None`
+/// for a drawing too large to send whole, or when OCS does not send it.
+fn drawing_group_names() -> Option<Vec<String>> {
+    if view_entities(|_| false).is_some_and(|(_, _, size)| size >= SNAPSHOT_SAFE) {
+        return None;
+    }
+    let doc = full_snapshot_within(GROUPS_WAIT).ok()?;
+    Some(layer_groups(&doc).into_iter().map(|(name, _)| name).collect())
+}
+
+/// How long [`drawing_group_names`] waits for the drawing.
+const GROUPS_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+
+/// The drawing's layer groups as OCS keeps them, so other programs read
+/// them too: one `AcLyLayerGroup` XRECORD per group (`300` its name, a `330`
+/// reference per layer) in the `ACLYDICTIONARY` of the layer table's
+/// extension dictionary.
+pub(crate) fn layer_groups(doc: &ocs_plugin_api::host::codec::CadDocument) -> Vec<(String, Vec<Handle>)> {
+    use ocs_plugin_api::host::codec::objects::ObjectType;
+
+    let Some(extension) = doc.extension_dictionary_handle(doc.layers.handle()) else { return Vec::new() };
+    let Some(ObjectType::Dictionary(extension)) = doc.objects.get(&extension) else { return Vec::new() };
+    let Some(ObjectType::Dictionary(filters)) = extension.entries.iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("ACLYDICTIONARY"))
+        .and_then(|(_, handle)| doc.objects.get(handle))
+    else {
+        return Vec::new();
+    };
+    filters.entries.iter().filter_map(|(_, handle)| {
+        let Some(ObjectType::XRecord(record)) = doc.objects.get(handle) else { return None };
+        let mut entries = record.entries.iter();
+        if !entries.next().is_some_and(|kind| kind.code == 1 && matches!(&kind.value, XRecordValue::String(s) if s == "AcLyLayerGroup")) {
+            return None;
+        }
+        let (mut name, mut layers) = (String::new(), Vec::new());
+        for entry in entries {
+            match (entry.code, &entry.value) {
+                (300, XRecordValue::String(text)) if name.is_empty() => name.clone_from(text),
+                (330, XRecordValue::Handle(layer)) if !layer.is_null() => layers.push(*layer),
+                _ => {}
+            }
+        }
+        (!name.is_empty()).then_some((name, layers))
+    }).collect()
+}
+
+/// One import in the drawing: what one undo step drew for one source. It is
+/// what `GIS_IMPORT_REMOVE` removes, and all it removes: work drawn by hand
+/// on the same layers, a copy of an imported element and other imports on
+/// those layers stay. Kept in the drawing as `OPENINFRA/IMPORT-<id>`, where
+/// `id` is the handle of its first element: unique in the drawing.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ImportRecord {
+    #[serde(skip)]
+    pub(crate) id: String,
+    /// The source, as the import names it (`BGT`, `Bestand-wegen.csv`).
+    pub(crate) source: String,
+    /// Its layer group.
+    pub(crate) group: String,
+    /// The import's name, as its undo step has it.
+    pub(crate) label: String,
+    /// When, in seconds since 1970 (UTC).
+    #[serde(default)]
+    pub(crate) at: i64,
+    /// Its elements: hexadecimal handles, separated by spaces.
+    handles: String,
+}
+
+const IMPORT_RECORD: &str = "IMPORT-";
+
+impl ImportRecord {
+    pub(crate) fn handles(&self) -> Vec<Handle> {
+        self.handles.split_whitespace().filter_map(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from).collect()
+    }
+
+    fn write(&self) -> Result<(), String> {
+        json_record_write(&format!("{IMPORT_RECORD}{}", self.id), &serde_json::to_string(self).map_err(|e| e.to_string())?)
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
+        match request(PluginRequest::DeleteXRecord { dictionary_path: path, name: format!("{IMPORT_RECORD}{}", self.id) })? {
+            PluginResponse::XRecordDeleteResult(Ok(_)) => Ok(()),
+            PluginResponse::XRecordDeleteResult(Err(e)) => Err(e),
+            other => Err(format!("DeleteXRecord: {other:?}")),
+        }
+    }
+
+    /// The imports recorded in the target drawing, oldest first.
+    pub(crate) fn all() -> Vec<ImportRecord> {
+        let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
+        let Ok(PluginResponse::XRecordNames(Ok(names))) = request(PluginRequest::ListXRecords { dictionary_path: path }) else {
+            return Vec::new();
+        };
+        let mut all: Vec<ImportRecord> = names.iter().filter_map(|name| {
+            let id = name.strip_prefix(IMPORT_RECORD)?;
+            let mut record: ImportRecord = serde_json::from_str(&json_record_read(name)?).ok()?;
+            record.id = id.to_owned();
+            Some(record)
+        }).collect();
+        all.sort_by_key(|record| u64::from_str_radix(&record.id, 16).unwrap_or(u64::MAX));
+        all
     }
 }
 
-/// Run `f` on what the open import undo step does to the layer groups;
-/// outside a step (which no write is), on a throwaway.
-fn step_groups<R>(f: impl FnOnce(&mut GroupWrites) -> R) -> R {
-    STEP_GROUPS.with(|step| match step.borrow_mut().as_mut() {
-        Some(groups) => f(groups),
-        None => f(&mut GroupWrites::default()),
+/// Remove `import` as one undo step: the elements of its record that are
+/// still in the drawing, also from a locked layer, then each of their layers
+/// that holds nothing any more, then the record. Elements are taken by the
+/// record alone, never by layer. Gives the number of elements removed and
+/// the layers removed.
+pub(crate) fn remove_import(import: &ImportRecord) -> Result<(usize, Vec<String>), String> {
+    let mut found: Vec<(Handle, String)> = Vec::new();
+    for chunk in import.handles().chunks(500) {
+        found.extend(entities(chunk)?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())));
+    }
+    let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.label);
+    with_import_undo(&label, || {
+        with_layer_writes(&label, false, None, |layers| layers.remove_originals(&found))?;
+        let mut seen = HashSet::new();
+        let mut removed = Vec::new();
+        for (_, layer) in &found {
+            if !seen.insert(normalize_name(layer)) {
+                continue;
+            }
+            // OCS refuses a layer that still holds something, the current
+            // layer and layer 0.
+            let delete = TableOperation::LayerDelete { name: layer.clone(), erase_objects: false };
+            if matches!(request(PluginRequest::TableOperation { operation: delete }), Ok(PluginResponse::TableResult(Ok(_)))) {
+                removed.push(layer.clone());
+            }
+        }
+        import.delete()?;
+        Ok((found.len(), removed))
     })
 }
 
-/// What one import undo step does to the layer groups (#143). A layer group holds only
-/// layers with nothing on them but what its source drew, so that deleting
-/// the group's layers takes nothing else along. A layer joins the group of
-/// the import that draws on it when it is new or empty, or when only that
-/// source's imports drew on it before ([`LayerOwners`]); a layer that holds
-/// other work (drawn by hand, a design, another source) stays out, and the
-/// command line says so. Drawn on by anything else than its source (another
-/// import, a design, a write without a group), a layer leaves the group of
-/// the source that had it.
-#[derive(Default)]
-struct GroupWrites {
-    owners: Option<LayerOwners>,
-    /// Per layer, per group of this write (`None`: no group), whether the
-    /// layer joins that group.
-    decided: HashMap<String, Vec<(Option<String>, bool)>>,
-    /// Per source, the layers that join its group, each with one element
-    /// this write drew there.
-    joining: BTreeMap<String, BTreeMap<String, (String, Handle)>>,
-    /// Per layer, the source whose group it leaves.
-    leaves: HashMap<String, String>,
-    /// Per source, the layers that leave its group, each with one element
-    /// this write drew there.
-    leaving: BTreeMap<String, BTreeMap<String, (String, Handle)>>,
-    /// Per source, the layers kept out of its group: they held work its
-    /// imports did not draw.
-    kept_out: BTreeMap<String, BTreeMap<String, String>>,
+/// Run `f` on what the open import undo step drew; outside a step (which no
+/// write is), on a throwaway.
+fn step_imports<R>(f: impl FnOnce(&mut StepImports) -> R) -> R {
+    STEP_IMPORTS.with(|step| match step.borrow_mut().as_mut() {
+        Some(imports) => f(imports),
+        None => f(&mut StepImports::default()),
+    })
 }
 
-impl GroupWrites {
-    fn joins(&self, key: &str, group: Option<&str>) -> Option<bool> {
-        self.decided.get(key)?.iter().find(|(g, _)| g.as_deref() == group).map(|(_, joins)| *joins)
-    }
+/// What one import undo step drew, per source: the layers for the source's
+/// layer group and the elements for its import record.
+#[derive(Default)]
+struct StepImports {
+    sources: BTreeMap<String, SourceWrite>,
+}
 
-    /// Before the write first draws on `layer` for `group`: whether the
-    /// layer joins that group, and whose group it leaves.
-    fn prepare(&mut self, group: Option<&str>, layer: &str) {
-        let group = group.map(str::trim);
-        let key = normalize_name(layer);
-        if self.joins(&key, group).is_some() {
-            return;
-        }
-        // Who had the layer: a source this write gave it, or before.
-        let earlier = self.joining.iter().find(|(_, layers)| layers.contains_key(&key)).map(|(source, _)| source.clone());
-        let recorded = self.owners.get_or_insert_with(LayerOwners::read).layers.get(&key).cloned();
-        let joins = match group {
-            None => false,
-            Some(group) if earlier.as_deref().or(recorded.as_deref()) == Some(group) => true,
-            Some(_) => layer_is_empty(layer),
-        };
-        if let Some(earlier) = earlier.filter(|source| Some(source.as_str()) != group) {
-            // Drawn on by two sources in this one write: in neither group.
-            if let Some(layers) = self.joining.get_mut(&earlier) {
-                layers.remove(&key);
-            }
-            if let Some(decisions) = self.decided.get_mut(&key) {
-                decisions.retain(|(g, _)| g.as_deref() != Some(earlier.as_str()));
-            }
-        }
-        if let Some(recorded) = recorded.filter(|source| Some(source.as_str()) != group) {
-            self.leaves.insert(key.clone(), recorded);
-        }
-        self.decided.entry(key).or_default().push((group.map(str::to_owned), joins));
-    }
+#[derive(Default)]
+struct SourceWrite {
+    label: String,
+    /// Per layer ([`normalize_name`]), its name and one element drawn there.
+    layers: BTreeMap<String, (String, Handle)>,
+    /// The elements drawn for the source, in order.
+    drawn: Vec<Handle>,
+}
 
-    fn drew(&mut self, group: Option<&str>, layer: &str, handle: Handle) {
-        let group = group.map(str::trim);
-        let key = normalize_name(layer);
-        match group {
-            Some(source) if self.joins(&key, group) == Some(true) => {
-                self.joining.entry(source.to_owned()).or_default().entry(key.clone()).or_insert_with(|| (layer.to_owned(), handle));
-            }
-            // A layer with a space stays out anyway, and flush says so.
-            Some(source) if !layer.contains(char::is_whitespace) => {
-                self.kept_out.entry(source.to_owned()).or_default().entry(key.clone()).or_insert_with(|| layer.to_owned());
-            }
-            _ => {}
+impl StepImports {
+    /// The step drew `handle` on `layer` for `source`; `new` false for an
+    /// element of an earlier import that it moved there, which stays that
+    /// import's.
+    fn drew(&mut self, source: &str, label: &str, layer: &str, handle: Handle, new: bool) {
+        let write = self.sources.entry(source.trim().to_owned()).or_default();
+        if write.label.is_empty() {
+            label.clone_into(&mut write.label);
         }
-        if let Some(source) = self.leaves.get(&key) {
-            self.leaving.entry(source.clone()).or_default().entry(key).or_insert_with(|| (layer.to_owned(), handle));
+        write.layers.entry(normalize_name(layer)).or_insert_with(|| (layer.to_owned(), handle));
+        if new {
+            write.drawn.push(handle);
         }
     }
 
-    /// What the write drew is taken back: no proof of a group change.
+    /// What the step drew is taken back: no part of an import, no proof of
+    /// a layer group.
     fn take_back(&mut self, handles: &[Handle]) {
-        for layers in self.joining.values_mut().chain(self.leaving.values_mut()) {
-            layers.retain(|_, (_, drawn)| !handles.contains(drawn));
+        let gone: HashSet<Handle> = handles.iter().copied().collect();
+        for write in self.sources.values_mut() {
+            write.drawn.retain(|h| !gone.contains(h));
+            write.layers.retain(|_, (_, h)| !gone.contains(h));
         }
     }
 
-    /// Record the layers' sources in the drawing and queue the group
-    /// changes, inside the write's undo step.
-    fn finish(mut self) {
-        use crate::lang::{tr, tr_format};
+    /// Record the step's imports in the drawing and queue their layer
+    /// groups, inside the step's undo group.
+    fn finish(self) {
+        use crate::lang::tr;
 
-        self.joining.retain(|_, layers| !layers.is_empty());
-        self.leaving.retain(|_, layers| !layers.is_empty());
-        if self.joining.is_empty() && self.leaving.is_empty() && self.kept_out.is_empty() {
+        if self.sources.is_empty() {
             return;
         }
-        let mut owners = self.owners.take().unwrap_or_else(LayerOwners::read);
-        let before = owners.clone();
-        for (source, layers) in &self.leaving {
-            for key in layers.keys() {
-                if owners.layers.get(key) == Some(source) {
-                    owners.layers.remove(key);
+        let mut record = GroupRecord::read();
+        let before = record.clone();
+        let mut drawing = None;
+        let at = chrono::Utc::now().timestamp();
+        for (source, write) in self.sources {
+            if write.layers.is_empty() && write.drawn.is_empty() {
+                continue;
+            }
+            let group = record.group_name(&source, &mut drawing);
+            if let Some(first) = write.drawn.first() {
+                let import = ImportRecord {
+                    id: format!("{:X}", u64::from(*first)),
+                    source,
+                    group: group.clone(),
+                    label: write.label,
+                    at,
+                    handles: write.drawn.iter().map(|h| format!("{:X}", u64::from(*h))).collect::<Vec<_>>().join(" "),
+                };
+                if let Err(error) = import.write() {
+                    push_info(&format!("{} {error}", tr(
+                        "Open Infra kon deze import niet vastleggen; GIS_IMPORT_REMOVE kan hem niet verwijderen:",
+                        "Open Infra could not record this import; GIS_IMPORT_REMOVE cannot remove it:",
+                    )));
                 }
             }
+            queue_layer_group(&group, write.layers.into_values());
         }
-        for (source, layers) in &self.joining {
-            for key in layers.keys() {
-                owners.layers.insert(key.clone(), source.clone());
-            }
-        }
-        for (source, layers) in std::mem::take(&mut self.leaving) {
-            queue_layer_group(&owners.group_of(&source), layers.into_values(), true);
-        }
-        for (source, layers) in std::mem::take(&mut self.joining) {
-            let name = owners.group_name(&source);
-            queue_layer_group(&name, layers.into_values(), false);
-        }
-        for (source, layers) in std::mem::take(&mut self.kept_out) {
-            let name = owners.group_of(&source);
-            let count = layers.len();
-            let mut names: Vec<String> = layers.into_values().take(5).collect();
-            if count > names.len() {
-                names.push("…".into());
-            }
-            let layers = names.join(", ");
-            push_info(&tr_format!(
-                "{count} laag/lagen met ander werk erop, dat deze bron niet tekende, staan niet in laaggroep {name}: {layers}.",
-                "{count} layer(s) holding other work, which this source did not draw, are not in layer group {name}: {layers}.",
-            ));
-        }
-        if owners != before {
-            if let Err(error) = owners.write() {
+        if record != before {
+            if let Err(error) = record.write() {
                 push_info(&format!("{} {error}", tr(
-                    "Open Infra kon niet vastleggen welke laag bij welke laaggroep hoort:",
-                    "Open Infra could not record which layer belongs to which layer group:",
+                    "Open Infra kon zijn laaggroepen niet vastleggen:",
+                    "Open Infra could not record its layer groups:",
                 )));
             }
         }
     }
 }
 
-/// Whether nothing in the drawing is on layer `name`; a layer the drawing
-/// does not have holds nothing. Unknown counts as not empty.
-fn layer_is_empty(name: &str) -> bool {
-    let query = serde_json::json!({"layer": name, "limit": 1});
-    matches!(request(PluginRequest::QueryEntities { query: query.to_string() }), Ok(PluginResponse::EntityPage(Ok(page))) if page.count == 0)
-}
-
 /// The most characters of a layer group's name.
 const GROUP_NAME_LEN: usize = 60;
 
 /// `text` cut to fit `max` bytes with `-` and six hex digits of a hash of
-/// `source` after it: the same for one source, different for two (#143).
-fn coded(text: &str, source: &str, max: usize) -> String {
+/// `key` after it: the same for one key, different for two (#143).
+fn coded(text: &str, key: &str, max: usize) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in source.trim().bytes() {
+    for byte in key.trim().bytes() {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
     }
     let code = format!("-{:06X}", hash & 0xFF_FFFF);
@@ -1634,46 +1729,27 @@ fn coded(text: &str, source: &str, max: usize) -> String {
     format!("{}{code}", head.trim_end())
 }
 
-/// The layer of a GIS import of `source` ([`emit::layer_name`]), see
+/// The layer of a GIS import named after `raw` ([`emit::layer_name`]), see
 /// [`import_layer`].
-pub(crate) fn gis_layer(prefix: &str, raw: &str, source: &str) -> String {
-    import_layer(&crate::emit::layer_name(prefix, raw), &crate::emit::spaced_layer_name(prefix, raw), source)
+pub(crate) fn gis_layer(prefix: &str, raw: &str) -> String {
+    import_layer(&crate::emit::layer_name(prefix, raw), &crate::emit::spaced_layer_name(prefix, raw))
 }
 
 /// The layer of a map ([`gis_layer`]) and its name from before #160
 /// (`former`), which writing the map renames to that layer inside the
-/// import's undo step (`import::ensure_map_layer`): one layer again. What it
-/// held before no record names as the map's, so it joins the map's group
-/// only when it was empty ([`GroupWrites`]).
-pub(crate) fn map_layer(prefix: &str, raw: &str, source: &str) -> (String, Option<String>) {
-    (gis_layer(prefix, raw, source), crate::emit::layer_name_before_160(prefix, raw))
+/// import's undo step (`import::ensure_map_layer`): one layer again.
+pub(crate) fn map_layer(prefix: &str, raw: &str) -> (String, Option<String>) {
+    (gis_layer(prefix, raw), crate::emit::layer_name_before_160(prefix, raw))
 }
 
-/// The layer an import of `source` (the layer group it names) draws on.
-/// `name` is its default layer, without spaces (#143); `old` the name an
-/// import gave it before #143, with the spaces of the source's name.
-/// - `name`, when only this source's imports drew on it ([`LayerOwners`]);
-/// - else `old`, when the drawing has it: drawn on as it is, as on main.
-///   `LAYERGROUP` cannot name it, so it stays out of the group; no import
-///   renames a layer;
-/// - else `name`, when it is empty or new, or when it is `old` itself and
-///   no source has it (as on main: an import drew there before #143);
-/// - else `name` with a code of the source ([`coded`]): `name` holds work
-///   of another source, or work an import never drew there, so this source
-///   gets a layer of its own instead of taking that work into its group.
-pub(crate) fn import_layer(name: &str, old: &str, source: &str) -> String {
-    let (old, source) = (old.trim(), source.trim());
-    let owner = LayerOwners::read().owner(name).map(str::to_owned);
-    if owner.as_deref() == Some(source) {
-        return name.into();
-    }
-    if old != name && layer_exists(old) {
-        return old.into();
-    }
-    if (owner.is_none() && old == name) || layer_is_empty(name) {
-        return name.into();
-    }
-    coded(name, source, 60)
+/// The layer an import draws on: `name`, its default layer without spaces
+/// (#143), or `old`, the name an import gave it before #143 with the spaces
+/// of the source's name, when the drawing has that one: drawn on as it is,
+/// as on main. `LAYERGROUP` cannot name it, so it stays out of the group; no
+/// import renames a layer.
+pub(crate) fn import_layer(name: &str, old: &str) -> String {
+    let old = old.trim();
+    if old != name && layer_exists(old) { old.into() } else { name.into() }
 }
 
 /// Whether the drawing has layer `name`: OCS refuses to rename one to its
@@ -1685,7 +1761,7 @@ fn layer_exists(name: &str) -> bool {
 
 /// A layer group's name: cleaned as a layer name ([`emit::clean_name`]).
 /// OCS compares group names without case, so a source named by its data
-/// has its kind in front (`Bestand-bgt`, `WMS-Luchtfoto_2025`, `XYZ-…`,
+/// has its kind in front (`Bestand-bgt.csv`, `WMS-Luchtfoto_2025`, `XYZ-…`,
 /// `WFS-pand`) and never takes the group of a fixed source (`BGT`). A name
 /// longer than 60 characters is cut and ends in a code of the whole source
 /// ([`coded`]), so two sources that differ only after the cut keep apart.
@@ -1695,44 +1771,46 @@ pub(crate) fn layer_group_name(raw: &str) -> String {
     if name.chars().count() <= GROUP_NAME_LEN { name } else { coded(&name, raw, GROUP_NAME_LEN) }
 }
 
-/// Queue a change to layer group `name` (already a group's name, see
-/// [`LayerOwners::group_name`]): `layers` join it, or leave it (`leaving`).
-fn queue_layer_group(name: &str, layers: impl IntoIterator<Item = (String, Handle)>, leaving: bool) {
-    let Some(tab) = target().map(|t| t.tab_id) else { return };
+/// The source of a file's import: its name with the extension, so that
+/// `wegen.csv` and `wegen.gpkg` are two sources with two layer groups.
+pub(crate) fn file_source(path: &std::path::Path) -> String {
+    format!("Bestand-{}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
+}
+
+/// Queue layers to join layer group `name` (already a group's name, see
+/// [`GroupRecord::group_name`]).
+fn queue_layer_group(name: &str, layers: impl IntoIterator<Item = (String, Handle)>) {
+    let Some(target) = target() else { return };
     let layers: Vec<(String, Handle)> = layers.into_iter().collect();
     if name.is_empty() || layers.is_empty() {
         return;
     }
+    let drawing = drawing_key(&target);
     let mut s = shared().lock().unwrap();
     // Several writes of one import share its entry. A group that waits for
     // an earlier import keeps its own: made with this import's step, it
-    // would go with an undo of this import (#143).
-    match s.layer_groups.iter_mut().find(|g| g.tab == tab && !g.deferred && g.leaving == leaving && g.name.eq_ignore_ascii_case(name)) {
+    // would go with an undo of this import.
+    match s.layer_groups.iter_mut().find(|g| g.drawing == drawing && !g.deferred && g.name.eq_ignore_ascii_case(name)) {
         Some(waiting) => {
             for (layer, handle) in layers {
-                match waiting.layers.iter_mut().find(|(w, _)| normalize_name(w) == normalize_name(&layer)) {
-                    Some(known) => known.1 = handle,
-                    None => waiting.layers.push((layer, handle)),
+                if !waiting.layers.iter().any(|(w, _)| normalize_name(w) == normalize_name(&layer)) {
+                    waiting.layers.push((layer, handle));
                 }
             }
         }
-        None => s.layer_groups.push(WaitingGroup { tab, name: name.to_owned(), layers, leaving, deferred: false }),
+        None => s.layer_groups.push(WaitingGroup { drawing, tab: target.tab_id, name: name.to_owned(), layers, deferred: false }),
     }
 }
 
 /// The command lines for group `group`: ADD fills a group that exists, NEW
-/// makes one that does not (each refuses the other case without a change);
-/// REMOVE takes layers out (`leaving`). Layer names with whitespace cannot
-/// be named on the line and stay out.
-fn layer_group_lines(group: &str, layers: &[String], leaving: bool) -> Vec<String> {
+/// makes one that does not (each refuses the other case without a change).
+/// Layer names with whitespace cannot be named on the line and stay out.
+fn layer_group_lines(group: &str, layers: &[String]) -> Vec<String> {
     let names: Vec<&str> = layers.iter().map(String::as_str).filter(|l| !l.contains(char::is_whitespace)).collect();
     if names.is_empty() {
         return Vec::new();
     }
     let names = names.join(" ");
-    if leaving {
-        return vec![format!("LAYERGROUP REMOVE {group} {names}")];
-    }
     vec![format!("LAYERGROUP ADD {group} {names}"), format!("LAYERGROUP NEW {group} {names}")]
 }
 
@@ -1747,16 +1825,15 @@ const GROUP_RETRY: std::time::Duration = std::time::Duration::from_millis(if cfg
 /// time as a step of its own (knownbugs.md 153). An import leaves the
 /// groups that wait for an earlier one to that worker (`deferred` false);
 /// the worker makes them all (`deferred` true). A waiting group whose
-/// import is no longer in the drawing (undone) lapses, and so do layers
-/// that were to leave a group because of a write that was undone.
+/// import is no longer in the drawing (undone) lapses.
 fn flush_layer_groups(deferred: bool) {
     use crate::lang::{tr, tr_format};
 
     let Some(target) = target() else { return };
-    let tab = target.tab_id;
+    let drawing = drawing_key(&target);
     let waiting: Vec<WaitingGroup> = {
         let mut s = shared().lock().unwrap();
-        let (mine, rest) = std::mem::take(&mut s.layer_groups).into_iter().partition(|g| g.tab == tab && (deferred || !g.deferred));
+        let (mine, rest) = std::mem::take(&mut s.layer_groups).into_iter().partition(|g| g.drawing == drawing && (deferred || !g.deferred));
         s.layer_groups = rest;
         mine
     };
@@ -1764,9 +1841,6 @@ fn flush_layer_groups(deferred: bool) {
     for mut group in waiting {
         let name = group.name.clone();
         if group.deferred && !still_drawn(&group.layers) {
-            if group.leaving {
-                continue;
-            }
             push_info(&tr_format!(
                 "Laaggroep {name} vervalt: de import staat niet meer in de tekening.",
                 "Layer group {name} lapses: the import is no longer in the drawing.",
@@ -1775,23 +1849,14 @@ fn flush_layer_groups(deferred: bool) {
         }
         let layers: Vec<String> = group.layers.iter().map(|(l, _)| l.clone()).collect();
         let skipped = layers.iter().filter(|l| l.contains(char::is_whitespace)).count();
-        match layer_group_lines(&name, &layers, group.leaving).into_iter().try_for_each(run_quiet) {
-            Ok(()) if group.leaving => {
-                let layers = layers.iter().filter(|l| !l.contains(char::is_whitespace)).cloned().collect::<Vec<_>>().join(", ");
-                if !layers.is_empty() {
-                    push_info(&tr_format!(
-                        "Laaggroep {name} houdt {layers} niet meer: daar staat nu ook ander werk op.",
-                        "Layer group {name} no longer holds {layers}: other work is now on it.",
-                    ));
-                }
-            }
+        match layer_group_lines(&name, &layers).into_iter().try_for_each(run_quiet) {
             Ok(()) if skipped > 0 => push_info(&tr_format!(
                 "{skipped} laag/lagen met een spatie in de naam staan niet in laaggroep {name}.",
                 "{skipped} layer(s) with a space in the name are not in layer group {name}.",
             )),
             Ok(()) => {}
             Err(e) if e.contains("already active") || e.contains("active document") => {
-                if !group.deferred && !group.leaving {
+                if !group.deferred {
                     push_info(&tr_format!(
                         "Laaggroep {name} volgt zodra deze tekening actief is en er geen opdracht loopt.",
                         "Layer group {name} follows once this drawing is active and no command runs.",
@@ -1808,7 +1873,7 @@ fn flush_layer_groups(deferred: bool) {
     }
     let mut s = shared().lock().unwrap();
     s.layer_groups.extend(again);
-    if s.group_retries.insert(tab) {
+    if s.group_retries.insert(drawing) {
         drop(s);
         std::thread::spawn(move || with_command_context(target, None, None, retry_layer_groups));
     }
@@ -1816,15 +1881,16 @@ fn flush_layer_groups(deferred: bool) {
 
 /// Ask OCS again for the target drawing's waiting layer groups until none
 /// is left: the user may return to the drawing or end a command any time.
+/// Closing the drawing drops them, and so ends this worker.
 fn retry_layer_groups() {
-    let Some(tab) = target().map(|t| t.tab_id) else { return };
+    let Some(drawing) = target().as_ref().map(drawing_key) else { return };
     loop {
         std::thread::sleep(GROUP_RETRY);
         let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         {
             let mut s = shared().lock().unwrap();
-            if !s.layer_groups.iter().any(|g| g.tab == tab) {
-                s.group_retries.remove(&tab);
+            if !s.layer_groups.iter().any(|g| g.drawing == drawing) {
+                s.group_retries.remove(&drawing);
                 return;
             }
         }
@@ -1873,8 +1939,8 @@ pub(crate) fn append_in(label: &str, new: Vec<EntityType>, space: Handle, elsewh
         let Some(&first) = handles.first() else { return Ok(handles) };
         match owner(first) {
             Ok(owner) if owner == space => Ok(handles),
-            Ok(_) => Err(layers.take_back(label, &handles, elsewhere.into())),
-            Err(error) => Err(layers.take_back(label, &handles, error)),
+            Ok(_) => Err(take_back(label, &handles, elsewhere.into())),
+            Err(error) => Err(take_back(label, &handles, error)),
         }
     })
 }
@@ -1884,6 +1950,20 @@ pub(crate) fn owner(handle: Handle) -> Result<Handle, String> {
     entities(&[handle])?.into_iter().flatten().next().map(|e| e.common().owner_handle).ok_or_else(|| format!("{handle:?}?"))
 }
 
+/// Remove what a failed write added; `error` says why the write failed,
+/// with a request to undo when OCS kept part of it.
+fn take_back(label: &str, handles: &[Handle], error: String) -> String {
+    match remove_entities(label, handles) {
+        Ok(count) if count == handles.len() => {
+            step_imports(|imports| imports.take_back(handles));
+            error
+        }
+        _ => format!("{error}\n{}", crate::lang::tr(
+            "OCS kon de reeds geplaatste kopieën niet allemaal opruimen. Gebruik Ongedaan maken.",
+            "OCS could not clean up all newly added copies. Use Undo.",
+        )),
+    }
+}
 
 /// Remove `originals` (handle, layer) in one undo step, also from a locked
 /// layer, which is locked again after it.
@@ -1951,22 +2031,6 @@ impl ImportLayers {
         Ok(())
     }
 
-    /// Remove what a failed write added; `error` says why the write failed,
-    /// with a request to undo when OCS kept part of it. Taken back whole, a
-    /// layer only these drew on joins no group.
-    fn take_back(&mut self, label: &str, handles: &[Handle], error: String) -> String {
-        match remove_entities(label, handles) {
-            Ok(count) if count == handles.len() => {
-                step_groups(|groups| groups.take_back(handles));
-                error
-            }
-            _ => format!("{error}\n{}", crate::lang::tr(
-                "OCS kon de reeds geplaatste kopieën niet allemaal opruimen. Gebruik Ongedaan maken.",
-                "OCS could not clean up all newly added copies. Use Undo.",
-            )),
-        }
-    }
-
     pub(crate) fn write_entities(&mut self, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
         self.write_entities_inner(entities, None)
     }
@@ -1975,7 +2039,7 @@ impl ImportLayers {
         let mut handles = Vec::with_capacity(entities.len());
         if let Err(error) = entity_batches(entities, |chunk| self.add(chunk, &mut handles)) {
             return Err(match rollback_label {
-                Some(label) => self.take_back(label, &handles, error),
+                Some(label) => take_back(label, &handles, error),
                 None => error,
             });
         }
@@ -2214,7 +2278,6 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Res
         with_import_layers(label, Some(group), |layers| {
             ensure_layer(layer, Color::from_index(7));
             layers.unlock([layer.to_owned()])?;
-            layers.prepare(layer);
             let get = PluginRequest::GetSystemVariable { name: "CLAYER".into() };
             let PluginResponse::SystemVariable(Some(HostSettingValue::Text(previous))) = request(get)? else {
                 return Err(tr("OCS gaf de huidige laag niet terug", "OCS did not return the current layer").into());
@@ -2840,9 +2903,11 @@ pub(crate) mod replacement_test_host {
         reject_batch: bool,
         pub reject_profile: bool,
         pub index: Mutex<Vec<XRecordEntry>>,
-        /// The record of the import layers' sources (`LayerOwners`).
-        owners: Mutex<Vec<XRecordEntry>>,
-        /// Layer groups as OCS's LAYERGROUP keeps them, by layer name.
+        /// The records of Open Infra's layer groups (`GroupRecord`) and
+        /// imports (`ImportRecord`), by name.
+        pub records: Mutex<BTreeMap<String, Vec<XRecordEntry>>>,
+        /// Layer groups as OCS's LAYERGROUP keeps them, by layer name. A
+        /// full snapshot has them as OCS keeps them in the drawing.
         pub groups: Mutex<Vec<(String, Vec<String>)>>,
         /// The block definitions in the drawing: description, explodable.
         pub blocks: Mutex<HashMap<String, (String, bool)>>,
@@ -2884,7 +2949,7 @@ pub(crate) mod replacement_test_host {
     impl Drawing {
         pub(crate) fn new(doc: CadDocument, reject_batch: bool) -> Self {
             Self {
-                doc: Mutex::new(doc), reject_batch, reject_profile: false, index: Mutex::new(Vec::new()), owners: Mutex::new(Vec::new()),
+                doc: Mutex::new(doc), reject_batch, reject_profile: false, index: Mutex::new(Vec::new()), records: Mutex::new(BTreeMap::new()),
                 groups: Mutex::new(Vec::new()), blocks: Mutex::new(HashMap::new()), busy: Mutex::new(0), log: Mutex::new(Vec::new()), info: Mutex::new(Vec::new()),
                 clayer: Mutex::new("0".into()), layout: Mutex::new("Model".into()), outside: Mutex::new(Vec::new()), block_edit: false,
                 meet: None, refuse: Mutex::new(Vec::new()), hold_sheet: false, switched: std::sync::Condvar::new(),
@@ -2918,6 +2983,36 @@ pub(crate) mod replacement_test_host {
             }
         }
 
+        /// The drawing with its layer groups where OCS keeps them (see
+        /// `layer_groups`), as a full snapshot sends it.
+        fn snapshot(&self, doc: &CadDocument) -> CadDocument {
+            use ocs_plugin_api::host::codec::objects::{Dictionary, ObjectType, XRecord};
+            let mut doc = doc.clone();
+            let table = doc.layers.handle();
+            let extension = doc.allocate_handle();
+            let filters = doc.allocate_handle();
+            let mut dictionary = Dictionary::new();
+            dictionary.handle = extension;
+            dictionary.owner = table;
+            dictionary.entries.push(("ACLYDICTIONARY".into(), filters));
+            doc.objects.insert(extension, ObjectType::Dictionary(dictionary));
+            let mut groups = Dictionary::new();
+            groups.handle = filters;
+            groups.owner = extension;
+            for (n, (name, layers)) in self.groups.lock().unwrap().iter().enumerate() {
+                let handle = doc.allocate_handle();
+                let mut record = XRecord::new();
+                record.handle = handle;
+                record.owner = filters;
+                record.entries = vec![XRecordEntry::string(1, "AcLyLayerGroup"), XRecordEntry::new(90, XRecordValue::Int32(1)), XRecordEntry::string(300, name.as_str())];
+                record.entries.extend(layers.iter().filter_map(|l| doc.layers.get(l)).map(|l| XRecordEntry::new(330, XRecordValue::Handle(l.handle))));
+                doc.objects.insert(handle, ObjectType::XRecord(record));
+                groups.entries.push((format!("*A{}", n + 1), handle));
+            }
+            doc.objects.insert(filters, ObjectType::Dictionary(groups));
+            doc
+        }
+
         /// A new element, in the current layout or the block being edited.
         fn add(&self, doc: &mut CadDocument, mut entity: EntityType) -> Handle {
             let outside = self.block_edit || *self.clean_block_edit.lock().unwrap() || *self.layout.lock().unwrap() != "Model";
@@ -2946,7 +3041,10 @@ pub(crate) mod replacement_test_host {
             use PluginRequest as Q;
             use PluginResponse as A;
 
-            if matches!(&req, Q::ReadXRecord { name, .. } if name != OWNERS_RECORD) {
+            fn open_infra(name: &str) -> bool {
+                name == GROUPS_RECORD || name.starts_with(IMPORT_RECORD)
+            }
+            if matches!(&req, Q::ReadXRecord { name, .. } if !open_infra(name)) {
                 self.meet();
             }
             if let Q::TableOperation { operation: TableOperation::LayoutSetCurrent { name } } = &req {
@@ -3047,15 +3145,29 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     self.blocks.lock().unwrap().insert(name, (description.unwrap_or_default(), true));
                     A::TableResult(Ok(Handle::new(1003)))
                 }
+                // As OCS: a layer that holds something is refused.
+                Q::TableOperation { operation: TableOperation::LayerDelete { name, erase_objects: false } } => A::TableResult(
+                    if doc.entities().any(|e| e.common().layer.eq_ignore_ascii_case(&name)) {
+                        Err(format!("layer {name:?} still holds objects"))
+                    } else {
+                        doc.layers.remove(&name).map(|_| Handle::new(1005)).ok_or_else(|| format!("layer {name:?} does not exist"))
+                    },
+                ),
                 Q::TableOperation { .. } => A::TableResult(Ok(Handle::new(1001))),
                 Q::OpenDocumentViewV4 { .. } => A::Error("no shared view in the test host".into()),
                 Q::GetSelection => A::Selection(doc.model_space_entities().map(|e| e.common().handle).collect()),
                 Q::GetEntitiesBatch { handles } => A::GetEntitiesBatchResult(Ok(handles.iter().map(|h| doc.get_entity(*h).cloned()).collect())),
-                Q::ReadXRecord { name, .. } if name == OWNERS_RECORD => A::XRecordEntries(Ok(self.owners.lock().unwrap().clone())),
-                Q::UpdateXRecord { name, entries, .. } if name == OWNERS_RECORD => {
-                    *self.owners.lock().unwrap() = entries;
+                Q::ReadXRecord { name, .. } if open_infra(&name) => A::XRecordEntries(self.records.lock().unwrap().get(&name).cloned().ok_or_else(|| format!("{name} does not exist"))),
+                Q::UpdateXRecord { name, entries, .. } | Q::CreateXRecord { name, entries, .. } if open_infra(&name) => {
+                    self.records.lock().unwrap().insert(name, entries);
                     A::XRecordUpdateResult(Ok(Handle::new(1004)))
                 }
+                Q::DeleteXRecord { name, .. } => A::XRecordDeleteResult(match self.records.lock().unwrap().remove(&name) {
+                    Some(_) => Ok(ocs_plugin_api::host::codec::objects::XRecord::new()),
+                    None => Err(format!("{name} does not exist")),
+                }),
+                Q::ListXRecords { .. } => A::XRecordNames(Ok(self.records.lock().unwrap().keys().cloned().chain(["INDEX".to_string()]).collect())),
+                Q::DocumentSnapshot => A::Document(Box::new(self.snapshot(&doc).into())),
                 Q::ReadXRecord { .. } => A::XRecordEntries(Ok(self.index.lock().unwrap().clone())),
                 Q::UpdateXRecord { entries, .. } => {
                     self.log.lock().unwrap().push("record".into());
@@ -3544,21 +3656,35 @@ mod layer_group_tests {
         });
     }
 
-    /// Wait until no worker asks OCS again for drawing `tab`'s groups.
-    fn retries_done(tab: u64) {
+    /// Wait until no worker asks OCS again for `drawing`'s groups.
+    fn retries_done(drawing: &Arc<Drawing>) {
+        let key = Arc::as_ptr(drawing) as *const () as usize;
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while shared().lock().unwrap().group_retries.contains(&tab) {
-            assert!(std::time::Instant::now() < until, "layer group retries of tab {tab} did not end");
+        while shared().lock().unwrap().group_retries.contains(&key) {
+            assert!(std::time::Instant::now() < until, "layer group retries did not end");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    fn waiting(drawing: &Arc<Drawing>, tab: u64, name: &str, layer: &str) -> WaitingGroup {
+        let key = Arc::as_ptr(drawing) as *const () as usize;
+        WaitingGroup { drawing: key, tab, name: name.into(), layers: vec![(layer.into(), Handle::new(1))], deferred: true }
     }
 
     fn groups(drawing: &Drawing) -> Vec<(String, Vec<String>)> {
         drawing.groups.lock().unwrap().clone()
     }
 
-    /// OCS refused part of a write, which is taken back: what it drew is no
-    /// proof of a layer group, so none is made (#143).
+    fn group(name: &str, layers: &[&str]) -> (String, Vec<String>) {
+        (name.into(), layers.iter().map(|l| l.to_string()).collect())
+    }
+
+    fn layers_of(drawing: &Drawing) -> Vec<String> {
+        drawing.doc.lock().unwrap().model_space_entities().map(|e| e.common().layer.clone()).collect()
+    }
+
+    /// OCS refused part of a write, which is taken back: nothing of it
+    /// stays, so it makes no layer group and no import (#143).
     #[test]
     fn a_write_taken_back_makes_no_layer_group() {
         crate::settings::with_test_file(|| {
@@ -3571,6 +3697,7 @@ mod layer_group_tests {
                 let mut refused = on("B-XX-AL-TEKENBLADGRENS-G");
                 refused.common_mut().extended_data.add_record(object_data([("rioolprofiel", "x".to_string())]));
                 assert!(append_entities("Tekenblad", Some("Tekenblad"), vec![on("B-XX-AL-TEKENBLADGRENS-G"), refused], &[]).is_err());
+                assert!(ImportRecord::all().is_empty());
             });
             assert!(groups(&drawing).is_empty(), "{:?}", groups(&drawing));
         });
@@ -3596,11 +3723,55 @@ mod layer_group_tests {
             add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-RIJBAAN-G"), on("B-XX-WE-FIETSPAD-G")]).unwrap();
             add_imported_entities("Kadastrale kaart (NLCS)", "Kadaster", vec![on("B-XX-KG-PERCEEL-G")]).unwrap();
             assert_eq!(groups(drawing), [
-                ("BGT".to_string(), vec!["B-XX-WE-RIJBAAN-G".to_string(), "B-XX-WE-RIJBAAN-T".into(), "B-XX-WE-FIETSPAD-G".into()]),
-                ("Kadaster".to_string(), vec!["B-XX-KG-PERCEEL-G".to_string()]),
+                group("BGT", &["B-XX-WE-RIJBAAN-G", "B-XX-WE-RIJBAAN-T", "B-XX-WE-FIETSPAD-G"]),
+                group("Kadaster", &["B-XX-KG-PERCEEL-G"]),
             ]);
             assert!(drawing.info.lock().unwrap().is_empty());
         });
+    }
+
+    /// Review round 3 of #149, item 1: a group someone made by hand with a
+    /// source's name stays as it is; the import makes a group of its own
+    /// with a free name, which a re-import extends again.
+    #[test]
+    fn an_import_never_extends_a_group_made_by_hand() {
+        in_drawing(143_017, |drawing| {
+            for layer in ["Ontwerp_wegen", "B-XX-WE-RIJBAAN-G", "B-XX-WE-FIETSPAD-G"] {
+                ensure_layer(layer, Color::from_index(7));
+            }
+            drawing.groups.lock().unwrap().push(group("bgt", &["Ontwerp_wegen"]));
+            add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-RIJBAAN-G")]).unwrap();
+            add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-FIETSPAD-G")]).unwrap();
+            let made = groups(drawing);
+            assert_eq!(made.len(), 2, "{made:?}");
+            assert_eq!(made[0], group("bgt", &["Ontwerp_wegen"]));
+            assert!(made[1].0.starts_with("BGT-") && made[1].1 == ["B-XX-WE-RIJBAAN-G", "B-XX-WE-FIETSPAD-G"], "{made:?}");
+            let log = drawing.log.lock().unwrap();
+            assert!(log.iter().all(|line| !line.starts_with("LAYERGROUP ADD BGT ")), "{log:?}");
+        });
+    }
+
+    /// Review round 3 of #149, item 4: a name with a code that another
+    /// source already has gives way to the next free one, which a re-import
+    /// finds again in the record. A drawing whose groups cannot be read gets
+    /// no plain name, which might be someone's own group.
+    #[test]
+    fn a_group_name_is_always_a_free_one() {
+        let mut record = GroupRecord::default();
+        let long = format!("Bestand-{}.csv", "a".repeat(70));
+        let plain = layer_group_name(&long);
+        record.groups.insert(plain.clone(), "another source".into());
+        let mut drawing = Some(Some(Vec::new()));
+        let name = record.group_name(&long, &mut drawing);
+        assert_ne!(name, plain);
+        assert!(name.len() <= 60 && name.starts_with("Bestand-aaaa"), "{name}");
+        assert_eq!(record.group_name(&long, &mut drawing), name, "recorded");
+        let mut drawing = Some(Some(vec![name.to_lowercase()]));
+        let other = GroupRecord { groups: BTreeMap::from([(plain.clone(), "another source".to_string())]) }.group_name(&long, &mut drawing);
+        assert!(![plain.as_str(), name.as_str()].contains(&other.as_str()), "{other}");
+        let mut unreadable = Some(None);
+        let coded = GroupRecord::default().group_name("BGT", &mut unreadable);
+        assert!(coded.starts_with("BGT-") && coded.len() == "BGT".len() + 7, "{coded}");
     }
 
     /// OCS refuses LAYERGROUP while the drawing is not the active one or the
@@ -3612,8 +3783,8 @@ mod layer_group_tests {
             ensure_layer("GIS-WMS-LUCHTFOTO", Color::from_index(7));
             *drawing.busy.lock().unwrap() = 3;
             add_imported_entities("GIS WMS Luchtfoto", "Luchtfoto", vec![on("GIS-WMS-LUCHTFOTO")]).unwrap();
-            retries_done(143_002);
-            assert_eq!(groups(drawing), [("Luchtfoto".to_string(), vec!["GIS-WMS-LUCHTFOTO".to_string()])]);
+            retries_done(drawing);
+            assert_eq!(groups(drawing), [group("Luchtfoto", &["GIS-WMS-LUCHTFOTO"])]);
             let info = drawing.info.lock().unwrap();
             assert_eq!(info.len(), 1, "one note, not one per attempt: {info:?}");
             assert!(info[0].contains("Luchtfoto"), "{info:?}");
@@ -3629,12 +3800,11 @@ mod layer_group_tests {
             for layer in ["B-XX-KG-PERCEEL-G", "B-XX-WE-RIJBAAN-G"] {
                 ensure_layer(layer, Color::from_index(7));
             }
-            let earlier = WaitingGroup { tab: 143_010, name: "Kadaster".into(), layers: vec![("B-XX-KG-PERCEEL-G".into(), Handle::new(1))], leaving: false, deferred: true };
-            shared().lock().unwrap().layer_groups.push(earlier);
+            shared().lock().unwrap().layer_groups.push(waiting(drawing, 143_010, "Kadaster", "B-XX-KG-PERCEEL-G"));
             add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-RIJBAAN-G")]).unwrap();
             let log = drawing.log.lock().unwrap().clone();
             assert!(log.iter().all(|line| !line.contains("Kadaster")), "{log:?}");
-            assert_eq!(groups(drawing), [("BGT".to_string(), vec!["B-XX-WE-RIJBAAN-G".to_string()])]);
+            assert_eq!(groups(drawing), [group("BGT", &["B-XX-WE-RIJBAAN-G"])]);
             let mut s = shared().lock().unwrap();
             assert!(s.layer_groups.iter().any(|g| g.tab == 143_010 && g.name == "Kadaster"), "the worker still makes it");
             s.layer_groups.retain(|g| g.tab != 143_010);
@@ -3650,15 +3820,45 @@ mod layer_group_tests {
             for layer in ["B-XX-WE-RIJBAAN-G", "B-XX-WE-FIETSPAD-G"] {
                 ensure_layer(layer, Color::from_index(7));
             }
-            let earlier = WaitingGroup { tab: 143_011, name: "BGT".into(), layers: vec![("B-XX-WE-RIJBAAN-G".into(), Handle::new(1))], leaving: false, deferred: true };
-            shared().lock().unwrap().layer_groups.push(earlier);
+            shared().lock().unwrap().layer_groups.push(waiting(drawing, 143_011, "BGT", "B-XX-WE-RIJBAAN-G"));
             add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-FIETSPAD-G")]).unwrap();
             let log = drawing.log.lock().unwrap().clone();
             assert!(log.iter().all(|line| !line.contains("RIJBAAN")), "{log:?}");
-            assert_eq!(groups(drawing), [("BGT".to_string(), vec!["B-XX-WE-FIETSPAD-G".to_string()])]);
+            assert_eq!(groups(drawing), [group("BGT", &["B-XX-WE-FIETSPAD-G"])]);
             let mut s = shared().lock().unwrap();
             assert!(s.layer_groups.iter().any(|g| g.tab == 143_011 && g.deferred && g.layers[0].0 == "B-XX-WE-RIJBAAN-G"), "the worker still makes it");
             s.layer_groups.retain(|g| g.tab != 143_011);
+        });
+    }
+
+    /// Review round 3 of #149, item 7: a drawing opened again in the same
+    /// tab is another drawing. The worker of the closed one ends without
+    /// touching the new drawing's waiting group, and the new drawing gets a
+    /// worker of its own.
+    #[test]
+    fn a_drawing_opened_again_in_its_tab_keeps_its_own_waiting_groups() {
+        crate::settings::with_test_file(|| {
+            let tab = 143_018;
+            let old = Arc::new(Drawing::new(CadDocument::new(), false));
+            let target = Target { sender: old.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
+            with_command_context(target, None, None, || {
+                ensure_layer("GIS-OUD", Color::from_index(7));
+                *old.busy.lock().unwrap() = u32::MAX;
+                add_imported_entities("GIS oud.csv", "Bestand-oud.csv", vec![on("GIS-OUD")]).unwrap();
+            });
+            drawing_closed(tab);
+            // Its worker may be asking OCS right now; let that one end too.
+            *old.busy.lock().unwrap() = 0;
+            let new = Arc::new(Drawing::new(CadDocument::new(), false));
+            let target = Target { sender: new.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
+            with_command_context(target, None, None, || {
+                ensure_layer("GIS-NIEUW", Color::from_index(7));
+                *new.busy.lock().unwrap() = 2;
+                add_imported_entities("GIS nieuw.csv", "Bestand-nieuw.csv", vec![on("GIS-NIEUW")]).unwrap();
+            });
+            retries_done(&new);
+            retries_done(&old);
+            assert_eq!(groups(&new), [group("Bestand-nieuw.csv", &["GIS-NIEUW"])]);
         });
     }
 
@@ -3674,10 +3874,10 @@ mod layer_group_tests {
             let drawn = add_imported_entities("GIS tabwissel.csv", "tabwissel", vec![on("GIS-TABWISSEL")]).unwrap();
             drawing.doc.lock().unwrap().remove_entity(drawn[0]);
             *drawing.busy.lock().unwrap() = 0;
-            retries_done(143_003);
+            retries_done(drawing);
             assert!(groups(drawing).is_empty(), "{:?}", groups(drawing));
             add_imported_entities("GIS onverwant.csv", "onverwant", vec![on("GIS-ONVERWANT")]).unwrap();
-            assert_eq!(groups(drawing), [("onverwant".to_string(), vec!["GIS-ONVERWANT".to_string()])]);
+            assert_eq!(groups(drawing), [group("onverwant", &["GIS-ONVERWANT"])]);
             let info = drawing.info.lock().unwrap();
             assert!(info.iter().any(|m| m.contains("tabwissel") && (m.contains("vervalt") || m.contains("lapses"))), "{info:?}");
         });
@@ -3695,8 +3895,8 @@ mod layer_group_tests {
             add_imported_entities("GIS opnieuw.csv", "opnieuw", vec![on("GIS-OPNIEUW")]).unwrap();
             drawing.doc.lock().unwrap().remove_entity(first[0]);
             *drawing.busy.lock().unwrap() = 0;
-            retries_done(143_006);
-            assert_eq!(groups(drawing), [("opnieuw".to_string(), vec!["GIS-OPNIEUW".to_string()])]);
+            retries_done(drawing);
+            assert_eq!(groups(drawing), [group("opnieuw", &["GIS-OPNIEUW"])]);
         });
     }
 
@@ -3722,7 +3922,10 @@ mod layer_group_tests {
             assert!(log.len() > 2 && log[1..log.len() - 1].iter().all(|line| line.starts_with("LAYERGROUP ")), "{log:?}");
             let mut made = groups(drawing);
             made.sort();
-            assert_eq!(made, [("Luchtfoto".to_string(), vec!["GIS-WMS-LUCHTFOTO".to_string()]), ("OSM".to_string(), vec!["GIS-OSM_WEGEN".to_string()])]);
+            assert_eq!(made, [group("Luchtfoto", &["GIS-WMS-LUCHTFOTO"]), group("OSM", &["GIS-OSM_WEGEN"])]);
+            // Two sources, two imports, each removable on its own.
+            let sources: Vec<String> = ImportRecord::all().into_iter().map(|import| import.source).collect();
+            assert_eq!(sources, ["Luchtfoto", "OSM"]);
         });
     }
 
@@ -3732,122 +3935,112 @@ mod layer_group_tests {
     fn a_point_cloud_fills_its_layer_group() {
         in_drawing(143_008, |drawing| {
             attach_imported_cloud("/tmp/ahn5.laz", "GIS-AHN5_PUNTENWOLK", "AHN").unwrap();
-            assert_eq!(groups(drawing), [("AHN".to_string(), vec!["GIS-AHN5_PUNTENWOLK".to_string()])]);
+            assert_eq!(groups(drawing), [group("AHN", &["GIS-AHN5_PUNTENWOLK"])]);
+            assert_eq!(ImportRecord::all().len(), 1);
         });
     }
 
     /// A drawing from before #143 has its GIS layer with spaces: a re-import
     /// draws on it as it is, which a layer group cannot hold, and says so,
-    /// also when the drawing has the layer without spaces as well, which no
-    /// import drew on (review round 2 of #149). A drawing with neither gets
-    /// the layer without spaces. No layer is renamed (#143).
+    /// also when the drawing has the layer without spaces as well. A drawing
+    /// with neither gets the layer without spaces. No layer is renamed.
     #[test]
     fn a_reimport_draws_on_a_layer_with_spaces_from_before() {
         in_drawing(143_004, |drawing| {
-            let source = "Bestand-legacy punt";
-            assert_eq!(gis_layer("GIS", "legacy punt", source), "GIS-LEGACY_PUNT");
+            let source = "Bestand-legacy punt.csv";
+            assert_eq!(gis_layer("GIS", "legacy punt"), "GIS-LEGACY_PUNT");
             ensure_layer("GIS-LEGACY PUNT", Color::from_index(7));
-            let layer = gis_layer("GIS", "legacy punt", source);
+            let layer = gis_layer("GIS", "legacy punt");
             assert_eq!(layer, "GIS-LEGACY PUNT");
             add_imported_entities("GIS legacy punt.csv", source, vec![on(&layer)]).unwrap();
             assert!(groups(drawing).is_empty());
             assert!(drawing.info.lock().unwrap().iter().any(|line| line.contains("legacy_punt")), "{:?}", drawing.info.lock().unwrap());
             ensure_layer("GIS-LEGACY_PUNT", Color::from_index(7));
-            assert_eq!(gis_layer("GIS", "legacy punt", source), "GIS-LEGACY PUNT");
+            assert_eq!(gis_layer("GIS", "legacy punt"), "GIS-LEGACY PUNT");
             assert!(drawing.doc.lock().unwrap().layers.contains("GIS-LEGACY PUNT"));
         });
     }
 
-    /// Review round 2 of #149, item 1: work drawn by hand on GIS-WEGEN_WEST
-    /// is not an import's. With the layer with spaces from before #143 the
-    /// import of `wegen west.gpkg` draws on that one, as on main (above);
-    /// without it, on a layer of its own, which its group holds and a
-    /// re-import finds again. The hand-drawn layer joins no group, also
-    /// when an import draws on it by its name.
+    /// A layer group is for overview: a layer the import draws on joins its
+    /// group, also when it holds other work (a line drawn by hand, a
+    /// corridor). Removing the import (`GIS_IMPORT_REMOVE`) takes only the
+    /// import's own elements: the other work and its layer stay, and a
+    /// layer only the import used goes with it, in one undo step.
     #[test]
-    fn an_import_never_takes_a_layer_of_other_work_into_its_group() {
-        in_drawing(143_012, |drawing| {
-            ensure_layer("GIS-WEGEN_WEST", Color::from_index(7));
-            drawing.doc.lock().unwrap().add_entity(on("GIS-WEGEN_WEST")).unwrap();
-            let source = "Bestand-wegen west";
-            let layer = gis_layer("GIS", "wegen west", source);
-            assert!(layer.starts_with("GIS-WEGEN_WEST-") && layer.len() == "GIS-WEGEN_WEST".len() + 7, "{layer}");
-            ensure_layer(&layer, Color::from_index(7));
-            add_imported_entities("GIS wegen west.gpkg", source, vec![on(&layer)]).unwrap();
-            assert_eq!(groups(drawing), [("Bestand-wegen_west".to_string(), vec![layer.clone()])]);
-            assert_eq!(gis_layer("GIS", "wegen west", source), layer, "a re-import finds its own layer");
-            add_imported_entities("GIS wegen west.gpkg", source, vec![on("GIS-WEGEN_WEST")]).unwrap();
-            assert_eq!(groups(drawing), [("Bestand-wegen_west".to_string(), vec![layer.clone()])]);
-            let info = drawing.info.lock().unwrap();
-            assert!(info.iter().any(|line| line.contains(": GIS-WEGEN_WEST.")), "{info:?}");
-        });
-    }
-
-    /// Item 1 continued: two sources whose generated names collide each get
-    /// a layer and a group of their own (#152).
-    #[test]
-    fn colliding_sources_get_their_own_layers_and_groups() {
-        in_drawing(143_013, |drawing| {
-            let (spaced, underscored) = ("Bestand-wegen west", "Bestand-wegen_west");
-            let first = gis_layer("GIS", "wegen west", spaced);
-            assert_eq!(first, "GIS-WEGEN_WEST");
-            ensure_layer(&first, Color::from_index(7));
-            add_imported_entities("GIS wegen west.gpkg", spaced, vec![on(&first)]).unwrap();
-            let second = gis_layer("GIS", "wegen_west", underscored);
-            assert_ne!(second, first);
-            ensure_layer(&second, Color::from_index(7));
-            add_imported_entities("GIS wegen_west.gpkg", underscored, vec![on(&second)]).unwrap();
-            let made = groups(drawing);
-            assert_eq!(made.len(), 2, "{made:?}");
-            assert_eq!(made[0], ("Bestand-wegen_west".to_string(), vec![first.clone()]));
-            assert!(made[1].0.starts_with("Bestand-wegen_west-") && made[1].1 == [second.clone()], "{made:?}");
-            // Both find their own layer again.
-            assert_eq!(gis_layer("GIS", "wegen west", spaced), first);
-            assert_eq!(gis_layer("GIS", "wegen_west", underscored), second);
-        });
-    }
-
-    /// Review round 2 of #149, item 2: a corridor's surface and a LandXML
-    /// surface share OG-TRIANGULATIE. Drawn by the design first, the layer
-    /// stays out of group LandXML; drawn by the design after the import, it
-    /// leaves that group. Either way deleting the group's layers keeps the
-    /// design.
-    #[test]
-    fn a_layer_shared_with_a_design_is_in_no_import_group() {
+    fn removing_an_import_keeps_the_work_on_its_layers() {
         const SURFACE: &str = "N-CI-OG-TRIANGULATIE-G";
         const POINTS: &str = "N-CI-OG-MEETPUNT-G";
-        in_drawing(143_014, |drawing| {
+        in_drawing(143_019, |drawing| {
             for layer in [SURFACE, POINTS] {
                 ensure_layer(layer, Color::from_index(7));
             }
-            add_entities_handles("Corridor", vec![on(SURFACE)]).unwrap();
+            let by_hand = drawing.doc.lock().unwrap().add_entity(on(SURFACE)).unwrap();
             add_imported_entities("LandXML terrein.xml", "LandXML", vec![on(POINTS), on(SURFACE)]).unwrap();
-            assert_eq!(groups(drawing), [("LandXML".to_string(), vec![POINTS.to_string()])]);
-            let info = drawing.info.lock().unwrap();
-            assert!(info.iter().any(|line| line.contains(SURFACE)), "{info:?}");
-        });
-        in_drawing(143_015, |drawing| {
-            for layer in [SURFACE, POINTS] {
-                ensure_layer(layer, Color::from_index(7));
-            }
-            add_imported_entities("LandXML terrein.xml", "LandXML", vec![on(POINTS), on(SURFACE)]).unwrap();
-            assert_eq!(groups(drawing), [("LandXML".to_string(), vec![POINTS.to_string(), SURFACE.to_string()])]);
-            // The import locked its layers; the user opens this one for the design.
             change_layer_lock(SURFACE, false).unwrap();
-            add_entities_handles("Corridor", vec![on(SURFACE)]).unwrap();
-            assert_eq!(groups(drawing), [("LandXML".to_string(), vec![POINTS.to_string()])]);
-            // A design appended through the import writer (a junction) too.
-            append_entities("Kruispunt", None, vec![on(POINTS)], &[]).unwrap();
-            assert_eq!(groups(drawing), [("LandXML".to_string(), Vec::<String>::new())]);
-            // Imported again, the layers stay out: they hold the design.
-            add_imported_entities("LandXML terrein.xml", "LandXML", vec![on(POINTS), on(SURFACE)]).unwrap();
-            assert_eq!(groups(drawing), [("LandXML".to_string(), Vec::<String>::new())]);
+            let corridor = add_entities_handles("Corridor", vec![on(SURFACE)]).unwrap();
+            assert_eq!(groups(drawing), [group("LandXML", &[POINTS, SURFACE])]);
+            let imports = ImportRecord::all();
+            assert_eq!(imports.len(), 1);
+            assert_eq!((imports[0].source.as_str(), imports[0].group.as_str(), imports[0].handles().len()), ("LandXML", "LandXML", 2));
+            drawing.log.lock().unwrap().clear();
+            assert_eq!(remove_import(&imports[0]).unwrap(), (2, vec![POINTS.to_string()]));
+            assert_eq!(*drawing.log.lock().unwrap(), ["begin", "end"], "one undo step");
+            let doc = drawing.doc.lock().unwrap();
+            assert!(doc.get_entity(by_hand).is_some() && doc.get_entity(corridor[0]).is_some());
+            assert_eq!(doc.model_space_entities().count(), 2);
+            assert!(doc.layers.contains(SURFACE) && !doc.layers.contains(POINTS));
+            drop(doc);
+            assert!(ImportRecord::all().is_empty());
         });
     }
 
-    /// Review round 2 of #149, item 3: two files whose names share their
-    /// first 52 characters have layers of their own, and so groups of their
-    /// own: a cut group name ends in a code of the whole source.
+    /// Review round 3 of #149, item 3: `wegen.csv` and `wegen.gpkg` draw on
+    /// the same layer, as on main, but are two sources: each has its own
+    /// group and is removed on its own.
+    #[test]
+    fn two_files_with_one_name_are_two_sources() {
+        in_drawing(143_013, |drawing| {
+            let (csv, gpkg) = (file_source(std::path::Path::new("/a/wegen.csv")), file_source(std::path::Path::new("wegen.gpkg")));
+            assert_eq!((csv.as_str(), gpkg.as_str()), ("Bestand-wegen.csv", "Bestand-wegen.gpkg"));
+            let layer = gis_layer("GIS", "wegen");
+            ensure_layer(&layer, Color::from_index(7));
+            add_imported_entities("GIS wegen.csv", &csv, vec![on(&layer)]).unwrap();
+            let kept = add_imported_entities("GIS wegen.gpkg", &gpkg, vec![on(&layer), on(&layer)]).unwrap();
+            assert_eq!(groups(drawing), [group("Bestand-wegen.csv", &["GIS-WEGEN"]), group("Bestand-wegen.gpkg", &["GIS-WEGEN"])]);
+            let first = ImportRecord::all().into_iter().find(|import| import.source == csv).unwrap();
+            assert_eq!(remove_import(&first).unwrap(), (1, Vec::new()));
+            let left: Vec<Handle> = drawing.doc.lock().unwrap().model_space_entities().map(|e| e.common().handle).collect();
+            assert_eq!(left, kept);
+            let second = ImportRecord::all().pop().unwrap();
+            assert_eq!(second.source, gpkg);
+            assert_eq!(remove_import(&second).unwrap(), (2, vec![layer.clone()]));
+            assert!(layers_of(drawing).is_empty());
+        });
+    }
+
+    /// Imported twice: two imports. Removing the second keeps the first,
+    /// and the first then goes on its own; a removed element that is gone
+    /// already counts for nothing.
+    #[test]
+    fn a_reimport_is_removed_on_its_own() {
+        in_drawing(143_020, |drawing| {
+            ensure_layer("B-XX-WE-RIJBAAN-G", Color::from_index(7));
+            let first = add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-RIJBAAN-G"), on("B-XX-WE-RIJBAAN-G")]).unwrap();
+            let second = add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-RIJBAAN-G")]).unwrap();
+            let imports = ImportRecord::all();
+            assert_eq!(imports.iter().map(|import| import.handles()).collect::<Vec<_>>(), [first.clone(), second.clone()]);
+            assert_eq!(remove_import(&imports[1]).unwrap(), (1, Vec::new()));
+            assert_eq!(layers_of(drawing).len(), 2);
+            drawing.doc.lock().unwrap().remove_entity(first[0]);
+            assert_eq!(remove_import(&imports[0]).unwrap(), (1, vec!["B-XX-WE-RIJBAAN-G".to_string()]));
+            assert!(ImportRecord::all().is_empty() && layers_of(drawing).is_empty());
+            assert_eq!(groups(drawing), [group("BGT", &["B-XX-WE-RIJBAAN-G"])], "the group stays; its layer is gone");
+        });
+    }
+
+    /// Review round 3 of #149, item 3 continued: two files whose names share
+    /// their first 52 characters have layers of their own, and so groups of
+    /// their own: a cut group name ends in a code of the whole source.
     #[test]
     fn long_file_names_keep_their_own_layer_groups() {
         let stem = "a".repeat(52);
@@ -3875,7 +4068,7 @@ mod layer_group_tests {
             ensure_layer("B-XX-AL-TEKENBLAD_KADER-G", Color::from_index(7));
             append_entities("NLCS-tekenblad", Some("Tekenblad"), vec![on("B-XX-AL-TEKENBLAD_KADER-G")], &[]).unwrap();
             assert!(!drawing.doc.lock().unwrap().layers.get("B-XX-AL-TEKENBLAD_KADER-G").unwrap().is_locked());
-            assert_eq!(groups(drawing), [("Tekenblad".to_string(), vec!["B-XX-AL-TEKENBLAD_KADER-G".to_string()])]);
+            assert_eq!(groups(drawing), [group("Tekenblad", &["B-XX-AL-TEKENBLAD_KADER-G"])]);
         });
     }
 
@@ -3889,9 +4082,8 @@ mod layer_group_tests {
         assert_eq!(layer_group_name(" Luchtfoto 2025 (8 cm) "), "Luchtfoto_2025_(8_cm)");
         assert_eq!(layer_group_name(&"x".repeat(80)).len(), 60);
         // A layer with a space cannot be named; the rest still is.
-        let lines = layer_group_lines("G", &["A".into(), "Mijn wegen".into(), "B".into()], false);
+        let lines = layer_group_lines("G", &["A".into(), "Mijn wegen".into(), "B".into()]);
         assert_eq!(lines, ["LAYERGROUP ADD G A B", "LAYERGROUP NEW G A B"]);
-        assert_eq!(layer_group_lines("G", &["A".into(), "Mijn wegen".into()], true), ["LAYERGROUP REMOVE G A"]);
-        assert!(layer_group_lines("G", &["Mijn wegen".into()], false).is_empty());
+        assert!(layer_group_lines("G", &["Mijn wegen".into()]).is_empty());
     }
 }

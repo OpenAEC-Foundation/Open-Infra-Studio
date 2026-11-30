@@ -267,9 +267,10 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, pens: Option<&Tabl
             bridge::ensure_nlcs_layer(&spec);
             entities.extend(parts);
         }
-        // In its own layer group, so a sheet is turned off or removed in one
-        // go (#143). Not locked, as a sheet is edited after it is drawn;
-        // existing locks are restored.
+        // In its own layer group, so a sheet is turned off in one go, and
+        // an import of its own, which GIS_IMPORT_REMOVE removes (#143). Not
+        // locked, as a sheet is edited after it is drawn; existing locks are
+        // restored.
         bridge::append_entities(label, Some("Tekenblad"), entities, &[]).map(|handles| handles.len())
     })?;
     Ok(format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", opt.scale))

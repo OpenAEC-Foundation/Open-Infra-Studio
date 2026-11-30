@@ -162,16 +162,15 @@ fn update_drawing(
                 })
                 .collect();
             let label = tr("BGT bijwerken: vervallen objecten", "BGT update: removed objects");
-            // The retired objects stay BGT's: their layer joins group BGT,
-            // when it holds nothing else (#143).
+            // The retired objects stay BGT's, and the imports they came
+            // from: their layer joins group BGT (#143).
             bridge::with_import_layers(label, Some("BGT"), |layers| {
                 layers.unlock(vanished.iter().map(|h| entities[h].common().layer.clone())
                     .chain(std::iter::once(vanished_layer().to_owned())))?;
-                layers.prepare(vanished_layer());
                 let proof = moved.first().map(|e| e.common().handle);
                 if bridge::update_entities(label, moved)? > 0 {
                     if let Some(handle) = proof {
-                        layers.drew(vanished_layer(), handle);
+                        layers.moved(vanished_layer(), handle);
                     }
                 }
                 Ok(())

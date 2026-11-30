@@ -77,8 +77,9 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     let typed = opt.layer.trim();
     let generated = typed == emit::layer_name("GIS", stem);
     let old_base = emit::spaced_layer_name("GIS", stem);
-    // A file is its own source: its layers are named after it, so is its group.
-    let group = format!("Bestand-{stem}");
+    // A file is its own source, by its name with the extension: `wegen.csv`
+    // and `wegen.gpkg` are two sources, each with its own group (#143).
+    let group = bridge::file_source(Path::new(source));
     let text_h = opt.text_m * f;
     let mut layers: Vec<String> = Vec::new();
     // Each value's layer from before #143, with the layer drawn on.
@@ -109,7 +110,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
                 layer
             }
             None => {
-                let layer = bridge::import_layer(&value.as_deref().map_or_else(|| typed.to_string(), |v| emit::layer_name(typed, v)), &old, &group);
+                let layer = bridge::import_layer(&value.as_deref().map_or_else(|| typed.to_string(), |v| emit::layer_name(typed, v)), &old);
                 chosen.push((old, layer.clone()));
                 layer
             }
@@ -220,7 +221,7 @@ mod tests {
         drawing.groups.lock().unwrap().push(group("BGT", &["B-XX-WE-RIJBAAN-G"]));
         for _ in 0..2 {
             import(&drawing, 143_201, "bgt.csv", &one_feature(&[]), |_| {});
-            assert_eq!(groups(&drawing), [group("BGT", &["B-XX-WE-RIJBAAN-G"]), group("Bestand-bgt", &["GIS-BGT"])]);
+            assert_eq!(groups(&drawing), [group("BGT", &["B-XX-WE-RIJBAAN-G"]), group("Bestand-bgt.csv", &["GIS-BGT"])]);
         }
     }
 
@@ -235,7 +236,7 @@ mod tests {
         let line = doc.add_entity(by_hand("GIS-WEGEN WEST-DICHT ASFALT")).unwrap();
         let drawing = Arc::new(Drawing::new(doc, false));
         import(&drawing, 143_202, "wegen west.gpkg", &per_value(&["dicht asfalt", "open asfalt"]), |opt| opt.split_by = Some("soort".into()));
-        assert_eq!(groups(&drawing), [group("Bestand-wegen_west", &["GIS-WEGEN_WEST-OPEN_ASFALT"])]);
+        assert_eq!(groups(&drawing), [group("Bestand-wegen_west.gpkg", &["GIS-WEGEN_WEST-OPEN_ASFALT"])]);
         let doc = drawing.doc.lock().unwrap();
         assert_eq!(doc.get_entity(line).unwrap().common().layer, "GIS-WEGEN WEST-DICHT ASFALT");
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "GIS-WEGEN WEST-DICHT ASFALT").count(), 2);
@@ -308,7 +309,7 @@ mod tests {
             doc.layers.add(Layer::new("GIS-WEGEN-DICHT ASFALT")).unwrap();
             let drawing = Arc::new(Drawing::new(doc, false));
             import(&drawing, tab, "wegen.csv", &per_value(&values), |opt| opt.split_by = Some("soort".into()));
-            assert_eq!(groups(&drawing), [group("Bestand-wegen", &["GIS-WEGEN-DICHT_ASFALT"])], "{values:?}");
+            assert_eq!(groups(&drawing), [group("Bestand-wegen.csv", &["GIS-WEGEN-DICHT_ASFALT"])], "{values:?}");
             let doc = drawing.doc.lock().unwrap();
             for layer in ["GIS-WEGEN-DICHT ASFALT", "GIS-WEGEN-DICHT_ASFALT"] {
                 assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == layer).count(), 1, "{layer} {values:?}");
@@ -319,7 +320,7 @@ mod tests {
     /// A layer name typed with a space is drawn on as typed, as on main,
     /// also when the drawing has someone's own work on the same name with an
     /// underscore: that layer stays as it is and out of the import's layer
-    /// group, so deleting the group's layers cannot take it (#143).
+    /// group (#143).
     #[test]
     fn a_typed_layer_name_with_a_space_is_drawn_as_typed() {
         let mut doc = CadDocument::new();
@@ -342,6 +343,6 @@ mod tests {
         let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
         let message = import(&drawing, 143_209, "wegen.gpkg", &one_feature(&[]), |opt| opt.layer = "Ontwerp_wegen".into());
         assert!(message.ends_with("Ontwerp_wegen."), "{message}");
-        assert_eq!(groups(&drawing), [group("Bestand-wegen", &["Ontwerp_wegen"])]);
+        assert_eq!(groups(&drawing), [group("Bestand-wegen.gpkg", &["Ontwerp_wegen"])]);
     }
 }

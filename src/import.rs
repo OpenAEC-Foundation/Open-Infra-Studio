@@ -21,7 +21,7 @@ pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, op
     let t = target()?;
     let result = raster::import_wms(site, caps, layer, opt, &bridge::image_dir(), progress)?;
     let group = format!("WMS-{}", layer.title);
-    let (layer_name, former) = bridge::map_layer("GIS-WMS", &layer.title, &group);
+    let (layer_name, former) = bridge::map_layer("GIS-WMS", &layer.title);
     place_map(site, std::slice::from_ref(&result.image), &layer_name, former.as_deref(), &group, t.unit_factor, fade, &format!("GIS WMS {}", layer.title))?;
     bridge::zoom_extents();
     Ok(wms_summary(server, &layer_name, &result))
@@ -48,7 +48,7 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
     let t = target()?;
     let placed = raster::import_xyz(site, server, opt, &bridge::image_dir(), progress)?;
     let group = format!("XYZ-{}", server.name);
-    let (layer_name, former) = bridge::map_layer("GIS", &server.name, &group);
+    let (layer_name, former) = bridge::map_layer("GIS", &server.name);
     place_map(site, &placed, &layer_name, former.as_deref(), &group, t.unit_factor, fade, &format!("GIS {}", server.name))?;
     bridge::zoom_extents();
     Ok(format!("{} op laag {layer_name} ({}).", server.name, server.attribution))
@@ -129,7 +129,7 @@ pub fn wfs_place(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &Vec
 fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorStyle) -> Result<String, String> {
     let name = ft.name.rsplit(':').next().unwrap_or(&ft.name);
     let group = format!("WFS-{name}");
-    let layer = bridge::gis_layer("GIS", name, &group);
+    let layer = bridge::gis_layer("GIS", name);
     let n = place_features(site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true)?;
     Ok(format!("{n} objecten van {} op laag {layer}.", ft.title))
 }
@@ -310,7 +310,7 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
                 let opt = RasterOptions { resolution: cap(0.5), format: "image/png".into(), confirmed_large: false };
                 let images = raster::import_xyz(site, &srv, &opt, &bridge::image_dir(), progress)?;
                 let group = format!("XYZ-{}", srv.name);
-                let (layer, former) = bridge::map_layer("GIS", &srv.name, &group);
+                let (layer, former) = bridge::map_layer("GIS", &srv.name);
                 let label = format!("GIS {}", srv.name);
                 let summary = format!("{} op laag {layer} ({}).", srv.name, srv.attribution);
                 return Ok(PreparedDataset::Map { images, layer, former, group, label, summary });
@@ -339,7 +339,7 @@ fn prepare_wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer
 
 fn prepared_wms(server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial: bool) -> PreparedDataset {
     let group = format!("WMS-{}", layer.title);
-    let (name, former) = bridge::map_layer("GIS-WMS", &layer.title, &group);
+    let (name, former) = bridge::map_layer("GIS-WMS", &layer.title);
     let label = format!("GIS WMS {}", layer.title);
     let mut summary = wms_summary(server, &name, &result);
     if aerial {
