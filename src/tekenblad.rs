@@ -3,8 +3,11 @@
 //! RD coordinate crosses — all on the NLCS "AL" (algemeen) layers and sized
 //! for the plot scale.
 
+use std::collections::{HashMap, HashSet};
+
 use ocs_plugin_api::host::codec::tables::{Layer, Table};
-use ocs_plugin_api::host::codec::{EntityType, LineWeight, LwPolyline, Vector2};
+use ocs_plugin_api::host::codec::types::Matrix3;
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LineWeight, LwPolyline, Vector2, Vector3};
 use ocs_plugin_api::host::XDataValue;
 
 use crate::basisdata::NlcsOptions;
@@ -177,19 +180,75 @@ fn in_legend(name: &str) -> bool {
     !name.contains("-AL-") && !name.ends_with("-T")
 }
 
-/// The drawing's layers with their pens, for the legend of a sheet: read
-/// before anything is written, so no write waits for it. A drawing too
-/// large to read whole gives `None`, and its legend shows the plug-in's
-/// pens (knownbugs.md 143); a note says so.
-pub fn layer_pens() -> Option<Table<Layer>> {
-    let table = bridge::layer_table();
-    if table.is_none() {
+/// The drawing as the legend of a sheet reads it: its layers with their
+/// pens, and its block definitions for placing what a block reference
+/// draws. Read before anything is written, so no write waits for it (see
+/// [`legend_source`]).
+pub struct LegendSource {
+    pub layers: Table<Layer>,
+    blocks: Blocks,
+}
+
+/// The block definitions of a drawing.
+#[derive(Default)]
+struct Blocks {
+    /// The elements of each block (by its name in capitals), relative to
+    /// its base point.
+    defs: HashMap<String, Vec<EntityType>>,
+    /// The block records other than model space: paper spaces and block
+    /// definitions. No plan window shows what they own.
+    elsewhere: HashSet<Handle>,
+}
+
+impl LegendSource {
+    /// The layers and block definitions of drawing `doc`.
+    pub fn of(doc: CadDocument) -> LegendSource {
+        let mut blocks = Blocks::default();
+        for record in doc.block_records.iter() {
+            if record.name.eq_ignore_ascii_case("*Model_Space") {
+                continue;
+            }
+            if !record.handle.is_null() {
+                blocks.elsewhere.insert(record.handle);
+            }
+            if record.name.to_uppercase().starts_with("*PAPER_SPACE") {
+                continue;
+            }
+            let base = match doc.get_entity(record.block_entity_handle) {
+                Some(EntityType::Block(b)) => b.base_point,
+                _ => record.base_point,
+            };
+            let parts = record
+                .entity_handles
+                .iter()
+                .filter_map(|h| doc.get_entity(*h))
+                // A reference draws its attributes, not their definitions.
+                .filter(|e| !matches!(e, EntityType::AttributeDefinition(_)))
+                .map(|e| {
+                    let mut e = e.clone();
+                    e.as_entity_mut().translate(Vector3::new(-base.x, -base.y, -base.z));
+                    e
+                })
+                .collect();
+            blocks.defs.insert(record.name.to_uppercase(), parts);
+        }
+        LegendSource { layers: doc.layers, blocks }
+    }
+}
+
+/// The drawing for the legend of a sheet: read before anything is written,
+/// so no write waits for it. A drawing too large to read whole gives
+/// `None`: its legend shows the plug-in's pens (knownbugs.md 143), and a
+/// note says so.
+pub fn legend_source() -> Option<LegendSource> {
+    let source = bridge::small_drawing().map(LegendSource::of);
+    if source.is_none() {
         bridge::push_info(crate::lang::tr(
             "De legenda toont de NLCS-pennen: de pennen van de lagen in deze tekening zijn niet te lezen.",
             "The legend shows the NLCS pens: the pens of the layers in this drawing cannot be read.",
         ));
     }
-    table
+    source
 }
 
 /// The legend of a sheet, and what the command says about it.
@@ -204,21 +263,22 @@ pub struct Legend {
 pub type Window = [XY; 4];
 
 /// The NLCS layers with elements in the map `windows`, read from the
-/// drawing, each with its pen in `table` (see [`layer_pens`]). With the
-/// table, one query per layer it names (and per layer drawn in this
-/// session, which an import that this sheet is part of drew after the
-/// table was read) asks the host whether that layer has an element in the
-/// rectangle around the windows; without it (a drawing too large for it)
-/// the elements in that rectangle come in pages. Only an element whose
-/// extents touch a window itself counts, and a legend sample of an earlier
-/// sheet never does (see [`counts_for_legend`]). When the drawing cannot
-/// be read, the layers drawn in this session, as before, and the note says
-/// so.
-pub fn legend_layers(windows: &[Window], table: Option<&Table<Layer>>) -> Legend {
+/// drawing, each with its pen in `source` (see [`legend_source`]). With
+/// it, one query per layer it names (and per layer drawn in this session,
+/// which an import that this sheet is part of drew after it was read) asks
+/// the host whether that layer has an element in the rectangle around the
+/// windows; without it (a drawing too large for it) the elements in that
+/// rectangle come in pages. The host finds an element by its extents; it
+/// counts only when its geometry reaches into a window itself, and a legend
+/// sample of an earlier sheet never does (see [`counts_for_legend`]). When
+/// the drawing cannot be read, the layers drawn in this session, as before,
+/// and the note says so.
+pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legend {
     let session = bridge::nlcs_layers();
+    let table = source.map(|s| &s.layers);
     let corners = windows.iter().flatten();
     let area = corners.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
-    let keep = |e: &EntityType| counts_for_legend(e, windows);
+    let keep = |e: &EntityType| counts_for_legend(e, windows, source.map(|s| &s.blocks));
     let read = match table {
         _ if windows.is_empty() => Ok(Vec::new()),
         Some(table) => {
@@ -262,40 +322,236 @@ pub fn legend_layers(windows: &[Window], table: Option<&Table<Layer>>) -> Legend
     }
 }
 
-/// Whether element `e`, found in the rectangle around `windows`, puts its
-/// layer in the legend: not a legend sample (a sheet made before the
-/// samples moved to the legend layer left them on their source layer),
-/// and its extents touch one of the windows, not only the rectangle
-/// around them. A block reference counts as the host found it: its own
-/// extents are its insertion point only.
-fn counts_for_legend(e: &EntityType, windows: &[Window]) -> bool {
-    if is_legend_sample(e) {
+/// Whether element `e`, found by its extents in the rectangle around
+/// `windows`, puts its layer in the legend: not a legend sample (a sheet
+/// made before the samples moved to the legend layer left them on their
+/// source layer), not an element of a paper space or a block definition
+/// (the host searches those too), and its geometry reaches into one of the
+/// windows, not only into the rectangle around them (see [`shows`]).
+/// Without the drawing's `blocks` (a drawing too large to read whole),
+/// whose element it is stays unknown.
+fn counts_for_legend(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>) -> bool {
+    if is_legend_sample(e) || blocks.is_some_and(|b| b.elsewhere.contains(&e.common().owner_handle)) {
         return false;
     }
-    if matches!(e, EntityType::Insert(_)) {
-        return true;
-    }
-    let b = e.as_entity().bounding_box();
-    let extents = [b.min.x, b.min.y, b.max.x, b.max.y];
-    !extents.iter().all(|v| v.is_finite()) || windows.iter().any(|w| touches(extents, w))
+    shows(e, windows, blocks, 0)
 }
 
-/// Whether box `b` (`[x0, y0, x1, y1]`) and window `w` (convex) touch:
-/// they overlap along both axes and along the normals of the window's
-/// edges.
-fn touches(b: [f64; 4], w: &Window) -> bool {
-    let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
-    let span = |pts: &[XY], n: XY| pts.iter().map(|p| p[0] * n[0] + p[1] * n[1]).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
-    let edges = (0..4).map(|i| {
-        let (p, q) = (w[i], w[(i + 1) % 4]);
-        [p[1] - q[1], q[0] - p[0]]
-    });
-    [[1.0, 0.0], [0.0, 1.0]].into_iter().chain(edges).all(|n| {
-        let ((b0, b1), (w0, w1)) = (span(&corners, n), span(w, n));
-        // A little room for the rounding of a turned window's corners.
-        let eps = 1e-9 * (b1 - b0).abs().max(w1 - w0).max(1.0);
-        b0 <= w1 + eps && w0 <= b1 + eps
-    })
+/// Deepest nesting of blocks the legend follows, as Open CAD Studio does.
+const MAX_NESTING: usize = 16;
+
+/// Whether a window shows element `e`: its outline (see [`outline`])
+/// reaches into one. A block reference shows what its definition in
+/// `blocks` draws, placed as the reference places it (scale, rotation,
+/// array); a block the legend does not know (a drawing too large to read
+/// whole, or a block defined after it was read) by its insertion points.
+fn shows(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>, depth: usize) -> bool {
+    if let EntityType::Insert(insert) = e {
+        return match blocks.and_then(|b| b.defs.get(&insert.block_name.to_uppercase())) {
+            Some(def) => depth < MAX_NESTING && insert.explode(def).iter().any(|part| shows(part, windows, blocks, depth + 1)),
+            None => {
+                let to = Matrix3::arbitrary_axis(insert.normal);
+                let points = Outline { paths: insert.array_points().into_iter().map(|p| vec![xy(to * p)]).collect(), filled: false };
+                windows.iter().any(|w| points.touches(w))
+            }
+        };
+    }
+    match outline(e) {
+        Some(o) => windows.iter().any(|w| o.touches(w)),
+        // Nothing to place it by: as the host found it.
+        None => true,
+    }
+}
+
+fn xy(p: Vector3) -> XY {
+    [p.x, p.y]
+}
+
+/// What a window can show of an element, in drawing units: its paths (a
+/// point is a path of one), and whether it fills the area they enclose.
+struct Outline {
+    paths: Vec<Vec<XY>>,
+    filled: bool,
+}
+
+/// The outline of element `e` (not a block reference): its lines, arcs and
+/// curves traced, a hatch or a solid as filled area. An element it does
+/// not trace (a text, a dimension, …) is the rectangle of its extents,
+/// filled; `None` when not even those are known.
+fn outline(e: &EntityType) -> Option<Outline> {
+    use crate::geoexport::{arc_points, bulged, hatch_rings};
+    // The object coordinates of a planar element, in drawing units.
+    let ocs = |normal: Vector3, pts: Vec<[f64; 3]>| -> Vec<XY> {
+        let m = Matrix3::arbitrary_axis(normal);
+        pts.into_iter().map(|p| xy(m * Vector3::new(p[0], p[1], p[2]))).collect()
+    };
+    let lines = |paths: Vec<Vec<XY>>| Some(Outline { paths, filled: false });
+    let area = |paths: Vec<Vec<XY>>| Some(Outline { paths, filled: true });
+    let v3 = |p: &Vector3| [p.x, p.y, p.z];
+    match e {
+        EntityType::Point(p) => lines(vec![vec![[p.location.x, p.location.y]]]),
+        EntityType::Line(l) => lines(vec![vec![[l.start.x, l.start.y], [l.end.x, l.end.y]]]),
+        EntityType::LwPolyline(p) => {
+            let v: Vec<([f64; 3], f64)> = p.vertices.iter().map(|v| ([v.location.x, v.location.y, p.elevation], v.bulge)).collect();
+            lines(vec![ocs(p.normal, bulged(&v, p.is_closed))])
+        }
+        EntityType::Polyline2D(p) => {
+            let v: Vec<([f64; 3], f64)> = p.vertices.iter().map(|v| ([v.location.x, v.location.y, p.elevation], v.bulge)).collect();
+            lines(vec![ocs(p.normal, bulged(&v, p.flags.is_closed()))])
+        }
+        EntityType::Polyline3D(p) => {
+            let mut v: Vec<XY> = p.vertices.iter().map(|v| [v.position.x, v.position.y]).collect();
+            if p.flags.closed && !v.is_empty() {
+                v.push(v[0]);
+            }
+            lines(vec![v])
+        }
+        EntityType::Arc(a) => lines(vec![ocs(a.normal, arc_points(v3(&a.center), a.radius, a.start_angle, a.end_angle))]),
+        EntityType::Circle(c) => lines(vec![ocs(c.normal, arc_points(v3(&c.center), c.radius, 0.0, std::f64::consts::TAU))]),
+        EntityType::Ellipse(el) => {
+            let (major, n) = (el.major_axis, el.normal.normalize());
+            let minor = n.cross(&major);
+            let mut sweep = el.end_parameter - el.start_parameter;
+            if sweep <= 0.0 {
+                sweep += std::f64::consts::TAU;
+            }
+            let steps = ((sweep / (std::f64::consts::PI / 36.0)).ceil() as usize).max(2);
+            let pts = (0..=steps)
+                .map(|k| {
+                    let t = el.start_parameter + sweep * k as f64 / steps as f64;
+                    let (c, s) = (t.cos(), t.sin() * el.minor_axis_ratio);
+                    [el.center.x + major.x * c + minor.x * s, el.center.y + major.y * c + minor.y * s]
+                })
+                .collect();
+            lines(vec![pts])
+        }
+        EntityType::Spline(s) => lines(vec![spline_points(s)]),
+        EntityType::Hatch(h) => area(hatch_rings(h).into_iter().map(|ring| ocs(h.normal, ring)).collect()),
+        EntityType::Solid(s) => {
+            let c = [s.first_corner, s.second_corner, s.fourth_corner, s.third_corner, s.first_corner];
+            area(vec![ocs(s.normal, c.iter().map(v3).collect())])
+        }
+        _ => {
+            let b = e.as_entity().bounding_box();
+            let x = [b.min.x, b.min.y, b.max.x, b.max.y];
+            // All zero: the extents of an element that does not measure itself.
+            if !x.iter().all(|v| v.is_finite()) || x.iter().all(|v| *v == 0.0) {
+                return None;
+            }
+            area(vec![vec![[x[0], x[1]], [x[2], x[1]], [x[2], x[3]], [x[0], x[3]], [x[0], x[1]]]])
+        }
+    }
+}
+
+/// Points along spline `s`: the curve itself from its knots and control
+/// points (weights included), else its fit points or control points.
+fn spline_points(s: &ocs_plugin_api::host::codec::entities::Spline) -> Vec<XY> {
+    let (p, cp, k) = (s.degree.max(1) as usize, &s.control_points, &s.knots);
+    let n = cp.len();
+    let spans = n > p && k.len() == n + p + 1 && k[n] > k[p];
+    if !spans {
+        let src = if s.fit_points.len() >= 2 { &s.fit_points } else { cp };
+        return src.iter().map(|q| [q.x, q.y]).collect();
+    }
+    let w = |i: usize| s.weights.get(i).copied().filter(|w| *w > 0.0).unwrap_or(1.0);
+    let at = |t: f64| -> XY {
+        // De Boor: the span of `t`, then p rounds of blending in homogeneous coordinates.
+        let span = (p..n).rev().find(|&i| k[i] <= t).unwrap_or(p);
+        let mut d: Vec<[f64; 3]> = (0..=p).map(|j| {
+            let i = j + span - p;
+            [cp[i].x * w(i), cp[i].y * w(i), w(i)]
+        }).collect();
+        for r in 1..=p {
+            for j in (r..=p).rev() {
+                let i = j + span - p;
+                let den = k[i + p + 1 - r] - k[i];
+                let a = if den > 0.0 { (t - k[i]) / den } else { 0.0 };
+                let blend = [0, 1, 2].map(|c| (1.0 - a) * d[j - 1][c] + a * d[j][c]);
+                d[j] = blend;
+            }
+        }
+        [d[p][0] / d[p][2], d[p][1] / d[p][2]]
+    };
+    let steps = 16 * n;
+    (0..=steps).map(|i| at(k[p] + (k[n] - k[p]) * i as f64 / steps as f64)).collect()
+}
+
+impl Outline {
+    /// Whether this outline and window `w` (convex) meet: a path reaches
+    /// into it (its edge included), or the window lies in the filled area.
+    fn touches(&self, w: &Window) -> bool {
+        let Some(planes) = inside_planes(w) else {
+            return false;
+        };
+        self.paths.iter().any(|path| match path.as_slice() {
+            [] => false,
+            [p] => planes.iter().all(|(n, c, eps)| n[0] * p[0] + n[1] * p[1] - c >= -eps),
+            _ => path.windows(2).any(|s| clips(s[0], s[1], &planes)),
+        }) || (self.filled && encloses(&self.paths, w[0]))
+    }
+}
+
+/// The half-planes of convex window `w`: for each edge its inward unit
+/// normal `n`, offset `c` (inside where `n·p ≥ c`), and a little room for
+/// the rounding of a turned window's corners. `None` for a window without
+/// area.
+fn inside_planes(w: &Window) -> Option<[(XY, f64, f64); 4]> {
+    let twice_area: f64 = (0..4).map(|i| w[i][0] * w[(i + 1) % 4][1] - w[(i + 1) % 4][0] * w[i][1]).sum();
+    let size = (w[2][0] - w[0][0]).hypot(w[2][1] - w[0][1]).max((w[3][0] - w[1][0]).hypot(w[3][1] - w[1][1]));
+    if twice_area == 0.0 || !twice_area.is_finite() {
+        return None;
+    }
+    let eps = 1e-9 * size.max(1.0);
+    Some(std::array::from_fn(|i| {
+        let (a, b) = (w[i], w[(i + 1) % 4]);
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]).max(f64::MIN_POSITIVE);
+        // Left of the edge for corners counter-clockwise, right for clockwise.
+        let s = twice_area.signum() / len;
+        let n = [-(b[1] - a[1]) * s, (b[0] - a[0]) * s];
+        (n, n[0] * a[0] + n[1] * a[1], eps)
+    }))
+}
+
+/// Whether the segment from `a` to `b` reaches into the window of `planes`
+/// (Cyrus–Beck: the part of the segment inside every half-plane).
+fn clips(a: XY, b: XY, planes: &[(XY, f64, f64); 4]) -> bool {
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    let d = [b[0] - a[0], b[1] - a[1]];
+    for (n, c, eps) in planes {
+        // Inside where num + den·t ≥ 0.
+        let num = n[0] * a[0] + n[1] * a[1] - c + eps;
+        let den = n[0] * d[0] + n[1] * d[1];
+        if den == 0.0 {
+            if num < 0.0 {
+                return false;
+            }
+            continue;
+        }
+        let t = -num / den;
+        if den > 0.0 {
+            t0 = t0.max(t);
+        } else {
+            t1 = t1.min(t);
+        }
+        if t0 > t1 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether point `q` lies in the area the closed `rings` enclose (even-odd,
+/// as a hatch fills its islands).
+fn encloses(rings: &[Vec<XY>], q: XY) -> bool {
+    let crossings = |r: &Vec<XY>| {
+        (0..r.len())
+            .filter(|&i| {
+                let (a, b) = (r[i], r[(i + 1) % r.len()]);
+                (a[1] > q[1]) != (b[1] > q[1]) && q[0] < a[0] + (q[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            })
+            .count()
+    };
+    rings.iter().filter(|r| r.len() >= 3).map(crossings).sum::<usize>() % 2 == 1
 }
 
 /// The NLCS name of layer `name` when a legend shows it: an NLCS name in
@@ -363,9 +619,10 @@ fn nice(v: f64) -> f64 {
     [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * p).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(v)
 }
 
-/// Draw the sheet around the project area. `pens`: the drawing's layer
-/// table for the legend, read before the import this sheet may be part of.
-pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, pens: Option<&Table<Layer>>) -> Result<String, String> {
+/// Draw the sheet around the project area. `source`: the drawing for the
+/// legend (see [`legend_source`]), read before the import this sheet may be
+/// part of.
+pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&LegendSource>) -> Result<String, String> {
     let t = bridge::target().ok_or("geen tekening actief")?;
     let f = t.unit_factor;
     let (paper, pw, ph) = paper_for(site, opt.scale);
@@ -390,9 +647,9 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, pens: Option<&Tabl
     // The layers in the map window, after the import this sheet may be
     // part of has placed its elements: short queries of one element each
     // (pages only in a drawing too large for its layer table), unlike the
-    // full snapshot behind `pens`, which is read before that import.
+    // full snapshot behind `source`, which is read before that import.
     let window = [s.at(ma.x0, ma.y0), s.at(ma.x1, ma.y0), s.at(ma.x1, ma.y1), s.at(ma.x0, ma.y1)];
-    let drawn = legend_layers(&[window], pens);
+    let drawn = legend_layers(&[window], source);
     let (shown, total) = legend(&mut s, &drawn.layers, sx + 5.0, pw - 15.0, 10.0 + TITLE_H + 5.0, ph - 15.0);
 
     let label = "NLCS-tekenblad";
@@ -594,12 +851,16 @@ fn clip(text: &str, chars: usize) -> String {
 
 /// The row of layer `name` in a legend: its main group, its object (with
 /// any hyphens, as in `WATERGANG-WERK`) and the parts that can tell two
-/// rows of one object apart (status, discipline, element).
+/// rows of one object apart (status, discipline, element). All in
+/// capitals, whichever parser reads the name: an NLCS++ object in mixed
+/// case (`ET_HS_AARDING_Cu VERTIND_25`) is one object with its NLCS
+/// reading, so its rows of status B and R are told apart.
 fn legend_key(name: &str) -> (String, String, [String; 3]) {
-    if let Ok(p) = nlcs::parse_layer(&name.to_uppercase()) {
+    let name = name.to_uppercase();
+    if let Ok(p) = nlcs::parse_layer(&name) {
         return (p.group, p.object, [p.status.code().to_string(), p.discipline, p.element]);
     }
-    if let Some(p) = nlcspp::layer::parse(name) {
+    if let Some(p) = nlcspp::layer::parse(&name) {
         let body = name.split_once("-OI-KL-").and_then(|(_, rest)| rest.rsplit_once('-')).map_or("", |(body, _)| body);
         return ("KL".into(), body.to_string(), [p.status, "OI".into(), p.element]);
     }
@@ -610,20 +871,29 @@ fn legend_key(name: &str) -> (String, String, [String; 3]) {
 
 /// The labels of legend rows `keys` (see [`legend_key`]): the object, and
 /// for rows of one object the parts that differ between them, so each
-/// layer has a row of its own that says which it is.
-fn legend_labels(keys: &[(String, String, [String; 3])]) -> Vec<String> {
+/// layer has a row of its own that says which it is. Each label as the
+/// object and its suffix (`" (B)"`, or empty), for [`fit`].
+fn legend_labels(keys: &[(String, String, [String; 3])]) -> Vec<(String, String)> {
     keys.iter()
         .map(|(group, object, parts)| {
             let same: Vec<&[String; 3]> = keys.iter().filter(|k| &k.0 == group && &k.1 == object).map(|k| &k.2).collect();
             let differ: Vec<&str> = (0..3).filter(|i| same.iter().any(|o| o[*i] != parts[*i])).map(|i| parts[i].as_str()).collect();
-            let label = nlcs::humanize(object);
-            if differ.is_empty() {
-                label
-            } else {
-                format!("{label} ({})", differ.join(", "))
-            }
+            let suffix = if differ.is_empty() { String::new() } else { format!(" ({})", differ.join(", ")) };
+            (nlcs::humanize(object), suffix)
         })
         .collect()
+}
+
+/// Label `(object, suffix)` (see [`legend_labels`]) in `chars` characters:
+/// the object shortened, the suffix that tells rows of one object apart
+/// kept whole. In a column too narrow for the suffix and a few characters
+/// of the object, the label cut as a whole.
+fn fit((object, suffix): &(String, String), chars: usize) -> String {
+    let room = chars.saturating_sub(suffix.chars().count());
+    if room < 4 {
+        return clip(&format!("{object}{suffix}"), chars);
+    }
+    format!("{}{suffix}", clip(object, room))
 }
 
 /// Legend of the NLCS `drawn` layers (see [`legend_layers`]), grouped by
@@ -658,7 +928,7 @@ fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) ->
             Slot::Heading(x, y, g) => s.text("LEGENDA", *x, *y, &clip(&format!("{g} — {}", nlcs::group_name(g)), heading_chars), 2.5, true),
             Slot::Layer(x, y, i) => {
                 s.sample(layers[*i], *x, *y);
-                s.text("LEGENDA", x + 16.0, *y, &clip(&labels[*i], label_chars), 1.8, true);
+                s.text("LEGENDA", x + 16.0, *y, &fit(&labels[*i], label_chars), 1.8, true);
                 shown += 1;
             }
         }
@@ -733,16 +1003,35 @@ impl Parts {
 #[cfg(test)]
 pub(crate) mod test_drawing {
     use super::*;
-    use ocs_plugin_api::host::codec::{Line, Vector3};
+    use ocs_plugin_api::host::codec::Line;
     use ocs_plugin_api::host::{ExtendedDataRecord, PluginRequestSender};
     use ocs_plugin_api::ipc::protocol::{PluginRequest as Q, PluginResponse as A};
 
     /// Entities answering the host's spatial query as Open CAD Studio
-    /// does: layer pattern ignoring case, extents touching `bounds`, pages.
+    /// does: layer pattern ignoring case, extents touching `bounds` (of a
+    /// block reference: of what its block in `blocks` draws), pages.
     pub(crate) struct Drawing {
         pub entities: Vec<EntityType>,
+        pub blocks: HashMap<String, Vec<EntityType>>,
         pub unreadable: bool,
         pub queries: std::sync::Mutex<Vec<serde_json::Value>>,
+    }
+
+    impl Drawing {
+        /// This drawing with the block definitions of `doc`.
+        pub(crate) fn with_blocks(self, doc: &CadDocument) -> Drawing {
+            Drawing { blocks: LegendSource::of(doc.clone()).blocks.defs, ..self }
+        }
+
+        /// The extents of `e` as Open CAD Studio measures them: `[x0, y0, x1, y1]`.
+        fn extents(&self, e: &EntityType) -> [f64; 4] {
+            let parts = match e {
+                EntityType::Insert(i) => self.blocks.get(&i.block_name.to_uppercase()).map(|def| i.explode(def)),
+                _ => None,
+            };
+            let boxes: Vec<_> = parts.map_or_else(|| vec![e.as_entity().bounding_box()], |p| p.iter().map(|e| e.as_entity().bounding_box()).collect());
+            boxes.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, x| [b[0].min(x.min.x), b[1].min(x.min.y), b[2].max(x.max.x), b[3].max(x.max.y)])
+        }
     }
 
     fn matches(name: &str, pattern: &str) -> bool {
@@ -779,8 +1068,8 @@ pub(crate) mod test_drawing {
                         .iter()
                         .filter(|e| q["layer"].as_str().is_none_or(|p| matches(&e.common().layer, p)))
                         .filter(|e| {
-                            let x = e.as_entity().bounding_box();
-                            !(x.max.x < b[0] || x.max.y < b[1] || x.min.x > b[2] || x.min.y > b[3])
+                            let x = self.extents(e);
+                            !(x[2] < b[0] || x[3] < b[1] || x[0] > b[2] || x[1] > b[3])
                         })
                         .cloned()
                         .collect();
@@ -817,7 +1106,29 @@ pub(crate) mod test_drawing {
     }
 
     pub(crate) fn drawing(entities: &[(&str, [f64; 4])]) -> Drawing {
-        Drawing { entities: entities.iter().map(|(l, e)| element(l, *e)).collect(), unreadable: false, queries: Default::default() }
+        Drawing { entities: entities.iter().map(|(l, e)| element(l, *e)).collect(), blocks: HashMap::new(), unreadable: false, queries: Default::default() }
+    }
+
+    /// Defines block `name` in `doc` with elements `parts`, its base point
+    /// at the origin.
+    pub(crate) fn define(doc: &mut CadDocument, name: &str, parts: Vec<EntityType>) {
+        let mut record = ocs_plugin_api::host::codec::tables::BlockRecord::new(name);
+        record.handle = doc.allocate_handle();
+        let owner = record.handle;
+        doc.block_records.add(record).unwrap();
+        for mut e in parts {
+            e.common_mut().owner_handle = owner;
+            doc.add_entity(e).unwrap();
+        }
+    }
+
+    /// A reference to block `block` on `layer` at `at`, turned by `rotation` (radians).
+    pub(crate) fn symbol(layer: &str, block: &str, at: XY, rotation: f64) -> EntityType {
+        let mut i = ocs_plugin_api::host::codec::entities::Insert::new(block, Vector3::new(at[0], at[1], 0.0));
+        i.rotation = rotation;
+        let mut e = EntityType::Insert(i);
+        e.common_mut().layer = layer.to_string();
+        e
     }
 
     /// `f` against `drawing` as the active drawing (tab `tab`: its own
@@ -832,7 +1143,7 @@ pub(crate) mod test_drawing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ocs_plugin_api::host::codec::{CadDocument, Color};
+    use ocs_plugin_api::host::codec::Color;
 
     fn drawn(group: &str, name: &str, element: Element) -> LayerSpec {
         nlcs::layer(nlcs::object_by_name(group, name).expect("NLCS object"), nlcs::Status::B, "XX", element)
@@ -939,7 +1250,7 @@ mod tests {
         assert_eq!(samples[0].common().line_weight, DEFAULT_WEIGHT);
         assert_eq!(DEFAULT_WEIGHT, LineWeight::Value(25));
     }
-    use test_drawing::{drawing, element, in_drawing, legacy_sample, Drawing};
+    use test_drawing::{define, drawing, element, in_drawing, legacy_sample, symbol, Drawing};
 
     /// The map window of the tests, in drawing units.
     const WINDOW: &[Window] = &[[[1000.0, 2000.0], [1100.0, 2000.0], [1100.0, 2080.0], [1000.0, 2080.0]]];
@@ -954,14 +1265,15 @@ mod tests {
     /// layers was drawn in this session. The legend lists the NLCS layers
     /// with elements in the map window, with the pens of the drawing; not
     /// the sheet's own layers, not text layers, not a layer outside the
-    /// window.
+    /// window, not a line that only passes the window's corner.
     #[test]
     fn the_legend_lists_the_layers_of_the_drawing_in_the_map_window() {
         let asphalt = drawn("VH", "GESLOTENVERHARDING_ASFALT", Element::G);
         let grass = drawn("GR", "GRAS", Element::G);
         let canal = drawn("AM", "AS_WATERGANG", Element::G);
+        let hedge = drawn("GR", "HAAG", Element::G);
         let mut doc = CadDocument::new();
-        for spec in [&asphalt, &grass, &canal] {
+        for spec in [&asphalt, &grass, &canal, &hedge] {
             let _ = doc.layers.add(Layer::new(&spec.name));
         }
         let mut blue = Layer::new(&asphalt.name);
@@ -973,14 +1285,17 @@ mod tests {
         }
         let host = drawing(&[
             (&asphalt.name, [1010.0, 2010.0, 1020.0, 2020.0]),
-            // Crosses the window's edge.
-            (&grass.name, [1090.0, 1990.0, 1200.0, 2010.0]),
+            // Crosses the window's right edge at y 2040.9.
+            (&grass.name, [1090.0, 2040.0, 1200.0, 2050.0]),
+            // Passes the lower right corner: it reaches y 2000 at x 1145,
+            // its extents overlap the window.
+            (&hedge.name, [1090.0, 1990.0, 1200.0, 2010.0]),
             (&canal.name, [3000.0, 3000.0, 3100.0, 3100.0]),
             ("B-XX-AL-LEGENDA-G", [1010.0, 2010.0, 1020.0, 2020.0]),
             ("B-XX-VH-GESLOTENVERHARDING_ASFALT-T", [1010.0, 2010.0, 1020.0, 2020.0]),
             ("0", [1010.0, 2010.0, 1020.0, 2020.0]),
         ]);
-        let (legend, _) = in_drawing(9_101, host, || legend_layers(WINDOW, Some(&doc.layers)));
+        let (legend, _) = in_drawing(9_101, host, || legend_layers(WINDOW, Some(&LegendSource::of(doc.clone()))));
         assert_eq!(names(&legend), vec![grass.name.clone(), asphalt.name.clone()]);
         let shown = legend.layers.iter().find(|l| l.name == asphalt.name).unwrap();
         assert_eq!(shown.color, Color::Index(5), "the pen of the drawing");
@@ -1026,7 +1341,7 @@ mod tests {
     /// No NLCS layer in the window: an empty legend, and the command says so.
     #[test]
     fn an_empty_map_window_is_said() {
-        let (legend, _) = in_drawing(9_105, drawing(&[("0", [1010.0, 2010.0, 1020.0, 2020.0])]), || legend_layers(WINDOW, Some(&CadDocument::new().layers)));
+        let (legend, _) = in_drawing(9_105, drawing(&[("0", [1010.0, 2010.0, 1020.0, 2020.0])]), || legend_layers(WINDOW, Some(&LegendSource::of(CadDocument::new()))));
         assert!(legend.layers.is_empty());
         assert!(legend.note.is_some());
     }
@@ -1042,7 +1357,7 @@ mod tests {
         let mut layer = Layer::new(&lower);
         layer.color = Color::Index(3);
         let _ = doc.layers.add(layer);
-        let (legend, _) = in_drawing(9_106, drawing(&[(&lower, [1010.0, 2010.0, 1020.0, 2020.0])]), || legend_layers(WINDOW, Some(&doc.layers)));
+        let (legend, _) = in_drawing(9_106, drawing(&[(&lower, [1010.0, 2010.0, 1020.0, 2020.0])]), || legend_layers(WINDOW, Some(&LegendSource::of(doc.clone()))));
         assert_eq!(names(&legend), vec![symbol.name.clone()]);
         assert_eq!(legend.layers[0].color, Color::Index(3));
         let samples = samples(&legend.layers);
@@ -1101,13 +1416,14 @@ mod tests {
         let inside = [1010.0, 2010.0, 1020.0, 2020.0];
         let only_sample = || Drawing { entities: vec![legacy_sample(&asphalt.name, inside), element(&grass.name, inside)], ..drawing(&[]) };
         let sample_first = || Drawing { entities: vec![legacy_sample(&asphalt.name, inside), element(&asphalt.name, inside)], ..drawing(&[]) };
-        for (tab, table) in [(9_107u64, Some(&doc.layers)), (9_108, None)] {
-            let (legend, _) = in_drawing(tab, only_sample(), || legend_layers(WINDOW, table));
-            assert_eq!(names(&legend), vec![grass.name.clone()], "with the layer table: {}", table.is_some());
+        let source = LegendSource::of(doc);
+        for (tab, source) in [(9_107u64, Some(&source)), (9_108, None)] {
+            let (legend, _) = in_drawing(tab, only_sample(), || legend_layers(WINDOW, source));
+            assert_eq!(names(&legend), vec![grass.name.clone()], "with the layer table: {}", source.is_some());
         }
-        for (tab, table) in [(9_109u64, Some(&doc.layers)), (9_110, None)] {
-            let (legend, _) = in_drawing(tab, sample_first(), || legend_layers(WINDOW, table));
-            assert_eq!(names(&legend), vec![asphalt.name.clone()], "with the layer table: {}", table.is_some());
+        for (tab, source) in [(9_109u64, Some(&source)), (9_110, None)] {
+            let (legend, _) = in_drawing(tab, sample_first(), || legend_layers(WINDOW, source));
+            assert_eq!(names(&legend), vec![asphalt.name.clone()], "with the layer table: {}", source.is_some());
         }
     }
 
@@ -1122,7 +1438,7 @@ mod tests {
         layer.color = Color::Index(200);
         let _ = doc.layers.add(layer);
         let host = || drawing(&[(revision, [1010.0, 2010.0, 1020.0, 2020.0])]);
-        let (legend, _) = in_drawing(9_111, host(), || legend_layers(WINDOW, Some(&doc.layers)));
+        let (legend, _) = in_drawing(9_111, host(), || legend_layers(WINDOW, Some(&LegendSource::of(doc.clone()))));
         assert_eq!(names(&legend), vec![revision.to_string()]);
         assert_eq!(legend.layers[0].color, Color::Index(200));
         let spec = crate::nlcspp_host::spec(revision);
@@ -1158,5 +1474,129 @@ mod tests {
         for label in ["Gras (B)", "Gras (N)", "Watergang", "Watergang-werk"] {
             assert!(texts.iter().any(|t| t == label), "{label} in {texts:?}");
         }
+    }
+
+    /// A plan window turned 45°: a diamond whose rectangle has four corners
+    /// no plan shows.
+    const DIAMOND: &[Window] = &[[[1050.0, 2000.0], [1100.0, 2050.0], [1050.0, 2100.0], [1000.0, 2050.0]]];
+
+    /// Survey symbols, block references of an arrow 40 long: one placed
+    /// outside the window that points into it, one in a corner of the
+    /// rectangle around the window, one inside. The legend places what
+    /// each block draws, so it lists the first and the last. Without the
+    /// block definitions (a drawing too large to read whole) a symbol
+    /// counts by its insertion point.
+    #[test]
+    fn a_block_reference_counts_by_what_it_draws_in_the_window() {
+        let tree = drawn("GR", "BOOM", Element::S);
+        let hydrant = drawn("KL", "WATER_BRANDLEIDING_BRANDHYDRANT", Element::S);
+        let mark = drawn("GR", "SOORTAANDUIDING", Element::S);
+        let mut doc = CadDocument::new();
+        for spec in [&tree, &hydrant, &mark] {
+            let _ = doc.layers.add(Layer::new(&spec.name));
+        }
+        define(&mut doc, "Pijl", vec![element("0", [0.0, 0.0, 40.0, 0.0])]);
+        let symbols = || {
+            let entities = vec![
+                // Turned half round: from (1120, 2060) to (1080, 2060), into the window.
+                symbol(&tree.name, "PIJL", [1120.0, 2060.0], std::f64::consts::PI),
+                // From (1060, 2005) to (1100, 2005): below the window's lower right edge.
+                symbol(&hydrant.name, "PIJL", [1060.0, 2005.0], 0.0),
+                symbol(&mark.name, "PIJL", [1030.0, 2050.0], 0.0),
+            ];
+            Drawing { entities, ..drawing(&[]) }.with_blocks(&doc)
+        };
+        let source = LegendSource::of(doc.clone());
+        let (legend, _) = in_drawing(9_113, symbols(), || legend_layers(DIAMOND, Some(&source)));
+        assert_eq!(names(&legend), vec![tree.name.clone(), mark.name.clone()]);
+        let (legend, _) = in_drawing(9_114, symbols(), || legend_layers(DIAMOND, None));
+        assert_eq!(names(&legend), vec![mark.name.clone()], "by insertion point");
+    }
+
+    /// Lines and arcs against the turned window: a line through it and an
+    /// arc that bulges into it count; a line and an arc in its corners, and
+    /// a closed outline around it, do not; a hatch around it does.
+    #[test]
+    fn an_element_counts_by_its_geometry_in_a_turned_window() {
+        use ocs_plugin_api::host::codec::{Arc, Vector3};
+        let w = &DIAMOND[0];
+        let shows = |e: EntityType| counts_for_legend(&e, DIAMOND, None);
+        let line = |a: XY, b: XY| element("0", [a[0], a[1], b[0], b[1]]);
+        assert!(shows(line([990.0, 2060.0], [1110.0, 2060.0])), "a line through the window");
+        assert!(!shows(line([1080.0, 2005.0], [1099.0, 2030.0])), "a line in the lower right corner");
+        let arc = |c: XY, r: f64, a0: f64, a1: f64| EntityType::Arc(Arc { center: Vector3::new(c[0], c[1], 0.0), radius: r, start_angle: a0, end_angle: a1, ..Arc::default() });
+        // Its ends below the window, its top at (1050, 2005) inside.
+        assert!(shows(arc([1050.0, 1990.0], 15.0, 0.0, std::f64::consts::PI)), "an arc bulging into the window");
+        assert!(!shows(arc([1095.0, 2005.0], 5.0, 0.0, std::f64::consts::PI)), "an arc in the corner");
+        let mut around = LwPolyline::new();
+        for p in [[990.0, 1990.0], [1110.0, 1990.0], [1110.0, 2110.0], [990.0, 2110.0]] {
+            around.add_point(Vector2::new(p[0], p[1]));
+        }
+        around.is_closed = true;
+        assert!(!shows(EntityType::LwPolyline(around)), "an outline around the window shows none of its lines");
+        assert!(Outline { paths: vec![vec![[990.0, 1990.0], [1110.0, 1990.0], [1110.0, 2110.0], [990.0, 2110.0], [990.0, 1990.0]]], filled: true }.touches(w), "an area around the window");
+    }
+
+    /// The host searches paper spaces and block definitions too: an
+    /// element there, at coordinates inside the window, is no element of
+    /// the plan. An element in model space is.
+    #[test]
+    fn an_element_of_a_paper_space_or_a_block_definition_is_not_in_the_plan() {
+        let asphalt = drawn("VH", "GESLOTENVERHARDING_ASFALT", Element::G);
+        let grass = drawn("GR", "GRAS", Element::G);
+        let canal = drawn("AM", "AS_WATERGANG", Element::G);
+        let mut doc = CadDocument::new();
+        for spec in [&asphalt, &grass, &canal] {
+            let _ = doc.layers.add(Layer::new(&spec.name));
+        }
+        let inside = [1010.0, 2010.0, 1020.0, 2020.0];
+        define(&mut doc, "VAK", vec![element(&grass.name, inside)]);
+        let owned = |layer: &str, record: &str| {
+            let owner = doc.block_records.get(record).unwrap().handle;
+            assert!(!owner.is_null(), "{record}");
+            let mut e = element(layer, inside);
+            e.common_mut().owner_handle = owner;
+            e
+        };
+        let model = owned(&canal.name, "*Model_Space");
+        let entities = vec![owned(&asphalt.name, "*Paper_Space"), owned(&grass.name, "VAK"), model];
+        let (legend, _) = in_drawing(9_115, Drawing { entities, ..drawing(&[]) }, || legend_layers(WINDOW, Some(&LegendSource::of(doc.clone()))));
+        assert_eq!(names(&legend), vec![canal.name.clone()]);
+    }
+
+    /// The Alliander template has an object in mixed case, in status B and
+    /// in revision (R). The NLCS reading of the B layer and the NLCS++
+    /// reading of the R layer are one object: two rows, told apart by
+    /// their status.
+    #[test]
+    fn mixed_case_nlcspp_rows_are_told_apart_by_status() {
+        let template = include_str!("../nlcspp/assets/lagen-alliander.txt");
+        let existing = "B-OI-KL-ET_HS_AARDING_Cu VERTIND_25-G";
+        let revision = "R-OI-KL-ET_HS_AARDING_Cu VERTIND_25-G";
+        for name in [existing, revision] {
+            assert!(template.lines().any(|l| l.trim() == name), "{name} in the template");
+        }
+        let mut doc = CadDocument::new();
+        for name in [existing, revision] {
+            let _ = doc.layers.add(Layer::new(name));
+        }
+        let at = [1010.0, 2010.0, 1020.0, 2020.0];
+        let (legend, _) = in_drawing(9_116, drawing(&[(existing, at), (revision, at)]), || legend_layers(WINDOW, Some(&LegendSource::of(doc.clone()))));
+        assert_eq!(legend.layers.len(), 2, "{:?}", names(&legend));
+        let texts = legend_texts(&legend.layers);
+        for label in ["Et hs aarding cu vertind 25 (B)", "Et hs aarding cu vertind 25 (R)"] {
+            assert!(texts.iter().any(|t| t == label), "{label} in {texts:?}");
+        }
+    }
+
+    /// A label too long for its column keeps the suffix that tells it from
+    /// the other rows of its object; the object is shortened.
+    #[test]
+    fn a_shortened_label_keeps_its_status() {
+        let label = ("Kantopsluiting trottoirband 180x200".to_string(), " (B)".to_string());
+        assert_eq!(fit(&label, 31), "Kantopsluiting trottoirban… (B)");
+        assert_eq!(fit(&label, 31).chars().count(), 31);
+        assert_eq!(fit(&label, 60), "Kantopsluiting trottoirband 180x200 (B)");
+        assert_eq!(fit(&("Gras".to_string(), String::new()), 31), "Gras");
     }
 }

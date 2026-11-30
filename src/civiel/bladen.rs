@@ -693,8 +693,8 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
     let lay = lay.with_profile_height(bands_mm + span * vert.v * 1000.0 / req.scale + 4.0);
 
-    // The pens for the legend, read before the set changes the drawing.
-    let pens = tekenblad::layer_pens();
+    // The drawing for the legend, read before the set changes it.
+    let source = tekenblad::legend_source();
 
     // Model space: view frames, match lines, profile views.
     let set = format!("{name} {}", req.paper.name);
@@ -776,7 +776,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let mut layouts = Vec::new();
     // Late, so the layers this set drew are in it too: the layers with
     // elements in the plan windows, each turned as its sheet is.
-    let legend = tekenblad::legend_layers(&windows, pens.as_ref());
+    let legend = tekenblad::legend_layers(&windows, source.as_ref());
     // The fewest legend rows a sheet shows, and the layers the legend has,
     // when a sheet leaves layers out.
     let mut overflow: Option<(usize, usize)> = None;
@@ -1134,6 +1134,11 @@ fn ptext(at: XY, value: &str, mm: f64, rot: f64, spec: &LayerSpec, h: TextHorizo
     aligned(t, h, TextVerticalAlignment::Middle)
 }
 
+/// The legend's left and right edge in title column `col` (mm).
+fn legend_x(col: &Rect) -> (f64, f64) {
+    (col.x0 + 5.0, col.x1 - 5.0)
+}
+
 /// One sheet's paper space: frame, viewports, view titles, match line
 /// references, and the title column with sheet number, scales, north arrow,
 /// legend and title block.
@@ -1171,7 +1176,8 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     // Legend above the north arrow.
     let ylg = ysc + 58.0;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, ylg), (col.x1, ylg)]);
-    let counts = parts.legend(legend, col.x0 + 5.0, col.x1 - 5.0, ylg + 4.0, col.y1 - 4.0);
+    let (lx0, lx1) = legend_x(&col);
+    let counts = parts.legend(legend, lx0, lx1, ylg + 4.0, col.y1 - 4.0);
     for (spec, e) in parts.finish() {
         out.put(&spec, e);
     }
@@ -1632,11 +1638,38 @@ mod tests {
         for name in [&road, &canal] {
             let _ = doc.layers.add(Layer::new(name));
         }
-        for (tab, table) in [(142_201u64, Some(&doc.layers)), (142_202, None)] {
+        let source = tekenblad::LegendSource::of(doc);
+        for (tab, source) in [(142_201u64, Some(&source)), (142_202, None)] {
             let host = drawing(&[(&road, on_road), (&canal, corner)]);
-            let (legend, _) = in_drawing(tab, host, || tekenblad::legend_layers(&windows, table));
+            let (legend, _) = in_drawing(tab, host, || tekenblad::legend_layers(&windows, source));
             let names: Vec<&str> = legend.layers.iter().map(|l| l.name.as_str()).collect();
-            assert_eq!(names, [road.as_str()], "with the layer table: {}", table.is_some());
+            assert_eq!(names, [road.as_str()], "with the layer table: {}", source.is_some());
+        }
+    }
+
+    /// An A3 set whose plan shows existing and new 18/20 kerbs: the
+    /// labels are shortened to the A3 legend column, and keep the status
+    /// that tells the two rows apart.
+    #[test]
+    fn an_a3_legend_keeps_the_status_of_a_shortened_label() {
+        let col = sheet_layout(&Paper::parse("A3").unwrap()).column;
+        let (x0, x1) = legend_x(&col);
+        let kerb = crate::nlcs::object_by_name("VH", "KANTOPSLUITING_TROTTOIRBAND_180X200").unwrap();
+        let layers: Vec<Layer> = [crate::nlcs::Status::B, crate::nlcs::Status::N].map(|status| tekenblad::as_drawn(crate::nlcs::layer(kerb, status, "XX", Element::G), None)).into();
+        let mut parts = tekenblad::Parts::new([0.0, 0.0], 1.0, &crate::basisdata::NlcsOptions::default());
+        assert_eq!(parts.legend(&layers, x0, x1, 0.0, 150.0), (2, 2));
+        let texts: Vec<String> = parts
+            .finish()
+            .into_iter()
+            .flat_map(|(_, e)| e)
+            .filter_map(|e| match e {
+                EntityType::Text(t) => Some(t.value),
+                _ => None,
+            })
+            .collect();
+        for status in ["(B)", "(N)"] {
+            let label = texts.iter().find(|t| t.starts_with("Kantopsluiting") && t.ends_with(status));
+            assert!(label.is_some_and(|l| l.contains('…')), "a shortened label with {status} in {texts:?}");
         }
     }
 

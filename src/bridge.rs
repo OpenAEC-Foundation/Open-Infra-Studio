@@ -722,12 +722,12 @@ fn full_snapshot() -> Result<Box<ocs_plugin_api::host::Document>, String> {
     }
 }
 
-/// The drawing's layer table, from a full snapshot: `None` for a drawing
-/// too large for that. The shared view is only measured, not decoded.
-pub fn layer_table() -> Option<ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>> {
+/// The whole drawing from a full snapshot, with its tables and block
+/// definitions: `None` for a drawing too large for that. The shared view is
+/// only measured, not decoded.
+pub fn small_drawing() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     view_entities(|_| false).filter(|(_, _, size)| *size < SNAPSHOT_SAFE)?;
-    let doc: ocs_plugin_api::host::codec::CadDocument = (*full_snapshot().ok()?).into();
-    Some(doc.layers)
+    Some((*full_snapshot().ok()?).into())
 }
 
 /// The whole drawing of the active tab, read from a worker or window thread.
@@ -2556,20 +2556,20 @@ mod layer_table_tests {
     #[test]
     fn the_layer_table_has_the_pens_of_the_drawing() {
         on(Host::new(142_001, true), 142_001, || {
-            let table = layer_table().expect("a small drawing comes whole");
-            assert_eq!(table.get("B-XX-VH-GESLOTENVERHARDING_ASFALT-G").unwrap().color, Color::Index(5));
+            let doc = small_drawing().expect("a small drawing comes whole");
+            assert_eq!(doc.layers.get("B-XX-VH-GESLOTENVERHARDING_ASFALT-G").unwrap().color, Color::Index(5));
         });
     }
 
     /// A drawing whose snapshot OCS cannot send: no table and no stalled
     /// command, so a sheet set never stops halfway (#142).
     #[test]
-    fn a_drawing_too_large_for_one_message_gives_no_layer_table_without_waiting() {
+    fn a_drawing_too_large_for_one_message_is_not_read_whole_without_waiting() {
         let (tx, rx) = std::sync::mpsc::channel();
         let host = Host::new(142_002, false);
         std::thread::spawn(move || {
             on(host, 142_002, || {
-                let _ = tx.send((layer_table().is_none(), snapshot().is_err()));
+                let _ = tx.send((small_drawing().is_none(), snapshot().is_err()));
             })
         });
         let read = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the read waits for an answer that never comes");
