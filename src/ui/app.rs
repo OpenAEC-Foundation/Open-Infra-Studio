@@ -150,9 +150,12 @@ struct RasterPage {
     preview_texture: Option<(TextureHandle, [LonLat; 4])>,
     preview_job: Option<Job<Preview>>,
     run: Option<Job<String>>,
+    /// The request being sized before it starts: the layer's CRS loads in
+    /// a worker first ([`raster_sizing`]).
+    sizing: Option<(RasterRequest, Job<Option<RasterLimit>>)>,
     /// The request whose very large image waits for the user's answer
-    /// ([`limit_popup`]).
-    question: Option<RasterRequest>,
+    /// ([`limit_popup`]), with its sizes.
+    question: Option<(RasterRequest, RasterLimit)>,
 }
 
 /// Everything that decides which image an import fetches: the whole project
@@ -197,7 +200,8 @@ struct RasterLimit {
 
 /// Whether a WMS import first asks, and what: `None` within the soft limit,
 /// for a tile server (capped at 4096 px), without a layer, or while the
-/// layer's CRS is not loaded (the import then loads it and checks itself).
+/// layer's CRS is not loaded. Offline, for the page's warning; the import
+/// button sizes with [`raster_sizing`].
 fn raster_limit(r: &RasterRequest) -> Option<RasterLimit> {
     if !r.server.as_ref().is_some_and(|s| s.kind != ServerKind::Xyz) {
         return None;
@@ -210,6 +214,19 @@ fn raster_limit(r: &RasterRequest) -> Option<RasterLimit> {
     let fit = raster::wms_fit(&r.site, layer, r.resolution).ok()?;
     let fit_size = raster::wms_size(&r.site, layer, fit).ok()?;
     Some(RasterLimit { size, fit, fit_size })
+}
+
+/// Whether a WMS import first asks, as [`raster_limit`], after loading the
+/// CRS the import requests from the layer (`ensure`, online for an EPSG
+/// code not built in). An Err only when that CRS cannot be loaded, so a
+/// request with an unloaded CRS is never taken for one that fits.
+fn raster_sizing(r: &RasterRequest, ensure: impl Fn(&str) -> Result<(), String>) -> Result<Option<RasterLimit>, String> {
+    if let (Some(server), Some(layer)) = (&r.server, &r.layer) {
+        if server.kind != ServerKind::Xyz {
+            ensure(&raster::request_crs(layer, &r.site.crs))?;
+        }
+    }
+    Ok(raster_limit(r))
 }
 
 /// The answer to an import over its soft limit.
@@ -1306,6 +1323,38 @@ mod raster_size_tests {
     }
 
     #[test]
+    fn a_first_import_loads_the_layer_crs_before_it_decides_to_ask() {
+        // 800 × 800 m in Web Mercator at 0.08 m/px is 10000 × 10000 px,
+        // from a layer that only offers Estonian L-EST97, not yet loaded.
+        let site = Site { crs: "EPSG:3857".into(), origin_e: 2_700_000.0, origin_n: 8_000_000.0, width: 800.0, height: 800.0, ..Site::default() };
+        let mut r = wms_request(&site, 0.08);
+        layer_in(&mut r, "EPSG:3301");
+        assert_eq!(raster_limit(&r), None, "offline, the unloaded CRS cannot size it");
+        // A CRS that cannot load is an error, not a request that fits.
+        let offline = raster_sizing(&r, |code| Err(format!("{code}: geen netwerk")));
+        assert_eq!(offline, Err("EPSG:3301: geen netwerk".into()));
+        let asked = std::cell::RefCell::new(Vec::new());
+        let limit = raster_sizing(&r, |code| {
+            asked.borrow_mut().push(code.to_string());
+            crs::register(CrsInfo {
+                code: code.into(),
+                name: "Estonian Coordinate System of 1997".into(),
+                region: "epsg.io".into(),
+                proj4: "+proj=lcc +lat_0=57.5175539305556 +lon_0=24 +lat_1=59.3333333333333 +lat_2=58 +x_0=500000 +y_0=6375000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs".into(),
+            });
+            Ok(())
+        });
+        assert_eq!(asked.into_inner(), ["EPSG:3301"]);
+        let limit = limit.unwrap().expect("over the limit once the CRS is loaded: ask");
+        assert_eq!(limit.size.image, [10000, 10000]);
+        assert!(!limit.size.within_limit() && limit.fit_size.within_limit());
+        // A tile server loads nothing and never asks.
+        let mut xyz = r.clone();
+        xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
+        assert_eq!(raster_sizing(&xyz, |_| unreachable!()), Ok(None));
+    }
+
+    #[test]
     fn the_raster_popup_names_the_size_and_both_ways() {
         let site = Site { width: 637.0, height: 677.0, ..Site::default() };
         let r = wms_request(&site, 0.08);
@@ -1476,7 +1525,7 @@ impl App {
             fit_pending: true,
             message: None,
             loc: LocationPage::default(),
-            raster: RasterPage { server: None, caps: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None, question: None },
+            raster: RasterPage { server: None, caps: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None, sizing: None, question: None },
             wfs: WfsPage { server: None, caps: None, caps_job: None, ft: None, filter: String::new(), limit: 5000, fetch: None, result: None, preview: Vec::new(), label: String::new(), text_m: 1.0, aci: 2, clip: true, place: None },
             osm: OsmPage { on: THEMES.iter().map(|t| t.default_on).collect(), labels: true, text_m: 2.0, clip: true, fetch: None, fetched: None, run: None },
             pdok: PdokPage { on: PDOK.iter().map(|d| d.default_on).collect(), run: None },
@@ -2470,14 +2519,16 @@ impl App {
         let is_xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
         let ready = self.raster.server.is_some() && (is_xyz || self.raster.layer.is_some());
         button_bar(ui, |ui| {
-            if ui.add_enabled(ready && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
-                // Over the soft limit the popup asks first ([`Self::limit_questions`]).
+            let idle = self.raster.run.is_none() && self.raster.sizing.is_none();
+            if ui.add_enabled(ready && idle, primary_button(tr("OK en importeren", "OK and import"))).clicked() {
+                // Sized in a worker, which loads the layer's CRS first; over
+                // the soft limit the popup then asks ([`Self::raster_sized`]).
                 let request = raster_request(&self.raster, &site);
-                if raster_limit(&request).is_some() {
-                    self.raster.question = Some(request);
-                } else {
-                    self.start_raster(site.clone(), self.raster.resolution, false);
-                }
+                let key = request.clone();
+                let job = Job::spawn(tr("Afbeelding berekenen…", "Sizing the image…"), move |_| {
+                    raster_sizing(&key, |code| crs::ensure(code).map(drop))
+                });
+                self.raster.sizing = Some((request, job));
             }
             if ui.add_enabled(ready && self.raster.preview_job.is_none(), egui::Button::new(tr("Test — voorbeeld op kaart", "Test — preview on map"))).clicked() {
                 let (server, caps, layer, fmt, s) = (self.raster.server.clone().unwrap(), self.raster.caps.clone(), self.raster.layer.clone(), self.raster.format.clone(), site.clone());
@@ -2489,6 +2540,10 @@ impl App {
             if self.raster.preview.is_some() && ui.button(tr("Voorbeeld wissen", "Clear preview")).clicked() {
                 self.raster.preview = None;
                 self.raster.preview_texture = None;
+            }
+            if let Some((_, job)) = &self.raster.sizing {
+                ui.spinner();
+                ui.label(job.status());
             }
             job_status(ui, &self.raster.run);
             job_status(ui, &self.raster.preview_job);
@@ -2503,6 +2558,22 @@ impl App {
             ServerKind::Xyz => import::xyz(&s, &server, &opt, fade, p),
             _ => import::wms(&s, &server, caps.as_ref().ok_or(tr("geen capabilities", "no capabilities"))?, layer.as_ref().ok_or(tr("geen laag", "no layer"))?, &opt, fade, p),
         }));
+    }
+
+    /// A sized import request: it starts, or waits for the popup over the
+    /// soft limit. It lapses as a question does when the request changed
+    /// while it was sized.
+    fn raster_sized(&mut self, now: Option<&RasterRequest>) {
+        let Some((key, job)) = &self.raster.sizing else { return };
+        let Some(sized) = job.take() else { return };
+        let key = key.clone();
+        self.raster.sizing = None;
+        match sized {
+            Err(e) => self.err(tr_format!("Coördinatenstelsel van de laag laden mislukt: {e}", "Loading the layer's coordinate system failed: {e}")),
+            Ok(_) if now != Some(&key) => self.err(tr("De import is niet gestart: de projectlocatie of de instellingen zijn gewijzigd. Start de import opnieuw.", "The import did not start: the project location or the settings changed. Start the import again.")),
+            Ok(Some(limit)) => self.raster.question = Some((key, limit)),
+            Ok(None) => self.start_raster(key.site, key.resolution, false),
+        }
     }
 
     fn answer_raster(&mut self, key: RasterRequest, limit: &RasterLimit, answer: LimitAnswer) {
@@ -3171,15 +3242,9 @@ impl App {
                 let q = self.ahn.question.take().unwrap();
                 self.answer_cloud(q, answer);
             }
-        } else if let Some(key) = &self.raster.question {
-            // The same request sizes the same: asked, so over the limit.
-            let Some(limit) = raster_limit(key) else {
-                let key = self.raster.question.take().unwrap();
-                self.start_raster(key.site, key.resolution, false);
-                return;
-            };
-            if let Some(answer) = limit_popup(ctx, "wms-image", &raster_popup(key, &limit)) {
-                let key = self.raster.question.take().unwrap();
+        } else if let Some((key, limit)) = &self.raster.question {
+            if let Some(answer) = limit_popup(ctx, "wms-image", &raster_popup(key, limit)) {
+                let (key, limit) = self.raster.question.take().unwrap();
                 self.answer_raster(key, &limit, answer);
             }
         }
@@ -3986,8 +4051,9 @@ impl App {
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
         let asked = (self.raster.question.is_some(), self.ahn.question.is_some());
         let now = bridge::site().map(|site| raster_request(&self.raster, &site));
+        self.raster_sized(now.as_ref());
         let question = self.raster.question.take();
-        self.raster.question = keep_confirmed(question, now.as_ref());
+        self.raster.question = question.and_then(|(key, limit)| Some((keep_confirmed(Some(key), now.as_ref())?, limit)));
         let cloud_now = bridge::site().map(|site| cloud_request(&site, &hoogte::settings().cloud));
         let question = self.ahn.question.take();
         self.ahn.question = keep_question(question, cloud_now.as_ref());
