@@ -127,9 +127,45 @@ pub fn content_length(url: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("{}: geen bestandsgrootte", host_of(url)))
 }
 
-/// POST `application/x-www-form-urlencoded` with an explicit timeout.
-pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Fetched, String> {
-    finish(url, agent(timeout_s).post(url).send_form(form.iter().copied()))
+/// An HTTP answer of any status, for callers that decide themselves what a
+/// status means (retry, back off, next server).
+pub struct Answer {
+    pub status: u16,
+    /// `Retry-After` in seconds (the HTTP-date form is not used by the
+    /// services we call and is ignored).
+    pub retry_after: Option<u64>,
+    pub body: Vec<u8>,
+}
+
+/// Why no HTTP answer came back at all.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Transport {
+    /// No complete answer within the timeout.
+    Timeout,
+    /// The host name does not resolve.
+    HostNotFound,
+    /// Refused, reset, TLS and other connection errors.
+    Other(String),
+}
+
+fn transport(e: ureq::Error) -> Transport {
+    match e {
+        ureq::Error::Timeout(_) => Transport::Timeout,
+        ureq::Error::HostNotFound => Transport::HostNotFound,
+        ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => Transport::Timeout,
+        // The system resolver reports an unknown name as an I/O error.
+        ureq::Error::Io(io) if io.to_string().contains("lookup address") || io.to_string().contains("No such host") => Transport::HostNotFound,
+        e => Transport::Other(e.to_string()),
+    }
+}
+
+/// POST `application/x-www-form-urlencoded` with an explicit timeout for the
+/// whole exchange; every HTTP status is returned as an [`Answer`].
+pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Answer, Transport> {
+    let mut resp = agent(timeout_s).post(url).send_form(form.iter().copied()).map_err(transport)?;
+    let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
+    let body = resp.body_mut().with_config().limit(MAX_BODY).read_to_vec().map_err(transport)?;
+    Ok(Answer { status: resp.status().as_u16(), retry_after, body })
 }
 
 /// POST a JSON body (search APIs such as the BRO's) with an explicit timeout.
