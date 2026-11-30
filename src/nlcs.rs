@@ -107,10 +107,18 @@ pub fn parse_layer(name: &str) -> Result<LayerName, String> {
 /// Read by field position, so names NLCS does not know count too, but only
 /// when the first field is shaped like a status (one capital letter): an
 /// imported GIS layer such as `GIS-ROADS-AL-2025` is design, not a sheet.
+/// A boundary in the ZZ main group (GRENS, GRENS_WERK: the KLIC excavation
+/// boundary and precaution areas, `B-OI-ZZ-GRENS_WERK-G`) is measured work,
+/// not a sheet graphic.
 pub fn is_sheet_layer(name: &str) -> bool {
     let parts: Vec<&str> = name.split('-').collect();
     let status = parts[0].len() == 1 && parts[0].bytes().all(|b| b.is_ascii_uppercase());
-    status && parts.len() >= 4 && parts[1..3].iter().any(|p| matches!(*p, "AL" | "ZZ"))
+    if !status || parts.len() < 4 {
+        return false;
+    }
+    let (discipline, group, object) = (parts[1], parts[2], parts[3]);
+    let boundary = object == "GRENS" || object.starts_with("GRENS_");
+    matches!(discipline, "AL" | "ZZ") || group == "AL" || (group == "ZZ" && !boundary)
 }
 
 /// Element codes for annotation, allowed on every object: text, dimensions,
@@ -661,14 +669,14 @@ mod tests {
         }
         // As discipline, also on layers NLCS does not know, and the four-part
         // name of a quantity summed over its elements.
-        for name in ["B-AL-ZZ-KADER-G", "B-AL-VH-WEG-G", "N-ZZ-VH-WEG-G", "X-AL-FOO-G", "N-XX-AL-LEGENDA"] {
+        for name in ["B-AL-ZZ-KADER-G", "B-AL-VH-WEG-G", "N-ZZ-VH-WEG-G", "X-AL-FOO-G", "N-XX-AL-LEGENDA", "B-XX-ZZ-HULPLIJN-G", "B-XX-ZZ-CONSTRUCTIELIJN-G", "B-AL-ZZ-GRENS-G"] {
             assert!(is_sheet_layer(name), "{name}");
         }
         // Imported GIS layers (`GIS-` + file or service name) are design, even
         // when the name happens to hold AL or ZZ as a field.
         let gis = crate::emit::layer_name("GIS", "roads-al-2025");
         assert_eq!(gis, "GIS-ROADS-AL-2025");
-        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X"] {
+        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X", "B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-G", "B-OI-ZZ-GRENS-A", "B-OI-ZZ-GRENS"] {
             assert!(!is_sheet_layer(name), "{name}");
         }
     }

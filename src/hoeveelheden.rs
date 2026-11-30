@@ -579,6 +579,27 @@ mod tests {
         assert_eq!(objects[0].object, "BANDEN");
     }
 
+    /// A KLIC excavation boundary and precaution area sit in the ZZ main
+    /// group but are measured work: they stay in the reports, the CSV and
+    /// the per-object totals, also when only the boundary is selected.
+    #[test]
+    fn klic_boundaries_are_quantities() {
+        let boundaries = ["B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-G"];
+        let mut doc = CadDocument::new();
+        for (i, layer) in boundaries.iter().chain(["N-XX-ZZ-NAP-G"].iter()).enumerate() {
+            let _ = doc.add_entity(line((0.0, i as f64), (10.0, i as f64), layer));
+        }
+        let q = compute(&doc, 1.0, None);
+        for r in &q.rows {
+            assert_eq!(r.annotation(), r.layer == "N-XX-ZZ-NAP-G", "{}", r.layer);
+        }
+        let table = csv(&q);
+        assert_eq!(table.lines().count(), 3, "the header and both boundaries: {table}");
+        assert!(boundaries.iter().all(|l| table.contains(l)), "{table}");
+        let objects: Vec<String> = per_object(&q).into_iter().map(|r| r.object).collect();
+        assert_eq!(objects, ["GRENS", "GRENS_WERK"]);
+    }
+
     fn line(a: (f64, f64), b: (f64, f64), layer: &str) -> EntityType {
         let mut l = ocs_plugin_api::host::codec::Line::from_points(Vector3::new(a.0, a.1, 0.0), Vector3::new(b.0, b.1, 0.0));
         l.common.layer = layer.into();
