@@ -75,22 +75,28 @@ impl Colouring {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     pub edition: Edition,
     /// Point spacing to aim for (m): the COPC level of detail.
     pub spacing: f64,
     /// ASPRS classes to keep. None keeps all; an empty list keeps none.
     pub classes: Option<Vec<u8>>,
-    pub max_points: usize,
     pub colouring: Colouring,
+    /// The user confirmed more than [`POINT_LIMIT`] points: keep `spacing`
+    /// instead of making the cloud coarser.
+    pub all_points: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { edition: Edition::default(), spacing: 0.25, classes: None, max_points: 8_000_000, colouring: Colouring::default() }
+        Self { edition: Edition::default(), spacing: 0.25, classes: None, colouring: Colouring::default(), all_points: false }
     }
 }
+
+/// Soft limit on the points of one import. Above it the whole area comes in
+/// at a coarser spacing, unless the user confirms all points.
+pub const POINT_LIMIT: u64 = 8_000_000;
 
 impl Options {
     pub fn keeps_class(&self, class: u8) -> bool {
@@ -110,9 +116,12 @@ pub struct Cloud {
     pub class: Vec<u8>,
     pub intensity: Vec<u16>,
     pub rgb: Option<Vec<[u8; 3]>>,
-    /// The point limit cut the result short.
-    pub truncated: bool,
+    /// The spacing (m) actually read: coarser than asked to stay under
+    /// [`POINT_LIMIT`].
+    pub spacing: f64,
+    /// Tiles read, and tiles of the area that were not there.
     pub tiles: usize,
+    pub missing_tiles: usize,
 }
 
 /// A remote file as Read + Seek through cached HTTP range requests.
@@ -215,9 +224,11 @@ pub struct Sample {
 pub struct Pass {
     /// Points read from the source (before the caller's filters).
     pub read: u64,
-    /// AHN tiles read, and those taken from AHN4 because AHN5 lacks them.
+    /// AHN tiles read, those taken from AHN4 because AHN5 lacks them, and
+    /// those not there at all (sea, outside the edition): never read.
     pub tiles: usize,
     pub fallback_tiles: usize,
+    pub missing_tiles: usize,
     /// Bytes downloaded (AHN).
     pub bytes: u64,
     /// The visitor stopped the pass.
@@ -226,72 +237,21 @@ pub struct Pass {
 
 /// Stream the AHN points inside an RD box, tile by tile, at a COPC level of
 /// detail of `spacing` m (0 = full resolution). Only the octree nodes that
-/// touch the box are downloaded. `visit` returns false to stop.
+/// touch the box are downloaded. Each tile is opened only after the one
+/// before it is streamed and dropped. `visit` returns false to stop.
 pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
-    let tiles = tiles_for(bbox);
-    if tiles.is_empty() {
-        return Err(crate::lang::tr("leeg gebied", "empty area").into());
-    }
-    if tiles.len() > max_tiles {
-        return Err(format!("{} {} {}", crate::lang::tr("het gebied raakt", "the area touches"), tiles.len(), crate::lang::tr("AHN-tegels van 1 km²; kies een kleiner gebied", "AHN tiles of 1 km²; choose a smaller area")));
-    }
+    let tiles = ahn_tiles(bbox, max_tiles)?;
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let mut pass = Pass { tiles: tiles.len(), ..Pass::default() };
-    let lod = || if spacing > 0.0 { LodSelection::Resolution(spacing.max(0.05)) } else { LodSelection::All };
+    let n = tiles.len();
+    let mut pass = Pass::default();
     for (k, (tx, ty)) in tiles.iter().enumerate() {
-        progress(format!("{} tegel {}/{} ({}_{})…", edition.short(), k + 1, tiles.len(), tx, ty));
-        // AHN5 is not complete yet: a tile it lacks comes from AHN4.
-        let mut editions = vec![edition];
-        if edition == Edition::Ahn5 {
-            editions.push(Edition::Ahn4);
-        }
-        let mut reader = None;
-        for (i, ed) in editions.iter().enumerate() {
-            match RangeReader::open(&ed.tile_url(*tx, *ty), fetched.clone()) {
-                Ok(r) => {
-                    if i > 0 {
-                        pass.fallback_tiles += 1;
-                    }
-                    reader = Some(r);
-                    break;
-                }
-                // A tile at sea or outside the edition simply isn't there.
-                Err(e) if e.contains("404") || e.contains("403") => continue,
-                Err(e) => return Err(e),
-            }
-        }
-        let Some(reader) = reader else { continue };
-        let mut copc = CopcReader::new(reader).map_err(|e| format!("{}: {e}", edition.short()))?;
-        let bounds = copc_rs::Bounds { min: Vector { x: bbox[0], y: bbox[1], z: -200.0 }, max: Vector { x: bbox[2], y: bbox[3], z: 2000.0 } };
-        let points = copc.points(lod(), BoundsSelection::Within(bounds)).map_err(|e| format!("{}: {e}", edition.short()))?;
-        // The COPC reader panics on a broken read; keep that inside this tile.
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            for p in points {
-                let p = p.map_err(|e| e.to_string())?;
-                pass.read += 1;
-                let s = Sample { xyz: [p.x, p.y, p.z], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
-                if !visit(&s) {
-                    pass.stopped = true;
-                    break;
-                }
-                if pass.read.is_multiple_of(250_000) {
-                    progress(format!(
-                        "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…",
-                        edition.short(),
-                        k + 1,
-                        tiles.len(),
-                        pass.read,
-                        fetched.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6
-                    ));
-                }
-            }
-            Ok::<(), String>(())
-        }));
-        match result {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(format!("{}: {}: {e}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen", "the point cloud could not be read"))),
-            Err(_) => return Err(format!("{}: {}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen (netwerk?)", "the point cloud could not be read (network?)"))),
-        }
+        progress(format!("{} tegel {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
+        let Some((copc, fallback)) = open_tile(edition, *tx, *ty, &fetched)? else {
+            pass.missing_tiles += 1;
+            continue;
+        };
+        // The tile is dropped at the end of this round, before the next opens.
+        stream_tile(OpenTile { copc, fallback }, (k, n), bbox, edition, spacing, &fetched, progress, visit, &mut pass)?;
         if pass.stopped {
             break;
         }
@@ -300,22 +260,258 @@ pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usi
     Ok(pass)
 }
 
-/// Points of the AHN point cloud inside an RD box.
+/// One AHN tile, opened: its header and octree index are read.
+struct OpenTile {
+    copc: CopcReader<RangeReader>,
+    /// Taken from AHN4 because AHN5 lacks it.
+    fallback: bool,
+}
+
+/// Open the AHN tiles of a box, each once, all before streaming: the import
+/// needs their count first. A tile that is not there is counted as missing;
+/// nothing opens it later.
+fn open_ahn(bbox: [f64; 4], edition: Edition, max_tiles: usize, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String)) -> Result<(Vec<OpenTile>, usize), String> {
+    let tiles = ahn_tiles(bbox, max_tiles)?;
+    let mut open = Vec::new();
+    let mut missing = 0;
+    for (k, (tx, ty)) in tiles.iter().enumerate() {
+        progress(format!("{} {} {}/{}…", edition.short(), crate::lang::tr("index tegel", "index tile"), k + 1, tiles.len()));
+        match open_tile(edition, *tx, *ty, fetched)? {
+            Some((copc, fallback)) => open.push(OpenTile { copc, fallback }),
+            None => missing += 1,
+        }
+    }
+    Ok((open, missing))
+}
+
+/// Stream the points of tiles already opened, at `spacing` m; each tile is
+/// dropped once read.
+#[allow(clippy::too_many_arguments)]
+fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], edition: Edition, spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
+    let n = tiles.len();
+    let mut pass = Pass { missing_tiles: missing, ..Pass::default() };
+    for (k, tile) in tiles.into_iter().enumerate() {
+        progress(format!("{} tegel {}/{}…", edition.short(), k + 1, n));
+        stream_tile(tile, (k, n), bbox, edition, spacing, fetched, progress, visit, &mut pass)?;
+        if pass.stopped {
+            break;
+        }
+    }
+    pass.bytes = fetched.load(std::sync::atomic::Ordering::Relaxed);
+    Ok(pass)
+}
+
+/// Stream the points of one opened tile into `pass` (`at`: its place among
+/// the tiles, for the progress line). The tile is dropped afterwards.
+#[allow(clippy::too_many_arguments)]
+fn stream_tile(mut tile: OpenTile, at: (usize, usize), bbox: [f64; 4], edition: Edition, spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool, pass: &mut Pass) -> Result<(), String> {
+    pass.tiles += 1;
+    if tile.fallback {
+        pass.fallback_tiles += 1;
+    }
+    let lod = if spacing > 0.0 { LodSelection::Resolution(spacing.max(0.05)) } else { LodSelection::All };
+    let points = tile.copc.points(lod, BoundsSelection::Within(ahn_bounds(bbox))).map_err(|e| format!("{}: {e}", edition.short()))?;
+    // The COPC reader panics on a broken read; keep that inside this tile.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        for p in points {
+            let p = p.map_err(|e| e.to_string())?;
+            pass.read += 1;
+            let s = Sample { xyz: [p.x, p.y, p.z], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
+            if !visit(&s) {
+                pass.stopped = true;
+                break;
+            }
+            if pass.read.is_multiple_of(250_000) {
+                progress(format!(
+                    "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…",
+                    edition.short(),
+                    at.0 + 1,
+                    at.1,
+                    pass.read,
+                    fetched.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6
+                ));
+            }
+        }
+        Ok::<(), String>(())
+    }));
+    match result {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(format!("{}: {}: {e}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen", "the point cloud could not be read"))),
+        Err(_) => Err(format!("{}: {}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen (netwerk?)", "the point cloud could not be read (network?)"))),
+    }
+}
+
+/// The 1 km tiles of an AHN box, at most `max_tiles`.
+fn ahn_tiles(bbox: [f64; 4], max_tiles: usize) -> Result<Vec<(i64, i64)>, String> {
+    let tiles = tiles_for(bbox);
+    if tiles.is_empty() {
+        return Err(crate::lang::tr("leeg gebied", "empty area").into());
+    }
+    if tiles.len() > max_tiles {
+        return Err(format!("{} {} {}", crate::lang::tr("het gebied raakt", "the area touches"), tiles.len(), crate::lang::tr("AHN-tegels van 1 km²; kies een kleiner gebied", "AHN tiles of 1 km²; choose a smaller area")));
+    }
+    Ok(tiles)
+}
+
+/// The COPC query box of an RD box (all heights).
+fn ahn_bounds(bbox: [f64; 4]) -> copc_rs::Bounds {
+    copc_rs::Bounds { min: Vector { x: bbox[0], y: bbox[1], z: -200.0 }, max: Vector { x: bbox[2], y: bbox[3], z: 2000.0 } }
+}
+
+/// Open one AHN tile: its header and octree index. AHN5 is not complete
+/// yet: a tile it lacks comes from AHN4 (`true`). `None`: no such tile.
+fn open_tile(edition: Edition, tx: i64, ty: i64, fetched: &Arc<std::sync::atomic::AtomicU64>) -> Result<Option<(CopcReader<RangeReader>, bool)>, String> {
+    let mut editions = vec![edition];
+    if edition == Edition::Ahn5 {
+        editions.push(Edition::Ahn4);
+    }
+    for (i, ed) in editions.iter().enumerate() {
+        match RangeReader::open(&ed.tile_url(tx, ty), fetched.clone()) {
+            Ok(r) => {
+                let copc = CopcReader::new(r).map_err(|e| format!("{}: {e}", edition.short()))?;
+                return Ok(Some((copc, i > 0)));
+            }
+            // A tile at sea or outside the edition simply isn't there.
+            Err(e) if e.contains("404") || e.contains("403") => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(None)
+}
+
+/// Points per octree level of one COPC tile, in the nodes that touch the
+/// import box: what each level of detail would read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TileLevels {
+    /// Root point spacing of the tile (COPC info, m).
+    pub copc_spacing: f64,
+    pub per_level: Vec<u64>,
+}
+
+/// The octree index of the AHN tiles of a box, and how many of its tiles
+/// were not there (sea, outside the edition, or not reachable just then).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AhnIndex {
+    pub tiles: Vec<TileLevels>,
+    pub missing: usize,
+}
+
+/// An index with at least one tile. None found at all is a failed count,
+/// not a count of zero points.
+fn ahn_index(tiles: Vec<TileLevels>, missing: usize) -> Result<AhnIndex, String> {
+    if tiles.is_empty() {
+        return Err(crate::lang::tr("geen AHN-tegels gevonden voor dit gebied (zee, buiten Nederland, of de server gaf ze nu niet)", "no AHN tiles found for this area (sea, outside the Netherlands, or the server did not return them just now)").into());
+    }
+    Ok(AhnIndex { tiles, missing })
+}
+
+/// Deepest octree level looked at; AHN tiles stop well before it.
+const MAX_LEVEL: i32 = 24;
+
+/// The octree index of the AHN tiles in a box: per tile the point count of
+/// each level. Reads only headers and the index, no points. Nodes on the
+/// edge of the box count whole, so the count is an upper bound, and it
+/// counts every class. For the window's count; an import reads its own.
+pub fn tile_levels(bbox: [f64; 4], edition: Edition, progress: &dyn Fn(String)) -> Result<AhnIndex, String> {
+    let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (mut tiles, missing) = open_ahn(bbox, edition, AHN_MAX_TILES, &fetched, progress)?;
+    let levels = tiles.iter_mut().map(|t| levels_of(&mut t.copc, bbox, edition)).collect::<Result<Vec<_>, _>>()?;
+    ahn_index(levels, missing)
+}
+
+/// Points per octree level of one opened tile inside the box.
+fn levels_of(copc: &mut CopcReader<RangeReader>, bbox: [f64; 4], edition: Edition) -> Result<TileLevels, String> {
+    let copc_spacing = copc.copc_info().spacing;
+    let mut per_level = Vec::new();
+    for level in 0..=MAX_LEVEL {
+        // The iterator's size is the sum of the selected nodes' counts;
+        // making it decompresses nothing.
+        let n = copc.points(LodSelection::Level(level), BoundsSelection::Within(ahn_bounds(bbox))).map_err(|e| format!("{}: {e}", edition.short()))?.size_hint().0;
+        per_level.push(n as u64);
+    }
+    while per_level.last() == Some(&0) {
+        per_level.pop();
+    }
+    Ok(TileLevels { copc_spacing, per_level })
+}
+
+/// Octree levels (0 ..) a COPC read at `spacing` m takes, as copc-rs
+/// computes it for `LodSelection::Resolution`. 0 or less: all levels.
+pub fn levels_for(copc_spacing: f64, spacing: f64) -> usize {
+    if spacing <= 0.0 {
+        return usize::MAX;
+    }
+    1.max((copc_spacing / spacing).log2().ceil() as i32 + 1) as usize
+}
+
+/// Points the tiles give at `spacing` m.
+pub fn count_at(tiles: &[TileLevels], spacing: f64) -> u64 {
+    tiles.iter().map(|t| t.per_level.iter().take(levels_for(t.copc_spacing, spacing)).sum::<u64>()).sum()
+}
+
+/// The spacing an import reads at, with its point counts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plan {
+    pub spacing: f64,
+    pub points: u64,
+    /// Points at the spacing the user chose.
+    pub requested_points: u64,
+    pub requested_spacing: f64,
+}
+
+impl Plan {
+    pub fn coarsened(&self) -> bool {
+        self.spacing != self.requested_spacing
+    }
+}
+
+/// The spacing for the whole area: the one asked for when it stays within
+/// `limit` or the user confirmed all points, else doubled (one octree level
+/// less each time) until it fits or only the root level is left.
+pub fn plan(tiles: &[TileLevels], requested: f64, limit: u64, all_points: bool) -> Plan {
+    let requested_points = count_at(tiles, requested);
+    let mut p = Plan { spacing: requested, points: requested_points, requested_points, requested_spacing: requested };
+    if all_points || requested <= 0.0 {
+        return p;
+    }
+    while p.points > limit && tiles.iter().any(|t| levels_for(t.copc_spacing, p.spacing) > 1) {
+        p.spacing *= 2.0;
+        p.points = count_at(tiles, p.spacing);
+    }
+    p
+}
+
+/// Tiles one AHN point cloud import may touch.
+const AHN_MAX_TILES: usize = 16;
+
+/// Points of the AHN point cloud inside an RD box: always the whole box, at
+/// the spacing asked for, or coarser to stay under [`POINT_LIMIT`] unless
+/// `all_points` is set. The import reads the index once, decides from it,
+/// and streams exactly the tiles that read opened.
 pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result<Cloud, String> {
     if !opt.has_selected_classes() {
         return Err(crate::lang::tr("Kies ten minste één puntenwolkklasse.", "Select at least one point cloud class.").into());
     }
-    let mut cloud = Cloud { fallback_tiles: 0, xyz: Vec::new(), class: Vec::new(), intensity: Vec::new(), rgb: None, truncated: false, tiles: 0 };
+    let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (mut tiles, missing) = open_ahn(bbox, opt.edition, AHN_MAX_TILES, &fetched, progress)?;
+    let levels = tiles.iter_mut().map(|t| levels_of(&mut t.copc, bbox, opt.edition)).collect::<Result<Vec<_>, _>>()?;
+    let index = ahn_index(levels, missing)?;
+    let p = plan(&index.tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
+    let mut cloud = gather(opt, |visit| stream_open(tiles, missing, bbox, opt.edition, p.spacing, &fetched, progress, visit))?;
+    cloud.spacing = p.spacing;
+    Ok(cloud)
+}
+
+/// Collect the points a stream gives that the options keep: all of them,
+/// with no cap, so the whole area arrives.
+fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String>) -> Result<Cloud, String> {
+    let mut cloud = Cloud { fallback_tiles: 0, xyz: Vec::new(), class: Vec::new(), intensity: Vec::new(), rgb: None, spacing: opt.spacing, tiles: 0, missing_tiles: 0 };
     let mut rgb: Vec<[u8; 3]> = Vec::new();
     let mut any_rgb = false;
-    let pass = stream_ahn(bbox, opt.edition, opt.spacing.max(0.05), 16, progress, &mut |s| {
+    let pass = stream(&mut |s| {
         let class = s.class.unwrap_or(0);
         if !opt.keeps_class(class) {
             return true;
-        }
-        if cloud.xyz.len() >= opt.max_points {
-            cloud.truncated = true;
-            return false;
         }
         cloud.xyz.push(s.xyz);
         cloud.class.push(class);
@@ -330,6 +526,7 @@ pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result
         true
     })?;
     cloud.tiles = pass.tiles;
+    cloud.missing_tiles = pass.missing_tiles;
     cloud.fallback_tiles = pass.fallback_tiles;
     if any_rgb {
         cloud.rgb = Some(rgb);
@@ -518,7 +715,10 @@ const HEADER: usize = 0x200;
 /// Write points (drawing coordinates, already scaled) as an indexed scan
 /// ("ADOCT" version 3), the layout Open CAD Studio's point cloud reader
 /// takes: one node per 200 m cube, every record carrying its own position.
-pub fn write_rcs(path: &Path, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: &[u16]) -> Result<(), String> {
+/// Always a new file in `dir` ([`scan_name`], reserved with `create_new`),
+/// so a drawing that attached an earlier scan keeps reading that path.
+/// Returns the path written.
+pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: &[u16]) -> Result<std::path::PathBuf, String> {
     if xyz.is_empty() {
         return Err("geen punten".into());
     }
@@ -606,11 +806,80 @@ pub fn write_rcs(path: &Path, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: 
     entry(&mut header, 0x12D, 1, data_at, data.len() as u64);
     entry(&mut header, 0x12D + 24, 2, dir_at, directory.len() as u64);
 
-    let mut f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    for part in [&header, &data, &directory] {
-        f.write_all(part).map_err(|e| format!("{}: {e}", path.display()))?;
+    write_scan(dir, stem, |f| {
+        for part in [&header, &data, &directory] {
+            f.write_all(part)?;
+        }
+        Ok(())
+    })
+}
+
+/// Longest file name a scan gets (bytes), well inside every file system.
+const MAX_NAME: usize = 200;
+
+/// The name of a new scan: the stem in lower case, with anything outside
+/// a-z, 0-9, '-', '_' and '.' as '_', then `_{stamp}-{suffix}.rcs`, at most
+/// [`MAX_NAME`] bytes. Lower case, because Open CAD Studio compares scan
+/// paths without regard to case: equal for it is then equal on disk.
+fn scan_name(stem: &str, stamp: &str, suffix: &str) -> String {
+    let tail = format!("_{stamp}-{suffix}.rcs");
+    let mut clean: String = stem.to_lowercase().chars().map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.') { c } else { '_' }).collect();
+    if clean.is_empty() {
+        clean = "puntenwolk".into();
     }
-    Ok(())
+    clean.truncate(MAX_NAME.saturating_sub(tail.len()));
+    clean + &tail
+}
+
+/// Reserve a new scan file in `dir` in one step (`create_new`): a name
+/// that equals no entry of `taken` in lower case, with a new `suffix()`
+/// whenever the name exists after all.
+fn create_scan(dir: &Path, stem: &str, stamp: &str, taken: &[String], suffix: &mut dyn FnMut() -> String) -> Result<(std::fs::File, std::path::PathBuf), String> {
+    let taken: Vec<String> = taken.iter().map(|t| t.to_lowercase()).collect();
+    for _ in 0..64 {
+        let name = scan_name(stem, stamp, &suffix());
+        if taken.contains(&name) {
+            continue;
+        }
+        let path = dir.join(&name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(f) => return Ok((f, path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Err(format!("{}: {}", dir.display(), crate::lang::tr("geen vrije bestandsnaam voor de puntenwolk", "no free file name for the point cloud")))
+}
+
+/// Write a new scan file in `dir` through `write`. On an error the file is
+/// emptied through its own handle and left in place, and the message names
+/// it: nothing is ever removed by name.
+fn write_scan(dir: &Path, stem: &str, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> Result<std::path::PathBuf, String> {
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let taken: Vec<String> = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    let (mut f, path) = create_scan(dir, stem, &stamp, &taken, &mut || format!("{:08x}", random_u64() as u32))?;
+    if let Err(e) = write(&mut f).and_then(|_| f.sync_all()) {
+        let _ = f.set_len(0);
+        drop(f);
+        return Err(crate::lang::tr_format!(
+            "{}: {e}. Het lege bestand kan weg.",
+            "{}: {e}. The empty file can be removed.",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+/// A random number from the standard library's hasher seed, the time and
+/// a counter: enough to keep new names apart.
+fn random_u64() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    h.write_u32(std::process::id());
+    h.finish()
 }
 
 /// A stable "{…}" identifier for the scan from its size and position.
@@ -655,15 +924,229 @@ mod tests {
         assert_eq!(Edition::Ahn5.tile_url(104000, 425000), "https://fsn1.your-objectstorage.com/hwh-ahn/AHN5_KM/01_LAZ/AHN5_C_104000_425000.COPC.LAZ");
     }
 
+    /// A 1 km AHN-like tile: root spacing 8 m, four times as many points per
+    /// level (a surface), so 0.25 m reads levels 0..=5.
+    fn tile() -> TileLevels {
+        TileLevels { copc_spacing: 8.0, per_level: vec![1_000, 4_000, 16_000, 64_000, 256_000, 1_024_000] }
+    }
+
+    #[test]
+    fn levels_follow_the_copc_reader() {
+        // copc-rs: levels 0 .. max(1, ceil(log2(spacing_root / spacing)) + 1).
+        assert_eq!(levels_for(8.0, 0.25), 6);
+        assert_eq!(levels_for(8.0, 0.5), 5);
+        assert_eq!(levels_for(8.0, 0.3), 6);
+        assert_eq!(levels_for(8.0, 8.0), 1);
+        assert_eq!(levels_for(8.0, 100.0), 1);
+    }
+
+    #[test]
+    fn count_sums_the_levels_the_spacing_reads() {
+        let t = [tile(), tile()];
+        assert_eq!(count_at(&t, 0.25), 2 * 1_365_000);
+        assert_eq!(count_at(&t, 0.5), 2 * 341_000);
+        assert_eq!(count_at(&t, 8.0), 2 * 1_000);
+    }
+
+    #[test]
+    fn within_the_limit_the_chosen_spacing_stays() {
+        let p = plan(&[tile()], 0.25, POINT_LIMIT, false);
+        assert_eq!(p.spacing, 0.25);
+        assert_eq!(p.points, 1_365_000);
+        assert!(!p.coarsened());
+    }
+
+    #[test]
+    fn over_the_limit_the_spacing_doubles_until_it_fits() {
+        // Six tiles at 0.25 m: 8.19 million, over the limit; 0.5 m fits.
+        let t = vec![tile(); 6];
+        assert!(count_at(&t, 0.25) > POINT_LIMIT);
+        let p = plan(&t, 0.25, POINT_LIMIT, false);
+        assert_eq!(p.spacing, 0.5);
+        assert_eq!(p.points, 6 * 341_000);
+        assert_eq!(p.requested_points, 6 * 1_365_000);
+        assert!(p.coarsened());
+        // A tighter limit goes on doubling.
+        let p = plan(&t, 0.25, 100_000, false);
+        assert_eq!(p.spacing, 4.0);
+        assert_eq!(p.points, 6 * 5_000);
+    }
+
+    #[test]
+    fn confirmed_all_points_keep_the_chosen_spacing() {
+        let t = vec![tile(); 6];
+        let p = plan(&t, 0.25, POINT_LIMIT, true);
+        assert_eq!(p.spacing, 0.25);
+        assert_eq!(p.points, 6 * 1_365_000);
+        assert!(!p.coarsened());
+    }
+
+    #[test]
+    fn coarsening_stops_at_the_root_level() {
+        // Even the root nodes hold more than the limit: take the coarsest.
+        let t = [TileLevels { copc_spacing: 8.0, per_level: vec![500, 2_000] }];
+        let p = plan(&t, 0.25, 100, false);
+        assert_eq!(levels_for(8.0, p.spacing), 1);
+        assert_eq!(p.points, 500);
+    }
+
+    #[test]
+    fn gather_keeps_every_point_of_the_area() {
+        // No cut-off: every point the stream gives ends up in the cloud.
+        let opt = Options { classes: Some(vec![2, 6]), ..Options::default() };
+        let cloud = gather(&opt, |visit| {
+            let mut pass = Pass::default();
+            for i in 0..10 {
+                pass.read += 1;
+                let s = Sample { xyz: [i as f64 * 100.0, 0.0, 1.0], class: Some(if i % 2 == 0 { 2 } else { 6 }), rgb: None, intensity: 0 };
+                if !visit(&s) {
+                    pass.stopped = true;
+                    break;
+                }
+            }
+            // One class the options leave out.
+            let other = Sample { xyz: [0.0, 0.0, 0.0], class: Some(1), rgb: None, intensity: 0 };
+            assert!(visit(&other), "a skipped class must not stop the stream");
+            Ok(pass)
+        })
+        .unwrap();
+        assert_eq!(cloud.xyz.len(), 10);
+        assert_eq!(cloud.xyz.last().unwrap()[0], 900.0);
+    }
+
+    #[test]
+    fn scan_names_are_lowercase_stamped_and_capped() {
+        assert_eq!(scan_name("Meeting", "20261128-120000", "0a1b2c3d"), "meeting_20261128-120000-0a1b2c3d.rcs");
+        // Anything outside a-z, 0-9, '-', '_' and '.' becomes '_'.
+        assert_eq!(scan_name("Brug Zuid/é", "20261128-120000", "00000000"), "brug_zuid___20261128-120000-00000000.rcs");
+        assert_eq!(scan_name("", "20261128-120000", "00000000"), "puntenwolk_20261128-120000-00000000.rcs");
+        // A 224-byte LAS name: the whole scan name stays within 200 bytes.
+        let long = "A".repeat(224);
+        let name = scan_name(&long, "20261128-120000", "0a1b2c3d");
+        assert!(name.len() <= 200, "{}", name.len());
+        assert!(name.starts_with("aaaa") && name.ends_with("_20261128-120000-0a1b2c3d.rcs"));
+    }
+
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("oi-rcs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_name_equal_in_any_case_to_an_existing_file_is_skipped() {
+        let dir = scratch("case");
+        // A user's file that differs only in case from the first candidate.
+        let taken = vec!["MEETING_20261128-120000-AAAA0000.RCS".to_string()];
+        let mut next = ["aaaa0000", "bbbb0000"].into_iter().map(String::from);
+        let (_, path) = create_scan(&dir, "meeting", "20261128-120000", &taken, &mut || next.next().unwrap()).unwrap();
+        assert_eq!(path, dir.join("meeting_20261128-120000-bbbb0000.rcs"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_name_taken_after_the_listing_takes_another_suffix() {
+        let dir = scratch("exists");
+        // The folder listing missed it: create_new still refuses it.
+        std::fs::write(dir.join("meeting_20261128-120000-aaaa0000.rcs"), b"keep").unwrap();
+        let mut next = ["aaaa0000", "bbbb0000"].into_iter().map(String::from);
+        let (_, path) = create_scan(&dir, "meeting", "20261128-120000", &[], &mut || next.next().unwrap()).unwrap();
+        assert_eq!(path, dir.join("meeting_20261128-120000-bbbb0000.rcs"));
+        assert_eq!(std::fs::read(dir.join("meeting_20261128-120000-aaaa0000.rcs")).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_imports_of_the_same_name_get_their_own_files() {
+        let dir = scratch("threads");
+        let pts: Vec<[f64; 3]> = (0..100).map(|i| [104000.0 + i as f64, 425000.0, 1.0]).collect();
+        let paths: Vec<std::path::PathBuf> = std::thread::scope(|s| {
+            let a = s.spawn(|| write_rcs(&dir, "Meeting", &pts, &[], &[]).unwrap());
+            let b = s.spawn(|| write_rcs(&dir, "meeting", &pts, &[], &[]).unwrap());
+            vec![a.join().unwrap(), b.join().unwrap()]
+        });
+        let lower: Vec<String> = paths.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_lowercase()).collect();
+        assert_ne!(lower[0], lower[1]);
+        for p in &paths {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            assert_eq!(name, name.to_lowercase());
+            assert!(std::fs::metadata(p).unwrap().len() > 0);
+        }
+        assert_eq!(files_in(&dir).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_error_empties_only_its_own_file() {
+        let dir = scratch("fail");
+        std::fs::write(dir.join("scan.rcs"), b"keep").unwrap();
+        let err = write_scan(&dir, "scan", |f| {
+            f.write_all(b"half")?;
+            Err(std::io::Error::other("disk full"))
+        })
+        .unwrap_err();
+        // The new file stays, empty, and the message names it; nothing is
+        // removed by name, and the file already there is untouched.
+        let files = files_in(&dir);
+        assert_eq!(files.len(), 2);
+        let new = files.iter().find(|f| *f != "scan.rcs").unwrap();
+        assert!(err.contains(new.as_str()), "{err}");
+        assert_eq!(std::fs::metadata(dir.join(new)).unwrap().len(), 0);
+        assert_eq!(std::fs::read(dir.join("scan.rcs")).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_count_without_any_tile_is_not_a_count_of_zero() {
+        assert!(ahn_index(Vec::new(), 2).is_err());
+        let i = ahn_index(vec![tile()], 1).unwrap();
+        assert_eq!((i.tiles.len(), i.missing), (1, 1));
+    }
+
+    #[test]
+    fn rcs_never_replaces_an_existing_file() {
+        // The drawing keeps the path of an attached scan: a later import of
+        // the same area must get its own file and leave the first intact.
+        let dir = std::env::temp_dir().join(format!("oi-rcs-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pts = |n: usize| -> Vec<[f64; 3]> { (0..n).map(|i| [104000.0 + i as f64, 425000.0, 1.0]).collect() };
+        let first = write_rcs(&dir, "ahn5_104000_425000_637x677", &pts(1000), &[], &[]).unwrap();
+        let before = std::fs::read(&first).unwrap();
+        let second = write_rcs(&dir, "ahn5_104000_425000_637x677", &pts(10), &[], &[]).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(&first).unwrap(), before);
+        assert!(std::fs::read(&second).unwrap().len() < before.len());
+        // A file that was already there, whoever wrote it, stays as it is.
+        let foreign = dir.join("scan.rcs");
+        std::fs::write(&foreign, b"keep").unwrap();
+        let third = write_rcs(&dir, "scan", &pts(10), &[], &[]).unwrap();
+        assert_ne!(third, foreign);
+        assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
+        for p in [&first, &second, &third] {
+            assert_eq!(p.extension().and_then(|e| e.to_str()), Some("rcs"));
+            assert_eq!(p.parent(), Some(dir.as_path()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn rcs_layout_matches_the_reader() {
         // Re-read with the layout Open CAD Studio's decoder uses.
         let pts: Vec<[f64; 3]> = (0..1000).map(|i| [104000.0 + i as f64 * 0.37, 425000.0 + (i % 50) as f64, 2.0 + (i % 7) as f64]).collect();
         let cols: Vec<[u8; 3]> = (0..1000).map(|i| [i as u8, 0, 255]).collect();
-        let path = std::env::temp_dir().join("open-infra-test.rcs");
-        write_rcs(&path, &pts, &cols, &vec![65535; 1000]).unwrap();
+        let dir = std::env::temp_dir().join(format!("oi-rcs-layout-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = write_rcs(&dir, "open-infra-test", &pts, &cols, &vec![65535; 1000]).unwrap();
         let b = std::fs::read(&path).unwrap();
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(&b[0..5], b"ADOCT");
         let u64_at = |at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
         let u32_at = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
@@ -770,5 +1253,18 @@ mod tests {
         let zmax = c.xyz.iter().map(|p| p[2]).fold(f64::MIN, f64::max);
         println!("{} points, classes {classes:?}, rgb {}, z max {zmax:.1}", c.xyz.len(), c.rgb.is_some());
         assert!(c.xyz.len() > 100);
+    }
+
+    /// Against the object storage: the index count is an upper bound of
+    /// what the same box streams at the same spacing.
+    #[test]
+    #[ignore]
+    fn ahn_index_count_bounds_the_stream() {
+        let b = [104880.0, 425300.0, 104920.0, 425340.0];
+        let tiles = tile_levels(b, Edition::Ahn5, &|m| println!("{m}")).unwrap();
+        let estimate = count_at(&tiles.tiles, 1.0);
+        let pass = stream_ahn(b, Edition::Ahn5, 1.0, 16, &|_| {}, &mut |_| true).unwrap();
+        println!("index {estimate}, streamed {}", pass.read);
+        assert!(pass.read > 100 && pass.read <= estimate);
     }
 }
