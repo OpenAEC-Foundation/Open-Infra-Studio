@@ -43,7 +43,7 @@ pub struct Options {
     pub selection: Option<HashSet<Handle>>,
     /// Only layers whose name contains this (case-insensitive).
     pub layers: Option<String>,
-    /// Also sheet and annotation layers (AL, ZZ); off by default.
+    /// Also sheet and annotation layers (`nlcs::is_sheet_layer`); off by default.
     pub annotation: bool,
 }
 
@@ -248,10 +248,7 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
             continue;
         }
         let nlcs = crate::nlcs::parse_layer(&c.layer).ok();
-        // Sheet and annotation: the AL discipline or the ZZ main group, also on layers NLCS does not know.
-        let parts: Vec<&str> = c.layer.split('-').collect();
-        let sheet = nlcs.as_ref().map(|p| p.discipline == "AL" || p.group == "ZZ").unwrap_or(parts.len() >= 4 && (parts[1] == "AL" || parts[2] == "ZZ"));
-        if !opt.annotation && sheet {
+        if !opt.annotation && crate::nlcs::is_sheet_layer(&c.layer) {
             continue;
         }
         let Some(g) = geometry(e) else { continue };
@@ -506,6 +503,12 @@ mod tests {
         let mut frame = Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
         frame.common.layer = "B-AL-ZZ-KADER-G".into();
         let _ = doc.add_entity(EntityType::Line(frame));
+        // The plug-in's own sheet layers carry AL or ZZ as main group.
+        for (i, layer) in ["B-XX-AL-PROFIELBALK-G", "B-XX-AL-TEKENBLAD_TITELBLOK-T", "B-XX-AL-LEGENDA-T", "B-XX-AL-COORDINAATPUNT-G", "B-XX-AL-VERWIJZING_DOORSNEDE-G", "B-XX-AL-ORIENTATIE-S", "N-XX-ZZ-NAP-G"].into_iter().enumerate() {
+            let mut l = Line::from_points(Vector3::new(0.0, i as f64, 0.0), Vector3::new(1.0, i as f64, 0.0));
+            l.common.layer = layer.into();
+            let _ = doc.add_entity(EntityType::Line(l));
+        }
         doc
     }
 
@@ -513,7 +516,7 @@ mod tests {
     fn features_carry_layer_nlcs_and_object_data() {
         let s = site();
         let f = features(&doc(), &s, 1.0, &Options::default());
-        assert_eq!(f.len(), 3, "the sheet layer stays out");
+        assert_eq!(f.len(), 3, "the sheet layers stay out");
         let cable = &f[0];
         assert_eq!(cable.props["netbeheerder"], "Stedin");
         assert_eq!(cable.props["nlcs_object"], "ET_LS");
@@ -527,7 +530,7 @@ mod tests {
         let mid = arc[arc.len() / 2];
         assert!(((mid[0] - o[0]) - 5.0).abs() < 0.2 && ((mid[1] - o[1]) - 20.0).abs() > 4.8, "{mid:?}");
         let with = features(&doc(), &s, 1.0, &Options { annotation: true, ..Default::default() });
-        assert_eq!(with.len(), 4);
+        assert_eq!(with.len(), 11);
         let only = features(&doc(), &s, 1.0, &Options { layers: Some("kl-et".into()), ..Default::default() });
         assert_eq!(only.len(), 1);
     }

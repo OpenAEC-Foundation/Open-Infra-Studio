@@ -39,10 +39,10 @@ impl Row {
     pub fn nlcs(&self) -> bool {
         !self.group.is_empty()
     }
-    /// Sheet and annotation layers (AL, ZZ): frames, legends, profile
-    /// bands. They are no quantities of the design.
+    /// Sheet and annotation layers (`nlcs::is_sheet_layer`): frames,
+    /// legends, profile bands. They are no quantities of the design.
     pub fn annotation(&self) -> bool {
-        self.discipline == "AL" || self.discipline == "ZZ"
+        nlcs::is_sheet_layer(&self.layer)
     }
     /// The object for people: "Geslotenverharding asfalt".
     pub fn object_label(&self) -> String {
@@ -560,6 +560,23 @@ mod tests {
         assert!(!q.rows[1].nlcs());
         assert!(csv(&q).lines().nth(1).unwrap().starts_with("N-WE-VH-GESLOTENVERHARDING_ASFALT-G;N;WE;VH;Geslotenverharding asfalt;G;2;2;"));
         assert_eq!(per_object(&q).len(), 1);
+    }
+
+    #[test]
+    fn sheet_layers_are_annotation() {
+        let own = ["B-XX-AL-PROFIELBALK-G", "B-XX-AL-TEKENBLAD_TITELBLOK-T", "B-XX-AL-LEGENDA-T", "B-XX-AL-COORDINAATPUNT-G", "B-XX-AL-VERWIJZING_DOORSNEDE-G", "B-XX-AL-ORIENTATIE-S", "N-XX-ZZ-NAP-G", "B-AL-ZZ-KADER-G"];
+        let mut doc = CadDocument::new();
+        for (i, layer) in own.iter().chain(["N-WE-VH-BANDEN-G"].iter()).enumerate() {
+            let _ = doc.add_entity(line((0.0, i as f64), (10.0, i as f64), layer));
+        }
+        let q = compute(&doc, 1.0, None);
+        for r in &q.rows {
+            assert_eq!(r.annotation(), own.contains(&r.layer.as_str()), "{}", r.layer);
+        }
+        assert_eq!(csv(&q).lines().count(), 2, "the header and the kerbs");
+        let objects = per_object(&q);
+        assert_eq!(objects.len(), 1);
+        assert_eq!(objects[0].object, "BANDEN");
     }
 
     fn line(a: (f64, f64), b: (f64, f64), layer: &str) -> EntityType {

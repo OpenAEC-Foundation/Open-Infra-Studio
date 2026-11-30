@@ -99,6 +99,17 @@ pub fn parse_layer(name: &str) -> Result<LayerName, String> {
     Ok(LayerName { status, discipline: discipline.into(), group: group.into(), object, element })
 }
 
+/// Whether a layer holds the sheet and its annotation (frames, title
+/// blocks, legends, profile bands, construction lines) rather than the
+/// design: AL (algemeen) or ZZ (hulp) as discipline or as main group. Open
+/// Infra Studio writes them as main group (`B-XX-AL-PROFIELBALK-G`,
+/// `B-XX-ZZ-NAP-G`), other programs often as discipline (`B-AL-ZZ-KADER-G`).
+/// Read by field position, so names NLCS does not know count too.
+pub fn is_sheet_layer(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('-').collect();
+    parts.len() >= 4 && parts[1..3].iter().any(|p| matches!(*p, "AL" | "ZZ"))
+}
+
 /// Element codes for annotation, allowed on every object: text, dimensions,
 /// leaders.
 pub const ANNOTATION_ELEMENTS: &[&str] = &["T", "M", "L"];
@@ -636,5 +647,22 @@ mod tests {
         assert!(parse_layer("B-QQ-VH-WEG-G").unwrap_err().contains("discipline"));
         let obj = object_by_name("VH", "GESLOTENVERHARDING_ASFALT").unwrap();
         assert!(element_allowed(obj, "G") && element_allowed(obj, "T") && !element_allowed(obj, "Q"));
+    }
+
+    #[test]
+    fn sheet_layers_by_discipline_or_main_group() {
+        // The plug-in's own sheet and annotation layers: AL or ZZ as main group.
+        for name in ["B-XX-AL-PROFIELBALK-G", "B-XX-AL-TEKENBLAD_TITELBLOK-T", "B-XX-AL-LEGENDA-T", "B-XX-AL-COORDINAATPUNT-G", "B-XX-AL-VERWIJZING_DOORSNEDE-G", "B-XX-AL-ORIENTATIE-S", "N-WE-ZZ-NAP-G"] {
+            assert!(parse_layer(name).is_ok(), "{name}");
+            assert!(is_sheet_layer(name), "{name}");
+        }
+        // As discipline, also on layers NLCS does not know, and the four-part
+        // name of a quantity summed over its elements.
+        for name in ["B-AL-ZZ-KADER-G", "B-AL-VH-WEG-G", "N-ZZ-VH-WEG-G", "X-AL-FOO-G", "N-XX-AL-LEGENDA"] {
+            assert!(is_sheet_layer(name), "{name}");
+        }
+        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G"] {
+            assert!(!is_sheet_layer(name), "{name}");
+        }
     }
 }
