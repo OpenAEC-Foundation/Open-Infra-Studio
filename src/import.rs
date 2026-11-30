@@ -24,7 +24,14 @@ pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, op
     let former = emit::layer_name_before_160("GIS-WMS", &layer.title);
     place_map(site, std::slice::from_ref(&result.image), &layer_name, former.as_deref(), t.unit_factor, fade, &format!("GIS WMS {}", layer.title))?;
     bridge::zoom_extents();
-    Ok(wms_summary(server, &layer_name, &result))
+    Ok(map_summary(false, &result.image, &wms_summary(server, &layer_name, &result)))
+}
+
+/// `rest` after the resolution of the imported `image`.
+fn map_summary(aerial: bool, image: &raster::PlacedImage, rest: &str) -> String {
+    use crate::lang::tr;
+    let what = if aerial { tr("Luchtfoto op", "Aerial photo at") } else { tr("Kaart op", "Map at") };
+    format!("{what} {} m/px. {rest}", raster::image_resolution(image))
 }
 
 fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
@@ -51,7 +58,15 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
     let former = emit::layer_name_before_160("GIS", &server.name);
     place_map(site, &placed, &layer_name, former.as_deref(), t.unit_factor, fade, &format!("GIS {}", server.name))?;
     bridge::zoom_extents();
-    Ok(format!("{} op laag {layer_name} ({}).", server.name, server.attribution))
+    Ok(xyz_summary(server, &layer_name, &placed))
+}
+
+fn xyz_summary(server: &MapServer, layer: &str, images: &[raster::PlacedImage]) -> String {
+    let rest = format!("{} {} {layer} ({}).", server.name, crate::lang::tr("op laag", "on layer"), server.attribution);
+    match images.first() {
+        Some(image) => map_summary(false, image, &rest),
+        None => rest,
+    }
 }
 
 /// The layer of a map, taking over its layer from before #160 first.
@@ -292,21 +307,18 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
             if *server == "pdok-luchtfoto" {
                 return prepare_aerial_wms(site, &srv, Photo::Pdok.finest(), progress);
             }
-            // Large areas: no more pixels than a 4096-wide image (a quick
-            // import of 30 km at 25 cm would be billions of pixels).
-            let cap = |fine: f64| fine.max(site.width.max(site.height) / 4096.0);
             if srv.kind == ServerKind::Xyz {
-                let opt = RasterOptions { resolution: cap(0.5), format: "image/png".into(), confirmed_large: false };
+                let opt = RasterOptions { resolution: raster::xyz_map_resolution(site, &srv), format: "image/png".into(), confirmed_large: false };
                 let images = raster::import_xyz(site, &srv, &opt, &bridge::image_dir(), progress)?;
                 let layer = emit::layer_name("GIS", &srv.name);
                 let former = emit::layer_name_before_160("GIS", &srv.name);
                 let label = format!("GIS {}", srv.name);
-                let summary = format!("{} op laag {layer} ({}).", srv.name, srv.attribution);
+                let summary = xyz_summary(&srv, &layer, &images);
                 return Ok(PreparedDataset::Map { images, layer, former, label, summary });
             }
             let caps = caps::fetch_wms(&srv.url)?;
             let layer = caps.layers.iter().find(|l| l.name == srv.default_layer).or(caps.layers.first()).cloned().ok_or("geen lagen")?;
-            let opt = RasterOptions { resolution: cap(0.25), format: raster::default_format(&caps, &layer.name), confirmed_large: false };
+            let opt = RasterOptions { resolution: raster::wms_map_resolution(site, &caps, &layer.name)?, format: raster::default_format(&caps, &layer.name), confirmed_large: false };
             prepare_wms(site, &srv, &caps, &layer, &opt, progress)
         }
         Dataset::Wfs { server, typename, label, aci } => {
@@ -330,15 +342,7 @@ fn prepared_wms(server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial:
     let name = emit::layer_name("GIS-WMS", &layer.title);
     let former = emit::layer_name_before_160("GIS-WMS", &layer.title);
     let label = format!("GIS WMS {}", layer.title);
-    let mut summary = wms_summary(server, &name, &result);
-    if aerial {
-        let [west, south, east, north] = result.image.bbox;
-        let [width, height] = result.image.px;
-        let x = format!("{:.3}", (east - west) / f64::from(width));
-        let y = format!("{:.3}", (north - south) / f64::from(height));
-        let resolution = if x == y { x } else { format!("{x} × {y}") };
-        summary = format!("{} {resolution} m/px. {summary}", crate::lang::tr("Luchtfoto op", "Aerial photo at"));
-    }
+    let summary = map_summary(aerial, &result.image, &wms_summary(server, &name, &result));
     PreparedDataset::Map { images: vec![result.image], layer: name, former, label, summary }
 }
 
@@ -376,13 +380,17 @@ pub fn run_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(String)) -> Re
 
 /// Import any server (preset, worldwide list or the user's own) by id: an
 /// XYZ/tile server or WMS layer as image, a WFS feature type as vectors.
-/// `layer` overrides the server's default layer; `res` the resolution (m/px).
+/// `layer` overrides the server's default layer; `res` the resolution (m/px),
+/// which is otherwise chosen as for the quick map commands.
 pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let srv = servers::find(id).ok_or_else(|| format!("server {id} onbekend (zie de serverlijst in het werkvenster)"))?;
-    // Large areas: no more pixels than a 4096-wide image.
-    let auto = |fine: f64| res.unwrap_or(fine).max(site.width.max(site.height) / 4096.0);
+    // Large areas at a given resolution: no more pixels than a 4096-wide image.
+    let given = res.map(|r| r.max(site.width.max(site.height) / 4096.0));
     match srv.kind {
-        ServerKind::Xyz => xyz(site, &srv, &RasterOptions { resolution: auto(0.5), format: "image/png".into(), confirmed_large: false }, 0, progress),
+        ServerKind::Xyz => {
+            let resolution = given.unwrap_or_else(|| raster::xyz_map_resolution(site, &srv));
+            xyz(site, &srv, &RasterOptions { resolution, format: "image/png".into(), confirmed_large: false }, 0, progress)
+        }
         ServerKind::Wms => {
             let caps = caps::fetch_wms(&srv.url)?;
             let want = layer.unwrap_or(&srv.default_layer);
@@ -392,7 +400,11 @@ pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, 
             if want.contains(',') && l.name == first {
                 l.name = want.to_string();
             }
-            let opt = RasterOptions { resolution: auto(0.25), format: raster::default_format(&caps, &l.name), confirmed_large: false };
+            let resolution = match given {
+                Some(r) => r,
+                None => raster::wms_map_resolution(site, &caps, &l.name)?,
+            };
+            let opt = RasterOptions { resolution, format: raster::default_format(&caps, &l.name), confirmed_large: false };
             wms(site, &srv, &caps, &l, &opt, 0, progress)
         }
         ServerKind::Wfs => {

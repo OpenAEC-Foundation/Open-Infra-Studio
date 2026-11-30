@@ -554,6 +554,171 @@ fn below_min_zoom(server: &MapServer, z: i32) -> Result<(), String> {
     }
 }
 
+/// The most pixels of a map import that picks its own resolution (ribbon
+/// command, PDOK page, a script without `RES=`): about nine 2048-pixel WMS
+/// requests and 100 MB of RGBA while building it, a few seconds of work, and
+/// well under the [`MAX_TOTAL_PX`] at which a manual import asks first.
+const MAP_BUDGET_PX: f64 = 25e6;
+/// A WMS map is drawn for screens, its labels in pixels: below 10 cm/px the
+/// house numbers of the PDOK cadastral map are too small to read, at 25 cm
+/// its lines are half a metre wide.
+const FINEST_MAP: f64 = 0.10;
+const MAP_STEPS: [f64; 10] = [0.10, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0];
+/// The size of a WMS 1.3 standard rendering pixel, in metres.
+const STANDARD_PIXEL: f64 = 0.00028;
+
+/// The resolution of a map import over `span` (metres) that picks its own:
+/// `finest` when that stays within [`MAP_BUDGET_PX`], else the finest step of
+/// the ladder that does, and beyond the ladder exactly the budget.
+pub fn map_resolution(span: [f64; 2], finest: f64) -> f64 {
+    let fits = |res: f64| pixel_count(raster_size(span, res)) as f64 <= MAP_BUDGET_PX;
+    std::iter::once(finest)
+        .chain(MAP_STEPS.into_iter().filter(|&step| step > finest))
+        .find(|&res| fits(res))
+        // A side under one pixel still counts as one.
+        .unwrap_or_else(|| (span[0] * span[1] / MAP_BUDGET_PX).sqrt().max(span[0].max(span[1]) / MAP_BUDGET_PX).max(finest))
+}
+
+/// [`map_resolution`] for a WMS layer: not finer than 10 cm or than the
+/// layer draws, and refused when the area needs coarser pixels than the
+/// layer draws at all (the image would stay empty).
+pub fn wms_map_resolution(site: &Site, caps: &WmsCaps, layer: &str) -> Result<f64, String> {
+    let [min_scale, max_scale] = caps.scale_range(layer);
+    let res = map_resolution([site.width, site.height], FINEST_MAP.max(min_scale * STANDARD_PIXEL));
+    let coarsest = max_scale * STANDARD_PIXEL;
+    if res > coarsest {
+        return Err(crate::lang::tr_format!(
+            "deze kaart tekent alleen bij {} m/px of fijner (schaal 1:{}); dit gebied vraagt {} m/px. Kies een kleiner gebied.",
+            "this map only draws at {} m/px or finer (scale 1:{}); this area needs {} m/px. Choose a smaller area.",
+            format_resolution(coarsest), max_scale, format_resolution(res)
+        ));
+    }
+    Ok(res)
+}
+
+/// [`map_resolution`] for tiles: not finer than the server's deepest zoom level.
+pub fn xyz_map_resolution(site: &Site, server: &MapServer) -> f64 {
+    map_resolution([site.width, site.height], tile_resolution(site.lat, server.max_zoom.unwrap_or(19) as i32))
+}
+
+/// Ground metres per pixel of a 256-pixel web-mercator tile at zoom `z`.
+fn tile_resolution(lat: f64, z: i32) -> f64 {
+    2.0 * ORIGIN * lat.to_radians().cos() / (256.0 * 2f64.powi(z))
+}
+
+/// The resolution of an image as text, e.g. `0.100` or `0.100 × 0.098`.
+pub fn image_resolution(image: &PlacedImage) -> String {
+    let [west, south, east, north] = image.bbox;
+    let [width, height] = image.px;
+    let x = format_resolution((east - west) / f64::from(width));
+    let y = format_resolution((north - south) / f64::from(height));
+    if x == y { x } else { format!("{x} × {y}") }
+}
+
+fn format_resolution(res: f64) -> String {
+    format!("{res:.3}")
+}
+
+#[cfg(test)]
+mod map_resolution_tests {
+    use super::*;
+
+    fn pixels(span: [f64; 2], res: f64) -> f64 {
+        pixel_count(raster_size(span, res)) as f64
+    }
+
+    #[test]
+    fn small_areas_get_the_finest_map() {
+        // The 213 × 278 m site of the pixelated cadastral map: 25 cm before.
+        assert_eq!(map_resolution([213.0, 278.0], FINEST_MAP), 0.10);
+        // 500 × 500 m at 10 cm is exactly the budget.
+        assert_eq!(map_resolution([500.0, 500.0], FINEST_MAP), 0.10);
+        assert_eq!(map_resolution([501.0, 501.0], FINEST_MAP), 0.25);
+    }
+
+    #[test]
+    fn medium_and_large_areas_step_down_the_ladder() {
+        assert_eq!(map_resolution([1000.0, 1000.0], FINEST_MAP), 0.25);
+        assert_eq!(map_resolution([2000.0, 1500.0], FINEST_MAP), 0.5);
+        assert_eq!(map_resolution([5000.0, 5000.0], FINEST_MAP), 1.0);
+        assert_eq!(map_resolution([30_000.0, 30_000.0], FINEST_MAP), 10.0);
+        // A long, thin corridor counts by its pixels, not its long side.
+        assert_eq!(map_resolution([20_000.0, 50.0], FINEST_MAP), 0.25);
+    }
+
+    #[test]
+    fn huge_areas_beyond_the_ladder_fill_the_budget() {
+        let span = [1_000_000.0, 1_000_000.0];
+        assert_eq!(map_resolution(span, FINEST_MAP), 200.0);
+        assert!(pixels(span, 200.0) <= MAP_BUDGET_PX);
+    }
+
+    #[test]
+    fn every_choice_stays_within_the_budget_and_never_finer_than_asked() {
+        for w in [1.0, 37.0, 213.0, 999.0, 4321.0, 77_777.0, 2_500_000.0, 1e10] {
+            for h in [0.001, 0.5, 278.0, 1500.0, 60_000.0] {
+                for finest in [0.05, FINEST_MAP, 0.184, 7.0, 300.0] {
+                    let res = map_resolution([w, h], finest);
+                    assert!(res >= finest, "{w} × {h} from {finest}: {res}");
+                    assert!(pixels([w, h], res) <= MAP_BUDGET_PX, "{w} × {h} from {finest}: {res}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_finest_between_steps_is_tried_first() {
+        // Tiles at zoom 19 near Dordrecht are about 18 cm.
+        assert_eq!(map_resolution([213.0, 278.0], 0.184), 0.184);
+        assert_eq!(map_resolution([1000.0, 1000.0], 0.184), 0.25);
+    }
+
+    fn site(width: f64, height: f64) -> Site {
+        Site { width, height, ..Site::default() }
+    }
+
+    fn cadastre() -> WmsCaps {
+        let xml = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"><Service><Title>K</Title></Service><Capability>
+            <Layer><Title>Root</Title><CRS>EPSG:28992</CRS>
+              <Layer><Name>Kadastralekaart</Name><Title>K</Title><MaxScaleDenominator>6001</MaxScaleDenominator></Layer>
+              <Layer><Name>grof</Name><Title>G</Title><MinScaleDenominator>2000</MinScaleDenominator></Layer>
+              <Layer><Name>vrij</Name><Title>V</Title></Layer>
+            </Layer></Capability></WMS_Capabilities>"#;
+        super::super::caps::parse_wms("https://example.org/wms", xml).unwrap()
+    }
+
+    #[test]
+    fn wms_resolution_respects_the_scales_the_layer_draws_at() {
+        let caps = cadastre();
+        assert_eq!(wms_map_resolution(&site(213.0, 278.0), &caps, "Kadastralekaart"), Ok(0.10));
+        // 1 m/px is scale 1:3571, within 1:6001.
+        assert_eq!(wms_map_resolution(&site(4000.0, 4000.0), &caps, "Kadastralekaart"), Ok(1.0));
+        // 2.5 m/px (1:8929) would come back empty: refused.
+        assert!(wms_map_resolution(&site(6000.0, 6000.0), &caps, "Kadastralekaart").unwrap_err().contains("1.680"));
+        assert_eq!(wms_map_resolution(&site(6000.0, 6000.0), &caps, "vrij"), Ok(2.5));
+        // Drawn only from 1:2000 on (56 cm/px): no finer than that.
+        let res = wms_map_resolution(&site(213.0, 278.0), &caps, "grof").unwrap();
+        assert!((res - 0.56).abs() < 1e-9, "{res}");
+    }
+
+    #[test]
+    fn tiles_are_not_asked_finer_than_the_deepest_zoom_level() {
+        let osm = MapServer { max_zoom: Some(19), ..super::super::servers::find("osm-tiles").unwrap() };
+        let res = xyz_map_resolution(&site(213.0, 278.0), &osm);
+        assert!((res - 0.1846).abs() < 1e-4, "{res}");
+        assert_eq!(xyz_map_resolution(&site(1000.0, 1000.0), &osm), 0.25);
+        let z_ideal = (tile_resolution(Site::default().lat, 0) / res).log2();
+        assert!((z_ideal - 19.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn image_resolution_names_both_axes_only_when_they_differ() {
+        let image = |px| PlacedImage { path: "map.png".into(), bbox: [0.0, 0.0, 213.0, 278.0], px };
+        assert_eq!(image_resolution(&image([2130, 2780])), "0.100");
+        assert_eq!(image_resolution(&image([2130, 1390])), "0.100 × 0.200");
+    }
+}
+
 /// The image a tile import makes: at most 4096 px on the long side.
 pub fn xyz_size(site: &Site, resolution: f64) -> [u32; 2] {
     let res = resolution.max(site.width.max(site.height) / 4096.0);
@@ -574,7 +739,7 @@ pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path
     }
     let merc = envelope(bbox, &Transformer::new(&site.crs, "EPSG:3857")?)?;
     let max_zoom = server.max_zoom.unwrap_or(19) as i32;
-    let z_ideal = (2.0 * ORIGIN * site.lat.to_radians().cos() / (256.0 * opt.resolution)).log2();
+    let z_ideal = (tile_resolution(site.lat, 0) / opt.resolution).log2();
     let min_zoom = (server.min_zoom.unwrap_or(0) as i32).min(max_zoom);
     let mut z = (z_ideal.ceil() as i32).clamp(min_zoom, max_zoom);
     let range = |z: i32| {
@@ -614,7 +779,8 @@ pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path
         ORIGIN - y0 as f64 * size,
     ];
     progress(format!("Herprojecteren naar {}…", site.crs));
-    let [w, h] = xyz_size(site, opt.resolution);
+    // No finer than the tiles of the zoom level the tile limit allowed.
+    let [w, h] = xyz_size(site, opt.resolution.max(tile_resolution(site.lat, z)));
     let img = warp(&canvas, "EPSG:3857", src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
     let path = out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp()));
     save(&img, &path, false)?;
