@@ -250,10 +250,10 @@ pub struct Station {
 /// Stations every `step` m along a route in RD (plus every vertex), with
 /// the DTM and, when asked, the DSM height.
 pub fn profile(route: &[XY], step: f64, surface: bool, cell: f64, progress: &dyn Fn(String)) -> Result<Vec<Station>, String> {
-    if route.len() < 2 {
-        return Err("een profiel heeft minstens twee punten nodig".into());
-    }
     let positions = stations(route, step);
+    if positions.is_empty() {
+        return Err(crate::lang::tr("een profiel heeft twee verschillende punten nodig", "a profile needs two distinct points").into());
+    }
     let mut dtm = Sampler::new(Model::Dtm, cell);
     let mut dsm = Sampler::new(Model::Dsm, cell);
     let n = positions.len();
@@ -267,7 +267,15 @@ pub fn profile(route: &[XY], step: f64, surface: bool, cell: f64, progress: &dyn
         out.push(Station { chainage, at, ground, surface });
     }
     if out.iter().all(|s| s.ground.is_none() && s.surface.is_none()) {
-        return Err(dtm.error.or(dsm.error).unwrap_or_else(|| "AHN heeft geen hoogtes langs deze lijn (buiten Nederland?)".into()));
+        // The tiles came back, so the stations are inside the AHN area; the
+        // AHN has no points on water, and its DTM none under buildings.
+        return Err(dtm.error.or(dsm.error).unwrap_or_else(|| {
+            crate::lang::tr(
+                "AHN gaf geen hoogtes op de meetpunten van deze lijn. Waarschijnlijk liggen ze op water; het maaiveldmodel (DTM) heeft ook geen hoogtes onder gebouwen",
+                "AHN returned no heights at the sample points of this line. They probably lie on water; the ground model (DTM) also has no heights under buildings",
+            )
+            .into()
+        }));
     }
     Ok(out)
 }
@@ -562,6 +570,14 @@ mod tests {
         assert_eq!(ch, vec![0.0, 4.0, 8.0, 10.0, 12.0, 15.0]);
         assert_eq!(st[4].1, [10.0, 2.0]);
         assert_eq!(levels((0.2, 1.1), 0.5), vec![0.5, 1.0]);
+    }
+
+    #[test]
+    fn profile_without_length_asks_for_two_points() {
+        // Twice the same point: no stations, and no AHN request.
+        let e = profile(&[[100.0, 400.0], [100.0, 400.0]], 1.0, false, NATIVE_CELL, &|_| {}).unwrap_err();
+        assert!(e.contains("twee verschillende punten") || e.contains("two distinct points"), "{e}");
+        assert!(profile(&[[100.0, 400.0]], 1.0, false, NATIVE_CELL, &|_| {}).is_err());
     }
 
     /// Against the PDOK WCS: the Grote Kerk square in Dordrecht.
