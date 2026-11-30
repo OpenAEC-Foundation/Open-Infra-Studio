@@ -141,14 +141,14 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
 
 /// An image as PNG or JPEG, written through `output` (beside the drawing).
 pub(crate) fn save(img: &RgbaImage, path: &Path, jpeg: bool) -> Result<(), String> {
-    let mut bytes = std::io::Cursor::new(Vec::new());
+    let mut out = crate::output::create(path)?;
     if jpeg {
-        image::DynamicImage::ImageRgba8(img.clone()).to_rgb8().write_to(&mut bytes, ImageFormat::Jpeg)
+        image::DynamicImage::ImageRgba8(img.clone()).to_rgb8().write_to(&mut out, ImageFormat::Jpeg)
     } else {
-        img.write_to(&mut bytes, ImageFormat::Png)
+        img.write_to(&mut out, ImageFormat::Png)
     }
     .map_err(|e| format!("{}: {e}", path.display()))?;
-    crate::output::write(path, bytes.into_inner())
+    out.finish()
 }
 
 fn slug(s: &str) -> String {

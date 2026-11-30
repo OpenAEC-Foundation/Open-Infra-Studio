@@ -1236,8 +1236,13 @@ impl BuiltinPlugin for OpenInfra {
 
     // Nothing from the drawing at load: since API 14 the host answers
     // requests only after loading, so the site and units are read on the
-    // first command (dispatch attaches).
-    fn on_load(&mut self, _host: &mut dyn HostApi) {}
+    // first command (dispatch attaches). Managed mode opens its work folder
+    // now, before any command checks or writes in it.
+    fn on_load(&mut self, host: &mut dyn HostApi) {
+        if let Err(e) = agent::Mode::from_env() {
+            host.push_error(&format!("[Open Infra] {e}"));
+        }
+    }
 
     fn on_notification(&mut self, _command_id: Option<u64>, notification: ocs_plugin_api::host::HostNotification) {
         bridge::handle_document_notification(notification);

@@ -645,7 +645,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_CPT3D",
         doc: "The subsurface from the BRO: CPTs and geotechnical boreholes of the project area as 3D columns from the surface level down, one mesh per soil layer coloured by soil type, qc/Rf graphs beside the CPTs. Answers per column with BRO id, surface level and layers.",
-        args: &[k("source", "BRON", BRO, "Which BRO data"), k("max", "MAX", Ty::Int, "Most columns"), k("radius", "STRAAL", Ty::Num, "Search radius (m)"), SOIL_MIN, k("graphs", "QC", Ty::Bool, "qc/Rf graphs"), k("labels", "LABELS", Ty::Bool, "Labels")],
+        args: &[k("source", "BRON", BRO, "Which BRO data"), k("max", "MAX", Ty::Int, "Most columns"), k("radius", "STRAAL", Ty::Num, "Radius of the drawn columns (m), default 0.4, from 0.05 to 5. Not a search distance: the CPTs and boreholes come from the project area"), SOIL_MIN, k("graphs", "QC", Ty::Bool, "qc/Rf graphs"), k("labels", "LABELS", Ty::Bool, "Labels")],
     },
     Cmd {
         name: "CIV_KLIC3D",

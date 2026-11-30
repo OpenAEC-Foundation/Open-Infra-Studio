@@ -7,16 +7,21 @@
 //! folder each folder on the way is opened by name without following a link,
 //! the file is written under a new temporary name in the last one, and then
 //! renamed over the destination. A link that appears after the check before
-//! the command (`agent::Mode::check_links`) therefore cannot lead the write
-//! outside the work folder, and an existing destination, also a link or a
-//! file with several hard links, is replaced, never written through. A file
-//! that may not be written is not replaced, and a replaced file keeps its
-//! permissions. The work folder itself is the folder that was opened the
-//! first time managed mode checked or wrote ([`pin`]): a write refuses when
-//! `OPENAEC_MAP` names another folder since.
+//! the command ([`no_links`]) therefore cannot lead the write outside the
+//! work folder, and an existing destination, also a link or a file with
+//! several hard links, is replaced, never written through.
+//!
+//! An existing file is replaced only when it may be written, and the
+//! replacement keeps its owner, permissions and access ACL (or the write is
+//! refused). When the export is done the destination must still be as it
+//! was at the start: a file protected, changed or put there meanwhile stays.
+//!
+//! The work folder is held open from the first time managed mode is read
+//! ([`hold`], at plugin load): the check and every write go through that
+//! handle, and both refuse when the folder under the name is another one.
 
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 
 /// Write `bytes` to `path` (see the module).
@@ -57,12 +62,18 @@ pub fn create_new(path: &Path) -> std::io::Result<File> {
     }
 }
 
-/// Managed mode: hold the work folder from this check on (see the module).
-pub fn pin(mode: &crate::agent::Mode) -> Result<(), String> {
-    match mode.root() {
-        Some(root) => anchored::work_folder(root).map(drop).map_err(|e| format!("{}: {e}", root.display())),
-        None => Ok(()),
-    }
+/// Managed mode: hold the work folder open from its first use; later calls
+/// check that `root` still names that folder (see the module).
+pub fn hold(root: &Path) -> Result<(), String> {
+    anchored::work_folder(root).map(drop).map_err(|e| format!("{}: {e}", root.display()))
+}
+
+/// Managed mode: the work folder holds no symbolic link and no file with
+/// several hard links. Read through the held folder, never through a link;
+/// an entry that goes meanwhile (another job's temporary export, renamed
+/// into place) is no link.
+pub fn no_links(root: &Path) -> Result<(), String> {
+    anchored::no_links(root)
 }
 
 /// A file being written; [`Output::finish`] publishes it. Dropped unfinished,
@@ -113,6 +124,14 @@ impl Write for Output {
     }
 }
 
+/// For encoders that seek (PNG, JPEG): the new file is private until it is
+/// published.
+impl Seek for Output {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(pos)
+    }
+}
+
 fn managed() -> Result<bool, String> {
     Ok(crate::agent::Mode::from_env()?.managed())
 }
@@ -155,45 +174,72 @@ fn private_dir() -> Result<PathBuf, String> {
 
 #[cfg(target_os = "linux")]
 mod anchored {
-    use rustix::fs::{AtFlags, Mode, OFlags, CWD};
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags, CWD};
     use rustix::io::Errno;
     use std::ffi::{OsStr, OsString};
     use std::fs::File;
-    use std::os::fd::OwnedFd;
+    use std::os::fd::{AsFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
-    /// The work folder as first opened, by its path then.
-    static PINNED: Mutex<Option<(PathBuf, OwnedFd)>> = Mutex::new(None);
+    /// The work folders as first opened, by path.
+    static PINNED: Mutex<Vec<(PathBuf, OwnedFd)>> = Mutex::new(Vec::new());
 
-    /// The work folder's handle: opened once, the first time managed mode
-    /// checks or writes, and used for every later write. It must still be the
-    /// folder `root` names.
+    /// The work folder's handle: opened the first time, and used for every
+    /// later check and write. `root` must still name that folder.
     pub fn work_folder(root: &Path) -> std::io::Result<OwnedFd> {
         let mut pinned = PINNED.lock().unwrap_or_else(|e| e.into_inner());
-        if pinned.is_none() {
-            *pinned = Some((root.to_path_buf(), open_dir(CWD, root)?));
-        }
-        let Some((path, fd)) = pinned.as_ref() else { unreachable!() };
-        let held = File::from(fd.try_clone()?);
+        let i = match pinned.iter().position(|(p, _)| p == root) {
+            Some(i) => i,
+            None => {
+                pinned.push((root.to_path_buf(), open_dir(CWD, root)?));
+                pinned.len() - 1
+            }
+        };
+        let held = File::from(pinned[i].1.try_clone()?);
         let (now, then) = (std::fs::metadata(root)?, held.metadata()?);
-        if path != root || (now.dev(), now.ino()) != (then.dev(), then.ino()) {
-            return Err(std::io::Error::other(format!("de werkmap is niet meer de map {} die bij de eerste controle open ging", path.display())));
+        if (now.dev(), now.ino()) != (then.dev(), then.ino()) {
+            return Err(std::io::Error::other(format!("de werkmap is niet meer de map {} die bij de start open ging", root.display())));
         }
         Ok(OwnedFd::from(held))
     }
 
-    /// The temporary file in its folder, to be renamed over `name`.
-    pub struct Publish {
-        dir: OwnedFd,
-        tmp: OsString,
-        name: OsString,
-        done: bool,
+    fn open_dir(at: impl AsFd, name: impl rustix::path::Arg) -> rustix::io::Result<OwnedFd> {
+        rustix::fs::openat(at, name, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
     }
 
-    fn open_dir(at: impl std::os::fd::AsFd, name: impl rustix::path::Arg) -> rustix::io::Result<OwnedFd> {
-        rustix::fs::openat(at, name, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+    /// See `output::no_links`.
+    pub fn no_links(root: &Path) -> Result<(), String> {
+        let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+        let mut todo = vec![(work_folder(root).map_err(|e| io(root, e))?, root.to_path_buf())];
+        while let Some((dir, path)) = todo.pop() {
+            for entry in rustix::fs::Dir::read_from(&dir).map_err(|e| io(&path, e.into()))? {
+                let entry = entry.map_err(|e| io(&path, e.into()))?;
+                let name = entry.file_name();
+                if matches!(name.to_bytes(), b"." | b"..") {
+                    continue;
+                }
+                let here = path.join(OsStr::from_bytes(name.to_bytes()));
+                let st = match rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+                    Err(Errno::NOENT) => continue,
+                    other => other.map_err(|e| io(&here, e.into()))?,
+                };
+                let kind = FileType::from_raw_mode(st.st_mode as _);
+                if kind == FileType::Symlink || (kind == FileType::RegularFile && st.st_nlink as u64 > 1) {
+                    return Err(format!("{}: een symbolische of harde link in de werkmap; in beheerde modus mag die er niet zijn", here.display()));
+                }
+                if kind == FileType::Directory {
+                    match open_dir(&dir, name) {
+                        Err(Errno::NOENT) => {}
+                        Err(e) => return Err(link(e, here.as_os_str()).to_string()),
+                        Ok(fd) => todo.push((fd, here)),
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The folder of the file, opened from `root` folder by folder (made when
@@ -226,30 +272,76 @@ mod anchored {
         Ok(File::from(rustix::fs::openat(&dir, name.as_os_str(), NEW, Mode::from_raw_mode(0o644))?))
     }
 
+    fn refused(name: &OsStr, why: &str) -> std::io::Error {
+        std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{}: {why}; niet vervangen", name.to_string_lossy()))
+    }
+
+    /// An existing file, opened for writing to show that it may be written
+    /// (it is not written). A link is no file of the folder: it is replaced.
+    fn writable(dir: &OwnedFd, name: &OsStr) -> std::io::Result<Option<File>> {
+        let flags = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        match rustix::fs::openat(dir, name, flags, Mode::empty()) {
+            Ok(fd) => Ok(Some(File::from(fd))),
+            Err(Errno::NOENT | Errno::LOOP) => Ok(None),
+            Err(Errno::ACCESS | Errno::PERM) => Err(refused(name, "beveiligd tegen schrijven")),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The entry under `name` (not followed): what it is, its owner,
+    /// permissions and change time. Any change to it, also of its
+    /// protection, changes this.
+    type Seen = Option<(u64, u64, u32, u32, u32, i64, i64)>;
+
+    fn seen(dir: &OwnedFd, name: &OsStr) -> std::io::Result<Seen> {
+        match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(st) => Ok(Some((st.st_dev as u64, st.st_ino as u64, st.st_mode as u32, st.st_uid as u32, st.st_gid as u32, st.st_ctime as i64, st.st_ctime_nsec as i64))),
+            Err(Errno::NOENT) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The replacement gets the owner, permissions and access ACL of the
+    /// file it replaces, or the replacement is refused.
+    fn keep(old: &File, new: &File, name: &OsStr) -> std::io::Result<()> {
+        let (was, is) = (old.metadata()?, new.metadata()?);
+        if (was.uid(), was.gid()) != (is.uid(), is.gid()) {
+            std::os::unix::fs::fchown(new, Some(was.uid()), Some(was.gid())).map_err(|_| refused(name, "de eigenaar van het bestaande bestand blijft niet behouden"))?;
+        }
+        new.set_permissions(was.permissions())?;
+        const ACL: &str = "system.posix_acl_access";
+        let mut buf = vec![0u8; 64 * 1024];
+        match rustix::fs::fgetxattr(old, ACL, &mut buf[..]) {
+            Ok(n) => rustix::fs::fsetxattr(new, ACL, &buf[..n], rustix::fs::XattrFlags::empty()).map_err(|_| refused(name, "de toegangsrechten (ACL) van het bestaande bestand blijven niet behouden")),
+            Err(Errno::NODATA | Errno::OPNOTSUPP) => Ok(()),
+            Err(_) => Err(refused(name, "de toegangsrechten (ACL) van het bestaande bestand zijn niet te lezen")),
+        }
+    }
+
+    /// The temporary file in its folder, to be renamed over `name`.
+    pub struct Publish {
+        dir: OwnedFd,
+        tmp: OsString,
+        name: OsString,
+        before: Seen,
+        done: bool,
+    }
+
     /// A temporary file beside the destination, renamed over it by
     /// [`Publish::done`].
     pub fn create(root: &Path, names: &[OsString]) -> std::io::Result<(File, Publish)> {
         let (dir, name) = folder(root, names)?;
-        // An existing file: replaced only when it may be written, and with
-        // its permissions. A link is replaced (it is no file of the folder).
-        let flags = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        let keep = match rustix::fs::openat(&dir, name.as_os_str(), flags, Mode::empty()) {
-            Ok(fd) => Some(File::from(fd).metadata()?.permissions()),
-            Err(Errno::NOENT | Errno::LOOP) => None,
-            Err(Errno::ACCESS | Errno::PERM) => {
-                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{}: beveiligd tegen schrijven; niet vervangen", name.to_string_lossy())));
-            }
-            Err(e) => return Err(e.into()),
-        };
+        let old = writable(&dir, name)?;
+        let before = seen(&dir, name)?;
         let mut n = 0u32;
         loop {
             let tmp = OsString::from(format!(".{}.{}-{n}.tmp", name.to_string_lossy(), std::process::id()));
             match rustix::fs::openat(&dir, tmp.as_os_str(), NEW, Mode::from_raw_mode(0o644)) {
                 Ok(fd) => {
                     let file = File::from(fd);
-                    let publish = Publish { dir, tmp, name: name.clone(), done: false };
-                    if let Some(p) = keep {
-                        file.set_permissions(p)?;
+                    let publish = Publish { dir, tmp, name: name.clone(), before, done: false };
+                    if let Some(old) = &old {
+                        keep(old, &file, name)?;
                     }
                     return Ok((file, publish));
                 }
@@ -269,8 +361,26 @@ mod anchored {
     }
 
     impl Publish {
+        /// Put the file in place, when the destination is still as it was at
+        /// the start and may still be written.
         pub fn done(mut self) -> std::io::Result<()> {
-            rustix::fs::renameat(&self.dir, self.tmp.as_os_str(), &self.dir, self.name.as_os_str())?;
+            let name = self.name.as_os_str();
+            if seen(&self.dir, name)? != self.before {
+                return Err(refused(name, "intussen gewijzigd, beveiligd of neergezet"));
+            }
+            if self.before.is_some() {
+                writable(&self.dir, name)?;
+                rustix::fs::renameat(&self.dir, self.tmp.as_os_str(), &self.dir, name)?;
+            } else {
+                // Never over a file that appeared after the check.
+                match rustix::fs::renameat_with(&self.dir, self.tmp.as_os_str(), &self.dir, name, RenameFlags::NOREPLACE) {
+                    Ok(()) => {}
+                    Err(Errno::EXIST) => return Err(refused(name, "intussen neergezet")),
+                    // A file system without RENAME_NOREPLACE: the check above.
+                    Err(Errno::INVAL) => rustix::fs::renameat(&self.dir, self.tmp.as_os_str(), &self.dir, name)?,
+                    Err(e) => return Err(e.into()),
+                }
+            }
             self.done = true;
             Ok(())
         }
@@ -314,6 +424,10 @@ mod anchored {
 
     pub fn work_folder(_: &Path) -> std::io::Result<()> {
         Err(linux_only())
+    }
+
+    pub fn no_links(_: &Path) -> Result<(), String> {
+        Err(linux_only().to_string())
     }
 }
 
@@ -396,11 +510,34 @@ mod tests {
         assert!(inside(&root, &root.join("../elders/d.csv")).is_err());
         assert!(inside(&root, &away.join("d.csv")).is_err());
 
+        // The destination must still be as it was when the export started:
+        // protected, changed or put there meanwhile, it stays.
+        std::fs::write(root.join("los.csv"), "oud").unwrap();
+        let (mut f, p) = anchored::create(&root, &names(&["los.csv"])).unwrap();
+        f.write_all(b"nieuw").unwrap();
+        std::fs::set_permissions(root.join("los.csv"), std::fs::Permissions::from_mode(0o444)).unwrap();
+        assert_eq!(p.done().unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(root.join("los.csv")).unwrap(), "oud");
+        let (_, p) = anchored::create(&root, &names(&["later.csv"])).unwrap();
+        std::fs::write(root.join("later.csv"), "van iemand anders").unwrap();
+        assert!(p.done().is_err());
+        assert_eq!(std::fs::read_to_string(root.join("later.csv")).unwrap(), "van iemand anders");
+
+        // The check reads through the held folder: links are found, also
+        // below, and a clean folder passes.
+        std::fs::remove_file(root.join("link.csv")).unwrap();
+        std::fs::remove_file(root.join("uit")).unwrap();
+        std::fs::remove_file(root.join("nieuw.rcs")).unwrap();
+        no_links(&root).unwrap();
+        std::os::unix::fs::symlink(&away, root.join("sub/uit")).unwrap();
+        assert!(no_links(&root).unwrap_err().contains("link"));
+        std::fs::remove_file(root.join("sub/uit")).unwrap();
+
         // The work folder is held from its first use: another folder under
-        // its name is refused.
-        assert!(anchored::create(&away.canonicalize().unwrap(), &names(&["e.csv"])).is_err());
+        // its name is refused, by the check and by a write.
         std::fs::rename(&root, base.join("weg")).unwrap();
         std::fs::create_dir(&root).unwrap();
+        assert!(no_links(&root).is_err());
         assert!(write(&names(&["f.csv"]), "x").is_err());
         assert!(!root.join("f.csv").exists());
         let _ = std::fs::set_permissions(base.join("weg/vast.csv"), std::fs::Permissions::from_mode(0o644));

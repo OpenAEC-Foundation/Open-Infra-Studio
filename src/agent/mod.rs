@@ -203,11 +203,7 @@ fn run(prefix: &str, a: &Map<String, Value>, dispatch: &mut dyn FnMut(&str)) -> 
     let cmd = table::find(&command).filter(|c| c.name.starts_with(prefix)).ok_or_else(|| {
         format!("{command}: not a command the tools run; the commands tool lists them")
     })?;
-    if mode.managed() {
-        mode.check_links()?;
-        // The work folder this check saw is the one the command writes in.
-        crate::output::pin(&mode)?;
-    }
+    mode.check_links()?;
     let line = command_line(cmd, args, &mode)?;
     let job = jobs::start(&command)?;
     dispatch(&format!("{line} ID={job}"));
@@ -400,6 +396,14 @@ impl Mode {
             .filter(|p| p.is_absolute() && p.is_dir())
             .and_then(|p| p.canonicalize().ok())
             .ok_or("beheerde modus zonder werkmap: OPENAEC_MAP is geen bestaande absolute map")?;
+        // The work folder of the session is the one read first (at plugin
+        // load); it stays open, and every check and write goes through it.
+        static FIRST: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        let first = FIRST.get_or_init(|| root.clone());
+        if *first != root {
+            return Err(format!("OPENAEC_MAP wijst niet meer naar de werkmap {} van deze sessie", first.display()));
+        }
+        crate::output::hold(&root)?;
         Ok(Mode { root: Some(root) })
     }
 
@@ -426,7 +430,7 @@ impl Mode {
     /// file argument: a command can write beside the drawing.
     pub fn check_links(&self) -> Result<(), String> {
         match &self.root {
-            Some(root) => no_links(root),
+            Some(root) => crate::output::no_links(root),
             None => Ok(()),
         }
     }
@@ -441,7 +445,7 @@ impl Mode {
         if path.trim().is_empty() || (cfg!(unix) && path.contains('\\')) {
             return Err(format!("pad '{path}': leeg, of met een backslash"));
         }
-        no_links(root)?;
+        crate::output::no_links(root)?;
         let outside = || format!("pad '{path}' ligt buiten de werkmap {}", root.display());
         let real = real_path(&root.join(&path)).ok_or_else(outside)?;
         if !real.starts_with(root) {
@@ -471,33 +475,6 @@ pub(crate) fn real_path(p: &Path) -> Option<PathBuf> {
         tail.push(name);
         head = head.parent()?.to_path_buf();
     }
-}
-
-fn no_links(root: &Path) -> Result<(), String> {
-    let mut todo = vec![root.to_path_buf()];
-    while let Some(dir) = todo.pop() {
-        for e in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-            let e = e.map_err(|e| e.to_string())?;
-            let meta = std::fs::symlink_metadata(e.path()).map_err(|e| e.to_string())?;
-            if meta.file_type().is_symlink() || (meta.is_file() && hard_links(&meta) > 1) {
-                return Err(format!("{}: een symbolische of harde link in de werkmap; in beheerde modus mag die er niet zijn", e.path().display()));
-            }
-            if meta.is_dir() {
-                todo.push(e.path());
-            }
-        }
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn hard_links(meta: &std::fs::Metadata) -> u64 {
-    std::os::unix::fs::MetadataExt::nlink(meta)
-}
-
-#[cfg(not(unix))]
-fn hard_links(_: &std::fs::Metadata) -> u64 {
-    1
 }
 
 // ── Jobs ─────────────────────────────────────────────────────────────────────
