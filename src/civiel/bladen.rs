@@ -771,8 +771,9 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let crs = ctx.site.as_ref().map(|s| s.crs.clone()).unwrap_or_else(|| "—".into());
     let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
     let mut layouts = Vec::new();
-    // Late, so the layers this set drew are in it too.
-    let legend = tekenblad::drawn_layers(pens.as_ref());
+    // Late, so the layers this set drew are in it too: the layers with
+    // elements in the plan windows.
+    let legend = tekenblad::legend_layers(wb, pens.as_ref());
     let made = (|| -> Result<(), String> {
         let _back = BackToModel;
         for (i, view) in views.iter().enumerate() {
@@ -790,7 +791,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
                 ..SheetInfo::default()
             };
             let mut paper = Sheets::new(&set);
-            sheet(&ctx, &req, &lay, &al, &spans, i, view, &vert, &info, &crs, &place, &legend, &mut paper)?;
+            sheet(&ctx, &req, &lay, &al, &spans, i, view, &vert, &info, &crs, &place, &legend.layers, &mut paper)?;
             write_sheet(paper, &t2(format!("Blad {} {name}", i + 1), format!("Sheet {} {name}", i + 1)), &lname)?;
         }
         Ok(())
@@ -840,6 +841,10 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
     if !vert.fits {
         msg.push_str(tr(" Let op: het profiel is hoger dan het kader en wordt afgesneden.", " Note: the profile is taller than its frame and is cut off."));
+    }
+    if let Some(note) = legend.note {
+        msg.push(' ');
+        msg.push_str(&note);
     }
     Ok(msg)
 }

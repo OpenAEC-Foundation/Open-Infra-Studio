@@ -775,16 +775,49 @@ pub fn query(mut query: serde_json::Value) -> Result<Vec<EntityType>, String> {
         // Pages well under the 1 GiB limit of one host message.
         query["offset"] = offset.into();
         query["limit"] = 500.into();
-        match request(PluginRequest::QueryEntities { query: query.to_string() })? {
-            PluginResponse::EntityPage(Ok(page)) => {
-                out.extend(page.entities);
-                match page.next_offset {
-                    Some(next) if next > offset => offset = next,
-                    _ => return Ok(out),
-                }
+        let page = query_page(&query)?;
+        out.extend(page.entities);
+        match page.next_offset {
+            Some(next) if next > offset => offset = next,
+            _ => return Ok(out),
+        }
+    }
+}
+
+/// One page of a host query (see [`query`]).
+fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityPage, String> {
+    match request(PluginRequest::QueryEntities { query: query.to_string() })? {
+        PluginResponse::EntityPage(page) => page,
+        other => Err(format!("onverwacht antwoord op de opvraag: {other:?}")),
+    }
+}
+
+/// Whether an element on layer `name` (ignoring case) has extents that
+/// touch `area` (drawing units, `[x0, y0, x1, y1]`): one host query that
+/// sends back one element at most, for drawings of any size.
+pub fn layer_touches(name: &str, area: [f64; 4]) -> Result<bool, String> {
+    let page = query_page(&serde_json::json!({"layer": name, "bounds": area, "limit": 1}))?;
+    Ok(page.count > 0 || !page.entities.is_empty())
+}
+
+/// The layers of the elements whose extents touch `area`, for a drawing
+/// whose layer names cannot be read: the elements on a layer named like
+/// `A-B-C-D-E` come in pages and only their layer is kept.
+pub fn layers_touching(area: [f64; 4]) -> Result<Vec<String>, String> {
+    let mut query = serde_json::json!({"layer": "*-*-*-*-*", "bounds": area, "limit": 1000});
+    let mut layers: Vec<String> = Vec::new();
+    let mut offset = 0u64;
+    loop {
+        query["offset"] = offset.into();
+        let page = query_page(&query)?;
+        for e in &page.entities {
+            if !layers.iter().any(|l| l == &e.common().layer) {
+                layers.push(e.common().layer.clone());
             }
-            PluginResponse::EntityPage(Err(e)) => return Err(e),
-            other => return Err(format!("onverwacht antwoord op de opvraag: {other:?}")),
+        }
+        match page.next_offset {
+            Some(next) if next > offset => offset = next,
+            _ => return Ok(layers),
         }
     }
 }

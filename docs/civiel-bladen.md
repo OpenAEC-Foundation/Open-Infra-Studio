@@ -38,7 +38,7 @@ Each sheet is a real paper-space layout, named `<alignment>_<paper>_blad_01`, `â
   - "BLAD n VAN N" and the stretch's stations;
   - the scale bar, and the profile's horizontal and vertical scales;
   - the north arrow, turned as the plan is;
-  - the legend of the NLCS layers drawn in this session.
+  - the legend of the NLCS layers with elements in the plan windows, read from the drawing (if it cannot be read: the layers drawn in this session, with a note in the command result).
 
 In model space, the command draws:
 
