@@ -662,9 +662,9 @@ mod tests {
     }
 
     #[test]
-    fn a_coarser_cloud_is_named_in_the_summary() {
-        assert_eq!(coarser_note(0.25, 0.25), None);
-        let note = coarser_note(0.25, 0.5).unwrap();
+    fn the_cloud_summary_names_its_spacing() {
+        assert_eq!(spacing_note(0.25, 0.25), crate::lang::tr_format!("Puntafstand {} m.", "Point spacing {} m.", decimal(0.25)));
+        let note = spacing_note(0.25, 0.5);
         let expected = crate::lang::tr_format!(
             "Puntenwolk grover gemaakt: {} m in plaats van {} m, om onder 8 miljoen punten te blijven.",
             "Point cloud made coarser: {} m instead of {} m, to stay under 8 million points.",
@@ -673,6 +673,57 @@ mod tests {
         );
         assert_eq!(note, expected);
         assert_eq!(millions(8_190_000), decimal(8.2));
+    }
+
+    /// OCS took the first batch of spot heights and refused the next: the
+    /// drawing holds part of the import, so the error must say it may have
+    /// left output (no direct retry, which would place them twice).
+    #[test]
+    fn a_writer_error_after_an_accepted_batch_may_have_left_output() {
+        use std::sync::{Arc, Mutex};
+        use ocs_plugin_api::host::codec::Handle;
+        use ocs_plugin_api::host::{PluginRequestError, PluginRequestSender};
+        use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
+
+        #[derive(Default)]
+        struct Host {
+            batches: Mutex<Vec<usize>>,
+        }
+        impl PluginRequestSender for Host {
+            fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+                Ok(match req {
+                    PluginRequest::AddEntities(entities) => {
+                        let mut batches = self.batches.lock().unwrap();
+                        batches.push(entities.len());
+                        if batches.len() > 1 {
+                            // The connection drops on the second batch.
+                            return Err(PluginRequestError("disconnected".into()));
+                        }
+                        PluginResponse::Handles((1..=entities.len() as u64).map(Handle::new).collect())
+                    }
+                    PluginRequest::AddLayer(_) => PluginResponse::OptHandle(None),
+                    PluginRequest::TableOperation { .. } => PluginResponse::TableResult(Ok(Handle::new(1))),
+                    PluginRequest::WriteRecord { .. } | PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    other => panic!("unexpected request: {other:?}"),
+                })
+            }
+        }
+
+        let spec = layer("OG", "HOOGTEPUNT", &NlcsOptions::default(), Element::S).unwrap();
+        let mut out = Out::new();
+        let crosses = (0..2500).map(|i| {
+            let mut l = EntityType::Line(Line::from_points(Vector3::new(i as f64, 0.0, 1.0), Vector3::new(i as f64, 1.0, 1.0)));
+            l.common_mut().layer = spec.name.clone();
+            l
+        }).collect();
+        out.put(&spec, crosses);
+        let host = Arc::new(Host::default());
+        let target = bridge::Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None };
+        let result = bridge::with_command_context(target, None, None, || out.write("Hoogtepunten", true));
+        let error: bridge::ImportError = result.unwrap_err().into();
+        assert_eq!(host.batches.lock().unwrap().len(), 2, "the first batch was accepted before the error");
+        assert!(error.left_output, "a writer error is taken as having left output: {}", error.message);
     }
 
     #[test]

@@ -1883,54 +1883,58 @@ mod tests {
         );
     }
 
+    /// A point cloud as OCS returns it, set in the UCS at `origin`.
+    fn cloud(handle: u64, origin: ocs_plugin_api::host::codec::Vector3) -> EntityType {
+        use ocs_plugin_api::host::codec::entities::{EntityCommon, ExtendedEntity, ExtendedEntityData, PointCloudExData};
+        use ocs_plugin_api::host::codec::Vector3;
+
+        let mut common = EntityCommon::new();
+        common.handle = Handle::new(handle);
+        common.layer = "GIS-AHN5 PUNTENWOLK".into();
+        EntityType::Extended(Box::new(ExtendedEntity {
+            common,
+            data: ExtendedEntityData::PointCloudEx(PointCloudExData {
+                class_version: 1,
+                extents_min: Vector3::ZERO,
+                extents_max: Vector3::new(883.0, 294.0, 30.0),
+                ucs_origin: origin,
+                ucs_x_direction: Vector3::UNIT_X,
+                ucs_y_direction: Vector3::UNIT_Y,
+                ucs_z_direction: Vector3::UNIT_Z,
+                locked: false,
+                definition_handle: Handle::NULL,
+                reactor_handle: Handle::NULL,
+                name: "ahn5".into(),
+                show_intensity: false,
+                show_cropping: true,
+                hidden_scans: Vec::new(),
+                hidden_regions: Vec::new(),
+                stylization_type: 1,
+                intensity_color_scheme: String::new(),
+                current_color_scheme: String::new(),
+                classification_color_scheme: String::new(),
+                elevation_min: 0.0,
+                elevation_max: 0.0,
+                intensity_min: 0,
+                intensity_max: 100,
+                intensity_out_of_range_behavior: 1,
+                elevation_out_of_range_behavior: 1,
+                elevation_apply_to_fixed_range: false,
+                intensity_as_gradient: true,
+                elevation_as_gradient: false,
+                croppings: Vec::new(),
+            }),
+        }))
+    }
+
     /// #158: a path with a space goes quoted, the command runs on the
     /// cloud's layer, and a cloud the UCS moved is set back at the world
     /// origin; one the host will not place is removed again.
     #[test]
     fn an_attached_cloud_is_put_on_its_layer_at_the_origin() {
-        use ocs_plugin_api::host::codec::entities::{EntityCommon, ExtendedEntity, ExtendedEntityData, PointCloudExData};
+        use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
         use ocs_plugin_api::host::codec::Vector3;
         use ocs_plugin_api::host::{CommandOutcome, EntityPage, HostSettingValue};
-
-        fn cloud(handle: u64, origin: Vector3) -> EntityType {
-            let mut common = EntityCommon::new();
-            common.handle = Handle::new(handle);
-            common.layer = "GIS-AHN5 PUNTENWOLK".into();
-            EntityType::Extended(Box::new(ExtendedEntity {
-                common,
-                data: ExtendedEntityData::PointCloudEx(PointCloudExData {
-                    class_version: 1,
-                    extents_min: Vector3::ZERO,
-                    extents_max: Vector3::new(883.0, 294.0, 30.0),
-                    ucs_origin: origin,
-                    ucs_x_direction: Vector3::UNIT_X,
-                    ucs_y_direction: Vector3::UNIT_Y,
-                    ucs_z_direction: Vector3::UNIT_Z,
-                    locked: false,
-                    definition_handle: Handle::NULL,
-                    reactor_handle: Handle::NULL,
-                    name: "ahn5".into(),
-                    show_intensity: false,
-                    show_cropping: true,
-                    hidden_scans: Vec::new(),
-                    hidden_regions: Vec::new(),
-                    stylization_type: 1,
-                    intensity_color_scheme: String::new(),
-                    current_color_scheme: String::new(),
-                    classification_color_scheme: String::new(),
-                    elevation_min: 0.0,
-                    elevation_max: 0.0,
-                    intensity_min: 0,
-                    intensity_max: 100,
-                    intensity_out_of_range_behavior: 1,
-                    elevation_out_of_range_behavior: 1,
-                    elevation_apply_to_fixed_range: false,
-                    intensity_as_gradient: true,
-                    elevation_as_gradient: false,
-                    croppings: Vec::new(),
-                }),
-            }))
-        }
 
         #[derive(Default)]
         struct Host {
@@ -2022,6 +2026,152 @@ mod tests {
         let quoted = with_command_context(refused, None, None, || attach_imported_cloud("/home/x/a\"b.rcs", "GIS-X"));
         let error = quoted.unwrap_err();
         assert!(error.message.contains("POINTCLOUDATTACH") && !error.left_output);
+    }
+
+    /// Two cloud imports into one drawing, in a shifted UCS: the second
+    /// starts while the first takes its snapshot of the clouds already
+    /// there, or asks after a failure what stayed behind. Each import must
+    /// correct its own cloud and judge only its own failure.
+    #[test]
+    fn overlapping_cloud_imports_each_handle_their_own_cloud() {
+        use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
+        use ocs_plugin_api::host::codec::Vector3;
+        use ocs_plugin_api::host::{CommandOutcome, EntityPage, HostSettingValue};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        const SHIFTED: Vector3 = Vector3::new(-18.8, -10.66, 0.0);
+        let handle_of = |path: &str| Handle::new(if path.contains("a.rcs") { 0xA1 } else { 0xB1 });
+
+        struct Host {
+            clouds: Mutex<Vec<EntityType>>,
+            /// Updates per import: (thread, cloud).
+            updated: Mutex<Vec<(String, Handle)>>,
+            refuse: Option<Handle>,
+            /// Import a pauses at this cloud query (1 = its snapshot),
+            /// and answers it before the pause or after it.
+            pause_at: usize,
+            answer_after: bool,
+            queries: Mutex<usize>,
+            paused: Mutex<Option<mpsc::Sender<()>>>,
+            resume: Mutex<Option<mpsc::Receiver<()>>>,
+        }
+        impl Host {
+            fn page(&self) -> PluginResponse {
+                let entities = self.clouds.lock().unwrap().clone();
+                PluginResponse::EntityPage(Ok(EntityPage { count: entities.len() as u64, entities, next_offset: None }))
+            }
+        }
+        impl PluginRequestSender for Host {
+            fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+                let me = std::thread::current().name().unwrap_or_default().to_string();
+                Ok(match req {
+                    PluginRequest::RunCommand { request: CommandRequest::RunQuiet { line } } => {
+                        let handle = if line.contains("a.rcs") { 0xA1 } else { 0xB1 };
+                        self.clouds.lock().unwrap().push(cloud(handle, SHIFTED));
+                        PluginResponse::CommandResult(Ok(CommandOutcome { status: "completed".into(), added: 1, ..Default::default() }))
+                    }
+                    PluginRequest::QueryEntities { .. } if me == "a" => {
+                        let n = { let mut q = self.queries.lock().unwrap(); *q += 1; *q };
+                        if n != self.pause_at {
+                            return Ok(self.page());
+                        }
+                        let before = self.page();
+                        self.paused.lock().unwrap().take().unwrap().send(()).unwrap();
+                        // Without the write lock import b runs now; with it,
+                        // b waits and this times out.
+                        let _ = self.resume.lock().unwrap().take().unwrap().recv_timeout(Duration::from_millis(500));
+                        if self.answer_after { self.page() } else { before }
+                    }
+                    PluginRequest::QueryEntities { .. } => self.page(),
+                    PluginRequest::UpdateEntitiesTransaction { entities, .. } => {
+                        let mut clouds = self.clouds.lock().unwrap();
+                        for e in entities {
+                            let handle = e.common().handle;
+                            self.updated.lock().unwrap().push((me.clone(), handle));
+                            if self.refuse == Some(handle) {
+                                return Ok(PluginResponse::EntityTransactionResult(Err("refused".into())));
+                            }
+                            for c in clouds.iter_mut().filter(|c| c.common().handle == handle) {
+                                *c = e.clone();
+                            }
+                        }
+                        PluginResponse::EntityTransactionResult(Ok(()))
+                    }
+                    PluginRequest::GetSystemVariable { .. } => PluginResponse::SystemVariable(Some(HostSettingValue::Text("0".into()))),
+                    PluginRequest::SetSystemVariable { value, .. } => PluginResponse::SystemVariableResult(Ok(value)),
+                    PluginRequest::AddLayer(_) => PluginResponse::OptHandle(None),
+                    PluginRequest::AddEntity(_) => PluginResponse::Handle(Handle::new(0xF00)),
+                    PluginRequest::RemoveEntity { handle } => {
+                        self.clouds.lock().unwrap().retain(|c| c.common().handle != handle);
+                        PluginResponse::Bool(true)
+                    }
+                    PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    other => panic!("unexpected request: {other:?}"),
+                })
+            }
+        }
+
+        // Import a runs until its pause; import b then starts and tells a
+        // when it is done.
+        let run = |refuse: Option<Handle>, pause_at: usize, answer_after: bool| {
+            let (paused_tx, paused_rx) = mpsc::channel();
+            let (resume_tx, resume_rx) = mpsc::channel();
+            let host = Arc::new(Host {
+                clouds: Mutex::new(vec![cloud(0xA0, Vector3::new(5.0, 5.0, 0.0))]),
+                updated: Mutex::default(),
+                refuse,
+                pause_at,
+                answer_after,
+                queries: Mutex::new(0),
+                paused: Mutex::new(Some(paused_tx)),
+                resume: Mutex::new(Some(resume_rx)),
+            });
+            let import = |name: &str, host: &Arc<Host>| {
+                let target = Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None };
+                let path = format!("/home/x/{name}.rcs");
+                std::thread::Builder::new().name(name.into()).spawn(move || {
+                    with_command_context(target, None, None, || attach_imported_cloud(&path, "GIS-AHN5 PUNTENWOLK"))
+                }).unwrap()
+            };
+            let a = import("a", &host);
+            paused_rx.recv_timeout(Duration::from_secs(10)).expect("import a reached its pause");
+            let b = import("b", &host);
+            let b = std::thread::spawn(move || {
+                let result = b.join().unwrap();
+                let _ = resume_tx.send(());
+                result
+            });
+            let (a, b) = (a.join().unwrap(), b.join().unwrap());
+            (host, a, b)
+        };
+        let origin = |host: &Host, handle: Handle| {
+            let clouds = host.clouds.lock().unwrap();
+            let c = clouds.iter().find(|c| c.common().handle == handle).expect("cloud in the drawing");
+            let EntityType::Extended(x) = c else { panic!("not a point cloud") };
+            let ExtendedEntityData::PointCloudEx(data) = &x.data else { panic!("not a point cloud") };
+            data.ucs_origin
+        };
+
+        // b attaches while a takes its snapshot: a must still correct its
+        // own cloud, not b's.
+        let (host, a, b) = run(None, 1, false);
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(origin(&host, handle_of("a.rcs")), Vector3::ZERO, "a's cloud left in the UCS: {:?}", host.updated.lock().unwrap());
+        assert_eq!(origin(&host, handle_of("b.rcs")), Vector3::ZERO);
+        let mut updated = host.updated.lock().unwrap().clone();
+        updated.sort();
+        assert_eq!(updated, [("a".to_string(), handle_of("a.rcs")), ("b".to_string(), handle_of("b.rcs"))]);
+
+        // a's cloud is refused and removed again; b attaches while a asks
+        // what stayed behind: b's cloud is not a's leftover.
+        let (host, a, b) = run(Some(handle_of("a.rcs")), 3, true);
+        let error = a.unwrap_err();
+        assert!(!error.left_output, "b's cloud counted as a's leftover: {}", error.message);
+        b.unwrap();
+        assert_eq!(origin(&host, handle_of("b.rcs")), Vector3::ZERO);
     }
 
     /// The rename of a layer from before #160 passes when there is nothing
