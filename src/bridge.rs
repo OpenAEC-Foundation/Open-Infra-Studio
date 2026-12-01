@@ -553,8 +553,10 @@ pub fn split_id(cmd: &str) -> (String, Option<String>) {
     (rest.join(" "), id)
 }
 
-pub fn ensure_layer(name: &str, color: Color) {
-    let _ = request(PluginRequest::AddLayer(LayerConfig { name: name.into(), color: Some(color), ..Default::default() }));
+/// Create layer `name` in `color`. False when the host made no layer (it
+/// had one by that name).
+pub fn ensure_layer(name: &str, color: Color) -> bool {
+    matches!(request(PluginRequest::AddLayer(LayerConfig { name: name.into(), color: Some(color), ..Default::default() })), Ok(PluginResponse::OptHandle(Some(_))))
 }
 
 /// Rename the layer an earlier import made under the name from before #160
@@ -576,23 +578,24 @@ pub const XDATA_APP: &str = "OPENINFRA";
 /// Create an NLCS layer with its colour, lineweight and linetype. The NLCS
 /// linetype is defined in paper millimetres when the drawing lacks it (shape
 /// and text elements left out); an undefinable one leaves the layer
-/// Continuous.
-pub fn ensure_nlcs_layer(spec: &crate::nlcs::LayerSpec) {
-    let Some(tab) = target().map(|t| t.tab_id) else { return };
+/// Continuous. False when the host made no layer (it had one by that name).
+pub fn ensure_nlcs_layer(spec: &crate::nlcs::LayerSpec) -> bool {
+    let Some(tab) = target().map(|t| t.tab_id) else { return false };
     {
         let mut s = shared().lock().unwrap();
         if !s.nlcs_layers.iter().any(|(t, layer)| *t == tab && layer.name == spec.name) {
             s.nlcs_layers.push((tab, spec.clone()));
         }
     }
-    ensure_styled_layer(spec);
+    ensure_styled_layer(spec)
 }
 
 /// Create a layer with the colour, lineweight and linetype of `spec`, which
 /// need not be an NLCS layer (`object_id` 0): an NLCS linetype is defined
 /// when the drawing lacks it, another name is used as the drawing has it,
 /// and a linetype the drawing cannot give leaves the layer Continuous.
-pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) {
+/// False when the host made no layer (it had one by that name).
+pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) -> bool {
     // Undo can remove a layer or linetype while the plugin stays loaded.
     let linetype = ensure_linetype(&spec.linetype)
         .or_else(|| (!spec.linetype.is_empty() && !spec.linetype.eq_ignore_ascii_case("CONTINUOUS")).then(|| spec.linetype.clone()));
@@ -606,7 +609,22 @@ pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) {
     };
     let made = matches!(request(PluginRequest::AddLayer(config(linetype.clone()))), Ok(PluginResponse::OptHandle(Some(_))));
     if !made && linetype.is_some() {
-        let _ = request(PluginRequest::AddLayer(config(None)));
+        return matches!(request(PluginRequest::AddLayer(config(None))), Ok(PluginResponse::OptHandle(Some(_))));
+    }
+    made
+}
+
+/// Define a simple linetype (`pattern` in drawing units: dash positive,
+/// gap negative, dot zero). Ok when the drawing has it now, also when it
+/// had one by that name already (which it keeps); else why the host
+/// refused it.
+pub fn define_linetype(name: &str, description: &str, pattern: Vec<f64>) -> Result<(), String> {
+    let op = TableOperation::LinetypeCreate { name: name.to_string(), description: description.to_string(), pattern };
+    match request(PluginRequest::TableOperation { operation: op })? {
+        PluginResponse::TableResult(Ok(_)) => Ok(()),
+        PluginResponse::TableResult(Err(e)) if e.contains("already exists") => Ok(()),
+        PluginResponse::TableResult(Err(e)) => Err(e),
+        other => Err(format!("LinetypeCreate: {other:?}")),
     }
 }
 
@@ -632,7 +650,7 @@ pub fn nlcs_color(spec: &crate::nlcs::LayerSpec) -> Color {
 
 /// Define an NLCS linetype in the drawing when it lacks it (shape and text
 /// elements left out). `None` for CONTINUOUS and names that cannot be made.
-fn ensure_linetype(name: &str) -> Option<String> {
+pub(crate) fn ensure_linetype(name: &str) -> Option<String> {
     let pattern = crate::nlcs::linetype_pattern(name)?;
     let description = if crate::nlcs::linetype_is_complex(name) { format!("NLCS {name} (vereenvoudigd, zonder symbolen)") } else { format!("NLCS {name}") };
     let op = TableOperation::LinetypeCreate { name: name.to_string(), description, pattern };
@@ -746,9 +764,18 @@ fn full_snapshot() -> Result<Box<ocs_plugin_api::host::Document>, String> {
 /// The drawing's layer table, from a full snapshot: `None` for a drawing
 /// too large for that. The shared view is only measured, not decoded.
 pub fn layer_table() -> Option<ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>> {
+    style_tables().map(|(layers, _)| layers)
+}
+
+/// The drawing's layer and linetype tables, as [`layer_table`].
+#[allow(clippy::type_complexity)]
+pub fn style_tables() -> Option<(
+    ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>,
+    ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::LineType>,
+)> {
     view_entities(|_| false).filter(|(_, _, size)| *size < SNAPSHOT_SAFE)?;
     let doc: ocs_plugin_api::host::codec::CadDocument = (*full_snapshot().ok()?).into();
-    Some(doc.layers)
+    Some((doc.layers, doc.line_types))
 }
 
 /// The whole drawing of the active tab, read from a worker or window thread.

@@ -3,14 +3,15 @@
 //! (XDATA `OPENINFRA`), like the base data imports. A file Open Infra
 //! exported itself is put back as the drawing it came from ([`place_export`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use ocs_plugin_api::host::codec::{Color, EntityType};
+use ocs_plugin_api::host::codec::tables::Layer;
+use ocs_plugin_api::host::codec::{Color, EntityType, LineWeight};
 
 use crate::bridge;
 use crate::emit;
-use crate::geoexport::LayerStyle;
+use crate::geoexport::{self, LayerStyle};
 use crate::geoimport::{self, Export};
 use crate::gis::files::{self, FileData};
 use crate::gis::site::Site;
@@ -81,6 +82,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     crate::gis::crs::ensure(&opt.crs)?;
     let to_site = vector::data_to_site(site, &opt.crs, &data.features)?;
     let text_h = opt.text_m * f;
+    let table_layers = if opt.per_table { table_layers(&opt.layer, &data.layers) } else { HashMap::new() };
     let mut layers: Vec<String> = Vec::new();
     let mut out: Vec<EntityType> = Vec::new();
     let mut n_features = 0;
@@ -93,13 +95,9 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
             continue;
         }
         n_features += 1;
-        let table = feat.props.get(files::GPKG_TABLE).and_then(|v| v.as_str()).filter(|_| opt.per_table);
         let layer = match opt.split_by.as_ref().and_then(|k| feat.props.get(k)).and_then(emit::attribute_text) {
             Some(v) => emit::layer_name(&opt.layer, &v),
-            None => match table {
-                Some(t) => emit::layer_name(&opt.layer, t),
-                None => opt.layer.clone(),
-            },
+            None => feat.table.as_ref().and_then(|t| table_layers.get(t)).cloned().unwrap_or_else(|| opt.layer.clone()),
         };
         if !layers.contains(&layer) {
             layers.push(layer.clone());
@@ -147,36 +145,156 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     )))
 }
 
+/// One drawing layer per GeoPackage table, each its own: where two tables
+/// would get the same name (a long file name cuts both to the same 60
+/// bytes, or names that differ only in case), the later one gets a suffix
+/// `~2`, `~3`, …, with room made for it.
+fn table_layers(base: &str, tables: &[String]) -> HashMap<String, String> {
+    let mut taken: Vec<String> = Vec::new();
+    let mut out = HashMap::new();
+    for t in tables {
+        let name = emit::layer_name(base, t);
+        let free = |n: &String, taken: &[String]| !taken.iter().any(|o| o.eq_ignore_ascii_case(n));
+        let name = if free(&name, &taken) { name } else { (2..).map(|i| with_suffix(&name, &format!("~{i}"))).find(|n| free(n, &taken)).expect("a free suffix") };
+        taken.push(name.clone());
+        out.insert(t.clone(), name);
+    }
+    out
+}
+
+/// `name` cut to leave room for `suffix` within the 60 bytes of a layer
+/// name (never inside a character), then `suffix`.
+fn with_suffix(name: &str, suffix: &str) -> String {
+    let mut end = name.len().min(60 - suffix.len());
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{suffix}", &name[..end])
+}
+
 /// Put an Open Infra export back as the drawing it came from: every element
 /// on its own layer, with that layer's style (as exported, else the NLCS
-/// style of its name), rebuilt per kind, with its object data. Symbols take
-/// their block when the drawing has it or Open Infra can make it.
-/// `fallback_layer` and `text_m` serve elements without a layer and texts
-/// without a height.
+/// style of its name), rebuilt per kind, with its object data. The
+/// linetypes the export defines come with it, and symbols take their block
+/// when the drawing has it or Open Infra can make it, all in the one undo
+/// step of the restore. `fallback_layer` and `text_m` serve elements
+/// without a layer and texts without a height.
+///
+/// A layer the drawing already has keeps its style, and so do the elements
+/// already on it. Where that style differs from the exported one, the
+/// restored elements take the exported style as their own properties, and
+/// the message names the layer.
 pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: f64, source: &str, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = bridge::target().ok_or_else(|| tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no drawing active — click a button of the GIS tab in Open CAD Studio").to_string())?;
     progress(format!("{} {}…", tr("Terugzetten:", "Restoring:"), export.features.len()));
-    let mut known: HashMap<String, bool> = HashMap::new();
-    let mut block = |name: &str| *known.entry(name.to_string()).or_insert_with(|| bridge::block_exists(name) || own_symbol(name));
-    let rebuilt = geoimport::entities(export, site, t.unit_factor, fallback_layer, text_m, &mut block)?;
-    let mut warnings = export.warnings.clone();
-    warnings.extend(rebuilt.warnings.iter().cloned());
+    // What the drawing has, read before the undo group: its layers and
+    // linetypes (`None` for a drawing too large to read whole) and blocks.
+    let tables = bridge::style_tables();
+    let symbols: BTreeSet<String> = export
+        .features
+        .iter()
+        .filter(|f| f.props.get("cad_type").is_some_and(|k| k == "symbool"))
+        .filter_map(|f| f.props.get("blok"))
+        .filter(|b| !b.is_empty())
+        .cloned()
+        .collect();
+    let present: HashSet<String> = symbols.iter().filter(|b| bridge::block_exists(b)).cloned().collect();
+    let to_make: Vec<String> = symbols.iter().filter(|b| !present.contains(*b) && own_symbol_shape(b).is_some()).cloned().collect();
+    let rebuild = |made: &HashSet<String>| geoimport::entities(export, site, t.unit_factor, fallback_layer, text_m, &mut |name: &str| present.contains(name) || made.contains(name));
+    // As it comes out when every missing survey symbol can be made.
+    let mut rebuilt = rebuild(&to_make.iter().cloned().collect::<HashSet<_>>())?;
     if rebuilt.entities.is_empty() {
+        let mut warnings = export.warnings.clone();
+        warnings.extend(rebuilt.warnings.iter().cloned());
         return Err(report(tr("geen tekenbare elementen in de export", "no drawable elements in the export").into(), &warnings));
-    }
-    let mut layers: Vec<String> = Vec::new();
-    for e in &rebuilt.entities {
-        if !layers.contains(&e.common().layer) {
-            layers.push(e.common().layer.clone());
-        }
     }
     let label = format!("GIS {source}");
     let n = rebuilt.entities.len();
-    let handles = bridge::with_import_undo(&label, || {
-        for l in &layers {
-            ensure_export_layer(l, export.layers.get(l));
+    let (handles, n_layers, notes) = bridge::with_import_undo(&label, || {
+        let mut notes: Vec<String> = Vec::new();
+        // The survey symbols the drawing lacks, inside the step: one undo
+        // takes them away with the rest.
+        let mut made = HashSet::new();
+        for b in &to_make {
+            match make_symbol(b) {
+                Ok(()) => {
+                    made.insert(b.clone());
+                }
+                Err(e) => notes.push(format!("{} {b}: {e}", tr("symboolblok niet gemaakt", "symbol block not made"))),
+            }
         }
-        bridge::add_imported_entities(&label, rebuilt.entities)
+        if made.len() < to_make.len() {
+            rebuilt = rebuild(&made)?;
+        }
+        let mut layers: Vec<String> = Vec::new();
+        for e in &rebuilt.entities {
+            if !layers.contains(&e.common().layer) {
+                layers.push(e.common().layer.clone());
+            }
+        }
+        // Linetypes before the layers and elements that use them.
+        let mut linetypes: BTreeSet<String> = layers.iter().filter_map(|l| export.layers.get(l)).map(|s| s.linetype.clone()).collect();
+        linetypes.extend(rebuilt.entities.iter().map(|e| e.common().linetype.clone()));
+        for name in linetypes.iter().filter(|n| !geoexport::builtin_linetype(n)) {
+            let has = tables.as_ref().map(|(_, lt)| lt.get(name).is_some());
+            if has == Some(true) {
+                continue;
+            }
+            match export.linetypes.get(name) {
+                Some(def) => match bridge::define_linetype(name, &def.description, def.pattern.iter().map(|v| v * t.unit_factor).collect()) {
+                    Ok(()) if def.simplified => notes.push(format!("{} {name}: {}", tr("lijntype", "linetype"), tr("teruggezet zonder zijn symbolen en teksten", "restored without its shapes and texts"))),
+                    Ok(()) => {}
+                    Err(e) => notes.push(format!("{} {name} {}: {e}", tr("lijntype", "linetype"), tr("niet teruggezet", "not restored"))),
+                },
+                None => {
+                    if bridge::ensure_linetype(name).is_none() && has == Some(false) {
+                        notes.push(format!("{} {name}: {}", tr("lijntype", "linetype"), tr("niet in de export en niet in deze tekening; doorgetrokken getekend", "neither in the export nor in this drawing; drawn continuous")));
+                    }
+                }
+            }
+        }
+        // Layers: a new one gets the exported style; an existing one keeps
+        // its own, and where that differs the restored elements carry the
+        // exported style themselves.
+        let mut restyle: HashMap<String, Restyle> = HashMap::new();
+        for l in &layers {
+            let wanted = export.layers.get(l);
+            match tables.as_ref().map(|(table, _)| table.get(l)) {
+                Some(Some(existing)) => {
+                    let Some(style) = wanted else { continue };
+                    let r = Restyle::between(style, existing);
+                    if !r.is_empty() {
+                        notes.push(format!(
+                            "{} {l} {} ({}); {}",
+                            tr("laag", "layer"),
+                            tr("bestond al met een andere stijl", "already existed with another style"),
+                            r.what(),
+                            tr("de laag bleef zoals ze was, de teruggezette elementen kregen de geëxporteerde stijl als eigen eigenschap", "the layer was left as it was, the restored elements got the exported style as their own property")
+                        ));
+                        restyle.insert(l.clone(), r);
+                    }
+                }
+                Some(None) => {
+                    ensure_export_layer(l, wanted);
+                }
+                None => {
+                    if !ensure_export_layer(l, wanted) && wanted.is_some() {
+                        notes.push(format!(
+                            "{} {l}: {}",
+                            tr("laag", "layer"),
+                            tr("bestond al; haar stijl bleef en kon niet met de export vergeleken worden (tekening te groot om te lezen)", "already existed; its style stayed and could not be compared with the export (drawing too large to read)")
+                        ));
+                    }
+                }
+            }
+        }
+        for e in rebuilt.entities.iter_mut() {
+            if let Some(r) = restyle.get(&e.common().layer) {
+                r.apply(e);
+            }
+        }
+        let handles = bridge::add_imported_entities(&label, std::mem::take(&mut rebuilt.entities))?;
+        Ok((handles, layers.len(), notes))
     })?;
     bridge::note_source(source);
     bridge::zoom_extents();
@@ -187,7 +305,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
         export.version,
         handles.len().min(n),
         tr("elementen op", "entities on"),
-        layers.len(),
+        n_layers,
         tr("lagen", "layers"),
     );
     if rebuilt.without_block > 0 {
@@ -197,7 +315,80 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
             tr("symbolen zonder blokdefinitie in deze tekening staan als cirkel (de bloknaam staat in de objectgegevens).", "symbols without a block definition in this drawing are drawn as circles (the block name is in the object data).")
         ));
     }
+    if rebuilt.approximated > 0 {
+        message.push_str(&format!(
+            " {} {} ({} → {}): {}",
+            rebuilt.approximated,
+            tr("elementen benaderd, want de tekening heeft een ander coördinatenstelsel dan de export", "elements approximated, as the drawing has another coordinate system than the export"),
+            export.shape_crs.as_deref().unwrap_or("?"),
+            site.crs,
+            tr(
+                "bogen en cirkels gaan door hun omgerekende punten, ellipsen werden polylijnen, maten en hoeken volgen de plaatselijke schaal en draaiing.",
+                "arcs and circles pass through their transformed points, ellipses became polylines, sizes and angles follow the local scale and rotation."
+            )
+        ));
+    }
+    let mut warnings = notes;
+    warnings.extend(export.warnings.iter().cloned());
+    warnings.extend(rebuilt.warnings.iter().cloned());
     Ok(report(message, &warnings))
+}
+
+/// The exported style of a layer, where the drawing's layer of that name
+/// has another.
+#[derive(Debug, Default, PartialEq)]
+struct Restyle {
+    color: Option<Color>,
+    linetype: Option<String>,
+    lineweight: Option<LineWeight>,
+}
+
+impl Restyle {
+    fn between(style: &LayerStyle, layer: &Layer) -> Restyle {
+        let linetype = |s: &str| if s.trim().is_empty() { "CONTINUOUS".to_string() } else { s.trim().to_ascii_uppercase() };
+        let have = match layer.line_weight {
+            LineWeight::Value(v) => Some(v),
+            _ => None,
+        };
+        Restyle {
+            color: geoexport::color_from_text(&style.color).filter(|c| *c != layer.color),
+            linetype: (linetype(&style.linetype) != linetype(&layer.line_type)).then(|| if style.linetype.trim().is_empty() { "Continuous".to_string() } else { style.linetype.clone() }),
+            lineweight: (style.lineweight != have).then(|| style.lineweight.map(LineWeight::Value).unwrap_or(LineWeight::Default)),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        *self == Restyle::default()
+    }
+
+    /// What differs, in words.
+    fn what(&self) -> String {
+        let mut parts = Vec::new();
+        if self.color.is_some() {
+            parts.push(tr("kleur", "colour"));
+        }
+        if self.linetype.is_some() {
+            parts.push(tr("lijntype", "linetype"));
+        }
+        if self.lineweight.is_some() {
+            parts.push(tr("lijndikte", "lineweight"));
+        }
+        parts.join(", ")
+    }
+
+    /// The exported style on an element where it follows its layer.
+    fn apply(&self, e: &mut EntityType) {
+        let c = e.common_mut();
+        if let Some(color) = self.color.filter(|_| c.color == Color::ByLayer) {
+            c.color = color;
+        }
+        if let Some(lt) = self.linetype.as_ref().filter(|_| c.linetype.is_empty() || c.linetype.eq_ignore_ascii_case("ByLayer")) {
+            c.linetype = lt.clone();
+        }
+        if let Some(w) = self.lineweight.filter(|_| c.line_weight == LineWeight::ByLayer) {
+            c.line_weight = w;
+        }
+    }
 }
 
 /// The message with the first warnings, one per line.
@@ -210,23 +401,34 @@ fn report(message: String, warnings: &[String]) -> String {
     files::report(message, &lines)
 }
 
-/// A survey symbol block of Open Infra (`OI_SYMBOOL_<vorm>`), made when the
-/// drawing lacks it.
-fn own_symbol(name: &str) -> bool {
-    let Some(shape) = name.strip_prefix("OI_SYMBOOL_").map(str::to_ascii_lowercase) else { return false };
-    crate::civiel::landmeten::SYMBOLS.contains(&shape.as_str()) && crate::civiel::landmeten::ensure_symbol(&shape).is_ok_and(|b| b == name)
+/// The shape of a survey symbol block of Open Infra (`OI_SYMBOOL_<vorm>`).
+fn own_symbol_shape(name: &str) -> Option<String> {
+    let shape = name.get(..11).filter(|p| p.eq_ignore_ascii_case("OI_SYMBOOL_")).and(name.get(11..))?.to_ascii_lowercase();
+    crate::civiel::landmeten::SYMBOLS.contains(&shape.as_str()).then_some(shape)
+}
+
+/// Make the survey symbol block `name`, which the drawing lacks.
+fn make_symbol(name: &str) -> Result<(), String> {
+    let shape = own_symbol_shape(name).ok_or_else(|| name.to_string())?;
+    // Made before and undone since: make it again.
+    crate::civiel::landmeten::forget_symbol(&format!("OI_SYMBOOL_{}", shape.to_ascii_uppercase()));
+    let made = crate::civiel::landmeten::ensure_symbol(&shape)?;
+    if made.eq_ignore_ascii_case(name) {
+        Ok(())
+    } else {
+        Err(made)
+    }
 }
 
 /// A layer of an export: the style it had, else the NLCS style of its
-/// name, else white.
-fn ensure_export_layer(name: &str, style: Option<&LayerStyle>) {
+/// name, else white. False when the drawing had a layer by that name.
+fn ensure_export_layer(name: &str, style: Option<&LayerStyle>) -> bool {
     let base = nlcs::layer_named(name);
     let Some(style) = style else {
-        match base {
+        return match base {
             Some(spec) => bridge::ensure_nlcs_layer(&spec),
             None => bridge::ensure_layer(name, Color::from_index(7)),
-        }
-        return;
+        };
     };
     let mut spec = base.clone().unwrap_or(LayerSpec {
         name: name.to_string(),
@@ -237,7 +439,7 @@ fn ensure_export_layer(name: &str, style: Option<&LayerStyle>) {
         linetype: "CONTINUOUS".into(),
         object_id: 0,
     });
-    match crate::geoexport::color_from_text(&style.color) {
+    match geoexport::color_from_text(&style.color) {
         Some(Color::Index(n)) => {
             spec.color = n;
             spec.rgb = nlcs::color_rgb(n);
@@ -251,8 +453,52 @@ fn ensure_export_layer(name: &str, style: Option<&LayerStyle>) {
         spec.linetype = style.linetype.clone();
     }
     if base.is_some() {
-        bridge::ensure_nlcs_layer(&spec);
+        bridge::ensure_nlcs_layer(&spec)
     } else {
-        bridge::ensure_styled_layer(&spec);
+        bridge::ensure_styled_layer(&spec)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two tables whose names a long file name cuts to the same 60 bytes
+    /// still get a layer each (#194).
+    #[test]
+    fn long_file_name_keeps_a_layer_per_table() {
+        let base = emit::layer_name("GIS", "municipality-cycle-network-existing-conditions-survey-2026");
+        let tables = ["roads".to_string(), "trees".to_string(), "Roads".to_string()];
+        let layers = table_layers(&base, &tables);
+        let names: Vec<&String> = tables.iter().map(|t| &layers[t]).collect();
+        assert_eq!(names[0], &emit::layer_name(&base, "roads"));
+        assert!(names.iter().all(|n| n.len() <= 60), "{names:?}");
+        assert!(names[1].ends_with("~2") && names[2].ends_with("~3"), "{names:?}");
+        let unique: HashSet<String> = names.iter().map(|n| n.to_ascii_uppercase()).collect();
+        assert_eq!(unique.len(), 3);
+    }
+
+    #[test]
+    fn short_table_names_stay_as_they_were() {
+        let layers = table_layers("GIS-VREEMD", &["a_mix".to_string(), "b_good".to_string()]);
+        assert_eq!((layers["a_mix"].as_str(), layers["b_good"].as_str()), ("GIS-VREEMD-A_MIX", "GIS-VREEMD-B_GOOD"));
+    }
+
+    #[test]
+    fn restyle_names_only_what_differs() {
+        let mut layer = Layer::new("0");
+        layer.color = Color::Index(7);
+        layer.line_type = "Continuous".into();
+        let style = LayerStyle { color: "1".into(), linetype: "CONTINUOUS".into(), lineweight: None };
+        let r = Restyle::between(&style, &layer);
+        assert_eq!(r, Restyle { color: Some(Color::Index(1)), ..Restyle::default() });
+        let mut line = EntityType::Line(ocs_plugin_api::host::codec::Line::default());
+        r.apply(&mut line);
+        assert_eq!(line.common().color, Color::Index(1));
+        let mut own = EntityType::Line(ocs_plugin_api::host::codec::Line::default());
+        own.common_mut().color = Color::Index(3);
+        r.apply(&mut own);
+        assert_eq!(own.common().color, Color::Index(3), "an element's own colour stays");
+        assert!(Restyle::between(&LayerStyle { color: "7".into(), linetype: String::new(), lineweight: None }, &layer).is_empty());
     }
 }

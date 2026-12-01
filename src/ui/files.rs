@@ -26,6 +26,9 @@ pub struct FilesPage {
     export: Option<(Export, String)>,
     /// Put an Open Infra export back as a drawing (else a plain GIS import).
     restore: bool,
+    /// The read under way is the same file again (another GeoPackage
+    /// table): it keeps the mode the user chose.
+    keep_mode: bool,
     opt: Option<FileOptions>,
     read: Option<Job<Read>>,
     run: Option<Job<String>>,
@@ -37,10 +40,13 @@ impl FilesPage {
     pub fn open(&mut self, path: PathBuf) {
         self.path = path.to_string_lossy().into_owned();
         self.gpkg_layer = None;
-        self.load();
+        self.load(false);
     }
 
-    fn load(&mut self) {
+    /// Read the file; `keep_mode` for the same file again, else a new file
+    /// opens in the recommended mode.
+    fn load(&mut self, keep_mode: bool) {
+        self.keep_mode = keep_mode;
         let (p, layer) = (PathBuf::from(self.path.trim().trim_matches('"')), self.gpkg_layer.clone());
         let crs = bridge::site().map(|s| s.crs).unwrap_or_else(|| "EPSG:4326".into());
         self.data = None;
@@ -63,7 +69,9 @@ impl FilesPage {
                     self.opt = Some(FileOptions::for_file(&PathBuf::from(self.path.trim()), &d, &site));
                     self.message = Some((true, d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")))));
                     self.data = Some(d);
-                    self.restore = export.is_some();
+                    if !self.keep_mode {
+                        self.restore = export.is_some();
+                    }
                     self.export = export;
                 }
                 Err(e) => self.message = Some((false, e)),
@@ -87,7 +95,7 @@ impl FilesPage {
             ui.label(tr("Bestand", "File"));
             let r = ui.add(egui::TextEdit::singleline(&mut self.path).hint_text(tr("pad naar het bestand, of gebruik de knop GIS-bestand in het lint", "path to the file, or use the GIS file button in the ribbon")).desired_width(ui.available_width() - 90.0));
             if (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.button(tr("Lezen", "Read")).clicked() {
-                self.load();
+                self.load(false);
             }
         });
         if let Some(j) = &self.read {
@@ -197,7 +205,7 @@ impl FilesPage {
         if let Some(l) = reload {
             self.gpkg_layer = l;
             self.opt = Some(opt);
-            self.load();
+            self.load(true);
             return;
         }
         ui.add_space(8.0);
@@ -257,9 +265,16 @@ mod tests {
     }
 
     fn load_page_path(path: PathBuf) -> FilesPage {
-        let ctx = egui::Context::default();
         let mut page = FilesPage::default();
         page.open(path.clone());
+        wait_for_read(&mut page);
+        std::fs::remove_file(path).unwrap();
+        page
+    }
+
+    /// Draw the page until its read is done.
+    fn wait_for_read(page: &mut FilesPage) {
+        let ctx = egui::Context::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while page.read.is_some() && std::time::Instant::now() < deadline {
             let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -270,9 +285,36 @@ mod tests {
             frame.textures_delta.clear();
             if page.read.is_some() { std::thread::sleep(std::time::Duration::from_millis(2)); }
         }
-        std::fs::remove_file(path).unwrap();
         assert!(page.read.is_none(), "bestandslezing niet binnen vijf seconden afgerond");
-        page
+    }
+
+    /// A marked export with two tables opens in restore mode; after the
+    /// user chose the plain GIS import, picking one table keeps that mode.
+    #[test]
+    fn choosing_a_table_keeps_the_plain_gis_import() {
+        use crate::geoexport::{self, GeoFeature, Geom};
+        use std::collections::BTreeMap;
+        let mut site = crate::gis::site::Site::default();
+        site.crs = "EPSG:28992".into();
+        let props = |kind: &str| BTreeMap::from([("laag".to_string(), "0".to_string()), ("cad_type".to_string(), kind.to_string()), ("cad_handle".to_string(), "1A".to_string())]);
+        let feats = vec![
+            GeoFeature { geom: Geom::Point([104885.0, 425330.0, 0.0]), props: props("punt") },
+            GeoFeature { geom: Geom::Line(vec![[104885.0, 425330.0, 0.0], [104895.0, 425330.0, 0.0]]), props: props("lijn") },
+        ];
+        let path = std::env::temp_dir().join(format!("oi-gpkg-mode-{}.gpkg", std::process::id()));
+        geoexport::geopackage(&feats, &site, &path, &geoexport::Styles::default()).unwrap();
+        let mut page = FilesPage::default();
+        page.open(path.clone());
+        wait_for_read(&mut page);
+        assert!(page.export.is_some() && page.restore, "a new export opens in restore mode");
+        page.restore = false;
+        page.gpkg_layer = Some("punten".into());
+        page.load(true);
+        wait_for_read(&mut page);
+        std::fs::remove_file(path).unwrap();
+        assert!(page.export.is_some());
+        assert!(!page.restore, "the chosen plain GIS import stays");
+        assert_eq!(page.data.as_ref().unwrap().features.len(), 1, "only the chosen table");
     }
 
     #[test]

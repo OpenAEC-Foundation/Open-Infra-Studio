@@ -871,13 +871,24 @@ pub fn symbol_shapes(name: &str) -> Vec<SymbolShape> {
     }
 }
 
+/// The symbol blocks made per drawing tab, so a survey asks once.
+static MADE: std::sync::Mutex<Option<HashSet<(u64, String)>>> = std::sync::Mutex::new(None);
+
+/// Forget that block `block` was made in the active drawing: the drawing
+/// lacks it now (an undo took it away), and [`ensure_symbol`] makes it again.
+pub(crate) fn forget_symbol(block: &str) {
+    let Some(t) = crate::bridge::target() else { return };
+    if let Some(made) = MADE.lock().unwrap().as_mut() {
+        made.remove(&(t.tab_id, block.to_string()));
+    }
+}
+
 /// The block of a symbol, defined once per drawing (layer 0, ByBlock, in
 /// paper millimetres: inserts scale it to the drawing scale).
 pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, Color, LineWeight, LwPolyline, Vector2, Vector3};
     use ocs_plugin_api::host::TableOperation;
     use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
-    static MADE: std::sync::Mutex<Option<HashSet<(u64, String)>>> = std::sync::Mutex::new(None);
     let shape = if SYMBOLS.contains(&name.to_ascii_lowercase().as_str()) { name.to_ascii_lowercase() } else { "cirkel".into() };
     let block = format!("OI_SYMBOOL_{}", shape.to_ascii_uppercase());
     let t = crate::bridge::target().ok_or_else(|| crate::lang::tr("geen tekening actief", "no drawing active").to_string())?;

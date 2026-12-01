@@ -29,7 +29,7 @@ pub(crate) fn attribute_text(v: &serde_json::Value) -> Option<String> {
 
 /// Use the same bounded `key=value` XDATA for web features and local files.
 pub(crate) fn feature_data(feature: &Feature) -> ExtendedDataRecord {
-    let pairs = feature.props.iter().filter(|(k, _)| *k != crate::gis::files::GPKG_TABLE).filter_map(|(k, v)| attribute_text(v).map(|s| (k.as_str(), s)));
+    let pairs = feature.props.iter().filter_map(|(k, v)| attribute_text(v).map(|s| (k.as_str(), s)));
     crate::bridge::object_data(pairs.take(40))
 }
 

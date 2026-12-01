@@ -783,7 +783,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let given = args.words.iter().find(|w| w.contains('.') || w.contains('/') || w.contains('\\')).cloned();
     let ext = if verb == "GIS_EXPORT_GEOJSON" { "geojson" } else { "gpkg" };
     let path = given.map(std::path::PathBuf::from).unwrap_or_else(|| bridge::beside_drawing(&format!("export.{ext}")));
-    let opt = geoexport::Options { selection: None, layers: args.str("LAGEN").map(str::to_string), annotation: flag("ALLES") || flag("ALL") };
+    let opt = geoexport::Options { selection: None, layers: args.str("LAGEN").map(str::to_string), annotation: flag("ALLES") || flag("ALL"), round_trip: true };
     let selection = flag("SELECTIE") || flag("SELECTION");
     host.push_info(&format!("[Open Infra] {} {} …", lang::tr("Exporteren naar", "Exporting to"), path.display()));
     bridge::spawn_command(move || {
@@ -798,14 +798,14 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             if feats.is_empty() {
                 return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").into());
             }
-            // A large drawing's layers come without their styles: leave them
+            // A large drawing's tables come without their styles: leave them
             // out, and an import back takes the NLCS styles.
-            let layers = if bridge::partial() { geoexport::Layers::new() } else { geoexport::layer_styles(&doc, &feats) };
+            let styles = if bridge::partial() { geoexport::Styles::default() } else { geoexport::styles(&doc, &feats, t.unit_factor) };
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             if geojson {
-                std::fs::write(&path, geoexport::geojson(&feats, &site, &layers)?).map_err(|e| format!("{}: {e}", path.display()))?;
+                std::fs::write(&path, geoexport::geojson(&feats, &site, &styles)?).map_err(|e| format!("{}: {e}", path.display()))?;
             } else {
-                geoexport::geopackage(&feats, &site, &path, &layers)?;
+                geoexport::geopackage(&feats, &site, &path, &styles)?;
             }
             let (p, l, a) = geoexport::counts(&feats);
             civiel::api::note("punten", p);

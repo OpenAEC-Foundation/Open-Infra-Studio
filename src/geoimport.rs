@@ -6,9 +6,17 @@
 //! they were: on their own layers, rebuilt per `cad_type` (texts as texts,
 //! circles and arcs as such, closed shapes closed, symbols as block
 //! references), with their own colour and linetype where they had one and
-//! their object data (XDATA) without the export's own fields. Where an
-//! export lacks the exact shape (`cad_vorm`, before version 1) it is taken
-//! from the geometry.
+//! their object data (XDATA): every field the export did not make itself
+//! ([`geoexport::generated_field`]). Where an export lacks the exact shape
+//! ([`geoexport::CAD_EXTRA`], before version 1) it is taken from the
+//! geometry.
+//!
+//! The exact shapes are in the export's CRS. Put back in another CRS, they
+//! are approximated ([`Rebuilt::approximated`]): arcs and circles go through
+//! their transformed points, so they still meet what joins them; ellipses
+//! become polylines; polylines keep their bulges on transformed vertices;
+//! sizes and angles (texts, symbols, widths, hatch patterns) take the
+//! scale and rotation of the transformation at the element.
 
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
@@ -22,7 +30,7 @@ use ocs_plugin_api::host::codec::entities::{
 use ocs_plugin_api::host::codec::{Color, EntityType, LineWeight, Vector2, Vector3};
 use serde_json::Value;
 
-use crate::geoexport::{self, GeoFeature, Geom, LayerStyle, Layers, P3};
+use crate::geoexport::{self, GeoFeature, Geom, LayerStyle, Layers, LinetypeDef, P3};
 use crate::gis::crs::Transformer;
 use crate::gis::files;
 use crate::gis::site::Site;
@@ -35,10 +43,13 @@ pub struct Export {
     pub version: u32,
     /// The elements, in the CRS [`read`] was asked for, heights in metres.
     pub features: Vec<GeoFeature>,
-    /// The CRS of the coordinates in `cad_vorm`: the project CRS of the export.
+    /// The CRS of the exact shapes: the project CRS of the export.
     pub shape_crs: Option<String>,
     /// The layers' styles as the drawing had them (none before version 1).
     pub layers: Layers,
+    /// The definitions of the linetypes the layers and elements use, as the
+    /// drawing had them (none before version 1).
+    pub linetypes: BTreeMap<String, LinetypeDef>,
     /// The tables of a GeoPackage, all read.
     pub tables: Vec<String>,
     /// Elements that could not be read.
@@ -77,6 +88,23 @@ pub fn read(path: &Path, crs: &str) -> Result<Option<Export>, String> {
 /// The marker when it names our format.
 fn our_marker(v: Option<Value>) -> Option<Value> {
     v.filter(|m| m["formaat"] == geoexport::FORMAT)
+}
+
+fn linetypes_of(marker: &Value) -> BTreeMap<String, LinetypeDef> {
+    marker["lijntypen"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(name, d)| {
+                    Some((name.clone(), LinetypeDef {
+                        description: d["omschrijving"].as_str().unwrap_or("").to_string(),
+                        pattern: d["patroon"].as_array()?.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>()?,
+                        simplified: d["vereenvoudigd"].as_bool().unwrap_or(false),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn layers_of(marker: &Value) -> Layers {
@@ -135,6 +163,7 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
         version: marker.as_ref().and_then(|m| m["versie"].as_u64()).unwrap_or(0) as u32,
         shape_crs: marker.as_ref().and_then(|m| m["crs"].as_str()).map(str::to_string),
         layers: marker.as_ref().map(layers_of).unwrap_or_default(),
+        linetypes: marker.as_ref().map(linetypes_of).unwrap_or_default(),
         tables: tables.iter().map(|t| t.0.clone()).collect(),
         ..Default::default()
     };
@@ -200,6 +229,20 @@ impl Shift {
         Ok(Shift(Some(Transformer::new(from, to)?)))
     }
 
+    /// The scale and rotation (radians) of the transformation around `p`;
+    /// (1, 0) without one.
+    fn local(&self, p: [f64; 2]) -> (f64, f64) {
+        let Some(t) = &self.0 else { return (1.0, 0.0) };
+        let (Ok(o), Ok(x), Ok(y)) = (t.apply(p), t.apply([p[0] + 1.0, p[1]]), t.apply([p[0], p[1] + 1.0])) else { return (1.0, 0.0) };
+        let k = ((x[0] - o[0]).hypot(x[1] - o[1]) + (y[0] - o[0]).hypot(y[1] - o[1])) / 2.0;
+        let gamma = (x[1] - o[1]).atan2(x[0] - o[0]);
+        if k.is_finite() && k > 0.0 && gamma.is_finite() {
+            (k, gamma)
+        } else {
+            (1.0, 0.0)
+        }
+    }
+
     fn apply(&self, p: P3) -> Result<P3, String> {
         match &self.0 {
             None => Ok(p),
@@ -244,6 +287,7 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
         version: marker.as_ref().and_then(|m| m["versie"].as_u64()).unwrap_or(0) as u32,
         shape_crs: marker.as_ref().and_then(|m| m["crs"].as_str()).map(str::to_string),
         layers: marker.as_ref().map(layers_of).unwrap_or_default(),
+        linetypes: marker.as_ref().map(linetypes_of).unwrap_or_default(),
         ..Default::default()
     };
     for (i, f) in list.iter().enumerate() {
@@ -290,23 +334,15 @@ fn geojson_geom(g: &Value, z: &Value, shift: &Shift) -> Result<Vec<Geom>, String
 
 // ── Back into drawing elements ───────────────────────────────────────────────
 
-/// Fields the export added; the rest of the attributes is object data.
-const NLCS_FIELDS: [&str; 5] = ["nlcs_status", "nlcs_discipline", "nlcs_hoofdgroep", "nlcs_object", "nlcs_element"];
-
-fn is_own_field(key: &str, cad_type: &str) -> bool {
-    key == "laag"
-        || key.starts_with("cad_")
-        || NLCS_FIELDS.contains(&key)
-        || (cad_type == "tekst" && matches!(key, "tekst" | "teksthoogte" | "teksthoek"))
-        || (cad_type == "symbool" && key == "blok")
-}
-
 /// What [`entities`] made.
 #[derive(Debug, Default)]
 pub struct Rebuilt {
     pub entities: Vec<EntityType>,
     /// Symbols whose block the drawing lacks, drawn as small circles.
     pub without_block: usize,
+    /// Elements whose exact shape was approximated, because the drawing's
+    /// CRS is not the export's.
+    pub approximated: usize,
     /// Elements whose geometry did not fit their `cad_type`.
     pub warnings: Vec<String>,
 }
@@ -318,14 +354,22 @@ pub struct Rebuilt {
 /// texts of an export without text heights get `text_m` metres.
 pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str, text_m: f64, block: &mut dyn FnMut(&str) -> bool) -> Result<Rebuilt, String> {
     let f = unit_factor.max(1e-9);
-    let shape_shift = Shift::new(x.shape_crs.as_deref().unwrap_or(&site.crs), &site.crs)?;
+    let shape_crs = x.shape_crs.as_deref().unwrap_or(&site.crs);
+    let shift = Shift::new(shape_crs, &site.crs)?;
+    let back = Shift::new(&site.crs, shape_crs)?;
+    let exact = shift.0.is_none();
     let mut out = Rebuilt::default();
     for feat in &x.features {
-        let b = Builder { site, f, shift: &shape_shift, feat, text_m };
+        let extra = if x.version >= 1 { feat.props.get(geoexport::CAD_EXTRA).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null) } else { Value::Null };
+        let b = Builder { site, f, shift: &shift, back: &back, exact, version: x.version, feat, extra, text_m };
         match b.entity(block) {
             Some((mut e, kept_block)) => {
-                if kept_block.is_none() && feat.props.get("cad_type").is_some_and(|t| t == "symbool") {
+                let kind = b.prop("cad_type").unwrap_or("");
+                if kept_block.is_none() && kind == "symbool" {
                     out.without_block += 1;
+                }
+                if !exact && (!b.shape().is_null() || matches!(kind, "boog" | "cirkel" | "ellips" | "tekst" | "symbool" | "arcering")) {
+                    out.approximated += 1;
                 }
                 b.style(&mut e, fallback_layer, kept_block.is_none());
                 out.entities.push(e);
@@ -345,8 +389,15 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
 struct Builder<'a> {
     site: &'a Site,
     f: f64,
+    /// From the export's CRS to the drawing's, and back.
     shift: &'a Shift,
+    back: &'a Shift,
+    /// The drawing is in the export's CRS: the exact shapes hold as they are.
+    exact: bool,
+    version: u32,
     feat: &'a GeoFeature,
+    /// The [`geoexport::CAD_EXTRA`] field (`Null` without it).
+    extra: Value,
     text_m: f64,
 }
 
@@ -359,9 +410,9 @@ impl Builder<'_> {
         self.prop(k).and_then(|v| v.trim().parse().ok()).filter(|v: &f64| v.is_finite())
     }
 
-    /// The exact shape the export kept, if any.
-    fn shape(&self) -> Value {
-        self.prop("cad_vorm").and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null)
+    /// The exact shape the export kept (`Null` without it).
+    fn shape(&self) -> &Value {
+        &self.extra["vorm"]
     }
 
     /// A point of the geometry (drawing CRS, m) in drawing units.
@@ -370,11 +421,24 @@ impl Builder<'_> {
         Vector3::new(q[0], q[1], p[2] * self.f)
     }
 
-    /// A point of `cad_vorm` ([x, y] or [x, y, z] in the export's CRS).
+    /// A point of the shape ([x, y] or [x, y, z] in the export's CRS).
     fn shape_at(&self, v: &Value) -> Option<Vector3> {
         let a = v.as_array()?;
         let p = [a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2).and_then(Value::as_f64).unwrap_or(0.0)];
         Some(self.at(self.shift.apply(p).ok()?))
+    }
+
+    /// The scale and rotation (radians) from the export's CRS to the
+    /// drawing's around the element: (1, 0) in the same CRS.
+    fn local(&self) -> (f64, f64) {
+        if self.exact {
+            return (1.0, 0.0);
+        }
+        let Some(p) = point(&self.feat.geom) else { return (1.0, 0.0) };
+        // The inverse of the way back: for a conformal projection a scale
+        // and a rotation.
+        let (k, gamma) = self.back.local([p[0], p[1]]);
+        (1.0 / k, -gamma)
     }
 
     fn rad(v: &Value) -> Option<f64> {
@@ -392,23 +456,25 @@ impl Builder<'_> {
                 let Geom::Line(v) = g else { return None };
                 EntityType::Line(Line::from_points(self.at(*v.first()?), self.at(*v.last()?)))
             }
-            "boog" => self.arc(&shape)?,
-            "cirkel" => self.circle(&shape)?,
-            "ellips" => self.ellipse(&shape).or_else(|| self.polyline(&Value::Null))?,
-            "tekst" => self.text(&shape)?,
+            "boog" => self.arc(shape)?,
+            "cirkel" => self.circle(shape)?,
+            // In another CRS an ellipse is no ellipse: its points.
+            "ellips" => self.ellipse(shape).filter(|_| self.exact).or_else(|| self.polyline(&Value::Null))?,
+            "tekst" => self.text(shape)?,
             "symbool" => {
                 let name = self.prop("blok").unwrap_or("");
                 let p = self.at(point(g)?);
                 if !name.is_empty() && block(name) {
+                    let (k, gamma) = self.local();
                     let s = &shape["schaal"];
-                    let scale = |i: usize| s[i].as_f64().filter(|v| *v != 0.0).unwrap_or(1.0);
+                    let scale = |i: usize| s[i].as_f64().filter(|v| *v != 0.0).unwrap_or(1.0) * k;
                     let mut ins = Insert::new(name, p).with_scale(scale(0), scale(1), scale(2));
-                    ins.rotation = Self::rad(&shape["hoek"]).unwrap_or(0.0);
+                    ins.rotation = Self::rad(&shape["hoek"]).unwrap_or(0.0) + gamma;
                     return Some((EntityType::Insert(ins), Some(name.to_string())));
                 }
                 EntityType::Circle(Circle::from_center_radius(p, 0.25 * self.text_m * self.f))
             }
-            "arcering" => self.hatch(&shape)?,
+            "arcering" => self.hatch(shape)?,
             "vlak" => {
                 let r = ring(g)?;
                 if r.len() < 3 {
@@ -418,22 +484,30 @@ impl Builder<'_> {
                 // The export walks the corners 1, 2, 4, 3.
                 EntityType::Solid(Solid::new(c(0), c(1), c(3), c(2)))
             }
-            _ => self.polyline(&shape)?,
+            _ => self.polyline(shape)?,
         };
         Some((e, None))
     }
 
-    /// A polyline: with its bulges from `cad_vorm`, else through the points
-    /// of the geometry (an area closed); 3D where the heights differ.
+    /// A polyline: with its bulges and widths from the shape, else through
+    /// the points of the geometry (an area closed); 3D where the heights
+    /// differ.
     fn polyline(&self, shape: &Value) -> Option<EntityType> {
         if let Some(pts) = shape["punten"].as_array() {
+            // Widths in metres; in another CRS at the local scale.
+            let w = self.f * self.local().0;
             let mut lw = LwPolyline::new();
             for p in pts {
                 let at = self.shape_at(p)?;
-                lw.add_point_with_bulge(Vector2::new(at.x, at.y), p.get(2).and_then(Value::as_f64).unwrap_or(0.0));
+                let n = |i: usize| p.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+                lw.add_point_with_bulge(Vector2::new(at.x, at.y), n(2));
+                let v = lw.vertices.last_mut()?;
+                v.start_width = n(3) * w;
+                v.end_width = n(4) * w;
             }
             lw.is_closed = shape["gesloten"].as_bool().unwrap_or(false);
             lw.elevation = shape["hoogte"].as_f64().unwrap_or(0.0) * self.f;
+            lw.constant_width = shape["breedte"].as_f64().unwrap_or(0.0) * w;
             return (lw.vertices.len() >= 2).then_some(EntityType::LwPolyline(lw));
         }
         let (pts, closed) = match &self.feat.geom {
@@ -461,32 +535,38 @@ impl Builder<'_> {
         }
     }
 
+    /// An arc: exact in the export's CRS, else the circle through the
+    /// first, middle and last point of its geometry, so it still meets
+    /// what joins it.
     fn arc(&self, shape: &Value) -> Option<EntityType> {
         let mut a = Arc::new();
-        if let (Some(c), Some(r)) = (self.shape_at(&shape["middelpunt"]), shape["straal"].as_f64()) {
-            a.center = c;
-            a.radius = r * self.f;
-            a.start_angle = Self::rad(&shape["start"])?;
-            a.end_angle = Self::rad(&shape["eind"])?;
-        } else {
-            // Before version 1: the circle through the first, middle and last point.
-            let Geom::Line(v) = &self.feat.geom else { return None };
-            let pts: Vec<Vector3> = v.iter().map(|p| self.at(*p)).collect();
-            let (p, q, s) = (pts.first()?, &pts[pts.len() / 2], pts.last()?);
-            let (c, r) = circumcircle([p.x, p.y], [q.x, q.y], [s.x, s.y])?;
-            a.center = Vector3::new(c[0], c[1], p.z);
-            a.radius = r;
-            a.start_angle = (p.y - c[1]).atan2(p.x - c[0]).rem_euclid(2.0 * PI);
-            a.end_angle = (s.y - c[1]).atan2(s.x - c[0]).rem_euclid(2.0 * PI);
+        match (self.exact, self.shape_at(&shape["middelpunt"]), shape["straal"].as_f64()) {
+            (true, Some(c), Some(r)) => {
+                a.center = c;
+                a.radius = r * self.f;
+                a.start_angle = Self::rad(&shape["start"])?;
+                a.end_angle = Self::rad(&shape["eind"])?;
+            }
+            _ => {
+                let Geom::Line(v) = &self.feat.geom else { return None };
+                let pts: Vec<Vector3> = v.iter().map(|p| self.at(*p)).collect();
+                let (p, q, s) = (pts.first()?, &pts[pts.len() / 2], pts.last()?);
+                let (c, r) = circumcircle([p.x, p.y], [q.x, q.y], [s.x, s.y])?;
+                a.center = Vector3::new(c[0], c[1], p.z);
+                a.radius = r;
+                a.start_angle = (p.y - c[1]).atan2(p.x - c[0]).rem_euclid(2.0 * PI);
+                a.end_angle = (s.y - c[1]).atan2(s.x - c[0]).rem_euclid(2.0 * PI);
+            }
         }
         Some(EntityType::Arc(a))
     }
 
+    /// A circle: exact in the export's CRS, else the centre and mean
+    /// radius of its transformed ring.
     fn circle(&self, shape: &Value) -> Option<EntityType> {
-        if let (Some(c), Some(r)) = (self.shape_at(&shape["middelpunt"]), shape["straal"].as_f64()) {
+        if let (true, Some(c), Some(r)) = (self.exact, self.shape_at(&shape["middelpunt"]), shape["straal"].as_f64()) {
             return Some(EntityType::Circle(Circle::from_center_radius(c, r * self.f)));
         }
-        // Before version 1: the centre and mean radius of the ring.
         let r = open_ring(ring(&self.feat.geom)?);
         if r.len() < 3 {
             return None;
@@ -510,15 +590,18 @@ impl Builder<'_> {
 
     fn text(&self, shape: &Value) -> Option<EntityType> {
         let p = self.at(point(&self.feat.geom)?);
+        let (k, gamma) = self.local();
         let value = self.prop("tekst").unwrap_or("").to_string();
-        let height = self.number("teksthoogte").filter(|h| *h > 0.0).unwrap_or(self.text_m) * self.f;
-        let rotation = self.number("teksthoek").unwrap_or(0.0).to_radians();
+        // Before version 1 a `teksthoogte` or `teksthoek` is object data.
+        let own = |key: &str| if self.version >= 1 { self.number(key) } else { None };
+        let height = own("teksthoogte").filter(|h| *h > 0.0).unwrap_or(self.text_m) * self.f * k;
+        let rotation = own("teksthoek").unwrap_or(0.0).to_radians() + gamma;
         let style = shape["stijl"].as_str();
         if shape["mtekst"] == true {
             let mut t = MText::with_value(value, p).with_height(height);
             t.rotation = rotation;
             if let Some(w) = shape["breedte"].as_f64() {
-                t.rectangle_width = w * self.f;
+                t.rectangle_width = w * self.f * k;
             }
             if let Some(a) = shape["aanhechting"].as_i64() {
                 t.attachment_point = AttachmentPoint::from(a as i16);
@@ -563,17 +646,20 @@ impl Builder<'_> {
     /// lines the export kept.
     fn hatch(&self, shape: &Value) -> Option<EntityType> {
         let Geom::Polygon(rings) = &self.feat.geom else { return None };
+        let (k, gamma) = self.local();
         let mut h = match shape["lijnen"].as_array() {
             Some(lines) if shape["massief"] != true => {
                 let mut pattern = HatchPattern::new(shape["patroon"].as_str().unwrap_or("OPEN_INFRA"));
+                let (sin, cos) = gamma.sin_cos();
                 for l in lines {
-                    let pair = |v: &Value| Vector2::new(v[0].as_f64().unwrap_or(0.0) * self.f, v[1].as_f64().unwrap_or(0.0) * self.f);
+                    let o = &l["verschuiving"];
+                    let (ox, oy) = (o[0].as_f64().unwrap_or(0.0) * self.f * k, o[1].as_f64().unwrap_or(0.0) * self.f * k);
                     let base = self.shape_at(&l["basis"]).map(|b| Vector2::new(b.x, b.y)).unwrap_or(Vector2::new(0.0, 0.0));
                     pattern.add_line(HatchPatternLine {
-                        angle: Self::rad(&l["hoek"]).unwrap_or(0.0),
+                        angle: Self::rad(&l["hoek"]).unwrap_or(0.0) + gamma,
                         base_point: base,
-                        offset: pair(&l["verschuiving"]),
-                        dash_lengths: l["streepjes"].as_array().map(|d| d.iter().filter_map(Value::as_f64).map(|d| d * self.f).collect()).unwrap_or_default(),
+                        offset: Vector2::new(ox * cos - oy * sin, ox * sin + oy * cos),
+                        dash_lengths: l["streepjes"].as_array().map(|d| d.iter().filter_map(Value::as_f64).map(|d| d * self.f * k).collect()).unwrap_or_default(),
                     });
                 }
                 let mut h = Hatch::with_pattern(pattern);
@@ -581,7 +667,7 @@ impl Builder<'_> {
                     h.pattern_type = kind;
                 }
                 h.pattern_scale = shape["schaal"].as_f64().unwrap_or(1.0);
-                h.pattern_angle = Self::rad(&shape["hoek"]).unwrap_or(0.0);
+                h.pattern_angle = Self::rad(&shape["hoek"]).unwrap_or(0.0) + gamma;
                 h
             }
             _ => Hatch::solid(),
@@ -602,26 +688,34 @@ impl Builder<'_> {
         Some(EntityType::Hatch(Box::new(h)))
     }
 
-    /// Layer, own colour, linetype and lineweight, and the object data.
-    /// `keep_block` keeps the block name of a symbol drawn without it.
+    /// Layer, own colour, linetype and lineweight, and the object data:
+    /// every field the export did not make, and the object data it kept
+    /// apart. `keep_block` keeps the block name of a symbol drawn without it.
     fn style(&self, e: &mut EntityType, fallback_layer: &str, keep_block: bool) {
         let kind = self.prop("cad_type").unwrap_or("");
+        let layer = self.prop("laag").unwrap_or("");
+        let x = &self.extra;
         let c = e.common_mut();
-        c.layer = self.prop("laag").filter(|l| !l.trim().is_empty()).unwrap_or(fallback_layer).to_string();
-        c.color = self.prop("cad_kleur").and_then(geoexport::color_from_text).unwrap_or(Color::ByLayer);
-        if let Some(lt) = self.prop("cad_lijntype").filter(|l| !l.is_empty()) {
+        c.layer = Some(layer).filter(|l| !l.trim().is_empty()).unwrap_or(fallback_layer).to_string();
+        c.color = x["kleur"].as_str().and_then(geoexport::color_from_text).unwrap_or(Color::ByLayer);
+        if let Some(lt) = x["lijntype"].as_str().filter(|l| !l.is_empty()) {
             c.linetype = lt.to_string();
         }
-        c.line_weight = match self.prop("cad_lijndikte") {
-            Some("dublok") => LineWeight::ByBlock,
-            Some(v) => v.parse().map(LineWeight::Value).unwrap_or(LineWeight::ByLayer),
-            None => LineWeight::ByLayer,
+        c.line_weight = match &x["lijndikte"] {
+            Value::String(s) if s == "dublok" => LineWeight::ByBlock,
+            Value::String(s) if s == "standaard" => LineWeight::Default,
+            v => v.as_i64().map(|v| LineWeight::Value(v as i16)).unwrap_or(LineWeight::ByLayer),
         };
-        if let Some(s) = self.number("cad_lijntypeschaal").filter(|s| *s > 0.0) {
+        if let Some(s) = x["lijntypeschaal"].as_f64().filter(|s| *s > 0.0) {
             c.linetype_scale = s;
         }
         let kind_for_fields = if kind == "symbool" && keep_block { "" } else { kind };
-        let data = crate::bridge::object_data(self.feat.props.iter().filter(|(k, _)| !is_own_field(k, kind_for_fields)).map(|(k, v)| (k.as_str(), v.clone())));
+        let mut pairs: Vec<(String, String)> =
+            self.feat.props.iter().filter(|(k, _)| !geoexport::generated_field(k, kind_for_fields, layer, self.version)).map(|(k, v)| (k.clone(), v.clone())).collect();
+        if let Some(apart) = x["attributen"].as_object() {
+            pairs.extend(apart.iter().filter_map(|(k, v)| Some((k.clone(), value_text(v)?))));
+        }
+        let data = crate::bridge::object_data(pairs.iter().map(|(k, v)| (k.as_str(), v.clone())));
         // An empty record makes the DWG unreadable (#153).
         if !data.is_empty() {
             c.extended_data.add_record(data);
@@ -655,14 +749,135 @@ fn ring(g: &Geom) -> Option<&[P3]> {
     }
 }
 
-/// The circle through three points: centre and radius.
+/// The circle through three points: centre and radius. Worked out around
+/// the first point: squared absolute coordinates (RD, in millimetres)
+/// would lose the digits a small arc needs.
 fn circumcircle(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<([f64; 2], f64)> {
-    let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
-    if d.abs() < 1e-12 {
+    let (b, c) = ([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
+    let d = 2.0 * (b[0] * c[1] - b[1] * c[0]);
+    if d == 0.0 || !d.is_finite() {
         return None;
     }
-    let sq = |p: [f64; 2]| p[0] * p[0] + p[1] * p[1];
-    let x = (sq(a) * (b[1] - c[1]) + sq(b) * (c[1] - a[1]) + sq(c) * (a[1] - b[1])) / d;
-    let y = (sq(a) * (c[0] - b[0]) + sq(b) * (a[0] - c[0]) + sq(c) * (b[0] - a[0])) / d;
-    Some(([x, y], (a[0] - x).hypot(a[1] - y)))
+    let (sb, sc) = (b[0] * b[0] + b[1] * b[1], c[0] * c[0] + c[1] * c[1]);
+    let x = (c[1] * sb - b[1] * sc) / d;
+    let y = (b[0] * sc - c[0] * sb) / d;
+    let r = x.hypot(y);
+    // Three points on a line: no circle, or one far too large to be the arc.
+    if !r.is_finite() || r > 1e6 * b[0].hypot(b[1]).max(c[0].hypot(c[1])) {
+        return None;
+    }
+    Some(([a[0] + x, a[1] + y], r))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 10 mm arc at absolute RD coordinates fits to its own radius.
+    #[test]
+    fn small_arc_at_absolute_coordinates_keeps_its_radius() {
+        let (cx, cy, r) = (155000.0, 463000.0, 0.01);
+        let at = |a: f64| [cx + r * a.cos(), cy + r * a.sin()];
+        let (c, fitted) = circumcircle(at(0.25), at(1.125), at(2.0)).unwrap();
+        assert!((fitted - r).abs() < 1e-9, "{fitted}");
+        assert!((c[0] - cx).abs() < 1e-9 && (c[1] - cy).abs() < 1e-9, "{c:?}");
+        assert!(circumcircle([0.0, 0.0], [1.0, 1.0], [2.0, 2.0]).is_none());
+    }
+
+    fn feature(geom: Geom, props: &[(&str, &str)]) -> GeoFeature {
+        GeoFeature { geom, props: props.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
+    }
+
+    /// Object data named like a field the export makes (or like the
+    /// prefix of its own fields) comes back as object data.
+    #[test]
+    fn object_data_is_everything_the_export_did_not_make() {
+        let site = Site { crs: "EPSG:28992".into(), ..Site::default() };
+        let extra = serde_json::json!({"kleur": "1", "attributen": {"laag": "eigen waarde", "cad_kleur": "rood"}}).to_string();
+        let x = Export {
+            version: 1,
+            features: vec![feature(Geom::Point([1.0, 2.0, 0.0]), &[("laag", "MIJN-LAAG"), ("cad_type", "punt"), ("cad_handle", "1F"), ("cad_inspectie", "2026"), (geoexport::CAD_EXTRA, extra.as_str())])],
+            ..Export::default()
+        };
+        let r = entities(&x, &site, 1.0, "GIS", 1.0, &mut |_: &str| false).unwrap();
+        let e = &r.entities[0];
+        assert_eq!(e.common().layer, "MIJN-LAAG");
+        assert_eq!(e.common().color, Color::Index(1));
+        let data = crate::library::infra::host::data(e);
+        assert_eq!(
+            data,
+            BTreeMap::from([("cad_inspectie".to_string(), "2026".to_string()), ("laag".to_string(), "eigen waarde".to_string()), ("cad_kleur".to_string(), "rood".to_string())])
+        );
+    }
+
+    /// An export from before the marker made only its own few fields: a
+    /// `cad_kleur` or `teksthoogte` of the object data stays object data.
+    #[test]
+    fn legacy_export_strips_only_the_fields_it_made() {
+        let site = Site { crs: "EPSG:28992".into(), ..Site::default() };
+        let x = Export {
+            version: 0,
+            features: vec![feature(Geom::Point([1.0, 2.0, 0.0]), &[("laag", "MIJN-LAAG"), ("cad_type", "tekst"), ("cad_handle", "1F"), ("tekst", "A"), ("cad_kleur", "rood"), ("teksthoogte", "9"), ("nlcs_object", "X")])],
+            ..Export::default()
+        };
+        let r = entities(&x, &site, 1.0, "GIS", 1.0, &mut |_: &str| false).unwrap();
+        let EntityType::Text(t) = &r.entities[0] else { panic!("{:?}", r.entities[0]) };
+        assert_eq!((t.value.as_str(), t.height), ("A", 1.0), "the height of the object data is no text height");
+        assert_eq!(t.common.color, Color::ByLayer);
+        let data = crate::library::infra::host::data(&r.entities[0]);
+        let keys: Vec<&str> = data.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["cad_kleur", "nlcs_object", "teksthoogte"], "not an NLCS layer: its nlcs_ field is object data");
+    }
+
+    /// A polyline's widths come back, also on a straight one.
+    #[test]
+    fn polyline_widths_come_back_in_drawing_units() {
+        let site = Site { crs: "EPSG:28992".into(), absolute: true, ..Site::default() };
+        let extra = serde_json::json!({"vorm": {"punten": [[0.0, 0.0, 0.0, 0.5, 0.25], [10.0, 0.0, 0.0]], "hoogte": 0.0, "gesloten": false, "breedte": 0.2}}).to_string();
+        let x = Export {
+            version: 1,
+            features: vec![feature(Geom::Line(vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]]), &[("laag", "L"), ("cad_type", "polylijn"), ("cad_handle", "2"), (geoexport::CAD_EXTRA, extra.as_str())])],
+            ..Export::default()
+        };
+        let r = entities(&x, &site, 1000.0, "GIS", 1.0, &mut |_: &str| false).unwrap();
+        let EntityType::LwPolyline(p) = &r.entities[0] else { panic!("{:?}", r.entities[0]) };
+        assert_eq!((p.vertices[0].start_width, p.vertices[0].end_width), (500.0, 250.0));
+        assert_eq!((p.vertices[1].start_width, p.vertices[1].end_width), (0.0, 0.0));
+        assert_eq!(p.constant_width, 200.0);
+        assert_eq!(r.approximated, 0);
+    }
+
+    /// Put back in another CRS, an arc goes through the transformed ends of
+    /// its geometry, so the line it meets still meets it; the exact radius
+    /// of the export's CRS would not.
+    #[test]
+    fn arc_in_another_crs_meets_its_neighbour() {
+        let rd = Site { crs: "EPSG:28992".into(), absolute: true, ..Site::default() };
+        crate::gis::crs::ensure("EPSG:28992").unwrap();
+        crate::gis::crs::ensure("EPSG:3857").unwrap();
+        let to = Transformer::new("EPSG:28992", "EPSG:3857").unwrap();
+        // A 10 m arc around (155000, 463000) from 0 to 90 degrees, sampled as the export does.
+        let (cx, cy, r) = (155000.0, 463000.0, 10.0);
+        let pts: Vec<P3> = (0..=18).map(|i| {
+            let a = (i as f64 * 5.0).to_radians();
+            let q = to.apply([cx + r * a.cos(), cy + r * a.sin()]).unwrap();
+            [q[0], q[1], 0.0]
+        }).collect();
+        let extra = serde_json::json!({"vorm": {"middelpunt": [cx, cy, 0.0], "straal": r, "start": 0.0, "eind": 90.0}}).to_string();
+        let x = Export {
+            version: 1,
+            shape_crs: Some("EPSG:28992".into()),
+            features: vec![feature(Geom::Line(pts.clone()), &[("laag", "L"), ("cad_type", "boog"), ("cad_handle", "3"), (geoexport::CAD_EXTRA, extra.as_str())])],
+            ..Export::default()
+        };
+        let mercator = Site { crs: "EPSG:3857".into(), ..rd };
+        let rebuilt = entities(&x, &mercator, 1.0, "GIS", 1.0, &mut |_: &str| false).unwrap();
+        let EntityType::Arc(a) = &rebuilt.entities[0] else { panic!("{:?}", rebuilt.entities[0]) };
+        let end = |angle: f64| [a.center.x + a.radius * angle.cos(), a.center.y + a.radius * angle.sin()];
+        let (s, e) = (end(a.start_angle), end(a.end_angle));
+        assert!((s[0] - pts[0][0]).hypot(s[1] - pts[0][1]) < 1e-6, "{s:?} {:?}", pts[0]);
+        assert!((e[0] - pts[18][0]).hypot(e[1] - pts[18][1]) < 1e-6, "{e:?} {:?}", pts[18]);
+        assert!(a.radius > 15.0, "Web Mercator is larger here: {}", a.radius);
+        assert_eq!(rebuilt.approximated, 1);
+    }
 }

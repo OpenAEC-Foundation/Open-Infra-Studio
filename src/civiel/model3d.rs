@@ -1292,7 +1292,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             if bron.is_none() {
                 bron = Some(super::hoogtebron(&ctx)?);
             }
-            let feat = Feature { lines: o.surfaces.iter().flat_map(|(_, r)| r.iter().map(|ring| (ring.iter().map(|p| [p[0], p[1]]).collect(), true))).collect(), points: Vec::new(), props: props.clone() };
+            let feat = Feature { lines: o.surfaces.iter().flat_map(|(_, r)| r.iter().map(|ring| (ring.iter().map(|p| [p[0], p[1]]).collect(), true))).collect(), points: Vec::new(), props: props.clone(), table: None };
             let colour = rgb(natural_colour(collection, &props));
             let ident = |p: XY| Some(p);
             let rings: Vec<(Vec<XY>, bool)> = feat.lines.iter().map(|(r, c)| (r.iter().filter_map(|p| to(*p)).collect(), *c)).collect();

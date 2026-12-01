@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ocs_plugin_api::host::codec::entities::{Arc as CadArc, Circle, Insert, LwPolyline, MText, Text, TextHorizontalAlignment, TextVerticalAlignment};
-use ocs_plugin_api::host::codec::tables::Layer;
+use ocs_plugin_api::host::codec::entities::{Arc as CadArc, Circle, Insert, LwPolyline, MText, Point, Text, TextHorizontalAlignment, TextVerticalAlignment};
+use ocs_plugin_api::host::codec::tables::{Layer, LineType, LineTypeElement};
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Line, LineWeight, Vector2, Vector3};
 use open_infra::{bestand, bridge, geoexport, gis::site::Site, library::infra::host::data};
 
@@ -96,25 +96,38 @@ fn temp(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("oi-roundtrip-{}-{nonce}-{name}", std::process::id()))
 }
 
-/// Export the drawing to `ext` and import it back through the real file import.
-fn round_trip(ext: &str, edit: impl FnOnce(&Path)) -> (Arc<Drawing>, String) {
+/// Export `doc` to a file `ext` as the export command does.
+fn export(doc: &CadDocument, ext: &str) -> PathBuf {
     let s = site();
-    let doc = drawing();
-    let feats = geoexport::features(&doc, &s, 1.0, &geoexport::Options::default());
-    let layers = geoexport::layer_styles(&doc, &feats);
+    let feats = geoexport::features(doc, &s, 1.0, &geoexport::Options { round_trip: true, ..Default::default() });
+    let styles = geoexport::styles(doc, &feats, 1.0);
     let path = temp(&format!("export.{ext}"));
     if ext == "gpkg" {
-        geoexport::geopackage(&feats, &s, &path, &layers).unwrap();
+        geoexport::geopackage(&feats, &s, &path, &styles).unwrap();
     } else {
-        std::fs::write(&path, geoexport::geojson(&feats, &s, &layers).unwrap()).unwrap();
+        std::fs::write(&path, geoexport::geojson(&feats, &s, &styles).unwrap()).unwrap();
     }
+    path
+}
+
+/// Import `path` into `drawing` (tab `tab_id`) through the real file import.
+fn import(path: &Path, drawing: &Arc<Drawing>, tab_id: u64) -> String {
+    let s = site();
+    let target = bridge::Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None };
+    let message = bridge::with_command_context(target, Some(s.clone()), None, || bestand::import_path(&s, path, None, &|_| {})).unwrap();
+    assert!(drawing.unexpected.lock().unwrap().is_empty(), "{:?}", drawing.unexpected.lock().unwrap());
+    assert!(drawing.outside_group.lock().unwrap().is_empty(), "outside the undo step: {:?}", drawing.outside_group.lock().unwrap());
+    message
+}
+
+/// Export the drawing to `ext` and import it back through the real file import.
+fn round_trip(ext: &str, edit: impl FnOnce(&Path)) -> (Arc<Drawing>, String) {
+    let path = export(&drawing(), ext);
     edit(&path);
     let drawing = Arc::new(Drawing::default());
     drawing.blocks.lock().unwrap().push("OI_SYMBOOL_BOOM".into());
-    let target = bridge::Target { sender: drawing.clone(), tab_id: 191000 + ext.len() as u64, unit_factor: 1.0, doc_path: None };
-    let message = bridge::with_command_context(target, Some(s.clone()), None, || bestand::import_path(&s, &path, None, &|_| {})).unwrap();
+    let message = import(&path, &drawing, 191000 + ext.len() as u64);
     let _ = std::fs::remove_file(&path);
-    assert!(drawing.unexpected.lock().unwrap().is_empty(), "{:?}", drawing.unexpected.lock().unwrap());
     (drawing, message)
 }
 
@@ -199,7 +212,7 @@ fn own_geojson_export_comes_back_as_the_drawing() {
     assert_restored(&drawing, &message, 3e-3);
 }
 
-/// An export from before the marker and the `cad_vorm`, `teksthoogte` and
+/// An export from before the marker and the `cad_extra`, `teksthoogte` and
 /// `teksthoek` fields: recognised by its fields, shapes from the geometry.
 #[test]
 fn geopackage_export_from_before_the_marker_is_recognised() {
@@ -208,7 +221,7 @@ fn geopackage_export_from_before_the_marker_is_recognised() {
         db.execute_batch("DROP TABLE gpkg_metadata_reference; DROP TABLE gpkg_metadata; DELETE FROM gpkg_extensions;").unwrap();
         for table in ["punten", "lijnen", "vlakken"] {
             let cols: Vec<String> = db.prepare(&format!("SELECT * FROM {table} LIMIT 0")).unwrap().column_names().into_iter().map(str::to_string).collect();
-            for c in cols.iter().filter(|c| matches!(c.as_str(), "cad_vorm" | "teksthoogte" | "teksthoek" | "cad_kleur" | "cad_lijntype")) {
+            for c in cols.iter().filter(|c| matches!(c.as_str(), "cad_extra" | "teksthoogte" | "teksthoek")) {
                 db.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {c}")).unwrap();
             }
         }
@@ -239,7 +252,7 @@ fn geojson_export_from_before_the_marker_is_recognised() {
         v.as_object_mut().unwrap().remove("openinfra");
         for f in v["features"].as_array_mut().unwrap() {
             let p = f["properties"].as_object_mut().unwrap();
-            for k in ["cad_vorm", "teksthoogte", "teksthoek", "cad_kleur", "cad_lijntype"] {
+            for k in ["cad_extra", "teksthoogte", "teksthoek"] {
                 p.remove(k);
             }
         }
@@ -276,4 +289,137 @@ fn foreign_geopackage_imports_all_its_tables() {
 
 fn data_has_table(e: &EntityType) -> bool {
     data(e).keys().any(|k| k.starts_with("__"))
+}
+
+/// The layer `name` of `doc`, made when it lacks it.
+fn layer<'a>(doc: &'a mut CadDocument, name: &str) -> &'a mut Layer {
+    if doc.layers.get(name).is_none() {
+        let _ = doc.layers.add(Layer::new(name));
+    }
+    doc.layers.get_mut(name).unwrap()
+}
+
+/// Object data named like a field the export makes, or with its `cad_`
+/// prefix, comes back as it was, next to the element's own colour (#194).
+#[test]
+fn object_data_named_like_export_fields_comes_back() {
+    let mut doc = CadDocument::new();
+    let mut p = on(EntityType::Point(Point::at(Vector3::new(1.0, 2.0, 0.0))), EIGEN, &[("cad_inspectie", "2026"), ("cad_kleur", "rood"), ("laag", "eigen waarde")]);
+    p.common_mut().color = Color::Index(3);
+    doc.add_entity(p).unwrap();
+    for ext in ["gpkg", "geojson"] {
+        let path = export(&doc, ext);
+        let drawing = Arc::new(Drawing::default());
+        import(&path, &drawing, 194_100 + ext.len() as u64);
+        let _ = std::fs::remove_file(&path);
+        let all = drawing.entities.lock().unwrap().clone();
+        assert_eq!(all.len(), 1, "{ext}");
+        assert_eq!((all[0].common().layer.as_str(), all[0].common().color), (EIGEN, Color::Index(3)), "{ext}");
+        let expected = BTreeMap::from([
+            ("cad_inspectie".to_string(), "2026".to_string()),
+            ("cad_kleur".to_string(), "rood".to_string()),
+            ("laag".to_string(), "eigen waarde".to_string()),
+        ]);
+        assert_eq!(data(&all[0]), expected, "{ext}");
+    }
+}
+
+/// A drawing that already has layer 0 (white) and a layer in another
+/// linetype keeps those layers as they are; the restored elements look as
+/// exported by carrying that style themselves (#194).
+#[test]
+fn existing_layers_keep_their_style_and_restored_elements_look_as_exported() {
+    let mut source = CadDocument::new();
+    layer(&mut source, "0").color = Color::Index(1);
+    let own = layer(&mut source, EIGEN);
+    own.color = Color::Index(5);
+    own.line_type = "DASHED".into();
+    source.add_entity(on(EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 0.0))), "0", &[])).unwrap();
+    source.add_entity(on(EntityType::Line(Line::from_points(Vector3::new(0.0, 5.0, 0.0), Vector3::new(10.0, 5.0, 0.0))), EIGEN, &[])).unwrap();
+    let mut green = on(EntityType::Line(Line::from_points(Vector3::new(0.0, 9.0, 0.0), Vector3::new(10.0, 9.0, 0.0))), EIGEN, &[]);
+    green.common_mut().color = Color::Index(3);
+    source.add_entity(green).unwrap();
+    let path = export(&source, "gpkg");
+
+    let mut target = CadDocument::new();
+    layer(&mut target, "0").color = Color::Index(7);
+    let theirs = layer(&mut target, EIGEN);
+    theirs.color = Color::Index(5);
+    theirs.line_type = "Continuous".into();
+    let drawing = Arc::new(Drawing::with_tables(194_200, target));
+    let message = import(&path, &drawing, 194_200);
+    let _ = std::fs::remove_file(&path);
+
+    let configs = drawing.layer_configs.lock().unwrap().clone();
+    assert!(configs.iter().all(|c| c.name != "0" && c.name != EIGEN), "existing layers are not made again: {configs:#?}");
+    let all = drawing.entities.lock().unwrap().clone();
+    let on_y = |y: f64| find(&all, |e| matches!(e, EntityType::Line(l) if close(l.start.y, y, 1e-6))).common().clone();
+    let zero = on_y(0.0);
+    assert_eq!(zero.color, Color::Index(1), "red as exported, the layer stays white: {message}");
+    assert!(zero.linetype.is_empty() || zero.linetype.eq_ignore_ascii_case("ByLayer"), "{zero:?}");
+    let by_layer = on_y(5.0);
+    assert_eq!((by_layer.color, by_layer.linetype.as_str()), (Color::ByLayer, "DASHED"), "the same colour stays ByLayer");
+    let green = on_y(9.0);
+    assert_eq!((green.color, green.linetype.as_str()), (Color::Index(3), "DASHED"), "an own colour stays");
+    assert!(message.contains(EIGEN) && message.contains("0 "), "the message names the layers: {message}");
+}
+
+/// Linetypes a layer or an element uses come with the export and are
+/// defined before they are used (#194).
+#[test]
+fn custom_linetypes_come_back_with_their_pattern() {
+    let mut doc = CadDocument::new();
+    let mut dash = LineType::new("PROJECT_DASH_7");
+    dash.add_element(LineTypeElement::dash(2.0));
+    dash.add_element(LineTypeElement::space(1.0));
+    let _ = doc.line_types.add(dash);
+    let mut dot = LineType::new("PROJECT_DOT_3");
+    dot.add_element(LineTypeElement::dash(0.5));
+    dot.add_element(LineTypeElement::space(0.25));
+    dot.add_element(LineTypeElement::dot());
+    dot.add_element(LineTypeElement::space(0.25));
+    let _ = doc.line_types.add(dot);
+    layer(&mut doc, "MIJN-STREEP").line_type = "PROJECT_DASH_7".into();
+    doc.add_entity(on(EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 0.0))), "MIJN-STREEP", &[])).unwrap();
+    let mut dotted = on(EntityType::Line(Line::from_points(Vector3::new(0.0, 5.0, 0.0), Vector3::new(10.0, 5.0, 0.0))), EIGEN, &[]);
+    dotted.common_mut().linetype = "PROJECT_DOT_3".into();
+    doc.add_entity(dotted).unwrap();
+    for ext in ["gpkg", "geojson"] {
+        let path = export(&doc, ext);
+        let drawing = Arc::new(Drawing::default());
+        import(&path, &drawing, 194_250 + ext.len() as u64);
+        let _ = std::fs::remove_file(&path);
+        let linetypes = drawing.linetypes.lock().unwrap().clone();
+        assert_eq!(linetypes, vec![("PROJECT_DASH_7".to_string(), vec![2.0, -1.0]), ("PROJECT_DOT_3".to_string(), vec![0.5, -0.25, 0.0, -0.25])], "{ext}");
+        let configs = drawing.layer_configs.lock().unwrap().clone();
+        assert_eq!(configs.iter().find(|c| c.name == "MIJN-STREEP").unwrap().linetype.as_deref(), Some("PROJECT_DASH_7"), "{ext}");
+        let all = drawing.entities.lock().unwrap().clone();
+        assert!(all.iter().any(|e| e.common().linetype == "PROJECT_DOT_3"), "{ext}");
+    }
+}
+
+/// A survey symbol the drawing lacks is made inside the restore's undo
+/// step, and made again when an undo took it away (#194).
+#[test]
+fn missing_survey_symbol_is_made_inside_the_restore_and_again_after_undo() {
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Insert(Insert::new("OI_SYMBOOL_BOOM", Vector3::new(1.0, 1.0, 0.0))), DUIKER, &[("soort", "eik")])).unwrap();
+    let path = export(&doc, "gpkg");
+    let drawing = Arc::new(Drawing::default());
+    let check = |drawing: &Drawing| {
+        assert_eq!(drawing.blocks.lock().unwrap().clone(), ["OI_SYMBOOL_BOOM"]);
+        assert_eq!(drawing.undo.lock().unwrap().len(), 1, "one undo step");
+        let all = drawing.entities.lock().unwrap().clone();
+        assert_eq!(all.len(), 1, "the block's own elements went into it: {all:#?}");
+        assert!(matches!(&all[0], EntityType::Insert(i) if i.block_name == "OI_SYMBOOL_BOOM"));
+    };
+    import(&path, &drawing, 194_300);
+    check(drawing.as_ref());
+    // Undo takes the step away, block and all; a second restore makes it again.
+    drawing.blocks.lock().unwrap().clear();
+    drawing.entities.lock().unwrap().clear();
+    drawing.undo.lock().unwrap().clear();
+    import(&path, &drawing, 194_300);
+    let _ = std::fs::remove_file(&path);
+    check(drawing.as_ref());
 }

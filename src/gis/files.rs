@@ -50,7 +50,7 @@ impl FileData {
 
     /// Attribute names, in first-seen order.
     pub fn fields(&self) -> Vec<String> {
-        vector::property_names(&self.features).into_iter().filter(|k| !k.starts_with("__imro_") && k != GPKG_TABLE).collect()
+        vector::property_names(&self.features).into_iter().filter(|k| !k.starts_with("__imro_")).collect()
     }
 }
 
@@ -407,8 +407,8 @@ pub fn sql_name(s: &str) -> String {
 
 /// The feature tables of a GeoPackage: `layer`, or all of them (in the CRS
 /// of the first; a table in another CRS is left out with a warning). Each
-/// feature of a file with several tables carries its table as
-/// [`GPKG_TABLE`].
+/// feature of a file with several tables carries its table
+/// ([`Feature::table`]).
 pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
     use rusqlite::{types::ValueRef, Connection, OpenFlags};
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
@@ -471,17 +471,13 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
                 f.props.insert(n.clone(), val);
             }
             if chosen.len() > 1 {
-                f.props.insert(GPKG_TABLE.into(), Value::String(table.clone()));
+                f.table = Some(table.clone());
             }
             features.push(f);
         }
     }
     Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped })
 }
-
-/// The table a feature came from, when a GeoPackage is read with all its
-/// tables. Hidden: not an attribute of the object.
-pub const GPKG_TABLE: &str = "__gpkg_table";
 
 // ── KML / KMZ / GPX ─────────────────────────────────────────────────────────
 
@@ -1386,7 +1382,7 @@ mod tests {
         // All layers by default: the healthy one is read, the broken row reported.
         let data = read(&path, None).unwrap();
         assert_eq!(data.features.len(), 1);
-        assert_eq!(data.features[0].props[GPKG_TABLE], "b_good");
+        assert_eq!(data.features[0].table.as_deref(), Some("b_good"));
         assert_eq!((data.skipped, data.warnings.len()), (1, 1));
         assert!(read(&path, Some("a_mix")).unwrap().features.is_empty());
         assert_eq!(data.layers, vec!["a_mix", "b_good"]);
@@ -1402,7 +1398,7 @@ mod tests {
         drop(db);
         let data = read(&path, None).unwrap();
         assert_eq!(data.crs.as_deref(), Some("EPSG:2056"));
-        assert!(data.features.iter().all(|f| f.props[GPKG_TABLE] == "a_mix"));
+        assert!(data.features.iter().all(|f| f.table.as_deref() == Some("a_mix")));
         assert_eq!((data.skipped, data.warnings.len()), (0, 1));
         assert!(data.warnings[0].contains("b_good") && data.warnings[0].contains("EPSG:4326"));
         assert_eq!(read(&path, Some("b_good")).unwrap().crs.as_deref(), Some("EPSG:4326"));
