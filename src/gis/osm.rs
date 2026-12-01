@@ -224,21 +224,8 @@ fn host(url: &str) -> &str {
     url.split('/').nth(2).unwrap_or(url)
 }
 
-/// Days since 1970-01-01 of an ISO date (`2026-11-30T21:36:21Z`).
-fn epoch_days(stamp: &str) -> Option<i64> {
-    let mut it = stamp.get(..10)?.split('-').map(|p| p.parse::<i64>().ok());
-    let (y, m, d) = (it.next()??, it.next()??, it.next()??);
-    // Howard Hinnant's days_from_civil.
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
-}
-
 /// Judge one server's answer: the JSON, or why it is not usable.
-fn judge(answer: Result<http::Answer, http::Transport>, today: i64) -> Result<Value, Failure> {
+fn judge(answer: Result<http::Answer, http::Transport>, now: chrono::DateTime<chrono::Utc>) -> Result<Value, Failure> {
     let a = answer.map_err(|t| match t {
         http::Transport::Timeout => Failure::Timeout,
         http::Transport::HostNotFound => Failure::Dns,
@@ -251,9 +238,15 @@ fn judge(answer: Result<http::Answer, http::Transport>, today: i64) -> Result<Va
     if let Some(remark) = json["remark"].as_str().filter(|r| r.contains("error") || r.contains("timed out")) {
         return Err(Failure::Remark(remark.trim().to_string()));
     }
+    // No elements array is no answer; an empty one is.
+    if !json["elements"].is_array() {
+        return Err(Failure::Invalid);
+    }
     let stamp = json["osm3s"]["timestamp_osm_base"].as_str().unwrap_or("");
-    if epoch_days(stamp).is_some_and(|d| today - d > STALE_DAYS) {
-        return Err(Failure::Stale(stamp[..10].to_string()));
+    if let Ok(t) = chrono::DateTime::parse_from_rfc3339(stamp) {
+        if now.signed_duration_since(t) > chrono::Duration::days(STALE_DAYS) {
+            return Err(Failure::Stale(t.format("%Y-%m-%d").to_string()));
+        }
     }
     Ok(json)
 }
@@ -312,9 +305,10 @@ impl Fetched {
     }
 }
 
-/// Fetch the chosen themes: from the vector tiles where they have them, the
-/// rest (and everything, if the tiles fail) from Overpass.
-pub fn fetch(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> Result<Fetched, String> {
+/// Fetch the chosen themes: from the vector tiles where they have them whole,
+/// the rest (and everything, if the tiles fail) from Overpass. `whole`: the
+/// import is not clipped to the site, so features must be complete.
+pub fn fetch(site: &Site, themes: &[&Theme], whole: bool, progress: &dyn Fn(String)) -> Result<Fetched, String> {
     let lang = crate::lang::current();
     let mut out = Fetched { per_theme: themes.iter().map(|_| Vec::new()).collect(), from_tiles: false, from_overpass: false };
     let (tiled, mut rest): (Vec<usize>, Vec<usize>) = (0..themes.len()).partition(|&i| super::openfreemap::covers(themes[i].id));
@@ -325,12 +319,24 @@ pub fn fetch(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> Resul
             Lang::En => "Fetching OpenStreetMap via OpenFreeMap…".to_string(),
         });
         let ids: Vec<&str> = tiled.iter().map(|&i| themes[i].id).collect();
-        match super::openfreemap::fetch(site.bbox_lonlat()?, &ids, progress) {
-            Ok(per) => {
-                for (i, f) in tiled.iter().zip(per) {
-                    out.per_theme[*i] = f;
+        match super::openfreemap::fetch(site.bbox_lonlat()?, &ids, whole, progress) {
+            Ok(t) => {
+                for (i, f) in tiled.iter().zip(t.per_theme) {
+                    if t.unsure.contains(&themes[*i].id) {
+                        rest.push(*i);
+                    } else {
+                        out.per_theme[*i] = f;
+                        out.from_tiles = true;
+                    }
                 }
-                out.from_tiles = true;
+                rest.sort_unstable();
+                if !t.unsure.is_empty() {
+                    let names: Vec<&str> = t.unsure.iter().filter_map(|id| themes.iter().find(|th| th.id == *id)).map(|th| crate::lang::tr(th.label, th.label_en)).collect();
+                    progress(match lang {
+                        Lang::Nl => format!("{} niet volledig in de OpenFreeMap-tegels; verder via Overpass…", names.join(", ")),
+                        Lang::En => format!("{} not complete in the OpenFreeMap tiles; continuing via Overpass…", names.join(", ")),
+                    });
+                }
             }
             Err(e) => {
                 progress(match lang {
@@ -365,7 +371,6 @@ fn fetch_overpass(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> 
     let statements: String = themes.iter().map(|t| t.query.replace("{bbox}", &bbox)).collect();
     let query = format!("[out:json][timeout:{QUERY_TIMEOUT_S}];({statements});out geom;");
     let lang = crate::lang::current();
-    let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
     let start = std::time::Instant::now();
     let mut attempts = Attempts::new(SERVERS.len());
     let json = loop {
@@ -385,7 +390,7 @@ fn fetch_overpass(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> 
             Lang::Nl => format!("OpenStreetMap ophalen via {h}… (kan even duren)"),
             Lang::En => format!("Fetching OpenStreetMap via {h}… (may take a while)"),
         });
-        match judge(http::post_form(SERVERS[i], &[("data", &query)], ATTEMPT_TIMEOUT_S), today) {
+        match judge(http::post_form(SERVERS[i], &[("data", &query)], ATTEMPT_TIMEOUT_S), chrono::Utc::now()) {
             Ok(json) => break json,
             Err(f) => attempts.record(i, f, start.elapsed().as_secs()),
         }
@@ -512,10 +517,7 @@ mod tests {
 
     #[test]
     fn answers_are_judged() {
-        let today = epoch_days("2026-11-30").unwrap();
-        assert_eq!(today, 20_787);
-        assert_eq!(epoch_days("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(epoch_days("2000-03-01"), Some(11_017));
+        let today = chrono::DateTime::parse_from_rfc3339("2026-11-30T23:00:00Z").unwrap().with_timezone(&chrono::Utc);
         let fresh = r#"{"osm3s":{"timestamp_osm_base":"2026-11-30T21:36:21Z"},"elements":[]}"#;
         assert!(judge(ok(fresh), today).is_ok());
         let stale = r#"{"osm3s":{"timestamp_osm_base":"2026-05-31T22:37:44Z"},"elements":[]}"#;
@@ -523,6 +525,11 @@ mod tests {
         let remark = r#"{"osm3s":{"timestamp_osm_base":"2026-11-30T21:36:21Z"},"elements":[],"remark":"runtime error: Query timed out in \"query\" at line 1 after 91 seconds."}"#;
         assert!(matches!(judge(ok(remark), today), Err(Failure::Remark(r)) if r.contains("timed out")));
         assert_eq!(judge(ok("<html>"), today).unwrap_err(), Failure::Invalid);
+        // A 200 without an elements array is not an empty result.
+        assert_eq!(judge(ok("{}"), today).unwrap_err(), Failure::Invalid);
+        // Seven days old is still fresh; an impossible date is not judged.
+        assert!(judge(ok(r#"{"osm3s":{"timestamp_osm_base":"2026-11-23T23:00:00Z"},"elements":[]}"#), today).is_ok());
+        assert!(judge(ok(r#"{"osm3s":{"timestamp_osm_base":"2026-11-31T00:00:00Z"},"elements":[]}"#), today).is_ok());
         let busy = Ok(http::Answer { status: 429, retry_after: Some(12), body: Vec::new() });
         assert_eq!(judge(busy, today).unwrap_err(), Failure::Status { code: 429, retry_after: Some(12) });
         assert_eq!(judge(Err(http::Transport::HostNotFound), today).unwrap_err(), Failure::Dns);

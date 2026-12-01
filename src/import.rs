@@ -174,12 +174,14 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
     }
 }
 
-pub fn osm_fetch(site: &Site, theme_ids: &[&str], progress: &dyn Fn(String)) -> Result<osm::Fetched, String> {
+/// Fetch OpenStreetMap features for `theme_ids`; `clip`: they will be
+/// clipped to the site, so they need not be complete beyond it.
+pub fn osm_fetch(site: &Site, theme_ids: &[&str], clip: bool, progress: &dyn Fn(String)) -> Result<osm::Fetched, String> {
     let themes: Vec<&osm::Theme> = osm::THEMES.iter().filter(|t| theme_ids.contains(&t.id)).collect();
     if themes.is_empty() {
         return Err("kies minstens één thema".into());
     }
-    osm::fetch(site, &themes, progress)
+    osm::fetch(site, &themes, !clip, progress)
 }
 
 /// Place OpenStreetMap features fetched for `theme_ids` (same order).
@@ -201,7 +203,7 @@ pub fn osm_place(site: &Site, theme_ids: &[&str], fetched: &osm::Fetched, labels
 
 pub fn osm(site: &Site, theme_ids: &[&str], labels: bool, text_m: f64, clip: bool, progress: &dyn Fn(String)) -> Result<String, String> {
     target()?;
-    let fetched = osm_fetch(site, theme_ids, progress)?;
+    let fetched = osm_fetch(site, theme_ids, clip, progress)?;
     osm_place(site, theme_ids, &fetched, labels, text_m, clip)
 }
 

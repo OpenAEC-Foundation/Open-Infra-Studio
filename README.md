@@ -506,7 +506,7 @@ The GIS workbench page **OpenStreetMap** and `GIS_Q_OSM` import OpenStreetMap th
 | Buildings, roads and paths (with street names), rail, water (with names), structures (bridges, tunnels, culverts), land use, house numbers | [OpenFreeMap](https://openfreemap.org) vector tiles: z14, OpenMapTiles schema, a CDN without a query queue. The build is read from the TileJSON and is at most about a week old. |
 | Cables and pipelines, fences and retaining walls | The Overpass API. These are not in the OpenMapTiles schema. |
 
-If the tiles cannot be fetched, every theme comes from Overpass. Overpass is tried on the main instance (overpass-api.de), then on its two servers by name (z and lz4), then on VK Maps (maps.mail.ru). Retries use exponential backoff and honour `Retry-After`. If every server fails, the error names each server and what went wrong there.
+If the tiles cannot be fetched, every theme comes from Overpass. A theme also comes from Overpass when the tiles cannot give it whole. Tiles cut off everything that reaches beyond them; with **Clip to the import area** on, that cut lies outside the import area and does not matter. With it off, one more ring of tiles is fetched, and a theme with a feature in the import area that still reaches beyond those tiles comes from Overpass, which returns whole ways. In practice, roads usually do; buildings rarely do. The same holds for water when a water area is cut off and its name label was not found in the tiles. Overpass is tried on the main instance (overpass-api.de), then on its two servers by name (z and lz4), then on VK Maps (maps.mail.ru). Retries use exponential backoff and honour `Retry-After`. If every server fails, the error names each server and what went wrong there.
 
 **Precision of the tiles.** A z14 tile has 4096 units per side. One unit is 0.6 m × cos(latitude), which is 0.37 m in the Netherlands. Measured against Overpass around RD 107200, 447600 (south of Utrecht, 3362 buildings, 30 Nov 2026):
 
@@ -520,9 +520,10 @@ If the tiles cannot be fetched, every theme comes from Overpass. Overpass is tri
 
 - Every feature is clipped to its own tile.
 - Buildings and other areas that a tile border cuts are joined again along that border, so all 11 border-crossing buildings in the test area came back as single outlines. The schema has no OSM id per building, so the join uses geometry only. An area that crosses the same border twice keeps a seam there.
-- Line pieces of a road are joined by feature id where they meet on the border.
+- Line pieces of a road are joined by feature id where they meet on the border, in whichever direction each tile stores them.
 - The tiles merge consecutive roads of one class into a single line. The import splits these lines again by street name, using the shared segments of the `transportation_name` layer. This names 92 % of the named road length and gave no wrong names on named roads. An unnamed stretch between two stretches of the same street takes that street's name.
-- Lakes and rivers take the name of the `water_name` label inside them.
+- Lakes and rivers take the name of their `water_name` label, matched by feature id. Labels reach a whole tile beyond their own, so the label of a lake whose label point lies in a neighbouring tile is still found.
+- Only features whose geometry reaches into the import area are kept, not those whose bounding box merely overlaps it.
 - Swimming pools and the sea are left out, as Overpass's `natural=water` leaves them out.
 - Building parts (`building:part`) are in the tiles' building layer and cannot be told apart from buildings.
 

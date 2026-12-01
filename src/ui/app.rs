@@ -216,7 +216,9 @@ struct WfsPage {
     place: Option<Job<String>>,
 }
 
-type OsmFetched = (Vec<&'static str>, crate::gis::osm::Fetched, Vec<(Vec<LonLat>, Color32)>);
+/// What a test fetched: for which themes, site and clip choice (an import
+/// reuses it only for the same three), the features and their preview.
+type OsmFetched = ((Vec<&'static str>, Site, bool), crate::gis::osm::Fetched, Vec<(Vec<LonLat>, Color32)>);
 
 struct OsmPage {
     on: Vec<bool>,
@@ -2270,26 +2272,27 @@ impl App {
         let busy = self.osm.fetch.is_some() || self.osm.run.is_some();
         button_bar(ui, |ui| {
             if ui.add_enabled(!ids.is_empty() && !busy, primary_button(tr("OK en importeren", "OK and import"))).clicked() {
-                let cached = self.osm.fetched.take().filter(|f| f.0 == ids).map(|f| f.1);
+                let key = (ids.clone(), site.clone(), self.osm.clip);
+                let cached = self.osm.fetched.take().filter(|f| f.0 == key).map(|f| f.1);
                 let (s, ids2, labels, h, clip) = (site.clone(), ids.clone(), self.osm.labels, self.osm.text_m, self.osm.clip);
                 self.osm.run = Some(Job::spawn("OpenStreetMap…", move |p| {
                     let fetched = match cached {
                         Some(c) => c,
-                        None => import::osm_fetch(&s, &ids2, p)?,
+                        None => import::osm_fetch(&s, &ids2, clip, p)?,
                     };
                     import::osm_place(&s, &ids2, &fetched, labels, h, clip)
                 }));
             }
             if ui.add_enabled(!ids.is_empty() && !busy, egui::Button::new(tr("Test — ophalen en tonen", "Test — fetch and display"))).clicked() {
-                let (s, ids2) = (site.clone(), ids.clone());
+                let (s, ids2, clip) = (site.clone(), ids.clone(), self.osm.clip);
                 self.osm.fetch = Some(Job::spawn(tr("OpenStreetMap ophalen…", "Fetching OpenStreetMap data…"), move |p| {
-                    let fetched = import::osm_fetch(&s, &ids2, p)?;
+                    let fetched = import::osm_fetch(&s, &ids2, clip, p)?;
                     let mut lines = Vec::new();
                     for (id, feats) in ids2.iter().zip(&fetched.per_theme) {
                         let color = THEMES.iter().find(|t| t.id == *id).map(|t| aci_color(t.aci)).unwrap_or(Color32::GRAY);
                         lines.extend(vector::preview_lines(&s, "EPSG:4326", feats)?.into_iter().map(|l| (l, color)));
                     }
-                    Ok((ids2, fetched, lines))
+                    Ok(((ids2, s, clip), fetched, lines))
                 }));
             }
             job_status(ui, &self.osm.run);
