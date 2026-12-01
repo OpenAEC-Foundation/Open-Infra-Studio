@@ -1,6 +1,8 @@
 //! OpenStreetMap via the Overpass API — worldwide buildings, roads, rail,
 //! water, civil structures, land use, utilities, fences and house numbers.
 
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
 use super::http;
@@ -93,6 +95,7 @@ const MAX_TRIES: usize = 3;
 const MAX_WAIT_S: u64 = 120;
 /// No request starts later than this after the first one.
 const DEADLINE_S: u64 = 480;
+const DEADLINE: Duration = Duration::from_secs(DEADLINE_S);
 /// Data older than this means the server's replication has stopped.
 const STALE_DAYS: i64 = 7;
 // The client outwaits the server's own limit, and a first round in which
@@ -183,11 +186,11 @@ fn may_share_backend(a: &str, b: &str) -> bool {
     a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"))
 }
 
-/// The attempts so far, per server, with the second (counted from the first
+/// The attempts so far, per server, with the moment (counted from the first
 /// request) each one failed.
 struct Attempts<'a> {
     servers: &'a [&'a str],
-    failed: Vec<Vec<(Failure, u64)>>,
+    failed: Vec<Vec<(Failure, Duration)>>,
 }
 
 impl<'a> Attempts<'a> {
@@ -195,25 +198,26 @@ impl<'a> Attempts<'a> {
         Attempts { servers, failed: vec![Vec::new(); servers.len()] }
     }
 
-    /// The second until which a 429 on another name for the same machine
+    /// The moment until which a 429 on another name for the same machine
     /// keeps us away from server `i`.
-    fn rate_limited_until(&self, i: usize) -> u64 {
+    fn rate_limited_until(&self, i: usize) -> Duration {
         (0..self.servers.len())
             .filter(|&j| j != i && may_share_backend(self.servers[i], self.servers[j]))
             .flat_map(|j| self.failed[j].iter().enumerate())
             .filter(|(_, (f, _))| matches!(f, Failure::Status { code: 429, .. }))
-            .map(|(k, (f, at))| at + f.wait(k + 1).unwrap_or(0))
+            .map(|(k, (f, at))| at.saturating_add(Duration::from_secs(f.wait(k + 1).unwrap_or(0))))
             .max()
-            .unwrap_or(0)
+            .unwrap_or(Duration::ZERO)
     }
 
-    /// The next server to try and how long to wait first, given the second
+    /// The next server to try and how long to wait first, given the moment
     /// `now`: every server once, in order, then whichever retryable server is
-    /// ready first, until each has had [`MAX_TRIES`]. No server is ready while
+    /// ready first, until each has had [`MAX_TRIES`]. Of the servers ready
+    /// now, one not yet tried goes before a retry. No server is ready while
     /// another name for its machine is rate limited, and nothing starts after
-    /// [`DEADLINE_S`]: call this again after waiting, right before sending.
-    fn next(&self, now: u64) -> Option<(usize, u64)> {
-        if now > DEADLINE_S {
+    /// [`DEADLINE`]: call this again after waiting, right before sending.
+    fn next(&self, now: Duration) -> Option<(usize, Duration)> {
+        if now > DEADLINE {
             return None;
         }
         self.failed
@@ -221,30 +225,43 @@ impl<'a> Attempts<'a> {
             .enumerate()
             .filter_map(|(i, f)| {
                 let own = match f.last() {
-                    None => 0,
+                    None => Duration::ZERO,
                     Some(_) if f.len() >= MAX_TRIES => return None,
-                    Some((last, at)) => at + last.backoff(f.len())?,
+                    Some((last, at)) => at.saturating_add(Duration::from_secs(last.backoff(f.len())?)),
                 };
                 Some((own.max(self.rate_limited_until(i)), i))
             })
-            .filter(|(ready, _)| *ready <= DEADLINE_S)
-            .min()
+            .filter(|(ready, _)| *ready <= DEADLINE)
+            .min_by_key(|&(ready, i)| (ready.max(now), !self.failed[i].is_empty(), i))
             .map(|(ready, i)| (i, ready.saturating_sub(now)))
     }
 
-    fn record(&mut self, server: usize, failure: Failure, at: u64) {
+    fn record(&mut self, server: usize, failure: Failure, at: Duration) {
         self.failed[server].push((failure, at));
     }
 
-    /// Every server and what went wrong there, for the final error.
+    /// Every server and what went wrong there, or why it was not tried, for
+    /// the final error.
     fn report(&self, lang: Lang) -> String {
         let per_server: Vec<String> = self
             .servers
             .iter()
             .zip(&self.failed)
-            .filter(|(_, f)| !f.is_empty())
-            .map(|(url, f)| {
-                let reasons: Vec<String> = f.iter().map(|(x, _)| x.describe(lang)).collect();
+            .enumerate()
+            .map(|(i, (url, f))| {
+                let reasons: Vec<String> = if f.is_empty() {
+                    // A first attempt only waits for a rate limit set through
+                    // another name; past the deadline nothing starts at all.
+                    let limited = self.rate_limited_until(i) > DEADLINE;
+                    vec![match (limited, lang) {
+                        (true, Lang::Nl) => "niet geprobeerd: te veel verzoeken via een andere naam voor deze server".into(),
+                        (true, Lang::En) => "not tried: too many requests via another name for this server".into(),
+                        (false, Lang::Nl) => format!("niet geprobeerd: tijdslimiet van {DEADLINE_S} s bereikt"),
+                        (false, Lang::En) => format!("not tried: time limit of {DEADLINE_S} s reached"),
+                    }]
+                } else {
+                    f.iter().map(|(x, _)| x.describe(lang)).collect()
+                };
                 format!("{}: {}", host(url), reasons.join(", "))
             })
             .collect();
@@ -259,21 +276,9 @@ fn host(url: &str) -> &str {
     url.split('/').nth(2).unwrap_or(url)
 }
 
-/// Days since 1970-01-01 of an ISO date (`2026-11-30T21:36:21Z`).
-fn epoch_days(stamp: &str) -> Option<i64> {
-    let mut it = stamp.get(..10)?.split('-').map(|p| p.parse::<i64>().ok());
-    let (y, m, d) = (it.next()??, it.next()??, it.next()??);
-    // Howard Hinnant's days_from_civil.
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
-}
-
-/// Judge one server's answer: the JSON, or why it is not usable.
-fn judge(answer: Result<http::Answer, http::Transport>, today: i64) -> Result<Value, Failure> {
+/// Judge one server's answer at the moment `now`: its elements, or why it is
+/// not usable.
+fn judge(answer: Result<http::Answer, http::Transport>, now: chrono::DateTime<chrono::Utc>) -> Result<Vec<Value>, Failure> {
     let a = answer.map_err(|t| match t {
         http::Transport::Timeout => Failure::Timeout,
         http::Transport::HostNotFound => Failure::Dns,
@@ -282,15 +287,20 @@ fn judge(answer: Result<http::Answer, http::Transport>, today: i64) -> Result<Va
     if !(200..300).contains(&a.status) {
         return Err(Failure::Status { code: a.status, retry_after: a.retry_after });
     }
-    let json: Value = serde_json::from_slice(&a.body).map_err(|_| Failure::Invalid)?;
+    let mut json: Value = serde_json::from_slice(&a.body).map_err(|_| Failure::Invalid)?;
     if let Some(remark) = json["remark"].as_str().filter(|r| r.contains("error") || r.contains("timed out")) {
         return Err(Failure::Remark(remark.trim().to_string()));
     }
     let stamp = json["osm3s"]["timestamp_osm_base"].as_str().unwrap_or("");
-    if epoch_days(stamp).is_some_and(|d| today - d > STALE_DAYS) {
-        return Err(Failure::Stale(stamp[..10].to_string()));
+    if chrono::DateTime::parse_from_rfc3339(stamp).is_ok_and(|at| now - at.with_timezone(&chrono::Utc) > chrono::TimeDelta::days(STALE_DAYS)) {
+        return Err(Failure::Stale(stamp.get(..10).unwrap_or(stamp).to_string()));
     }
-    Ok(json)
+    // A 200 without elements (a proxy's or gateway's own message) is no
+    // answer to the query, not an empty area.
+    match json.get_mut("elements").map(Value::take) {
+        Some(Value::Array(elements)) => Ok(elements),
+        _ => Err(Failure::Invalid),
+    }
 }
 
 fn coords(geom: &Value) -> Vec<[f64; 2]> {
@@ -336,22 +346,22 @@ pub fn fetch(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> Resul
     let statements: String = themes.iter().map(|t| t.query.replace("{bbox}", &bbox)).collect();
     let query = format!("[out:json][timeout:{QUERY_TIMEOUT_S}];({statements});out geom;");
     let lang = crate::lang::current();
-    let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     let mut attempts = Attempts::new(SERVERS);
-    let json = loop {
-        let Some((i, wait)) = attempts.next(start.elapsed().as_secs()) else {
+    let elements = loop {
+        let Some((i, wait)) = attempts.next(start.elapsed()) else {
             return Err(attempts.report(lang));
         };
         let h = host(SERVERS[i]);
-        if wait > 0 {
+        if !wait.is_zero() {
+            let wait_s = wait.as_secs_f64().ceil() as u64;
             progress(match (attempts.failed[i].last(), lang) {
-                (Some((f, _)), Lang::Nl) => format!("{h}: {}; opnieuw over {wait} s…", f.describe(lang)),
-                (Some((f, _)), Lang::En) => format!("{h}: {}; retrying in {wait} s…", f.describe(lang)),
-                (None, Lang::Nl) => format!("{h}: te veel verzoeken via een andere naam voor deze server; proberen over {wait} s…"),
-                (None, Lang::En) => format!("{h}: too many requests via another name for this server; trying in {wait} s…"),
+                (Some((f, _)), Lang::Nl) => format!("{h}: {}; opnieuw over {wait_s} s…", f.describe(lang)),
+                (Some((f, _)), Lang::En) => format!("{h}: {}; retrying in {wait_s} s…", f.describe(lang)),
+                (None, Lang::Nl) => format!("{h}: te veel verzoeken via een andere naam voor deze server; proberen over {wait_s} s…"),
+                (None, Lang::En) => format!("{h}: too many requests via another name for this server; trying in {wait_s} s…"),
             });
-            std::thread::sleep(std::time::Duration::from_secs(wait));
+            std::thread::sleep(wait);
             // Choose again: time has passed, and the deadline may be too.
             continue;
         }
@@ -359,13 +369,18 @@ pub fn fetch(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> Resul
             Lang::Nl => format!("OpenStreetMap ophalen via {h}… (kan even duren)"),
             Lang::En => format!("Fetching OpenStreetMap via {h}… (may take a while)"),
         });
-        match judge(http::post_form(SERVERS[i], &[("data", &query)], ATTEMPT_TIMEOUT_S), today) {
-            Ok(json) => break json,
-            Err(f) => attempts.record(i, f, start.elapsed().as_secs()),
+        // The deadline holds for the moment of sending, after the progress
+        // callback; past it, choosing again ends the import.
+        if start.elapsed() > DEADLINE {
+            continue;
+        }
+        match judge(http::post_form(SERVERS[i], &[("data", &query)], ATTEMPT_TIMEOUT_S), chrono::Utc::now()) {
+            Ok(elements) => break elements,
+            Err(f) => attempts.record(i, f, start.elapsed()),
         }
     };
     let mut out: Vec<Vec<Feature>> = themes.iter().map(|_| Vec::new()).collect();
-    for el in json["elements"].as_array().cloned().unwrap_or_default() {
+    for el in elements {
         let empty = serde_json::Map::new();
         let tags = el["tags"].as_object().unwrap_or(&empty);
         let kind = el["type"].as_str().unwrap_or("");
@@ -390,6 +405,10 @@ mod tests {
         Failure::Status { code, retry_after: None }
     }
 
+    fn s(secs: u64) -> Duration {
+        Duration::from_secs(secs)
+    }
+
     /// Servers on separate machines.
     static INDEPENDENT: [&str; 4] = ["https://a.example/api/interpreter", "https://b.example/api/interpreter", "https://c.example/api/interpreter", "https://d.example/api/interpreter"];
 
@@ -401,47 +420,47 @@ mod tests {
     fn every_server_once_in_order_first() {
         let mut a = independent(4);
         for i in 0..4 {
-            assert_eq!(a.next(i as u64), Some((i, 0)));
-            a.record(i, Failure::Dns, i as u64);
+            assert_eq!(a.next(s(i as u64)), Some((i, s(0))));
+            a.record(i, Failure::Dns, s(i as u64));
         }
         // Nothing worth retrying: a missing host stays missing.
-        assert_eq!(a.next(4), None);
+        assert_eq!(a.next(s(4)), None);
     }
 
     #[test]
     fn overload_backs_off_exponentially_and_stops_after_max_tries() {
         let mut a = independent(2);
-        a.record(0, status(502), 0);
-        a.record(1, Failure::Timeout, 115);
+        a.record(0, status(502), s(0));
+        a.record(1, Failure::Timeout, s(115));
         // 502 at t=0: ready again at 10 s, long past by now.
-        assert_eq!(a.next(115), Some((0, 0)));
-        a.record(0, status(504), 116);
+        assert_eq!(a.next(s(115)), Some((0, s(0))));
+        a.record(0, status(504), s(116));
         // Second failure: 20 s.
-        assert_eq!(a.next(116), Some((0, 20)));
-        a.record(0, status(502), 136);
+        assert_eq!(a.next(s(116)), Some((0, s(20))));
+        a.record(0, status(502), s(136));
         assert_eq!(a.failed[0].len(), MAX_TRIES);
-        assert_eq!(a.next(136), None);
+        assert_eq!(a.next(s(136)), None);
     }
 
     #[test]
     fn too_many_requests_waits_at_least_thirty_seconds() {
         let mut a = independent(1);
-        a.record(0, status(429), 0);
-        assert_eq!(a.next(1), Some((0, 29)));
-        a.record(0, status(429), 30);
-        assert_eq!(a.next(30), Some((0, 60)));
+        a.record(0, status(429), s(0));
+        assert_eq!(a.next(s(1)), Some((0, s(29))));
+        a.record(0, status(429), s(30));
+        assert_eq!(a.next(s(30)), Some((0, s(60))));
     }
 
     #[test]
     fn a_short_retry_after_does_not_shorten_the_backoff() {
         let mut a = independent(1);
-        a.record(0, Failure::Status { code: 429, retry_after: Some(12) }, 0);
-        assert_eq!(a.next(1), Some((0, 29)));
-        a.record(0, Failure::Status { code: 429, retry_after: Some(12) }, 30);
-        assert_eq!(a.next(31), Some((0, 59)));
+        a.record(0, Failure::Status { code: 429, retry_after: Some(12) }, s(0));
+        assert_eq!(a.next(s(1)), Some((0, s(29))));
+        a.record(0, Failure::Status { code: 429, retry_after: Some(12) }, s(30));
+        assert_eq!(a.next(s(31)), Some((0, s(59))));
         let mut b = independent(1);
-        b.record(0, Failure::Status { code: 503, retry_after: Some(5) }, 0);
-        assert_eq!(b.next(0), Some((0, 10)));
+        b.record(0, Failure::Status { code: 503, retry_after: Some(5) }, s(0));
+        assert_eq!(b.next(s(0)), Some((0, s(10))));
     }
 
     #[test]
@@ -451,73 +470,91 @@ mod tests {
         // The main name answers 429: either direct name may be the machine
         // that did, so both wait with it and the mirror goes first.
         let mut a = Attempts::new(SERVERS);
-        a.record(0, Failure::Status { code: 429, retry_after: Some(60) }, 1);
-        assert_eq!(a.next(1), Some((3, 0)));
-        a.record(3, Failure::Dns, 2);
-        // Ready at 61, all three; the main name goes first.
-        assert_eq!(a.next(2), Some((0, 59)));
+        a.record(0, Failure::Status { code: 429, retry_after: Some(60) }, s(1));
+        assert_eq!(a.next(s(1)), Some((3, s(0))));
+        a.record(3, Failure::Dns, s(2));
+        // Ready at 61, all three: a direct name gets its first attempt
+        // before the main name its retry.
+        assert_eq!(a.next(s(2)), Some((1, s(59))));
+        // It answers 429 for a long time: the main name may lead there and
+        // waits with it, the other direct name is a different machine.
+        a.record(1, Failure::Status { code: 429, retry_after: Some(600) }, s(62));
+        assert_eq!(a.next(s(62)), Some((2, s(0))));
         // A direct name answers 429: the main name may lead there and waits
         // too; the other direct name is a different machine.
         let mut b = Attempts::new(SERVERS);
-        b.record(0, status(502), 0); // ready at 10 on its own
-        b.record(1, status(429), 1); // keeps 0 and 1 away until 31
-        b.record(2, status(502), 2); // ready at 12
-        b.record(3, status(502), 3); // ready at 13
-        assert_eq!(b.next(3), Some((2, 9)));
-        b.record(2, Failure::Timeout, 127);
-        b.record(3, Failure::Timeout, 242);
-        assert_eq!(b.next(242), Some((0, 0)));
+        b.record(0, status(502), s(0)); // ready at 10 on its own
+        b.record(1, status(429), s(1)); // keeps 0 and 1 away until 31
+        b.record(2, status(502), s(2)); // ready at 12
+        b.record(3, status(502), s(3)); // ready at 13
+        assert_eq!(b.next(s(3)), Some((2, s(9))));
+        b.record(2, Failure::Timeout, s(127));
+        b.record(3, Failure::Timeout, s(242));
+        assert_eq!(b.next(s(242)), Some((0, s(0))));
+    }
+
+    #[test]
+    fn a_huge_retry_after_keeps_the_other_names_away_without_overflow() {
+        let mut a = Attempts::new(SERVERS);
+        a.record(0, Failure::Status { code: 429, retry_after: Some(u64::MAX) }, s(1));
+        a.record(3, Failure::Dns, s(2));
+        assert_eq!(a.next(s(2)), None);
     }
 
     #[test]
     fn retry_after_is_honoured_up_to_a_limit() {
         let mut a = independent(2);
-        a.record(0, Failure::Status { code: 503, retry_after: Some(45) }, 0);
-        a.record(1, Failure::Status { code: 429, retry_after: Some(600) }, 0);
-        assert_eq!(a.next(0), Some((0, 45)));
-        a.record(0, Failure::Status { code: 503, retry_after: Some(600) }, 45);
-        assert_eq!(a.next(45), None);
+        a.record(0, Failure::Status { code: 503, retry_after: Some(45) }, s(0));
+        a.record(1, Failure::Status { code: 429, retry_after: Some(600) }, s(0));
+        assert_eq!(a.next(s(0)), Some((0, s(45))));
+        a.record(0, Failure::Status { code: 503, retry_after: Some(600) }, s(45));
+        assert_eq!(a.next(s(45)), None);
     }
 
     #[test]
     fn earliest_ready_server_goes_first() {
         let mut a = independent(3);
-        a.record(0, status(429), 0); // ready at 30
-        a.record(1, status(502), 2); // ready at 12
-        a.record(2, Failure::Connect("reset".into()), 3); // ready at 13
-        assert_eq!(a.next(5), Some((1, 7)));
+        a.record(0, status(429), s(0)); // ready at 30
+        a.record(1, status(502), s(2)); // ready at 12
+        a.record(2, Failure::Connect("reset".into()), s(3)); // ready at 13
+        assert_eq!(a.next(s(5)), Some((1, s(7))));
     }
 
     #[test]
     fn no_retry_starts_after_the_deadline() {
         let mut a = independent(1);
-        a.record(0, status(502), DEADLINE_S - 5);
-        assert_eq!(a.next(DEADLINE_S - 5), None);
+        a.record(0, status(502), DEADLINE - s(5));
+        assert_eq!(a.next(DEADLINE - s(5)), None);
+        let mut b = independent(1);
+        b.record(0, status(502), DEADLINE - s(30));
+        assert_eq!(b.next(DEADLINE), Some((0, s(0))));
+        // Not even a fraction of a second late.
+        assert_eq!(b.next(DEADLINE + Duration::from_millis(900)), None);
     }
 
     #[test]
     fn a_retry_delayed_past_the_deadline_by_another_request_is_dropped() {
         let mut a = independent(2);
-        a.record(1, status(502), DEADLINE_S - 80); // ready at DEADLINE_S - 70
-        a.record(0, status(502), DEADLINE_S - 25); // ready 15 s before the deadline
-        assert_eq!(a.next(DEADLINE_S - 25), Some((1, 0)));
+        a.record(1, status(502), DEADLINE - s(80)); // ready at DEADLINE - 70
+        a.record(0, status(502), DEADLINE - s(25)); // ready 15 s before the deadline
+        assert_eq!(a.next(DEADLINE - s(25)), Some((1, s(0))));
         // That retry of server 1 runs until 80 s past the deadline; server 0
         // has been eligible all that time, but it is too late now.
-        a.record(1, Failure::Timeout, DEADLINE_S + 80);
-        assert_eq!(a.next(DEADLINE_S), Some((0, 0)));
-        assert_eq!(a.next(DEADLINE_S + 1), None);
-        assert_eq!(a.next(DEADLINE_S + 80), None);
+        a.record(1, Failure::Timeout, DEADLINE + s(80));
+        assert_eq!(a.next(DEADLINE), Some((0, s(0))));
+        assert_eq!(a.next(DEADLINE + s(1)), None);
+        assert_eq!(a.next(DEADLINE + s(80)), None);
     }
 
     #[test]
     fn report_names_every_server_and_reason_in_both_languages() {
         let servers = ["https://a.example/api/interpreter", "https://b.example/api/interpreter", "https://c.example/x/api/interpreter", "https://d.example/api/interpreter"];
         let mut a = Attempts::new(&servers);
-        a.record(0, status(502), 0);
-        a.record(0, Failure::Status { code: 429, retry_after: Some(40) }, 10);
-        a.record(1, Failure::Timeout, 125);
-        a.record(2, Failure::Dns, 125);
-        a.record(3, Failure::Stale("2026-05-31".into()), 130);
+        a.record(0, status(502), s(0));
+        a.record(0, Failure::Status { code: 429, retry_after: Some(40) }, s(10));
+        a.record(1, Failure::Timeout, s(125));
+        a.record(2, Failure::Dns, s(125));
+        a.record(3, Failure::Stale("2026-05-31".into()), s(130));
         assert_eq!(
             a.report(Lang::Nl),
             format!(
@@ -538,26 +575,59 @@ mod tests {
         );
     }
 
+    #[test]
+    fn report_says_why_a_server_was_not_tried() {
+        // The main name is rate limited for longer than the import may take,
+        // so neither direct name can start; the mirror is gone.
+        let mut a = Attempts::new(SERVERS);
+        a.record(0, Failure::Status { code: 429, retry_after: Some(600) }, s(1));
+        a.record(3, Failure::Dns, s(2));
+        assert_eq!(a.next(s(2)), None);
+        assert_eq!(
+            a.report(Lang::En),
+            "OpenStreetMap (Overpass): no server returned usable data — please try again later. \
+             overpass-api.de: HTTP 429 (too many requests), retry after 600 s; \
+             z.overpass-api.de: not tried: too many requests via another name for this server; \
+             lz4.overpass-api.de: not tried: too many requests via another name for this server; \
+             maps.mail.ru: unknown host name (DNS)."
+        );
+        assert!(a.report(Lang::Nl).contains("z.overpass-api.de: niet geprobeerd: te veel verzoeken via een andere naam voor deze server;"));
+        // Time ran out before an independent server got its turn.
+        let mut b = independent(2);
+        b.record(0, Failure::Timeout, DEADLINE + s(1));
+        assert_eq!(b.next(DEADLINE + s(1)), None);
+        assert!(b.report(Lang::Nl).ends_with(&format!("b.example: niet geprobeerd: tijdslimiet van {DEADLINE_S} s bereikt.")));
+        assert!(b.report(Lang::En).ends_with(&format!("b.example: not tried: time limit of {DEADLINE_S} s reached.")));
+    }
+
     fn ok(body: &str) -> Result<http::Answer, http::Transport> {
         Ok(http::Answer { status: 200, retry_after: None, body: body.as_bytes().to_vec() })
     }
 
     #[test]
     fn answers_are_judged() {
-        let today = epoch_days("2026-11-30").unwrap();
-        assert_eq!(today, 20_787);
-        assert_eq!(epoch_days("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(epoch_days("2000-03-01"), Some(11_017));
+        let now = chrono::DateTime::parse_from_rfc3339("2026-11-30T23:59:00Z").unwrap().with_timezone(&chrono::Utc);
         let fresh = r#"{"osm3s":{"timestamp_osm_base":"2026-11-30T21:36:21Z"},"elements":[]}"#;
-        assert!(judge(ok(fresh), today).is_ok());
-        let stale = r#"{"osm3s":{"timestamp_osm_base":"2026-05-31T22:37:44Z"},"elements":[]}"#;
-        assert_eq!(judge(ok(stale), today).unwrap_err(), Failure::Stale("2026-05-31".into()));
+        assert_eq!(judge(ok(fresh), now), Ok(Vec::new()));
+        let one = r#"{"osm3s":{"timestamp_osm_base":"2026-11-30T21:36:21Z"},"elements":[{"type":"node","id":1,"lat":52.0,"lon":4.0,"tags":{"addr:housenumber":"12"}}]}"#;
+        let elements = judge(ok(one), now).unwrap();
+        assert_eq!(elements.len(), 1);
+        let f = to_feature(&elements[0]).unwrap();
+        assert_eq!(f.points, vec![[4.0, 52.0]]);
+        // Seven days and 23 hours old: stale, though only seven calendar
+        // days back.
+        let stale = r#"{"osm3s":{"timestamp_osm_base":"2026-11-23T00:00:00Z"},"elements":[]}"#;
+        assert_eq!(judge(ok(stale), now).unwrap_err(), Failure::Stale("2026-11-23".into()));
+        let week = r#"{"osm3s":{"timestamp_osm_base":"2026-11-24T00:00:00Z"},"elements":[]}"#;
+        assert!(judge(ok(week), now).is_ok());
         let remark = r#"{"osm3s":{"timestamp_osm_base":"2026-11-30T21:36:21Z"},"elements":[],"remark":"runtime error: Query timed out in \"query\" at line 1 after 91 seconds."}"#;
-        assert!(matches!(judge(ok(remark), today), Err(Failure::Remark(r)) if r.contains("timed out")));
-        assert_eq!(judge(ok("<html>"), today).unwrap_err(), Failure::Invalid);
+        assert!(matches!(judge(ok(remark), now), Err(Failure::Remark(r)) if r.contains("timed out")));
+        assert_eq!(judge(ok("<html>"), now).unwrap_err(), Failure::Invalid);
+        // A 200 with some other JSON is no answer to the query.
+        assert_eq!(judge(ok(r#"{"message":"service unavailable"}"#), now).unwrap_err(), Failure::Invalid);
         let busy = Ok(http::Answer { status: 429, retry_after: Some(12), body: Vec::new() });
-        assert_eq!(judge(busy, today).unwrap_err(), Failure::Status { code: 429, retry_after: Some(12) });
-        assert_eq!(judge(Err(http::Transport::HostNotFound), today).unwrap_err(), Failure::Dns);
-        assert_eq!(judge(Err(http::Transport::Timeout), today).unwrap_err(), Failure::Timeout);
+        assert_eq!(judge(busy, now).unwrap_err(), Failure::Status { code: 429, retry_after: Some(12) });
+        assert_eq!(judge(Err(http::Transport::HostNotFound), now).unwrap_err(), Failure::Dns);
+        assert_eq!(judge(Err(http::Transport::Timeout), now).unwrap_err(), Failure::Timeout);
     }
 }
