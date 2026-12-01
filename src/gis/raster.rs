@@ -1032,6 +1032,13 @@ mod map_resolution_tests {
     /// A local ArcGIS tile cache in RD with `lods` (level, m/px) that has
     /// tiles of [`TILE_COLOUR`] at the levels `has_level` accepts.
     fn arcgis_cache(lods: &[(u32, f64)], has_level: impl Fn(u32) -> bool + Send + 'static) -> MapServer {
+        arcgis_cache_tiles(lods, move |level, _, _| has_level(level).then_some(TILE_COLOUR))
+    }
+
+    /// A local ArcGIS tile cache in RD with `lods` (level, m/px) answering
+    /// each tile (level, row, column) with a uniform tile in the colour
+    /// `tile` gives, or 404 for none.
+    fn arcgis_cache_tiles(lods: &[(u32, f64)], tile: impl Fn(u32, i64, i64) -> Option<[u8; 4]> + Send + 'static) -> MapServer {
         let lods: Vec<_> = lods.iter().map(|(level, res)| serde_json::json!({ "level": level, "resolution": res })).collect();
         let json = serde_json::json!({ "tileInfo": {
             "rows": 256, "cols": 256,
@@ -1040,13 +1047,18 @@ mod map_resolution_tests {
             "lods": lods,
         }})
         .to_string();
-        let png = tile_png(TILE_COLOUR);
         let base = local_server(move |request| {
-            let level = request.split("/tile/").nth(1).and_then(|rest| rest.split('/').next()).and_then(|l| l.parse().ok());
-            match level {
+            // "GET …/tile/{level}/{row}/{col} HTTP/1.1"
+            let path = request.split_whitespace().nth(1).unwrap_or("");
+            let parts: Vec<i64> = path.split("/tile/").nth(1).into_iter().flat_map(|rest| rest.split('/')).filter_map(|n| n.parse().ok()).collect();
+            let colour = match parts[..] {
+                [level, row, col] => tile(level as u32, row, col),
+                _ => None,
+            };
+            match colour {
                 _ if request.contains("f=json") => ("200 OK", "application/json", json.clone().into_bytes()),
-                Some(level) if has_level(level) => ("200 OK", "image/png", png.clone()),
-                _ => ("404 Not Found", "text/plain", Vec::new()),
+                Some(colour) => ("200 OK", "image/png", tile_png(colour)),
+                None => ("404 Not Found", "text/plain", Vec::new()),
             }
         });
         MapServer { url: format!("{base}/arcgis/rest/services/Tijdreis/MapServer"), max_zoom: None, ..super::super::servers::tijdreis(1900) }
@@ -1122,6 +1134,54 @@ mod map_resolution_tests {
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
+    }
+
+    #[test]
+    fn a_tile_cache_level_of_empty_tiles_here_gives_way_to_a_coarser_one() {
+        // The 0.125 m/px level answers with transparent tiles only: the
+        // complete 0.5 m/px level is used.
+        let cache = arcgis_cache_tiles(&[(0, 3440.64), (1, 0.5), (2, 0.125)], |level, _, _| match level {
+            2 => Some([0, 0, 0, 0]),
+            _ => Some(TILE_COLOUR),
+        });
+        let dir = import_dir();
+        let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
+        let images = import_xyz(&site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        assert_tile_pixels(&images[0]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(images[0].px, [200, 200]);
+    }
+
+    #[test]
+    fn a_tile_cache_level_with_gaps_here_gives_way_to_a_complete_coarser_one() {
+        // The 0.125 m/px level has every other tile (a checkerboard), the
+        // 0.5 m/px level all of them: the complete level is used.
+        let cache = arcgis_cache_tiles(&[(0, 3440.64), (1, 0.5), (2, 0.125)], |level, row, col| match level {
+            2 => ((row + col) % 2 == 0).then_some(TILE_COLOUR),
+            _ => Some(TILE_COLOUR),
+        });
+        let dir = import_dir();
+        let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
+        let images = import_xyz(&site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        assert_tile_pixels(&images[0]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(images[0].px, [200, 200]);
+    }
+
+    #[test]
+    fn a_tile_cache_level_with_gaps_is_kept_over_a_far_coarser_one() {
+        // Gaps no level within four times coarser fills are the edge of the
+        // map: the 8 m/px level would only look complete, so the 0.125 m/px
+        // level is kept, gaps and all.
+        let cache = arcgis_cache_tiles(&[(0, 3440.64), (1, 8.0), (2, 0.125)], |level, row, col| match level {
+            2 => ((row + col) % 2 == 0).then_some(TILE_COLOUR),
+            _ => Some(TILE_COLOUR),
+        });
+        let dir = import_dir();
+        let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
+        let images = import_xyz(&site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(images[0].px, [800, 800]);
     }
 
     #[test]
