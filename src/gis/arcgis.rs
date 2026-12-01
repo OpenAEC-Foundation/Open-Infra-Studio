@@ -45,11 +45,29 @@ fn cache(url: &str) -> Result<Cache, String> {
     })
 }
 
-/// The tiles covering the site at about `resolution` m/px (at most
-/// `max_tiles`), stitched: the image, its CRS and its bounding box there.
-pub fn fetch(site: &Site, url: &str, resolution: f64, max_tiles: u32, progress: &dyn Fn(String)) -> Result<(RgbaImage, String, [f64; 4]), String> {
+impl Cache {
+    /// The size of a pixel of the finest level, in the cache's CRS.
+    fn finest(&self) -> f64 {
+        self.lods.iter().map(|(_, res)| *res).fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// The CRS of the cache and the pixel size of its finest level there.
+pub fn finest_level(url: &str) -> Result<(String, f64), String> {
+    let c = cache(url)?;
+    let finest = c.finest();
+    Ok((c.crs, finest))
+}
+
+/// The tiles covering the site at about `resolution` (drawing units per
+/// pixel; at most `max_tiles`), stitched: the image, its CRS, its bounding
+/// box there and the pixel size of the level fetched, in that CRS.
+pub fn fetch(site: &Site, url: &str, resolution: f64, max_tiles: u32, progress: &dyn Fn(String)) -> Result<(RgbaImage, String, [f64; 4], f64), String> {
     let c = cache(url)?;
     let b = envelope(site.bbox(), &Transformer::new(&site.crs, &c.crs)?)?;
+    // The levels are in the cache's units, `resolution` in the drawing's.
+    let finest = c.finest();
+    let resolution = resolution * finest / super::raster::drawing_pitch(site, &c.crs, finest)?;
     // The coarsest level at least as fine as asked, else the finest.
     let mut i = c.lods.iter().position(|(_, r)| *r <= resolution).unwrap_or(c.lods.len() - 1);
     let range = |res: f64| {
@@ -65,7 +83,7 @@ pub fn fetch(site: &Site, url: &str, resolution: f64, max_tiles: u32, progress: 
         i -= 1;
         r = range(c.lods[i].1);
     }
-    let (level, _) = c.lods[i];
+    let (level, pixel) = c.lods[i];
     let (tw, th, c0, c1, r0, r1) = r;
     let (nx, ny) = ((c1 - c0 + 1) as u32, (r1 - r0 + 1) as u32);
     let mut canvas = RgbaImage::new(nx * c.tile[0], ny * c.tile[1]);
@@ -84,7 +102,7 @@ pub fn fetch(site: &Site, url: &str, resolution: f64, max_tiles: u32, progress: 
         }
     }
     let bbox = [c.origin[0] + c0 as f64 * tw, c.origin[1] - (r1 + 1) as f64 * th, c.origin[0] + (c1 + 1) as f64 * tw, c.origin[1] - r0 as f64 * th];
-    Ok((canvas, c.crs, bbox))
+    Ok((canvas, c.crs, bbox, pixel))
 }
 
 #[cfg(test)]

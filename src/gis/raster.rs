@@ -263,6 +263,18 @@ fn source_displacement(bbox: [f64; 4], to_project: &Transformer) -> Result<[[f64
     Ok(displacement)
 }
 
+/// The grid a WMS request in `crs` covers for the drawing extent `bbox`:
+/// its bounding box in `crs` and, when that is not the project CRS, how far
+/// its axes reach in the drawing (see [`projected_source_size`]).
+fn wms_source(site: &Site, bbox: [f64; 4], crs: &str) -> Result<([f64; 4], Option<[[f64; 2]; 2]>), String> {
+    if crs == site.crs {
+        return Ok((bbox, None));
+    }
+    let source = envelope(bbox, &Transformer::new(&site.crs, crs)?)?;
+    let measure = source_displacement(source, &Transformer::new(crs, &site.crs)?)?;
+    Ok((source, Some(measure)))
+}
+
 fn projected_source_size(displacement: [[f64; 2]; 2], span: [f64; 2], px: [u32; 2]) -> [u32; 2] {
     let [sx, sy] = [span[0] / f64::from(px[0]), span[1] / f64::from(px[1])];
     displacement.map(|[dx, dy]| ((dx / sx).hypot(dy / sy).ceil() as u32).max(1))
@@ -417,13 +429,7 @@ fn import_wms_mosaic(
     let crs = request_crs(layer, &site.crs);
     super::crs::ensure(&crs)?;
     let direct = crs == site.crs;
-    let (source_bbox, displacement) = if direct {
-        (bbox, None)
-    } else {
-        let source = envelope(bbox, &Transformer::new(&site.crs, &crs)?)?;
-        let measure = source_displacement(source, &Transformer::new(&crs, &site.crs)?)?;
-        (source, Some(measure))
-    };
+    let (source_bbox, displacement) = wms_source(site, bbox, &crs)?;
     let source_size = |px| displacement.map_or(px, |measure| projected_source_size(measure, span, px));
     let budget = pixel_budget(automatic, opt.confirmed_large);
     let fits = |px| pixel_count(px) <= budget && pixel_count(source_size(px)) <= budget;
@@ -566,44 +572,122 @@ const FINEST_MAP: f64 = 0.10;
 const MAP_STEPS: [f64; 10] = [0.10, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0];
 /// The size of a WMS 1.3 standard rendering pixel, in metres.
 const STANDARD_PIXEL: f64 = 0.00028;
+/// A WMS layer draws below its maximum scale denominator, and servers round
+/// the scale of a request their own way: a request at that limit stays this
+/// much inside it.
+const INSIDE_SCALE_LIMIT: f64 = 0.995;
+
+/// `finest`, then the steps of the ladder above it.
+fn map_ladder(finest: f64) -> impl Iterator<Item = f64> {
+    std::iter::once(finest).chain(MAP_STEPS.into_iter().filter(move |&step| step > finest))
+}
+
+/// The finest resolution between `lo` and `hi` that `fits` (`hi` must).
+fn finest_fitting(mut lo: f64, mut hi: f64, fits: impl Fn(f64) -> bool) -> f64 {
+    for _ in 0..64 {
+        let mid = lo + (hi - lo) / 2.0;
+        if fits(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    hi
+}
 
 /// The resolution of a map import over `span` (metres) that picks its own:
 /// `finest` when that stays within [`MAP_BUDGET_PX`], else the finest step of
 /// the ladder that does, and beyond the ladder exactly the budget.
 pub fn map_resolution(span: [f64; 2], finest: f64) -> f64 {
     let fits = |res: f64| pixel_count(raster_size(span, res)) as f64 <= MAP_BUDGET_PX;
-    std::iter::once(finest)
-        .chain(MAP_STEPS.into_iter().filter(|&step| step > finest))
+    map_ladder(finest)
         .find(|&res| fits(res))
         // A side under one pixel still counts as one.
         .unwrap_or_else(|| (span[0] * span[1] / MAP_BUDGET_PX).sqrt().max(span[0].max(span[1]) / MAP_BUDGET_PX).max(finest))
 }
 
 /// [`map_resolution`] for a WMS layer: not finer than 10 cm or than the
-/// layer draws, and refused when the area needs coarser pixels than the
-/// layer draws at all (the image would stay empty).
-pub fn wms_map_resolution(site: &Site, caps: &WmsCaps, layer: &str) -> Result<f64, String> {
-    let [min_scale, max_scale] = caps.scale_range(layer);
-    let res = map_resolution([site.width, site.height], FINEST_MAP.max(min_scale * STANDARD_PIXEL));
-    let coarsest = max_scale * STANDARD_PIXEL;
-    if res > coarsest {
-        return Err(crate::lang::tr_format!(
-            "deze kaart tekent alleen bij {} m/px of fijner (schaal 1:{}); dit gebied vraagt {} m/px. Kies een kleiner gebied.",
-            "this map only draws at {} m/px or finer (scale 1:{}); this area needs {} m/px. Choose a smaller area.",
-            format_resolution(coarsest), max_scale, format_resolution(res)
-        ));
+/// layer draws, and within the budget for both the drawing grid and the grid
+/// requested from the server in its own CRS, as the import builds them. An
+/// area whose ladder step would pass the scale at which the layer stops
+/// drawing gets a request just inside that scale; the import is refused when
+/// even that does not fit (the image would stay empty).
+pub fn wms_map_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLayer) -> Result<f64, String> {
+    let (bbox, span) = wms_extent(site)?;
+    let crs = request_crs(layer, &site.crs);
+    super::crs::ensure(&crs)?;
+    let (_, displacement) = wms_source(site, bbox, &crs)?;
+    let fits = |res: f64| {
+        let px = raster_size(span, res);
+        let source = displacement.map_or(px, |measure| projected_source_size(measure, span, px));
+        pixel_count(px) as f64 <= MAP_BUDGET_PX && pixel_count(source) as f64 <= MAP_BUDGET_PX
+    };
+    let [min_scale, max_scale] = caps.scale_range(&layer.name);
+    let finest = FINEST_MAP.max(min_scale * STANDARD_PIXEL);
+    let limit = max_scale * STANDARD_PIXEL;
+    let coarsest = limit * INSIDE_SCALE_LIMIT;
+    if let Some(res) = map_ladder(finest).take_while(|&res| res <= coarsest).find(|&res| fits(res)) {
+        return Ok(res);
     }
-    Ok(res)
+    // A grid of one or two pixels always fits.
+    let one_pixel = |from: f64| (span[0].max(span[1]) * 2.0).max(from);
+    if coarsest.is_infinite() {
+        // Beyond the ladder: the finest resolution whose grids fit.
+        let from = finest.max(MAP_STEPS[MAP_STEPS.len() - 1]);
+        return Ok(finest_fitting(from, one_pixel(from), &fits));
+    }
+    if coarsest >= finest && fits(coarsest) {
+        return Ok(coarsest);
+    }
+    let needed = finest_fitting(finest, one_pixel(finest), &fits);
+    Err(crate::lang::tr_format!(
+        "deze kaart tekent alleen bij {} m/px of fijner (schaal 1:{}); dit gebied vraagt {} m/px. Kies een kleiner gebied.",
+        "this map only draws at {} m/px or finer (scale 1:{}); this area needs {} m/px. Choose a smaller area.",
+        format_resolution(limit), max_scale, format_resolution(needed)
+    ))
 }
 
-/// [`map_resolution`] for tiles: not finer than the server's deepest zoom level.
-pub fn xyz_map_resolution(site: &Site, server: &MapServer) -> f64 {
-    map_resolution([site.width, site.height], tile_resolution(site.lat, server.max_zoom.unwrap_or(19) as i32))
+/// [`map_resolution`] for tiles: not finer than the server's deepest level,
+/// measured in the drawing (an ArcGIS tile cache tells its own levels).
+pub fn xyz_map_resolution(site: &Site, server: &MapServer) -> Result<f64, String> {
+    let finest = if super::arcgis::is_tile_cache(&server.url) {
+        let (crs, pixel) = super::arcgis::finest_level(&server.url)?;
+        drawing_pitch(site, &crs, pixel)?
+    } else {
+        drawing_pitch(site, "EPSG:3857", mercator_pixel(xyz_max_zoom(server)))?
+    };
+    Ok(map_resolution([site.width, site.height], finest))
 }
 
-/// Ground metres per pixel of a 256-pixel web-mercator tile at zoom `z`.
-fn tile_resolution(lat: f64, z: i32) -> f64 {
-    2.0 * ORIGIN * lat.to_radians().cos() / (256.0 * 2f64.powi(z))
+fn xyz_max_zoom(server: &MapServer) -> i32 {
+    server.max_zoom.unwrap_or(19) as i32
+}
+
+/// Web-mercator metres per pixel of a 256-pixel tile at zoom `z`.
+fn mercator_pixel(z: i32) -> f64 {
+    2.0 * ORIGIN / (256.0 * 2f64.powi(z))
+}
+
+/// The size in the drawing (project CRS units) of a pixel that is `pixel`
+/// units of `src_crs` wide, at the centre of the import area: the longer of
+/// its two sides, so an image sized by it never gets finer than its source.
+pub(crate) fn drawing_pitch(site: &Site, src_crs: &str, pixel: f64) -> Result<f64, String> {
+    if src_crs == site.crs {
+        return Ok(pixel);
+    }
+    let to_drawing = Transformer::new(src_crs, &site.crs)?;
+    let centre = Transformer::new(&site.crs, src_crs)?.apply([site.origin_e, site.origin_n])?;
+    let origin = to_drawing.apply(centre)?;
+    let side = |step: [f64; 2]| -> Result<f64, String> {
+        let q = to_drawing.apply([centre[0] + step[0], centre[1] + step[1]])?;
+        Ok((q[0] - origin[0]).hypot(q[1] - origin[1]))
+    };
+    let pitch = side([pixel, 0.0])?.max(side([0.0, pixel])?);
+    if pitch.is_finite() && pitch > 0.0 {
+        Ok(pitch)
+    } else {
+        Err(tr("Ongeldige bronprojectie van de tegels.", "Invalid source projection of the tiles.").into())
+    }
 }
 
 /// The resolution of an image as text, e.g. `0.100` or `0.100 × 0.098`.
@@ -687,28 +771,83 @@ mod map_resolution_tests {
         super::super::caps::parse_wms("https://example.org/wms", xml).unwrap()
     }
 
+    fn layer(caps: &WmsCaps, name: &str) -> WmsLayer {
+        caps.layers.iter().find(|l| l.name == name).unwrap().clone()
+    }
+
     #[test]
     fn wms_resolution_respects_the_scales_the_layer_draws_at() {
         let caps = cadastre();
-        assert_eq!(wms_map_resolution(&site(213.0, 278.0), &caps, "Kadastralekaart"), Ok(0.10));
+        let kadaster = layer(&caps, "Kadastralekaart");
+        assert_eq!(wms_map_resolution(&site(213.0, 278.0), &caps, &kadaster), Ok(0.10));
         // 1 m/px is scale 1:3571, within 1:6001.
-        assert_eq!(wms_map_resolution(&site(4000.0, 4000.0), &caps, "Kadastralekaart"), Ok(1.0));
-        // 2.5 m/px (1:8929) would come back empty: refused.
-        assert!(wms_map_resolution(&site(6000.0, 6000.0), &caps, "Kadastralekaart").unwrap_err().contains("1.680"));
-        assert_eq!(wms_map_resolution(&site(6000.0, 6000.0), &caps, "vrij"), Ok(2.5));
+        assert_eq!(wms_map_resolution(&site(4000.0, 4000.0), &caps, &kadaster), Ok(1.0));
+        // 2.5 m/px (1:8929) would come back empty, 1 m/px is over the
+        // budget: just inside 1:6001 still fits (about 12.9 million pixels).
+        let res = wms_map_resolution(&site(6000.0, 6000.0), &caps, &kadaster).unwrap();
+        assert!((res - 6001.0 * STANDARD_PIXEL * INSIDE_SCALE_LIMIT).abs() < 1e-12, "{res}");
+        assert!(res < 1.6803 && pixels([6000.0, 6000.0], res) <= MAP_BUDGET_PX, "{res}");
+        // Too large even there: refused, naming the limit and what it needs.
+        let err = wms_map_resolution(&site(10_000.0, 10_000.0), &caps, &kadaster).unwrap_err();
+        assert!(err.contains("1.680") && err.contains("2.000"), "{err}");
+        assert_eq!(wms_map_resolution(&site(6000.0, 6000.0), &caps, &layer(&caps, "vrij")), Ok(2.5));
         // Drawn only from 1:2000 on (56 cm/px): no finer than that.
-        let res = wms_map_resolution(&site(213.0, 278.0), &caps, "grof").unwrap();
+        let res = wms_map_resolution(&site(213.0, 278.0), &caps, &layer(&caps, "grof")).unwrap();
         assert!((res - 0.56).abs() < 1e-9, "{res}");
+    }
+
+    #[test]
+    fn wms_resolution_counts_the_reprojected_source_grid() {
+        // An 8 km × 30 m RD corridor from a WMS that only serves web mercator.
+        let mut corridor = site(8000.0, 30.0);
+        corridor.set_origin(107_729.0, 447_648.0);
+        let mercator = WmsLayer { name: "kaart".into(), title: "kaart".into(), crs: vec!["EPSG:3857".into()], bbox: None };
+        let res = wms_map_resolution(&corridor, &cadastre(), &mercator).unwrap();
+        // The drawing grid alone would take 10 cm (24 million pixels), but
+        // the rotated, stretched source grid then needs about 85 million.
+        let (bbox, span) = wms_extent(&corridor).unwrap();
+        let (_, measure) = wms_source(&corridor, bbox, "EPSG:3857").unwrap();
+        let source = |res| pixel_count(projected_source_size(measure.unwrap(), span, raster_size(span, res))) as f64;
+        assert!(pixels(span, FINEST_MAP) <= MAP_BUDGET_PX);
+        assert!(source(FINEST_MAP) > MAP_BUDGET_PX);
+        assert_eq!(res, 0.25);
+        assert!(source(res) <= MAP_BUDGET_PX);
+    }
+
+    #[test]
+    fn huge_wms_areas_beyond_the_ladder_fit_both_grids() {
+        let area = site(3_000_000.0, 3_000_000.0);
+        let caps = cadastre();
+        let res = wms_map_resolution(&area, &caps, &layer(&caps, "vrij")).unwrap();
+        assert!(res > 100.0 && pixels([3e6, 3e6], res) <= MAP_BUDGET_PX, "{res}");
+        assert!(pixels([3e6, 3e6], res * 0.999) > MAP_BUDGET_PX, "{res}");
     }
 
     #[test]
     fn tiles_are_not_asked_finer_than_the_deepest_zoom_level() {
         let osm = MapServer { max_zoom: Some(19), ..super::super::servers::find("osm-tiles").unwrap() };
-        let res = xyz_map_resolution(&site(213.0, 278.0), &osm);
-        assert!((res - 0.1846).abs() < 1e-4, "{res}");
-        assert_eq!(xyz_map_resolution(&site(1000.0, 1000.0), &osm), 0.25);
-        let z_ideal = (tile_resolution(Site::default().lat, 0) / res).log2();
-        assert!((z_ideal - 19.0).abs() < 1e-9);
+        // Zoom 19 at Dordrecht: about 18.5 cm of RD.
+        let res = xyz_map_resolution(&site(213.0, 278.0), &osm).unwrap();
+        assert!((res - 0.185).abs() < 1e-3, "{res}");
+        assert_eq!(xyz_map_resolution(&site(1000.0, 1000.0), &osm).unwrap(), 0.25);
+        assert_eq!(xyz_plan(&site(213.0, 278.0), &osm, res).unwrap().z, 19);
+    }
+
+    #[test]
+    fn tile_output_is_sized_by_the_tiles_in_drawing_units() {
+        let osm = MapServer { max_zoom: Some(19), ..super::super::servers::find("osm-tiles").unwrap() };
+        let pixel = mercator_pixel(19);
+        // A web-mercator drawing measures the tiles in their own metres
+        // (0.299 m at zoom 19), not in the 0.185 m of ground they cover.
+        let mut mercator = Site { crs: "EPSG:3857".into(), ..Site::default() };
+        mercator.reproject_origin();
+        assert_eq!(drawing_pitch(&mercator, "EPSG:3857", pixel), Ok(pixel));
+        let plan = xyz_plan(&mercator, &osm, 0.185).unwrap();
+        assert_eq!(plan.z, 19);
+        assert_eq!(plan.size, [1675, 1675]);
+        // In RD the same tiles are about 0.185 m.
+        let rd = drawing_pitch(&Site::default(), "EPSG:3857", pixel).unwrap();
+        assert!((rd - 0.185).abs() < 1e-3, "{rd}");
     }
 
     #[test]
@@ -716,6 +855,54 @@ mod map_resolution_tests {
         let image = |px| PlacedImage { path: "map.png".into(), bbox: [0.0, 0.0, 213.0, 278.0], px };
         assert_eq!(image_resolution(&image([2130, 2780])), "0.100");
         assert_eq!(image_resolution(&image([2130, 1390])), "0.100 × 0.200");
+    }
+
+    /// A local ArcGIS tile cache in RD with `lods` (level, m/px) that has no
+    /// tiles; the server runs until the test process ends.
+    fn arcgis_cache(lods: &[(u32, f64)]) -> MapServer {
+        use std::io::{BufRead, Write};
+        let lods: Vec<_> = lods.iter().map(|(level, res)| serde_json::json!({ "level": level, "resolution": res })).collect();
+        let json = serde_json::json!({ "tileInfo": {
+            "rows": 256, "cols": 256,
+            "origin": { "x": -285401.92, "y": 903401.92 },
+            "spatialReference": { "wkid": 28992, "latestWkid": 28992 },
+            "lods": lods,
+        }})
+        .to_string();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/arcgis/rest/services/Tijdreis/MapServer", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let mut reader = std::io::BufReader::new(&mut conn);
+                let mut request = String::new();
+                let _ = reader.read_line(&mut request);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    line.clear();
+                }
+                let (status, body) = if request.contains("f=json") { ("200 OK", json.as_str()) } else { ("404 Not Found", "") };
+                let _ = write!(conn, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        MapServer { url, max_zoom: None, ..super::super::servers::tijdreis(1900) }
+    }
+
+    #[test]
+    fn a_tile_cache_starts_at_its_own_finest_level() {
+        let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0), (2, 0.21)]);
+        assert_eq!(xyz_map_resolution(&site(213.0, 278.0), &cache), Ok(0.21));
+    }
+
+    #[test]
+    fn a_tile_cache_image_is_no_finer_than_the_level_it_fetched() {
+        // A cache that serves 8 m/px at best, asked for 18.5 cm.
+        let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0)]);
+        let dir = std::env::temp_dir().join(format!("ois-arcgis-test-{}-{}", std::process::id(), stamp()));
+        let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
+        let images = import_xyz(&site(213.0, 278.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(images[0].px, [27, 35]);
     }
 }
 
@@ -725,21 +912,25 @@ pub fn xyz_size(site: &Site, resolution: f64) -> [u32; 2] {
     [site.width, site.height].map(|length| ((length / res).round() as u32).max(1))
 }
 
-pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
-    std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
-    let bbox = site.bbox();
-    if super::arcgis::is_tile_cache(&server.url) {
-        let (canvas, crs, src_bbox) = super::arcgis::fetch(site, &server.url, opt.resolution, MAX_TILES, progress)?;
-        progress(format!("Herprojecteren naar {}…", site.crs));
-        let [w, h] = xyz_size(site, opt.resolution);
-        let img = warp(&canvas, &crs, src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
-        let path = out_dir.join(format!("{}_{}.png", slug(&server.id), stamp()));
-        save(&img, &path, false)?;
-        return Ok(vec![PlacedImage { path, bbox, px: [w, h] }]);
-    }
-    let merc = envelope(bbox, &Transformer::new(&site.crs, "EPSG:3857")?)?;
-    let max_zoom = server.max_zoom.unwrap_or(19) as i32;
-    let z_ideal = (tile_resolution(site.lat, 0) / opt.resolution).log2();
+/// The tiles a web-mercator tile import fetches and the image it makes.
+#[derive(Debug)]
+pub struct XyzPlan {
+    pub z: i32,
+    /// Tile columns `x0..=x1` and rows `y0..=y1`.
+    x: [i64; 2],
+    y: [i64; 2],
+    /// The image: no finer than the tiles of zoom `z`, in drawing units.
+    pub size: [u32; 2],
+}
+
+/// The zoom level of a tile import at `resolution` (drawing units per
+/// pixel) within [`MAX_TILES`], and the image size that level supports.
+/// Not for ArcGIS tile caches, whose levels only the server knows.
+pub fn xyz_plan(site: &Site, server: &MapServer, resolution: f64) -> Result<XyzPlan, String> {
+    let merc = envelope(site.bbox(), &Transformer::new(&site.crs, "EPSG:3857")?)?;
+    let max_zoom = xyz_max_zoom(server);
+    // Each level up halves the pixel.
+    let z_ideal = f64::from(max_zoom) + (drawing_pitch(site, "EPSG:3857", mercator_pixel(max_zoom))? / resolution).log2();
     let min_zoom = (server.min_zoom.unwrap_or(0) as i32).min(max_zoom);
     let mut z = (z_ideal.ceil() as i32).clamp(min_zoom, max_zoom);
     let range = |z: i32| {
@@ -748,15 +939,34 @@ pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path
         let x1 = ((merc[2] + ORIGIN) / size).floor() as i64;
         let y0 = ((ORIGIN - merc[3]) / size).floor() as i64;
         let y1 = ((ORIGIN - merc[1]) / size).floor() as i64;
-        (size, x0, x1, y0, y1)
+        ([x0, x1], [y0, y1])
     };
     let mut r = range(z);
-    while z > 0 && ((r.2 - r.1 + 1) * (r.4 - r.3 + 1)) as u32 > MAX_TILES {
+    while z > 0 && ((r.0[1] - r.0[0] + 1) * (r.1[1] - r.1[0] + 1)) as u32 > MAX_TILES {
         z -= 1;
         r = range(z);
     }
     below_min_zoom(server, z)?;
-    let (size, x0, x1, y0, y1) = r;
+    // No finer than the tiles of the zoom level the tile limit allowed.
+    let pitch = drawing_pitch(site, "EPSG:3857", mercator_pixel(z))?;
+    Ok(XyzPlan { z, x: r.0, y: r.1, size: xyz_size(site, resolution.max(pitch)) })
+}
+
+pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
+    std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+    let bbox = site.bbox();
+    if super::arcgis::is_tile_cache(&server.url) {
+        let (canvas, crs, src_bbox, pixel) = super::arcgis::fetch(site, &server.url, opt.resolution, MAX_TILES, progress)?;
+        progress(format!("Herprojecteren naar {}…", site.crs));
+        // No finer than the level the tile limit allowed.
+        let [w, h] = xyz_size(site, opt.resolution.max(drawing_pitch(site, &crs, pixel)?));
+        let img = warp(&canvas, &crs, src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
+        let path = out_dir.join(format!("{}_{}.png", slug(&server.id), stamp()));
+        save(&img, &path, false)?;
+        return Ok(vec![PlacedImage { path, bbox, px: [w, h] }]);
+    }
+    let XyzPlan { z, x: [x0, x1], y: [y0, y1], size: [w, h] } = xyz_plan(site, server, opt.resolution)?;
+    let size = 2.0 * ORIGIN / 2f64.powi(z);
     let (nx, ny) = ((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32);
     let mut canvas = RgbaImage::new(nx * 256, ny * 256);
     let total = nx * ny;
@@ -779,8 +989,6 @@ pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path
         ORIGIN - y0 as f64 * size,
     ];
     progress(format!("Herprojecteren naar {}…", site.crs));
-    // No finer than the tiles of the zoom level the tile limit allowed.
-    let [w, h] = xyz_size(site, opt.resolution.max(tile_resolution(site.lat, z)));
     let img = warp(&canvas, "EPSG:3857", src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
     let path = out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp()));
     save(&img, &path, false)?;
@@ -1142,7 +1350,7 @@ pub fn preview_wms(site: &Site, caps: &WmsCaps, layer: &WmsLayer, format: &str, 
 pub fn preview_xyz(site: &Site, server: &MapServer) -> Result<Preview, String> {
     if super::arcgis::is_tile_cache(&server.url) {
         let res = site.width.max(site.height) / 768.0;
-        let (canvas, crs, b) = super::arcgis::fetch(site, &server.url, res, 9, &|_| {})?;
+        let (canvas, crs, b, _) = super::arcgis::fetch(site, &server.url, res, 9, &|_| {})?;
         return Ok(Preview { size: [canvas.width() as usize, canvas.height() as usize], rgba: canvas.into_raw(), corners: corners_lonlat(b, &crs)? });
     }
     let merc = envelope(site.bbox(), &Transformer::new(&site.crs, "EPSG:3857")?)?;
