@@ -208,6 +208,172 @@ pub fn clip_ring(pts: &[XY], r: Rect) -> Vec<XY> {
     ring
 }
 
+fn signed_area(r: &[XY]) -> f64 {
+    let o = r[0];
+    (0..r.len())
+        .map(|i| {
+            let (a, b) = (r[i], r[(i + 1) % r.len()]);
+            (a[0] - o[0]) * (b[1] - o[1]) - (b[0] - o[0]) * (a[1] - o[1])
+        })
+        .sum::<f64>()
+        / 2.0
+}
+
+/// The rings of one area (exteriors and holes, in any orientation) clipped
+/// to `r` together: the boundary of the clipped area. Clipped one by one, an
+/// exterior around the site becomes the site's outline and a hole across it
+/// repeats part of that outline (and a concave ring leaves bridges along it);
+/// here edges along the outline of `r` that run both ways cancel.
+pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
+    let tidy = |mut ring: Vec<XY>| {
+        ring.dedup();
+        while ring.len() > 1 && ring.first() == ring.last() {
+            ring.pop();
+        }
+        ring
+    };
+    let clipped: Vec<Vec<XY>> = rings.iter().map(|ring| tidy(clip_ring(ring, r))).collect();
+    // Exteriors anticlockwise, holes clockwise: a ring inside an odd number
+    // of the others is a hole. Inside: larger, and most of its vertices in it
+    // (not a label point, which for a lake may lie on its island; a hole may
+    // touch its exterior).
+    let boxes: Vec<Rect> = rings.iter().map(|r| r.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])).collect();
+    let areas: Vec<f64> = rings.iter().map(|r| if r.len() > 2 { signed_area(r) } else { 0.0 }).collect();
+    let within = |i: usize, j: usize| {
+        let (a, b) = (boxes[i], boxes[j]);
+        i != j && areas[j].abs() > areas[i].abs() && a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3] && 2 * rings[i].iter().filter(|p| point_in_ring(**p, &rings[j])).count() > rings[i].len()
+    };
+    let oriented: Vec<Vec<XY>> = rings
+        .iter()
+        .zip(&clipped)
+        .enumerate()
+        .filter(|(_, (_, c))| c.len() > 2)
+        .map(|(i, (ring, c))| {
+            let depth = (0..rings.len()).filter(|&j| within(i, j)).count();
+            let mut c = c.clone();
+            if (signed_area(ring) > 0.0) != (depth % 2 == 0) {
+                c.reverse();
+            }
+            c
+        })
+        .collect();
+    // The side of `r` an edge runs along: (vertical, its coordinate).
+    let side = |a: XY, b: XY| -> Option<(bool, f64)> {
+        [(true, r[0]), (true, r[2]), (false, r[1]), (false, r[3])].into_iter().find(|&(v, c)| {
+            let k = usize::from(!v);
+            a[k] == c && b[k] == c && a != b
+        })
+    };
+    // Every vertex on a side splits the edges along that side, so that
+    // overlapping edges consist of the same pieces.
+    let mut stops: Vec<((bool, f64), f64)> = Vec::new();
+    for p in oriented.iter().flatten() {
+        for (v, c) in [(true, r[0]), (true, r[2]), (false, r[1]), (false, r[3])] {
+            let (k, along) = if v { (0, 1) } else { (1, 0) };
+            if p[k] == c {
+                stops.push(((v, c), p[along]));
+            }
+        }
+    }
+    let mut edges: Vec<(XY, XY)> = Vec::new();
+    for ring in &oriented {
+        for i in 0..ring.len() {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            let Some((v, c)) = side(a, b) else {
+                edges.push((a, b));
+                continue;
+            };
+            let along = usize::from(v);
+            let (lo, hi) = (a[along].min(b[along]), a[along].max(b[along]));
+            let mut cuts: Vec<f64> = stops.iter().filter(|(l, t)| *l == (v, c) && *t > lo && *t < hi).map(|(_, t)| *t).collect();
+            cuts.sort_by(f64::total_cmp);
+            cuts.dedup();
+            if b[along] < a[along] {
+                cuts.reverse();
+            }
+            let mut prev = a;
+            for t in cuts {
+                let p = if v { [c, t] } else { [t, c] };
+                edges.push((prev, p));
+                prev = p;
+            }
+            edges.push((prev, b));
+        }
+    }
+    type K = (u64, u64);
+    let key = |p: XY| -> K { (p[0].to_bits(), p[1].to_bits()) };
+    let mut used = vec![false; edges.len()];
+    let mut open: std::collections::HashMap<(K, K), Vec<usize>> = std::collections::HashMap::new();
+    for (i, &(a, b)) in edges.iter().enumerate() {
+        if side(a, b).is_none() {
+            continue;
+        }
+        if let Some(j) = open.get_mut(&(key(b), key(a))).and_then(Vec::pop) {
+            used[i] = true;
+            used[j] = true;
+        } else {
+            open.entry((key(a), key(b))).or_default().push(i);
+        }
+    }
+    if !used.contains(&true) {
+        // Nothing overlaps: the rings as clipped, in their own orientation.
+        return clipped.into_iter().filter(|c| c.len() > 2).collect();
+    }
+    let mut from: std::collections::HashMap<K, Vec<usize>> = std::collections::HashMap::new();
+    for i in (0..edges.len()).filter(|i| !used[*i]) {
+        from.entry(key(edges[i].0)).or_default().push(i);
+    }
+    // Where several edges leave one point, take the sharpest turn to the
+    // left (into the area): rings that touch there stay apart.
+    let turn = |d: XY, j: usize| {
+        let (a, b) = edges[j];
+        let e = [b[0] - a[0], b[1] - a[1]];
+        let t = (d[0] * e[1] - d[1] * e[0]).atan2(d[0] * e[0] + d[1] * e[1]);
+        if t > std::f64::consts::PI - 1e-9 { -std::f64::consts::PI } else { t }
+    };
+    let mut out = Vec::new();
+    for s in 0..edges.len() {
+        if used[s] {
+            continue;
+        }
+        let start = key(edges[s].0);
+        let mut ring = Vec::new();
+        let mut cur = s;
+        loop {
+            used[cur] = true;
+            let (a, b) = edges[cur];
+            ring.push(a);
+            if key(b) == start {
+                break;
+            }
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let next = from.get(&key(b)).into_iter().flatten().copied().filter(|j| !used[*j]).max_by(|i, j| turn(d, *i).total_cmp(&turn(d, *j)));
+            let Some(n) = next else { break };
+            cur = n;
+        }
+        // The points where an edge along a side was split and runs on straight.
+        let mut i = 0;
+        while ring.len() > 3 && i < ring.len() {
+            let n = ring.len();
+            let (a, p, b) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
+            let straight = side(a, p).zip(side(p, b)).is_some_and(|(s, t)| s == t) && {
+                let along = usize::from(side(a, p).is_some_and(|(v, _)| v));
+                (p[along] - a[along]) * (b[along] - p[along]) > 0.0
+            };
+            if straight {
+                ring.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        let ring = tidy(ring);
+        if ring.len() > 2 && signed_area(&ring).abs() > 0.0 {
+            out.push(ring);
+        }
+    }
+    out
+}
+
 pub(crate) fn prop_text(v: &Value) -> Option<String> {
     match v {
         Value::Null => None,
@@ -223,6 +389,10 @@ pub fn feature_to_drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Opti
     let rect = site.drawing_rect(unit_factor);
     let conv = |p: XY| to_site(p).map(|q| site.to_drawing(q, unit_factor));
     let mut lines = Vec::new();
+    // The rings of an area (exterior and holes) are clipped together, see
+    // `clip_area`, and go where the first of them was among the lines.
+    let mut rings = Vec::new();
+    let mut rings_at = None;
     for (raw, closed) in &f.lines {
         let mut pts: Vec<XY> = raw.iter().filter_map(|p| conv(*p)).collect();
         if *closed && pts.len() > 2 && pts.first() == pts.last() {
@@ -234,13 +404,14 @@ pub fn feature_to_drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Opti
         if !clip {
             lines.push((pts, *closed));
         } else if *closed {
-            let r = clip_ring(&pts, rect);
-            if r.len() > 2 {
-                lines.push((r, true));
-            }
+            rings_at.get_or_insert(lines.len());
+            rings.push(pts);
         } else {
             lines.extend(clip_line(&pts, rect).into_iter().map(|l| (l, false)));
         }
+    }
+    if let Some(at) = rings_at {
+        lines.splice(at..at, clip_area(&rings, rect).into_iter().map(|r| (r, true)));
     }
     let points = f.points.iter().filter_map(|p| conv(*p)).filter(|q| !clip || inside(*q, rect)).collect();
     (lines, points)
@@ -326,6 +497,56 @@ mod tests {
         xs.sort();
         xs.dedup();
         assert_eq!(xs, vec![(0, 0), (0, 5), (5, 0), (5, 5)]);
+    }
+
+    /// Twice the area of the ring and the length of its edges along `x = 10`.
+    fn measure(r: &[XY]) -> (f64, f64) {
+        let east = (0..r.len()).map(|i| (r[i], r[(i + 1) % r.len()])).filter(|(a, b)| a[0] == 10.0 && b[0] == 10.0).map(|(a, b)| (b[1] - a[1]).abs()).sum();
+        (signed_area(r), east)
+    }
+
+    #[test]
+    fn an_area_with_a_hole_across_the_edge_is_clipped_as_one() {
+        // A lake around the rect, an island across its east side.
+        let lake = vec![[-5.0, -5.0], [15.0, -5.0], [15.0, 15.0], [-5.0, 15.0]];
+        let island = vec![[6.0, 3.0], [6.0, 7.0], [12.0, 7.0], [12.0, 3.0]];
+        let out = clip_area(&[lake.clone(), island.clone()], R);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].len(), 8, "{:?}", out[0]);
+        // Water only: 100 minus the island's 4 × 4; the east side only where there is water.
+        assert_eq!(measure(&out[0]), (84.0, 6.0));
+        // In either orientation.
+        let cw = |r: &Vec<XY>| r.iter().rev().copied().collect::<Vec<_>>();
+        assert_eq!(measure(&clip_area(&[cw(&lake), cw(&island)], R)[0]).1, 6.0);
+        // An island inside the rect stays a hole of its own.
+        let inner = vec![[3.0, 3.0], [3.0, 7.0], [7.0, 7.0], [7.0, 3.0]];
+        let out = clip_area(&[lake, inner.clone()], R);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1], inner);
+    }
+
+    #[test]
+    fn a_ring_without_overlap_is_clipped_as_before() {
+        let ring = vec![[-5.0, -5.0], [5.0, -5.0], [5.0, 5.0], [-5.0, 5.0]];
+        let out = clip_area(&[ring.clone()], R);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].len(), 4, "{out:?}");
+        assert_eq!(signed_area(&out[0]), 25.0);
+    }
+
+    #[test]
+    fn a_concave_ring_leaves_no_bridge_along_the_edge() {
+        // A U open to the north, its back below the rect: two arms inside,
+        // which a clip one ring at a time joins with a bridge along y = 0.
+        let u = vec![[2.0, -5.0], [8.0, -5.0], [8.0, 8.0], [6.0, 8.0], [6.0, -2.0], [4.0, -2.0], [4.0, 8.0], [2.0, 8.0]];
+        let mut out = clip_area(&[u], R);
+        assert_eq!(out.len(), 2, "{out:?}");
+        out.sort_by(|a, b| a[0][0].total_cmp(&b[0][0]));
+        for (arm, x0) in out.iter().zip([2.0, 6.0]) {
+            assert_eq!(arm.len(), 4, "{arm:?}");
+            assert_eq!(signed_area(arm), 16.0);
+            assert!(arm.iter().all(|p| p[0] == x0 || p[0] == x0 + 2.0), "{arm:?}");
+        }
     }
 
     #[test]

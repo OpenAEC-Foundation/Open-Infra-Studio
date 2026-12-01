@@ -571,7 +571,8 @@ fn areas(rings: Vec<Piece>, extent: f64) -> Vec<Piece> {
         .map(|c| c.poly)
         .collect();
     // The rest, per key: joined along the borders, holes given to the
-    // smallest exterior around them.
+    // smallest exterior that holds the whole hole (not just its label point:
+    // a separate building may stand inside a courtyard).
     let mut groups: Vec<(String, Vec<Piece>)> = Vec::new();
     for c in cut.into_iter().filter(|c| !covered.contains(&c.poly)) {
         match groups.iter_mut().find(|g| g.0 == c.key) {
@@ -591,7 +592,7 @@ fn areas(rings: Vec<Piece>, extent: f64) -> Vec<Piece> {
         let (mut exteriors, holes): (Vec<Piece>, Vec<Piece>) = rings.into_iter().partition(|r| area2(&r.pts) > 0.0);
         for h in holes {
             let Some(at) = vector::label_point(&h.pts) else { continue };
-            let around = exteriors.iter_mut().filter(|e| point_in_ring(at, &e.pts)).min_by(|a, b| area2(&a.pts).total_cmp(&area2(&b.pts)));
+            let around = exteriors.iter_mut().filter(|e| point_in_ring(at, &e.pts) && holds(&e.pts, &h.pts)).min_by(|a, b| area2(&a.pts).total_cmp(&area2(&b.pts)));
             if let Some(e) = around {
                 e.holes.push(h.pts);
             }
@@ -638,6 +639,21 @@ fn join_lines(all: &mut Vec<Piece>, extent: f64) {
         }
         all.extend(g);
     }
+}
+
+/// Whether ring `outer` holds ring `inner`: every point of `inner` lies
+/// inside it or on its outline (a hole may touch its exterior).
+fn holds(outer: &[P], inner: &[P]) -> bool {
+    let on_outline = |p: P| {
+        (0..outer.len()).any(|i| {
+            let (a, b) = (outer[i], outer[(i + 1) % outer.len()]);
+            let (d, w) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+            let len2 = d[0] * d[0] + d[1] * d[1];
+            let t = if len2 > 0.0 { ((w[0] * d[0] + w[1] * d[1]) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            (w[0] - t * d[0]).hypot(w[1] - t * d[1]) < 1e-6
+        })
+    };
+    inner.iter().all(|p| point_in_ring(*p, outer) || on_outline(*p))
 }
 
 fn point_in_ring(p: P, r: &[P]) -> bool {
@@ -1096,6 +1112,30 @@ mod tests {
         assert_eq!(hole_xs.iter().cloned().fold(f64::MIN, f64::max), 4200.0);
     }
 
+    /// A courtyard building and a separate building inside its courtyard,
+    /// both across the border of two tiles: the courtyard's label point lies
+    /// inside both, but only the courtyard building holds the courtyard.
+    #[test]
+    fn a_courtyard_stays_with_the_building_around_it() {
+        // Exterior x 3500..4700, courtyard 3700..4500, separate building 3950..4250.
+        let rect = |x0: i64, y0: i64, x1: i64, y1: i64| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        let hole = |x0: i64, y0: i64, x1: i64, y1: i64| vec![[x0, y0], [x0, y1], [x1, y1], [x1, y0]];
+        let a = decode(&[("building", vec![f(1, &[], G::Rings(vec![rect(3500, 100, 4160, 900), hole(3700, 300, 4160, 700)])), f(2, &[], G::Rings(vec![rect(3950, 450, 4160, 550)]))])]);
+        let b = decode(&[("building", vec![f(3, &[], G::Rings(vec![rect(-64, 100, 604, 900), hole(-64, 300, 404, 700)])), f(4, &[], G::Rings(vec![rect(-64, 450, 154, 550)]))])]);
+        let tiles = [((0, 0), a), ((1, 0), b)];
+        // A site in the empty courtyard, across the tile border: no building.
+        let courtyard = site((0, 0), [3800.0, 380.0, 4200.0, 420.0]);
+        let out = build(&tiles, &["gebouwen"], Some(courtyard), false);
+        assert!(out.per_theme[0].is_empty(), "{:?}", out.per_theme[0]);
+        // Everything: the courtyard building with its hole, the other without.
+        let everything = site((0, 0), [3000.0, 0.0, 5000.0, 1000.0]);
+        let out = build(&tiles, &["gebouwen"], Some(everything), false);
+        assert!(out.unsure.is_empty(), "{:?}", out.unsure);
+        let mut rings: Vec<usize> = out.per_theme[0].iter().map(|f| f.lines.len()).collect();
+        rings.sort_unstable();
+        assert_eq!(rings, vec![1, 2], "{:?}", out.per_theme[0]);
+    }
+
     /// Water area 168758963 of the bundled tile has a hole; the site lies in it.
     #[test]
     fn a_site_in_the_hole_of_a_real_lake_gets_no_water() {
@@ -1103,6 +1143,47 @@ mod tests {
         let island = site((8421, 5408), [1564.0, 3863.0, 1574.0, 3873.0]);
         let out = build(&[((8421, 5408), layers)], &["water"], Some(island), false);
         assert!(out.per_theme[0].is_empty(), "{:?}", out.per_theme[0]);
+    }
+
+    /// A Web Mercator site across the shore of the island in water area
+    /// 168758963 of the bundled tile: water on the west, island on the east.
+    /// Placed, the lake is one outline around the water in the site; the
+    /// island's shore is not drawn twice and no line runs over the island.
+    #[test]
+    fn a_site_across_an_island_shore_gets_one_water_outline() {
+        use super::super::site::Site;
+        let layers = mvt::decode(include_bytes!("../../tests/fixtures/mvt/openfreemap-14-8421-5408.pbf")).unwrap();
+        let (x0, y0, x1, y1) = (1540.0, 3863.0, 1574.0, 3873.0);
+        let bbox = site((8421, 5408), [x0, y0, x1, y1]);
+        let out = build(&[((8421, 5408), layers)], &["water"], Some(bbox), false);
+        let lake: Vec<&Feature> = out.per_theme[0].iter().filter(|f| f.lines.len() > 1).collect();
+        assert_eq!(lake.len(), 1, "{:?}", out.per_theme[0]);
+        // Tile units to Web Mercator metres.
+        let world = f64::from(1u32 << ZOOM) * 4096.0;
+        let half = std::f64::consts::PI * 6_378_137.0;
+        let merc = |x: f64, y: f64| [((8421.0 * 4096.0 + x) / world * 2.0 - 1.0) * half, (1.0 - (5408.0 * 4096.0 + y) / world * 2.0) * half];
+        let ([w, s], [e, n]) = (merc(x0, y1), merc(x1, y0));
+        let place = Site { crs: "EPSG:3857".into(), origin_e: (w + e) / 2.0, origin_n: (s + n) / 2.0, width: e - w, height: n - s, absolute: true, ..Site::default() };
+        let to_site = vector::data_to_site(&place, "EPSG:4326", &out.per_theme[0]).unwrap();
+        let (lines, _) = vector::feature_to_drawing(&place, lake[0], &*to_site, 1.0, true);
+        assert!(lines.iter().all(|l| l.1));
+        let rect = place.drawing_rect(1.0);
+        let side_len = |l: &Vec<[f64; 2]>, x: f64| (0..l.len()).map(|i| (l[i], l[(i + 1) % l.len()])).filter(|(a, b)| a[0] == x && b[0] == x).map(|(a, b)| (b[1] - a[1]).abs()).sum::<f64>();
+        let height = rect[3] - rect[1];
+        // The west side is water, the east side partly island.
+        let west: f64 = lines.iter().map(|l| side_len(&l.0, rect[0])).sum();
+        let east: f64 = lines.iter().map(|l| side_len(&l.0, rect[2])).sum();
+        assert!((west - height).abs() < 1e-6, "west {west} of {height}: {lines:?}");
+        assert!(east < height - 1e-3, "east {east} of {height}: {lines:?}");
+        // One outline, no edge of it drawn twice.
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let edges: Vec<([f64; 2], [f64; 2])> = lines.iter().flat_map(|(l, _)| (0..l.len()).map(move |i| (l[i], l[(i + 1) % l.len()]))).collect();
+        for (i, a) in edges.iter().enumerate() {
+            for b in &edges[i + 1..] {
+                let same = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9;
+                assert!(!(same(a.0, b.1) && same(a.1, b.0)) && !(same(a.0, b.0) && same(a.1, b.1)), "{a:?} twice");
+            }
+        }
     }
 
     /// Land use comes from Overpass: the tiles hold only some classes, so a

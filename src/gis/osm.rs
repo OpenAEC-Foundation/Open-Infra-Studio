@@ -191,7 +191,9 @@ impl Attempts {
             .filter(|(_, f)| f.len() < MAX_TRIES)
             .filter_map(|(i, f)| {
                 let (last, at) = f.last()?;
-                Some((at + last.backoff(f.len())?, i))
+                // Not before now: a server may become ready during a long
+                // request on another one.
+                Some(((at + last.backoff(f.len())?).max(now), i))
             })
             .filter(|(ready, _)| *ready <= DEADLINE_S)
             .min()
@@ -480,6 +482,17 @@ mod tests {
         let mut a = Attempts::new(1);
         a.record(0, status(502), DEADLINE_S - 5);
         assert_eq!(a.next(DEADLINE_S - 5), None);
+    }
+
+    #[test]
+    fn a_retry_ready_during_a_long_request_still_keeps_the_deadline() {
+        // Ready at 465, but another server's request ran until 570.
+        let mut a = Attempts::new(1);
+        a.record(0, status(502), 455);
+        assert_eq!(a.next(460), Some((0, 5)));
+        assert_eq!(a.next(470), Some((0, 0)));
+        assert_eq!(a.next(DEADLINE_S), Some((0, 0)));
+        assert_eq!(a.next(570), None);
     }
 
     #[test]

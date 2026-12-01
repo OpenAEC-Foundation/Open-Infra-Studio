@@ -449,7 +449,7 @@ Import keeps at most 40 object attributes and truncates each `key=value` record 
 | **3D BAG API** | CityJSON 2.0 | 3D buildings |
 | **BRO REST** | IMBRO XML | CPTs (CPT) and boreholes (BHR-GT) |
 | **Vector tiles (MVT)** | OpenFreeMap z14 tiles, OpenMapTiles schema | OpenStreetMap themes |
-| **Overpass API** | OSM JSON | OpenStreetMap cables, pipelines and fences, and the other themes when the tiles are unavailable |
+| **Overpass API** | OSM JSON | OpenStreetMap land use, cables, pipelines and fences, and the other themes when the tiles are unavailable |
 | **Geocoding** | PDOK Locatieserver and Nominatim (JSON) | address and place search |
 | **epsg.io** | PROJ strings | coordinate systems that are not built in |
 
