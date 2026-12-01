@@ -30,11 +30,6 @@ impl PluginRequestSender for Drawing {
                 stored.extend(entities);
                 PluginResponse::Handles(handles)
             }
-            // Each import reads back what it drew, for its record (#143).
-            PluginRequest::GetEntitiesBatch { handles } => {
-                let stored = self.entities.lock().unwrap();
-                PluginResponse::GetEntitiesBatchResult(Ok(handles.iter().map(|h| stored.get((u64::from(*h) as usize).wrapping_sub(1)).cloned()).collect()))
-            }
             PluginRequest::ModifyLayer(config) if self.layers.lock().unwrap().contains(&config.name) => PluginResponse::Bool(true),
             PluginRequest::WriteRecord { .. } => PluginResponse::Bool(true),
             // A new source reads the drawing's layer groups: none (#143).
