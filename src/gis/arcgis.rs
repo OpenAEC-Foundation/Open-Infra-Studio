@@ -61,7 +61,9 @@ pub fn finest_level(url: &str) -> Result<(String, f64), String> {
 
 /// The tiles covering the site at about `resolution` (drawing units per
 /// pixel; at most `max_tiles`), stitched: the image, its CRS, its bounding
-/// box there and the pixel size of the level fetched, in that CRS.
+/// box there and the pixel size of the level fetched, in that CRS. Tiles
+/// the cache lacks stay transparent; a level without any tile for the site
+/// gives way to the next coarser one, and none at all is an error.
 pub fn fetch(site: &Site, url: &str, resolution: f64, max_tiles: u32, progress: &dyn Fn(String)) -> Result<(RgbaImage, String, [f64; 4], f64), String> {
     let c = cache(url)?;
     let b = envelope(site.bbox(), &Transformer::new(&site.crs, &c.crs)?)?;
@@ -78,31 +80,44 @@ pub fn fetch(site: &Site, url: &str, resolution: f64, max_tiles: u32, progress: 
         let r1 = ((c.origin[1] - b[1]) / th).floor() as i64;
         (tw, th, c0, c1, r0, r1)
     };
-    let mut r = range(c.lods[i].1);
-    while i > 0 && ((r.3 - r.2 + 1) * (r.5 - r.4 + 1)) as u32 > max_tiles {
+    let count = |(_, _, c0, c1, r0, r1): (f64, f64, i64, i64, i64, i64)| ((c1 - c0 + 1) * (r1 - r0 + 1)) as u32;
+    while i > 0 && count(range(c.lods[i].1)) > max_tiles {
         i -= 1;
-        r = range(c.lods[i].1);
     }
-    let (level, pixel) = c.lods[i];
-    let (tw, th, c0, c1, r0, r1) = r;
-    let (nx, ny) = ((c1 - c0 + 1) as u32, (r1 - r0 + 1) as u32);
-    let mut canvas = RgbaImage::new(nx * c.tile[0], ny * c.tile[1]);
-    let total = nx * ny;
-    let mut done = 0;
-    for row in r0..=r1 {
-        for col in c0..=c1 {
-            done += 1;
-            progress(format!("Tegels ophalen {done}/{total} (niveau {level})…"));
-            // Tiles outside the map are missing: leave them transparent.
-            if let Ok(bytes) = http::get_image(&format!("{}/tile/{level}/{row}/{col}", c.base)) {
+    loop {
+        let (level, pixel) = c.lods[i];
+        let (tw, th, c0, c1, r0, r1) = range(pixel);
+        let (nx, ny) = ((c1 - c0 + 1) as u32, (r1 - r0 + 1) as u32);
+        let mut canvas = RgbaImage::new(nx * c.tile[0], ny * c.tile[1]);
+        let total = nx * ny;
+        let (mut done, mut found) = (0, 0);
+        for row in r0..=r1 {
+            for col in c0..=c1 {
+                done += 1;
+                progress(format!("Tegels ophalen {done}/{total} (niveau {level})…"));
+                // Tiles outside the map are missing: leave them transparent.
+                // A refusal (login, rate limit) holds for every tile.
+                let bytes = match http::get_image(&format!("{}/tile/{level}/{row}/{col}", c.base)) {
+                    Ok(bytes) => bytes,
+                    Err(e) if http::is_refused(&e) => return Err(e),
+                    Err(_) => continue,
+                };
                 if let Ok(t) = image::load_from_memory(&bytes) {
                     image::imageops::overlay(&mut canvas, &t.to_rgba8(), (col - c0) * c.tile[0] as i64, (row - r0) * c.tile[1] as i64);
+                    found += 1;
                 }
             }
         }
+        if found > 0 {
+            let bbox = [c.origin[0] + c0 as f64 * tw, c.origin[1] - (r1 + 1) as f64 * th, c.origin[0] + (c1 + 1) as f64 * tw, c.origin[1] - r0 as f64 * th];
+            return Ok((canvas, c.crs, bbox, pixel));
+        }
+        if i == 0 {
+            return Err(crate::lang::tr("De tegelcache heeft geen tegels voor dit gebied.", "The tile cache has no tiles for this area.").into());
+        }
+        progress(format!("Niveau {level} {}…", crate::lang::tr("heeft hier geen tegels, een niveau grover", "has no tiles here, one level coarser")));
+        i -= 1;
     }
-    let bbox = [c.origin[0] + c0 as f64 * tw, c.origin[1] - (r1 + 1) as f64 * th, c.origin[0] + (c1 + 1) as f64 * tw, c.origin[1] - r0 as f64 * th];
-    Ok((canvas, c.crs, bbox, pixel))
 }
 
 #[cfg(test)]

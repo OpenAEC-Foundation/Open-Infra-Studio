@@ -629,8 +629,11 @@ pub fn wms_map_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLayer) -> Resu
         let (px, source) = grids(res);
         pixel_count(px) as f64 <= MAP_BUDGET_PX && pixel_count(source) as f64 <= MAP_BUDGET_PX
     };
-    // WMS 1.3 counts a degree as 1/360 of the equator.
-    let metre = if is_geographic(&crs) { 6_378_137.0 * std::f64::consts::TAU / 360.0 } else { 1.0 };
+    // Scale denominators count metres: a request in feet or degrees is
+    // converted (WMS 1.3 counts a degree as 1/360 of the equator).
+    let metre = super::crs::metres_per_unit(&crs).ok_or_else(|| {
+        crate::lang::tr_format!("onbekende eenheid van coördinatenstelsel {}.", "unknown unit of coordinate system {}.", crs)
+    })?;
     let pitch = |res: f64| {
         let source = grids(res).1;
         let [x, y] = [0, 1].map(|axis| (source_bbox[axis + 2] - source_bbox[axis]) / f64::from(source[axis]) * metre);
@@ -882,6 +885,34 @@ mod map_resolution_tests {
     }
 
     #[test]
+    fn wms_scale_limits_measure_a_source_in_feet_in_metres() {
+        // A 3 × 3 km drawing in New York Long Island (metres), from a layer
+        // served in the same projection in US survey feet up to 1:6001.
+        let lcc = "+proj=lcc +lat_0=40.1666666666667 +lon_0=-74 +lat_1=41.0333333333333 +lat_2=40.6666666666667 +x_0=300000 +y_0=0 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0";
+        for (code, units) in [("EPSG:32118", "+units=m"), ("EPSG:2263", "+units=us-ft")] {
+            super::super::crs::register(super::super::crs::CrsInfo { code: code.into(), name: code.into(), region: "test".into(), proj4: format!("{lcc} {units} +no_defs") });
+        }
+        let mut area = Site { crs: "EPSG:32118".into(), lon: -73.98, lat: 40.75, width: 3000.0, height: 3000.0, ..Site::default() };
+        area.reproject_origin();
+        let xml = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"><Service><Title>K</Title></Service><Capability>
+            <Layer><Title>Root</Title><CRS>EPSG:2263</CRS>
+              <Layer><Name>feet</Name><Title>F</Title><MaxScaleDenominator>6001</MaxScaleDenominator></Layer>
+            </Layer></Capability></WMS_Capabilities>"#;
+        let caps = super::super::caps::parse_wms("https://example.org/wms", xml).unwrap();
+        let res = wms_map_resolution(&area, &caps, &layer(&caps, "feet")).unwrap();
+        // A request pixel of more than 1.67 ft, inside 1:6001 (1.672 m).
+        let (bbox, span) = wms_extent(&area).unwrap();
+        let (source_bbox, measure) = wms_source(&area, bbox, "EPSG:2263").unwrap();
+        let source = projected_source_size(measure.unwrap(), span, raster_size(span, res));
+        for axis in 0..2 {
+            let feet = (source_bbox[axis + 2] - source_bbox[axis]) / f64::from(source[axis]);
+            let metres = feet * 1200.0 / 3937.0;
+            assert!(feet > 1.67 && metres <= 6001.0 * STANDARD_PIXEL * INSIDE_SCALE_LIMIT, "{res}: {feet} ft");
+        }
+        assert!(pixel_count(source) as f64 <= MAP_BUDGET_PX);
+    }
+
+    #[test]
     fn a_layer_list_draws_at_a_scale_where_one_of_them_can() {
         let xml = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"><Service><Title>K</Title></Service><Capability>
             <Layer><Title>Root</Title><CRS>EPSG:28992</CRS>
@@ -989,9 +1020,18 @@ mod map_resolution_tests {
         base
     }
 
-    /// A local ArcGIS tile cache in RD with `lods` (level, m/px) that has no
-    /// tiles.
-    fn arcgis_cache(lods: &[(u32, f64)]) -> MapServer {
+    /// A uniform tile in `colour`, as PNG.
+    fn tile_png(colour: [u8; 4]) -> Vec<u8> {
+        let mut png = Vec::new();
+        RgbaImage::from_pixel(256, 256, Rgba(colour)).write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png).unwrap();
+        png
+    }
+
+    const TILE_COLOUR: [u8; 4] = [200, 40, 40, 255];
+
+    /// A local ArcGIS tile cache in RD with `lods` (level, m/px) that has
+    /// tiles of [`TILE_COLOUR`] at the levels `has_level` accepts.
+    fn arcgis_cache(lods: &[(u32, f64)], has_level: impl Fn(u32) -> bool + Send + 'static) -> MapServer {
         let lods: Vec<_> = lods.iter().map(|(level, res)| serde_json::json!({ "level": level, "resolution": res })).collect();
         let json = serde_json::json!({ "tileInfo": {
             "rows": 256, "cols": 256,
@@ -1000,14 +1040,33 @@ mod map_resolution_tests {
             "lods": lods,
         }})
         .to_string();
+        let png = tile_png(TILE_COLOUR);
         let base = local_server(move |request| {
-            if request.contains("f=json") { ("200 OK", "application/json", json.clone().into_bytes()) } else { ("404 Not Found", "text/plain", Vec::new()) }
+            let level = request.split("/tile/").nth(1).and_then(|rest| rest.split('/').next()).and_then(|l| l.parse().ok());
+            match level {
+                _ if request.contains("f=json") => ("200 OK", "application/json", json.clone().into_bytes()),
+                Some(level) if has_level(level) => ("200 OK", "image/png", png.clone()),
+                _ => ("404 Not Found", "text/plain", Vec::new()),
+            }
         });
         MapServer { url: format!("{base}/arcgis/rest/services/Tijdreis/MapServer"), max_zoom: None, ..super::super::servers::tijdreis(1900) }
     }
 
+    /// A directory of its own for one test's import.
     fn import_dir() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("ois-tile-test-{}-{}", std::process::id(), stamp()))
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::env::temp_dir().join(format!("ois-tile-test-{}-{n}-{}", std::process::id(), stamp()))
+    }
+
+    /// Asserts that the saved image is filled with tile pixels.
+    fn assert_tile_pixels(image: &PlacedImage) {
+        let saved = image::open(&image.path).unwrap().to_rgba8();
+        assert_eq!(saved.dimensions(), (image.px[0], image.px[1]));
+        let (w, h) = saved.dimensions();
+        for (x, y) in [(w / 2, h / 2), (0, 0), (w - 1, h - 1)] {
+            assert_eq!(saved.get_pixel(x, y).0, TILE_COLOUR, "pixel {x},{y} of {w} × {h}");
+        }
     }
 
     /// The spacing of an imported image's pixels in the drawing.
@@ -1018,7 +1077,7 @@ mod map_resolution_tests {
 
     #[test]
     fn a_tile_cache_starts_at_its_own_finest_level() {
-        let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0), (2, 0.21)]);
+        let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0), (2, 0.21)], |_| true);
         assert_eq!(xyz_map_resolution(&site(213.0, 278.0), &cache), Ok(0.21));
     }
 
@@ -1026,10 +1085,11 @@ mod map_resolution_tests {
     fn a_tile_cache_image_is_no_finer_than_the_level_it_fetched() {
         // A cache that serves 8 m/px at best, asked for 18.5 cm: 26.6 ×
         // 34.75 of its pixels, whole ones only.
-        let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0)]);
+        let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0)], |_| true);
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
         let images = import_xyz(&site(213.0, 278.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [26, 34]);
         assert!(spacing(&images[0]).iter().all(|&s| s >= 8.0), "{:?}", spacing(&images[0]));
@@ -1038,29 +1098,66 @@ mod map_resolution_tests {
     #[test]
     fn a_tile_cache_image_steps_down_with_the_tile_limit() {
         // 50 cm over 3 km takes some 600 tiles: the 8 m level is fetched.
-        let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0), (2, 0.5)]);
+        let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0), (2, 0.5)], |_| true);
         let dir = import_dir();
         let opt = Options { resolution: 0.5, format: "image/png".into(), confirmed_large: false };
         let images = import_xyz(&site(3000.0, 3000.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [375, 375]);
         assert!(spacing(&images[0]).iter().all(|&s| s >= 8.0), "{:?}", spacing(&images[0]));
     }
 
-    /// A local tile server with tiles up to zoom `deepest`, recording the
+    #[test]
+    fn a_tile_cache_level_without_tiles_here_gives_way_to_a_coarser_one() {
+        // 100 m in RD from a cache with 0.5 and 0.125 m/px, whose tiles here
+        // exist only at 0.5 m/px: the automatic choice starts at 0.125.
+        let cache = arcgis_cache(&[(0, 3440.64), (1, 0.5), (2, 0.125)], |level| level == 1);
+        let area = site(100.0, 100.0);
+        let res = xyz_map_resolution(&area, &cache).unwrap();
+        assert_eq!(res, 0.125);
+        let dir = import_dir();
+        let opt = Options { resolution: res, format: "image/png".into(), confirmed_large: false };
+        let images = import_xyz(&area, &cache, &opt, &dir, &|_| {}).unwrap();
+        assert_tile_pixels(&images[0]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(images[0].px, [200, 200]);
+    }
+
+    #[test]
+    fn a_tile_cache_without_tiles_here_is_an_error() {
+        let cache = arcgis_cache(&[(0, 3440.64), (1, 0.5), (2, 0.125)], |_| false);
+        let dir = import_dir();
+        let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
+        let result = import_xyz(&site(100.0, 100.0), &cache, &opt, &dir, &|_| {});
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(result.is_err(), "{result:?}");
+    }
+
+    /// A local tile server answering each tile (z, x, y) with the status
+    /// `answer` gives (tiles of [`TILE_COLOUR`] for "200 OK"), recording the
     /// zoom level of each request.
-    fn tile_server(deepest: i32) -> (MapServer, std::sync::Arc<std::sync::Mutex<Vec<i32>>>) {
-        let mut png = Vec::new();
-        RgbaImage::from_pixel(256, 256, Rgba([200, 200, 200, 255])).write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png).unwrap();
+    fn tiles_answered_by(answer: impl Fn(i32, i64, i64) -> &'static str + Send + 'static) -> (MapServer, std::sync::Arc<std::sync::Mutex<Vec<i32>>>) {
+        let png = tile_png(TILE_COLOUR);
         let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = asked.clone();
         let base = local_server(move |request| {
-            let z = request.split('/').nth(1).and_then(|z| z.parse::<i32>().ok()).unwrap_or(-1);
-            log.lock().unwrap().push(z);
-            if z <= deepest { ("200 OK", "image/png", png.clone()) } else { ("404 Not Found", "text/plain", Vec::new()) }
+            let path = request.split_whitespace().nth(1).unwrap_or("");
+            let mut parts = path.trim_start_matches('/').trim_end_matches(".png").split('/').map(|p| p.parse::<i64>().unwrap_or(-1));
+            let [z, x, y] = [(); 3].map(|_| parts.next().unwrap_or(-1));
+            log.lock().unwrap().push(z as i32);
+            match answer(z as i32, x, y) {
+                "200 OK" => ("200 OK", "image/png", png.clone()),
+                status => (status, "text/plain", Vec::new()),
+            }
         });
         let server = MapServer { url: format!("{base}/{{z}}/{{x}}/{{y}}.png"), max_zoom: Some(19), ..super::super::servers::find("osm-tiles").unwrap() };
         (server, asked)
+    }
+
+    /// A local tile server with tiles up to zoom `deepest`.
+    fn tile_server(deepest: i32) -> (MapServer, std::sync::Arc<std::sync::Mutex<Vec<i32>>>) {
+        tiles_answered_by(move |z, _, _| if z <= deepest { "200 OK" } else { "404 Not Found" })
     }
 
     #[test]
@@ -1088,6 +1185,42 @@ mod map_resolution_tests {
         assert!(import_xyz(&site(213.0, 278.0), &server, &opt, &dir, &|_| {}).is_err());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(*asked.lock().unwrap(), vec![19, 18, 17, 16]);
+    }
+
+    #[test]
+    fn a_tile_missing_after_the_first_steps_down_a_level() {
+        // Dordrecht at 18.5 cm: twelve tiles of zoom 19, whose last one the
+        // server lacks; all of zoom 18 is there.
+        let area = site(213.0, 278.0);
+        let osm = MapServer { max_zoom: Some(19), ..super::super::servers::find("osm-tiles").unwrap() };
+        let fine = xyz_plan(&area, &osm, 0.185).unwrap();
+        assert_eq!(fine.z, 19);
+        let last = (fine.x[1], fine.y[1]);
+        let (server, asked) = tiles_answered_by(move |z, x, y| if z == 19 && (x, y) == last { "404 Not Found" } else { "200 OK" });
+        let dir = import_dir();
+        let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
+        let images = import_xyz(&area, &server, &opt, &dir, &|_| {}).unwrap();
+        assert_tile_pixels(&images[0]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let asked = asked.lock().unwrap();
+        let tiles = ((fine.x[1] - fine.x[0] + 1) * (fine.y[1] - fine.y[0] + 1)) as usize;
+        assert!(tiles > 1 && asked.len() > tiles, "{asked:?}");
+        assert!(asked[..tiles].iter().all(|&z| z == 19) && asked[tiles..].iter().all(|&z| z == 18), "{asked:?}");
+        assert!(images[0].path.to_string_lossy().contains("_z18_"), "{:?}", images[0].path);
+    }
+
+    #[test]
+    fn a_refused_tile_is_not_taken_for_a_missing_level() {
+        // A login or rate limit ends the import at the level it was asked.
+        for status in ["401 Unauthorized", "403 Forbidden", "429 Too Many Requests"] {
+            let (server, asked) = tiles_answered_by(move |_, _, _| status);
+            let dir = import_dir();
+            let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
+            let err = import_xyz(&site(213.0, 278.0), &server, &opt, &dir, &|_| {}).unwrap_err();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(err.starts_with(&format!("HTTP {}", &status[..3])), "{err}");
+            assert_eq!(*asked.lock().unwrap(), vec![19], "{status}");
+        }
     }
 }
 
@@ -1155,7 +1288,8 @@ fn tile_image_size(site: &Site, resolution: f64, pitch: f64) -> [u32; 2] {
 /// does not have.
 const MISSING_LEVELS: i32 = 3;
 
-/// The tiles of `plan`, stitched; a failure says whether it was the first tile.
+/// The tiles of `plan`, stitched; a failure says whether the server lacks a
+/// tile ([`http::is_missing`]) rather than refusing the request.
 fn fetch_tiles(server: &MapServer, plan: &XyzPlan, progress: &dyn Fn(String)) -> Result<RgbaImage, (bool, String)> {
     let XyzPlan { z, x: [x0, x1], y: [y0, y1], .. } = *plan;
     let (nx, ny) = ((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32);
@@ -1167,7 +1301,7 @@ fn fetch_tiles(server: &MapServer, plan: &XyzPlan, progress: &dyn Fn(String)) ->
             done += 1;
             progress(format!("Tegels ophalen {done}/{total} (zoom {z})…"));
             let url = tile_url(&server.url, z, tx, ty);
-            let tile = http::get_image(&url).and_then(|bytes| decode(&bytes)).map_err(|e| (done == 1, e))?;
+            let tile = http::get_image(&url).and_then(|bytes| decode(&bytes)).map_err(|e| (http::is_missing(&e), e))?;
             image::imageops::overlay(&mut canvas, &tile, (tx - x0) * 256, (ty - y0) * 256);
             // Tile servers ask for modest request rates.
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -1196,8 +1330,10 @@ pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path
         match fetch_tiles(server, &plan, progress) {
             Ok(canvas) => break canvas,
             // Most servers only state a default deepest level (19); one that
-            // stops earlier refuses the first tile of a level it lacks.
-            Err((true, e)) if http::is_client_error(&e) && plan.z > min_zoom && deepest - plan.z < MISSING_LEVELS => {
+            // stops earlier, or covers this area only partly at that level,
+            // lacks a tile of it somewhere. A refusal (login, rate limit) is
+            // not retried.
+            Err((true, _)) if plan.z > min_zoom && deepest - plan.z < MISSING_LEVELS => {
                 progress(format!("Zoom {} {}…", plan.z, tr("niet beschikbaar, een niveau grover", "not available, one level coarser")));
                 plan = xyz_plan_upto(site, server, opt.resolution, plan.z - 1)?;
             }
