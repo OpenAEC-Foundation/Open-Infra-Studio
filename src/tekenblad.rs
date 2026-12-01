@@ -933,12 +933,15 @@ fn fit((object, suffix): &(String, String), chars: usize) -> String {
 /// (see [`fit`]). Rows of one main group (`groups`) that fitting makes
 /// alike, such as two catalogue variants of one kerb or of one glare
 /// screen, keep the words where their objects differ (see [`distinct`]),
-/// with the start of the object before them and the suffix after.
+/// with the start of the object before them and the suffix after. Rows of
+/// one main group that are still alike after that are numbered, so no two
+/// rows of a legend group read the same.
 fn fitted_labels(labels: &[(String, String)], groups: &[&str], chars: usize) -> Vec<String> {
-    let mut texts: Vec<String> = labels.iter().map(|label| fit(label, chars)).collect();
-    for i in 0..texts.len() {
-        let alike: Vec<usize> = (0..texts.len()).filter(|&j| groups[j] == groups[i] && texts[j] == texts[i]).collect();
-        if alike.len() < 2 {
+    let fitted: Vec<String> = labels.iter().map(|label| fit(label, chars)).collect();
+    let mut texts = fitted.clone();
+    for i in 0..fitted.len() {
+        let alike: Vec<usize> = (0..fitted.len()).filter(|&j| groups[j] == groups[i] && fitted[j] == fitted[i]).collect();
+        if alike.len() < 2 || alike[0] != i {
             continue;
         }
         let objects: Vec<Vec<char>> = alike.iter().map(|&j| labels[j].0.chars().collect()).collect();
@@ -957,13 +960,27 @@ fn fitted_labels(labels: &[(String, String)], groups: &[&str], chars: usize) -> 
             }
         }
     }
+    // What is still alike in a main group, also with a row made distinct
+    // above, gets a number at its end.
+    for i in 0..texts.len() {
+        let alike: Vec<usize> = (0..texts.len()).filter(|&j| groups[j] == groups[i] && texts[j] == texts[i]).collect();
+        if alike.len() < 2 {
+            continue;
+        }
+        for (n, &j) in alike.iter().enumerate() {
+            let tag = format!(" {}", n + 1);
+            texts[j] = clip(&texts[j], chars.saturating_sub(tag.chars().count())) + &tag;
+        }
+    }
     texts
 }
 
-/// Object `object` in `room` characters, keeping whole the words of
+/// Object `object` in `room` characters, keeping the words of
 /// `object[from..to]`, where it differs from objects alike: the start of
 /// the object before them (cut with an ellipsis), the rest after them if
-/// it fits, else an ellipsis. `None` when those words alone do not fit.
+/// it fits, else an ellipsis. Words that do not fit whole are shortened,
+/// each to the same number of letters and a full stop (see
+/// [`abbreviate`]). `None` when even that does not fit.
 fn distinct(object: &[char], from: usize, to: usize, room: usize) -> Option<String> {
     let gap = |c: char| c == ' ' || c == '-';
     let (mut a, mut b) = (from, to.max(from));
@@ -987,10 +1004,17 @@ fn distinct(object: &[char], from: usize, to: usize, room: usize) -> Option<Stri
     if a >= b || object.len() <= room {
         return None;
     }
-    let (head, middle, tail) = (&object[..a], &object[a..b], &object[b..]);
+    let (head, words, tail) = (&object[..a], &object[a..b], &object[b..]);
     // At least four characters of the start, and its ellipsis.
     let least = if head.len() <= 4 { head.len() } else { 5 };
-    let left = room.checked_sub(middle.len() + least)?;
+    let space = room.checked_sub(least)?;
+    let middle: Vec<char> = if words.len() <= space {
+        words.to_vec()
+    } else {
+        // The longest shortening that fits, with an ellipsis after it.
+        (3..words.len()).rev().map(|k| abbreviate(words, k)).find(|m| m.len() + 1 <= space)?
+    };
+    let left = space - middle.len();
     let end: String = if tail.len() <= left { tail.iter().collect() } else { "…".into() };
     let room = room.checked_sub(middle.len() + end.chars().count())?;
     if room < least {
@@ -1000,6 +1024,27 @@ fn distinct(object: &[char], from: usize, to: usize, room: usize) -> Option<Stri
     text.extend(middle);
     text.push_str(&end);
     Some(text)
+}
+
+/// Words `words` with each word longer than `letters` letters cut to that
+/// many and a full stop: `antiverblindingsscherm flexlamellen` to
+/// `antiv. flexl.` at 5.
+fn abbreviate(words: &[char], letters: usize) -> Vec<char> {
+    let mut out = Vec::new();
+    for part in words.split_inclusive(|&c| c == ' ' || c == '-') {
+        let (word, gap) = match part.last() {
+            Some(&c) if c == ' ' || c == '-' => (&part[..part.len() - 1], Some(c)),
+            _ => (part, None),
+        };
+        if word.len() > letters + 1 {
+            out.extend(&word[..letters]);
+            out.push('.');
+        } else {
+            out.extend(word);
+        }
+        out.extend(gap);
+    }
+    out
 }
 
 /// Legend of the NLCS `drawn` layers (see [`legend_layers`]), grouped by
@@ -1740,6 +1785,40 @@ mod tests {
             assert!(text.ends_with(if i < 2 { " (B)" } else { " (N)" }), "{texts:?}");
             assert!(!texts[..i].contains(text), "{texts:?}");
         }
+    }
+
+    /// Two guide-rail objects of the catalogue in one A3 sheet set, one
+    /// whose distinguishing words are longer than the column: each row
+    /// keeps its own label, with those words shortened where needed.
+    #[test]
+    fn catalogue_guide_rails_with_long_words_keep_labels_of_their_own() {
+        let names = [
+            "B-XX-BV-GELEIDECONSTRUCTIE_GELEIDERAIL_AARDENBAAN-G",
+            "B-XX-BV-GELEIDECONSTRUCTIE_GELEIDERAIL_ANTIVERBLINDINGSSCHERM_FLEXLAMELLEN-G",
+        ];
+        let keys: Vec<_> = names.iter().map(|n| legend_key(n)).collect();
+        let labels = legend_labels(&keys);
+        let groups: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
+        assert_eq!(fit(&labels[0], 31), fit(&labels[1], 31), "alike when only cut");
+        let texts = fitted_labels(&labels, &groups, 31);
+        assert_ne!(texts[0], texts[1], "{texts:?}");
+        for text in &texts {
+            assert!(text.chars().count() <= 31, "{text}");
+            assert!(text.starts_with("Gele"), "{text}");
+        }
+        assert!(texts[0].contains("aardenbaan"), "{texts:?}");
+        assert!(texts[1].contains("antiv") && texts[1].contains("flexl"), "{texts:?}");
+    }
+
+    /// Rows of one main group that no shortening tells apart are numbered.
+    #[test]
+    fn rows_still_alike_are_numbered() {
+        let labels = vec![("Aaaa bbbb cccc dddd eeee ffff gggg".to_string(), String::new()); 3];
+        let texts = fitted_labels(&labels, &["GR", "GR", "VH"], 12);
+        assert_ne!(texts[0], texts[1], "{texts:?}");
+        assert!(texts[0].ends_with(" 1") && texts[1].ends_with(" 2"), "{texts:?}");
+        assert!(texts.iter().all(|t| t.chars().count() <= 12), "{texts:?}");
+        assert_eq!(texts[2], fit(&labels[2], 12), "a row of another group stays as fitted");
     }
 
     /// A block placed on layer 0 puts the layers of the members a window
