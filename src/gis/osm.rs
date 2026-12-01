@@ -227,9 +227,11 @@ impl<'a> Attempts<'a> {
     /// `now`: every server once, in order, then whichever retryable server is
     /// ready first, until each has had [`MAX_TRIES`]. Of the servers ready
     /// now, one not yet tried goes before a retry. No server is ready while
-    /// another name for its machine is rate limited or asked for a pause,
-    /// and nothing starts after [`DEADLINE`]: call this again after waiting,
-    /// right before sending.
+    /// another name for its machine is rate limited or asked for a pause.
+    /// No wait is longer than [`MAX_WAIT_S`]: a server that pause keeps away
+    /// for longer is passed over until the pause ends within that limit
+    /// (the pause itself stays in force). Nothing starts after [`DEADLINE`]:
+    /// call this again after waiting, right before sending.
     fn next(&self, now: Duration) -> Option<(usize, Duration)> {
         if now > DEADLINE {
             return None;
@@ -245,7 +247,7 @@ impl<'a> Attempts<'a> {
                 };
                 Some((own.max(self.paused_until(i)), i))
             })
-            .filter(|(ready, _)| *ready <= DEADLINE)
+            .filter(|(ready, _)| *ready <= DEADLINE && ready.saturating_sub(now) <= Duration::from_secs(MAX_WAIT_S))
             .min_by_key(|&(ready, i)| (ready.max(now), !self.failed[i].is_empty(), i))
             .map(|(ready, i)| (i, ready.saturating_sub(now)))
     }
@@ -255,8 +257,8 @@ impl<'a> Attempts<'a> {
     }
 
     /// Every server and what went wrong there, or why it was not tried, for
-    /// the final error.
-    fn report(&self, lang: Lang) -> String {
+    /// the final error, given at the moment `now`.
+    fn report(&self, now: Duration, lang: Lang) -> String {
         let per_server: Vec<String> = self
             .servers
             .iter()
@@ -266,7 +268,7 @@ impl<'a> Attempts<'a> {
                 let reasons: Vec<String> = if f.is_empty() {
                     // A first attempt only waits for a pause asked through
                     // another name; past the deadline nothing starts at all.
-                    let limited = self.paused_until(i) > DEADLINE;
+                    let limited = self.paused_until(i) > now;
                     vec![match (limited, lang) {
                         (true, Lang::Nl) => "niet geprobeerd: deze server vroeg via een andere naam om een pauze".into(),
                         (true, Lang::En) => "not tried: this server asked for a pause via another name".into(),
@@ -364,7 +366,7 @@ pub fn fetch(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> Resul
     let mut attempts = Attempts::new(SERVERS);
     let elements = loop {
         let Some((i, wait)) = attempts.next(start.elapsed()) else {
-            return Err(attempts.report(lang));
+            return Err(attempts.report(start.elapsed(), lang));
         };
         let h = host(SERVERS[i]);
         if !wait.is_zero() {
@@ -533,6 +535,31 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_via_another_name_is_waited_for_no_longer_than_the_cap() {
+        // The main name answers 503 with Retry-After: 300 at t=1 (too long
+        // for its own retry) and the mirror is gone at t=2: the direct names
+        // would have to wait 299 s, more than the cap, so the import ends.
+        for limit in [503, 429] {
+            let mut a = Attempts::new(SERVERS);
+            a.record(0, Failure::Status { code: limit, retry_after: Some(300) }, s(1));
+            a.record(3, Failure::Dns, s(2));
+            assert_eq!(a.next(s(2)), None, "HTTP {limit}");
+            assert!(a.report(s(2), Lang::En).contains("z.overpass-api.de: not tried: this server asked for a pause via another name;"));
+        }
+        // While another server's retries pass the time, the pause comes
+        // within the cap; it still holds until it ends.
+        let mut b = Attempts::new(SERVERS);
+        b.record(0, Failure::Status { code: 503, retry_after: Some(300) }, s(1));
+        b.record(3, status(502), s(2));
+        assert_eq!(b.next(s(2)), Some((3, s(10))));
+        // That retry waits until its gateway gives up.
+        b.record(3, status(502), s(127));
+        assert_eq!(b.next(s(127)), Some((3, s(20))));
+        b.record(3, status(502), s(262));
+        assert_eq!(b.next(s(262)), Some((1, s(39))));
+    }
+
+    #[test]
     fn a_huge_retry_after_keeps_the_other_names_away_without_overflow() {
         let mut a = Attempts::new(SERVERS);
         a.record(0, Failure::Status { code: 429, retry_after: Some(u64::MAX) }, s(1));
@@ -595,7 +622,7 @@ mod tests {
         a.record(2, Failure::Dns, s(125));
         a.record(3, Failure::Stale("2026-05-31".into()), s(130));
         assert_eq!(
-            a.report(Lang::Nl),
+            a.report(s(130), Lang::Nl),
             format!(
                 "OpenStreetMap (Overpass): geen enkele server gaf bruikbare gegevens — probeer het later opnieuw. \
                  a.example: HTTP 502 (server vol), HTTP 429 (te veel verzoeken), opnieuw proberen na 40 s; \
@@ -604,7 +631,7 @@ mod tests {
             )
         );
         assert_eq!(
-            a.report(Lang::En),
+            a.report(s(130), Lang::En),
             format!(
                 "OpenStreetMap (Overpass): no server returned usable data — please try again later. \
                  a.example: HTTP 502 (server at capacity), HTTP 429 (too many requests), retry after 40 s; \
@@ -623,20 +650,20 @@ mod tests {
         a.record(3, Failure::Dns, s(2));
         assert_eq!(a.next(s(2)), None);
         assert_eq!(
-            a.report(Lang::En),
+            a.report(s(2), Lang::En),
             "OpenStreetMap (Overpass): no server returned usable data — please try again later. \
              overpass-api.de: HTTP 429 (too many requests), retry after 600 s; \
              z.overpass-api.de: not tried: this server asked for a pause via another name; \
              lz4.overpass-api.de: not tried: this server asked for a pause via another name; \
              maps.mail.ru: unknown host name (DNS)."
         );
-        assert!(a.report(Lang::Nl).contains("z.overpass-api.de: niet geprobeerd: deze server vroeg via een andere naam om een pauze;"));
+        assert!(a.report(s(2), Lang::Nl).contains("z.overpass-api.de: niet geprobeerd: deze server vroeg via een andere naam om een pauze;"));
         // Time ran out before an independent server got its turn.
         let mut b = independent(2);
         b.record(0, Failure::Timeout, DEADLINE + s(1));
         assert_eq!(b.next(DEADLINE + s(1)), None);
-        assert!(b.report(Lang::Nl).ends_with(&format!("b.example: niet geprobeerd: tijdslimiet van {DEADLINE_S} s bereikt.")));
-        assert!(b.report(Lang::En).ends_with(&format!("b.example: not tried: time limit of {DEADLINE_S} s reached.")));
+        assert!(b.report(DEADLINE + s(1), Lang::Nl).ends_with(&format!("b.example: niet geprobeerd: tijdslimiet van {DEADLINE_S} s bereikt.")));
+        assert!(b.report(DEADLINE + s(1), Lang::En).ends_with(&format!("b.example: not tried: time limit of {DEADLINE_S} s reached.")));
     }
 
     fn ok(body: &str) -> Result<http::Answer, http::Transport> {
