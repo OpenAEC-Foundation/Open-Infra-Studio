@@ -120,7 +120,9 @@ impl FilesPage {
             // Drawn on as typed; a layer group cannot name a layer with a
             // space, so such a layer stays out of this file's group (#143).
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut opt.layer).desired_width(260.0));
+                if ui.add(egui::TextEdit::singleline(&mut opt.layer).desired_width(260.0)).changed() {
+                    opt.typed_layer = true;
+                }
                 if opt.layer.trim().contains(char::is_whitespace) {
                     ui.label(RichText::new(tr("buiten de laaggroep", "outside the layer group")).small().color(Color32::GRAY))
                         .on_hover_text(tr(

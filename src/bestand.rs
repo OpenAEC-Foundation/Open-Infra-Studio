@@ -19,6 +19,10 @@ pub struct FileOptions {
     pub crs: String,
     /// Base layer name; with `split_by`, one layer per value of that attribute.
     pub layer: String,
+    /// `layer` was typed, not the default named after the file: drawn on
+    /// as typed, also when it reads like the default (review round 5 of
+    /// #149, remark 3).
+    pub typed_layer: bool,
     pub split_by: Option<String>,
     pub label_field: Option<String>,
     pub aci: i16,
@@ -34,6 +38,7 @@ impl FileOptions {
         FileOptions {
             crs: data.crs.clone().unwrap_or_else(|| site.crs.clone()),
             layer: emit::layer_name("GIS", stem),
+            typed_layer: false,
             split_by: None,
             label_field: None,
             aci: 3,
@@ -61,7 +66,8 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         if opt.clip { return Err("IMRO-vlakken worden met volledige binnenringen ingelezen; zet bijsnijden uit.".into()); }
         let mut plans = crate::gis::planning::Data::from_file_data(data).map_err(|e| data.report(e))?;
         plans.crs = opt.crs.clone();
-        return crate::plannen::place_with_text(site, &plans, source, opt.text_m, progress).map_err(|e| data.report(e));
+        let group = bridge::file_source(Path::new(source));
+        return crate::plannen::place_with_text(site, &plans, source, &group, opt.text_m, progress).map_err(|e| data.report(e));
     }
     let t = bridge::target().ok_or_else(|| tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no drawing active — click a button of the GIS tab in Open CAD Studio").to_string())?;
     let f = t.unit_factor;
@@ -75,7 +81,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     // own layer (`Ontwerp wegen` on `Ontwerp_wegen`) and put that in the
     // import's group. One with a space stays out of the group.
     let typed = opt.layer.trim();
-    let generated = typed == emit::layer_name("GIS", stem);
+    let generated = !opt.typed_layer && typed == emit::layer_name("GIS", stem);
     let old_base = emit::spaced_layer_name("GIS", stem);
     // A file is its own source, by its name with the extension: `wegen.csv`
     // and `wegen.gpkg` are two sources, each with its own group (#143).
@@ -167,27 +173,27 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     )))
 }
 
-/// The layer per value of `split_by` without spaces, where two values of
-/// the file differ only in a space and an underscore (`dicht asfalt`,
-/// `dicht_asfalt`): they had a layer each before #143 and keep one each
-/// (#143). The value whose layer from before #143 is that name already
-/// keeps it; another ends in a code of its layer from before #143
-/// (`GIS-WEGEN-DICHT_ASFALT-1A2B3C`), the same in every import and in
-/// whatever order the file has its rows. By that layer from before #143.
+/// The layer per value of `split_by` without spaces, for each value whose
+/// name another value can share: one with a space or an underscore
+/// (`dicht asfalt`, `dicht_asfalt`). They had a layer each before #143 and
+/// keep one each, in every import: the name goes to the value that first
+/// drew on it, another ends in a code of its layer from before #143
+/// (`GIS-WEGEN-DICHT_ASFALT-1A2B3C`), see [`bridge::value_layers`]. Whatever
+/// else the file holds, and in whatever order (#143). By that layer from
+/// before #143.
 fn distinct_value_layers(base: &str, old_base: &str, split_by: Option<&str>, data: &FileData) -> std::collections::HashMap<String, String> {
-    use std::collections::{BTreeSet, HashMap};
-
-    let Some(key) = split_by else { return HashMap::new() };
-    let mut by_name: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for value in data.features.iter().filter_map(|feat| feat.props.get(key)).filter_map(emit::attribute_text) {
-        by_name.entry(emit::layer_name(base, &value)).or_default().insert(emit::spaced_layer_name(old_base, &value));
-    }
-    by_name
-        .into_iter()
-        .filter(|(_, olds)| olds.len() > 1)
-        .flat_map(|(name, olds)| olds.into_iter().filter(|old| *old != name).map(|old| (bridge::coded(&name, &old, 60), old)).collect::<Vec<_>>())
-        .map(|(name, old)| (old, name))
-        .collect()
+    let Some(key) = split_by else { return Default::default() };
+    let values: std::collections::BTreeSet<String> = data
+        .features
+        .iter()
+        .filter_map(|feat| feat.props.get(key))
+        .filter_map(emit::attribute_text)
+        .filter(|value| value.contains(|c: char| c.is_whitespace() || c == '_'))
+        .collect();
+    bridge::value_layers(values.into_iter().map(|value| {
+        let spaced = value.contains(char::is_whitespace);
+        (emit::layer_name(base, &value), emit::spaced_layer_name(old_base, &value), spaced)
+    }))
 }
 
 #[cfg(test)]
@@ -374,6 +380,46 @@ mod tests {
         }
     }
 
+    /// Review round 5 of #149, item 3: `dicht asfalt` and `dicht_asfalt`
+    /// imported apart keep a layer each, as on main, and a later import
+    /// with both keeps each on the layer it had: the first to draw on the
+    /// name without spaces keeps it, the other has it with a code.
+    #[test]
+    fn values_that_differ_only_in_a_space_keep_their_layer_across_imports() {
+        for (tab, first, second) in [(143_213, "dicht asfalt", "dicht_asfalt"), (143_214, "dicht_asfalt", "dicht asfalt")] {
+            let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+            let split = |opt: &mut FileOptions| opt.split_by = Some("soort".into());
+            import(&drawing, tab, "wegen.csv", &per_value(&[first]), split);
+            import(&drawing, tab, "wegen.csv", &per_value(&[second]), split);
+            import(&drawing, tab, "wegen.csv", &per_value(&[second, first]), split);
+            let old = emit::spaced_layer_name("GIS-WEGEN", second);
+            let coded = crate::bridge::coded("GIS-WEGEN-DICHT_ASFALT", &old, 60);
+            let doc = drawing.doc.lock().unwrap();
+            for (layer, value) in [("GIS-WEGEN-DICHT_ASFALT", first), (coded.as_str(), second)] {
+                let drawn: Vec<&EntityType> = doc.model_space_entities().filter(|e| e.common().layer == layer).collect();
+                assert_eq!(drawn.len(), 2, "{layer} {first:?} first");
+                assert!(drawn.iter().all(|e| crate::civiel::data_value(e, "soort").as_deref() == Some(value)), "{layer} {first:?} first");
+            }
+            assert_eq!(doc.layers.iter().filter(|l| l.name.starts_with("GIS-")).count(), 2, "{first:?} first");
+        }
+    }
+
+    /// A drawing from before #143 with the layer of `dicht_asfalt`: a new
+    /// `dicht asfalt` gets a layer of its own, as on main, not that one.
+    #[test]
+    fn a_value_with_a_space_leaves_the_layer_of_its_twin_from_before() {
+        let mut doc = CadDocument::new();
+        doc.layers.add(Layer::new("GIS-WEGEN-DICHT_ASFALT")).unwrap();
+        let line = doc.add_entity(by_hand("GIS-WEGEN-DICHT_ASFALT")).unwrap();
+        let drawing = Arc::new(Drawing::new(doc, false));
+        import(&drawing, 143_215, "wegen.csv", &per_value(&["dicht asfalt"]), |opt| opt.split_by = Some("soort".into()));
+        let coded = crate::bridge::coded("GIS-WEGEN-DICHT_ASFALT", "GIS-WEGEN-DICHT ASFALT", 60);
+        let doc = drawing.doc.lock().unwrap();
+        assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "GIS-WEGEN-DICHT_ASFALT").count(), 1);
+        assert_eq!(doc.get_entity(line).unwrap().common().layer, "GIS-WEGEN-DICHT_ASFALT");
+        assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == coded).count(), 1);
+    }
+
     /// A layer name typed with a space is drawn on as typed, as on main,
     /// also when the drawing has someone's own work on the same name with an
     /// underscore: that layer stays as it is and out of the import's layer
@@ -391,6 +437,52 @@ mod tests {
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "Ontwerp wegen").count(), 1);
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "Ontwerp_wegen").count(), 1);
         assert_eq!(doc.get_entity(line).unwrap().common().layer, "Ontwerp_wegen");
+    }
+
+    /// Review round 5 of #149, item 4: two local IMRO files are a source
+    /// each, by their name with the extension, like any other local file;
+    /// they do not share the planning service's layer group.
+    #[test]
+    fn local_imro_files_keep_a_layer_group_each() {
+        let plan = crate::gis::planning::Data {
+            crs: "EPSG:2056".into(),
+            warnings: vec![],
+            objects: vec![crate::gis::planning::Object {
+                id: "zone-1".into(),
+                kind: "Enkelbestemming".into(),
+                group: "wonen".into(),
+                name: "Wonen".into(),
+                geometry: serde_json::json!({"type": "Polygon", "coordinates": [[
+                    [2600000.0, 1200000.0], [2600020.0, 1200000.0], [2600020.0, 1200020.0], [2600000.0, 1200020.0], [2600000.0, 1200000.0]
+                ]]}),
+                properties: Default::default(),
+            }],
+        };
+        let data = plan.file_data();
+        let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+        for file in ["plan_a.gml", "plan_b.gml"] {
+            import(&drawing, 143_212, file, &data, |_| {});
+        }
+        let names: Vec<String> = groups(&drawing).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["Bestand-plan_a.gml", "Bestand-plan_b.gml"]);
+    }
+
+    /// Review round 5 of #149, remark 3: the default's name typed for
+    /// `wegen west.csv` in a drawing with `GIS-WEGEN WEST` is drawn on as
+    /// typed, in the file's layer group, not on the layer with a space.
+    #[test]
+    fn a_typed_name_that_reads_like_the_default_is_drawn_as_typed() {
+        let mut doc = CadDocument::new();
+        doc.layers.add(Layer::new("GIS-WEGEN WEST")).unwrap();
+        let drawing = Arc::new(Drawing::new(doc, false));
+        import(&drawing, 143_216, "wegen west.csv", &one_feature(&[]), |opt| {
+            opt.layer = "GIS-WEGEN_WEST".into();
+            opt.typed_layer = true;
+        });
+        assert_eq!(groups(&drawing), [group("Bestand-wegen_west.csv", &["GIS-WEGEN_WEST"])]);
+        let doc = drawing.doc.lock().unwrap();
+        assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "GIS-WEGEN_WEST").count(), 1);
+        assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "GIS-WEGEN WEST").count(), 0);
     }
 
     /// A typed layer name without spaces is the user's choice of layer: the

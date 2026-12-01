@@ -1386,7 +1386,9 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     progress("CityGML tekenen…".into());
     let json = path.to_string_lossy().to_ascii_lowercase().contains(".json");
     let kind = if json { "CityJSON" } else { "CityGML" };
-    let n = out.write_import(kind, kind)?.len();
+    // A file is its own source, by its name with the extension, like any
+    // other local file: two CityGML files keep a layer group each (#143).
+    let n = out.write_import(kind, &crate::bridge::file_source(path))?.len();
     if let Some(b) = &bron {
         crate::bridge::note_source(b.attribution());
     }

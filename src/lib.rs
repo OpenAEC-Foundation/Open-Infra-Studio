@@ -1293,6 +1293,14 @@ fn import_remove_report(import: &bridge::ImportRecord) {
                     import.id,
                 ));
             }
+            if !removal.refused.is_empty() {
+                let (n, which) = (removal.refused.len(), list(&removal.refused));
+                message.push_str(&lang::tr_format!(
+                    " {n} elementen blijven staan omdat Open CAD Studio ze niet wiste of niet teruggaf: {which}. Ze horen nog bij de import; voer GIS_IMPORT_REMOVE {} opnieuw uit.",
+                    " {n} elements stay because Open CAD Studio did not erase them or did not give them back: {which}. They are still part of the import; run GIS_IMPORT_REMOVE {} again.",
+                    import.id,
+                ));
+            }
             bridge::info(&message);
         }
         Err(e) => bridge::error(&format!("{} {}: {e}", lang::tr("Import niet verwijderd", "Import not removed"), import.id)),
