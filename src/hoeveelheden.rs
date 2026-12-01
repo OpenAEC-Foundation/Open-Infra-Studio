@@ -33,6 +33,9 @@ pub struct Row {
     pub duplicates: usize,
     /// Their length, in m.
     pub duplicate_length: f64,
+    /// KLIC detail geometry (`nlcs::is_klic_detail`): measured even on a
+    /// sheet layer, in a row of its own beside the sheet linework there.
+    pub klic_detail: bool,
 }
 
 impl Row {
@@ -40,9 +43,10 @@ impl Row {
         !self.group.is_empty()
     }
     /// Sheet and annotation layers (`nlcs::is_sheet_layer`): frames,
-    /// legends, profile bands. They are no quantities of the design.
+    /// legends, profile bands. They are no quantities of the design; KLIC
+    /// detail geometry on such a layer is.
     pub fn annotation(&self) -> bool {
-        nlcs::is_sheet_layer(&self.layer)
+        !self.klic_detail && nlcs::is_sheet_layer(&self.layer)
     }
     /// The object for people: "Geslotenverharding asfalt".
     pub fn object_label(&self) -> String {
@@ -343,9 +347,13 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         }
         let infra = crate::library::infra::host::data(e);
         if infra.get("infra_primary").is_some_and(|v| v == "0") { continue; }
-        let row_key = if let Some(unit)=infra.get("infra_unit") { format!("{}|{unit}",c.layer) } else { c.layer.clone() };
+        let mut row_key = if let Some(unit)=infra.get("infra_unit") { format!("{}|{unit}",c.layer) } else { c.layer.clone() };
+        let klic_detail = nlcs::is_klic_detail(&c.layer, &infra);
+        if klic_detail {
+            row_key.push_str("|KLIC");
+        }
         let row = rows.entry(row_key).or_insert_with(|| {
-            let mut r = Row { layer: c.layer.clone(), ..Default::default() };
+            let mut r = Row { layer: c.layer.clone(), klic_detail, ..Default::default() };
             if let Ok(p) = nlcs::parse_layer(&c.layer) {
                 r.status = p.status.code().into();
                 r.discipline = p.discipline;
@@ -602,22 +610,33 @@ mod tests {
 
     /// A closed KLIC detail outline is measured (perimeter and area), also
     /// when it is the only selected entity, and stays in the CSV and the
-    /// per-object totals.
+    /// per-object totals, whether the import wrote it under OI or under XX.
+    /// Sheet linework on the same layer, and a discipline's sheet detail
+    /// line, stay annotation.
     #[test]
     fn klic_detail_area_is_a_quantity() {
-        let mut doc = CadDocument::new();
-        let mut outline = square(0.0);
-        outline.common_mut().layer = "B-OI-ZZ-DETAIL1-G".into();
-        let detail = doc.add_entity(outline).unwrap();
-        let _ = doc.add_entity(line((0.0, 20.0), (10.0, 20.0), "B-XX-ZZ-NAP-G"));
-        let only = HashSet::from([detail]);
-        for q in [compute(&doc, 1.0, None), compute(&doc, 1.0, Some(&only))] {
-            let row = q.rows.iter().find(|r| r.layer == "B-OI-ZZ-DETAIL1-G").expect("the detail outline");
-            assert!(!row.annotation());
-            assert!((row.length - 40.0).abs() < 1e-9 && (row.area - 100.0).abs() < 1e-9, "{} {}", row.length, row.area);
-            let table = csv(&q);
-            assert_eq!(table.lines().count(), 2, "the header and the detail: {table}");
-            assert_eq!(per_object(&q).into_iter().map(|r| r.object).collect::<Vec<_>>(), ["DETAIL1"]);
+        for layer in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G"] {
+            let mut doc = CadDocument::new();
+            let mut outline = square(0.0);
+            outline.common_mut().layer = layer.into();
+            outline.common_mut().extended_data.add_record(crate::bridge::object_data([("bron", "KLIC".to_string()), ("meldnummer", "24O0001234".to_string()), ("soort", "extra_detailinfo".to_string())]));
+            let detail = doc.add_entity(outline).unwrap();
+            let _ = doc.add_entity(line((0.0, 20.0), (10.0, 20.0), layer));
+            let _ = doc.add_entity(line((0.0, 30.0), (10.0, 30.0), "B-WE-ZZ-DETAIL3-G"));
+            let _ = doc.add_entity(line((0.0, 40.0), (10.0, 40.0), "B-XX-ZZ-NAP-G"));
+            let only = HashSet::from([detail]);
+            for q in [compute(&doc, 1.0, None), compute(&doc, 1.0, Some(&only))] {
+                let row = q.rows.iter().find(|r| r.layer == layer && !r.annotation()).expect("the detail outline");
+                assert!((row.length - 40.0).abs() < 1e-9 && (row.area - 100.0).abs() < 1e-9 && row.count == 1, "{row:?}");
+                for r in q.rows.iter().filter(|r| !std::ptr::eq(*r, row)) {
+                    assert!(r.annotation(), "{r:?}");
+                }
+                let table = csv(&q);
+                assert_eq!(table.lines().count(), 2, "the header and the detail: {table}");
+                assert_eq!(per_object(&q).into_iter().map(|r| r.object).collect::<Vec<_>>(), ["DETAIL1"]);
+            }
+            let all = compute(&doc, 1.0, None);
+            assert_eq!(all.rows.iter().filter(|r| r.annotation()).count(), 3, "the sheet line beside the outline, DETAIL3 and NAP");
         }
     }
 

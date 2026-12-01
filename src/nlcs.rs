@@ -5,7 +5,7 @@
 //! colour, lineweight and linetype per drawing status. The tables come from
 //! the official publication (assets/nlcs, CC BY 4.0, DigiGO / Stichting NLCS).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 const OBJECTS: &str = include_str!("../assets/nlcs/objects.tsv");
@@ -107,12 +107,11 @@ pub fn parse_layer(name: &str) -> Result<LayerName, String> {
 /// Read by field position, so names NLCS does not know count too, but only
 /// when the first field is shaped like a status (one capital letter): an
 /// imported GIS layer such as `GIS-ROADS-AL-2025` is design, not a sheet.
-/// Two kinds of ZZ object are measured work, not sheet graphics: a boundary
-/// (GRENS, GRENS_WERK: the KLIC excavation boundary and precaution areas,
-/// `B-OI-ZZ-GRENS_WERK-G`), and a detail area that belongs to a discipline
-/// (the KLIC extra detailinfo outline, `B-OI-ZZ-DETAIL1-G`). Under XX a
-/// DETAIL line is a plain sheet line weight. Their text, dimensions and
-/// leaders (the attachment's name at a detail) stay annotation.
+/// A ZZ boundary (GRENS, GRENS_WERK: the KLIC excavation boundary and
+/// precaution areas, `B-OI-ZZ-GRENS_WERK-G`) is measured work, not sheet
+/// graphics; its text, dimensions and leaders stay annotation. A ZZ DETAIL
+/// layer is a sheet line weight by name: KLIC detail geometry on it is told
+/// apart by its object data ([`is_klic_detail`]).
 pub fn is_sheet_layer(name: &str) -> bool {
     let parts: Vec<&str> = name.split('-').collect();
     let status = parts[0].len() == 1 && parts[0].bytes().all(|b| b.is_ascii_uppercase());
@@ -121,9 +120,31 @@ pub fn is_sheet_layer(name: &str) -> bool {
     }
     let (discipline, group, object) = (parts[1], parts[2], parts[3]);
     let boundary = object == "GRENS" || object.starts_with("GRENS_");
-    let detail_area = object.starts_with("DETAIL") && discipline != "XX";
-    let label = parts.len() >= 5 && ANNOTATION_ELEMENTS.contains(&parts[parts.len() - 1]);
-    matches!(discipline, "AL" | "ZZ") || group == "AL" || (group == "ZZ" && (!(boundary || detail_area) || label))
+    matches!(discipline, "AL" | "ZZ") || group == "AL" || (group == "ZZ" && (!boundary || is_label(&parts)))
+}
+
+/// Whether the last field of a split layer name is an annotation element.
+fn is_label(parts: &[&str]) -> bool {
+    parts.len() >= 5 && ANNOTATION_ELEMENTS.contains(&parts[parts.len() - 1])
+}
+
+/// Whether an entity is KLIC detail geometry: the outline or marker of an
+/// extra detailinfo area, which is measured work. The KLIC import writes it
+/// to ZZ-DETAIL1 under the chosen discipline (`B-OI-ZZ-DETAIL1-G`,
+/// `B-XX-ZZ-DETAIL1-G`), where sheet linework of that line weight sits too,
+/// so the import's object data tells them apart (`bron=KLIC`,
+/// `soort=extra_detailinfo`), not the layer. The attachment's name beside it
+/// (a T layer) stays annotation.
+pub fn is_klic_detail(layer: &str, data: &BTreeMap<String, String>) -> bool {
+    let parts: Vec<&str> = layer.split('-').collect();
+    data.get("bron").is_some_and(|v| v == "KLIC") && data.get("soort").is_some_and(|v| v == "extra_detailinfo") && !is_label(&parts)
+}
+
+/// Whether an entity with this layer and object data is sheet graphics or
+/// annotation rather than design ([`is_sheet_layer`], except KLIC detail
+/// geometry).
+pub fn is_sheet_entity(layer: &str, data: &BTreeMap<String, String>) -> bool {
+    is_sheet_layer(layer) && !is_klic_detail(layer, data)
 }
 
 /// Element codes for annotation, allowed on every object: text, dimensions,
@@ -681,13 +702,35 @@ mod tests {
         // when the name happens to hold AL or ZZ as a field.
         let gis = crate::emit::layer_name("GIS", "roads-al-2025");
         assert_eq!(gis, "GIS-ROADS-AL-2025");
-        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X", "B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-G", "B-OI-ZZ-GRENS-A", "B-OI-ZZ-GRENS", "B-OI-ZZ-DETAIL1-G", "B-OI-ZZ-DETAIL1"] {
+        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X", "B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-G", "B-OI-ZZ-GRENS-A", "B-OI-ZZ-GRENS"] {
             assert!(!is_sheet_layer(name), "{name}");
         }
-        // The attachment's name at a KLIC detail is a label, and a DETAIL
-        // line without a discipline is a sheet line weight.
-        for name in ["B-OI-ZZ-DETAIL1-T", "B-OI-ZZ-GRENS-T", "B-XX-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL3-G"] {
+        // A boundary's label, and DETAIL layers under any discipline: by name
+        // they are sheet line weights.
+        for name in ["B-OI-ZZ-GRENS-T", "B-OI-ZZ-DETAIL1-G", "B-OI-ZZ-DETAIL1", "B-XX-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL3-G", "B-WE-ZZ-DETAIL3-G"] {
             assert!(is_sheet_layer(name), "{name}");
         }
+    }
+
+    /// KLIC detail geometry is told apart from sheet linework on the same
+    /// layer by the import's object data, under OI and under XX; a sheet
+    /// detail line of a discipline stays sheet.
+    #[test]
+    fn klic_detail_geometry_by_provenance() {
+        let klic: BTreeMap<String, String> = [("bron", "KLIC"), ("meldnummer", "24O0001234"), ("soort", "extra_detailinfo")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let none = BTreeMap::new();
+        for layer in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G", "B-WE-ZZ-DETAIL1-G"] {
+            assert!(is_klic_detail(layer, &klic) && !is_sheet_entity(layer, &klic), "{layer}");
+            assert!(!is_klic_detail(layer, &none) && is_sheet_entity(layer, &none), "{layer}");
+        }
+        assert!(is_sheet_entity("B-WE-ZZ-DETAIL3-G", &none));
+        // The attachment's name at the detail is a label.
+        assert!(!is_klic_detail("B-XX-ZZ-DETAIL1-T", &klic) && is_sheet_entity("B-XX-ZZ-DETAIL1-T", &klic));
+        // A precaution area or another KLIC record is not detail geometry.
+        let mut ev = klic.clone();
+        ev.insert("soort".into(), "eis_voorzorgsmaatregel".into());
+        assert!(!is_klic_detail("B-XX-ZZ-DETAIL1-G", &ev));
+        // Design stays design whatever its data.
+        assert!(!is_sheet_entity("B-OI-KL-ET_LS-G", &none) && !is_sheet_entity("B-OI-ZZ-GRENS_WERK-G", &klic));
     }
 }

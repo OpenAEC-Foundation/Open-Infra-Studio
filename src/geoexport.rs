@@ -43,7 +43,7 @@ pub struct Options {
     pub selection: Option<HashSet<Handle>>,
     /// Only layers whose name contains this (case-insensitive).
     pub layers: Option<String>,
-    /// Also sheet and annotation layers (`nlcs::is_sheet_layer`); off by default.
+    /// Also sheet and annotation (`nlcs::is_sheet_entity`); off by default.
     pub annotation: bool,
 }
 
@@ -248,7 +248,8 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
             continue;
         }
         let nlcs = crate::nlcs::parse_layer(&c.layer).ok();
-        if !opt.annotation && crate::nlcs::is_sheet_layer(&c.layer) {
+        let data = crate::library::infra::host::data(e);
+        if !opt.annotation && crate::nlcs::is_sheet_entity(&c.layer, &data) {
             continue;
         }
         let Some(g) = geometry(e) else { continue };
@@ -285,7 +286,7 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
             }
             _ => {}
         }
-        for (k, v) in crate::library::infra::host::data(e) {
+        for (k, v) in data {
             props.entry(k).or_insert(v);
         }
         out.push(GeoFeature { geom, props });
@@ -510,6 +511,37 @@ mod tests {
             let _ = doc.add_entity(EntityType::Line(l));
         }
         doc
+    }
+
+    /// KLIC detail geometry goes into a default export whether the import
+    /// wrote it under OI or under XX; sheet linework on the same layer and a
+    /// discipline's sheet detail line stay out.
+    #[test]
+    fn klic_detail_geometry_is_exported_sheet_detail_lines_are_not() {
+        let s = site();
+        let mut doc = CadDocument::new();
+        for (i, layer) in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G"].into_iter().enumerate() {
+            let y = 20.0 * i as f64;
+            let mut p = LwPolyline::new();
+            for (x, dy) in [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)] {
+                p.add_point_with_bulge(Vector2::new(x, y + dy), 0.0);
+            }
+            p.is_closed = true;
+            p.common.layer = layer.into();
+            p.common.extended_data.add_record(crate::bridge::object_data([("bron", "KLIC".to_string()), ("soort", "extra_detailinfo".to_string())]));
+            let _ = doc.add_entity(EntityType::LwPolyline(p));
+            let mut sheet = Line::from_points(Vector3::new(20.0, y, 0.0), Vector3::new(30.0, y, 0.0));
+            sheet.common.layer = layer.into();
+            let _ = doc.add_entity(EntityType::Line(sheet));
+        }
+        let mut detail3 = Line::from_points(Vector3::new(0.0, 50.0, 0.0), Vector3::new(10.0, 50.0, 0.0));
+        detail3.common.layer = "B-WE-ZZ-DETAIL3-G".into();
+        let _ = doc.add_entity(EntityType::Line(detail3));
+        let f = features(&doc, &s, 1.0, &Options::default());
+        let mut got: Vec<(&str, &str)> = f.iter().map(|g| (g.props["laag"].as_str(), g.props["cad_type"].as_str())).collect();
+        got.sort();
+        assert_eq!(got, [("B-OI-ZZ-DETAIL1-G", "polylijn"), ("B-XX-ZZ-DETAIL1-G", "polylijn")]);
+        assert_eq!(features(&doc, &s, 1.0, &Options { annotation: true, ..Default::default() }).len(), 5);
     }
 
     #[test]
