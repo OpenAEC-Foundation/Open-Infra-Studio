@@ -497,7 +497,9 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str) {
 /// same holds when the window fails to open after the question was put.
 fn ask_point_cloud(site: &gis::site::Site, opt: &hoogte::AhnOptions) -> bool {
     let cloud = &opt.cloud;
-    let can_ask = !bridge::scripted() && ui::available();
+    // Without a class there is nothing to ask about: the import itself
+    // reports that at once, without reading the index.
+    let can_ask = cloud.has_selected_classes() && !bridge::scripted() && ui::available();
     let count = || gis::pointcloud::tile_levels(basisdata::rd_bbox(site)?, cloud.edition, &|_| {});
     let Some(plan) = gis::pointcloud::ask_first(can_ask, cloud.spacing, count) else { return false };
     let Some(target) = bridge::target() else { return false };

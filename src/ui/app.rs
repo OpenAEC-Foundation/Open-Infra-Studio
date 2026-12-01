@@ -149,13 +149,12 @@ struct RasterPage {
     preview: Option<Preview>,
     preview_texture: Option<(TextureHandle, [LonLat; 4])>,
     preview_job: Option<Job<Preview>>,
-    run: Option<Job<String>>,
-    /// The request being sized before it starts: the layer's CRS loads in
-    /// a worker first ([`raster_sizing`]).
-    sizing: Option<(RasterRequest, Job<Option<RasterLimit>>)>,
-    /// The request whose very large image waits for the user's answer
+    /// The import, started on the click and bound to its drawing
+    /// ([`run_raster`]).
+    run: Option<Job<RasterRun>>,
+    /// The import whose very large image waits for the user's answer
     /// ([`limit_popup`]), with its sizes.
-    question: Option<(RasterRequest, RasterLimit)>,
+    question: Option<(RasterImport, RasterLimit)>,
 }
 
 /// Everything that decides which image an import fetches: the whole project
@@ -201,7 +200,7 @@ struct RasterLimit {
 /// Whether a WMS import first asks, and what: `None` within the soft limit,
 /// for a tile server (capped at 4096 px), without a layer, or while the
 /// layer's CRS is not loaded. Offline, for the page's warning; the import
-/// button sizes with [`raster_sizing`].
+/// sizes with [`raster_sizing`] in its worker ([`run_raster`]).
 fn raster_limit(r: &RasterRequest) -> Option<RasterLimit> {
     if !r.server.as_ref().is_some_and(|s| s.kind != ServerKind::Xyz) {
         return None;
@@ -227,6 +226,50 @@ fn raster_sizing(r: &RasterRequest, ensure: impl Fn(&str) -> Result<(), String>)
         }
     }
     Ok(raster_limit(r))
+}
+
+/// A raster import as captured on the click: what it fetches, the
+/// layer's capabilities and the fade. A question over the soft limit keeps
+/// it, so the answer starts exactly this import.
+#[derive(Clone, Debug)]
+struct RasterImport {
+    request: RasterRequest,
+    caps: Option<WmsCaps>,
+    fade: u8,
+}
+
+impl RasterImport {
+    /// Import into the drawing the worker is bound to, at `resolution`.
+    fn import(&self, resolution: f64, confirmed_large: bool, p: &dyn Fn(String)) -> Result<String, String> {
+        let r = &self.request;
+        let server = r.server.as_ref().ok_or(tr("geen server", "no server"))?;
+        let opt = raster::Options { resolution, format: r.format.clone(), confirmed_large };
+        match server.kind {
+            ServerKind::Xyz => import::xyz(&r.site, server, &opt, self.fade, p),
+            _ => import::wms(&r.site, server, self.caps.as_ref().ok_or(tr("geen capabilities", "no capabilities"))?, r.layer.as_ref().ok_or(tr("geen laag", "no layer"))?, &opt, self.fade, p),
+        }
+    }
+}
+
+/// How a raster import's worker ends: imported, or handed back to the
+/// workbench because the WMS image is over the soft limit.
+#[derive(Debug)]
+enum RasterRun {
+    Done(String),
+    Ask(RasterImport, RasterLimit),
+}
+
+/// The worker of a raster import, started on the click and bound to the
+/// drawing it was clicked in, so it never waits for the workbench: a tile
+/// server imports at once; a WMS import is sized first (loading the layer's
+/// CRS with `ensure`) and goes on into `import` when it fits. Only a WMS
+/// image over the soft limit is handed back, for the popup.
+fn run_raster(job: RasterImport, ensure: impl Fn(&str) -> Result<(), String>, import: impl FnOnce(&RasterImport) -> Result<String, String>) -> Result<RasterRun, String> {
+    match raster_sizing(&job.request, ensure) {
+        Err(e) => Err(tr_format!("Coördinatenstelsel van de laag laden mislukt: {e}", "Loading the layer's coordinate system failed: {e}")),
+        Ok(Some(limit)) => Ok(RasterRun::Ask(job, limit)),
+        Ok(None) => import(&job).map(RasterRun::Done),
+    }
 }
 
 /// The answer to an import over its soft limit.
@@ -1323,6 +1366,90 @@ mod raster_size_tests {
     }
 
     #[test]
+    fn the_import_worker_goes_on_into_the_import_unless_it_must_ask() {
+        let job = |request| RasterImport { request, caps: None, fade: 0 };
+        let imported = std::cell::Cell::new(0);
+        let import = |_: &RasterImport| {
+            imported.set(imported.get() + 1);
+            Ok("geïmporteerd".to_string())
+        };
+        // 2000.1 × 2000 m fits at 0.25 m/px: sized, then imported at once.
+        let wide = Site { width: 2000.1, height: 2000.0, ..Site::default() };
+        let done = run_raster(job(wms_request(&wide, 0.25)), |_| Ok(()), import);
+        assert!(matches!(done, Ok(RasterRun::Done(_))), "{done:?}");
+        assert_eq!(imported.get(), 1);
+        // Over the limit: handed back with its sizes, nothing imported.
+        let asked = run_raster(job(wms_request(&wide, 0.24)), |_| Ok(()), import);
+        match asked {
+            Ok(RasterRun::Ask(job, limit)) => assert_eq!((job.request, limit.fit), (wms_request(&wide, 0.24), 0.25)),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(imported.get(), 1);
+        // A CRS that cannot load stops it before the import.
+        let failed = run_raster(job(wms_request(&wide, 0.25)), |code| Err(format!("{code}: geen netwerk")), import);
+        assert!(failed.is_err(), "{failed:?}");
+        assert_eq!(imported.get(), 1);
+        // A tile server loads nothing and imports at once.
+        let mut xyz = wms_request(&wide, 0.01);
+        xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
+        let done = run_raster(job(xyz), |_| unreachable!(), import);
+        assert!(matches!(done, Ok(RasterRun::Done(_))), "{done:?}");
+        assert_eq!(imported.get(), 2);
+    }
+
+    struct NoRequests;
+
+    impl ocs_plugin_api::host::PluginRequestSender for NoRequests {
+        fn request(
+            &self,
+            _: ocs_plugin_api::ipc::protocol::PluginRequest,
+        ) -> Result<ocs_plugin_api::ipc::protocol::PluginResponse, ocs_plugin_api::host::PluginRequestError> {
+            panic!("the raster test must not contact CAD");
+        }
+    }
+
+    /// Wait for a worker's outcome without drawing a frame.
+    fn finished<T: Send + 'static>(job: &Job<T>) -> Result<T, String> {
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(out) = job.take() {
+                return out;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "the worker did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn an_import_within_the_limit_does_not_wait_for_the_workbench() {
+        // The click in drawing A binds the worker to A. The workbench then
+        // closes, or shows drawing B: no frame of A follows, and the import
+        // still runs to its end, into A.
+        let a = bridge::Target { sender: Arc::new(NoRequests), tab_id: 193_001, unit_factor: 1.0, doc_path: None };
+        let site = Site { width: 2000.1, height: 2000.0, ..Site::default() };
+        let spawn = |resolution| {
+            let job = RasterImport { request: wms_request(&site, resolution), caps: None, fade: 0 };
+            bridge::with_workbench_document(Some(a.clone()), Some(site.clone()), || {
+                Job::spawn("test", move |_| {
+                    run_raster(job, |_| Ok(()), |_| Ok(format!("{:?}", bridge::workbench_document().0.map(|t| t.tab_id))))
+                })
+            })
+        };
+        let done = finished(&spawn(0.25));
+        assert!(matches!(&done, Ok(RasterRun::Done(into)) if into == "Some(193001)"), "{done:?}");
+        // Over the limit the question waits with A until A's page shows it.
+        let mut app = App::new();
+        app.raster.run = Some(spawn(0.24));
+        let now = wms_request(&site, 0.24);
+        while app.raster.run.is_some() {
+            app.raster_polled(Some(&now));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let (job, limit) = app.raster.question.take().expect("the popup asks in A");
+        assert_eq!((job.request, limit.fit), (now, 0.25));
+    }
+
+    #[test]
     fn a_first_import_loads_the_layer_crs_before_it_decides_to_ask() {
         // 800 × 800 m in Web Mercator at 0.08 m/px is 10000 × 10000 px,
         // from a layer that only offers Estonian L-EST97, not yet loaded.
@@ -1525,7 +1652,7 @@ impl App {
             fit_pending: true,
             message: None,
             loc: LocationPage::default(),
-            raster: RasterPage { server: None, caps: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None, sizing: None, question: None },
+            raster: RasterPage { server: None, caps: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None, question: None },
             wfs: WfsPage { server: None, caps: None, caps_job: None, ft: None, filter: String::new(), limit: 5000, fetch: None, result: None, preview: Vec::new(), label: String::new(), text_m: 1.0, aci: 2, clip: true, place: None },
             osm: OsmPage { on: THEMES.iter().map(|t| t.default_on).collect(), labels: true, text_m: 2.0, clip: true, fetch: None, fetched: None, run: None },
             pdok: PdokPage { on: PDOK.iter().map(|d| d.default_on).collect(), run: None },
@@ -2048,13 +2175,6 @@ impl App {
                 Err(e) => self.err(tr_format!("Test mislukt: {e}", "Test failed: {e}")),
             }
         }
-        if let Some(r) = poll(&mut self.raster.run) {
-            match r {
-                Ok(m) => self.ok(m),
-                Err(e) => self.err(e),
-            }
-        }
-
         page_header(ui, "map", tr("Rasterdata laden met WMS / TMS", "Load raster data with WMS / TMS"), tr("Luchtfoto's, kaarten en hoogtebeelden als onderlegger in de tekening.", "Aerial imagery, maps and elevation imagery as drawing underlays."));
         let Some(site) = self.saved_site(ui) else { return };
         let preview = self.raster.preview.as_ref().map(|p| {
@@ -2519,16 +2639,13 @@ impl App {
         let is_xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
         let ready = self.raster.server.is_some() && (is_xyz || self.raster.layer.is_some());
         button_bar(ui, |ui| {
-            let idle = self.raster.run.is_none() && self.raster.sizing.is_none();
-            if ui.add_enabled(ready && idle, primary_button(tr("OK en importeren", "OK and import"))).clicked() {
-                // Sized in a worker, which loads the layer's CRS first; over
-                // the soft limit the popup then asks ([`Self::raster_sized`]).
-                let request = raster_request(&self.raster, &site);
-                let key = request.clone();
-                let job = Job::spawn(tr("Afbeelding berekenen…", "Sizing the image…"), move |_| {
-                    raster_sizing(&key, |code| crs::ensure(code).map(drop))
-                });
-                self.raster.sizing = Some((request, job));
+            if ui.add_enabled(ready && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
+                // Captured now and bound to this drawing; over the soft
+                // limit the worker hands the popup back ([`Self::raster_polled`]).
+                let job = RasterImport { request: raster_request(&self.raster, &site), caps: self.raster.caps.clone(), fade: self.raster.fade };
+                self.raster.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
+                    run_raster(job, |code| crs::ensure(code).map(drop), |job| job.import(job.request.resolution, false, p))
+                }));
             }
             if ui.add_enabled(ready && self.raster.preview_job.is_none(), egui::Button::new(tr("Test — voorbeeld op kaart", "Test — preview on map"))).clicked() {
                 let (server, caps, layer, fmt, s) = (self.raster.server.clone().unwrap(), self.raster.caps.clone(), self.raster.layer.clone(), self.raster.format.clone(), site.clone());
@@ -2541,50 +2658,34 @@ impl App {
                 self.raster.preview = None;
                 self.raster.preview_texture = None;
             }
-            if let Some((_, job)) = &self.raster.sizing {
-                ui.spinner();
-                ui.label(job.status());
-            }
             job_status(ui, &self.raster.run);
             job_status(ui, &self.raster.preview_job);
         });
     }
 
-    fn start_raster(&mut self, s: Site, resolution: f64, confirmed_large: bool) {
-        let Some(server) = self.raster.server.clone() else { return };
-        let opt = raster::Options { resolution, format: self.raster.format.clone(), confirmed_large };
-        let (fade, caps, layer) = (self.raster.fade, self.raster.caps.clone(), self.raster.layer.clone());
-        self.raster.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| match server.kind {
-            ServerKind::Xyz => import::xyz(&s, &server, &opt, fade, p),
-            _ => import::wms(&s, &server, caps.as_ref().ok_or(tr("geen capabilities", "no capabilities"))?, layer.as_ref().ok_or(tr("geen laag", "no layer"))?, &opt, fade, p),
-        }));
-    }
-
-    /// A sized import request: it starts, or waits for the popup over the
-    /// soft limit. It lapses as a question does when the request changed
-    /// while it was sized.
-    fn raster_sized(&mut self, now: Option<&RasterRequest>) {
-        let Some((key, job)) = &self.raster.sizing else { return };
-        let Some(sized) = job.take() else { return };
-        let key = key.clone();
-        self.raster.sizing = None;
-        match sized {
-            Err(e) => self.err(tr_format!("Coördinatenstelsel van de laag laden mislukt: {e}", "Loading the layer's coordinate system failed: {e}")),
-            Ok(_) if now != Some(&key) => self.err(tr("De import is niet gestart: de projectlocatie of de instellingen zijn gewijzigd. Start de import opnieuw.", "The import did not start: the project location or the settings changed. Start the import again.")),
-            Ok(Some(limit)) => self.raster.question = Some((key, limit)),
-            Ok(None) => self.start_raster(key.site, key.resolution, false),
+    /// The finished raster import, polled every frame of its drawing
+    /// whichever page shows: its outcome, or the question it hands back.
+    /// That question lapses as any other when the request changed since.
+    fn raster_polled(&mut self, now: Option<&RasterRequest>) {
+        let Some(r) = poll(&mut self.raster.run) else { return };
+        match r {
+            Ok(RasterRun::Done(m)) => self.ok(m),
+            Ok(RasterRun::Ask(job, _)) if now != Some(&job.request) => self.err(tr("De import is niet gestart: de projectlocatie of de instellingen zijn gewijzigd. Start de import opnieuw.", "The import did not start: the project location or the settings changed. Start the import again.")),
+            Ok(RasterRun::Ask(job, limit)) => self.raster.question = Some((job, limit)),
+            Err(e) => self.err(e),
         }
     }
 
-    fn answer_raster(&mut self, key: RasterRequest, limit: &RasterLimit, answer: LimitAnswer) {
-        match answer {
+    fn answer_raster(&mut self, job: RasterImport, limit: &RasterLimit, answer: LimitAnswer) {
+        let (resolution, confirmed_large) = match answer {
             LimitAnswer::Coarser => {
                 self.raster.resolution = limit.fit;
-                self.start_raster(key.site, limit.fit, false);
+                (limit.fit, false)
             }
-            LimitAnswer::All => self.start_raster(key.site, key.resolution, true),
-            LimitAnswer::Cancel => {}
-        }
+            LimitAnswer::All => (job.request.resolution, true),
+            LimitAnswer::Cancel => return,
+        };
+        self.raster.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| job.import(resolution, confirmed_large, p).map(RasterRun::Done)));
     }
 
     fn wfs_actions(&mut self, ui: &mut egui::Ui) {
@@ -3242,10 +3343,10 @@ impl App {
                 let q = self.ahn.question.take().unwrap();
                 self.answer_cloud(q, answer);
             }
-        } else if let Some((key, limit)) = &self.raster.question {
-            if let Some(answer) = limit_popup(ctx, "wms-image", &raster_popup(key, limit)) {
-                let (key, limit) = self.raster.question.take().unwrap();
-                self.answer_raster(key, &limit, answer);
+        } else if let Some((job, limit)) = &self.raster.question {
+            if let Some(answer) = limit_popup(ctx, "wms-image", &raster_popup(&job.request, limit)) {
+                let (job, limit) = self.raster.question.take().unwrap();
+                self.answer_raster(job, &limit, answer);
             }
         }
     }
@@ -4051,9 +4152,9 @@ impl App {
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
         let asked = (self.raster.question.is_some(), self.ahn.question.is_some());
         let now = bridge::site().map(|site| raster_request(&self.raster, &site));
-        self.raster_sized(now.as_ref());
+        self.raster_polled(now.as_ref());
         let question = self.raster.question.take();
-        self.raster.question = question.and_then(|(key, limit)| Some((keep_confirmed(Some(key), now.as_ref())?, limit)));
+        self.raster.question = question.filter(|(job, _)| keep_confirmed(Some(job.request.clone()), now.as_ref()).is_some());
         let cloud_now = bridge::site().map(|site| cloud_request(&site, &hoogte::settings().cloud));
         let question = self.ahn.question.take();
         self.ahn.question = keep_question(question, cloud_now.as_ref());
