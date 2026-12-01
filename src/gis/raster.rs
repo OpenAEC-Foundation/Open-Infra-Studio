@@ -213,6 +213,121 @@ fn wms_extent(site: &Site) -> Result<([f64; 4], [f64; 2]), String> {
     Ok((bbox, span))
 }
 
+/// The pixel grids of one WMS import: the image in the project CRS and the
+/// source image it is reprojected from (the same grid when the layer offers
+/// the project CRS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WmsSize {
+    pub image: [u32; 2],
+    pub source: [u32; 2],
+}
+
+impl WmsSize {
+    /// What the pixel budget is checked against: the larger grid.
+    pub fn pixels(&self) -> u64 {
+        pixel_count(self.image).max(pixel_count(self.source))
+    }
+
+    fn fits(&self, budget: u64) -> bool {
+        self.pixels() <= budget
+    }
+
+    /// Within [`MAX_TOTAL_PX`] a manual import starts without asking.
+    pub fn within_limit(&self) -> bool {
+        self.fits(MAX_TOTAL_PX as u64)
+    }
+}
+
+/// How a WMS import of a site from a layer is laid out: the request CRS,
+/// the source envelope, and how the source grid follows the image grid.
+/// Offline: the request CRS must already be loaded ([`super::crs::ensure`]).
+struct WmsGrid {
+    bbox: [f64; 4],
+    span: [f64; 2],
+    crs: String,
+    source_bbox: [f64; 4],
+    /// `None` when the layer delivers the project CRS itself.
+    displacement: Option<[[f64; 2]; 2]>,
+}
+
+impl WmsGrid {
+    fn new(site: &Site, layer: &WmsLayer) -> Result<Self, String> {
+        let (bbox, span) = wms_extent(site)?;
+        let crs = request_crs(layer, &site.crs);
+        let (source_bbox, displacement) = if crs == site.crs {
+            (bbox, None)
+        } else {
+            let source = envelope(bbox, &Transformer::new(&site.crs, &crs)?)?;
+            let measure = source_displacement(source, &Transformer::new(&crs, &site.crs)?)?;
+            (source, Some(measure))
+        };
+        Ok(Self { bbox, span, crs, source_bbox, displacement })
+    }
+
+    fn direct(&self) -> bool {
+        self.displacement.is_none()
+    }
+
+    fn size(&self, image: [u32; 2]) -> WmsSize {
+        let source = self.displacement.map_or(image, |measure| projected_source_size(measure, self.span, image));
+        WmsSize { image, source }
+    }
+
+    fn at(&self, resolution: f64) -> WmsSize {
+        self.size(raster_size(self.span, resolution))
+    }
+
+    /// The finest resolution in whole centimetres per pixel, never finer
+    /// than `resolution`, at which a manual import stays within
+    /// [`MAX_TOTAL_PX`]; `resolution` itself when it already does.
+    fn fit(&self, resolution: f64) -> Result<f64, String> {
+        if self.at(resolution).within_limit() {
+            return Ok(resolution);
+        }
+        let fits = |cm: u64| self.at(cm as f64 / 100.0).within_limit();
+        // `lo` is finer than asked or too large; `hi` fits. A 1 × 1 image
+        // (one pixel over the long side) always fits.
+        let mut lo = (resolution * 100.0).floor() as u64;
+        let mut hi = ((self.span[0].max(self.span[1]) * 100.0).ceil() as u64).max(lo + 1);
+        if !fits(hi) {
+            return Err(tr("Het WMS-bronbeeld past bij geen enkele resolutie.", "The WMS source image fits at no resolution.").into());
+        }
+        // Coarser never makes a grid larger, as in [`finest_size`].
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if fits(mid) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        Ok(hi as f64 / 100.0)
+    }
+}
+
+/// The grids a manual WMS import of `site` from `layer` makes at
+/// `resolution`: what the import checks against its pixel budget. Offline;
+/// an Err when the layer's CRS is not loaded yet.
+pub fn wms_size(site: &Site, layer: &WmsLayer, resolution: f64) -> Result<WmsSize, String> {
+    valid_resolution(resolution)?;
+    Ok(WmsGrid::new(site, layer)?.at(resolution))
+}
+
+/// The coarser choice for a manual WMS import over [`MAX_TOTAL_PX`]: the
+/// finest resolution in whole centimetres per pixel, never finer than asked,
+/// at which both the image and its source fit. Offline, as [`wms_size`].
+pub fn wms_fit(site: &Site, layer: &WmsLayer, resolution: f64) -> Result<f64, String> {
+    valid_resolution(resolution)?;
+    WmsGrid::new(site, layer)?.fit(resolution)
+}
+
+fn valid_resolution(resolution: f64) -> Result<(), String> {
+    if !resolution.is_finite() || resolution <= 0.0 {
+        return Err(tr("Ongeldige WMS-resolutie.", "Invalid WMS resolution.").into());
+    }
+    Ok(())
+}
+
 pub fn import_wms(
     site: &Site,
     caps: &WmsCaps,
@@ -410,23 +525,14 @@ fn import_wms_mosaic(
     out_dir: &Path,
     progress: &dyn Fn(String),
 ) -> Result<WmsImport, String> {
-    let (bbox, span) = wms_extent(site)?;
-    if !opt.resolution.is_finite() || opt.resolution <= 0.0 {
-        return Err(tr("Ongeldige WMS-resolutie.", "Invalid WMS resolution.").into());
-    }
-    let crs = request_crs(layer, &site.crs);
-    super::crs::ensure(&crs)?;
-    let direct = crs == site.crs;
-    let (source_bbox, displacement) = if direct {
-        (bbox, None)
-    } else {
-        let source = envelope(bbox, &Transformer::new(&site.crs, &crs)?)?;
-        let measure = source_displacement(source, &Transformer::new(&crs, &site.crs)?)?;
-        (source, Some(measure))
-    };
-    let source_size = |px| displacement.map_or(px, |measure| projected_source_size(measure, span, px));
+    wms_extent(site)?;
+    valid_resolution(opt.resolution)?;
+    super::crs::ensure(&request_crs(layer, &site.crs))?;
+    let grid = WmsGrid::new(site, layer)?;
+    let (bbox, span, source_bbox, direct) = (grid.bbox, grid.span, grid.source_bbox, grid.direct());
+    let crs = grid.crs.clone();
     let budget = pixel_budget(automatic, opt.confirmed_large);
-    let fits = |px| pixel_count(px) <= budget && pixel_count(source_size(px)) <= budget;
+    let fits = |px: [u32; 2]| grid.size(px).fits(budget);
     let native = raster_size(span, opt.resolution);
     let px = if automatic { finest_size(span, opt.resolution, fits) } else { native };
     if !fits(px) {
@@ -435,7 +541,7 @@ fn import_wms_mosaic(
             "The WMS image or its source is too large for this resolution. Choose coarser pixels or a smaller area.",
         ).into());
     }
-    let source_px = source_size(px);
+    let source_px = grid.size(px).source;
     let request_limit = [caps.max_width, caps.max_height].map(|n| n.unwrap_or(MAX_TILE_PX).min(MAX_TILE_PX));
     let mut tile_size = request_limit;
     let pitch = [(source_bbox[2] - source_bbox[0]) / f64::from(source_px[0]), (source_bbox[3] - source_bbox[1]) / f64::from(source_px[1])];
@@ -635,6 +741,58 @@ mod tests {
         assert_eq!(pixel_budget(false, true), u64::MAX);
         assert_eq!(pixel_budget(true, false), MAX_AERIAL_PX);
         assert_eq!(pixel_budget(true, true), MAX_AERIAL_PX);
+    }
+
+    fn layer(crs: &[&str]) -> WmsLayer {
+        WmsLayer { name: "kaart".into(), title: "Kaart".into(), crs: crs.iter().map(|c| c.to_string()).collect(), bbox: None }
+    }
+
+    #[test]
+    fn the_coarser_wms_choice_fits_the_reprojected_source() {
+        // 800 × 800 m in Web Mercator from a layer that only offers lon/lat.
+        let site = Site { crs: "EPSG:3857".into(), origin_e: 500_000.0, origin_n: 6_800_000.0, width: 800.0, height: 800.0, ..Site::default() };
+        let l = layer(&["EPSG:4326"]);
+        let at = |r| wms_size(&site, &l, r).unwrap();
+        // At 0.10 m/px the image fits, but the source it is reprojected
+        // from needs more rows: over the limit, so the import asks.
+        assert_eq!(at(0.10).image, [8000, 8000]);
+        assert!(pixel_count(at(0.10).source) > MAX_TOTAL_PX as u64, "{:?}", at(0.10));
+        assert!(!at(0.10).within_limit());
+        assert!(!at(0.08).within_limit());
+        // The coarser choice is the finest whole centimetre that does fit.
+        let fit = wms_fit(&site, &l, 0.08).unwrap();
+        assert_eq!(fit, 0.11);
+        assert!(at(fit).within_limit());
+    }
+
+    #[test]
+    fn the_coarser_wms_choice_uses_the_whole_pixel_grid() {
+        // 2000.1 m at 0.25 m/px is 8000 whole pixels: 8000 × 8000 fits.
+        let site = Site { width: 2000.1, height: 2000.0, ..Site::default() };
+        let l = layer(&["EPSG:28992"]);
+        assert!(!wms_size(&site, &l, 0.24).unwrap().within_limit());
+        assert_eq!(wms_size(&site, &l, 0.25).unwrap(), WmsSize { image: [8000, 8000], source: [8000, 8000] });
+        assert_eq!(wms_fit(&site, &l, 0.24).unwrap(), 0.25);
+        // Within the limit the chosen resolution stays, also between centimetres.
+        assert_eq!(wms_fit(&site, &l, 0.255).unwrap(), 0.255);
+        assert_eq!(wms_fit(&site, &l, 0.245).unwrap(), 0.25);
+    }
+
+    #[test]
+    fn the_coarser_wms_choice_is_the_finest_whole_centimetre_that_fits() {
+        let l = layer(&["EPSG:28992"]);
+        for (w, h, res) in [(637.0, 677.0, 0.08), (1000.0, 1000.0, 0.02), (5000.0, 300.0, 0.1), (2000.0, 2000.0, 0.2), (8000.0, 8000.0, 0.5), (20_000.0, 10.0, 0.0001)] {
+            let site = Site { width: w, height: h, ..Site::default() };
+            let fit = wms_fit(&site, &l, res).unwrap();
+            assert!(fit > res, "{w}×{h} at {res}: {fit}");
+            assert!(wms_size(&site, &l, fit).unwrap().within_limit(), "{w}×{h} at {res}: {fit}");
+            let cm = (fit * 100.0).round();
+            assert_eq!(cm / 100.0, fit, "{fit} is not whole centimetres");
+            let finer = (cm - 1.0) / 100.0;
+            if finer >= res {
+                assert!(!wms_size(&site, &l, finer).unwrap().within_limit(), "{w}×{h}: {fit} is not the finest that fits");
+            }
+        }
     }
 
     #[test]

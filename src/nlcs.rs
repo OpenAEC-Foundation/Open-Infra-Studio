@@ -199,7 +199,9 @@ fn tables() -> &'static Tables {
                 discipline: c[5].to_string(),
                 styles: [style(6), style(9), style(12), style(15)],
             };
-            by_name.entry((obj.group.clone(), obj.name.clone())).or_insert(id);
+            // NLCS names are capitals; a drawing may write an object in
+            // other capitals (`ET_MS_10 KV` for `ET_MS_10 kV`).
+            by_name.entry((obj.group.to_uppercase(), obj.name.to_uppercase())).or_insert(id);
             by_id.insert(id, obj);
         }
         let mut colors = vec![(255u8, 255u8, 255u8); 256];
@@ -225,9 +227,10 @@ pub fn object(id: u32) -> Option<&'static Object> {
     tables().by_id.get(&id)
 }
 
-/// Find an object by main group and name, e.g. ("KL", "ET_LS").
+/// Find an object by main group and name, e.g. ("KL", "ET_LS"), in any
+/// capitals.
 pub fn object_by_name(group: &str, name: &str) -> Option<&'static Object> {
-    tables().by_name.get(&(group.to_string(), name.to_string())).and_then(|id| object(*id))
+    tables().by_name.get(&(group.to_uppercase(), name.to_uppercase())).and_then(|id| object(*id))
 }
 
 pub fn color_rgb(n: u8) -> (u8, u8, u8) {

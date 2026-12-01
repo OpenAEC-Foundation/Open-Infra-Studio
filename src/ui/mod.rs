@@ -75,18 +75,26 @@ pub enum UiMsg {
     File(std::path::PathBuf),
     /// Run the page's action (validation, quantities) right away.
     Run(Tab),
+    /// GIS_POINT_CLOUD from the ribbon counted more points than the limit:
+    /// ask what to do; the answer starts the import. Sent with [`ask`].
+    AskPointCloud { site: crate::gis::site::Site, cloud: crate::gis::pointcloud::Options, plan: crate::gis::pointcloud::Plan },
 }
+
+/// What a question ([`ask`]) does instead when the window cannot show it.
+pub type Fallback = Box<dyn FnOnce() + Send>;
 
 struct Message {
     target: Option<crate::bridge::Target>,
     site: Option<crate::gis::site::Site>,
     action: UiMsg,
+    /// Set for a question: runs when no window shows it.
+    fallback: Option<Fallback>,
 }
 
 impl Message {
     fn capture(action: UiMsg) -> Self {
         let (target, site) = crate::bridge::workbench_document();
-        Self { target, site, action }
+        Self { target, site, action, fallback: None }
     }
 }
 
@@ -136,26 +144,49 @@ pub(crate) fn allow_debugger() {
 
 /// Show the workbench on `tab`, creating the window on first use.
 pub fn open(tab: Tab) -> Result<(), String> {
-    let message = Message::capture(UiMsg::Show(tab));
+    deliver(Message::capture(UiMsg::Show(tab))).map_err(|(e, _)| e)
+}
+
+/// Whether the workbench can show its window: it runs, or it can start
+/// here. On macOS only the plugin's main thread runs it
+/// ([`run_macos_plugin`]), before any host command arrives.
+pub fn available() -> bool {
+    HANDLE.lock().unwrap().tx.is_some() || !cfg!(target_os = "macos")
+}
+
+/// Put a question to the user as one workbench request: `msg` opens the
+/// window on its page. When the request cannot be queued, `Err` hands
+/// `fallback` back to run at once; once queued, the workbench runs it
+/// itself (on its own thread) when no window comes to show the question.
+pub fn ask(msg: UiMsg, fallback: Fallback) -> Result<(), Fallback> {
+    let mut message = Message::capture(msg);
+    message.fallback = Some(fallback);
+    deliver(message).map_err(|(_, fallback)| fallback.expect("a question has a fallback"))
+}
+
+/// Queue a message for the workbench, starting it on first use. On failure
+/// a question's fallback comes back.
+fn deliver(mut message: Message) -> Result<(), (String, Option<Fallback>)> {
     let mut handle = HANDLE.lock().unwrap();
     if let Some(tx) = &handle.tx {
-        if tx.send(message).is_ok() {
-            request_repaint(&handle);
-            return Ok(());
-        }
-        return Err("de GIS-workbench is gestopt".into());
+        return match tx.send(message) {
+            Ok(()) => {
+                request_repaint(&handle);
+                Ok(())
+            }
+            Err(mut e) => Err(("de GIS-workbench is gestopt".into(), e.0.fallback.take())),
+        };
     }
     // On macOS the GIS plugin starts the UI loop on its main thread.
     if cfg!(target_os = "macos") {
-        return Err("het venster is op macOS niet beschikbaar; gebruik de opdrachten".into());
+        return Err(("het venster is op macOS niet beschikbaar; gebruik de opdrachten".into(), message.fallback.take()));
     }
     let (tx, rx) = channel();
-    tx.send(message).expect("new workbench channel");
     allow_debugger();
-    std::thread::Builder::new()
-        .name("open-infra-ui".into())
-        .spawn(move || run_workbench(rx))
-        .map_err(|e| e.to_string())?;
+    if let Err(e) = std::thread::Builder::new().name("open-infra-ui".into()).spawn(move || run_workbench(rx)) {
+        return Err((e.to_string(), message.fallback.take()));
+    }
+    tx.send(message).expect("new workbench channel");
     handle.tx = Some(tx);
     Ok(())
 }
@@ -225,7 +256,12 @@ impl Workbench {
 fn run_workbench(rx: Receiver<Message>) {
     let mut workbench = Workbench::default();
     while let Ok(msg) = rx.recv() {
-        if !workbench.handle_message(msg) {
+        // A question opens the window and is put there in its first frame,
+        // so that it is only taken as shown once a window shows it.
+        let mut question = None;
+        if msg.fallback.is_some() {
+            question = Some(msg);
+        } else if !workbench.handle_message(msg) {
             continue;
         }
 
@@ -256,7 +292,7 @@ fn run_workbench(rx: Receiver<Message>) {
             Box::new(|cc| {
                 app::App::configure_window(&cc.egui_ctx);
                 HANDLE.lock().unwrap().ctx = Some(cc.egui_ctx.clone());
-                Ok(Box::new(Window { workbench: &mut workbench, rx: &rx }))
+                Ok(Box::new(Window { workbench: &mut workbench, rx: &rx, question: &mut question }))
             }),
         );
         HANDLE.lock().unwrap().ctx = None;
@@ -266,12 +302,18 @@ fn run_workbench(rx: Receiver<Message>) {
         if let Err(e) = result {
             crate::bridge::error(&format!("GIS-venster kon niet starten: {e}"));
         }
+        // No frame showed the question: go on without the answer.
+        if let Some(fallback) = question.and_then(|q| q.fallback) {
+            fallback();
+        }
     }
 }
 
 struct Window<'a> {
     workbench: &'a mut Workbench,
     rx: &'a Receiver<Message>,
+    /// The question this window was opened for, until its first frame.
+    question: &'a mut Option<Message>,
 }
 
 impl eframe::App for Window<'_> {
@@ -281,7 +323,10 @@ impl eframe::App for Window<'_> {
         if ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        for msg in self.rx.try_iter() {
+        // From here on every question is shown, so no fallback is needed.
+        let opening = self.question.take();
+        for mut msg in opening.into_iter().chain(self.rx.try_iter()) {
+            msg.fallback = None;
             if self.workbench.handle_message(msg) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
