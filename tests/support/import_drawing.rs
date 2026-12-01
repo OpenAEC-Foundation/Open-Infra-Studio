@@ -13,6 +13,9 @@ pub struct Drawing {
     pub layer_configs: Mutex<Vec<LayerConfig>>,
     /// Blocks the drawing defines.
     pub blocks: Mutex<Vec<String>>,
+    /// Changes asked of an existing block's settings (description,
+    /// explodability, scaling).
+    pub block_changes: Mutex<Vec<String>>,
     /// Linetypes made, with their pattern.
     pub linetypes: Mutex<Vec<(String, Vec<f64>)>>,
     /// Writes (entities, layers, table changes) made outside an undo group.
@@ -69,15 +72,19 @@ impl PluginRequestSender for Drawing {
             PluginRequest::DocumentSnapshot if self.tables.lock().unwrap().is_some() => {
                 PluginResponse::Document(Box::new(self.tables.lock().unwrap().as_ref().unwrap().1.clone().into()))
             }
-            PluginRequest::TableOperation { operation: TableOperation::BlockModify { name, description, .. } } => {
-                if description.is_some() {
+            PluginRequest::TableOperation { operation: TableOperation::BlockModify { name, description, explodable, scale_uniformly } } => {
+                let change = description.is_some() || explodable.is_some() || scale_uniformly.is_some();
+                if change {
                     self.write(format!("BlockModify {name}"));
                 }
                 let known = self.blocks.lock().unwrap().contains(&name);
-                PluginResponse::TableResult(match (known, description) {
+                if known && change {
+                    self.block_changes.lock().unwrap().push(name.clone());
+                }
+                PluginResponse::TableResult(match (known, change) {
                     (false, _) => Err(format!("block {name:?} does not exist")),
-                    (true, None) => Err("no block properties to change".into()),
-                    (true, Some(_)) => Ok(Handle::from(1003u64)),
+                    (true, false) => Err("no block properties to change".into()),
+                    (true, true) => Ok(Handle::from(1003u64)),
                 })
             }
             // Defined from the elements just added, which it takes away.

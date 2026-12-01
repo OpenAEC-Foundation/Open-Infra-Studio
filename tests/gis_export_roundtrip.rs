@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ocs_plugin_api::host::codec::entities::{Arc as CadArc, Circle, Insert, LwPolyline, MText, Point, Text, TextHorizontalAlignment, TextVerticalAlignment};
+use ocs_plugin_api::host::codec::entities::hatch::PolylineEdge;
+use ocs_plugin_api::host::codec::entities::{
+    Arc as CadArc, BoundaryEdge, BoundaryPath, Circle, Hatch, HatchPattern, HatchPatternLine, HatchStyleType, Insert, LwPolyline, MText, Point, Text, TextHorizontalAlignment, TextVerticalAlignment,
+};
 use ocs_plugin_api::host::codec::tables::{Layer, LineType, LineTypeElement};
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Line, LineWeight, Vector2, Vector3};
 use open_infra::{bestand, bridge, geoexport, gis::site::Site, library::infra::host::data};
@@ -500,16 +503,27 @@ fn survey_import_after_an_undone_restore_makes_its_symbol_again() {
     std::fs::write(&points, "1,105000,425000,1,BM\n").unwrap();
     std::fs::write(&codes, r#"{"versie":1,"stuurcodes":{},"codes":[{"code":"BM","soort":"punt","laag":"OI-BOMEN","symbool":"boom"}]}"#).unwrap();
     let s = site();
-    let target = bridge::Target { sender: drawing.clone(), tab_id: 194_500, unit_factor: 1.0, doc_path: None };
-    let result = bridge::with_command_context(target, Some(s), None, || {
-        open_infra::civiel::landmeten::import_coded(&points, &open_infra::civiel::CivielOptions::default(), Some(open_infra::civiel::landmeten::CodeOptions { table: Some(codes.clone()) }))
-    });
-    let _ = std::fs::remove_dir_all(&dir);
+    let survey = || {
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 194_500, unit_factor: 1.0, doc_path: None };
+        bridge::with_command_context(target, Some(s.clone()), None, || {
+            open_infra::civiel::landmeten::import_coded(&points, &open_infra::civiel::CivielOptions::default(), Some(open_infra::civiel::landmeten::CodeOptions { table: Some(codes.clone()) }))
+        })
+    };
+    let result = survey();
     let message = result.unwrap();
     assert!(drawing.unexpected.lock().unwrap().is_empty(), "{:?}", drawing.unexpected.lock().unwrap());
     assert_eq!(drawing.blocks.lock().unwrap().clone(), ["OI_SYMBOOL_BOOM"], "the block is made again: {message}");
     let all = drawing.entities.lock().unwrap().clone();
     assert!(all.iter().any(|e| matches!(e, EntityType::Insert(i) if i.block_name == "OI_SYMBOOL_BOOM")), "{all:#?}");
+    // The user changes the block's description or explodability; the next
+    // survey import only asks whether the block is there and leaves its
+    // settings as they are.
+    let again = survey();
+    let _ = std::fs::remove_dir_all(&dir);
+    again.unwrap();
+    assert!(drawing.unexpected.lock().unwrap().is_empty(), "{:?}", drawing.unexpected.lock().unwrap());
+    assert_eq!(drawing.blocks.lock().unwrap().clone(), ["OI_SYMBOOL_BOOM"]);
+    assert!(drawing.block_changes.lock().unwrap().is_empty(), "settings of the existing block changed: {:?}", drawing.block_changes.lock().unwrap());
 }
 
 /// A survey symbol keeps its size on paper: 1:500 in a metre drawing
@@ -576,4 +590,167 @@ fn released_geopackage_with_a_column_collision_reads_as_gis_data() {
     assert!(inspection >= 1, "the point and its attributes are there: {all:#?}");
     assert!(all.iter().any(|e| data(e).get("put").map(String::as_str) == Some("P-12")));
     assert!(all.iter().any(|e| data(e).get("bron").map(String::as_str) == Some("BGT")), "the line too");
+}
+
+/// A GeoPackage the released exporter wrote for a single point whose
+/// object data `Cad_Type=tekst` took the `cad_type` column: a valid kind,
+/// but the point has no `tekst`, so it is no text of the export. The file
+/// is read as GIS data, as before, the point and its attributes kept
+/// (#194).
+#[test]
+fn released_geopackage_whose_collision_names_a_kind_reads_as_gis_data() {
+    let dir = temp("legacy-collision-kind");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("export.gpkg");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("fixtures/geopackage/released_export_collision_kind.sql")).unwrap();
+    drop(db);
+    let drawing = Arc::new(Drawing::default());
+    let message = import(&path, &drawing, 194_850);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!message.contains("Open Infra"), "{message}");
+    let all = drawing.entities.lock().unwrap().clone();
+    assert!(all.iter().all(|e| !matches!(e, EntityType::Text(_) | EntityType::MText(_))), "no empty text: {all:#?}");
+    let point = find(&all, |e| data(e).get("put").map(String::as_str) == Some("P-12"));
+    assert_eq!(data(point).get("cad_type").map(String::as_str), Some("tekst"), "the attribute stays: {all:#?}");
+    assert!(all.iter().any(|e| data(e).get("bron").map(String::as_str) == Some("BGT")), "the line too");
+}
+
+/// An RD drawing exported to GeoJSON with one RD transformation (say,
+/// before the NSGI correction grid was there) and reopened with another
+/// (the grid installed): its longitudes and latitudes differ some
+/// centimetres from what the reopening computes from the full-precision
+/// positions. The positions still hold, so a line and a bulged polyline
+/// that shared an end still share it; an edit elsewhere is still seen
+/// (#194).
+#[test]
+fn geojson_restore_in_rd_keeps_shared_ends_whatever_the_grid() {
+    let shared = Vector3::new(123.456789, 45.678912, 0.0);
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Line(Line::from_points(Vector3::new(100.0, 40.0, 0.0), shared)), EIGEN, &[])).unwrap();
+    let mut bulge = LwPolyline::new();
+    bulge.add_point_with_bulge(Vector2::new(shared.x, shared.y), 0.5);
+    bulge.add_point_with_bulge(Vector2::new(140.0, 40.0), 0.0);
+    doc.add_entity(on(EntityType::LwPolyline(bulge), EIGEN, &[])).unwrap();
+    let path = export(&doc, "geojson");
+    let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+    // Another transformation at export: every longitude and latitude some
+    // centimetres off (5e-7 degrees: about 3 cm east, 6 cm north), as the
+    // correction grid makes them, the file otherwise as that export wrote it.
+    let shifted = |v: &serde_json::Value, check: bool| -> serde_json::Value {
+        let mut v = v.clone();
+        for f in v["features"].as_array_mut().unwrap() {
+            fn shift(c: &mut serde_json::Value) {
+                match c.as_array_mut() {
+                    Some(a) if a.first().is_some_and(serde_json::Value::is_number) => {
+                        for x in a.iter_mut().take(2) {
+                            *x = serde_json::json!(((x.as_f64().unwrap() + 5e-7) * 1e8).round() / 1e8);
+                        }
+                    }
+                    Some(a) => a.iter_mut().for_each(shift),
+                    None => {}
+                }
+            }
+            shift(&mut f["geometry"]["coordinates"]);
+            if check {
+                let mut extra: serde_json::Value = serde_json::from_str(f["properties"]["cad_extra"].as_str().unwrap()).unwrap();
+                extra["xy_controle"] = geoexport::geometry_check(&f["geometry"]).into();
+                f["properties"]["cad_extra"] = extra.to_string().into();
+            }
+        }
+        v
+    };
+    let reopen = |file: &serde_json::Value, tab: u64| {
+        let path = temp("rd-grid.geojson");
+        std::fs::write(&path, file.to_string()).unwrap();
+        let drawing = Arc::new(Drawing::default());
+        import(&path, &drawing, tab);
+        let _ = std::fs::remove_file(&path);
+        let all = drawing.entities.lock().unwrap().clone();
+        let EntityType::Line(l) = find(&all, |e| matches!(e, EntityType::Line(_))).clone() else { unreachable!() };
+        let EntityType::LwPolyline(p) = find(&all, |e| matches!(e, EntityType::LwPolyline(_))).clone() else { unreachable!() };
+        (l, p)
+    };
+    let (l, p) = reopen(&shifted(&written, true), 194_900);
+    let v = p.vertices[0].location;
+    assert!(close(l.end.x, v.x, 1e-9) && close(l.end.y, v.y, 1e-9), "{:?} {v:?}", l.end);
+    assert!(close(l.end.x, shared.x, 1e-6) && close(l.end.y, shared.y, 1e-6), "{:?}", l.end);
+    // Moved elsewhere (the geometry no longer the one written): the moved
+    // geometry holds.
+    let (l, _) = reopen(&shifted(&written, false), 194_901);
+    assert!((l.end.x - shared.x).hypot(l.end.y - shared.y) > 0.01, "{:?}", l.end);
+}
+
+/// An export that has both `PROJECT_DASH_7` and `PROJECT_DASH_7~2` (a
+/// drawing restored before), with different patterns, into a drawing that
+/// has `PROJECT_DASH_7` with a third: the exported `PROJECT_DASH_7` comes
+/// under a name the export does not use, and `PROJECT_DASH_7~2` under its
+/// own, each with its own pattern (#194).
+#[test]
+fn linetype_alias_leaves_the_exports_own_names_free() {
+    let mut source = CadDocument::new();
+    for (name, dash) in [("PROJECT_DASH_7", 2.0), ("PROJECT_DASH_7~2", 3.0)] {
+        let mut lt = LineType::new(name);
+        lt.add_element(LineTypeElement::dash(dash));
+        lt.add_element(LineTypeElement::space(1.0));
+        let _ = source.line_types.add(lt);
+    }
+    for (y, name) in [(0.0, "PROJECT_DASH_7"), (5.0, "PROJECT_DASH_7~2")] {
+        let mut l = on(EntityType::Line(Line::from_points(Vector3::new(0.0, y, 0.0), Vector3::new(10.0, y, 0.0))), EIGEN, &[]);
+        l.common_mut().linetype = name.into();
+        source.add_entity(l).unwrap();
+    }
+    let path = export(&source, "gpkg");
+    let mut template = CadDocument::new();
+    let mut lt = LineType::new("PROJECT_DASH_7");
+    lt.add_element(LineTypeElement::dash(5.0));
+    lt.add_element(LineTypeElement::space(5.0));
+    let _ = template.line_types.add(lt);
+    let drawing = Arc::new(Drawing::with_tables(194_950, template));
+    let message = import(&path, &drawing, 194_950);
+    let _ = std::fs::remove_file(&path);
+    let mut made = drawing.linetypes.lock().unwrap().clone();
+    made.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(made, vec![("PROJECT_DASH_7~2".to_string(), vec![3.0, -1.0]), ("PROJECT_DASH_7~3".to_string(), vec![2.0, -1.0])], "{message}");
+    let all = drawing.entities.lock().unwrap().clone();
+    let on_y = |y: f64| find(&all, |e| matches!(e, EntityType::Line(l) if close(l.start.y, y, 1e-6))).common().linetype.clone();
+    assert_eq!((on_y(0.0).as_str(), on_y(5.0).as_str()), ("PROJECT_DASH_7~3", "PROJECT_DASH_7~2"), "{message}");
+}
+
+/// A hatch with an island, filled through it (style Ignore), and a crossed
+/// (double) pattern comes back as it was, not with the default fill that
+/// cuts a hole and one family of lines (#194).
+#[test]
+fn hatch_style_and_double_pattern_come_back() {
+    let square = |a: f64, b: f64| vec![Vector2::new(a, a), Vector2::new(b, a), Vector2::new(b, b), Vector2::new(a, b)];
+    let mut pattern = HatchPattern::new("ANSI31");
+    pattern.add_line(HatchPatternLine { angle: 45f64.to_radians(), base_point: Vector2::new(0.0, 0.0), offset: Vector2::new(-0.5, 0.5), dash_lengths: Vec::new() });
+    let mut hatch = Hatch::with_pattern(pattern);
+    hatch.style = HatchStyleType::Ignore;
+    hatch.is_double = true;
+    let mut outer = BoundaryPath::external();
+    outer.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(square(0.0, 10.0), true)));
+    let mut inner = BoundaryPath::new();
+    inner.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(square(3.0, 7.0), true)));
+    hatch.paths = vec![outer, inner];
+    let mut solid = Hatch::solid();
+    solid.style = HatchStyleType::Outer;
+    let mut ring = BoundaryPath::external();
+    ring.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(square(20.0, 30.0), true)));
+    solid.paths = vec![ring];
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Hatch(Box::new(hatch)), EIGEN, &[])).unwrap();
+    doc.add_entity(on(EntityType::Hatch(Box::new(solid)), EIGEN, &[])).unwrap();
+    for ext in ["gpkg", "geojson"] {
+        let path = export(&doc, ext);
+        let drawing = Arc::new(Drawing::default());
+        import(&path, &drawing, 194_960 + ext.len() as u64);
+        let _ = std::fs::remove_file(&path);
+        let all = drawing.entities.lock().unwrap().clone();
+        let EntityType::Hatch(h) = find(&all, |e| matches!(e, EntityType::Hatch(h) if !h.is_solid)) else { unreachable!() };
+        assert_eq!((h.style, h.is_double, h.paths.len()), (HatchStyleType::Ignore, true, 2), "{ext}");
+        let EntityType::Hatch(s) = find(&all, |e| matches!(e, EntityType::Hatch(h) if h.is_solid)) else { unreachable!() };
+        assert_eq!((s.style, s.is_double), (HatchStyleType::Outer, false), "{ext}");
+    }
 }

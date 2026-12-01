@@ -898,9 +898,10 @@ pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
             Err(e) => Err(e.to_string()),
         }
     };
-    let description = t!("Open Infra meetsymbool {shape} (papiermillimeters)", "Open Infra survey symbol {shape} (paper millimetres)");
-    let exists = table(TableOperation::BlockModify { name: block.clone(), description: Some(description.clone()), explodable: Some(true), scale_uniformly: Some(true) }).is_ok();
-    if !exists {
+    // Only asked: a block the drawing has keeps its settings (description,
+    // explodability, scaling) as the user left them.
+    if !crate::bridge::block_exists(&block) {
+        let description = t!("Open Infra meetsymbool {shape} (papiermillimeters)", "Open Infra survey symbol {shape} (paper millimetres)");
         let geometry: Vec<EntityType> = symbol_shapes(&shape)
             .into_iter()
             .map(|s| {

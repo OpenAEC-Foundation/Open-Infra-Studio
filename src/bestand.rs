@@ -240,6 +240,10 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
         let mut linetypes: BTreeSet<String> = layers.iter().filter_map(|l| export.layers.get(l)).map(|s| s.linetype.clone()).collect();
         linetypes.extend(rebuilt.entities.iter().map(|e| e.common().linetype.clone()));
         let mut renamed: HashMap<String, String> = HashMap::new();
+        // The export's own names are no free names for another of its
+        // patterns, nor is a name this restore already defined.
+        let mut taken: HashMap<String, Vec<f64>> = HashMap::new();
+        let own: HashSet<String> = export.linetypes.keys().chain(linetypes.iter()).map(|n| n.to_ascii_uppercase()).collect();
         for name in linetypes.iter().filter(|n| !geoexport::builtin_linetype(n)) {
             let has = tables.as_ref().map(|(_, lt)| lt.get(name).is_some());
             let Some(def) = export.linetypes.get(name) else {
@@ -251,7 +255,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
             let pattern: Vec<f64> = def.pattern.iter().map(|v| v * t.unit_factor).collect();
             let target = match tables.as_ref() {
                 Some((_, table)) => {
-                    let free = linetype_for(name, &pattern, table);
+                    let free = linetype_for(name, &pattern, table, &own, &taken);
                     if !free.eq_ignore_ascii_case(name) {
                         notes.push(format!(
                             "{} {name}: {} {free}",
@@ -260,10 +264,11 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
                         ));
                         renamed.insert(name.to_ascii_uppercase(), free.clone());
                     }
-                    if table.get(&free).is_some() {
+                    if table.get(&free).is_some() || taken.contains_key(&free.to_ascii_uppercase()) {
                         // The drawing has this very pattern under that name.
                         continue;
                     }
+                    taken.insert(free.to_ascii_uppercase(), pattern.clone());
                     free
                 }
                 None => name.clone(),
@@ -468,20 +473,27 @@ fn make_symbol(name: &str) -> Result<(), String> {
 }
 
 /// The name under which linetype `name` with `pattern` (drawing units)
-/// comes into a drawing with linetype table `table`: its own name when the
-/// drawing lacks it or has it with this pattern, else the first of
-/// `name~2`, `name~3`, … that is free or has this pattern.
-fn linetype_for(name: &str, pattern: &[f64], table: &Table<LineType>) -> String {
+/// comes into a drawing with linetype table `table`, where this restore
+/// already defined `made` (by name in capitals): its own name when neither
+/// has it or one has it with this pattern, else the first of `name~2`,
+/// `name~3`, … that is free or has this pattern and that is none of `own`,
+/// the export's own names (in capitals), which its own patterns need.
+fn linetype_for(name: &str, pattern: &[f64], table: &Table<LineType>, own: &HashSet<String>, made: &HashMap<String, Vec<f64>>) -> String {
     (1..)
         .map(|i| if i == 1 { name.to_string() } else { format!("{name}~{i}") })
-        .find(|n| table.get(n).is_none_or(|have| same_pattern(have, pattern)))
+        .find(|n| {
+            let key = n.to_ascii_uppercase();
+            (n == name || !own.contains(&key))
+                && table.get(n).is_none_or(|have| same_pattern(&have.elements.iter().map(|e| e.length).collect::<Vec<_>>(), pattern))
+                && made.get(&key).is_none_or(|have| same_pattern(have, pattern))
+        })
         .expect("a free linetype name")
 }
 
-/// Whether `have` draws `pattern` (both in drawing units).
-fn same_pattern(have: &LineType, pattern: &[f64]) -> bool {
-    let scale = have.elements.iter().map(|e| e.length.abs()).chain(pattern.iter().map(|v| v.abs())).fold(0.0, f64::max);
-    have.elements.len() == pattern.len() && have.elements.iter().zip(pattern).all(|(e, p)| (e.length - p).abs() <= 1e-9 * scale.max(1e-9))
+/// Whether `have` and `pattern` are the same (both in drawing units).
+fn same_pattern(have: &[f64], pattern: &[f64]) -> bool {
+    let scale = have.iter().chain(pattern).map(|v| v.abs()).fold(0.0, f64::max);
+    have.len() == pattern.len() && have.iter().zip(pattern).all(|(e, p)| (e - p).abs() <= 1e-9 * scale.max(1e-9))
 }
 
 /// A layer of an export: the style it had, else the NLCS style of its

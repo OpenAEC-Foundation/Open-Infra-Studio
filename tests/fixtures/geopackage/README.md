@@ -70,3 +70,14 @@ veld vallen: de kolom `cad_type` van `punten` bevat `inspection` en voor het
 tweede punt niets. Zo'n bestand mag niet als tekening worden teruggezet; het
 wordt gewoon als GIS-gegevens ingelezen, met alle objecten en attributen
 (#194).
+
+`released_export_collision_kind.sql` is daarvan afgeleid, onder dezelfde
+licentie: wat diezelfde export schrijft voor een tekening met alleen het
+eerste punt (objectgegevens `Cad_Type=tekst`, `put=P-12`) en de lijn.
+De kolomindeling van die export hangt af van de veldnamen, niet van de
+waarden; daarom zijn alleen de waarde `inspection`, het tweede punt en de
+omvang van `punten` aangepast. Nu bevat `cad_type` een geldige soort
+(`tekst`), maar het punt heeft geen veld `tekst`, zoals een tekst van de
+export altijd heeft. Ook dit bestand wordt gewoon als GIS-gegevens
+ingelezen, met het punt en zijn attributen, en niet als een lege tekst
+teruggezet (#194).

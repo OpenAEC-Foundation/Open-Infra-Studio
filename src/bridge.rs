@@ -666,8 +666,6 @@ pub(crate) fn ensure_linetype(name: &str) -> Option<String> {
 /// host's messages may not exceed 64 MB.
 const SNAPSHOT_SAFE: usize = 40 * 1024 * 1024;
 
-static PARTIAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 /// The host's shared-memory view of the drawing: the entities and the size
 /// of their encoding, or `None` when the host cannot share it (a drawing
 /// larger than its view segment, 16 MB unless Open CAD Studio is started
@@ -780,28 +778,25 @@ pub fn style_tables() -> Option<(
 
 /// The whole drawing of the active tab, read from a worker or window thread.
 /// A small drawing comes as a full snapshot (with the layer table); a large
-/// one from the shared view, whose layers have names only (see [`partial`]).
-/// A drawing too large for both gives an error, never a stalled request.
+/// one from the shared view, whose layers have names only (see
+/// [`snapshot_with_partial`]). A drawing too large for both gives an error,
+/// never a stalled request.
 pub fn snapshot() -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+    snapshot_with_partial().map(|(doc, _)| doc)
+}
+
+/// [`snapshot`], and whether this drawing came from the shared view (a
+/// large drawing): its layers then have names only, no colours,
+/// lineweights or linetypes. The answer belongs to this document, whatever
+/// other tabs read meanwhile.
+pub fn snapshot_with_partial() -> Result<(ocs_plugin_api::host::codec::CadDocument, bool), String> {
     match view_entities(|size| size >= SNAPSHOT_SAFE) {
-        Some((_, _, size)) if size < SNAPSHOT_SAFE => {
-            PARTIAL.store(false, std::sync::atomic::Ordering::Relaxed);
-            full_snapshot().map(|doc| (*doc).into())
-        }
-        Some((entities, layers, _)) => {
-            PARTIAL.store(true, std::sync::atomic::Ordering::Relaxed);
-            Ok(document_of(entities, &layers))
-        }
+        Some((_, _, size)) if size < SNAPSHOT_SAFE => full_snapshot().map(|doc| ((*doc).into(), false)),
+        Some((entities, layers, _)) => Ok((document_of(entities, &layers), true)),
         None => Err("de tekening is te groot om in zijn geheel te lezen (Open CAD Studio deelt standaard tot 16 MB). \
              Start Open CAD Studio met OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456 voor tekeningen tot 256 MB"
             .into()),
     }
-}
-
-/// Whether the last snapshot came from the shared view (a large drawing):
-/// its layers have names only, no colours, lineweights or linetypes.
-pub fn partial() -> bool {
-    PARTIAL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A document of just these entities, fetched by handle (`per_request` at a

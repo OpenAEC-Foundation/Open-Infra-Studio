@@ -170,7 +170,26 @@ pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
     let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("GeoJSON: {e}"))?;
     let v = if v["type"] == "Feature" { serde_json::json!({"type": "FeatureCollection", "features": [v]}) } else { v };
     let crs = v["crs"]["properties"]["name"].as_str().and_then(epsg_from_name).or(Some("EPSG:4326".into()));
-    Ok(FileData { format: "GeoJSON", features: vector::parse_geojson(&v), crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0 })
+    let mut features = vector::parse_geojson(&v);
+    if v["openinfra"]["formaat"] == crate::geoexport::FORMAT {
+        for f in &mut features {
+            without_restore_fields(&mut f.props, &Map::new());
+        }
+    }
+    Ok(FileData { format: "GeoJSON", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0 })
+}
+
+/// The attributes of an element of an Open Infra drawing export without
+/// the fields it made only to restore the drawing
+/// ([`crate::geoexport::restore_field`]): a plain GIS import keeps the
+/// room of the object data for the element's own attributes, as for an
+/// export from before those fields. `renamed` maps a GeoPackage column to
+/// the field it stands for, where they differ.
+fn without_restore_fields(props: &mut Map<String, Value>, renamed: &Map<String, Value>) {
+    let key = |column: &str| renamed.get(column).and_then(Value::as_str).unwrap_or(column).to_string();
+    let field = |name: &str| props.iter().find(|(c, _)| key(c) == name).and_then(|(_, v)| v.as_str()).unwrap_or("").to_string();
+    let (kind, layer) = (field("cad_type"), field("laag"));
+    props.retain(|c, _| !crate::geoexport::restore_field(&key(c), &kind, &layer));
 }
 
 // ── Shapefile ───────────────────────────────────────────────────────────────
@@ -421,6 +440,13 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
         None => tables.clone(),
     };
     let crs = gpkg_crs(&db, chosen[0].2);
+    // An Open Infra drawing export: its marker, with the fields its
+    // columns stand for.
+    let marker: Option<Value> = db
+        .query_row("SELECT metadata FROM gpkg_metadata WHERE md_standard_uri = ?1 ORDER BY id LIMIT 1", [crate::geoexport::MARKER_URI], |r| r.get::<_, String>(0))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .filter(|m| m["formaat"] == crate::geoexport::FORMAT);
     let mut features = Vec::new();
     let mut warnings = Vec::new();
     let mut skipped = 0;
@@ -437,6 +463,7 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
             ));
             continue;
         }
+        let renamed = marker.as_ref().map(|m| m["kolommen"][table.as_str()].as_object().cloned().unwrap_or_default());
         let mut st = db.prepare(&format!("SELECT * FROM {}", sql_name(table))).map_err(err)?;
         let names: Vec<String> = st.column_names().into_iter().map(str::to_string).collect();
         let gi = names.iter().position(|n| n.eq_ignore_ascii_case(geom_col)).ok_or("GeoPackage: geometry column missing")?;
@@ -469,6 +496,9 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
                     ValueRef::Blob(_) => continue,
                 };
                 f.props.insert(n.clone(), val);
+            }
+            if let Some(renamed) = &renamed {
+                without_restore_fields(&mut f.props, renamed);
             }
             if chosen.len() > 1 {
                 f.table = Some(table.clone());

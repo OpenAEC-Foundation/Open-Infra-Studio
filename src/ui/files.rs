@@ -22,6 +22,8 @@ type Read = (FileData, Option<(Export, String)>);
 pub struct FilesPage {
     pub path: String,
     gpkg_layer: Option<String>,
+    /// The file `gpkg_layer` belongs to: another path read starts without it.
+    loaded: String,
     data: Option<FileData>,
     export: Option<(Export, String)>,
     /// Put an Open Infra export back as a drawing (else a plain GIS import).
@@ -47,6 +49,11 @@ impl FilesPage {
     /// opens in the recommended mode.
     fn load(&mut self, keep_mode: bool) {
         self.keep_mode = keep_mode;
+        let path = self.path.trim().trim_matches('"').to_string();
+        if path != self.loaded {
+            self.gpkg_layer = None;
+            self.loaded = path;
+        }
         let (p, layer) = (PathBuf::from(self.path.trim().trim_matches('"')), self.gpkg_layer.clone());
         let crs = bridge::site().map(|s| s.crs).unwrap_or_else(|| "EPSG:4326".into());
         self.data = None;
@@ -315,6 +322,44 @@ mod tests {
         assert!(page.export.is_some());
         assert!(!page.restore, "the chosen plain GIS import stays");
         assert_eq!(page.data.as_ref().unwrap().features.len(), 1, "only the chosen table");
+    }
+
+    /// A table chosen in one GeoPackage is not asked of another file whose
+    /// path is typed after it: that file opens with all its tables.
+    #[test]
+    fn another_path_starts_without_the_chosen_table() {
+        use crate::geoexport::{self, GeoFeature, Geom};
+        use std::collections::BTreeMap;
+        let mut site = crate::gis::site::Site::default();
+        site.crs = "EPSG:28992".into();
+        let props = |kind: &str| BTreeMap::from([("laag".to_string(), "0".to_string()), ("cad_type".to_string(), kind.to_string()), ("cad_handle".to_string(), "1A".to_string())]);
+        let point = GeoFeature { geom: Geom::Point([104885.0, 425330.0, 0.0]), props: props("punt") };
+        let line = GeoFeature { geom: Geom::Line(vec![[104885.0, 425330.0, 0.0], [104895.0, 425330.0, 0.0]]), props: props("lijn") };
+        let dir = std::env::temp_dir();
+        let (first, second) = (dir.join(format!("oi-gpkg-a-{}.gpkg", std::process::id())), dir.join(format!("oi-gpkg-b-{}.gpkg", std::process::id())));
+        geoexport::geopackage(&[point.clone(), line], &site, &first, &geoexport::Styles::default()).unwrap();
+        geoexport::geopackage(&[point], &site, &second, &geoexport::Styles::default()).unwrap();
+        let mut page = FilesPage::default();
+        page.open(first.clone());
+        wait_for_read(&mut page);
+        page.gpkg_layer = Some("lijnen".into());
+        page.load(true);
+        wait_for_read(&mut page);
+        assert_eq!(page.data.as_ref().unwrap().features.len(), 1, "the chosen table");
+        // Typed: the other file, which has no table `lijnen`.
+        page.path = second.to_string_lossy().into_owned();
+        page.load(false);
+        wait_for_read(&mut page);
+        assert_eq!(page.gpkg_layer, None);
+        assert!(page.data.is_some(), "{:?}", page.message);
+        // The same file again keeps a chosen table.
+        page.gpkg_layer = Some("punten".into());
+        page.load(true);
+        assert_eq!(page.gpkg_layer.as_deref(), Some("punten"));
+        wait_for_read(&mut page);
+        let _ = std::fs::remove_file(first);
+        let _ = std::fs::remove_file(second);
+        assert!(page.data.is_some(), "{:?}", page.message);
     }
 
     #[test]

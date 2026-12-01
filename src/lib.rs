@@ -537,8 +537,8 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
     bridge::spawn_command(move || {
         let result = || -> Result<String, String> {
             let t = bridge::target().ok_or("geen tekening actief")?;
-            let doc = bridge::snapshot()?;
-            let opt = nlcs_check::Options { unit_factor: t.unit_factor, layer_props: !bridge::partial(), ..Default::default() };
+            let (doc, partial) = bridge::snapshot_with_partial()?;
+            let opt = nlcs_check::Options { unit_factor: t.unit_factor, layer_props: !partial, ..Default::default() };
             match verb.as_str() {
                 "GIS_NLCS_REPAIR" => {
                     let r = nlcs_check::check(&doc, &opt);
@@ -644,8 +644,8 @@ fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
     bridge::spawn_command(move || {
         let run = || -> Result<String, String> {
             let t = bridge::target().ok_or("geen tekening actief")?;
-            let mut doc = bridge::snapshot()?;
-            if bridge::partial() {
+            let (mut doc, partial) = bridge::snapshot_with_partial()?;
+            if partial {
                 return Err(lang::tr("de tekening is te groot om in zijn geheel te lezen; start Open CAD Studio met OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456", "the drawing is too large to read whole; start Open CAD Studio with OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456").into());
             }
             gis::geodata::set_geodata(&mut doc, &site, t.unit_factor)?;
@@ -789,7 +789,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     bridge::spawn_command(move || {
         let run = || -> Result<String, String> {
             let t = bridge::target().ok_or("geen tekening actief")?;
-            let doc = bridge::snapshot()?;
+            let (doc, partial) = bridge::snapshot_with_partial()?;
             let mut opt = opt;
             if selection {
                 opt.selection = Some(bridge::selection()?.into_iter().collect());
@@ -800,7 +800,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             }
             // A large drawing's tables come without their styles: leave them
             // out, and an import back takes the NLCS styles.
-            let styles = if bridge::partial() { geoexport::Styles::default() } else { geoexport::styles(&doc, &feats, t.unit_factor) };
+            let styles = if partial { geoexport::Styles::default() } else { geoexport::styles(&doc, &feats, t.unit_factor) };
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             if geojson {
                 std::fs::write(&path, geoexport::geojson(&feats, &site, &styles)?).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1025,10 +1025,7 @@ fn adopt_geodata(host: &mut dyn HostApi) {
     let Some(target) = bridge::target() else { return };
     // This automatic helper is not the requested command: keep its reply ID.
     std::thread::spawn(move || bridge::with_command_context(target, None, None, || {
-        let Ok(doc) = bridge::snapshot() else { return };
-        if bridge::partial() {
-            return;
-        }
+        let Ok((doc, false)) = bridge::snapshot_with_partial() else { return };
         let found = doc.objects.values().find_map(|o| match o {
             ObjectType::GeoData(g) => Some(gis::geodata::GeoLocation {
                 coordinate_type: g.coordinate_type,
