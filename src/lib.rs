@@ -227,6 +227,7 @@ impl CadModule for GisModule {
                             ("GIS_GEODATA", tr("DWG met GEODATA", "DWG with GEODATA"), I_LOCATION),
                         ], "GIS_IFC"),
                         small("GIS_SERVERS", "Servers", I_SERVER),
+                        small("GIS_IMPORT_REMOVE", tr("Import verwijderen", "Remove import"), I_LAYERS),
                     ],
                 },
                 // Block libraries (vehicles), like the vehicle sets of
@@ -1184,6 +1185,128 @@ fn vehicle_command(host: &mut dyn HostApi, cmd: &str) {
     bridge::start_interactive(host, Box::new(library::place::InsertCmd::new(v, view, unit)));
 }
 
+/// `GIS_IMPORT_REMOVE [<id> | LIST]`: remove one import from the drawing,
+/// and only what it drew (#143): the elements its record names, then each
+/// of their layers that is empty after it, as one undo step. Work drawn by
+/// hand on the same layers and other imports stay. Without an argument,
+/// pick an element of the import; `LIST` (`LIJST`) lists the imports.
+fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
+    match cmd.split_whitespace().nth(1).map(str::to_owned) {
+        None => bridge::start_interactive(host, Box::new(ImportPickCmd)),
+        Some(word) if word.eq_ignore_ascii_case("LIST") || word.eq_ignore_ascii_case("LIJST") => bridge::spawn_command(|| bridge::info(&import_list())),
+        Some(id) => bridge::spawn_command(move || {
+            let import = bridge::ImportRecord::all().into_iter().find(|import| import.id.eq_ignore_ascii_case(&id));
+            match import {
+                Some(import) => import_remove_report(&import),
+                None => bridge::error(&lang::tr_format!(
+                    "Geen import {id} in deze tekening; GIS_IMPORT_REMOVE LIST geeft ze.",
+                    "No import {id} in this drawing; GIS_IMPORT_REMOVE LIST lists them.",
+                )),
+            }
+        }),
+    }
+}
+
+/// `GIS_IMPORT_REMOVE` without an argument: the import of a picked element.
+struct ImportPickCmd;
+
+impl InteractiveCommand for ImportPickCmd {
+    fn prompt(&self) -> String {
+        lang::tr("Import verwijderen: wijs een element van de import aan", "Remove import: pick an element of the import").into()
+    }
+    fn needs_object_pick(&self) -> bool {
+        true
+    }
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+    fn on_object_pick(&mut self, handle: ocs_plugin_api::host::codec::Handle, _pt: [f64; 3]) -> CommandStep {
+        // A worker: this callback runs inside the host's input handling.
+        bridge::spawn_command(move || {
+            let import = bridge::ImportRecord::all().into_iter().find(|import| import.handles().contains(&handle));
+            match import {
+                Some(import) => import_remove_report(&import),
+                None => bridge::error(lang::tr(
+                    "Dit element hoort niet bij een import die Open Infra heeft vastgelegd; er is niets verwijderd.",
+                    "This element is not part of an import Open Infra recorded; nothing was removed.",
+                )),
+            }
+        });
+        CommandStep::Done
+    }
+}
+
+/// The imports recorded in the drawing, one per line.
+fn import_list() -> String {
+    let all = bridge::ImportRecord::all();
+    if all.is_empty() {
+        return lang::tr("Deze tekening heeft geen imports die Open Infra kan verwijderen.", "This drawing has no imports Open Infra can remove.").into();
+    }
+    let mut lines = vec![lang::tr("Imports in deze tekening (verwijder er een met GIS_IMPORT_REMOVE <id>):", "Imports in this drawing (remove one with GIS_IMPORT_REMOVE <id>):").to_string()];
+    for import in &all {
+        let when = chrono::DateTime::from_timestamp(import.at, 0)
+            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_default();
+        let count = import.handles().len();
+        lines.push(lang::tr_format!(
+            "{}  {}, {count} elementen, laaggroep {}, {when}",
+            "{}  {}, {count} elements, layer group {}, {when}",
+            import.id, import.label, import.group,
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Remove `import` ([`bridge::remove_import`]) and say what went, and
+/// what stayed and why.
+fn import_remove_report(import: &bridge::ImportRecord) {
+    match bridge::remove_import(import) {
+        Ok(removal) => {
+            let count = removal.removed;
+            let mut message = lang::tr_format!(
+                "Import {} ({}): {count} elementen verwijderd. Ander werk op dezelfde lagen blijft staan.",
+                "Import {} ({}): {count} elements removed. Other work on the same layers stays.",
+                import.label, import.id,
+            );
+            if !removal.layers.is_empty() {
+                message.push_str(&lang::tr_format!(" Lege lagen verwijderd: {}.", " Empty layers removed: {}.", removal.layers.join(", ")));
+            }
+            let list = |handles: &[ocs_plugin_api::host::codec::Handle]| {
+                let mut shown: Vec<String> = handles.iter().take(10).map(|h| format!("{:X}", u64::from(*h))).collect();
+                if handles.len() > 10 {
+                    shown.push("…".into());
+                }
+                shown.join(", ")
+            };
+            if !removal.changed.is_empty() {
+                let (n, which) = (removal.changed.len(), list(&removal.changed));
+                message.push_str(&lang::tr_format!(
+                    " {n} elementen blijven staan omdat ze sinds de import zijn veranderd (bijvoorbeeld met JOIN met ander werk samengevoegd): {which}. Ze horen niet meer bij de import; verwijder ze zelf als dat de bedoeling is.",
+                    " {n} elements stay because they changed since the import (for example joined with other work by JOIN): {which}. They are no longer part of the import; erase them yourself if that is what you want.",
+                ));
+            }
+            if !removal.linked.is_empty() {
+                let (n, which) = (removal.linked.len(), list(&removal.linked));
+                message.push_str(&lang::tr_format!(
+                    " {n} elementen blijven staan omdat Open CAD Studio ander werk mee zou wissen: de knipgrens van een viewport (VPCLIP), of een leader en zijn tekst: {which}. Haal die koppeling weg en voer GIS_IMPORT_REMOVE {} opnieuw uit.",
+                    " {n} elements stay because Open CAD Studio would erase other work with them: the clip boundary of a viewport (VPCLIP), or a leader and its text: {which}. Remove that link and run GIS_IMPORT_REMOVE {} again.",
+                    import.id,
+                ));
+            }
+            if !removal.refused.is_empty() {
+                let (n, which) = (removal.refused.len(), list(&removal.refused));
+                message.push_str(&lang::tr_format!(
+                    " {n} elementen blijven staan omdat Open CAD Studio ze niet wiste of niet teruggaf: {which}. Ze horen nog bij de import; voer GIS_IMPORT_REMOVE {} opnieuw uit.",
+                    " {n} elements stay because Open CAD Studio did not erase them or did not give them back: {which}. They are still part of the import; run GIS_IMPORT_REMOVE {} again.",
+                    import.id,
+                ));
+            }
+            bridge::info(&message);
+        }
+        Err(e) => bridge::error(&format!("{} {}: {e}", lang::tr("Import niet verwijderd", "Import not removed"), import.id)),
+    }
+}
+
 /// `GIS_SWEPT_PATH <id> [interval] [ACHTERUIT] [KNIK=] [PAD=]`: drive a vehicle
 /// along a selected polyline (or picked points, or `PAD=`) and draw its
 /// swept path, forward or in reverse.
@@ -1426,6 +1549,7 @@ impl BuiltinPlugin for OpenInfra {
                 };
                 file_import(host, path.trim_matches('"'), crs);
             }
+            "GIS_IMPORT_REMOVE" => import_remove_command(host, cmd),
             "GIS_VEHICLE" => vehicle_command(host, cmd),
             "GIS_SWEPT_PATH" => swept_command(host, cmd),
             "GIS_PARKING" => library::parking::command(host, cmd),
@@ -1446,7 +1570,8 @@ impl BuiltinPlugin for OpenInfra {
                  GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=graden] [PAD=x,y;x,y] (geselecteerde lijn of punten); \
                  GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                  bestanden / files: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code], \
-                 GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ>; scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
+                 GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ>; \
+                 import verwijderen / remove an import: GIS_IMPORT_REMOVE [<id> | LIST] (alleen wat die import tekende / only what that import drew); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
             ),
             v => match QUICK.iter().find(|(c, ..)| *c == v) {
                 Some((_, label, q)) => quick(host, q, ql(label)),

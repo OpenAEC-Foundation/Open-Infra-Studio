@@ -1023,22 +1023,32 @@ pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyP
 /// Linework and symbols from the codes of `points` (measuring order), one
 /// undo step with their symbol blocks and the drawing's index ("codes"), so
 /// `CIV_CODES_APPLY` can replace them, and their layer group (#143).
-/// `replace` removes the earlier code output first, as before #143: what
-/// OCS refuses to remove (on a locked layer) stays.
+/// `replace` removes the earlier code output once the new is in, with the
+/// checks of `GIS_IMPORT_REMOVE` ([`crate::bridge::remove_recorded`]): what
+/// changed since (a kerb line someone joined work onto), or what no import
+/// record shows is as drawn, stays and leaves the index; what is on a
+/// locked layer stays, as before #143, and stays in the index, to be
+/// replaced once the layer is open (review round 5 of #149).
 pub fn apply_codes(ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: bool) -> Result<String, String> {
     let lw = linework(table, points);
     let label = format!("Codes {source}");
-    let (n, removed) = crate::bridge::with_import_undo(&label, || {
+    let (n, replaced) = crate::bridge::with_import_undo(&label, || {
         let mut out = Out::default();
         let n = draw_codes(ctx, table, &lw, points, source, &mut out)?;
-        let mut removed = 0;
-        if replace {
-            let old: Vec<Handle> = crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect();
-            removed = crate::bridge::remove_entities(&label, &old)?;
+        let old: Vec<Handle> = if replace {
+            crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect()
+        } else {
+            Vec::new()
+        };
+        let mut index = if out.is_empty() { Vec::new() } else { out.write_from(&label, "Landmeten")? };
+        let replaced = if replace { crate::bridge::remove_recorded(&label, &old) } else { Ok(crate::bridge::Replaced::default()) };
+        match &replaced {
+            Ok(replaced) => index.extend(&replaced.kept),
+            // Nothing was removed: the index holds the old and the new.
+            Err(_) => index.extend(&old),
         }
-        let handles = if out.is_empty() { Vec::new() } else { out.write_from(&label, "Landmeten")? };
-        crate::bridge::index_add("codes", "", &handles, replace);
-        Ok((n, removed))
+        crate::bridge::index_add("codes", "", &index, replace);
+        replaced.map(|replaced| (n, replaced))
     })?;
     let mut per_code: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for f in &lw.figures {
@@ -1057,7 +1067,23 @@ pub fn apply_codes(ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source:
         t!("; niet in de codetabel: {list}", "; not in the code table: {list}")
     };
     let single = if lw.single > 0 { t!(", {} lijn(en) van één punt overgeslagen", ", {} single-point line(s) skipped", lw.single) } else { String::new() };
-    let replaced = if removed > 0 { t!(", {removed} oude elementen vervangen", ", {removed} old elements replaced") } else { String::new() };
+    let removed = replaced.removed;
+    let mut replaced_text = if removed > 0 { t!(", {removed} oude elementen vervangen", ", {removed} old elements replaced") } else { String::new() };
+    if !replaced.changed.is_empty() {
+        let kept = replaced.changed.len();
+        replaced_text.push_str(&t!(
+            ", {kept} oude elementen blijven staan omdat ze sinds het tekenen zijn veranderd of niet als code-uitvoer zijn vastgelegd; verwijder ze zelf als dat de bedoeling is",
+            ", {kept} old elements stay as they changed since they were drawn or are not recorded as code output; erase them yourself if that is what you want"
+        ));
+    }
+    if !replaced.kept.is_empty() {
+        let kept = replaced.kept.len();
+        replaced_text.push_str(&t!(
+            ", {kept} oude elementen blijven staan op een vergrendelde laag of omdat Open CAD Studio ander werk mee zou wissen; ze worden vervangen zodra dat kan",
+            ", {kept} old elements stay on a locked layer or as Open CAD Studio would erase other work with them; they are replaced once that is possible"
+        ));
+    }
+    let replaced = replaced_text;
     let skipped = if table.waarschuwingen.is_empty() { String::new() } else { format!("; {}", table.waarschuwingen.join("; ")) };
     Ok(t!(
         "Codes ({}): {} lijnen, {} symbolen, {} teksten{single}{replaced}{unknown}{skipped}.",
@@ -1179,11 +1205,13 @@ mod tests {
         });
     }
 
-    /// Applying codes again with the survey's layers locked leaves the old
-    /// linework on them, as before #143: OCS refuses to remove it. The new
-    /// linework takes its place in the index, and the layers stay locked.
+    /// Review round 5 of #149, item 2: applying codes again with the
+    /// survey's layers locked leaves the old linework on them, as before
+    /// #143, and keeps it in the index; the layers stay locked. Once they
+    /// are open, applying the codes once more replaces the old and the
+    /// earlier new linework (#143).
     #[test]
-    fn applying_codes_again_on_locked_layers_leaves_the_old_linework() {
+    fn applying_codes_again_on_locked_layers_keeps_the_old_linework() {
         use crate::bridge::replacement_test_host::Drawing;
         use ocs_plugin_api::host::codec::CadDocument;
         crate::settings::with_test_file(|| {
@@ -1193,7 +1221,7 @@ mod tests {
             let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
             let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 143_306, unit_factor: 1.0, doc_path: None };
             let codes = || crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect::<Vec<_>>();
-            let (old, new) = crate::bridge::with_command_context(target, None, None, || {
+            crate::bridge::with_command_context(target, None, None, || {
                 import_coded(&file, &super::super::CivielOptions::default(), Some(CodeOptions { table: None })).unwrap();
                 let old = codes();
                 for layer in drawing.doc.lock().unwrap().layers.iter_mut() {
@@ -1201,15 +1229,105 @@ mod tests {
                 }
                 let points = parse(text, Format::Auto).unwrap().points;
                 let ctx = Ctx::new(&super::super::CivielOptions::default()).unwrap();
-                apply_codes(&ctx, &CodeTable::load(None).unwrap(), &points, "2 punten", true).unwrap();
-                (old, codes())
+                let table = CodeTable::load(None).unwrap();
+                apply_codes(&ctx, &table, &points, "2 punten", true).unwrap();
+                let index = codes();
+                {
+                    let doc = drawing.doc.lock().unwrap();
+                    assert!(!old.is_empty() && old.iter().all(|h| doc.get_entity(*h).is_some()), "old linework erased from a locked layer");
+                    assert!(old.iter().all(|h| index.contains(h)) && index.len() > old.len(), "{old:?} {index:?}");
+                    assert!(index.iter().all(|h| doc.get_entity(*h).is_some()));
+                    assert!(doc.layers.iter().all(|l| l.is_locked()));
+                }
+                for layer in drawing.doc.lock().unwrap().layers.iter_mut() {
+                    layer.flags.locked = false;
+                }
+                apply_codes(&ctx, &table, &points, "2 punten", true).unwrap();
+                let doc = drawing.doc.lock().unwrap();
+                assert!(index.iter().all(|h| doc.get_entity(*h).is_none()), "both sets replaced");
             });
             let _ = std::fs::remove_file(&file);
-            let doc = drawing.doc.lock().unwrap();
-            assert!(!old.is_empty() && old.iter().all(|h| doc.get_entity(*h).is_some()), "old linework erased from a locked layer");
-            assert!(!new.is_empty() && new.iter().all(|h| doc.get_entity(*h).is_some() && !old.contains(h)), "{old:?} {new:?}");
-            assert!(doc.layers.iter().all(|l| l.is_locked()));
         });
+    }
+
+    /// Applying codes again while OCS refuses to remove an old line: the
+    /// line stays and stays in the index with the new linework, so applying
+    /// the codes once more replaces both (#143).
+    #[test]
+    fn applying_codes_again_after_a_refused_removal_keeps_both_in_the_index() {
+        use crate::bridge::replacement_test_host::Drawing;
+        use ocs_plugin_api::host::codec::CadDocument;
+        crate::settings::with_test_file(|| {
+            let text = "1;105000;425000;1,0;LTRB1 B\n2;105010;425000;1,0;LTRB1\n";
+            let file = std::env::temp_dir().join(format!("ois-143-weigert-{}.txt", std::process::id()));
+            std::fs::write(&file, text).unwrap();
+            let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
+            let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 143_307, unit_factor: 1.0, doc_path: None };
+            let codes = || crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect::<Vec<_>>();
+            crate::bridge::with_command_context(target, None, None, || {
+                import_coded(&file, &super::super::CivielOptions::default(), Some(CodeOptions { table: None })).unwrap();
+                let old = codes();
+                drawing.refuse.lock().unwrap().extend(&old);
+                let points = parse(text, Format::Auto).unwrap().points;
+                let ctx = Ctx::new(&super::super::CivielOptions::default()).unwrap();
+                let table = CodeTable::load(None).unwrap();
+                apply_codes(&ctx, &table, &points, "2 punten", true).unwrap();
+                let index = codes();
+                assert!(old.iter().all(|h| index.contains(h)) && index.len() > old.len(), "{old:?} {index:?}");
+                drawing.refuse.lock().unwrap().clear();
+                apply_codes(&ctx, &table, &points, "2 punten", true).unwrap();
+                let doc = drawing.doc.lock().unwrap();
+                assert!(index.iter().all(|h| doc.get_entity(*h).is_none()), "both sets replaced");
+            });
+            let _ = std::fs::remove_file(&file);
+        });
+    }
+
+    /// Review round 5 of #149, item 2: a kerb line someone joined work onto
+    /// (a native JOIN keeps its handle) stays when the codes are applied
+    /// again, also with its layer locked, and leaves the index: it is no
+    /// longer the codes' output. The layer stays locked.
+    #[test]
+    fn applying_codes_again_keeps_a_kerb_line_joined_with_other_work() {
+        use crate::bridge::replacement_test_host::Drawing;
+        use ocs_plugin_api::host::codec::{CadDocument, Vector3};
+        const KERB: &str = "B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G";
+        for (tab, lock) in [(149_502, false), (149_503, true)] {
+            crate::settings::with_test_file(|| {
+                let text = "1;105000;425000;1,0;LTRB1 B\n2;105010;425000;1,0;LTRB1\n";
+                let file = std::env::temp_dir().join(format!("ois-149-join-{tab}-{}.txt", std::process::id()));
+                std::fs::write(&file, text).unwrap();
+                let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
+                let target = crate::bridge::Target { sender: drawing.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
+                let codes = || crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect::<Vec<_>>();
+                crate::bridge::with_command_context(target, None, None, || {
+                    import_coded(&file, &super::super::CivielOptions::default(), Some(CodeOptions { table: None })).unwrap();
+                    let old = codes();
+                    let kerb = {
+                        let mut doc = drawing.doc.lock().unwrap();
+                        let kerb = old.iter().copied().find(|h| matches!(doc.get_entity(*h), Some(EntityType::Polyline3D(_)))).expect("a kerb line");
+                        // JOIN: the kerb line in place, with a hand-drawn extension.
+                        let Some(EntityType::Polyline3D(line)) = doc.get_entity_mut(kerb) else { unreachable!() };
+                        assert_eq!(line.common.layer, KERB);
+                        line.add_vertex(Vector3::new(30.0, 0.0, 1.0));
+                        if lock {
+                            doc.layers.get_mut(KERB).unwrap().flags.locked = true;
+                        }
+                        kerb
+                    };
+                    let points = parse(text, Format::Auto).unwrap().points;
+                    let ctx = Ctx::new(&super::super::CivielOptions::default()).unwrap();
+                    apply_codes(&ctx, &CodeTable::load(None).unwrap(), &points, "2 punten", true).unwrap();
+                    let index = codes();
+                    let doc = drawing.doc.lock().unwrap();
+                    assert!(matches!(doc.get_entity(kerb), Some(EntityType::Polyline3D(line)) if line.vertices.len() == 3), "the joined kerb line stays whole");
+                    assert!(!index.contains(&kerb), "{index:?}");
+                    assert!(old.iter().filter(|h| **h != kerb).all(|h| doc.get_entity(*h).is_none() || doc.layers.get(&doc.get_entity(*h).unwrap().common().layer).is_some_and(|l| l.is_locked())));
+                    assert_eq!(doc.layers.get(KERB).unwrap().is_locked(), lock);
+                });
+                let _ = std::fs::remove_file(&file);
+            });
+        }
     }
 
     /// Applying codes again (`CIV_CODES_APPLY`) is one undo step with its
