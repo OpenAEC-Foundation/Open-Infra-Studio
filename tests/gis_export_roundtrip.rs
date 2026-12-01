@@ -98,23 +98,31 @@ fn temp(name: &str) -> PathBuf {
 
 /// Export `doc` to a file `ext` as the export command does.
 fn export(doc: &CadDocument, ext: &str) -> PathBuf {
-    let s = site();
-    let feats = geoexport::features(doc, &s, 1.0, &geoexport::Options { round_trip: true, ..Default::default() });
-    let styles = geoexport::styles(doc, &feats, 1.0);
+    export_in(doc, ext, &site(), 1.0)
+}
+
+/// [`export`] of a drawing at `site` in units of `unit_factor` a metre.
+fn export_in(doc: &CadDocument, ext: &str, s: &Site, unit_factor: f64) -> PathBuf {
+    let feats = geoexport::features(doc, s, unit_factor, &geoexport::Options { round_trip: true, ..Default::default() });
+    let styles = geoexport::styles(doc, &feats, unit_factor);
     let path = temp(&format!("export.{ext}"));
     if ext == "gpkg" {
-        geoexport::geopackage(&feats, &s, &path, &styles).unwrap();
+        geoexport::geopackage(&feats, s, &path, &styles).unwrap();
     } else {
-        std::fs::write(&path, geoexport::geojson(&feats, &s, &styles).unwrap()).unwrap();
+        std::fs::write(&path, geoexport::geojson(&feats, s, &styles).unwrap()).unwrap();
     }
     path
 }
 
 /// Import `path` into `drawing` (tab `tab_id`) through the real file import.
 fn import(path: &Path, drawing: &Arc<Drawing>, tab_id: u64) -> String {
-    let s = site();
-    let target = bridge::Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None };
-    let message = bridge::with_command_context(target, Some(s.clone()), None, || bestand::import_path(&s, path, None, &|_| {})).unwrap();
+    import_in(path, drawing, tab_id, &site(), 1.0)
+}
+
+/// [`import`] into a drawing at `s` in units of `unit_factor` a metre.
+fn import_in(path: &Path, drawing: &Arc<Drawing>, tab_id: u64, s: &Site, unit_factor: f64) -> String {
+    let target = bridge::Target { sender: drawing.clone(), tab_id, unit_factor, doc_path: None };
+    let message = bridge::with_command_context(target, Some(s.clone()), None, || bestand::import_path(s, path, None, &|_| {})).unwrap();
     assert!(drawing.unexpected.lock().unwrap().is_empty(), "{:?}", drawing.unexpected.lock().unwrap());
     assert!(drawing.outside_group.lock().unwrap().is_empty(), "outside the undo step: {:?}", drawing.outside_group.lock().unwrap());
     message
@@ -209,7 +217,8 @@ fn own_geopackage_export_comes_back_as_the_drawing() {
 #[test]
 fn own_geojson_export_comes_back_as_the_drawing() {
     let (drawing, message) = round_trip("geojson", |_| {});
-    assert_restored(&drawing, &message, 3e-3);
+    // The positions at full precision beside the rounded geometry.
+    assert_restored(&drawing, &message, 1e-6);
 }
 
 /// An export from before the marker and the `cad_extra`, `teksthoogte` and
@@ -422,4 +431,149 @@ fn missing_survey_symbol_is_made_inside_the_restore_and_again_after_undo() {
     import(&path, &drawing, 194_300);
     let _ = std::fs::remove_file(&path);
     check(drawing.as_ref());
+}
+
+/// A drawing that already defines a linetype by the exported name with
+/// another pattern keeps it; the exported pattern comes back under a free
+/// name, which the restored layer and element use, and the message says
+/// so. The same pattern is used as it is (#194).
+#[test]
+fn existing_linetype_with_another_pattern_is_not_substituted() {
+    let mut source = CadDocument::new();
+    let mut dash = LineType::new("PROJECT_DASH_7");
+    dash.add_element(LineTypeElement::dash(2.0));
+    dash.add_element(LineTypeElement::space(1.0));
+    let _ = source.line_types.add(dash);
+    layer(&mut source, "MIJN-STREEP").line_type = "PROJECT_DASH_7".into();
+    source.add_entity(on(EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 0.0))), "MIJN-STREEP", &[])).unwrap();
+    let mut own = on(EntityType::Line(Line::from_points(Vector3::new(0.0, 5.0, 0.0), Vector3::new(10.0, 5.0, 0.0))), EIGEN, &[]);
+    own.common_mut().linetype = "PROJECT_DASH_7".into();
+    source.add_entity(own).unwrap();
+    let path = export(&source, "gpkg");
+    let template = |pattern: [f64; 2]| {
+        let mut doc = CadDocument::new();
+        let mut lt = LineType::new("PROJECT_DASH_7");
+        lt.add_element(LineTypeElement::dash(pattern[0]));
+        lt.add_element(LineTypeElement::space(pattern[1]));
+        let _ = doc.line_types.add(lt);
+        doc
+    };
+
+    let drawing = Arc::new(Drawing::with_tables(194_400, template([5.0, 5.0])));
+    let message = import(&path, &drawing, 194_400);
+    assert_eq!(drawing.linetypes.lock().unwrap().clone(), vec![("PROJECT_DASH_7~2".to_string(), vec![2.0, -1.0])], "{message}");
+    let configs = drawing.layer_configs.lock().unwrap().clone();
+    assert_eq!(configs.iter().find(|c| c.name == "MIJN-STREEP").unwrap().linetype.as_deref(), Some("PROJECT_DASH_7~2"));
+    let all = drawing.entities.lock().unwrap().clone();
+    assert!(all.iter().any(|e| e.common().layer == EIGEN && e.common().linetype == "PROJECT_DASH_7~2"), "{all:#?}");
+    assert!(all.iter().all(|e| e.common().linetype != "PROJECT_DASH_7"));
+    assert!(message.contains("PROJECT_DASH_7~2"), "{message}");
+
+    let same = Arc::new(Drawing::with_tables(194_401, template([2.0, 1.0])));
+    let message = import(&path, &same, 194_401);
+    let _ = std::fs::remove_file(&path);
+    assert!(same.linetypes.lock().unwrap().is_empty(), "{message}");
+    assert_eq!(same.layer_configs.lock().unwrap().iter().find(|c| c.name == "MIJN-STREEP").unwrap().linetype.as_deref(), Some("PROJECT_DASH_7"));
+    assert!(!message.contains("~2"), "{message}");
+}
+
+/// Undo of a restore takes away the survey symbol block it made; the next
+/// coded survey import (`CIV_POINTS_IMPORT CODES=JA`) asks the drawing and
+/// makes it again (#194).
+#[test]
+fn survey_import_after_an_undone_restore_makes_its_symbol_again() {
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Insert(Insert::new("OI_SYMBOOL_BOOM", Vector3::new(1.0, 1.0, 0.0))), DUIKER, &[])).unwrap();
+    let path = export(&doc, "gpkg");
+    let drawing = Arc::new(Drawing::default());
+    import(&path, &drawing, 194_500);
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(drawing.blocks.lock().unwrap().clone(), ["OI_SYMBOOL_BOOM"]);
+    // Undo: the step goes, block and all.
+    drawing.blocks.lock().unwrap().clear();
+    drawing.entities.lock().unwrap().clear();
+
+    let dir = temp("meting");
+    std::fs::create_dir_all(&dir).unwrap();
+    let points = dir.join("punten.csv");
+    let codes = dir.join("codes.json");
+    std::fs::write(&points, "1,105000,425000,1,BM\n").unwrap();
+    std::fs::write(&codes, r#"{"versie":1,"stuurcodes":{},"codes":[{"code":"BM","soort":"punt","laag":"OI-BOMEN","symbool":"boom"}]}"#).unwrap();
+    let s = site();
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 194_500, unit_factor: 1.0, doc_path: None };
+    let result = bridge::with_command_context(target, Some(s), None, || {
+        open_infra::civiel::landmeten::import_coded(&points, &open_infra::civiel::CivielOptions::default(), Some(open_infra::civiel::landmeten::CodeOptions { table: Some(codes.clone()) }))
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    let message = result.unwrap();
+    assert!(drawing.unexpected.lock().unwrap().is_empty(), "{:?}", drawing.unexpected.lock().unwrap());
+    assert_eq!(drawing.blocks.lock().unwrap().clone(), ["OI_SYMBOOL_BOOM"], "the block is made again: {message}");
+    let all = drawing.entities.lock().unwrap().clone();
+    assert!(all.iter().any(|e| matches!(e, EntityType::Insert(i) if i.block_name == "OI_SYMBOOL_BOOM")), "{all:#?}");
+}
+
+/// A survey symbol keeps its size on paper: 1:500 in a metre drawing
+/// (scale 0.5) comes back as 500 in a millimetre drawing (#194).
+#[test]
+fn survey_symbol_from_a_metre_drawing_restores_at_scale_in_millimetres() {
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Insert(Insert::new("OI_SYMBOOL_BOOM", Vector3::new(1.0, 1.0, 0.0)).with_scale(0.5, 0.5, 0.5)), DUIKER, &[])).unwrap();
+    let path = export(&doc, "gpkg");
+    let drawing = Arc::new(Drawing::default());
+    drawing.blocks.lock().unwrap().push("OI_SYMBOOL_BOOM".into());
+    import_in(&path, &drawing, 194_600, &site(), 1000.0);
+    let _ = std::fs::remove_file(&path);
+    let all = drawing.entities.lock().unwrap().clone();
+    let EntityType::Insert(i) = &all[0] else { panic!("{all:#?}") };
+    assert_eq!((i.x_scale(), i.y_scale()), (500.0, 500.0));
+    assert!(close(i.insert_point.x, 1000.0, 1e-6), "{:?}", i.insert_point);
+}
+
+/// A line and a bulged polyline that share an end in a Web Mercator
+/// drawing still share it after a GeoJSON export and restore: both come
+/// from the full-precision positions, not one from the rounded longitude
+/// and latitude (#194).
+#[test]
+fn geojson_restore_keeps_shared_ends_together() {
+    let mercator = Site { crs: "EPSG:3857".into(), absolute: true, ..Site::default() };
+    let shared = Vector3::new(500000.123456, 6800000.654321, 0.0);
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Line(Line::from_points(Vector3::new(499990.0, 6800000.0, 0.0), shared)), EIGEN, &[])).unwrap();
+    let mut bulge = LwPolyline::new();
+    bulge.add_point_with_bulge(Vector2::new(shared.x, shared.y), 0.5);
+    bulge.add_point_with_bulge(Vector2::new(500010.0, 6800000.0), 0.0);
+    doc.add_entity(on(EntityType::LwPolyline(bulge), EIGEN, &[])).unwrap();
+    let path = export_in(&doc, "geojson", &mercator, 1.0);
+    let drawing = Arc::new(Drawing::default());
+    import_in(&path, &drawing, 194_700, &mercator, 1.0);
+    let _ = std::fs::remove_file(&path);
+    let all = drawing.entities.lock().unwrap().clone();
+    let EntityType::Line(l) = find(&all, |e| matches!(e, EntityType::Line(_))) else { unreachable!() };
+    let EntityType::LwPolyline(p) = find(&all, |e| matches!(e, EntityType::LwPolyline(_))) else { unreachable!() };
+    let v = p.vertices[0].location;
+    assert!(close(l.end.x, v.x, 1e-9) && close(l.end.y, v.y, 1e-9), "{:?} {v:?}", l.end);
+    assert!(close(l.end.x, shared.x, 1e-6) && close(l.end.y, shared.y, 1e-6), "{:?}", l.end);
+}
+
+/// A GeoPackage the released exporter wrote (before the marker) for a
+/// point with object data `Cad_Type=inspection`: that took the `cad_type`
+/// column, so the file is not put back as a drawing but read as GIS data,
+/// with every element and its attributes, as before (#194).
+#[test]
+fn released_geopackage_with_a_column_collision_reads_as_gis_data() {
+    let dir = temp("legacy-collision");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("export.gpkg");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("fixtures/geopackage/released_export_collision.sql")).unwrap();
+    drop(db);
+    let drawing = Arc::new(Drawing::default());
+    let message = import(&path, &drawing, 194_800);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!message.contains("Open Infra"), "{message}");
+    let all = drawing.entities.lock().unwrap().clone();
+    let inspection = all.iter().filter(|e| data(e).get("cad_type").map(String::as_str) == Some("inspection")).count();
+    assert!(inspection >= 1, "the point and its attributes are there: {all:#?}");
+    assert!(all.iter().any(|e| data(e).get("put").map(String::as_str) == Some("P-12")));
+    assert!(all.iter().any(|e| data(e).get("bron").map(String::as_str) == Some("BGT")), "the line too");
 }

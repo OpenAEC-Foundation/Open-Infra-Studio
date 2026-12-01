@@ -615,14 +615,14 @@ pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) -> bool {
 }
 
 /// Define a simple linetype (`pattern` in drawing units: dash positive,
-/// gap negative, dot zero). Ok when the drawing has it now, also when it
-/// had one by that name already (which it keeps); else why the host
-/// refused it.
-pub fn define_linetype(name: &str, description: &str, pattern: Vec<f64>) -> Result<(), String> {
+/// gap negative, dot zero). Ok(true) when it made it, Ok(false) when the
+/// drawing had one by that name already (which it keeps, whatever its
+/// pattern); else why the host refused it.
+pub fn define_linetype(name: &str, description: &str, pattern: Vec<f64>) -> Result<bool, String> {
     let op = TableOperation::LinetypeCreate { name: name.to_string(), description: description.to_string(), pattern };
     match request(PluginRequest::TableOperation { operation: op })? {
-        PluginResponse::TableResult(Ok(_)) => Ok(()),
-        PluginResponse::TableResult(Err(e)) if e.contains("already exists") => Ok(()),
+        PluginResponse::TableResult(Ok(_)) => Ok(true),
+        PluginResponse::TableResult(Err(e)) if e.contains("already exists") => Ok(false),
         PluginResponse::TableResult(Err(e)) => Err(e),
         other => Err(format!("LinetypeCreate: {other:?}")),
     }

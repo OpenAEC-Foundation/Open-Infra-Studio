@@ -871,20 +871,18 @@ pub fn symbol_shapes(name: &str) -> Vec<SymbolShape> {
     }
 }
 
-/// The symbol blocks made per drawing tab, so a survey asks once.
-static MADE: std::sync::Mutex<Option<HashSet<(u64, String)>>> = std::sync::Mutex::new(None);
-
-/// Forget that block `block` was made in the active drawing: the drawing
-/// lacks it now (an undo took it away), and [`ensure_symbol`] makes it again.
-pub(crate) fn forget_symbol(block: &str) {
-    let Some(t) = crate::bridge::target() else { return };
-    if let Some(made) = MADE.lock().unwrap().as_mut() {
-        made.remove(&(t.tab_id, block.to_string()));
-    }
+/// The shape of an Open Infra survey symbol block (`OI_SYMBOOL_<shape>`,
+/// in paper millimetres), lowercase; `None` for another block.
+pub fn survey_block_shape(block: &str) -> Option<String> {
+    let shape = block.get(..11).filter(|p| p.eq_ignore_ascii_case("OI_SYMBOOL_")).and(block.get(11..))?.to_ascii_lowercase();
+    SYMBOLS.contains(&shape.as_str()).then_some(shape)
 }
 
-/// The block of a symbol, defined once per drawing (layer 0, ByBlock, in
-/// paper millimetres: inserts scale it to the drawing scale).
+/// The block of a symbol, defined in the drawing when it lacks it (layer 0,
+/// ByBlock, in paper millimetres: inserts scale it to the drawing scale).
+/// It asks the drawing every time: an undo can take a block away while the
+/// plugin stays loaded, so a caller keeps what it learnt for one operation
+/// only.
 pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, Color, LineWeight, LwPolyline, Vector2, Vector3};
     use ocs_plugin_api::host::TableOperation;
@@ -892,10 +890,6 @@ pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
     let shape = if SYMBOLS.contains(&name.to_ascii_lowercase().as_str()) { name.to_ascii_lowercase() } else { "cirkel".into() };
     let block = format!("OI_SYMBOOL_{}", shape.to_ascii_uppercase());
     let t = crate::bridge::target().ok_or_else(|| crate::lang::tr("geen tekening actief", "no drawing active").to_string())?;
-    let key = (t.tab_id, block.clone());
-    if MADE.lock().unwrap().get_or_insert_with(HashSet::new).contains(&key) {
-        return Ok(block);
-    }
     let table = |op: TableOperation| -> Result<(), String> {
         match t.sender.request(PluginRequest::TableOperation { operation: op }) {
             Ok(PluginResponse::TableResult(Ok(_))) => Ok(()),
@@ -931,7 +925,6 @@ pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
         let handles = crate::bridge::add_entities_handles(&format!("Open Infra: {block}"), geometry)?;
         table(TableOperation::BlockCreate { name: block.clone(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
     }
-    MADE.lock().unwrap().get_or_insert_with(HashSet::new).insert(key);
     Ok(block)
 }
 
@@ -948,6 +941,8 @@ pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyP
     use ocs_plugin_api::host::codec::entities::{Insert, Polyline3D};
     let f = ctx.f;
     let mut n = CodeCounts::default();
+    // The symbol blocks this operation has made sure of.
+    let mut blocks: HashMap<String, String> = HashMap::new();
     for fig in &lw.figures {
         let def = &table.codes[fig.def];
         let spec = code_layer(ctx, def, Element::G)?;
@@ -980,7 +975,15 @@ pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyP
         let def = &table.codes[*d];
         let p = &points[*i];
         let spec = code_layer(ctx, def, Element::S)?;
-        let block = ensure_symbol(def.symbool.as_deref().unwrap_or("cirkel"))?;
+        let symbol = def.symbool.as_deref().unwrap_or("cirkel");
+        let block = match blocks.get(symbol) {
+            Some(b) => b.clone(),
+            None => {
+                let b = ensure_symbol(symbol)?;
+                blocks.insert(symbol.to_string(), b.clone());
+                b
+            }
+        };
         let at = ctx.to_drawing([p.e, p.n]);
         let ins = Insert::new(block, v3(at, p.z.unwrap_or(0.0) * f)).with_scale(ctx.k, ctx.k, ctx.k);
         let mut e = EntityType::Insert(ins);

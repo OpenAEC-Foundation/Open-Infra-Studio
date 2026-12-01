@@ -6,10 +6,11 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use ocs_plugin_api::host::codec::tables::Layer;
+use ocs_plugin_api::host::codec::tables::{Layer, LineType, Table};
 use ocs_plugin_api::host::codec::{Color, EntityType, LineWeight};
 
 use crate::bridge;
+use crate::civiel::landmeten::survey_block_shape;
 use crate::emit;
 use crate::geoexport::{self, LayerStyle};
 use crate::geoimport::{self, Export};
@@ -199,7 +200,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
         .cloned()
         .collect();
     let present: HashSet<String> = symbols.iter().filter(|b| bridge::block_exists(b)).cloned().collect();
-    let to_make: Vec<String> = symbols.iter().filter(|b| !present.contains(*b) && own_symbol_shape(b).is_some()).cloned().collect();
+    let to_make: Vec<String> = symbols.iter().filter(|b| !present.contains(*b) && survey_block_shape(b).is_some()).cloned().collect();
     let rebuild = |made: &HashSet<String>| geoimport::entities(export, site, t.unit_factor, fallback_layer, text_m, &mut |name: &str| present.contains(name) || made.contains(name));
     // As it comes out when every missing survey symbol can be made.
     let mut rebuilt = rebuild(&to_make.iter().cloned().collect::<HashSet<_>>())?;
@@ -232,36 +233,80 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
                 layers.push(e.common().layer.clone());
             }
         }
-        // Linetypes before the layers and elements that use them.
+        // Linetypes before the layers and elements that use them. A name the
+        // drawing already has for another pattern keeps that pattern; the
+        // exported one comes under a free name, which the restored layers
+        // and elements then use.
         let mut linetypes: BTreeSet<String> = layers.iter().filter_map(|l| export.layers.get(l)).map(|s| s.linetype.clone()).collect();
         linetypes.extend(rebuilt.entities.iter().map(|e| e.common().linetype.clone()));
+        let mut renamed: HashMap<String, String> = HashMap::new();
         for name in linetypes.iter().filter(|n| !geoexport::builtin_linetype(n)) {
             let has = tables.as_ref().map(|(_, lt)| lt.get(name).is_some());
-            if has == Some(true) {
-                continue;
-            }
-            match export.linetypes.get(name) {
-                Some(def) => match bridge::define_linetype(name, &def.description, def.pattern.iter().map(|v| v * t.unit_factor).collect()) {
-                    Ok(()) if def.simplified => notes.push(format!("{} {name}: {}", tr("lijntype", "linetype"), tr("teruggezet zonder zijn symbolen en teksten", "restored without its shapes and texts"))),
-                    Ok(()) => {}
-                    Err(e) => notes.push(format!("{} {name} {}: {e}", tr("lijntype", "linetype"), tr("niet teruggezet", "not restored"))),
-                },
-                None => {
-                    if bridge::ensure_linetype(name).is_none() && has == Some(false) {
-                        notes.push(format!("{} {name}: {}", tr("lijntype", "linetype"), tr("niet in de export en niet in deze tekening; doorgetrokken getekend", "neither in the export nor in this drawing; drawn continuous")));
-                    }
+            let Some(def) = export.linetypes.get(name) else {
+                if has != Some(true) && bridge::ensure_linetype(name).is_none() && has == Some(false) {
+                    notes.push(format!("{} {name}: {}", tr("lijntype", "linetype"), tr("niet in de export en niet in deze tekening; doorgetrokken getekend", "neither in the export nor in this drawing; drawn continuous")));
                 }
+                continue;
+            };
+            let pattern: Vec<f64> = def.pattern.iter().map(|v| v * t.unit_factor).collect();
+            let target = match tables.as_ref() {
+                Some((_, table)) => {
+                    let free = linetype_for(name, &pattern, table);
+                    if !free.eq_ignore_ascii_case(name) {
+                        notes.push(format!(
+                            "{} {name}: {} {free}",
+                            tr("lijntype", "linetype"),
+                            tr("bestond al in deze tekening met een ander patroon, dat bleef; het geëxporteerde patroon kwam terug als", "already existed in this drawing with another pattern, which stayed; the exported pattern came back as")
+                        ));
+                        renamed.insert(name.to_ascii_uppercase(), free.clone());
+                    }
+                    if table.get(&free).is_some() {
+                        // The drawing has this very pattern under that name.
+                        continue;
+                    }
+                    free
+                }
+                None => name.clone(),
+            };
+            match bridge::define_linetype(&target, &def.description, pattern) {
+                Ok(true) if def.simplified => notes.push(format!("{} {target}: {}", tr("lijntype", "linetype"), tr("teruggezet zonder zijn symbolen en teksten", "restored without its shapes and texts"))),
+                Ok(true) => {}
+                Ok(false) => notes.push(format!(
+                    "{} {target}: {}",
+                    tr("lijntype", "linetype"),
+                    tr(
+                        "bestond al in deze tekening; die definitie bleef en kon niet met de export vergeleken worden (tekening te groot om te lezen)",
+                        "already existed in this drawing; that definition stayed and could not be compared with the export (drawing too large to read)"
+                    )
+                )),
+                Err(e) => notes.push(format!("{} {target} {}: {e}", tr("lijntype", "linetype"), tr("niet teruggezet", "not restored"))),
             }
         }
+        let linetype = |name: &str| renamed.get(&name.to_ascii_uppercase()).cloned();
+        for e in rebuilt.entities.iter_mut() {
+            let c = e.common_mut();
+            if let Some(n) = linetype(&c.linetype) {
+                c.linetype = n;
+            }
+        }
+        let layer_style = |l: &str| {
+            export.layers.get(l).map(|s| {
+                let mut s = s.clone();
+                if let Some(n) = linetype(&s.linetype) {
+                    s.linetype = n;
+                }
+                s
+            })
+        };
         // Layers: a new one gets the exported style; an existing one keeps
         // its own, and where that differs the restored elements carry the
         // exported style themselves.
         let mut restyle: HashMap<String, Restyle> = HashMap::new();
         for l in &layers {
-            let wanted = export.layers.get(l);
+            let wanted = layer_style(l);
             match tables.as_ref().map(|(table, _)| table.get(l)) {
                 Some(Some(existing)) => {
-                    let Some(style) = wanted else { continue };
+                    let Some(style) = &wanted else { continue };
                     let r = Restyle::between(style, existing);
                     if !r.is_empty() {
                         notes.push(format!(
@@ -275,10 +320,10 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
                     }
                 }
                 Some(None) => {
-                    ensure_export_layer(l, wanted);
+                    ensure_export_layer(l, wanted.as_ref());
                 }
                 None => {
-                    if !ensure_export_layer(l, wanted) && wanted.is_some() {
+                    if !ensure_export_layer(l, wanted.as_ref()) && wanted.is_some() {
                         notes.push(format!(
                             "{} {l}: {}",
                             tr("laag", "layer"),
@@ -325,6 +370,16 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
             tr(
                 "bogen en cirkels gaan door hun omgerekende punten, ellipsen werden polylijnen, maten en hoeken volgen de plaatselijke schaal en draaiing.",
                 "arcs and circles pass through their transformed points, ellipses became polylines, sizes and angles follow the local scale and rotation."
+            )
+        ));
+    }
+    if rebuilt.circles_as_polylines > 0 {
+        message.push_str(&format!(
+            " {} {}",
+            rebuilt.circles_as_polylines,
+            tr(
+                "cirkels waren na het omrekenen geen cirkel meer en staan als gesloten polylijn door hun punten.",
+                "circles were no longer circles after the transformation and are drawn as a closed polyline through their points."
             )
         ));
     }
@@ -401,23 +456,32 @@ fn report(message: String, warnings: &[String]) -> String {
     files::report(message, &lines)
 }
 
-/// The shape of a survey symbol block of Open Infra (`OI_SYMBOOL_<vorm>`).
-fn own_symbol_shape(name: &str) -> Option<String> {
-    let shape = name.get(..11).filter(|p| p.eq_ignore_ascii_case("OI_SYMBOOL_")).and(name.get(11..))?.to_ascii_lowercase();
-    crate::civiel::landmeten::SYMBOLS.contains(&shape.as_str()).then_some(shape)
-}
-
 /// Make the survey symbol block `name`, which the drawing lacks.
 fn make_symbol(name: &str) -> Result<(), String> {
-    let shape = own_symbol_shape(name).ok_or_else(|| name.to_string())?;
-    // Made before and undone since: make it again.
-    crate::civiel::landmeten::forget_symbol(&format!("OI_SYMBOOL_{}", shape.to_ascii_uppercase()));
+    let shape = survey_block_shape(name).ok_or_else(|| name.to_string())?;
     let made = crate::civiel::landmeten::ensure_symbol(&shape)?;
     if made.eq_ignore_ascii_case(name) {
         Ok(())
     } else {
         Err(made)
     }
+}
+
+/// The name under which linetype `name` with `pattern` (drawing units)
+/// comes into a drawing with linetype table `table`: its own name when the
+/// drawing lacks it or has it with this pattern, else the first of
+/// `name~2`, `name~3`, … that is free or has this pattern.
+fn linetype_for(name: &str, pattern: &[f64], table: &Table<LineType>) -> String {
+    (1..)
+        .map(|i| if i == 1 { name.to_string() } else { format!("{name}~{i}") })
+        .find(|n| table.get(n).is_none_or(|have| same_pattern(have, pattern)))
+        .expect("a free linetype name")
+}
+
+/// Whether `have` draws `pattern` (both in drawing units).
+fn same_pattern(have: &LineType, pattern: &[f64]) -> bool {
+    let scale = have.elements.iter().map(|e| e.length.abs()).chain(pattern.iter().map(|v| v.abs())).fold(0.0, f64::max);
+    have.elements.len() == pattern.len() && have.elements.iter().zip(pattern).all(|(e, p)| (e.length - p).abs() <= 1e-9 * scale.max(1e-9))
 }
 
 /// A layer of an export: the style it had, else the NLCS style of its

@@ -73,8 +73,9 @@ pub const MARKER_URI: &str = "https://github.com/OpenAEC-Foundation/Open-Infra-S
 
 /// The field (JSON) of a drawing export with what neither the geometry nor
 /// the public fields carry: `kleur`, `lijntype`, `lijndikte` and
-/// `lijntypeschaal` when not ByLayer, the exact shape (`vorm`), and as
-/// `attributen` the object data whose names the export's own fields take.
+/// `lijntypeschaal` when not ByLayer, the exact shape (`vorm`), as
+/// `attributen` the object data whose names the export's own fields take,
+/// and in a GeoJSON the positions in the project CRS (`xy`, see [`geojson`]).
 pub const CAD_EXTRA: &str = "cad_extra";
 
 /// The NLCS fields of an element on an NLCS layer.
@@ -132,15 +133,18 @@ pub(crate) fn builtin_linetype(name: &str) -> bool {
 /// drawing's tables (lengths per `unit_factor` drawing units a metre).
 /// Pass only full tables: a large drawing read from the shared view has
 /// names without styles (`bridge::partial`).
+///
+/// A style goes under the layer name the elements carry: the layer table
+/// finds names regardless of case, so an element on `ROADS` has the style
+/// of layer `Roads`, and comes back with it.
 pub fn styles(doc: &CadDocument, feats: &[GeoFeature], unit_factor: f64) -> Styles {
     let f = unit_factor.max(1e-9);
     let used: BTreeSet<&str> = feats.iter().filter_map(|f| f.props.get("laag").map(String::as_str)).collect();
-    let layers: Layers = doc
-        .layers
+    let layers: Layers = used
         .iter()
-        .filter(|l| used.contains(l.name.as_str()))
-        .filter_map(|l| {
-            Some((l.name.clone(), LayerStyle {
+        .filter_map(|name| {
+            let l = doc.layers.get(name)?;
+            Some((name.to_string(), LayerStyle {
                 color: color_text(&l.color)?,
                 linetype: l.line_type.clone(),
                 lineweight: match l.line_weight {
@@ -325,7 +329,13 @@ fn cad_fields(e: &EntityType, site: &Site, f: f64, props: &mut BTreeMap<String, 
         }
         EntityType::Insert(i) => {
             let scale = [i.x_scale(), i.y_scale(), i.z_scale()];
-            (scale != [1.0, 1.0, 1.0] || i.rotation != 0.0).then(|| json!({"schaal": scale, "hoek": deg(i.rotation)}))
+            if crate::civiel::landmeten::survey_block_shape(&i.block_name).is_some() {
+                // A survey symbol is drawn in paper millimetres, whatever the
+                // drawing units: its scale per metre comes back in others.
+                Some(json!({"schaal": scale, "hoek": deg(i.rotation), "schaal_per_meter": scale.map(|s| s / f)}))
+            } else {
+                (scale != [1.0, 1.0, 1.0] || i.rotation != 0.0).then(|| json!({"schaal": scale, "hoek": deg(i.rotation)}))
+            }
         }
         EntityType::Hatch(h) if h.is_solid => Some(json!({"massief": true})),
         EntityType::Hatch(h) => Some(json!({
@@ -624,6 +634,11 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
 /// with the same nesting/order as the positions, instead of a third ordinate.
 /// `openaec:project_z_property` names that property for the whole collection;
 /// `openinfra` marks the file as an Open Infra export (see [`FORMAT`]).
+///
+/// Longitude and latitude are rounded to 8 decimals (about a millimetre).
+/// So that elements that met still meet when they come back, the [`CAD_EXTRA`]
+/// of every drawing element (one with a `cad_type`) also has its positions in
+/// the project CRS at full precision, as `xy` (nested as the coordinates).
 pub fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<String, String> {
     crs::ensure(&site.crs)?;
     let t = Transformer::new(&site.crs, "EPSG:4326")?;
@@ -659,6 +674,21 @@ pub fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<Str
         let mut properties: serde_json::Map<String, serde_json::Value> = f.props.iter()
             .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone()))).collect();
         properties.insert(height_property.clone(), heights);
+        if f.props.contains_key("cad_type") {
+            let extra = match f.props.get(CAD_EXTRA) {
+                Some(t) => serde_json::from_str::<serde_json::Value>(t).ok().filter(serde_json::Value::is_object),
+                None => Some(json!({})),
+            };
+            if let Some(mut extra) = extra {
+                let xy = |p: &P3| json!([p[0], p[1]]);
+                extra["xy"] = match &f.geom {
+                    Geom::Point(p) => xy(p),
+                    Geom::Line(v) => json!(v.iter().map(xy).collect::<Vec<_>>()),
+                    Geom::Polygon(r) => json!(r.iter().map(|ring| ring.iter().map(xy).collect::<Vec<_>>()).collect::<Vec<_>>()),
+                };
+                properties.insert(CAD_EXTRA.into(), serde_json::Value::String(extra.to_string()));
+            }
+        }
         list.push(serde_json::json!({"type": "Feature", "geometry": geometry, "properties": properties}));
     }
     serde_json::to_string_pretty(&serde_json::json!({
@@ -1029,5 +1059,23 @@ mod tests {
         assert_eq!(areas.features.len(), 1);
         assert_eq!(areas.features[0].props.get("nlcs_element").and_then(|v| v.as_str()), Some("A"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The layer table finds names regardless of case: an element on
+    /// `ROADS` has the style of layer `Roads`, kept under `ROADS` (#194).
+    #[test]
+    fn layer_style_goes_under_the_name_the_elements_carry() {
+        let s = site();
+        let mut d = CadDocument::new();
+        let mut roads = ocs_plugin_api::host::codec::tables::Layer::new("Roads");
+        roads.color = Color::Index(1);
+        roads.line_type = "DASHED".into();
+        let _ = d.layers.add(roads);
+        let mut l = Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+        l.common.layer = "ROADS".into();
+        let _ = d.add_entity(EntityType::Line(l));
+        let feats = features(&d, &s, 1.0, &Options { round_trip: true, ..Default::default() });
+        let st = styles(&d, &feats, 1.0);
+        assert_eq!(st.layers.get("ROADS"), Some(&LayerStyle { color: "1".into(), linetype: "DASHED".into(), lineweight: None }), "{:?}", st.layers);
     }
 }
