@@ -59,6 +59,12 @@ fn finish(url: &str, resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>
     Ok(Fetched { content_type, body })
 }
 
+/// An error of [`finish`] for a request the server refused as such (4xx),
+/// such as a tile it does not have.
+pub fn is_client_error(error: &str) -> bool {
+    error.starts_with("HTTP 4")
+}
+
 pub fn get(url: &str) -> Result<Fetched, String> {
     finish(url, default_agent().get(url).header("Accept-Language", "nl,en").call())
 }

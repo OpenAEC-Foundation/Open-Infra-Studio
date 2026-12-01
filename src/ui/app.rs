@@ -1847,7 +1847,10 @@ impl App {
                     let key = raster_request(&self.raster, &site);
                     let large = w * h > MAX_TOTAL_PX;
                     too_big = !raster_size_ok(w * h, self.raster.large_ok.as_ref(), &key);
-                    ui.label(RichText::new(tr_format!("{w:.0} × {h:.0} px voor {} × {} m{}", "{w:.0} × {h:.0} px for {} × {} m{}", site.width, site.height, if too_big { tr(" — te groot: verhoog de resolutie of verklein het gebied", " — too large: increase metres per pixel or reduce the area") } else { "" }))
+                    // A tile cache's levels are known only once it is read.
+                    let at_most = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz && crate::gis::arcgis::is_tile_cache(&s.url));
+                    let bound = if at_most { tr("ten hoogste ", "at most ") } else { "" };
+                    ui.label(RichText::new(tr_format!("{bound}{w:.0} × {h:.0} px voor {} × {} m{}", "{bound}{w:.0} × {h:.0} px for {} × {} m{}", site.width, site.height, if too_big { tr(" — te groot: verhoog de resolutie of verklein het gebied", " — too large: increase metres per pixel or reduce the area") } else { "" }))
                         .color(if too_big { ERR_RED } else { ui.visuals().weak_text_color() }));
                     ui.end_row();
                     if large {
