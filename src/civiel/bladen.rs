@@ -235,6 +235,13 @@ fn fits(al: &Alignment, a: f64, b: f64, fr: &Frame) -> bool {
     along <= fr.w * (1.0 - 2.0 * END) + eps && across <= fr.h * (1.0 - 2.0 * SIDE) + eps
 }
 
+/// The plan window of sheet `sp` in model space: the corners of a frame
+/// `fr` around its centre, turned as its plan is.
+fn plan_window(sp: &Span, fr: &Frame) -> tekenblad::Window {
+    let (hw, hh) = (fr.w / 2.0, fr.h / 2.0);
+    [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(|c| add(sp.centre, rotate(c, sp.angle)))
+}
+
 /// Divide the alignment into sheets: each stretch as long as its window and
 /// the profile allow, then spread evenly when that fits too, with the match
 /// lines on round stations. A curve tighter than a window gets short sheets.
@@ -686,8 +693,8 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
     let lay = lay.with_profile_height(bands_mm + span * vert.v * 1000.0 / req.scale + 4.0);
 
-    // The pens for the legend, read before the set changes the drawing.
-    let pens = tekenblad::layer_pens();
+    // The drawing for the legend, read before the set changes it.
+    let source = tekenblad::legend_source();
 
     // Model space: view frames, match lines, profile views.
     let set = format!("{name} {}", req.paper.name);
@@ -701,8 +708,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     for (i, sp) in spans.iter().enumerate() {
         let d = record(&[("bladen", set.clone()), ("as", al.name.clone()), ("blad", format!("{} van {n}", i + 1)), ("van", st(&al, sp.s0, f)), ("tot", st(&al, sp.s1, f))]);
         let (hw, hh) = (frame.w / 2.0, frame.h / 2.0);
-        let corners: Vec<XY> = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].iter().map(|c| add(sp.centre, rotate(*c, sp.angle))).collect();
-        out.put(&grens, crate::emit::polylines(&[(corners, true)], &grens.name, k, Some(&d)));
+        out.put(&grens, crate::emit::polylines(&[(plan_window(sp, &frame).to_vec(), true)], &grens.name, k, Some(&d)));
         let at = add(sp.centre, rotate([-hw + 4.0 * k, hh - 5.0 * k], sp.angle));
         let t = ctx.text(at, &t2(format!("BLAD {} VAN {n}", i + 1), format!("SHEET {} OF {n}", i + 1)), 3.5, sp.angle, &grens_t, None);
         out.put(&grens_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
@@ -728,11 +734,8 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let gap = 15.0 * k;
     let total = [sizes.iter().map(|s| s[0]).fold(0.0, f64::max), sizes.iter().map(|s| s[1] + gap).sum::<f64>()];
     // Below the project and below every plan window, so no plan shows them.
-    let windows = spans.iter().flat_map(|sp| {
-        let (hw, hh) = (frame.w / 2.0, frame.h / 2.0);
-        [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(|c| add(sp.centre, rotate(c, sp.angle)))
-    });
-    let wb = windows.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+    let windows: Vec<tekenblad::Window> = spans.iter().map(|sp| plan_window(sp, &frame)).collect();
+    let wb = windows.iter().flatten().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
     let ca = as_profiel::clear_area(&ctx, &al);
     let area = [ca[0].min(wb[0]), ca[1].min(wb[1]), ca[2].max(wb[2]), ca[3].max(wb[3])];
     let mut spot = bridge::layout_spot("onder", total, area, 30.0 * k);
@@ -771,8 +774,12 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let crs = ctx.site.as_ref().map(|s| s.crs.clone()).unwrap_or_else(|| "—".into());
     let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
     let mut layouts = Vec::new();
-    // Late, so the layers this set drew are in it too.
-    let legend = tekenblad::drawn_layers(pens.as_ref());
+    // Late, so the layers this set drew are in it too: the layers with
+    // elements in the plan windows, each turned as its sheet is.
+    let legend = tekenblad::legend_layers(&windows, source.as_ref());
+    // The fewest legend rows a sheet shows, and the layers the legend has,
+    // when a sheet leaves layers out.
+    let mut overflow: Option<(usize, usize)> = None;
     let made = (|| -> Result<(), String> {
         let _back = BackToModel;
         for (i, view) in views.iter().enumerate() {
@@ -790,7 +797,10 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
                 ..SheetInfo::default()
             };
             let mut paper = Sheets::new(&set);
-            sheet(&ctx, &req, &lay, &al, &spans, i, view, &vert, &info, &crs, &place, &legend, &mut paper)?;
+            let (shown, total) = sheet(&ctx, &req, &lay, &al, &spans, i, view, &vert, &info, &crs, &place, &legend.layers, &mut paper)?;
+            if shown < total {
+                overflow = Some((overflow.map_or(shown, |(s, _)| s.min(shown)), total));
+            }
             write_sheet(paper, &t2(format!("Blad {} {name}", i + 1), format!("Sheet {} {name}", i + 1)), &lname)?;
         }
         Ok(())
@@ -840,6 +850,16 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
     if !vert.fits {
         msg.push_str(tr(" Let op: het profiel is hoger dan het kader en wordt afgesneden.", " Note: the profile is taller than its frame and is cut off."));
+    }
+    if let Some((shown, total)) = overflow {
+        msg.push_str(&t2(
+            format!(" De legenda toont {shown} van {total} lagen: de rest past niet in de kolom."),
+            format!(" The legend shows {shown} of {total} layers: the rest does not fit in the column."),
+        ));
+    }
+    if let Some(note) = legend.note {
+        msg.push(' ');
+        msg.push_str(&note);
     }
     Ok(msg)
 }
@@ -1114,11 +1134,17 @@ fn ptext(at: XY, value: &str, mm: f64, rot: f64, spec: &LayerSpec, h: TextHorizo
     aligned(t, h, TextVerticalAlignment::Middle)
 }
 
+/// The legend's left and right edge in title column `col` (mm).
+fn legend_x(col: &Rect) -> (f64, f64) {
+    (col.x0 + 5.0, col.x1 - 5.0)
+}
+
 /// One sheet's paper space: frame, viewports, view titles, match line
 /// references, and the title column with sheet number, scales, north arrow,
 /// legend and title block.
+/// Returns the legend's count of layers shown and of layers it has.
 #[allow(clippy::too_many_arguments)]
-fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[Span], i: usize, view: &View, vert: &Vertical, info: &SheetInfo, crs: &str, place: &str, legend: &[Layer], out: &mut Sheets) -> Result<(), String> {
+fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[Span], i: usize, view: &View, vert: &Vertical, info: &SheetInfo, crs: &str, place: &str, legend: &[Layer], out: &mut Sheets) -> Result<(usize, usize), String> {
     let (f, k) = (ctx.f, ctx.k);
     let n = spans.len();
     let sp = &spans[i];
@@ -1150,7 +1176,8 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     // Legend above the north arrow.
     let ylg = ysc + 58.0;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, ylg), (col.x1, ylg)]);
-    parts.legend(legend, col.x0 + 5.0, col.x1 - 5.0, ylg + 4.0, col.y1 - 4.0);
+    let (lx0, lx1) = legend_x(&col);
+    let counts = parts.legend(legend, lx0, lx1, ylg + 4.0, col.y1 - 4.0);
     for (spec, e) in parts.finish() {
         out.put(&spec, e);
     }
@@ -1211,7 +1238,7 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     if i + 1 < n {
         refer(sp.s1, i + 2, true);
     }
-    Ok(())
+    Ok(counts)
 }
 
 // ── PDF ─────────────────────────────────────────────────────────────────────
@@ -1587,6 +1614,63 @@ mod tests {
             let q = rotate([p[0] - sp.centre[0], p[1] - sp.centre[1]], -sp.angle);
             q[0].abs() <= fr.w / 2.0 + 1e-6 && q[1].abs() <= fr.h / 2.0 + 1e-6
         })
+    }
+
+    /// `CIV_SHEETS` along a diagonal alignment: the plan windows are turned,
+    /// and the rectangle around them has corners no window shows. The
+    /// set's legend, over the windows the command frames, leaves out a
+    /// canal in such a corner and keeps the road in a window, in both
+    /// lookups.
+    #[test]
+    fn the_legend_of_a_turned_set_leaves_out_what_no_plan_window_shows() {
+        use crate::tekenblad::test_drawing::{drawing, in_drawing};
+        use ocs_plugin_api::host::codec::CadDocument;
+        let al = Alignment::from_pis(&[[0.0, 0.0], [1000.0, 1000.0]], &[]).unwrap();
+        let fr = frame(600.0, 300.0, 20.0, 580.0, 10.0);
+        let windows: Vec<tekenblad::Window> = divide(&al, &fr).iter().map(|sp| plan_window(sp, &fr)).collect();
+        let layer = |group: &str, object: &str| crate::nlcs::layer(crate::nlcs::object_by_name(group, object).unwrap(), crate::nlcs::Status::B, "XX", Element::G).name;
+        let (road, canal) = (layer("VH", "GESLOTENVERHARDING_ASFALT"), layer("GW", "WATERGANG"));
+        let (on_road, corner) = ([495.0, 495.0, 505.0, 505.0], [990.0, 0.0, 1000.0, 10.0]);
+        // The corner lies in the rectangle around the windows.
+        let all = windows.iter().flatten();
+        assert!(all.clone().any(|p| p[0] >= corner[2]) && all.clone().any(|p| p[1] <= corner[1]), "{windows:?}");
+        let mut doc = CadDocument::new();
+        for name in [&road, &canal] {
+            let _ = doc.layers.add(Layer::new(name));
+        }
+        let source = tekenblad::LegendSource::of(doc);
+        for (tab, source) in [(142_201u64, Some(&source)), (142_202, None)] {
+            let host = drawing(&[(&road, on_road), (&canal, corner)]);
+            let (legend, _) = in_drawing(tab, host, || tekenblad::legend_layers(&windows, source));
+            let names: Vec<&str> = legend.layers.iter().map(|l| l.name.as_str()).collect();
+            assert_eq!(names, [road.as_str()], "with the layer table: {}", source.is_some());
+        }
+    }
+
+    /// An A3 set whose plan shows existing and new 18/20 kerbs: the
+    /// labels are shortened to the A3 legend column, and keep the status
+    /// that tells the two rows apart.
+    #[test]
+    fn an_a3_legend_keeps_the_status_of_a_shortened_label() {
+        let col = sheet_layout(&Paper::parse("A3").unwrap()).column;
+        let (x0, x1) = legend_x(&col);
+        let kerb = crate::nlcs::object_by_name("VH", "KANTOPSLUITING_TROTTOIRBAND_180X200").unwrap();
+        let layers: Vec<Layer> = [crate::nlcs::Status::B, crate::nlcs::Status::N].map(|status| tekenblad::as_drawn(crate::nlcs::layer(kerb, status, "XX", Element::G), None)).into();
+        let mut parts = tekenblad::Parts::new([0.0, 0.0], 1.0, &crate::basisdata::NlcsOptions::default());
+        assert_eq!(parts.legend(&layers, x0, x1, 0.0, 150.0), (2, 2));
+        let texts: Vec<String> = parts
+            .finish()
+            .into_iter()
+            .flat_map(|(_, e)| e)
+            .filter_map(|e| match e {
+                EntityType::Text(t) => Some(t.value),
+                _ => None,
+            })
+            .collect();
+        for status in ["(B)", "(N)"] {
+            let label = texts.iter().find(|t| t.starts_with("Kantopsluiting") && t.ends_with(status));
+            assert!(label.is_some_and(|l| l.contains('…')), "a shortened label with {status} in {texts:?}");
+        }
     }
 
     #[test]
