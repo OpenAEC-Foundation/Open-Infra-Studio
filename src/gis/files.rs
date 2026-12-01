@@ -183,13 +183,24 @@ pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
 /// the fields it made only to restore the drawing
 /// ([`crate::geoexport::restore_field`]): a plain GIS import keeps the
 /// room of the object data for the element's own attributes, as for an
-/// export from before those fields. `renamed` maps a GeoPackage column to
-/// the field it stands for, where they differ.
+/// export from before those fields. The element's own attributes that the
+/// export kept apart in the [`crate::geoexport::CAD_EXTRA`] (`attributen`),
+/// because a field of the export had their name, come back under that name
+/// where it is free again (`cad_extra`, a text's `teksthoogte` and
+/// `teksthoek`); one named like a field that stays (`laag`, `cad_type`)
+/// gave way to it, as in an export from before. `renamed` maps a
+/// GeoPackage column to the field it stands for, where they differ.
 fn without_restore_fields(props: &mut Map<String, Value>, renamed: &Map<String, Value>) {
     let key = |column: &str| renamed.get(column).and_then(Value::as_str).unwrap_or(column).to_string();
     let field = |name: &str| props.iter().find(|(c, _)| key(c) == name).and_then(|(_, v)| v.as_str()).unwrap_or("").to_string();
     let (kind, layer) = (field("cad_type"), field("laag"));
+    let apart = serde_json::from_str::<Value>(&field(crate::geoexport::CAD_EXTRA)).ok().and_then(|x| x["attributen"].as_object().cloned()).unwrap_or_default();
     props.retain(|c, _| !crate::geoexport::restore_field(&key(c), &kind, &layer));
+    for (name, value) in apart {
+        if !props.keys().any(|c| key(c).eq_ignore_ascii_case(&name)) {
+            props.insert(name, value);
+        }
+    }
 }
 
 // ── Shapefile ───────────────────────────────────────────────────────────────

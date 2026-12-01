@@ -54,12 +54,16 @@ impl FileOptions {
 }
 
 /// Read a file and draw it: an Open Infra export as the drawing it came
-/// from, anything else as GIS features.
+/// from, anything else as GIS features. An explicit `crs` overrides the
+/// file's own: the file is then read as GIS features in that CRS, also an
+/// export, whose exact shapes are in the CRS the file states.
 pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(format!("{} {}…", tr("Lezen", "Reading"), path.display()));
-    if let Some(export) = geoimport::read(path, &site.crs)? {
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
-        return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &path.display().to_string(), progress);
+    if crs.is_none() {
+        if let Some(export) = geoimport::read(path, &site.crs)? {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+            return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &path.display().to_string(), progress);
+        }
     }
     let data = files::read(path, None)?;
     let mut opt = FileOptions::for_file(path, &data, site);

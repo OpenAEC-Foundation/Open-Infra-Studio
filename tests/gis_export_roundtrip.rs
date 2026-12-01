@@ -677,9 +677,16 @@ fn geojson_restore_in_rd_keeps_shared_ends_whatever_the_grid() {
     assert!(close(l.end.x, v.x, 1e-9) && close(l.end.y, v.y, 1e-9), "{:?} {v:?}", l.end);
     assert!(close(l.end.x, shared.x, 1e-6) && close(l.end.y, shared.y, 1e-6), "{:?}", l.end);
     // Moved elsewhere (the geometry no longer the one written): the moved
-    // geometry holds.
-    let (l, _) = reopen(&shifted(&written, false), 194_901);
+    // geometry holds, for the line and for the bulged polyline, which is
+    // rebuilt from its moved points instead of its old exact shape; they
+    // still share their end.
+    let (l, p) = reopen(&shifted(&written, false), 194_901);
     assert!((l.end.x - shared.x).hypot(l.end.y - shared.y) > 0.01, "{:?}", l.end);
+    let v = p.vertices[0].location;
+    assert!((v.x - shared.x).hypot(v.y - shared.y) > 0.01, "the polyline moved too: {v:?}");
+    let last = p.vertices.last().unwrap().location;
+    assert!((last.x - 140.0).hypot(last.y - 40.0) > 0.01, "{last:?}");
+    assert!(close(l.end.x, v.x, 1e-6) && close(l.end.y, v.y, 1e-6), "{:?} {v:?}", l.end);
 }
 
 /// An export that has both `PROJECT_DASH_7` and `PROJECT_DASH_7~2` (a
@@ -753,4 +760,109 @@ fn hatch_style_and_double_pattern_come_back() {
         let EntityType::Hatch(s) = find(&all, |e| matches!(e, EntityType::Hatch(h) if h.is_solid)) else { unreachable!() };
         assert_eq!((s.style, s.is_double), (HatchStyleType::Outer, false), "{ext}");
     }
+}
+
+/// A GeoJSON the export wrote before the marker kept every name as it was
+/// and its own fields over object data of the same name: a survey point
+/// with a note `tekst` is a point with that note, not a reason to read the
+/// file as plain GIS data, and the arc beside it comes back as an arc on
+/// its own layer (#194).
+#[test]
+fn legacy_geojson_point_with_a_tekst_attribute_comes_back() {
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Point(Point::at(Vector3::new(3.0, 4.0, 0.0))), EIGEN, &[("tekst", "Duiker gecontroleerd")])).unwrap();
+    let mut arc = CadArc::new();
+    arc.center = Vector3::new(60.0, 0.0, 0.0);
+    arc.radius = 4.0;
+    arc.start_angle = 0.25;
+    arc.end_angle = 2.0;
+    doc.add_entity(on(EntityType::Arc(arc), DUIKER, &[])).unwrap();
+    let path = export(&doc, "geojson");
+    // As that export wrote it: no marker, no restore fields.
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("openinfra");
+    for f in v["features"].as_array_mut().unwrap() {
+        f["properties"].as_object_mut().unwrap().remove("cad_extra");
+    }
+    let point = v["features"].as_array().unwrap().iter().find(|f| f["properties"]["cad_type"] == "punt").unwrap();
+    assert_eq!(point["properties"]["tekst"], "Duiker gecontroleerd", "the fixture: a point with a note tekst");
+    std::fs::write(&path, v.to_string()).unwrap();
+    let drawing = Arc::new(Drawing::default());
+    let message = import(&path, &drawing, 194_970);
+    let _ = std::fs::remove_file(&path);
+    assert!(message.contains("(versie 0)") || message.contains("(version 0)"), "{message}");
+    let all = drawing.entities.lock().unwrap().clone();
+    let p = find(&all, |e| matches!(e, EntityType::Point(_)));
+    assert_eq!(p.common().layer, EIGEN);
+    assert_eq!(data(p), BTreeMap::from([("tekst".to_string(), "Duiker gecontroleerd".to_string())]));
+    let EntityType::Arc(r) = find(&all, |e| matches!(e, EntityType::Arc(_))) else { unreachable!() };
+    assert_eq!(r.common.layer, DUIKER);
+    assert!(close(r.radius, 4.0, 1e-2) && close(r.center.x, 60.0, 1e-2), "{r:?}");
+}
+
+/// A GeoPackage the released exporter wrote for a straight polyline of
+/// three points with object data `Cad_Type=boog`: that took the
+/// `cad_type` column. No arc goes through those points, so the file is no
+/// drawing to put back: it is read as GIS data, the polyline with its
+/// points and attributes (#194).
+#[test]
+fn released_geopackage_whose_collision_names_an_arc_keeps_the_polyline() {
+    let dir = temp("legacy-collision-arc");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("export.gpkg");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("fixtures/geopackage/released_export_collision_kind.sql")).unwrap();
+    // The point as that export made it, so only the line can tell.
+    db.execute_batch("UPDATE punten SET cad_type = 'punt'").unwrap();
+    // GeoPackage header (little endian, no envelope, EPSG:28992) and a
+    // LINESTRING Z of three points on one straight line.
+    let mut blob = vec![0x47, 0x50, 0, 1];
+    blob.extend(28992i32.to_le_bytes());
+    blob.push(1);
+    blob.extend(1002u32.to_le_bytes());
+    blob.extend(3u32.to_le_bytes());
+    for x in [104885.0f64, 104890.0, 104895.0] {
+        for v in [x, 425330.0, 0.0] {
+            blob.extend(v.to_le_bytes());
+        }
+    }
+    db.execute("UPDATE lijnen SET cad_type = 'boog', geom = ?1", rusqlite::params![blob]).unwrap();
+    drop(db);
+    let drawing = Arc::new(Drawing::default());
+    let message = import(&path, &drawing, 194_980);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!message.contains("Open Infra"), "{message}");
+    let all = drawing.entities.lock().unwrap().clone();
+    assert!(all.iter().all(|e| !matches!(e, EntityType::Arc(_))), "{all:#?}");
+    let line = find(&all, |e| data(e).get("bron").map(String::as_str) == Some("BGT"));
+    assert_eq!(data(line).get("cad_type").map(String::as_str), Some("boog"), "the attribute stays");
+    let EntityType::LwPolyline(p) = line else { panic!("{line:?}") };
+    assert_eq!(p.vertices.len(), 3);
+    assert!(close(p.vertices[2].location.x, 10.0, 1e-6) && close(p.vertices[2].location.y, 0.0, 1e-6), "{p:?}");
+    assert!(all.iter().any(|e| data(e).get("put").map(String::as_str) == Some("P-12")), "the point too");
+}
+
+/// `GIS_FILE_IMPORT` with an explicit CRS uses it, also for an export: a
+/// GeoPackage of RD coordinates labelled Web Mercator is read as GIS data
+/// in RD and lands where it belongs, not restored from the wrong label
+/// (#194).
+#[test]
+fn explicit_crs_overrides_the_label_of_an_export() {
+    let path = export(&drawing(), "gpkg");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("UPDATE gpkg_geometry_columns SET srs_id = 3857; UPDATE gpkg_contents SET srs_id = 3857;").unwrap();
+    drop(db);
+    let s = site();
+    let drawing = Arc::new(Drawing::default());
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 194_990, unit_factor: 1.0, doc_path: None };
+    let message = bridge::with_command_context(target, Some(s.clone()), None, || bestand::import_path(&s, &path, Some("EPSG:28992"), &|_| {})).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(!message.contains("Open Infra"), "a plain GIS import: {message}");
+    let all = drawing.entities.lock().unwrap().clone();
+    // The line from (0, 0) to (10, 0), where the drawing had it.
+    assert!(
+        all.iter().any(|e| matches!(e, EntityType::LwPolyline(p) if data(e).get("bron").map(String::as_str) == Some("BGT")
+            && p.vertices.iter().any(|v| close(v.location.x, 10.0, 1e-6) && close(v.location.y, 0.0, 1e-6)))),
+        "{all:#?}"
+    );
 }

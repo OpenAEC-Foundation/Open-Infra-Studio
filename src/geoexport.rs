@@ -1154,6 +1154,38 @@ mod tests {
         assert!(restore_field("teksthoogte", "tekst", "L") && !restore_field("teksthoogte", "punt", "L") && !restore_field("tekst", "tekst", "L"));
     }
 
+    /// A plain GIS import of a marked export keeps the element's own
+    /// attributes that the export kept apart because one of its fields had
+    /// their name: `cad_extra` of a point, `teksthoogte` and `teksthoek` of
+    /// a text (#194).
+    #[test]
+    fn plain_import_keeps_attributes_named_like_the_restore_fields() {
+        let s = site();
+        let mut d = CadDocument::new();
+        let mut p = EntityType::Point(ocs_plugin_api::host::codec::entities::Point::at(Vector3::new(1.0, 2.0, 0.0)));
+        p.common_mut().layer = "MIJN-LAAG".into();
+        p.common_mut().extended_data.add_record(crate::bridge::object_data([("cad_extra", "inspection complete".to_string()), ("put", "P-12".to_string())]));
+        d.add_entity(p).unwrap();
+        let mut t = EntityType::Text(ocs_plugin_api::host::codec::entities::Text::with_value("Duiker", Vector3::new(5.0, 2.0, 0.0)).with_height(0.75));
+        t.common_mut().layer = "MIJN-LAAG".into();
+        t.common_mut().extended_data.add_record(crate::bridge::object_data([("teksthoogte", "gemeten".to_string()), ("teksthoek", "noord".to_string())]));
+        d.add_entity(t).unwrap();
+        let feats = features(&d, &s, 1.0, &Options { round_trip: true, ..Default::default() });
+        let check = |plain: crate::gis::files::FileData, what: &str| {
+            let has = |k: &str, v: &str| plain.features.iter().any(|f| f.props.get(k).and_then(|x| x.as_str()) == Some(v));
+            assert!(has("cad_extra", "inspection complete") && has("put", "P-12"), "{what}: {:?}", plain.features);
+            assert!(has("teksthoogte", "gemeten") && has("teksthoek", "noord"), "{what}: {:?}", plain.features);
+            assert!(has("tekst", "Duiker"), "{what}");
+        };
+        let json = geojson(&feats, &s, &Styles::default()).unwrap();
+        check(crate::gis::files::geojson(json.as_bytes()).unwrap(), "GeoJSON");
+        let path = std::env::temp_dir().join(format!("oi-gpkg-apart-{}.gpkg", std::process::id()));
+        geopackage(&feats, &s, &path, &Styles::default()).unwrap();
+        let plain = crate::gis::files::geopackage(&path, None);
+        let _ = std::fs::remove_file(&path);
+        check(plain.unwrap(), "GeoPackage");
+    }
+
     /// The layer table finds names regardless of case: an element on
     /// `ROADS` has the style of layer `Roads`, kept under `ROADS` (#194).
     #[test]

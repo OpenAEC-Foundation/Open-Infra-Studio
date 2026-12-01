@@ -12,10 +12,12 @@
 //! geometry.
 //!
 //! A file from before the marker is only taken as an export when every
-//! element's `cad_type` and `cad_handle` fit and its fields establish its
-//! kind (`legacy_fits`): in such a GeoPackage, object data whose name made
-//! the same column (`Cad_Type`) took that column, and the file is then read
-//! as plain GIS data, as it was before, with every value kept.
+//! element's `cad_type` and `cad_handle` fit and its geometry can make that
+//! kind (`legacy_fits`). In such a GeoPackage, object data whose name made
+//! the same column (`Cad_Type`) took that column; there the fields must
+//! also establish the kind, and an arc or circle must lie as the export
+//! sampled it. A file that does not fit is read as plain GIS data, as it
+//! was before, with every geometry and value kept.
 //!
 //! The exact shapes are in the export's CRS. Put back in another CRS, they
 //! are approximated ([`Rebuilt::approximated`]): arcs go through their
@@ -89,44 +91,74 @@ const OWN_FIELDS: [&str; 3] = ["laag", "cad_type", "cad_handle"];
 
 /// Whether an element of an export from before the marker carries the
 /// export's own `cad_type` and `cad_handle`: a handle in hexadecimal, and a
-/// kind that the geometry and the fields establish, as that export made
-/// them. In a GeoPackage of that export, object data whose name made the
-/// same column (`Cad_Type`) took the column and the export's own value was
-/// lost; such a value may still name a kind (`tekst` on a point).
+/// kind its geometry can make (a line has two points, an arc a circle
+/// through its first, middle and last, only a hatch has islands, a solid
+/// four corners).
+///
+/// That export's GeoJSON kept every name as it was and its own fields
+/// over object data of the same name: its `cad_type` is its own. In its
+/// GeoPackage, object data whose name made the same column (`Cad_Type`)
+/// took the column and the export's own value was lost; such a value may
+/// still name a kind. There (`geopackage`) the fields must also establish
+/// the kind, as that export made them:
 ///
 /// - a point is a text when it has `tekst`, a symbol when it has `blok`,
 ///   else a point; with both, which one it was is unknown;
-/// - a line (`lijn`) has two points, an arc at least three;
-/// - only a hatch has islands, and a solid (`vlak`) has four corners.
+/// - an arc or a circle lies as the export sampled it ([`sampled_arc`]),
+///   not a polyline whose object data said `boog`.
 ///
 /// What the file cannot establish (a point whose `Cad_Type` was `punt`)
 /// it cannot tell apart from the export's own value.
-fn legacy_fits(f: &GeoFeature) -> bool {
+fn legacy_fits(f: &GeoFeature, geopackage: bool) -> bool {
     let p = &f.props;
     let handle = p.get("cad_handle").is_some_and(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_digit() || ('A'..='F').contains(&c)));
     let kind = p.get("cad_type").map(String::as_str).unwrap_or("");
-    let text = p.contains_key("tekst");
-    let block = p.get("blok").is_some_and(|b| !b.is_empty());
+    let (text, block) = (p.contains_key("tekst"), p.get("blok").is_some_and(|b| !b.is_empty()));
+    let point = |is_text: bool, is_block: bool| !geopackage || (text == is_text && block == is_block);
     handle
         && match (&f.geom, kind) {
-            (Geom::Point(_), "punt") => !text && !block,
-            (Geom::Point(_), "tekst") => text && !block,
-            (Geom::Point(_), "symbool") => block && !text,
+            (Geom::Point(_), "punt") => point(false, false),
+            (Geom::Point(_), "tekst") => point(true, false),
+            (Geom::Point(_), "symbool") => point(false, true),
             (Geom::Line(v), "lijn") => v.len() == 2,
-            (Geom::Line(v), "boog") => v.len() >= 3,
+            (Geom::Line(v), "boog") => arc_through(v).is_some() && (!geopackage || sampled_arc(v)),
             (Geom::Line(_), "polylijn" | "ellips" | "spline") => true,
             (Geom::Polygon(r), "arcering") => !r.is_empty(),
             (Geom::Polygon(r), "vlak") => r.len() == 1 && r[0].len() == 5,
-            (Geom::Polygon(r), "cirkel" | "polylijn" | "ellips") => r.len() == 1,
+            (Geom::Polygon(r), "cirkel") => r.len() == 1 && open_ring(&r[0]).len() >= 3 && (!geopackage || sampled_arc(&open_ring(&r[0]))),
+            (Geom::Polygon(r), "polylijn" | "ellips") => r.len() == 1,
             _ => false,
         }
+}
+
+/// The circle through the first, middle and last point of `v`, as an arc
+/// from before the exact shapes is rebuilt.
+fn arc_through(v: &[P3]) -> Option<([f64; 2], f64)> {
+    let (a, b, c) = (v.first()?, v.get(v.len() / 2)?, v.last()?);
+    (v.len() >= 3).then(|| circumcircle([a[0], a[1]], [b[0], b[1]], [c[0], c[1]])).flatten()
+}
+
+/// Whether `v` lies as the export from before the marker sampled an arc
+/// (or a circle, without its closing point): every point on the circle
+/// [`arc_through`], in equal steps of at most 5 degrees. A polyline whose
+/// object data said `boog` does not, unless it is one such arc.
+fn sampled_arc(v: &[P3]) -> bool {
+    let Some((c, r)) = arc_through(v) else { return false };
+    // A transformation into the drawing's CRS bends a few metres of arc
+    // far less than this.
+    let tol = 1e-4 * r;
+    let step = |a: &P3, b: &P3| (b[0] - a[0]).hypot(b[1] - a[1]);
+    let first = step(&v[0], &v[1]);
+    first <= 2.0 * r * 2.5f64.to_radians().sin() + tol
+        && v.iter().all(|p| ((p[0] - c[0]).hypot(p[1] - c[1]) - r).abs() <= tol)
+        && v.windows(2).all(|w| (step(&w[0], &w[1]) - first).abs() <= tol)
 }
 
 /// `out`, unless it is an export from before the marker with an element
 /// whose own fields do not fit ([`legacy_fits`]): then the file is no
 /// export to put back, and is read as plain GIS data.
-fn checked(out: Export) -> Option<Export> {
-    (out.version >= 1 || out.features.iter().all(legacy_fits)).then_some(out)
+fn checked(out: Export, geopackage: bool) -> Option<Export> {
+    (out.version >= 1 || out.features.iter().all(|f| legacy_fits(f, geopackage))).then_some(out)
 }
 
 /// The export in `path` with its coordinates in `crs`, or `None` when the
@@ -268,7 +300,7 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
             }
         }
     }
-    Ok(checked(out))
+    Ok(checked(out, true))
 }
 
 /// From the file's CRS to the drawing's, when they differ.
@@ -355,10 +387,11 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
     };
     let mut all_precise = true;
     for (i, f) in list.iter().enumerate() {
-        let props: BTreeMap<String, String> = f["properties"]
+        let mut props: BTreeMap<String, String> = f["properties"]
             .as_object()
             .map(|m| m.iter().filter(|(k, _)| Some(k.as_str()) != height.as_deref()).filter_map(|(k, v)| Some((k.clone(), value_text(v)?))).collect())
             .unwrap_or_default();
+        without_edited_positions(f, &mut props);
         let z = height.as_ref().map(|h| &f["properties"][h]).unwrap_or(&Value::Null);
         let exact = precise.as_ref().and_then(|to_drawing| precise_geoms(f, &props, z, to_drawing));
         all_precise &= exact.is_some();
@@ -371,12 +404,33 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
     if !all_precise {
         out.rounding_m = GEOJSON_ROUNDING_M;
     }
-    Ok(checked(out))
+    Ok(checked(out, false))
 }
 
 /// How far a position of a GeoJSON export may lie from where it was, in
 /// metres: longitude and latitude to 8 decimals, through a projection.
 const GEOJSON_ROUNDING_M: f64 = 5e-3;
+
+/// Where the geometry was edited elsewhere (its [`geoexport::geometry_check`]
+/// is no longer the one the export kept), the edited coordinates hold for
+/// the whole element: its exact shape keeps only what does not place it
+/// (style, text box, a symbol's scale and angle, a hatch pattern). Without
+/// its vertices, centre and alignment point, a polyline, arc, circle,
+/// ellipse or text is rebuilt from the edited geometry, so it moves with
+/// what joins it instead of staying where the export had it.
+fn without_edited_positions(f: &Value, props: &mut BTreeMap<String, String>) {
+    let Some(mut extra) = props.get(geoexport::CAD_EXTRA).and_then(|s| serde_json::from_str::<Value>(s).ok()) else { return };
+    match extra["xy_controle"].as_str() {
+        Some(check) if check != geoexport::geometry_check(&f["geometry"]) => {}
+        _ => return,
+    }
+    if let Some(shape) = extra.get_mut("vorm").and_then(Value::as_object_mut) {
+        for k in ["punten", "middelpunt", "uitlijning", "uitlijnpunt"] {
+            shape.remove(k);
+        }
+    }
+    props.insert(geoexport::CAD_EXTRA.to_string(), extra.to_string());
+}
 
 /// The feature's geometry from its full-precision positions (`xy` in the
 /// [`geoexport::CAD_EXTRA`]), in the drawing's CRS; `None` without them,
@@ -553,7 +607,8 @@ impl Builder<'_> {
                 let Geom::Line(v) = g else { return None };
                 EntityType::Line(Line::from_points(self.at(*v.first()?), self.at(*v.last()?)))
             }
-            "boog" => self.arc(shape)?,
+            // Edited elsewhere into points on no circle: those points.
+            "boog" => self.arc(shape).or_else(|| self.polyline(&Value::Null))?,
             "cirkel" => self.circle(shape)?,
             // In another CRS an ellipse is no ellipse: its points.
             "ellips" => self.ellipse(shape).filter(|_| self.exact).or_else(|| self.polyline(&Value::Null))?,
@@ -1037,33 +1092,85 @@ mod tests {
     }
 
     /// A file from before the marker whose `cad_type` does not fit the
-    /// geometry, or whose fields do not establish that kind, is no export
-    /// to put back (#194).
+    /// geometry, or (in a GeoPackage) whose fields do not establish that
+    /// kind, is no export to put back (#194).
     #[test]
     fn legacy_fields_must_fit_their_geometry() {
         let f = |geom: Geom, kind: &str, handle: &str| feature(geom, &[("laag", "L"), ("cad_type", kind), ("cad_handle", handle)]);
+        let gpkg = |x: &GeoFeature| legacy_fits(x, true);
         let p = || Geom::Point([0.0, 0.0, 0.0]);
-        assert!(legacy_fits(&f(p(), "punt", "1F")));
-        assert!(!legacy_fits(&f(p(), "inspection", "1F")));
-        assert!(!legacy_fits(&f(p(), "lijn", "1F")));
-        assert!(!legacy_fits(&f(p(), "punt", "put 12")));
-        assert!(legacy_fits(&f(Geom::Polygon(vec![vec![[0.0, 0.0, 0.0]; 4]]), "cirkel", "A0")));
+        assert!(gpkg(&f(p(), "punt", "1F")));
+        assert!(!gpkg(&f(p(), "inspection", "1F")));
+        assert!(!gpkg(&f(p(), "lijn", "1F")));
+        assert!(!gpkg(&f(p(), "punt", "put 12")));
         // A text has its value, a symbol its block, a point neither.
-        assert!(!legacy_fits(&f(p(), "tekst", "1F")), "Cad_Type=tekst on a point");
-        assert!(legacy_fits(&feature(p(), &[("cad_type", "tekst"), ("cad_handle", "1F"), ("tekst", "")])));
-        assert!(!legacy_fits(&f(p(), "symbool", "1F")));
-        assert!(legacy_fits(&feature(p(), &[("cad_type", "symbool"), ("cad_handle", "1F"), ("blok", "B")])));
-        assert!(!legacy_fits(&feature(p(), &[("cad_type", "punt"), ("cad_handle", "1F"), ("tekst", "A")])), "a text whose Cad_Type was punt");
-        assert!(!legacy_fits(&feature(p(), &[("cad_type", "tekst"), ("cad_handle", "1F"), ("tekst", "A"), ("blok", "B")])), "unknown which");
-        // A line has two points, an arc more; only a hatch has islands.
+        assert!(!gpkg(&f(p(), "tekst", "1F")), "Cad_Type=tekst on a point");
+        assert!(gpkg(&feature(p(), &[("cad_type", "tekst"), ("cad_handle", "1F"), ("tekst", "")])));
+        assert!(!gpkg(&f(p(), "symbool", "1F")));
+        assert!(gpkg(&feature(p(), &[("cad_type", "symbool"), ("cad_handle", "1F"), ("blok", "B")])));
+        assert!(!gpkg(&feature(p(), &[("cad_type", "punt"), ("cad_handle", "1F"), ("tekst", "A")])), "a text whose Cad_Type was punt");
+        assert!(!gpkg(&feature(p(), &[("cad_type", "tekst"), ("cad_handle", "1F"), ("tekst", "A"), ("blok", "B")])), "unknown which");
+        // The GeoJSON kept its own cad_type over object data: a survey point
+        // with a note `tekst` is a point.
+        assert!(legacy_fits(&feature(p(), &[("cad_type", "punt"), ("cad_handle", "1F"), ("tekst", "Duiker gecontroleerd")]), false));
+        // A line has two points; only a hatch has islands.
         let line = |n: usize| Geom::Line((0..n).map(|i| [i as f64, 0.0, 0.0]).collect());
-        assert!(legacy_fits(&f(line(2), "lijn", "2")) && !legacy_fits(&f(line(5), "lijn", "2")));
-        assert!(legacy_fits(&f(line(19), "boog", "2")) && !legacy_fits(&f(line(2), "boog", "2")));
+        assert!(gpkg(&f(line(2), "lijn", "2")) && !gpkg(&f(line(5), "lijn", "2")));
         let ring = vec![[0.0, 0.0, 0.0]; 5];
-        assert!(legacy_fits(&f(Geom::Polygon(vec![ring.clone()]), "vlak", "3")));
-        assert!(!legacy_fits(&f(Geom::Polygon(vec![vec![[0.0, 0.0, 0.0]; 9]]), "vlak", "3")));
-        assert!(legacy_fits(&f(Geom::Polygon(vec![ring.clone(), ring.clone()]), "arcering", "3")));
-        assert!(!legacy_fits(&f(Geom::Polygon(vec![ring.clone(), ring]), "polylijn", "3")));
+        assert!(gpkg(&f(Geom::Polygon(vec![ring.clone()]), "vlak", "3")));
+        assert!(!gpkg(&f(Geom::Polygon(vec![vec![[0.0, 0.0, 0.0]; 9]]), "vlak", "3")));
+        assert!(gpkg(&f(Geom::Polygon(vec![ring.clone(), ring.clone()]), "arcering", "3")));
+        assert!(!gpkg(&f(Geom::Polygon(vec![ring.clone(), ring]), "polylijn", "3")));
+    }
+
+    /// An arc from before the marker is one its geometry can make: in a
+    /// GeoPackage, where object data `Cad_Type=boog` of a polyline took
+    /// the column, also one sampled as the export sampled arcs. A straight
+    /// polyline, or a bent one of unequal steps, is no arc to put back and
+    /// the file is read as plain GIS data, every element kept (#194).
+    #[test]
+    fn legacy_arc_and_circle_are_ones_their_geometry_makes() {
+        let f = |geom: Geom, kind: &str| feature(geom, &[("laag", "L"), ("cad_type", kind), ("cad_handle", "2A")]);
+        // As the export sampled them: 5 degree steps, at RD coordinates.
+        let (cx, cy, r) = (155000.0, 463000.0, 4.0);
+        let on = |deg: f64| [cx + r * deg.to_radians().cos(), cy + r * deg.to_radians().sin(), 0.0];
+        let arc: Vec<P3> = (0..=18).map(|i| on(i as f64 * 5.0)).collect();
+        let short: Vec<P3> = (0..=2).map(|i| on(10.0 + i as f64 * 4.0)).collect();
+        let circle: Vec<P3> = (0..=72).map(|i| on(i as f64 * 5.0)).collect();
+        for geopackage in [true, false] {
+            assert!(legacy_fits(&f(Geom::Line(arc.clone()), "boog"), geopackage));
+            assert!(legacy_fits(&f(Geom::Line(short.clone()), "boog"), geopackage), "an arc of two steps");
+            assert!(legacy_fits(&f(Geom::Polygon(vec![circle.clone()]), "cirkel"), geopackage));
+            // A straight polyline: no circle through it.
+            let straight = vec![[cx, cy, 0.0], [cx + 5.0, cy, 0.0], [cx + 10.0, cy, 0.0]];
+            assert!(!legacy_fits(&f(Geom::Line(straight), "boog"), geopackage));
+        }
+        // A polyline whose object data said boog: bent, but not in equal
+        // steps of at most 5 degrees on one circle.
+        let bent = vec![[cx, cy, 0.0], [cx + 5.0, cy + 1.0, 0.0], [cx + 10.0, cy, 0.0], [cx + 12.0, cy - 3.0, 0.0]];
+        assert!(!legacy_fits(&f(Geom::Line(bent.clone()), "boog"), true));
+        let v = vec![[cx, cy, 0.0], [cx + 5.0, cy + 5.0, 0.0], [cx + 10.0, cy, 0.0]];
+        assert!(!legacy_fits(&f(Geom::Line(v), "boog"), true), "three points on a circle, 90 degrees apart");
+        let square = vec![[cx, cy, 0.0], [cx + 1.0, cy, 0.0], [cx + 1.0, cy + 1.0, 0.0], [cx, cy + 1.0, 0.0], [cx, cy, 0.0]];
+        assert!(!legacy_fits(&f(Geom::Polygon(vec![square]), "cirkel"), true));
+        let x = Export { features: vec![f(Geom::Line(bent), "boog")], ..Export::default() };
+        assert!(checked(x, true).is_none());
+    }
+
+    /// An arc of an export, edited elsewhere into a straight line, comes
+    /// back as the polyline through the edited points, not dropped (#194).
+    #[test]
+    fn arc_whose_points_lie_on_no_circle_comes_back_as_its_points() {
+        let site = Site { crs: "EPSG:28992".into(), absolute: true, ..Site::default() };
+        let x = Export {
+            version: 1,
+            features: vec![feature(Geom::Line(vec![[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]]), &[("laag", "L"), ("cad_type", "boog"), ("cad_handle", "3")])],
+            ..Export::default()
+        };
+        let r = entities(&x, &site, 1.0, "GIS", 1.0, &mut |_: &str| false).unwrap();
+        let EntityType::LwPolyline(p) = &r.entities[0] else { panic!("{:?}", r.entities) };
+        assert_eq!(p.vertices.len(), 3);
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
     }
 
     /// A symbol without its block keeps the block name beside object data
