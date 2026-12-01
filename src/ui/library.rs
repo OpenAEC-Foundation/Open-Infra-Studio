@@ -222,11 +222,14 @@ impl LibraryPage {
 
 /// Language switch for the nav panel; takes effect at the next start.
 pub fn language_switch(ui: &mut egui::Ui) {
+    // The interface is built in one language per session; the switch shows the
+    // choice for the next one, so a click visibly lands before the restart.
     let current = lang::current();
+    let next = lang::next();
     ui.horizontal(|ui| {
         ui.label(RichText::new(tr("Taal", "Language")).small().weak());
         for (l, label) in [(Lang::Nl, "NL"), (Lang::En, "EN")] {
-            if ui.selectable_label(current == l, RichText::new(label).small()).on_hover_text(tr("Geldt na een herstart van Open CAD Studio.", "Takes effect after restarting Open CAD Studio.")).clicked() && current != l {
+            if ui.selectable_label(next == l, RichText::new(label).small()).on_hover_text(tr("Geldt na een herstart van Open CAD Studio.", "Takes effect after restarting Open CAD Studio.")).clicked() && next != l {
                 if let Err(e) = lang::save(l) {
                     bridge::error(&e);
                 } else {
@@ -235,6 +238,13 @@ pub fn language_switch(ui: &mut egui::Ui) {
             }
         }
     });
+    if next != current {
+        let note = match next {
+            Lang::En => tr("Na een herstart van Open CAD Studio wordt de taal Engels.", "After restarting Open CAD Studio the language becomes English."),
+            Lang::Nl => tr("Na een herstart van Open CAD Studio wordt de taal Nederlands.", "After restarting Open CAD Studio the language becomes Dutch."),
+        };
+        ui.label(RichText::new(note).small().color(Color32::from_rgb(229, 192, 123)));
+    }
     let mut region = crate::localisation::configured();
     let before = region;
     ui.horizontal(|ui| {

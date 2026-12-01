@@ -149,9 +149,12 @@ struct RasterPage {
     preview: Option<Preview>,
     preview_texture: Option<(TextureHandle, [LonLat; 4])>,
     preview_job: Option<Job<Preview>>,
-    run: Option<Job<String>>,
-    /// The request for which the user confirmed a very large image.
-    large_ok: Option<RasterRequest>,
+    /// The import, started on the click and bound to its drawing
+    /// ([`run_raster`]).
+    run: Option<Job<RasterRun>>,
+    /// The import whose very large image waits for the user's answer
+    /// ([`limit_popup`]), with its sizes.
+    question: Option<(RasterImport, RasterLimit)>,
 }
 
 /// Everything that decides which image an import fetches: the whole project
@@ -176,17 +179,185 @@ fn raster_request(page: &RasterPage, site: &Site) -> RasterRequest {
     }
 }
 
-/// A confirmation (of a very large raster, of all points of a point cloud)
-/// lapses as soon as the request differs in anything, and a return to the
-/// old values does not bring it back. Checked every frame.
+/// A question over a soft limit (a very large raster, a point cloud over
+/// its point limit) holds for exactly the request it asks about: it lapses
+/// as soon as the request differs in anything, and a return to the old
+/// values does not bring it back. Checked every frame.
 fn keep_confirmed<T: PartialEq>(confirmed: Option<T>, now: Option<&T>) -> Option<T> {
     confirmed.filter(|ok| Some(ok) == now)
 }
 
-/// The raster import may start: within the soft limit, or confirmed for
-/// exactly this request.
-fn raster_size_ok(pixels: f64, large_ok: Option<&RasterRequest>, now: &RasterRequest) -> bool {
-    pixels <= MAX_TOTAL_PX || large_ok == Some(now)
+/// A WMS import over the soft limit, sized as the importer sizes it
+/// ([`raster::wms_size`]): the grids at the chosen resolution, and the
+/// coarser choice with its grids.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RasterLimit {
+    size: raster::WmsSize,
+    fit: f64,
+    fit_size: raster::WmsSize,
+}
+
+/// Whether a WMS import first asks, and what: `None` within the soft limit,
+/// for a tile server (capped at 4096 px), without a layer, or while the
+/// layer's CRS is not loaded. Offline, for the page's warning; the import
+/// sizes with [`raster_sizing`] in its worker ([`run_raster`]).
+fn raster_limit(r: &RasterRequest) -> Option<RasterLimit> {
+    if !r.server.as_ref().is_some_and(|s| s.kind != ServerKind::Xyz) {
+        return None;
+    }
+    let layer = r.layer.as_ref()?;
+    let size = raster::wms_size(&r.site, layer, r.resolution).ok()?;
+    if size.within_limit() {
+        return None;
+    }
+    let fit = raster::wms_fit(&r.site, layer, r.resolution).ok()?;
+    let fit_size = raster::wms_size(&r.site, layer, fit).ok()?;
+    Some(RasterLimit { size, fit, fit_size })
+}
+
+/// Whether a WMS import first asks, as [`raster_limit`], after loading the
+/// CRS the import requests from the layer (`ensure`, online for an EPSG
+/// code not built in). An Err only when that CRS cannot be loaded, so a
+/// request with an unloaded CRS is never taken for one that fits.
+fn raster_sizing(r: &RasterRequest, ensure: impl Fn(&str) -> Result<(), String>) -> Result<Option<RasterLimit>, String> {
+    if let (Some(server), Some(layer)) = (&r.server, &r.layer) {
+        if server.kind != ServerKind::Xyz {
+            ensure(&raster::request_crs(layer, &r.site.crs))?;
+        }
+    }
+    Ok(raster_limit(r))
+}
+
+/// A raster import as captured on the click: what it fetches, the
+/// layer's capabilities and the fade. A question over the soft limit keeps
+/// it, so the answer starts exactly this import.
+#[derive(Clone, Debug)]
+struct RasterImport {
+    request: RasterRequest,
+    caps: Option<WmsCaps>,
+    fade: u8,
+}
+
+impl RasterImport {
+    /// Import into the drawing the worker is bound to, at `resolution`.
+    fn import(&self, resolution: f64, confirmed_large: bool, p: &dyn Fn(String)) -> Result<String, String> {
+        let r = &self.request;
+        let server = r.server.as_ref().ok_or(tr("geen server", "no server"))?;
+        let opt = raster::Options { resolution, format: r.format.clone(), confirmed_large };
+        match server.kind {
+            ServerKind::Xyz => import::xyz(&r.site, server, &opt, self.fade, p),
+            _ => import::wms(&r.site, server, self.caps.as_ref().ok_or(tr("geen capabilities", "no capabilities"))?, r.layer.as_ref().ok_or(tr("geen laag", "no layer"))?, &opt, self.fade, p),
+        }
+    }
+}
+
+/// How a raster import's worker ends: imported, or handed back to the
+/// workbench because the WMS image is over the soft limit.
+#[derive(Debug)]
+enum RasterRun {
+    Done(String),
+    Ask(RasterImport, RasterLimit),
+}
+
+/// The worker of a raster import, started on the click and bound to the
+/// drawing it was clicked in, so it never waits for the workbench: a tile
+/// server imports at once; a WMS import is sized first (loading the layer's
+/// CRS with `ensure`) and goes on into `import` when it fits. Only a WMS
+/// image over the soft limit is handed back, for the popup.
+fn run_raster(job: RasterImport, ensure: impl Fn(&str) -> Result<(), String>, import: impl FnOnce(&RasterImport) -> Result<String, String>) -> Result<RasterRun, String> {
+    match raster_sizing(&job.request, ensure) {
+        Err(e) => Err(tr_format!("Coördinatenstelsel van de laag laden mislukt: {e}", "Loading the layer's coordinate system failed: {e}")),
+        Ok(Some(limit)) => Ok(RasterRun::Ask(job, limit)),
+        Ok(None) => import(&job).map(RasterRun::Done),
+    }
+}
+
+/// The answer to an import over its soft limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LimitAnswer {
+    /// The whole area, coarser so it fits (the default).
+    Coarser,
+    /// Everything at the chosen value, over the limit.
+    All,
+    Cancel,
+}
+
+/// What the popup over a soft limit says: the question, and for each way
+/// on a button with a line about what it brings.
+struct LimitPopup {
+    title: &'static str,
+    text: String,
+    coarser: String,
+    all_label: &'static str,
+    all: String,
+}
+
+/// The modal question before an import over its soft limit, shared by the
+/// point cloud and the WMS image. Enter takes the default (coarser) from
+/// the popup's second frame on, so the Enter that pressed the import button
+/// does not answer it too; Escape or a click beside it cancels.
+fn limit_popup(ctx: &egui::Context, id: &str, p: &LimitPopup) -> Option<LimitAnswer> {
+    let id = egui::Id::new(("open-infra-limit", id));
+    let (shown_at, pass) = (id.with("shown"), ctx.cumulative_pass_nr());
+    let armed = ctx.data(|d| d.get_temp::<u64>(shown_at)).is_some_and(|last| last + 1 == pass);
+    ctx.data_mut(|d| d.insert_temp(shown_at, pass));
+    let shown = egui::Modal::new(id).show(ctx, |ui| {
+        ui.set_max_width(460.0);
+        ui.label(RichText::new(p.title).size(16.0).strong());
+        ui.add_space(4.0);
+        ui.label(&p.text);
+        ui.add_space(10.0);
+        let mut answer = None;
+        let wide = Vec2::new(ui.available_width(), 28.0);
+        if ui.add(primary_button(tr("Grover importeren (aanbevolen)", "Import coarser (recommended)")).min_size(wide)).clicked() {
+            answer = Some(LimitAnswer::Coarser);
+        }
+        ui.label(RichText::new(&p.coarser).small().weak());
+        ui.add_space(6.0);
+        if ui.add(egui::Button::new(p.all_label).min_size(wide)).clicked() {
+            answer = Some(LimitAnswer::All);
+        }
+        ui.label(RichText::new(&p.all).small().color(WARN));
+        ui.add_space(10.0);
+        ui.separator();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(tr("Annuleren", "Cancel")).clicked() {
+                answer = Some(LimitAnswer::Cancel);
+            }
+        });
+        if answer.is_none() && armed && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            answer = Some(LimitAnswer::Coarser);
+        }
+        answer
+    });
+    shown.inner.or(shown.should_close().then_some(LimitAnswer::Cancel))
+}
+
+/// The popup for a very large WMS image.
+fn raster_popup(r: &RasterRequest, l: &RasterLimit) -> LimitPopup {
+    let [w, h] = l.size.image;
+    let [fw, fh] = l.fit_size.image;
+    let millions = hoogte::millions(l.size.pixels());
+    let limit = MAX_TOTAL_PX / 1e6;
+    let [sw, sh] = l.size.source;
+    let source = if l.size.source == l.size.image {
+        String::new()
+    } else {
+        tr_format!(", herprojecteerd uit een bronbeeld van {sw} × {sh} px", ", reprojected from a source image of {sw} × {sh} px")
+    };
+    LimitPopup {
+        title: tr("Zeer grote afbeelding", "Very large image"),
+        text: tr_format!(
+            "Het importgebied van {:.0} × {:.0} m wordt bij {} m/px een afbeelding van {w} × {h} px{source}: {millions} miljoen pixels. Dat is meer dan de grens van {limit:.0} miljoen.",
+            "The import area of {:.0} × {:.0} m makes an image of {w} × {h} px at {} m/px{source}: {millions} million pixels. That is above the limit of {limit:.0} million.",
+            r.site.width,
+            r.site.height,
+            hoogte::decimal(r.resolution),
+        ),
+        coarser: tr_format!("Het hele gebied met {} m/px: {fw} × {fh} px, binnen de grens.", "The whole area at {} m/px: {fw} × {fh} px, within the limit.", hoogte::decimal(l.fit)),
+        all_label: tr("Alle pixels importeren", "Import all pixels"),
+        all: tr_format!("{} m/px, {millions} miljoen pixels. Dit kan veel werkgeheugen kosten.", "{} m/px, {millions} million pixels. This can use a lot of memory.", hoogte::decimal(r.resolution)),
+    }
 }
 
 /// The image size the import makes. A tile server is capped at 4096 px on
@@ -251,13 +422,14 @@ struct AhnPage {
     /// point count before an import.
     index: Option<(CloudArea, Job<pointcloud::AhnIndex>)>,
     counted: Option<CloudCount>,
-    /// The request for which the user confirmed all points.
-    all_points_ok: Option<CloudRequest>,
+    /// The point cloud import over the limit that waits for the user's
+    /// answer ([`limit_popup`]).
+    question: Option<CloudQuestion>,
 }
 
 impl Default for AhnPage {
     fn default() -> Self {
-        Self { spots: false, contours: true, cloud: false, preview: None, test: None, run: None, index: None, counted: None, all_points_ok: None }
+        Self { spots: false, contours: true, cloud: false, preview: None, test: None, run: None, index: None, counted: None, question: None }
     }
 }
 
@@ -368,11 +540,78 @@ fn cloud_request(site: &Site, opt: &pointcloud::Options) -> CloudRequest {
     CloudRequest { site: site.clone(), cloud: pointcloud::Options { all_points: false, ..opt.clone() } }
 }
 
-/// The import keeps every point at the chosen spacing only when the user
-/// confirmed exactly this request; otherwise a cloud over the limit comes
-/// in coarser.
-fn cloud_all_points(confirmed: Option<&CloudRequest>, now: &CloudRequest) -> bool {
-    confirmed == Some(now)
+/// Who waits for the answer about a point cloud over the limit: the page's
+/// import, with the parts it runs, or the ribbon command GIS_POINT_CLOUD.
+#[derive(Clone, Debug, PartialEq)]
+enum CloudFrom {
+    Page(Vec<AhnPart>),
+    Ribbon,
+}
+
+/// An import whose point cloud is over the limit at the chosen spacing,
+/// waiting for the user's answer.
+#[derive(Clone, Debug, PartialEq)]
+struct CloudQuestion {
+    request: CloudRequest,
+    /// The count at the chosen spacing, and the coarser spacing that fits.
+    plan: pointcloud::Plan,
+    from: CloudFrom,
+}
+
+/// The question holds for exactly the request it asks about, as
+/// [`keep_confirmed`].
+fn keep_question(question: Option<CloudQuestion>, now: Option<&CloudRequest>) -> Option<CloudQuestion> {
+    question.filter(|q| Some(&q.request) == now)
+}
+
+/// Whether the page's import first asks about the point cloud: with the
+/// cloud ticked and its count read and over the limit. A failed count is
+/// the cloud's own outcome ([`cloud_part`]), not a question.
+fn page_cloud_question(parts: &[AhnPart], count: Option<&Result<pointcloud::AhnIndex, String>>, spacing: f64) -> Option<pointcloud::Plan> {
+    match count {
+        Some(Ok(index)) if parts.contains(&AhnPart::Cloud) => pointcloud::ask_first(true, spacing, || Ok(index.clone())),
+        _ => None,
+    }
+}
+
+/// The cloud's `all_points` for an answer; `None` when the import stops.
+fn answer_all_points(answer: LimitAnswer) -> Option<bool> {
+    match answer {
+        LimitAnswer::Coarser => Some(false),
+        LimitAnswer::All => Some(true),
+        LimitAnswer::Cancel => None,
+    }
+}
+
+/// The popup for a point cloud over the limit.
+fn cloud_popup(q: &CloudQuestion) -> LimitPopup {
+    let (site, p) = (&q.request.site, &q.plan);
+    let limit = pointcloud::POINT_LIMIT / 1_000_000;
+    let coarsest = if p.points > pointcloud::POINT_LIMIT { tr(" Grover heeft AHN niet.", " AHN has nothing coarser.") } else { "" };
+    LimitPopup {
+        title: tr("Zeer groot aantal punten", "Very large number of points"),
+        text: tr_format!(
+            "Bij {} m puntafstand heeft het importgebied van {:.0} × {:.0} m ten hoogste {} miljoen punten (AHN-index, alle klassen). Dat is meer dan de grens van {limit} miljoen.",
+            "At {} m point spacing the import area of {:.0} × {:.0} m has at most {} million points (AHN index, all classes). That is above the limit of {limit} million.",
+            hoogte::decimal(p.requested_spacing),
+            site.width,
+            site.height,
+            hoogte::millions(p.requested_points),
+        ),
+        coarser: tr_format!(
+            "Het hele gebied met {} m puntafstand: ten hoogste {} miljoen punten.{coarsest}",
+            "The whole area at {} m point spacing: at most {} million points.{coarsest}",
+            hoogte::decimal(p.spacing),
+            hoogte::millions(p.points),
+        ),
+        all_label: tr("Alle punten importeren", "Import all points"),
+        all: tr_format!(
+            "{} m puntafstand, ten hoogste {} miljoen punten. Dit kan veel werkgeheugen kosten.",
+            "{} m point spacing, at most {} million points. This can use a lot of memory.",
+            hoogte::decimal(p.requested_spacing),
+            hoogte::millions(p.requested_points),
+        ),
+    }
 }
 
 /// What an AHN index count depends on: the location and the edition.
@@ -532,14 +771,66 @@ mod cloud_choice_tests {
         cloud_request(site, &opt)
     }
 
+    fn index(tiles: usize) -> pointcloud::AhnIndex {
+        // 1.37 million points per tile at 0.25 m: six tiles are over the limit.
+        let tile = pointcloud::TileLevels { copc_spacing: 8.0, per_level: vec![1_000, 4_000, 16_000, 64_000, 256_000, 1_024_000] };
+        pointcloud::AhnIndex { tiles: vec![tile; tiles], missing: 0 }
+    }
+
+    fn question(key: &CloudRequest) -> CloudQuestion {
+        let plan = pointcloud::ask_first(true, 0.25, || Ok(index(6))).unwrap();
+        CloudQuestion { request: key.clone(), plan, from: CloudFrom::Page(vec![AhnPart::Cloud]) }
+    }
+
     #[test]
-    fn all_points_confirmation_lapses_and_does_not_come_back() {
+    fn the_page_asks_only_for_a_counted_cloud_over_the_limit() {
+        let cloud = [AhnPart::Contours, AhnPart::Cloud];
+        let over = Ok(index(6));
+        // Within the limit: import at once.
+        assert_eq!(page_cloud_question(&cloud, Some(&Ok(index(5))), 0.25), None);
+        // Over it: ask, naming the coarser spacing that fits.
+        let p = page_cloud_question(&cloud, Some(&over), 0.25).unwrap();
+        assert_eq!((p.requested_points, p.spacing), (6 * 1_365_000, 0.5));
+        assert!(p.points <= pointcloud::POINT_LIMIT);
+        // A coarser choice on the page fits: nothing to ask.
+        assert_eq!(page_cloud_question(&cloud, Some(&over), 0.5), None);
+        // Without the cloud ticked the count does not matter.
+        assert_eq!(page_cloud_question(&[AhnPart::Contours], Some(&over), 0.25), None);
+        // A failed count is the cloud's own outcome, not a question; no
+        // count yet keeps the button disabled ([`ahn_import_wait`]).
+        assert_eq!(page_cloud_question(&cloud, Some(&Err("netwerk".into())), 0.25), None);
+        assert_eq!(page_cloud_question(&cloud, None, 0.25), None);
+    }
+
+    #[test]
+    fn an_answer_sets_all_points_for_this_import_or_stops_it() {
+        assert_eq!(answer_all_points(LimitAnswer::Coarser), Some(false));
+        assert_eq!(answer_all_points(LimitAnswer::All), Some(true));
+        assert_eq!(answer_all_points(LimitAnswer::Cancel), None);
+    }
+
+    #[test]
+    fn the_cloud_popup_names_the_area_the_count_and_both_ways() {
+        let q = question(&request(&site(), |_| {}));
+        let p = cloud_popup(&q);
+        for part in ["637", "677", &hoogte::decimal(0.25), &hoogte::millions(6 * 1_365_000)] {
+            assert!(p.text.contains(part), "{part}: {}", p.text);
+        }
+        for part in [hoogte::decimal(0.5), hoogte::millions(6 * 341_000)] {
+            assert!(p.coarser.contains(&part), "{part}: {}", p.coarser);
+        }
+        assert!(p.all.contains(&hoogte::millions(6 * 1_365_000)), "{}", p.all);
+        assert!(p.all.contains(tr("werkgeheugen", "memory")), "{}", p.all);
+    }
+
+    #[test]
+    fn a_cloud_question_lapses_and_does_not_come_back() {
         let s = site();
         let key = request(&s, |_| {});
-        assert!(!cloud_all_points(None, &key));
-        assert!(cloud_all_points(Some(&key), &key));
-        // The confirmation itself is not part of the request.
+        // The answer is not part of the request.
         assert_eq!(request(&s, |o| o.all_points = true), key);
+        // The ribbon's question is the same question.
+        let ribbon = CloudQuestion { from: CloudFrom::Ribbon, ..question(&key) };
         let others = [
             request(&s, |o| o.spacing = 0.5),
             request(&s, |o| o.edition = Edition::Ahn4),
@@ -551,15 +842,17 @@ mod cloud_choice_tests {
         ];
         for other in others {
             assert_ne!(other, key);
-            let mut ok = keep_confirmed(Some(key.clone()), Some(&key));
-            assert_eq!(ok.as_ref(), Some(&key));
-            ok = keep_confirmed(ok, Some(&other));
-            assert_eq!(ok, None, "{other:?}");
-            // Going back does not bring it back.
-            ok = keep_confirmed(ok, Some(&key));
-            assert!(!cloud_all_points(ok.as_ref(), &key), "{other:?}");
+            for asked in [question(&key), ribbon.clone()] {
+                let mut q = keep_question(Some(asked.clone()), Some(&key));
+                assert_eq!(q.as_ref(), Some(&asked));
+                q = keep_question(q, Some(&other));
+                assert_eq!(q, None, "{other:?}");
+                // Going back does not bring it back.
+                assert_eq!(keep_question(q, Some(&key)), None, "{other:?}");
+            }
         }
-        assert_eq!(keep_confirmed(Some(key), None), None);
+        // Without a project location there is nothing to import.
+        assert_eq!(keep_question(Some(question(&key)), None), None);
     }
 
     #[test]
@@ -1042,26 +1335,174 @@ mod raster_size_tests {
         raster_request(&wms_page(resolution), site)
     }
 
-    #[test]
-    fn large_raster_needs_confirmation_for_this_area_and_resolution() {
-        let site = Site { width: 637.0, height: 677.0, ..Site::default() };
-        let key = wms_request(&site, 0.08);
-        let pixels = (637.0 / 0.08) * (677.0 / 0.08);
-        assert!(pixels > MAX_TOTAL_PX);
-        assert!(!raster_size_ok(pixels, None, &key));
-        assert!(raster_size_ok(pixels, Some(&key), &key));
-        // Another resolution or area asks again.
-        assert!(!raster_size_ok(pixels, Some(&key), &wms_request(&site, 0.07)));
-        let wider = Site { width: 640.0, ..site.clone() };
-        assert!(!raster_size_ok(pixels, Some(&key), &wms_request(&wider, 0.08)));
-        // Within the soft limit no confirmation is needed.
-        assert!(raster_size_ok(MAX_TOTAL_PX, None, &key));
+    fn layer_in(request: &mut RasterRequest, crs: &str) {
+        request.layer.as_mut().unwrap().crs = vec![crs.into()];
     }
 
     #[test]
-    fn large_raster_confirmation_lapses_and_does_not_come_back() {
+    fn the_popup_asks_and_recommends_as_the_import_checks() {
+        // 800 × 800 m in Web Mercator from a layer that only offers lon/lat:
+        // at 0.10 m/px the image is 8000 × 8000 px but its source is larger.
+        let site = Site { crs: "EPSG:3857".into(), origin_e: 500_000.0, origin_n: 6_800_000.0, width: 800.0, height: 800.0, ..Site::default() };
+        let mut at_10 = wms_request(&site, 0.10);
+        layer_in(&mut at_10, "EPSG:4326");
+        let limit = raster_limit(&at_10).expect("over the limit at 0.10 m/px: ask");
+        assert_eq!(limit.size.image, [8000, 8000]);
+        assert_eq!(limit.fit, 0.11);
+        let mut at_8 = wms_request(&site, 0.08);
+        layer_in(&mut at_8, "EPSG:4326");
+        let limit = raster_limit(&at_8).unwrap();
+        assert_eq!(limit.fit, 0.11, "not 0.10: its source does not fit");
+        assert!(limit.fit_size.within_limit());
+        // The whole pixel grid counts, not the area: 2000.1 × 2000 m fits
+        // at 0.25 m/px (8000 × 8000 px).
+        let wide = Site { width: 2000.1, height: 2000.0, ..Site::default() };
+        assert_eq!(raster_limit(&wms_request(&wide, 0.24)).map(|l| l.fit), Some(0.25));
+        assert_eq!(raster_limit(&wms_request(&wide, 0.25)), None);
+        // A tile server stays below the limit by itself.
+        let mut xyz = wms_request(&wide, 0.01);
+        xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
+        assert_eq!(raster_limit(&xyz), None);
+    }
+
+    #[test]
+    fn the_import_worker_goes_on_into_the_import_unless_it_must_ask() {
+        let job = |request| RasterImport { request, caps: None, fade: 0 };
+        let imported = std::cell::Cell::new(0);
+        let import = |_: &RasterImport| {
+            imported.set(imported.get() + 1);
+            Ok("geïmporteerd".to_string())
+        };
+        // 2000.1 × 2000 m fits at 0.25 m/px: sized, then imported at once.
+        let wide = Site { width: 2000.1, height: 2000.0, ..Site::default() };
+        let done = run_raster(job(wms_request(&wide, 0.25)), |_| Ok(()), import);
+        assert!(matches!(done, Ok(RasterRun::Done(_))), "{done:?}");
+        assert_eq!(imported.get(), 1);
+        // Over the limit: handed back with its sizes, nothing imported.
+        let asked = run_raster(job(wms_request(&wide, 0.24)), |_| Ok(()), import);
+        match asked {
+            Ok(RasterRun::Ask(job, limit)) => assert_eq!((job.request, limit.fit), (wms_request(&wide, 0.24), 0.25)),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(imported.get(), 1);
+        // A CRS that cannot load stops it before the import.
+        let failed = run_raster(job(wms_request(&wide, 0.25)), |code| Err(format!("{code}: geen netwerk")), import);
+        assert!(failed.is_err(), "{failed:?}");
+        assert_eq!(imported.get(), 1);
+        // A tile server loads nothing and imports at once.
+        let mut xyz = wms_request(&wide, 0.01);
+        xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
+        let done = run_raster(job(xyz), |_| unreachable!(), import);
+        assert!(matches!(done, Ok(RasterRun::Done(_))), "{done:?}");
+        assert_eq!(imported.get(), 2);
+    }
+
+    struct NoRequests;
+
+    impl ocs_plugin_api::host::PluginRequestSender for NoRequests {
+        fn request(
+            &self,
+            _: ocs_plugin_api::ipc::protocol::PluginRequest,
+        ) -> Result<ocs_plugin_api::ipc::protocol::PluginResponse, ocs_plugin_api::host::PluginRequestError> {
+            panic!("the raster test must not contact CAD");
+        }
+    }
+
+    /// Wait for a worker's outcome without drawing a frame.
+    fn finished<T: Send + 'static>(job: &Job<T>) -> Result<T, String> {
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(out) = job.take() {
+                return out;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "the worker did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn an_import_within_the_limit_does_not_wait_for_the_workbench() {
+        // The click in drawing A binds the worker to A. The workbench then
+        // closes, or shows drawing B: no frame of A follows, and the import
+        // still runs to its end, into A.
+        let a = bridge::Target { sender: Arc::new(NoRequests), tab_id: 193_001, unit_factor: 1.0, doc_path: None };
+        let site = Site { width: 2000.1, height: 2000.0, ..Site::default() };
+        let spawn = |resolution| {
+            let job = RasterImport { request: wms_request(&site, resolution), caps: None, fade: 0 };
+            bridge::with_workbench_document(Some(a.clone()), Some(site.clone()), || {
+                Job::spawn("test", move |_| {
+                    run_raster(job, |_| Ok(()), |_| Ok(format!("{:?}", bridge::workbench_document().0.map(|t| t.tab_id))))
+                })
+            })
+        };
+        let done = finished(&spawn(0.25));
+        assert!(matches!(&done, Ok(RasterRun::Done(into)) if into == "Some(193001)"), "{done:?}");
+        // Over the limit the question waits with A until A's page shows it.
+        let mut app = App::new();
+        app.raster.run = Some(spawn(0.24));
+        let now = wms_request(&site, 0.24);
+        while app.raster.run.is_some() {
+            app.raster_polled(Some(&now));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let (job, limit) = app.raster.question.take().expect("the popup asks in A");
+        assert_eq!((job.request, limit.fit), (now, 0.25));
+    }
+
+    #[test]
+    fn a_first_import_loads_the_layer_crs_before_it_decides_to_ask() {
+        // 800 × 800 m in Web Mercator at 0.08 m/px is 10000 × 10000 px,
+        // from a layer that only offers Estonian L-EST97, not yet loaded.
+        let site = Site { crs: "EPSG:3857".into(), origin_e: 2_700_000.0, origin_n: 8_000_000.0, width: 800.0, height: 800.0, ..Site::default() };
+        let mut r = wms_request(&site, 0.08);
+        layer_in(&mut r, "EPSG:3301");
+        assert_eq!(raster_limit(&r), None, "offline, the unloaded CRS cannot size it");
+        // A CRS that cannot load is an error, not a request that fits.
+        let offline = raster_sizing(&r, |code| Err(format!("{code}: geen netwerk")));
+        assert_eq!(offline, Err("EPSG:3301: geen netwerk".into()));
+        let asked = std::cell::RefCell::new(Vec::new());
+        let limit = raster_sizing(&r, |code| {
+            asked.borrow_mut().push(code.to_string());
+            crs::register(CrsInfo {
+                code: code.into(),
+                name: "Estonian Coordinate System of 1997".into(),
+                region: "epsg.io".into(),
+                proj4: "+proj=lcc +lat_0=57.5175539305556 +lon_0=24 +lat_1=59.3333333333333 +lat_2=58 +x_0=500000 +y_0=6375000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs".into(),
+            });
+            Ok(())
+        });
+        assert_eq!(asked.into_inner(), ["EPSG:3301"]);
+        let limit = limit.unwrap().expect("over the limit once the CRS is loaded: ask");
+        assert_eq!(limit.size.image, [10000, 10000]);
+        assert!(!limit.size.within_limit() && limit.fit_size.within_limit());
+        // A tile server loads nothing and never asks.
+        let mut xyz = r.clone();
+        xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
+        assert_eq!(raster_sizing(&xyz, |_| unreachable!()), Ok(None));
+    }
+
+    #[test]
+    fn the_raster_popup_names_the_size_and_both_ways() {
+        let site = Site { width: 637.0, height: 677.0, ..Site::default() };
+        let r = wms_request(&site, 0.08);
+        let limit = raster_limit(&r).unwrap();
+        let p = raster_popup(&r, &limit);
+        assert!(p.text.contains("7962 × 8462 px") && p.text.contains("637"), "{}", p.text);
+        assert!(!p.text.contains(tr("bronbeeld", "source image")), "{}", p.text);
+        assert!(p.coarser.contains(&hoogte::decimal(0.09)), "{}", p.coarser);
+        assert!(p.all.contains(&hoogte::decimal(0.08)) && p.all.contains(tr("werkgeheugen", "memory")), "{}", p.all);
+        // A reprojected import names the source image it needs.
+        let mercator = Site { crs: "EPSG:3857".into(), origin_e: 500_000.0, origin_n: 6_800_000.0, width: 800.0, height: 800.0, ..Site::default() };
+        let mut r = wms_request(&mercator, 0.10);
+        layer_in(&mut r, "EPSG:4326");
+        let p = raster_popup(&r, &raster_limit(&r).unwrap());
+        assert!(p.text.contains(tr("bronbeeld", "source image")), "{}", p.text);
+        assert!(p.coarser.contains(&hoogte::decimal(0.11)), "{}", p.coarser);
+    }
+
+    #[test]
+    fn large_raster_question_lapses_and_does_not_come_back() {
         let site = Site { crs: "EPSG:25831".into(), origin_e: 650_000.0, origin_n: 5_750_000.0, width: 637.0, height: 677.0, ..Site::default() };
-        let pixels = (637.0 / 0.08) * (677.0 / 0.08);
         let key = wms_request(&site, 0.08);
         let wider = Site { width: 640.0, ..site.clone() };
         let moved = Site { origin_e: site.origin_e + 700.0, ..site.clone() };
@@ -1084,8 +1525,7 @@ mod raster_size_tests {
             assert_eq!(ok.as_ref(), Some(&key));
             ok = keep_confirmed(ok, Some(&other));
             assert_eq!(ok, None, "{other:?}");
-            ok = keep_confirmed(ok, Some(&key));
-            assert!(!raster_size_ok(pixels, ok.as_ref(), &key));
+            assert_eq!(keep_confirmed(ok, Some(&key)), None, "{other:?}");
         }
         assert_eq!(keep_confirmed(Some(key), None), None);
     }
@@ -1212,7 +1652,7 @@ impl App {
             fit_pending: true,
             message: None,
             loc: LocationPage::default(),
-            raster: RasterPage { server: None, caps: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None, large_ok: None },
+            raster: RasterPage { server: None, caps: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None, question: None },
             wfs: WfsPage { server: None, caps: None, caps_job: None, ft: None, filter: String::new(), limit: 5000, fetch: None, result: None, preview: Vec::new(), label: String::new(), text_m: 1.0, aci: 2, clip: true, place: None },
             osm: OsmPage { on: THEMES.iter().map(|t| t.default_on).collect(), labels: true, text_m: 2.0, clip: true, fetch: None, fetched: None, run: None },
             pdok: PdokPage { on: PDOK.iter().map(|d| d.default_on).collect(), run: None },
@@ -1296,6 +1736,10 @@ impl App {
                     Tab::Hoeveelheden => self.start_quantities(),
                     _ => {}
                 }
+            }
+            UiMsg::AskPointCloud { site, cloud, plan } => {
+                self.tab = Tab::Ahn;
+                self.ahn.question = Some(CloudQuestion { request: cloud_request(&site, &cloud), plan, from: CloudFrom::Ribbon });
             }
             UiMsg::Klic(path) => {
                 self.tab = Tab::Nlcs;
@@ -1731,13 +2175,6 @@ impl App {
                 Err(e) => self.err(tr_format!("Test mislukt: {e}", "Test failed: {e}")),
             }
         }
-        if let Some(r) = poll(&mut self.raster.run) {
-            match r {
-                Ok(m) => self.ok(m),
-                Err(e) => self.err(e),
-            }
-        }
-
         page_header(ui, "map", tr("Rasterdata laden met WMS / TMS", "Load raster data with WMS / TMS"), tr("Luchtfoto's, kaarten en hoogtebeelden als onderlegger in de tekening.", "Aerial imagery, maps and elevation imagery as drawing underlays."));
         let Some(site) = self.saved_site(ui) else { return };
         let preview = self.raster.preview.as_ref().map(|p| {
@@ -1817,7 +2254,6 @@ impl App {
             }
         });
 
-        let mut too_big = false;
         if self.raster.server.is_some() {
             group(ui, tr("Import-instellingen", "Import settings"), |ui| {
                 egui::Grid::new("wms_imp").num_columns(2).spacing([14.0, 7.0]).min_col_width(170.0).show(ui, |ui| {
@@ -1834,24 +2270,21 @@ impl App {
                     ui.label("Pixels");
                     let xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
                     let [w, h] = raster_page_px(&site, self.raster.resolution, xyz);
-                    let key = raster_request(&self.raster, &site);
-                    let large = w * h > MAX_TOTAL_PX;
-                    too_big = !raster_size_ok(w * h, self.raster.large_ok.as_ref(), &key);
-                    ui.label(RichText::new(tr_format!("{w:.0} × {h:.0} px voor {} × {} m{}", "{w:.0} × {h:.0} px for {} × {} m{}", site.width, site.height, if too_big { tr(" — te groot: verhoog de resolutie of verklein het gebied", " — too large: increase metres per pixel or reduce the area") } else { "" }))
-                        .color(if too_big { ERR_RED } else { ui.visuals().weak_text_color() }));
+                    ui.label(RichText::new(tr_format!("{w:.0} × {h:.0} px voor {} × {} m", "{w:.0} × {h:.0} px for {} × {} m", site.width, site.height)).weak());
                     ui.end_row();
-                    if large {
+                    if let Some(limit) = raster_limit(&raster_request(&self.raster, &site)) {
                         ui.label("");
                         ui.vertical(|ui| {
-                            let millions = (w * h / 1e6).round();
+                            let millions = hoogte::millions(limit.size.pixels());
                             ui.colored_label(WARN, tr_format!(
-                                "Zeer groot aantal pixels ({millions:.0} miljoen). Dit kan veel werkgeheugen kosten.",
-                                "Very large number of pixels ({millions:.0} million). This can use a lot of memory.",
+                                "Zeer groot aantal pixels ({millions} miljoen). Dit kan veel werkgeheugen kosten.",
+                                "Very large number of pixels ({millions} million). This can use a lot of memory.",
                             ));
-                            let mut on = self.raster.large_ok.as_ref() == Some(&key);
-                            if ui.checkbox(&mut on, tr("Toch importeren", "Import anyway")).changed() {
-                                self.raster.large_ok = on.then_some(key);
-                            }
+                            let fit = hoogte::decimal(limit.fit);
+                            ui.label(RichText::new(tr_format!(
+                                "Bij OK en importeren kiest u: grover ({fit} m/px) of toch alle pixels.",
+                                "When you click OK and import, you choose: coarser ({fit} m/px) or all pixels anyway.",
+                            )).small().weak());
                         });
                         ui.end_row();
                     }
@@ -2204,19 +2637,14 @@ impl App {
     fn raster_actions(&mut self, ui: &mut egui::Ui) {
         let Some(site) = bridge::site() else { return };
         let is_xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
-        let key = raster_request(&self.raster, &site);
-        let [w, h] = raster_page_px(&site, self.raster.resolution, is_xyz);
-        let too_big = !raster_size_ok(w * h, self.raster.large_ok.as_ref(), &key);
-        let confirmed_large = w * h > MAX_TOTAL_PX && self.raster.large_ok.as_ref() == Some(&key);
         let ready = self.raster.server.is_some() && (is_xyz || self.raster.layer.is_some());
         button_bar(ui, |ui| {
-            if ui.add_enabled(ready && !too_big && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
-                let server = self.raster.server.clone().unwrap();
-                let opt = raster::Options { resolution: self.raster.resolution, format: self.raster.format.clone(), confirmed_large };
-                let (fade, caps, layer, s) = (self.raster.fade, self.raster.caps.clone(), self.raster.layer.clone(), site.clone());
-                self.raster.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| match server.kind {
-                    ServerKind::Xyz => import::xyz(&s, &server, &opt, fade, p),
-                    _ => import::wms(&s, &server, caps.as_ref().ok_or(tr("geen capabilities", "no capabilities"))?, layer.as_ref().ok_or(tr("geen laag", "no layer"))?, &opt, fade, p),
+            if ui.add_enabled(ready && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
+                // Captured now and bound to this drawing; over the soft
+                // limit the worker hands the popup back ([`Self::raster_polled`]).
+                let job = RasterImport { request: raster_request(&self.raster, &site), caps: self.raster.caps.clone(), fade: self.raster.fade };
+                self.raster.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
+                    run_raster(job, |code| crs::ensure(code).map(drop), |job| job.import(job.request.resolution, false, p))
                 }));
             }
             if ui.add_enabled(ready && self.raster.preview_job.is_none(), egui::Button::new(tr("Test — voorbeeld op kaart", "Test — preview on map"))).clicked() {
@@ -2233,6 +2661,31 @@ impl App {
             job_status(ui, &self.raster.run);
             job_status(ui, &self.raster.preview_job);
         });
+    }
+
+    /// The finished raster import, polled every frame of its drawing
+    /// whichever page shows: its outcome, or the question it hands back.
+    /// That question lapses as any other when the request changed since.
+    fn raster_polled(&mut self, now: Option<&RasterRequest>) {
+        let Some(r) = poll(&mut self.raster.run) else { return };
+        match r {
+            Ok(RasterRun::Done(m)) => self.ok(m),
+            Ok(RasterRun::Ask(job, _)) if now != Some(&job.request) => self.err(tr("De import is niet gestart: de projectlocatie of de instellingen zijn gewijzigd. Start de import opnieuw.", "The import did not start: the project location or the settings changed. Start the import again.")),
+            Ok(RasterRun::Ask(job, limit)) => self.raster.question = Some((job, limit)),
+            Err(e) => self.err(e),
+        }
+    }
+
+    fn answer_raster(&mut self, job: RasterImport, limit: &RasterLimit, answer: LimitAnswer) {
+        let (resolution, confirmed_large) = match answer {
+            LimitAnswer::Coarser => {
+                self.raster.resolution = limit.fit;
+                (limit.fit, false)
+            }
+            LimitAnswer::All => (job.request.resolution, true),
+            LimitAnswer::Cancel => return,
+        };
+        self.raster.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| job.import(resolution, confirmed_large, p).map(RasterRun::Done)));
     }
 
     fn wfs_actions(&mut self, ui: &mut egui::Ui) {
@@ -2551,9 +3004,9 @@ impl App {
                             (b, c)
                         }
                     };
-                    // The legend's pens before the import's undo step: no
+                    // The drawing for the legend before the import's undo step: no
                     // write waits for that read.
-                    let pens = if sheet { tekenblad::layer_pens() } else { None };
+                    let source = if sheet { tekenblad::legend_source() } else { None };
                     let done = bridge::with_import_undo(tr("Basisdata importeren", "Import reference data"), || {
                         let mut done = Vec::new();
                         if !bgt_data.is_empty() {
@@ -2570,7 +3023,7 @@ impl App {
                         }
                         if sheet {
                             p(tr("Tekenblad…", "Drawing sheet…").into());
-                            done.push(tekenblad::draw(&s, &opt, &info, pens.as_ref())?);
+                            done.push(tekenblad::draw(&s, &opt, &info, source.as_ref())?);
                         }
                         Ok(done)
                     })?;
@@ -2782,13 +3235,12 @@ impl App {
             return;
         }
         ui.colored_label(WARN, tr_format!("Zeer groot aantal punten ({} miljoen). Dit kan veel werkgeheugen kosten.", "Very large number of points ({} million). This can use a lot of memory.", hoogte::millions(plan.requested_points)));
-        let mut on = cloud_all_points(self.ahn.all_points_ok.as_ref(), &request);
-        if ui.checkbox(&mut on, tr("Toch alle punten importeren", "Import all points anyway")).changed() {
-            self.ahn.all_points_ok = on.then_some(request);
-        }
-        if !on {
-            ui.label(RichText::new(tr_format!("Zonder vinkje komt het hele gebied binnen met {} m puntafstand (ten hoogste {} miljoen punten).", "Without the tick the whole area comes in at {} m point spacing (at most {} million points).", hoogte::decimal(plan.spacing), hoogte::millions(plan.points))).small().weak());
-        }
+        ui.label(RichText::new(tr_format!(
+            "Bij OK en importeren kiest u: het hele gebied grover ({} m puntafstand, ten hoogste {} miljoen punten) of toch alle punten.",
+            "When you click OK and import, you choose: the whole area coarser ({} m point spacing, at most {} million points) or all points anyway.",
+            hoogte::decimal(plan.spacing),
+            hoogte::millions(plan.points),
+        )).small().weak());
     }
 
     fn ahn_actions(&mut self, ui: &mut egui::Ui) {
@@ -2809,15 +3261,12 @@ impl App {
                 import.clone().on_disabled_hover_text(why);
             }
             if import.clicked() {
-                let (s, mut opt, parts) = (site.clone(), settings.clone(), ahn_parts(&self.ahn));
-                opt.cloud.all_points = cloud_all_points(self.ahn.all_points_ok.as_ref(), &request);
-                self.ahn.run = Some(Job::spawn("AHN…", move |p| {
-                    Ok(run_ahn_parts(&parts, &mut |part| match part {
-                        AhnPart::Contours => hoogte::contour_lines(&s, &opt, p),
-                        AhnPart::Spots => hoogte::spot_heights(&s, &opt, p),
-                        AhnPart::Cloud => cloud_part(count.as_ref(), || hoogte::point_cloud(&s, &opt, p)),
-                    }))
-                }));
+                let parts = ahn_parts(&self.ahn);
+                // Over the point limit the popup asks first ([`Self::limit_questions`]).
+                match page_cloud_question(&parts, count.as_ref(), settings.cloud.spacing) {
+                    Some(plan) => self.ahn.question = Some(CloudQuestion { request: request.clone(), plan, from: CloudFrom::Page(parts) }),
+                    None => self.start_ahn(site.clone(), settings.clone(), parts, false),
+                }
             }
             if ui.add_enabled(!busy, egui::Button::new(tr("Test — hoogtelijnen op de kaart", "Test — contours on map"))).clicked() {
                 let (s, opt) = (site.clone(), settings);
@@ -2849,6 +3298,57 @@ impl App {
             job_status(ui, &self.ahn.run);
             job_status(ui, &self.ahn.test);
         });
+    }
+
+    /// Run the ticked parts of the AHN page; `all_points` is the answer to
+    /// a point cloud over the limit (else the import makes it coarser).
+    fn start_ahn(&mut self, s: Site, mut opt: hoogte::AhnOptions, parts: Vec<AhnPart>, all_points: bool) {
+        let count = cloud_count(self.ahn.counted.as_ref(), &cloud_area(&cloud_request(&s, &opt.cloud))).cloned();
+        opt.cloud.all_points = all_points;
+        self.ahn.run = Some(Job::spawn("AHN…", move |p| {
+            Ok(run_ahn_parts(&parts, &mut |part| match part {
+                AhnPart::Contours => hoogte::contour_lines(&s, &opt, p),
+                AhnPart::Spots => hoogte::spot_heights(&s, &opt, p),
+                AhnPart::Cloud => cloud_part(count.as_ref(), || hoogte::point_cloud(&s, &opt, p)),
+            }))
+        }));
+    }
+
+    fn answer_cloud(&mut self, q: CloudQuestion, answer: LimitAnswer) {
+        let ribbon = q.from == CloudFrom::Ribbon;
+        let Some(all_points) = answer_all_points(answer) else {
+            if ribbon {
+                bridge::push_info(tr("GIS_POINT_CLOUD geannuleerd.", "GIS_POINT_CLOUD cancelled."));
+            }
+            return;
+        };
+        // The question lapses on any change, so these are the settings asked about.
+        let mut opt = hoogte::settings();
+        opt.cloud = q.request.cloud;
+        match q.from {
+            CloudFrom::Page(parts) => self.start_ahn(q.request.site, opt, parts, all_points),
+            CloudFrom::Ribbon => {
+                opt.cloud.all_points = all_points;
+                let s = q.request.site;
+                bridge::spawn_command(move || crate::report_ahn("GIS_POINT_CLOUD", hoogte::point_cloud(&s, &opt, &|_| {})));
+                self.message = Some((true, tr("De puntenwolk wordt geïmporteerd; de uitkomst verschijnt op de opdrachtregel.", "Importing the point cloud. The result appears on the command line.").into()));
+            }
+        }
+    }
+
+    /// The open question over a soft limit, as a popup over the window.
+    fn limit_questions(&mut self, ctx: &egui::Context) {
+        if let Some(q) = &self.ahn.question {
+            if let Some(answer) = limit_popup(ctx, "ahn-cloud", &cloud_popup(q)) {
+                let q = self.ahn.question.take().unwrap();
+                self.answer_cloud(q, answer);
+            }
+        } else if let Some((job, limit)) = &self.raster.question {
+            if let Some(answer) = limit_popup(ctx, "wms-image", &raster_popup(&job.request, limit)) {
+                let (job, limit) = self.raster.question.take().unwrap();
+                self.answer_raster(job, &limit, answer);
+            }
+        }
     }
 
     // ── NLCS-controle ───────────────────────────────────────────────────────
@@ -3650,12 +4150,17 @@ fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
 
 impl App {
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
+        let asked = (self.raster.question.is_some(), self.ahn.question.is_some());
         let now = bridge::site().map(|site| raster_request(&self.raster, &site));
-        let large_ok = self.raster.large_ok.take();
-        self.raster.large_ok = keep_confirmed(large_ok, now.as_ref());
+        self.raster_polled(now.as_ref());
+        let question = self.raster.question.take();
+        self.raster.question = question.filter(|(job, _)| keep_confirmed(Some(job.request.clone()), now.as_ref()).is_some());
         let cloud_now = bridge::site().map(|site| cloud_request(&site, &hoogte::settings().cloud));
-        let all_points_ok = self.ahn.all_points_ok.take();
-        self.ahn.all_points_ok = keep_confirmed(all_points_ok, cloud_now.as_ref());
+        let question = self.ahn.question.take();
+        self.ahn.question = keep_question(question, cloud_now.as_ref());
+        if (asked.0 && self.raster.question.is_none()) || (asked.1 && self.ahn.question.is_none()) {
+            self.err(tr("De vraag over de import is vervallen: de projectlocatie of de instellingen zijn gewijzigd. Start de import opnieuw.", "The question about the import has lapsed: the project location or the settings changed. Start the import again."));
+        }
         egui::Panel::left("nav").exact_size(196.0).resizable(false).show(ui, |ui| {
             ui.add_space(8.0);
             let civil = super::product() == Product::Civiel;
@@ -3792,6 +4297,71 @@ impl App {
                 }
             });
         });
+        self.limit_questions(ui.ctx());
+    }
+}
+
+#[cfg(test)]
+mod limit_popup_tests {
+    use super::*;
+
+    fn popup() -> LimitPopup {
+        LimitPopup { title: "Vraag", text: "Te groot.".into(), coarser: "Grover.".into(), all_label: "Alles", all: "Alles.".into() }
+    }
+
+    fn frame(ctx: &egui::Context, events: Vec<egui::Event>) -> Option<LimitAnswer> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1024.0, 768.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = None;
+        ctx.run_ui(input, |ui| out = limit_popup(ui.ctx(), "test", &popup())).drop_without_applying_deltas();
+        out
+    }
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }
+    }
+
+    /// The popup's buttons, top to bottom: coarser, all, cancel.
+    fn buttons(ctx: &egui::Context) -> Vec<egui::Pos2> {
+        let layer = egui::Id::new(("open-infra-limit", "test"));
+        let mut w: Vec<_> = ctx.viewport(|vp| vp.prev_pass.widgets.layers().filter(|(l, _)| l.id == layer).flat_map(|(_, w)| w.to_vec()).collect());
+        w.retain(|w| w.sense.is_focusable());
+        w.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        w.iter().map(|w| w.rect.center()).collect()
+    }
+
+    fn click(ctx: &egui::Context, pos: egui::Pos2) -> Option<LimitAnswer> {
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame(ctx, vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(ctx, vec![button(false)])
+    }
+
+    #[test]
+    fn the_popup_waits_and_answers_each_way() {
+        let ctx = egui::Context::default();
+        assert_eq!(frame(&ctx, vec![]), None);
+        assert_eq!(frame(&ctx, vec![]), None, "no answer without input");
+        let at = buttons(&ctx);
+        assert_eq!(at.len(), 3, "coarser, all, cancel");
+        assert_eq!(click(&ctx, at[0]), Some(LimitAnswer::Coarser));
+        assert_eq!(click(&ctx, at[1]), Some(LimitAnswer::All));
+        assert_eq!(click(&ctx, at[2]), Some(LimitAnswer::Cancel));
+        // With no button focused, Enter takes the default and Escape cancels.
+        for (k, answer) in [(egui::Key::Enter, LimitAnswer::Coarser), (egui::Key::Escape, LimitAnswer::Cancel)] {
+            let ctx = egui::Context::default();
+            assert_eq!(frame(&ctx, vec![]), None);
+            assert_eq!(frame(&ctx, vec![key(k)]), Some(answer), "{k:?}");
+        }
+        // The Enter that opens the popup (on the import button) does not
+        // answer it as well, also not after an earlier popup lapsed.
+        let ctx = egui::Context::default();
+        assert_eq!(frame(&ctx, vec![key(egui::Key::Enter)]), None);
+        assert_eq!(frame(&ctx, vec![key(egui::Key::Enter)]), Some(LimitAnswer::Coarser));
+        ctx.run_ui(egui::RawInput::default(), |_| {}).drop_without_applying_deltas();
+        assert_eq!(frame(&ctx, vec![key(egui::Key::Enter)]), None);
     }
 }
 

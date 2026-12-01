@@ -48,7 +48,7 @@ pub struct Options {
 }
 
 /// Points of a polyline with bulges, the arcs in steps of at most 5°.
-fn bulged(pts: &[([f64; 3], f64)], closed: bool) -> Vec<P3> {
+pub(crate) fn bulged(pts: &[([f64; 3], f64)], closed: bool) -> Vec<P3> {
     let n = pts.len();
     let mut out = Vec::new();
     if n == 0 {
@@ -84,7 +84,7 @@ fn bulged(pts: &[([f64; 3], f64)], closed: bool) -> Vec<P3> {
     out
 }
 
-fn arc_points(c: P3, r: f64, start: f64, end: f64) -> Vec<P3> {
+pub(crate) fn arc_points(c: P3, r: f64, start: f64, end: f64) -> Vec<P3> {
     let mut sweep = end - start;
     if sweep <= 0.0 {
         sweep += 2.0 * PI;
@@ -96,7 +96,7 @@ fn arc_points(c: P3, r: f64, start: f64, end: f64) -> Vec<P3> {
     }).collect()
 }
 
-fn hatch_rings(h: &ocs_plugin_api::host::codec::entities::Hatch) -> Vec<Vec<P3>> {
+pub(crate) fn hatch_rings(h: &ocs_plugin_api::host::codec::entities::Hatch) -> Vec<Vec<P3>> {
     let z = h.elevation;
     let mut rings: Vec<(Vec<P3>, bool)> = Vec::new();
     for path in &h.paths {

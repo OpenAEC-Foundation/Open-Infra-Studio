@@ -33,7 +33,7 @@ pub fn is_delivery(path: &std::path::Path) -> bool {
 }
 
 /// A layer spec for an NLCS++ layer: the NLCS colour of its theme when known.
-fn spec(name: &str) -> LayerSpec {
+pub(crate) fn spec(name: &str) -> LayerSpec {
     let parts = layer::parse(name).map(|l| l.parts).unwrap_or_default();
     let obj = (parts.len() >= 2).then(|| crate::nlcs::object_by_name("KL", &format!("{}_{}", parts[0], parts[1]))).flatten();
     let (color, rgb) = obj.map(|o| {
