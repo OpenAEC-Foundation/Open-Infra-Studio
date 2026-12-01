@@ -1472,6 +1472,19 @@ mod tests {
         assert!(legend.note.is_none(), "{:?}", legend.note);
     }
 
+    /// A reopened large drawing with a bundled cable layer whose object
+    /// the catalogue writes in small letters (`ET_MS_10 kV`): the legend
+    /// still finds its NLCS pen under the capitalised name.
+    #[test]
+    fn a_large_drawing_keeps_a_cable_layer_in_small_letters() {
+        let cable = drawn("KL", "ET_MS_10 kV", Element::G);
+        let mut entities: Vec<(&str, [f64; 4])> = vec![("B-XX-KL-ET_MS_10 kV-G", [1050.0, 2050.0, 1051.0, 2051.0])];
+        entities.extend(std::iter::repeat_n(("0", [1010.0, 2010.0, 1020.0, 2020.0]), 2500));
+        let (legend, _) = in_drawing(9_190, drawing(&entities), || legend_layers(WINDOW, None));
+        assert_eq!(names(&legend), vec!["B-XX-KL-ET_MS_10 KV-G".to_string()]);
+        assert_eq!(legend.layers[0].color, Color::Index(cable.color));
+    }
+
     /// The drawing cannot be read: the legend shows the layers drawn in
     /// this session, as before, and the command says so. Without session
     /// layers the legend is empty, and the command says that too.
