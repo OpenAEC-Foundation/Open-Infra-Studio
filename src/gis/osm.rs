@@ -136,6 +136,19 @@ impl Failure {
         Some((base << (tries.max(1) - 1)).max(asked))
     }
 
+    /// Seconds every other name for the same machine has to stay away after
+    /// this failure, the `tries`-th on its server: a rate limit (429) is per
+    /// client and machine; an explicit `Retry-After` on a 503 is that machine
+    /// asking for a pause. Overload without one leaves the other names free,
+    /// as they may well lead to a machine that is not overloaded.
+    fn shared_wait(&self, tries: usize) -> Option<u64> {
+        match self {
+            Failure::Status { code: 429, .. } => self.wait(tries),
+            Failure::Status { code: 503, retry_after: Some(s) } => Some(*s),
+            _ => None,
+        }
+    }
+
     /// [`Failure::wait`], or `None` when that is longer than [`MAX_WAIT_S`].
     fn backoff(&self, tries: usize) -> Option<u64> {
         self.wait(tries).filter(|s| *s <= MAX_WAIT_S)
@@ -180,7 +193,8 @@ impl Failure {
 /// Whether two server URLs can end up on the same machine: the same host, or
 /// a name and a name under it (`overpass-api.de` is round robin over
 /// `z.overpass-api.de` and `lz4.overpass-api.de`). A rate limit is per client
-/// and per machine, so it holds for every such name.
+/// and per machine, so it holds for every such name, and so does a pause a
+/// machine asks for (see [`Failure::shared_wait`]).
 fn may_share_backend(a: &str, b: &str) -> bool {
     let (a, b) = (host(a), host(b));
     a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"))
@@ -198,14 +212,13 @@ impl<'a> Attempts<'a> {
         Attempts { servers, failed: vec![Vec::new(); servers.len()] }
     }
 
-    /// The moment until which a 429 on another name for the same machine
-    /// keeps us away from server `i`.
-    fn rate_limited_until(&self, i: usize) -> Duration {
+    /// The moment until which a rate limit or a requested pause on another
+    /// name for the same machine keeps us away from server `i`.
+    fn paused_until(&self, i: usize) -> Duration {
         (0..self.servers.len())
             .filter(|&j| j != i && may_share_backend(self.servers[i], self.servers[j]))
             .flat_map(|j| self.failed[j].iter().enumerate())
-            .filter(|(_, (f, _))| matches!(f, Failure::Status { code: 429, .. }))
-            .map(|(k, (f, at))| at.saturating_add(Duration::from_secs(f.wait(k + 1).unwrap_or(0))))
+            .filter_map(|(k, (f, at))| Some(at.saturating_add(Duration::from_secs(f.shared_wait(k + 1)?))))
             .max()
             .unwrap_or(Duration::ZERO)
     }
@@ -214,8 +227,9 @@ impl<'a> Attempts<'a> {
     /// `now`: every server once, in order, then whichever retryable server is
     /// ready first, until each has had [`MAX_TRIES`]. Of the servers ready
     /// now, one not yet tried goes before a retry. No server is ready while
-    /// another name for its machine is rate limited, and nothing starts after
-    /// [`DEADLINE`]: call this again after waiting, right before sending.
+    /// another name for its machine is rate limited or asked for a pause,
+    /// and nothing starts after [`DEADLINE`]: call this again after waiting,
+    /// right before sending.
     fn next(&self, now: Duration) -> Option<(usize, Duration)> {
         if now > DEADLINE {
             return None;
@@ -229,7 +243,7 @@ impl<'a> Attempts<'a> {
                     Some(_) if f.len() >= MAX_TRIES => return None,
                     Some((last, at)) => at.saturating_add(Duration::from_secs(last.backoff(f.len())?)),
                 };
-                Some((own.max(self.rate_limited_until(i)), i))
+                Some((own.max(self.paused_until(i)), i))
             })
             .filter(|(ready, _)| *ready <= DEADLINE)
             .min_by_key(|&(ready, i)| (ready.max(now), !self.failed[i].is_empty(), i))
@@ -250,12 +264,12 @@ impl<'a> Attempts<'a> {
             .enumerate()
             .map(|(i, (url, f))| {
                 let reasons: Vec<String> = if f.is_empty() {
-                    // A first attempt only waits for a rate limit set through
+                    // A first attempt only waits for a pause asked through
                     // another name; past the deadline nothing starts at all.
-                    let limited = self.rate_limited_until(i) > DEADLINE;
+                    let limited = self.paused_until(i) > DEADLINE;
                     vec![match (limited, lang) {
-                        (true, Lang::Nl) => "niet geprobeerd: te veel verzoeken via een andere naam voor deze server".into(),
-                        (true, Lang::En) => "not tried: too many requests via another name for this server".into(),
+                        (true, Lang::Nl) => "niet geprobeerd: deze server vroeg via een andere naam om een pauze".into(),
+                        (true, Lang::En) => "not tried: this server asked for a pause via another name".into(),
                         (false, Lang::Nl) => format!("niet geprobeerd: tijdslimiet van {DEADLINE_S} s bereikt"),
                         (false, Lang::En) => format!("not tried: time limit of {DEADLINE_S} s reached"),
                     }]
@@ -358,8 +372,8 @@ pub fn fetch(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> Resul
             progress(match (attempts.failed[i].last(), lang) {
                 (Some((f, _)), Lang::Nl) => format!("{h}: {}; opnieuw over {wait_s} s…", f.describe(lang)),
                 (Some((f, _)), Lang::En) => format!("{h}: {}; retrying in {wait_s} s…", f.describe(lang)),
-                (None, Lang::Nl) => format!("{h}: te veel verzoeken via een andere naam voor deze server; proberen over {wait_s} s…"),
-                (None, Lang::En) => format!("{h}: too many requests via another name for this server; trying in {wait_s} s…"),
+                (None, Lang::Nl) => format!("{h}: deze server vroeg via een andere naam om een pauze; proberen over {wait_s} s…"),
+                (None, Lang::En) => format!("{h}: this server asked for a pause via another name; trying in {wait_s} s…"),
             });
             std::thread::sleep(wait);
             // Choose again: time has passed, and the deadline may be too.
@@ -494,6 +508,31 @@ mod tests {
     }
 
     #[test]
+    fn an_explicit_pause_on_503_holds_for_every_name_of_the_same_machine() {
+        // The main name answers 503 with Retry-After: 60 at t=1. Either
+        // direct name may be the machine that asked, so both wait until 61
+        // and the mirror goes first.
+        let mut a = Attempts::new(SERVERS);
+        a.record(0, Failure::Status { code: 503, retry_after: Some(60) }, s(1));
+        assert_eq!(a.next(s(1)), Some((3, s(0))));
+        a.record(3, Failure::Dns, s(2));
+        assert_eq!(a.next(s(2)), Some((1, s(59))));
+        // A direct name asks for the pause: the main name may lead there and
+        // waits too; the other direct name is a different machine.
+        let mut b = Attempts::new(SERVERS);
+        b.record(1, Failure::Status { code: 503, retry_after: Some(60) }, s(0));
+        assert_eq!(b.paused_until(0), s(60));
+        assert_eq!(b.paused_until(2), s(0));
+        // Overload without an explicit pause: the direct names go at once,
+        // as round robin may have sent us to the busy machine.
+        for overload in [status(502), status(503), status(504), Failure::Status { code: 502, retry_after: Some(60) }] {
+            let mut c = Attempts::new(SERVERS);
+            c.record(0, overload, s(1));
+            assert_eq!(c.next(s(1)), Some((1, s(0))));
+        }
+    }
+
+    #[test]
     fn a_huge_retry_after_keeps_the_other_names_away_without_overflow() {
         let mut a = Attempts::new(SERVERS);
         a.record(0, Failure::Status { code: 429, retry_after: Some(u64::MAX) }, s(1));
@@ -587,11 +626,11 @@ mod tests {
             a.report(Lang::En),
             "OpenStreetMap (Overpass): no server returned usable data — please try again later. \
              overpass-api.de: HTTP 429 (too many requests), retry after 600 s; \
-             z.overpass-api.de: not tried: too many requests via another name for this server; \
-             lz4.overpass-api.de: not tried: too many requests via another name for this server; \
+             z.overpass-api.de: not tried: this server asked for a pause via another name; \
+             lz4.overpass-api.de: not tried: this server asked for a pause via another name; \
              maps.mail.ru: unknown host name (DNS)."
         );
-        assert!(a.report(Lang::Nl).contains("z.overpass-api.de: niet geprobeerd: te veel verzoeken via een andere naam voor deze server;"));
+        assert!(a.report(Lang::Nl).contains("z.overpass-api.de: niet geprobeerd: deze server vroeg via een andere naam om een pauze;"));
         // Time ran out before an independent server got its turn.
         let mut b = independent(2);
         b.record(0, Failure::Timeout, DEADLINE + s(1));
