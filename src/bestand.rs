@@ -117,12 +117,16 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
                 layer
             }
             None => {
-                let name = match (renamed.get(&old), value.as_deref()) {
-                    (Some(name), _) => name.clone(),
-                    (None, Some(v)) => emit::layer_name(typed, v),
-                    (None, None) => typed.to_string(),
+                let layer = match (renamed.get(&old), value.as_deref()) {
+                    // Chosen already, the layer from before #143 included
+                    // ([`bridge::value_layers`]). Not again: for a value
+                    // without a space (`dicht_asfalt`) that layer has the
+                    // name without spaces, so a layer another value drew
+                    // there would pass for it.
+                    (Some(layer), _) => layer.clone(),
+                    (None, Some(v)) => bridge::import_layer(&emit::layer_name(typed, v), &old),
+                    (None, None) => bridge::import_layer(typed, &old),
                 };
-                let layer = bridge::import_layer(&name, &old);
                 chosen.push((old, layer.clone()));
                 layer
             }
