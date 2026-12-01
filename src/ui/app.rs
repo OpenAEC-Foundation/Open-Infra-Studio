@@ -2040,7 +2040,7 @@ impl App {
                 ui.add(egui::DragValue::new(&mut self.osm.text_m).speed(0.1).range(0.1..=50.0).prefix(tr("hoogte ", "height ")).suffix(" m"));
             });
             ui.checkbox(&mut self.osm.clip, tr("Bijsnijden op het importgebied", "Clip to the import area"));
-            ui.label(RichText::new(tr("Data © OpenStreetMap-bijdragers (ODbL). Gebouwen, wegen, spoor, water, kunstwerken, landgebruik en huisnummers via OpenFreeMap (OpenFreeMap © OpenMapTiles Data from OpenStreetMap, hooguit ongeveer een week oud, op enkele decimeters nauwkeurig); kabels, leidingen en terreingrenzen via de Overpass API, waarvan de publieke servers soms druk zijn.", "Data © OpenStreetMap contributors (ODbL). Buildings, roads, rail, water, structures, land use and house numbers via OpenFreeMap (OpenFreeMap © OpenMapTiles Data from OpenStreetMap, up to about a week old, accurate to a few decimetres); cables, pipelines and boundaries via the Overpass API, whose public servers can be busy.")).small().weak());
+            ui.label(RichText::new(tr("Data © OpenStreetMap-bijdragers (ODbL). Gebouwen, wegen, spoor, water, kunstwerken en huisnummers via OpenFreeMap (OpenFreeMap © OpenMapTiles Data from OpenStreetMap, hooguit ongeveer een week oud, op enkele decimeters nauwkeurig); landgebruik, kabels, leidingen en terreingrenzen via de Overpass API, waarvan de publieke servers soms druk zijn.", "Data © OpenStreetMap contributors (ODbL). Buildings, roads, rail, water, structures and house numbers via OpenFreeMap (OpenFreeMap © OpenMapTiles Data from OpenStreetMap, up to about a week old, accurate to a few decimetres); land use, cables, pipelines and boundaries via the Overpass API, whose public servers can be busy.")).small().weak());
         });
 
     }

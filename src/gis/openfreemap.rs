@@ -1,20 +1,21 @@
 //! OpenStreetMap themes from OpenFreeMap's vector tiles (OpenMapTiles schema,
 //! z14): served from a CDN, so no query queue like Overpass's.
 //!
-//! The tiles covering the site are decoded and every feature is clipped to its
-//! own tile (tiles overlap by a buffer). Pieces of one object that a tile
-//! border cut apart are joined again: lines by feature id where their ends
-//! meet on the border; rings where they share a stretch of the border.
-//! Buildings carry no OSM id per building (the schema groups them per tile),
-//! so they are joined by geometry alone. A ring that crosses the same border
-//! twice (a U shape) keeps a seam there.
+//! The tiles covering the site are decoded. Tiles overlap by a buffer: an
+//! area that a tile holds whole, buffer included, is taken as it is (once,
+//! when several tiles hold it). Every other feature is clipped to its own
+//! tile and the pieces are joined again: lines by feature id where their ends
+//! meet on the border; areas by dissolving the border edges the pieces share,
+//! holes staying with their exterior. Buildings carry no OSM id per building
+//! (the schema groups them per tile), so they are joined by geometry alone.
 //!
 //! The fetched tiles cut off whatever reaches beyond them. That is harmless
 //! when the import is clipped to the site, which lies inside them. Otherwise
 //! one more ring of tiles is fetched, and a theme with a feature that still
 //! reaches the edge is reported as not whole (Overpass returns whole ways).
 //! The same holds for a water area whose name label may lie beyond the
-//! fetched tiles.
+//! fetched tiles, and for an area left with a seam inside the tiles that the
+//! join could not close.
 //!
 //! Precision: z14 tiles have 4096 units per tile, 0.6 m × cos(latitude) per
 //! unit (0.37 m in the Netherlands). Against Overpass (3362 buildings south
@@ -39,17 +40,16 @@ const WORKERS: usize = 4;
 const EPS: f64 = 2.0;
 
 /// Themes (ids of `osm::THEMES`) the tiles provide. Cables and pipelines,
-/// fences and retaining walls are not in the OpenMapTiles schema.
+/// fences and retaining walls are not in the OpenMapTiles schema. Land use
+/// is, but only for a fixed list of classes: `landuse=landfill` and every
+/// other value outside it would silently go missing, while Overpass returns
+/// every `landuse` area.
 pub fn covers(theme_id: &str) -> bool {
-    matches!(theme_id, "gebouwen" | "wegen" | "spoor" | "water" | "kunstwerken" | "landgebruik" | "huisnummers")
+    matches!(theme_id, "gebouwen" | "wegen" | "spoor" | "water" | "kunstwerken" | "huisnummers")
 }
 
 const RAIL: &[&str] = &["rail", "tram", "light_rail", "subway", "narrow_gauge", "monorail"];
 const ROADS: &[&str] = &["motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service", "track", "path", "raceway", "busway", "bus_guideway"];
-/// Classes of the `landuse` layer that come from `landuse=*`.
-const LANDUSE: &[&str] = &["residential", "commercial", "industrial", "retail", "railway", "cemetery", "military", "quarry", "garages", "religious", "grass", "farmyard", "construction", "brownfield", "greenfield"];
-/// Subclasses of the `landcover` layer that come from `landuse=*`.
-const LANDCOVER: &[&str] = &["farmland", "farm", "orchard", "vineyard", "allotments", "meadow", "grass", "forest", "village_green", "recreation_ground", "plant_nursery", "greenhouse_horticulture", "flowerbed", "salt_pond"];
 
 fn s<'a>(p: &'a Map<String, Value>, k: &str) -> &'a str {
     p.get(k).and_then(Value::as_str).unwrap_or("")
@@ -80,8 +80,6 @@ fn themes_of(layer: &str, p: &Map<String, Value>, polygon: bool) -> Vec<&'static
             }
         }
         "water" if matches!(class, "lake" | "river" | "pond" | "dock") => t.push("water"),
-        "landuse" if LANDUSE.contains(&class) => t.push("landgebruik"),
-        "landcover" if LANDCOVER.contains(&sub) => t.push("landgebruik"),
         "housenumber" => t.push("huisnummers"),
         _ => {}
     }
@@ -108,8 +106,16 @@ struct Piece {
     key: String,
     props: Map<String, Value>,
     pts: Vec<P>,
+    /// The holes of an area (`pts` is its exterior, positive).
+    holes: Vec<Vec<P>>,
     /// A water area, named by its `water_name` label: the feature id.
     water: Option<Option<u64>>,
+    /// An area its tile holds whole: no border of the tile's buffer cut it.
+    whole: bool,
+    /// The polygon of the tile feature a cut ring came from (a number per
+    /// polygon), and the tile it was clipped to.
+    poly: usize,
+    rect: [f64; 4],
 }
 
 /// A `water_name` label: the id of its water area (the same feature id in
@@ -230,7 +236,7 @@ fn by_name<'a>(line: &[mvt::Pt], names: &'a HashMap<(mvt::Pt, mvt::Pt), String>)
 }
 
 /// The pieces of one tile, clipped to the tile itself.
-fn tile_pieces(tile: (i64, i64), layers: &[mvt::Layer], wanted: &[&str], water_names: &mut Vec<WaterName>) -> Vec<Piece> {
+fn tile_pieces(tile: (i64, i64), layers: &[mvt::Layer], wanted: &[&str], water_names: &mut Vec<WaterName>, polys: &mut usize) -> Vec<Piece> {
     let names = street_names(layers);
     let mut out = Vec::new();
     for layer in layers {
@@ -272,7 +278,7 @@ fn tile_pieces(tile: (i64, i64), layers: &[mvt::Layer], wanted: &[&str], water_n
             let water = (layer.name == "water" && polygon).then_some(f.id);
             let base = |kind: Kind, props: Map<String, Value>, id: Option<u64>| {
                 let key = format!("{}|{}|{:?}|{}", layer.name, id.map(|i| i.to_string()).unwrap_or_default(), themes, Value::Object(props.clone()));
-                Piece { themes: themes.clone(), kind, key, props, pts: Vec::new(), water }
+                Piece { themes: themes.clone(), kind, key, props, pts: Vec::new(), holes: Vec::new(), water, whole: false, poly: 0, rect }
             };
             match &f.geometry {
                 Geometry::Points(ps) => {
@@ -300,15 +306,36 @@ fn tile_pieces(tile: (i64, i64), layers: &[mvt::Layer], wanted: &[&str], water_n
                         }
                     }
                 }
-                Geometry::Polygons(polys) => {
+                Geometry::Polygons(ps) => {
                     // Pieces of one lake share its id; buildings have none of their own.
                     let template = base(Kind::Ring, props, water.flatten());
-                    for ring in polys.iter().flatten() {
-                        let pts: Vec<P> = ring.iter().map(g).collect();
-                        let mut r = if pts.iter().all(|p| vector::inside(*p, rect)) { pts } else { vector::clip_ring(&pts, rect) };
-                        dedupe(&mut r, true);
-                        if r.len() >= 3 && area2(&r).abs() > 1e-6 {
-                            out.push(Piece { pts: r, ..template.clone() });
+                    for poly in ps {
+                        let rings: Vec<Vec<P>> = poly.iter().map(|r| r.iter().map(g).collect()).collect();
+                        let Some(exterior) = rings.first() else { continue };
+                        let mut own = vector::clip_ring(exterior, rect);
+                        dedupe(&mut own, true);
+                        if own.len() < 3 || area2(&own).abs() <= 1e-6 {
+                            // In the buffer only: it belongs to another tile.
+                            continue;
+                        }
+                        if !poly.iter().any(|r| buffer_cut(r, layer.extent)) {
+                            // Whole, also where it reaches into the buffer:
+                            // no need to cut it at the tile border and join it again.
+                            let mut rings = rings;
+                            for r in &mut rings {
+                                dedupe(r, true);
+                            }
+                            let pts = rings.remove(0);
+                            out.push(Piece { pts, holes: rings, whole: true, ..template.clone() });
+                            continue;
+                        }
+                        *polys += 1;
+                        for r in &rings {
+                            let mut r = if r.iter().all(|p| vector::inside(*p, rect)) { r.clone() } else { vector::clip_ring(r, rect) };
+                            dedupe(&mut r, true);
+                            if r.len() >= 3 && area2(&r).abs() > 1e-6 {
+                                out.push(Piece { pts: r, poly: *polys, ..template.clone() });
+                            }
                         }
                     }
                 }
@@ -316,6 +343,17 @@ fn tile_pieces(tile: (i64, i64), layers: &[mvt::Layer], wanted: &[&str], water_n
         }
     }
     out
+}
+
+/// Whether the edge of a tile's buffer cut a ring (tile units): a cut leaves
+/// an edge along it, outside the tile. An edge on the tile border itself
+/// counts as well, so a tile without a buffer is never taken as whole.
+fn buffer_cut(r: &[mvt::Pt], extent: i64) -> bool {
+    let out = |v: i64| v <= 0 || v >= extent;
+    (0..r.len()).any(|i| {
+        let (a, b) = (r[i], r[(i + 1) % r.len()]);
+        (a[0] == b[0] && a[1] != b[1] && out(a[0])) || (a[1] == b[1] && a[0] != b[0] && out(a[1]))
+    })
 }
 
 fn area2(r: &[P]) -> f64 {
@@ -344,34 +382,6 @@ fn seam(r: &[P], i: usize, extent: f64) -> Option<Seam> {
     }
 }
 
-/// Two seam edges on the same border, in opposite directions, sharing more
-/// than a point: the two rings lie on either side and belong together.
-fn meet(a: Seam, b: Seam) -> bool {
-    let overlap = a.2.min(a.3).max(b.2.min(b.3)) < a.2.max(a.3).min(b.2.max(b.3)) - 0.5;
-    a.0 == b.0 && a.1 == b.1 && (a.3 - a.2).signum() != (b.3 - b.2).signum() && overlap
-}
-
-/// Join two rings across their shared seam edges `ea` and `eb`: each ring
-/// without that edge, connected along the border. This is their union also
-/// when the edges overlap only partly.
-fn stitch(a: &[P], ea: usize, b: &[P], eb: usize) -> Vec<P> {
-    let (n, m) = (a.len(), b.len());
-    let mut out: Vec<P> = (1..=n).map(|k| a[(ea + k) % n]).collect();
-    let near = |p: P, q: P| (p[0] - q[0]).abs() <= EPS && (p[1] - q[1]).abs() <= EPS;
-    let tail = a[ea];
-    let head = a[(ea + 1) % n];
-    for k in 1..=m {
-        let p = b[(eb + k) % m];
-        // Snap the ends that meet at the border onto ring a's points.
-        if (k == 1 && near(p, tail)) || (k == m && near(p, head)) {
-            continue;
-        }
-        out.push(p);
-    }
-    dedupe(&mut out, true);
-    out
-}
-
 /// Drop the points a clip left on a tile border where the outline runs
 /// straight through them.
 fn drop_seam_points(r: &mut Vec<P>, extent: f64) {
@@ -390,33 +400,205 @@ fn drop_seam_points(r: &mut Vec<P>, extent: f64) {
     }
 }
 
-fn join_rings(all: &mut Vec<Piece>, extent: f64) {
-    // Only rings touching a tile border take part.
-    let (mut rings, rest): (Vec<Piece>, Vec<Piece>) = std::mem::take(all).into_iter().partition(|r| (0..r.pts.len()).any(|k| seam(&r.pts, k, extent).is_some()));
-    *all = rest;
-    loop {
-        let mut index: HashMap<(bool, u64), Vec<(usize, usize, Seam)>> = HashMap::new();
-        for (i, r) in rings.iter().enumerate() {
-            for k in 0..r.pts.len() {
-                if let Some(s) = seam(&r.pts, k, extent) {
-                    index.entry((s.0, s.1.to_bits())).or_default().push((i, k, s));
+/// Dissolve the rings of one key along the tile borders: border edges in
+/// opposite directions cancel where they overlap, and the edges left are
+/// traced into rings again. This joins any number of pieces, also those of
+/// an outline that crosses one border several times (a U shape, whose clip
+/// in one tile is a single ring with a bridge along the border), and keeps
+/// holes apart from their exterior. Edges that do not lie on a border never
+/// cancel: two buildings sharing a wall stay two.
+fn dissolve(rings: &[Vec<P>], extent: f64) -> Vec<Vec<P>> {
+    type K = (u64, u64);
+    let key = |p: P| (p[0].to_bits(), p[1].to_bits());
+    // Positions along each border line, clustered: two tiles compute the
+    // same crossing a little apart. A cluster is (from, to, its position).
+    let mut along: HashMap<(bool, u64), Vec<f64>> = HashMap::new();
+    for p in rings.iter().flatten() {
+        if on_border(p[0], extent) {
+            along.entry((true, p[0].to_bits())).or_default().push(p[1]);
+        }
+        if on_border(p[1], extent) {
+            along.entry((false, p[1].to_bits())).or_default().push(p[0]);
+        }
+    }
+    let stops: HashMap<(bool, u64), Vec<(f64, f64, f64)>> = along
+        .into_iter()
+        .map(|(line, mut vs)| {
+            vs.sort_by(f64::total_cmp);
+            let mut groups: Vec<Vec<f64>> = Vec::new();
+            for v in vs {
+                match groups.last_mut() {
+                    Some(g) if v - g[g.len() - 1] <= EPS => g.push(v),
+                    _ => groups.push(vec![v]),
                 }
             }
+            // A tile corner stays where it is.
+            let clusters = groups.into_iter().map(|g| (g[0], g[g.len() - 1], g.iter().copied().find(|v| on_border(*v, extent)).unwrap_or(g[0]))).collect();
+            (line, clusters)
+        })
+        .collect();
+    let at = |line: (bool, u64), v: f64| stops.get(&line).and_then(|cs| cs.iter().find(|c| v >= c.0 && v <= c.1)).map_or(v, |c| c.2);
+    let snap = |p: P| match (on_border(p[0], extent), on_border(p[1], extent)) {
+        (true, false) => [p[0], at((true, p[0].to_bits()), p[1])],
+        (false, true) => [at((false, p[1].to_bits()), p[0]), p[1]],
+        _ => p,
+    };
+    // Every edge; border edges split at every position on their line, so
+    // that overlapping ones consist of the same pieces.
+    let mut edges: Vec<(P, P, bool)> = Vec::new();
+    for r in rings {
+        let mut r: Vec<P> = r.iter().map(|p| snap(*p)).collect();
+        dedupe(&mut r, true);
+        for i in 0..r.len() {
+            let (a, b) = (r[i], r[(i + 1) % r.len()]);
+            let Some(s) = seam(&[a, b], 0, extent) else {
+                edges.push((a, b, false));
+                continue;
+            };
+            let (lo, hi) = (s.2.min(s.3), s.2.max(s.3));
+            let mut cuts: Vec<f64> = stops.get(&(s.0, s.1.to_bits())).into_iter().flatten().map(|c| c.2).filter(|v| *v > lo && *v < hi).collect();
+            cuts.sort_by(f64::total_cmp);
+            if s.3 < s.2 {
+                cuts.reverse();
+            }
+            let mut prev = a;
+            for v in cuts {
+                let p = if s.0 { [s.1, v] } else { [v, s.1] };
+                edges.push((prev, p, true));
+                prev = p;
+            }
+            edges.push((prev, b, true));
         }
-        let found = index.values().find_map(|edges| {
-            edges.iter().enumerate().find_map(|(x, &(i, ei, si))| {
-                edges[x + 1..].iter().find(|&&(j, _, sj)| {
-                    j != i && rings[i].key == rings[j].key && (area2(&rings[i].pts) > 0.0) == (area2(&rings[j].pts) > 0.0) && meet(si, sj)
-                }).map(|&(j, ej, _)| (i, ei, j, ej))
-            })
-        });
-        let Some((i, ei, j, ej)) = found else { break };
-        let mut joined = stitch(&rings[i].pts, ei, &rings[j].pts, ej);
-        drop_seam_points(&mut joined, extent);
-        rings[i].pts = joined;
-        rings.swap_remove(j);
     }
-    all.append(&mut rings);
+    let mut used = vec![false; edges.len()];
+    let mut open: HashMap<(K, K), Vec<usize>> = HashMap::new();
+    for i in 0..edges.len() {
+        let (a, b, on_seam) = edges[i];
+        if !on_seam {
+            continue;
+        }
+        if let Some(j) = open.get_mut(&(key(b), key(a))).and_then(Vec::pop) {
+            used[i] = true;
+            used[j] = true;
+        } else {
+            open.entry((key(a), key(b))).or_default().push(i);
+        }
+    }
+    let mut from: HashMap<K, Vec<usize>> = HashMap::new();
+    for i in (0..edges.len()).filter(|i| !used[*i]) {
+        from.entry(key(edges[i].0)).or_default().push(i);
+    }
+    // Where several edges leave one point, take the sharpest turn towards
+    // the inside (left of an exterior, which is positive): rings that touch
+    // there stay apart. Turning back comes last.
+    let turn = |d: P, j: usize| {
+        let (a, b, _) = edges[j];
+        let e = [b[0] - a[0], b[1] - a[1]];
+        let t = (d[0] * e[1] - d[1] * e[0]).atan2(d[0] * e[0] + d[1] * e[1]);
+        if t > std::f64::consts::PI - 1e-9 { -std::f64::consts::PI } else { t }
+    };
+    let mut out = Vec::new();
+    for s in 0..edges.len() {
+        if used[s] {
+            continue;
+        }
+        let start = key(edges[s].0);
+        let mut ring = Vec::new();
+        let mut cur = s;
+        loop {
+            used[cur] = true;
+            let (a, b, _) = edges[cur];
+            ring.push(a);
+            if key(b) == start {
+                break;
+            }
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let next = from.get(&key(b)).into_iter().flatten().copied().filter(|j| !used[*j]).max_by(|i, j| turn(d, *i).total_cmp(&turn(d, *j)));
+            let Some(n) = next else { break };
+            cur = n;
+        }
+        dedupe(&mut ring, true);
+        drop_seam_points(&mut ring, extent);
+        if ring.len() >= 3 && area2(&ring).abs() > 1e-6 {
+            out.push(ring);
+        }
+    }
+    out
+}
+
+/// Two outlines the same up to the rounding of their crossings with a tile
+/// border: every point of each lies near a point of the other.
+fn same_outline(a: &[P], b: &[P]) -> bool {
+    let near = |p: &P, q: &P| (p[0] - q[0]).abs() <= EPS && (p[1] - q[1]).abs() <= EPS;
+    !a.is_empty() && !b.is_empty() && a.iter().all(|p| b.iter().any(|q| near(p, q))) && b.iter().all(|q| a.iter().any(|p| near(p, q)))
+}
+
+fn bounds(r: &[P]) -> [f64; 4] {
+    r.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
+}
+
+/// The areas, whole and with their holes: from the copies a tile holds whole
+/// in its buffer where there is one, otherwise from the pieces of every tile
+/// joined along the borders.
+fn areas(rings: Vec<Piece>, extent: f64) -> Vec<Piece> {
+    let (complete, cut): (Vec<Piece>, Vec<Piece>) = rings.into_iter().partition(|r| r.whole);
+    // An area that crosses a tile border may be whole in both tiles.
+    let mut whole: Vec<Piece> = Vec::new();
+    for w in complete {
+        let crosses = !w.pts.iter().all(|p| vector::inside(*p, w.rect));
+        let twin = crosses && whole.iter().any(|v| v.key == w.key && !v.pts.iter().all(|p| vector::inside(*p, v.rect)) && same_outline(&v.pts, &w.pts));
+        if !twin {
+            whole.push(w);
+        }
+    }
+    // The pieces of an area that another tile holds whole are left out: the
+    // piece is that whole outline clipped to the piece's tile.
+    let crossing: Vec<&Piece> = whole.iter().filter(|v| !v.pts.iter().all(|p| vector::inside(*p, v.rect))).collect();
+    let covered: std::collections::HashSet<usize> = cut
+        .iter()
+        .filter(|c| area2(&c.pts) > 0.0)
+        .filter(|c| {
+            crossing.iter().any(|w| {
+                let b = bounds(&w.pts);
+                if w.key != c.key || b[0] > c.rect[2] || b[2] < c.rect[0] || b[1] > c.rect[3] || b[3] < c.rect[1] {
+                    return false;
+                }
+                let mut own = vector::clip_ring(&w.pts, c.rect);
+                dedupe(&mut own, true);
+                same_outline(&own, &c.pts)
+            })
+        })
+        .map(|c| c.poly)
+        .collect();
+    // The rest, per key: joined along the borders, holes given to the
+    // smallest exterior around them.
+    let mut groups: Vec<(String, Vec<Piece>)> = Vec::new();
+    for c in cut.into_iter().filter(|c| !covered.contains(&c.poly)) {
+        match groups.iter_mut().find(|g| g.0 == c.key) {
+            Some(g) => g.1.push(c),
+            None => groups.push((c.key.clone(), vec![c])),
+        }
+    }
+    let mut out = whole;
+    for (_, g) in groups {
+        let (on_border, inside): (Vec<Piece>, Vec<Piece>) = g.into_iter().partition(|r| (0..r.pts.len()).any(|k| seam(&r.pts, k, extent).is_some()));
+        let mut rings: Vec<Piece> = inside;
+        if let Some(first) = on_border.first() {
+            let template = first.clone();
+            let joined = dissolve(&on_border.iter().map(|r| r.pts.clone()).collect::<Vec<_>>(), extent);
+            rings.extend(joined.into_iter().map(|pts| Piece { pts, ..template.clone() }));
+        }
+        let (mut exteriors, holes): (Vec<Piece>, Vec<Piece>) = rings.into_iter().partition(|r| area2(&r.pts) > 0.0);
+        for h in holes {
+            let Some(at) = vector::label_point(&h.pts) else { continue };
+            let around = exteriors.iter_mut().filter(|e| point_in_ring(at, &e.pts)).min_by(|a, b| area2(&a.pts).total_cmp(&area2(&b.pts)));
+            if let Some(e) = around {
+                e.holes.push(h.pts);
+            }
+        }
+        out.extend(exteriors);
+    }
+    out
 }
 
 /// Join line pieces of one feature (same key, so same id) whose ends meet on
@@ -488,8 +670,13 @@ fn reaches(p: &Piece, r: [f64; 4]) -> bool {
         Kind::Point => p.pts.iter().any(|q| vector::inside(*q, r)),
         Kind::Line => !vector::clip_line(&p.pts, r).is_empty(),
         Kind::Ring => {
-            let closed: Vec<P> = p.pts.iter().chain(p.pts.first()).copied().collect();
-            !vector::clip_line(&closed, r).is_empty() || point_in_ring([r[0], r[1]], &p.pts)
+            // An outline crossing it, or the area around it (not a hole).
+            let crosses = |ring: &Vec<P>| {
+                let closed: Vec<P> = ring.iter().chain(ring.first()).copied().collect();
+                !vector::clip_line(&closed, r).is_empty()
+            };
+            let corner = [r[0], r[1]];
+            std::iter::once(&p.pts).chain(&p.holes).any(crosses) || (point_in_ring(corner, &p.pts) && !p.holes.iter().any(|h| point_in_ring(corner, h)))
         }
     }
 }
@@ -513,12 +700,13 @@ fn build(tiles: &[((i64, i64), Vec<mvt::Layer>)], wanted: &[&str], bbox: Option<
     let world = f64::from(1u32 << ZOOM) * extent;
     let mut water_names = Vec::new();
     let mut pieces: Vec<Piece> = Vec::new();
+    let mut polys = 0;
     for (tile, layers) in tiles {
-        pieces.extend(tile_pieces(*tile, layers, wanted, &mut water_names));
+        pieces.extend(tile_pieces(*tile, layers, wanted, &mut water_names, &mut polys));
     }
-    let (mut rings, rest): (Vec<Piece>, Vec<Piece>) = pieces.into_iter().partition(|p| p.kind == Kind::Ring);
+    let (rings, rest): (Vec<Piece>, Vec<Piece>) = pieces.into_iter().partition(|p| p.kind == Kind::Ring);
     let (mut lines, points): (Vec<Piece>, Vec<Piece>) = rest.into_iter().partition(|p| p.kind == Kind::Line);
-    join_rings(&mut rings, extent);
+    let mut rings = areas(rings, extent);
     join_lines(&mut lines, extent);
     // Lakes and rivers are named by their label: the same feature id, or
     // (without ids) a label point inside them.
@@ -536,15 +724,27 @@ fn build(tiles: &[((i64, i64), Vec<mvt::Layer>)], wanted: &[&str], bbox: Option<
     let (x0, y0) = tiles.iter().fold((i64::MAX, i64::MAX), |m, ((x, y), _)| (m.0.min(*x), m.1.min(*y)));
     let (x1, y1) = tiles.iter().fold((i64::MIN, i64::MIN), |m, ((x, y), _)| (m.0.max(*x + 1), m.1.max(*y + 1)));
     let edge = [x0, y0, x1, y1].map(|v| v as f64 * extent);
-    let cut_off = |p: &Piece| p.pts.iter().any(|q| [q[0], q[1], q[0], q[1]].iter().zip(edge).any(|(v, e)| (v - e).abs() < 1e-6));
+    let cut_off = |p: &Piece| !p.whole && std::iter::once(&p.pts).chain(&p.holes).flatten().any(|q| [q[0], q[1], q[0], q[1]].iter().zip(edge).any(|(v, e)| (v - e).abs() < 1e-6));
     let site = bbox.map(|[w, s, e, n]| {
         let ([x0, y0], [x1, y1]) = (to_global(w, n, world), to_global(e, s, world));
         [x0, y0, x1, y1]
     });
+    // A seam inside the fetched tiles that the join could not close: an
+    // artificial wall, in the import unless the site clips it away.
+    let open_seam = |p: &Piece| {
+        p.kind == Kind::Ring
+            && std::iter::once(&p.pts).chain(&p.holes).any(|r| {
+                (0..r.len()).any(|k| {
+                    let Some(s) = seam(r, k, extent) else { return false };
+                    let on_edge = if s.0 { s.1 == edge[0] || s.1 == edge[2] } else { s.1 == edge[1] || s.1 == edge[3] };
+                    !on_edge && (whole || site.is_none_or(|rect| !vector::clip_line(&[r[k], r[(k + 1) % r.len()]], rect).is_empty()))
+                })
+            })
+    };
     let mut out = Tiled { per_theme: wanted.iter().map(|_| Vec::new()).collect(), unsure: Vec::new() };
     let mut kept = Vec::new();
     for p in rings.into_iter().chain(lines).chain(points).filter(|p| site.is_none_or(|r| reaches(p, r))) {
-        if p.kind != Kind::Point && (whole || (p.water.is_some() && !p.props.contains_key("name") && area2(&p.pts) > 0.0)) && cut_off(&p) {
+        if open_seam(&p) || (p.kind != Kind::Point && (whole || (p.water.is_some() && !p.props.contains_key("name"))) && cut_off(&p)) {
             for t in &p.themes {
                 if !out.unsure.contains(t) {
                     out.unsure.push(t);
@@ -559,7 +759,10 @@ fn build(tiles: &[((i64, i64), Vec<mvt::Layer>)], wanted: &[&str], bbox: Option<
         match p.kind {
             Kind::Point => f.points = pts,
             Kind::Line => f.lines.push((pts, false)),
-            Kind::Ring => f.lines.push((pts, true)),
+            Kind::Ring => {
+                f.lines.push((pts, true));
+                f.lines.extend(p.holes.iter().map(|h| (h.iter().map(|q| to_lonlat(*q, world)).collect(), true)));
+            }
         }
         for t in &p.themes {
             if let Some(i) = wanted.iter().position(|w| w == t) {
@@ -820,20 +1023,95 @@ mod tests {
     fn an_unclipped_import_gets_whole_buildings_or_none() {
         let a = mvt::decode(include_bytes!("../../tests/fixtures/mvt/openfreemap-14-8421-5408.pbf")).unwrap();
         let area = site((8421, 5408), [4050.0, 2450.0, 4090.0, 2560.0]);
-        // Clipped to the site, the cut at the tile border does not matter.
-        assert!(build(&[((8421, 5408), a.clone())], &["gebouwen"], Some(area), false).unsure.is_empty());
-        // Unclipped, the triangle left of it is not whole.
-        assert_eq!(build(&[((8421, 5408), a.clone())], &["gebouwen"], Some(area), true).unsure, vec!["gebouwen"]);
-        // With the next tile (its part, as planetiler writes it), it is.
+        let world = f64::from(1u32 << ZOOM) * 4096.0;
+        let ox = 8421.0 * 4096.0;
+        let xs = |t: &Tiled| -> Vec<Vec<f64>> { t.per_theme[0].iter().map(|f| f.lines[0].0.iter().map(|p| ((p[0] + 180.0) / 360.0 * world - ox).round()).collect()).collect() };
+        // The tile holds it whole: no need for the next tile.
+        for clip in [false, true] {
+            let out = build(&[((8421, 5408), a.clone())], &["gebouwen"], Some(area), !clip);
+            assert!(out.unsure.is_empty(), "{:?}", out.unsure);
+            let rings = xs(&out);
+            let whole = rings.iter().find(|xs| xs.contains(&4076.0)).expect("the building");
+            assert_eq!(whole.len(), 4, "{whole:?}");
+            assert_eq!(whole.iter().cloned().fold(f64::MIN, f64::max), 4137.0);
+        }
+        // The next tile holds it whole as well: it comes once.
         let b = decode(&[("building", vec![f(1, &[], G::Rings(vec![vec![[-20, 2513], [7, 2437], [41, 2449], [14, 2525]]]))])]);
         let out = build(&[((8421, 5408), a), ((8422, 5408), b)], &["gebouwen"], Some(area), true);
         assert!(out.unsure.is_empty(), "{:?}", out.unsure);
+        assert_eq!(xs(&out).iter().filter(|xs| xs.contains(&4076.0)).count(), 1);
+    }
+
+    /// A U-shaped building, its back in tile A and both arms crossing into
+    /// tile B: two separate crossings of one tile border. Neither tile holds
+    /// it whole (buffers of 64 units).
+    #[test]
+    fn a_building_crossing_one_border_twice_is_joined_without_seams() {
+        let a = decode(&[("building", vec![f(1, &[], G::Rings(vec![vec![[3800, 100], [4160, 100], [4160, 200], [3900, 200], [3900, 300], [4160, 300], [4160, 400], [3800, 400]]]))])]);
+        let arm = |y: i64| vec![[-64, y], [304, y], [304, y + 100], [-64, y + 100]];
+        let b = decode(&[("building", vec![f(2, &[], G::Rings(vec![arm(100), arm(300)]))])]);
+        let everything = site((0, 0), [3000.0, 0.0, 4096.0 + 1000.0, 1000.0]);
         let world = f64::from(1u32 << ZOOM) * 4096.0;
-        let ox = 8421.0 * 4096.0;
-        let rings: Vec<Vec<f64>> = out.per_theme[0].iter().map(|f| f.lines[0].0.iter().map(|p| ((p[0] + 180.0) / 360.0 * world - ox).round()).collect()).collect();
-        let whole = rings.iter().find(|xs| xs.contains(&4076.0)).expect("the building");
-        assert_eq!(whole.len(), 4, "{whole:?}");
-        assert_eq!(whole.iter().cloned().fold(f64::MIN, f64::max), 4137.0);
+        for whole in [false, true] {
+            let out = build(&[((0, 0), a.clone()), ((1, 0), b.clone())], &["gebouwen"], Some(everything), whole);
+            assert!(out.unsure.is_empty(), "{:?}", out.unsure);
+            assert_eq!(out.per_theme[0].len(), 1, "one building: {:?}", out.per_theme[0]);
+            let ring: Vec<[f64; 2]> = out.per_theme[0][0].lines[0].0.iter().map(|p| to_global(p[0], p[1], world)).map(|q| [q[0].round(), q[1].round()]).collect();
+            assert_eq!(ring.len(), 8, "no seam left: {ring:?}");
+            assert!(ring.iter().all(|q| q[0] != 4096.0), "{ring:?}");
+            assert_eq!(out.per_theme[0][0].lines.len(), 1);
+        }
+        // Without its second arm in tile B, one seam cannot be closed: an
+        // unclipped import, or a site across that seam, takes the theme from
+        // Overpass; a site away from it does not need to.
+        let b1 = decode(&[("building", vec![f(2, &[], G::Rings(vec![arm(100)]))])]);
+        let tiles = [((0, 0), a), ((1, 0), b1)];
+        assert_eq!(build(&tiles, &["gebouwen"], Some(everything), true).unsure, vec!["gebouwen"]);
+        assert_eq!(build(&tiles, &["gebouwen"], Some(everything), false).unsure, vec!["gebouwen"]);
+        let back = site((0, 0), [3810.0, 110.0, 3890.0, 390.0]);
+        assert!(build(&tiles, &["gebouwen"], Some(back), false).unsure.is_empty());
+    }
+
+    /// A lake across the border of two tiles with an island across it too.
+    #[test]
+    fn a_site_on_an_island_gets_no_water() {
+        let a = decode(&[("water", vec![f(5, &[("class", "lake"), ("name", "Plas")], G::Rings(vec![vec![[3600, 100], [4160, 100], [4160, 900], [3600, 900]], vec![[3900, 300], [3900, 700], [4160, 700], [4160, 300]]]))])]);
+        let b = decode(&[("water", vec![f(5, &[("class", "lake"), ("name", "Plas")], G::Rings(vec![vec![[-64, 100], [504, 100], [504, 900], [-64, 900]], vec![[-64, 300], [-64, 700], [104, 700], [104, 300]]]))])]);
+        let tiles = [((0, 0), a), ((1, 0), b)];
+        // A site on the island, on either side of the border: no water there.
+        for x in [3950.0, 4120.0] {
+            let island = site((0, 0), [x, 400.0, x + 10.0, 410.0]);
+            let out = build(&tiles, &["water"], Some(island), false);
+            assert!(out.per_theme[0].is_empty(), "{:?}", out.per_theme[0]);
+        }
+        // A site on the water: one lake, its exterior and its island, whole.
+        let water = site((0, 0), [3700.0, 400.0, 3710.0, 410.0]);
+        let out = build(&tiles, &["water"], Some(water), true);
+        assert!(out.unsure.is_empty(), "{:?}", out.unsure);
+        assert_eq!(out.per_theme[0].len(), 1);
+        let world = f64::from(1u32 << ZOOM) * 4096.0;
+        let rings: Vec<usize> = out.per_theme[0][0].lines.iter().map(|l| l.0.len()).collect();
+        assert_eq!(rings, vec![4, 4], "{:?}", out.per_theme[0][0].lines);
+        let hole_xs: Vec<f64> = out.per_theme[0][0].lines[1].0.iter().map(|p| to_global(p[0], p[1], world)[0].round()).collect();
+        assert_eq!(hole_xs.iter().cloned().fold(f64::MIN, f64::max), 4200.0);
+    }
+
+    /// Water area 168758963 of the bundled tile has a hole; the site lies in it.
+    #[test]
+    fn a_site_in_the_hole_of_a_real_lake_gets_no_water() {
+        let layers = mvt::decode(include_bytes!("../../tests/fixtures/mvt/openfreemap-14-8421-5408.pbf")).unwrap();
+        let island = site((8421, 5408), [1564.0, 3863.0, 1574.0, 3873.0]);
+        let out = build(&[((8421, 5408), layers)], &["water"], Some(island), false);
+        assert!(out.per_theme[0].is_empty(), "{:?}", out.per_theme[0]);
+    }
+
+    /// Land use comes from Overpass: the tiles hold only some classes, so a
+    /// landfill would be missing.
+    #[test]
+    fn land_use_is_not_taken_from_the_tiles() {
+        assert!(!covers("landgebruik"));
+        let layers = decode(&[("landuse", vec![f(1, &[("class", "landfill")], G::Rings(vec![vec![[100, 100], [900, 100], [900, 900], [100, 900]]]))])]);
+        assert!(build(&[((0, 0), layers)], &["landgebruik"], None, false).per_theme[0].is_empty());
     }
 
     /// A lake on the east border of tile A, its label point well inside tile
@@ -859,16 +1137,26 @@ mod tests {
         assert!(build(&[((0, 0), small)], &["water"], Some(shore), false).unsure.is_empty());
     }
 
+    /// Lines and points are clipped to the tile; areas are too, unless the
+    /// tile holds them whole, buffer included.
     #[test]
-    fn real_tile_is_clipped_to_itself() {
+    fn real_tile_is_clipped_to_itself_and_its_buffer() {
         let layers = mvt::decode(include_bytes!("../../tests/fixtures/mvt/openfreemap-14-8421-5408.pbf")).unwrap();
         let out = build(&[((8421, 5408), layers)], &["gebouwen", "wegen", "water", "huisnummers"], None, false).per_theme;
         let world = f64::from(1u32 << ZOOM) * 4096.0;
-        let [w, n] = to_lonlat([8421.0 * 4096.0, 5408.0 * 4096.0], world);
-        let [e, s] = to_lonlat([8422.0 * 4096.0, 5409.0 * 4096.0], world);
-        let all = out.iter().flatten().flat_map(|f| f.lines.iter().flat_map(|l| &l.0).chain(&f.points));
-        assert!(all.into_iter().all(|p| p[0] >= w - 1e-9 && p[0] <= e + 1e-9 && p[1] >= s - 1e-9 && p[1] <= n + 1e-9));
+        let within = |p: &[f64; 2], margin: f64| {
+            let q = to_global(p[0], p[1], world);
+            let (x, y) = (q[0] - 8421.0 * 4096.0, q[1] - 5408.0 * 4096.0);
+            x >= -margin - 1e-6 && x <= 4096.0 + margin + 1e-6 && y >= -margin - 1e-6 && y <= 4096.0 + margin + 1e-6
+        };
+        for f in out.iter().flatten() {
+            let areas = f.lines.iter().all(|l| l.1);
+            let margin = if areas { 64.0 } else { 0.0 };
+            assert!(f.lines.iter().flat_map(|l| &l.0).chain(&f.points).all(|p| within(p, margin)), "{f:?}");
+        }
         assert!(out[0].len() > 150, "buildings: {}", out[0].len());
         assert!(!out[1].is_empty() && !out[2].is_empty() && !out[3].is_empty());
+        // Water area 168758963 keeps its hole.
+        assert!(out[2].iter().any(|f| f.lines.len() > 1));
     }
 }
