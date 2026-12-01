@@ -140,6 +140,15 @@ pub fn is_klic_detail(layer: &str, data: &BTreeMap<String, String>) -> bool {
     data.get("bron").is_some_and(|v| v == "KLIC") && data.get("soort").is_some_and(|v| v == "extra_detailinfo") && !is_label(&parts)
 }
 
+/// Whether a closed figure without object data on a ZZ-DETAIL1 geometry
+/// layer is a KLIC detail outline from before the import tagged it
+/// regardless of the feature-attributes option. Open sheet linework there
+/// stays sheet.
+pub fn is_untagged_klic_outline(layer: &str, data: &BTreeMap<String, String>, closed: bool) -> bool {
+    let parts: Vec<&str> = layer.split('-').collect();
+    closed && !data.contains_key("bron") && parts.len() == 5 && parts[2] == "ZZ" && parts[3] == "DETAIL1" && parts[4] == "G"
+}
+
 /// Whether an entity with this layer and object data is sheet graphics or
 /// annotation rather than design ([`is_sheet_layer`], except KLIC detail
 /// geometry).
@@ -732,5 +741,22 @@ mod tests {
         assert!(!is_klic_detail("B-XX-ZZ-DETAIL1-G", &ev));
         // Design stays design whatever its data.
         assert!(!is_sheet_entity("B-OI-KL-ET_LS-G", &none) && !is_sheet_entity("B-OI-ZZ-GRENS_WERK-G", &klic));
+    }
+
+    /// An outline imported before it was always tagged: a closed figure
+    /// without object data on ZZ-DETAIL1-G. Open linework, other DETAIL
+    /// layers, labels and other data are not.
+    #[test]
+    fn an_untagged_klic_outline_is_recognised_by_its_shape() {
+        let none = BTreeMap::new();
+        for layer in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G"] {
+            assert!(is_untagged_klic_outline(layer, &none, true), "{layer}");
+            assert!(!is_untagged_klic_outline(layer, &none, false), "{layer}");
+        }
+        for layer in ["B-XX-ZZ-DETAIL3-G", "B-XX-ZZ-DETAIL1-T", "B-XX-AL-DETAIL1-G"] {
+            assert!(!is_untagged_klic_outline(layer, &none, true), "{layer}");
+        }
+        let other: BTreeMap<String, String> = [("bron".to_string(), "BGT".to_string())].into_iter().collect();
+        assert!(!is_untagged_klic_outline("B-XX-ZZ-DETAIL1-G", &other, true));
     }
 }

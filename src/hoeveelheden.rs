@@ -348,7 +348,8 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         let infra = crate::library::infra::host::data(e);
         if infra.get("infra_primary").is_some_and(|v| v == "0") { continue; }
         let mut row_key = if let Some(unit)=infra.get("infra_unit") { format!("{}|{unit}",c.layer) } else { c.layer.clone() };
-        let klic_detail = nlcs::is_klic_detail(&c.layer, &infra);
+        let (len, area, closed) = measure(e);
+        let klic_detail = nlcs::is_klic_detail(&c.layer, &infra) || nlcs::is_untagged_klic_outline(&c.layer, &infra, closed);
         if klic_detail {
             row_key.push_str("|KLIC");
         }
@@ -363,7 +364,6 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             }
             r
         });
-        let (len, area, closed) = measure(e);
         if let Some(key) = shape_key(e, f) {
             let data = {
                 use std::hash::{Hash, Hasher};
@@ -420,6 +420,8 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
             element: String::new(),
             ..Default::default()
         });
+        // Measured KLIC detail geometry stays measured in the object view.
+        e.klic_detail |= r.klic_detail;
         e.count += r.count;
         if !r.quantity_unit.is_empty() { e.quantity_unit = r.quantity_unit.clone(); }
         e.length += r.length;
@@ -633,10 +635,33 @@ mod tests {
                 }
                 let table = csv(&q);
                 assert_eq!(table.lines().count(), 2, "the header and the detail: {table}");
-                assert_eq!(per_object(&q).into_iter().map(|r| r.object).collect::<Vec<_>>(), ["DETAIL1"]);
+                // The object view filters its rows on annotation() again.
+                let objects: Vec<Row> = per_object(&q).into_iter().filter(|r| !r.annotation()).collect();
+                assert_eq!(objects.iter().map(|r| r.object.as_str()).collect::<Vec<_>>(), ["DETAIL1"]);
+                assert!((objects[0].length - 40.0).abs() < 1e-9 && (objects[0].area - 100.0).abs() < 1e-9, "{:?}", objects[0]);
             }
             let all = compute(&doc, 1.0, None);
             assert_eq!(all.rows.iter().filter(|r| r.annotation()).count(), 3, "the sheet line beside the outline, DETAIL3 and NAP");
+        }
+    }
+
+    /// An outline imported with Feature attributes (XDATA) cleared, before
+    /// the import tagged it anyway: a closed figure without object data is
+    /// still measured; open sheet linework beside it is not.
+    #[test]
+    fn an_untagged_klic_detail_outline_is_a_quantity() {
+        for layer in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G"] {
+            let mut doc = CadDocument::new();
+            let mut outline = square(0.0);
+            outline.common_mut().layer = layer.into();
+            let _ = doc.add_entity(outline);
+            let _ = doc.add_entity(line((0.0, 20.0), (10.0, 20.0), layer));
+            let q = compute(&doc, 1.0, None);
+            let row = q.rows.iter().find(|r| r.layer == layer && !r.annotation()).expect("the untagged outline");
+            assert!((row.area - 100.0).abs() < 1e-9 && row.count == 1, "{row:?}");
+            assert_eq!(q.rows.iter().filter(|r| r.annotation()).count(), 1, "the open sheet line");
+            let objects: Vec<Row> = per_object(&q).into_iter().filter(|r| !r.annotation()).collect();
+            assert_eq!(objects.len(), 1);
         }
     }
 
