@@ -206,11 +206,46 @@ fn edge(a: mvt::Pt, b: mvt::Pt) -> (mvt::Pt, mvt::Pt) {
     if a <= b { (a, b) } else { (b, a) }
 }
 
+/// The one name of the named edges that leave vertex `s` along the edge to
+/// `u`: in the same direction, and within 1.5 tile units of each other's
+/// line (both ends may be rounded clip points).
+fn name_along<'a>(s: mvt::Pt, u: mvt::Pt, names: &'a HashMap<(mvt::Pt, mvt::Pt), String>) -> Option<&'a str> {
+    let p = [u[0] - s[0], u[1] - s[1]];
+    let mut found: Option<&str> = None;
+    for (&(c, d), name) in names {
+        let v = if c == s { d } else if d == s { c } else { continue };
+        let q = [v[0] - s[0], v[1] - s[1]];
+        let cross = (p[0] * q[1] - p[1] * q[0]) as f64;
+        let longer = (p[0] as f64).hypot(p[1] as f64).max((q[0] as f64).hypot(q[1] as f64));
+        if p[0] * q[0] + p[1] * q[1] <= 0 || cross.abs() > 1.5 * longer {
+            continue;
+        }
+        if found.is_some_and(|f| f != name.as_str()) {
+            return None;
+        }
+        found = Some(name.as_str());
+    }
+    found
+}
+
 /// A `transportation` line split where its street name changes: the tiles
 /// merge consecutive ways of the same class into one line, across streets.
 /// An unnamed stretch between two stretches of one name takes that name.
-fn by_name<'a>(line: &[mvt::Pt], names: &'a HashMap<(mvt::Pt, mvt::Pt), String>) -> Vec<(Option<&'a str>, Vec<mvt::Pt>)> {
+fn by_name<'a>(line: &[mvt::Pt], names: &'a HashMap<(mvt::Pt, mvt::Pt), String>, extent: i64) -> Vec<(Option<&'a str>, Vec<mvt::Pt>)> {
     let mut edge_names: Vec<Option<&str>> = line.windows(2).map(|w| names.get(&edge(w[0], w[1])).map(String::as_str)).collect();
+    // Both layers cut a road at the edge of their tile buffer, and their
+    // buffers differ: where a line leaves the tile, its end edge stops short
+    // of, or runs past, the named edge from the same vertex. Along it, it is
+    // the same stretch of road.
+    let n = line.len();
+    if n >= 2 {
+        let outside = |p: mvt::Pt| p[0] < 0 || p[1] < 0 || p[0] > extent || p[1] > extent;
+        for (i, s, u) in [(0, line[1], line[0]), (n - 2, line[n - 2], line[n - 1])] {
+            if edge_names[i].is_none() && outside(u) {
+                edge_names[i] = name_along(s, u, names);
+            }
+        }
+    }
     let mut runs: Vec<(Option<&str>, usize, usize)> = Vec::new();
     for (i, n) in edge_names.iter().enumerate() {
         match runs.last_mut() {
@@ -288,7 +323,7 @@ fn tile_pieces(tile: (i64, i64), layers: &[mvt::Layer], wanted: &[&str], water_n
                     }
                 }
                 Geometry::Lines(ls) => {
-                    let parts: Vec<(Option<&str>, Vec<mvt::Pt>)> = if layer.name == "transportation" { ls.iter().flat_map(|l| by_name(l, &names)).collect() } else { ls.iter().map(|l| (None, l.clone())).collect() };
+                    let parts: Vec<(Option<&str>, Vec<mvt::Pt>)> = if layer.name == "transportation" { ls.iter().flat_map(|l| by_name(l, &names, layer.extent)).collect() } else { ls.iter().map(|l| (None, l.clone())).collect() };
                     for (name, l) in &parts {
                         let mut props = props.clone();
                         if let Some(n) = name {
@@ -705,6 +740,9 @@ pub struct Tiled {
     /// fetched tiles (when the import is not clipped), or a water area whose
     /// name label may lie beyond them.
     pub unsure: Vec<&'static str>,
+    /// Why the ring of tiles around them, which might have completed the
+    /// unsure themes, could not be fetched.
+    pub padding_error: Option<String>,
 }
 
 /// The features per wanted theme (same order as `wanted`) from decoded
@@ -757,7 +795,7 @@ fn build(tiles: &[((i64, i64), Vec<mvt::Layer>)], wanted: &[&str], bbox: Option<
                 })
             })
     };
-    let mut out = Tiled { per_theme: wanted.iter().map(|_| Vec::new()).collect(), unsure: Vec::new() };
+    let mut out = Tiled { per_theme: wanted.iter().map(|_| Vec::new()).collect(), unsure: Vec::new(), padding_error: None };
     let mut kept = Vec::new();
     for p in rings.into_iter().chain(lines).chain(points).filter(|p| site.is_none_or(|r| reaches(p, r))) {
         if open_seam(&p) || (p.kind != Kind::Point && (whole || (p.water.is_some() && !p.props.contains_key("name"))) && cut_off(&p)) {
@@ -775,10 +813,7 @@ fn build(tiles: &[((i64, i64), Vec<mvt::Layer>)], wanted: &[&str], bbox: Option<
         match p.kind {
             Kind::Point => f.points = pts,
             Kind::Line => f.lines.push((pts, false)),
-            Kind::Ring => {
-                f.lines.push((pts, true));
-                f.lines.extend(p.holes.iter().map(|h| (h.iter().map(|q| to_lonlat(*q, world)).collect(), true)));
-            }
+            Kind::Ring => f.push_area(std::iter::once(pts).chain(p.holes.iter().map(|h| h.iter().map(|q| to_lonlat(*q, world)).collect()))),
         }
         for t in &p.themes {
             if let Some(i) = wanted.iter().position(|w| w == t) {
@@ -869,10 +904,13 @@ pub fn fetch(bbox: [f64; 4], wanted: &[&str], whole: bool, progress: &dyn Fn(Str
         // One more ring of tiles completes most of what was cut off; what
         // still reaches the edge is left to Overpass.
         let ring: Vec<(i64, i64)> = wider.list().into_iter().filter(|t| !area.contains(*t)).collect();
-        if let Ok(more) = get_tiles(&template, &ring, progress) {
-            tiles.extend(more);
-            tiles.sort_by_key(|(t, _)| (t.1, t.0));
-            built = build(&tiles, wanted, Some(bbox), whole);
+        match get_tiles(&template, &ring, progress) {
+            Ok(more) => {
+                tiles.extend(more);
+                tiles.sort_by_key(|(t, _)| (t.1, t.0));
+                built = build(&tiles, wanted, Some(bbox), whole);
+            }
+            Err(e) => built.padding_error = Some(e),
         }
     }
     Ok(built)
@@ -963,7 +1001,7 @@ mod tests {
         names.insert(edge([30, 0], [40, 0]), "A".to_string());
         names.insert(edge([40, 0], [50, 0]), "B".to_string());
         let line = [[0, 0], [10, 0], [20, 0], [30, 0], [40, 0], [50, 0], [60, 0]];
-        let runs = by_name(&line, &names);
+        let runs = by_name(&line, &names, 4096);
         // 20..30 lies between two stretches of A and is A as well.
         assert_eq!(runs, vec![(Some("A"), vec![[0, 0], [10, 0], [20, 0], [30, 0], [40, 0]]), (Some("B"), vec![[40, 0], [50, 0]]), (None, vec![[50, 0], [60, 0]])]);
     }
@@ -1182,6 +1220,50 @@ mod tests {
             for b in &edges[i + 1..] {
                 let same = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9;
                 assert!(!(same(a.0, b.1) && same(a.1, b.0)) && !(same(a.0, b.0) && same(a.1, b.1)), "{a:?} twice");
+            }
+        }
+    }
+
+    /// A KML placemark of two separate polygons, a footprint and a roof
+    /// outline inside it, both around the site: each is clipped on its own,
+    /// the smaller is no hole of the larger.
+    #[test]
+    fn separate_polygons_of_one_placemark_are_not_holes_of_each_other() {
+        use super::super::{files, site::Site};
+        let square = |a: i32, b: i32| format!("<Polygon><outerBoundaryIs><LinearRing><coordinates>{a},{a} {b},{a} {b},{b} {a},{b} {a},{a}</coordinates></LinearRing></outerBoundaryIs></Polygon>");
+        let k = files::kml(&format!(r#"<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><MultiGeometry>{}{}</MultiGeometry></Placemark></kml>"#, square(-5, 15), square(-2, 12))).unwrap();
+        assert_eq!(k.features[0].areas, vec![0..1, 1..2]);
+        let place = Site { origin_e: 5.0, origin_n: 5.0, width: 10.0, height: 10.0, absolute: true, ..Site::default() };
+        assert_eq!(place.drawing_rect(1.0), [0.0, 0.0, 10.0, 10.0]);
+        let (lines, _) = vector::feature_to_drawing(&place, &k.features[0], &|p: [f64; 2]| Some(p), 1.0, true);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        for (ring, closed) in &lines {
+            assert!(*closed);
+            let mut corners: Vec<(i64, i64)> = ring.iter().map(|p| (p[0] as i64, p[1] as i64)).collect();
+            corners.sort_unstable();
+            corners.dedup();
+            assert_eq!(corners, vec![(0, 0), (0, 10), (10, 0), (10, 10)], "{ring:?}");
+        }
+        // A hole of one polygon, listed before its outer boundary, still is one.
+        let holed = files::kml(r#"<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><Polygon><innerBoundaryIs><LinearRing><coordinates>3,3 3,7 12,7 12,3 3,3</coordinates></LinearRing></innerBoundaryIs><outerBoundaryIs><LinearRing><coordinates>-5,-5 15,-5 15,15 -5,15 -5,-5</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></kml>"#).unwrap();
+        let (lines, _) = vector::feature_to_drawing(&place, &holed.features[0], &|p: [f64; 2]| Some(p), 1.0, true);
+        assert_eq!(lines.len(), 1, "one outline around the area outside the hole: {lines:?}");
+    }
+
+    /// Transportation line 15255584452 of the bundled tile is Nedereindseweg.
+    /// Its `transportation_name` counterpart is cut at other buffer edges:
+    /// west it runs from [744, 897] to [-128, -87] where the line runs to
+    /// [-64, -15], east it starts at [4224, 2432] where the line starts at
+    /// [4160, 2391]. Sites on either end stretch inside the tile get the name.
+    #[test]
+    fn a_road_cut_at_another_buffer_edge_keeps_its_name() {
+        let layers = mvt::decode(include_bytes!("../../tests/fixtures/mvt/openfreemap-14-8421-5408.pbf")).unwrap();
+        for area in [[490.0, 605.0, 510.0, 640.0], [4040.0, 2310.0, 4060.0, 2335.0]] {
+            let out = build(&[((8421, 5408), layers.clone())], &["wegen"], Some(site((8421, 5408), area)), false);
+            let roads: Vec<&Feature> = out.per_theme[0].iter().filter(|f| f.props.get("class").and_then(Value::as_str) == Some("tertiary")).collect();
+            assert!(!roads.is_empty(), "{area:?}: {:?}", out.per_theme[0]);
+            for r in roads {
+                assert_eq!(r.props.get("name").and_then(Value::as_str), Some("Nedereindseweg"), "{area:?}: {r:?}");
             }
         }
     }

@@ -294,7 +294,8 @@ impl Wkb<'_> {
                 3 => {
                     let rings = self.u32(le).ok_or(Corrupt)? as usize;
                     if rings > self.b.len().saturating_sub(self.i) / 4 { return Err(Corrupt); }
-                    for _ in 0..rings { f.lines.push((line(self).ok_or(Corrupt)?, true)); }
+                    let rings = (0..rings).map(|_| line(self).ok_or(Corrupt)).collect::<Result<Vec<_>, _>>()?;
+                    f.push_area(rings);
                 }
                 4..=7 => {
                     let count = self.u32(le).ok_or(Corrupt)? as usize;
@@ -432,9 +433,10 @@ fn kml_geometry(node: roxmltree::Node, f: &mut Feature) {
             "LineString" => f.lines.push((coords(node), false)),
             "LinearRing" => f.lines.push((coords(node), true)),
             "Polygon" => {
-                for ring in node.descendants().filter(|d| d.has_tag_name("LinearRing")) {
-                    f.lines.push((coords(ring), true));
-                }
+                // The outer boundary first, whatever the order in the file.
+                let mut rings: Vec<_> = node.descendants().filter(|d| d.has_tag_name("LinearRing")).collect();
+                rings.sort_by_key(|r| !r.ancestors().any(|a| a.has_tag_name("outerBoundaryIs")));
+                f.push_area(rings.into_iter().map(coords));
             }
             "MultiGeometry" => {
                 pending.extend(node.children().rev().filter(|c| c.is_element()));

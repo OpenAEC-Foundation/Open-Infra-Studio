@@ -333,6 +333,8 @@ pub fn fetch(site: &Site, themes: &[&Theme], whole: bool, progress: &dyn Fn(Stri
                 }
                 rest.sort_unstable();
                 if !t.unsure.is_empty() {
+                    // Reported with Overpass's error, should that fail too.
+                    tiles_error = t.padding_error;
                     let names: Vec<&str> = t.unsure.iter().filter_map(|id| themes.iter().find(|th| th.id == *id)).map(|th| crate::lang::tr(th.label, th.label_en)).collect();
                     progress(match lang {
                         Lang::Nl => format!("{} niet volledig in de OpenFreeMap-tegels; verder via Overpass…", names.join(", ")),

@@ -11,6 +11,32 @@ pub struct Feature {
     pub lines: Vec<(Vec<XY>, bool)>,
     pub points: Vec<XY>,
     pub props: serde_json::Map<String, Value>,
+    /// The rings of one polygon each, as ranges of `lines`: its exterior
+    /// first, then its holes. Placement clips these rings together; any
+    /// other closed line is clipped on its own.
+    pub areas: Vec<std::ops::Range<usize>>,
+}
+
+impl Feature {
+    /// Adds one polygon: its exterior, then its holes.
+    pub fn push_area(&mut self, rings: impl IntoIterator<Item = Vec<XY>>) {
+        let start = self.lines.len();
+        self.lines.extend(rings.into_iter().map(|r| (r, true)));
+        if self.lines.len() > start {
+            self.areas.push(start..self.lines.len());
+        }
+    }
+
+    /// Drops the lines of fewer than two points, keeping `areas` on their
+    /// rings. A polygon that loses its exterior leaves its holes as rings
+    /// of their own.
+    pub fn drop_short_lines(&mut self) {
+        let keep: Vec<bool> = self.lines.iter().map(|(l, _)| l.len() >= 2).collect();
+        let before = |i: usize| keep[..i.min(keep.len())].iter().filter(|k| **k).count();
+        self.areas = self.areas.iter().filter(|a| keep.get(a.start) == Some(&true)).map(|a| before(a.start)..before(a.end)).collect();
+        let mut k = keep.into_iter();
+        self.lines.retain(|_| k.next().unwrap_or(false));
+    }
 }
 
 fn xy(v: &Value) -> Option<XY> {
@@ -30,10 +56,10 @@ fn add_geometry(g: &Value, f: &mut Feature) {
         "MultiPoint" => f.points.extend(list().iter().filter_map(xy)),
         "LineString" => f.lines.push((ring(c), false)),
         "MultiLineString" => f.lines.extend(list().iter().map(|l| (ring(l), false))),
-        "Polygon" => f.lines.extend(list().iter().map(|r| (ring(r), true))),
+        "Polygon" => f.push_area(list().iter().map(ring)),
         "MultiPolygon" => {
             for p in list() {
-                f.lines.extend(p.as_array().cloned().unwrap_or_default().iter().map(|r| (ring(r), true)));
+                f.push_area(p.as_array().cloned().unwrap_or_default().iter().map(ring));
             }
         }
         "GeometryCollection" => {
@@ -219,11 +245,12 @@ fn signed_area(r: &[XY]) -> f64 {
         / 2.0
 }
 
-/// The rings of one area (exteriors and holes, in any orientation) clipped
-/// to `r` together: the boundary of the clipped area. Clipped one by one, an
-/// exterior around the site becomes the site's outline and a hole across it
-/// repeats part of that outline (and a concave ring leaves bridges along it);
-/// here edges along the outline of `r` that run both ways cancel.
+/// The rings of one polygon (its exterior first, then its holes, in any
+/// orientation) clipped to `r` together: the boundary of the clipped area.
+/// Clipped one by one, an exterior around the site becomes the site's
+/// outline and a hole across it repeats part of that outline (and a concave
+/// ring leaves bridges along it); here edges along the outline of `r` that
+/// run both ways cancel.
 pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
     let tidy = |mut ring: Vec<XY>| {
         ring.dedup();
@@ -233,25 +260,15 @@ pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
         ring
     };
     let clipped: Vec<Vec<XY>> = rings.iter().map(|ring| tidy(clip_ring(ring, r))).collect();
-    // Exteriors anticlockwise, holes clockwise: a ring inside an odd number
-    // of the others is a hole. Inside: larger, and most of its vertices in it
-    // (not a label point, which for a lake may lie on its island; a hole may
-    // touch its exterior).
-    let boxes: Vec<Rect> = rings.iter().map(|r| r.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])).collect();
-    let areas: Vec<f64> = rings.iter().map(|r| if r.len() > 2 { signed_area(r) } else { 0.0 }).collect();
-    let within = |i: usize, j: usize| {
-        let (a, b) = (boxes[i], boxes[j]);
-        i != j && areas[j].abs() > areas[i].abs() && a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3] && 2 * rings[i].iter().filter(|p| point_in_ring(**p, &rings[j])).count() > rings[i].len()
-    };
+    // The exterior anticlockwise, the holes clockwise.
     let oriented: Vec<Vec<XY>> = rings
         .iter()
         .zip(&clipped)
         .enumerate()
         .filter(|(_, (_, c))| c.len() > 2)
         .map(|(i, (ring, c))| {
-            let depth = (0..rings.len()).filter(|&j| within(i, j)).count();
             let mut c = c.clone();
-            if (signed_area(ring) > 0.0) != (depth % 2 == 0) {
+            if (signed_area(ring) > 0.0) != (i == 0) {
                 c.reverse();
             }
             c
@@ -388,30 +405,41 @@ pub(crate) fn prop_text(v: &Value) -> Option<String> {
 pub fn feature_to_drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Vec<(Vec<XY>, bool)>, Vec<XY>) {
     let rect = site.drawing_rect(unit_factor);
     let conv = |p: XY| to_site(p).map(|q| site.to_drawing(q, unit_factor));
-    let mut lines = Vec::new();
-    // The rings of an area (exterior and holes) are clipped together, see
-    // `clip_area`, and go where the first of them was among the lines.
-    let mut rings = Vec::new();
-    let mut rings_at = None;
-    for (raw, closed) in &f.lines {
-        let mut pts: Vec<XY> = raw.iter().filter_map(|p| conv(*p)).collect();
-        if *closed && pts.len() > 2 && pts.first() == pts.last() {
-            pts.pop();
-        }
-        if pts.len() < 2 {
-            continue;
-        }
-        if !clip {
-            lines.push((pts, *closed));
-        } else if *closed {
-            rings_at.get_or_insert(lines.len());
-            rings.push(pts);
-        } else {
-            lines.extend(clip_line(&pts, rect).into_iter().map(|l| (l, false)));
+    let converted: Vec<Option<Vec<XY>>> = f
+        .lines
+        .iter()
+        .map(|(raw, closed)| {
+            let mut pts: Vec<XY> = raw.iter().filter_map(|p| conv(*p)).collect();
+            if *closed && pts.len() > 2 && pts.first() == pts.last() {
+                pts.pop();
+            }
+            (pts.len() >= 2).then_some(pts)
+        })
+        .collect();
+    // The polygon each closed line belongs to, where the source says so.
+    let mut area_of: Vec<Option<std::ops::Range<usize>>> = vec![None; f.lines.len()];
+    for a in &f.areas {
+        for i in a.clone().filter(|i| f.lines.get(*i).is_some_and(|l| l.1)) {
+            area_of[i] = Some(a.clone());
         }
     }
-    if let Some(at) = rings_at {
-        lines.splice(at..at, clip_area(&rings, rect).into_iter().map(|r| (r, true)));
+    let mut lines = Vec::new();
+    for (i, ((_, closed), pts)) in f.lines.iter().zip(&converted).enumerate() {
+        let Some(pts) = pts else { continue };
+        if !clip {
+            lines.push((pts.clone(), *closed));
+        } else if !*closed {
+            lines.extend(clip_line(pts, rect).into_iter().map(|l| (l, false)));
+        } else if let Some(a) = &area_of[i] {
+            // A polygon's rings are clipped together, at its exterior; its
+            // holes go with it (and are left out when it cannot be placed).
+            if i == a.start {
+                let rings: Vec<Vec<XY>> = a.clone().filter(|j| area_of.get(*j).is_some_and(|b| b.as_ref() == Some(a))).filter_map(|j| converted[j].clone()).collect();
+                lines.extend(clip_area(&rings, rect).into_iter().map(|r| (r, true)));
+            }
+        } else {
+            lines.extend(clip_area(std::slice::from_ref(pts), rect).into_iter().map(|r| (r, true)));
+        }
     }
     let points = f.points.iter().filter_map(|p| conv(*p)).filter(|q| !clip || inside(*q, rect)).collect();
     (lines, points)
@@ -547,6 +575,18 @@ mod tests {
             assert_eq!(signed_area(arm), 16.0);
             assert!(arm.iter().all(|p| p[0] == x0 || p[0] == x0 + 2.0), "{arm:?}");
         }
+    }
+
+    #[test]
+    fn dropping_short_lines_keeps_polygons_together() {
+        let mut f = Feature::default();
+        f.lines.push((vec![[0.0, 0.0]], false));
+        f.push_area([vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0]], vec![[1.0, 1.0]], vec![[1.0, 1.0], [2.0, 1.0], [2.0, 2.0]]]);
+        f.push_area([vec![[5.0, 5.0]], vec![[5.0, 5.0], [6.0, 5.0], [6.0, 6.0]]]);
+        f.drop_short_lines();
+        assert_eq!(f.lines.len(), 3);
+        // The second polygon lost its exterior: its hole is a ring of its own.
+        assert_eq!(f.areas, vec![0..2]);
     }
 
     #[test]

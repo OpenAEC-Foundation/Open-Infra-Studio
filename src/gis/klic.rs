@@ -44,7 +44,7 @@ pub fn read(path: &Path) -> Result<Levering, String> {
     let mut features = parse_geojson(&fc);
     // Keep readable neighbours and remove only geometry that cannot be drawn.
     // A valid point needs no line; empty geometry does not invalidate neighbours.
-    for feature in &mut features { feature.lines.retain(|(line, _)| line.len() >= 2); }
+    for feature in &mut features { feature.drop_short_lines(); }
     let seen = features.len();
     features.retain(|feature| !feature.lines.is_empty() || !feature.points.is_empty());
     let skipped = seen - features.len();
