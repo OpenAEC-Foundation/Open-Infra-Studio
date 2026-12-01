@@ -1280,11 +1280,12 @@ impl ImportLayers {
         }
     }
 
-    /// This write drew `handle` on `layer`: part of its import.
-    pub(crate) fn drew(&mut self, layer: &str, handle: Handle) {
+    /// This write drew `entity` as `handle`: part of its import.
+    pub(crate) fn drew(&mut self, entity: &EntityType, handle: Handle) {
+        let layer = &entity.common().layer;
         self.mark_written(layer);
         if let Some(source) = &self.group {
-            step_imports(|imports| imports.drew(source, &self.label, layer, handle, true));
+            step_imports(|imports| imports.drew(source, &self.label, layer, handle, estimated_size(entity), true));
         }
     }
 
@@ -1293,7 +1294,7 @@ impl ImportLayers {
     pub(crate) fn moved(&mut self, layer: &str, handle: Handle) {
         self.mark_written(layer);
         if let Some(source) = &self.group {
-            step_imports(|imports| imports.drew(source, &self.label, layer, handle, false));
+            step_imports(|imports| imports.drew(source, &self.label, layer, handle, 0, false));
         }
     }
 
@@ -1305,7 +1306,7 @@ impl ImportLayers {
             .filter_map(|(i, h)| h.is_null().then_some(i)).collect();
         for (entity, handle) in chunk.iter().zip(&handles) {
             if !handle.is_null() {
-                self.drew(&entity.common().layer, *handle);
+                self.drew(entity, *handle);
                 self.writable.insert(normalize_name(&entity.common().layer));
             }
         }
@@ -1319,7 +1320,7 @@ impl ImportLayers {
                 for (i, handle) in retry.into_iter().zip(send_entities(entities)?) {
                     handles[i] = handle;
                     if !handle.is_null() {
-                        self.drew(&chunk[i].common().layer, handle);
+                        self.drew(&chunk[i], handle);
                     }
                 }
                 // Keep the original input order, including the successful retries.
@@ -1530,8 +1531,11 @@ pub(crate) fn layer_groups(doc: &ocs_plugin_api::host::codec::CadDocument) -> Ve
 /// One import in the drawing: what one undo step drew for one source. It is
 /// what `GIS_IMPORT_REMOVE` removes, and all it removes: work drawn by hand
 /// on the same layers, a copy of an imported element and other imports on
-/// those layers stay. Kept in the drawing as `OPENINFRA/IMPORT-<id>`, where
-/// `id` is the handle of its first element: unique in the drawing.
+/// those layers stay. So does an element that is no longer as the import
+/// drew it (a native JOIN keeps the handle of its source and adds the
+/// joined work to it): each element has the fingerprint of what it drew
+/// ([`geometry_print`]). Kept in the drawing as `OPENINFRA/IMPORT-<id>`,
+/// where `id` is the handle of its first element: unique in the drawing.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ImportRecord {
     #[serde(skip)]
@@ -1547,6 +1551,12 @@ pub(crate) struct ImportRecord {
     pub(crate) at: i64,
     /// Its elements: hexadecimal handles, separated by spaces.
     handles: String,
+    /// Per element, in the order of `handles`: the fingerprint of what it
+    /// drew ([`geometry_print`]) and its size on the wire, hexadecimal, as
+    /// `print.size`; `-` for one OCS did not give back. An element without
+    /// one is never removed: nothing shows it is still the import's.
+    #[serde(default)]
+    prints: String,
 }
 
 const IMPORT_RECORD: &str = "IMPORT-";
@@ -1554,6 +1564,28 @@ const IMPORT_RECORD: &str = "IMPORT-";
 impl ImportRecord {
     pub(crate) fn handles(&self) -> Vec<Handle> {
         self.handles.split_whitespace().filter_map(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from).collect()
+    }
+
+    /// Its elements, each with its fingerprint and size when recorded.
+    fn elements(&self) -> Vec<(Handle, Option<(u64, usize)>)> {
+        let mut prints = self.prints.split_whitespace();
+        self.handles().into_iter().map(|handle| {
+            let print = prints.next().and_then(|entry| {
+                let (print, size) = entry.split_once('.')?;
+                Some((u64::from_str_radix(print, 16).ok()?, usize::from_str_radix(size, 16).ok()?))
+            });
+            (handle, print)
+        }).collect()
+    }
+
+    /// Record `elements` as its elements.
+    fn set_elements(&mut self, elements: &[(Handle, Option<(u64, usize)>)]) {
+        let hex = |handle: &Handle| format!("{:X}", u64::from(*handle));
+        self.handles = elements.iter().map(|(handle, _)| hex(handle)).collect::<Vec<_>>().join(" ");
+        self.prints = elements.iter().map(|(_, print)| match print {
+            Some((print, size)) => format!("{print:X}.{size:X}"),
+            None => "-".to_owned(),
+        }).collect::<Vec<_>>().join(" ");
     }
 
     fn write(&self) -> Result<(), String> {
@@ -1586,21 +1618,63 @@ impl ImportRecord {
     }
 }
 
+/// What [`remove_import`] did.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Removal {
+    /// Elements removed.
+    pub(crate) removed: usize,
+    /// Layers removed, as they held nothing any more.
+    pub(crate) layers: Vec<String>,
+    /// Elements kept as they are no longer as the import drew them (a
+    /// native JOIN added work to one), or nothing shows they are. They are
+    /// no longer part of the import.
+    pub(crate) changed: Vec<Handle>,
+    /// Elements kept as OCS would erase other work with them: the clip
+    /// boundary of a viewport (VPCLIP), the annotation of a leader, a
+    /// leader with its annotation. They stay part of the import, to remove
+    /// once that link is gone.
+    pub(crate) linked: Vec<Handle>,
+}
+
 /// Remove `import` as one undo step: the elements of its record that are
-/// still in the drawing, also from a locked layer, then each of their layers
-/// that holds nothing any more, then the record. Elements are taken by the
-/// record alone, never by layer. Gives the number of elements removed and
-/// the layers removed.
-pub(crate) fn remove_import(import: &ImportRecord) -> Result<(usize, Vec<String>), String> {
-    let mut found: Vec<(Handle, String)> = Vec::new();
-    for chunk in import.handles().chunks(500) {
-        found.extend(entities(chunk)?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())));
+/// still in the drawing as the import drew them, also from a locked layer,
+/// then each of their layers that holds nothing any more, then the record.
+/// Elements are taken by the record alone, never by layer. An element that
+/// changed stays ([`Removal::changed`]), and so does one that OCS would
+/// erase together with other work ([`Removal::linked`]): OCS 2026.48 has no
+/// erase of exactly the given elements.
+pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
+    let elements = import.elements();
+    // OCS 2026.48 reads elements whole only: in bounded parts, by the size
+    // each had at the import.
+    let recorded: Vec<(Handle, usize)> = elements.iter().filter_map(|(handle, print)| print.map(|(_, size)| (*handle, size))).collect();
+    let read = entities_bounded(&recorded).map_err(|error| crate::lang::tr_format!(
+        "OCS gaf de elementen van deze import niet terug ({error}); er is niets verwijderd.",
+        "OCS did not give back the elements of this import ({error}); nothing was removed.",
+    ))?;
+    let mut read = read.into_iter();
+    let mut removal = Removal::default();
+    let mut erase: Vec<(Handle, Option<(u64, usize)>, EntityType)> = Vec::new();
+    for (handle, print) in &elements {
+        let Some((expected, _)) = print else {
+            removal.changed.push(*handle);
+            continue;
+        };
+        match read.next().flatten() {
+            // Gone already (erased by hand): nothing to remove.
+            None => {}
+            Some(entity) if geometry_print(&entity) == *expected => erase.push((*handle, *print, entity)),
+            Some(_) => removal.changed.push(*handle),
+        }
     }
+    let linked = linked_elements(&erase)?;
+    let (linked, erase): (Vec<_>, Vec<_>) = erase.into_iter().partition(|(handle, ..)| linked.contains(handle));
+    removal.linked = linked.iter().map(|(handle, ..)| *handle).collect();
+    let found: Vec<(Handle, String)> = erase.iter().map(|(handle, _, entity)| (*handle, entity.common().layer.clone())).collect();
     let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.label);
     with_import_undo(&label, || {
         with_layer_writes(&label, false, None, |layers| layers.remove_originals(&found))?;
         let mut seen = HashSet::new();
-        let mut removed = Vec::new();
         for (_, layer) in &found {
             if !seen.insert(normalize_name(layer)) {
                 continue;
@@ -1609,12 +1683,136 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<(usize, Vec<String>
             // layer and layer 0.
             let delete = TableOperation::LayerDelete { name: layer.clone(), erase_objects: false };
             if matches!(request(PluginRequest::TableOperation { operation: delete }), Ok(PluginResponse::TableResult(Ok(_)))) {
-                removed.push(layer.clone());
+                removal.layers.push(layer.clone());
             }
         }
-        import.delete()?;
-        Ok((found.len(), removed))
+        if linked.is_empty() {
+            import.delete()?;
+        } else {
+            let mut left = import.clone();
+            left.set_elements(&linked.iter().map(|(handle, print, _)| (*handle, *print)).collect::<Vec<_>>());
+            left.write()?;
+        }
+        removal.removed = found.len();
+        Ok(removal)
     })
+}
+
+/// Of `elements`, those OCS would erase together with other work: OCS
+/// 2026.48 erases a viewport with its clip boundary (VPCLIP keeps the
+/// viewport in the boundary's reactors), a leader with its annotation and
+/// the annotation with the leader (`handles_expanded_for_leader_annotations`).
+fn linked_elements(elements: &[(Handle, Option<(u64, usize)>, EntityType)]) -> Result<HashSet<Handle>, String> {
+    let ours: HashSet<Handle> = elements.iter().map(|(handle, ..)| *handle).collect();
+    let mut linked = HashSet::new();
+    let reactors: std::collections::BTreeSet<String> = elements.iter()
+        .flat_map(|(_, _, entity)| entity.common().reactors.iter().filter(|r| !r.is_null() && !ours.contains(r)))
+        .map(|r| format!("{:X}", u64::from(*r)))
+        .collect();
+    if !reactors.is_empty() {
+        for viewport in query(serde_json::json!({ "type": "VIEWPORT", "handles": reactors }))? {
+            if let EntityType::Viewport(viewport) = viewport {
+                if ours.contains(&viewport.clip_boundary_handle) && !ours.contains(&viewport.common.handle) {
+                    linked.insert(viewport.clip_boundary_handle);
+                }
+            }
+        }
+    }
+    for (handle, _, entity) in elements {
+        if let EntityType::Leader(leader) = entity {
+            if !leader.annotation_handle.is_null() && !ours.contains(&leader.annotation_handle) {
+                linked.insert(*handle);
+            }
+        }
+    }
+    if !elements.is_empty() {
+        for leader in query(serde_json::json!({ "type": "LEADER" }))? {
+            if let EntityType::Leader(leader) = leader {
+                if ours.contains(&leader.annotation_handle) && !ours.contains(&leader.common.handle) {
+                    linked.insert(leader.annotation_handle);
+                }
+            }
+        }
+    }
+    Ok(linked)
+}
+
+/// A fingerprint of what an element draws: its kind and everything of its
+/// own (numbers to the millionth, texts, counts), without what it shares
+/// with every element (`common`: layer, colour, object data, reactors) and
+/// without references to other objects (handles) or what a DWG read keeps
+/// of the file (`dwg_…`, `raw_…`). A native edit of its
+/// shape (JOIN, STRETCH, a vertex moved) changes it; moving it to another
+/// layer does not, nor does saving and opening the drawing again.
+pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
+    fn mix(hash: &mut u64, bytes: &[u8]) {
+        for byte in bytes {
+            *hash = (*hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    fn feed(value: &serde_json::Value, hash: &mut u64) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, value) in map {
+                    // `dwg_…` and `raw_…`: what a DWG read keeps to write
+                    // the element back as it was (a text's direction).
+                    if key == "common" || key == "reactors" || key.contains("handle") || key.starts_with("dwg_") || key.starts_with("raw_") {
+                        continue;
+                    }
+                    mix(hash, key.as_bytes());
+                    feed(value, hash);
+                }
+            }
+            serde_json::Value::Array(values) => {
+                mix(hash, &(values.len() as u64).to_le_bytes());
+                for value in values {
+                    feed(value, hash);
+                }
+            }
+            serde_json::Value::Number(number) => {
+                let micro = number.as_f64().map_or(0, |n| (n * 1e6).round() as i64);
+                mix(hash, &micro.to_le_bytes());
+            }
+            serde_json::Value::String(text) => {
+                mix(hash, text.as_bytes());
+                mix(hash, &[0]);
+            }
+            serde_json::Value::Bool(b) => mix(hash, &[u8::from(*b) + 2]),
+            serde_json::Value::Null => mix(hash, &[4]),
+        }
+    }
+    let mut hash = 0xcbf2_9ce4_8422_2325;
+    feed(&serde_json::to_value(entity).unwrap_or_default(), &mut hash);
+    hash
+}
+
+/// Elements by handle, each with its size on the wire (a guess, or as
+/// recorded), in reads well under the host's 64 MiB message limit: an
+/// import of large meshes (CityGML) is read in several parts (#149).
+fn entities_bounded(elements: &[(Handle, usize)]) -> Result<Vec<Option<EntityType>>, String> {
+    let mut out = Vec::with_capacity(elements.len());
+    let mut read = |chunk: &[Handle]| -> Result<(), String> {
+        let got = entities(chunk)?;
+        if got.len() != chunk.len() {
+            return Err(format!("{} / {}", got.len(), chunk.len()));
+        }
+        out.extend(got);
+        Ok(())
+    };
+    let (mut chunk, mut bytes) = (Vec::new(), 0);
+    for &(handle, size) in elements {
+        if !chunk.is_empty() && (bytes + size > BATCH_BYTES || chunk.len() >= 500) {
+            read(&chunk)?;
+            chunk.clear();
+            bytes = 0;
+        }
+        chunk.push(handle);
+        bytes += size;
+    }
+    if !chunk.is_empty() {
+        read(&chunk)?;
+    }
+    Ok(out)
 }
 
 /// Run `f` on what the open import undo step drew; outside a step (which no
@@ -1638,22 +1836,23 @@ struct SourceWrite {
     label: String,
     /// Per layer ([`normalize_name`]), its name and one element drawn there.
     layers: BTreeMap<String, (String, Handle)>,
-    /// The elements drawn for the source, in order.
-    drawn: Vec<Handle>,
+    /// The elements drawn for the source, in order, each with a guess of
+    /// its size on the wire.
+    drawn: Vec<(Handle, usize)>,
 }
 
 impl StepImports {
     /// The step drew `handle` on `layer` for `source`; `new` false for an
     /// element of an earlier import that it moved there, which stays that
     /// import's.
-    fn drew(&mut self, source: &str, label: &str, layer: &str, handle: Handle, new: bool) {
+    fn drew(&mut self, source: &str, label: &str, layer: &str, handle: Handle, size: usize, new: bool) {
         let write = self.sources.entry(source.trim().to_owned()).or_default();
         if write.label.is_empty() {
             label.clone_into(&mut write.label);
         }
         write.layers.entry(normalize_name(layer)).or_insert_with(|| (layer.to_owned(), handle));
         if new {
-            write.drawn.push(handle);
+            write.drawn.push((handle, size));
         }
     }
 
@@ -1662,7 +1861,7 @@ impl StepImports {
     fn take_back(&mut self, handles: &[Handle]) {
         let gone: HashSet<Handle> = handles.iter().copied().collect();
         for write in self.sources.values_mut() {
-            write.drawn.retain(|h| !gone.contains(h));
+            write.drawn.retain(|(h, _)| !gone.contains(h));
             write.layers.retain(|_, (_, h)| !gone.contains(h));
         }
     }
@@ -1684,15 +1883,16 @@ impl StepImports {
                 continue;
             }
             let group = record.group_name(&source, &mut drawing);
-            if let Some(first) = write.drawn.first() {
-                let import = ImportRecord {
+            if let Some((first, _)) = write.drawn.first() {
+                let mut import = ImportRecord {
                     id: format!("{:X}", u64::from(*first)),
                     source,
                     group: group.clone(),
                     label: write.label,
                     at,
-                    handles: write.drawn.iter().map(|h| format!("{:X}", u64::from(*h))).collect::<Vec<_>>().join(" "),
+                    ..ImportRecord::default()
                 };
+                import.set_elements(&drawn_prints(&write.drawn));
                 if let Err(error) = import.write() {
                     push_info(&format!("{} {error}", tr(
                         "Open Infra kon deze import niet vastleggen; GIS_IMPORT_REMOVE kan hem niet verwijderen:",
@@ -1713,12 +1913,26 @@ impl StepImports {
     }
 }
 
+/// The fingerprints of what an import drew ([`geometry_print`]), as OCS
+/// gives its elements back: OCS may set an element up as it adds it. An
+/// element OCS does not give back has none, and so stays at a removal.
+fn drawn_prints(drawn: &[(Handle, usize)]) -> Vec<(Handle, Option<(u64, usize)>)> {
+    let read = entities_bounded(drawn).unwrap_or_default();
+    drawn.iter().enumerate().map(|(i, (handle, _))| {
+        let print = read.get(i).cloned().flatten().map(|entity| {
+            let size = bincode::serialized_size(&entity).map_or(0, |size| size as usize);
+            (geometry_print(&entity), size)
+        });
+        (*handle, print)
+    }).collect()
+}
+
 /// The most characters of a layer group's name.
 const GROUP_NAME_LEN: usize = 60;
 
 /// `text` cut to fit `max` bytes with `-` and six hex digits of a hash of
 /// `key` after it: the same for one key, different for two (#143).
-fn coded(text: &str, key: &str, max: usize) -> String {
+pub(crate) fn coded(text: &str, key: &str, max: usize) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in key.trim().bytes() {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
@@ -2329,7 +2543,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Res
                     )));
                 }
             }
-            layers.drew(layer, cloud.common().handle);
+            layers.drew(&cloud, cloud.common().handle);
             Ok(())
         })
         .map_err(|message| {
@@ -2545,6 +2759,10 @@ mod tests {
                         let entities = self.clouds.lock().unwrap().clone();
                         PluginResponse::EntityPage(Ok(EntityPage { count: entities.len() as u64, entities, next_offset: None }))
                     }
+                    PluginRequest::GetEntitiesBatch { handles } => {
+                        let clouds = self.clouds.lock().unwrap();
+                        PluginResponse::GetEntitiesBatchResult(Ok(handles.iter().map(|h| clouds.iter().find(|c| c.common().handle == *h).cloned()).collect()))
+                    }
                     PluginRequest::UpdateEntitiesTransaction { entities, .. } => {
                         self.updated.lock().unwrap().extend(entities);
                         PluginResponse::EntityTransactionResult(if self.refuse { Err("refused".into()) } else { Ok(()) })
@@ -2678,6 +2896,11 @@ mod tests {
                         if self.answer_after { self.page() } else { before }
                     }
                     PluginRequest::QueryEntities { .. } => self.page(),
+                    // Each import reads back its cloud, for its record (#143).
+                    PluginRequest::GetEntitiesBatch { handles } => {
+                        let clouds = self.clouds.lock().unwrap();
+                        PluginResponse::GetEntitiesBatchResult(Ok(handles.iter().map(|h| clouds.iter().find(|c| c.common().handle == *h).cloned()).collect()))
+                    }
                     PluginRequest::UpdateEntitiesTransaction { entities, .. } => {
                         let mut clouds = self.clouds.lock().unwrap();
                         for e in entities {
@@ -2944,6 +3167,10 @@ pub(crate) mod replacement_test_host {
         /// from it meanwhile.
         pub hold_sheet: bool,
         switched: std::sync::Condvar,
+        /// The size on the wire of each answer to a read by handle.
+        pub reads: Mutex<Vec<u64>>,
+        /// Reads by handle OCS cannot answer.
+        pub unreadable: Mutex<bool>,
     }
 
     impl Drawing {
@@ -2953,7 +3180,7 @@ pub(crate) mod replacement_test_host {
                 groups: Mutex::new(Vec::new()), blocks: Mutex::new(HashMap::new()), busy: Mutex::new(0), log: Mutex::new(Vec::new()), info: Mutex::new(Vec::new()),
                 clayer: Mutex::new("0".into()), layout: Mutex::new("Model".into()), outside: Mutex::new(Vec::new()), block_edit: false,
                 meet: None, refuse: Mutex::new(Vec::new()), hold_sheet: false, switched: std::sync::Condvar::new(),
-                clean_block_edit: Mutex::new(false), open: Mutex::new(false),
+                clean_block_edit: Mutex::new(false), open: Mutex::new(false), reads: Mutex::new(Vec::new()), unreadable: Mutex::new(false),
             }
         }
 
@@ -3102,9 +3329,31 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     }
                     A::EntityTransactionResult(Ok(()))
                 }
-                                Q::RemoveEntity { handle } => {
+                Q::RemoveEntity { handle } => {
                     let writable = doc.get_entity(handle).is_some_and(|e| !locked(&doc, e)) && !self.refuse.lock().unwrap().contains(&handle);
-                    A::Bool(writable && doc.remove_entity(handle).is_some())
+                    // As OCS 2026.48 (`handles_expanded_for_leader_annotations`):
+                    // a clip boundary goes with its viewport, a leader with
+                    // its annotation and the other way round.
+                    let mut with = Vec::new();
+                    if let Some(entity) = doc.get_entity(handle).filter(|_| writable) {
+                        if let EntityType::Leader(leader) = entity {
+                            with.push(leader.annotation_handle);
+                        }
+                        with.extend(entity.common().reactors.iter().copied().filter(|r| {
+                            matches!(doc.get_entity(*r), Some(EntityType::Viewport(viewport)) if viewport.clip_boundary_handle == handle)
+                        }));
+                        with.extend(doc.entities().filter_map(|e| match e {
+                            EntityType::Leader(leader) if leader.annotation_handle == handle => Some(leader.common.handle),
+                            _ => None,
+                        }));
+                    }
+                    let removed = writable && doc.remove_entity(handle).is_some();
+                    if removed {
+                        for other in with {
+                            doc.remove_entity(other);
+                        }
+                    }
+                    A::Bool(removed)
                 }
                 Q::WriteRecord { handle, .. } => A::Bool(doc.get_entity(handle).is_some_and(|e| !locked(&doc, e))),
                 // As OCS: refused without a change when it cannot rename.
@@ -3156,7 +3405,12 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                 Q::TableOperation { .. } => A::TableResult(Ok(Handle::new(1001))),
                 Q::OpenDocumentViewV4 { .. } => A::Error("no shared view in the test host".into()),
                 Q::GetSelection => A::Selection(doc.model_space_entities().map(|e| e.common().handle).collect()),
-                Q::GetEntitiesBatch { handles } => A::GetEntitiesBatchResult(Ok(handles.iter().map(|h| doc.get_entity(*h).cloned()).collect())),
+                Q::GetEntitiesBatch { .. } if *self.unreadable.lock().unwrap() => A::GetEntitiesBatchResult(Err("the answer is too large".into())),
+                Q::GetEntitiesBatch { handles } => {
+                    let answer: Vec<Option<EntityType>> = handles.iter().map(|h| doc.get_entity(*h).cloned()).collect();
+                    self.reads.lock().unwrap().push(bincode::serialized_size(&answer).unwrap());
+                    A::GetEntitiesBatchResult(Ok(answer))
+                }
                 Q::ReadXRecord { name, .. } if open_infra(&name) => A::XRecordEntries(self.records.lock().unwrap().get(&name).cloned().ok_or_else(|| format!("{name} does not exist"))),
                 Q::UpdateXRecord { name, entries, .. } | Q::CreateXRecord { name, entries, .. } if open_infra(&name) => {
                     self.records.lock().unwrap().insert(name, entries);
@@ -3205,11 +3459,17 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                 }
                 Q::QueryEntities { query } => {
                     let query: serde_json::Value = serde_json::from_str(&query).unwrap();
+                    let handles: Option<Vec<Handle>> = query["handles"].as_array().map(|handles| {
+                        handles.iter().map(|h| Handle::new(u64::from_str_radix(h.as_str().unwrap(), 16).unwrap())).collect()
+                    });
                     let entities: Vec<EntityType> = match (query["layer"].as_str(), query["type"].as_str()) {
                         (Some(layer), _) => doc.model_space_entities().filter(|e| e.common().layer == layer).cloned().collect(),
                         (None, Some("ACDBPOINTCLOUDEX")) => doc.model_space_entities().filter(|e| matches!(e, EntityType::Extended(_))).cloned().collect(),
+                        (None, Some("VIEWPORT")) => doc.entities().filter(|e| matches!(e, EntityType::Viewport(_))).cloned().collect(),
+                        (None, Some("LEADER")) => doc.entities().filter(|e| matches!(e, EntityType::Leader(_))).cloned().collect(),
                         _ => panic!("unexpected query: {query}"),
                     };
+                    let entities = entities.into_iter().filter(|e| handles.as_ref().is_none_or(|h| h.contains(&e.common().handle))).collect::<Vec<_>>();
                     A::EntityPage(Ok(ocs_plugin_api::host::EntityPage { count: entities.len() as u64, entities, next_offset: None }))
                 }
                 Q::BeginUndoGroup { .. } => {
@@ -3983,7 +4243,7 @@ mod layer_group_tests {
             assert_eq!(imports.len(), 1);
             assert_eq!((imports[0].source.as_str(), imports[0].group.as_str(), imports[0].handles().len()), ("LandXML", "LandXML", 2));
             drawing.log.lock().unwrap().clear();
-            assert_eq!(remove_import(&imports[0]).unwrap(), (2, vec![POINTS.to_string()]));
+            assert_eq!(remove_import(&imports[0]).unwrap(), Removal { removed: 2, layers: vec![POINTS.to_string()], ..Removal::default() });
             assert_eq!(*drawing.log.lock().unwrap(), ["begin", "end"], "one undo step");
             let doc = drawing.doc.lock().unwrap();
             assert!(doc.get_entity(by_hand).is_some() && doc.get_entity(corridor[0]).is_some());
@@ -4008,12 +4268,12 @@ mod layer_group_tests {
             let kept = add_imported_entities("GIS wegen.gpkg", &gpkg, vec![on(&layer), on(&layer)]).unwrap();
             assert_eq!(groups(drawing), [group("Bestand-wegen.csv", &["GIS-WEGEN"]), group("Bestand-wegen.gpkg", &["GIS-WEGEN"])]);
             let first = ImportRecord::all().into_iter().find(|import| import.source == csv).unwrap();
-            assert_eq!(remove_import(&first).unwrap(), (1, Vec::new()));
+            assert_eq!(remove_import(&first).unwrap().removed, 1);
             let left: Vec<Handle> = drawing.doc.lock().unwrap().model_space_entities().map(|e| e.common().handle).collect();
             assert_eq!(left, kept);
             let second = ImportRecord::all().pop().unwrap();
             assert_eq!(second.source, gpkg);
-            assert_eq!(remove_import(&second).unwrap(), (2, vec![layer.clone()]));
+            assert_eq!(remove_import(&second).unwrap(), Removal { removed: 2, layers: vec![layer.clone()], ..Removal::default() });
             assert!(layers_of(drawing).is_empty());
         });
     }
@@ -4029,13 +4289,163 @@ mod layer_group_tests {
             let second = add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-RIJBAAN-G")]).unwrap();
             let imports = ImportRecord::all();
             assert_eq!(imports.iter().map(|import| import.handles()).collect::<Vec<_>>(), [first.clone(), second.clone()]);
-            assert_eq!(remove_import(&imports[1]).unwrap(), (1, Vec::new()));
+            assert_eq!(remove_import(&imports[1]).unwrap(), Removal { removed: 1, ..Removal::default() });
             assert_eq!(layers_of(drawing).len(), 2);
             drawing.doc.lock().unwrap().remove_entity(first[0]);
-            assert_eq!(remove_import(&imports[0]).unwrap(), (1, vec!["B-XX-WE-RIJBAAN-G".to_string()]));
+            assert_eq!(remove_import(&imports[0]).unwrap(), Removal { removed: 1, layers: vec!["B-XX-WE-RIJBAAN-G".to_string()], ..Removal::default() });
             assert!(ImportRecord::all().is_empty() && layers_of(drawing).is_empty());
             assert_eq!(groups(drawing), [group("BGT", &["B-XX-WE-RIJBAAN-G"])], "the group stays; its layer is gone");
         });
+    }
+
+    /// A polyline on `layer` through (0, 0), (10, 0) and (10, 10).
+    fn polyline(layer: &str, closed: bool) -> EntityType {
+        use ocs_plugin_api::host::codec::{LwPolyline, Vector2};
+        let mut line = LwPolyline::from_points(vec![Vector2::new(0.0, 0.0), Vector2::new(10.0, 0.0), Vector2::new(10.0, 10.0)]);
+        line.is_closed = closed;
+        line.common.layer = layer.into();
+        EntityType::LwPolyline(line)
+    }
+
+    /// Review round 4 of #149, item 1: a native JOIN with the imported
+    /// polyline as its source keeps the import's handle, adds a line drawn
+    /// by hand to it and erases that line. Removing the import keeps the
+    /// joined polyline, says so, and the import is gone from the list; its
+    /// untouched elements go. Moving an element to another layer does not
+    /// change what it draws.
+    #[test]
+    fn removing_an_import_keeps_an_element_joined_with_other_work() {
+        use ocs_plugin_api::host::codec::Vector2;
+        in_drawing(149_401, |drawing| {
+            for layer in ["GIS-WEGEN", "ONTWERP", "GIS-ANDER"] {
+                ensure_layer(layer, Color::from_index(7));
+            }
+            let drawn = add_imported_entities("GIS wegen.csv", "Bestand-wegen.csv", vec![polyline("GIS-WEGEN", false), polyline("GIS-WEGEN", false), on("GIS-WEGEN")]).unwrap();
+            let by_hand = drawing.doc.lock().unwrap().add_entity(polyline("ONTWERP", false)).unwrap();
+            {
+                let mut doc = drawing.doc.lock().unwrap();
+                // JOIN: the source in place, with the hand-drawn line's end.
+                let Some(EntityType::LwPolyline(joined)) = doc.get_entity_mut(drawn[0]) else { panic!("no polyline") };
+                joined.add_point(Vector2::new(20.0, 10.0));
+                doc.remove_entity(by_hand);
+                // CHPROP: another layer only.
+                doc.get_entity_mut(drawn[1]).unwrap().common_mut().layer = "GIS-ANDER".into();
+            }
+            let import = ImportRecord::all().pop().unwrap();
+            let removal = remove_import(&import).unwrap();
+            assert_eq!(removal, Removal { removed: 2, layers: vec!["GIS-ANDER".into()], changed: vec![drawn[0]], ..Removal::default() });
+            let doc = drawing.doc.lock().unwrap();
+            assert!(doc.get_entity(drawn[0]).is_some(), "the joined polyline and its hand-drawn part stay");
+            assert!(doc.get_entity(drawn[1]).is_none() && doc.get_entity(drawn[2]).is_none());
+            drop(doc);
+            assert!(ImportRecord::all().is_empty());
+        });
+    }
+
+    /// Review round 4 of #149, item 2: OCS erases a viewport together with
+    /// its clip boundary (VPCLIP), and a leader with its text. Removing the
+    /// import that drew the boundary and the text keeps both, and the
+    /// viewport and the leader, says so, and keeps them in the import; once
+    /// the links are gone they go too.
+    #[test]
+    fn removing_an_import_keeps_a_clip_boundary_and_its_viewport() {
+        use ocs_plugin_api::host::codec::entities::{Leader, Viewport};
+        in_drawing(149_402, |drawing| {
+            ensure_layer("GIS-KADER", Color::from_index(7));
+            let drawn = add_imported_entities("GIS kader.csv", "Bestand-kader.csv", vec![polyline("GIS-KADER", true), on("GIS-KADER"), on("GIS-KADER")]).unwrap();
+            let (viewport, leader) = {
+                let mut doc = drawing.doc.lock().unwrap();
+                let mut clipped = Viewport::default();
+                clipped.clip_boundary_handle = drawn[0];
+                let viewport = doc.add_entity(EntityType::Viewport(Box::new(clipped))).unwrap();
+                doc.get_entity_mut(drawn[0]).unwrap().common_mut().reactors.push(viewport);
+                let mut pointer = Leader::default();
+                pointer.annotation_handle = drawn[1];
+                (viewport, doc.add_entity(EntityType::Leader(pointer)).unwrap())
+            };
+            let import = ImportRecord::all().pop().unwrap();
+            let removal = remove_import(&import).unwrap();
+            assert_eq!(removal, Removal { removed: 1, linked: vec![drawn[0], drawn[1]], ..Removal::default() });
+            {
+                let doc = drawing.doc.lock().unwrap();
+                for kept in [drawn[0], drawn[1], viewport, leader] {
+                    assert!(doc.get_entity(kept).is_some(), "{kept:?}");
+                }
+                assert!(doc.get_entity(drawn[2]).is_none());
+            }
+            let left = ImportRecord::all();
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].handles(), [drawn[0], drawn[1]]);
+            {
+                let mut doc = drawing.doc.lock().unwrap();
+                doc.remove_entity(viewport);
+                doc.remove_entity(leader);
+                doc.get_entity_mut(drawn[0]).unwrap().common_mut().reactors.clear();
+            }
+            assert_eq!(remove_import(&left[0]).unwrap(), Removal { removed: 2, layers: vec!["GIS-KADER".into()], ..Removal::default() });
+            assert!(ImportRecord::all().is_empty());
+        });
+    }
+
+    /// Review round 4 of #149, item 4: an import of large meshes (CityGML)
+    /// is read back, and later removed, in several reads, each well under
+    /// the host's 64 MiB message limit. A read OCS cannot answer stops the
+    /// removal with a clear message and removes nothing.
+    #[test]
+    fn an_import_of_large_meshes_is_read_in_bounded_parts() {
+        use ocs_plugin_api::host::codec::{entities::Mesh, Vector3};
+        in_drawing(149_403, |drawing| {
+            ensure_layer("GIS-3D", Color::from_index(7));
+            let mesh = |n: usize| {
+                let mut mesh = Mesh::default();
+                mesh.common.layer = "GIS-3D".into();
+                mesh.vertices = (0..50_000).map(|i| Vector3::new(i as f64, n as f64, 0.0)).collect();
+                EntityType::Mesh(mesh)
+            };
+            let drawn = add_imported_entities("CityGML", "CityGML", (0..12).map(mesh).collect()).unwrap();
+            let import = ImportRecord::all().pop().unwrap();
+            let reads = std::mem::take(&mut *drawing.reads.lock().unwrap());
+            assert!(reads.len() > 1 && reads.iter().all(|size| *size <= BATCH_BYTES as u64), "{reads:?}");
+            *drawing.unreadable.lock().unwrap() = true;
+            let error = remove_import(&import).unwrap_err();
+            assert!(error.contains("nothing was removed") || error.contains("niets verwijderd"), "{error}");
+            assert_eq!(drawing.doc.lock().unwrap().model_space_entities().count(), 12);
+            *drawing.unreadable.lock().unwrap() = false;
+            assert_eq!(remove_import(&import).unwrap().removed, drawn.len());
+            let reads = drawing.reads.lock().unwrap();
+            assert!(reads.len() > 1 && reads.iter().all(|size| *size <= BATCH_BYTES as u64), "{reads:?}");
+        });
+    }
+
+    /// The fingerprint of an element is the same after the drawing is saved
+    /// as DWG and read again, for the kinds an import draws.
+    #[test]
+    fn a_geometry_print_survives_a_dwg_save_and_reopen() {
+        use ocs_plugin_api::host::codec::{entities::Mesh, CadDocument, Circle, DwgReader, DwgWriter, MText, Text, Vector3};
+        let mut doc = CadDocument::new();
+        let mut text = Text::default();
+        text.value = "Kerkstraat".into();
+        text.height = 2.5;
+        let mut mtext = MText::default();
+        mtext.value = "dicht asfalt".into();
+        let mut circle = Circle::default();
+        circle.center = Vector3::new(155_000.123, 463_000.456, 0.0);
+        circle.radius = 0.25;
+        let mut mesh = Mesh::default();
+        mesh.vertices = vec![Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 1.5), Vector3::new(0.0, 1.0, 2.0)];
+        let kinds = vec![polyline("0", false), polyline("0", true), on("0"), EntityType::Text(text), EntityType::MText(Box::new(mtext)), EntityType::Circle(circle), EntityType::Mesh(mesh)];
+        let ring = vec![[0.0, 0.0], [12.5, 0.0], [12.5, 7.25], [0.0, 7.25]];
+        let kinds = kinds.into_iter().chain([true, false].map(|patterned| EntityType::Hatch(Box::new(crate::plannen::hatch(std::slice::from_ref(&ring), patterned, 1.0))))).collect::<Vec<_>>();
+        let handles: Vec<Handle> = kinds.into_iter().map(|e| doc.add_entity(e).unwrap()).collect();
+        let before: Vec<u64> = handles.iter().map(|h| geometry_print(doc.get_entity(*h).unwrap())).collect();
+        let path = std::env::temp_dir().join(format!("openinfra-print-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        for (handle, print) in handles.iter().zip(before) {
+            let entity = back.get_entity(*handle).unwrap_or_else(|| panic!("{handle:?} not read back"));
+            assert_eq!(geometry_print(entity), print, "{entity:?}");
+        }
     }
 
     /// Review round 3 of #149, item 3 continued: two files whose names share

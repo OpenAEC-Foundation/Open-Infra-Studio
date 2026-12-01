@@ -1257,17 +1257,41 @@ fn import_list() -> String {
     lines.join("\n")
 }
 
-/// Remove `import` ([`bridge::remove_import`]) and say what went.
+/// Remove `import` ([`bridge::remove_import`]) and say what went, and
+/// what stayed and why.
 fn import_remove_report(import: &bridge::ImportRecord) {
     match bridge::remove_import(import) {
-        Ok((count, layers)) => {
+        Ok(removal) => {
+            let count = removal.removed;
             let mut message = lang::tr_format!(
-                "Import {} ({}) verwijderd: {count} elementen. Ander werk op dezelfde lagen blijft staan.",
-                "Import {} ({}) removed: {count} elements. Other work on the same layers stays.",
+                "Import {} ({}): {count} elementen verwijderd. Ander werk op dezelfde lagen blijft staan.",
+                "Import {} ({}): {count} elements removed. Other work on the same layers stays.",
                 import.label, import.id,
             );
-            if !layers.is_empty() {
-                message.push_str(&lang::tr_format!(" Lege lagen verwijderd: {}.", " Empty layers removed: {}.", layers.join(", ")));
+            if !removal.layers.is_empty() {
+                message.push_str(&lang::tr_format!(" Lege lagen verwijderd: {}.", " Empty layers removed: {}.", removal.layers.join(", ")));
+            }
+            let list = |handles: &[ocs_plugin_api::host::codec::Handle]| {
+                let mut shown: Vec<String> = handles.iter().take(10).map(|h| format!("{:X}", u64::from(*h))).collect();
+                if handles.len() > 10 {
+                    shown.push("…".into());
+                }
+                shown.join(", ")
+            };
+            if !removal.changed.is_empty() {
+                let (n, which) = (removal.changed.len(), list(&removal.changed));
+                message.push_str(&lang::tr_format!(
+                    " {n} elementen blijven staan omdat ze sinds de import zijn veranderd (bijvoorbeeld met JOIN met ander werk samengevoegd): {which}. Ze horen niet meer bij de import; verwijder ze zelf als dat de bedoeling is.",
+                    " {n} elements stay because they changed since the import (for example joined with other work by JOIN): {which}. They are no longer part of the import; erase them yourself if that is what you want.",
+                ));
+            }
+            if !removal.linked.is_empty() {
+                let (n, which) = (removal.linked.len(), list(&removal.linked));
+                message.push_str(&lang::tr_format!(
+                    " {n} elementen blijven staan omdat Open CAD Studio ander werk mee zou wissen: de knipgrens van een viewport (VPCLIP), of een leader en zijn tekst: {which}. Haal die koppeling weg en voer GIS_IMPORT_REMOVE {} opnieuw uit.",
+                    " {n} elements stay because Open CAD Studio would erase other work with them: the clip boundary of a viewport (VPCLIP), or a leader and its text: {which}. Remove that link and run GIS_IMPORT_REMOVE {} again.",
+                    import.id,
+                ));
             }
             bridge::info(&message);
         }

@@ -80,6 +80,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     // A file is its own source, by its name with the extension: `wegen.csv`
     // and `wegen.gpkg` are two sources, each with its own group (#143).
     let group = bridge::file_source(Path::new(source));
+    let renamed = if generated { distinct_value_layers(typed, &old_base, opt.split_by.as_deref(), data) } else { Default::default() };
     let text_h = opt.text_m * f;
     let mut layers: Vec<String> = Vec::new();
     // Each value's layer from before #143, with the layer drawn on.
@@ -110,7 +111,12 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
                 layer
             }
             None => {
-                let layer = bridge::import_layer(&value.as_deref().map_or_else(|| typed.to_string(), |v| emit::layer_name(typed, v)), &old);
+                let name = match (renamed.get(&old), value.as_deref()) {
+                    (Some(name), _) => name.clone(),
+                    (None, Some(v)) => emit::layer_name(typed, v),
+                    (None, None) => typed.to_string(),
+                };
+                let layer = bridge::import_layer(&name, &old);
                 chosen.push((old, layer.clone()));
                 layer
             }
@@ -159,6 +165,29 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         tr("elementen op", "entities on"),
         if layers.len() == 1 { layers[0].clone() } else { format!("{} {}", layers.len(), tr("lagen", "layers")) }
     )))
+}
+
+/// The layer per value of `split_by` without spaces, where two values of
+/// the file differ only in a space and an underscore (`dicht asfalt`,
+/// `dicht_asfalt`): they had a layer each before #143 and keep one each
+/// (#143). The value whose layer from before #143 is that name already
+/// keeps it; another ends in a code of its layer from before #143
+/// (`GIS-WEGEN-DICHT_ASFALT-1A2B3C`), the same in every import and in
+/// whatever order the file has its rows. By that layer from before #143.
+fn distinct_value_layers(base: &str, old_base: &str, split_by: Option<&str>, data: &FileData) -> std::collections::HashMap<String, String> {
+    use std::collections::{BTreeSet, HashMap};
+
+    let Some(key) = split_by else { return HashMap::new() };
+    let mut by_name: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for value in data.features.iter().filter_map(|feat| feat.props.get(key)).filter_map(emit::attribute_text) {
+        by_name.entry(emit::layer_name(base, &value)).or_default().insert(emit::spaced_layer_name(old_base, &value));
+    }
+    by_name
+        .into_iter()
+        .filter(|(_, olds)| olds.len() > 1)
+        .flat_map(|(name, olds)| olds.into_iter().filter(|old| *old != name).map(|old| (bridge::coded(&name, &old, 60), old)).collect::<Vec<_>>())
+        .map(|(name, old)| (old, name))
+        .collect()
 }
 
 #[cfg(test)]
@@ -314,6 +343,34 @@ mod tests {
             for layer in ["GIS-WEGEN-DICHT ASFALT", "GIS-WEGEN-DICHT_ASFALT"] {
                 assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == layer).count(), 1, "{layer} {values:?}");
             }
+        }
+    }
+
+    /// Review round 4 of #149, item 3: in a drawing without their layers
+    /// from before #143, `dicht asfalt` and `dicht_asfalt` keep a layer
+    /// each, as on main: `dicht_asfalt` the name without spaces, `dicht
+    /// asfalt` that name with a code. The same layers in either row order
+    /// and when imported again, without a layer for nothing.
+    #[test]
+    fn values_that_differ_only_in_a_space_keep_their_own_layer_in_a_new_drawing() {
+        let coded = crate::bridge::coded("GIS-WEGEN-DICHT_ASFALT", "GIS-WEGEN-DICHT ASFALT", 60);
+        assert_ne!(coded, "GIS-WEGEN-DICHT_ASFALT");
+        for (tab, values) in [(143_210, ["dicht asfalt", "dicht_asfalt"]), (143_211, ["dicht_asfalt", "dicht asfalt"])] {
+            let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+            for (round, order) in [values, [values[1], values[0]]].into_iter().enumerate() {
+                import(&drawing, tab, "wegen.csv", &per_value(&order), |opt| opt.split_by = Some("soort".into()));
+                let doc = drawing.doc.lock().unwrap();
+                let on = |layer: &str, value: &str| {
+                    let drawn: Vec<&EntityType> = doc.model_space_entities().filter(|e| e.common().layer == layer).collect();
+                    drawn.len() == round + 1 && drawn.iter().all(|e| crate::civiel::data_value(e, "soort").as_deref() == Some(value))
+                };
+                assert!(on("GIS-WEGEN-DICHT_ASFALT", "dicht_asfalt"), "{values:?} round {round}");
+                assert!(on(&coded, "dicht asfalt"), "{values:?} round {round}");
+                assert_eq!(doc.layers.iter().filter(|l| l.name.starts_with("GIS-")).count(), 2, "{values:?} round {round}");
+            }
+            let mut layers = groups(&drawing).pop().unwrap().1;
+            layers.sort();
+            assert_eq!(layers, ["GIS-WEGEN-DICHT_ASFALT".to_string(), coded.clone()]);
         }
     }
 
