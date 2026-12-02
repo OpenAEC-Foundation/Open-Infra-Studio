@@ -1283,6 +1283,25 @@ mod map_resolution_tests {
     }
 
     #[test]
+    fn a_sparse_tile_cache_level_gives_way_to_a_complete_far_coarser_one() {
+        // The 0.1 m/px level has one tile of the 16 or more here, the
+        // 0.5 m/px level all of them: five times coarser, past the usual
+        // limit, but what the fine level shows is too little to keep, so the
+        // complete level is used.
+        let first = std::sync::atomic::AtomicBool::new(true);
+        let cache = arcgis_cache_tiles(&[(0, 3440.64), (1, 0.5), (2, 0.1)], move |level, _, _| match level {
+            2 => first.swap(false, std::sync::atomic::Ordering::Relaxed).then_some(TILE_COLOUR),
+            _ => Some(TILE_COLOUR),
+        });
+        let dir = import_dir();
+        let opt = Options { resolution: 0.1, format: "image/png".into(), confirmed_large: false };
+        let images = import_xyz(&site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        assert_tile_pixels(&images[0]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(images[0].px, [200, 200]);
+    }
+
+    #[test]
     fn a_tile_cache_without_tiles_here_is_an_error() {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 0.5), (2, 0.125)], |_| false);
         let dir = import_dir();

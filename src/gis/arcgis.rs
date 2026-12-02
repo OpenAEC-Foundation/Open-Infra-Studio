@@ -65,15 +65,22 @@ pub fn finest_level(url: &str) -> Result<(String, f64), String> {
 /// look complete because its few pixels are large.
 const COARSER: f64 = 4.0;
 
+/// Below this share of the site covered, the imagery found is too sparse to
+/// keep: the import goes on past [`COARSER`] to a level that covers the
+/// site, as long as it fits the tile budget.
+const SPARSE: f64 = 0.25;
+
 /// The tiles covering the site at about `resolution` (drawing units per
 /// pixel; at most `max_tiles`), stitched: the image, its CRS, its bounding
 /// box there and the pixel size of the level fetched, in that CRS. Tiles
 /// the cache lacks stay transparent. A level that leaves part of the site
 /// transparent (missing tiles, or tiles that are empty there) gives way to
 /// a coarser one, up to [`COARSER`] times the pixel size of the first
-/// level with any imagery here; the first complete level is used, else
+/// level with any imagery here, and further while what was found covers
+/// less than [`SPARSE`] of the site; the first complete level is used, else
 /// the one that covers clearly most of the site (the finer one otherwise).
-/// No imagery at any level is an error.
+/// A refusal (login, rate limit) ends the search with the best level found
+/// so far. No imagery at any level is an error.
 pub fn fetch(site: &Site, url: &str, resolution: f64, max_tiles: u32, progress: &dyn Fn(String)) -> Result<(RgbaImage, String, [f64; 4], f64), String> {
     let c = cache(url)?;
     let b = envelope(site.bbox(), &Transformer::new(&site.crs, &c.crs)?)?;
@@ -100,7 +107,8 @@ pub fn fetch(site: &Site, url: &str, resolution: f64, max_tiles: u32, progress: 
     let mut first = f64::INFINITY;
     loop {
         let (level, pixel) = c.lods[i];
-        if pixel > first * COARSER * 1.001 {
+        let sparse = best.as_ref().is_some_and(|(share, _)| *share < SPARSE);
+        if pixel > first * COARSER * 1.001 && !sparse {
             break;
         }
         let (tw, th, c0, c1, r0, r1) = range(pixel);
@@ -113,10 +121,11 @@ pub fn fetch(site: &Site, url: &str, resolution: f64, max_tiles: u32, progress: 
                 done += 1;
                 progress(format!("Tegels ophalen {done}/{total} (niveau {level})…"));
                 // Tiles outside the map are missing: leave them transparent.
-                // A refusal (login, rate limit) holds for every tile.
+                // A refusal (login, rate limit) holds for every tile: keep
+                // what was found before it, if anything.
                 let bytes = match http::get_image(&format!("{}/tile/{level}/{row}/{col}", c.base)) {
                     Ok(bytes) => bytes,
-                    Err(e) if http::is_refused(&e) => return Err(e),
+                    Err(e) if http::is_refused(&e) => return best.map(|(_, result)| result).ok_or(e),
                     Err(_) => continue,
                 };
                 if let Ok(t) = image::load_from_memory(&bytes) {
