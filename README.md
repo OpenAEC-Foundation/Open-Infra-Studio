@@ -311,7 +311,7 @@ The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets
 - **Drawing sheet:**
   - The sheet format is chosen automatically (A3–A0 landscape).
   - The title block lists the data sources of the imports.
-  - The legend shows the NLCS layers used, grouped by main group. Its samples sit on the legend layer, so the sheet's own layers hold the whole sheet, and show the pen each layer has in the drawing (in a drawing too large to read whole: the NLCS pen, with a note).
+  - The legend shows the NLCS and NLCS++ layers that have elements in the map area, read from the drawing (also layers drawn before Open CAD Studio was restarted), one row per layer, grouped by main group. Two layers of one object are told apart by status, discipline or element, as in "Gras (B)" and "Gras (N)". An element counts when its geometry reaches into the map area (a symbol: what its block draws there); legend samples of older sheets, and elements of paper space or of block definitions, do not count (in a drawing too large to read whole, a symbol counts by its insertion point, and an element of paper space or a block definition is not told apart). A label too long for the column is shortened, but keeps its status, as in "Kantopsluiting trottoirban… (B)". The legend's samples sit on the legend layer, so the sheet's own layers hold the whole sheet, and show the pen each layer has in the drawing (in a drawing too large to read whole: the NLCS pen, with a note). A long legend closes up its rows; what still does not fit is counted on its last line and in the command result. If the drawing cannot be read, the legend shows the layers drawn in this session, and the command says so.
   - Sheet texts follow the NLCS text classes (T1.8, T2.5, …).
 
 ## AHN heights, profiles and point clouds
@@ -328,6 +328,7 @@ The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets
   - The cloud is coloured by class (ground, buildings, water, structures, other), by height or by RGB.
   - It is saved as `.rcs` next to the drawing and attached with POINTCLOUDATTACH.
   - Example: 300 × 250 m at 0.25 m spacing is about 1.4 million points and a 29 MB file.
+  - Above 8 million points at the chosen spacing, the import first asks in a popup: the whole area at a coarser spacing that fits (the default), all points at the chosen spacing (which can use a lot of memory), or cancel. The ribbon command counts first and asks in the GIS window too; when that window cannot open, it imports the coarser cloud. A script (`ID=`) is not asked: it gets the coarser cloud, and the reply says so. A WMS image above 64 million pixels (or a source image of that size, when it is reprojected) asks the same way, with the finest whole-centimetre resolution that fits as the default.
 - **Punt info** also reports the AHN ground and surface height of the picked point.
 - **Point clouds in the civil tools:** a TIN, length profiles and cross sections, a ground filter and 3D meshes from AHN or E57/PLY/PTS/XYZ/LAS files: see [docs/civiel-puntenwolk.md](docs/civiel-puntenwolk.md).
 
