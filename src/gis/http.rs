@@ -146,9 +146,61 @@ pub fn content_length(url: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("{}: geen bestandsgrootte", host_of(url)))
 }
 
-/// POST `application/x-www-form-urlencoded` with an explicit timeout.
-pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Fetched, String> {
-    finish(url, agent(timeout_s).post(url).send_form(form.iter().copied()))
+/// An HTTP answer of any status, for callers that decide themselves what a
+/// status means (retry, back off, next server).
+pub struct Answer {
+    pub status: u16,
+    /// `Retry-After` in seconds; an HTTP date is counted from now.
+    pub retry_after: Option<u64>,
+    /// Empty unless the status is 2xx: an error body is not read, so a
+    /// connection that breaks during it cannot hide the status.
+    pub body: Vec<u8>,
+}
+
+/// Why no HTTP answer came back at all.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Transport {
+    /// No complete answer within the timeout.
+    Timeout,
+    /// The host name does not resolve.
+    HostNotFound,
+    /// Refused, reset, TLS and other connection errors.
+    Other(String),
+}
+
+fn transport(e: ureq::Error) -> Transport {
+    match e {
+        ureq::Error::Timeout(_) => Transport::Timeout,
+        ureq::Error::HostNotFound => Transport::HostNotFound,
+        ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => Transport::Timeout,
+        // The system resolver reports an unknown name as an I/O error.
+        ureq::Error::Io(io) if io.to_string().contains("lookup address") || io.to_string().contains("No such host") => Transport::HostNotFound,
+        e => Transport::Other(e.to_string()),
+    }
+}
+
+/// A `Retry-After` value in seconds from `now`: delay-seconds, or an HTTP
+/// date (a date already past means no wait).
+fn retry_after(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<u64> {
+    let value = value.trim();
+    value.parse().ok().or_else(|| {
+        let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+        Some((at.with_timezone(&chrono::Utc) - now).num_seconds().max(0) as u64)
+    })
+}
+
+/// POST `application/x-www-form-urlencoded` with an explicit timeout for the
+/// whole exchange; every HTTP status is returned as an [`Answer`], as soon as
+/// its headers are in when it is not a success.
+pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Answer, Transport> {
+    let mut resp = agent(timeout_s).post(url).send_form(form.iter().copied()).map_err(transport)?;
+    let status = resp.status().as_u16();
+    let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| retry_after(v, chrono::Utc::now()));
+    if !(200..300).contains(&status) {
+        return Ok(Answer { status, retry_after, body: Vec::new() });
+    }
+    let body = resp.body_mut().with_config().limit(MAX_BODY).read_to_vec().map_err(transport)?;
+    Ok(Answer { status, retry_after, body })
 }
 
 /// POST a JSON body (search APIs such as the BRO's) with an explicit timeout.
@@ -256,6 +308,15 @@ mod tests {
             assert!(is_refused(&error) && !is_missing(&error), "{error}");
         }
         assert!(!is_missing("HTTP 500 van tiles.example — oops") && !is_missing("tiles.example: timeout"));
+    }
+
+    #[test]
+    fn retry_after_takes_seconds_or_a_date() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z").unwrap().with_timezone(&chrono::Utc);
+        assert_eq!(retry_after(" 120 ", now), Some(120));
+        assert_eq!(retry_after("Tue, 01 Dec 2026 10:01:30 GMT", now), Some(90));
+        assert_eq!(retry_after("Tue, 01 Dec 2026 09:59:00 GMT", now), Some(0));
+        assert_eq!(retry_after("soon", now), None);
     }
 
     #[test]
