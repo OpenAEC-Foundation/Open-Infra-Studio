@@ -504,7 +504,7 @@ mod tests {
         // An exact name: never over an existing entry, also one that appears
         // before publishing.
         std::os::unix::fs::symlink(away.join("nieuw.txt"), root.join("nieuw.rcs")).unwrap();
-        assert_eq!(anchored::create(&root, &names(&["nieuw.rcs"]), true).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(anchored::create(&root, &names(&["nieuw.rcs"]), true).map(drop).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         let (_, p) = anchored::create(&root, &names(&["sub", "scan.las"]), true).unwrap();
         std::fs::write(root.join("sub/scan.las"), "ander").unwrap();
         assert_eq!(p.done().unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
