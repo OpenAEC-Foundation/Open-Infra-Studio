@@ -59,6 +59,12 @@ pub(crate) fn report(message: String, warnings: &[String]) -> String {
 
 /// Read a file by its extension. `layer` picks a GeoPackage table.
 pub fn read(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
+    read_in(path, layer, None)
+}
+
+/// [`read`] in the source system `crs` the caller places the file in, when
+/// it overrides the file's own: GML arcs given by a radius depend on it.
+pub fn read_in(path: &Path, layer: Option<&str>, crs: Option<&str>) -> Result<FileData, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "geojson" | "json" => geojson(&std::fs::read(path).map_err(|e| io(path, e))?),
@@ -67,7 +73,7 @@ pub fn read(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
         "kml" => kml(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
         "kmz" => kmz(path),
         "gpx" => gpx(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
-        "gml" | "xml" => gml(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
+        "gml" | "xml" => gml_in(&std::fs::read_to_string(path).map_err(|e| io(path, e))?, crs),
         "csv" | "txt" | "tsv" => csv(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
         other => Err(format!("unsupported file type .{other} (GeoJSON, Shapefile, GeoPackage, KML/KMZ, GPX, GML, CSV)")),
     }
@@ -633,17 +639,25 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i>, f: 
 /// WFS response) with its geometry and its simple properties. The CRS comes
 /// from the first `srsName`.
 pub fn gml(text: &str) -> Result<FileData, String> {
-    if super::planning::gml::is_imro(text) { return Ok(super::planning::gml::parse(text)?.file_data()); }
+    gml_in(text, None)
+}
+
+/// [`gml`], read in the source system `source` when the caller overrides the
+/// file's own (`None` keeps the file's).
+pub fn gml_in(text: &str, source: Option<&str>) -> Result<FileData, String> {
+    if super::planning::gml::is_imro(text) { return Ok(super::planning::gml::parse_in(text, source)?.file_data()); }
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
     let crs = doc.descendants().find_map(|n| n.attribute("srsName")).and_then(epsg_from_name);
+    // The link index holds `gml:id` only (GML 3.1 and 3.2): an application
+    // attribute named `id` is no link target.
     let mut ids = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
-        if let Some(id) = n.attributes().find(|a| a.name() == "id") {
+        if let Some(id) = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| matches!(ns, "http://www.opengis.net/gml" | "http://www.opengis.net/gml/3.2"))) {
             ids.entry(id.value()).and_modify(|e| *e = None).or_insert(Some(n));
         }
     }
-    let curves = GmlDoc { ids, metres: crs.as_deref().is_some_and(super::crs::in_metres) };
+    let curves = GmlDoc { ids, metres: source.or(crs.as_deref()).is_some_and(super::crs::in_metres) };
     let members: Vec<roxmltree::Node> = root
         .children()
         .filter(|c| c.is_element())
@@ -1166,6 +1180,10 @@ mod tests {
         assert!(data.warnings.is_empty(), "{:?}", data.warnings);
         assert_eq!(data.features[0].lines[0], (vec![[10.0, 10.0], [10.0, 0.0], [0.0, 0.0]], false));
         assert_eq!(data.features[1].lines[0], (vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], false));
+        // An application attribute named `id` is no link target.
+        let shadowed = text.replace("<t:geometry>", "<t:geometry id=\"base\">");
+        assert_ne!(shadowed, text);
+        assert!(gml(&shadowed).unwrap().warnings.is_empty());
         // A missing target, or an id used twice, skips only the linking feature.
         for broken in [text.replace("#base", "#missing"), text.replace("gml:id=\"point-1\"", "gml:id=\"base\"")] {
             let data = gml(&broken).unwrap();

@@ -154,8 +154,13 @@ impl FilesPage {
         let b = egui::Button::new(RichText::new(tr("OK en importeren", "OK and import")).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
         if ui.add_enabled(can, b).clicked() {
             let (site, d, o, src) = (bridge::site().unwrap_or_default(), data.clone(), opt.clone(), self.path.trim().to_string());
+            let (path, layer) = (PathBuf::from(src.trim_matches('"')), self.gpkg_layer.clone());
             let name = PathBuf::from(&src).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(src);
-            self.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| bestand::place(&site, &d, &o, &name, p)));
+            // The system may have been edited here: GML arcs are read in it.
+            self.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
+                let d = bestand::in_source_crs(&path, layer.as_deref(), d, &o.crs)?;
+                bestand::place(&site, &d, &o, &name, p)
+            }));
         }
         self.opt = Some(opt);
         if bridge::site().is_none() {
@@ -249,6 +254,57 @@ mod tests {
         assert_eq!((data.skipped, data.warnings.len()), (1, 1));
         assert!(data.warnings[0].contains("broken-line"));
         assert_eq!(page.message, Some((true, format!("GML: 1 {}\n{}", tr("objecten gelezen", "features read"), data.warnings[0]))));
+    }
+
+    /// An RD file with an arc by centre and radius, `srs` on its curve.
+    fn rd_arc_file(srs: &str) -> String {
+        format!(r#"<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:t="urn:t"><wfs:member><t:rand gml:id="rand"><t:geometry><gml:Curve{srs}><gml:segments><gml:ArcByCenterPoint><gml:pos>155000 463000</gml:pos><gml:radius uom="m">5</gml:radius><gml:startAngle uom="deg">0</gml:startAngle><gml:endAngle uom="deg">90</gml:endAngle></gml:ArcByCenterPoint></gml:segments></gml:Curve></t:geometry></t:rand></wfs:member></wfs:FeatureCollection>"#)
+    }
+
+    fn temp_gml(text: &str, name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("oi-arc-crs-{name}-{}.gml", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// The dialog reads arcs again in the system it places the file from.
+    #[test]
+    fn gml_arcs_are_read_in_the_system_chosen_for_placement() {
+        let unnamed = temp_gml(&rd_arc_file(""), "unnamed");
+        let data = files::read(&unnamed, None).unwrap();
+        assert_eq!((data.features.len(), data.skipped), (0, 1), "no system, no radius");
+        let data = bestand::in_source_crs(&unnamed, None, data, "EPSG:28992").unwrap();
+        assert!(data.warnings.is_empty(), "{:?}", data.warnings);
+        assert!(data.features[0].lines[0].0.iter().all(|p| ((p[0] - 155000.0).hypot(p[1] - 463000.0) - 5.0).abs() < 1e-6));
+        // A metre file corrected to degrees loses the radius it cannot place.
+        let rd = temp_gml(&rd_arc_file(" srsName=\"EPSG:28992\""), "rd");
+        let data = files::read(&rd, None).unwrap();
+        assert_eq!(data.features[0].lines.len(), 1);
+        let data = bestand::in_source_crs(&rd, None, data, "EPSG:4326").unwrap();
+        assert_eq!((data.features.len(), data.skipped), (0, 1));
+        // The same system needs no second read.
+        let data = files::read(&rd, None).unwrap();
+        std::fs::remove_file(&rd).unwrap();
+        std::fs::remove_file(&unnamed).unwrap();
+        assert_eq!(bestand::in_source_crs(&rd, None, data, "urn:ogc:def:crs:EPSG::28992").unwrap().features.len(), 1);
+    }
+
+    /// `GIS_FILE_IMPORT <path> [EPSG:28992]` draws the arcs of a file without
+    /// a system.
+    #[test]
+    fn gml_command_override_draws_arcs_of_a_file_without_a_system() {
+        let path = temp_gml(&rd_arc_file(""), "command");
+        // With the system given, and without: then the project's (RD) applies.
+        for crs in [Some("EPSG:28992"), None] {
+            let drawing = std::sync::Arc::new(import_drawing::Drawing::default());
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 74119, unit_factor: 1.0, doc_path: None };
+            let site = crate::gis::site::Site::default();
+            let result = bridge::with_command_context(target, Some(site.clone()), None, || bestand::import_path(&site, &path, crs, &|_| {}));
+            let message = result.unwrap_or_else(|e| panic!("{crs:?}: {e}"));
+            assert!(!drawing.entities.lock().unwrap().is_empty(), "{crs:?}: {message}");
+            assert!(drawing.unexpected.lock().unwrap().is_empty());
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

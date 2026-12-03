@@ -280,6 +280,12 @@ fn geometry<'a, 'i>(
     })
 }
 pub fn parse(text: &str) -> Result<Data, String> {
+    parse_in(text, None)
+}
+
+/// [`parse`], read in the source system `source` when the caller overrides
+/// the file's own (`None` keeps the file's).
+pub fn parse_in(text: &str, source: Option<&str>) -> Result<Data, String> {
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("IMRO GML: {e}"))?;
     let mut ids = HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
@@ -305,7 +311,7 @@ pub fn parse(text: &str) -> Result<Data, String> {
         }
         crs = Some(code);
     }
-    let metres = crs.as_deref().is_some_and(crate::gis::crs::in_metres);
+    let metres = source.or(crs.as_deref()).is_some_and(crate::gis::crs::in_metres);
     let mut objects = vec![];
     let mut warnings = vec![];
     for feature in doc.descendants().filter(|n| {

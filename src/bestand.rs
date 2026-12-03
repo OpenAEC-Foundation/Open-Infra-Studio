@@ -51,7 +51,19 @@ pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn F
     if let Some(c) = crs {
         opt.crs = c.to_ascii_uppercase();
     }
+    let data = in_source_crs(path, None, data, &opt.crs)?;
     place(site, &data, &opt, &path.display().to_string(), progress)
+}
+
+/// `data` as read in the system `crs` it will be placed from. A GML arc
+/// given by a radius depends on that system, so a GML file read in another
+/// one (its own `srsName`, or none) is read again in `crs`.
+pub fn in_source_crs(path: &Path, layer: Option<&str>, data: FileData, crs: &str) -> Result<FileData, String> {
+    let read_in = data.crs.as_deref().map(crate::gis::crs::normalize);
+    if !matches!(data.format, "GML" | "IMRO") || read_in.as_deref() == Some(crate::gis::crs::normalize(crs).as_str()) {
+        return Ok(data);
+    }
+    files::read_in(path, layer, Some(crs))
 }
 
 /// Draw file features: polylines and rings, points as small circles, labels,
