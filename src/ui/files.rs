@@ -24,8 +24,6 @@ pub struct FilesPage {
     pub path: String,
     browse: Browse,
     gpkg_layer: Option<String>,
-    /// The file `gpkg_layer` belongs to: another path read starts without it.
-    loaded: String,
     data: Option<FileData>,
     export: Option<(Export, String)>,
     /// Put an Open Infra export back as a drawing (else a plain GIS import).
@@ -37,6 +35,12 @@ pub struct FilesPage {
     read: Option<Job<Read>>,
     run: Option<Job<String>>,
     message: Option<(bool, String)>,
+    /// The file (and GeoPackage layer) the preview was read from. An import
+    /// uses this one, whatever the path field says by then.
+    loaded: Option<(PathBuf, Option<String>)>,
+    /// The source system to read the file in after a failed read, when its
+    /// own `srsName` is wrong or missing.
+    source: String,
 }
 
 impl FilesPage {
@@ -48,22 +52,30 @@ impl FilesPage {
     }
 
     /// Read the file; `keep_mode` for the same file again, else a new file
-    /// opens in the recommended mode.
+    /// opens in the recommended mode. A table chosen in the file read last
+    /// is not asked of another path.
     fn load(&mut self, keep_mode: bool) {
         self.keep_mode = keep_mode;
-        let path = self.path.trim().trim_matches('"').to_string();
-        if path != self.loaded {
+        let path = PathBuf::from(self.path.trim().trim_matches('"'));
+        if self.loaded.as_ref().is_none_or(|(p, _)| *p != path) {
             self.gpkg_layer = None;
-            self.loaded = path;
         }
+        self.read_as(None);
+    }
+
+    /// Read the file in the path field: in `chosen` when given, else in its
+    /// own system or, when it declares none, the project's.
+    fn read_as(&mut self, chosen: Option<String>) {
         let (p, layer) = (PathBuf::from(self.path.trim().trim_matches('"')), self.gpkg_layer.clone());
         let crs = bridge::site().map(|s| s.crs).unwrap_or_else(|| "EPSG:4326".into());
         self.data = None;
         self.export = None;
         self.opt = None;
         self.message = None;
+        self.loaded = Some((p.clone(), layer.clone()));
+        let fallback = bridge::site().unwrap_or_default().crs;
         self.read = Some(Job::spawn(tr("Bestand lezen…", "Reading the file…"), move |_| {
-            let data = files::read(&p, layer.as_deref())?;
+            let data = files::read_in(&p, layer.as_deref(), files::Source { chosen: chosen.as_deref(), fallback: Some(&fallback) })?;
             // Not recognisable as an export: still a plain GIS file.
             let export = geoimport::read(&p, &crs).ok().flatten().map(|x| (x, crs));
             Ok((data, export))
@@ -75,7 +87,8 @@ impl FilesPage {
             match r {
                 Ok((d, export)) => {
                     let site = bridge::site().unwrap_or_default();
-                    self.opt = Some(FileOptions::for_file(&PathBuf::from(self.path.trim()), &d, &site));
+                    let path = self.loaded.as_ref().map(|(p, _)| p.clone()).unwrap_or_default();
+                    self.opt = Some(FileOptions::for_file(&path, &d, &site));
                     self.message = Some((true, d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")))));
                     self.data = Some(d);
                     if !self.keep_mode {
@@ -118,6 +131,21 @@ impl FilesPage {
             });
         }
         let Some(data) = self.data.clone() else {
+            if self.read.is_none() && matches!(self.message, Some((false, _))) && self.loaded.is_some() {
+                // A wrong or missing srsName can leave nothing to draw: read
+                // the file again in the system it really uses.
+                ui.add_space(6.0);
+                let mut again = false;
+                ui.horizontal(|ui| {
+                    ui.label(tr("Bronstelsel", "Source system"));
+                    ui.add(egui::TextEdit::singleline(&mut self.source).hint_text("EPSG:28992").desired_width(140.0));
+                    again = ui.add_enabled(!self.source.trim().is_empty(), egui::Button::new(tr("Opnieuw lezen in dit stelsel", "Read again in this system"))).clicked();
+                });
+                if again {
+                    self.keep_mode = false;
+                    self.read_as(Some(self.source.trim().to_string()));
+                }
+            }
             self.status(ui);
             return;
         };
@@ -225,18 +253,26 @@ impl FilesPage {
         let can = self.run.is_none() && bridge::site().is_some();
         let b = egui::Button::new(RichText::new(tr("OK en importeren", "OK and import")).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
         if ui.add_enabled(can, b).clicked() {
-            let (site, d, o, src) = (bridge::site().unwrap_or_default(), data.clone(), opt.clone(), self.path.trim().to_string());
-            let name = PathBuf::from(&src).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(src.clone());
+            let (site, d, o) = (bridge::site().unwrap_or_default(), data.clone(), opt.clone());
+            // The file the preview came from, whatever the path field says by now.
+            let (path, layer) = self.loaded.clone().unwrap_or_default();
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
             match self.export.clone().filter(|_| restore) {
                 Some((x, crs)) => {
-                    let path = PathBuf::from(src.trim_matches('"'));
                     self.run = Some(Job::spawn(tr("Terugzetten…", "Restoring…"), move |p| {
                         // Read in another CRS than the project's: read again.
                         let x = if crs == site.crs { x } else { geoimport::read(&path, &site.crs)?.ok_or_else(|| tr("geen Open Infra-export meer", "no longer an Open Infra export").to_string())? };
                         bestand::place_export(&site, &x, &o.layer, o.text_m, &name, p)
                     }));
                 }
-                None => self.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| bestand::place(&site, &d, &o, &name, p))),
+                // The system may have been edited here: GML arcs are read in
+                // it, from the file the preview came from.
+                None => {
+                    self.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
+                        let d = bestand::in_source_crs(&path, layer.as_deref(), d, &o.crs)?;
+                        bestand::place(&site, &d, &o, &name, p)
+                    }));
+                }
             }
         }
         self.opt = Some(opt);
@@ -280,13 +316,13 @@ mod tests {
     fn load_page_path(path: PathBuf) -> FilesPage {
         let mut page = FilesPage::default();
         page.open(path.clone());
-        wait_for_read(&mut page);
+        wait(&mut page);
         std::fs::remove_file(path).unwrap();
         page
     }
 
-    /// Draw the page until its read is done.
-    fn wait_for_read(page: &mut FilesPage) {
+    /// Draws the page until its read is done.
+    fn wait(page: &mut FilesPage) {
         let ctx = egui::Context::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while page.read.is_some() && std::time::Instant::now() < deadline {
@@ -318,12 +354,12 @@ mod tests {
         geoexport::geopackage(&feats, &site, &path, &geoexport::Styles::default()).unwrap();
         let mut page = FilesPage::default();
         page.open(path.clone());
-        wait_for_read(&mut page);
+        wait(&mut page);
         assert!(page.export.is_some() && page.restore, "a new export opens in restore mode");
         page.restore = false;
         page.gpkg_layer = Some("punten".into());
         page.load(true);
-        wait_for_read(&mut page);
+        wait(&mut page);
         std::fs::remove_file(path).unwrap();
         assert!(page.export.is_some());
         assert!(!page.restore, "the chosen plain GIS import stays");
@@ -347,22 +383,22 @@ mod tests {
         geoexport::geopackage(&[point], &site, &second, &geoexport::Styles::default()).unwrap();
         let mut page = FilesPage::default();
         page.open(first.clone());
-        wait_for_read(&mut page);
+        wait(&mut page);
         page.gpkg_layer = Some("lijnen".into());
         page.load(true);
-        wait_for_read(&mut page);
+        wait(&mut page);
         assert_eq!(page.data.as_ref().unwrap().features.len(), 1, "the chosen table");
         // Typed: the other file, which has no table `lijnen`.
         page.path = second.to_string_lossy().into_owned();
         page.load(false);
-        wait_for_read(&mut page);
+        wait(&mut page);
         assert_eq!(page.gpkg_layer, None);
         assert!(page.data.is_some(), "{:?}", page.message);
         // The same file again keeps a chosen table.
         page.gpkg_layer = Some("punten".into());
         page.load(true);
         assert_eq!(page.gpkg_layer.as_deref(), Some("punten"));
-        wait_for_read(&mut page);
+        wait(&mut page);
         let _ = std::fs::remove_file(first);
         let _ = std::fs::remove_file(second);
         assert!(page.data.is_some(), "{:?}", page.message);
@@ -404,6 +440,121 @@ mod tests {
         assert!(data.warnings[0].contains("broken-line"));
         assert_eq!(page.message, Some((true, format!("GML: 1 {}\n{}", tr("objecten gelezen", "features read"), data.warnings[0]))));
     }
+
+    /// An RD file with an arc by centre and radius, `srs` on its curve.
+    fn rd_arc_file(srs: &str) -> String {
+        format!(r#"<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:t="urn:t"><wfs:member><t:rand gml:id="rand"><t:geometry><gml:Curve{srs}><gml:segments><gml:ArcByCenterPoint><gml:pos>155000 463000</gml:pos><gml:radius uom="m">5</gml:radius><gml:startAngle uom="deg">0</gml:startAngle><gml:endAngle uom="deg">90</gml:endAngle></gml:ArcByCenterPoint></gml:segments></gml:Curve></t:geometry></t:rand></wfs:member></wfs:FeatureCollection>"#)
+    }
+
+    fn temp_gml(text: &str, name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("oi-arc-crs-{name}-{}.gml", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// The dialog reads arcs again in the system it places the file from.
+    #[test]
+    fn gml_arcs_are_read_in_the_system_chosen_for_placement() {
+        let unnamed = temp_gml(&rd_arc_file(""), "unnamed");
+        let data = files::read(&unnamed, None).unwrap();
+        assert_eq!((data.features.len(), data.skipped), (0, 1), "no system, no radius");
+        let data = bestand::in_source_crs(&unnamed, None, data, "EPSG:28992").unwrap();
+        assert!(data.warnings.is_empty(), "{:?}", data.warnings);
+        assert!(data.features[0].lines[0].0.iter().all(|p| ((p[0] - 155000.0).hypot(p[1] - 463000.0) - 5.0).abs() < 1e-6));
+        // A metre file corrected to degrees loses the radius it cannot place.
+        let rd = temp_gml(&rd_arc_file(" srsName=\"EPSG:28992\""), "rd");
+        let data = files::read(&rd, None).unwrap();
+        assert_eq!(data.features[0].lines.len(), 1);
+        let data = bestand::in_source_crs(&rd, None, data, "EPSG:4326").unwrap();
+        assert_eq!((data.features.len(), data.skipped), (0, 1));
+        // The same system needs no second read.
+        let data = files::read(&rd, None).unwrap();
+        std::fs::remove_file(&rd).unwrap();
+        std::fs::remove_file(&unnamed).unwrap();
+        assert_eq!(bestand::in_source_crs(&rd, None, data, "urn:ogc:def:crs:EPSG::28992").unwrap().features.len(), 1);
+    }
+
+    /// `GIS_FILE_IMPORT <path> [EPSG:28992]` draws the arcs of a file without
+    /// a system.
+    #[test]
+    fn gml_command_override_draws_arcs_of_a_file_without_a_system() {
+        let path = temp_gml(&rd_arc_file(""), "command");
+        // With the system given, and without: then the project's (RD) applies.
+        for crs in [Some("EPSG:28992"), None] {
+            let drawing = std::sync::Arc::new(import_drawing::Drawing::default());
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 74119, unit_factor: 1.0, doc_path: None };
+            let site = crate::gis::site::Site::default();
+            let result = bridge::with_command_context(target, Some(site.clone()), None, || bestand::import_path(&site, &path, crs, &|_| {}));
+            let message = result.unwrap_or_else(|e| panic!("{crs:?}: {e}"));
+            assert!(!drawing.entities.lock().unwrap().is_empty(), "{crs:?}: {message}");
+            assert!(drawing.unexpected.lock().unwrap().is_empty());
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// An IMRO plan whose only object is a circle by centre point, in RD
+    /// coordinates; `srs` is the `srsName` it declares, if any.
+    fn imro_circle(srs: &str) -> String {
+        format!(r#"<imro:FeatureCollectionIMRO xmlns:imro="http://www.geonovum.nl/imro/2012/1.1" xmlns:gml="http://www.opengis.net/gml/3.2"><gml:featureMember><imro:Bouwvlak gml:id="rond"><imro:geometrie><gml:Polygon{srs}><gml:exterior><gml:Ring><gml:curveMember><gml:Curve><gml:segments><gml:CircleByCenterPoint numArc="1"><gml:pos>155000 463000</gml:pos><gml:radius uom="m">5</gml:radius></gml:CircleByCenterPoint></gml:segments></gml:Curve></gml:curveMember></gml:Ring></gml:exterior></gml:Polygon></imro:geometrie></imro:Bouwvlak></gml:featureMember></imro:FeatureCollectionIMRO>"#)
+    }
+
+    /// RD wrongly declared as degrees leaves nothing to draw; the page still
+    /// offers to read it again in the system it really uses.
+    #[test]
+    fn a_failed_read_can_be_repeated_in_another_source_system() {
+        let path = temp_gml(&imro_circle(" srsName=\"EPSG:4326\""), "imro-degrees");
+        let mut page = FilesPage::default();
+        page.open(path.clone());
+        wait(&mut page);
+        assert!(page.data.is_none() && matches!(page.message, Some((false, _))), "{:?}", page.message);
+        page.source = "EPSG:28992".into();
+        page.read_as(Some(page.source.clone()));
+        wait(&mut page);
+        std::fs::remove_file(&path).unwrap();
+        let data = page.data.as_ref().unwrap_or_else(|| panic!("{:?}", page.message));
+        assert_eq!((data.format, data.features.len(), data.source_crs.as_deref()), ("IMRO", 1, Some("EPSG:28992")));
+        assert_eq!(page.opt.as_ref().unwrap().crs, "EPSG:28992", "placed in the system it was read in");
+    }
+
+    /// The command reads the file in its system from the start, also when the
+    /// file's own would leave nothing to draw, or when it names none.
+    #[test]
+    fn gml_command_reads_imro_in_the_given_system_at_once() {
+        for (name, srs) in [("imro-wrong", " srsName=\"EPSG:4326\""), ("imro-none", "")] {
+            let path = temp_gml(&imro_circle(srs), name);
+            let drawing = std::sync::Arc::new(import_drawing::Drawing::default());
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 74120, unit_factor: 1.0, doc_path: None };
+            let site = crate::gis::site::Site::default();
+            let result = bridge::with_command_context(target, Some(site.clone()), None, || bestand::import_path(&site, &path, Some("EPSG:28992"), &|_| {}));
+            std::fs::remove_file(&path).unwrap();
+            result.unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(!drawing.entities.lock().unwrap().is_empty(), "{name}");
+        }
+    }
+
+    /// Changing the path field after a read does not change what is imported:
+    /// a second read for an edited system opens the previewed file.
+    #[test]
+    fn an_import_uses_the_file_that_was_previewed() {
+        let a = temp_gml(&rd_arc_file(""), "previewed");
+        let b = temp_gml(&GML_POINT.replace("SRS", "EPSG:28992"), "edited");
+        let mut page = FilesPage::default();
+        page.open(a.clone());
+        wait(&mut page);
+        page.path = b.display().to_string();
+        let data = page.data.clone().unwrap();
+        assert_eq!(data.source_crs.as_deref(), Some("EPSG:28992"), "no srsName: the project's system");
+        let (path, layer) = page.loaded.clone().unwrap();
+        assert_eq!(path, a);
+        // Edited to another metre system: read again, from file A.
+        let again = bestand::in_source_crs(&path, layer.as_deref(), data, "EPSG:2056").unwrap();
+        std::fs::remove_file(&a).unwrap();
+        std::fs::remove_file(&b).unwrap();
+        assert_eq!(again.source_crs.as_deref(), Some("EPSG:2056"));
+        assert!(again.features[0].points.is_empty() && again.features[0].lines.len() == 1);
+    }
+
+    const GML_POINT: &str = r#"<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:t="urn:t"><wfs:member><t:p gml:id="p"><t:geometry><gml:Point srsName="SRS"><gml:pos>155000 463000</gml:pos></gml:Point></t:geometry></t:p></wfs:member></wfs:FeatureCollection>"#;
 
     #[test]
     fn gpkg_file_page_reports_the_broken_row_and_keeps_layer_choices() {

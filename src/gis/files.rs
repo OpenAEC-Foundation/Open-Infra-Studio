@@ -27,6 +27,41 @@ pub struct FileData {
     pub warnings: Vec<String>,
     /// Source objects omitted while keeping the rest of the file readable.
     pub skipped: usize,
+    /// The system the geometry was read in, when reading depends on it (GML
+    /// arcs given by a radius): [`Source::resolve`] of the file's own.
+    pub source_crs: Option<String>,
+}
+
+/// The source system a file is read in, when the caller knows more than the
+/// file: `chosen` (by the user, for this import) overrides the file's own,
+/// `fallback` (the project's) applies when the file declares none.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Source<'a> {
+    pub chosen: Option<&'a str>,
+    pub fallback: Option<&'a str>,
+}
+
+impl Source<'_> {
+    /// The system a file that `declared` one is read and placed in. This is
+    /// the one place that decides it.
+    pub fn resolve(&self, declared: Option<&str>) -> Option<String> {
+        self.chosen.or(declared).or(self.fallback).map(super::crs::normalize)
+    }
+}
+
+/// Whether coordinates in `crs` are metres, asked of the system's definition
+/// at most once, and only when a curve needs it (an arc by radius). Loading
+/// the definition here also keeps it for placement.
+pub(crate) fn metres_once(crs: Option<String>) -> impl Fn() -> Result<bool, String> {
+    let answer = std::cell::OnceCell::new();
+    move || {
+        answer
+            .get_or_init(|| match &crs {
+                Some(c) => super::crs::in_metres(c).map_err(|e| format!("{c}: {e}")),
+                None => Err(tr("geen bronstelsel bekend", "no source system known").into()),
+            })
+            .clone()
+    }
 }
 
 impl FileData {
@@ -61,6 +96,12 @@ pub(crate) fn report(message: String, warnings: &[String]) -> String {
 
 /// Read a file by its extension. `layer` picks a GeoPackage table.
 pub fn read(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
+    read_in(path, layer, Source::default())
+}
+
+/// [`read`] in the source system `source` resolves to: GML arcs given by a
+/// radius depend on it.
+pub fn read_in(path: &Path, layer: Option<&str>, source: Source) -> Result<FileData, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "geojson" | "json" => geojson(&std::fs::read(path).map_err(|e| io(path, e))?),
@@ -69,7 +110,7 @@ pub fn read(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
         "kml" => kml(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
         "kmz" => kmz(path),
         "gpx" => gpx(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
-        "gml" | "xml" => gml(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
+        "gml" | "xml" => gml_in(&std::fs::read_to_string(path).map_err(|e| io(path, e))?, source),
         "csv" | "txt" | "tsv" => csv(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
         other => Err(format!("unsupported file type .{other} (GeoJSON, Shapefile, GeoPackage, KML/KMZ, GPX, GML, CSV)")),
     }
@@ -176,7 +217,7 @@ pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
             without_restore_fields(&mut f.props, &Map::new());
         }
     }
-    Ok(FileData { format: "GeoJSON", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0 })
+    Ok(FileData { format: "GeoJSON", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
 }
 
 /// The attributes of an element of an Open Infra drawing export without
@@ -250,7 +291,7 @@ pub fn shapefile(path: &Path) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "Shapefile", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0 })
+    Ok(FileData { format: "Shapefile", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
 }
 
 // ── WKB (GeoPackage) ────────────────────────────────────────────────────────
@@ -517,7 +558,7 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
             features.push(f);
         }
     }
-    Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped })
+    Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped, source_crs: None })
 }
 
 // ── KML / KMZ / GPX ─────────────────────────────────────────────────────────
@@ -579,7 +620,7 @@ pub fn kml(text: &str) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "KML", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0 })
+    Ok(FileData { format: "KML", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
 }
 
 pub fn kmz(path: &Path) -> Result<FileData, String> {
@@ -624,7 +665,7 @@ pub fn gpx(text: &str) -> Result<FileData, String> {
         f.props.insert("gpx_type".into(), Value::String(n.tag_name().name().into()));
         features.push(f);
     }
-    Ok(FileData { format: "GPX", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0 })
+    Ok(FileData { format: "GPX", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
 }
 
 // ── GML (simple features, GML 2 and 3) ─────────────────────────────────────
@@ -682,45 +723,30 @@ fn gml_coords(node: roxmltree::Node, dim: usize) -> Result<Vec<XY>, String> {
     Ok(Vec::new())
 }
 
-// A Ring/Curve contains ordered curve parts. Read every supported part before
-// applying any length check; an unhandled part must not become a partial ring.
-fn gml_curve(root: roxmltree::Node) -> Result<Vec<XY>, String> {
-    let mut pending = vec![root];
-    let mut points = Vec::new();
-    while let Some(node) = pending.pop() {
-        let name = node.tag_name().name();
-        if matches!(name, "LineString" | "LineStringSegment" | "LinearRing") {
-            let next = gml_coords(node, 2)?;
-            if next.len() < if name == "LinearRing" { 3 } else { 2 } { return Err(format!("GML: {} {name}", tr("te weinig coördinaten in", "too few coordinates in"))); }
-            let shared = points.last().is_some_and(|p| *p == next[0]);
-            if !points.is_empty() && !shared { return Err(tr("GML: curveonderdelen sluiten niet aan", "GML: curve parts do not connect").into()); }
-            points.extend(next.into_iter().skip(usize::from(shared)));
-            continue;
+/// What a general GML document holds for its curves: the elements by
+/// `gml:id` (`None` for an id used twice), and whether its coordinates are in
+/// metres.
+struct GmlDoc<'a, 'i, 'm> {
+    ids: std::collections::HashMap<&'a str, Option<roxmltree::Node<'a, 'i>>>,
+    metres: &'m dyn Fn() -> Result<bool, String>,
+}
+
+// A curve is read whole, arcs densified, before any length check; an
+// unhandled part must not become a partial ring.
+fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) -> Result<Vec<XY>, String> {
+    let resolve = |href: &str| -> Result<roxmltree::Node<'a, 'i>, String> {
+        let id = href.strip_prefix('#').ok_or_else(|| format!("GML: {} '{href}'", tr("externe verwijzing wordt niet ondersteund", "external reference is unsupported")))?;
+        match doc.ids.get(id) {
+            Some(Some(node)) => Ok(*node),
+            Some(None) => Err(format!("GML: {} '{id}'", tr("dubbel gml:id", "duplicate gml:id"))),
+            None => Err(format!("GML: {} '{id}'", tr("ontbrekende geometrie", "missing geometry"))),
         }
-        let parts: Vec<_> = match name {
-            "Curve" => node.children().find(|n| n.has_tag_name("segments"))
-                .ok_or(tr("GML: Curve zonder segments", "GML: Curve without segments"))?.children().filter(|n| n.is_element()).collect(),
-            "Ring" | "CompositeCurve" => {
-                let mut parts = Vec::new();
-                for member in node.children().filter(|n| n.has_tag_name("curveMember")) {
-                    let part = member.children().find(|n| n.is_element())
-                        .ok_or(tr("GML: curveMember zonder inline curve wordt niet ondersteund", "GML: curveMember without inline curve is unsupported"))?;
-                    parts.push(part);
-                }
-                if parts.is_empty() { return Err(format!("GML: {name} {} curveMember", tr("zonder", "without"))); }
-                parts
-            }
-            _ => return Err(format!("GML: {} {name}", tr("niet ondersteund curveonderdeel", "unsupported curve part"))),
-        };
-        // XML nodes form an acyclic tree. An explicit stack keeps arbitrary
-        // nesting off the Rust call stack without imposing a schema limit.
-        pending.extend(parts.into_iter().rev());
-    }
-    Ok(points)
+    };
+    super::gml_curve::curve(root, &|n| gml_coords(n, 2), &resolve, doc.metres)
 }
 
 /// The geometry elements directly under a property, read into `f`.
-fn gml_geometry(node: roxmltree::Node, f: &mut Feature) -> Result<bool, String> {
+fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>, f: &mut Feature) -> Result<bool, String> {
     let mut pending = vec![node];
     let mut recognized = false;
     while let Some(node) = pending.pop() {
@@ -731,9 +757,9 @@ fn gml_geometry(node: roxmltree::Node, f: &mut Feature) -> Result<bool, String> 
                 if points.len() != 1 { return Err(tr("GML: Point verwacht één coördinaat", "GML: Point expects one coordinate").into()); }
                 f.points.extend(points);
             }
-            "LineString" | "Curve" | "LineStringSegment" | "LinearRing" | "Ring" | "CompositeCurve" => {
+            "LineString" | "Curve" | "LineStringSegment" | "LinearRing" | "Ring" | "CompositeCurve" | "OrientableCurve" => {
                 let ring = matches!(name, "LinearRing" | "Ring");
-                let points = gml_curve(node)?;
+                let points = gml_curve(node, doc)?;
                 if ring && points.len() < 3 { return Err(format!("GML: {} {name}", tr("te weinig coördinaten in", "too few coordinates in"))); }
                 if !points.is_empty() { f.lines.push((points, ring)); }
             }
@@ -757,10 +783,26 @@ fn gml_geometry(node: roxmltree::Node, f: &mut Feature) -> Result<bool, String> 
 /// WFS response) with its geometry and its simple properties. The CRS comes
 /// from the first `srsName`.
 pub fn gml(text: &str) -> Result<FileData, String> {
-    if super::planning::gml::is_imro(text) { return Ok(super::planning::gml::parse(text)?.file_data()); }
+    gml_in(text, Source::default())
+}
+
+/// [`gml`], read in the source system `source` resolves to.
+pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
+    if super::planning::gml::is_imro(text) { return Ok(super::planning::gml::parse_in(text, source)?.file_data()); }
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
     let crs = doc.descendants().find_map(|n| n.attribute("srsName")).and_then(epsg_from_name);
+    // The link index holds `gml:id` only (GML 3.1 and 3.2): an application
+    // attribute named `id` is no link target.
+    let mut ids = std::collections::HashMap::new();
+    for n in doc.descendants().filter(|n| n.is_element()) {
+        if let Some(id) = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| matches!(ns, "http://www.opengis.net/gml" | "http://www.opengis.net/gml/3.2"))) {
+            ids.entry(id.value()).and_modify(|e| *e = None).or_insert(Some(n));
+        }
+    }
+    let source_crs = source.resolve(crs.as_deref());
+    let metres = metres_once(source_crs.clone());
+    let curves = GmlDoc { ids, metres: &metres };
     let members: Vec<roxmltree::Node> = root
         .children()
         .filter(|c| c.is_element())
@@ -784,7 +826,7 @@ pub fn gml(text: &str) -> Result<FileData, String> {
         for prop in fnode.children().filter(|c| c.is_element()) {
             let mut geom = false;
             for g in prop.children().filter(|c| c.is_element()) {
-                if gml_geometry(g, &mut f)? { geom = true; break; }
+                if gml_geometry(g, &curves, &mut f)? { geom = true; break; }
             }
             if !geom {
                 if let Some(t) = prop.text().map(str::trim).filter(|t| !t.is_empty()) {
@@ -805,7 +847,7 @@ pub fn gml(text: &str) -> Result<FileData, String> {
         }
     }
     let skipped = warnings.len();
-    Ok(FileData { format: "GML", features, crs, layers: Vec::new(), warnings, skipped })
+    Ok(FileData { format: "GML", features, crs, layers: Vec::new(), warnings, skipped, source_crs })
 }
 
 // ── CSV ─────────────────────────────────────────────────────────────────────
@@ -946,7 +988,7 @@ pub fn csv(text: &str) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "CSV", features, crs: geographic.then(|| "EPSG:4326".to_string()), layers: Vec::new(), warnings, skipped })
+    Ok(FileData { format: "CSV", features, crs: geographic.then(|| "EPSG:4326".to_string()), layers: Vec::new(), warnings, skipped, source_crs: None })
 }
 
 #[cfg(test)]
@@ -1241,12 +1283,92 @@ mod tests {
         let data = gml(&with_first_gml_line(curve)).unwrap();
         assert_eq!(data.features[0].lines[0], (vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], false));
         assert!(data.warnings.is_empty());
-        for curve in [curve.replace("LineStringSegment", "Arc"), curve.replace("10 0 10 10", "20 0 10 10")] {
+        for curve in [curve.replace("LineStringSegment", "BSpline"), curve.replace("10 0 10 10", "20 0 10 10")] {
             let data = gml(&with_first_gml_line(&curve)).unwrap();
             assert_eq!(data.features.len(), 1);
             assert_eq!(data.features[0].points, vec![[2600005.0, 1200005.0]]);
             assert_eq!(data.warnings.len(), 1);
+            assert_eq!(data.skipped, 1);
         }
+    }
+
+    #[test]
+    fn gml_arcs_are_densified_between_linear_segments() {
+        // A half circle over (5, 0) between two straight parts, then the same
+        // curve reversed through an OrientableCurve.
+        let curve = "<gml:Curve><gml:segments><gml:LineStringSegment><gml:posList>-5 -5 0 0</gml:posList></gml:LineStringSegment><gml:Arc><gml:posList>0 0 5 5 10 0</gml:posList></gml:Arc><gml:LineStringSegment><gml:posList>10 0 15 -5</gml:posList></gml:LineStringSegment></gml:segments></gml:Curve>";
+        let data = gml(&with_first_gml_line(curve)).unwrap();
+        assert!(data.warnings.is_empty(), "{:?}", data.warnings);
+        let (line, closed) = &data.features[0].lines[0];
+        assert!(!closed);
+        assert_eq!((line[0], line[1], *line.last().unwrap()), ([-5.0, -5.0], [0.0, 0.0], [15.0, -5.0]));
+        assert!(line.len() > 30, "{}", line.len());
+        assert!(line.windows(2).all(|w| w[0] != w[1]));
+        let arc = &line[1..line.len() - 1];
+        assert!(arc.iter().all(|p| ((p[0] - 5.0).hypot(p[1]) - 5.0).abs() < 1e-9 && p[1] >= -1e-9));
+        let reversed = format!("<gml:OrientableCurve orientation=\"-\"><gml:baseCurve>{curve}</gml:baseCurve></gml:OrientableCurve>");
+        let data = gml(&with_first_gml_line(&reversed)).unwrap();
+        let mut back = data.features[0].lines[0].0.clone();
+        back.reverse();
+        assert_eq!(&back, line);
+    }
+
+    #[test]
+    fn gml_reversed_curve_follows_a_link_in_the_same_document() {
+        // The base curve lives in the second feature; the first runs it backwards.
+        let linked = r##"<gml:OrientableCurve xmlns:xlink="http://www.w3.org/1999/xlink" orientation="-"><gml:baseCurve xlink:href="#base"/></gml:OrientableCurve>"##;
+        let text = with_first_gml_line(linked).replace(
+            "<gml:Point><gml:pos>2600005 1200005</gml:pos></gml:Point>",
+            r#"<gml:LineString gml:id="base"><gml:posList>0 0 10 0 10 10</gml:posList></gml:LineString>"#,
+        );
+        let data = gml(&text).unwrap();
+        assert!(data.warnings.is_empty(), "{:?}", data.warnings);
+        assert_eq!(data.features[0].lines[0], (vec![[10.0, 10.0], [10.0, 0.0], [0.0, 0.0]], false));
+        assert_eq!(data.features[1].lines[0], (vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], false));
+        // An application attribute named `id` is no link target.
+        let shadowed = text.replace("<t:geometry>", "<t:geometry id=\"base\">");
+        assert_ne!(shadowed, text);
+        assert!(gml(&shadowed).unwrap().warnings.is_empty());
+        // A missing target, or an id used twice, skips only the linking feature.
+        for broken in [text.replace("#base", "#missing"), text.replace("gml:id=\"point-1\"", "gml:id=\"base\"")] {
+            let data = gml(&broken).unwrap();
+            assert_eq!((data.features.len(), data.skipped), (1, 1), "{:?}", data.warnings);
+        }
+    }
+
+    #[test]
+    fn gml_arc_by_centre_needs_coordinates_in_metres() {
+        let arc = |srs: &str| format!(r#"<gml:Curve srsName="{srs}"><gml:segments><gml:ArcByCenterPoint><gml:pos>2600000 1200000</gml:pos><gml:radius uom="m">5</gml:radius><gml:startAngle uom="deg">0</gml:startAngle><gml:endAngle uom="deg">90</gml:endAngle></gml:ArcByCenterPoint></gml:segments></gml:Curve>"#);
+        let data = gml(&with_first_gml_line(&arc("urn:ogc:def:crs:EPSG::2056"))).unwrap();
+        assert!(data.warnings.is_empty(), "{:?}", data.warnings);
+        let line = &data.features[0].lines[0].0;
+        assert!(line.iter().all(|p| ((p[0] - 2600000.0).hypot(p[1] - 1200000.0) - 5.0).abs() < 1e-6));
+        // In degrees, and with no system known (a local name): skipped, each
+        // with its own reason.
+        let mut reasons = vec![];
+        for srs in ["urn:ogc:def:crs:EPSG::4326", "urn:x:local"] {
+            let data = gml(&with_first_gml_line(&arc(srs))).unwrap();
+            assert_eq!((data.features.len(), data.skipped), (1, 1), "{srs}");
+            assert!(data.features.iter().all(|f| f.lines.is_empty()), "{srs}");
+            reasons.push(data.warnings[0].clone());
+        }
+        // A named system without a definition is neither: its arcs wait for
+        // the definition instead of being declared to be in degrees.
+        let local = gml_in(&with_first_gml_line(&arc("x").replace(" srsName=\"x\"", "")), Source { chosen: Some("LOCAL:1"), fallback: None }).unwrap();
+        assert_eq!(local.skipped, 1);
+        assert!(local.warnings[0].contains("LOCAL:1"), "{:?}", local.warnings);
+        reasons.push(local.warnings[0].clone());
+        assert!(reasons[0] != reasons[1] && reasons[0] != reasons[2] && reasons[1] != reasons[2], "{reasons:?}");
+        // A system chosen for the import, or the project's for a file without
+        // one, is the system the arcs are read in.
+        let unnamed = with_first_gml_line(&arc("x").replace(" srsName=\"x\"", ""));
+        for source in [Source { chosen: Some("EPSG:2056"), fallback: None }, Source { chosen: None, fallback: Some("EPSG:2056") }] {
+            let data = gml_in(&unnamed, source).unwrap();
+            assert_eq!((data.features[0].lines.len(), data.source_crs.as_deref()), (1, Some("EPSG:2056")), "{source:?}");
+        }
+        let declared = with_first_gml_line(&arc("EPSG:4326"));
+        assert_eq!(gml_in(&declared, Source { chosen: None, fallback: Some("EPSG:2056") }).unwrap().skipped, 1, "the file's own beats the project's");
+        assert_eq!(gml_in(&declared, Source { chosen: Some("EPSG:2056"), fallback: None }).unwrap().skipped, 0, "a choice beats the file's own");
     }
 
     #[test]
