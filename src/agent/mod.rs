@@ -269,7 +269,13 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
     let mut keys = std::collections::HashSet::new();
     let mut skipped_word: Option<&str> = None;
     for a in cmd.args {
-        let value = args.iter().find(|(k, _)| arg(cmd, k).is_some_and(|x| std::ptr::eq(x, a))).map(|(_, v)| v).filter(|v| !v.is_null());
+        // An empty optional path is no path: the command picks its default
+        // (beside the drawing), as the Python tools did.
+        let value = args
+            .iter()
+            .find(|(k, _)| arg(cmd, k).is_some_and(|x| std::ptr::eq(x, a)))
+            .map(|(_, v)| v)
+            .filter(|v| !v.is_null() && !(matches!(a.ty, Ty::Path) && !a.required && v.as_str().is_some_and(|s| s.trim().is_empty())));
         let Some(value) = value else {
             if let Some(token) = a.default {
                 out.push(token.to_string());

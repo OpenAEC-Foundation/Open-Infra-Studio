@@ -159,8 +159,9 @@ pub fn write(dir: &Path, tables: &BTreeMap<&'static str, String>) -> Result<Vec<
     let mut out = Vec::new();
     for name in FILES {
         let path = dir.join(format!("{name}.csv"));
-        crate::output::write(&path, tables.get(name).map(String::as_str).unwrap_or(""))?;
-        out.push(path);
+        // A HydX set has fixed names: in managed mode a file already there
+        // is refused, not numbered (choose another folder).
+        out.push(crate::output::write_exact(&path, tables.get(name).map(String::as_str).unwrap_or(""))?);
     }
     Ok(out)
 }

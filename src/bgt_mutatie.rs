@@ -1448,15 +1448,16 @@ pub fn export(bronhouder: &str, as_built: bool, only: Option<std::collections::H
     if !m.bronhouder_ok() {
         return Err(m.issues.first().map(|i| i.message.clone()).unwrap_or_default());
     }
-    let gml_path = crate::bridge::beside_drawing("bgt-mutatie.gml");
+    let mut gml_path = crate::bridge::beside_drawing("bgt-mutatie.gml");
     let md_path = crate::bridge::beside_drawing("bgt-mutatie.md");
-    let gml_name = gml_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if m.features.is_empty() {
         let _ = std::fs::remove_file(&gml_path);
     } else {
-        crate::output::write(&gml_path, gml(&m, &opt.now))?;
+        // The name it got: the report names it.
+        gml_path = crate::output::write(&gml_path, gml(&m, &opt.now))?;
     }
-    crate::output::write(&md_path, markdown(&m, &crate::bridge::drawing_name(), &gml_name, &opt.now))?;
+    let gml_name = gml_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let md_path = crate::output::write(&md_path, markdown(&m, &crate::bridge::drawing_name(), &gml_name, &opt.now))?;
     crate::civiel::api::note("bronhouder", m.bronhouder.clone());
     crate::civiel::api::note("nieuw", m.count(Kind::Nieuw));
     crate::civiel::api::note("gewijzigd", m.count(Kind::Gewijzigd));

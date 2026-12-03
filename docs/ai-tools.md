@@ -76,17 +76,13 @@ With `OPENAEC_BEHEERD=1` (the OpenAEC SuperCloud):
 - every export and report a command writes, at a given path or beside the
   drawing, is written anchored to the work folder ([`src/output.rs`](../src/output.rs)):
   each folder on the way is opened from the work folder without following a
-  link, and the file is written under a temporary name and then renamed over
-  the destination. A link made while the command runs cannot lead the write
-  outside, and an existing file is replaced, never written through. A file
-  that may not be written is not replaced; a replaced file keeps its owner,
-  permissions and access ACL (none when it had none), or the write is
-  refused. The destination is recorded before the export is encoded; when
-  it is done, its folder must still lie in the work folder and the
-  destination must still be as it was: a file protected or changed
-  meanwhile stays. The replacement swaps atomically with the old file; a
-  save that still came in between is kept beside it as `<name>.bewaard-<n>`.
-  A new file never replaces one that appeared meanwhile;
+  link, and the file is written under a temporary name and then published
+  without replacing anything. An export never overwrites or writes into a
+  file that is there, also not one put there while it was written: it gets
+  the first free name `<name>-2.<ext>`, `<name>-3.<ext>` …, and the answer
+  names the file it wrote. A set with fixed names (HydX) is refused when a
+  file of it exists: choose another folder. A folder moved out of the work
+  folder meanwhile gets nothing;
 - the work folder is opened when either plugin loads and held open: the
   drawing check, the check for links and every write go through it, and
   all refuse when `OPENAEC_MAP` or the folder under its name has changed;

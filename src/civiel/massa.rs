@@ -512,7 +512,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         text.push_str(&format!("{};{};{};{};{};{};{}\n", station(al.start + r.s), dcm(r.s, 2), dcm(r.cut, 1), dcm(r.fill, 1), dcm(h.reused[i], 1), dcm(h.waste[i], 1), dcm(h.mass[i], 1)));
     }
     let csv_out = bridge::beside_drawing(&format!("grondbalans_{}.csv", name.replace(' ', "_").to_lowercase()));
-    let _ = crate::output::write(&csv_out, text);
+    let csv_out = crate::output::write(&csv_out, text).unwrap_or(csv_out);
     api::note("grondbalans", handles.first().map(|h| api::handle_text(*h)).unwrap_or_default());
     api::note("as", al.name.clone());
     api::note("bron", source.clone());

@@ -548,7 +548,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 "GIS_QUANTITIES" => {
                     let q = hoeveelheden::compute(&doc, t.unit_factor, None);
                     let path = bridge::beside_drawing("hoeveelheden.csv");
-                    output::write(&path, hoeveelheden::csv(&q))?;
+                    let path = output::write(&path, hoeveelheden::csv(&q))?;
                     let rows = hoeveelheden::per_object(&q);
                     let top: Vec<String> = rows.iter().take(6).map(|r| {
                         let (v, u) = r.main();
@@ -560,7 +560,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 _ => {
                     let r = nlcs_check::check(&doc, &opt);
                     let path = bridge::beside_drawing("nlcs-controle.md");
-                    output::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt))?;
+                    let path = output::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt))?;
                     Ok(format!(
                         "NLCS-controle: {} conform — {}, {}, {}. Rapport: {}",
                         r.score_label(),
@@ -652,7 +652,7 @@ fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
             gis::geodata::set_geodata(&mut doc, &site, t.unit_factor)?;
             let path = if arg.is_empty() { bridge::beside_drawing("geodata.dwg") } else { std::path::PathBuf::from(&arg) };
             let dxf = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dxf"));
-            output::by_path(&path, |p| {
+            let path = output::by_path(&path, |p| {
                 if dxf {
                     ocs_plugin_api::host::codec::DxfWriter::new(&doc).write_to_file(p).map_err(|e| format!("{}: {e}", path.display()))
                 } else {
@@ -759,13 +759,13 @@ fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             civiel::api::note("waarschuwingen", b);
             civiel::api::note("informerend", c);
             let report = bridge::beside_drawing("nlcspp-controle.md");
-            output::write(&report, nlcspp::check::markdown(&findings, &format!("{} ({operator})", bridge::drawing_name())))?;
+            let report = output::write(&report, nlcspp::check::markdown(&findings, &format!("{} ({operator})", bridge::drawing_name())))?;
             let summary = format!("NLCS++ ({operator}, V12.1): {n} objecten — {a} fout(en), {b} waarschuwing(en), {c} informerend. Rapport: {}", report.display());
             if verb == "GIS_NLCSPP_CHECK" {
                 return Ok(summary);
             }
             let out = path.map(std::path::PathBuf::from).unwrap_or_else(|| bridge::beside_drawing("nlcspp.xml"));
-            output::write(&out, xml)?;
+            let out = output::write(&out, xml)?;
             civiel::api::note("bestand", out.to_string_lossy().into_owned());
             Ok(format!("{summary} Levering: {} (met de DWG, minimaal R2000, als tekening; Handle = CAD-handle).", out.display()))
         };
@@ -802,11 +802,11 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
                 return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").into());
             }
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
-            if geojson {
-                output::write(&path, geoexport::geojson(&feats, &site)?)?;
+            let path = if geojson {
+                output::write(&path, geoexport::geojson(&feats, &site)?)?
             } else {
-                output::by_path(&path, |p| geoexport::geopackage(&feats, &site, p))?;
-            }
+                output::by_path(&path, |p| geoexport::geopackage(&feats, &site, p))?
+            };
             let (p, l, a) = geoexport::counts(&feats);
             civiel::api::note("punten", p);
             civiel::api::note("lijnen", l);
@@ -915,8 +915,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     // `site_label`).
     let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or("");
     let (rest, named) = site_label(rest);
-    let words = civiel::api::split(rest);
-    let args: Vec<&str> = words.iter().map(String::as_str).collect();
+    let args: Vec<&str> = rest.split_whitespace().collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
     let mut site = bridge::site().unwrap_or_else(||Site::for_region(localisation::current()));
     let rd = args.first().is_some_and(|a| a.eq_ignore_ascii_case("RD"));

@@ -103,6 +103,8 @@ fn refusals() {
     assert!(line("CIV_WATER_LEVEL", json!({"level": "hoog"})).unwrap_err().contains("not a number"));
     // Words found by their form need no position.
     assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft 2025 RELATIEF"})).unwrap(), "GIS_SITE 4.5 52 300 250 NAAM=\"Delft 2025 RELATIEF\"");
+    // An empty optional export path is no path (the default beside the drawing).
+    assert_eq!(line("CIV_LANDXML_EXPORT", json!({"path": ""})).unwrap(), line("CIV_LANDXML_EXPORT", json!({})).unwrap());
     // Also a one-word name is quoted: only that form names the location.
     assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft"})).unwrap(), "GIS_SITE 4.5 52 300 250 NAAM=\"Delft\"");
     // The extent of the Python tool: 300 × 250 m, or a square of the width.

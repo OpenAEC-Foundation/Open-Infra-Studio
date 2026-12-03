@@ -1550,7 +1550,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     }
     let mcsv_path = crate::bridge::beside_drawing(&format!("corridor_{file}_materialen.csv"));
     if !qty.layers.is_empty() || !qty.kerbs.is_empty() {
-        let _ = crate::output::write(&mcsv_path, mcsv);
+        let mcsv_path = crate::output::write(&mcsv_path, mcsv).unwrap_or(mcsv_path);
         super::api::note("materialen_csv", mcsv_path.to_string_lossy().into_owned());
     }
     super::api::note("corridor", format!("Corridor {name}"));

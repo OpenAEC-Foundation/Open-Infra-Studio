@@ -736,9 +736,7 @@ pub fn parcels(opt: &super::CivielOptions, req: Request) -> Result<String, Strin
             path
         }
         None => {
-            let path = crate::bridge::beside_drawing("percelen.csv");
-            crate::output::write(&path, &csv)?;
-            path
+            crate::output::write(&crate::bridge::beside_drawing("percelen.csv"), &csv)?
         }
     };
     let total: f64 = parcels.iter().map(|p| p.area).sum();

@@ -97,7 +97,7 @@ impl Report {
 pub fn write(src: &Source, opt: &Options, path: &Path) -> Result<Report, String> {
     let out = crate::output::create(path)?;
     let mut report = Report { path: path.to_path_buf(), ..Report::default() };
-    export(src, opt, out, &mut report).map_err(|e| format!("{}: {e}", path.display()))?.finish()?;
+    report.path = export(src, opt, out, &mut report).map_err(|e| format!("{}: {e}", path.display()))?.finish()?;
     Ok(report)
 }
 
