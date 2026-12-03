@@ -236,6 +236,27 @@ pub fn support(code: &str) -> Support {
     }
 }
 
+/// Whether coordinates in `code` are metres, once its definition is loaded
+/// ([`ensure`]: built in, or fetched once from epsg.io and kept for
+/// placement). `Err` when the definition is unavailable: that is not known
+/// to be anything.
+pub fn in_metres(code: &str) -> Result<bool, String> {
+    Ok(proj4_in_metres(&ensure(code)?.proj4))
+}
+
+/// A Proj definition in metres: projected, in `+units=m` or without a unit
+/// (Proj's default), and without a `+to_meter` factor.
+fn proj4_in_metres(proj4: &str) -> bool {
+    let mut units = None;
+    for t in proj4.split_whitespace() {
+        if t == "+proj=longlat" || t == "+proj=latlong" || t.starts_with("+to_meter=") {
+            return false;
+        }
+        units = t.strip_prefix("+units=").or(units);
+    }
+    units.is_none_or(|u| u == "m")
+}
+
 pub fn is_geographic(code: &str) -> bool {
     known(code).map(|i| i.proj4.contains("+proj=longlat")).unwrap_or(false)
 }
@@ -427,6 +448,21 @@ mod tests {
             register(CrsInfo { code: code.into(), name: code.into(), region: "test".into(), proj4: format!("{lcc} {unit} +no_defs") });
             assert_eq!(metres_per_unit(code), Some(metres), "{code}");
         }
+    }
+
+    #[test]
+    fn metres_are_confirmed_from_the_definition_and_unknown_is_no_answer() {
+        assert_eq!(in_metres("EPSG:28992"), Ok(true));
+        assert_eq!(in_metres("urn:ogc:def:crs:EPSG::32631"), Ok(true), "automatic UTM");
+        assert_eq!(in_metres("EPSG:4326"), Ok(false));
+        assert!(in_metres("LOCAL:1").is_err(), "no definition is no answer");
+        assert!(proj4_in_metres("+proj=tmerc +lat_0=0 +ellps=GRS80 +no_defs"));
+        assert!(!proj4_in_metres("+proj=lcc +lat_1=33 +units=us-ft +no_defs"));
+        assert!(!proj4_in_metres("+proj=tmerc +to_meter=0.3048 +no_defs"));
+        // A definition loaded once (fetched, or stored with a drawing) answers
+        // the next question without the network.
+        register(CrsInfo { code: "EPSG:990025".into(), name: "test".into(), region: "test".into(), proj4: "+proj=utm +zone=30 +ellps=GRS80 +units=m +no_defs".into() });
+        assert_eq!(in_metres("EPSG:990025"), Ok(true));
     }
 
     #[test]

@@ -1029,6 +1029,7 @@ struct NlcsPage {
     bgt_on: Vec<bool>,
     brk: bool,
     klic_path: String,
+    klic_browse: super::browse::Browse,
     klic: Option<Arc<klic::Levering>>,
     klic_preview: Preview2,
     klic_job: Option<Job<(klic::Levering, Preview2)>>,
@@ -1055,6 +1056,7 @@ impl Default for NlcsPage {
             bgt_on: bgt::GROUPS.iter().map(|g| g.default_on).collect(),
             brk: true,
             klic_path: String::new(),
+            klic_browse: Default::default(),
             klic: None,
             klic_preview: Vec::new(),
             klic_job: None,
@@ -1154,6 +1156,7 @@ struct ServersPage {
     test: Option<Job<String>>,
     /// QGIS connections export: path and the connections read from it, with their checkbox.
     qgis_path: String,
+    qgis_browse: super::browse::Browse,
     qgis: Vec<(crate::gis::qgis::Connection, bool)>,
 }
 
@@ -2926,8 +2929,9 @@ impl App {
         group(ui, tr("KLIC-levering (WIBON, IMKL 2.0)", "KLIC delivery (WIBON, IMKL 2.0)"), |ui| {
             ui.horizontal(|ui| {
                 ui.label(tr("Bestand", "File"));
-                ui.add(egui::TextEdit::singleline(&mut self.nlcs.klic_path).hint_text(tr("Levering_….zip of GI_gebiedsinformatielevering_….xml — of sleep het bestand op dit venster", "Levering_….zip or GI_gebiedsinformatielevering_….xml — or drop the file on this window")).desired_width(ui.available_width() - 90.0));
-                if ui.add_enabled(!self.nlcs.klic_path.trim().is_empty() && self.nlcs.klic_job.is_none(), egui::Button::new(tr("Lezen", "Read"))).clicked() {
+                ui.add(egui::TextEdit::singleline(&mut self.nlcs.klic_path).hint_text(tr("Levering_….zip of GI_gebiedsinformatielevering_….xml — of sleep het bestand op dit venster", "Levering_….zip or GI_gebiedsinformatielevering_….xml — or drop the file on this window")).desired_width(ui.available_width() - 180.0));
+                let picked = ui.add_enabled_ui(self.nlcs.klic_job.is_none(), |ui| self.nlcs.klic_browse.button(ui, &mut self.nlcs.klic_path, tr("KLIC-levering openen", "Open a KLIC delivery"), "KLIC (IMKL 2.0)", &["zip", "xml"])).inner.is_some();
+                if picked || ui.add_enabled(!self.nlcs.klic_path.trim().is_empty() && self.nlcs.klic_job.is_none(), egui::Button::new(tr("Lezen", "Read"))).clicked() {
                     self.load_klic();
                 }
             });
@@ -3922,8 +3926,11 @@ impl App {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.srv.qgis_path)
                         .hint_text(tr("XML uit QGIS (Verbindingen opslaan) — of sleep het bestand op dit venster", "XML from QGIS (Save connections) — or drop the file on this window"))
-                        .desired_width(ui.available_width() - 90.0),
+                        .desired_width(ui.available_width() - 180.0),
                 );
+                if let Some(p) = self.srv.qgis_browse.button(ui, &mut self.srv.qgis_path, tr("QGIS-verbindingen openen", "Open QGIS connections"), "QGIS XML", &["xml"]) {
+                    read = Some(p);
+                }
                 if ui.add_enabled(!self.srv.qgis_path.trim().is_empty(), egui::Button::new(tr("Lezen", "Read"))).clicked() {
                     read = Some(std::path::PathBuf::from(self.srv.qgis_path.trim().trim_matches('"')));
                 }
