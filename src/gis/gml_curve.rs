@@ -57,17 +57,22 @@ fn sub(a: XY, b: XY) -> XY {
     [a[0] - b[0], a[1] - b[1]]
 }
 
-/// The chords for a sweep on a circle of radius `r`.
-fn steps(r: f64, sweep: f64) -> usize {
+/// The chords for a sweep on a circle of radius `r`; unsupported when the
+/// tolerance would need more than [`MAX_STEPS`].
+fn steps(r: f64, sweep: f64) -> Result<usize, CurveError> {
     let step = if r > TOLERANCE { (2.0 * (1.0 - TOLERANCE / r).acos()).min(MAX_STEP) } else { MAX_STEP };
-    ((sweep.abs() / step).ceil() as usize).clamp(1, MAX_STEPS)
+    let n = (sweep.abs() / step).ceil().max(1.0);
+    if n > MAX_STEPS as f64 {
+        return Err(CurveError::Unsupported(format!("GML: {}", tr("boog te groot om binnen de tolerantie te tekenen", "arc too large to draw within the tolerance"))));
+    }
+    Ok(n as usize)
 }
 
 /// Points on the circle `centre`, `r` from angle `start` over `sweep`
 /// (counter-clockwise when positive). `ends` replaces the computed first and
 /// last point, so the arc meets its control points exactly.
-fn sample(centre: XY, r: f64, start: f64, sweep: f64, ends: Option<(XY, XY)>) -> Vec<XY> {
-    let n = steps(r, sweep);
+fn sample(centre: XY, r: f64, start: f64, sweep: f64, ends: Option<(XY, XY)>) -> Result<Vec<XY>, CurveError> {
+    let n = steps(r, sweep)?;
     let mut out: Vec<XY> = (0..=n)
         .map(|k| {
             let t = start + sweep * k as f64 / n as f64;
@@ -78,7 +83,7 @@ fn sample(centre: XY, r: f64, start: f64, sweep: f64, ends: Option<(XY, XY)>) ->
         out[0] = first;
         out[n] = last;
     }
-    out
+    Ok(out)
 }
 
 /// The circle through `a`, `b`, `c`, as its centre relative to `a` and the
@@ -113,7 +118,7 @@ pub fn arc(a: XY, b: XY, c: XY) -> Result<Vec<XY>, CurveError> {
     let start = (-m[1]).atan2(-m[0]);
     let end = (c[1] - centre[1]).atan2(c[0] - centre[0]);
     let sweep = if turn > 0.0 { (end - start).rem_euclid(TAU) } else { -(start - end).rem_euclid(TAU) };
-    Ok(sample(centre, r, start, sweep, Some((a, c))))
+    sample(centre, r, start, sweep, Some((a, c)))
 }
 
 /// A GML `Arc` or `ArcString`: an arc through every three consecutive
@@ -138,7 +143,7 @@ pub fn circle_through(control: &[XY]) -> Result<Vec<XY>, CurveError> {
     let (m, turn) = circle(a, b, c).ok_or_else(|| invalid("cirkel door drie punten op één lijn", "circle through three points on one line"))?;
     let centre = [a[0] + m[0], a[1] + m[1]];
     let start = (-m[1]).atan2(-m[0]);
-    Ok(sample(centre, m[0].hypot(m[1]), start, TAU.copysign(turn), Some((a, a))))
+    sample(centre, m[0].hypot(m[1]), start, TAU.copysign(turn), Some((a, a)))
 }
 
 /// The arc around `centre` with radius `r` from angle `start` to `end`
@@ -152,7 +157,7 @@ pub fn arc_by_centre(centre: XY, r: f64, start: f64, end: f64, full: bool) -> Re
     if sweep == 0.0 {
         return Err(invalid("boog zonder lengte", "arc without length"));
     }
-    let mut out = sample(centre, r, start, sweep, None);
+    let mut out = sample(centre, r, start, sweep, None)?;
     if full {
         let first = out[0];
         *out.last_mut().expect("a sample has two points") = first;
@@ -172,7 +177,7 @@ fn angle_unit(uom: Option<&str>) -> Result<f64, CurveError> {
     })
 }
 
-/// A radius in coordinate units: metres, or no unit at all.
+/// A radius in metres, or without a unit: the coordinate unit.
 fn radius_unit(uom: Option<&str>) -> Result<(), CurveError> {
     let u = uom.unwrap_or("m").trim().to_ascii_lowercase();
     match u.rsplit([':', '#', '/']).next().unwrap_or("") {
@@ -181,15 +186,30 @@ fn radius_unit(uom: Option<&str>) -> Result<(), CurveError> {
     }
 }
 
+/// The whole text of a simple element: comments can split it into several
+/// text nodes.
+fn text(node: Node) -> String {
+    node.children().filter(|n| n.is_text()).filter_map(|n| n.text()).collect()
+}
+
 /// `ArcByCenterPoint` or `CircleByCenterPoint` with its centre already read.
-fn by_centre(node: Node, centre: &[XY]) -> Result<Vec<XY>, CurveError> {
+/// The radius is a length in metres, so the source coordinates must be in
+/// metres too.
+fn by_centre(node: Node, centre: &[XY], metres: bool) -> Result<Vec<XY>, CurveError> {
     let &[c] = centre else {
         return Err(invalid("boog om middelpunt verwacht één middelpunt", "arc by centre expects one centre"));
     };
     let value = |name: &str| node.children().find(|n| n.has_tag_name(name));
-    let number = |n: Node| n.text().unwrap_or("").trim().parse::<f64>().map_err(|_| invalid("ongeldig getal in boog", "invalid number in arc"));
+    let number = |n: Node| text(n).trim().parse::<f64>().map_err(|_| invalid("ongeldig getal in boog", "invalid number in arc"));
     let radius = value("radius").ok_or_else(|| invalid("boog zonder straal", "arc without radius"))?;
     radius_unit(radius.attribute("uom"))?;
+    if !metres {
+        return Err(CurveError::Unsupported(format!(
+            "GML: {} {}",
+            node.tag_name().name(),
+            tr("met een straal in meters in een stelsel dat niet in meters rekent", "with a radius in metres in a system not in metres")
+        )));
+    }
     let r = number(radius)?;
     let angle = |name: &str| -> Result<Option<f64>, CurveError> {
         value(name).map(|n| Ok(number(n)? * angle_unit(n.attribute("uom"))?)).transpose()
@@ -200,15 +220,76 @@ fn by_centre(node: Node, centre: &[XY]) -> Result<Vec<XY>, CurveError> {
     arc_by_centre(c, r, start, end, full)
 }
 
-/// Appends `next` to `out`, sharing the point where they meet.
-pub fn join(out: &mut Vec<XY>, next: Vec<XY>) -> Result<(), CurveError> {
-    match (out.last(), next.first()) {
-        (_, None) => {}
-        (None, _) => *out = next,
-        (Some(end), Some(start)) if end == start => out.extend(next.into_iter().skip(1)),
-        _ => return Err(invalid("curveonderdelen sluiten niet aan", "curve parts do not connect")),
+/// Whether two points differ only by rounding: within 1e-9 of the size of
+/// their coordinates (at least 1e-9 units). A real gap in survey or plan data
+/// is far larger.
+fn near(a: XY, b: XY) -> bool {
+    let scale = 1.0 + a.iter().chain(&b).fold(0.0_f64, |m, v| m.max(v.abs()));
+    (a[0] - b[0]).abs() <= 1e-9 * scale && (a[1] - b[1]).abs() <= 1e-9 * scale
+}
+
+/// A polyline being built, and which of its ends were computed (the
+/// endpoints of an arc by centre) rather than read from the file.
+#[derive(Default)]
+struct Part {
+    points: Vec<XY>,
+    computed_start: bool,
+    computed_end: bool,
+}
+
+impl Part {
+    fn read(points: Vec<XY>) -> Self {
+        Self { points, ..Self::default() }
     }
-    Ok(())
+
+    fn computed(points: Vec<XY>) -> Self {
+        Self { points, computed_start: true, computed_end: true }
+    }
+
+    fn reverse(&mut self) {
+        self.points.reverse();
+        std::mem::swap(&mut self.computed_start, &mut self.computed_end);
+    }
+
+    /// Appends `next`, sharing the point where they meet. A computed end
+    /// that misses its neighbour by rounding only takes the neighbour's
+    /// exact value. `checked` is false after an unsupported part: the gap it
+    /// leaves cannot be checked.
+    fn join(&mut self, next: Part, checked: bool) -> Result<(), CurveError> {
+        let (Some(&end), Some(&start)) = (self.points.last(), next.points.first()) else {
+            if self.points.is_empty() {
+                *self = next;
+            }
+            return Ok(());
+        };
+        let rounding = (self.computed_end || next.computed_start) && near(end, start);
+        if end == start || rounding {
+            if self.computed_end && !next.computed_start {
+                *self.points.last_mut().expect("not empty") = start;
+            }
+            self.points.extend(next.points.into_iter().skip(1));
+        } else if checked {
+            return Err(invalid("curveonderdelen sluiten niet aan", "curve parts do not connect"));
+        } else {
+            self.points.extend(next.points);
+        }
+        self.computed_end = next.computed_end;
+        Ok(())
+    }
+
+    /// Closes a ring whose computed first or last point misses the other by
+    /// rounding only.
+    fn close(&mut self) {
+        let (Some(&first), Some(&last)) = (self.points.first(), self.points.last()) else { return };
+        if first == last || !(self.computed_start || self.computed_end) || !near(first, last) {
+            return;
+        }
+        if self.computed_end {
+            *self.points.last_mut().expect("not empty") = first;
+        } else {
+            self.points[0] = last;
+        }
+    }
 }
 
 enum Step<'a, 'i> {
@@ -222,16 +303,24 @@ enum Step<'a, 'i> {
 /// any mix of linear and circular segments, `Ring`, `CompositeCurve`,
 /// `OrientableCurve`, or a property that holds one (`curveMember`,
 /// `exterior`, ...). `points` reads the control points of one segment;
-/// `resolve` finds the target of an `xlink:href`. Nesting is followed with an
-/// explicit stack, so a deep file cannot overflow the call stack.
+/// `resolve` finds the target of an `xlink:href`; `metres` tells whether the
+/// source coordinates are in metres, which an arc by centre and radius needs.
+/// Nesting is followed with an explicit stack, so a deep file cannot overflow
+/// the call stack.
+///
+/// An unsupported part does not stop the walk: every other part is still
+/// read and checked, so a broken part fails the curve wherever it sits, and
+/// the curve is reported unsupported only when nothing else is wrong.
 pub fn curve<'a, 'i, E: From<CurveError>>(
     root: Node<'a, 'i>,
     points: &dyn Fn(Node<'a, 'i>) -> Result<Vec<XY>, E>,
     resolve: &dyn Fn(&str) -> Result<Node<'a, 'i>, E>,
+    metres: bool,
 ) -> Result<Vec<XY>, E> {
     let mut stack = vec![Step::Visit(root)];
-    let mut parts: Vec<Vec<XY>> = vec![vec![]];
+    let mut parts = vec![Part::default()];
     let mut path: Vec<&'a str> = vec![];
+    let mut unsupported: Option<String> = None;
     while let Some(step) = stack.pop() {
         let node = match step {
             Step::Visit(node) => node,
@@ -243,14 +332,14 @@ pub fn curve<'a, 'i, E: From<CurveError>>(
                 if reference {
                     path.pop();
                 }
-                join(parts.last_mut().expect("the root buffer stays"), part)?;
+                parts.last_mut().expect("the root buffer stays").join(part, unsupported.is_none())?;
                 continue;
             }
         };
         let reverse = node.attribute("orientation") == Some("-");
         let href = node.attributes().find(|a| a.name() == "href").map(|a| a.value());
         if reverse || href.is_some() {
-            parts.push(vec![]);
+            parts.push(Part::default());
             stack.push(Step::Close { reverse, reference: href.is_some() });
         }
         if let Some(href) = href {
@@ -262,28 +351,30 @@ pub fn curve<'a, 'i, E: From<CurveError>>(
             continue;
         }
         let name = node.tag_name().name();
-        let out = parts.last_mut().expect("the root buffer stays");
-        let children: Vec<_> = match name {
+        let segment = match name {
             "LineString" | "LineStringSegment" | "LinearRing" => {
                 let next = points(node)?;
                 if next.len() < if name == "LinearRing" { 3 } else { 2 } {
                     return Err(CurveError::Invalid(format!("GML: {} {name}", tr("te weinig coördinaten in", "too few coordinates in"))).into());
                 }
-                join(out, next)?;
-                continue;
+                Some(Ok(Part::read(next)))
             }
-            "Arc" | "ArcString" => {
-                join(out, arc_string(&points(node)?)?)?;
-                continue;
+            "Arc" | "ArcString" => Some(arc_string(&points(node)?).map(Part::read)),
+            "Circle" => Some(circle_through(&points(node)?).map(Part::read)),
+            "ArcByCenterPoint" | "CircleByCenterPoint" => Some(by_centre(node, &points(node)?, metres).map(Part::computed)),
+            _ => None,
+        };
+        if let Some(segment) = segment {
+            match segment {
+                Ok(part) => parts.last_mut().expect("the root buffer stays").join(part, unsupported.is_none())?,
+                Err(CurveError::Unsupported(e)) => {
+                    unsupported.get_or_insert(e);
+                }
+                Err(e) => return Err(e.into()),
             }
-            "Circle" => {
-                join(out, circle_through(&points(node)?)?)?;
-                continue;
-            }
-            "ArcByCenterPoint" | "CircleByCenterPoint" => {
-                join(out, by_centre(node, &points(node)?)?)?;
-                continue;
-            }
+            continue;
+        }
+        let children: Vec<_> = match name {
             "Curve" => node
                 .children()
                 .find(|n| n.has_tag_name("segments"))
@@ -302,14 +393,24 @@ pub fn curve<'a, 'i, E: From<CurveError>>(
             "curveMember" | "baseCurve" | "exterior" | "interior" | "outerBoundaryIs" | "innerBoundaryIs" => {
                 vec![node.children().find(|n| n.is_element()).ok_or_else(|| CurveError::Invalid(format!("GML: {name} {}", tr("zonder curve", "without curve"))))?]
             }
-            _ => return Err(CurveError::Unsupported(format!("GML: {} {name}", tr("niet ondersteund curveonderdeel", "unsupported curve part"))).into()),
+            _ => {
+                unsupported.get_or_insert(format!("GML: {} {name}", tr("niet ondersteund curveonderdeel", "unsupported curve part")));
+                continue;
+            }
         };
         if children.is_empty() && name == "OrientableCurve" {
             return Err(invalid("OrientableCurve zonder baseCurve", "OrientableCurve without baseCurve").into());
         }
         stack.extend(children.into_iter().rev().map(Step::Visit));
     }
-    Ok(parts.pop().unwrap_or_default())
+    if let Some(e) = unsupported {
+        return Err(CurveError::Unsupported(e).into());
+    }
+    let mut out = parts.pop().unwrap_or_default();
+    if matches!(root.tag_name().name(), "LinearRing" | "Ring" | "exterior" | "interior" | "outerBoundaryIs" | "innerBoundaryIs") {
+        out.close();
+    }
+    Ok(out.points)
 }
 
 #[cfg(test)]
@@ -413,6 +514,10 @@ mod tests {
     }
 
     fn read(xml: &str) -> Result<Vec<XY>, CurveError> {
+        read_in(xml, true)
+    }
+
+    fn read_in(xml: &str, metres: bool) -> Result<Vec<XY>, CurveError> {
         let xml = format!(r#"<r xmlns:gml="http://www.opengis.net/gml" xmlns:xlink="http://www.w3.org/1999/xlink">{xml}</r>"#);
         let doc = roxmltree::Document::parse(&xml).unwrap();
         let root = doc.root_element().first_element_child().unwrap();
@@ -428,7 +533,7 @@ mod tests {
             let id = id.trim_start_matches('#');
             doc.descendants().find(|n| n.attributes().any(|a| a.name() == "id" && a.value() == id)).ok_or(CurveError::Invalid("missing".into()))
         };
-        curve(root, &points, &resolve)
+        curve(root, &points, &resolve, metres)
     }
 
     #[test]
@@ -477,5 +582,63 @@ mod tests {
         let quarter = r#"<gml:Curve><gml:segments><gml:ArcByCenterPoint><gml:pos>0 0</gml:pos><gml:radius uom="urn:ogc:def:uom:EPSG::9001">1</gml:radius><gml:startAngle uom="urn:ogc:def:uom:EPSG::9102">0</gml:startAngle><gml:endAngle uom="rad">1.5707963267948966</gml:endAngle></gml:ArcByCenterPoint></gml:segments></gml:Curve>"#;
         let pts = read(quarter).unwrap();
         assert!((pts.last().unwrap()[1] - 1.0).abs() < 1e-12);
+    }
+
+    /// A quarter circle around the origin: its computed end (6.1e-16, 10)
+    /// meets the exact control point (0, 10) by rounding only.
+    const QUARTER: &str = r#"<gml:ArcByCenterPoint><gml:pos>0 0</gml:pos><gml:radius uom="m">10</gml:radius><gml:startAngle uom="deg">0</gml:startAngle><gml:endAngle uom="deg">90</gml:endAngle></gml:ArcByCenterPoint>"#;
+
+    #[test]
+    fn computed_arc_ends_join_their_neighbours_exactly() {
+        let open = format!("<gml:Curve><gml:segments>{QUARTER}<gml:LineStringSegment><gml:posList>0 10 -10 10</gml:posList></gml:LineStringSegment></gml:segments></gml:Curve>");
+        let pts = read(&open).unwrap();
+        assert_eq!(pts[0], [10.0, 0.0]);
+        assert!(pts.contains(&[0.0, 10.0]), "the exact control point stays");
+        assert_eq!(*pts.last().unwrap(), [-10.0, 10.0]);
+        assert!(pts.windows(2).all(|w| w[0] != w[1]));
+        // A ring that ends on the computed end closes on its exact first point.
+        let ring = format!("<gml:Ring><gml:curveMember><gml:Curve><gml:segments><gml:LineStringSegment><gml:posList>0 10 0 0 10 0</gml:posList></gml:LineStringSegment>{QUARTER}</gml:segments></gml:Curve></gml:curveMember></gml:Ring>");
+        let pts = read(&ring).unwrap();
+        assert_eq!((pts[0], *pts.last().unwrap()), ([0.0, 10.0], [0.0, 10.0]));
+        // A real gap still fails, after the arc and between exact parts.
+        assert!(matches!(read(&open.replace("0 10 -10 10", "0 10.001 -10 10")), Err(CurveError::Invalid(_))));
+        let exact = "<gml:Curve><gml:segments><gml:LineStringSegment><gml:posList>0 0 10 0</gml:posList></gml:LineStringSegment><gml:LineStringSegment><gml:posList>10 0.000000000001 10 10</gml:posList></gml:LineStringSegment></gml:segments></gml:Curve>";
+        assert!(read(exact).is_err(), "exact parts must meet exactly");
+    }
+
+    #[test]
+    fn a_radius_in_metres_needs_coordinates_in_metres() {
+        let arc = format!("<gml:Curve><gml:segments>{QUARTER}</gml:segments></gml:Curve>");
+        assert!(read_in(&arc, true).is_ok());
+        assert!(matches!(read_in(&arc, false), Err(CurveError::Unsupported(_))));
+        // Three-point arcs carry no length, so they work in any system.
+        assert!(read_in("<gml:Curve><gml:segments><gml:Arc><gml:posList>0 0 1 1 2 0</gml:posList></gml:Arc></gml:segments></gml:Curve>", false).is_ok());
+    }
+
+    #[test]
+    fn a_comment_inside_a_radius_keeps_the_whole_number() {
+        let arc = format!("<gml:Curve><gml:segments>{}</gml:segments></gml:Curve>", QUARTER.replace(">10<", ">1<!-- c -->0<"));
+        let pts = read(&arc).unwrap();
+        assert_eq!(pts[0], [10.0, 0.0]);
+    }
+
+    #[test]
+    fn an_arc_beyond_the_chord_cap_is_unsupported() {
+        let arc = format!("<gml:Curve><gml:segments>{}</gml:segments></gml:Curve>", QUARTER.replace(">10<", ">10000000<").replace(">90<", ">360<"));
+        assert!(matches!(read(&arc), Err(CurveError::Unsupported(_))));
+    }
+
+    #[test]
+    fn an_unsupported_part_does_not_hide_a_broken_one() {
+        let spline = "<gml:BSpline><gml:posList>0 0 1 1 2 0</gml:posList></gml:BSpline>";
+        let broken = r##"<gml:LineStringSegment xlink:href="#missing"/>"##;
+        for segments in [format!("{spline}{broken}"), format!("{broken}{spline}")] {
+            let curve = format!("<gml:Curve><gml:segments>{segments}</gml:segments></gml:Curve>");
+            assert!(matches!(read(&curve), Err(CurveError::Invalid(_))), "{segments}");
+        }
+        // Parts after the unsupported one are still read; the curve is
+        // unsupported as a whole.
+        let curve = format!("<gml:Curve><gml:segments>{spline}<gml:LineStringSegment><gml:posList>5 5 6 6</gml:posList></gml:LineStringSegment></gml:segments></gml:Curve>");
+        assert!(matches!(read(&curve), Err(CurveError::Unsupported(_))));
     }
 }

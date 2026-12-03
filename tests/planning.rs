@@ -151,3 +151,42 @@ fn imro_fixture_with_real_arc_structure_reads_closed_rings_and_holes() {
     let east = plane[1].0.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
     assert!(east > 100023.0 - 0.01 && east <= 100023.0 + 1e-6, "{east}");
 }
+
+/// A ring that ends on an arc by centre point closes on its exact first
+/// point, though the computed end (6.1e-16, 10) misses it by rounding.
+#[test]
+fn imro_ring_closing_on_an_arc_by_centre_point_is_exact() {
+    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let square = "<gml:LinearRing><gml:posList>100002 400002 100008 400002 100008 400008 100002 400008 100002 400002</gml:posList></gml:LinearRing>";
+    let quarter = "<gml:Ring><gml:curveMember><gml:Curve><gml:segments>\
+        <gml:LineStringSegment><gml:posList>0 10 0 0 10 0</gml:posList></gml:LineStringSegment>\
+        <gml:ArcByCenterPoint><gml:pos>0 0</gml:pos><gml:radius uom=\"m\">10</gml:radius><gml:startAngle uom=\"deg\">0</gml:startAngle><gml:endAngle uom=\"deg\">90</gml:endAngle></gml:ArcByCenterPoint>\
+        </gml:segments></gml:Curve></gml:curveMember></gml:Ring>";
+    let data = files::gml(&original.replace(square, quarter)).unwrap();
+    assert!(data.warnings.is_empty(), "{:?}", data.warnings);
+    let ring = &data.features.iter().find(|f| f.props["id"] == "bouw").unwrap().lines[0].0;
+    assert_eq!((ring[0], *ring.last().unwrap()), ([0.0, 10.0], [0.0, 10.0]));
+}
+
+/// A broken reference refuses the file wherever it sits next to a part the
+/// reader cannot draw.
+#[test]
+fn imro_unsupported_member_does_not_hide_a_dangling_reference() {
+    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let polygon = "<gml:Polygon srsName=\"EPSG:28992\"><gml:exterior><gml:LinearRing><gml:posList>100002 400002 100008 400002 100008 400008 100002 400008 100002 400002</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon>";
+    assert!(original.contains(polygon));
+    let spline = "<gml:surfaceMember><gml:Polygon><gml:exterior><gml:Ring><gml:curveMember><gml:Curve><gml:segments>\
+        <gml:BSpline><gml:posList>100002 400002 100008 400002 100008 400008</gml:posList></gml:BSpline>\
+        <gml:LineStringSegment><gml:posList>100008 400008 100002 400002</gml:posList></gml:LineStringSegment>\
+        </gml:segments></gml:Curve></gml:curveMember></gml:Ring></gml:exterior></gml:Polygon></gml:surfaceMember>";
+    let dangling = "<gml:surfaceMember xlink:href=\"#missing\"/>";
+    let multi = |members: String| original.replace(polygon, &format!("<gml:MultiSurface srsName=\"EPSG:28992\">{members}</gml:MultiSurface>"));
+    // The spline alone leaves out only its object.
+    let data = files::gml(&multi(spline.to_string())).unwrap();
+    assert!(data.features.iter().all(|f| f.props["id"] != "bouw"));
+    assert!(data.warnings.iter().any(|w| w.starts_with("bouw")), "{:?}", data.warnings);
+    for members in [format!("{spline}{dangling}"), format!("{dangling}{spline}")] {
+        let error = files::gml(&multi(members.clone())).unwrap_err();
+        assert!(error.contains("missing"), "{members}: {error}");
+    }
+}

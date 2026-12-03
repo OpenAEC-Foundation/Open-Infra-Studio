@@ -236,6 +236,12 @@ pub fn support(code: &str) -> Support {
     }
 }
 
+/// Whether coordinates in `code` are metres: a known projected system with
+/// `+units=m`. Unknown systems are not assumed to be.
+pub fn in_metres(code: &str) -> bool {
+    known(code).is_some_and(|i| i.proj4.split_whitespace().any(|t| t == "+units=m"))
+}
+
 pub fn is_geographic(code: &str) -> bool {
     known(code).map(|i| i.proj4.contains("+proj=longlat")).unwrap_or(false)
 }

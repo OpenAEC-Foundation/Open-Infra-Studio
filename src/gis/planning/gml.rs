@@ -152,51 +152,48 @@ fn coords(
     }
     Ok(out)
 }
-/// Why a geometry cannot be read: `Skip` leaves out the one object that holds
-/// it, `File` refuses the file.
-enum Fail {
-    Skip(String),
-    File(String),
-}
-impl From<String> for Fail {
-    fn from(e: String) -> Self {
-        Self::File(e)
-    }
-}
-impl From<&str> for Fail {
-    fn from(e: &str) -> Self {
-        Self::File(e.into())
-    }
-}
-impl From<CurveError> for Fail {
-    fn from(e: CurveError) -> Self {
-        match e {
-            CurveError::Unsupported(e) => Self::Skip(e),
-            CurveError::Invalid(e) => Self::File(e),
-        }
-    }
+/// What a geometry walk needs from the document: the elements by `gml:id`,
+/// whether its coordinates are in metres, and the first part it could not
+/// draw. An unsupported part leaves out its object only, and the walk goes on,
+/// so a broken part later in the object still refuses the file.
+struct Walk<'a, 'i, 'w> {
+    ids: &'w HashMap<String, Node<'a, 'i>>,
+    metres: bool,
+    unsupported: Option<String>,
 }
 
-/// One curve or ring, arcs densified and `orientation="-"` reversed.
-fn curve<'a, 'i>(node: Node<'a, 'i>, ids: &HashMap<String, Node<'a, 'i>>) -> Result<Vec<[f64; 2]>, Fail> {
-    gml_curve::curve(
+/// One curve or ring, arcs densified and `orientation="-"` reversed; `None`
+/// when it holds a part this reader cannot draw.
+fn curve<'a, 'i>(node: Node<'a, 'i>, walk: &mut Walk<'a, 'i, '_>) -> Result<Option<Vec<[f64; 2]>>, String> {
+    let ids = walk.ids;
+    let read = gml_curve::curve(
         node,
-        &|n| Ok(coords(n, ids, &mut HashSet::new(), 0)?),
+        &|n| -> Result<_, CurveError> { coords(n, ids, &mut HashSet::new(), 0).map_err(CurveError::Invalid) },
         &|href| {
-            let id = href.strip_prefix('#').ok_or(
-                "GML bevat externe geometriereferentie; lever een zelfstandig GML-bestand aan",
-            )?;
-            Ok(*ids.get(id).ok_or_else(|| format!("ontbrekende GML-geometrie {id}"))?)
+            let id = href.strip_prefix('#').ok_or_else(|| {
+                CurveError::Invalid("GML bevat externe geometriereferentie; lever een zelfstandig GML-bestand aan".into())
+            })?;
+            ids.get(id).copied().ok_or_else(|| CurveError::Invalid(format!("ontbrekende GML-geometrie {id}")))
         },
-    )
+        walk.metres,
+    );
+    match read {
+        Ok(points) => Ok(Some(points)),
+        Err(CurveError::Unsupported(e)) => {
+            walk.unsupported.get_or_insert(e);
+            Ok(None)
+        }
+        Err(CurveError::Invalid(e)) => Err(e),
+    }
 }
 
-fn geometry(
-    node: Node,
-    ids: &HashMap<String, Node>,
+fn geometry<'a, 'i>(
+    node: Node<'a, 'i>,
+    walk: &mut Walk<'a, 'i, '_>,
     seen: &mut HashSet<String>,
     depth: usize,
-) -> Result<Option<Value>, Fail> {
+) -> Result<Option<Value>, String> {
+    let ids = walk.ids;
     if depth > 64 {
         return Err("GML-geometrie te diep genest".into());
     }
@@ -214,7 +211,7 @@ fn geometry(
         let g = geometry(
             *ids.get(id)
                 .ok_or_else(|| format!("ontbrekende GML-geometrie {id}"))?,
-            ids,
+            walk,
             seen,
             depth + 1,
         );
@@ -241,12 +238,19 @@ fn geometry(
         {
             return Err("IMRO-polygoon moet één buitenring bevatten".into());
         }
+        let mut drawable = true;
         for boundary in boundaries {
-            let points = curve(boundary, ids)?;
+            let Some(points) = curve(boundary, walk)? else {
+                drawable = false;
+                continue;
+            };
             if points.len() < 4 || points.first() != points.last() {
                 return Err("IMRO bevat een ongesloten polygoonring".into());
             }
             rings.push(points);
+        }
+        if !drawable {
+            return Ok(None);
         }
         if rings.is_empty() {
             return Err("IMRO-polygoon heeft geen grenzen".into());
@@ -260,12 +264,12 @@ fn geometry(
             .map(|p| json!({"type":"Point","coordinates":p})));
     }
     if ["LineString", "Curve", "LinearRing", "Ring", "CompositeCurve", "OrientableCurve"].contains(&name) {
-        let points = curve(node, ids)?;
+        let points = curve(node, walk)?.unwrap_or_default();
         return Ok((points.len() > 1).then(|| json!({"type":"LineString","coordinates":points})));
     }
     let mut gs = vec![];
     for c in node.children().filter(|c| c.is_element()) {
-        if let Some(g) = geometry(c, ids, seen, depth + 1)? {
+        if let Some(g) = geometry(c, walk, seen, depth + 1)? {
             gs.push(g);
         }
     }
@@ -301,6 +305,7 @@ pub fn parse(text: &str) -> Result<Data, String> {
         }
         crs = Some(code);
     }
+    let metres = crs.as_deref().is_some_and(crate::gis::crs::in_metres);
     let mut objects = vec![];
     let mut warnings = vec![];
     for feature in doc.descendants().filter(|n| {
@@ -326,19 +331,12 @@ pub fn parse(text: &str) -> Result<Data, String> {
         }
         props.insert("imro_attributen".into(), compound_attributes(feature)?);
         let mut gs = vec![];
-        let mut skipped = None;
+        let mut walk = Walk { ids: &ids, metres, unsupported: None };
         for prop in feature.children().filter(|n| {
             n.is_element()
                 && ["geometrie", "geometry", "positie", "begrenzing"].contains(&n.tag_name().name())
         }) {
-            match geometry(prop, &ids, &mut HashSet::new(), 0) {
-                Ok(g) => gs.extend(g),
-                Err(Fail::Skip(e)) => {
-                    skipped = Some(e);
-                    break;
-                }
-                Err(Fail::File(e)) => return Err(e),
-            }
+            gs.extend(geometry(prop, &mut walk, &mut HashSet::new(), 0)?);
         }
         let id = feature
             .attributes()
@@ -352,7 +350,7 @@ pub fn parse(text: &str) -> Result<Data, String> {
             })
             .unwrap_or_default();
         let object = if id.trim().is_empty() { feature.tag_name().name() } else { &id };
-        if let Some(e) = skipped {
+        if let Some(e) = walk.unsupported {
             warnings.push(format!("{object} {}: {}", crate::lang::tr("overgeslagen", "skipped"), e.strip_prefix("GML: ").unwrap_or(&e)));
             continue;
         }

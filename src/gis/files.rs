@@ -573,14 +573,30 @@ fn gml_coords(node: roxmltree::Node, dim: usize) -> Result<Vec<XY>, String> {
     Ok(Vec::new())
 }
 
+/// What a general GML document holds for its curves: the elements by
+/// `gml:id` (`None` for an id used twice), and whether its coordinates are in
+/// metres.
+struct GmlDoc<'a, 'i> {
+    ids: std::collections::HashMap<&'a str, Option<roxmltree::Node<'a, 'i>>>,
+    metres: bool,
+}
+
 // A curve is read whole, arcs densified, before any length check; an
 // unhandled part must not become a partial ring.
-fn gml_curve(root: roxmltree::Node) -> Result<Vec<XY>, String> {
-    super::gml_curve::curve(root, &|n| gml_coords(n, 2), &|_| Err(tr("GML: verwijzing naar een curve wordt niet ondersteund", "GML: reference to a curve is unsupported").into()))
+fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i>) -> Result<Vec<XY>, String> {
+    let resolve = |href: &str| -> Result<roxmltree::Node<'a, 'i>, String> {
+        let id = href.strip_prefix('#').ok_or_else(|| format!("GML: {} '{href}'", tr("externe verwijzing wordt niet ondersteund", "external reference is unsupported")))?;
+        match doc.ids.get(id) {
+            Some(Some(node)) => Ok(*node),
+            Some(None) => Err(format!("GML: {} '{id}'", tr("dubbel gml:id", "duplicate gml:id"))),
+            None => Err(format!("GML: {} '{id}'", tr("ontbrekende geometrie", "missing geometry"))),
+        }
+    };
+    super::gml_curve::curve(root, &|n| gml_coords(n, 2), &resolve, doc.metres)
 }
 
 /// The geometry elements directly under a property, read into `f`.
-fn gml_geometry(node: roxmltree::Node, f: &mut Feature) -> Result<bool, String> {
+fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i>, f: &mut Feature) -> Result<bool, String> {
     let mut pending = vec![node];
     let mut recognized = false;
     while let Some(node) = pending.pop() {
@@ -593,7 +609,7 @@ fn gml_geometry(node: roxmltree::Node, f: &mut Feature) -> Result<bool, String> 
             }
             "LineString" | "Curve" | "LineStringSegment" | "LinearRing" | "Ring" | "CompositeCurve" | "OrientableCurve" => {
                 let ring = matches!(name, "LinearRing" | "Ring");
-                let points = gml_curve(node)?;
+                let points = gml_curve(node, doc)?;
                 if ring && points.len() < 3 { return Err(format!("GML: {} {name}", tr("te weinig coördinaten in", "too few coordinates in"))); }
                 if !points.is_empty() { f.lines.push((points, ring)); }
             }
@@ -621,6 +637,13 @@ pub fn gml(text: &str) -> Result<FileData, String> {
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
     let crs = doc.descendants().find_map(|n| n.attribute("srsName")).and_then(epsg_from_name);
+    let mut ids = std::collections::HashMap::new();
+    for n in doc.descendants().filter(|n| n.is_element()) {
+        if let Some(id) = n.attributes().find(|a| a.name() == "id") {
+            ids.entry(id.value()).and_modify(|e| *e = None).or_insert(Some(n));
+        }
+    }
+    let curves = GmlDoc { ids, metres: crs.as_deref().is_some_and(super::crs::in_metres) };
     let members: Vec<roxmltree::Node> = root
         .children()
         .filter(|c| c.is_element())
@@ -644,7 +667,7 @@ pub fn gml(text: &str) -> Result<FileData, String> {
         for prop in fnode.children().filter(|c| c.is_element()) {
             let mut geom = false;
             for g in prop.children().filter(|c| c.is_element()) {
-                if gml_geometry(g, &mut f)? { geom = true; break; }
+                if gml_geometry(g, &curves, &mut f)? { geom = true; break; }
             }
             if !geom {
                 if let Some(t) = prop.text().map(str::trim).filter(|t| !t.is_empty()) {
@@ -1129,6 +1152,39 @@ mod tests {
         let mut back = data.features[0].lines[0].0.clone();
         back.reverse();
         assert_eq!(&back, line);
+    }
+
+    #[test]
+    fn gml_reversed_curve_follows_a_link_in_the_same_document() {
+        // The base curve lives in the second feature; the first runs it backwards.
+        let linked = r##"<gml:OrientableCurve xmlns:xlink="http://www.w3.org/1999/xlink" orientation="-"><gml:baseCurve xlink:href="#base"/></gml:OrientableCurve>"##;
+        let text = with_first_gml_line(linked).replace(
+            "<gml:Point><gml:pos>2600005 1200005</gml:pos></gml:Point>",
+            r#"<gml:LineString gml:id="base"><gml:posList>0 0 10 0 10 10</gml:posList></gml:LineString>"#,
+        );
+        let data = gml(&text).unwrap();
+        assert!(data.warnings.is_empty(), "{:?}", data.warnings);
+        assert_eq!(data.features[0].lines[0], (vec![[10.0, 10.0], [10.0, 0.0], [0.0, 0.0]], false));
+        assert_eq!(data.features[1].lines[0], (vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], false));
+        // A missing target, or an id used twice, skips only the linking feature.
+        for broken in [text.replace("#base", "#missing"), text.replace("gml:id=\"point-1\"", "gml:id=\"base\"")] {
+            let data = gml(&broken).unwrap();
+            assert_eq!((data.features.len(), data.skipped), (1, 1), "{:?}", data.warnings);
+        }
+    }
+
+    #[test]
+    fn gml_arc_by_centre_needs_coordinates_in_metres() {
+        let arc = |srs: &str| format!(r#"<gml:Curve srsName="{srs}"><gml:segments><gml:ArcByCenterPoint><gml:pos>2600000 1200000</gml:pos><gml:radius uom="m">5</gml:radius><gml:startAngle uom="deg">0</gml:startAngle><gml:endAngle uom="deg">90</gml:endAngle></gml:ArcByCenterPoint></gml:segments></gml:Curve>"#);
+        let data = gml(&with_first_gml_line(&arc("urn:ogc:def:crs:EPSG::2056"))).unwrap();
+        assert!(data.warnings.is_empty(), "{:?}", data.warnings);
+        let line = &data.features[0].lines[0].0;
+        assert!(line.iter().all(|p| ((p[0] - 2600000.0).hypot(p[1] - 1200000.0) - 5.0).abs() < 1e-6));
+        for srs in ["urn:ogc:def:crs:EPSG::4326", "EPSG:999999"] {
+            let data = gml(&with_first_gml_line(&arc(srs))).unwrap();
+            assert_eq!((data.features.len(), data.skipped), (1, 1), "{srs}");
+            assert!(data.features.iter().all(|f| f.lines.is_empty()), "{srs}");
+        }
     }
 
     #[test]
