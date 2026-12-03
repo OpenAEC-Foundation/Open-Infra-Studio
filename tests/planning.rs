@@ -123,6 +123,8 @@ fn imro_reads_arcs_and_skips_only_the_object_it_cannot_draw() {
     assert!(data.features.iter().all(|f| f.props["id"] != "bouw"));
     assert!(data.features.iter().any(|f| f.props["id"] == "zone"));
     assert!(data.warnings.iter().any(|w| w.starts_with("bouw") && w.contains("BSpline")), "{:?}", data.warnings);
+    assert_eq!(data.skipped, data.warnings.len(), "every warning is an object left out");
+    assert_eq!(data.skipped, 1);
 }
 
 /// The arc structure of a real IMRO2008 plan: a circle of two arcs, an arc
@@ -189,4 +191,47 @@ fn imro_unsupported_member_does_not_hide_a_dangling_reference() {
         let error = files::gml(&multi(members.clone())).unwrap_err();
         assert!(error.contains("missing"), "{members}: {error}");
     }
+}
+
+/// A ring whose own ends are known must close, even with a spline between.
+#[test]
+fn imro_open_ring_around_a_spline_refuses_the_file() {
+    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let square = "<gml:LinearRing><gml:posList>100002 400002 100008 400002 100008 400008 100002 400008 100002 400002</gml:posList></gml:LinearRing>";
+    let ring = |last: &str| format!("<gml:Ring><gml:curveMember><gml:Curve><gml:segments>\
+        <gml:LineStringSegment><gml:posList>100002 400002 100008 400002</gml:posList></gml:LineStringSegment>\
+        <gml:BSpline><gml:posList>100008 400002 100009 400005 100008 400008</gml:posList></gml:BSpline>\
+        <gml:LineStringSegment><gml:posList>100008 400008 {last}</gml:posList></gml:LineStringSegment>\
+        </gml:segments></gml:Curve></gml:curveMember></gml:Ring>");
+    let closed = files::gml(&original.replace(square, &ring("100002 400002"))).unwrap();
+    assert!(closed.warnings.iter().any(|w| w.starts_with("bouw")), "{:?}", closed.warnings);
+    assert!(files::gml(&original.replace(square, &ring("100002 400008"))).is_err());
+}
+
+/// The plan's metadata reaches its objects even when its boundary cannot
+/// be drawn.
+#[test]
+fn imro_plan_metadata_survives_an_undrawable_plan_boundary() {
+    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let boundary = "<gml:LinearRing><gml:posList>100000 400000 100020 400000 100020 400020 100000 400020 100000 400000</gml:posList></gml:LinearRing>";
+    assert!(original.contains(boundary));
+    let spline = "<gml:Ring><gml:curveMember><gml:Curve><gml:segments><gml:BSpline><gml:posList>100000 400000 100020 400010 100000 400000</gml:posList></gml:BSpline></gml:segments></gml:Curve></gml:curveMember></gml:Ring>";
+    let data = files::gml(&original.replace(boundary, spline)).unwrap();
+    assert!(data.features.iter().all(|f| f.props["featuretype"] != "Bestemmingsplangebied"));
+    let zone = data.features.iter().find(|f| f.props["id"] == "zone").unwrap();
+    assert_eq!(zone.props["plan_id"], "NL.IMRO.0000.synthetic-TEST");
+    assert_eq!(zone.props["planstatus"], "vastgesteld");
+}
+
+/// A system chosen for the import stands in for a missing `srsName`; the
+/// project's does not.
+#[test]
+fn imro_without_srs_name_reads_in_a_chosen_system_only() {
+    use open_infra::gis::planning::gml::parse_in;
+    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let bare = original.replace(" srsName=\"urn:ogc:def:crs:EPSG::28992\"", "").replace(" srsName=\"EPSG:28992\"", "");
+    assert!(!bare.contains("srsName"));
+    assert!(parse_in(&bare, files::Source { chosen: None, fallback: Some("EPSG:28992") }).is_err());
+    let data = parse_in(&bare, files::Source { chosen: Some("EPSG:28992"), fallback: None }).unwrap();
+    assert_eq!(data.crs, "EPSG:28992");
 }

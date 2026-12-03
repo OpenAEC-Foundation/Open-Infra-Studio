@@ -1,5 +1,6 @@
 //! Local IMRO GML, including nested attributes and in-document geometry references.
 use super::{Data, Object};
+use crate::gis::files::{metres_once, Source};
 use crate::gis::gml_curve::{self, CurveError};
 use roxmltree::Node;
 use serde_json::{json, Map, Value};
@@ -158,7 +159,7 @@ fn coords(
 /// so a broken part later in the object still refuses the file.
 struct Walk<'a, 'i, 'w> {
     ids: &'w HashMap<String, Node<'a, 'i>>,
-    metres: bool,
+    metres: &'w dyn Fn() -> Result<bool, String>,
     unsupported: Option<String>,
 }
 
@@ -280,12 +281,13 @@ fn geometry<'a, 'i>(
     })
 }
 pub fn parse(text: &str) -> Result<Data, String> {
-    parse_in(text, None)
+    parse_in(text, Source::default())
 }
 
-/// [`parse`], read in the source system `source` when the caller overrides
-/// the file's own (`None` keeps the file's).
-pub fn parse_in(text: &str, source: Option<&str>) -> Result<Data, String> {
+/// [`parse`], read in the source system the user chose (`source.chosen`) or
+/// the file declares. A plan states its system: the project's
+/// (`source.fallback`) is no substitute, but a choice made for this import is.
+pub fn parse_in(text: &str, source: Source) -> Result<Data, String> {
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("IMRO GML: {e}"))?;
     let mut ids = HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
@@ -311,9 +313,14 @@ pub fn parse_in(text: &str, source: Option<&str>) -> Result<Data, String> {
         }
         crs = Some(code);
     }
-    let metres = source.or(crs.as_deref()).is_some_and(crate::gis::crs::in_metres);
+    let crs = Source { fallback: None, ..source }
+        .resolve(crs.as_deref())
+        .ok_or("GML mist srsName; bepaal het bronstelsel vóór import")?;
+    let metres = metres_once(Some(crs.clone()));
     let mut objects = vec![];
     let mut warnings = vec![];
+    // Plan metadata comes from the plan feature, drawable or not.
+    let mut plans = vec![];
     for feature in doc.descendants().filter(|n| {
         n.is_element()
             && n.tag_name()
@@ -337,7 +344,7 @@ pub fn parse_in(text: &str, source: Option<&str>) -> Result<Data, String> {
         }
         props.insert("imro_attributen".into(), compound_attributes(feature)?);
         let mut gs = vec![];
-        let mut walk = Walk { ids: &ids, metres, unsupported: None };
+        let mut walk = Walk { ids: &ids, metres: &metres, unsupported: None };
         for prop in feature.children().filter(|n| {
             n.is_element()
                 && ["geometrie", "geometry", "positie", "begrenzing"].contains(&n.tag_name().name())
@@ -355,6 +362,10 @@ pub fn parse_in(text: &str, source: Option<&str>) -> Result<Data, String> {
                     .map(str::to_string)
             })
             .unwrap_or_default();
+        if feature.tag_name().name().to_lowercase().ends_with("plangebied") {
+            let plan_id = props.get("lokaalID").and_then(Value::as_str).unwrap_or(&id).to_string();
+            plans.push((plan_id, props.get("planstatus").cloned(), props.get("datum").cloned()));
+        }
         let object = if id.trim().is_empty() { feature.tag_name().name() } else { &id };
         if let Some(e) = walk.unsupported {
             warnings.push(format!("{object} {}: {}", crate::lang::tr("overgeslagen", "skipped"), e.strip_prefix("GML: ").unwrap_or(&e)));
@@ -389,20 +400,7 @@ pub fn parse_in(text: &str, source: Option<&str>) -> Result<Data, String> {
     if objects.is_empty() {
         return Err(crate::gis::files::report("Geen IMRO-planobjecten met geometrie gevonden".into(), &warnings));
     }
-    let plans: Vec<_> = objects
-        .iter()
-        .filter(|o| o.kind.to_lowercase().ends_with("plangebied"))
-        .collect();
-    if plans.len() == 1 {
-        let plan = plans[0];
-        let id = plan
-            .properties
-            .get("lokaalID")
-            .and_then(Value::as_str)
-            .unwrap_or(&plan.id)
-            .to_string();
-        let status = plan.properties.get("planstatus").cloned();
-        let date = plan.properties.get("datum").cloned();
+    if let [(id, status, date)] = &plans[..] {
         for object in &mut objects {
             object
                 .properties
@@ -421,7 +419,9 @@ pub fn parse_in(text: &str, source: Option<&str>) -> Result<Data, String> {
     }
     Ok(Data {
         objects,
-        crs: crs.ok_or("GML mist srsName; bepaal het bronstelsel vóór import")?,
+        crs,
+        // Every warning here is an object left out.
+        skipped: warnings.len(),
         warnings,
     })
 }

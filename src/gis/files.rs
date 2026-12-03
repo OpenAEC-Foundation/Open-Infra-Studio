@@ -25,6 +25,41 @@ pub struct FileData {
     pub warnings: Vec<String>,
     /// Source objects omitted while keeping the rest of the file readable.
     pub skipped: usize,
+    /// The system the geometry was read in, when reading depends on it (GML
+    /// arcs given by a radius): [`Source::resolve`] of the file's own.
+    pub source_crs: Option<String>,
+}
+
+/// The source system a file is read in, when the caller knows more than the
+/// file: `chosen` (by the user, for this import) overrides the file's own,
+/// `fallback` (the project's) applies when the file declares none.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Source<'a> {
+    pub chosen: Option<&'a str>,
+    pub fallback: Option<&'a str>,
+}
+
+impl Source<'_> {
+    /// The system a file that `declared` one is read and placed in. This is
+    /// the one place that decides it.
+    pub fn resolve(&self, declared: Option<&str>) -> Option<String> {
+        self.chosen.or(declared).or(self.fallback).map(super::crs::normalize)
+    }
+}
+
+/// Whether coordinates in `crs` are metres, asked of the system's definition
+/// at most once, and only when a curve needs it (an arc by radius). Loading
+/// the definition here also keeps it for placement.
+pub(crate) fn metres_once(crs: Option<String>) -> impl Fn() -> Result<bool, String> {
+    let answer = std::cell::OnceCell::new();
+    move || {
+        answer
+            .get_or_init(|| match &crs {
+                Some(c) => super::crs::in_metres(c).map_err(|e| format!("{c}: {e}")),
+                None => Err(tr("geen bronstelsel bekend", "no source system known").into()),
+            })
+            .clone()
+    }
 }
 
 impl FileData {
@@ -59,12 +94,12 @@ pub(crate) fn report(message: String, warnings: &[String]) -> String {
 
 /// Read a file by its extension. `layer` picks a GeoPackage table.
 pub fn read(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
-    read_in(path, layer, None)
+    read_in(path, layer, Source::default())
 }
 
-/// [`read`] in the source system `crs` the caller places the file in, when
-/// it overrides the file's own: GML arcs given by a radius depend on it.
-pub fn read_in(path: &Path, layer: Option<&str>, crs: Option<&str>) -> Result<FileData, String> {
+/// [`read`] in the source system `source` resolves to: GML arcs given by a
+/// radius depend on it.
+pub fn read_in(path: &Path, layer: Option<&str>, source: Source) -> Result<FileData, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "geojson" | "json" => geojson(&std::fs::read(path).map_err(|e| io(path, e))?),
@@ -73,7 +108,7 @@ pub fn read_in(path: &Path, layer: Option<&str>, crs: Option<&str>) -> Result<Fi
         "kml" => kml(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
         "kmz" => kmz(path),
         "gpx" => gpx(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
-        "gml" | "xml" => gml_in(&std::fs::read_to_string(path).map_err(|e| io(path, e))?, crs),
+        "gml" | "xml" => gml_in(&std::fs::read_to_string(path).map_err(|e| io(path, e))?, source),
         "csv" | "txt" | "tsv" => csv(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
         other => Err(format!("unsupported file type .{other} (GeoJSON, Shapefile, GeoPackage, KML/KMZ, GPX, GML, CSV)")),
     }
@@ -174,7 +209,7 @@ pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
     let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("GeoJSON: {e}"))?;
     let v = if v["type"] == "Feature" { serde_json::json!({"type": "FeatureCollection", "features": [v]}) } else { v };
     let crs = v["crs"]["properties"]["name"].as_str().and_then(epsg_from_name).or(Some("EPSG:4326".into()));
-    Ok(FileData { format: "GeoJSON", features: vector::parse_geojson(&v), crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0 })
+    Ok(FileData { format: "GeoJSON", features: vector::parse_geojson(&v), crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
 }
 
 // ── Shapefile ───────────────────────────────────────────────────────────────
@@ -224,7 +259,7 @@ pub fn shapefile(path: &Path) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "Shapefile", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0 })
+    Ok(FileData { format: "Shapefile", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
 }
 
 // ── WKB (GeoPackage) ────────────────────────────────────────────────────────
@@ -414,7 +449,7 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
         features.push(f);
     }
     let skipped = warnings.len();
-    Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped })
+    Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped, source_crs: None })
 }
 
 // ── KML / KMZ / GPX ─────────────────────────────────────────────────────────
@@ -476,7 +511,7 @@ pub fn kml(text: &str) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "KML", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0 })
+    Ok(FileData { format: "KML", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
 }
 
 pub fn kmz(path: &Path) -> Result<FileData, String> {
@@ -521,7 +556,7 @@ pub fn gpx(text: &str) -> Result<FileData, String> {
         f.props.insert("gpx_type".into(), Value::String(n.tag_name().name().into()));
         features.push(f);
     }
-    Ok(FileData { format: "GPX", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0 })
+    Ok(FileData { format: "GPX", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
 }
 
 // ── GML (simple features, GML 2 and 3) ─────────────────────────────────────
@@ -582,14 +617,14 @@ fn gml_coords(node: roxmltree::Node, dim: usize) -> Result<Vec<XY>, String> {
 /// What a general GML document holds for its curves: the elements by
 /// `gml:id` (`None` for an id used twice), and whether its coordinates are in
 /// metres.
-struct GmlDoc<'a, 'i> {
+struct GmlDoc<'a, 'i, 'm> {
     ids: std::collections::HashMap<&'a str, Option<roxmltree::Node<'a, 'i>>>,
-    metres: bool,
+    metres: &'m dyn Fn() -> Result<bool, String>,
 }
 
 // A curve is read whole, arcs densified, before any length check; an
 // unhandled part must not become a partial ring.
-fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i>) -> Result<Vec<XY>, String> {
+fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) -> Result<Vec<XY>, String> {
     let resolve = |href: &str| -> Result<roxmltree::Node<'a, 'i>, String> {
         let id = href.strip_prefix('#').ok_or_else(|| format!("GML: {} '{href}'", tr("externe verwijzing wordt niet ondersteund", "external reference is unsupported")))?;
         match doc.ids.get(id) {
@@ -602,7 +637,7 @@ fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i>) -> Res
 }
 
 /// The geometry elements directly under a property, read into `f`.
-fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i>, f: &mut Feature) -> Result<bool, String> {
+fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>, f: &mut Feature) -> Result<bool, String> {
     let mut pending = vec![node];
     let mut recognized = false;
     while let Some(node) = pending.pop() {
@@ -639,12 +674,11 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i>, f: 
 /// WFS response) with its geometry and its simple properties. The CRS comes
 /// from the first `srsName`.
 pub fn gml(text: &str) -> Result<FileData, String> {
-    gml_in(text, None)
+    gml_in(text, Source::default())
 }
 
-/// [`gml`], read in the source system `source` when the caller overrides the
-/// file's own (`None` keeps the file's).
-pub fn gml_in(text: &str, source: Option<&str>) -> Result<FileData, String> {
+/// [`gml`], read in the source system `source` resolves to.
+pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     if super::planning::gml::is_imro(text) { return Ok(super::planning::gml::parse_in(text, source)?.file_data()); }
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
@@ -657,7 +691,9 @@ pub fn gml_in(text: &str, source: Option<&str>) -> Result<FileData, String> {
             ids.entry(id.value()).and_modify(|e| *e = None).or_insert(Some(n));
         }
     }
-    let curves = GmlDoc { ids, metres: source.or(crs.as_deref()).is_some_and(super::crs::in_metres) };
+    let source_crs = source.resolve(crs.as_deref());
+    let metres = metres_once(source_crs.clone());
+    let curves = GmlDoc { ids, metres: &metres };
     let members: Vec<roxmltree::Node> = root
         .children()
         .filter(|c| c.is_element())
@@ -702,7 +738,7 @@ pub fn gml_in(text: &str, source: Option<&str>) -> Result<FileData, String> {
         }
     }
     let skipped = warnings.len();
-    Ok(FileData { format: "GML", features, crs, layers: Vec::new(), warnings, skipped })
+    Ok(FileData { format: "GML", features, crs, layers: Vec::new(), warnings, skipped, source_crs })
 }
 
 // ── CSV ─────────────────────────────────────────────────────────────────────
@@ -843,7 +879,7 @@ pub fn csv(text: &str) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "CSV", features, crs: geographic.then(|| "EPSG:4326".to_string()), layers: Vec::new(), warnings, skipped })
+    Ok(FileData { format: "CSV", features, crs: geographic.then(|| "EPSG:4326".to_string()), layers: Vec::new(), warnings, skipped, source_crs: None })
 }
 
 #[cfg(test)]
@@ -1198,11 +1234,32 @@ mod tests {
         assert!(data.warnings.is_empty(), "{:?}", data.warnings);
         let line = &data.features[0].lines[0].0;
         assert!(line.iter().all(|p| ((p[0] - 2600000.0).hypot(p[1] - 1200000.0) - 5.0).abs() < 1e-6));
-        for srs in ["urn:ogc:def:crs:EPSG::4326", "EPSG:999999"] {
+        // In degrees, and with no system known (a local name): skipped, each
+        // with its own reason.
+        let mut reasons = vec![];
+        for srs in ["urn:ogc:def:crs:EPSG::4326", "urn:x:local"] {
             let data = gml(&with_first_gml_line(&arc(srs))).unwrap();
             assert_eq!((data.features.len(), data.skipped), (1, 1), "{srs}");
             assert!(data.features.iter().all(|f| f.lines.is_empty()), "{srs}");
+            reasons.push(data.warnings[0].clone());
         }
+        // A named system without a definition is neither: its arcs wait for
+        // the definition instead of being declared to be in degrees.
+        let local = gml_in(&with_first_gml_line(&arc("x").replace(" srsName=\"x\"", "")), Source { chosen: Some("LOCAL:1"), fallback: None }).unwrap();
+        assert_eq!(local.skipped, 1);
+        assert!(local.warnings[0].contains("LOCAL:1"), "{:?}", local.warnings);
+        reasons.push(local.warnings[0].clone());
+        assert!(reasons[0] != reasons[1] && reasons[0] != reasons[2] && reasons[1] != reasons[2], "{reasons:?}");
+        // A system chosen for the import, or the project's for a file without
+        // one, is the system the arcs are read in.
+        let unnamed = with_first_gml_line(&arc("x").replace(" srsName=\"x\"", ""));
+        for source in [Source { chosen: Some("EPSG:2056"), fallback: None }, Source { chosen: None, fallback: Some("EPSG:2056") }] {
+            let data = gml_in(&unnamed, source).unwrap();
+            assert_eq!((data.features[0].lines.len(), data.source_crs.as_deref()), (1, Some("EPSG:2056")), "{source:?}");
+        }
+        let declared = with_first_gml_line(&arc("EPSG:4326"));
+        assert_eq!(gml_in(&declared, Source { chosen: None, fallback: Some("EPSG:2056") }).unwrap().skipped, 1, "the file's own beats the project's");
+        assert_eq!(gml_in(&declared, Source { chosen: Some("EPSG:2056"), fallback: None }).unwrap().skipped, 0, "a choice beats the file's own");
     }
 
     #[test]

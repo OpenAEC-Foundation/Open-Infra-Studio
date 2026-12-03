@@ -197,7 +197,7 @@ fn text(node: Node) -> String {
 /// metres, so the source coordinates must be in metres too. Every field is
 /// read and checked before a unit or the system can make it unsupported, so
 /// a broken arc is refused whatever its unit.
-fn by_centre(node: Node, centre: &[XY], metres: bool) -> Result<(Vec<XY>, f64), CurveError> {
+fn by_centre(node: Node, centre: &[XY], metres: &dyn Fn() -> Result<bool, String>) -> Result<(Vec<XY>, f64), CurveError> {
     let &[c] = centre else {
         return Err(invalid("boog om middelpunt verwacht één middelpunt", "arc by centre expects one centre"));
     };
@@ -217,12 +217,24 @@ fn by_centre(node: Node, centre: &[XY], metres: bool) -> Result<(Vec<XY>, f64), 
     radius_unit(radius.attribute("uom"))?;
     let radians = |a: Option<(f64, Option<&str>)>| a.map_or(Ok(0.0), |(v, uom)| Ok::<_, CurveError>(v * angle_unit(uom)?));
     let (start, end) = (radians(start)?, radians(end)?);
-    if !metres {
-        return Err(CurveError::Unsupported(format!(
-            "GML: {} {}",
-            node.tag_name().name(),
-            tr("met een straal in meters in een stelsel dat niet in meters rekent", "with a radius in metres in a system not in metres")
-        )));
+    if !full && end == start {
+        return Err(invalid("boog zonder lengte", "arc without length"));
+    }
+    let name = node.tag_name().name();
+    match metres() {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err(CurveError::Unsupported(format!(
+                "GML: {name} {}",
+                tr("met een straal in meters in een stelsel dat niet in meters rekent", "with a radius in metres in a system not in metres")
+            )))
+        }
+        Err(e) => {
+            return Err(CurveError::Unsupported(format!(
+                "GML: {name} {}: {e}",
+                tr("niet te lezen zonder de definitie van het bronstelsel", "cannot be read without the definition of the source system")
+            )))
+        }
     }
     let points = arc_by_centre(c, r, start, if full { start } else { end }, full)?;
     // Rounding of `centre + r·(cos t, sin t)`: a few ulps of the centre, and
@@ -331,7 +343,9 @@ enum Step<'a, 'i> {
 /// `OrientableCurve`, or a property that holds one (`curveMember`,
 /// `exterior`, ...). `points` reads the control points of one segment;
 /// `resolve` finds the target of an `xlink:href`; `metres` tells whether the
-/// source coordinates are in metres, which an arc by centre and radius needs.
+/// source coordinates are in metres, which an arc by centre and radius needs
+/// (`Err` when the source system or its definition is unknown). It is asked
+/// only when such an arc occurs, so a caller can load the definition then.
 /// Nesting is followed with an explicit stack, so a deep file cannot overflow
 /// the call stack.
 ///
@@ -342,7 +356,7 @@ pub fn curve<'a, 'i, E: From<CurveError>>(
     root: Node<'a, 'i>,
     points: &dyn Fn(Node<'a, 'i>) -> Result<Vec<XY>, E>,
     resolve: &dyn Fn(&str) -> Result<Node<'a, 'i>, E>,
-    metres: bool,
+    metres: &dyn Fn() -> Result<bool, String>,
 ) -> Result<Vec<XY>, E> {
     let mut stack = vec![Step::Visit(root)];
     let mut parts = vec![Part::default()];
@@ -432,12 +446,17 @@ pub fn curve<'a, 'i, E: From<CurveError>>(
         }
         stack.extend(children.into_iter().rev().map(Step::Visit));
     }
-    if let Some(e) = unsupported {
-        return Err(CurveError::Unsupported(e).into());
-    }
     let mut out = parts.pop().unwrap_or_default();
+    // A ring closes on its first point. That is checked whenever both outer
+    // ends are known, also around an unsupported part in between.
     if matches!(root.tag_name().name(), "LinearRing" | "Ring" | "exterior" | "interior" | "outerBoundaryIs" | "innerBoundaryIs") {
         out.close();
+        if !out.open_start && !out.open_end && out.points.first() != out.points.last() {
+            return Err(invalid("ring sluit niet op zijn beginpunt", "ring does not close on its first point").into());
+        }
+    }
+    if let Some(e) = unsupported {
+        return Err(CurveError::Unsupported(e).into());
     }
     Ok(out.points)
 }
@@ -544,10 +563,10 @@ mod tests {
     }
 
     fn read(xml: &str) -> Result<Vec<XY>, CurveError> {
-        read_in(xml, true)
+        read_in(xml, Ok(true))
     }
 
-    fn read_in(xml: &str, metres: bool) -> Result<Vec<XY>, CurveError> {
+    fn read_in(xml: &str, metres: Result<bool, &str>) -> Result<Vec<XY>, CurveError> {
         let xml = format!(r#"<r xmlns:gml="http://www.opengis.net/gml" xmlns:xlink="http://www.w3.org/1999/xlink">{xml}</r>"#);
         let doc = roxmltree::Document::parse(&xml).unwrap();
         let root = doc.root_element().first_element_child().unwrap();
@@ -563,7 +582,14 @@ mod tests {
             let id = id.trim_start_matches('#');
             doc.descendants().find(|n| n.attributes().any(|a| a.name() == "id" && a.value() == id)).ok_or(CurveError::Invalid("missing".into()))
         };
-        curve(root, &points, &resolve, metres)
+        let asked = std::cell::Cell::new(0);
+        let metres = || {
+            asked.set(asked.get() + 1);
+            metres.map_err(str::to_string)
+        };
+        let out = curve(root, &points, &resolve, &metres);
+        assert!(asked.get() == 0 || xml.contains("ByCenterPoint"), "units are asked only for arcs by centre");
+        out
     }
 
     #[test]
@@ -639,10 +665,10 @@ mod tests {
     #[test]
     fn a_radius_in_metres_needs_coordinates_in_metres() {
         let arc = format!("<gml:Curve><gml:segments>{QUARTER}</gml:segments></gml:Curve>");
-        assert!(read_in(&arc, true).is_ok());
-        assert!(matches!(read_in(&arc, false), Err(CurveError::Unsupported(_))));
+        assert!(read_in(&arc, Ok(true)).is_ok());
+        assert!(matches!(read_in(&arc, Ok(false)), Err(CurveError::Unsupported(_))));
         // Three-point arcs carry no length, so they work in any system.
-        assert!(read_in("<gml:Curve><gml:segments><gml:Arc><gml:posList>0 0 1 1 2 0</gml:posList></gml:Arc></gml:segments></gml:Curve>", false).is_ok());
+        assert!(read_in("<gml:Curve><gml:segments><gml:Arc><gml:posList>0 0 1 1 2 0</gml:posList></gml:Arc></gml:segments></gml:Curve>", Ok(false)).is_ok());
     }
 
     #[test]
@@ -680,10 +706,9 @@ mod tests {
         let open = |next: &str| format!("<gml:Curve><gml:segments>{FAR}<gml:LineStringSegment><gml:posList>{next} 18999990 10</gml:posList></gml:LineStringSegment></gml:segments></gml:Curve>");
         assert!(read(&open("19000000 10")).is_ok());
         assert!(matches!(read(&open("19000000 10.015")), Err(CurveError::Invalid(_))), "a 15 mm gap is a gap");
-        // A ring open by 15 mm is not snapped shut.
+        // A ring open by 15 mm is not snapped shut: it is refused.
         let ring = format!("<gml:Ring><gml:curveMember><gml:Curve><gml:segments><gml:LineStringSegment><gml:posList>19000000 10.015 18999990 0 19000010 0</gml:posList></gml:LineStringSegment>{FAR}</gml:segments></gml:Curve></gml:curveMember></gml:Ring>");
-        let pts = read(&ring).unwrap();
-        assert_ne!(pts.first(), pts.last());
+        assert!(matches!(read(&ring), Err(CurveError::Invalid(_))));
     }
 
     #[test]
@@ -718,6 +743,34 @@ mod tests {
             assert!(matches!(read(&curve), Err(CurveError::Invalid(_))), "{arc}");
         }
         let curve = format!("<gml:Curve><gml:segments>{}</gml:segments></gml:Curve>", QUARTER.replace(">10<", ">oops<"));
-        assert!(matches!(read_in(&curve, false), Err(CurveError::Invalid(_))), "a system in degrees does not hide it");
+        assert!(matches!(read_in(&curve, Ok(false)), Err(CurveError::Invalid(_))), "a system in degrees does not hide it");
+    }
+
+    #[test]
+    fn an_unknown_system_is_told_apart_from_one_in_degrees() {
+        let arc = format!("<gml:Curve><gml:segments>{QUARTER}</gml:segments></gml:Curve>");
+        let degrees = read_in(&arc, Ok(false)).unwrap_err();
+        let unknown = read_in(&arc, Err("EPSG:25830 unavailable")).unwrap_err();
+        assert!(matches!(unknown, CurveError::Unsupported(ref e) if e.contains("EPSG:25830 unavailable")), "{unknown}");
+        assert!(matches!(degrees, CurveError::Unsupported(_)) && degrees != unknown);
+        // An arc without length is broken in any system.
+        let flat = format!("<gml:Curve><gml:segments>{}</gml:segments></gml:Curve>", QUARTER.replace(">0<", ">90<"));
+        for units in [Ok(true), Ok(false), Err("unavailable")] {
+            assert!(matches!(read_in(&flat, units), Err(CurveError::Invalid(_))), "{units:?}");
+        }
+    }
+
+    #[test]
+    fn a_ring_must_close_when_both_its_ends_are_known() {
+        let spline = "<gml:BSpline><gml:posList>1 0 2 0.5 1 1</gml:posList></gml:BSpline>";
+        let line = |p: &str| format!("<gml:LineStringSegment><gml:posList>{p}</gml:posList></gml:LineStringSegment>");
+        let ring = |segments: String| format!("<gml:Ring><gml:curveMember><gml:Curve><gml:segments>{segments}</gml:segments></gml:Curve></gml:curveMember></gml:Ring>");
+        let open = ring(format!("{}{spline}{}", line("0 0 1 0"), line("1 1 0 1")));
+        assert!(matches!(read(&open), Err(CurveError::Invalid(_))), "both ends known: an open ring is broken");
+        let closed = ring(format!("{}{spline}{}", line("0 0 1 0"), line("1 1 0 0")));
+        assert!(matches!(read(&closed), Err(CurveError::Unsupported(_))));
+        let unknown_end = ring(format!("{}{}{spline}", line("0 0 1 0"), line("1 0 1 1")));
+        assert!(matches!(read(&unknown_end), Err(CurveError::Unsupported(_))), "the spline is the closing edge");
+        assert!(matches!(read("<gml:LinearRing><gml:posList>0 0 1 0 1 1</gml:posList></gml:LinearRing>"), Err(CurveError::Invalid(_))));
     }
 }
