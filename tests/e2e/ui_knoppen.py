@@ -593,7 +593,8 @@ def main():
     ap.add_argument("--venster", choices=list(WINDOWS), help="alleen dit venster")
     ap.add_argument("--pagina", help="alleen pagina's met deze tekst in de naam")
     ap.add_argument("--tekening", help="begin met een kopie van deze tekening")
-    ap.add_argument("--overslaan", action="append", default=[], help="knoppen met deze tekst niet klikken (mag vaker)")
+    # "Bladeren…" opens a native file dialog outside the window, which the test cannot close.
+    ap.add_argument("--overslaan", action="append", default=["Bladeren", "Browse"], help="knoppen met deze tekst niet klikken (mag vaker; Bladeren/Browse altijd)")
     ap.add_argument("--alleen-lijst", action="store_true", help="knoppen alleen opsommen, niet klikken")
     ap.add_argument("--drawing", help=argparse.SUPPRESS)
     a = ap.parse_args()

@@ -6,6 +6,7 @@
 //! the thread's winit event loop when a host command opens the next window.
 
 mod app;
+mod browse;
 mod files;
 mod jobs;
 mod library;
