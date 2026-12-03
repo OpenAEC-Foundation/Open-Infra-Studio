@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, RichText, Vec2};
 
+use super::browse::Browse;
 use super::jobs::{poll, Job};
 use crate::bestand::{self, FileOptions};
 use crate::bridge;
@@ -21,6 +22,7 @@ type Read = (FileData, Option<(Export, String)>);
 #[derive(Default)]
 pub struct FilesPage {
     pub path: String,
+    browse: Browse,
     gpkg_layer: Option<String>,
     /// The file `gpkg_layer` belongs to: another path read starts without it.
     loaded: String,
@@ -100,8 +102,12 @@ impl FilesPage {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(tr("Bestand", "File"));
-            let r = ui.add(egui::TextEdit::singleline(&mut self.path).hint_text(tr("pad naar het bestand, of gebruik de knop GIS-bestand in het lint", "path to the file, or use the GIS file button in the ribbon")).desired_width(ui.available_width() - 90.0));
-            if (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.button(tr("Lezen", "Read")).clicked() {
+            let r = ui.add(egui::TextEdit::singleline(&mut self.path).hint_text(tr("pad naar het bestand", "path to the file")).desired_width(ui.available_width() - 180.0));
+            let picked = self.browse.button(ui, &mut self.path, tr("GIS-bestand openen", "Open a GIS file"), "GeoJSON, Shapefile, GeoPackage, KML/KMZ, GPX, GML, CSV", files::EXTENSIONS).is_some();
+            if picked || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.button(tr("Lezen", "Read")).clicked() {
+                if picked {
+                    self.gpkg_layer = None;
+                }
                 self.load(false);
             }
         });
