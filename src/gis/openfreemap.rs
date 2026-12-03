@@ -206,46 +206,96 @@ fn edge(a: mvt::Pt, b: mvt::Pt) -> (mvt::Pt, mvt::Pt) {
     if a <= b { (a, b) } else { (b, a) }
 }
 
-/// The one name of the named edges that leave vertex `s` along the edge to
-/// `u`: in the same direction, and within 1.5 tile units of each other's
-/// line (both ends may be rounded clip points).
-fn name_along<'a>(s: mvt::Pt, u: mvt::Pt, names: &'a HashMap<(mvt::Pt, mvt::Pt), String>) -> Option<&'a str> {
-    let p = [u[0] - s[0], u[1] - s[1]];
-    let mut found: Option<&str> = None;
-    for (&(c, d), name) in names {
-        let v = if c == s { d } else if d == s { c } else { continue };
-        let q = [v[0] - s[0], v[1] - s[1]];
-        let cross = (p[0] * q[1] - p[1] * q[0]) as f64;
-        let longer = (p[0] as f64).hypot(p[1] as f64).max((q[0] as f64).hypot(q[1] as f64));
-        if p[0] * q[0] + p[1] * q[1] <= 0 || cross.abs() > 1.5 * longer {
+/// How far (in tile units) a named edge may lie from a road's edge and still
+/// be the same stretch of road: both layers round their clip points to the
+/// unit, and cut the road at different buffer edges.
+const ALONG: f64 = 1.5;
+
+/// The stretches of edge `a`→`b` that named edges run along, as fractions
+/// of it, merged, with their name: none when the edges along it carry
+/// different names.
+fn names_along<'a>(a: mvt::Pt, b: mvt::Pt, names: &'a HashMap<(mvt::Pt, mvt::Pt), String>) -> Vec<(f64, f64, &'a str)> {
+    let f = |p: mvt::Pt| [p[0] as f64, p[1] as f64];
+    let (a, b) = (f(a), f(b));
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let len = d[0].hypot(d[1]);
+    if len == 0.0 {
+        return Vec::new();
+    }
+    let (lo_x, hi_x, lo_y, hi_y) = (a[0].min(b[0]) - ALONG, a[0].max(b[0]) + ALONG, a[1].min(b[1]) - ALONG, a[1].max(b[1]) + ALONG);
+    let mut found: Vec<(f64, f64, &str)> = Vec::new();
+    for (&(c, e), name) in names {
+        let (c, e) = (f(c), f(e));
+        if c[0].max(e[0]) < lo_x || c[0].min(e[0]) > hi_x || c[1].max(e[1]) < lo_y || c[1].min(e[1]) > hi_y {
             continue;
         }
-        if found.is_some_and(|f| f != name.as_str()) {
-            return None;
+        let t = |p: [f64; 2]| ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (len * len);
+        let (t0, t1) = (t(c).min(t(e)).max(0.0), t(c).max(t(e)).min(1.0));
+        let q = [e[0] - c[0], e[1] - c[1]];
+        let q_len = q[0].hypot(q[1]);
+        if (t1 - t0) * len < ALONG || q_len == 0.0 {
+            continue;
         }
-        found = Some(name.as_str());
+        // Both ends of the overlap lie on the named edge's line.
+        let off = |t: f64| ((a[0] + t * d[0] - c[0]) * q[1] - (a[1] + t * d[1] - c[1]) * q[0]).abs() / q_len;
+        if off(t0) > ALONG || off(t1) > ALONG {
+            continue;
+        }
+        if found.first().is_some_and(|f| f.2 != name.as_str()) {
+            return Vec::new();
+        }
+        found.push((t0, t1, name.as_str()));
     }
-    found
+    found.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut merged: Vec<(f64, f64, &str)> = Vec::new();
+    for (t0, t1, name) in found {
+        match merged.last_mut() {
+            Some(m) if (t0 - m.1) * len < ALONG => m.1 = m.1.max(t1),
+            _ => merged.push((t0, t1, name)),
+        }
+    }
+    merged
 }
 
 /// A `transportation` line split where its street name changes: the tiles
 /// merge consecutive ways of the same class into one line, across streets.
 /// An unnamed stretch between two stretches of one name takes that name.
-fn by_name<'a>(line: &[mvt::Pt], names: &'a HashMap<(mvt::Pt, mvt::Pt), String>, extent: i64) -> Vec<(Option<&'a str>, Vec<mvt::Pt>)> {
-    let mut edge_names: Vec<Option<&str>> = line.windows(2).map(|w| names.get(&edge(w[0], w[1])).map(String::as_str)).collect();
-    // Both layers cut a road at the edge of their tile buffer, and their
-    // buffers differ: where a line leaves the tile, its end edge stops short
-    // of, or runs past, the named edge from the same vertex. Along it, it is
-    // the same stretch of road.
-    let n = line.len();
-    if n >= 2 {
-        let outside = |p: mvt::Pt| p[0] < 0 || p[1] < 0 || p[0] > extent || p[1] > extent;
-        for (i, s, u) in [(0, line[1], line[0]), (n - 2, line[n - 2], line[n - 1])] {
-            if edge_names[i].is_none() && outside(u) {
-                edge_names[i] = name_along(s, u, names);
+fn by_name<'a>(line: &[mvt::Pt], names: &'a HashMap<(mvt::Pt, mvt::Pt), String>) -> Vec<(Option<&'a str>, Vec<mvt::Pt>)> {
+    // An edge takes the name of the named edge with the same ends; failing
+    // that, the name of the named edges that run along it, over that part
+    // only. Both layers cut a road at the edge of their tile buffer, and
+    // their buffers differ; and a road whose vertices `transportation`
+    // simplified otherwise than `transportation_name` keeps none of its ends.
+    let Some(&first) = line.first() else { return Vec::new() };
+    let mut pts = vec![first];
+    let mut edge_names: Vec<Option<&str>> = Vec::new();
+    for w in line.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if let Some(n) = names.get(&edge(a, b)) {
+            pts.push(b);
+            edge_names.push(Some(n.as_str()));
+            continue;
+        }
+        let d = [(b[0] - a[0]) as f64, (b[1] - a[1]) as f64];
+        let len = d[0].hypot(d[1]);
+        let at = |t: f64| [(a[0] as f64 + t * d[0]).round() as i64, (a[1] as f64 + t * d[1]).round() as i64];
+        let mut done = 0.0;
+        for (t0, t1, name) in names_along(a, b, names) {
+            if t0 * len >= ALONG {
+                pts.push(at(t0));
+                edge_names.push(None);
             }
+            let end = (1.0 - t1) * len < ALONG;
+            pts.push(if end { b } else { at(t1) });
+            edge_names.push(Some(name));
+            done = if end { 1.0 } else { t1 };
+        }
+        if done < 1.0 {
+            pts.push(b);
+            edge_names.push(None);
         }
     }
+    let line = pts;
     let mut runs: Vec<(Option<&str>, usize, usize)> = Vec::new();
     for (i, n) in edge_names.iter().enumerate() {
         match runs.last_mut() {
@@ -323,7 +373,7 @@ fn tile_pieces(tile: (i64, i64), layers: &[mvt::Layer], wanted: &[&str], water_n
                     }
                 }
                 Geometry::Lines(ls) => {
-                    let parts: Vec<(Option<&str>, Vec<mvt::Pt>)> = if layer.name == "transportation" { ls.iter().flat_map(|l| by_name(l, &names, layer.extent)).collect() } else { ls.iter().map(|l| (None, l.clone())).collect() };
+                    let parts: Vec<(Option<&str>, Vec<mvt::Pt>)> = if layer.name == "transportation" { ls.iter().flat_map(|l| by_name(l, &names)).collect() } else { ls.iter().map(|l| (None, l.clone())).collect() };
                     for (name, l) in &parts {
                         let mut props = props.clone();
                         if let Some(n) = name {
@@ -1001,9 +1051,23 @@ mod tests {
         names.insert(edge([30, 0], [40, 0]), "A".to_string());
         names.insert(edge([40, 0], [50, 0]), "B".to_string());
         let line = [[0, 0], [10, 0], [20, 0], [30, 0], [40, 0], [50, 0], [60, 0]];
-        let runs = by_name(&line, &names, 4096);
+        let runs = by_name(&line, &names);
         // 20..30 lies between two stretches of A and is A as well.
         assert_eq!(runs, vec![(Some("A"), vec![[0, 0], [10, 0], [20, 0], [30, 0], [40, 0]]), (Some("B"), vec![[40, 0], [50, 0]]), (None, vec![[50, 0], [60, 0]])]);
+    }
+
+    #[test]
+    fn a_name_along_part_of_an_edge_names_that_part() {
+        let mut names = HashMap::new();
+        // Along the first half of the edge, a unit off: rounded otherwise.
+        names.insert(edge([0, 1], [30, 1]), "A".to_string());
+        assert_eq!(by_name(&[[0, 0], [60, 0]], &names), vec![(Some("A"), vec![[0, 0], [30, 0]]), (None, vec![[30, 0], [60, 0]])]);
+        // A street that only meets it is not along it.
+        names.insert(edge([60, 0], [60, 40]), "C".to_string());
+        assert_eq!(by_name(&[[0, 0], [60, 0]], &names)[0].0, Some("A"));
+        // Two names along one edge: neither.
+        names.insert(edge([40, 0], [60, 0]), "B".to_string());
+        assert_eq!(by_name(&[[0, 0], [60, 0]], &names), vec![(None, vec![[0, 0], [60, 0]])]);
     }
 
     #[test]
@@ -1265,6 +1329,22 @@ mod tests {
             for r in roads {
                 assert_eq!(r.props.get("name").and_then(Value::as_str), Some("Nedereindseweg"), "{area:?}: {r:?}");
             }
+        }
+    }
+
+    /// Service road 70654960 of the bundled tile runs from [2578, 1743] to
+    /// [2595, 1674]; its `transportation_name` counterpart, Nedereindseweg,
+    /// runs from [2578, 1743] to [2600, 1657], simplified otherwise. Both ends
+    /// lie inside the tile, and the unnamed edge ends the line. A site that
+    /// holds only this edge still gets the name.
+    #[test]
+    fn a_road_simplified_otherwise_inside_the_tile_keeps_its_name() {
+        let layers = mvt::decode(include_bytes!("../../tests/fixtures/mvt/openfreemap-14-8421-5408.pbf")).unwrap();
+        let out = build(&[((8421, 5408), layers)], &["wegen"], Some(site((8421, 5408), [2585.0, 1695.0, 2592.0, 1710.0])), false);
+        let roads = &out.per_theme[0];
+        assert!(!roads.is_empty());
+        for r in roads {
+            assert_eq!(r.props.get("name").and_then(Value::as_str), Some("Nedereindseweg"), "{r:?}");
         }
     }
 

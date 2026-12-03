@@ -403,6 +403,17 @@ pub(crate) fn prop_text(v: &Value) -> Option<String> {
 /// One feature in drawing coordinates: its (clipped) lines and rings, and
 /// its points inside the site.
 pub fn feature_to_drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Vec<(Vec<XY>, bool)>, Vec<XY>) {
+    drawing(site, f, to_site, unit_factor, clip, true)
+}
+
+/// [`feature_to_drawing`] as versions up to 2026.49 clipped: every ring on
+/// its own, a polygon's holes apart from its exterior. A BGT update compares
+/// the vertices of objects drawn by those versions against this form.
+pub fn feature_to_drawing_by_ring(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Vec<(Vec<XY>, bool)>, Vec<XY>) {
+    drawing(site, f, to_site, unit_factor, clip, false)
+}
+
+fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool, whole: bool) -> (Vec<(Vec<XY>, bool)>, Vec<XY>) {
     let rect = site.drawing_rect(unit_factor);
     let conv = |p: XY| to_site(p).map(|q| site.to_drawing(q, unit_factor));
     let converted: Vec<Option<Vec<XY>>> = f
@@ -430,6 +441,11 @@ pub fn feature_to_drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Opti
             lines.push((pts.clone(), *closed));
         } else if !*closed {
             lines.extend(clip_line(pts, rect).into_iter().map(|l| (l, false)));
+        } else if !whole {
+            let r = clip_ring(pts, rect);
+            if r.len() > 2 {
+                lines.push((r, true));
+            }
         } else if let Some(a) = &area_of[i] {
             // A polygon's rings are clipped together, at its exterior; its
             // holes go with it (and are left out when it cannot be placed).
