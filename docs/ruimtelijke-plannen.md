@@ -14,7 +14,7 @@ Een zelfstandig lokaal IMRO-GML-bestand kan zonder API-sleutel worden ingelezen.
 
 Open **Ruimtelijke plannen** via de GIS-werkbank of `GIS_PLANS`. Stel een projectlocatie in, voer eventueel de sessiesleutel in en kies **Plannen zoeken**. Selecteer een resultaat, haal het op en plaats het daarna in de tekening. Voor lokale import: download de GML bij het plan onder **Overig** in Regels op de kaart, vul het volledige lokale pad in en kies **GML in tekening plaatsen**. De algemene bestandsimport herkent IMRO eveneens.
 
-De import ondersteunt polygonen met binnenringen, meerdere geometrieën, punten en gesegmenteerde lijnen. Gebogen GML-segmenten en omgekeerd georiënteerde segmenten geven een expliciete fout: segmenteer die eerst in de bron. Ze worden niet stilzwijgend als rechte lijnen getekend. IMRO wordt als volledige planobjecten ingevoerd; afknippen via de algemene bestandsoptie is niet ondersteund.
+De import ondersteunt polygonen met binnenringen, meerdere geometrieën, punten, lijnen en cirkelbogen. Bogen (`Arc`, `ArcString`, `Circle`, `ArcByCenterPoint`, `CircleByCenterPoint`) worden als korte rechte stukken getekend die hooguit 1 cm van de echte boog afwijken; een segment met `orientation="-"` wordt omgedraaid gelezen. Een object met een vorm die de lezer niet kan omzetten (B-spline, Bézier, clothoïde, geodetische lijn) wordt overgeslagen met een melding; de rest van het plan wordt gewoon ingelezen. IMRO wordt als volledige planobjecten ingevoerd; afknippen via de algemene bestandsoptie is niet ondersteund.
 
 Beschikbare opdrachten en MCP-tools:
 

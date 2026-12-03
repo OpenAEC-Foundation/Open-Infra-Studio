@@ -1,5 +1,6 @@
 //! Local IMRO GML, including nested attributes and in-document geometry references.
 use super::{Data, Object};
+use crate::gis::gml_curve::{self, CurveError};
 use roxmltree::Node;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -86,6 +87,7 @@ fn compound_attributes(feature: Node) -> Result<Value, String> {
     }
     Ok(Value::Object(attributes))
 }
+/// The control points under one GML element, following in-document references.
 fn coords(
     node: Node,
     ids: &HashMap<String, Node>,
@@ -117,21 +119,6 @@ fn coords(
         return out;
     }
     let name = node.tag_name().name();
-    if matches!(
-        name,
-        "Arc"
-            | "ArcString"
-            | "Circle"
-            | "CircleByCenterPoint"
-            | "ArcByCenterPoint"
-            | "BSpline"
-            | "Bezier"
-            | "Clothoid"
-            | "GeodesicString"
-    ) || node.attribute("orientation") == Some("-")
-    {
-        return Err("IMRO bevat een gebogen of omgekeerd georiënteerd GML-segment; exporteer dit eerst als gesegmenteerde lijnen".into());
-    }
     if ["posList", "pos", "coordinates"].contains(&name) {
         let text = node.text().unwrap_or("");
         let dimension = node
@@ -165,12 +152,51 @@ fn coords(
     }
     Ok(out)
 }
+/// Why a geometry cannot be read: `Skip` leaves out the one object that holds
+/// it, `File` refuses the file.
+enum Fail {
+    Skip(String),
+    File(String),
+}
+impl From<String> for Fail {
+    fn from(e: String) -> Self {
+        Self::File(e)
+    }
+}
+impl From<&str> for Fail {
+    fn from(e: &str) -> Self {
+        Self::File(e.into())
+    }
+}
+impl From<CurveError> for Fail {
+    fn from(e: CurveError) -> Self {
+        match e {
+            CurveError::Unsupported(e) => Self::Skip(e),
+            CurveError::Invalid(e) => Self::File(e),
+        }
+    }
+}
+
+/// One curve or ring, arcs densified and `orientation="-"` reversed.
+fn curve<'a, 'i>(node: Node<'a, 'i>, ids: &HashMap<String, Node<'a, 'i>>) -> Result<Vec<[f64; 2]>, Fail> {
+    gml_curve::curve(
+        node,
+        &|n| Ok(coords(n, ids, &mut HashSet::new(), 0)?),
+        &|href| {
+            let id = href.strip_prefix('#').ok_or(
+                "GML bevat externe geometriereferentie; lever een zelfstandig GML-bestand aan",
+            )?;
+            Ok(*ids.get(id).ok_or_else(|| format!("ontbrekende GML-geometrie {id}"))?)
+        },
+    )
+}
+
 fn geometry(
     node: Node,
     ids: &HashMap<String, Node>,
     seen: &mut HashSet<String>,
     depth: usize,
-) -> Result<Option<Value>, String> {
+) -> Result<Option<Value>, Fail> {
     if depth > 64 {
         return Err("GML-geometrie te diep genest".into());
     }
@@ -216,7 +242,7 @@ fn geometry(
             return Err("IMRO-polygoon moet één buitenring bevatten".into());
         }
         for boundary in boundaries {
-            let points = coords(boundary, ids, &mut HashSet::new(), 0)?;
+            let points = curve(boundary, ids)?;
             if points.len() < 4 || points.first() != points.last() {
                 return Err("IMRO bevat een ongesloten polygoonring".into());
             }
@@ -227,15 +253,15 @@ fn geometry(
         }
         return Ok(Some(json!({"type":"Polygon","coordinates":rings})));
     }
-    if ["Point", "LineString", "Curve", "LinearRing", "Ring"].contains(&name) {
+    if name == "Point" {
         let points = coords(node, ids, &mut HashSet::new(), 0)?;
-        return if name == "Point" {
-            Ok(points
-                .first()
-                .map(|p| json!({"type":"Point","coordinates":p})))
-        } else {
-            Ok((points.len() > 1).then(|| json!({"type":"LineString","coordinates":points})))
-        };
+        return Ok(points
+            .first()
+            .map(|p| json!({"type":"Point","coordinates":p})));
+    }
+    if ["LineString", "Curve", "LinearRing", "Ring", "CompositeCurve", "OrientableCurve"].contains(&name) {
+        let points = curve(node, ids)?;
+        return Ok((points.len() > 1).then(|| json!({"type":"LineString","coordinates":points})));
     }
     let mut gs = vec![];
     for c in node.children().filter(|c| c.is_element()) {
@@ -300,12 +326,18 @@ pub fn parse(text: &str) -> Result<Data, String> {
         }
         props.insert("imro_attributen".into(), compound_attributes(feature)?);
         let mut gs = vec![];
+        let mut skipped = None;
         for prop in feature.children().filter(|n| {
             n.is_element()
                 && ["geometrie", "geometry", "positie", "begrenzing"].contains(&n.tag_name().name())
         }) {
-            if let Some(g) = geometry(prop, &ids, &mut HashSet::new(), 0)? {
-                gs.push(g)
+            match geometry(prop, &ids, &mut HashSet::new(), 0) {
+                Ok(g) => gs.extend(g),
+                Err(Fail::Skip(e)) => {
+                    skipped = Some(e);
+                    break;
+                }
+                Err(Fail::File(e)) => return Err(e),
             }
         }
         let id = feature
@@ -319,8 +351,12 @@ pub fn parse(text: &str) -> Result<Data, String> {
                     .map(str::to_string)
             })
             .unwrap_or_default();
+        let object = if id.trim().is_empty() { feature.tag_name().name() } else { &id };
+        if let Some(e) = skipped {
+            warnings.push(format!("{object} {}: {}", crate::lang::tr("overgeslagen", "skipped"), e.strip_prefix("GML: ").unwrap_or(&e)));
+            continue;
+        }
         if gs.is_empty() {
-            let object = if id.trim().is_empty() { feature.tag_name().name() } else { &id };
             warnings.push(format!("{object}: {}", crate::lang::tr("geen tekenbare geometrie", "no drawable geometry")));
             continue;
         }

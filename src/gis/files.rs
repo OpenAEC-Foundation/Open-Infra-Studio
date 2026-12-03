@@ -573,41 +573,10 @@ fn gml_coords(node: roxmltree::Node, dim: usize) -> Result<Vec<XY>, String> {
     Ok(Vec::new())
 }
 
-// A Ring/Curve contains ordered curve parts. Read every supported part before
-// applying any length check; an unhandled part must not become a partial ring.
+// A curve is read whole, arcs densified, before any length check; an
+// unhandled part must not become a partial ring.
 fn gml_curve(root: roxmltree::Node) -> Result<Vec<XY>, String> {
-    let mut pending = vec![root];
-    let mut points = Vec::new();
-    while let Some(node) = pending.pop() {
-        let name = node.tag_name().name();
-        if matches!(name, "LineString" | "LineStringSegment" | "LinearRing") {
-            let next = gml_coords(node, 2)?;
-            if next.len() < if name == "LinearRing" { 3 } else { 2 } { return Err(format!("GML: {} {name}", tr("te weinig coördinaten in", "too few coordinates in"))); }
-            let shared = points.last().is_some_and(|p| *p == next[0]);
-            if !points.is_empty() && !shared { return Err(tr("GML: curveonderdelen sluiten niet aan", "GML: curve parts do not connect").into()); }
-            points.extend(next.into_iter().skip(usize::from(shared)));
-            continue;
-        }
-        let parts: Vec<_> = match name {
-            "Curve" => node.children().find(|n| n.has_tag_name("segments"))
-                .ok_or(tr("GML: Curve zonder segments", "GML: Curve without segments"))?.children().filter(|n| n.is_element()).collect(),
-            "Ring" | "CompositeCurve" => {
-                let mut parts = Vec::new();
-                for member in node.children().filter(|n| n.has_tag_name("curveMember")) {
-                    let part = member.children().find(|n| n.is_element())
-                        .ok_or(tr("GML: curveMember zonder inline curve wordt niet ondersteund", "GML: curveMember without inline curve is unsupported"))?;
-                    parts.push(part);
-                }
-                if parts.is_empty() { return Err(format!("GML: {name} {} curveMember", tr("zonder", "without"))); }
-                parts
-            }
-            _ => return Err(format!("GML: {} {name}", tr("niet ondersteund curveonderdeel", "unsupported curve part"))),
-        };
-        // XML nodes form an acyclic tree. An explicit stack keeps arbitrary
-        // nesting off the Rust call stack without imposing a schema limit.
-        pending.extend(parts.into_iter().rev());
-    }
-    Ok(points)
+    super::gml_curve::curve(root, &|n| gml_coords(n, 2), &|_| Err(tr("GML: verwijzing naar een curve wordt niet ondersteund", "GML: reference to a curve is unsupported").into()))
 }
 
 /// The geometry elements directly under a property, read into `f`.
@@ -622,7 +591,7 @@ fn gml_geometry(node: roxmltree::Node, f: &mut Feature) -> Result<bool, String> 
                 if points.len() != 1 { return Err(tr("GML: Point verwacht één coördinaat", "GML: Point expects one coordinate").into()); }
                 f.points.extend(points);
             }
-            "LineString" | "Curve" | "LineStringSegment" | "LinearRing" | "Ring" | "CompositeCurve" => {
+            "LineString" | "Curve" | "LineStringSegment" | "LinearRing" | "Ring" | "CompositeCurve" | "OrientableCurve" => {
                 let ring = matches!(name, "LinearRing" | "Ring");
                 let points = gml_curve(node)?;
                 if ring && points.len() < 3 { return Err(format!("GML: {} {name}", tr("te weinig coördinaten in", "too few coordinates in"))); }
@@ -1132,12 +1101,34 @@ mod tests {
         let data = gml(&with_first_gml_line(curve)).unwrap();
         assert_eq!(data.features[0].lines[0], (vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], false));
         assert!(data.warnings.is_empty());
-        for curve in [curve.replace("LineStringSegment", "Arc"), curve.replace("10 0 10 10", "20 0 10 10")] {
+        for curve in [curve.replace("LineStringSegment", "BSpline"), curve.replace("10 0 10 10", "20 0 10 10")] {
             let data = gml(&with_first_gml_line(&curve)).unwrap();
             assert_eq!(data.features.len(), 1);
             assert_eq!(data.features[0].points, vec![[2600005.0, 1200005.0]]);
             assert_eq!(data.warnings.len(), 1);
+            assert_eq!(data.skipped, 1);
         }
+    }
+
+    #[test]
+    fn gml_arcs_are_densified_between_linear_segments() {
+        // A half circle over (5, 0) between two straight parts, then the same
+        // curve reversed through an OrientableCurve.
+        let curve = "<gml:Curve><gml:segments><gml:LineStringSegment><gml:posList>-5 -5 0 0</gml:posList></gml:LineStringSegment><gml:Arc><gml:posList>0 0 5 5 10 0</gml:posList></gml:Arc><gml:LineStringSegment><gml:posList>10 0 15 -5</gml:posList></gml:LineStringSegment></gml:segments></gml:Curve>";
+        let data = gml(&with_first_gml_line(curve)).unwrap();
+        assert!(data.warnings.is_empty(), "{:?}", data.warnings);
+        let (line, closed) = &data.features[0].lines[0];
+        assert!(!closed);
+        assert_eq!((line[0], line[1], *line.last().unwrap()), ([-5.0, -5.0], [0.0, 0.0], [15.0, -5.0]));
+        assert!(line.len() > 30, "{}", line.len());
+        assert!(line.windows(2).all(|w| w[0] != w[1]));
+        let arc = &line[1..line.len() - 1];
+        assert!(arc.iter().all(|p| ((p[0] - 5.0).hypot(p[1]) - 5.0).abs() < 1e-9 && p[1] >= -1e-9));
+        let reversed = format!("<gml:OrientableCurve orientation=\"-\"><gml:baseCurve>{curve}</gml:baseCurve></gml:OrientableCurve>");
+        let data = gml(&with_first_gml_line(&reversed)).unwrap();
+        let mut back = data.features[0].lines[0].0.clone();
+        back.reverse();
+        assert_eq!(&back, line);
     }
 
     #[test]
