@@ -327,11 +327,9 @@ pub fn site() -> Option<Site> {
 /// Check the path captured from the host at dispatch, before any worker starts.
 /// A native Save As can change that path without changing the tab number.
 pub fn require_work_folder() -> Result<(), String> {
-    if std::env::var("OPENAEC_BEHEERD").as_deref() != Ok("1") { return Ok(()) }
-    let root = std::env::var_os("OPENAEC_MAP").map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.is_dir())
-        .and_then(|p| p.canonicalize().ok())
-        .ok_or("beheerde modus zonder bestaande absolute werkmap")?;
+    // The work folder bound at plugin load, still under its name.
+    let mode = crate::agent::Mode::from_env()?;
+    let Some(root) = mode.root() else { return Ok(()) };
     let drawing = target().and_then(|t| t.doc_path).ok_or("sla de tekening eerst op in de werkmap")?;
     let path = drawing.canonicalize().map_err(|_| "de tekening staat niet in de werkmap")?;
     let parent = drawing.parent().and_then(|p| p.canonicalize().ok()).ok_or("de tekening staat niet in de werkmap")?;

@@ -14,7 +14,11 @@
 //! An existing file is replaced only when it may be written, and the
 //! replacement keeps its owner, permissions and access ACL (or the write is
 //! refused). When the export is done the destination must still be as it
-//! was at the start: a file protected, changed or put there meanwhile stays.
+//! was at the start, in the same folder of the work folder: a file
+//! protected or changed meanwhile stays. The replacement swaps atomically
+//! with the file it replaces; a save that still came in between is kept
+//! beside it under a visible name, and a new file never replaces one that
+//! appeared meanwhile.
 //!
 //! The work folder is held open from the first time managed mode is read
 //! ([`hold`], at plugin load): the check and every write go through that
@@ -38,12 +42,14 @@ pub fn by_path(path: &Path, fill: impl FnOnce(&Path) -> Result<(), String>) -> R
     if !managed()? {
         return fill(path);
     }
+    // The destination as it is now, before the encoder runs: a save to it
+    // while encoding is a change, not the original.
+    let mut out = create(path)?;
     let dir = private_dir()?;
     let name = path.file_name().map(PathBuf::from).unwrap_or_else(|| "bestand".into());
     let tmp = dir.join(name);
     let result = fill(&tmp).and_then(|()| {
         let mut from = File::open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        let mut out = create(path)?;
         std::io::copy(&mut from, &mut out).map_err(|e| format!("{}: {e}", path.display()))?;
         out.finish()
     });
@@ -108,7 +114,11 @@ impl Output {
         let err = |e: std::io::Error| format!("{}: {e}", self.path.display());
         self.file.flush().map_err(err)?;
         match self.publish.take() {
-            Some(p) => p.done().map_err(err),
+            Some(p) => {
+                // OPENAEC_MAP and its folder are still the session's.
+                crate::agent::Mode::from_env()?;
+                p.done().map_err(err)
+            }
             None => Ok(()),
         }
     }
@@ -245,12 +255,12 @@ mod anchored {
     /// The folder of the file, opened from `root` folder by folder (made when
     /// missing), never through a link; `names` are the folders below `root`
     /// and last the file name.
-    fn folder<'a>(root: &Path, names: &'a [OsString]) -> std::io::Result<(OwnedFd, &'a OsString)> {
+    fn folder<'a>(root: &Path, names: &'a [OsString], make: bool) -> std::io::Result<(OwnedFd, &'a OsString)> {
         let (name, dirs) = names.split_last().ok_or(std::io::ErrorKind::InvalidInput)?;
         let mut dir = work_folder(root)?;
         for d in dirs {
             dir = match open_dir(&dir, d.as_os_str()) {
-                Err(Errno::NOENT) => {
+                Err(Errno::NOENT) if make => {
                     match rustix::fs::mkdirat(&dir, d.as_os_str(), Mode::from_raw_mode(0o755)) {
                         Ok(()) | Err(Errno::EXIST) => {}
                         Err(e) => return Err(e.into()),
@@ -268,7 +278,7 @@ mod anchored {
 
     /// A new file under its own name (see `output::create_new`).
     pub fn create_new(root: &Path, names: &[OsString]) -> std::io::Result<File> {
-        let (dir, name) = folder(root, names)?;
+        let (dir, name) = folder(root, names, true)?;
         Ok(File::from(rustix::fs::openat(&dir, name.as_os_str(), NEW, Mode::from_raw_mode(0o644))?))
     }
 
@@ -288,17 +298,46 @@ mod anchored {
         }
     }
 
-    /// The entry under `name` (not followed): what it is, its owner,
-    /// permissions and change time. Any change to it, also of its
-    /// protection, changes this.
-    type Seen = Option<(u64, u64, u32, u32, u32, i64, i64)>;
+    /// The entry under `name` (not followed): which file, its owner,
+    /// permissions, contents time and change time. Any change to it, also
+    /// of its protection, changes this.
+    #[derive(Clone, Copy, PartialEq)]
+    struct Entry {
+        id: (u64, u64),
+        mode: u32,
+        owner: (u32, u32),
+        modified: (i64, i64),
+        #[allow(dead_code)] // compared with the rest (PartialEq)
+        changed: (i64, i64),
+    }
+
+    type Seen = Option<Entry>;
+
+    impl Entry {
+        /// The same file with the same contents and protection; its change
+        /// time aside, which a rename sets.
+        fn same_file(&self, other: &Entry) -> bool {
+            (self.id, self.mode, self.owner, self.modified) == (other.id, other.mode, other.owner, other.modified)
+        }
+    }
 
     fn seen(dir: &OwnedFd, name: &OsStr) -> std::io::Result<Seen> {
         match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(st) => Ok(Some((st.st_dev as u64, st.st_ino as u64, st.st_mode as u32, st.st_uid as u32, st.st_gid as u32, st.st_ctime as i64, st.st_ctime_nsec as i64))),
+            Ok(st) => Ok(Some(Entry {
+                id: (st.st_dev as u64, st.st_ino as u64),
+                mode: st.st_mode as u32,
+                owner: (st.st_uid as u32, st.st_gid as u32),
+                modified: (st.st_mtime as i64, st.st_mtime_nsec as i64),
+                changed: (st.st_ctime as i64, st.st_ctime_nsec as i64),
+            })),
             Err(Errno::NOENT) => Ok(None),
             Err(e) => Err(e.into()),
         }
+    }
+
+    fn same_folder(a: &OwnedFd, b: &OwnedFd) -> std::io::Result<bool> {
+        let (a, b) = (rustix::fs::fstat(a)?, rustix::fs::fstat(b)?);
+        Ok((a.st_dev, a.st_ino) == (b.st_dev, b.st_ino))
     }
 
     /// The replacement gets the owner, permissions and access ACL of the
@@ -308,18 +347,28 @@ mod anchored {
         if (was.uid(), was.gid()) != (is.uid(), is.gid()) {
             std::os::unix::fs::fchown(new, Some(was.uid()), Some(was.gid())).map_err(|_| refused(name, "de eigenaar van het bestaande bestand blijft niet behouden"))?;
         }
-        new.set_permissions(was.permissions())?;
         const ACL: &str = "system.posix_acl_access";
         let mut buf = vec![0u8; 64 * 1024];
+        // The ACL first: setting it sets the mode, which then becomes the
+        // original's again (with the ACL's mask).
         match rustix::fs::fgetxattr(old, ACL, &mut buf[..]) {
             Ok(n) => rustix::fs::fsetxattr(new, ACL, &buf[..n], rustix::fs::XattrFlags::empty()).map_err(|_| refused(name, "de toegangsrechten (ACL) van het bestaande bestand blijven niet behouden")),
-            Err(Errno::NODATA | Errno::OPNOTSUPP) => Ok(()),
+            // No ACL on the original: none on the replacement either, also
+            // not one inherited from the folder's default ACL.
+            Err(Errno::NODATA) => match rustix::fs::fremovexattr(new, ACL) {
+                Ok(()) | Err(Errno::NODATA | Errno::OPNOTSUPP) => Ok(()),
+                Err(_) => Err(refused(name, "een overgeërfde ACL is niet van het nieuwe bestand te halen")),
+            },
+            Err(Errno::OPNOTSUPP) => Ok(()),
             Err(_) => Err(refused(name, "de toegangsrechten (ACL) van het bestaande bestand zijn niet te lezen")),
-        }
+        }?;
+        new.set_permissions(was.permissions())
     }
 
     /// The temporary file in its folder, to be renamed over `name`.
     pub struct Publish {
+        root: PathBuf,
+        names: Vec<OsString>,
         dir: OwnedFd,
         tmp: OsString,
         name: OsString,
@@ -330,7 +379,7 @@ mod anchored {
     /// A temporary file beside the destination, renamed over it by
     /// [`Publish::done`].
     pub fn create(root: &Path, names: &[OsString]) -> std::io::Result<(File, Publish)> {
-        let (dir, name) = folder(root, names)?;
+        let (dir, name) = folder(root, names, true)?;
         let old = writable(&dir, name)?;
         let before = seen(&dir, name)?;
         let mut n = 0u32;
@@ -339,7 +388,7 @@ mod anchored {
             match rustix::fs::openat(&dir, tmp.as_os_str(), NEW, Mode::from_raw_mode(0o644)) {
                 Ok(fd) => {
                     let file = File::from(fd);
-                    let publish = Publish { dir, tmp, name: name.clone(), before, done: false };
+                    let publish = Publish { root: root.to_path_buf(), names: names.to_vec(), dir, tmp, name: name.clone(), before, done: false };
                     if let Some(old) = &old {
                         keep(old, &file, name)?;
                     }
@@ -361,29 +410,71 @@ mod anchored {
     }
 
     impl Publish {
-        /// Put the file in place, when the destination is still as it was at
-        /// the start and may still be written.
+        /// Put the file in place, when its folder is still in the work folder
+        /// and the destination is still as it was at the start.
         pub fn done(mut self) -> std::io::Result<()> {
-            let name = self.name.as_os_str();
-            if seen(&self.dir, name)? != self.before {
+            let (dir, tmp, name) = (&self.dir, self.tmp.as_os_str(), self.name.as_os_str());
+            let (again, _) = folder(&self.root, &self.names, false)?;
+            if !same_folder(&again, dir)? {
+                return Err(refused(name, "de map is intussen verplaatst"));
+            }
+            if seen(dir, name)? != self.before {
                 return Err(refused(name, "intussen gewijzigd, beveiligd of neergezet"));
             }
-            if self.before.is_some() {
-                writable(&self.dir, name)?;
-                rustix::fs::renameat(&self.dir, self.tmp.as_os_str(), &self.dir, name)?;
-            } else {
-                // Never over a file that appeared after the check.
-                match rustix::fs::renameat_with(&self.dir, self.tmp.as_os_str(), &self.dir, name, RenameFlags::NOREPLACE) {
+            match self.before {
+                // A new file never replaces one that appeared meanwhile.
+                None => match rustix::fs::renameat_with(dir, tmp, dir, name, RenameFlags::NOREPLACE) {
                     Ok(()) => {}
                     Err(Errno::EXIST) => return Err(refused(name, "intussen neergezet")),
-                    // A file system without RENAME_NOREPLACE: the check above.
-                    Err(Errno::INVAL) => rustix::fs::renameat(&self.dir, self.tmp.as_os_str(), &self.dir, name)?,
+                    // Without RENAME_NOREPLACE a hard link is no-clobber too.
+                    Err(Errno::INVAL) => match rustix::fs::linkat(dir, tmp, dir, name, AtFlags::empty()) {
+                        Ok(()) => {
+                            let _ = rustix::fs::unlinkat(dir, tmp, AtFlags::empty());
+                        }
+                        Err(Errno::EXIST) => return Err(refused(name, "intussen neergezet")),
+                        Err(e) => return Err(e.into()),
+                    },
                     Err(e) => return Err(e.into()),
+                },
+                // An existing file: swapped atomically, so the file it
+                // replaced is under the temporary name afterwards. Was that
+                // another save, made after the check, it stays beside.
+                Some(before) => {
+                    writable(dir, name)?;
+                    match rustix::fs::renameat_with(dir, tmp, dir, name, RenameFlags::EXCHANGE) {
+                        Ok(()) => {}
+                        Err(Errno::INVAL) => return Err(refused(name, "dit bestandssysteem kan een bestand niet atomisch verwisselen")),
+                        Err(e) => return Err(e.into()),
+                    }
+                    self.done = true;
+                    if seen(dir, tmp)?.is_some_and(|was| was.same_file(&before)) {
+                        let _ = rustix::fs::unlinkat(dir, tmp, AtFlags::empty());
+                    } else {
+                        let kept = keep_beside(dir, tmp, name)?;
+                        return Err(std::io::Error::other(format!(
+                            "{}: geschreven, maar intussen ook door een ander opgeslagen; die versie staat als {}",
+                            name.to_string_lossy(),
+                            kept.to_string_lossy()
+                        )));
+                    }
                 }
             }
             self.done = true;
             Ok(())
         }
+    }
+
+    /// The displaced file under a free, visible name beside `name`.
+    fn keep_beside(dir: &OwnedFd, tmp: &OsStr, name: &OsStr) -> std::io::Result<OsString> {
+        for n in 1..1000 {
+            let kept = OsString::from(format!("{}.bewaard-{n}", name.to_string_lossy()));
+            match rustix::fs::renameat_with(dir, tmp, dir, kept.as_os_str(), RenameFlags::NOREPLACE) {
+                Ok(()) => return Ok(kept),
+                Err(Errno::EXIST) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(std::io::Error::other("geen vrije naam voor de bewaarde versie"))
     }
 
     impl Drop for Publish {

@@ -1178,6 +1178,14 @@ impl BuiltinPlugin for OpenInfraCiviel {
         bridge::handle_document_notification(notification);
     }
 
+    // Managed mode opens its work folder now, before any command checks or
+    // writes in it (the GIS plugin does the same; the first one opens it).
+    fn on_load(&mut self, host: &mut dyn HostApi) {
+        if let Err(e) = open_infra::agent::Mode::from_env() {
+            host.push_error(&format!("[Open Infra] {e}"));
+        }
+    }
+
     /// The AI tools (API v25): `commands`, `run` and `status`; see `open_infra::agent`.
     fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {
         open_infra::agent::tools("CIV_")

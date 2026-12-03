@@ -300,7 +300,14 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
                     if !keys.insert(k.to_string()) {
                         return Err(format!("{}: {} sets {k}, which another argument already sets", cmd.name, a.name));
                     }
-                    out.push(format!("{k}={}", quote(&t)))
+                    // GIS_SITE takes its name apart only quoted (see
+                    // `site_label`); other values are quoted when they have
+                    // a space.
+                    if cmd.name == "GIS_SITE" && k == "NAAM" {
+                        out.push(format!("{k}=\"{t}\""))
+                    } else {
+                        out.push(format!("{k}={}", quote(&t)))
+                    }
                 }
                 Text::Pairs(pairs) => {
                     for (k, v) in pairs {

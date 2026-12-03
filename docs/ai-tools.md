@@ -80,12 +80,16 @@ With `OPENAEC_BEHEERD=1` (the OpenAEC SuperCloud):
   the destination. A link made while the command runs cannot lead the write
   outside, and an existing file is replaced, never written through. A file
   that may not be written is not replaced; a replaced file keeps its owner,
-  permissions and access ACL, or the write is refused. When the export is
-  done the destination must still be as it was at the start: a file
-  protected, changed or put there meanwhile stays;
-- the work folder is opened when the plugin loads and held open: the check
-  for links and every write go through that handle, and both refuse when
-  `OPENAEC_MAP` or the folder under its name has changed since;
+  permissions and access ACL (none when it had none), or the write is
+  refused. The destination is recorded before the export is encoded; when
+  it is done, its folder must still lie in the work folder and the
+  destination must still be as it was: a file protected or changed
+  meanwhile stays. The replacement swaps atomically with the old file; a
+  save that still came in between is kept beside it as `<name>.bewaard-<n>`.
+  A new file never replaces one that appeared meanwhile;
+- the work folder is opened when either plugin loads and held open: the
+  drawing check, the check for links and every write go through it, and
+  all refuse when `OPENAEC_MAP` or the folder under its name has changed;
 - a corridor assembly is named, never read from a file, and `CIV_ASSEMBLY`
   makes no copy (`copy_to` writes in the user's assembly library);
 - `CIV_KLIC3D` needs the path of an existing delivery in the work folder;

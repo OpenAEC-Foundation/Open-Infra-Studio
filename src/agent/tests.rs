@@ -103,6 +103,8 @@ fn refusals() {
     assert!(line("CIV_WATER_LEVEL", json!({"level": "hoog"})).unwrap_err().contains("not a number"));
     // Words found by their form need no position.
     assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft 2025 RELATIEF"})).unwrap(), "GIS_SITE 4.5 52 300 250 NAAM=\"Delft 2025 RELATIEF\"");
+    // Also a one-word name is quoted: only that form names the location.
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft"})).unwrap(), "GIS_SITE 4.5 52 300 250 NAAM=\"Delft\"");
     // The extent of the Python tool: 300 × 250 m, or a square of the width.
     assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "height": 100})).unwrap(), "GIS_SITE 4.5 52 300 100");
     assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "width": 800})).unwrap(), "GIS_SITE 4.5 52 800 800");
@@ -121,6 +123,8 @@ fn refusals() {
     assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "relative": true})).unwrap(), "GIS_SITE 4.5 52 300 250 RELATIEF");
 }
 
+// Managed mode exists only on Linux (the SuperCloud); elsewhere it refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn managed_mode_keeps_files_in_the_work_folder() {
     let root = std::env::temp_dir().join(format!("oi-agent-beheerd-{}", std::process::id()));

@@ -828,25 +828,43 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     });
 }
 
-/// `GIS_Q_SERVER <id> [LAAG=] [RES=m/px]` (or `JAAR=` for Topotijdreis):
-/// import any server of the catalogue by id, for scripts and agents.
-fn server_command(host: &mut dyn HostApi, cmd: &str) {
-    let words: Vec<&str> = cmd.split_whitespace().skip(1).collect();
+/// The AI tools name the location as a last `NAAM="…"`, always quoted, so
+/// that no word of it is read as a number, CRS or option. Only that form is
+/// taken apart: a typed or scripted label such as `Delft NAAM=Centrum` or
+/// `Delft Zone=A` stays positional and whole.
+fn site_label(rest: &str) -> (&str, Option<String>) {
+    let t = rest.trim_end();
+    if let Some(i) = t.rfind("NAAM=\"") {
+        let value = &t[i + 6..];
+        let alone = i == 0 || t[..i].ends_with(char::is_whitespace);
+        if alone && value.len() > 1 && value.ends_with('"') && !value[..value.len() - 1].contains('"') {
+            return (&t[..i], Some(value[..value.len() - 1].to_string()));
+        }
+    }
+    (rest, None)
+}
+
+/// Server id, layer and resolution of a `GIS_Q_SERVER` line. Quoted values
+/// stay whole: a WMS layer name has spaces.
+fn server_args(cmd: &str) -> Option<(String, Option<String>, Option<f64>)> {
+    let words: Vec<String> = civiel::api::split(cmd).into_iter().skip(1).collect();
     let kv = |k: &str| words.iter().find_map(|w| w.split_once('=').filter(|(a, _)| a.eq_ignore_ascii_case(k)).map(|(_, v)| v.to_string()));
     let id = match kv("JAAR") {
         Some(y) => format!("topotijdreis-{y}"),
-        None => match words.iter().find(|w| !w.contains('=')) {
-            Some(id) => id.to_string(),
-            None => {
-                host.push_error("[Open Infra] GIS_Q_SERVER <id> [LAAG=] [RES=] of GIS_Q_SERVER JAAR=<1815–2014>");
-                bridge::reply(false, "GIS_Q_SERVER <id> [LAAG=] [RES=]");
-                return;
-            }
-        },
+        None => words.iter().find(|w| !w.contains('='))?.clone(),
+    };
+    Some((id, kv("LAAG"), kv("RES").and_then(|r| r.replace(',', ".").parse::<f64>().ok())))
+}
+
+/// `GIS_Q_SERVER <id> [LAAG=] [RES=m/px]` (or `JAAR=` for Topotijdreis):
+/// import any server of the catalogue by id, for scripts and agents.
+fn server_command(host: &mut dyn HostApi, cmd: &str) {
+    let Some((id, layer, res)) = server_args(cmd) else {
+        host.push_error("[Open Infra] GIS_Q_SERVER <id> [LAAG=] [RES=] of GIS_Q_SERVER JAAR=<1815–2014>");
+        bridge::reply(false, "GIS_Q_SERVER <id> [LAAG=] [RES=]");
+        return;
     };
     let Some(site) = require_site(host) else { return };
-    let layer = kv("LAAG");
-    let res = kv("RES").and_then(|r| r.replace(',', ".").parse::<f64>().ok());
     host.push_info(&format!("[Open Infra] {id} ophalen…"));
     bridge::spawn_command(move || match import::run_server(&site, &id, layer.as_deref(), res, &|_| {}) {
         Ok(m) => bridge::info(&m),
@@ -893,20 +911,11 @@ fn quick(host: &mut dyn HostApi, q: &'static Quick, label: &'static str) {
 /// `GIS_SITE RD <x> <y> [breedte] [hoogte] [RELATIEF] [naam]`: set the project
 /// location from a script, without the window.
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
-    // Loose words by position. A last word NAAM=<label> (as the AI tools
-    // write it, quoted) names the location without being read as a number,
-    // CRS or option. Other words keep an `=`: older labels such as
-    // `Delft Zone=A` or `Delft NAME=Zone A` stay whole.
+    // Loose words by position; the AI tools' label comes apart (see
+    // `site_label`).
     let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or("");
-    let mut words = civiel::api::split(rest);
-    let named = words
-        .last()
-        .and_then(|w| w.split_once('='))
-        .filter(|(k, _)| k.eq_ignore_ascii_case("NAAM") || k.eq_ignore_ascii_case("NAME"))
-        .map(|(_, v)| v.to_string());
-    if named.is_some() {
-        words.pop();
-    }
+    let (rest, named) = site_label(rest);
+    let words = civiel::api::split(rest);
     let args: Vec<&str> = words.iter().map(String::as_str).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
     let mut site = bridge::site().unwrap_or_else(||Site::for_region(localisation::current()));
@@ -1540,4 +1549,27 @@ mod gis_worker_tests;
 #[test]
 fn released_host_wire_schema() {
     assert_eq!(ocs_plugin_api::version_info::wire_schema(), "41d34bfbff82b9d1");
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    #[test]
+    fn site_label_only_from_the_tools_quoted_name() {
+        assert_eq!(site_label("RD 1 2 300 250 NAAM=\"Delft 2025 RELATIEF\""), ("RD 1 2 300 250 ", Some("Delft 2025 RELATIEF".into())));
+        assert_eq!(site_label("4.5 52 300 250 NAAM=\"Delft\""), ("4.5 52 300 250 ", Some("Delft".into())));
+        // Typed and scripted labels stay positional.
+        for typed in ["RD 1 2 300 250 Delft NAAM=Centrum", "RD 1 2 Delft Zone=A", "RD 1 2 Delft NAME=Zone A", "RD 1 2 xNAAM=\"a\""] {
+            assert_eq!(site_label(typed), (typed, None), "{typed}");
+        }
+    }
+
+    #[test]
+    fn server_layer_names_keep_their_spaces() {
+        let (id, layer, res) = server_args("GIS_Q_SERVER usgs-3dep LAAG=\"3DEPElevation:Contour Smoothed 25\" RES=2").unwrap();
+        assert_eq!((id.as_str(), layer.as_deref(), res), ("usgs-3dep", Some("3DEPElevation:Contour Smoothed 25"), Some(2.0)));
+        assert_eq!(server_args("GIS_Q_SERVER JAAR=1900").unwrap().0, "topotijdreis-1900");
+        assert!(server_args("GIS_Q_SERVER").is_none());
+    }
 }
