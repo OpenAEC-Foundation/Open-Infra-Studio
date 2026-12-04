@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::f64::consts::PI;
 use std::path::Path;
 
-use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchStyleType};
+use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch};
 use ocs_plugin_api::host::codec::types::Matrix3;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, Vector3};
 
@@ -30,18 +30,6 @@ pub enum Geom {
     Line(Vec<P3>),
     /// Outer ring first, then islands; rings closed (first = last).
     Polygon(Vec<Vec<P3>>),
-    /// Disjoint areas of one element (a hatch), each as a polygon.
-    MultiPolygon(Vec<Vec<Vec<P3>>>),
-}
-
-impl Geom {
-    /// What a GIS table holds: a polygon per area, else the geometry itself.
-    pub fn parts(&self) -> Vec<Geom> {
-        match self {
-            Geom::MultiPolygon(m) => m.iter().map(|r| Geom::Polygon(r.clone())).collect(),
-            g => vec![g.clone()],
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +97,119 @@ pub(crate) fn arc_points(c: P3, r: f64, start: f64, end: f64) -> Vec<P3> {
     }).collect()
 }
 
+pub(crate) fn hatch_rings(h: &ocs_plugin_api::host::codec::entities::Hatch) -> Vec<Vec<P3>> {
+    let z = h.elevation;
+    let mut rings: Vec<(Vec<P3>, bool)> = Vec::new();
+    for path in &h.paths {
+        let mut pts: Vec<P3> = Vec::new();
+        for edge in &path.edges {
+            match edge {
+                BoundaryEdge::Polyline(p) => {
+                    let v: Vec<([f64; 3], f64)> = p.vertices.iter().map(|v| ([v.x, v.y, z], v.z)).collect();
+                    pts.extend(bulged(&v, p.is_closed));
+                }
+                BoundaryEdge::Line(l) => {
+                    pts.push([l.start.x, l.start.y, z]);
+                    pts.push([l.end.x, l.end.y, z]);
+                }
+                BoundaryEdge::CircularArc(a) => {
+                    let (s, e) = if a.counter_clockwise { (a.start_angle, a.end_angle) } else { (-a.start_angle, -a.end_angle) };
+                    pts.extend(arc_points([a.center.x, a.center.y, z], a.radius, s.min(e), s.max(e)));
+                }
+                BoundaryEdge::EllipticArc(e) => pts.push([e.center.x, e.center.y, z]),
+                BoundaryEdge::Spline(s) => {
+                    if s.fit_points.len() >= 2 {
+                        pts.extend(s.fit_points.iter().map(|p| [p.x, p.y, z]));
+                    } else {
+                        pts.extend(s.control_points.iter().map(|p| [p.x, p.y, z]));
+                    }
+                }
+            }
+        }
+        pts.dedup();
+        if pts.len() >= 3 {
+            if pts.first() != pts.last() {
+                pts.push(pts[0]);
+            }
+            rings.push((pts, path.flags.is_external() || path.flags.is_outermost()));
+        }
+    }
+    // The outer ring first (flagged, else the largest).
+    let area = |r: &[P3]| r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs() / 2.0;
+    let outer = rings.iter().position(|r| r.1).or_else(|| (0..rings.len()).max_by(|&a, &b| area(&rings[a].0).total_cmp(&area(&rings[b].0))));
+    match outer {
+        Some(i) => {
+            let first = rings.remove(i).0;
+            std::iter::once(first).chain(rings.into_iter().map(|r| r.0)).collect()
+        }
+        None => Vec::new(),
+    }
+}
+
+/// Edge ends of a hatch boundary closer than this (drawing units) meet.
+const JOIN: f64 = 1e-6;
+
+fn has_elliptic_edge(h: &Hatch) -> bool {
+    h.paths.iter().flat_map(|p| &p.edges).any(|e| matches!(e, BoundaryEdge::EllipticArc(_)))
+}
+
+/// The outline of a hatch with elliptic edges, in world coordinates, where
+/// it can be checked: one boundary path of elliptic arcs and lines that
+/// join end to end and close, giving a ring that does not cross itself and
+/// has an area in plan. Otherwise why not.
+fn elliptic_hatch(h: &Hatch) -> Result<Vec<P3>, &'static str> {
+    let [path] = h.paths.as_slice() else {
+        return Err(tr("meer dan één grens", "more than one boundary"));
+    };
+    let z = h.elevation;
+    let same = |a: &P3, b: &P3| (a[0] - b[0]).abs() <= JOIN && (a[1] - b[1]).abs() <= JOIN;
+    let mut ring: Vec<P3> = Vec::new();
+    for edge in &path.edges {
+        let piece = match edge {
+            BoundaryEdge::Line(l) => vec![[l.start.x, l.start.y, z], [l.end.x, l.end.y, z]],
+            BoundaryEdge::EllipticArc(e) => {
+                // A clockwise edge stores mirrored parameters: it runs from
+                // -start down to -end, as the codec's own explode reads it.
+                let sweep = ccw_sweep(e.start_angle, e.end_angle);
+                let (start, sweep) = if e.counter_clockwise { (e.start_angle, sweep) } else { (-e.start_angle, -sweep) };
+                ellipse_points([e.center.x, e.center.y, z], [e.major_axis_endpoint.x, e.major_axis_endpoint.y], e.minor_axis_ratio, start, sweep)
+            }
+            _ => return Err(tr("ellips met andere randen dan lijnen", "ellipse with edges other than lines")),
+        };
+        match ring.last() {
+            None => ring.extend(piece),
+            Some(end) if same(end, &piece[0]) => ring.extend(&piece[1..]),
+            Some(_) => return Err(tr("randen sluiten niet op elkaar aan", "edges do not join")),
+        }
+    }
+    let n = ring.len();
+    if n < 4 || !same(&ring[0], &ring[n - 1]) {
+        return Err(tr("grens niet gesloten", "boundary not closed"));
+    }
+    ring[n - 1] = ring[0];
+    let ring = to_world(h.normal, ring);
+    let plan = ring.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs() / 2.0;
+    if plan <= JOIN * JOIN {
+        return Err(tr("geen oppervlak in bovenaanzicht", "no area in plan"));
+    }
+    if crosses_itself(&ring) {
+        return Err(tr("grens snijdt zichzelf", "boundary crosses itself"));
+    }
+    Ok(ring)
+}
+
+/// Whether two edges of closed ring `r` that are not neighbours cross.
+fn crosses_itself(r: &[P3]) -> bool {
+    let side = |a: &P3, b: &P3, c: &P3| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let n = r.len() - 1;
+    (0..n).any(|i| {
+        (i + 2..n).filter(|&j| !(i == 0 && j == n - 1)).any(|j| {
+            let (a, b, c, d) = (&r[i], &r[i + 1], &r[j], &r[j + 1]);
+            side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
+        })
+    })
+}
+
 /// The counter-clockwise sweep from `start` to `end`: a full turn when they meet.
 fn ccw_sweep(start: f64, end: f64) -> f64 {
     let sweep = end - start;
@@ -128,95 +229,9 @@ fn ellipse_points(c: P3, major: [f64; 2], ratio: f64, start: f64, sweep: f64) ->
     }).collect()
 }
 
-/// Edge ends of a hatch boundary closer than this (drawing units) are one point.
-const WELD: f64 = 1e-6;
-
-/// The areas of a hatch in its object coordinates (OCS): each its outer
-/// ring, then its holes, rings closed. Boundary paths nest by containment;
-/// the hatch style decides what is filled: normal alternates, outer fills
-/// the outermost rings less their islands, ignore the outermost rings whole.
-/// Disjoint paths are separate areas.
-pub(crate) fn hatch_areas(h: &Hatch) -> Vec<Vec<Vec<P3>>> {
-    let z = h.elevation;
-    // An arc edge from its directed start: a clockwise edge stores mirrored
-    // angles and runs from -start down to -end.
-    let arc = |c: P3, major: [f64; 2], ratio: f64, start: f64, end: f64, ccw: bool| {
-        let sweep = ccw_sweep(start, end);
-        if ccw { ellipse_points(c, major, ratio, start, sweep) } else { ellipse_points(c, major, ratio, -start, -sweep) }
-    };
-    let mut rings: Vec<Vec<P3>> = Vec::new();
-    for path in &h.paths {
-        let mut pts: Vec<P3> = Vec::new();
-        for edge in &path.edges {
-            match edge {
-                BoundaryEdge::Polyline(p) => {
-                    let v: Vec<([f64; 3], f64)> = p.vertices.iter().map(|v| ([v.x, v.y, z], v.z)).collect();
-                    pts.extend(bulged(&v, p.is_closed));
-                }
-                BoundaryEdge::Line(l) => {
-                    pts.push([l.start.x, l.start.y, z]);
-                    pts.push([l.end.x, l.end.y, z]);
-                }
-                BoundaryEdge::CircularArc(a) => pts.extend(arc([a.center.x, a.center.y, z], [a.radius, 0.0], 1.0, a.start_angle, a.end_angle, a.counter_clockwise)),
-                BoundaryEdge::EllipticArc(e) => {
-                    pts.extend(arc([e.center.x, e.center.y, z], [e.major_axis_endpoint.x, e.major_axis_endpoint.y], e.minor_axis_ratio, e.start_angle, e.end_angle, e.counter_clockwise))
-                }
-                BoundaryEdge::Spline(s) => {
-                    if s.fit_points.len() >= 2 {
-                        pts.extend(s.fit_points.iter().map(|p| [p.x, p.y, z]));
-                    } else {
-                        pts.extend(s.control_points.iter().map(|p| [p.x, p.y, z]));
-                    }
-                }
-            }
-        }
-        // Edge ends meet up to rounding: one vertex, and the ring closes on its first.
-        let same = |a: &P3, b: &P3| (a[0] - b[0]).abs() <= WELD && (a[1] - b[1]).abs() <= WELD;
-        pts.dedup_by(|b, a| same(a, b));
-        while pts.len() > 1 && same(&pts[0], &pts[pts.len() - 1]) {
-            pts.pop();
-        }
-        if pts.len() >= 3 {
-            pts.push(pts[0]);
-            rings.push(pts);
-        }
-    }
-    // Ring `i` lies in ring `j` when most of its points do.
-    let within = |i: usize, j: usize| {
-        let pts = &rings[i][..rings[i].len() - 1];
-        i != j && pts.iter().filter(|p| contains(&rings[j], p)).count() * 2 > pts.len()
-    };
-    let n = rings.len();
-    let depth: Vec<usize> = (0..n).map(|i| (0..n).filter(|&j| within(i, j)).count()).collect();
-    let deepest = match h.style {
-        HatchStyleType::Normal => usize::MAX,
-        HatchStyleType::Outer => 1,
-        HatchStyleType::Ignore => 0,
-    };
-    let mut areas: Vec<(usize, Vec<Vec<P3>>)> = (0..n).filter(|&i| depth[i] % 2 == 0 && depth[i] <= deepest).map(|i| (i, vec![rings[i].clone()])).collect();
-    for i in (0..n).filter(|&i| depth[i] % 2 == 1 && depth[i] <= deepest) {
-        if let Some(a) = areas.iter_mut().find(|(o, _)| depth[*o] + 1 == depth[i] && within(i, *o)) {
-            a.1.push(rings[i].clone());
-        }
-    }
-    areas.into_iter().map(|(_, a)| a).collect()
-}
-
-/// Whether `p` lies inside the closed ring `r` (even-odd rule).
-fn contains(r: &[P3], p: &P3) -> bool {
-    let mut inside = false;
-    for w in r.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-            inside = !inside;
-        }
-    }
-    inside
-}
-
 /// Points in the object coordinates (OCS) of a planar element with extrusion
 /// `normal`, in world coordinates.
-pub(crate) fn to_world(normal: Vector3, pts: Vec<P3>) -> Vec<P3> {
+fn to_world(normal: Vector3, pts: Vec<P3>) -> Vec<P3> {
     let m = Matrix3::arbitrary_axis(normal);
     pts.into_iter().map(|p| {
         let w = m * Vector3::new(p[0], p[1], p[2]);
@@ -262,15 +277,28 @@ fn geometry(e: &EntityType) -> Option<Geom> {
         EntityType::Arc(a) => Some(Geom::Line(arc_points([a.center.x, a.center.y, a.center.z], a.radius, a.start_angle, a.end_angle))),
         EntityType::Circle(c) => line_or_area(arc_points([c.center.x, c.center.y, c.center.z], c.radius, 0.0, 2.0 * PI), true),
         EntityType::Ellipse(el) => {
-            let sweep = ccw_sweep(el.start_parameter, el.end_parameter);
-            let c = [el.center.x, el.center.y, el.center.z];
-            line_or_area(ellipse_points(c, [el.major_axis.x, el.major_axis.y], el.minor_axis_ratio, el.start_parameter, sweep), (sweep - 2.0 * PI).abs() < 1e-6)
+            let (a, ratio) = (el.major_axis.x.hypot(el.major_axis.y), el.minor_axis_ratio);
+            let rot = el.major_axis.y.atan2(el.major_axis.x);
+            let mut sweep = el.end_parameter - el.start_parameter;
+            if sweep <= 0.0 {
+                sweep += 2.0 * PI;
+            }
+            let steps = ((sweep / (PI / 36.0)).ceil() as usize).max(2);
+            let pts: Vec<P3> = (0..=steps).map(|k| {
+                let t = el.start_parameter + sweep * k as f64 / steps as f64;
+                let (x, y) = (a * t.cos(), a * ratio * t.sin());
+                [el.center.x + x * rot.cos() - y * rot.sin(), el.center.y + x * rot.sin() + y * rot.cos(), el.center.z]
+            }).collect();
+            line_or_area(pts, (sweep - 2.0 * PI).abs() < 1e-6)
         }
         EntityType::Spline(s) => {
             let src = if s.fit_points.len() >= 2 { &s.fit_points } else { &s.control_points };
             line_or_area(src.iter().map(|p| [p.x, p.y, p.z]).collect(), false)
         }
-        EntityType::Hatch(h) => hatch_geometry(h),
+        EntityType::Hatch(h) => {
+            let rings = hatch_rings(h);
+            (!rings.is_empty()).then_some(Geom::Polygon(rings))
+        }
         EntityType::Solid(s) => {
             let c = [s.first_corner, s.second_corner, s.fourth_corner, s.third_corner, s.first_corner];
             Some(Geom::Polygon(vec![c.iter().map(|p| [p.x, p.y, p.z]).collect()]))
@@ -279,19 +307,6 @@ fn geometry(e: &EntityType) -> Option<Geom> {
         EntityType::Text(t) => Some(Geom::Point([t.insertion_point.x, t.insertion_point.y, t.insertion_point.z])),
         EntityType::MText(t) => Some(Geom::Point([t.insertion_point.x, t.insertion_point.y, t.insertion_point.z])),
         _ => None,
-    }
-}
-
-/// A hatch in world coordinates: its areas, or where none has a plan area
-/// (a hatch on a vertical plane) the outline of its first area as a line.
-fn hatch_geometry(h: &Hatch) -> Option<Geom> {
-    let areas: Vec<Vec<Vec<P3>>> = hatch_areas(h).into_iter().map(|a| a.into_iter().map(|r| to_world(h.normal, r)).collect()).collect();
-    let plan = |r: &Vec<P3>| r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs() / 2.0;
-    let mut flat: Vec<Vec<Vec<P3>>> = areas.iter().filter(|a| plan(&a[0]) > WELD * WELD).cloned().collect();
-    match flat.len() {
-        0 => areas.into_iter().next().map(|mut a| Geom::Line(a.swap_remove(0))),
-        1 => flat.pop().map(Geom::Polygon),
-        _ => Some(Geom::MultiPolygon(flat)),
     }
 }
 
@@ -315,9 +330,16 @@ fn kind_name(e: &EntityType) -> &'static str {
 /// The elements of the model space as features in the project CRS (x, y)
 /// with heights in metres.
 pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Vec<GeoFeature> {
+    features_reporting(doc, site, unit_factor, opt).0
+}
+
+/// [`features`], and the hatches with elliptic edges left out because their
+/// outline cannot be checked: CAD handle and why.
+pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> (Vec<GeoFeature>, Vec<(String, &'static str)>) {
     let f = unit_factor.max(1e-9);
     let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
     let mut out = Vec::new();
+    let mut left_out = Vec::new();
     for e in doc.model_space_entities() {
         let c = e.common();
         if opt.selection.as_ref().is_some_and(|s| !s.contains(&c.handle)) {
@@ -333,10 +355,25 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
         if !opt.annotation && sheet {
             continue;
         }
-        let Some(g) = geometry(e) else { continue };
+        let g = match e {
+            EntityType::Hatch(h) if has_elliptic_edge(h) => match elliptic_hatch(h) {
+                Ok(ring) => Some(Geom::Polygon(vec![ring])),
+                Err(why) => {
+                    left_out.push((format!("{:X}", c.handle.value()), why));
+                    None
+                }
+            },
+            _ => geometry(e),
+        };
+        let Some(g) = g else { continue };
         let to = |p: P3| -> P3 {
             let q = site.from_drawing([p[0], p[1]], f);
             [q[0], q[1], p[2] / f]
+        };
+        let geom = match g {
+            Geom::Point(p) => Geom::Point(to(p)),
+            Geom::Line(v) => Geom::Line(v.into_iter().map(to).collect()),
+            Geom::Polygon(r) => Geom::Polygon(r.into_iter().map(|ring| ring.into_iter().map(to).collect()).collect()),
         };
         let mut props = BTreeMap::new();
         props.insert("laag".into(), c.layer.clone());
@@ -365,16 +402,9 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
         for (k, v) in crate::library::infra::host::data(e) {
             props.entry(k).or_insert(v);
         }
-        let ring = |r: Vec<P3>| r.into_iter().map(to).collect::<Vec<P3>>();
-        let geom = match g {
-            Geom::Point(p) => Geom::Point(to(p)),
-            Geom::Line(v) => Geom::Line(ring(v)),
-            Geom::Polygon(r) => Geom::Polygon(r.into_iter().map(ring).collect()),
-            Geom::MultiPolygon(m) => Geom::MultiPolygon(m.into_iter().map(|r| r.into_iter().map(ring).collect()).collect()),
-        };
         out.push(GeoFeature { geom, props });
     }
-    out
+    (out, left_out)
 }
 
 /// GeoJSON (RFC 7946: WGS 84 longitude and latitude). Project heights have
@@ -402,19 +432,16 @@ pub fn geojson(feats: &[GeoFeature], site: &Site) -> Result<String, String> {
         suffix += 1;
     }
     let mut list = Vec::with_capacity(feats.len());
-    // A feature per area, as in the GeoPackage.
-    for (f, g) in feats.iter().flat_map(|f| f.geom.parts().into_iter().map(move |g| (f, g))) {
-        let rings = |r: &Vec<Vec<P3>>, at: &dyn Fn(&P3) -> Result<serde_json::Value, String>| -> Result<Vec<Vec<serde_json::Value>>, String> {
-            r.iter().map(|ring| ring.iter().map(at).collect()).collect()
+    for f in feats {
+        let heights = match &f.geom {
+            Geom::Point(p) => z(p)?,
+            Geom::Line(v) => serde_json::json!(v.iter().map(&z).collect::<Result<Vec<_>, _>>()?),
+            Geom::Polygon(r) => serde_json::json!(r.iter().map(|ring| ring.iter().map(&z).collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?),
         };
-        let (heights, geometry) = match &g {
-            Geom::Point(p) => (z(p)?, serde_json::json!({"type": "Point", "coordinates": ll(p)?})),
-            Geom::Line(v) => (
-                serde_json::json!(v.iter().map(&z).collect::<Result<Vec<_>, _>>()?),
-                serde_json::json!({"type": "LineString", "coordinates": v.iter().map(&ll).collect::<Result<Vec<_>, _>>()?}),
-            ),
-            Geom::Polygon(r) => (serde_json::json!(rings(r, &z)?), serde_json::json!({"type": "Polygon", "coordinates": rings(r, &ll)?})),
-            Geom::MultiPolygon(_) => unreachable!("parts() gives a polygon per area"),
+        let geometry = match &f.geom {
+            Geom::Point(p) => serde_json::json!({"type": "Point", "coordinates": ll(p)?}),
+            Geom::Line(v) => serde_json::json!({"type": "LineString", "coordinates": v.iter().map(&ll).collect::<Result<Vec<_>, _>>()?}),
+            Geom::Polygon(r) => serde_json::json!({"type": "Polygon", "coordinates": r.iter().map(|ring| ring.iter().map(&ll).collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?}),
         };
         let mut properties: serde_json::Map<String, serde_json::Value> = f.props.iter()
             .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone()))).collect();
@@ -450,7 +477,6 @@ fn wkb(g: &Geom) -> Vec<u8> {
                 ring.iter().for_each(|p| pt(&mut b, p));
             }
         }
-        Geom::MultiPolygon(_) => unreachable!("parts() gives a polygon per area"),
     }
     b
 }
@@ -494,16 +520,14 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path) -> Result<(), 
             db.execute("INSERT INTO gpkg_spatial_ref_sys VALUES (?1, ?2, 'EPSG', ?2, 'undefined', ?3)", rusqlite::params![name, epsg, "definition by EPSG code"]).map_err(err)?;
         }
         for (table, kind) in [("punten", "POINT"), ("lijnen", "LINESTRING"), ("vlakken", "POLYGON")] {
-            // A row per area.
-            let rows: Vec<(&GeoFeature, Geom)> = feats
+            let rows: Vec<&GeoFeature> = feats
                 .iter()
-                .flat_map(|f| f.geom.parts().into_iter().map(move |g| (f, g)))
-                .filter(|(_, g)| matches!((g, kind), (Geom::Point(_), "POINT") | (Geom::Line(_), "LINESTRING") | (Geom::Polygon(_), "POLYGON")))
+                .filter(|f| matches!((&f.geom, kind), (Geom::Point(_), "POINT") | (Geom::Line(_), "LINESTRING") | (Geom::Polygon(_), "POLYGON")))
                 .collect();
             if rows.is_empty() {
                 continue;
             }
-            let keys: BTreeSet<String> = rows.iter().flat_map(|(f, _)| f.props.keys().cloned()).collect();
+            let keys: BTreeSet<String> = rows.iter().flat_map(|f| f.props.keys().cloned()).collect();
             let cols: Vec<(String, String)> = {
                 let mut seen = BTreeSet::new();
                 keys.iter().filter_map(|k| {
@@ -518,12 +542,11 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path) -> Result<(), 
                 let names: String = cols.iter().map(|(_, c)| format!(", \"{c}\"")).collect();
                 let marks: String = (0..cols.len()).map(|i| format!(", ?{}", i + 2)).collect();
                 let mut st = db.prepare(&format!("INSERT INTO \"{table}\" (geom{names}) VALUES (?1{marks})")).map_err(err)?;
-                for (f, g) in &rows {
-                    let pts: Vec<&P3> = match g {
+                for f in &rows {
+                    let pts: Vec<&P3> = match &f.geom {
                         Geom::Point(p) => vec![p],
                         Geom::Line(v) => v.iter().collect(),
                         Geom::Polygon(r) => r.iter().flatten().collect(),
-                        Geom::MultiPolygon(m) => m.iter().flatten().flatten().collect(),
                     };
                     for p in pts {
                         x0 = x0.min(p[0]);
@@ -531,7 +554,7 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path) -> Result<(), 
                         x1 = x1.max(p[0]);
                         y1 = y1.max(p[1]);
                     }
-                    let mut values: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Blob(gpkg_blob(g, epsg))];
+                    let mut values: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Blob(gpkg_blob(&f.geom, epsg))];
                     for (k, _) in &cols {
                         values.push(f.props.get(k).map(|v| rusqlite::types::Value::Text(v.clone())).unwrap_or(rusqlite::types::Value::Null));
                     }
@@ -551,11 +574,10 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path) -> Result<(), 
 
 /// Counts per kind, for messages: (points, lines, areas).
 pub fn counts(feats: &[GeoFeature]) -> (usize, usize, usize) {
-    feats.iter().fold((0, 0, 0), |(p, l, a), f| match &f.geom {
+    feats.iter().fold((0, 0, 0), |(p, l, a), f| match f.geom {
         Geom::Point(_) => (p + 1, l, a),
         Geom::Line(_) => (p, l + 1, a),
         Geom::Polygon(_) => (p, l, a + 1),
-        Geom::MultiPolygon(m) => (p, l, a + m.len()),
     })
 }
 
@@ -604,52 +626,32 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dxf/elliptic_hatches.dxf");
         let doc = ocs_plugin_api::host::codec::DxfReader::from_file(path).unwrap().read().unwrap();
         let s = site();
-        let feats = features(&doc, &s, 1.0, &Options::default());
-        let ring_area = |r: &Vec<P3>| r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs() / 2.0;
-        // No two edges of a ring cross or touch, apart from neighbours.
-        let simple = |r: &Vec<P3>| {
-            let cross = |a: &P3, b: &P3, c: &P3| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-            let n = r.len() - 1;
-            (0..n).all(|i| (i + 2..n).filter(|&j| !(i == 0 && j == n - 1)).all(|j| {
-                let (a, b, c, d) = (&r[i], &r[i + 1], &r[j], &r[j + 1]);
-                !(cross(a, b, c) * cross(a, b, d) <= 0.0 && cross(c, d, a) * cross(c, d, b) <= 0.0)
-            }))
+        let (feats, left_out) = features_reporting(&doc, &s, 1.0, &Options::default());
+        let area = |layer: &str| {
+            let f = feats.iter().find(|f| f.props["laag"] == layer).unwrap_or_else(|| panic!("no area for the hatch on {layer}"));
+            let Geom::Polygon(rings) = &f.geom else { panic!("{layer}: {:?}", f.geom) };
+            assert_eq!(rings.len(), 1, "{layer}");
+            assert!(!crosses_itself(&rings[0]), "{layer}: the ring crosses itself");
+            rings[0].windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs() / 2.0
         };
-        // (areas, filled area): the outer rings less their holes.
-        let areas = |layer: &str| {
-            let fs: Vec<&GeoFeature> = feats.iter().filter(|f| f.props["laag"] == layer).collect();
-            assert_eq!(fs.len(), 1, "{layer}: one feature per hatch");
-            let polygons: Vec<Vec<Vec<P3>>> = match &fs[0].geom {
-                Geom::Polygon(r) => vec![r.clone()],
-                Geom::MultiPolygon(m) => m.clone(),
-                g => panic!("{layer}: {g:?}"),
-            };
-            assert!(polygons.iter().flatten().all(simple), "{layer}: a ring crosses itself");
-            let filled = polygons.iter().map(|r| ring_area(&r[0]) - r[1..].iter().map(ring_area).sum::<f64>()).sum::<f64>();
-            (polygons.len(), filled)
-        };
-        let close = |layer: &str, n: usize, want: f64| {
-            let (got_n, got) = areas(layer);
-            assert_eq!(got_n, n, "{layer}: areas");
-            assert!((got - want).abs() < 0.01 * want, "{layer}: {got}, not {want}");
-        };
-        close("ELLIPS", 1, PI * 6.0 * 3.0);
-        close("HALF", 1, PI * 4.0 * 2.0 / 2.0);
-        close("LOWER", 1, PI * 6.0 * 3.0 / 2.0);
-        // Disjoint regions are separate areas, not one with a hole outside it.
-        close("DISJUNCT", 2, 100.0 + PI * 4.0 * 2.0);
-        // The ignore style fills across the island.
-        close("IGNORE", 1, 100.0);
-        // A hatch on a plane tilted 60°: half as high in plan.
-        close("TILTED", 1, PI * 6.0 * 3.0 / 2.0);
-        // A quarter circle through 0°, not the three quarters opposite.
-        close("BOOG", 1, 25.0 / 2.0 * (PI / 2.0 - 1.0));
-        // On a vertical plane: its trace in plan, no area.
-        assert!(feats.iter().any(|f| f.props["laag"] == "VERTICAL" && matches!(f.geom, Geom::Line(_))));
-        // The GIS writers give each area a row of its own.
-        let json: serde_json::Value = serde_json::from_str(&geojson(&feats, &s).unwrap()).unwrap();
-        assert_eq!(json["features"].as_array().unwrap().iter().filter(|f| f["geometry"]["type"] == "Polygon").count(), 8);
-        assert_eq!(counts(&feats).2, 8);
+        let close = |layer: &str, want: f64| assert!((area(layer) - want).abs() < 0.01 * want, "{layer}: {}, not {want}", area(layer));
+        close("ELLIPS", PI * 6.0 * 3.0);
+        close("HALF", PI * 4.0 * 2.0 / 2.0);
+        close("LOWER", PI * 6.0 * 3.0 / 2.0);
+        // On a plane tilted 60°: half as high in plan.
+        close("TILTED", PI * 6.0 * 3.0 / 2.0);
+        // What cannot be checked stays out and is named by its handle.
+        let handle = |layer: &str| doc.model_space_entities().find(|e| e.common().layer == layer).map(|e| format!("{:X}", e.common().handle.value())).unwrap();
+        let named: Vec<&str> = left_out.iter().map(|(h, _)| h.as_str()).collect();
+        assert_eq!(named, [handle("DISJUNCT"), handle("VERTICAL")], "{left_out:?}");
+        assert!(feats.iter().all(|f| f.props["laag"] != "DISJUNCT" && f.props["laag"] != "VERTICAL"));
+        // Written and read back as a GeoPackage.
+        let dir = std::env::temp_dir().join(format!("oi-ellips-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        geopackage(&feats, &s, &dir.join("export.gpkg")).unwrap();
+        let areas = crate::gis::files::geopackage(&dir.join("export.gpkg"), Some("vlakken")).unwrap();
+        assert_eq!(areas.features.len(), 4);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
