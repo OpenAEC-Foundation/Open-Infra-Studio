@@ -1020,8 +1020,35 @@ impl<'a, W: Write> Exporter<'a, W> {
         self.georeference(report)?;
         let doc = self.src.doc;
         let fr = self.fr;
-        // Length profiles and cross sections are views (`profielkader`), not objects.
-        let views = crate::profielkader::Views::new(doc.model_space_entities(), |e| geometry(e, &fr).ok().map(|g| g.bbox()));
+        // Length profiles and cross sections are views in their own frame
+        // (AL-PROFIELBALK), not objects in the world: leave their contents out.
+        // A frame is a closed polyline, or one that returns to its start.
+        let frames: Vec<[f64; 4]> = doc
+            .model_space_entities()
+            .filter(|e| matches!(e, EntityType::LwPolyline(l) if l.is_closed || is_ring(l)))
+            .filter(|e| nlcs::parse_layer(&e.common().layer).is_ok_and(|ln| ln.group == "AL" && ln.object == "PROFIELBALK"))
+            .filter_map(|e| geometry(e, &fr).ok().map(|g| g.bbox()))
+            .collect();
+        // Views lie beside the project area: lines and texts wholly outside
+        // it and near a frame (a design line above the ground's height
+        // range, a PVI tick) belong to the view. Views hold no meshes.
+        let project = self.src.site.map(|s| {
+            let r = s.drawing_rect(fr.f);
+            let (a, b) = (fr.p(r[0], r[1], 0.0), fr.p(r[2], r[3], 0.0));
+            [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
+        });
+        let inside = |b: &[f64; 4], mesh: bool| {
+            let within = frames.iter().any(|r| b[0] >= r[0] - 1e-6 && b[1] >= r[1] - 1e-6 && b[2] <= r[2] + 1e-6 && b[3] <= r[3] + 1e-6);
+            let beside = |a: &[f64; 4]| b[2] < a[0] || b[0] > a[2] || b[3] < a[1] || b[1] > a[3];
+            let near = || {
+                let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+                frames.iter().any(|r| {
+                    let (mx, my) = ((r[2] - r[0]) * 0.25, (r[3] - r[1]) * 0.25);
+                    c[0] >= r[0] - mx && c[0] <= r[2] + mx && c[1] >= r[1] - my && c[1] <= r[3] + my
+                })
+            };
+            within || (!mesh && project.as_ref().is_some_and(beside) && near())
+        };
 
         let mut groups: Vec<Group> = Vec::new();
         let mut by_key: HashMap<String, usize> = HashMap::new();
@@ -1075,7 +1102,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                     continue;
                 }
             };
-            if !(ln.as_ref().is_some_and(|l| l.group == "AL")) && views.holds(e, Some(&geo.bbox())) {
+            if !frames.is_empty() && !(ln.as_ref().is_some_and(|l| l.group == "AL")) && inside(&geo.bbox(), matches!(geo, Geo::Mesh { .. })) {
                 skip("profiel- en dwarsprofielweergave");
                 continue;
             }
@@ -1740,6 +1767,11 @@ impl<W: Write> Exporter<'_, W> {
     }
 }
 
+fn is_ring(l: &ocs_plugin_api::host::codec::LwPolyline) -> bool {
+    let (Some(a), Some(b)) = (l.vertices.first(), l.vertices.last()) else { return false };
+    l.vertices.len() >= 4 && (a.location.x - b.location.x).abs() < 1e-9 && (a.location.y - b.location.y).abs() < 1e-9
+}
+
 fn area(b: &[f64; 4]) -> f64 {
     (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0)
 }
@@ -1928,9 +1960,7 @@ pub mod tests {
         d.extend(spirals.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         add(on(EntityType::LwPolyline(poly), &nl("AM", "AS_SPOOR_TREIN", Element::G, Status::N), &d));
         // The length profile: a frame with the design profile and the ground inside.
-        // Its scale as CIV_LONG_PROFILE records it: station 0 at x 910, NAP -40 m at y 1000.
-        let frame_data = [("lengteprofiel", "Lengteprofiel A1"), ("as", "A1"), ("x_nul", "910"), ("y_basis", "1000"), ("basis", "-40"), ("overhoging", "1"), ("eenheid", "1"), ("beginstation", "0"), ("lengte_m", "290")];
-        add(on(lw(&[[900.0, 990.0], [1200.0, 990.0], [1200.0, 1050.0], [900.0, 1050.0]], true, 0.0), &nl("AL", "PROFIELBALK", Element::G, Status::N), &frame_data));
+        add(on(lw(&[[900.0, 990.0], [1200.0, 990.0], [1200.0, 1050.0], [900.0, 1050.0]], true, 0.0), &nl("AL", "PROFIELBALK", Element::G, Status::N), &[("lengteprofiel", "Lengteprofiel A1")]));
         add(on(
             lw(&[[910.0, 1000.0], [1010.0, 1020.0], [1090.0, 1010.0]], false, 0.0),
             &nl("GW", "HOOGTE_AFWERKHOOGTE", Element::G, Status::N),
@@ -1940,8 +1970,7 @@ pub mod tests {
         // A cross-section view: its frame returns to its start, open; the axis line inside.
         add(on(lw(&[[1300.0, 990.0], [1360.0, 990.0], [1360.0, 1020.0], [1300.0, 1020.0], [1300.0, 990.0]], false, 0.0), &nl("AL", "PROFIELBALK", Element::G, Status::N), &[]));
         add(on(lw(&[[1330.0, 995.0], [1330.0, 1018.0]], false, 0.0), &nl("AM", "AS", Element::G, Status::N), &[]));
-        // A PVI tick just above the length profile's frame (the design lies higher than the ground),
-        // as CIV_DESIGN_PROFILE drew it before it marked its graphics: at the PVI 100:12.
+        // A PVI tick just above the length profile's frame (the design lies higher than the ground).
         add(on(lw(&[[1010.0, 1052.0], [1010.0, 1056.0]], false, 0.0), &nl("AM", "AS", Element::G, Status::N), &[]));
         // The corridor's axis as a 3D feature line: part of the road, not a second alignment.
         add(on(line3(&[[0.0, 0.0, 10.0], [100.0, 0.0, 12.0]]), &nl("AM", "AS", Element::G, Status::N), &[("corridor", "Corridor A1"), ("as", "A1")]));

@@ -245,6 +245,9 @@ fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
     point.common.extended_data.add_record(bridge::object_data([("puntnummer", "102".to_string())]));
     let _ = doc.add_entity(EntityType::Point(point));
     let _ = doc.add_entity(polyline(0, "B-WE-BANDEN-G", &[[frame[0] + 1.0, frame[3] + 1.0], [frame[0] + 5.0, frame[3] + 1.0]], false, &[]));
+    // A ground trace in the frame as an older version drew it, without a mark.
+    let (cx, cy) = ((frame[0] + frame[2]) / 2.0, (frame[1] + frame[3]) / 2.0);
+    let old_handle = doc.add_entity(polyline(0, "B-GW-MAAIVELD-G", &[[cx - 1.0, cy], [cx + 1.0, cy]], false, &[])).unwrap();
     // A sewer profile's last shaft, across the frame's right edge (CIV_SEWER).
     let (x, y) = (frame[2], (frame[1] + frame[3]) / 2.0);
     let shaft = polyline(0, "B-RI-PUT-G", &[[x - 0.5, y], [x + 0.5, y], [x + 0.5, y + 3.0], [x - 0.5, y + 3.0]], true, &[("rioolprofiel", "R1"), ("rol", "profiel")]);
@@ -255,14 +258,13 @@ fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
     site.absolute = false;
     site.width = 300.0;
     site.height = 120.0;
-    // As GIS_EXPORT and GIS_QUANTITIES run: in a command on the drawing.
-    let target = bridge::Target { sender: d.clone(), tab_id: 61_609, unit_factor: 1.0, doc_path: None };
-    let (feats, q) = bridge::with_command_context(target, None, None, || {
-        (open_infra::geoexport::features(&doc, &site, 1.0, &Default::default()), open_infra::hoeveelheden::compute(&doc, 1.0, None))
-    });
+    let (feats, unmarked) = open_infra::geoexport::features_reporting(&doc, &site, 1.0, &Default::default());
+    let q = open_infra::hoeveelheden::compute(&doc, 1.0, None);
     let on = |object: &str| feats.iter().filter(|f| f.props["laag"].contains(object)).count();
     assert_eq!(on("AM-AS"), 1, "only the axis in plan is a map feature");
-    assert_eq!(on("MAAIVELD"), 0, "a plotted ground trace is no map feature");
+    // Of the ground traces only the unmarked one, as before, and named.
+    assert_eq!(on("MAAIVELD"), 1, "a plotted ground trace is no map feature");
+    assert_eq!(unmarked, [format!("{:X}", old_handle.value())]);
     let survey = feats.iter().filter(|f| f.props["laag"].contains("MEETPUNT"));
     assert_eq!(survey.clone().count(), 3, "the survey points, not their marks in the sections");
     assert!(survey.clone().all(|f| matches!(f.geom, open_infra::geoexport::Geom::Point(_))));
@@ -272,5 +274,5 @@ fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
     assert_eq!((count("MEETPUNT"), count("BANDEN"), count("RI-PUT")), (3, 1, 0));
     let length = |object: &str| q.rows.iter().filter(|r| r.layer.contains(object)).map(|r| r.length).sum::<f64>();
     assert!((length("AM-AS") - 100.0).abs() < 1e-6, "axis length {}", length("AM-AS"));
-    assert_eq!(length("MAAIVELD"), 0.0);
+    assert!((length("MAAIVELD") - 2.0).abs() < 1e-6, "ground length {}", length("MAAIVELD"));
 }

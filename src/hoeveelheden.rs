@@ -325,13 +325,11 @@ fn hatch_area(h: &Hatch) -> f64 {
 }
 
 /// Quantities of the model space, or only of `selection`. What profiles and
-/// cross sections plot (`profielkader`) is left out.
+/// cross sections mark as drawn in them (`profielkader`) is left out.
 pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<Handle>>) -> Quantities {
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
     let mut q = Quantities { from_selection: selection.is_some(), ..Default::default() };
     let f = unit_factor.max(1e-9);
-    let bounds = |e: &EntityType| crate::geoexport::geometry(e).map(|g| g.bounds());
-    let views = crate::profielkader::Views::new(doc.model_space_entities(), bounds);
     // Shapes seen per layer, to tell double-drawn copies. The object data
     // counts too: a copy carries the same, while two cables of a KLIC delivery
     // in one trench share the route but not their identifiers.
@@ -344,7 +342,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         if selection.is_some_and(|s| !s.contains(&c.handle)) {
             continue;
         }
-        if views.holds(e, bounds(e).as_ref()) {
+        if crate::profielkader::is_profile_graphics(e) {
             continue;
         }
         let infra = crate::library::infra::host::data(e);
