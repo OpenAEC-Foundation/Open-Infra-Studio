@@ -47,4 +47,13 @@ edges.add_arc(center=(400, 0), radius=5, start_angle=315, end_angle=45, ccw=True
 c = 5 / math.sqrt(2)
 edges.add_line((400 + c, c), (400 + c, -c))
 
+# The lower half of an ellipse closed by its major axis: centre (500, 0),
+# semi-axes 6 and 3. The arc's ends meet the line up to rounding.
+edges = hatch("LOWER").paths.add_edge_path(flags=1)
+edges.add_ellipse(center=(500, 0), major_axis=(6, 0), ratio=0.5, start_angle=180, end_angle=360)
+edges.add_line((506, 0), (494, 0))
+
+# A 10 x 10 square on a vertical plane: no area in plan.
+hatch("VERTICAL", extrusion=(0, -1, 0)).paths.add_polyline_path([(x + 600, y) for x, y in rectangle], is_closed=True, flags=1)
+
 doc.saveas(Path(__file__).with_name("elliptic_hatches.dxf"))

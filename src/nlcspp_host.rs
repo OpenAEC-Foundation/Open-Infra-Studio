@@ -245,8 +245,9 @@ fn with_ids(drawn: Vec<Object>, kept: Vec<(String, Object)>) -> (Vec<Object>, Ve
 
 /// The NLCS++ objects of a drawing (by object data, else by layer name)
 /// with their entity layer, in RD. `ID` is an imported object's ID in its
-/// source, [`IMPORT`] the import it came with.
-pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str) -> Result<Vec<(Object, String)>, String> {
+/// source, [`IMPORT`] the import it came with. Also the findings about
+/// geometry a V12.1 object cannot hold.
+pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str) -> Result<(Vec<(Object, String)>, Vec<Finding>), String> {
     let feats = crate::geoexport::features(doc, site, unit_factor, &crate::geoexport::Options { annotation: false, ..Default::default() });
     let rd = (site.crs != "EPSG:28992").then(|| Transformer::new(&site.crs, "EPSG:28992")).transpose()?;
     let to_rd = |p: &[f64; 3]| -> [f64; 3] {
@@ -258,6 +259,7 @@ pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str)
     let m = model::model();
     let mut out: Vec<(Object, String)> = Vec::new();
     let mut seen_handles = std::collections::HashSet::new();
+    let mut findings = Vec::new();
     for f in feats {
         let lay = f.props.get("laag").cloned().unwrap_or_default();
         if !lay.contains("-OI-KL-") && !f.props.contains_key("nlcspp_object") {
@@ -305,22 +307,38 @@ pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str)
         if o.get("Bedrijfstoestand").is_none() {
             o.set("Bedrijfstoestand", layer::parse(&lay).and_then(|l| l.toestand).unwrap_or_else(|| "IN BEDRIJF".into()));
         }
-        o.geom = Some(match (&f.geom, def.geometrie.as_deref()) {
+        // One surface per object: a hatch of disjoint areas gives its largest.
+        let geom = match &f.geom {
+            crate::geoexport::Geom::MultiPolygon(m) => {
+                let plan = |r: &Vec<[f64; 3]>| r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs();
+                findings.push(Finding {
+                    level: nlcspp::Level::Waarschuwing,
+                    object: format!("{} {}", o.kind, o.get("Handle").unwrap_or("")),
+                    field: String::new(),
+                    message: format!("arcering van {} losse vlakken; alleen het grootste wordt geleverd", m.len()),
+                });
+                let largest = m.iter().max_by(|a, b| plan(&a[0]).total_cmp(&plan(&b[0]))).cloned().unwrap_or_default();
+                crate::geoexport::Geom::Polygon(largest)
+            }
+            g => g.clone(),
+        };
+        o.geom = Some(match (&geom, def.geometrie.as_deref()) {
             (crate::geoexport::Geom::Point(p), _) => Geom::Point(to_rd(p)),
             (crate::geoexport::Geom::Line(v), Some("point")) => Geom::Point(to_rd(&v[0])),
             (crate::geoexport::Geom::Line(v), _) => Geom::Line(v.iter().map(to_rd).collect()),
             (crate::geoexport::Geom::Polygon(r), Some("curve")) => Geom::Line(r[0].iter().map(to_rd).collect()),
             (crate::geoexport::Geom::Polygon(r), _) => Geom::Polygon(r.iter().map(|ring| ring.iter().map(to_rd).collect()).collect()),
+            (crate::geoexport::Geom::MultiPolygon(_), _) => unreachable!("taken apart above"),
         });
         out.push((o, lay));
     }
-    Ok(out)
+    Ok((out, findings))
 }
 
 /// The drawing as a V12.1 delivery for `operator`, with all findings
 /// (schema rules and layers). Returns (xml, findings, objects).
 pub fn delivery(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str, project: &Project) -> Result<(String, Vec<Finding>, usize), String> {
-    let found = objects(doc, site, unit_factor, operator)?;
+    let (found, mut findings) = objects(doc, site, unit_factor, operator)?;
     let mut d = Delivery { root: "NLCSnetbeheer".into(), version: Some("12.1".into()), operator: Some(operator.to_string()), ..Default::default() };
     let mut p = Object { kind: "AprojectReferentie".into(), ..Default::default() };
     p.set("ID", "PROJECT");
@@ -342,7 +360,6 @@ pub fn delivery(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str
         .collect::<Result<_, _>>()?;
     p.geom = Some(Geom::Polygon(vec![rd]));
     d.project = Some(p);
-    let mut findings = Vec::new();
     for (o, lay) in &found {
         if let Some(w) = check::check_layer(o, lay, Some(operator)) {
             findings.push(w);
