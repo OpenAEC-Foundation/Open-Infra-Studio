@@ -412,7 +412,7 @@ struct Outline {
 /// not trace (a text, a dimension, …) is the rectangle of its extents,
 /// filled; `None` when not even those are known.
 fn outline(e: &EntityType) -> Option<Outline> {
-    use crate::geoexport::{arc_points, bulged, hatch_rings};
+    use crate::geoexport::{arc_points, bulged, hatch_areas};
     // The object coordinates of a planar element, in drawing units.
     let ocs = |normal: Vector3, pts: Vec<[f64; 3]>| -> Vec<XY> {
         let m = Matrix3::arbitrary_axis(normal);
@@ -459,7 +459,7 @@ fn outline(e: &EntityType) -> Option<Outline> {
             lines(vec![pts])
         }
         EntityType::Spline(s) => lines(vec![spline_points(s)]),
-        EntityType::Hatch(h) => area(hatch_rings(h).into_iter().map(|ring| ocs(h.normal, ring)).collect()),
+        EntityType::Hatch(h) => area(hatch_areas(h).into_iter().flatten().map(|ring| ocs(h.normal, ring)).collect()),
         EntityType::Solid(s) => {
             let c = [s.first_corner, s.second_corner, s.fourth_corner, s.third_corner, s.first_corner];
             area(vec![ocs(s.normal, c.iter().map(v3).collect())])
