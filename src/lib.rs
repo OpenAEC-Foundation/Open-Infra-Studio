@@ -37,6 +37,7 @@ pub mod planning_commands;
 pub mod nlcs;
 pub mod nlcs_check;
 pub mod output;
+pub mod profielkader;
 pub mod tekenblad;
 pub mod xmldoc;
 pub mod ui;
@@ -481,14 +482,48 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str) {
         let result = match verb.as_str() {
             "GIS_SPOT_HEIGHTS" => hoogte::spot_heights(&site, &opt, &progress),
             "GIS_CONTOURS" => hoogte::contour_lines(&site, &opt, &progress),
+            _ if ask_point_cloud(&site, &opt) => {
+                bridge::push_info(lang::tr("GIS_POINT_CLOUD: kies in het GIS-venster hoe de puntenwolk binnenkomt.", "GIS_POINT_CLOUD: choose in the GIS window how the point cloud comes in."));
+                return;
+            }
             _ => hoogte::point_cloud(&site, &opt, &progress),
-        }
-        .map_err(String::from);
-        match result {
-            Ok(m) => bridge::info(&m),
-            Err(e) => bridge::error(&format!("{verb}: {e}")),
-        }
+        };
+        report_ahn(&verb, result);
     });
+}
+
+/// GIS_POINT_CLOUD over the point limit: count first and ask in the GIS
+/// window, with the same popup as the AHN page; its answer starts the
+/// import. True when the question was put. A script (`ID=`) cannot answer
+/// and a workbench that cannot open its window cannot ask: then nothing is
+/// asked, and the import comes in coarser and says so in its reply. The
+/// same holds when the window fails to open after the question was put.
+fn ask_point_cloud(site: &gis::site::Site, opt: &hoogte::AhnOptions) -> bool {
+    let cloud = &opt.cloud;
+    // Without a class there is nothing to ask about: the import itself
+    // reports that at once, without reading the index.
+    let can_ask = cloud.has_selected_classes() && !bridge::scripted() && ui::available();
+    let count = || gis::pointcloud::tile_levels(basisdata::rd_bbox(site)?, cloud.edition, &|_| {});
+    let Some(plan) = gis::pointcloud::ask_first(can_ask, cloud.spacing, count) else { return false };
+    let Some(target) = bridge::target() else { return false };
+    let (s, o) = (site.clone(), opt.clone());
+    let coarser: ui::Fallback = Box::new(move || {
+        // On the workbench thread: import on a worker for the same drawing.
+        std::thread::spawn(move || {
+            bridge::with_command_context(target, Some(s.clone()), None, || {
+                report_ahn("GIS_POINT_CLOUD", hoogte::point_cloud(&s, &o, &|_| {}));
+            });
+        });
+    });
+    ui::ask(ui::UiMsg::AskPointCloud { site: site.clone(), cloud: cloud.clone(), plan }, coarser).is_ok()
+}
+
+/// The outcome of an AHN command on the command line (and to a waiting script).
+pub(crate) fn report_ahn(verb: &str, result: Result<String, bridge::ImportError>) {
+    match result.map_err(String::from) {
+        Ok(m) => bridge::info(&m),
+        Err(e) => bridge::error(&format!("{verb}: {e}")),
+    }
 }
 
 /// `GIS_QUANTITIES_TABLE`: pick the top-left corner of the bill of
@@ -776,6 +811,27 @@ fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     });
 }
 
+/// Exported elements in a profile frame without a profile mark, for the
+/// export's message: by CAD handle, for the user to check.
+fn unmarked_in_frames(handles: &[String]) -> String {
+    if handles.is_empty() {
+        return String::new();
+    }
+    let list = handles.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
+    let more = if handles.len() > 10 { format!(" {} {}", lang::tr("en", "and"), handles.len() - 10) } else { String::new() };
+    format!(
+        " {} {list}{more}. {}",
+        lang::tr(
+            "Meegeëxporteerd maar in een profielkader zonder profielmerk:",
+            "Exported, but in a profile frame without a profile mark:"
+        ),
+        lang::tr(
+            "Is dit profielgrafiek uit een oudere tekening, maak dat profiel dan opnieuw; dan blijft het buiten de export.",
+            "If this is profile graphics from an older drawing, make that profile again; then it stays out of the export."
+        )
+    )
+}
+
 /// `GIS_EXPORT [<pad.gpkg|pad.geojson>] [LAGEN=<tekst>] [SELECTIE] [ALLES]`
 /// (and `GIS_EXPORT_GPKG`, `GIS_EXPORT_GEOJSON` from the menu): the drawing's
 /// elements with their object data as geodata, beside the drawing by default.
@@ -797,7 +853,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             if selection {
                 opt.selection = Some(bridge::selection()?.into_iter().collect());
             }
-            let feats = geoexport::features(&doc, &site, t.unit_factor, &opt);
+            let (feats, unmarked) = geoexport::features_reporting(&doc, &site, t.unit_factor, &opt);
             if feats.is_empty() {
                 return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").into());
             }
@@ -819,7 +875,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
                 lang::tr("lijnen", "lines"),
                 lang::tr("vlakken", "areas"),
                 if geojson { "WGS 84".to_string() } else { site.crs.clone() }
-            ))
+            ) + &unmarked_in_frames(&unmarked))
         };
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|p| Err(panic_text(p.as_ref()))) {
             Ok(m) => bridge::info(&m),
@@ -1012,7 +1068,7 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
                 if !arg.is_empty() {
                     info.subject = arg.clone();
                 }
-                tekenblad::draw(&site, &opt, &info, tekenblad::legend_pens().as_ref())
+                tekenblad::draw(&site, &opt, &info, tekenblad::legend_source().as_ref())
             }
         };
         match result {
