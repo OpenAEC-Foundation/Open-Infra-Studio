@@ -328,14 +328,20 @@ fn kind_name(e: &EntityType) -> &'static str {
 }
 
 /// The elements of the model space as features in the project CRS (x, y)
-/// with heights in metres.
+/// with heights in metres. A hatch is the rings of its boundary paths, an
+/// elliptic edge its centre: what the NLCS++ delivery has always delivered.
 pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Vec<GeoFeature> {
-    features_reporting(doc, site, unit_factor, opt).0
+    convert(doc, site, unit_factor, opt, false).0
 }
 
-/// [`features`], and the hatches with elliptic edges left out because their
-/// outline cannot be checked: CAD handle and why.
+/// [`features`] for the GIS export: a hatch with elliptic edges is its
+/// outline along the ellipses, or left out when that outline cannot be
+/// checked, with its CAD handle and why.
 pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> (Vec<GeoFeature>, Vec<(String, &'static str)>) {
+    convert(doc, site, unit_factor, opt, true)
+}
+
+fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elliptic: bool) -> (Vec<GeoFeature>, Vec<(String, &'static str)>) {
     let f = unit_factor.max(1e-9);
     let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
     let mut out = Vec::new();
@@ -356,7 +362,7 @@ pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt:
             continue;
         }
         let g = match e {
-            EntityType::Hatch(h) if has_elliptic_edge(h) => match elliptic_hatch(h) {
+            EntityType::Hatch(h) if elliptic && has_elliptic_edge(h) => match elliptic_hatch(h) {
                 Ok(ring) => Some(Geom::Polygon(vec![ring])),
                 Err(why) => {
                     left_out.push((format!("{:X}", c.handle.value()), why));
