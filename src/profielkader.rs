@@ -1,50 +1,54 @@
-//! Length profiles and cross sections are views, not objects in the world.
-//! Their ground traces, axes, shafts and design lines sit on the layers of
-//! the real objects, so the map export, the quantities and IFC leave them
-//! out: an element whose object data says it is profile graphics
-//! (`rol=profiel`, a design or sewer profile), or one wholly inside a view frame (AL-PROFIELBALK). In
-//! drawings made before that mark, PVI marks and their labels stand just
-//! above a length profile's frame without object data: those count too.
+//! Length profiles, cross sections and sewer profiles are views, not
+//! objects in the world. Their ground traces, axes, shafts and design lines
+//! sit on the layers of the real objects, so the map export, the quantities
+//! and IFC leave them out. An element belongs to a view by evidence:
+//! - its object data says so: `rol=profiel`, or the design or sewer profile
+//!   it belongs to;
+//! - a length profile or cross sections recorded it as theirs (the
+//!   dependency graph, `civiel::graaf`);
+//! - a design profile drawn before that mark put it there: a PVI mark or
+//!   label (`as_profiel::legacy_design_marks`);
+//! - it lies wholly inside a view frame (AL-PROFIELBALK).
 
-use ocs_plugin_api::host::codec::EntityType;
+use std::collections::HashSet;
+
+use ocs_plugin_api::host::codec::{EntityType, Handle};
 
 use crate::nlcs;
 
 /// Bounds `[x0, y0, x1, y1]`.
 pub type Bounds = [f64; 4];
 
-/// The view frames of a drawing.
+/// The views of a drawing.
 pub struct Views {
     frames: Vec<Bounds>,
+    /// Elements recorded or recognised as drawn in a view.
+    owned: HashSet<Handle>,
 }
 
 impl Views {
-    /// The frames among `entities`, measured by `bounds` (in the caller's
-    /// coordinates). A frame is a closed polyline on AL-PROFIELBALK, or one
-    /// that returns to its start.
+    /// The views among `entities`, frames measured by `bounds` (in the
+    /// caller's coordinates). A frame is a closed polyline on
+    /// AL-PROFIELBALK, or one that returns to its start. In a command, what
+    /// the drawing's dependency graph records counts too.
     pub fn new<'a>(entities: impl Iterator<Item = &'a EntityType>, bounds: impl Fn(&EntityType) -> Option<Bounds>) -> Views {
-        let frames = entities
+        let all: Vec<&EntityType> = entities.collect();
+        let frames = all
+            .iter()
             .filter(|e| matches!(e, EntityType::LwPolyline(l) if l.is_closed || is_ring(l)))
             .filter(|e| nlcs::parse_layer(&e.common().layer).is_ok_and(|ln| ln.group == "AL" && ln.object == "PROFIELBALK"))
-            .filter_map(bounds)
+            .filter_map(|e| bounds(e))
             .collect();
-        Views { frames }
+        let mut owned = crate::civiel::as_profiel::legacy_design_marks(&all);
+        owned.extend(crate::civiel::graaf::read().iter().flat_map(|p| &p.gemaakt).filter_map(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from));
+        Views { frames, owned }
     }
 
     /// Whether element `e`, with bounds `b`, belongs to a view.
     pub fn holds(&self, e: &EntityType, b: Option<&Bounds>) -> bool {
-        if is_profile_graphics(e) {
-            return true;
-        }
-        let Some(b) = b else { return false };
-        let bare = e.common().extended_data.get_record(crate::bridge::XDATA_APP).is_none();
-        self.frames.iter().any(|r| {
-            let across = b[0] >= r[0] - 1e-6 && b[2] <= r[2] + 1e-6;
-            let inside = b[1] >= r[1] - 1e-6 && b[3] <= r[3] + 1e-6;
-            // Above the frame by at most a quarter of its height.
-            let above = b[1] >= r[1] && b[3] <= r[3] + (r[3] - r[1]) * 0.25;
-            across && (inside || (bare && above))
-        })
+        is_profile_graphics(e)
+            || self.owned.contains(&e.common().handle)
+            || b.is_some_and(|b| self.frames.iter().any(|r| b[0] >= r[0] - 1e-6 && b[1] >= r[1] - 1e-6 && b[2] <= r[2] + 1e-6 && b[3] <= r[3] + 1e-6))
     }
 }
 

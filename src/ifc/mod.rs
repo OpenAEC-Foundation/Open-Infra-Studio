@@ -1928,7 +1928,9 @@ pub mod tests {
         d.extend(spirals.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         add(on(EntityType::LwPolyline(poly), &nl("AM", "AS_SPOOR_TREIN", Element::G, Status::N), &d));
         // The length profile: a frame with the design profile and the ground inside.
-        add(on(lw(&[[900.0, 990.0], [1200.0, 990.0], [1200.0, 1050.0], [900.0, 1050.0]], true, 0.0), &nl("AL", "PROFIELBALK", Element::G, Status::N), &[("lengteprofiel", "Lengteprofiel A1")]));
+        // Its scale as CIV_LONG_PROFILE records it: station 0 at x 910, NAP -40 m at y 1000.
+        let frame_data = [("lengteprofiel", "Lengteprofiel A1"), ("as", "A1"), ("x_nul", "910"), ("y_basis", "1000"), ("basis", "-40"), ("overhoging", "1"), ("eenheid", "1"), ("beginstation", "0"), ("lengte_m", "290")];
+        add(on(lw(&[[900.0, 990.0], [1200.0, 990.0], [1200.0, 1050.0], [900.0, 1050.0]], true, 0.0), &nl("AL", "PROFIELBALK", Element::G, Status::N), &frame_data));
         add(on(
             lw(&[[910.0, 1000.0], [1010.0, 1020.0], [1090.0, 1010.0]], false, 0.0),
             &nl("GW", "HOOGTE_AFWERKHOOGTE", Element::G, Status::N),
@@ -1938,7 +1940,8 @@ pub mod tests {
         // A cross-section view: its frame returns to its start, open; the axis line inside.
         add(on(lw(&[[1300.0, 990.0], [1360.0, 990.0], [1360.0, 1020.0], [1300.0, 1020.0], [1300.0, 990.0]], false, 0.0), &nl("AL", "PROFIELBALK", Element::G, Status::N), &[]));
         add(on(lw(&[[1330.0, 995.0], [1330.0, 1018.0]], false, 0.0), &nl("AM", "AS", Element::G, Status::N), &[]));
-        // A PVI tick just above the length profile's frame (the design lies higher than the ground).
+        // A PVI tick just above the length profile's frame (the design lies higher than the ground),
+        // as CIV_DESIGN_PROFILE drew it before it marked its graphics: at the PVI 100:12.
         add(on(lw(&[[1010.0, 1052.0], [1010.0, 1056.0]], false, 0.0), &nl("AM", "AS", Element::G, Status::N), &[]));
         // The corridor's axis as a 3D feature line: part of the road, not a second alignment.
         add(on(line3(&[[0.0, 0.0, 10.0], [100.0, 0.0, 12.0]]), &nl("AM", "AS", Element::G, Status::N), &[("corridor", "Corridor A1"), ("as", "A1")]));

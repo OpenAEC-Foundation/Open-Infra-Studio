@@ -1118,7 +1118,9 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let ground_l = ctx.layer("GW", "MAAIVELD", Element::G)?;
     let tp = ctx.layer("AM", "TANGENTPUNT", Element::G)?;
     let mut out = Out::default();
-    let pl = |pts: Vec<XY>, closed: bool, spec: &LayerSpec| crate::emit::polylines(&[(pts, closed)], &spec.name, k, None);
+    // Drawn in the profile, not in plan (`profielkader`).
+    let tag = record(&[("rol", "profiel".into())]);
+    let pl = |pts: Vec<XY>, closed: bool, spec: &LayerSpec| crate::emit::polylines(&[(pts, closed)], &spec.name, k, Some(&tag));
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(top));
     let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
     let title = format!("Lengteprofiel {name}");
@@ -1412,7 +1414,9 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
     let axis_l = ctx.layer("AM", "AS", Element::G)?;
     let sec = ctx.layer("AL", "VERWIJZING_DOORSNEDE", Element::G)?;
     let sec_t = ctx.layer("AL", "VERWIJZING_DOORSNEDE", Element::T)?;
-    let pl = |pts: Vec<XY>, spec: &LayerSpec| crate::emit::polylines(&[(pts, false)], &spec.name, k, None);
+    // Drawn in the section, not in plan (`profielkader`).
+    let tag = record(&[("rol", "profiel".into())]);
+    let pl = |pts: Vec<XY>, spec: &LayerSpec| crate::emit::polylines(&[(pts, false)], &spec.name, k, Some(&tag));
     let per_row = opt.per_row.max(1);
     // Without a place: a column right of the project, beside earlier ones.
     let at = at.unwrap_or_else(|| {
@@ -1608,6 +1612,65 @@ fn data_f64(e: &EntityType, key: &str) -> Option<f64> {
     super::data_value(e, key).and_then(|v| v.parse().ok())
 }
 
+/// The marks of design profiles drawn before they carried `rol=profiel`
+/// (`profielkader`): the line up from each PVI, its station label and the
+/// grade labels, without object data, where the design line's PVIs and its
+/// length profile's frame put them.
+pub fn legacy_design_marks(entities: &[&EntityType]) -> HashSet<Handle> {
+    let near = |a: XY, b: XY| (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4;
+    let bare: Vec<&EntityType> = entities.iter().copied().filter(|e| e.common().extended_data.get_record(crate::bridge::XDATA_APP).is_none()).collect();
+    let mut found = HashSet::new();
+    for line in entities.iter().filter(|e| super::data_value(e, "ontwerpprofiel").is_some()) {
+        let Some(pvi) = super::data_value(line, "pvi") else { continue };
+        let pts: Vec<(f64, f64)> = pvi.split(';').filter_map(|p| p.split_once(':')).filter_map(|(s, z)| Some((s.parse().ok()?, z.parse().ok()?))).collect();
+        if pts.len() < 2 {
+            continue;
+        }
+        let pvis = fit_curves(&pts, data_f64(line, "boog_m").unwrap_or(0.0));
+        let axis = super::data_value(line, "as");
+        for frame in entities.iter().filter(|e| super::data_value(e, "lengteprofiel").is_some() && super::data_value(e, "as") == axis) {
+            let get = |k: &str| data_f64(frame, k);
+            let (Some(x_nul), Some(y_basis), Some(basis), Some(v), Some(f)) = (get("x_nul"), get("y_basis"), get("basis"), get("overhoging"), get("eenheid")) else { continue };
+            let to = |s: f64, z: f64| -> XY { [x_nul + s * f, y_basis + (z - basis) * v * f] };
+            // The ticks give the scale of the labels: 6 mm on paper.
+            let mut k = None;
+            for p in &pvis {
+                let at = to(p.s, p.z);
+                for e in &bare {
+                    if let EntityType::LwPolyline(l) = e {
+                        if let [a, b] = l.vertices.as_slice() {
+                            let (a, b) = ([a.location.x, a.location.y], [b.location.x, b.location.y]);
+                            if near(a, at) && (b[0] - a[0]).abs() < 1e-4 && b[1] > a[1] {
+                                found.insert(e.common().handle);
+                                k = Some((b[1] - a[1]) / 6.0);
+                            }
+                        }
+                    }
+                }
+            }
+            let Some(k) = k else { continue };
+            let mut labels: Vec<XY> = pvis.iter().map(|p| {
+                let at = to(p.s, p.z);
+                [at[0] - k, at[1] + 7.0 * k]
+            }).collect();
+            for w in pvis.windows(2) {
+                let mid = (w[0].s + w[0].l / 2.0 + w[1].s - w[1].l / 2.0) / 2.0;
+                let ang = (grade(&w[0], &w[1]) * v).atan();
+                let p = to(mid, design_z(&pvis, mid));
+                labels.push([p[0] - ang.sin() * 2.5 * k, p[1] + ang.cos() * 2.5 * k]);
+            }
+            for e in &bare {
+                if let EntityType::Text(t) = e {
+                    if labels.iter().any(|q| near(*q, [t.insertion_point.x, t.insertion_point.y])) {
+                        found.insert(e.common().handle);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
 /// `CIV_DESIGN_PROFILE`: the selected polyline, drawn in a length profile,
 /// becomes the design profile: its vertices are the PVIs, with parabolic
 /// curves between the grades.
@@ -1694,7 +1757,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
     let data = record(&[("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone()), ("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
     // Grades and PVI marks are graphics of the profile, not objects in plan.
-    let tag = record(&[("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("rol", "profiel".into())]);
+    let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
     out.put(&spec, crate::emit::polylines(&[(curve, false)], &spec.name, k, Some(&data)));
     // Grades along the straights.
