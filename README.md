@@ -311,7 +311,7 @@ The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets
 - **Drawing sheet:**
   - The sheet format is chosen automatically (A3–A0 landscape).
   - The title block lists the data sources of the imports.
-  - The legend shows the NLCS layers used, grouped by main group. Its samples sit on the legend layer, so the sheet's own layers hold the whole sheet, and show the pen each layer has in the drawing (in a drawing too large to read whole: the NLCS pen, with a note).
+  - The legend shows the NLCS and NLCS++ layers that have elements in the map area, read from the drawing (also layers drawn before Open CAD Studio was restarted), one row per layer, grouped by main group. Two layers of one object are told apart by status, discipline or element, as in "Gras (B)" and "Gras (N)". An element counts when its geometry reaches into the map area (a symbol: what its block draws there); legend samples of older sheets, and elements of paper space or of block definitions, do not count (in a drawing too large to read whole, a symbol counts by its insertion point, and an element of paper space or a block definition is not told apart). A label too long for the column is shortened, but keeps its status, as in "Kantopsluiting trottoirban… (B)". The legend's samples sit on the legend layer, so the sheet's own layers hold the whole sheet, and show the pen each layer has in the drawing (in a drawing too large to read whole: the NLCS pen, with a note). A long legend closes up its rows; what still does not fit is counted on its last line and in the command result. If the drawing cannot be read, the legend shows the layers drawn in this session, and the command says so.
   - Sheet texts follow the NLCS text classes (T1.8, T2.5, …).
 
 ## AHN heights, profiles and point clouds
@@ -328,6 +328,7 @@ The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets
   - The cloud is coloured by class (ground, buildings, water, structures, other), by height or by RGB.
   - It is saved as `.rcs` next to the drawing and attached with POINTCLOUDATTACH.
   - Example: 300 × 250 m at 0.25 m spacing is about 1.4 million points and a 29 MB file.
+  - Above 8 million points at the chosen spacing, the import first asks in a popup: the whole area at a coarser spacing that fits (the default), all points at the chosen spacing (which can use a lot of memory), or cancel. The ribbon command counts first and asks in the GIS window too; when that window cannot open, it imports the coarser cloud. A script (`ID=`) is not asked: it gets the coarser cloud, and the reply says so. A WMS image above 64 million pixels (or a source image of that size, when it is reprojected) asks the same way, with the finest whole-centimetre resolution that fits as the default.
 - **Punt info** also reports the AHN ground and surface height of the picked point.
 - **Point clouds in the civil tools:** a TIN, length profiles and cross sections, a ground filter and 3D meshes from AHN or E57/PLY/PTS/XYZ/LAS files: see [docs/civiel-puntenwolk.md](docs/civiel-puntenwolk.md).
 
@@ -423,7 +424,7 @@ Beside the drawing, unless the command is given a path.
 | **Quantities** | CSV: `hoeveelheden.csv`, or a table in the drawing. Double-drawn elements (the same shape on the same layer to the millimetre, either direction, with the same object data) count once and are listed; the window can select the copies. | `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE` |
 | **NLCS check** | Markdown report: `nlcs-controle.md` | `GIS_NLCS_REPORT` |
 | **NLCS++ delivery** | V12.1 XML `nlcspp.xml` and the check `nlcspp-controle.md` | `GIS_NLCSPP_EXPORT`, `GIS_NLCSPP_CHECK` |
-| **Geodata** | GeoPackage (project CRS; points, lines, areas) or GeoJSON (WGS 84), every element with its layer, NLCS meaning and object data: `export.gpkg` | `GIS_EXPORT`, Output → Export |
+| **Geodata** | GeoPackage (project CRS; points, lines, areas) or GeoJSON (WGS 84), every element with its layer, NLCS meaning and object data: `export.gpkg`. What a length profile, cross section, design profile or sewer profile draws is a view, not an object in the world: they mark it in its object data (`rol=profiel`), and it stays out, as it does from the quantities. Profile graphics of a drawing made before that mark are exported as before; the message names, by handle, what lies in a profile frame (`AL-PROFIELBALK`) without the mark, so the profile can be made again. | `GIS_EXPORT`, Output → Export |
 | **Sewer for hydraulic models** | GWSW-HydX: the ten CSV files in `<sewer>_hydx/` | `CIV_SEWER_EXPORT FORMAAT=HYDX` |
 | **BGT mutation** | IMGeo-GML 2.1.1 (`bgt-mutatie.gml`) with a Markdown report (`bgt-mutatie.md`) | `GIS_BGT_MUTATION` |
 | **DWG with GEODATA** | The drawing itself carries the project location as its GEODATA object (CRS, base point, north) from the moment the location is set, so a plain save opens georeferenced in AutoCAD, Civil 3D and BricsCAD. This command also writes a copy (`<drawing>_geodata.dwg`, or `.dxf`) with that object, as GEOGRAPHICLOCATION writes it, for a drawing you do not want to change. Checked with ezdxf. | `GIS_GEODATA [<path.dwg\|path.dxf>]`, Output → Export |
@@ -572,7 +573,9 @@ The test set ([`tests/`](tests/README.md)) covers 16 locations: Dutch cities, a 
 
 It also lists the host issues still open in Open CAD Studio.
 
-`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.48 release tag. For a newer Open CAD Studio, move the `rev` to that release's tag; `scripts/check_host_api.py` checks this against the latest release.
+`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.48 release tag. `scripts/check_host_api.py` checks this against the latest release.
+
+A new Open CAD Studio release needs no one to notice it. Every hour the `host-pin` workflow looks for one and opens a pull request, made with `scripts/pin_host.py`. That pull request moves the pin, `Cargo.lock`, `api_version` and the wire-schema hash, sets the next version and adds release notes. If the plugins fail to build or test against the new host, it opens as a draft that shows the failure. The build runs in a job without write access or secrets and hands over only the allow-listed files it may change; a second job checks them on a fresh checkout and opens the pull request. When a new version reaches `main` (from this pull request or a release pull request), `release-tag.yml` tags it, and that tag starts the release as a tag pushed by hand does. Both workflows use the repository secret `HOST_PIN_TOKEN`, because a pull request or tag made with `GITHUB_TOKEN` starts no workflows. Without it, `host-pin` pushes the branch and opens an issue instead of the pull request, and `release-tag` fails with a message instead of tagging.
 
 For development against a local Open CAD Studio checkout, add a `.cargo/config.toml` (not committed):
 

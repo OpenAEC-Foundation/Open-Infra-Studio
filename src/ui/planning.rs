@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, RichText};
 
+use super::browse::Browse;
 use super::jobs::{poll, Job};
 use crate::bridge;
 use crate::gis::{
@@ -16,6 +17,7 @@ use crate::lang::tr;
 pub struct PlanningPage {
     key: String,
     path: String,
+    browse: Browse,
     plans: Vec<Plan>,
     selected: Option<String>,
     data: Option<Data>,
@@ -31,6 +33,7 @@ impl Default for PlanningPage {
         Self {
             key: std::env::var("OPENINFRA_RP_API_KEY").unwrap_or_default(),
             path: String::new(),
+            browse: Browse::default(),
             plans: Vec::new(),
             selected: None,
             data: None,
@@ -256,11 +259,14 @@ impl PlanningPage {
                 "Import a downloaded plan file without an API key.",
             ));
             ui.add_enabled_ui(!busy, |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.path)
-                        .hint_text(tr("Volledig pad naar .gml", "Full path to .gml"))
-                        .desired_width(ui.available_width()),
-                );
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.path)
+                            .hint_text(tr("Volledig pad naar .gml", "Full path to .gml"))
+                            .desired_width(ui.available_width() - 90.0),
+                    );
+                    self.browse.button(ui, &mut self.path, tr("IMRO-GML-bestand openen", "Open an IMRO GML file"), "IMRO GML", &["gml", "xml"]);
+                });
                 if ui
                     .add_enabled(
                         site.is_some() && target.is_some() && !self.path.trim().is_empty(),

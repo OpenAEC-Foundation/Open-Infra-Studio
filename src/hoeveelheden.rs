@@ -328,7 +328,8 @@ fn hatch_area(h: &Hatch) -> f64 {
     (outer - inner).max(0.0)
 }
 
-/// Quantities of the model space, or only of `selection`.
+/// Quantities of the model space, or only of `selection`. What profiles and
+/// cross sections mark as drawn in them (`profielkader`) is left out.
 pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<Handle>>) -> Quantities {
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
     let mut q = Quantities { from_selection: selection.is_some(), ..Default::default() };
@@ -343,6 +344,9 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         }
         let c = e.common();
         if selection.is_some_and(|s| !s.contains(&c.handle)) {
+            continue;
+        }
+        if crate::profielkader::is_profile_graphics(e) {
             continue;
         }
         let infra = crate::library::infra::host::data(e);
