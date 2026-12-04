@@ -807,6 +807,20 @@ fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     });
 }
 
+/// The hatches an export left out, for its message: by CAD handle, with why.
+fn hatches_left_out(left_out: &[(String, &str)]) -> String {
+    if left_out.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = left_out.iter().take(10).map(|(h, why)| format!("{h} ({why})")).collect();
+    let more = if left_out.len() > 10 { format!(" {} {}", lang::tr("en", "and"), left_out.len() - 10) } else { String::new() };
+    format!(
+        " {} {}{more}.",
+        lang::tr("Niet geëxporteerd, arcering met ellipsranden die niet na te gaan is:", "Not exported, hatch with elliptic edges that cannot be checked:"),
+        list.join(", ")
+    )
+}
+
 /// Exported elements in a profile frame without a profile mark, for the
 /// export's message: by CAD handle, for the user to check.
 fn unmarked_in_frames(handles: &[String]) -> String {
@@ -849,9 +863,9 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             if selection {
                 opt.selection = Some(bridge::selection()?.into_iter().collect());
             }
-            let (feats, unmarked) = geoexport::features_reporting(&doc, &site, t.unit_factor, &opt);
+            let geoexport::Report { features: feats, hatches_left_out: left_out, unmarked_in_frames: unmarked } = geoexport::features_reporting(&doc, &site, t.unit_factor, &opt);
             if feats.is_empty() {
-                return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").into());
+                return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").to_string() + &hatches_left_out(&left_out));
             }
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             if geojson {
@@ -871,7 +885,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
                 lang::tr("lijnen", "lines"),
                 lang::tr("vlakken", "areas"),
                 if geojson { "WGS 84".to_string() } else { site.crs.clone() }
-            ) + &unmarked_in_frames(&unmarked))
+            ) + &hatches_left_out(&left_out) + &unmarked_in_frames(&unmarked))
         };
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|p| Err(panic_text(p.as_ref()))) {
             Ok(m) => bridge::info(&m),
