@@ -32,6 +32,7 @@ use serde_json::json;
 use crate::gis::crs::{self, Transformer};
 use crate::gis::site::Site;
 use crate::lang::tr;
+use crate::profielkader::{self, Bounds, Frames};
 
 pub type P3 = [f64; 3];
 
@@ -41,6 +42,20 @@ pub enum Geom {
     Line(Vec<P3>),
     /// Outer ring first, then islands; rings closed (first = last).
     Polygon(Vec<Vec<P3>>),
+}
+
+impl Geom {
+    /// Its bounds in plan.
+    pub fn bounds(&self) -> Bounds {
+        let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        let mut add = |p: &P3| b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+        match self {
+            Geom::Point(p) => add(p),
+            Geom::Line(v) => v.iter().for_each(&mut add),
+            Geom::Polygon(r) => r.iter().flatten().for_each(&mut add),
+        }
+        b
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -600,9 +615,18 @@ fn kind_name(e: &EntityType) -> &'static str {
 /// The elements of the model space as features in the project CRS (x, y)
 /// with heights in metres.
 pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Vec<GeoFeature> {
+    features_reporting(doc, site, unit_factor, opt).0
+}
+
+/// [`features`], and the handles of exported elements that lie in a profile
+/// frame without a profile mark: profile graphics of an older drawing, or
+/// not (`profielkader`).
+pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> (Vec<GeoFeature>, Vec<String>) {
     let f = unit_factor.max(1e-9);
     let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
+    let frames = Frames::new(doc.model_space_entities(), |e| geometry(e).map(|g| g.bounds()));
     let mut out = Vec::new();
+    let mut unmarked = Vec::new();
     for e in doc.model_space_entities() {
         let c = e.common();
         if opt.selection.as_ref().is_some_and(|s| !s.contains(&c.handle)) {
@@ -618,7 +642,14 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
         if !opt.annotation && sheet {
             continue;
         }
+        // What a profile or cross section plots is no object in the world.
+        if !opt.annotation && profielkader::is_profile_graphics(e) {
+            continue;
+        }
         let Some(g) = geometry(e) else { continue };
+        if !opt.annotation && frames.unmarked_in_frame(e, &g.bounds()) {
+            unmarked.push(format!("{:X}", c.handle.value()));
+        }
         let to = |p: P3| -> P3 {
             let q = site.from_drawing([p[0], p[1]], f);
             [q[0], q[1], p[2] / f]
@@ -680,7 +711,7 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
         }
         out.push(GeoFeature { geom, props });
     }
-    out
+    (out, unmarked)
 }
 
 /// GeoJSON (RFC 7946: WGS 84 longitude and latitude). Project heights have
