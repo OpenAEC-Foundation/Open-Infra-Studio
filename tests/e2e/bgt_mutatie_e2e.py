@@ -15,8 +15,9 @@ Then GIS_BGT_MUTATION must give 2 new (one plan topography), 1 changed and
 with --xsd the GML must be valid against IMGeo 2.1.1 (needs lxml; the
 CityGML and GML schemas are fetched once into target/e2e/mutatie/xsd).
 
-    cargo build --release -p open-infra && cargo build --release -p open-infra-civiel
     python3 tests/e2e/bgt_mutatie_e2e.py [--ocs <AppImage>] [--xsd]
+
+The plugins are built and installed by scripts/install.sh.
 """
 
 import argparse
@@ -39,17 +40,9 @@ IMGEO_XSD = "https://schemas.geonovum.nl/imgeo/2.1/imgeo-2.1.1.xsd"
 
 
 def install(cfg):
+    """Both plugins into the config folder `cfg`, built and stamped by scripts/install.sh."""
     shutil.rmtree(cfg, ignore_errors=True)
-    rustc = subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout.strip()
-    lock = (ROOT / "Cargo.lock").read_text()
-    # The host's opencadcodec (git); pointcloud-core brings a crates.io acadrust too.
-    acad = next(b.split('source = "', 1)[1].split('"', 1)[0] for b in lock.split("[[package]]") if 'name = "acadrust"' in b and "opencadcodec" in b)
-    for pid, lib, toml in (("openaec.open-infra", "libopen_infra.so", ROOT / "plugin.toml"),
-                           ("openaec.open-infra-civiel", "libopen_infra_civiel.so", ROOT / "civiel" / "plugin.toml")):
-        d = cfg / "OpenCADStudio" / "plugins" / pid
-        d.mkdir(parents=True)
-        shutil.copy2(ROOT / "target" / "release" / lib, d / lib)
-        (d / "plugin.toml").write_text(toml.read_text().replace("__RUSTC_VERSION__", rustc).replace("__ACADRUST_SOURCE__", acad))
+    subprocess.run(["bash", str(ROOT / "scripts" / "install.sh")], check=True, env=dict(os.environ, XDG_CONFIG_HOME=str(cfg)), cwd=ROOT)
 
 
 def object_data(e):
