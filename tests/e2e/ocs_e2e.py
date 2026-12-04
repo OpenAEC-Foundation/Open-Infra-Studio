@@ -417,7 +417,7 @@ def default_ocs():
     installer, else one on the PATH."""
     import glob
     import re
-    release = re.search(r"Open CAD Studio (v[\d.]+) release tag", (REPO / "Cargo.toml").read_text())[1]
+    release = re.search(r"Open CAD Studio (v[\d.]+) release tag", (REPO / "Cargo.toml").read_text(encoding="utf-8"))[1]
     found = sorted(glob.glob(str(Path.home() / f".local/share/openaec-installer/apps/open-cad-studio/OpenCADStudio-{release}-*.AppImage")))
     if found:
         return found[-1]
