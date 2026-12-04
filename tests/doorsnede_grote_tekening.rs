@@ -214,3 +214,29 @@ fn large_drawing_check_refuses_without_query_support() {
     let err = check(Arc::new(blind), 61_607).unwrap_err();
     assert!(err.contains(open_infra::lang::tr("gesneden objecten", "cut objects")), "{err}");
 }
+
+#[test]
+fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
+    // CIV_CROSS_SECTIONS draws each section's axis on AM-AS and its ground
+    // trace on GW-MAAIVELD, inside the section frames beside the project.
+    let d = Arc::new(drawing(true));
+    run(d.clone(), 61_608).unwrap();
+    let mut doc = ocs_plugin_api::host::codec::CadDocument::new();
+    for e in d.entities.iter().chain(d.added.lock().unwrap().iter()) {
+        let _ = doc.add_entity(e.clone());
+    }
+    let mut site = open_infra::gis::site::Site::default();
+    site.crs = "EPSG:28992".into();
+    site.set_origin(155000.0, 463000.0);
+    site.absolute = false;
+    site.width = 300.0;
+    site.height = 120.0;
+    let feats = open_infra::geoexport::features(&doc, &site, 1.0, &Default::default());
+    let on = |object: &str| feats.iter().filter(|f| f.props["laag"].contains(object)).count();
+    assert_eq!(on("AM-AS"), 1, "only the axis in plan is a map feature");
+    assert_eq!(on("MAAIVELD"), 0, "a plotted ground trace is no map feature");
+    let q = open_infra::hoeveelheden::compute(&doc, 1.0, None, Some(&site));
+    let length = |object: &str| q.rows.iter().filter(|r| r.layer.contains(object)).map(|r| r.length).sum::<f64>();
+    assert!((length("AM-AS") - 100.0).abs() < 1e-6, "axis length {}", length("AM-AS"));
+    assert_eq!(length("MAAIVELD"), 0.0);
+}

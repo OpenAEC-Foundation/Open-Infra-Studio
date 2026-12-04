@@ -324,11 +324,15 @@ fn hatch_area(h: &Hatch) -> f64 {
     (outer - inner).max(0.0)
 }
 
-/// Quantities of the model space, or only of `selection`.
-pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<Handle>>) -> Quantities {
+/// Quantities of the model space, or only of `selection`. What profiles and
+/// cross sections plot (`profielkader`) is left out; `site` gives the
+/// project area they lie beside.
+pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<Handle>>, site: Option<&crate::gis::site::Site>) -> Quantities {
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
     let mut q = Quantities { from_selection: selection.is_some(), ..Default::default() };
     let f = unit_factor.max(1e-9);
+    let bounds = |e: &EntityType| crate::geoexport::geometry(e).map(|g| g.bounds());
+    let views = crate::profielkader::Views::new(doc.model_space_entities(), bounds, site.map(|s| s.drawing_rect(f)));
     // Shapes seen per layer, to tell double-drawn copies. The object data
     // counts too: a copy carries the same, while two cables of a KLIC delivery
     // in one trench share the route but not their identifiers.
@@ -339,6 +343,9 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         }
         let c = e.common();
         if selection.is_some_and(|s| !s.contains(&c.handle)) {
+            continue;
+        }
+        if bounds(e).is_some_and(|b| views.holds(&b, false)) {
             continue;
         }
         let infra = crate::library::infra::host::data(e);
@@ -551,7 +558,7 @@ mod tests {
             let _ = doc.add_entity(e);
         }
         // A mm drawing: 10 000 units = 10 m.
-        let q = compute(&doc, 1000.0, None);
+        let q = compute(&doc, 1000.0, None, None);
         assert_eq!(q.rows.len(), 2);
         let asfalt = &q.rows[0];
         assert_eq!((asfalt.status.as_str(), asfalt.group.as_str(), asfalt.count), ("N", "VH", 2));
@@ -604,7 +611,7 @@ mod tests {
             cable.common_mut().extended_data.add_record(crate::bridge::object_data([("id", id.to_string())]));
             let _ = doc.add_entity(cable);
         }
-        let q = compute(&doc, 1.0, None);
+        let q = compute(&doc, 1.0, None, None);
         let r = q.rows.iter().find(|r| r.layer == L).unwrap();
         assert_eq!((r.count, r.duplicates, q.duplicates.len()), (5, 4, 4), "{r:?}");
         assert!((r.length - (40.0 + 10.0 + 11.0 + 20.0)).abs() < 1e-6, "{}", r.length);

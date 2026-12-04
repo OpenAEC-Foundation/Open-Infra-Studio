@@ -20,6 +20,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::site::Site;
 use crate::lang::tr;
+use crate::profielkader::{Bounds, Views};
 
 pub type P3 = [f64; 3];
 
@@ -29,6 +30,20 @@ pub enum Geom {
     Line(Vec<P3>),
     /// Outer ring first, then islands; rings closed (first = last).
     Polygon(Vec<Vec<P3>>),
+}
+
+impl Geom {
+    /// Its bounds in plan.
+    pub fn bounds(&self) -> Bounds {
+        let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        let mut add = |p: &P3| b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+        match self {
+            Geom::Point(p) => add(p),
+            Geom::Line(v) => v.iter().for_each(&mut add),
+            Geom::Polygon(r) => r.iter().flatten().for_each(&mut add),
+        }
+        b
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -147,7 +162,7 @@ pub(crate) fn hatch_rings(h: &ocs_plugin_api::host::codec::entities::Hatch) -> V
 
 /// The geometry of one element in drawing units, or `None` for what has no
 /// place in geodata (dimensions, viewports, meshes, …).
-fn geometry(e: &EntityType) -> Option<Geom> {
+pub(crate) fn geometry(e: &EntityType) -> Option<Geom> {
     let line_or_area = |pts: Vec<P3>, closed: bool| -> Option<Geom> {
         if pts.len() < 2 {
             return None;
@@ -238,6 +253,7 @@ fn kind_name(e: &EntityType) -> &'static str {
 pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Vec<GeoFeature> {
     let f = unit_factor.max(1e-9);
     let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
+    let views = Views::new(doc.model_space_entities(), |e| geometry(e).map(|g| g.bounds()), Some(site.drawing_rect(f)));
     let mut out = Vec::new();
     for e in doc.model_space_entities() {
         let c = e.common();
@@ -255,6 +271,10 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
             continue;
         }
         let Some(g) = geometry(e) else { continue };
+        // What a profile or cross section plots is no object in the world.
+        if !opt.annotation && views.holds(&g.bounds(), false) {
+            continue;
+        }
         let to = |p: P3| -> P3 {
             let q = site.from_drawing([p[0], p[1]], f);
             [q[0], q[1], p[2] / f]
