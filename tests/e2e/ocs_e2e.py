@@ -412,10 +412,13 @@ def scenario_verhuizen(ocs, rap, van, naar):
 
 
 def default_ocs():
-    """The Open CAD Studio this plugin is built for (v2026.44): the AppImage of
-    the OpenAEC installer, else one on the PATH."""
+    """The Open CAD Studio this plugin is built for (the release Cargo.toml
+    pins, kept by scripts/pin_host.py): the AppImage of the OpenAEC
+    installer, else one on the PATH."""
     import glob
-    found = sorted(glob.glob(str(Path.home() / ".local/share/openaec-installer/apps/open-cad-studio/OpenCADStudio-v2026.44*.AppImage")))
+    import re
+    release = re.search(r"Open CAD Studio (v[\d.]+) release tag", (REPO / "Cargo.toml").read_text())[1]
+    found = sorted(glob.glob(str(Path.home() / f".local/share/openaec-installer/apps/open-cad-studio/OpenCADStudio-{release}-*.AppImage")))
     if found:
         return found[-1]
     import shutil
