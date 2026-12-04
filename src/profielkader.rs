@@ -1,7 +1,10 @@
-//! Length profiles and cross sections are views in their own frame
-//! (AL-PROFIELBALK), not objects in the world. Their ground traces, axes
-//! and design lines sit on the layers of the real objects, so whatever lies
-//! in a view stays out of the map export, the quantities and IFC.
+//! Length profiles and cross sections are views, not objects in the world.
+//! Their ground traces, axes, shafts and design lines sit on the layers of
+//! the real objects, so the map export, the quantities and IFC leave them
+//! out: an element whose object data says it is profile graphics
+//! (`rol=profiel`, a design or sewer profile), or one wholly inside a view frame (AL-PROFIELBALK). In
+//! drawings made before that mark, PVI marks and their labels stand just
+//! above a length profile's frame without object data: those count too.
 
 use ocs_plugin_api::host::codec::EntityType;
 
@@ -13,39 +16,46 @@ pub type Bounds = [f64; 4];
 /// The view frames of a drawing.
 pub struct Views {
     frames: Vec<Bounds>,
-    /// The project area, in the same coordinates as the frames.
-    project: Option<Bounds>,
 }
 
 impl Views {
     /// The frames among `entities`, measured by `bounds` (in the caller's
     /// coordinates). A frame is a closed polyline on AL-PROFIELBALK, or one
     /// that returns to its start.
-    pub fn new<'a>(entities: impl Iterator<Item = &'a EntityType>, bounds: impl Fn(&EntityType) -> Option<Bounds>, project: Option<Bounds>) -> Views {
+    pub fn new<'a>(entities: impl Iterator<Item = &'a EntityType>, bounds: impl Fn(&EntityType) -> Option<Bounds>) -> Views {
         let frames = entities
             .filter(|e| matches!(e, EntityType::LwPolyline(l) if l.is_closed || is_ring(l)))
             .filter(|e| nlcs::parse_layer(&e.common().layer).is_ok_and(|ln| ln.group == "AL" && ln.object == "PROFIELBALK"))
             .filter_map(bounds)
             .collect();
-        Views { frames, project }
+        Views { frames }
     }
 
-    /// Whether an element with bounds `b` belongs to a view: wholly inside a
-    /// frame, or (no mesh) wholly outside the project area and near a frame,
-    /// as a design line above the ground's height range or a PVI tick.
-    /// Views lie beside the project area and hold no meshes.
-    pub fn holds(&self, b: &Bounds, mesh: bool) -> bool {
-        let within = self.frames.iter().any(|r| b[0] >= r[0] - 1e-6 && b[1] >= r[1] - 1e-6 && b[2] <= r[2] + 1e-6 && b[3] <= r[3] + 1e-6);
-        let beside = |a: &Bounds| b[2] < a[0] || b[0] > a[2] || b[3] < a[1] || b[1] > a[3];
-        let near = || {
-            let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
-            self.frames.iter().any(|r| {
-                let (mx, my) = ((r[2] - r[0]) * 0.25, (r[3] - r[1]) * 0.25);
-                c[0] >= r[0] - mx && c[0] <= r[2] + mx && c[1] >= r[1] - my && c[1] <= r[3] + my
-            })
-        };
-        within || (!mesh && self.project.as_ref().is_some_and(beside) && near())
+    /// Whether element `e`, with bounds `b`, belongs to a view.
+    pub fn holds(&self, e: &EntityType, b: Option<&Bounds>) -> bool {
+        if is_profile_graphics(e) {
+            return true;
+        }
+        let Some(b) = b else { return false };
+        let bare = e.common().extended_data.get_record(crate::bridge::XDATA_APP).is_none();
+        self.frames.iter().any(|r| {
+            let across = b[0] >= r[0] - 1e-6 && b[2] <= r[2] + 1e-6;
+            let inside = b[1] >= r[1] - 1e-6 && b[3] <= r[3] + 1e-6;
+            // Above the frame by at most a quarter of its height.
+            let above = b[1] >= r[1] && b[3] <= r[3] + (r[3] - r[1]) * 0.25;
+            across && (inside || (bare && above))
+        })
     }
+}
+
+/// Object data that says the element is drawn in a profile, not in plan:
+/// `rol=profiel`, or the design profile or sewer profile it belongs to.
+pub fn is_profile_graphics(e: &EntityType) -> bool {
+    e.common().extended_data.get_record(crate::bridge::XDATA_APP).is_some_and(|r| {
+        r.values.iter().any(|v| {
+            matches!(v, ocs_plugin_api::host::XDataValue::String(s) if s == "rol=profiel" || s.starts_with("ontwerpprofiel=") || s.starts_with("rioolprofiel="))
+        })
+    })
 }
 
 fn is_ring(l: &ocs_plugin_api::host::codec::LwPolyline) -> bool {

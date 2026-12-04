@@ -3539,7 +3539,7 @@ impl App {
             if only_selection && sel.is_empty() {
                 return Err(tr("niets geselecteerd in de tekening", "nothing selected in the drawing").into());
             }
-            Ok(hoeveelheden::compute(&doc, unit, if only_selection { Some(&sel) } else { None }, bridge::site().as_ref()))
+            Ok(hoeveelheden::compute(&doc, unit, if only_selection { Some(&sel) } else { None }))
         }));
     }
 

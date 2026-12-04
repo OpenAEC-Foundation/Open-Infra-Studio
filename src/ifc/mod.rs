@@ -1021,12 +1021,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let doc = self.src.doc;
         let fr = self.fr;
         // Length profiles and cross sections are views (`profielkader`), not objects.
-        let project = self.src.site.map(|s| {
-            let r = s.drawing_rect(fr.f);
-            let (a, b) = (fr.p(r[0], r[1], 0.0), fr.p(r[2], r[3], 0.0));
-            [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
-        });
-        let views = crate::profielkader::Views::new(doc.model_space_entities(), |e| geometry(e, &fr).ok().map(|g| g.bbox()), project);
+        let views = crate::profielkader::Views::new(doc.model_space_entities(), |e| geometry(e, &fr).ok().map(|g| g.bbox()));
 
         let mut groups: Vec<Group> = Vec::new();
         let mut by_key: HashMap<String, usize> = HashMap::new();
@@ -1080,7 +1075,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                     continue;
                 }
             };
-            if !(ln.as_ref().is_some_and(|l| l.group == "AL")) && views.holds(&geo.bbox(), matches!(geo, Geo::Mesh { .. })) {
+            if !(ln.as_ref().is_some_and(|l| l.group == "AL")) && views.holds(e, Some(&geo.bbox())) {
                 skip("profiel- en dwarsprofielweergave");
                 continue;
             }

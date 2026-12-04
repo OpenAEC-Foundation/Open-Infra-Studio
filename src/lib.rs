@@ -547,7 +547,7 @@ fn quantities_table(at: [f64; 2]) -> Result<String, String> {
     let t = bridge::target().ok_or("geen tekening actief")?;
     let doc = bridge::snapshot()?;
     let sel: std::collections::HashSet<_> = bridge::selection().unwrap_or_default().into_iter().collect();
-    let q = hoeveelheden::compute(&doc, t.unit_factor, if sel.is_empty() { None } else { Some(&sel) }, bridge::site().as_ref());
+    let q = hoeveelheden::compute(&doc, t.unit_factor, if sel.is_empty() { None } else { Some(&sel) });
     let rows = hoeveelheden::per_object(&q);
     if rows.is_empty() {
         return Err("geen elementen op NLCS-lagen".into());
@@ -579,7 +579,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                     nlcs_check::repair(&doc, &r.repairs())
                 }
                 "GIS_QUANTITIES" => {
-                    let q = hoeveelheden::compute(&doc, t.unit_factor, None, bridge::site().as_ref());
+                    let q = hoeveelheden::compute(&doc, t.unit_factor, None);
                     let path = bridge::beside_drawing("hoeveelheden.csv");
                     std::fs::write(&path, hoeveelheden::csv(&q)).map_err(|e| format!("{}: {e}", path.display()))?;
                     let rows = hoeveelheden::per_object(&q);

@@ -56,7 +56,7 @@ fn pr57_arcs_with_endpoints_40_mm_apart_both_count() {
                 .add_record(bridge::object_data([("id", "same-object".into())]));
             doc.add_entity(EntityType::Arc(arc)).unwrap();
         }
-        let quantities = hoeveelheden::compute(&doc, factor, None, None);
+        let quantities = hoeveelheden::compute(&doc, factor, None);
         let row = &quantities.rows[0];
         assert!((row.length - 2000.04).abs() < 1e-8, "{row:?}");
         assert_eq!((row.count, row.duplicates, quantities.entities), (2, 0, 2));

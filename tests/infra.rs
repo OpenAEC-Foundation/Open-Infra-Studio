@@ -207,7 +207,7 @@ fn metadata_roundtrip_and_drawing_units_preserve_quantities() {
         }
         let read = infra::host::scene(&doc).unwrap();
         assert_eq!(read[0].at, p.at);
-        let q = open_infra::hoeveelheden::compute(&doc, factor, None, None);
+        let q = open_infra::hoeveelheden::compute(&doc, factor, None);
         assert_eq!(q.rows.iter().map(|r| r.count).sum::<usize>(), 1);
         assert!((q.rows.iter().map(|r| r.length).sum::<f64>() - 10.).abs() < 1e-8);
     }

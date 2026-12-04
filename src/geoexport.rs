@@ -253,7 +253,7 @@ fn kind_name(e: &EntityType) -> &'static str {
 pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Vec<GeoFeature> {
     let f = unit_factor.max(1e-9);
     let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
-    let views = Views::new(doc.model_space_entities(), |e| geometry(e).map(|g| g.bounds()), Some(site.drawing_rect(f)));
+    let views = Views::new(doc.model_space_entities(), |e| geometry(e).map(|g| g.bounds()));
     let mut out = Vec::new();
     for e in doc.model_space_entities() {
         let c = e.common();
@@ -272,7 +272,7 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
         }
         let Some(g) = geometry(e) else { continue };
         // What a profile or cross section plots is no object in the world.
-        if !opt.annotation && views.holds(&g.bounds(), false) {
+        if !opt.annotation && views.holds(e, Some(&g.bounds())) {
             continue;
         }
         let to = |p: P3| -> P3 {
