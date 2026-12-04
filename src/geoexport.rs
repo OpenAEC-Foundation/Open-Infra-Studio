@@ -96,6 +96,25 @@ pub(crate) fn arc_points(c: P3, r: f64, start: f64, end: f64) -> Vec<P3> {
     }).collect()
 }
 
+/// The counter-clockwise sweep from `start` to `end`: a full turn when they meet.
+fn ccw_sweep(start: f64, end: f64) -> f64 {
+    let sweep = end - start;
+    if sweep <= 0.0 { sweep + 2.0 * PI } else { sweep }
+}
+
+/// Points of an ellipse (centre, major axis endpoint relative to it, minor to
+/// major ratio) from parameter `start` over `sweep` (negative: clockwise),
+/// in steps of at most 5°.
+fn ellipse_points(c: P3, major: [f64; 2], ratio: f64, start: f64, sweep: f64) -> Vec<P3> {
+    let minor = [-major[1] * ratio, major[0] * ratio];
+    let steps = ((sweep.abs() / (PI / 36.0)).ceil() as usize).max(2);
+    (0..=steps).map(|k| {
+        let t = start + sweep * k as f64 / steps as f64;
+        let (cos, sin) = (t.cos(), t.sin());
+        [c[0] + major[0] * cos + minor[0] * sin, c[1] + major[1] * cos + minor[1] * sin, c[2]]
+    }).collect()
+}
+
 pub(crate) fn hatch_rings(h: &ocs_plugin_api::host::codec::entities::Hatch) -> Vec<Vec<P3>> {
     let z = h.elevation;
     let mut rings: Vec<(Vec<P3>, bool)> = Vec::new();
@@ -115,7 +134,13 @@ pub(crate) fn hatch_rings(h: &ocs_plugin_api::host::codec::entities::Hatch) -> V
                     let (s, e) = if a.counter_clockwise { (a.start_angle, a.end_angle) } else { (-a.start_angle, -a.end_angle) };
                     pts.extend(arc_points([a.center.x, a.center.y, z], a.radius, s.min(e), s.max(e)));
                 }
-                BoundaryEdge::EllipticArc(e) => pts.push([e.center.x, e.center.y, z]),
+                BoundaryEdge::EllipticArc(e) => {
+                    // A clockwise edge stores mirrored parameters: it runs
+                    // from -start down to -end.
+                    let sweep = ccw_sweep(e.start_angle, e.end_angle);
+                    let (start, sweep) = if e.counter_clockwise { (e.start_angle, sweep) } else { (-e.start_angle, -sweep) };
+                    pts.extend(ellipse_points([e.center.x, e.center.y, z], [e.major_axis_endpoint.x, e.major_axis_endpoint.y], e.minor_axis_ratio, start, sweep));
+                }
                 BoundaryEdge::Spline(s) => {
                     if s.fit_points.len() >= 2 {
                         pts.extend(s.fit_points.iter().map(|p| [p.x, p.y, z]));
@@ -183,19 +208,9 @@ fn geometry(e: &EntityType) -> Option<Geom> {
         EntityType::Arc(a) => Some(Geom::Line(arc_points([a.center.x, a.center.y, a.center.z], a.radius, a.start_angle, a.end_angle))),
         EntityType::Circle(c) => line_or_area(arc_points([c.center.x, c.center.y, c.center.z], c.radius, 0.0, 2.0 * PI), true),
         EntityType::Ellipse(el) => {
-            let (a, ratio) = (el.major_axis.x.hypot(el.major_axis.y), el.minor_axis_ratio);
-            let rot = el.major_axis.y.atan2(el.major_axis.x);
-            let mut sweep = el.end_parameter - el.start_parameter;
-            if sweep <= 0.0 {
-                sweep += 2.0 * PI;
-            }
-            let steps = ((sweep / (PI / 36.0)).ceil() as usize).max(2);
-            let pts: Vec<P3> = (0..=steps).map(|k| {
-                let t = el.start_parameter + sweep * k as f64 / steps as f64;
-                let (x, y) = (a * t.cos(), a * ratio * t.sin());
-                [el.center.x + x * rot.cos() - y * rot.sin(), el.center.y + x * rot.sin() + y * rot.cos(), el.center.z]
-            }).collect();
-            line_or_area(pts, (sweep - 2.0 * PI).abs() < 1e-6)
+            let sweep = ccw_sweep(el.start_parameter, el.end_parameter);
+            let c = [el.center.x, el.center.y, el.center.z];
+            line_or_area(ellipse_points(c, [el.major_axis.x, el.major_axis.y], el.minor_axis_ratio, el.start_parameter, sweep), (sweep - 2.0 * PI).abs() < 1e-6)
         }
         EntityType::Spline(s) => {
             let src = if s.fit_points.len() >= 2 { &s.fit_points } else { &s.control_points };
@@ -507,6 +522,28 @@ mod tests {
         frame.common.layer = "B-AL-ZZ-KADER-G".into();
         let _ = doc.add_entity(EntityType::Line(frame));
         doc
+    }
+
+    #[test]
+    fn hatches_bounded_by_elliptic_edges_are_exported_as_areas() {
+        // As ezdxf writes them (tests/fixtures/dxf/maak.py): one hatch bounded
+        // by a full ellipse, one by half an ellipse closed by a line.
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dxf/elliptic_hatches.dxf");
+        let doc = ocs_plugin_api::host::codec::DxfReader::from_file(path).unwrap().read().unwrap();
+        let s = site();
+        let feats = features(&doc, &s, 1.0, &Options::default());
+        let area = |layer: &str| {
+            let f = feats.iter().find(|f| f.props["laag"] == layer).unwrap_or_else(|| panic!("no area for the hatch on {layer}"));
+            let Geom::Polygon(rings) = &f.geom else { panic!("{layer}: {:?}", f.geom) };
+            let r = &rings[0];
+            r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs() / 2.0
+        };
+        let full = PI * 6.0 * 3.0;
+        assert!((area("ELLIPS") - full).abs() < 0.01 * full, "{}", area("ELLIPS"));
+        let half = PI * 4.0 * 2.0 / 2.0;
+        assert!((area("HALF") - half).abs() < 0.01 * half, "{}", area("HALF"));
+        let json: serde_json::Value = serde_json::from_str(&geojson(&feats, &s).unwrap()).unwrap();
+        assert_eq!(json["features"].as_array().unwrap().iter().filter(|f| f["geometry"]["type"] == "Polygon").count(), 2);
     }
 
     #[test]
