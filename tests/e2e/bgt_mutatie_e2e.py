@@ -41,6 +41,10 @@ IMGEO_XSD = "https://schemas.geonovum.nl/imgeo/2.1/imgeo-2.1.1.xsd"
 
 def install(cfg):
     """Both plugins into the config folder `cfg`, built and stamped by scripts/install.sh."""
+    # install.sh honours XDG_CONFIG_HOME on Linux only; elsewhere it would
+    # replace the plugins of the everyday installation.
+    if sys.platform != "linux":
+        sys.exit("deze test draait alleen op Linux")
     shutil.rmtree(cfg, ignore_errors=True)
     subprocess.run(["bash", str(ROOT / "scripts" / "install.sh")], check=True, env=dict(os.environ, XDG_CONFIG_HOME=str(cfg)), cwd=ROOT)
 
