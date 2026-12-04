@@ -35,6 +35,7 @@ pub mod bgt_mutatie;
 pub mod planning_commands;
 pub mod nlcs;
 pub mod nlcs_check;
+pub mod profielkader;
 pub mod tekenblad;
 pub mod xmldoc;
 pub mod ui;
@@ -820,6 +821,27 @@ fn hatches_left_out(left_out: &[(String, &str)]) -> String {
     )
 }
 
+/// Exported elements in a profile frame without a profile mark, for the
+/// export's message: by CAD handle, for the user to check.
+fn unmarked_in_frames(handles: &[String]) -> String {
+    if handles.is_empty() {
+        return String::new();
+    }
+    let list = handles.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
+    let more = if handles.len() > 10 { format!(" {} {}", lang::tr("en", "and"), handles.len() - 10) } else { String::new() };
+    format!(
+        " {} {list}{more}. {}",
+        lang::tr(
+            "Meegeëxporteerd maar in een profielkader zonder profielmerk:",
+            "Exported, but in a profile frame without a profile mark:"
+        ),
+        lang::tr(
+            "Is dit profielgrafiek uit een oudere tekening, maak dat profiel dan opnieuw; dan blijft het buiten de export.",
+            "If this is profile graphics from an older drawing, make that profile again; then it stays out of the export."
+        )
+    )
+}
+
 /// `GIS_EXPORT [<pad.gpkg|pad.geojson>] [LAGEN=<tekst>] [SELECTIE] [ALLES]`
 /// (and `GIS_EXPORT_GPKG`, `GIS_EXPORT_GEOJSON` from the menu): the drawing's
 /// elements with their object data as geodata, beside the drawing by default.
@@ -841,7 +863,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             if selection {
                 opt.selection = Some(bridge::selection()?.into_iter().collect());
             }
-            let (feats, left_out) = geoexport::features_reporting(&doc, &site, t.unit_factor, &opt);
+            let geoexport::Report { features: feats, hatches_left_out: left_out, unmarked_in_frames: unmarked } = geoexport::features_reporting(&doc, &site, t.unit_factor, &opt);
             if feats.is_empty() {
                 return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").to_string() + &hatches_left_out(&left_out));
             }
@@ -863,7 +885,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
                 lang::tr("lijnen", "lines"),
                 lang::tr("vlakken", "areas"),
                 if geojson { "WGS 84".to_string() } else { site.crs.clone() }
-            ) + &hatches_left_out(&left_out))
+            ) + &hatches_left_out(&left_out) + &unmarked_in_frames(&unmarked))
         };
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|p| Err(panic_text(p.as_ref()))) {
             Ok(m) => bridge::info(&m),

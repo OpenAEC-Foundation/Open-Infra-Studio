@@ -21,6 +21,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, Vector3};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::site::Site;
 use crate::lang::tr;
+use crate::profielkader::{self, Bounds, Frames};
 
 pub type P3 = [f64; 3];
 
@@ -30,6 +31,20 @@ pub enum Geom {
     Line(Vec<P3>),
     /// Outer ring first, then islands; rings closed (first = last).
     Polygon(Vec<Vec<P3>>),
+}
+
+impl Geom {
+    /// Its bounds in plan.
+    pub fn bounds(&self) -> Bounds {
+        let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        let mut add = |p: &P3| b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+        match self {
+            Geom::Point(p) => add(p),
+            Geom::Line(v) => v.iter().for_each(&mut add),
+            Geom::Polygon(r) => r.iter().flatten().for_each(&mut add),
+        }
+        b
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -334,18 +349,30 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
     convert(doc, site, unit_factor, opt, false).0
 }
 
-/// [`features`] for the GIS export: a hatch with elliptic edges is its
-/// outline along the ellipses, or left out when that outline cannot be
-/// checked, with its CAD handle and why.
-pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> (Vec<GeoFeature>, Vec<(String, &'static str)>) {
-    convert(doc, site, unit_factor, opt, true)
+/// What GIS_EXPORT exports and tells the user besides: [`features`], with a
+/// hatch with elliptic edges as its outline along the ellipses, or left out
+/// when that outline cannot be checked (CAD handle and why); and the handles
+/// of exported elements that lie in a profile frame without a profile mark:
+/// profile graphics of an older drawing, or not (`profielkader`).
+pub struct Report {
+    pub features: Vec<GeoFeature>,
+    pub hatches_left_out: Vec<(String, &'static str)>,
+    pub unmarked_in_frames: Vec<String>,
 }
 
-fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elliptic: bool) -> (Vec<GeoFeature>, Vec<(String, &'static str)>) {
+/// [`Report`] for GIS_EXPORT.
+pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Report {
+    let (features, hatches_left_out, unmarked_in_frames) = convert(doc, site, unit_factor, opt, true);
+    Report { features, hatches_left_out, unmarked_in_frames }
+}
+
+fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elliptic: bool) -> (Vec<GeoFeature>, Vec<(String, &'static str)>, Vec<String>) {
     let f = unit_factor.max(1e-9);
     let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
+    let frames = Frames::new(doc.model_space_entities(), |e| geometry(e).map(|g| g.bounds()));
     let mut out = Vec::new();
     let mut left_out = Vec::new();
+    let mut unmarked = Vec::new();
     for e in doc.model_space_entities() {
         let c = e.common();
         if opt.selection.as_ref().is_some_and(|s| !s.contains(&c.handle)) {
@@ -361,6 +388,10 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
         if !opt.annotation && sheet {
             continue;
         }
+        // What a profile or cross section plots is no object in the world.
+        if !opt.annotation && profielkader::is_profile_graphics(e) {
+            continue;
+        }
         let g = match e {
             EntityType::Hatch(h) if elliptic && has_elliptic_edge(h) => match elliptic_hatch(h) {
                 Ok(ring) => Some(Geom::Polygon(vec![ring])),
@@ -372,6 +403,9 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             _ => geometry(e),
         };
         let Some(g) = g else { continue };
+        if !opt.annotation && frames.unmarked_in_frame(e, &g.bounds()) {
+            unmarked.push(format!("{:X}", c.handle.value()));
+        }
         let to = |p: P3| -> P3 {
             let q = site.from_drawing([p[0], p[1]], f);
             [q[0], q[1], p[2] / f]
@@ -410,7 +444,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
         }
         out.push(GeoFeature { geom, props });
     }
-    (out, left_out)
+    (out, left_out, unmarked)
 }
 
 /// GeoJSON (RFC 7946: WGS 84 longitude and latitude). Project heights have
@@ -632,7 +666,7 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dxf/elliptic_hatches.dxf");
         let doc = ocs_plugin_api::host::codec::DxfReader::from_file(path).unwrap().read().unwrap();
         let s = site();
-        let (feats, left_out) = features_reporting(&doc, &s, 1.0, &Options::default());
+        let Report { features: feats, hatches_left_out: left_out, .. } = features_reporting(&doc, &s, 1.0, &Options::default());
         let area = |layer: &str| {
             let f = feats.iter().find(|f| f.props["laag"] == layer).unwrap_or_else(|| panic!("no area for the hatch on {layer}"));
             let Geom::Polygon(rings) = &f.geom else { panic!("{layer}: {:?}", f.geom) };
