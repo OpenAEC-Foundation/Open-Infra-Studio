@@ -24,14 +24,16 @@ pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, op
     let former = emit::layer_name_before_160("GIS-WMS", &layer.title);
     place_map(site, std::slice::from_ref(&result.image), &layer_name, former.as_deref(), t.unit_factor, fade, &format!("GIS WMS {}", layer.title))?;
     bridge::zoom_extents();
-    Ok(map_summary(false, &result.image, &wms_summary(server, &layer_name, &result)))
+    Ok(map_summary(site, false, &result.image, &wms_summary(server, &layer_name, &result)))
 }
 
-/// `rest` after the resolution of the imported `image`.
-fn map_summary(aerial: bool, image: &raster::PlacedImage, rest: &str) -> String {
+/// `rest` after the resolution of the imported `image`, in metres (the
+/// image is placed in the units of the project CRS, feet for instance).
+fn map_summary(site: &Site, aerial: bool, image: &raster::PlacedImage, rest: &str) -> String {
     use crate::lang::tr;
     let what = if aerial { tr("Luchtfoto op", "Aerial photo at") } else { tr("Kaart op", "Map at") };
-    format!("{what} {} m/px. {rest}", raster::image_resolution(image))
+    let metre = crate::gis::crs::metres_per_unit(&site.crs).unwrap_or(1.0);
+    format!("{what} {} m/px. {rest}", raster::image_resolution(image, metre))
 }
 
 fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
@@ -58,13 +60,13 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
     let former = emit::layer_name_before_160("GIS", &server.name);
     place_map(site, &placed, &layer_name, former.as_deref(), t.unit_factor, fade, &format!("GIS {}", server.name))?;
     bridge::zoom_extents();
-    Ok(xyz_summary(server, &layer_name, &placed))
+    Ok(xyz_summary(site, server, &layer_name, &placed))
 }
 
-fn xyz_summary(server: &MapServer, layer: &str, images: &[raster::PlacedImage]) -> String {
+fn xyz_summary(site: &Site, server: &MapServer, layer: &str, images: &[raster::PlacedImage]) -> String {
     let rest = format!("{} {} {layer} ({}).", server.name, crate::lang::tr("op laag", "on layer"), server.attribution);
     match images.first() {
-        Some(image) => map_summary(false, image, &rest),
+        Some(image) => map_summary(site, false, image, &rest),
         None => rest,
     }
 }
@@ -328,7 +330,7 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
                 let layer = emit::layer_name("GIS", &srv.name);
                 let former = emit::layer_name_before_160("GIS", &srv.name);
                 let label = format!("GIS {}", srv.name);
-                let summary = xyz_summary(&srv, &layer, &images);
+                let summary = xyz_summary(site, &srv, &layer, &images);
                 return Ok(PreparedDataset::Map { images, layer, former, label, summary });
             }
             let caps = caps::fetch_wms(&srv.url)?;
@@ -350,14 +352,14 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
 
 fn prepare_wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, opt: &RasterOptions, progress: &dyn Fn(String)) -> Result<PreparedDataset, String> {
     let result = raster::import_wms(site, caps, layer, opt, &bridge::image_dir(), progress)?;
-    Ok(prepared_wms(server, layer, result, false))
+    Ok(prepared_wms(site, server, layer, result, false))
 }
 
-fn prepared_wms(server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial: bool) -> PreparedDataset {
+fn prepared_wms(site: &Site, server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial: bool) -> PreparedDataset {
     let name = emit::layer_name("GIS-WMS", &layer.title);
     let former = emit::layer_name_before_160("GIS-WMS", &layer.title);
     let label = format!("GIS WMS {}", layer.title);
-    let summary = map_summary(aerial, &result.image, &wms_summary(server, &name, &result));
+    let summary = map_summary(site, aerial, &result.image, &wms_summary(server, &name, &result));
     PreparedDataset::Map { images: vec![result.image], layer: name, former, label, summary }
 }
 
@@ -452,7 +454,7 @@ fn prepare_aerial_wms(site: &Site, srv: &MapServer, finest: f64, progress: &dyn 
     let layer = caps.layers.iter().find(|l| l.name == srv.default_layer)
         .ok_or_else(|| format!("WMS-laag {} ontbreekt", srv.default_layer))?;
     let result = raster::import_aerial_wms(site, &caps, layer, finest, &bridge::image_dir(), progress)?;
-    Ok(prepared_wms(srv, layer, result, true))
+    Ok(prepared_wms(site, srv, layer, result, true))
 }
 
 #[cfg(test)]
@@ -517,7 +519,7 @@ mod import_layer_tests {
             parts: 3,
             missing: vec![2],
         };
-        let PreparedDataset::Map { images, summary, .. } = prepared_wms(&server, &layer, result, true) else {
+        let PreparedDataset::Map { images, summary, .. } = prepared_wms(&Site::default(), &server, &layer, result, true) else {
             panic!("an aerial import must prepare a map");
         };
         assert_eq!(images.len(), 1);

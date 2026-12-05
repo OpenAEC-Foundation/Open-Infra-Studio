@@ -784,12 +784,17 @@ fn scaled_map_resolution(span: [f64; 2], [min_scale, max_scale]: [f64; 2], fits:
         // Beyond the ladder: the finest resolution whose grids fit.
         return Ok(needed);
     }
-    if !shown(needed) {
+    if pitch(needed)[1] > limit {
         return Err(crate::lang::tr_format!(
             "deze kaart tekent alleen bij {} m/px of fijner (schaal 1:{}); dit gebied vraagt {} m/px. Kies een kleiner gebied.",
             "this map only draws at {} m/px or finer (scale 1:{}); this area needs {} m/px. Choose a smaller area.",
             format_resolution(limit), max_scale, format_resolution(pitch(needed)[1])
         ));
+    }
+    if !shown(needed) {
+        // Within the limit, but not the margin for rounding: the finest
+        // grid that fits is as far inside as this area can get.
+        return Ok(needed);
     }
     // The coarsest request still inside the limit.
     Ok(edge(needed, one_pixel(needed), |res| pitch(res)[1] <= coarsest_pixel))
@@ -838,12 +843,13 @@ pub(crate) fn drawing_pitch(site: &Site, src_crs: &str, pixel: f64) -> Result<f6
     }
 }
 
-/// The resolution of an image as text, e.g. `0.100` or `0.100 × 0.098`.
-pub fn image_resolution(image: &PlacedImage) -> String {
+/// The resolution of an image as text, e.g. `0.100` or `0.100 × 0.098`, in
+/// metres of a CRS whose unit is `metre` metres long.
+pub fn image_resolution(image: &PlacedImage, metre: f64) -> String {
     let [west, south, east, north] = image.bbox;
     let [width, height] = image.px;
-    let x = format_resolution((east - west) / f64::from(width));
-    let y = format_resolution((north - south) / f64::from(height));
+    let x = format_resolution((east - west) / f64::from(width) * metre);
+    let y = format_resolution((north - south) / f64::from(height) * metre);
     if x == y { x } else { format!("{x} × {y}") }
 }
 
@@ -937,6 +943,11 @@ mod map_resolution_tests {
         let [x, y] = grid_pitch([6000.0, 6000.0], res);
         assert!(x <= limit && y <= limit && x > limit - 0.01, "{res}: {x} × {y}");
         assert!(pixels([6000.0, 6000.0], res) <= MAP_BUDGET_PX, "{res}");
+        // Within 1:6001 only without the margin (1.676 m/px): still drawn.
+        let res = wms_map_resolution(&site(8380.0, 8380.0), &caps, &kadaster).unwrap();
+        let [x, y] = grid_pitch([8380.0, 8380.0], res);
+        assert!(x.max(y) <= 6001.0 * STANDARD_PIXEL && x.max(y) > limit, "{res}: {x} × {y}");
+        assert!(pixels([8380.0, 8380.0], res) <= MAP_BUDGET_PX, "{res}");
         // Too large even there: refused, naming the limit and what it needs.
         let err = wms_map_resolution(&site(10_000.0, 10_000.0), &caps, &kadaster).unwrap_err();
         assert!(err.contains("1.680") && err.contains("2.000"), "{err}");
@@ -1090,8 +1101,10 @@ mod map_resolution_tests {
     #[test]
     fn image_resolution_names_both_axes_only_when_they_differ() {
         let image = |px| PlacedImage { path: "map.png".into(), bbox: [0.0, 0.0, 213.0, 278.0], px };
-        assert_eq!(image_resolution(&image([2130, 2780])), "0.100");
-        assert_eq!(image_resolution(&image([2130, 1390])), "0.100 × 0.200");
+        assert_eq!(image_resolution(&image([2130, 2780]), 1.0), "0.100");
+        assert_eq!(image_resolution(&image([2130, 1390]), 1.0), "0.100 × 0.200");
+        // A project in US survey feet: 0.1 ft is 3 cm.
+        assert_eq!(image_resolution(&image([2130, 2780]), 1200.0 / 3937.0), "0.030");
     }
 
     /// A local HTTP server that answers each request line with `respond`
