@@ -32,8 +32,10 @@ pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, op
 fn map_summary(site: &Site, aerial: bool, image: &raster::PlacedImage, rest: &str) -> String {
     use crate::lang::tr;
     let what = if aerial { tr("Luchtfoto op", "Aerial photo at") } else { tr("Kaart op", "Map at") };
-    let metre = crate::gis::crs::metres_per_unit(&site.crs).unwrap_or(1.0);
-    format!("{what} {} m/px. {rest}", raster::image_resolution(image, metre))
+    let unit = crate::gis::crs::metres_per_unit(&site.crs).unwrap_or(1.0);
+    // A degree of longitude shortens away from the equator.
+    let east = if crate::gis::crs::is_geographic(&site.crs) { unit * site.lat.to_radians().cos() } else { unit };
+    format!("{what} {} m/px. {rest}", raster::image_resolution(image, [east, unit]))
 }
 
 fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
@@ -530,6 +532,14 @@ mod import_layer_tests {
             "WMS-delen ontbreken na opnieuw proberen: 2.",
             "WMS parts are missing after retrying: 2.",
         )));
+    }
+
+    #[test]
+    fn a_geographic_project_reports_ground_metres_per_axis() {
+        // 0.002° around Dordrecht in 745 px: 0.185 m east, 0.299 m north.
+        let site = Site { crs: "EPSG:4326".into(), ..Site::default() };
+        let image = raster::PlacedImage { path: "map.png".into(), bbox: [4.659612, 51.813158, 4.661612, 51.815158], px: [745, 745] };
+        assert!(map_summary(&site, false, &image, "").contains("0.185 × 0.299 m/px."));
     }
 
     #[test]

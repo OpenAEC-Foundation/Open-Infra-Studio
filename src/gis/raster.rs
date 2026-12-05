@@ -844,12 +844,12 @@ pub(crate) fn drawing_pitch(site: &Site, src_crs: &str, pixel: f64) -> Result<f6
 }
 
 /// The resolution of an image as text, e.g. `0.100` or `0.100 × 0.098`, in
-/// metres of a CRS whose unit is `metre` metres long.
-pub fn image_resolution(image: &PlacedImage, metre: f64) -> String {
+/// metres of a CRS whose unit is `metre` metres long (east, north).
+pub fn image_resolution(image: &PlacedImage, metre: [f64; 2]) -> String {
     let [west, south, east, north] = image.bbox;
     let [width, height] = image.px;
-    let x = format_resolution((east - west) / f64::from(width) * metre);
-    let y = format_resolution((north - south) / f64::from(height) * metre);
+    let x = format_resolution((east - west) / f64::from(width) * metre[0]);
+    let y = format_resolution((north - south) / f64::from(height) * metre[1]);
     if x == y { x } else { format!("{x} × {y}") }
 }
 
@@ -1101,10 +1101,10 @@ mod map_resolution_tests {
     #[test]
     fn image_resolution_names_both_axes_only_when_they_differ() {
         let image = |px| PlacedImage { path: "map.png".into(), bbox: [0.0, 0.0, 213.0, 278.0], px };
-        assert_eq!(image_resolution(&image([2130, 2780]), 1.0), "0.100");
-        assert_eq!(image_resolution(&image([2130, 1390]), 1.0), "0.100 × 0.200");
+        assert_eq!(image_resolution(&image([2130, 2780]), [1.0; 2]), "0.100");
+        assert_eq!(image_resolution(&image([2130, 1390]), [1.0; 2]), "0.100 × 0.200");
         // A project in US survey feet: 0.1 ft is 3 cm.
-        assert_eq!(image_resolution(&image([2130, 2780]), 1200.0 / 3937.0), "0.030");
+        assert_eq!(image_resolution(&image([2130, 2780]), [1200.0 / 3937.0; 2]), "0.030");
     }
 
     /// A local HTTP server that answers each request line with `respond`
