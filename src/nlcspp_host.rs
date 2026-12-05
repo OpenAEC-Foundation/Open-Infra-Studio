@@ -33,7 +33,7 @@ pub fn is_delivery(path: &std::path::Path) -> bool {
 }
 
 /// A layer spec for an NLCS++ layer: the NLCS colour of its theme when known.
-fn spec(name: &str) -> LayerSpec {
+pub(crate) fn spec(name: &str) -> LayerSpec {
     let parts = layer::parse(name).map(|l| l.parts).unwrap_or_default();
     let obj = (parts.len() >= 2).then(|| crate::nlcs::object_by_name("KL", &format!("{}_{}", parts[0], parts[1]))).flatten();
     let (color, rgb) = obj.map(|o| {
@@ -248,7 +248,10 @@ fn with_ids(drawn: Vec<Object>, kept: Vec<(String, Object)>) -> (Vec<Object>, Ve
 /// with their entity layer, in RD. `ID` is an imported object's ID in its
 /// source, [`IMPORT`] the import it came with.
 pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str) -> Result<Vec<(Object, String)>, String> {
-    let feats = crate::geoexport::features(doc, site, unit_factor, &crate::geoexport::Options { annotation: false, ..Default::default() });
+    // Sheet layers and profile graphics are left out below, not by the
+    // export: an object tagged with `nlcspp_object` on a sheet layer still
+    // reaches the layer check.
+    let feats = crate::geoexport::features(doc, site, unit_factor, &crate::geoexport::Options { annotation: true, ..Default::default() });
     let rd = (site.crs != "EPSG:28992").then(|| Transformer::new(&site.crs, "EPSG:28992")).transpose()?;
     let to_rd = |p: &[f64; 3]| -> [f64; 3] {
         match &rd {
@@ -261,7 +264,8 @@ pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str)
     let mut seen_handles = std::collections::HashSet::new();
     for f in feats {
         let lay = f.props.get("laag").cloned().unwrap_or_default();
-        if !lay.contains("-OI-KL-") && !f.props.contains_key("nlcspp_object") {
+        let tagged = f.props.contains_key("nlcspp_object");
+        if crate::profielkader::is_profile_data(&f.props) || (!tagged && (!lay.contains("-OI-KL-") || crate::nlcs::is_sheet_layer(&lay))) {
             continue;
         }
         let (kind, from_layer) = match f.props.get("nlcspp_object") {
@@ -371,5 +375,59 @@ mod tests {
         std::fs::write(&b, "<?xml version=\"1.0\"?>\n<GebiedsinformatieLevering/>").unwrap();
         assert!(is_delivery(&a) && !is_delivery(&b));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A tagged NLCS++ object moved to a sheet layer still reaches the
+    /// delivery and its layer check; untagged sheet linework and a cross
+    /// section's plot on a cable layer do not.
+    #[test]
+    fn a_tagged_object_on_a_sheet_layer_is_found() {
+        let mut site = Site::default();
+        site.crs = "EPSG:28992".into();
+        site.set_origin(104885.0, 425330.0);
+        site.absolute = false;
+        site.width = 300.0;
+        site.height = 200.0;
+        let mut doc = CadDocument::new();
+        let mut cable = ocs_plugin_api::host::codec::Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 0.0));
+        cable.common.layer = "B-ZZ-KL-ET_LS-G".into();
+        cable.common.extended_data.add_record(crate::bridge::object_data([("bron", "NLCS++".to_string()), ("nlcspp_object", "LSkabel".to_string())]));
+        let _ = doc.add_entity(EntityType::Line(cable));
+        for layer in ["B-ZZ-KL-ET_LS-G", "B-AL-ZZ-KADER-G"] {
+            let mut l = ocs_plugin_api::host::codec::Line::from_points(Vector3::new(0.0, 5.0, 0.0), Vector3::new(10.0, 5.0, 0.0));
+            l.common.layer = layer.into();
+            let _ = doc.add_entity(EntityType::Line(l));
+        }
+        // A cross section's plot of a cable, on the cable's layer.
+        let mut plotted = ocs_plugin_api::host::codec::Line::from_points(Vector3::new(0.0, 8.0, 0.0), Vector3::new(1.0, 8.0, 0.0));
+        plotted.common.layer = "N-OI-KL-ET_LS_AANSLUITNET_400 V_4x10Cu as10-G".into();
+        plotted.common.extended_data.add_record(crate::bridge::object_data([("rol", "profiel".to_string())]));
+        let _ = doc.add_entity(EntityType::Line(plotted));
+        let found = objects(&doc, &site, 1.0, "Alliander").unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].0.kind.as_str(), found[0].1.as_str()), ("LSkabel", "B-ZZ-KL-ET_LS-G"));
+    }
+
+    /// One hatch of a 10 x 10 square and, beside it, an ellipse, on the layer
+    /// of a station (a surface): delivered as the square, as before elliptic
+    /// hatch edges were exported.
+    #[test]
+    fn a_hatch_of_a_square_and_a_separate_ellipse_is_delivered_as_the_square() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dxf/elliptic_hatches.dxf");
+        let mut doc = ocs_plugin_api::host::codec::DxfReader::from_file(path).unwrap().read().unwrap();
+        let station = Object { kind: "MSstation".into(), geom: Some(Geom::Polygon(vec![])), ..Default::default() };
+        let station_layer = layer::for_object(&station, Some("Enexis")).unwrap();
+        let handle = doc.model_space_entities().find(|e| e.common().layer == "DISJUNCT").unwrap().common().handle;
+        doc.get_entity_mut(handle).unwrap().common_mut().layer = station_layer.clone();
+        let site = Site::default();
+        let objs = objects(&doc, &site, 1.0, "Enexis").unwrap();
+        let (o, _) = objs.iter().find(|(_, l)| *l == station_layer).unwrap_or_else(|| panic!("the hatch is delivered on {station_layer}: {objs:?}"));
+        assert_eq!(o.kind, "MSstation");
+        let Some(Geom::Polygon(rings)) = &o.geom else { panic!("{:?}", o.geom) };
+        let at = |x: f64, y: f64| site.from_drawing([x, y], 1.0);
+        let square: Vec<[f64; 2]> = [(100.0, 0.0), (110.0, 0.0), (110.0, 10.0), (100.0, 10.0), (100.0, 0.0)].iter().map(|&(x, y)| at(x, y)).collect();
+        let delivered: Vec<[f64; 2]> = rings[0].iter().map(|p| [p[0], p[1]]).collect();
+        assert_eq!(rings.len(), 1, "{rings:?}");
+        assert_eq!(delivered, square);
     }
 }

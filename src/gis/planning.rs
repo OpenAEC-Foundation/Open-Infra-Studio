@@ -74,6 +74,8 @@ pub struct Data {
     pub objects: Vec<Object>,
     pub crs: String,
     pub warnings: Vec<String>,
+    /// Source objects left out with a warning.
+    pub skipped: usize,
 }
 impl Data {
     pub fn file_data(&self) -> FileData {
@@ -102,7 +104,8 @@ impl Data {
             crs: Some(self.crs.clone()),
             layers: vec![],
             warnings: self.warnings.clone(),
-            skipped: 0,
+            skipped: self.skipped,
+            source_crs: Some(self.crs.clone()),
         }
     }
     pub fn from_file_data(data: &FileData) -> Result<Self, String> {
@@ -140,6 +143,7 @@ impl Data {
             objects,
             crs: data.crs.clone().ok_or("GML mist coördinatenstelsel")?,
             warnings,
+            skipped: data.skipped,
         })
     }
 }
@@ -599,6 +603,7 @@ impl Client {
             objects,
             crs: "EPSG:28992".into(),
             warnings,
+            skipped: 0,
         })
     }
 }

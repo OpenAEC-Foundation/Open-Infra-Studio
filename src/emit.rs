@@ -72,6 +72,13 @@ pub fn layer_name(prefix: &str, name: &str) -> String {
     cut(clean_name(&format!("{prefix}-{name}")).to_uppercase())
 }
 
+/// The layer of `value` after layer `base`: only the value is cleaned
+/// ([`clean_name`]), as [`spaced_layer_name`] does, so a typed base keeps
+/// what it has (`ADRESSEN-2025,1-CENTRUM`); in capitals, at most 60 bytes.
+pub(crate) fn value_layer_name(base: &str, value: &str) -> String {
+    cut(format!("{base}-{}", clean_name(value)).to_uppercase())
+}
+
 /// The name [`layer_name`] gave before #143, spaces kept.
 pub(crate) fn spaced_layer_name(prefix: &str, name: &str) -> String {
     cut(format!("{prefix}-{}", clean(name, true, true)).to_uppercase())
@@ -228,6 +235,8 @@ mod tests {
         // Drawings from before #143 kept the spaces.
         assert_eq!(super::spaced_layer_name("GIS-WMS", "Luchtfoto 2025 (8 cm)"), "GIS-WMS-LUCHTFOTO 2025 (8 CM)");
         assert_eq!(super::spaced_layer_name("GIS", "a/b"), "GIS-A-B");
+        // After a typed base, only the value is cleaned (#143).
+        assert_eq!(super::value_layer_name("Adressen-2025,1", "Hoofd straat"), "ADRESSEN-2025,1-HOOFD_STRAAT");
     }
 
     /// A long name is cut to 60 bytes on a character boundary: a non-breaking

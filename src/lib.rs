@@ -35,6 +35,7 @@ pub mod bgt_mutatie;
 pub mod planning_commands;
 pub mod nlcs;
 pub mod nlcs_check;
+pub mod profielkader;
 pub mod tekenblad;
 pub mod xmldoc;
 pub mod ui;
@@ -480,14 +481,48 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str) {
         let result = match verb.as_str() {
             "GIS_SPOT_HEIGHTS" => hoogte::spot_heights(&site, &opt, &progress),
             "GIS_CONTOURS" => hoogte::contour_lines(&site, &opt, &progress),
+            _ if ask_point_cloud(&site, &opt) => {
+                bridge::push_info(lang::tr("GIS_POINT_CLOUD: kies in het GIS-venster hoe de puntenwolk binnenkomt.", "GIS_POINT_CLOUD: choose in the GIS window how the point cloud comes in."));
+                return;
+            }
             _ => hoogte::point_cloud(&site, &opt, &progress),
-        }
-        .map_err(String::from);
-        match result {
-            Ok(m) => bridge::info(&m),
-            Err(e) => bridge::error(&format!("{verb}: {e}")),
-        }
+        };
+        report_ahn(&verb, result);
     });
+}
+
+/// GIS_POINT_CLOUD over the point limit: count first and ask in the GIS
+/// window, with the same popup as the AHN page; its answer starts the
+/// import. True when the question was put. A script (`ID=`) cannot answer
+/// and a workbench that cannot open its window cannot ask: then nothing is
+/// asked, and the import comes in coarser and says so in its reply. The
+/// same holds when the window fails to open after the question was put.
+fn ask_point_cloud(site: &gis::site::Site, opt: &hoogte::AhnOptions) -> bool {
+    let cloud = &opt.cloud;
+    // Without a class there is nothing to ask about: the import itself
+    // reports that at once, without reading the index.
+    let can_ask = cloud.has_selected_classes() && !bridge::scripted() && ui::available();
+    let count = || gis::pointcloud::tile_levels(basisdata::rd_bbox(site)?, cloud.edition, &|_| {});
+    let Some(plan) = gis::pointcloud::ask_first(can_ask, cloud.spacing, count) else { return false };
+    let Some(target) = bridge::target() else { return false };
+    let (s, o) = (site.clone(), opt.clone());
+    let coarser: ui::Fallback = Box::new(move || {
+        // On the workbench thread: import on a worker for the same drawing.
+        std::thread::spawn(move || {
+            bridge::with_command_context(target, Some(s.clone()), None, || {
+                report_ahn("GIS_POINT_CLOUD", hoogte::point_cloud(&s, &o, &|_| {}));
+            });
+        });
+    });
+    ui::ask(ui::UiMsg::AskPointCloud { site: site.clone(), cloud: cloud.clone(), plan }, coarser).is_ok()
+}
+
+/// The outcome of an AHN command on the command line (and to a waiting script).
+pub(crate) fn report_ahn(verb: &str, result: Result<String, bridge::ImportError>) {
+    match result.map_err(String::from) {
+        Ok(m) => bridge::info(&m),
+        Err(e) => bridge::error(&format!("{verb}: {e}")),
+    }
 }
 
 /// `GIS_QUANTITIES_TABLE`: pick the top-left corner of the bill of
@@ -773,6 +808,41 @@ fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     });
 }
 
+/// The hatches an export left out, for its message: by CAD handle, with why.
+fn hatches_left_out(left_out: &[(String, &str)]) -> String {
+    if left_out.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = left_out.iter().take(10).map(|(h, why)| format!("{h} ({why})")).collect();
+    let more = if left_out.len() > 10 { format!(" {} {}", lang::tr("en", "and"), left_out.len() - 10) } else { String::new() };
+    format!(
+        " {} {}{more}.",
+        lang::tr("Niet geëxporteerd, arcering met ellipsranden die niet na te gaan is:", "Not exported, hatch with elliptic edges that cannot be checked:"),
+        list.join(", ")
+    )
+}
+
+/// Exported elements in a profile frame without a profile mark, for the
+/// export's message: by CAD handle, for the user to check.
+fn unmarked_in_frames(handles: &[String]) -> String {
+    if handles.is_empty() {
+        return String::new();
+    }
+    let list = handles.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
+    let more = if handles.len() > 10 { format!(" {} {}", lang::tr("en", "and"), handles.len() - 10) } else { String::new() };
+    format!(
+        " {} {list}{more}. {}",
+        lang::tr(
+            "Meegeëxporteerd maar in een profielkader zonder profielmerk:",
+            "Exported, but in a profile frame without a profile mark:"
+        ),
+        lang::tr(
+            "Is dit profielgrafiek uit een oudere tekening, maak dat profiel dan opnieuw; dan blijft het buiten de export.",
+            "If this is profile graphics from an older drawing, make that profile again; then it stays out of the export."
+        )
+    )
+}
+
 /// `GIS_EXPORT [<pad.gpkg|pad.geojson>] [LAGEN=<tekst>] [SELECTIE] [ALLES]`
 /// (and `GIS_EXPORT_GPKG`, `GIS_EXPORT_GEOJSON` from the menu): the drawing's
 /// elements with their object data as geodata, beside the drawing by default.
@@ -794,9 +864,9 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             if selection {
                 opt.selection = Some(bridge::selection()?.into_iter().collect());
             }
-            let feats = geoexport::features(&doc, &site, t.unit_factor, &opt);
+            let geoexport::Report { features: feats, hatches_left_out: left_out, unmarked_in_frames: unmarked } = geoexport::features_reporting(&doc, &site, t.unit_factor, &opt);
             if feats.is_empty() {
-                return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").into());
+                return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").to_string() + &hatches_left_out(&left_out));
             }
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             if geojson {
@@ -816,7 +886,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
                 lang::tr("lijnen", "lines"),
                 lang::tr("vlakken", "areas"),
                 if geojson { "WGS 84".to_string() } else { site.crs.clone() }
-            ))
+            ) + &hatches_left_out(&left_out) + &unmarked_in_frames(&unmarked))
         };
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|p| Err(panic_text(p.as_ref()))) {
             Ok(m) => bridge::info(&m),
@@ -985,7 +1055,7 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
                 if !arg.is_empty() {
                     info.subject = arg.clone();
                 }
-                tekenblad::draw(&site, &opt, &info, tekenblad::legend_pens().as_ref())
+                tekenblad::draw(&site, &opt, &info, tekenblad::legend_source().as_ref())
             }
         };
         match result {
@@ -1136,8 +1206,9 @@ fn services_command(host: &mut dyn HostApi, cmd: &str) {
     }
 }
 
-/// `GIS_SERVICE_LOAD DIENST=<id> [LAAG=<laag>] [RESOLUTIE=0.25] [LIMIET=5000]`: one
-/// layer of a catalogue service (id from `GIS_SERVICES`) into the project area.
+/// `GIS_SERVICE_LOAD DIENST=<id> [LAAG=<laag>] [RESOLUTIE=m/px] [LIMIET=5000]`:
+/// one layer of a catalogue service (id from `GIS_SERVICES`) into the project
+/// area. A map without `RESOLUTIE=` picks its resolution from the area.
 fn service_load_command(host: &mut dyn HostApi, cmd: &str) {
     let Some(site) = require_site(host) else { return };
     let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or("");
@@ -1150,10 +1221,9 @@ fn service_load_command(host: &mut dyn HostApi, cmd: &str) {
         return;
     };
     let layer = args.str("LAAG").or(args.str("LAYER")).map(str::to_string);
-    let num = |nl: &str, en: &str| -> Result<Option<f64>, String> { Ok(args.f64(nl)?.or(args.f64(en)?)) };
-    let (res, limit) = match (num("RESOLUTIE", "RESOLUTION"), num("LIMIET", "LIMIT")) {
-        (Ok(r), Ok(l)) => (r.unwrap_or(if service.kind == gis::servers::ServerKind::Xyz { 0.5 } else { 0.25 }).max(0.02), l.unwrap_or(5000.0).max(1.0) as usize),
-        (Err(e), _) | (_, Err(e)) => {
+    let (res, limit) = match service_load_options(&args) {
+        Ok(options) => options,
+        Err(e) => {
             host.push_error(&format!("[Open Infra] GIS_SERVICE_LOAD: {e}"));
             bridge::reply(false, &e);
             return;
@@ -1165,6 +1235,59 @@ fn service_load_command(host: &mut dyn HostApi, cmd: &str) {
         Ok(m) => bridge::info(&m),
         Err(e) => bridge::error(&format!("GIS_SERVICE_LOAD {}: {e}", server.id)),
     });
+}
+
+/// The resolution (none: chosen from the area) and feature limit of
+/// `GIS_SERVICE_LOAD`.
+fn service_load_options(args: &civiel::api::Args) -> Result<(Option<f64>, usize), String> {
+    let num = |nl: &str, en: &str| -> Result<Option<f64>, String> { Ok(args.f64(nl)?.or(args.f64(en)?)) };
+    let res = num("RESOLUTIE", "RESOLUTION")?.map(|r| r.max(0.02));
+    let limit = num("LIMIET", "LIMIT")?.unwrap_or(5000.0).max(1.0) as usize;
+    Ok((res, limit))
+}
+
+#[cfg(test)]
+mod service_load_tests {
+    use super::*;
+
+    #[test]
+    fn a_service_map_without_a_resolution_picks_it_from_the_area() {
+        let options = |rest: &str| service_load_options(&civiel::api::Args::parse(rest)).unwrap();
+        let xml = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"><Service><Title>K</Title></Service><Capability>
+            <Layer><Title>Root</Title><CRS>EPSG:28992</CRS>
+              <Layer><Name>Kadastralekaart</Name><Title>K</Title><MaxScaleDenominator>6001</MaxScaleDenominator></Layer>
+            </Layer></Capability></WMS_Capabilities>"#;
+        let caps = gis::caps::parse_wms("https://example.org/wms", xml).unwrap();
+        let layer = caps.layers.iter().find(|l| l.name == "Kadastralekaart").unwrap();
+        // The 213 × 278 m site that came out at 25 cm.
+        let site = Site { width: 213.0, height: 278.0, ..Site::default() };
+        let resolution = |rest: &str| import::service_wms_resolution(&site, &caps, layer, options(rest).0);
+
+        assert_eq!(options("DIENST=pdok-kadastralekaart-wms"), (None, 5000));
+        assert_eq!(resolution("DIENST=pdok-kadastralekaart-wms"), Ok(0.10));
+        // An explicit resolution stays as given.
+        assert_eq!(options("DIENST=pdok-kadastralekaart-wms RESOLUTIE=0.25 LIMIET=10"), (Some(0.25), 10));
+        assert_eq!(resolution("DIENST=pdok-kadastralekaart-wms RESOLUTION=0,5"), Ok(0.5));
+        assert_eq!(options("pdok-kadastralekaart-wms RESOLUTIE=0.001").0, Some(0.02));
+        assert!(service_load_options(&civiel::api::Args::parse("RESOLUTIE=fijn")).is_err());
+        // An area the layer cannot draw is refused before any request.
+        let large = Site { width: 10_000.0, height: 10_000.0, ..Site::default() };
+        assert!(import::service_wms_resolution(&large, &caps, layer, None).is_err());
+
+        // The Services page loads at its own 0.25 m/px. A 3 × 3 km RD site is
+        // over the limit there; a layer that offers only Web Mercator is
+        // reprojected, so the importer also checks the source grid (#200).
+        let xml = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"><Service><Title>S2</Title></Service><Capability>
+            <Layer><Title>Root</Title><CRS>EPSG:3857</CRS>
+              <Layer><Name>s2cloudless</Name><Title>Sentinel-2</Title></Layer>
+            </Layer></Capability></WMS_Capabilities>"#;
+        let caps = gis::caps::parse_wms("https://example.org/wms", xml).unwrap();
+        let layer = caps.layers.iter().find(|l| l.name == "s2cloudless").unwrap();
+        let site = Site { width: 3000.0, height: 3000.0, ..Site::default() };
+        let res = import::service_wms_resolution(&site, &caps, layer, Some(0.25)).unwrap();
+        let size = gis::raster::wms_size(&site, layer, res).unwrap();
+        assert!(size.within_limit(), "{res} m/px: {size:?}");
+    }
 }
 
 /// `GIS_VEHICLE <id> [ZIJ|SIDE]`: insert a vehicle block at a picked point.
@@ -1560,7 +1683,7 @@ impl BuiltinPlugin for OpenInfra {
                  GIS_Q_PARCELS, GIS_Q_NWB, GIS_Q_HECTO, GIS_Q_RAIL, GIS_Q_OSM; \
                  GIS_SITE <lon> <lat> [b] [h] [EPSG:code] [RELATIEF] [naam] | GIS_SITE RD <x> <y> [b] [h] [RELATIEF] [naam]; \
                  diensten / services: GIS_SERVICES (venster) of [ZOEK=<tekst>] [CATEGORIE=kadaster] [TYPE=WMS|WFS|XYZ] [HIER | LON= LAT=] [LIMIET=50], \
-                 GIS_SERVICE_LOAD DIENST=<id> [LAAG=<laag>] [RESOLUTIE=0.25] [LIMIET=5000]; \
+                 GIS_SERVICE_LOAD DIENST=<id> [LAAG=<laag>] [RESOLUTIE=m/px] [LIMIET=5000]; \
                  NLCS: GIS_NLCS_CHECK, GIS_NLCS_REPORT, GIS_NLCS_REPAIR, GIS_QUANTITIES, GIS_QUANTITIES_CSV, GIS_QUANTITIES_TABLE, GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTIE]; \
                  IFC 4x3: GIS_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]; \
                  AHN: GIS_AHN (venster), GIS_SPOT_HEIGHTS, GIS_CONTOURS, GIS_PROFILE, GIS_POINT_CLOUD; \

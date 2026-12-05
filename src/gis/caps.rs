@@ -25,6 +25,23 @@ pub struct WmsCaps {
     pub max_width: Option<u32>,
     pub max_height: Option<u32>,
     pub layers: Vec<WmsLayer>,
+    /// WMS 1.3 `Min`/`MaxScaleDenominator` per named layer that has them,
+    /// inherited from the parent layer: see [`WmsCaps::scale_range`].
+    scales: Vec<(String, [f64; 2])>,
+}
+
+impl WmsCaps {
+    /// The scale denominators `[min, max]` between which `layer` draws
+    /// anything (`[0, ∞]` without limits). A list of layers (`a,b`) takes the
+    /// range they share.
+    pub fn scale_range(&self, layer: &str) -> [f64; 2] {
+        layer.split(',').map(str::trim).fold([0.0, f64::INFINITY], |[lo, hi], name| {
+            match self.scales.iter().find(|(n, _)| n == name) {
+                Some((_, [min, max])) => [lo.max(*min), hi.min(*max)],
+                None => [lo, hi],
+            }
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -139,14 +156,18 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
         .unwrap_or_default();
 
     let mut layers = Vec::new();
+    let mut scales = Vec::new();
     // Layers nest a few levels in real services. A tree hundreds of levels
     // deep would overflow the stack and copy the inherited CRS per level.
-    fn walk(n: Node, inherited: &[String], parent_bbox: Option<[f64; 4]>, depth: usize, out: &mut Vec<WmsLayer>) -> Result<(), String> {
+    type Out<'a> = (&'a mut Vec<WmsLayer>, &'a mut Vec<(String, [f64; 2])>);
+    fn walk(n: Node, inherited: &[String], parent_bbox: Option<[f64; 4]>, parent_scale: [f64; 2], depth: usize, out: &mut Out) -> Result<(), String> {
         if depth > 64 {
             return Err("WMS-lagen te diep genest".into());
         }
         let mut crs: Vec<String> = inherited.to_vec();
         let bbox = wgs84_bbox(n).or(parent_bbox);
+        let denominator = |k| text_of(Some(n), k).trim().parse::<f64>().ok().filter(|v| *v >= 0.0);
+        let scale = [denominator("MinScaleDenominator").unwrap_or(parent_scale[0]), denominator("MaxScaleDenominator").unwrap_or(parent_scale[1])];
         for c in children(n, "CRS").chain(children(n, "SRS")) {
             for t in c.text().unwrap_or("").split_whitespace() {
                 let code = normalize(t);
@@ -158,15 +179,18 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
         let name = text_of(Some(n), "Name");
         if !name.is_empty() {
             let title = text_of(Some(n), "Title");
-            out.push(WmsLayer { title: if title.is_empty() { name.clone() } else { title }, name, crs: crs.clone(), bbox });
+            if scale != [0.0, f64::INFINITY] {
+                out.1.push((name.clone(), scale));
+            }
+            out.0.push(WmsLayer { title: if title.is_empty() { name.clone() } else { title }, name, crs: crs.clone(), bbox });
         }
         for sub in children(n, "Layer") {
-            walk(sub, &crs, bbox, depth + 1, out)?;
+            walk(sub, &crs, bbox, scale, depth + 1, out)?;
         }
         Ok(())
     }
     for top in children(capability, "Layer") {
-        walk(top, &[], None, 0, &mut layers)?;
+        walk(top, &[], None, [0.0, f64::INFINITY], 0, &mut (&mut layers, &mut scales))?;
     }
     let service = child(root, "Service");
     let image_limit = |name| text_of(service, name).parse::<u32>().ok().filter(|&n| n > 0);
@@ -179,6 +203,7 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
         max_width: image_limit("MaxWidth"),
         max_height: image_limit("MaxHeight"),
         layers,
+        scales,
     })
 }
 
@@ -280,6 +305,28 @@ mod tests {
         assert_eq!(c.layers[1].crs, vec!["EPSG:25832", "EPSG:4326", "EPSG:25833"]);
         // https kept although the server advertises http.
         assert_eq!(c.get_map_url, "https://example.org/wms?");
+    }
+
+    #[test]
+    fn wms_scale_limits_are_inherited_and_shared_by_a_layer_list() {
+        let xml = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms">
+          <Service><Title>Kadaster</Title></Service>
+          <Capability>
+            <Layer><Title>Root</Title><CRS>EPSG:28992</CRS>
+              <Layer><Name>Kadastralekaart</Name><Title>Kadastrale kaart</Title><MaxScaleDenominator>6001</MaxScaleDenominator>
+                <Layer><Name>Perceel</Name><Title>Perceel</Title><MinScaleDenominator>50</MinScaleDenominator></Layer>
+                <Layer><Name>Nummeraanduidingreeks</Name><Title>Huisnummers</Title><MinScaleDenominator>50</MinScaleDenominator><MaxScaleDenominator>2001</MaxScaleDenominator></Layer>
+              </Layer>
+              <Layer><Name>vrij</Name><Title>Zonder grenzen</Title></Layer>
+            </Layer>
+          </Capability></WMS_Capabilities>"#;
+        let c = parse_wms("https://example.org/wms", xml).unwrap();
+        assert_eq!(c.scale_range("Kadastralekaart"), [0.0, 6001.0]);
+        assert_eq!(c.scale_range("Perceel"), [50.0, 6001.0]);
+        assert_eq!(c.scale_range("Nummeraanduidingreeks"), [50.0, 2001.0]);
+        assert_eq!(c.scale_range("vrij"), [0.0, f64::INFINITY]);
+        assert_eq!(c.scale_range("onbekend"), [0.0, f64::INFINITY]);
+        assert_eq!(c.scale_range("Perceel, Nummeraanduidingreeks,vrij"), [50.0, 2001.0]);
     }
 
     #[test]

@@ -1,0 +1,59 @@
+name: release-tag
+
+# When main carries a version that has no tag yet (a release pull request or a
+# host-pin pull request merged), tag that commit; the tag push starts
+# release.yml exactly as a tag pushed by hand does. The tag is made with the
+# secret HOST_PIN_TOKEN (a fine-grained token of Nozzit), because a tag made
+# with GITHUB_TOKEN starts no workflow. A tag pushed by hand first is left alone.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Find the version without a tag
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(grep -m1 -E '^version = ' Cargo.toml | cut -d'"' -f2)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then
+            echo "$tag exists already; nothing to release"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.version.outputs.new == 'true'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      # The same gate as release.yml, before a tag is spent on a release that would stop there.
+      - name: Require the latest released host API
+        if: steps.version.outputs.new == 'true'
+        run: python3 scripts/check_host_api.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Tag this commit, which starts release.yml
+        if: steps.version.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.HOST_PIN_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::The repository secret HOST_PIN_TOKEN is missing, so $TAG is not tagged: a tag made with GITHUB_TOKEN would not start release.yml. Add the secret and re-run this job, or push the tag by hand."
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          echo "Tagged $GITHUB_SHA as $TAG; the tag push starts release.yml"

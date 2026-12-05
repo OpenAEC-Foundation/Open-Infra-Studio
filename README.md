@@ -97,8 +97,8 @@ The ribbon tab **"Open Infra — GIS"** puts the worldwide tools first. Everythi
 | | **Area** · **Point info** · **Coordinates** | Pick the import area in the drawing, read a point's coordinates, convert coordinates. |
 | Maps & data | **Services worldwide** | The service browser: search 600+ WMS, WFS and tile services in 45 countries, see what covers a place, and load a layer (see below). |
 | | **WMS / TMS** · **WFS** | Any server: browse its layers or feature types, **Test** on the map, then import as image underlay or as vectors with attributes. Historical maps too: Topotijdreis (every Dutch topographic map 1815–2014, an ArcGIS tile cache in RD) and the HisGIS cadastral maps of 1832. |
-| | **OpenStreetMap** | Worldwide themes: buildings, roads, rail, water, civil structures, land use, cables and pipelines, fences, house numbers. |
-| | **Quick (world)** ▾ | One click: OpenStreetMap map, Sentinel-2 satellite image, OpenStreetMap vectors. |
+| | **OpenStreetMap** | Worldwide themes: buildings, roads, rail, water, civil structures, land use, cables and pipelines, fences, house numbers. Most themes come from OpenFreeMap vector tiles in about a second; land use, cables, pipelines and fences come from the Overpass API (see *OpenStreetMap import* below). |
+| | **Quick (world)** ▾ | One click: OpenStreetMap map, Sentinel-2 satellite image, OpenStreetMap vectors. A map image from a quick button, the PDOK catalogue or a script without `RES=` (`GIS_SERVICE_LOAD`: without `RESOLUTIE=`) picks its resolution from the area: the finest of 10 cm, 25 cm, 50 cm, 1 m, 2.5 m … whose image stays within 25 million pixels, also when the server delivers it in another CRS (tiles: never finer than the server's deepest level, measured in the drawing; a level the server turns out not to have is retried up to three levels coarser), and the message names it. A WMS layer that only draws at certain scales (the cadastral map up to 1:6001, 1.68 m/px) gets a request just inside that scale when the next step would pass it (the scale of the request as the server receives it, in its own CRS), and refuses an area too large even then instead of importing an empty image. A list of layers gets a scale at which all of them draw when that fits, else one at which at least one does. The aerial photo keeps its own rule. |
 | | **Open file** | GeoJSON, Shapefile, GeoPackage, KML/KMZ, GPX, GML, CSV, GeoTIFF, ASC, JPG/PNG with world file, LAS/LAZ. |
 | Elevation | **Spot heights** · **Contours** · **Profile** | Heights from AHN4 in the Netherlands and from Terrain Tiles elsewhere: spot heights in a grid, labelled contour lines, and length profiles with a band of distances and heights. |
 | Netherlands | **Dutch base data** ▾ | BGT · BRK · KLIC window, BGT import and update, cadastre, KLIC delivery, GWSW sewers, BRO CPTs and boreholes, the AHN window and point cloud, the PDOK catalogue. |
@@ -114,7 +114,7 @@ Each import puts its layers in a layer group of its source in Open CAD Studio's 
 - **Name:** the source, as the layers are named after it: `BGT` (also *BGT update*, its retired objects and BGT in 3D), `Kadaster`, `KLIC`, `GWSW`, `BRO`, `AHN`, `Tekenblad`. A source named by its data has its kind in front: a WMS map's title (`WMS-Luchtfoto_2025`), an XYZ map (`XYZ-…`), a WFS feature type (`WFS-pand`), a file's name with its extension (`Bestand-wegen.csv`, so `wegen.csv` and `wegen.gpkg` have a group each). Open CAD Studio compares group names without regard to case, so a file `bgt.csv` gets `Bestand-bgt.csv` and never joins the BGT group. A terrain made from AHN or a point cloud joins that source's group. Importing the same source again, also at another project location, fills the same group, because it draws on the same layers.
 - **Only its own groups:** Open Infra records in the drawing which groups it made, and only ever adds to those. When the drawing already has a group of that name that someone made, or the name is longer than 60 characters, the import's group ends in a short code of the source (`BGT-1A2B3C`).
 - **Undo:** an import and its layer groups are one step: one Ctrl+Z takes back both (Open CAD Studio v2026.48 or later). Only when the import finished while another drawing was active or a command ran does its group follow later, as a step of its own.
-- **No spaces:** Open CAD Studio reads group and layer names on its command line word by word. Spaces become `_`, also in the layer names Open Infra makes (`GIS-WMS-LUCHTFOTO_2025`). When a drawing from before layer groups has only the old layer with spaces (`GIS-WMS-LUCHTFOTO 2025`), the import draws on it as before and renames nothing; that layer stays out of the group and the command line says so. A layer name you type for a file import is drawn on exactly as typed; with a space it stays out of the group, and the dialog says so next to the field.
+- **No spaces:** Open CAD Studio reads group and layer names on its command line word by word. Spaces become `_`, also in the layer names Open Infra makes (`GIS-WMS-LUCHTFOTO_2025`). When a drawing from before layer groups has only the old layer with spaces (`GIS-WMS-LUCHTFOTO 2025`), the import draws on it as before and renames nothing; that layer stays out of the group and the command line says so. A layer name you type for a file import is drawn on exactly as typed; with a space it stays out of the group, and the dialog says so next to the field. Without a space, the layers per value it makes (*One layer per value of*) have no spaces either (`ADRESSEN-HOOFD_STRAAT`) and are in the group too; a value's old layer with spaces from before layer groups (`ADRESSEN-OUDE WEG`) is drawn on as it is and stays out.
 - **Busy:** if another drawing is active or a command is running when the import finishes, the command line says so and the group follows as soon as the drawing is active and free again. If the import is undone before then, the group lapses.
 - **Not locked:** the drawing sheet and a terrain from an outside source go into their group without being locked, also with *Lock imported layers* on.
 
@@ -162,7 +162,7 @@ For scripts and the MCP server (`gis_services`, `gis_service_load`):
 GIS_SERVICES ZOEK="cadastral parcels" HIER ID=s1          → data.services: id, type, name, provider, country, coverage,
                                                              category, url, default_layer, crs, license, terms, bbox
 GIS_SERVICES ZOEK=luchtfoto CATEGORIE=aerial TYPE=WMS LON=16.37 LAT=48.21 LIMIET=10
-GIS_SERVICE_LOAD DIENST=w-de-by-ldbv-alkis-parzellarkarte-25832 [LAAG=<layer>] [RESOLUTIE=0.25] [LIMIET=5000]
+GIS_SERVICE_LOAD DIENST=w-de-by-ldbv-alkis-parzellarkarte-25832 [LAAG=<layer>] [RESOLUTIE=<m/px>] [LIMIET=5000]
 ```
 
 ## The Civiel tab (civil design)
@@ -326,7 +326,7 @@ The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets
 - **Drawing sheet:**
   - The sheet format is chosen automatically (A3–A0 landscape).
   - The title block lists the data sources of the imports.
-  - The legend shows the NLCS layers used, grouped by main group. Its samples sit on the legend layer, so the sheet's own layers hold the whole sheet, and show the pen each layer has in the drawing (in a drawing too large to read whole: the NLCS pen, with a note).
+  - The legend shows the NLCS and NLCS++ layers that have elements in the map area, read from the drawing (also layers drawn before Open CAD Studio was restarted), one row per layer, grouped by main group. Two layers of one object are told apart by status, discipline or element, as in "Gras (B)" and "Gras (N)". An element counts when its geometry reaches into the map area (a symbol: what its block draws there); legend samples of older sheets, and elements of paper space or of block definitions, do not count (in a drawing too large to read whole, a symbol counts by its insertion point, and an element of paper space or a block definition is not told apart). A label too long for the column is shortened, but keeps its status, as in "Kantopsluiting trottoirban… (B)". The legend's samples sit on the legend layer, so the sheet's own layers hold the whole sheet, and show the pen each layer has in the drawing (in a drawing too large to read whole: the NLCS pen, with a note). A long legend closes up its rows; what still does not fit is counted on its last line and in the command result. If the drawing cannot be read, the legend shows the layers drawn in this session, and the command says so.
   - Sheet texts follow the NLCS text classes (T1.8, T2.5, …).
 
 ## AHN heights, profiles and point clouds
@@ -343,6 +343,7 @@ The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets
   - The cloud is coloured by class (ground, buildings, water, structures, other), by height or by RGB.
   - It is saved as `.rcs` next to the drawing and attached with POINTCLOUDATTACH.
   - Example: 300 × 250 m at 0.25 m spacing is about 1.4 million points and a 29 MB file.
+  - Above 8 million points at the chosen spacing, the import first asks in a popup: the whole area at a coarser spacing that fits (the default), all points at the chosen spacing (which can use a lot of memory), or cancel. The ribbon command counts first and asks in the GIS window too; when that window cannot open, it imports the coarser cloud. A script (`ID=`) is not asked: it gets the coarser cloud, and the reply says so. A WMS image above 64 million pixels (or a source image of that size, when it is reprojected) asks the same way, with the finest whole-centimetre resolution that fits as the default.
 - **Punt info** also reports the AHN ground and surface height of the picked point.
 - **Point clouds in the civil tools:** a TIN, length profiles and cross sections, a ground filter and 3D meshes from AHN or E57/PLY/PTS/XYZ/LAS files: see [docs/civiel-puntenwolk.md](docs/civiel-puntenwolk.md).
 
@@ -438,7 +439,7 @@ Beside the drawing, unless the command is given a path.
 | **Quantities** | CSV: `hoeveelheden.csv`, or a table in the drawing. Double-drawn elements (the same shape on the same layer to the millimetre, either direction, with the same object data) count once and are listed; the window can select the copies. | `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE` |
 | **NLCS check** | Markdown report: `nlcs-controle.md` | `GIS_NLCS_REPORT` |
 | **NLCS++ delivery** | V12.1 XML `nlcspp.xml` and the check `nlcspp-controle.md` | `GIS_NLCSPP_EXPORT`, `GIS_NLCSPP_CHECK` |
-| **Geodata** | GeoPackage (project CRS; points, lines, areas) or GeoJSON (WGS 84), every element with its layer, NLCS meaning and object data: `export.gpkg` | `GIS_EXPORT`, Output → Export |
+| **Geodata** | GeoPackage (project CRS; points, lines, areas) or GeoJSON (WGS 84), every element with its layer, NLCS meaning and object data: `export.gpkg`. What a length profile, cross section, design profile or sewer profile draws is a view, not an object in the world: they mark it in its object data (`rol=profiel`), and it stays out, as it does from the quantities. Profile graphics of a drawing made before that mark are exported as before; the message names, by handle, what lies in a profile frame (`AL-PROFIELBALK`) without the mark, so the profile can be made again. | `GIS_EXPORT`, Output → Export |
 | **Sewer for hydraulic models** | GWSW-HydX: the ten CSV files in `<sewer>_hydx/` | `CIV_SEWER_EXPORT FORMAAT=HYDX` |
 | **BGT mutation** | IMGeo-GML 2.1.1 (`bgt-mutatie.gml`) with a Markdown report (`bgt-mutatie.md`) | `GIS_BGT_MUTATION` |
 | **DWG with GEODATA** | The drawing itself carries the project location as its GEODATA object (CRS, base point, north) from the moment the location is set, so a plain save opens georeferenced in AutoCAD, Civil 3D and BricsCAD. This command also writes a copy (`<drawing>_geodata.dwg`, or `.dxf`) with that object, as GEOGRAPHICLOCATION writes it, for a drawing you do not want to change. Checked with ezdxf. | `GIS_GEODATA [<path.dwg\|path.dxf>]`, Output → Export |
@@ -463,7 +464,8 @@ Import keeps at most 40 object attributes and truncates each `key=value` record 
 | **COPC over HTTP** | LAZ 1.4 (COPC), only the octree nodes of the area | AHN4/AHN5 point clouds |
 | **3D BAG API** | CityJSON 2.0 | 3D buildings |
 | **BRO REST** | IMBRO XML | CPTs (CPT) and boreholes (BHR-GT) |
-| **Overpass API** | OSM JSON | OpenStreetMap themes |
+| **Vector tiles (MVT)** | OpenFreeMap z14 tiles, OpenMapTiles schema | OpenStreetMap themes |
+| **Overpass API** | OSM JSON | OpenStreetMap land use, cables, pipelines and fences, and the other themes when the tiles are unavailable |
 | **Geocoding** | PDOK Locatieserver and Nominatim (JSON) | address and place search |
 | **epsg.io** | PROJ strings | coordinate systems that are not built in |
 
@@ -512,11 +514,42 @@ Command names are English. The older Dutch names of the same commands keep worki
   - **Relative:** the base point becomes 0,0.
 - **Map images** are saved next to the drawing in `<name>_GIS/`.
 
+## OpenStreetMap import
+
+The GIS workbench page **OpenStreetMap** and `GIS_Q_OSM` import OpenStreetMap themes, each theme on its own layer.
+
+| Themes | Source |
+|---|---|
+| Buildings, roads and paths (with street names), rail, water (with names), structures (bridges, tunnels, culverts), house numbers | [OpenFreeMap](https://openfreemap.org) vector tiles: z14, OpenMapTiles schema, a CDN without a query queue. The build is read from the TileJSON and is at most about a week old. |
+| Land use, cables and pipelines, fences and retaining walls | The Overpass API. Cables, pipelines, fences and retaining walls are not in the OpenMapTiles schema; its land use holds only a fixed list of classes, so a landfill, for example, would be missing. |
+
+If the tiles cannot be fetched, every theme comes from Overpass. A theme also comes from Overpass when the tiles cannot give it whole. Tiles cut off everything that reaches beyond them; with **Clip to the import area** on, that cut lies outside the import area and does not matter. With it off, one more ring of tiles is fetched, and a theme with a feature in the import area that still reaches beyond those tiles comes from Overpass, which returns whole ways. In practice, roads usually do; buildings rarely do. The same holds for water when a water area is cut off and its name label was not found in the tiles. Overpass is tried on the main instance (overpass-api.de), then on its two servers by name (z and lz4), then on VK Maps (maps.mail.ru). Retries use exponential backoff and honour `Retry-After`. If every server fails, the error names each server and what went wrong there.
+
+**Precision of the tiles.** A z14 tile has 4096 units per side. One unit is 0.6 m × cos(latitude), which is 0.37 m in the Netherlands. Measured against Overpass around RD 107200, 447600 (south of Utrecht, 3362 buildings, 30 Nov 2026):
+
+- 3351 buildings matched one to one.
+- The 10 missing buildings were mapped after the tile build.
+- Building vertices lie a median of 0.09 m from the Overpass outline. The 99th percentile is 0.29 m and the largest distance is 2.7 m.
+- The Hausdorff distance per building has a median of 0.19 m and a 99th percentile of 0.44 m.
+- Road length in the area is 73.0 km from the tiles and 72.3 km from Overpass.
+
+**How the tiles are converted:**
+
+- Tiles overlap by a buffer. An area that a tile holds whole, buffer included, is taken as it is, once.
+- Every other feature is clipped to its own tile. Areas that a tile border cuts are joined again by dissolving the border edges their pieces share, so all 11 border-crossing buildings in the test area came back as single outlines. This also joins an area that crosses one border several times (a U shape), and keeps holes, such as an island in a lake, with their exterior. The schema has no OSM id per building, so the join uses geometry only. If a seam inside the tiles cannot be closed, the theme comes from Overpass.
+- Line pieces of a road are joined by feature id where they meet on the border, in whichever direction each tile stores them.
+- The tiles merge consecutive roads of one class into a single line. The import splits these lines again by street name, using the shared segments of the `transportation_name` layer. This names 92 % of the named road length and gave no wrong names on named roads. An unnamed stretch between two stretches of the same street takes that street's name.
+- Lakes and rivers take the name of their `water_name` label, matched by feature id. Labels reach a whole tile beyond their own, so the label of a lake whose label point lies in a neighbouring tile is still found.
+- Only features whose geometry reaches into the import area are kept, not those whose bounding box merely overlaps it.
+- Swimming pools and the sea are left out, as Overpass's `natural=water` leaves them out.
+- Building parts (`building:part`) are in the tiles' building layer and cannot be told apart from buildings.
+
 ## Architecture
 
 ```
 src/gis/          host-free engine: crs (proj4rs), site, servers, catalog (service search), caps (WMS/WFS GetCapabilities),
-                  geocode, raster (GetMap/XYZ + reprojection), wfs, osm (Overpass), vector (GeoJSON + clipping),
+                  geocode, raster (GetMap/XYZ + reprojection), wfs, osm (themes, Overpass), openfreemap + mvt
+                  (OpenStreetMap vector tiles), vector (GeoJSON + clipping),
                   ogcapi (OGC API Features), bgt (PDOK BGT), klic (IMKL via klic2geo),
                   ahn (WCS height grids, contours, profiles), pointcloud (COPC over HTTP, .rcs writer),
                   bro (BRO CPTs and boreholes, soil classification)
@@ -547,6 +580,7 @@ Choose the Open Infra Studio download that matches your Open CAD Studio version.
 
 | Open CAD Studio | Open Infra Studio download |
 | --- | --- |
+| v2026.48 (API 33) | [v2026.49.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.0) |
 | v2026.47 (API 28) | [v2026.48.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.48.0) |
 | v2026.46 (API 23) | [v2026.47.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.47.0) |
 | v2026.45 (API 16) | [v2026.46.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.46.1) |
@@ -587,7 +621,9 @@ The test set ([`tests/`](tests/README.md)) covers 16 locations: Dutch cities, a 
 
 It also lists the host issues still open in Open CAD Studio.
 
-`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.48 release tag. For a newer Open CAD Studio, move the `rev` to that release's tag; `scripts/check_host_api.py` checks this against the latest release.
+`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.48 release tag. `scripts/check_host_api.py` checks this against the latest release.
+
+A new Open CAD Studio release needs no one to notice it. Every hour the `host-pin` workflow looks for one and opens a pull request, made with `scripts/pin_host.py`. That pull request moves the pin, `Cargo.lock`, `api_version` and the wire-schema hash, sets the next version and adds release notes. If the plugins fail to build or test against the new host, it opens as a draft that shows the failure. The build runs in a job without write access or secrets and hands over only the allow-listed files it may change; a second job checks them on a fresh checkout and opens the pull request. When a new version reaches `main` (from this pull request or a release pull request), `release-tag.yml` tags it, and that tag starts the release as a tag pushed by hand does. Both workflows use the repository secret `HOST_PIN_TOKEN`, because a pull request or tag made with `GITHUB_TOKEN` starts no workflows. Without it, `host-pin` pushes the branch and opens an issue instead of the pull request, and `release-tag` fails with a message instead of tagging.
 
 For development against a local Open CAD Studio checkout, add a `.cargo/config.toml` (not committed):
 
@@ -607,6 +643,7 @@ ocs_plugin_api = { path = "../OpenCADStudio/crates/ocs_plugin_api" }
 - AHN (Actueel Hoogtebestand Nederland): open data (CC0). Height grids come via the PDOK WCS, point clouds from Het Waterschapshuis' object storage.
 - NLCS tables and the NLCS-BGT mapping: DigiGO / Stichting NLCS, CC BY 4.0 (see [`assets/nlcs/NOTICE.md`](assets/nlcs/NOTICE.md)).
 - OpenStreetMap: © OpenStreetMap contributors (ODbL), via Overpass, Nominatim and the OSM tile server. Follow their usage policies (light, interactive use).
+- OpenFreeMap: "OpenFreeMap © OpenMapTiles Data from OpenStreetMap". The OpenStreetMap import adds this attribution to its result message.
 - Sentinel-2 cloudless by EOX: the 2016 mosaic CC BY 4.0 (the default of the terrain photo); later years CC BY-NC-SA 4.0 (non-commercial, only when chosen).
 - USGS The National Map imagery: public domain (US terrain photo). Terrain Tiles on AWS (NASA SRTM, USGS 3DEP and GMTED2010, NOAA ETOPO): open data.
 - NLCS++ Netbeheer: schemas, information model, DWG templates and example deliveries of mijnaansluiting.nl, Apache-2.0 (see [`nlcspp/assets/NOTICE`](nlcspp/assets/NOTICE) and [`tests/fixtures/nlcspp`](tests/fixtures/nlcspp)); the content rules of *Inhoudelijke validaties* (Keronic, Apache-2.0) are fetched by `tools/nlcspp_schematron.py`, not shipped.

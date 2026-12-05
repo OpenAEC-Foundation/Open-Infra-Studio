@@ -1118,7 +1118,9 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let ground_l = ctx.layer("GW", "MAAIVELD", Element::G)?;
     let tp = ctx.layer("AM", "TANGENTPUNT", Element::G)?;
     let mut out = Out::default();
-    let pl = |pts: Vec<XY>, closed: bool, spec: &LayerSpec| crate::emit::polylines(&[(pts, closed)], &spec.name, k, None);
+    // Drawn in the profile, not in plan (`profielkader`).
+    let tag = record(&[("rol", "profiel".into())]);
+    let pl = |pts: Vec<XY>, closed: bool, spec: &LayerSpec| crate::emit::polylines(&[(pts, closed)], &spec.name, k, Some(&tag));
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(top));
     let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
     let title = format!("Lengteprofiel {name}");
@@ -1412,7 +1414,9 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
     let axis_l = ctx.layer("AM", "AS", Element::G)?;
     let sec = ctx.layer("AL", "VERWIJZING_DOORSNEDE", Element::G)?;
     let sec_t = ctx.layer("AL", "VERWIJZING_DOORSNEDE", Element::T)?;
-    let pl = |pts: Vec<XY>, spec: &LayerSpec| crate::emit::polylines(&[(pts, false)], &spec.name, k, None);
+    // Drawn in the section, not in plan (`profielkader`).
+    let tag = record(&[("rol", "profiel".into())]);
+    let pl = |pts: Vec<XY>, spec: &LayerSpec| crate::emit::polylines(&[(pts, false)], &spec.name, k, Some(&tag));
     let per_row = opt.per_row.max(1);
     // Without a place: a column right of the project, beside earlier ones.
     let at = at.unwrap_or_else(|| {
@@ -1693,6 +1697,8 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let curve: Vec<XY> = ss.iter().map(|s| to(*s, design_z(&pvis, *s))).collect();
     let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
     let data = record(&[("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone()), ("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
+    // Grades and PVI marks are graphics of the profile, not objects in plan.
+    let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
     out.put(&spec, crate::emit::polylines(&[(curve, false)], &spec.name, k, Some(&data)));
     // Grades along the straights.
@@ -1704,12 +1710,12 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         let p = to(mid, design_z(&pvis, mid));
         let at = [p[0] - ang.sin() * 2.5 * k, p[1] + ang.cos() * 2.5 * k];
         let label = format!("{:+.2} %", g * 100.0).replace('.', ",");
-        out.put(&spec_t, [ctx.text(at, &label, 1.8, ang, &spec_t, None)]);
+        out.put(&spec_t, [ctx.text(at, &label, 1.8, ang, &spec_t, Some(&tag))]);
     }
     // PVIs: a mark at the tangent point and its station, height and curve.
     for (j, p) in pvis.iter().enumerate() {
         let at = to(p.s, p.z);
-        out.put(&spec, [line(at, [at[0], at[1] + 6.0 * k], &spec, k)]);
+        out.put(&spec, crate::emit::polylines(&[(vec![at, [at[0], at[1] + 6.0 * k]], false)], &spec.name, k, Some(&tag)));
         let mut label = format!("{} {}", station(start + p.s), nap(p.z, 2));
         if p.l > 0.0 {
             let (g1, g2) = (grade(&pvis[j - 1], p), grade(p, &pvis[j + 1]));
@@ -1719,7 +1725,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
                 label.push_str(&format!(" · {kind} L {:.0} R {:.0}", p.l, p.l / dg));
             }
         }
-        let t = ctx.text([at[0] - 1.0 * k, at[1] + 7.0 * k], &label, 1.8, FRAC_PI_2, &spec_t, None);
+        let t = ctx.text([at[0] - 1.0 * k, at[1] + 7.0 * k], &label, 1.8, FRAC_PI_2, &spec_t, Some(&tag));
         out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
     let handles = out.write_handles("Ontwerpprofiel")?;

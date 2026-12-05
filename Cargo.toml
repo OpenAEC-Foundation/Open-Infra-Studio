@@ -1,6 +1,6 @@
 [package]
 name = "open-infra"
-version = "2026.48.0"
+version = "2026.49.0"
 edition = "2021"
 description = "Open Infra — GIS-workbench voor Open CAD Studio (infra en civiele techniek, NL en wereldwijd)."
 license = "GPL-3.0-only"
@@ -66,8 +66,12 @@ earcutr = "0.4"
 pointcloud-core = { git = "https://github.com/OpenAEC-Foundation/open-pointcloud-studio", rev = "b2735904020f38530376c26ce15ebf617021d429", default-features = false }
 e57 = "0.11"
 
-# Workbench window (runs in the plugin process, beside the host)
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+# Workbench window (runs in the plugin process, beside the host).
+# `clipboard`: copy and paste in text fields; `links`: hyperlinks open in the browser.
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "clipboard", "links"] }
+# "Browse…" next to path fields: native file dialog (xdg-desktop-portal on
+# Linux, no GTK), the same crate the host uses.
+rfd = "0.18"
 winit = "0.30"
 egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
 

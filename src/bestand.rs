@@ -36,7 +36,9 @@ impl FileOptions {
     pub fn for_file(path: &Path, data: &FileData, site: &Site) -> Self {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
         FileOptions {
-            crs: data.crs.clone().unwrap_or_else(|| site.crs.clone()),
+            // The system the geometry was read in, when that mattered;
+            // otherwise the file's own, or the project's.
+            crs: data.source_crs.clone().or_else(|| data.crs.clone()).unwrap_or_else(|| site.crs.clone()),
             layer: emit::layer_name("GIS", stem),
             typed_layer: false,
             split_by: None,
@@ -51,12 +53,23 @@ impl FileOptions {
 /// Read a file and draw it.
 pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(format!("{} {}…", tr("Lezen", "Reading"), path.display()));
-    let data = files::read(path, None)?;
+    let data = files::read_in(path, None, files::Source { chosen: crs, fallback: Some(&site.crs) })?;
     let mut opt = FileOptions::for_file(path, &data, site);
     if let Some(c) = crs {
-        opt.crs = c.to_ascii_uppercase();
+        opt.crs = crate::gis::crs::normalize(c);
     }
     place(site, &data, &opt, &path.display().to_string(), progress)
+}
+
+/// `data` as read in the system `crs` it will be placed from: a GML file
+/// read in another one (edited in the dialog) is read again in `crs`, since
+/// its arcs given by a radius depend on it.
+pub fn in_source_crs(path: &Path, layer: Option<&str>, data: FileData, crs: &str) -> Result<FileData, String> {
+    let crs = crate::gis::crs::normalize(crs);
+    if !matches!(data.format, "GML" | "IMRO") || data.source_crs.as_deref() == Some(crs.as_str()) {
+        return Ok(data);
+    }
+    files::read_in(path, layer, files::Source { chosen: Some(&crs), fallback: None })
 }
 
 /// Draw file features: polylines and rings, points as small circles, labels,
@@ -79,14 +92,18 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     // spaces of the file's name. A layer name the user typed is drawn on
     // exactly as typed, as on main: cleaning it could land on someone's
     // own layer (`Ontwerp wegen` on `Ontwerp_wegen`) and put that in the
-    // import's group. One with a space stays out of the group.
+    // import's group. One with a space stays out of the group, with the
+    // layers per value after it. After a typed name without a space, the
+    // value's part has no spaces either, as after the default, so those
+    // layers are in the group too.
     let typed = opt.layer.trim();
     let generated = !opt.typed_layer && typed == emit::layer_name("GIS", stem);
-    let old_base = emit::spaced_layer_name("GIS", stem);
+    let old_base = if generated { emit::spaced_layer_name("GIS", stem) } else { typed.to_string() };
+    let spaced_base = !generated && typed.contains(char::is_whitespace);
     // A file is its own source, by its name with the extension: `wegen.csv`
     // and `wegen.gpkg` are two sources, each with its own group (#143).
     let group = bridge::file_source(Path::new(source));
-    let renamed = if generated { distinct_value_layers(typed, &old_base, opt.split_by.as_deref(), data) } else { Default::default() };
+    let renamed = if spaced_base { Default::default() } else { distinct_value_layers(typed, &old_base, opt.split_by.as_deref(), data) };
     let text_h = opt.text_m * f;
     let mut layers: Vec<String> = Vec::new();
     // Each value's layer from before #143, with the layer drawn on.
@@ -103,18 +120,12 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         }
         n_features += 1;
         let value = opt.split_by.as_ref().and_then(|k| feat.props.get(k)).and_then(emit::attribute_text);
-        let old = match (&value, generated) {
-            (Some(v), true) => emit::spaced_layer_name(&old_base, v),
-            (None, true) => old_base.clone(),
-            (Some(v), false) => emit::spaced_layer_name(typed, v),
-            (None, false) => typed.to_string(),
-        };
+        let old = value.as_deref().map_or_else(|| old_base.clone(), |v| emit::spaced_layer_name(&old_base, v));
         let layer = match chosen.iter().find(|(o, _)| *o == old) {
             Some((_, layer)) => layer.clone(),
-            None if !generated => {
-                let layer = value.as_deref().map_or_else(|| typed.to_string(), |v| emit::spaced_layer_name(typed, v));
-                chosen.push((old, layer.clone()));
-                layer
+            None if spaced_base || (!generated && value.is_none()) => {
+                chosen.push((old.clone(), old.clone()));
+                old
             }
             None => {
                 let layer = match (renamed.get(&old), value.as_deref()) {
@@ -124,7 +135,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
                     // name without spaces, so a layer another value drew
                     // there would pass for it.
                     (Some(layer), _) => layer.clone(),
-                    (None, Some(v)) => bridge::import_layer(&emit::layer_name(typed, v), &old),
+                    (None, Some(v)) => bridge::import_layer(&emit::value_layer_name(typed, v), &old),
                     (None, None) => bridge::import_layer(typed, &old),
                 };
                 chosen.push((old, layer.clone()));
@@ -196,7 +207,7 @@ fn distinct_value_layers(base: &str, old_base: &str, split_by: Option<&str>, dat
         .collect();
     bridge::value_layers(values.into_iter().map(|value| {
         let spaced = value.contains(char::is_whitespace);
-        (emit::layer_name(base, &value), emit::spaced_layer_name(old_base, &value), spaced)
+        (emit::value_layer_name(base, &value), emit::spaced_layer_name(old_base, &value), spaced)
     }))
 }
 
@@ -451,6 +462,7 @@ mod tests {
         let plan = crate::gis::planning::Data {
             crs: "EPSG:2056".into(),
             warnings: vec![],
+            skipped: 0,
             objects: vec![crate::gis::planning::Object {
                 id: "zone-1".into(),
                 kind: "Enkelbestemming".into(),
@@ -487,6 +499,28 @@ mod tests {
         let doc = drawing.doc.lock().unwrap();
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "GIS-WEGEN_WEST").count(), 1);
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "GIS-WEGEN WEST").count(), 0);
+    }
+
+    /// Review round 1 of #149 (new process), item 4: after a typed layer
+    /// name without a space, a value's layer has no spaces either, so it is
+    /// in the file's layer group; one from before #143 with the value's
+    /// spaces is drawn on as it is (#143).
+    #[test]
+    fn a_typed_base_without_spaces_puts_its_value_layers_in_the_group() {
+        let mut doc = CadDocument::new();
+        doc.layers.add(Layer::new("ADRESSEN-OUDE WEG")).unwrap();
+        let drawing = Arc::new(Drawing::new(doc, false));
+        import(&drawing, 143_217, "adressen.gpkg", &per_value(&["Hoofd straat", "Oude weg"]), |opt| {
+            opt.layer = "Adressen".into();
+            opt.typed_layer = true;
+            opt.split_by = Some("soort".into());
+        });
+        assert_eq!(groups(&drawing), [group("Bestand-adressen.gpkg", &["ADRESSEN-HOOFD_STRAAT"])]);
+        let doc = drawing.doc.lock().unwrap();
+        for layer in ["ADRESSEN-HOOFD_STRAAT", "ADRESSEN-OUDE WEG"] {
+            assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == layer).count(), 1, "{layer}");
+        }
+        assert!(!doc.layers.contains("ADRESSEN-HOOFD STRAAT"));
     }
 
     /// A typed layer name without spaces is the user's choice of layer: the
