@@ -1267,7 +1267,7 @@ mod tests {
             let file = std::env::temp_dir().join(format!("ois-143-weigert-{}.txt", std::process::id()));
             std::fs::write(&file, text).unwrap();
             let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
-            let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 143_307, unit_factor: 1.0, doc_path: None };
+            let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 143_307, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let codes = || crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect::<Vec<_>>();
             crate::bridge::with_command_context(target, None, None, || {
                 import_coded(&file, &super::super::CivielOptions::default(), Some(CodeOptions { table: None })).unwrap();
@@ -1303,7 +1303,7 @@ mod tests {
                 let file = std::env::temp_dir().join(format!("ois-149-join-{tab}-{}.txt", std::process::id()));
                 std::fs::write(&file, text).unwrap();
                 let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
-                let target = crate::bridge::Target { sender: drawing.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
+                let target = crate::bridge::Target { sender: drawing.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
                 let codes = || crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect::<Vec<_>>();
                 crate::bridge::with_command_context(target, None, None, || {
                     import_coded(&file, &super::super::CivielOptions::default(), Some(CodeOptions { table: None })).unwrap();
@@ -1347,7 +1347,7 @@ mod tests {
             let file = std::env::temp_dir().join(format!("ois-205-ouder-{}.txt", std::process::id()));
             std::fs::write(&file, text).unwrap();
             let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
-            let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 205_101, unit_factor: 1.0, doc_path: None };
+            let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 205_101, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let codes = || crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect::<Vec<_>>();
             crate::bridge::with_command_context(target, None, None, || {
                 import_coded(&file, &super::super::CivielOptions::default(), Some(CodeOptions { table: None })).unwrap();
@@ -1380,7 +1380,7 @@ mod tests {
             let file = std::env::temp_dir().join(format!("ois-205-verwijderd-{}.txt", std::process::id()));
             std::fs::write(&file, text).unwrap();
             let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
-            let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 205_104, unit_factor: 1.0, doc_path: None };
+            let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 205_104, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let codes = || crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect::<Vec<_>>();
             crate::bridge::with_command_context(target, None, None, || {
                 import_coded(&file, &super::super::CivielOptions::default(), Some(CodeOptions { table: None })).unwrap();
