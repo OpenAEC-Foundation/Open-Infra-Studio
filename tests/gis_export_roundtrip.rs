@@ -10,7 +10,8 @@ use ocs_plugin_api::host::codec::entities::{
     Arc as CadArc, BoundaryEdge, BoundaryPath, Circle, Hatch, HatchPattern, HatchPatternLine, HatchStyleType, Insert, LwPolyline, MText, Point, Text, TextHorizontalAlignment, TextVerticalAlignment,
 };
 use ocs_plugin_api::host::codec::tables::{Layer, LineType, LineTypeElement};
-use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Line, LineWeight, Vector2, Vector3};
+use ocs_plugin_api::host::codec::objects::{ObjectType, SortEntitiesTable};
+use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, Line, LineWeight, Vector2, Vector3};
 use open_infra::{bestand, bridge, geoexport, gis::site::Site, library::infra::host::data};
 
 #[path = "support/import_drawing.rs"]
@@ -867,10 +868,10 @@ fn explicit_crs_overrides_the_label_of_an_export() {
     );
 }
 
-/// Every coordinate of a GeoPackage geometry blob as the export writes it
-/// (no envelope, one little-endian polygon, line or point with heights),
-/// `dx` further east.
-fn moved_blob(blob: &[u8], dx: f64) -> Vec<u8> {
+/// A GeoPackage geometry blob as the export writes it (no envelope, one
+/// little-endian polygon, line or point with heights), each position `i`
+/// (x, y) through `edit`.
+fn edited_blob(blob: &[u8], edit: impl Fn(usize, [f64; 2]) -> [f64; 2]) -> Vec<u8> {
     let mut b = blob.to_vec();
     let kind = u32::from_le_bytes(b[9..13].try_into().unwrap());
     let starts: Vec<usize> = match kind {
@@ -887,11 +888,24 @@ fn moved_blob(blob: &[u8], dx: f64) -> Vec<u8> {
         }
         k => panic!("geometry type {k}"),
     };
-    for s in starts {
-        let x = f64::from_le_bytes(b[s..s + 8].try_into().unwrap()) + dx;
-        b[s..s + 8].copy_from_slice(&x.to_le_bytes());
+    for (i, s) in starts.into_iter().enumerate() {
+        let get = |o: usize| f64::from_le_bytes(b[s + o..s + o + 8].try_into().unwrap());
+        let q = edit(i, [get(0), get(8)]);
+        b[s..s + 8].copy_from_slice(&q[0].to_le_bytes());
+        b[s + 8..s + 16].copy_from_slice(&q[1].to_le_bytes());
     }
     b
+}
+
+fn moved_blob(blob: &[u8], dx: f64) -> Vec<u8> {
+    edited_blob(blob, |_, p| [p[0] + dx, p[1]])
+}
+
+/// Edit the geometry of the one element of kind `kind` in `table`.
+fn edit_geometry(path: &Path, table: &str, kind: &str, edit: impl FnOnce(&[u8]) -> Vec<u8>) {
+    let db = rusqlite::Connection::open(path).unwrap();
+    let (fid, blob): (i64, Vec<u8>) = db.query_row(&format!("SELECT fid, geom FROM {table} WHERE cad_type = ?1"), [kind], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    db.execute(&format!("UPDATE {table} SET geom = ?1 WHERE fid = ?2"), rusqlite::params![edit(&blob), fid]).unwrap();
 }
 
 /// A circle moved in a GIS editor and saved in the same GeoPackage comes
@@ -899,11 +913,7 @@ fn moved_blob(blob: &[u8], dx: f64) -> Vec<u8> {
 /// left alone keep their exact shape (#194).
 #[test]
 fn circle_moved_in_the_geopackage_comes_back_where_it_was_moved() {
-    let (drawing, message) = round_trip("gpkg", |path| {
-        let db = rusqlite::Connection::open(path).unwrap();
-        let (fid, blob): (i64, Vec<u8>) = db.query_row("SELECT fid, geom FROM vlakken WHERE cad_type = 'cirkel'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-        db.execute("UPDATE vlakken SET geom = ?1 WHERE fid = ?2", rusqlite::params![moved_blob(&blob, 5.0), fid]).unwrap();
-    });
+    let (drawing, message) = round_trip("gpkg", |path| edit_geometry(path, "vlakken", "cirkel", |b| moved_blob(b, 5.0)));
     let all = drawing.entities.lock().unwrap().clone();
     let EntityType::Circle(c) = find(&all, |e| matches!(e, EntityType::Circle(_) if data(e).contains_key("diameter"))) else { unreachable!() };
     assert!(close(c.center.x, 35.0, 1e-6) && close(c.center.y, 30.0, 1e-6) && close(c.radius, 2.5, 1e-3), "{c:?} {message}");
@@ -974,4 +984,99 @@ fn mtext_background_mask_comes_back() {
         let EntityType::MText(t) = find(&all, |e| matches!(e, EntityType::MText(_))) else { unreachable!() };
         assert_eq!((t.background_fill_flags, t.background_scale, t.background_color), (1, 1.25, Color::Index(2)), "{ext}");
     }
+}
+
+/// An arc whose second vertex was dragged outwards elsewhere comes back as
+/// the polyline through its edited points, not as the old arc (#194).
+#[test]
+fn arc_with_a_moved_vertex_comes_back_as_its_points() {
+    let (drawing, _) = round_trip("gpkg", |path| {
+        edit_geometry(path, "lijnen", "boog", |b| {
+            edited_blob(b, |i, p| {
+                // Origin of the drawing (104885, 425330); the arc's centre (60, 0), radius 4.
+                let (cx, cy) = (104945.0, 425330.0);
+                if i == 1 { [cx + (p[0] - cx) * 1.25, cy + (p[1] - cy) * 1.25] } else { p }
+            })
+        })
+    });
+    let all = drawing.entities.lock().unwrap().clone();
+    assert!(!all.iter().any(|e| matches!(e, EntityType::Arc(_))), "{all:#?}");
+    let EntityType::LwPolyline(p) = find(&all, |e| matches!(e, EntityType::LwPolyline(p) if p.common.layer == DUIKER)) else { unreachable!() };
+    assert!(close((p.vertices[1].location.x - 60.0).hypot(p.vertices[1].location.y), 5.0, 1e-6), "{p:?}");
+}
+
+/// A hole drawn elsewhere into a circle stays: the circle and its hole each
+/// come back (#194).
+#[test]
+fn hole_added_to_a_circle_stays() {
+    let (drawing, _) = round_trip("gpkg", |path| {
+        edit_geometry(path, "vlakken", "cirkel", |b| {
+            let mut out = b[..13].to_vec();
+            let n = u32::from_le_bytes(b[17..21].try_into().unwrap()) as usize;
+            out.extend(2u32.to_le_bytes());
+            out.extend(&b[17..21 + 24 * n]);
+            // A hole around the centre (30, 30), its corners on no circle.
+            let (x0, y0) = (104915.0, 425360.0);
+            let hole = [(-1.0, -1.0), (-1.0, 1.0), (0.5, 1.5), (1.0, -1.0), (-1.0, -1.0)];
+            out.extend((hole.len() as u32).to_le_bytes());
+            for (dx, dy) in hole {
+                for v in [x0 + dx, y0 + dy, 0.0f64] {
+                    out.extend(v.to_le_bytes());
+                }
+            }
+            out
+        })
+    });
+    let all = drawing.entities.lock().unwrap().clone();
+    let EntityType::Circle(c) = find(&all, |e| matches!(e, EntityType::Circle(_) if data(e).contains_key("diameter"))) else { unreachable!() };
+    assert!(close(c.radius, 2.5, 1e-6), "{c:?}");
+    let EntityType::LwPolyline(h) = find(&all, |e| matches!(e, EntityType::LwPolyline(_) if data(e).contains_key("diameter"))) else { unreachable!() };
+    assert!(h.is_closed && h.vertices.len() == 4 && close(h.vertices[0].location.x, 29.0, 1e-6), "{h:?}");
+}
+
+/// A fitted text moved elsewhere keeps its fit: its alignment point moves
+/// with its insertion point (#194).
+#[test]
+fn fitted_text_moved_elsewhere_keeps_its_fit() {
+    let mut t = Text::with_value("Duiker", Vector3::new(0.0, 0.0, 0.0)).with_height(0.5);
+    t.horizontal_alignment = TextHorizontalAlignment::Fit;
+    t.vertical_alignment = TextVerticalAlignment::Baseline;
+    t.alignment_point = Some(Vector3::new(12.0, 0.0, 0.0));
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Text(t), EIGEN, &[])).unwrap();
+    let path = export(&doc, "gpkg");
+    edit_geometry(&path, "punten", "tekst", |b| moved_blob(b, 5.0));
+    let drawing = Arc::new(Drawing::default());
+    import(&path, &drawing, 194_997);
+    let _ = std::fs::remove_file(&path);
+    let all = drawing.entities.lock().unwrap().clone();
+    let EntityType::Text(t) = find(&all, |e| matches!(e, EntityType::Text(_))) else { unreachable!() };
+    assert_eq!(t.horizontal_alignment, TextHorizontalAlignment::Fit);
+    assert!(close(t.insertion_point.x, 5.0, 1e-6), "{t:?}");
+    let a = t.alignment_point.unwrap();
+    assert!(close(a.x, 17.0, 1e-6) && close(a.y, 0.0, 1e-6), "{t:?}");
+}
+
+/// A hatch sent behind the text it covers (HATCHTOBACK) stays behind it,
+/// though it was made after the text (#194).
+#[test]
+fn hatch_sent_to_the_back_stays_behind_the_text() {
+    let square = vec![Vector2::new(0.0, 0.0), Vector2::new(10.0, 0.0), Vector2::new(10.0, 10.0), Vector2::new(0.0, 10.0)];
+    let mut solid = Hatch::solid();
+    let mut ring = BoundaryPath::external();
+    ring.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(square, true)));
+    solid.paths = vec![ring];
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Text(Text::with_value("Vak A", Vector3::new(5.0, 5.0, 0.0))), EIGEN, &[])).unwrap();
+    let hatch = doc.add_entity(on(EntityType::Hatch(Box::new(solid)), EIGEN, &[])).unwrap();
+    let mut order = SortEntitiesTable::new();
+    order.add_entry(hatch, Handle::new(1));
+    doc.objects.insert(Handle::new(0xFFFF0), ObjectType::SortEntitiesTable(order));
+    let path = export(&doc, "gpkg");
+    let drawing = Arc::new(Drawing::default());
+    import(&path, &drawing, 194_998);
+    let _ = std::fs::remove_file(&path);
+    let all = drawing.entities.lock().unwrap().clone();
+    let at = |f: fn(&EntityType) -> bool| all.iter().position(f).unwrap();
+    assert!(at(|e| matches!(e, EntityType::Hatch(_))) < at(|e| matches!(e, EntityType::Text(_))), "{all:#?}");
 }

@@ -311,8 +311,12 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
         }
     }
     // Across the tables in the order the drawing had them, as their
-    // handles give it: a hatch stays under the text on it.
-    out.features.sort_by_key(|f| f.props.get("cad_handle").and_then(|h| u64::from_str_radix(h, 16).ok()).unwrap_or(u64::MAX));
+    // handles give it or the draw order set apart (`volgorde`): a hatch
+    // stays under the text on it.
+    out.features.sort_by_key(|f| {
+        let set = f.props.get(geoexport::CAD_EXTRA).and_then(|x| serde_json::from_str::<Value>(x).ok()).and_then(|x| x["volgorde"].as_str().map(str::to_string));
+        set.as_deref().or(f.props.get("cad_handle").map(String::as_str)).and_then(|h| u64::from_str_radix(h, 16).ok()).unwrap_or(u64::MAX)
+    });
     Ok(checked(out, fits))
 }
 
@@ -429,10 +433,11 @@ const GEOJSON_ROUNDING_M: f64 = 5e-3;
 /// in a GeoPackage, is no longer the one the export kept), the edited
 /// coordinates hold for
 /// the whole element: its exact shape keeps only what does not place it
-/// (style, text box, a symbol's scale and angle, a hatch pattern). Without
-/// its vertices, centre and alignment point, a polyline, arc, circle,
-/// ellipse or text is rebuilt from the edited geometry, so it moves with
-/// what joins it instead of staying where the export had it.
+/// (style, text box and alignment, a symbol's scale and angle, a hatch
+/// pattern). Without its vertices, centre and alignment point, a polyline,
+/// arc, circle, ellipse or text is rebuilt from the edited geometry, so it
+/// moves with what joins it instead of staying where the export had it; an
+/// arc or circle only while the edited points still lie on one.
 fn without_edited_positions(check: &str, props: &mut BTreeMap<String, String>) {
     let Some(mut extra) = props.get(geoexport::CAD_EXTRA).and_then(|s| serde_json::from_str::<Value>(s).ok()) else { return };
     match extra["xy_controle"].as_str() {
@@ -440,7 +445,12 @@ fn without_edited_positions(check: &str, props: &mut BTreeMap<String, String>) {
         _ => return,
     }
     if let Some(shape) = extra.get_mut("vorm").and_then(Value::as_object_mut) {
-        for k in ["punten", "middelpunt", "uitlijning", "uitlijnpunt"] {
+        // A text keeps its alignment where its alignment point can move with
+        // its insertion point (`uitlijnverschil`).
+        if shape.contains_key("uitlijnpunt") && !shape.contains_key("uitlijnverschil") {
+            shape.remove("uitlijning");
+        }
+        for k in ["punten", "middelpunt", "uitlijnpunt"] {
             shape.remove(k);
         }
     }
@@ -520,7 +530,19 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
     let back = Shift::new(&site.crs, shape_crs)?;
     let exact = shift.0.is_none();
     let mut out = Rebuilt::default();
-    for feat in &x.features {
+    // A ring added elsewhere to an element other than a hatch (a hole in a
+    // circle) has no place in one element: each ring its own.
+    let rings: Vec<GeoFeature> = x
+        .features
+        .iter()
+        .flat_map(|f| match &f.geom {
+            Geom::Polygon(r) if r.len() > 1 && f.props.get("cad_type").map(String::as_str) != Some("arcering") => {
+                r.iter().map(|ring| GeoFeature { geom: Geom::Polygon(vec![ring.clone()]), props: f.props.clone() }).collect()
+            }
+            _ => vec![f.clone()],
+        })
+        .collect();
+    for feat in &rings {
         let extra = if x.version >= 1 { feat.props.get(geoexport::CAD_EXTRA).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null) } else { Value::Null };
         let b = Builder { site, f, shift: &shift, back: &back, exact, version: x.version, feat, extra, text_m, rounding_m: x.rounding_m };
         match b.entity(block) {
@@ -711,7 +733,7 @@ impl Builder<'_> {
 
     /// An arc: exact in the export's CRS, else the circle through the
     /// first, middle and last point of its geometry, so it still meets
-    /// what joins it.
+    /// what joins it; `None` when its points lie on no one circle.
     fn arc(&self, shape: &Value) -> Option<EntityType> {
         let mut a = Arc::new();
         match (self.exact, self.shape_at(&shape["middelpunt"]), shape["straal"].as_f64()) {
@@ -726,6 +748,15 @@ impl Builder<'_> {
                 let pts: Vec<Vector3> = v.iter().map(|p| self.at(*p)).collect();
                 let (p, q, s) = (pts.first()?, &pts[pts.len() / 2], pts.last()?);
                 let (c, r) = circumcircle([p.x, p.y], [q.x, q.y], [s.x, s.y])?;
+                // Every point on one circle in the export's CRS, where it
+                // was sampled (to a millimetre through a transformation and
+                // back); else (edited elsewhere) the points themselves.
+                let own: Vec<P3> = v.iter().map(|p| self.back.apply(*p)).collect::<Result<_, _>>().ok()?;
+                let (oc, or) = arc_through(&own)?;
+                let tol = 1e-6 + self.rounding_m + if self.exact { 0.0 } else { 1e-3 };
+                if !own.iter().all(|p| ((p[0] - oc[0]).hypot(p[1] - oc[1]) - or).abs() <= tol) {
+                    return None;
+                }
                 a.center = Vector3::new(c[0], c[1], p.z);
                 a.radius = r;
                 a.start_angle = (p.y - c[1]).atan2(p.x - c[0]).rem_euclid(2.0 * PI);
@@ -814,7 +845,13 @@ impl Builder<'_> {
             Ok((h, v)) => {
                 t.horizontal_alignment = h;
                 t.vertical_alignment = v;
-                t.alignment_point = self.shape_at(&shape["uitlijnpunt"]);
+                t.alignment_point = self.shape_at(&shape["uitlijnpunt"]).or_else(|| {
+                    // Moved elsewhere: as far from the insertion point as it was.
+                    let d = shape["uitlijnverschil"].as_array()?;
+                    let n = |i: usize| d.get(i).and_then(Value::as_f64).unwrap_or(0.0) * self.f;
+                    let (k, g) = self.local();
+                    Some(Vector3::new(p.x + k * (n(0) * g.cos() - n(1) * g.sin()), p.y + k * (n(0) * g.sin() + n(1) * g.cos()), p.z + n(2)))
+                });
             }
             // Before version 1 the point is where Open Infra centres its texts.
             Err(_) if shape.is_null() => {

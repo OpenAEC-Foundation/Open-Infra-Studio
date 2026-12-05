@@ -89,7 +89,8 @@ pub const MARKER_URI: &str = "https://github.com/OpenAEC-Foundation/Open-Infra-S
 
 /// The field (JSON) of a drawing export with what neither the geometry nor
 /// the public fields carry: `kleur`, `lijntype`, `lijndikte` and
-/// `lijntypeschaal` when not ByLayer, the exact shape (`vorm`), as
+/// `lijntypeschaal` when not ByLayer, the exact shape (`vorm`), the sort
+/// key (hex) of an element whose draw order was set apart (`volgorde`), as
 /// `attributen` the object data whose names the export's own fields take,
 /// and the check of the geometry written (`xy_controle`, see [`geojson`] and
 /// [`geopackage`]), in a GeoJSON beside the positions in the project CRS
@@ -373,6 +374,10 @@ fn cad_fields(e: &EntityType, site: &Site, f: f64, props: &mut BTreeMap<String, 
             let mut v = json!({"uitlijning": [t.horizontal_alignment, t.vertical_alignment]});
             if let Some(p) = t.alignment_point {
                 v["uitlijnpunt"] = at(p.x, p.y, p.z);
+                // From the insertion point (m), so it moves with it when the
+                // point is moved elsewhere.
+                let d = p - t.insertion_point;
+                v["uitlijnverschil"] = json!([d.x / f, d.y / f, d.z / f]);
             }
             if (t.width_factor - 1.0).abs() > 1e-12 {
                 v["breedtefactor"] = json!(t.width_factor);
@@ -751,6 +756,17 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
     let f = unit_factor.max(1e-9);
     let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
     let frames = Frames::new(doc.model_space_entities(), |e| geometry(e).map(|g| g.bounds()));
+    // The draw order set apart from the handles (DRAWORDER, HATCHTOBACK):
+    // the sort key of each element so moved.
+    let sort_keys: std::collections::HashMap<Handle, u64> = doc
+        .objects
+        .values()
+        .filter_map(|o| match o {
+            ocs_plugin_api::host::codec::objects::ObjectType::SortEntitiesTable(t) => Some(t),
+            _ => None,
+        })
+        .flat_map(|t| t.entries().map(|e| (e.entity_handle, e.sort_handle.value())))
+        .collect();
     let mut out = Vec::new();
     let mut left_out = Vec::new();
     let mut unmarked = Vec::new();
@@ -830,6 +846,9 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
         }
         let mut extra = serde_json::Map::new();
         cad_fields(e, site, f, &mut props, &mut extra);
+        if let Some(k) = sort_keys.get(&c.handle) {
+            extra.insert("volgorde".into(), json!(format!("{k:X}")));
+        }
         // Object data named like a field of the export travels apart, so
         // neither overwrites the other.
         let mut apart = serde_json::Map::new();
