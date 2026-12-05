@@ -305,7 +305,7 @@ mod tests {
         assert!(now.iter().flat_map(|(l, _)| l).all(|p| *p != [e, n]), "{now:?}");
         let data = vec![("wegdeel".to_string(), vec![feat])];
         let drawing = Arc::new(Drawing::new(doc.clone(), false));
-        let target = bridge::Target { sender: drawing.clone(), tab_id: 13630, unit_factor: 1.0, doc_path: None };
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 13630, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let result = bridge::with_command_context(target, None, None, || update_drawing(&site, &opt, 1.0, &doc, |_| Ok(data), &|_| {}));
         assert!(result.is_ok(), "{result:?}");
         let doc = drawing.doc.lock().unwrap();
