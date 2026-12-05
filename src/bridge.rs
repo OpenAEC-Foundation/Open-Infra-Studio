@@ -585,9 +585,12 @@ pub fn scripted() -> bool {
 
 /// Answer the waiting script now (argument errors, commands that finish at once).
 pub fn reply(ok: bool, msg: &str) {
+    // The command's data goes with its answer, or goes: none is left on
+    // this thread for the next command.
+    let data = crate::civiel::api::take();
     let bound = COMMAND_CONTEXT.with(|c| c.borrow_mut().as_mut().map(|v| v.reply.take()));
     if let Some(reply) = bound.unwrap_or_else(|| pending_reply().lock().unwrap().take()) {
-        crate::civiel::api::write(&reply, ok, msg, crate::civiel::api::take());
+        crate::civiel::api::write(&reply, ok, msg, data);
     }
 }
 

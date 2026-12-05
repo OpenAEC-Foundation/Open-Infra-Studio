@@ -177,7 +177,7 @@ fn detail(cmd: &Cmd) -> Value {
             v
         })
         .collect();
-    let first_of = table::one_of(cmd.name).and_then(|n| n.first().copied());
+    let first_of = table::one_of(cmd.name).and_then(|(n, _)| n.first().copied());
     let example: Map<String, Value> = cmd
         .args
         .iter()
@@ -266,9 +266,9 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
     } else {
         args
     };
-    if let Some(names) = table::one_of(cmd.name) {
+    if let Some((names, why)) = table::one_of(cmd.name) {
         if !names.iter().any(|n| args.iter().any(|(k, v)| !v.is_null() && arg(cmd, k).is_some_and(|a| a.name == *n))) {
-            return Err(format!("{}: give one of {} (without them the command waits for clicks in the drawing)", cmd.name, names.join(", ")));
+            return Err(format!("{}: give one of {} ({why})", cmd.name, names.join(", ")));
         }
     }
     let mut named: Vec<(&Arg, &str)> = Vec::new();

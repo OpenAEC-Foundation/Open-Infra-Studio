@@ -98,12 +98,14 @@ const fn or(a: Arg, token: &'static str) -> Arg {
     Arg { default: Some(token), ..a }
 }
 
-/// Commands that need one of these arguments: without them they wait for
-/// clicks in the drawing, which a tool call cannot give.
-static ONE_OF: &[(&str, &[&str])] = &[("GIS_INFRA_PLACE", &["at", "path", "connect"])];
+/// Commands that need one of these arguments, and why.
+static ONE_OF: &[(&str, &[&str], &str)] = &[
+    ("GIS_INFRA_PLACE", &["at", "path", "connect"], "without them the command waits for clicks in the drawing"),
+    ("GIS_Q_SERVER", &["id", "year"], "a server, or a Topotijdreis year"),
+];
 
-pub fn one_of(command: &str) -> Option<&'static [&'static str]> {
-    ONE_OF.iter().find(|(c, _)| *c == command).map(|(_, a)| *a)
+pub fn one_of(command: &str) -> Option<(&'static [&'static str], &'static str)> {
+    ONE_OF.iter().find(|(c, _, _)| *c == command).map(|(_, a, why)| (*a, *why))
 }
 
 impl Ty {
@@ -328,7 +330,7 @@ const BRO: Ty = Ty::Choice(&["alles", "sonderingen", "boringen"]);
 const SOIL_LAYERS: Arg = k("layers", "LAGEN", Ty::Pairs, "Horizontal layers [[top m NAP, unit code], …] from high to low (codes: CIV_SOIL_UNITS); empty: soil model or BRO");
 const SOIL_BASE: Arg = k("base", "BASIS", Ty::Num, "Bottom of the given layers (m NAP)");
 const SOIL_MODEL: Arg = k("model", "MODEL", Ty::Text, "Name of a soil model kept by CIV_SOIL_PROFILE; empty: the nearest, else the BRO");
-const SOIL_OVERRIDES: Arg = k("overrides", "GROND", Ty::Soil, "Per unit code: g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc+e0, cv (m²/s), pop (kPa)");
+const SOIL_OVERRIDES: Arg = k("overrides", "GROND", Ty::Soil, "Per unit code: g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc and e0 (always together), cv (m²/s), pop (kPa)");
 const SOIL_SOURCE: Arg = k("source", "BRON", BRO, "BRO data to use");
 const SOIL_RADIUS: Arg = k("radius", "STRAAL", Ty::Num, "BRO search distance from the line or area (m), default 50");
 const SOIL_MIN: Arg = k("min_layer", "MINLAAG", Ty::Num, "Thinnest layer kept (m), default 0.3");
