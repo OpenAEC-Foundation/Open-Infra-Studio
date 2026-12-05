@@ -340,7 +340,7 @@ mod tests {
         // With the system given, and without: then the project's (RD) applies.
         for crs in [Some("EPSG:28992"), None] {
             let drawing = std::sync::Arc::new(import_drawing::Drawing::default());
-            let target = bridge::Target { sender: drawing.clone(), tab_id: 74119, unit_factor: 1.0, doc_path: None };
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 74119, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let site = crate::gis::site::Site::default();
             let result = bridge::with_command_context(target, Some(site.clone()), None, || bestand::import_path(&site, &path, crs, &|_| {}));
             let message = result.unwrap_or_else(|e| panic!("{crs:?}: {e}"));
@@ -381,7 +381,7 @@ mod tests {
         for (name, srs) in [("imro-wrong", " srsName=\"EPSG:4326\""), ("imro-none", "")] {
             let path = temp_gml(&imro_circle(srs), name);
             let drawing = std::sync::Arc::new(import_drawing::Drawing::default());
-            let target = bridge::Target { sender: drawing.clone(), tab_id: 74120, unit_factor: 1.0, doc_path: None };
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 74120, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let site = crate::gis::site::Site::default();
             let result = bridge::with_command_context(target, Some(site.clone()), None, || bestand::import_path(&site, &path, Some("EPSG:28992"), &|_| {}));
             std::fs::remove_file(&path).unwrap();
@@ -474,7 +474,7 @@ mod tests {
         let reason = if dutch { "geen tekenbare geometrie" } else { "no drawable geometry" };
         let warnings = if partial { format!("zone: {reason}\nmaten: {reason}") } else { format!("zone: {reason}") };
         let drawing = std::sync::Arc::new(import_drawing::Drawing::default());
-        let target = bridge::Target { sender: drawing.clone(), tab_id: 74118, unit_factor: 1.0, doc_path: None };
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 74118, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let site = crate::gis::site::Site::default();
         if case.starts_with("page-") {
             let page = bridge::with_command_context(target, Some(site), None, || load_page(text, "gml"));

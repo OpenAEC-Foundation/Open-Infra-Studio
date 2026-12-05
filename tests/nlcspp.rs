@@ -193,7 +193,7 @@ fn import_then_export_keeps_relations_and_their_references() {
     let dir = std::env::temp_dir().join(format!("oi-nlcspp-refs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let drawing = std::sync::Arc::new(Drawing::default());
-    let target = || bridge::Target { sender: drawing.clone(), tab_id: 61002, unit_factor: 1.0, doc_path: None };
+    let target = || bridge::Target { sender: drawing.clone(), tab_id: 61002, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     let site = Site::default();
     for (tag, dx) in [("a", 0.0), ("b", 100.0)] {
         let file = dir.join(format!("gekoppeld-{tag}.xml"));

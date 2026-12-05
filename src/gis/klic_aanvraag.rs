@@ -428,7 +428,8 @@ pub fn prepare(mut a: Aanvraag, path: &std::path::Path) -> Result<String, String
     let findings = check(&a, &who, &today);
     let errors = findings.iter().filter(|m| m.fout).count();
     let msg = message(&a, &who, &uuid());
-    std::fs::write(path, serde_json::to_string_pretty(&msg).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", path.display()))?;
+    let written = crate::output::write(path, serde_json::to_string_pretty(&msg).map_err(|e| e.to_string())?)?;
+    let path = written.as_path();
     let mut md = format!("# {}: {}\n\n", tr("KLIC-aanvraag", "KLIC request"), a.referentie);
     md.push_str(&format!("{}\n\n", tr("Voorbereid en lokaal getoetst aan de regels van het Kadaster (GIA-API); niet ingediend.", "Prepared and checked locally against the Kadaster's rules (GIA API); not submitted.")));
     let l = &a.locatie;
@@ -443,7 +444,7 @@ pub fn prepare(mut a: Aanvraag, path: &std::path::Path) -> Result<String, String
         }
     }
     let report = path.with_extension("md");
-    let _ = std::fs::write(&report, md);
+    let report = crate::output::write(&report, md).unwrap_or(report);
     crate::civiel::api::note("bestand", path.to_string_lossy().into_owned());
     crate::civiel::api::note("fouten", errors);
     let first: Vec<String> = findings.iter().filter(|m| m.fout).take(3).map(|m| format!("{} {}", m.code, m.tekst)).collect();
