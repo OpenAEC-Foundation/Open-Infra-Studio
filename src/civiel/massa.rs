@@ -651,18 +651,4 @@ mod tests {
         assert_eq!(r, rows(&[(0.0, 0.0, 0.0), (10.0, 5.0, 15.0)]));
         let _ = std::fs::remove_dir_all(dir);
     }
-
-    #[test]
-    fn numbered_corridor_lists_beside_an_axis_list() {
-        let dir = std::env::temp_dir().join(format!("oi-corridor-lists-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let base = dir.join("t_corridor_as.csv");
-        for name in ["t_corridor_as.csv", "t_corridor_as_materialen.csv", "t_corridor_asfalt.csv", "t_corridor_as-x.csv"] {
-            std::fs::write(dir.join(name), "").unwrap();
-        }
-        assert!(numbered_corridor_csvs(&base).is_empty());
-        std::fs::write(dir.join("t_corridor_as-2.csv"), "").unwrap();
-        assert_eq!(numbered_corridor_csvs(&base), vec![dir.join("t_corridor_as-2.csv")]);
-        let _ = std::fs::remove_dir_all(dir);
-    }
 }

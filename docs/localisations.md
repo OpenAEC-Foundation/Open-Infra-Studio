@@ -27,7 +27,7 @@ De algemene functies voor coördinaten, bestanden, IFC en geometrie blijven besc
 
 De servicebrowser heeft een expliciet regiofilter, naast categorie, protocol en geografische dekking. NL en US nemen ook bronnen met `GLOBAL` mee. Internationaal en Alle regio's tonen alle landen, niet uitsluitend wereldwijd dekkende bronnen. Een regionale ingang schakelt het locatie-filter uit, zodat bijvoorbeeld een Amerikaanse bron niet onzichtbaar wordt door een nog Nederlandse kaartpositie. Voor import moet u de projectlocatie en brondekking controleren.
 
-Voor opdrachten/MCP: `GIS_SERVICES COUNTRY=US;GLOBAL`, `gis_services(country="US;GLOBAL")`. Directe rasteropdrachten: `GIS_US_TOPO`, `GIS_US_ELEVATION`, `GIS_US_BOUNDARIES`, `GIS_US_SOILS`. `GIS_US_SERVICES` opent de gefilterde catalogus.
+Voor opdrachten en agents: `GIS_SERVICES COUNTRY=US;GLOBAL`, of de AI-tool `run` met `GIS_SERVICES` en `country="US;GLOBAL"`. Directe rasteropdrachten: `GIS_US_TOPO`, `GIS_US_ELEVATION`, `GIS_US_BOUNDARIES`, `GIS_US_SOILS`. `GIS_US_SERVICES` opent de gefilterde catalogus.
 
 ## Amerikaans onderzoek
 

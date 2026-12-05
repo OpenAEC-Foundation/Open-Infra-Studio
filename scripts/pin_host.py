@@ -45,7 +45,7 @@ PATCH_BUDGET = 50000  # characters of host diff in the PR body; GitHub allows 65
 CONTRACT = ('src/manifest.rs', 'src/host.rs', 'src/version_info.rs', 'src/lib.rs', 'src/ipc/protocol.rs')
 # The only files a pin may change, and so the only ones the publishing job accepts.
 ALLOWED = ('Cargo.toml', 'civiel/Cargo.toml', 'Cargo.lock', 'plugin.toml', 'civiel/plugin.toml',
-           'README.md', 'RELEASE_NOTES.md', 'src/lib.rs', 'mcp/open_infra_mcp.py')
+           'README.md', 'RELEASE_NOTES.md', 'src/lib.rs')
 MAX_FILE = 1_000_000  # bytes; Cargo.lock, the largest, is about 130 kB
 FIELDS = {  # result.json: field -> check
     'release': lambda v: isinstance(v, str) and re.fullmatch(r'v\d{4}\.\d{1,2}(\.\d{1,3})?', v),

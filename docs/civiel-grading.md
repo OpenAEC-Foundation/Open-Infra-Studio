@@ -17,7 +17,7 @@ Everything works on drawings in metres, millimetres or centimetres, at any locat
 
 There is no dialog API for plugins, so the values that need typing (levels, grades, falls) go in as command arguments.
 
-The MCP server offers the same as `civ_feature_line`, `civ_feature_line_edit`, `civ_plateau`, `civ_slope`, `civ_volume_tin` and `civ_mass_haul`.
+An agent runs the same commands with the Civiel plugin's AI tool `run` ([AI tools](ai-tools.md)).
 
 ## Feature lines (`CIV_FEATURE_LINE`)
 

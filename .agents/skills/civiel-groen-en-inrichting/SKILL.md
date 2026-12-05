@@ -5,7 +5,7 @@ description: Use when drafting planting, trees, natural banks, street furniture,
 
 # Groen en inrichting
 
-Lees [catalogus en bronstatus](../../../docs/infra-bibliotheek.md). Zoek actuele onderdelen met `infra_catalog` en de categorieën `groen`, `inrichting`, `verlichting` of `verkeer`. Leg vast welke bron de locatie, aantallen, soort of uitvoering onderbouwt.
+Lees [catalogus en bronstatus](../../../docs/infra-bibliotheek.md). Zoek actuele onderdelen met `GIS_INFRA_CATALOG` en de categorieën `groen`, `inrichting`, `verlichting` of `verkeer`. Leg vast welke bron de locatie, aantallen, soort of uitvoering onderbouwt.
 
 Plantvakken, bosplantsoen, kruidenrijk gras en oeverzones zijn vlakken; bomen en meubilair zijn puntobjecten. Een kroonmaat is geen bewezen wortelruimte. Een generiek verkeersbordsymbool bepaalt geen wettelijk bordmodel of verkeersbesluit. Gebruik een schematisch landart- of landhoofdsymbool niet als uitgewerkte constructie.
 

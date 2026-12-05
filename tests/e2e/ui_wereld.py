@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ui_knoppen as uk
-from ui_knoppen import OUT, ROOT, Ocs, Tester, Ui, a11y_bus, is_button, prepare
+from ui_knoppen import OUT, Ocs, Tester, Ui, a11y_bus, is_button, prepare
 
 
 def type_into(ui, node, text, title):
@@ -140,7 +140,7 @@ def inner(a):
             return False
         ui.click(ok["node"])
         time.sleep(4)
-        r = ocs.mcp.run(f"CIV_AERIAL_TERRAIN CEL={a.cel}", timeout=900)
+        r = ocs.auto.run(f"CIV_AERIAL_TERRAIN CEL={a.cel}", timeout=900)
         msg = r.get("message", "")
         step("terrein met luchtfoto", r.get("ok", False), msg[:300])
         if a.verwacht:
@@ -150,10 +150,10 @@ def inner(a):
             lo, hi = (float(x) for x in a.hoogte.split(":"))
             step("hoogtebereik", lo <= heights[1] <= hi, f"{heights[0]} … {heights[1]} m, verwacht top in {lo}–{hi}")
         for c in ("VSCURRENT GOURAUDSHADED", "-VIEW SWISO", "ZOOM E"):
-            ocs.mcp.host(c)
+            ocs.auto.host(c)
         time.sleep(3)
         pic = OUT / "wereld-3d.png"
-        ocs.mcp.request("capture", {"path": str(pic), "document_id": ocs.mcp.document_id(), "max_dimension": 1600}, timeout=120)
+        ocs.auto.request("capture", {"path": str(pic), "document_id": ocs.auto.document_id(), "max_dimension": 1600}, timeout=120)
         wait_for(lambda: pic.exists() and pic.stat().st_size > 0, 30)
         step("3D-beeld", pic.exists(), str(pic))
         crash = ocs.crashed()
@@ -178,7 +178,6 @@ def main():
     ap.add_argument("--drawing", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if os.environ.get("OI_UI_INNER"):
-        sys.path.insert(0, str(ROOT / "mcp"))
         sys.exit(0 if inner(a) else 1)
     else:
         uk.__file__ = __file__  # outer() re-runs this script inside the private D-Bus session

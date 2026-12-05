@@ -76,10 +76,10 @@ Het rapport staat in `target/e2e/rapport.md`; de tekeningen staan in `target/e2e
 ## 4. Groot model via de MCP-server
 
 ```bash
-python3 tests/e2e/mcp_model.py --venster <pid of tekeningnaam>
+python3 tests/e2e/mcp_model.py --venster <sessie-id of tekeningnaam> [--ocs <OpenCADStudio>]
 ```
 
-Dit bouwt in een lege metrische tekening hetzelfde als een AI-agent via de MCP-server zou doen. Het bevat:
+Dit start `OpenCADStudio --mcp` en bouwt in een lege metrische tekening in een draaiend venster hetzelfde als een AI-agent zou doen: met de AI-tools `run` en `status` van beide plugins (`ocs_execute` met `plugin_call`, zie [`docs/ai-tools.md`](../docs/ai-tools.md)) en voor beelden de tools van Open CAD Studio zelf. Het bevat:
 
 - **Dordrecht-binnenstad in 3D (1,2 × 1 km):**
   - AHN-terrein met de luchtfoto (299.000 cellen);
@@ -93,7 +93,7 @@ Dit bouwt in een lege metrische tekening hetzelfde als een AI-agent via de MCP-s
 - **Controle:** modelinfo, hoeveelheden en NLCS-controle.
 - **Beelden:** in `target/e2e/mcp/`.
 
-Start Open CAD Studio voor deze test met `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456`, anders kunnen hoeveelheden en NLCS-controle de tekening van ~80 MB niet lezen. Laatste run: 20/20 stappen in ongeveer 110 s. Het grondverzet uit de dwarsprofielen en uit TIN tegen TIN verschilt minder dan 1 %.
+Start Open CAD Studio voor deze test met `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456`, anders kunnen hoeveelheden en NLCS-controle de tekening van ~80 MB niet lezen. Laatste run, zonder deel A (`--zonder-3d`), met debug-builds van de plugins op Open CAD Studio v2026.48: 17/17 stappen in ongeveer 40 s. Het grondverzet uit de dwarsprofielen en uit TIN tegen TIN verschilt minder dan 1 %.
 
 ## 5. Alle knoppen van de vensters
 

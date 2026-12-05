@@ -7,9 +7,9 @@ description: Use when reviewing or delivering a civil drawing from Open Infra St
 
 Lees [de bibliotheekreferentie](../../../docs/infra-bibliotheek.md), vooral conformiteit en bekende beperkingen. Controleer tegen de vastgelegde NLCS 5.0.2-tabellen; meng geen eisen of objecten uit een andere versie zonder afzonderlijke migratie.
 
-Lees eerst de actieve sessie en tekeningidentiteit. Gebruik `infra_inspect` om instantie-ID's, parameters, onbekende hoogten, bronwaarschuwingen en verbindingen te controleren. Een zichtbaar gesloten lijntje is geen bewijs dat de opgeslagen aansluitpunten verbonden zijn. Controleer na opslaan en heropenen opnieuw de inspectiegegevens.
+Lees eerst de actieve sessie en tekeningidentiteit. Gebruik `GIS_INFRA_INSPECT` om instantie-ID's, parameters, onbekende hoogten, bronwaarschuwingen en verbindingen te controleren. Een zichtbaar gesloten lijntje is geen bewijs dat de opgeslagen aansluitpunten verbonden zijn. Controleer na opslaan en heropenen opnieuw de inspectiegegevens.
 
-Voer `nlcs_check` eerst rapporterend uit. Controleer object-ID, hoofdgroep, discipline, status en toegestaan element G/S/A/T, gevolgd door kleur, lijndikte, lijntype en ByLayer-eigenschappen. Een opsluitband met alleen G mag niet op een verzonnen S-laag staan. Maak onderscheid tussen officiële symbolen en de eigen schematische bibliotheekvormen. Vereenvoudigde complexe lijntypen blijven een opleverbeperking.
+Voer `GIS_NLCS_REPORT` eerst rapporterend uit. Controleer object-ID, hoofdgroep, discipline, status en toegestaan element G/S/A/T, gevolgd door kleur, lijndikte, lijntype en ByLayer-eigenschappen. Een opsluitband met alleen G mag niet op een verzonnen S-laag staan. Maak onderscheid tussen officiële symbolen en de eigen schematische bibliotheekvormen. Vereenvoudigde complexe lijntypen blijven een opleverbeperking.
 
 Verifieer coördinaten en een bekende afstand; toets m/mm en eventuele relatieve oorsprong. Controleer NAP/BOB-bekendheid, peilverschillen uit afschot, poortbezetting, diameters en richting. Verwar CONCEPT in het titelblok niet met een bestandsnaam die `def` bevat.
 

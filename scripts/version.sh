@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Set the version of both plugins (Cargo.toml, plugin.toml and Cargo.lock)
-# and of the MCP server
 # to JJJJ.W.N: the number given, or this ISO week with the next free N
 # after this week's tags. The release workflow refuses a tag that differs.
 #
@@ -25,5 +24,4 @@ done
 # The two workspace crates in Cargo.lock.
 awk -v v="$v" '/^name = "open-infra(-civiel)?"$/ { print; getline; sub(/"[^"]+"/, "\"" v "\""); print; next } { print }' Cargo.lock > Cargo.lock.tmp
 mv Cargo.lock.tmp Cargo.lock
-sed -i -E "s/^VERSION = \"[^\"]+\"/VERSION = \"$v\"/" mcp/open_infra_mcp.py
 echo "$v"

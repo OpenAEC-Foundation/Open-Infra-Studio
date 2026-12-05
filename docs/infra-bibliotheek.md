@@ -74,9 +74,9 @@ Zonder expliciete Z bij `AT` is de hoogte **onbekend**. Z=0 in de geometrie is d
 
 Hoeveelheden worden uit de hoofdrepresentatie berekend: m voor lijnen, m² voor vlakken en st voor puntobjecten/details. De overige lijnen van hetzelfde object zijn decoratie. Meerdere meetregels op dezelfde NLCS-laag blijven afzonderlijke regels. Profielbladen en catalogusoverzichten zijn illustraties: gebruik voor een projectstaat uitsluitend de betreffende ontwerpselectie. Laagdikten zijn metadata; er wordt geen funderings- of grondbalansberekening uit afgeleid.
 
-## MCP en skills
+## AI-tools en skills
 
-De bestaande MCP-server biedt `infra_catalog`, `infra_place`, `infra_inspect` en `infra_update`. Hun argumenten volgen bovenstaande commando's; `parameters` is een woordenboek met numerieke parameterwaarden. Lees de catalogus vóór plaatsing. Vraag de sessie op met `oi_sessions` en gebruik een expliciete `at`, `path` of `connect` voor geautomatiseerde plaatsing.
+Een agent roept `GIS_INFRA_CATALOG`, `GIS_INFRA_PLACE`, `GIS_INFRA_INSPECT` en `GIS_INFRA_UPDATE` aan met de tool `run` van de GIS-plugin, via de MCP-server van Open CAD Studio ([AI-tools](ai-tools.md)). De argumenten volgen bovenstaande commando's; `parameters` is een woordenboek met numerieke parameterwaarden. Lees de catalogus vóór plaatsing. Vraag de sessie op met `ocs_sessions` en gebruik een expliciete `at`, `path` of `connect` voor geautomatiseerde plaatsing.
 
 De zes projectskills staan onder `.agents/skills/`: situaties, riolering/nuts, hoogteplannen/profielen, materialen/details, groen/inrichting en oplevercontrole. Ze verwijzen naar deze commandoreferentie en werken zonder persoonlijke skillinstallatie.
 
