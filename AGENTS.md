@@ -10,6 +10,6 @@
   (`tests/*.rs`). Do not add a `#[test]` for one internal helper, do not write a test that reads source text
   instead of running the code, and do not replace with a mock what you can run for real. A new test extends
   an existing test or scenario with the same subject first; a new file only when none fits. Reason: on
-  2026-12-05 the source held 717 in-source `#[test]` functions against 96 in `tests/`. The existing
+  2026-12-05 the workspace source held 722 in-source `#[test]` functions against 96 in `tests/`. The existing
   `#[cfg(test)]` modules stay until they have been measured.
 - The test layers and how to run them: [`tests/README.md`](tests/README.md).
