@@ -347,6 +347,8 @@ fn gpkg_geometry_result(blob: &[u8], f: &mut Feature) -> Result<(), GpkgGeometry
     if wkb.i != bytes.len() { return Err(if extended { UnsupportedEncoding } else { Corrupt }); }
     if let Some(kind) = kind { return Err(Unsupported(kind)); }
     f.points.extend(parsed.points);
+    let offset = f.lines.len();
+    f.areas.extend(parsed.areas.into_iter().map(|a| a.start + offset..a.end + offset));
     f.lines.extend(parsed.lines);
     Ok(())
 }
@@ -1187,20 +1189,27 @@ mod tests {
 
     #[test]
     fn wkb_polygon_in_gpkg_blob() {
-        // GP header, no envelope, then little-endian WKB polygon with one ring.
+        // GP header, no envelope, then little-endian WKB polygon with an
+        // exterior and a hole.
         let mut b = vec![b'G', b'P', 0, 0b0000_0001, 0, 0, 0, 0];
         b.push(1);
         b.extend(3u32.to_le_bytes());
-        b.extend(1u32.to_le_bytes());
-        b.extend(4u32.to_le_bytes());
-        for (x, y) in [(0.0f64, 0.0f64), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0)] {
-            b.extend(x.to_le_bytes());
-            b.extend(y.to_le_bytes());
+        b.extend(2u32.to_le_bytes());
+        for ring in [[(0.0f64, 0.0f64), (4.0, 0.0), (4.0, 4.0), (0.0, 0.0)], [(1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 1.0)]] {
+            b.extend(4u32.to_le_bytes());
+            for (x, y) in ring {
+                b.extend(x.to_le_bytes());
+                b.extend(y.to_le_bytes());
+            }
         }
+        // Added to a feature that already has a line: the polygon's rings
+        // stay grouped, so placement clips the hole with its exterior.
         let mut f = Feature::default();
+        f.lines.push((vec![[9.0, 9.0], [8.0, 8.0]], false));
         assert!(gpkg_geometry(&b, &mut f));
-        assert_eq!(f.lines.len(), 1);
-        assert_eq!(f.lines[0].0.len(), 4);
+        assert_eq!(f.lines.len(), 3);
+        assert_eq!(f.lines[1].0.len(), 4);
+        assert_eq!(f.areas, vec![1..3]);
     }
 
     const WKB_POINT: &[u8] = include_bytes!("../../tests/fixtures/geopackage/point.wkb");

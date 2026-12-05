@@ -212,8 +212,9 @@ fn edge(a: mvt::Pt, b: mvt::Pt) -> (mvt::Pt, mvt::Pt) {
 const ALONG: f64 = 1.5;
 
 /// The stretches of edge `a`→`b` that named edges run along, as fractions
-/// of it, merged, with their name: none when the edges along it carry
-/// different names.
+/// of it, merged per name: none when edges carrying different names run
+/// along the same stretch. One edge may span two streets in turn, where the
+/// tiles simplified away the vertex at which the name changes.
 fn names_along<'a>(a: mvt::Pt, b: mvt::Pt, names: &'a HashMap<(mvt::Pt, mvt::Pt), String>) -> Vec<(f64, f64, &'a str)> {
     let f = |p: mvt::Pt| [p[0] as f64, p[1] as f64];
     let (a, b) = (f(a), f(b));
@@ -241,16 +242,16 @@ fn names_along<'a>(a: mvt::Pt, b: mvt::Pt, names: &'a HashMap<(mvt::Pt, mvt::Pt)
         if off(t0) > ALONG || off(t1) > ALONG {
             continue;
         }
-        if found.first().is_some_and(|f| f.2 != name.as_str()) {
-            return Vec::new();
-        }
         found.push((t0, t1, name.as_str()));
+    }
+    if found.iter().any(|x| found.iter().any(|y| x.2 != y.2 && (x.1.min(y.1) - x.0.max(y.0)) * len >= ALONG)) {
+        return Vec::new();
     }
     found.sort_by(|x, y| x.0.total_cmp(&y.0));
     let mut merged: Vec<(f64, f64, &str)> = Vec::new();
     for (t0, t1, name) in found {
         match merged.last_mut() {
-            Some(m) if (t0 - m.1) * len < ALONG => m.1 = m.1.max(t1),
+            Some(m) if m.2 == name && (t0 - m.1) * len < ALONG => m.1 = m.1.max(t1),
             _ => merged.push((t0, t1, name)),
         }
     }
@@ -281,7 +282,7 @@ fn by_name<'a>(line: &[mvt::Pt], names: &'a HashMap<(mvt::Pt, mvt::Pt), String>)
         let at = |t: f64| [(a[0] as f64 + t * d[0]).round() as i64, (a[1] as f64 + t * d[1]).round() as i64];
         let mut done = 0.0;
         for (t0, t1, name) in names_along(a, b, names) {
-            if t0 * len >= ALONG {
+            if (t0 - done) * len >= ALONG {
                 pts.push(at(t0));
                 edge_names.push(None);
             }
@@ -1065,8 +1066,11 @@ mod tests {
         // A street that only meets it is not along it.
         names.insert(edge([60, 0], [60, 40]), "C".to_string());
         assert_eq!(by_name(&[[0, 0], [60, 0]], &names)[0].0, Some("A"));
-        // Two names along one edge: neither.
+        // Two streets in turn along one edge: each names its part.
         names.insert(edge([40, 0], [60, 0]), "B".to_string());
+        assert_eq!(by_name(&[[0, 0], [60, 0]], &names), vec![(Some("A"), vec![[0, 0], [30, 0]]), (None, vec![[30, 0], [40, 0]]), (Some("B"), vec![[40, 0], [60, 0]])]);
+        // Two names along the same stretch: neither.
+        names.insert(edge([20, 0], [50, 0]), "D".to_string());
         assert_eq!(by_name(&[[0, 0], [60, 0]], &names), vec![(None, vec![[0, 0], [60, 0]])]);
     }
 
