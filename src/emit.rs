@@ -57,25 +57,44 @@ pub fn images(site: &Site, placed: &[PlacedImage], layer: &str, unit_factor: f64
         .collect()
 }
 
-/// Layer for imported data: `PREFIX-NAME` in capitals, at most 60 bytes.
-/// Characters a DWG layer name cannot hold (`<>/\":;?*|,=` and the
-/// backquote) become '-', except a decimal comma: it becomes a point, so the
-/// PDOK title "… 0,5m" keeps reading as half a metre (#160).
+/// A layer or layer group name: characters a DWG layer name cannot hold
+/// (`<>/\":;?*|,=` and the backquote) become '-', except a decimal comma:
+/// it becomes a point, so the PDOK title "… 0,5m" keeps reading as half a
+/// metre (#160). Whitespace becomes '_', as OCS reads
+/// `LAYERGROUP ADD <group> <layers>` word by word (#143).
+pub(crate) fn clean_name(name: &str) -> String {
+    clean(name, true, false)
+}
+
+/// Layer for imported data: `PREFIX-NAME` ([`clean_name`]) in capitals, at
+/// most 60 bytes.
 pub fn layer_name(prefix: &str, name: &str) -> String {
-    build_layer_name(prefix, name, true)
+    cut(clean_name(&format!("{prefix}-{name}")).to_uppercase())
 }
 
-/// The name [`layer_name`] gave before #160, when it differs: a decimal
-/// comma became '-' ("… 0-5M").
+/// The layer of `value` after layer `base`: only the value is cleaned
+/// ([`clean_name`]), as [`spaced_layer_name`] does, so a typed base keeps
+/// what it has (`ADRESSEN-2025,1-CENTRUM`); in capitals, at most 60 bytes.
+pub(crate) fn value_layer_name(base: &str, value: &str) -> String {
+    cut(format!("{base}-{}", clean_name(value)).to_uppercase())
+}
+
+/// The name [`layer_name`] gave before #143, spaces kept.
+pub(crate) fn spaced_layer_name(prefix: &str, name: &str) -> String {
+    cut(format!("{prefix}-{}", clean(name, true, true)).to_uppercase())
+}
+
+/// The name [`layer_name`] gave before #160 (and #143), when it differs
+/// from [`spaced_layer_name`]: a decimal comma became '-' ("… 0-5M").
 pub fn layer_name_before_160(prefix: &str, name: &str) -> Option<String> {
-    let old = build_layer_name(prefix, name, false);
-    (old != layer_name(prefix, name)).then_some(old)
+    let old = cut(format!("{prefix}-{}", clean(name, false, true)).to_uppercase());
+    (old != spaced_layer_name(prefix, name)).then_some(old)
 }
 
-fn build_layer_name(prefix: &str, name: &str, decimal_point: bool) -> String {
+fn clean(name: &str, decimal_point: bool, keep_spaces: bool) -> String {
     let chars: Vec<char> = name.chars().collect();
     let digit = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(char::is_ascii_digit);
-    let clean: String = chars
+    chars
         .iter()
         .enumerate()
         .map(|(i, &c)| {
@@ -83,18 +102,18 @@ fn build_layer_name(prefix: &str, name: &str, decimal_point: bool) -> String {
                 '.'
             } else if "<>/\\\":;?*|,=`".contains(c) {
                 '-'
+            } else if c.is_whitespace() && !keep_spaces {
+                '_'
             } else {
                 c
             }
         })
-        .collect();
-    let mut s = format!("{prefix}-{clean}").to_uppercase();
-    // A cut inside a character (ë, é, …) would panic.
-    let mut end = s.len().min(60);
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    s.truncate(end);
+        .collect()
+}
+
+/// At most 60 bytes, cut between characters.
+fn cut(mut s: String) -> String {
+    s.truncate(s.floor_char_boundary(60));
     s
 }
 
@@ -206,15 +225,41 @@ mod tests {
         assert_eq!(with_data, [false, true]);
     }
 
+    /// A layer name is one word on OCS's command line, so an import's
+    /// layers can be named in its layer group (#143).
+    #[test]
+    fn layer_names_have_no_whitespace() {
+        assert_eq!(super::layer_name("GIS-WMS", "Luchtfoto 2025 (8 cm)"), "GIS-WMS-LUCHTFOTO_2025_(8_CM)");
+        assert_eq!(super::layer_name("GIS", "AHN4 puntenwolk"), "GIS-AHN4_PUNTENWOLK");
+        assert_eq!(super::layer_name("Mijn laag", "a/b"), "MIJN_LAAG-A-B");
+        // Drawings from before #143 kept the spaces.
+        assert_eq!(super::spaced_layer_name("GIS-WMS", "Luchtfoto 2025 (8 cm)"), "GIS-WMS-LUCHTFOTO 2025 (8 CM)");
+        assert_eq!(super::spaced_layer_name("GIS", "a/b"), "GIS-A-B");
+        // After a typed base, only the value is cleaned (#143).
+        assert_eq!(super::value_layer_name("Adressen-2025,1", "Hoofd straat"), "ADRESSEN-2025,1-HOOFD_STRAAT");
+    }
+
+    /// A long name is cut to 60 bytes on a character boundary: a non-breaking
+    /// space (two bytes) becomes `_` (one), so `É` straddles byte 60 (#143).
+    #[test]
+    fn a_long_name_is_cut_between_characters() {
+        let name = format!("{}\u{a0}Éé", "a".repeat(54));
+        let cut = super::layer_name("GIS", &name);
+        assert_eq!(cut, format!("GIS-{}_", "A".repeat(54)));
+        assert!(super::spaced_layer_name("GIS", &name).len() <= 60);
+    }
+
     /// "0,5m" means half a metre: the decimal comma becomes a point (#160).
     /// Other commas and characters a layer name cannot hold still become
     /// '-'; a long name is cut on a whole character.
     #[test]
     fn a_layer_name_keeps_the_decimal_comma_as_a_point() {
+        use super::{layer_name, layer_name_before_160};
         let title = "Digital Terrain Model (DTM) 0,5m";
-        assert_eq!(layer_name("GIS-WMS", title), "GIS-WMS-DIGITAL TERRAIN MODEL (DTM) 0.5M");
+        assert_eq!(layer_name("GIS-WMS", title), "GIS-WMS-DIGITAL_TERRAIN_MODEL_(DTM)_0.5M");
+        assert_eq!(super::spaced_layer_name("GIS-WMS", title), "GIS-WMS-DIGITAL TERRAIN MODEL (DTM) 0.5M");
         assert_eq!(layer_name_before_160("GIS-WMS", title).as_deref(), Some("GIS-WMS-DIGITAL TERRAIN MODEL (DTM) 0-5M"));
-        assert_eq!(layer_name("GIS", "Kabels, leidingen 1,5,"), "GIS-KABELS- LEIDINGEN 1.5-");
+        assert_eq!(layer_name("GIS", "Kabels, leidingen 1,5,"), "GIS-KABELS-_LEIDINGEN_1.5-");
         assert_eq!(layer_name_before_160("GIS", "Luchtfoto 8 cm"), None);
         assert_eq!(layer_name("GIS", "a<b>c/d\\e\"f:g;h?i*j|k=l`m,n"), "GIS-A-B-C-D-E-F-G-H-I-J-K-L-M-N");
         let long = layer_name("GIS", &format!("{}ë", "x".repeat(55)));

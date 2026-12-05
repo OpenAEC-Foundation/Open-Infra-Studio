@@ -132,10 +132,15 @@ impl PluginRequestSender for Drawing {
             }
             PluginRequest::ModifyLayer(config) if self.layers.lock().unwrap().contains(&config.name) || self.has_layer(&config.name) => PluginResponse::Bool(true),
             PluginRequest::WriteRecord { .. } => PluginResponse::Bool(true),
+            PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
             PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
             PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::from(1002u64))),
             PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
             PluginRequest::RunCommand { request: ocs_plugin_api::host::CommandRequest::Run { line } } if line == "ZOOMEXTENTS" => {
+                PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() }))
+            }
+            // The layer group of an import (#143).
+            PluginRequest::RunCommand { request: ocs_plugin_api::host::CommandRequest::RunQuiet { .. } } => {
                 PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() }))
             }
             other => {

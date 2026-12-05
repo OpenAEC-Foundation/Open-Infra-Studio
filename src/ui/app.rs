@@ -361,12 +361,16 @@ fn raster_popup(r: &RasterRequest, l: &RasterLimit) -> LimitPopup {
 }
 
 /// The image size the import makes. A tile server is capped at 4096 px on
-/// the long side, so it never needs a confirmation.
-fn raster_page_px(site: &Site, resolution: f64, xyz: bool) -> [f64; 2] {
-    if xyz {
-        raster::xyz_size(site, resolution).map(f64::from)
-    } else {
-        [site.width / resolution, site.height / resolution]
+/// the long side, so it never needs a confirmation, and at the zoom level the
+/// import will fetch (an ArcGIS tile cache: the cap, its levels are unknown
+/// before the import).
+fn raster_page_px(site: &Site, resolution: f64, server: Option<&MapServer>) -> [f64; 2] {
+    match server.filter(|s| s.kind == ServerKind::Xyz) {
+        Some(s) if !crate::gis::arcgis::is_tile_cache(&s.url) => {
+            raster::xyz_plan(site, s, resolution).map(|plan| plan.size).unwrap_or_else(|_| raster::xyz_size(site, resolution)).map(f64::from)
+        }
+        Some(_) => raster::xyz_size(site, resolution).map(f64::from),
+        None => [site.width / resolution, site.height / resolution],
     }
 }
 
@@ -387,7 +391,9 @@ struct WfsPage {
     place: Option<Job<String>>,
 }
 
-type OsmFetched = (Vec<&'static str>, Vec<Vec<Feature>>, Vec<(Vec<LonLat>, Color32)>);
+/// What a test fetched: for which themes, site and clip choice (an import
+/// reuses it only for the same three), the features and their preview.
+type OsmFetched = ((Vec<&'static str>, Site, bool), crate::gis::osm::Fetched, Vec<(Vec<LonLat>, Color32)>);
 
 struct OsmPage {
     on: Vec<bool>,
@@ -1534,10 +1540,17 @@ mod raster_size_tests {
     }
 
     #[test]
-    fn tile_server_page_shows_the_capped_size() {
+    fn tile_server_page_shows_the_size_the_import_makes() {
         let site = Site { width: 637.0, height: 677.0, ..Site::default() };
-        assert_eq!(raster_page_px(&site, 0.08, true), [3854.0, 4096.0]);
-        let [w, h] = raster_page_px(&site, 0.08, false);
+        // OpenStreetMap: no finer than its tiles (zoom 19 is about 18.5 cm).
+        let osm = crate::gis::servers::find("osm-tiles").unwrap();
+        let [w, h] = raster_page_px(&site, 0.08, Some(&osm));
+        assert_eq!([w, h], raster::xyz_plan(&site, &osm, 0.08).unwrap().size.map(f64::from));
+        assert!(w <= 637.0 / 0.18 && h <= 677.0 / 0.18, "{w} × {h}");
+        // An ArcGIS tile cache: at most the cap.
+        let topo = crate::gis::servers::tijdreis(1900);
+        assert_eq!(raster_page_px(&site, 0.08, Some(&topo)), [3854.0, 4096.0]);
+        let [w, h] = raster_page_px(&site, 0.08, None);
         assert!(w * h > MAX_TOTAL_PX);
     }
 }
@@ -2271,9 +2284,11 @@ impl App {
                     });
                     ui.end_row();
                     ui.label("Pixels");
-                    let xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
-                    let [w, h] = raster_page_px(&site, self.raster.resolution, xyz);
-                    ui.label(RichText::new(tr_format!("{w:.0} × {h:.0} px voor {} × {} m", "{w:.0} × {h:.0} px for {} × {} m", site.width, site.height)).weak());
+                    let [w, h] = raster_page_px(&site, self.raster.resolution, self.raster.server.as_ref());
+                    // A tile cache's levels are known only once it is read.
+                    let at_most = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz && crate::gis::arcgis::is_tile_cache(&s.url));
+                    let bound = if at_most { tr("ten hoogste ", "at most ") } else { "" };
+                    ui.label(RichText::new(tr_format!("{bound}{w:.0} × {h:.0} px voor {} × {} m", "{bound}{w:.0} × {h:.0} px for {} × {} m", site.width, site.height)).weak());
                     ui.end_row();
                     if let Some(limit) = raster_limit(&raster_request(&self.raster, &site)) {
                         ui.label("");
@@ -2437,7 +2452,7 @@ impl App {
         if let Some(r) = poll(&mut self.osm.fetch) {
             match r {
                 Ok(f) => {
-                    let n: usize = f.1.iter().map(Vec::len).sum();
+                    let n: usize = f.1.per_theme.iter().map(Vec::len).sum();
                     self.message = Some((true, tr_format!("{n} OpenStreetMap-objecten opgehaald — zie de kaart.", "{n} OpenStreetMap features fetched — see the map.")));
                     self.osm.fetched = Some(f);
                 }
@@ -2474,7 +2489,7 @@ impl App {
                 ui.add(egui::DragValue::new(&mut self.osm.text_m).speed(0.1).range(0.1..=50.0).prefix(tr("hoogte ", "height ")).suffix(" m"));
             });
             ui.checkbox(&mut self.osm.clip, tr("Bijsnijden op het importgebied", "Clip to the import area"));
-            ui.label(RichText::new(tr("Data © OpenStreetMap-bijdragers (ODbL), via de Overpass API. Publieke Overpass-servers zijn soms druk; ophalen kan een minuut duren.", "Data © OpenStreetMap contributors (ODbL), via the Overpass API. Public Overpass servers can be busy. Fetching data can take a minute.")).small().weak());
+            ui.label(RichText::new(tr("Data © OpenStreetMap-bijdragers (ODbL). Gebouwen, wegen, spoor, water, kunstwerken en huisnummers via OpenFreeMap (OpenFreeMap © OpenMapTiles Data from OpenStreetMap, hooguit ongeveer een week oud, op enkele decimeters nauwkeurig); landgebruik, kabels, leidingen en terreingrenzen via de Overpass API, waarvan de publieke servers soms druk zijn.", "Data © OpenStreetMap contributors (ODbL). Buildings, roads, rail, water, structures and house numbers via OpenFreeMap (OpenFreeMap © OpenMapTiles Data from OpenStreetMap, up to about a week old, accurate to a few decimetres); land use, cables, pipelines and boundaries via the Overpass API, whose public servers can be busy.")).small().weak());
         });
 
     }
@@ -2726,26 +2741,27 @@ impl App {
         let busy = self.osm.fetch.is_some() || self.osm.run.is_some();
         button_bar(ui, |ui| {
             if ui.add_enabled(!ids.is_empty() && !busy, primary_button(tr("OK en importeren", "OK and import"))).clicked() {
-                let cached = self.osm.fetched.take().filter(|f| f.0 == ids).map(|f| f.1);
+                let key = (ids.clone(), site.clone(), self.osm.clip);
+                let cached = self.osm.fetched.take().filter(|f| f.0 == key).map(|f| f.1);
                 let (s, ids2, labels, h, clip) = (site.clone(), ids.clone(), self.osm.labels, self.osm.text_m, self.osm.clip);
                 self.osm.run = Some(Job::spawn("OpenStreetMap…", move |p| {
-                    let per_theme = match cached {
+                    let fetched = match cached {
                         Some(c) => c,
-                        None => import::osm_fetch(&s, &ids2, p)?,
+                        None => import::osm_fetch(&s, &ids2, clip, p)?,
                     };
-                    import::osm_place(&s, &ids2, &per_theme, labels, h, clip)
+                    import::osm_place(&s, &ids2, &fetched, labels, h, clip)
                 }));
             }
             if ui.add_enabled(!ids.is_empty() && !busy, egui::Button::new(tr("Test — ophalen en tonen", "Test — fetch and display"))).clicked() {
-                let (s, ids2) = (site.clone(), ids.clone());
+                let (s, ids2, clip) = (site.clone(), ids.clone(), self.osm.clip);
                 self.osm.fetch = Some(Job::spawn(tr("OpenStreetMap ophalen…", "Fetching OpenStreetMap data…"), move |p| {
-                    let per_theme = import::osm_fetch(&s, &ids2, p)?;
+                    let fetched = import::osm_fetch(&s, &ids2, clip, p)?;
                     let mut lines = Vec::new();
-                    for (id, feats) in ids2.iter().zip(&per_theme) {
+                    for (id, feats) in ids2.iter().zip(&fetched.per_theme) {
                         let color = THEMES.iter().find(|t| t.id == *id).map(|t| aci_color(t.aci)).unwrap_or(Color32::GRAY);
                         lines.extend(vector::preview_lines(&s, "EPSG:4326", feats)?.into_iter().map(|l| (l, color)));
                     }
-                    Ok((ids2, per_theme, lines))
+                    Ok(((ids2, s, clip), fetched, lines))
                 }));
             }
             job_status(ui, &self.osm.run);

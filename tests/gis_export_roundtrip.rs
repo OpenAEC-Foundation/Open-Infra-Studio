@@ -518,7 +518,8 @@ fn survey_import_after_an_undone_restore_makes_its_symbol_again() {
     assert!(all.iter().any(|e| matches!(e, EntityType::Insert(i) if i.block_name == "OI_SYMBOOL_BOOM")), "{all:#?}");
     // The user changes the block's description or explodability; the next
     // survey import only asks whether the block is there and leaves its
-    // settings as they are.
+    // settings as they are (a new block is made to scale uniformly).
+    drawing.block_changes.lock().unwrap().clear();
     let again = survey();
     let _ = std::fs::remove_dir_all(&dir);
     again.unwrap();
