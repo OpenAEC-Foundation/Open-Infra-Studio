@@ -140,6 +140,10 @@ impl MapView {
     }
 
     fn request(&self, key: Key) {
+        // Unit tests draw the map without fetching background tiles.
+        if cfg!(test) {
+            return;
+        }
         let mut slots = self.slots.lock().unwrap();
         if slots.contains_key(&key) || self.inflight.load(Ordering::Relaxed) >= MAX_INFLIGHT {
             return;
