@@ -726,7 +726,7 @@ mod tests {
         }).collect();
         out.put(&spec, crosses);
         let host = Arc::new(Host::default());
-        let target = bridge::Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None };
+        let target = bridge::Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let result = bridge::with_command_context(target, None, None, || out.write("Hoogtepunten", true));
         let error: bridge::ImportError = result.unwrap_err().into();
         assert_eq!(host.batches.lock().unwrap().len(), 2, "the first batch was accepted before the error");

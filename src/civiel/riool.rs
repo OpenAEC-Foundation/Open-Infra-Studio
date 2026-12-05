@@ -2990,7 +2990,7 @@ mod tests {
 
         for reject_batch in [true, false] {
             let drawing = Arc::new(Drawing::new(CadDocument::new(), reject_batch));
-            let target = bridge::Target { sender: drawing.clone(), tab_id: 13630 + u64::from(reject_batch), unit_factor: 1.0, doc_path: None };
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 13630 + u64::from(reject_batch), unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 let ctx = Ctx::new(&super::super::CivielOptions::default()).unwrap();
                 let mut net = run(2, 20.0, 250.0, Materiaal::Pvc, |_| 0.0);
@@ -3045,7 +3045,7 @@ mod tests {
         let mut drawing = Drawing::new(CadDocument::new(), false);
         drawing.reject_profile = reject_profile;
         let drawing = Arc::new(drawing);
-        let target = bridge::Target { sender: drawing.clone(), tab_id: 13640 + u64::from(reject_profile), unit_factor: 1.0, doc_path: None };
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 13640 + u64::from(reject_profile), unit_factor: 1.0, doc_path: None, writes: Default::default() };
         bridge::with_command_context(target, None, None, || {
             let mut opt = super::super::CivielOptions::default();
             opt.nlcs.status = nlcs::Status::B;

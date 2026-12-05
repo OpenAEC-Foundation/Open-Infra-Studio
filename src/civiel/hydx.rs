@@ -156,12 +156,12 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>, date: &str, 
 
 /// Writes the tables into `dir` (created); returns the files.
 pub fn write(dir: &Path, tables: &BTreeMap<&'static str, String>) -> Result<Vec<PathBuf>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut out = Vec::new();
     for name in FILES {
         let path = dir.join(format!("{name}.csv"));
-        // A HydX set has fixed names: in managed mode a file already there
-        // is refused, not numbered (choose another folder).
-        out.push(crate::output::write_exact(&path, tables.get(name).map(String::as_str).unwrap_or(""))?);
+        std::fs::write(&path, tables.get(name).map(String::as_str).unwrap_or("")).map_err(|e| format!("{}: {e}", path.display()))?;
+        out.push(path);
     }
     Ok(out)
 }

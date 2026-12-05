@@ -884,22 +884,6 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     });
 }
 
-/// The AI tools name the location as a last `NAAM="…"`, always quoted, so
-/// that no word of it is read as a number, CRS or option. Only that form is
-/// taken apart: a typed or scripted label such as `Delft NAAM=Centrum` or
-/// `Delft Zone=A` stays positional and whole.
-fn site_label(rest: &str) -> (&str, Option<String>) {
-    let t = rest.trim_end();
-    if let Some(i) = t.rfind("NAAM=\"") {
-        let value = &t[i + 6..];
-        let alone = i == 0 || t[..i].ends_with(char::is_whitespace);
-        if alone && value.len() > 1 && value.ends_with('"') && !value[..value.len() - 1].contains('"') {
-            return (&t[..i], Some(value[..value.len() - 1].to_string()));
-        }
-    }
-    (rest, None)
-}
-
 /// Server id, layer and resolution of a `GIS_Q_SERVER` line. Quoted values
 /// stay whole: a WMS layer name has spaces.
 fn server_args(cmd: &str) -> Option<(String, Option<String>, Option<f64>)> {
@@ -964,14 +948,16 @@ fn quick(host: &mut dyn HostApi, q: &'static Quick, label: &'static str) {
 }
 
 /// `GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] [RELATIEF] [naam]` or
+/// A word after the numbers of `GIS_SITE` that names the location: not a
+/// number, CRS or option.
+pub(crate) fn site_name_word(a: &str) -> bool {
+    a.replace(',', ".").parse::<f64>().is_err() && !a.to_ascii_uppercase().starts_with("EPSG:") && !a.eq_ignore_ascii_case("RELATIEF") && !a.eq_ignore_ascii_case("ABSOLUUT")
+}
+
 /// `GIS_SITE RD <x> <y> [breedte] [hoogte] [RELATIEF] [naam]`: set the project
 /// location from a script, without the window.
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
-    // Loose words by position; the AI tools' label comes apart (see
-    // `site_label`).
-    let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or("");
-    let (rest, named) = site_label(rest);
-    let args: Vec<&str> = rest.split_whitespace().collect();
+    let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
     let mut site = bridge::site().unwrap_or_else(||Site::for_region(localisation::current()));
     let rd = args.first().is_some_and(|a| a.eq_ignore_ascii_case("RD"));
@@ -1006,12 +992,10 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let name: Vec<&str> = args
         .iter()
         .skip(at + 2)
-        .filter(|a| a.replace(',', ".").parse::<f64>().is_err() && !a.to_ascii_uppercase().starts_with("EPSG:") && !a.eq_ignore_ascii_case("RELATIEF") && !a.eq_ignore_ascii_case("ABSOLUUT"))
+        .filter(|a| site_name_word(a))
         .copied()
         .collect();
-    site.label = if let Some(n) = named.filter(|n| !n.trim().is_empty()) {
-        n
-    } else if !name.is_empty() {
+    site.label = if !name.is_empty() {
         name.join(" ")
     } else if rd {
         format!("RD {a:.0} {b:.0}")
@@ -1318,12 +1302,20 @@ impl BuiltinPlugin for OpenInfra {
     }
 
     fn call_tool(&mut self, host: &mut dyn HostApi, name: &str, arguments: &str) -> Result<String, String> {
-        crate::agent::call("GIS_", name, arguments, &mut |line| {
-            self.dispatch(host, line);
+        crate::agent::call("GIS_", name, arguments, &mut |line, call| {
+            bridge::with_call_writes(call.writes, || self.dispatch_line(host, line, Some(call)));
         })
     }
 
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
+        self.dispatch_line(host, cmd, None)
+    }
+}
+
+impl OpenInfra {
+    /// One command line: typed or from a script (`call` is `None`), or from the
+    /// AI tools, whose `call` says where the answer goes.
+    fn dispatch_line(&self, host: &mut dyn HostApi, cmd: &str, call: Option<&agent::Call>) -> bool {
         // The English name from here on, also for an older (Dutch) alias.
         let cmd = commands::normalise(cmd);
         let verb = cmd.split_whitespace().next().unwrap_or("").to_string();
@@ -1331,10 +1323,17 @@ impl BuiltinPlugin for OpenInfra {
             return false;
         }
         bridge::attach(host);
-        // Scripts: ID=<name> answers in <config>/api/<name>.json.
-        let (cmd_owned, id) = bridge::split_id(&cmd);
+        // Scripts: ID=<name> answers in <config>/api/<name>.json. The AI tools'
+        // line has no ID: its answer goes to its job.
+        let (cmd_owned, reply) = match call {
+            Some(c) => (cmd.to_string(), Some(civiel::api::Reply::Job(c.job.clone()))),
+            None => {
+                let (cmd, id) = bridge::split_id(&cmd);
+                (cmd, id.map(civiel::api::Reply::Script))
+            }
+        };
         let cmd = cmd_owned.as_str();
-        bridge::expect_reply(id);
+        bridge::expect_reply(reply);
         if let Err(e) = bridge::require_work_folder() {
             host.push_error(&format!("[Open Infra] {e}"));
             bridge::reply(false, &e);
@@ -1609,16 +1608,6 @@ fn released_host_wire_schema() {
 #[cfg(test)]
 mod line_tests {
     use super::*;
-
-    #[test]
-    fn site_label_only_from_the_tools_quoted_name() {
-        assert_eq!(site_label("RD 1 2 300 250 NAAM=\"Delft 2025 RELATIEF\""), ("RD 1 2 300 250 ", Some("Delft 2025 RELATIEF".into())));
-        assert_eq!(site_label("4.5 52 300 250 NAAM=\"Delft\""), ("4.5 52 300 250 ", Some("Delft".into())));
-        // Typed and scripted labels stay positional.
-        for typed in ["RD 1 2 300 250 Delft NAAM=Centrum", "RD 1 2 Delft Zone=A", "RD 1 2 Delft NAME=Zone A", "RD 1 2 xNAAM=\"a\""] {
-            assert_eq!(site_label(typed), (typed, None), "{typed}");
-        }
-    }
 
     #[test]
     fn server_layer_names_keep_their_spaces() {

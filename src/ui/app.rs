@@ -1214,6 +1214,7 @@ mod close_reopen_tests {
             tab_id,
             unit_factor: 1.0,
             doc_path: None,
+            writes: Default::default(),
         });
         let mut workbench = super::super::Workbench::default();
         let saved = Site::default();
@@ -1428,7 +1429,7 @@ mod raster_size_tests {
         // The click in drawing A binds the worker to A. The workbench then
         // closes, or shows drawing B: no frame of A follows, and the import
         // still runs to its end, into A.
-        let a = bridge::Target { sender: Arc::new(NoRequests), tab_id: 193_001, unit_factor: 1.0, doc_path: None };
+        let a = bridge::Target { sender: Arc::new(NoRequests), tab_id: 193_001, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let site = Site { width: 2000.1, height: 2000.0, ..Site::default() };
         let spawn = |resolution| {
             let job = RasterImport { request: wms_request(&site, resolution), caps: None, fade: 0 };

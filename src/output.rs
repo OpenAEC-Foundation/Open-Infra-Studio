@@ -1,13 +1,14 @@
 //! Files a command writes for the user: exports and reports, beside the
 //! drawing or at a path the user gave. Every such file goes through here.
 //!
-//! Outside managed mode a file is written where it is asked for, as before,
-//! and replaces a file of that name.
+//! How is the command's choice, carried in its target (`bridge::Writes`).
+//! Typed commands, scripts and the AI tools outside managed mode write where
+//! the file is asked for, as before, and replace a file of that name.
 //!
-//! In managed mode (`OPENAEC_BEHEERD=1`) it must lie in the work folder
-//! (`OPENAEC_MAP`), and an export never replaces or writes into a file that
-//! is there: the work folder is shared, and no check before a replacement
-//! can see every other writer. From the work folder each folder on the way
+//! A job of the AI tools in managed mode (`OPENAEC_BEHEERD=1`) writes only in
+//! the work folder (`OPENAEC_MAP`), and never replaces or writes into a file
+//! that is there: the work folder is shared, and no check before a
+//! replacement can see every other writer. From the work folder each folder on the way
 //! is opened by name without following a link; the file is written under a
 //! new temporary name in the last one and then published without replacing
 //! anything: under the name asked for, or when that name is taken, under the
@@ -31,23 +32,11 @@ pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<PathBuf, String> {
     out.finish()
 }
 
-/// Like [`write`], for a file whose exact name matters (one of a set with
-/// fixed names): in managed mode a file already there is refused
-/// (`AlreadyExists`) instead of numbered.
-pub fn write_exact(path: &Path, bytes: impl AsRef<[u8]>) -> Result<PathBuf, String> {
-    if !crate::agent::Mode::from_env()?.managed() {
-        return write(path, bytes);
-    }
-    let mut out = create_new(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    out.write_all(bytes.as_ref()).map_err(|e| format!("{}: {e}", path.display()))?;
-    out.finish()
-}
-
 /// A file that a library writes by path (SQLite, the DWG writer): `fill`
 /// writes it to a private temporary path, which is then published to `path`
-/// like [`write`]. Outside managed mode `fill` writes `path` itself.
+/// like [`write`]. Written where asked, `fill` writes `path` itself.
 pub fn by_path(path: &Path, fill: impl FnOnce(&Path) -> Result<(), String>) -> Result<PathBuf, String> {
-    if !crate::agent::Mode::from_env()?.managed() {
+    if fresh()?.is_none() {
         fill(path)?;
         return Ok(path.to_path_buf());
     }
@@ -62,6 +51,16 @@ pub fn by_path(path: &Path, fill: impl FnOnce(&Path) -> Result<(), String>) -> R
     });
     let _ = std::fs::remove_dir_all(&dir);
     result
+}
+
+/// The work folder when this command writes only fresh files there (see the
+/// module); `None` when it writes where asked.
+fn fresh() -> Result<Option<PathBuf>, String> {
+    if crate::bridge::target().map(|t| t.writes) != Some(crate::bridge::Writes::Fresh) {
+        return Ok(None);
+    }
+    let mode = crate::agent::Mode::from_env()?;
+    Ok(Some(mode.root().ok_or("beheerde modus staat niet meer aan; niet geschreven")?.to_path_buf()))
 }
 
 /// Managed mode: hold the work folder open from its first use; later calls
@@ -86,18 +85,14 @@ pub struct Output {
     publish: Option<anchored::Publish>,
 }
 
-/// Open `path` for writing (see the module). Missing folders are made.
+/// Open `path` for writing (see the module). Fresh files get missing
+/// folders made.
 pub fn create(path: &Path) -> Result<Output, String> {
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
-    let (file, publish) = match crate::agent::Mode::from_env()?.root() {
-        None => {
-            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                std::fs::create_dir_all(dir).map_err(err)?;
-            }
-            (File::create(path).map_err(err)?, None)
-        }
+    let (file, publish) = match fresh()? {
+        None => (File::create(path).map_err(err)?, None),
         Some(root) => {
-            let (file, publish) = anchored::create(root, &inside(root, path)?, false).map_err(err)?;
+            let (file, publish) = anchored::create(&root, &inside(&root, path)?, false).map_err(err)?;
             (file, Some(publish))
         }
     };
@@ -108,11 +103,10 @@ pub fn create(path: &Path) -> Result<Output, String> {
 /// itself: an existing entry gives `AlreadyExists`, also when it appears
 /// before the file is published.
 pub fn create_new(path: &Path) -> std::io::Result<Output> {
-    let mode = crate::agent::Mode::from_env().map_err(std::io::Error::other)?;
-    let (file, publish) = match mode.root() {
+    let (file, publish) = match fresh().map_err(std::io::Error::other)? {
         None => (std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, None),
         Some(root) => {
-            let (file, publish) = anchored::create(root, &inside(root, path).map_err(std::io::Error::other)?, true)?;
+            let (file, publish) = anchored::create(&root, &inside(&root, path).map_err(std::io::Error::other)?, true)?;
             (file, Some(publish))
         }
     };
@@ -141,7 +135,7 @@ impl Output {
         }
     }
 
-    /// Give the file up: nothing is published. Outside managed mode the file
+    /// Give the file up: nothing is published. Written where asked, the file
     /// already has its name; it is emptied through its own handle and stays
     /// (`true`), never removed by name.
     pub fn abandon(self) -> bool {

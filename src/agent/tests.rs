@@ -1,5 +1,6 @@
 use super::table::{self, Emit, COMMANDS};
 use super::*;
+use crate::civiel::api::Reply;
 
 fn args(v: Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap()
@@ -64,7 +65,7 @@ fn command_lines() {
     assert_eq!(line("CIV_STATION", json!({"axis": "E9E", "points": [[1, 2], [3, 4, 5]]})).unwrap(), "CIV_STATION AS=E9E 1,2 3,4,5");
     assert_eq!(
         line("GIS_SITE", json!({"rd": true, "x": 104900, "y": 425350, "width": 1200, "height": 1000, "name": "Dordrecht binnenstad"})).unwrap(),
-        "GIS_SITE RD 104900 425350 1200 1000 NAAM=\"Dordrecht binnenstad\""
+        "GIS_SITE RD 104900 425350 1200 1000 Dordrecht binnenstad"
     );
     assert_eq!(
         line("GIS_INFRA_PLACE", json!({"item": "zitbank", "at": [100, 200], "parameters": {"width": 1.8}})).unwrap(),
@@ -101,12 +102,18 @@ fn refusals() {
     assert!(line("CIV_TIN", json!({"layer": "a\"b"})).unwrap_err().contains("quotes"));
     assert!(line("CIV_TIN", json!({"layer": "a\tb"})).unwrap_err().contains("whitespace"));
     assert!(line("CIV_WATER_LEVEL", json!({"level": "hoog"})).unwrap_err().contains("not a number"));
-    // Words found by their form need no position.
-    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft 2025 RELATIEF"})).unwrap(), "GIS_SITE 4.5 52 300 250 NAAM=\"Delft 2025 RELATIEF\"");
+    // GIS_SITE names the location with the words after the numbers.
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft Zone=A"})).unwrap_err(), "GIS_SITE: name: 'Zone=A' reads as a KEY=value argument; the command would read it otherwise");
+    for name in ["Delft 2025", "Delft RELATIEF", "Delft epsg:4326", "Delft nan", "Delft  Centrum", " Delft"] {
+        assert!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": name})).unwrap_err().contains("would read it otherwise"), "{name}");
+    }
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft"})).unwrap(), "GIS_SITE 4.5 52 300 250 Delft");
+    // A loose word that reads as KEY=value, also a path in quotes.
+    assert!(line("CIV_LANDXML", json!({"path": "a=b.xml"})).unwrap_err().contains("KEY=value"));
+    assert!(line("CIV_LANDXML", json!({"path": "ID=x.xml"})).unwrap_err().contains("KEY=value"));
+    assert_eq!(line("CIV_LANDXML", json!({"path": "map a/b=c.xml"})).unwrap(), "CIV_LANDXML \"map a/b=c.xml\"");
     // An empty optional export path is no path (the default beside the drawing).
     assert_eq!(line("CIV_LANDXML_EXPORT", json!({"path": ""})).unwrap(), line("CIV_LANDXML_EXPORT", json!({})).unwrap());
-    // Also a one-word name is quoted: only that form names the location.
-    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft"})).unwrap(), "GIS_SITE 4.5 52 300 250 NAAM=\"Delft\"");
     // The extent of the Python tool: 300 × 250 m, or a square of the width.
     assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "height": 100})).unwrap(), "GIS_SITE 4.5 52 300 100");
     assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "width": 800})).unwrap(), "GIS_SITE 4.5 52 800 800");
@@ -168,80 +175,99 @@ fn managed_mode_keeps_files_in_the_work_folder() {
 
 #[test]
 fn commands_tool() {
-    let all: Value = serde_json::from_str(&call("CIV_", "commands", "{}", &mut |_| {}).unwrap()).unwrap();
+    let all: Value = serde_json::from_str(&call("CIV_", "commands", "{}", &mut |_, _| {}).unwrap()).unwrap();
     let n = all["count"].as_u64().unwrap() as usize;
     assert_eq!(n, table::of("CIV_").count());
-    let found: Value = serde_json::from_str(&call("CIV_", "commands", r#"{"search":"corridor assembly"}"#, &mut |_| {}).unwrap()).unwrap();
+    let found: Value = serde_json::from_str(&call("CIV_", "commands", r#"{"search":"corridor assembly"}"#, &mut |_, _| {}).unwrap()).unwrap();
     assert!(found["commands"].as_array().unwrap().iter().any(|c| c["name"] == "CIV_CORRIDOR"), "{found}");
     // An older (Dutch) name finds the command.
-    let one: Value = serde_json::from_str(&call("CIV_", "commands", r#"{"name":"civ_as"}"#, &mut |_| {}).unwrap()).unwrap();
+    let one: Value = serde_json::from_str(&call("CIV_", "commands", r#"{"name":"civ_as"}"#, &mut |_, _| {}).unwrap()).unwrap();
     assert_eq!(one["name"], "CIV_ALIGNMENT");
     assert_eq!(one["schema"]["properties"]["pis"]["type"], "array");
     // The other plugin's commands are not this plugin's.
-    assert!(call("GIS_", "commands", r#"{"name":"CIV_TIN"}"#, &mut |_| {}).is_err());
-    assert!(call("CIV_", "frobnicate", "{}", &mut |_| {}).is_err());
+    assert!(call("GIS_", "commands", r#"{"name":"CIV_TIN"}"#, &mut |_, _| {}).is_err());
+    assert!(call("CIV_", "frobnicate", "{}", &mut |_, _| {}).is_err());
 }
 
 #[test]
 fn run_and_status() {
     // A dispatch that answers at once, as an argument error or a quick command does.
     let mut seen = Vec::new();
-    let out = call("CIV_", "run", r#"{"command":"CIV_WATER_LEVEL","args":{"level":1.25}}"#, &mut |l| {
-        seen.push(l.to_string());
-        let id = l.rsplit("ID=").next().unwrap();
+    let out = call("CIV_", "run", r#"{"command":"CIV_WATER_LEVEL","args":{"level":1.25}}"#, &mut |l, c| {
+        seen.push((l.to_string(), c.writes));
         let mut data = Map::new();
         data.insert("onder".into(), json!(0.4));
-        crate::civiel::api::write(id, true, "Waterpeil 1.25 m", data);
+        crate::civiel::api::write(&Reply::Job(c.job.clone()), true, "Waterpeil 1.25 m", data);
     })
     .unwrap();
     let out: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(out["state"], "done", "{out}");
     assert_eq!(out["data"]["onder"], 0.4);
     let job = out["job"].as_str().unwrap();
-    assert!(seen[0].starts_with("CIV_WATER_LEVEL PEIL=1.25 ID=job-"), "{seen:?}");
+    // The line is the typed one; the job and how it writes go beside it.
+    assert_eq!(seen, [("CIV_WATER_LEVEL PEIL=1.25".to_string(), crate::bridge::Writes::Replace)]);
     // The answer stays in memory: no file for a job.
     assert!(!crate::civiel::api::result_dir().join(format!("{job}.json")).exists());
-    // A script's id that looks like a job's still gets its file.
+    // A script's id that looks like a job's gets its file.
     let script = format!("job-script-{}", std::process::id());
-    crate::civiel::api::write(&script, true, "klaar", Map::new());
+    crate::civiel::api::write(&Reply::Script(script.clone()), true, "klaar", Map::new());
     let file = crate::civiel::api::result_dir().join(format!("{script}.json"));
     assert!(file.exists(), "{}", file.display());
     let _ = std::fs::remove_file(file);
 
     // A command on a worker answers later.
     let mut later = String::new();
-    let out: Value = serde_json::from_str(&call("CIV_", "run", r#"{"command":"civ_tin","args":{"source":"AHN"}}"#, &mut |l| later = l.rsplit("ID=").next().unwrap().to_string()).unwrap()).unwrap();
+    let out: Value = serde_json::from_str(&call("CIV_", "run", r#"{"command":"civ_tin","args":{"source":"AHN"}}"#, &mut |_, c| later = c.job.clone()).unwrap()).unwrap();
     assert_eq!(out["state"], "running");
-    let status = |id: &str| -> Value { serde_json::from_str(&call("CIV_", "status", &json!({"job": id}).to_string(), &mut |_| {}).unwrap()).unwrap() };
+    let status = |id: &str| -> Value { serde_json::from_str(&call("CIV_", "status", &json!({"job": id}).to_string(), &mut |_, _| {}).unwrap()).unwrap() };
     assert_eq!(status(&later)["state"], "running");
-    crate::civiel::api::write(&later, false, "TIN maken: geen projectlocatie", Map::new());
+    crate::civiel::api::write(&Reply::Job(later.clone()), false, "TIN maken: geen projectlocatie", Map::new());
     let done = status(&later);
     assert_eq!(done["state"], "failed");
     assert_eq!(done["message"], "TIN maken: geen projectlocatie");
     assert_eq!(status("job-onbekend")["state"], "unknown");
-    let recent: Value = serde_json::from_str(&call("CIV_", "status", "{}", &mut |_| {}).unwrap()).unwrap();
+    let recent: Value = serde_json::from_str(&call("CIV_", "status", "{}", &mut |_, _| {}).unwrap()).unwrap();
     assert!(recent["jobs"].as_array().unwrap().iter().any(|j| j["job"] == later.as_str()));
 
     // A slow job stays while others finish, and once finished it stays among
     // the last finished jobs, also after many quick ones.
     let mut slow = String::new();
-    call("CIV_", "run", r#"{"command":"CIV_TIN","args":{"source":"AHN"}}"#, &mut |l| slow = l.rsplit("ID=").next().unwrap().to_string()).unwrap();
+    call("CIV_", "run", r#"{"command":"CIV_TIN","args":{"source":"AHN"}}"#, &mut |_, c| slow = c.job.clone()).unwrap();
     let quick = |n: usize| {
         for _ in 0..n {
-            call("CIV_", "run", r#"{"command":"CIV_WATER_LEVEL","args":{"level":1}}"#, &mut |l| crate::civiel::api::write(l.rsplit("ID=").next().unwrap(), true, "ok", Map::new())).unwrap();
+            call("CIV_", "run", r#"{"command":"CIV_WATER_LEVEL","args":{"level":1}}"#, &mut |_, c| crate::civiel::api::write(&Reply::Job(c.job.clone()), true, "ok", Map::new())).unwrap();
         }
     };
     quick(jobs::KEEP + 5);
     assert_eq!(status(&slow)["state"], "running");
-    crate::civiel::api::write(&slow, true, "TIN klaar", Map::new());
+    crate::civiel::api::write(&Reply::Job(slow.clone()), true, "TIN klaar", Map::new());
     quick(jobs::KEEP - 1);
     assert_eq!(status(&slow)["state"], "done");
     quick(1);
     assert_eq!(status(&slow)["state"], "unknown");
 
     // Only listed commands run.
-    assert!(call("CIV_", "run", r#"{"command":"CIV_HELP"}"#, &mut |_| panic!("dispatched")).unwrap_err().contains("not a command the tools run"));
-    assert!(call("CIV_", "run", r#"{"command":"CIV_TIN","words":["AHN"]}"#, &mut |_| {}).is_err());
-    assert!(call("CIV_", "run", r#"{"command":"GIS_Q_BGT"}"#, &mut |_| {}).is_err());
-    assert!(call("CIV_", "run", r#"{"command":"CIV_TIN; QSAVE"}"#, &mut |_| {}).is_err());
+    assert!(call("CIV_", "run", r#"{"command":"CIV_HELP"}"#, &mut |_, _| panic!("dispatched")).unwrap_err().contains("not a command the tools run"));
+    assert!(call("CIV_", "run", r#"{"command":"CIV_TIN","words":["AHN"]}"#, &mut |_, _| {}).is_err());
+    assert!(call("CIV_", "run", r#"{"command":"GIS_Q_BGT"}"#, &mut |_, _| {}).is_err());
+    assert!(call("CIV_", "run", r#"{"command":"CIV_TIN; QSAVE"}"#, &mut |_, _| {}).is_err());
+}
+
+#[test]
+fn a_command_that_panics_still_answers() {
+    use ocs_plugin_api::host::PluginRequestSender;
+    use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
+    struct Quiet;
+    impl PluginRequestSender for Quiet {
+        fn request(&self, _: PluginRequest) -> Result<PluginResponse, ocs_plugin_api::host::PluginRequestError> {
+            Ok(PluginResponse::Ok)
+        }
+    }
+    let job = jobs::start("CIV_TIN").unwrap();
+    let target = crate::bridge::Target { sender: std::sync::Arc::new(Quiet), tab_id: 188_001, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let reply = Some(Reply::Job(job.clone()));
+    let worker = std::thread::spawn(move || crate::bridge::with_command_context(target, None, reply, || panic!("synthetic")));
+    assert!(worker.join().is_err());
+    let state = jobs::state(&job).unwrap();
+    assert_eq!(state["state"], "failed", "{state}");
 }

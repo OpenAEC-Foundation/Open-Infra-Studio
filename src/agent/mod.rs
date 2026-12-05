@@ -8,9 +8,11 @@
 //! - `status`: the outcome of a job, or the recent jobs.
 //!
 //! A command runs as it does from the command line: [`run`] turns the JSON
-//! arguments into one command line with `ID=<job>`, the plugin dispatches it,
-//! and the command's answer (`{ok, message, data}`, see `civiel::api`) is kept
-//! in memory under that job. Most commands work on a worker thread, so `run`
+//! arguments into one command line and hands the plugin that line with a
+//! [`Call`]: the job its answer goes to (`{ok, message, data}`, see
+//! `civiel::api::Reply`), kept in memory, and how it writes files. A value
+//! the command would read otherwise than meant is refused before anything
+//! runs. Most commands work on a worker thread, so `run`
 //! never waits: a tool call blocks the host, and a worker that needs the host
 //! would then wait for the call that waits for it. Every write a command makes
 //! is its own undo step, the same as when it is typed.
@@ -20,7 +22,9 @@
 //! drawing instead of answering. In managed mode (`OPENAEC_BEHEERD=1`) file
 //! arguments must lie in the work folder (`OPENAEC_MAP`, see
 //! [`Mode::confine`]), the work folder is checked for links before every
-//! command, and an assembly is named, never a file.
+//! command, an assembly is named, never a file, and the command writes its
+//! files only under a free name in the work folder (`bridge::Writes::Fresh`,
+//! see `output`). Typed commands and scripts write as they always did.
 
 pub mod table;
 
@@ -33,6 +37,13 @@ use table::{Arg, Cmd, Emit, Ty};
 
 /// The answer of a tool call: JSON text for the host, or a message.
 pub type Outcome = Result<String, String>;
+
+/// A command line of the run tool: where its answer goes, and how its files
+/// are written. The plugin binds both for the command and its workers.
+pub struct Call {
+    pub job: String,
+    pub writes: crate::bridge::Writes,
+}
 
 /// The three tools of the plugin whose commands start with `prefix`.
 pub fn tools(prefix: &str) -> Vec<PluginTool> {
@@ -92,9 +103,9 @@ pub fn tools(prefix: &str) -> Vec<PluginTool> {
     ]
 }
 
-/// Run one tool. `dispatch` hands a command line to the plugin, exactly as
-/// the host would hand a typed command.
-pub fn call(prefix: &str, name: &str, arguments: &str, dispatch: &mut dyn FnMut(&str)) -> Outcome {
+/// Run one tool. `dispatch` hands a command line to the plugin as the host
+/// hands a typed one, with the [`Call`] it belongs to.
+pub fn call(prefix: &str, name: &str, arguments: &str, dispatch: &mut dyn FnMut(&str, &Call)) -> Outcome {
     let a: Value = serde_json::from_str(arguments).map_err(|e| format!("arguments: {e}"))?;
     let a = a.as_object().cloned().unwrap_or_default();
     let out = match name {
@@ -182,7 +193,7 @@ fn detail(cmd: &Cmd) -> Value {
     })
 }
 
-fn run(prefix: &str, a: &Map<String, Value>, dispatch: &mut dyn FnMut(&str)) -> Result<Value, String> {
+fn run(prefix: &str, a: &Map<String, Value>, dispatch: &mut dyn FnMut(&str, &Call)) -> Result<Value, String> {
     if let Some(k) = a.keys().find(|k| !matches!(k.as_str(), "command" | "args")) {
         return Err(format!("run takes command and args, not '{k}'"));
     }
@@ -206,7 +217,8 @@ fn run(prefix: &str, a: &Map<String, Value>, dispatch: &mut dyn FnMut(&str)) -> 
     mode.check_links()?;
     let line = command_line(cmd, args, &mode)?;
     let job = jobs::start(&command)?;
-    dispatch(&format!("{line} ID={job}"));
+    let writes = if mode.managed() { crate::bridge::Writes::Fresh } else { crate::bridge::Writes::Replace };
+    dispatch(&line, &Call { job: job.clone(), writes });
     // A command that answers at once (an argument error, a quick command)
     // has its outcome already.
     Ok(jobs::state(&job).unwrap_or_else(|| json!({"job": job, "command": command, "state": "running"})))
@@ -306,14 +318,7 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
                     if !keys.insert(k.to_string()) {
                         return Err(format!("{}: {} sets {k}, which another argument already sets", cmd.name, a.name));
                     }
-                    // GIS_SITE takes its name apart only quoted (see
-                    // `site_label`); other values are quoted when they have
-                    // a space.
-                    if cmd.name == "GIS_SITE" && k == "NAAM" {
-                        out.push(format!("{k}=\"{t}\""))
-                    } else {
-                        out.push(format!("{k}={}", quote(&t)))
-                    }
+                    out.push(format!("{k}={}", quote(&t)))
                 }
                 Text::Pairs(pairs) => {
                     for (k, v) in pairs {
@@ -329,19 +334,47 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
                 if let (Some(earlier), Ty::Num | Ty::Int) = (skipped_word, a.ty) {
                     return Err(format!("{}: {} needs {earlier} as well (both are positional)", cmd.name, a.name));
                 }
+                let words = match &text {
+                    // A quoted path is one word.
+                    Text::One(t) if matches!(a.ty, Ty::Path) => vec![t.as_str()],
+                    Text::One(t) => t.split(' ').collect(),
+                    Text::Words(ws) => ws.iter().map(String::as_str).collect(),
+                    Text::Pairs(_) => return Err(format!("{}: {}: not a single value", cmd.name, a.name)),
+                };
+                loose(cmd, a, &words)?;
                 match text {
                     // A path is quoted (the command reads it as one word);
                     // other words stay loose, as a name after GIS_SITE.
                     Text::One(t) if matches!(a.ty, Ty::Path) => out.push(quote(&t)),
                     Text::One(t) => out.push(t),
                     Text::Words(ws) => out.extend(ws),
-                    Text::Pairs(_) => return Err(format!("{}: {}: not a single value", cmd.name, a.name)),
+                    Text::Pairs(_) => unreachable!("refused above"),
                 }
             }
             Emit::Flag(_) | Emit::Switch(..) => unreachable!("handled above"),
         }
     }
     Ok(out.join(" "))
+}
+
+/// A value given as loose words comes back as meant: the command reads a
+/// `KEY=value` word as a key (also inside quotes), and `GIS_SITE` takes for
+/// its name only the words that are no number, CRS or option, joined by one
+/// space.
+fn loose(cmd: &Cmd, a: &Arg, words: &[&str]) -> Result<(), String> {
+    let refuse = |why: &str| Err(format!("{}: {}: {why}; the command would read it otherwise", cmd.name, a.name));
+    if let Some(w) = words.iter().find(|w| w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))) {
+        return refuse(&format!("'{w}' reads as a KEY=value argument"));
+    }
+    if cmd.name == "GIS_SITE" && a.name == "name" {
+        if words.iter().any(|w| w.is_empty()) {
+            return refuse("no leading, trailing or double spaces");
+        }
+        if let Some(w) = words.iter().find(|w| !crate::site_name_word(w)) {
+            return refuse(&format!("'{w}' reads as a number, EPSG code or option"));
+        }
+    }
+    Ok(())
 }
 
 /// The argument a client names: by its name, or by its command-line key
@@ -529,12 +562,11 @@ pub mod jobs {
         Ok(id)
     }
 
-    /// Keep a command's answer when `id` is a job of the run tool; `false`
-    /// for any other id, such as a script's, whose answer goes to its file.
-    /// A running job is never forgotten, so a job's answer always lands here.
-    pub fn finish(id: &str, answer: Value) -> bool {
+    /// Keep the answer of job `id`. A running job is never forgotten, so a
+    /// job's answer always lands here.
+    pub fn finish(id: &str, answer: Value) {
         let mut jobs = JOBS.lock().unwrap();
-        let Some(j) = jobs.iter_mut().find(|j| j.id == id) else { return false };
+        let Some(j) = jobs.iter_mut().find(|j| j.id == id) else { return };
         j.answer = Some(answer);
         j.finished = FINISHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         // The last KEEP finished jobs stay, by when they finished.
@@ -542,12 +574,6 @@ pub mod jobs {
             let Some(i) = jobs.iter().enumerate().filter(|(_, j)| j.answer.is_some()).min_by_key(|(_, j)| j.finished).map(|(i, _)| i) else { break };
             jobs.remove(i);
         }
-        true
-    }
-
-    /// Whether `id` is a job of the run tool.
-    pub fn known(id: &str) -> bool {
-        JOBS.lock().unwrap().iter().any(|j| j.id == id)
     }
 
     fn view(j: &Job) -> Value {

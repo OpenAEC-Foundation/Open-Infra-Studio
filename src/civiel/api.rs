@@ -248,14 +248,24 @@ pub fn result_dir() -> PathBuf {
     crate::gis::servers::config_dir().join("api")
 }
 
-/// Write `<config>/api/<id>.json`: {"ok", "message", "data"}.
-pub fn write(id: &str, ok: bool, message: &str, data: Map<String, Value>) {
+/// Where a command's answer goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reply {
+    /// A script's command line carried `ID=<name>`: the answer is written to
+    /// `<config>/api/<name>.json`.
+    Script(String),
+    /// A job of the AI tools' run tool: the answer stays in memory for the
+    /// status tool (see `agent::jobs`).
+    Job(String),
+}
+
+/// Answer a command: {"ok", "message", "data"}.
+pub fn write(reply: &Reply, ok: bool, message: &str, data: Map<String, Value>) {
     let body = serde_json::json!({ "ok": ok, "message": message, "data": Value::Object(data) });
-    // A job of the run tool: the answer stays in memory for the status tool.
-    // Any other id is a script's, also one that looks like a job.
-    if crate::agent::jobs::finish(id, body.clone()) {
-        return;
-    }
+    let id = match reply {
+        Reply::Job(job) => return crate::agent::jobs::finish(job, body),
+        Reply::Script(id) => id,
+    };
     let dir = result_dir();
     let _ = std::fs::create_dir_all(&dir);
     let tmp = dir.join(format!(".{id}.tmp"));

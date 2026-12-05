@@ -601,7 +601,8 @@ pub struct Request {
     /// Prefix of the parcel numbers ("P" gives P1, P2, …) and the first number.
     pub prefix: String,
     pub first: usize,
-    pub id: Option<String>,
+    /// Where the command answers.
+    pub reply: Option<super::api::Reply>,
 }
 
 /// `CIV_PARCELS`: split the plot into parcels and draw them.
@@ -726,18 +727,16 @@ pub fn parcels(opt: &super::CivielOptions, req: Request) -> Result<String, Strin
     // The boundaries come first (their layer was used first).
     let bounds: Vec<Handle> = handles.iter().take(parcels.len()).copied().collect();
     crate::bridge::index_add("percelen", &plot_name, &bounds, true);
-    // A script's id: the table beside its answer file. Otherwise (also a job
-    // of the run tool) beside the drawing.
-    let csv_path = match req.id.as_deref().filter(|id| !crate::agent::jobs::known(id)) {
-        Some(id) => {
+    // A script's: the table beside its answer file. Otherwise (also for a
+    // job of the AI tools) beside the drawing.
+    let csv_path = match &req.reply {
+        Some(super::api::Reply::Script(id)) => {
             let path = super::api::result_dir().join(format!("{id}.csv"));
             let _ = std::fs::create_dir_all(super::api::result_dir());
             std::fs::write(&path, &csv).map_err(|e| format!("{}: {e}", path.display()))?;
             path
         }
-        None => {
-            crate::output::write(&crate::bridge::beside_drawing("percelen.csv"), &csv)?
-        }
+        _ => crate::output::write(&crate::bridge::beside_drawing("percelen.csv"), &csv)?,
     };
     let total: f64 = parcels.iter().map(|p| p.area).sum();
     super::api::note(

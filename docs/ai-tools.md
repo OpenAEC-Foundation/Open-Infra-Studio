@@ -37,10 +37,14 @@ Views, captures, opening, saving and undo are Open CAD Studio's own tools
 
 ## How a command runs
 
-`run` turns the arguments into the command line the command already reads,
-with `ID=<job>`, and hands it to the plugin as if it were typed. The command's
-answer, the same `{ok, message, data}` a script gets with `ID=`, stays in the
-plugin's memory under the job instead of in a file. A running job is kept
+`run` turns the arguments into the command line the command already reads and
+hands it to the plugin as if it were typed, together with the job: the plugin
+binds the job as the command's answer, the way it binds a script's `ID=`, and
+the command's workers take it along. The answer, the same `{ok, message, data}`
+a script gets, stays in the plugin's memory under the job instead of in a file.
+A value the command would read otherwise than meant is refused before anything
+runs: a loose word that reads as `KEY=value`, or a `GIS_SITE` name with a word
+that reads as a number, an EPSG code, `RELATIEF` or `ABSOLUUT`. A running job is kept
 until it answers (at most 64 run at once); of the finished ones the last 64
 to finish are kept.
 
@@ -73,19 +77,19 @@ With `OPENAEC_BEHEERD=1` (the OpenAEC SuperCloud):
   a command can write beside the drawing;
 - every file argument must lie in the work folder `OPENAEC_MAP`, as a real path
   after symbolic links;
-- every export and report a command writes, at a given path or beside the
-  drawing, is written anchored to the work folder ([`src/output.rs`](../src/output.rs)):
+- every export and report a job of the tools writes, at a given path or
+  beside the drawing, is written anchored to the work folder ([`src/output.rs`](../src/output.rs)):
   each folder on the way is opened from the work folder without following a
   link, and the file is written under a temporary name and then published
   without replacing anything. An export never overwrites or writes into a
   file that is there, also not one put there while it was written: it gets
   the first free name `<name>-2.<ext>`, `<name>-3.<ext>` …, and the answer
-  names the file it wrote. A set with fixed names (HydX) is refused when a
-  file of it exists: choose another folder. A folder moved out of the work
-  folder meanwhile gets nothing;
-- the work folder is opened when either plugin loads and held open: the
-  drawing check, the check for links and every write go through it, and
-  all refuse when `OPENAEC_MAP` or the folder under its name has changed;
+  names the file it wrote. A folder moved out of the work folder meanwhile
+  gets nothing. The job carries this choice to its workers with its drawing;
+  typed commands and scripts (the Python tools) write as they always did;
+- the work folder is opened when either plugin loads and held open: the check
+  for links and every write of a job go through it, and both refuse when
+  `OPENAEC_MAP` or the folder under its name has changed;
 - a corridor assembly is named, never read from a file, and `CIV_ASSEMBLY`
   makes no copy (`copy_to` writes in the user's assembly library);
 - `CIV_KLIC3D` needs the path of an existing delivery in the work folder;

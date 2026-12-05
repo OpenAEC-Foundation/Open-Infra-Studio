@@ -1242,7 +1242,7 @@ mod tests {
         use crate::bridge::replacement_test_host::Drawing;
         // A drawing of its own, so no other test's drawing answers.
         let drawing = std::sync::Arc::new(Drawing::new(ocs_plugin_api::host::codec::CadDocument::new(), false));
-        let target = crate::bridge::Target { sender: drawing, tab_id: 171_001, unit_factor: 1.0, doc_path: None };
+        let target = crate::bridge::Target { sender: drawing, tab_id: 171_001, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         crate::bridge::with_command_context(target, None, None, || {
             let ctx = Ctx::new(&crate::civiel::CivielOptions::default()).unwrap();
             // Built directly: `CodeTable::parse` would skip the empty code.
@@ -1300,7 +1300,7 @@ mod tests {
         std::fs::write(&table_file, r#"{"versie":1,"stuurcodes":{},"codes":[{"code":"","soort":"punt"},{"code":"SBM","soort":"punt","laag":"OI-TEST"}]}"#).unwrap();
         // A drawing of its own, so no other test's drawing answers.
         let drawing = std::sync::Arc::new(Drawing::new(ocs_plugin_api::host::codec::CadDocument::new(), false));
-        let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 171_002, unit_factor: 1.0, doc_path: None };
+        let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 171_002, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let r = crate::bridge::with_command_context(target, None, None, || {
             import_coded(&points_file, &crate::civiel::CivielOptions::default(), Some(CodeOptions { table: Some(table_file.clone()) }))
         });
@@ -1351,7 +1351,7 @@ mod tests {
         std::fs::write(&table_file, r#"{"versie":1,"stuurcodes":{},"codes":[{"code":"","soort":"punt"},{"code":"  ","soort":"punt"}]}"#).unwrap();
         // A drawing of its own, so no other test's drawing answers.
         let drawing = std::sync::Arc::new(Drawing::new(ocs_plugin_api::host::codec::CadDocument::new(), false));
-        let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 181_001, unit_factor: 1.0, doc_path: None };
+        let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 181_001, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let r = crate::bridge::with_command_context(target, None, None, || {
             import_coded(&points_file, &crate::civiel::CivielOptions::default(), Some(CodeOptions { table: Some(table_file.clone()) }))
         });

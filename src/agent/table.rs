@@ -420,7 +420,7 @@ pub static COMMANDS: &[Cmd] = &[
             w("height", Ty::Num, "Height of the area (m), default 250, or the width when that is given"),
             w("crs", Ty::Text, "Project CRS as EPSG:code (RD with rd=true)"),
             sw("relative", "RELATIEF", "ABSOLUUT", "true: the centre becomes 0,0 in the drawing; false: CRS coordinates. Empty: a new location uses CRS coordinates, a location already set keeps its choice"),
-            k("name", "NAAM", Ty::Text, "Name of the location (title block)"),
+            w("name", Ty::Text, "Name of the location (title block): words after the numbers, so no word may read as a number, an EPSG code, RELATIEF or ABSOLUUT"),
         ],
     },
     Cmd { name: "GIS_Q_BGT", doc: "Import the BGT (Dutch large-scale topography) of the project area on NLCS layers.", args: &[] },
