@@ -519,7 +519,7 @@ fn locaties_online() {
 
         rapport.bron(&l, "osm", l.osm, || {
             let themes: Vec<&osm::Theme> = osm::THEMES.iter().filter(|t| t.id == "gebouwen" || t.id == "wegen").collect();
-            let per = osm::fetch(&s, &themes, &|_| {})?;
+            let per = osm::fetch(&s, &themes, false, &|_| {})?.per_theme;
             let n: usize = per.iter().map(Vec::len).sum();
             Ok((n, format!("gebouwen {}, wegen {}", per[0].len(), per.get(1).map_or(0, Vec::len))))
         });

@@ -97,7 +97,7 @@ The ribbon tab **"Open Infra — GIS"** puts the worldwide tools first. Everythi
 | | **Area** · **Point info** · **Coordinates** | Pick the import area in the drawing, read a point's coordinates, convert coordinates. |
 | Maps & data | **Services worldwide** | The service browser: search 600+ WMS, WFS and tile services in 45 countries, see what covers a place, and load a layer (see below). |
 | | **WMS / TMS** · **WFS** | Any server: browse its layers or feature types, **Test** on the map, then import as image underlay or as vectors with attributes. Historical maps too: Topotijdreis (every Dutch topographic map 1815–2014, an ArcGIS tile cache in RD) and the HisGIS cadastral maps of 1832. |
-| | **OpenStreetMap** | Worldwide themes: buildings, roads, rail, water, civil structures, land use, cables and pipelines, fences, house numbers. |
+| | **OpenStreetMap** | Worldwide themes: buildings, roads, rail, water, civil structures, land use, cables and pipelines, fences, house numbers. Most themes come from OpenFreeMap vector tiles in about a second; land use, cables, pipelines and fences come from the Overpass API (see *OpenStreetMap import* below). |
 | | **Quick (world)** ▾ | One click: OpenStreetMap map, Sentinel-2 satellite image, OpenStreetMap vectors. A map image from a quick button, the PDOK catalogue or a script without `RES=` (`GIS_SERVICE_LOAD`: without `RESOLUTIE=`) picks its resolution from the area: the finest of 10 cm, 25 cm, 50 cm, 1 m, 2.5 m … whose image stays within 25 million pixels, also when the server delivers it in another CRS (tiles: never finer than the server's deepest level, measured in the drawing; a level the server turns out not to have is retried up to three levels coarser), and the message names it. A WMS layer that only draws at certain scales (the cadastral map up to 1:6001, 1.68 m/px) gets a request just inside that scale when the next step would pass it (the scale of the request as the server receives it, in its own CRS), and refuses an area too large even then instead of importing an empty image. A list of layers gets a scale at which all of them draw when that fits, else one at which at least one does. The aerial photo keeps its own rule. |
 | | **Open file** | GeoJSON, Shapefile, GeoPackage, KML/KMZ, GPX, GML, CSV, GeoTIFF, ASC, JPG/PNG with world file, LAS/LAZ. |
 | Elevation | **Spot heights** · **Contours** · **Profile** | Heights from AHN4 in the Netherlands and from Terrain Tiles elsewhere: spot heights in a grid, labelled contour lines, and length profiles with a band of distances and heights. |
@@ -460,7 +460,8 @@ Import keeps at most 40 object attributes and truncates each `key=value` record 
 | **COPC over HTTP** | LAZ 1.4 (COPC), only the octree nodes of the area | AHN4/AHN5 point clouds |
 | **3D BAG API** | CityJSON 2.0 | 3D buildings |
 | **BRO REST** | IMBRO XML | CPTs (CPT) and boreholes (BHR-GT) |
-| **Overpass API** | OSM JSON | OpenStreetMap themes |
+| **Vector tiles (MVT)** | OpenFreeMap z14 tiles, OpenMapTiles schema | OpenStreetMap themes |
+| **Overpass API** | OSM JSON | OpenStreetMap land use, cables, pipelines and fences, and the other themes when the tiles are unavailable |
 | **Geocoding** | PDOK Locatieserver and Nominatim (JSON) | address and place search |
 | **epsg.io** | PROJ strings | coordinate systems that are not built in |
 
@@ -508,11 +509,42 @@ Command names are English. The older Dutch names of the same commands keep worki
   - **Relative:** the base point becomes 0,0.
 - **Map images** are saved next to the drawing in `<name>_GIS/`.
 
+## OpenStreetMap import
+
+The GIS workbench page **OpenStreetMap** and `GIS_Q_OSM` import OpenStreetMap themes, each theme on its own layer.
+
+| Themes | Source |
+|---|---|
+| Buildings, roads and paths (with street names), rail, water (with names), structures (bridges, tunnels, culverts), house numbers | [OpenFreeMap](https://openfreemap.org) vector tiles: z14, OpenMapTiles schema, a CDN without a query queue. The build is read from the TileJSON and is at most about a week old. |
+| Land use, cables and pipelines, fences and retaining walls | The Overpass API. Cables, pipelines, fences and retaining walls are not in the OpenMapTiles schema; its land use holds only a fixed list of classes, so a landfill, for example, would be missing. |
+
+If the tiles cannot be fetched, every theme comes from Overpass. A theme also comes from Overpass when the tiles cannot give it whole. Tiles cut off everything that reaches beyond them; with **Clip to the import area** on, that cut lies outside the import area and does not matter. With it off, one more ring of tiles is fetched, and a theme with a feature in the import area that still reaches beyond those tiles comes from Overpass, which returns whole ways. In practice, roads usually do; buildings rarely do. The same holds for water when a water area is cut off and its name label was not found in the tiles. Overpass is tried on the main instance (overpass-api.de), then on its two servers by name (z and lz4), then on VK Maps (maps.mail.ru). Retries use exponential backoff and honour `Retry-After`. If every server fails, the error names each server and what went wrong there.
+
+**Precision of the tiles.** A z14 tile has 4096 units per side. One unit is 0.6 m × cos(latitude), which is 0.37 m in the Netherlands. Measured against Overpass around RD 107200, 447600 (south of Utrecht, 3362 buildings, 30 Nov 2026):
+
+- 3351 buildings matched one to one.
+- The 10 missing buildings were mapped after the tile build.
+- Building vertices lie a median of 0.09 m from the Overpass outline. The 99th percentile is 0.29 m and the largest distance is 2.7 m.
+- The Hausdorff distance per building has a median of 0.19 m and a 99th percentile of 0.44 m.
+- Road length in the area is 73.0 km from the tiles and 72.3 km from Overpass.
+
+**How the tiles are converted:**
+
+- Tiles overlap by a buffer. An area that a tile holds whole, buffer included, is taken as it is, once.
+- Every other feature is clipped to its own tile. Areas that a tile border cuts are joined again by dissolving the border edges their pieces share, so all 11 border-crossing buildings in the test area came back as single outlines. This also joins an area that crosses one border several times (a U shape), and keeps holes, such as an island in a lake, with their exterior. The schema has no OSM id per building, so the join uses geometry only. If a seam inside the tiles cannot be closed, the theme comes from Overpass.
+- Line pieces of a road are joined by feature id where they meet on the border, in whichever direction each tile stores them.
+- The tiles merge consecutive roads of one class into a single line. The import splits these lines again by street name, using the shared segments of the `transportation_name` layer. This names 92 % of the named road length and gave no wrong names on named roads. An unnamed stretch between two stretches of the same street takes that street's name.
+- Lakes and rivers take the name of their `water_name` label, matched by feature id. Labels reach a whole tile beyond their own, so the label of a lake whose label point lies in a neighbouring tile is still found.
+- Only features whose geometry reaches into the import area are kept, not those whose bounding box merely overlaps it.
+- Swimming pools and the sea are left out, as Overpass's `natural=water` leaves them out.
+- Building parts (`building:part`) are in the tiles' building layer and cannot be told apart from buildings.
+
 ## Architecture
 
 ```
 src/gis/          host-free engine: crs (proj4rs), site, servers, catalog (service search), caps (WMS/WFS GetCapabilities),
-                  geocode, raster (GetMap/XYZ + reprojection), wfs, osm (Overpass), vector (GeoJSON + clipping),
+                  geocode, raster (GetMap/XYZ + reprojection), wfs, osm (themes, Overpass), openfreemap + mvt
+                  (OpenStreetMap vector tiles), vector (GeoJSON + clipping),
                   ogcapi (OGC API Features), bgt (PDOK BGT), klic (IMKL via klic2geo),
                   ahn (WCS height grids, contours, profiles), pointcloud (COPC over HTTP, .rcs writer),
                   bro (BRO CPTs and boreholes, soil classification)
@@ -606,6 +638,7 @@ ocs_plugin_api = { path = "../OpenCADStudio/crates/ocs_plugin_api" }
 - AHN (Actueel Hoogtebestand Nederland): open data (CC0). Height grids come via the PDOK WCS, point clouds from Het Waterschapshuis' object storage.
 - NLCS tables and the NLCS-BGT mapping: DigiGO / Stichting NLCS, CC BY 4.0 (see [`assets/nlcs/NOTICE.md`](assets/nlcs/NOTICE.md)).
 - OpenStreetMap: © OpenStreetMap contributors (ODbL), via Overpass, Nominatim and the OSM tile server. Follow their usage policies (light, interactive use).
+- OpenFreeMap: "OpenFreeMap © OpenMapTiles Data from OpenStreetMap". The OpenStreetMap import adds this attribution to its result message.
 - Sentinel-2 cloudless by EOX: the 2016 mosaic CC BY 4.0 (the default of the terrain photo); later years CC BY-NC-SA 4.0 (non-commercial, only when chosen).
 - USGS The National Map imagery: public domain (US terrain photo). Terrain Tiles on AWS (NASA SRTM, USGS 3DEP and GMTED2010, NOAA ETOPO): open data.
 - NLCS++ Netbeheer: schemas, information model, DWG templates and example deliveries of mijnaansluiting.nl, Apache-2.0 (see [`nlcspp/assets/NOTICE`](nlcspp/assets/NOTICE) and [`tests/fixtures/nlcspp`](tests/fixtures/nlcspp)); the content rules of *Inhoudelijke validaties* (Keronic, Apache-2.0) are fetched by `tools/nlcspp_schematron.py`, not shipped.
