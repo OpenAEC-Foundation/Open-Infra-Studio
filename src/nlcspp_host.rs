@@ -117,9 +117,10 @@ pub fn import(site: &Site, path: &std::path::Path, unit_factor: f64) -> Result<S
         drawn += 1;
         *kinds.entry(o.kind.clone()).or_insert(0) += 1;
     }
-    let (n, layers) = batch.write_with("NLCS++", |_| keep_relations(&import, &kept))?;
+    let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let (n, layers) = batch.write_with("NLCS++", "NLCS++", |_| keep_relations(&import, &kept))?;
     drawn += kept.len();
-    crate::bridge::note_source(&format!("NLCS++ {}", path.file_name().and_then(|n| n.to_str()).unwrap_or("")));
+    crate::bridge::note_source(&format!("NLCS++ {file}"));
     let top: Vec<String> = {
         let mut v: Vec<(&String, &usize)> = kinds.iter().collect();
         v.sort_by(|a, b| b.1.cmp(a.1));
@@ -370,5 +371,28 @@ mod tests {
         std::fs::write(&b, "<?xml version=\"1.0\"?>\n<GebiedsinformatieLevering/>").unwrap();
         assert!(is_delivery(&a) && !is_delivery(&b));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// One hatch of a 10 x 10 square and, beside it, an ellipse, on the layer
+    /// of a station (a surface): delivered as the square, as before elliptic
+    /// hatch edges were exported.
+    #[test]
+    fn a_hatch_of_a_square_and_a_separate_ellipse_is_delivered_as_the_square() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dxf/elliptic_hatches.dxf");
+        let mut doc = ocs_plugin_api::host::codec::DxfReader::from_file(path).unwrap().read().unwrap();
+        let station = Object { kind: "MSstation".into(), geom: Some(Geom::Polygon(vec![])), ..Default::default() };
+        let station_layer = layer::for_object(&station, Some("Enexis")).unwrap();
+        let handle = doc.model_space_entities().find(|e| e.common().layer == "DISJUNCT").unwrap().common().handle;
+        doc.get_entity_mut(handle).unwrap().common_mut().layer = station_layer.clone();
+        let site = Site::default();
+        let objs = objects(&doc, &site, 1.0, "Enexis").unwrap();
+        let (o, _) = objs.iter().find(|(_, l)| *l == station_layer).unwrap_or_else(|| panic!("the hatch is delivered on {station_layer}: {objs:?}"));
+        assert_eq!(o.kind, "MSstation");
+        let Some(Geom::Polygon(rings)) = &o.geom else { panic!("{:?}", o.geom) };
+        let at = |x: f64, y: f64| site.from_drawing([x, y], 1.0);
+        let square: Vec<[f64; 2]> = [(100.0, 0.0), (110.0, 0.0), (110.0, 10.0), (100.0, 10.0), (100.0, 0.0)].iter().map(|&(x, y)| at(x, y)).collect();
+        let delivered: Vec<[f64; 2]> = rings[0].iter().map(|p| [p[0], p[1]]).collect();
+        assert_eq!(rings.len(), 1, "{rings:?}");
+        assert_eq!(delivered, square);
     }
 }

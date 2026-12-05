@@ -14,12 +14,14 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::f64::consts::PI;
 use std::path::Path;
 
-use ocs_plugin_api::host::codec::entities::BoundaryEdge;
-use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
+use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch};
+use ocs_plugin_api::host::codec::types::Matrix3;
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, Vector3};
 
 use crate::gis::crs::{self, Transformer};
 use crate::gis::site::Site;
 use crate::lang::tr;
+use crate::profielkader::{self, Bounds, Frames};
 
 pub type P3 = [f64; 3];
 
@@ -29,6 +31,20 @@ pub enum Geom {
     Line(Vec<P3>),
     /// Outer ring first, then islands; rings closed (first = last).
     Polygon(Vec<Vec<P3>>),
+}
+
+impl Geom {
+    /// Its bounds in plan.
+    pub fn bounds(&self) -> Bounds {
+        let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        let mut add = |p: &P3| b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+        match self {
+            Geom::Point(p) => add(p),
+            Geom::Line(v) => v.iter().for_each(&mut add),
+            Geom::Polygon(r) => r.iter().flatten().for_each(&mut add),
+        }
+        b
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -145,6 +161,99 @@ pub(crate) fn hatch_rings(h: &ocs_plugin_api::host::codec::entities::Hatch) -> V
     }
 }
 
+/// Edge ends of a hatch boundary closer than this (drawing units) meet.
+const JOIN: f64 = 1e-6;
+
+fn has_elliptic_edge(h: &Hatch) -> bool {
+    h.paths.iter().flat_map(|p| &p.edges).any(|e| matches!(e, BoundaryEdge::EllipticArc(_)))
+}
+
+/// The outline of a hatch with elliptic edges, in world coordinates, where
+/// it can be checked: one boundary path of elliptic arcs and lines that
+/// join end to end and close, giving a ring that does not cross itself and
+/// has an area in plan. Otherwise why not.
+fn elliptic_hatch(h: &Hatch) -> Result<Vec<P3>, &'static str> {
+    let [path] = h.paths.as_slice() else {
+        return Err(tr("meer dan één grens", "more than one boundary"));
+    };
+    let z = h.elevation;
+    let same = |a: &P3, b: &P3| (a[0] - b[0]).abs() <= JOIN && (a[1] - b[1]).abs() <= JOIN;
+    let mut ring: Vec<P3> = Vec::new();
+    for edge in &path.edges {
+        let piece = match edge {
+            BoundaryEdge::Line(l) => vec![[l.start.x, l.start.y, z], [l.end.x, l.end.y, z]],
+            BoundaryEdge::EllipticArc(e) => {
+                // A clockwise edge stores mirrored parameters: it runs from
+                // -start down to -end, as the codec's own explode reads it.
+                let sweep = ccw_sweep(e.start_angle, e.end_angle);
+                let (start, sweep) = if e.counter_clockwise { (e.start_angle, sweep) } else { (-e.start_angle, -sweep) };
+                ellipse_points([e.center.x, e.center.y, z], [e.major_axis_endpoint.x, e.major_axis_endpoint.y], e.minor_axis_ratio, start, sweep)
+            }
+            _ => return Err(tr("ellips met andere randen dan lijnen", "ellipse with edges other than lines")),
+        };
+        match ring.last() {
+            None => ring.extend(piece),
+            Some(end) if same(end, &piece[0]) => ring.extend(&piece[1..]),
+            Some(_) => return Err(tr("randen sluiten niet op elkaar aan", "edges do not join")),
+        }
+    }
+    let n = ring.len();
+    if n < 4 || !same(&ring[0], &ring[n - 1]) {
+        return Err(tr("grens niet gesloten", "boundary not closed"));
+    }
+    ring[n - 1] = ring[0];
+    let ring = to_world(h.normal, ring);
+    let plan = ring.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs() / 2.0;
+    if plan <= JOIN * JOIN {
+        return Err(tr("geen oppervlak in bovenaanzicht", "no area in plan"));
+    }
+    if crosses_itself(&ring) {
+        return Err(tr("grens snijdt zichzelf", "boundary crosses itself"));
+    }
+    Ok(ring)
+}
+
+/// Whether two edges of closed ring `r` that are not neighbours cross.
+fn crosses_itself(r: &[P3]) -> bool {
+    let side = |a: &P3, b: &P3, c: &P3| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let n = r.len() - 1;
+    (0..n).any(|i| {
+        (i + 2..n).filter(|&j| !(i == 0 && j == n - 1)).any(|j| {
+            let (a, b, c, d) = (&r[i], &r[i + 1], &r[j], &r[j + 1]);
+            side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
+        })
+    })
+}
+
+/// The counter-clockwise sweep from `start` to `end`: a full turn when they meet.
+fn ccw_sweep(start: f64, end: f64) -> f64 {
+    let sweep = end - start;
+    if sweep <= 0.0 { sweep + 2.0 * PI } else { sweep }
+}
+
+/// Points of an ellipse (centre, major axis endpoint relative to it, minor to
+/// major ratio) from parameter `start` over `sweep` (negative: clockwise),
+/// in steps of at most 5°.
+fn ellipse_points(c: P3, major: [f64; 2], ratio: f64, start: f64, sweep: f64) -> Vec<P3> {
+    let minor = [-major[1] * ratio, major[0] * ratio];
+    let steps = ((sweep.abs() / (PI / 36.0)).ceil() as usize).max(2);
+    (0..=steps).map(|k| {
+        let t = start + sweep * k as f64 / steps as f64;
+        let (cos, sin) = (t.cos(), t.sin());
+        [c[0] + major[0] * cos + minor[0] * sin, c[1] + major[1] * cos + minor[1] * sin, c[2]]
+    }).collect()
+}
+
+/// Points in the object coordinates (OCS) of a planar element with extrusion
+/// `normal`, in world coordinates.
+fn to_world(normal: Vector3, pts: Vec<P3>) -> Vec<P3> {
+    let m = Matrix3::arbitrary_axis(normal);
+    pts.into_iter().map(|p| {
+        let w = m * Vector3::new(p[0], p[1], p[2]);
+        [w.x, w.y, w.z]
+    }).collect()
+}
+
 /// The geometry of one element in drawing units, or `None` for what has no
 /// place in geodata (dimensions, viewports, meshes, …).
 fn geometry(e: &EntityType) -> Option<Geom> {
@@ -234,11 +343,36 @@ fn kind_name(e: &EntityType) -> &'static str {
 }
 
 /// The elements of the model space as features in the project CRS (x, y)
-/// with heights in metres.
+/// with heights in metres. A hatch is the rings of its boundary paths, an
+/// elliptic edge its centre: what the NLCS++ delivery has always delivered.
 pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Vec<GeoFeature> {
+    convert(doc, site, unit_factor, opt, false).0
+}
+
+/// What GIS_EXPORT exports and tells the user besides: [`features`], with a
+/// hatch with elliptic edges as its outline along the ellipses, or left out
+/// when that outline cannot be checked (CAD handle and why); and the handles
+/// of exported elements that lie in a profile frame without a profile mark:
+/// profile graphics of an older drawing, or not (`profielkader`).
+pub struct Report {
+    pub features: Vec<GeoFeature>,
+    pub hatches_left_out: Vec<(String, &'static str)>,
+    pub unmarked_in_frames: Vec<String>,
+}
+
+/// [`Report`] for GIS_EXPORT.
+pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Report {
+    let (features, hatches_left_out, unmarked_in_frames) = convert(doc, site, unit_factor, opt, true);
+    Report { features, hatches_left_out, unmarked_in_frames }
+}
+
+fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elliptic: bool) -> (Vec<GeoFeature>, Vec<(String, &'static str)>, Vec<String>) {
     let f = unit_factor.max(1e-9);
     let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
+    let frames = Frames::new(doc.model_space_entities(), |e| geometry(e).map(|g| g.bounds()));
     let mut out = Vec::new();
+    let mut left_out = Vec::new();
+    let mut unmarked = Vec::new();
     for e in doc.model_space_entities() {
         let c = e.common();
         if opt.selection.as_ref().is_some_and(|s| !s.contains(&c.handle)) {
@@ -254,7 +388,24 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
         if !opt.annotation && sheet {
             continue;
         }
-        let Some(g) = geometry(e) else { continue };
+        // What a profile or cross section plots is no object in the world.
+        if !opt.annotation && profielkader::is_profile_graphics(e) {
+            continue;
+        }
+        let g = match e {
+            EntityType::Hatch(h) if elliptic && has_elliptic_edge(h) => match elliptic_hatch(h) {
+                Ok(ring) => Some(Geom::Polygon(vec![ring])),
+                Err(why) => {
+                    left_out.push((format!("{:X}", c.handle.value()), why));
+                    None
+                }
+            },
+            _ => geometry(e),
+        };
+        let Some(g) = g else { continue };
+        if !opt.annotation && frames.unmarked_in_frame(e, &g.bounds()) {
+            unmarked.push(format!("{:X}", c.handle.value()));
+        }
         let to = |p: P3| -> P3 {
             let q = site.from_drawing([p[0], p[1]], f);
             [q[0], q[1], p[2] / f]
@@ -293,7 +444,7 @@ pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options)
         }
         out.push(GeoFeature { geom, props });
     }
-    out
+    (out, left_out, unmarked)
 }
 
 /// GeoJSON (RFC 7946: WGS 84 longitude and latitude). Project heights have
@@ -507,6 +658,40 @@ mod tests {
         frame.common.layer = "B-AL-ZZ-KADER-G".into();
         let _ = doc.add_entity(EntityType::Line(frame));
         doc
+    }
+
+    #[test]
+    fn hatches_bounded_by_elliptic_edges_are_exported_as_areas() {
+        // As ezdxf writes them (tests/fixtures/dxf/maak.py).
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dxf/elliptic_hatches.dxf");
+        let doc = ocs_plugin_api::host::codec::DxfReader::from_file(path).unwrap().read().unwrap();
+        let s = site();
+        let Report { features: feats, hatches_left_out: left_out, .. } = features_reporting(&doc, &s, 1.0, &Options::default());
+        let area = |layer: &str| {
+            let f = feats.iter().find(|f| f.props["laag"] == layer).unwrap_or_else(|| panic!("no area for the hatch on {layer}"));
+            let Geom::Polygon(rings) = &f.geom else { panic!("{layer}: {:?}", f.geom) };
+            assert_eq!(rings.len(), 1, "{layer}");
+            assert!(!crosses_itself(&rings[0]), "{layer}: the ring crosses itself");
+            rings[0].windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs() / 2.0
+        };
+        let close = |layer: &str, want: f64| assert!((area(layer) - want).abs() < 0.01 * want, "{layer}: {}, not {want}", area(layer));
+        close("ELLIPS", PI * 6.0 * 3.0);
+        close("HALF", PI * 4.0 * 2.0 / 2.0);
+        close("LOWER", PI * 6.0 * 3.0 / 2.0);
+        // On a plane tilted 60°: half as high in plan.
+        close("TILTED", PI * 6.0 * 3.0 / 2.0);
+        // What cannot be checked stays out and is named by its handle.
+        let handle = |layer: &str| doc.model_space_entities().find(|e| e.common().layer == layer).map(|e| format!("{:X}", e.common().handle.value())).unwrap();
+        let named: Vec<&str> = left_out.iter().map(|(h, _)| h.as_str()).collect();
+        assert_eq!(named, [handle("DISJUNCT"), handle("VERTICAL")], "{left_out:?}");
+        assert!(feats.iter().all(|f| f.props["laag"] != "DISJUNCT" && f.props["laag"] != "VERTICAL"));
+        // Written and read back as a GeoPackage.
+        let dir = std::env::temp_dir().join(format!("oi-ellips-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        geopackage(&feats, &s, &dir.join("export.gpkg")).unwrap();
+        let areas = crate::gis::files::geopackage(&dir.join("export.gpkg"), Some("vlakken")).unwrap();
+        assert_eq!(areas.features.len(), 4);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

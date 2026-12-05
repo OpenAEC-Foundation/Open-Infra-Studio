@@ -361,12 +361,16 @@ fn raster_popup(r: &RasterRequest, l: &RasterLimit) -> LimitPopup {
 }
 
 /// The image size the import makes. A tile server is capped at 4096 px on
-/// the long side, so it never needs a confirmation.
-fn raster_page_px(site: &Site, resolution: f64, xyz: bool) -> [f64; 2] {
-    if xyz {
-        raster::xyz_size(site, resolution).map(f64::from)
-    } else {
-        [site.width / resolution, site.height / resolution]
+/// the long side, so it never needs a confirmation, and at the zoom level the
+/// import will fetch (an ArcGIS tile cache: the cap, its levels are unknown
+/// before the import).
+fn raster_page_px(site: &Site, resolution: f64, server: Option<&MapServer>) -> [f64; 2] {
+    match server.filter(|s| s.kind == ServerKind::Xyz) {
+        Some(s) if !crate::gis::arcgis::is_tile_cache(&s.url) => {
+            raster::xyz_plan(site, s, resolution).map(|plan| plan.size).unwrap_or_else(|_| raster::xyz_size(site, resolution)).map(f64::from)
+        }
+        Some(_) => raster::xyz_size(site, resolution).map(f64::from),
+        None => [site.width / resolution, site.height / resolution],
     }
 }
 
@@ -1027,6 +1031,7 @@ struct NlcsPage {
     bgt_on: Vec<bool>,
     brk: bool,
     klic_path: String,
+    klic_browse: super::browse::Browse,
     klic: Option<Arc<klic::Levering>>,
     klic_preview: Preview2,
     klic_job: Option<Job<(klic::Levering, Preview2)>>,
@@ -1053,6 +1058,7 @@ impl Default for NlcsPage {
             bgt_on: bgt::GROUPS.iter().map(|g| g.default_on).collect(),
             brk: true,
             klic_path: String::new(),
+            klic_browse: Default::default(),
             klic: None,
             klic_preview: Vec::new(),
             klic_job: None,
@@ -1152,6 +1158,7 @@ struct ServersPage {
     test: Option<Job<String>>,
     /// QGIS connections export: path and the connections read from it, with their checkbox.
     qgis_path: String,
+    qgis_browse: super::browse::Browse,
     qgis: Vec<(crate::gis::qgis::Connection, bool)>,
 }
 
@@ -1533,10 +1540,17 @@ mod raster_size_tests {
     }
 
     #[test]
-    fn tile_server_page_shows_the_capped_size() {
+    fn tile_server_page_shows_the_size_the_import_makes() {
         let site = Site { width: 637.0, height: 677.0, ..Site::default() };
-        assert_eq!(raster_page_px(&site, 0.08, true), [3854.0, 4096.0]);
-        let [w, h] = raster_page_px(&site, 0.08, false);
+        // OpenStreetMap: no finer than its tiles (zoom 19 is about 18.5 cm).
+        let osm = crate::gis::servers::find("osm-tiles").unwrap();
+        let [w, h] = raster_page_px(&site, 0.08, Some(&osm));
+        assert_eq!([w, h], raster::xyz_plan(&site, &osm, 0.08).unwrap().size.map(f64::from));
+        assert!(w <= 637.0 / 0.18 && h <= 677.0 / 0.18, "{w} × {h}");
+        // An ArcGIS tile cache: at most the cap.
+        let topo = crate::gis::servers::tijdreis(1900);
+        assert_eq!(raster_page_px(&site, 0.08, Some(&topo)), [3854.0, 4096.0]);
+        let [w, h] = raster_page_px(&site, 0.08, None);
         assert!(w * h > MAX_TOTAL_PX);
     }
 }
@@ -2270,9 +2284,11 @@ impl App {
                     });
                     ui.end_row();
                     ui.label("Pixels");
-                    let xyz = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz);
-                    let [w, h] = raster_page_px(&site, self.raster.resolution, xyz);
-                    ui.label(RichText::new(tr_format!("{w:.0} × {h:.0} px voor {} × {} m", "{w:.0} × {h:.0} px for {} × {} m", site.width, site.height)).weak());
+                    let [w, h] = raster_page_px(&site, self.raster.resolution, self.raster.server.as_ref());
+                    // A tile cache's levels are known only once it is read.
+                    let at_most = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz && crate::gis::arcgis::is_tile_cache(&s.url));
+                    let bound = if at_most { tr("ten hoogste ", "at most ") } else { "" };
+                    ui.label(RichText::new(tr_format!("{bound}{w:.0} × {h:.0} px voor {} × {} m", "{bound}{w:.0} × {h:.0} px for {} × {} m", site.width, site.height)).weak());
                     ui.end_row();
                     if let Some(limit) = raster_limit(&raster_request(&self.raster, &site)) {
                         ui.label("");
@@ -2916,8 +2932,9 @@ impl App {
         group(ui, tr("KLIC-levering (WIBON, IMKL 2.0)", "KLIC delivery (WIBON, IMKL 2.0)"), |ui| {
             ui.horizontal(|ui| {
                 ui.label(tr("Bestand", "File"));
-                ui.add(egui::TextEdit::singleline(&mut self.nlcs.klic_path).hint_text(tr("Levering_….zip of GI_gebiedsinformatielevering_….xml — of sleep het bestand op dit venster", "Levering_….zip or GI_gebiedsinformatielevering_….xml — or drop the file on this window")).desired_width(ui.available_width() - 90.0));
-                if ui.add_enabled(!self.nlcs.klic_path.trim().is_empty() && self.nlcs.klic_job.is_none(), egui::Button::new(tr("Lezen", "Read"))).clicked() {
+                ui.add(egui::TextEdit::singleline(&mut self.nlcs.klic_path).hint_text(tr("Levering_….zip of GI_gebiedsinformatielevering_….xml — of sleep het bestand op dit venster", "Levering_….zip or GI_gebiedsinformatielevering_….xml — or drop the file on this window")).desired_width(ui.available_width() - 180.0));
+                let picked = ui.add_enabled_ui(self.nlcs.klic_job.is_none(), |ui| self.nlcs.klic_browse.button(ui, &mut self.nlcs.klic_path, tr("KLIC-levering openen", "Open a KLIC delivery"), "KLIC (IMKL 2.0)", &["zip", "xml"])).inner.is_some();
+                if picked || ui.add_enabled(!self.nlcs.klic_path.trim().is_empty() && self.nlcs.klic_job.is_none(), egui::Button::new(tr("Lezen", "Read"))).clicked() {
                     self.load_klic();
                 }
             });
@@ -3912,8 +3929,11 @@ impl App {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.srv.qgis_path)
                         .hint_text(tr("XML uit QGIS (Verbindingen opslaan) — of sleep het bestand op dit venster", "XML from QGIS (Save connections) — or drop the file on this window"))
-                        .desired_width(ui.available_width() - 90.0),
+                        .desired_width(ui.available_width() - 180.0),
                 );
+                if let Some(p) = self.srv.qgis_browse.button(ui, &mut self.srv.qgis_path, tr("QGIS-verbindingen openen", "Open QGIS connections"), "QGIS XML", &["xml"]) {
+                    read = Some(p);
+                }
                 if ui.add_enabled(!self.srv.qgis_path.trim().is_empty(), egui::Button::new(tr("Lezen", "Read"))).clicked() {
                     read = Some(std::path::PathBuf::from(self.srv.qgis_path.trim().trim_matches('"')));
                 }

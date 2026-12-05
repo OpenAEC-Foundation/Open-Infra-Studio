@@ -79,6 +79,15 @@ impl Invoer {
         Ok(Invoer::Bestand(path))
     }
 
+    /// The layer group of what is drawn from it (#143): AHN, or the file's
+    /// name as for the point cloud file's own import.
+    pub fn group(&self) -> String {
+        match self {
+            Invoer::Ahn(_) => "AHN".into(),
+            Invoer::Bestand(p) => crate::bridge::file_source(p),
+        }
+    }
+
     pub fn label(&self) -> String {
         match self {
             Invoer::Ahn(e) => trf!("{}-puntenwolk", "{} point cloud", e.short()),
@@ -486,10 +495,14 @@ pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) 
         api::note("opgehaald_mb", g.pass.bytes as f64 / 1e6);
     }
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
-    let handles = out.write_handles(&name)?;
-    let written = handles.len();
+    // One undo step with the drawing's index and the layer group (#143).
     let status = faces_l.name.chars().next().unwrap_or('B').to_string();
-    bridge::index_add("tin", &status, &handles[..meshes.min(handles.len())], false);
+    let handles = bridge::with_import_undo(&name, || {
+        let handles = out.write_from(&name, &bron.invoer.group())?;
+        bridge::index_add("tin", &status, &handles[..meshes.min(handles.len())], false);
+        Ok(handles)
+    })?;
+    let written = handles.len();
     if let Some(a) = bron.attribution() {
         bridge::note_source(&a);
     }

@@ -641,5 +641,5 @@ fn load(site: &Site, server: &MapServer, caps: Option<&Caps>, layer: Option<&str
         Some(Caps::Wfs(c)) => (None, Some(c)),
         None => (None, None),
     };
-    import::service_layer(site, server, wms, wfs, layer, resolution, limit, progress)
+    import::service_layer(site, server, wms, wfs, layer, Some(resolution), limit, progress)
 }
