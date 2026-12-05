@@ -107,9 +107,10 @@ pub fn parse_layer(name: &str) -> Result<LayerName, String> {
 /// Read by field position, so names NLCS does not know count too, but only
 /// when the first field is shaped like a status (one capital letter): an
 /// imported GIS layer such as `GIS-ROADS-AL-2025` is design, not a sheet.
-/// A ZZ boundary (GRENS, GRENS_WERK: the KLIC excavation boundary and
-/// precaution areas, `B-OI-ZZ-GRENS_WERK-G`) is measured work, not sheet
-/// graphics; its text, dimensions and leaders stay annotation. A ZZ DETAIL
+/// A ZZ boundary's geometry (GRENS, GRENS_WERK: the KLIC excavation
+/// boundary and precaution areas, `B-OI-ZZ-GRENS_WERK-G`) is measured work,
+/// not sheet graphics; its fill (A, the hatch over a precaution area's
+/// outline), text, dimensions and leaders stay annotation. A ZZ DETAIL
 /// layer is a sheet line weight by name: KLIC detail geometry on it is told
 /// apart by its object data ([`is_klic_detail`]).
 pub fn is_sheet_layer(name: &str) -> bool {
@@ -119,8 +120,8 @@ pub fn is_sheet_layer(name: &str) -> bool {
         return false;
     }
     let (discipline, group, object) = (parts[1], parts[2], parts[3]);
-    let boundary = object == "GRENS" || object.starts_with("GRENS_");
-    matches!(discipline, "AL" | "ZZ") || group == "AL" || (group == "ZZ" && (!boundary || is_label(&parts)))
+    let boundary = (object == "GRENS" || object.starts_with("GRENS_")) && (parts.len() == 4 || parts[parts.len() - 1] == "G");
+    matches!(discipline, "AL" | "ZZ") || group == "AL" || (group == "ZZ" && !boundary)
 }
 
 /// Whether the last field of a split layer name is an annotation element.
@@ -138,15 +139,6 @@ fn is_label(parts: &[&str]) -> bool {
 pub fn is_klic_detail(layer: &str, data: &BTreeMap<String, String>) -> bool {
     let parts: Vec<&str> = layer.split('-').collect();
     data.get("bron").is_some_and(|v| v == "KLIC") && data.get("soort").is_some_and(|v| v == "extra_detailinfo") && !is_label(&parts)
-}
-
-/// Whether a closed figure without object data on a ZZ-DETAIL1 geometry
-/// layer is a KLIC detail outline from before the import tagged it
-/// regardless of the feature-attributes option. Open sheet linework there
-/// stays sheet.
-pub fn is_untagged_klic_outline(layer: &str, data: &BTreeMap<String, String>, closed: bool) -> bool {
-    let parts: Vec<&str> = layer.split('-').collect();
-    closed && !data.contains_key("bron") && parts.len() == 5 && parts[2] == "ZZ" && parts[3] == "DETAIL1" && parts[4] == "G"
 }
 
 /// Whether an entity with this layer and object data is sheet graphics or
@@ -714,12 +706,12 @@ mod tests {
         // when the name happens to hold AL or ZZ as a field.
         let gis = crate::emit::layer_name("GIS", "roads-al-2025");
         assert_eq!(gis, "GIS-ROADS-AL-2025");
-        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X", "B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-G", "B-OI-ZZ-GRENS-A", "B-OI-ZZ-GRENS"] {
+        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X", "B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-G", "B-OI-ZZ-GRENS"] {
             assert!(!is_sheet_layer(name), "{name}");
         }
-        // A boundary's label, and DETAIL layers under any discipline: by name
-        // they are sheet line weights.
-        for name in ["B-OI-ZZ-GRENS-T", "B-OI-ZZ-DETAIL1-G", "B-OI-ZZ-DETAIL1", "B-XX-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL3-G", "B-WE-ZZ-DETAIL3-G"] {
+        // A boundary's fill and label, and DETAIL layers under any discipline:
+        // by name they are sheet line weights.
+        for name in ["B-OI-ZZ-GRENS-A", "B-OI-ZZ-GRENS-T", "B-OI-ZZ-DETAIL1-G", "B-OI-ZZ-DETAIL1", "B-XX-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL3-G", "B-WE-ZZ-DETAIL3-G"] {
             assert!(is_sheet_layer(name), "{name}");
         }
     }
@@ -744,22 +736,5 @@ mod tests {
         assert!(!is_klic_detail("B-XX-ZZ-DETAIL1-G", &ev));
         // Design stays design whatever its data.
         assert!(!is_sheet_entity("B-OI-KL-ET_LS-G", &none) && !is_sheet_entity("B-OI-ZZ-GRENS_WERK-G", &klic));
-    }
-
-    /// An outline imported before it was always tagged: a closed figure
-    /// without object data on ZZ-DETAIL1-G. Open linework, other DETAIL
-    /// layers, labels and other data are not.
-    #[test]
-    fn an_untagged_klic_outline_is_recognised_by_its_shape() {
-        let none = BTreeMap::new();
-        for layer in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G"] {
-            assert!(is_untagged_klic_outline(layer, &none, true), "{layer}");
-            assert!(!is_untagged_klic_outline(layer, &none, false), "{layer}");
-        }
-        for layer in ["B-XX-ZZ-DETAIL3-G", "B-XX-ZZ-DETAIL1-T", "B-XX-AL-DETAIL1-G"] {
-            assert!(!is_untagged_klic_outline(layer, &none, true), "{layer}");
-        }
-        let other: BTreeMap<String, String> = [("bron".to_string(), "BGT".to_string())].into_iter().collect();
-        assert!(!is_untagged_klic_outline("B-XX-ZZ-DETAIL1-G", &other, true));
     }
 }

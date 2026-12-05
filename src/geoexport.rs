@@ -391,6 +391,8 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             continue;
         }
         let g = match e {
+            // A KLIC detail point is drawn as a marker sized on paper: its centre is the point.
+            EntityType::Circle(m) if crate::nlcs::is_klic_detail(&c.layer, &data) => Some(Geom::Point([m.center.x, m.center.y, m.center.z])),
             EntityType::Hatch(h) if elliptic && has_elliptic_edge(h) => match elliptic_hatch(h) {
                 Ok(ring) => Some(Geom::Polygon(vec![ring])),
                 Err(why) => {
@@ -622,7 +624,7 @@ pub fn counts(feats: &[GeoFeature]) -> (usize, usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ocs_plugin_api::host::codec::{Line, LwPolyline, Vector2, Vector3};
+    use ocs_plugin_api::host::codec::{Circle, Line, LwPolyline, Vector2, Vector3};
 
     fn site() -> Site {
         let mut s = Site::default();
@@ -685,14 +687,20 @@ mod tests {
             sheet.common.layer = layer.into();
             let _ = doc.add_entity(EntityType::Line(sheet));
         }
+        let mut marker = Circle::from_center_radius(Vector3::new(40.0, 0.0, 0.0), 0.6);
+        marker.common.layer = "B-XX-ZZ-DETAIL1-G".into();
+        marker.common.extended_data.add_record(crate::bridge::object_data([("bron", "KLIC".to_string()), ("soort", "extra_detailinfo".to_string())]));
+        let _ = doc.add_entity(EntityType::Circle(marker));
         let mut detail3 = Line::from_points(Vector3::new(0.0, 50.0, 0.0), Vector3::new(10.0, 50.0, 0.0));
         detail3.common.layer = "B-WE-ZZ-DETAIL3-G".into();
         let _ = doc.add_entity(EntityType::Line(detail3));
         let f = features(&doc, &s, 1.0, &Options::default());
         let mut got: Vec<(&str, &str)> = f.iter().map(|g| (g.props["laag"].as_str(), g.props["cad_type"].as_str())).collect();
         got.sort();
-        assert_eq!(got, [("B-OI-ZZ-DETAIL1-G", "polylijn"), ("B-XX-ZZ-DETAIL1-G", "polylijn")]);
-        assert_eq!(features(&doc, &s, 1.0, &Options { annotation: true, ..Default::default() }).len(), 5);
+        assert_eq!(got, [("B-OI-ZZ-DETAIL1-G", "polylijn"), ("B-XX-ZZ-DETAIL1-G", "cirkel"), ("B-XX-ZZ-DETAIL1-G", "polylijn")]);
+        // The detail point's marker is exported as its centre.
+        assert!(f.iter().any(|g| matches!(g.geom, Geom::Point(_)) && g.props["cad_type"] == "cirkel"));
+        assert_eq!(features(&doc, &s, 1.0, &Options { annotation: true, ..Default::default() }).len(), 6);
     }
 
     #[test]

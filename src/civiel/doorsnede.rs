@@ -98,8 +98,9 @@ pub fn cuttables(doc: &CadDocument) -> Vec<Cuttable> {
         let object = nlcs::parse_layer(&layer).map(|p| nlcs::humanize(&p.object)).unwrap_or_default();
         if source.eq_ignore_ascii_case("BGT") && closed && pts.len() >= 3 {
             out.push(Cuttable { layer: spec_of(&layer), kind: Kind::Surface, pts, label: object });
-        } else if source.eq_ignore_ascii_case("KLIC") && !closed {
+        } else if source.eq_ignore_ascii_case("KLIC") && !closed && !nlcs::is_klic_detail(&layer, &data) {
             // Casings and cable beds wrap the cables: not a crossing of their own.
+            // A detail line of the delivery is no cable either.
             let kind = data.get("type").map(String::as_str).unwrap_or("");
             if matches!(kind, "Mantelbuis" | "Kabelbed") || layer.contains("MANTELBUIS") {
                 continue;
@@ -318,6 +319,21 @@ mod tests {
 
     fn view(plan: (XY, XY)) -> SectionView {
         SectionView { s: 0.0, ground: (0..=20).map(|i| (-10.0 + i as f64, Some(2.0))).collect(), design: Vec::new(), axis_z: Some(2.0), cut: None, fill: None, plan }
+    }
+
+    /// A KLIC detail line is reference geometry, no cable: it gives no
+    /// crossing, also with only its provenance (Feature attributes cleared).
+    #[test]
+    fn a_klic_detail_line_is_no_utility() {
+        let mut doc = CadDocument::new();
+        for (layer, pairs) in [("B-OI-KL-ET_LS-G", vec![("bron", "KLIC")]), ("B-XX-ZZ-DETAIL1-G", vec![("bron", "KLIC"), ("soort", "extra_detailinfo")])] {
+            let mut l = ocs_plugin_api::host::codec::Line::from_points(ocs_plugin_api::host::codec::Vector3::new(0.0, 0.0, 0.0), ocs_plugin_api::host::codec::Vector3::new(10.0, 0.0, 0.0));
+            l.common.layer = layer.into();
+            l.common.extended_data.add_record(crate::bridge::object_data(pairs.into_iter().map(|(k, v)| (k, v.to_string()))));
+            let _ = doc.add_entity(EntityType::Line(l));
+        }
+        let found: Vec<String> = cuttables(&doc).into_iter().map(|c| c.layer.name).collect();
+        assert_eq!(found, ["B-OI-KL-ET_LS-G"]);
     }
 
     #[test]

@@ -353,7 +353,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         if infra.get("infra_primary").is_some_and(|v| v == "0") { continue; }
         let mut row_key = if let Some(unit)=infra.get("infra_unit") { format!("{}|{unit}",c.layer) } else { c.layer.clone() };
         let (len, area, closed) = measure(e);
-        let klic_detail = nlcs::is_klic_detail(&c.layer, &infra) || nlcs::is_untagged_klic_outline(&c.layer, &infra, closed);
+        let klic_detail = nlcs::is_klic_detail(&c.layer, &infra);
         if klic_detail {
             row_key.push_str("|KLIC");
         }
@@ -595,17 +595,18 @@ mod tests {
 
     /// A KLIC excavation boundary and precaution area sit in the ZZ main
     /// group but are measured work: they stay in the reports, the CSV and
-    /// the per-object totals, also when only the boundary is selected.
+    /// the per-object totals. The hatch over a precaution area's outline
+    /// (ZZ-GRENS-A) is its fill, not a second area.
     #[test]
     fn klic_boundaries_are_quantities() {
         let boundaries = ["B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-G"];
         let mut doc = CadDocument::new();
-        for (i, layer) in boundaries.iter().chain(["N-XX-ZZ-NAP-G"].iter()).enumerate() {
+        for (i, layer) in boundaries.iter().chain(["N-XX-ZZ-NAP-G", "B-OI-ZZ-GRENS-A"].iter()).enumerate() {
             let _ = doc.add_entity(line((0.0, i as f64), (10.0, i as f64), layer));
         }
         let q = compute(&doc, 1.0, None);
         for r in &q.rows {
-            assert_eq!(r.annotation(), r.layer == "N-XX-ZZ-NAP-G", "{}", r.layer);
+            assert_eq!(r.annotation(), !boundaries.contains(&r.layer.as_str()), "{}", r.layer);
         }
         let table = csv(&q);
         assert_eq!(table.lines().count(), 3, "the header and both boundaries: {table}");
@@ -649,11 +650,11 @@ mod tests {
         }
     }
 
-    /// An outline imported with Feature attributes (XDATA) cleared, before
-    /// the import tagged it anyway: a closed figure without object data is
-    /// still measured; open sheet linework beside it is not.
+    /// Geometry on ZZ-DETAIL1 without the import's provenance (an outline
+    /// imported by v2026.48 with Feature attributes cleared, or sheet
+    /// linework) is sheet, open or closed, as in the map export.
     #[test]
-    fn an_untagged_klic_detail_outline_is_a_quantity() {
+    fn untagged_detail_geometry_is_annotation() {
         for layer in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G"] {
             let mut doc = CadDocument::new();
             let mut outline = square(0.0);
@@ -661,11 +662,8 @@ mod tests {
             let _ = doc.add_entity(outline);
             let _ = doc.add_entity(line((0.0, 20.0), (10.0, 20.0), layer));
             let q = compute(&doc, 1.0, None);
-            let row = q.rows.iter().find(|r| r.layer == layer && !r.annotation()).expect("the untagged outline");
-            assert!((row.area - 100.0).abs() < 1e-9 && row.count == 1, "{row:?}");
-            assert_eq!(q.rows.iter().filter(|r| r.annotation()).count(), 1, "the open sheet line");
-            let objects: Vec<Row> = per_object(&q).into_iter().filter(|r| !r.annotation()).collect();
-            assert_eq!(objects.len(), 1);
+            assert!(q.rows.iter().all(|r| r.annotation()), "{:?}", q.rows);
+            assert_eq!(csv(&q).lines().count(), 1, "only the header");
         }
     }
 
