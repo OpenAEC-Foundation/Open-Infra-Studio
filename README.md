@@ -126,7 +126,7 @@ Each import puts its layers in a layer group of its source in Open CAD Studio's 
 
 The infrastructure library covers paving, kerbs, sewers and fittings, drainage, utilities, lighting, green spaces, street furniture, signs, annotations and configurable sections. Connections check system, diameter, direction and socket occupancy. Kerbs can follow a surface edge; dependent objects are regenerated when parameters change. The geometry is custom and schematic, classified using NLCS 5.0.2.
 
-See the [library guide](docs/infra-bibliotheek.md), [complete item inventory](docs/infra-objecten.md) and [DWG/DXF examples](examples/infra-bibliotheek). Six repository skills in [`.agents/skills`](.agents/skills) support civil drawing workflows. MCP provides `infra_catalog`, `infra_place`, `infra_inspect` and `infra_update`.
+See the [library guide](docs/infra-bibliotheek.md), [complete item inventory](docs/infra-objecten.md) and [DWG/DXF examples](examples/infra-bibliotheek). Six repository skills in [`.agents/skills`](.agents/skills) support civil drawing workflows. Agents run `GIS_INFRA_CATALOG`, `GIS_INFRA_PLACE`, `GIS_INFRA_INSPECT` and `GIS_INFRA_UPDATE` with the AI tool `run`.
 
 ### Language and Dutch modules
 
@@ -255,7 +255,7 @@ The BRO (Basisregistratie Ondergrond, the successor of DINOloket) holds the Dutc
 - **Boreholes:** the described soil name decides the class by its main noun. For example `zwakSiltigZand` is sand, `kleiigZand` silty sand, `zwakZandigeKleiMetGrind` clay, `mineraalarmVeen` peat. Made ground (`puin`, `beton`…) is grey.
 - **Object data:** every layer carries the BRO id, date, surface level (m NAP), end depth, soil type and description, top and bottom of the layer in m NAP, and for CPTs the mean qc and Rf.
 - **Layers:** NLCS `MO-ONDERZOEK_SONDERING` and `MO-ONDERZOEK_BORING`: G for the columns and graphs, S for the plan symbol, T for the labels. These are the NLCS objects for site investigation.
-- **Arguments:** `BRON=sonderingen|boringen|alles`, `MAX=100` (of each kind, nearest to the centre), `STRAAL=0.4`, `MINLAAG=0.2`, `QC=nee` (no graphs), `LABELS=nee` (no plan symbols). With `ID=` the result lists every column with its layers. The MCP tool is `civ_subsurface`.
+- **Arguments:** `BRON=sonderingen|boringen|alles`, `MAX=100` (of each kind, nearest to the centre), `STRAAL=0.4`, `MINLAAG=0.2`, `QC=nee` (no graphs), `LABELS=nee` (no plan symbols). With `ID=` the result lists every column with its layers.
 - **Large areas:** the BRO answers a search with at most 2000 objects. A larger area is split in four automatically.
 
 ## Scripting, API and AI tools
@@ -384,7 +384,7 @@ GIS_SHEET Situatie bestaand - BGT, kadaster en kabels en leidingen
 
 ## IFC 4.3 export
 
-**GIS → Output → IFC 4x3**, **Civiel → 3D model → IFC 4x3**, or `GIS_IFC` / `CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]` writes the drawing as IFC 4.3 (IFC4X3_ADD2) beside it, as `<drawing>_IFC4X3.ifc`. The MCP tool is `ifc_export`. Each object becomes the IFC entity of what it is, read from its NLCS layer and its object data:
+**GIS → Output → IFC 4x3**, **Civiel → 3D model → IFC 4x3**, or `GIS_IFC` / `CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]` writes the drawing as IFC 4.3 (IFC4X3_ADD2) beside it, as `<drawing>_IFC4X3.ifc`. Each object becomes the IFC entity of what it is, read from its NLCS layer and its object data:
 
 | In the drawing | In IFC 4.3 |
 |---|---|
