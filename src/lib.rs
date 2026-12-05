@@ -1282,6 +1282,20 @@ mod service_load_tests {
         // An area the layer cannot draw is refused before any request.
         let large = Site { width: 10_000.0, height: 10_000.0, ..Site::default() };
         assert!(import::service_wms_resolution(&large, &caps, layer, None).is_err());
+
+        // The Services page loads at its own 0.25 m/px. A 3 × 3 km RD site is
+        // over the limit there; a layer that offers only Web Mercator is
+        // reprojected, so the importer also checks the source grid (#200).
+        let xml = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"><Service><Title>S2</Title></Service><Capability>
+            <Layer><Title>Root</Title><CRS>EPSG:3857</CRS>
+              <Layer><Name>s2cloudless</Name><Title>Sentinel-2</Title></Layer>
+            </Layer></Capability></WMS_Capabilities>"#;
+        let caps = gis::caps::parse_wms("https://example.org/wms", xml).unwrap();
+        let layer = caps.layers.iter().find(|l| l.name == "s2cloudless").unwrap();
+        let site = Site { width: 3000.0, height: 3000.0, ..Site::default() };
+        let res = import::service_wms_resolution(&site, &caps, layer, Some(0.25)).unwrap();
+        let size = gis::raster::wms_size(&site, layer, res).unwrap();
+        assert!(size.within_limit(), "{res} m/px: {size:?}");
     }
 }
 

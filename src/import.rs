@@ -11,7 +11,7 @@ use crate::gis::raster::{self, Options as RasterOptions, WmsImport};
 use crate::gis::servers::{self, MapServer, ServerKind};
 use crate::gis::site::Site;
 use crate::gis::vector::{self, Feature};
-use crate::gis::{caps, osm, wfs};
+use crate::gis::{caps, crs, osm, wfs};
 
 fn target() -> Result<Target, String> {
     bridge::target().ok_or_else(|| "geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad".into())
@@ -203,44 +203,50 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
     }
 }
 
-/// The resolution of a WMS layer of [`service_layer`]: `given` (kept within
-/// the pixel limit for large areas), else chosen from the area.
+/// The resolution of a WMS layer of [`service_layer`]: `given`, made coarser
+/// where the image or the source it is reprojected from would exceed the
+/// pixel limit the import checks; else chosen from the area.
 pub(crate) fn service_wms_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLayer, given: Option<f64>) -> Result<f64, String> {
     match given {
-        Some(res) => Ok(res.max((site.width * site.height / raster::MAX_TOTAL_PX).sqrt())),
+        Some(res) => {
+            crs::ensure(&raster::request_crs(layer, &site.crs))?;
+            raster::wms_fit(site, layer, res)
+        }
         None => raster::wms_map_resolution(site, caps, layer),
     }
 }
 
-pub fn osm_fetch(site: &Site, theme_ids: &[&str], progress: &dyn Fn(String)) -> Result<Vec<Vec<Feature>>, String> {
+/// Fetch OpenStreetMap features for `theme_ids`; `clip`: they will be
+/// clipped to the site, so they need not be complete beyond it.
+pub fn osm_fetch(site: &Site, theme_ids: &[&str], clip: bool, progress: &dyn Fn(String)) -> Result<osm::Fetched, String> {
     let themes: Vec<&osm::Theme> = osm::THEMES.iter().filter(|t| theme_ids.contains(&t.id)).collect();
     if themes.is_empty() {
         return Err("kies minstens één thema".into());
     }
-    osm::fetch(site, &themes, progress)
+    osm::fetch(site, &themes, !clip, progress)
 }
 
 /// Place OpenStreetMap features fetched for `theme_ids` (same order).
-pub fn osm_place(site: &Site, theme_ids: &[&str], per_theme: &[Vec<Feature>], labels: bool, text_m: f64, clip: bool) -> Result<String, String> {
+pub fn osm_place(site: &Site, theme_ids: &[&str], fetched: &osm::Fetched, labels: bool, text_m: f64, clip: bool) -> Result<String, String> {
     target()?;
     let summary = bridge::with_import_undo("OpenStreetMap", || {
         let mut summary = Vec::new();
-        for (id, features) in theme_ids.iter().zip(per_theme) {
+        for (id, features) in theme_ids.iter().zip(&fetched.per_theme) {
             let Some(theme) = osm::THEMES.iter().find(|t| t.id == *id) else { continue };
             let style = VectorStyle { aci: theme.aci, label_field: labels.then(|| theme.label_tag.map(str::to_string)).flatten(), text_m, clip };
             let n = place_features(site, features, "EPSG:4326", theme.layer, &format!("GIS OSM {}", theme.label), "OSM", &style, false)?;
-            summary.push(format!("{}: {n}", theme.label));
+            summary.push(format!("{}: {n}", crate::lang::tr(theme.label, theme.label_en)));
         }
         Ok(summary)
     })?;
     bridge::zoom_extents();
-    Ok(format!("OpenStreetMap — {} (© OpenStreetMap-bijdragers, ODbL).", summary.join(", ")))
+    Ok(format!("OpenStreetMap — {} ({}).", summary.join(", "), fetched.attribution(crate::lang::current())))
 }
 
 pub fn osm(site: &Site, theme_ids: &[&str], labels: bool, text_m: f64, clip: bool, progress: &dyn Fn(String)) -> Result<String, String> {
     target()?;
-    let per_theme = osm_fetch(site, theme_ids, progress)?;
-    osm_place(site, theme_ids, &per_theme, labels, text_m, clip)
+    let fetched = osm_fetch(site, theme_ids, clip, progress)?;
+    osm_place(site, theme_ids, &fetched, labels, text_m, clip)
 }
 
 /// A base point marker in the drawing (the GeoOrigin of the FreeCAD workbench):
