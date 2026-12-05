@@ -958,8 +958,33 @@ pub fn index_set_many(kind: &str, keys: &[(String, Vec<Handle>)]) {
             all.push((kind.to_string(), key.clone(), handles.clone()));
         }
     }
+    index_store(&all);
+}
+
+/// Drop `handles` from the index under `kind` (#143): `GIS_IMPORT_REMOVE`
+/// took them from the import whose output they were.
+pub(crate) fn index_drop(kind: &str, handles: &HashSet<Handle>) {
+    if handles.is_empty() {
+        return;
+    }
+    let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = index_read();
+    let before: usize = all.iter().map(|(_, _, hs)| hs.len()).sum();
+    for (k, _, hs) in &mut all {
+        if k == kind {
+            hs.retain(|h| !handles.contains(h));
+        }
+    }
+    all.retain(|(_, _, hs)| !hs.is_empty());
+    if all.iter().map(|(_, _, hs)| hs.len()).sum::<usize>() != before {
+        index_store(&all);
+    }
+}
+
+/// Write the whole index, in lines of at most ~2000 characters.
+fn index_store(all: &[(String, String, Vec<Handle>)]) {
     let mut entries = Vec::new();
-    for (k, n, hs) in &all {
+    for (k, n, hs) in all {
         let mut seen = HashSet::new();
         let list: Vec<String> = hs.iter().filter(|h| seen.insert(**h)).map(|h| format!("{:X}", u64::from(*h))).collect();
         for chunk in list.chunks(200) {
@@ -1677,6 +1702,11 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
         // What stays as the import drew it stays the import's, to remove
         // once that is possible.
         let left: Vec<(Handle, Option<(u64, usize)>)> = erased.linked.into_iter().chain(erased.refused).collect();
+        // What is no longer the import's is no longer survey-code output
+        // either: `CIV_CODES_APPLY` must not take it for output from before
+        // #143 ([`remove_recorded`]).
+        let kept: HashSet<Handle> = left.iter().map(|(handle, _)| *handle).collect();
+        index_drop("codes", &elements.iter().map(|(handle, _)| *handle).filter(|handle| !kept.contains(handle)).collect());
         if left.is_empty() {
             import.delete()?;
         } else {
@@ -1780,8 +1810,8 @@ pub(crate) struct Replaced {
     /// Elements erased.
     pub(crate) removed: usize,
     /// Kept: changed since they were drawn, or no import record shows they
-    /// are as drawn (a drawing from before #143). No longer the output
-    /// they were.
+    /// are as drawn (OCS did not give them back when they were). No longer
+    /// the output they were.
     pub(crate) changed: Vec<Handle>,
     /// Kept as drawn: on a locked layer, or OCS would erase other work
     /// with them. Still the output they were.
@@ -1794,20 +1824,45 @@ pub(crate) struct Replaced {
 /// erase other work with, and nothing from a locked layer, which OCS
 /// refuses, as before #143 (review round 5 of #149). One undo step with
 /// what the caller writes in it.
+///
+/// Output in no import record is from before #143 (a drawing saved by an
+/// earlier version): it is replaced as it is now, as before #143. What
+/// `GIS_IMPORT_REMOVE` took from an import has left the index already
+/// ([`remove_import`]). The records lose what is erased.
 pub(crate) fn remove_recorded(label: &str, handles: &[Handle]) -> Result<Replaced, String> {
     with_import_undo(label, || {
         let wanted: HashSet<Handle> = handles.iter().copied().collect();
-        let mut prints: HashMap<Handle, (u64, usize)> = HashMap::new();
-        for import in ImportRecord::all() {
+        let imports = ImportRecord::all();
+        let mut prints: HashMap<Handle, Option<(u64, usize)>> = HashMap::new();
+        for import in &imports {
             for (handle, print) in import.elements() {
-                if let Some(print) = print.filter(|_| wanted.contains(&handle)) {
+                if wanted.contains(&handle) {
                     prints.insert(handle, print);
                 }
             }
         }
         let mut seen = HashSet::new();
-        let elements: Vec<(Handle, Option<(u64, usize)>)> = handles.iter().filter(|handle| seen.insert(**handle)).map(|handle| (*handle, prints.get(handle).copied())).collect();
+        let unique: Vec<Handle> = handles.iter().copied().filter(|handle| seen.insert(*handle)).collect();
+        // From before #143: its fingerprint as it is now; gone already, nothing.
+        let older: Vec<(Handle, usize)> = unique.iter().filter(|handle| !prints.contains_key(handle)).map(|handle| (*handle, 20_000)).collect();
+        let now = entities_bounded(&older)?;
+        for ((handle, _), entity) in older.iter().zip(now) {
+            if let Some(entity) = entity {
+                let size = bincode::serialized_size(&entity).map_or(0, |size| size as usize);
+                prints.insert(*handle, Some((geometry_print(&entity), size)));
+            }
+        }
+        let elements: Vec<(Handle, Option<(u64, usize)>)> = unique.iter().filter_map(|handle| Some((*handle, *prints.get(handle)?))).collect();
         let erased = erase_unchanged(None, &elements)?;
+        let gone: HashSet<Handle> = erased.removed.iter().map(|(handle, _)| *handle).collect();
+        for mut import in imports {
+            let elements = import.elements();
+            if elements.iter().any(|(handle, _)| gone.contains(handle)) {
+                let rest: Vec<_> = elements.into_iter().filter(|(handle, _)| !gone.contains(handle)).collect();
+                import.set_elements(&rest);
+                let _ = if rest.is_empty() { import.delete() } else { import.write() };
+            }
+        }
         Ok(Replaced {
             removed: erased.removed.len(),
             changed: erased.changed,
@@ -1857,8 +1912,8 @@ fn linked_elements(elements: &[(Handle, Option<(u64, usize)>, EntityType)]) -> R
 
 /// A fingerprint of what an element draws: its kind and everything of its
 /// own (numbers to the millionth, texts, counts), without what it shares
-/// with every element (`common`: layer, colour, object data, reactors) and
-/// without references to other objects (handles) or what a DWG read keeps
+/// with every element (`common`: layer, colour, object data, reactors; also
+/// a vertex's layer) and without references to other objects (handles) or what a DWG read keeps
 /// of the file (`dwg_…`, `raw_…`). A native edit of its
 /// shape (JOIN, STRETCH, a vertex moved) changes it; moving it to another
 /// layer does not, nor does saving and opening the drawing again.
@@ -1874,7 +1929,9 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
                 for (key, value) in map {
                     // `dwg_…` and `raw_…`: what a DWG read keeps to write
                     // the element back as it was (a text's direction).
-                    if key == "common" || key == "reactors" || key.contains("handle") || key.starts_with("dwg_") || key.starts_with("raw_") {
+                    // `layer`: a 3D polyline's vertices have a layer of
+                    // their own, which a DWG read sets to the polyline's.
+                    if key == "common" || key == "reactors" || key == "layer" || key.contains("handle") || key.starts_with("dwg_") || key.starts_with("raw_") {
                         continue;
                     }
                     mix(hash, key.as_bytes());
@@ -4641,7 +4698,7 @@ mod layer_group_tests {
     /// as DWG and read again, for the kinds an import draws.
     #[test]
     fn a_geometry_print_survives_a_dwg_save_and_reopen() {
-        use ocs_plugin_api::host::codec::{entities::Mesh, CadDocument, Circle, DwgReader, DwgWriter, MText, Text, Vector3};
+        use ocs_plugin_api::host::codec::{entities::{Mesh, Polyline3D}, CadDocument, Circle, DwgReader, DwgWriter, MText, Text, Vector3};
         let mut doc = CadDocument::new();
         let mut text = Text::default();
         text.value = "Kerkstraat".into();
@@ -4653,7 +4710,11 @@ mod layer_group_tests {
         circle.radius = 0.25;
         let mut mesh = Mesh::default();
         mesh.vertices = vec![Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 1.5), Vector3::new(0.0, 1.0, 2.0)];
-        let kinds = vec![polyline("0", false), polyline("0", true), on("0"), EntityType::Text(text), EntityType::MText(Box::new(mtext)), EntityType::Circle(circle), EntityType::Mesh(mesh)];
+        // A survey's kerb line (`civiel::landmeten`).
+        let mut kerb = Polyline3D::from_points(vec![Vector3::new(105_000.0, 425_000.0, 1.0), Vector3::new(105_010.0, 425_000.0, 1.25)]);
+        kerb.common.layer = "B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G".into();
+        doc.layers.add(ocs_plugin_api::host::codec::Layer::new("B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G")).unwrap();
+        let kinds = vec![polyline("0", false), polyline("0", true), on("0"), EntityType::Text(text), EntityType::MText(Box::new(mtext)), EntityType::Circle(circle), EntityType::Mesh(mesh), EntityType::Polyline3D(kerb)];
         let ring = vec![[0.0, 0.0], [12.5, 0.0], [12.5, 7.25], [0.0, 7.25]];
         let kinds = kinds.into_iter().chain([true, false].map(|patterned| EntityType::Hatch(Box::new(crate::plannen::hatch(std::slice::from_ref(&ring), patterned, 1.0))))).collect::<Vec<_>>();
         let handles: Vec<Handle> = kinds.into_iter().map(|e| doc.add_entity(e).unwrap()).collect();
