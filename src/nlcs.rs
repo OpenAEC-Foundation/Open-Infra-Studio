@@ -107,10 +107,12 @@ pub fn parse_layer(name: &str) -> Result<LayerName, String> {
 /// Read by field position, so names NLCS does not know count too, but only
 /// when the first field is shaped like a status (one capital letter): an
 /// imported GIS layer such as `GIS-ROADS-AL-2025` is design, not a sheet.
-/// A ZZ boundary's geometry (GRENS, GRENS_WERK: the KLIC excavation
-/// boundary and precaution areas, `B-OI-ZZ-GRENS_WERK-G`) is measured work,
-/// not sheet graphics; its fill (A, the hatch over a precaution area's
-/// outline), text, dimensions and leaders stay annotation. A ZZ DETAIL
+/// A KLIC boundary in the ZZ main group is measured work, not sheet
+/// graphics, in one representation each: the excavation boundary as its
+/// outline (`B-OI-ZZ-GRENS_WERK-G`), a precaution area as its hatch
+/// (`B-OI-ZZ-GRENS-A`), the one entity that holds its outer ring and its
+/// holes together. The precaution area's outlines (one per ring) and the
+/// text, dimensions and leaders stay annotation. A ZZ DETAIL
 /// layer is a sheet line weight by name: KLIC detail geometry on it is told
 /// apart by its object data ([`is_klic_detail`]).
 pub fn is_sheet_layer(name: &str) -> bool {
@@ -120,7 +122,11 @@ pub fn is_sheet_layer(name: &str) -> bool {
         return false;
     }
     let (discipline, group, object) = (parts[1], parts[2], parts[3]);
-    let boundary = (object == "GRENS" || object.starts_with("GRENS_")) && (parts.len() == 4 || parts[parts.len() - 1] == "G");
+    let element = if parts.len() == 4 { "" } else { parts[parts.len() - 1] };
+    let boundary = match object {
+        "GRENS" => matches!(element, "" | "A"),
+        _ => object.starts_with("GRENS_") && matches!(element, "" | "G"),
+    };
     matches!(discipline, "AL" | "ZZ") || group == "AL" || (group == "ZZ" && !boundary)
 }
 
@@ -706,12 +712,12 @@ mod tests {
         // when the name happens to hold AL or ZZ as a field.
         let gis = crate::emit::layer_name("GIS", "roads-al-2025");
         assert_eq!(gis, "GIS-ROADS-AL-2025");
-        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X", "B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-G", "B-OI-ZZ-GRENS"] {
+        for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X", "B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-A", "B-OI-ZZ-GRENS"] {
             assert!(!is_sheet_layer(name), "{name}");
         }
-        // A boundary's fill and label, and DETAIL layers under any discipline:
-        // by name they are sheet line weights.
-        for name in ["B-OI-ZZ-GRENS-A", "B-OI-ZZ-GRENS-T", "B-OI-ZZ-DETAIL1-G", "B-OI-ZZ-DETAIL1", "B-XX-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL3-G", "B-WE-ZZ-DETAIL3-G"] {
+        // A precaution area's ring outlines and a boundary's label, and DETAIL
+        // layers under any discipline: by name they are sheet line weights.
+        for name in ["B-OI-ZZ-GRENS-G", "B-OI-ZZ-GRENS-T", "B-OI-ZZ-DETAIL1-G", "B-OI-ZZ-DETAIL1", "B-XX-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL3-G", "B-WE-ZZ-DETAIL3-G"] {
             assert!(is_sheet_layer(name), "{name}");
         }
     }

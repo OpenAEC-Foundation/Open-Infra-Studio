@@ -595,23 +595,37 @@ mod tests {
 
     /// A KLIC excavation boundary and precaution area sit in the ZZ main
     /// group but are measured work: they stay in the reports, the CSV and
-    /// the per-object totals. The hatch over a precaution area's outline
-    /// (ZZ-GRENS-A) is its fill, not a second area.
+    /// the per-object totals. A precaution area is measured once, by its
+    /// hatch, which keeps the hole; its ring outlines are sheet graphics.
     #[test]
     fn klic_boundaries_are_quantities() {
-        let boundaries = ["B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-G"];
         let mut doc = CadDocument::new();
-        for (i, layer) in boundaries.iter().chain(["N-XX-ZZ-NAP-G", "B-OI-ZZ-GRENS-A"].iter()).enumerate() {
-            let _ = doc.add_entity(line((0.0, i as f64), (10.0, i as f64), layer));
+        let _ = doc.add_entity(line((0.0, 0.0), (10.0, 0.0), "B-OI-ZZ-GRENS_WERK-G"));
+        let _ = doc.add_entity(line((0.0, 1.0), (10.0, 1.0), "N-XX-ZZ-NAP-G"));
+        // As the KLIC import draws a precaution area of 40 x 40 m with a
+        // 10 x 10 m hole: an outline per ring and one hatch of both.
+        let rings: Vec<Vec<[f64; 2]>> = vec![vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0], [0.0, 0.0]], vec![[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0], [10.0, 10.0]]];
+        for r in &rings {
+            let mut p = LwPolyline::new();
+            for q in &r[..4] {
+                p.add_point_with_bulge(Vector2::new(q[0], q[1]), 0.0);
+            }
+            p.is_closed = true;
+            p.common.layer = "B-OI-ZZ-GRENS-G".into();
+            let _ = doc.add_entity(EntityType::LwPolyline(p));
         }
+        let mut h = EntityType::Hatch(Box::new(crate::plannen::hatch(&rings, true, 1.0)));
+        h.common_mut().layer = "B-OI-ZZ-GRENS-A".into();
+        let _ = doc.add_entity(h);
         let q = compute(&doc, 1.0, None);
-        for r in &q.rows {
-            assert_eq!(r.annotation(), !boundaries.contains(&r.layer.as_str()), "{}", r.layer);
-        }
+        let measured: Vec<&str> = q.rows.iter().filter(|r| !r.annotation()).map(|r| r.layer.as_str()).collect();
+        assert_eq!(measured.len(), 2, "{measured:?}");
+        assert!(measured.contains(&"B-OI-ZZ-GRENS_WERK-G") && measured.contains(&"B-OI-ZZ-GRENS-A"), "{measured:?}");
+        let area = q.rows.iter().find(|r| r.layer == "B-OI-ZZ-GRENS-A").unwrap().area;
+        assert!((area - 1500.0).abs() < 1e-6, "{area}");
         let table = csv(&q);
         assert_eq!(table.lines().count(), 3, "the header and both boundaries: {table}");
-        assert!(boundaries.iter().all(|l| table.contains(l)), "{table}");
-        let objects: Vec<String> = per_object(&q).into_iter().map(|r| r.object).collect();
+        let objects: Vec<String> = per_object(&q).into_iter().filter(|r| !r.annotation()).map(|r| r.object).collect();
         assert_eq!(objects, ["GRENS", "GRENS_WERK"]);
     }
 

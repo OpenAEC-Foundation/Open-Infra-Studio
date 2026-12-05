@@ -703,6 +703,30 @@ mod tests {
         assert_eq!(features(&doc, &s, 1.0, &Options { annotation: true, ..Default::default() }).len(), 6);
     }
 
+    /// A KLIC precaution area with a hole, drawn as an outline per ring and
+    /// one hatch of both: a default export holds it once, with its hole.
+    #[test]
+    fn a_precaution_area_is_exported_once_with_its_hole() {
+        let s = site();
+        let mut doc = CadDocument::new();
+        let rings: Vec<Vec<[f64; 2]>> = vec![vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0], [0.0, 0.0]], vec![[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0], [10.0, 10.0]]];
+        for r in &rings {
+            let mut p = LwPolyline::new();
+            for q in &r[..4] {
+                p.add_point_with_bulge(Vector2::new(q[0], q[1]), 0.0);
+            }
+            p.is_closed = true;
+            p.common.layer = "B-OI-ZZ-GRENS-G".into();
+            let _ = doc.add_entity(EntityType::LwPolyline(p));
+        }
+        let mut h = EntityType::Hatch(Box::new(crate::plannen::hatch(&rings, true, 1.0)));
+        h.common_mut().layer = "B-OI-ZZ-GRENS-A".into();
+        let _ = doc.add_entity(h);
+        let f = features(&doc, &s, 1.0, &Options::default());
+        assert_eq!(f.len(), 1);
+        assert!(matches!(&f[0].geom, Geom::Polygon(r) if r.len() == 2), "outer ring and hole");
+    }
+
     #[test]
     fn hatches_bounded_by_elliptic_edges_are_exported_as_areas() {
         // As ezdxf writes them (tests/fixtures/dxf/maak.py).
