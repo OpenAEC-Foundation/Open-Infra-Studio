@@ -271,10 +271,18 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
             return Err(format!("{}: give one of {} (without them the command waits for clicks in the drawing)", cmd.name, names.join(", ")));
         }
     }
-    for key in args.keys() {
-        if arg(cmd, key).is_none() {
+    let mut named: Vec<(&Arg, &str)> = Vec::new();
+    for (key, value) in args {
+        let Some(a) = arg(cmd, key) else {
             let known: Vec<&str> = cmd.args.iter().map(|a| a.name).collect();
             return Err(format!("{}: unknown argument '{key}'; known: {}", cmd.name, if known.is_empty() { "none".into() } else { known.join(", ") }));
+        };
+        // Two names for one argument (`axis` and `AS`): which value is meant is not known.
+        if !value.is_null() {
+            if let Some((_, other)) = named.iter().find(|(b, _)| std::ptr::eq(*b, a)) {
+                return Err(format!("{}: '{other}' and '{key}' both give {}; give it once", cmd.name, a.name));
+            }
+            named.push((a, key));
         }
     }
     let mut out = vec![cmd.name.to_string()];
@@ -285,9 +293,9 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
         // (beside the drawing), as the Python tools did.
         let value = args
             .iter()
-            .find(|(k, _)| arg(cmd, k).is_some_and(|x| std::ptr::eq(x, a)))
+            .find(|(k, v)| !v.is_null() && arg(cmd, k).is_some_and(|x| std::ptr::eq(x, a)))
             .map(|(_, v)| v)
-            .filter(|v| !v.is_null() && !(matches!(a.ty, Ty::Path) && !a.required && v.as_str().is_some_and(|s| s.trim().is_empty())));
+            .filter(|v| !(matches!(a.ty, Ty::Path) && !a.required && v.as_str().is_some_and(|s| s.trim().is_empty())));
         let Some(value) = value else {
             if let Some(token) = a.default {
                 out.push(token.to_string());

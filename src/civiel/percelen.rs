@@ -736,7 +736,14 @@ pub fn parcels(opt: &super::CivielOptions, req: Request) -> Result<String, Strin
             std::fs::write(&path, &csv).map_err(|e| format!("{}: {e}", path.display()))?;
             path
         }
-        _ => crate::output::write(&crate::bridge::beside_drawing("percelen.csv"), &csv)?,
+        _ => {
+            // Beside an unsaved drawing is the configuration folder, which a new profile lacks.
+            let path = crate::bridge::beside_drawing("percelen.csv");
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            crate::output::write(&path, &csv)?
+        }
     };
     let total: f64 = parcels.iter().map(|p| p.area).sum();
     super::api::note(

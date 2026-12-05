@@ -1451,7 +1451,11 @@ pub fn export(bronhouder: &str, as_built: bool, only: Option<std::collections::H
     let mut gml_path = crate::bridge::beside_drawing("bgt-mutatie.gml");
     let md_path = crate::bridge::beside_drawing("bgt-mutatie.md");
     if m.features.is_empty() {
-        let _ = std::fs::remove_file(&gml_path);
+        // Nothing to deliver: the previous delivery goes, unless this command
+        // never replaces or removes a file (a job in managed mode).
+        if crate::output::replaces() {
+            let _ = std::fs::remove_file(&gml_path);
+        }
     } else {
         // The name it got: the report names it.
         gml_path = crate::output::write(&gml_path, gml(&m, &opt.now))?;

@@ -32,31 +32,17 @@ pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<PathBuf, String> {
     out.finish()
 }
 
-/// A file that a library writes by path (SQLite, the DWG writer): `fill`
-/// writes it to a private temporary path, which is then published to `path`
-/// like [`write`]. Written where asked, `fill` writes `path` itself.
-pub fn by_path(path: &Path, fill: impl FnOnce(&Path) -> Result<(), String>) -> Result<PathBuf, String> {
-    if fresh()?.is_none() {
-        fill(path)?;
-        return Ok(path.to_path_buf());
-    }
-    let mut out = create(path)?;
-    let dir = private_dir()?;
-    let name = path.file_name().map(PathBuf::from).unwrap_or_else(|| "bestand".into());
-    let tmp = dir.join(name);
-    let result = fill(&tmp).and_then(|()| {
-        let mut from = File::open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::io::copy(&mut from, &mut out).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.finish()
-    });
-    let _ = std::fs::remove_dir_all(&dir);
-    result
+/// Whether this command replaces a file of the name it writes (typed
+/// commands, scripts and the AI tools outside managed mode); a job in managed
+/// mode never does, nor removes one (see the module).
+pub fn replaces() -> bool {
+    crate::bridge::target().map(|t| t.writes) != Some(crate::bridge::Writes::Fresh)
 }
 
 /// The work folder when this command writes only fresh files there (see the
 /// module); `None` when it writes where asked.
 fn fresh() -> Result<Option<PathBuf>, String> {
-    if crate::bridge::target().map(|t| t.writes) != Some(crate::bridge::Writes::Fresh) {
+    if replaces() {
         return Ok(None);
     }
     let mode = crate::agent::Mode::from_env()?;
@@ -191,17 +177,6 @@ fn inside(root: &Path, path: &Path) -> Result<Vec<std::ffi::OsString>, String> {
     let mut v = real.strip_prefix(root).ok().and_then(|r| if r.as_os_str().is_empty() { Some(Vec::new()) } else { names(r) }).ok_or_else(outside)?;
     v.push(name.to_os_string());
     Ok(v)
-}
-
-/// A fresh folder only this process uses.
-fn private_dir() -> Result<PathBuf, String> {
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("open-infra-{}-{stamp:x}", std::process::id()));
-    let mut b = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-    b.create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    Ok(dir)
 }
 
 #[cfg(target_os = "linux")]
@@ -444,6 +419,14 @@ mod anchored {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    /// A fresh folder only this test uses.
+    fn private_dir() -> Result<PathBuf, String> {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("open-infra-{}-{stamp:x}", std::process::id()));
+        std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(dir)
+    }
 
     fn names(v: &[&str]) -> Vec<std::ffi::OsString> {
         v.iter().map(|s| s.into()).collect()

@@ -687,13 +687,11 @@ fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
             gis::geodata::set_geodata(&mut doc, &site, t.unit_factor)?;
             let path = if arg.is_empty() { bridge::beside_drawing("geodata.dwg") } else { std::path::PathBuf::from(&arg) };
             let dxf = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dxf"));
-            let path = output::by_path(&path, |p| {
-                if dxf {
-                    ocs_plugin_api::host::codec::DxfWriter::new(&doc).write_to_file(p).map_err(|e| format!("{}: {e}", path.display()))
-                } else {
-                    ocs_plugin_api::host::codec::DwgWriter::write_to_file(p, &doc).map_err(|e| format!("{}: {e}", path.display()))
-                }
-            })?;
+            if dxf {
+                ocs_plugin_api::host::codec::DxfWriter::new(&doc).write_to_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            } else {
+                ocs_plugin_api::host::codec::DwgWriter::write_to_file(&path, &doc).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
             civiel::api::note("bestand", path.to_string_lossy().into_owned());
             Ok(format!(
                 "{} {} ({}, {} {:.3} {:.3}{}): {}",
@@ -872,11 +870,11 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
                 return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").to_string() + &hatches_left_out(&left_out));
             }
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
-            let path = if geojson {
-                output::write(&path, geoexport::geojson(&feats, &site)?)?
+            if geojson {
+                std::fs::write(&path, geoexport::geojson(&feats, &site)?).map_err(|e| format!("{}: {e}", path.display()))?;
             } else {
-                output::by_path(&path, |p| geoexport::geopackage(&feats, &site, p))?
-            };
+                geoexport::geopackage(&feats, &site, &path)?;
+            }
             let (p, l, a) = geoexport::counts(&feats);
             civiel::api::note("punten", p);
             civiel::api::note("lijnen", l);

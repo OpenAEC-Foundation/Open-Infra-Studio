@@ -98,6 +98,10 @@ fn refusals() {
     assert!(err.contains("unknown argument 'axle'") && err.contains("axis"), "{err}");
     assert!(line("CIV_WATER_LEVEL", json!({})).unwrap_err().contains("'level' is required"));
     assert!(line("CIV_CORRIDOR", json!({"axis": "XYZ"})).unwrap_err().contains("hexadecimal"));
+    // Two names for one argument: neither value is dropped silently.
+    let err = line("CIV_CORRIDOR", json!({"axis": "2F1", "AS": "31A"})).unwrap_err();
+    assert!(err.contains("'axis'") && err.contains("'AS'") && err.contains("once"), "{err}");
+    assert_eq!(line("CIV_CORRIDOR", json!({"axis": "2F1", "AS": null})).unwrap(), "CIV_CORRIDOR AS=2F1");
     assert!(line("CIV_CORRIDOR", json!({"assembly": "pad"})).unwrap_err().contains("one of"));
     assert!(line("CIV_TIN", json!({"layer": "a\"b"})).unwrap_err().contains("quotes"));
     assert!(line("CIV_TIN", json!({"layer": "a\tb"})).unwrap_err().contains("whitespace"));

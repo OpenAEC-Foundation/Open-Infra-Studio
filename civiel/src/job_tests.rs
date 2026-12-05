@@ -263,6 +263,8 @@ fn a_tool_job_never_waits_for_clicks() {
     assert!(host.interactive.is_none(), "a tool job started a click command: {out}");
 }
 
+// Managed writing is implemented on Linux only; elsewhere managed mode refuses to write.
+#[cfg(target_os = "linux")]
 #[test]
 fn in_managed_mode_scripts_replace_as_before_and_tool_jobs_write_fresh_files() {
     // Environment changes must not affect the other library tests.

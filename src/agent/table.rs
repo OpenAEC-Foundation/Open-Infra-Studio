@@ -627,7 +627,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_MASS_HAUL",
         doc: "Mass haul diagram of an axis from its corridor's cut and fill per section (or measured on the TINs): balance points, haul (m³·km), free haul and overhaul, surplus/shortage; drawn as a graph, returned per station.",
-        args: &[AXIS, k("source", "BRON", Ty::Choice(&["AUTO", "CORRIDOR", "TIN"]), "Where cut and fill come from"), k("factor", "FACTOR", Ty::Num, "Bulking factor"), k("reuse_pct", "HERGEBRUIK", Ty::Num, "Reuse of cut (%)"), k("free_haul", "VRIJ", Ty::Num, "Free haul distance (m)"), AT],
+        args: &[AXIS, k("source", "BRON", Ty::Choice(&["AUTO", "CORRIDOR", "TIN"]), "Where cut and fill come from"), k("csv", "CSV", Ty::Path, "The corridor list to use (the csv a CIV_CORRIDOR answered with); needed when the axis has several"), k("factor", "FACTOR", Ty::Num, "Bulking factor"), k("reuse_pct", "HERGEBRUIK", Ty::Num, "Reuse of cut (%)"), k("free_haul", "VRIJ", Ty::Num, "Free haul distance (m)"), AT],
     },
     // 3D model.
     Cmd {
@@ -650,7 +650,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_KLIC3D",
         doc: "KLIC cables and pipes as 3D tubes under the AHN ground (depth from the delivery, else the usual cover depth per network type), in IMKL colours. Without path the delivery imported last (not in managed mode).",
-        args: &[w("path", Ty::Path, "KLIC delivery (zip or folder)"), k("scale", "VERGROOT", Ty::Num, "Thicken the tubes for overview pictures")],
+        args: &[w("path", Ty::Path, "KLIC delivery: the Kadaster zip, or its extracted GI_gebiedsinformatielevering_*.xml"), k("scale", "VERGROOT", Ty::Num, "Thicken the tubes for overview pictures")],
     },
     Cmd {
         name: "CIV_SEE_THROUGH",
