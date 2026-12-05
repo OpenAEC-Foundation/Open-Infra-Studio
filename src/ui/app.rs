@@ -391,9 +391,12 @@ struct WfsPage {
     place: Option<Job<String>>,
 }
 
-/// What a test fetched: for which themes, site and clip choice (an import
-/// reuses it only for the same three), the features and their preview.
-type OsmFetched = ((Vec<&'static str>, Site, bool), crate::gis::osm::Fetched, Vec<(Vec<LonLat>, Color32)>);
+/// The themes, site and clip choice a test fetched for.
+type OsmKey = (Vec<&'static str>, Site, bool);
+
+/// What a test fetched: for which [`OsmKey`] (the map shows it and an import
+/// reuses it only for the same one), the features and their preview.
+type OsmFetched = (OsmKey, crate::gis::osm::Fetched, Vec<(Vec<LonLat>, Color32)>);
 
 struct OsmPage {
     on: Vec<bool>,
@@ -403,6 +406,16 @@ struct OsmPage {
     fetch: Option<Job<OsmFetched>>,
     fetched: Option<OsmFetched>,
     run: Option<Job<String>>,
+}
+
+impl OsmPage {
+    fn themes(&self) -> Vec<&'static str> {
+        THEMES.iter().zip(&self.on).filter(|(_, on)| **on).map(|(t, _)| t.id).collect()
+    }
+
+    fn key(&self, site: &Site) -> OsmKey {
+        (self.themes(), site.clone(), self.clip)
+    }
 }
 
 struct PdokPage {
@@ -1556,6 +1569,66 @@ mod raster_size_tests {
 }
 
 #[cfg(test)]
+mod osm_preview_tests {
+    use super::*;
+
+    struct NoRequests;
+
+    impl ocs_plugin_api::host::PluginRequestSender for NoRequests {
+        fn request(
+            &self,
+            _: ocs_plugin_api::ipc::protocol::PluginRequest,
+        ) -> Result<ocs_plugin_api::ipc::protocol::PluginResponse, ocs_plugin_api::host::PluginRequestError> {
+            panic!("the OSM page must not contact CAD");
+        }
+    }
+
+    const PREVIEW: Color32 = Color32::from_rgb(0x12, 0x34, 0x56);
+
+    /// Lines in the preview colour on the OSM page of the drawing at `site`.
+    fn preview_lines_drawn(workbench: &mut super::super::Workbench, target: &bridge::Target, site: &Site) -> usize {
+        fn count(shape: &egui::Shape) -> usize {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().map(count).sum(),
+                egui::Shape::Path(p) => usize::from(matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if c == PREVIEW)),
+                _ => 0,
+            }
+        }
+        let mut n = 0;
+        workbench.with_document(Some(target.clone()), Some(site.clone()), |app, _| {
+            let context = egui::Context::default();
+            let output = context.run_ui(egui::RawInput::default(), |ui| app.osm(ui));
+            n = output.shapes.iter().map(|c| count(&c.shape)).sum();
+            output.drop_without_applying_deltas();
+        });
+        n
+    }
+
+    #[test]
+    fn the_map_shows_an_osm_test_only_for_the_site_and_themes_it_fetched() {
+        let target = bridge::workbench_test_target(204_001, Box::new(NoRequests));
+        let mut workbench = super::super::Workbench::default();
+        let a = Site::default();
+        let b = Site { lon: a.lon + 0.01, label: "Next door".into(), ..a.clone() };
+        // A Test of site A with the default themes has finished.
+        workbench.with_document(Some(target.clone()), Some(a.clone()), |app, _| {
+            let ids = app.osm.themes();
+            let ring = vec![[a.lon - 0.001, a.lat], [a.lon + 0.001, a.lat]];
+            let fetched = crate::gis::osm::Fetched { per_theme: vec![Vec::new(); ids.len()], from_tiles: true, from_overpass: false };
+            app.osm.fetched = Some(((ids, a.clone(), app.osm.clip), fetched, vec![(ring, PREVIEW)]));
+        });
+        assert_eq!(preview_lines_drawn(&mut workbench, &target, &a), 1);
+        // The drawing moved to the site next door: Import would fetch again,
+        // so the map must not show A's features as the preview of B.
+        assert_eq!(preview_lines_drawn(&mut workbench, &target, &b), 0);
+        // Back on A, but with another theme chosen: not what Import places either.
+        workbench.with_document(Some(target.clone()), Some(a.clone()), |app, _| app.osm.on[0] = !app.osm.on[0]);
+        assert_eq!(preview_lines_drawn(&mut workbench, &target, &a), 0);
+        bridge::drawing_closed(204_001);
+    }
+}
+
+#[cfg(test)]
 mod qgis_preview_tests {
     use super::*;
 
@@ -2468,8 +2541,11 @@ impl App {
 
         page_header(ui, "globe", tr("OpenStreetMap importeren", "Import OpenStreetMap"), tr("Wereldwijd: gebouwen, wegen, spoor, water, kunstwerken, leidingen en meer — elk thema op een eigen laag.", "Worldwide buildings, roads, railways, water, structures, utilities and more, with each theme on its own layer."));
         let Some(site) = self.saved_site(ui) else { return };
+        // Only a test of what Import would place now, also when it finished
+        // after the site, themes or clipping changed.
+        let key = self.osm.key(&site);
         let fetched = self.osm.fetched.take();
-        self.map_section(ui, Some(&site), None, None, fetched.as_ref().map(|f| f.2.as_slice()).unwrap_or(&[]));
+        self.map_section(ui, Some(&site), None, None, fetched.as_ref().filter(|f| f.0 == key).map(|f| f.2.as_slice()).unwrap_or(&[]));
         self.osm.fetched = fetched;
 
         group(ui, tr("Thema's", "Themes"), |ui| {
@@ -2737,11 +2813,11 @@ impl App {
 
     fn osm_actions(&mut self, ui: &mut egui::Ui) {
         let Some(site) = bridge::site() else { return };
-        let ids: Vec<&'static str> = THEMES.iter().zip(&self.osm.on).filter(|(_, on)| **on).map(|(t, _)| t.id).collect();
+        let ids = self.osm.themes();
         let busy = self.osm.fetch.is_some() || self.osm.run.is_some();
         button_bar(ui, |ui| {
             if ui.add_enabled(!ids.is_empty() && !busy, primary_button(tr("OK en importeren", "OK and import"))).clicked() {
-                let key = (ids.clone(), site.clone(), self.osm.clip);
+                let key = self.osm.key(&site);
                 let cached = self.osm.fetched.take().filter(|f| f.0 == key).map(|f| f.1);
                 let (s, ids2, labels, h, clip) = (site.clone(), ids.clone(), self.osm.labels, self.osm.text_m, self.osm.clip);
                 self.osm.run = Some(Job::spawn("OpenStreetMap…", move |p| {
