@@ -59,7 +59,7 @@ pub struct Options {
     pub selection: Option<HashSet<Handle>>,
     /// Only layers whose name contains this (case-insensitive).
     pub layers: Option<String>,
-    /// Also sheet and annotation layers (AL, ZZ); off by default.
+    /// Also sheet and annotation (`nlcs::is_sheet_entity`); off by default.
     pub annotation: bool,
 }
 
@@ -382,10 +382,8 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             continue;
         }
         let nlcs = crate::nlcs::parse_layer(&c.layer).ok();
-        // Sheet and annotation: the AL discipline or the ZZ main group, also on layers NLCS does not know.
-        let parts: Vec<&str> = c.layer.split('-').collect();
-        let sheet = nlcs.as_ref().map(|p| p.discipline == "AL" || p.group == "ZZ").unwrap_or(parts.len() >= 4 && (parts[1] == "AL" || parts[2] == "ZZ"));
-        if !opt.annotation && sheet {
+        let data = crate::library::infra::host::data(e);
+        if !opt.annotation && crate::nlcs::is_sheet_entity(&c.layer, &data) {
             continue;
         }
         // What a profile or cross section plots is no object in the world.
@@ -393,6 +391,8 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             continue;
         }
         let g = match e {
+            // A KLIC detail point is drawn as a marker sized on paper: its centre is the point.
+            EntityType::Circle(m) if crate::nlcs::is_klic_detail(&c.layer, &data) => Some(Geom::Point([m.center.x, m.center.y, m.center.z])),
             EntityType::Hatch(h) if elliptic && has_elliptic_edge(h) => match elliptic_hatch(h) {
                 Ok(ring) => Some(Geom::Polygon(vec![ring])),
                 Err(why) => {
@@ -439,7 +439,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             }
             _ => {}
         }
-        for (k, v) in crate::library::infra::host::data(e) {
+        for (k, v) in data {
             props.entry(k).or_insert(v);
         }
         out.push(GeoFeature { geom, props });
@@ -624,7 +624,7 @@ pub fn counts(feats: &[GeoFeature]) -> (usize, usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ocs_plugin_api::host::codec::{Line, LwPolyline, Vector2, Vector3};
+    use ocs_plugin_api::host::codec::{Circle, Line, LwPolyline, Vector2, Vector3};
 
     fn site() -> Site {
         let mut s = Site::default();
@@ -657,7 +657,74 @@ mod tests {
         let mut frame = Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
         frame.common.layer = "B-AL-ZZ-KADER-G".into();
         let _ = doc.add_entity(EntityType::Line(frame));
+        // The plug-in's own sheet layers carry AL or ZZ as main group.
+        for (i, layer) in ["B-XX-AL-PROFIELBALK-G", "B-XX-AL-TEKENBLAD_TITELBLOK-T", "B-XX-AL-LEGENDA-T", "B-XX-AL-COORDINAATPUNT-G", "B-XX-AL-VERWIJZING_DOORSNEDE-G", "B-XX-AL-ORIENTATIE-S", "N-XX-ZZ-NAP-G"].into_iter().enumerate() {
+            let mut l = Line::from_points(Vector3::new(0.0, i as f64, 0.0), Vector3::new(1.0, i as f64, 0.0));
+            l.common.layer = layer.into();
+            let _ = doc.add_entity(EntityType::Line(l));
+        }
         doc
+    }
+
+    /// KLIC detail geometry goes into a default export whether the import
+    /// wrote it under OI or under XX; sheet linework on the same layer and a
+    /// discipline's sheet detail line stay out.
+    #[test]
+    fn klic_detail_geometry_is_exported_sheet_detail_lines_are_not() {
+        let s = site();
+        let mut doc = CadDocument::new();
+        for (i, layer) in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G"].into_iter().enumerate() {
+            let y = 20.0 * i as f64;
+            let mut p = LwPolyline::new();
+            for (x, dy) in [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)] {
+                p.add_point_with_bulge(Vector2::new(x, y + dy), 0.0);
+            }
+            p.is_closed = true;
+            p.common.layer = layer.into();
+            p.common.extended_data.add_record(crate::bridge::object_data([("bron", "KLIC".to_string()), ("soort", "extra_detailinfo".to_string())]));
+            let _ = doc.add_entity(EntityType::LwPolyline(p));
+            let mut sheet = Line::from_points(Vector3::new(20.0, y, 0.0), Vector3::new(30.0, y, 0.0));
+            sheet.common.layer = layer.into();
+            let _ = doc.add_entity(EntityType::Line(sheet));
+        }
+        let mut marker = Circle::from_center_radius(Vector3::new(40.0, 0.0, 0.0), 0.6);
+        marker.common.layer = "B-XX-ZZ-DETAIL1-G".into();
+        marker.common.extended_data.add_record(crate::bridge::object_data([("bron", "KLIC".to_string()), ("soort", "extra_detailinfo".to_string())]));
+        let _ = doc.add_entity(EntityType::Circle(marker));
+        let mut detail3 = Line::from_points(Vector3::new(0.0, 50.0, 0.0), Vector3::new(10.0, 50.0, 0.0));
+        detail3.common.layer = "B-WE-ZZ-DETAIL3-G".into();
+        let _ = doc.add_entity(EntityType::Line(detail3));
+        let f = features(&doc, &s, 1.0, &Options::default());
+        let mut got: Vec<(&str, &str)> = f.iter().map(|g| (g.props["laag"].as_str(), g.props["cad_type"].as_str())).collect();
+        got.sort();
+        assert_eq!(got, [("B-OI-ZZ-DETAIL1-G", "polylijn"), ("B-XX-ZZ-DETAIL1-G", "cirkel"), ("B-XX-ZZ-DETAIL1-G", "polylijn")]);
+        // The detail point's marker is exported as its centre.
+        assert!(f.iter().any(|g| matches!(g.geom, Geom::Point(_)) && g.props["cad_type"] == "cirkel"));
+        assert_eq!(features(&doc, &s, 1.0, &Options { annotation: true, ..Default::default() }).len(), 6);
+    }
+
+    /// A KLIC precaution area with a hole, drawn as an outline per ring and
+    /// one hatch of both: a default export holds it once, with its hole.
+    #[test]
+    fn a_precaution_area_is_exported_once_with_its_hole() {
+        let s = site();
+        let mut doc = CadDocument::new();
+        let rings: Vec<Vec<[f64; 2]>> = vec![vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0], [0.0, 0.0]], vec![[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0], [10.0, 10.0]]];
+        for r in &rings {
+            let mut p = LwPolyline::new();
+            for q in &r[..4] {
+                p.add_point_with_bulge(Vector2::new(q[0], q[1]), 0.0);
+            }
+            p.is_closed = true;
+            p.common.layer = "B-OI-ZZ-GRENS-G".into();
+            let _ = doc.add_entity(EntityType::LwPolyline(p));
+        }
+        let mut h = EntityType::Hatch(Box::new(crate::plannen::hatch(&rings, true, 1.0)));
+        h.common_mut().layer = "B-OI-ZZ-GRENS-A".into();
+        let _ = doc.add_entity(h);
+        let f = features(&doc, &s, 1.0, &Options::default());
+        assert_eq!(f.len(), 1);
+        assert!(matches!(&f[0].geom, Geom::Polygon(r) if r.len() == 2), "outer ring and hole");
     }
 
     #[test]
@@ -698,7 +765,7 @@ mod tests {
     fn features_carry_layer_nlcs_and_object_data() {
         let s = site();
         let f = features(&doc(), &s, 1.0, &Options::default());
-        assert_eq!(f.len(), 3, "the sheet layer stays out");
+        assert_eq!(f.len(), 3, "the sheet layers stay out");
         let cable = &f[0];
         assert_eq!(cable.props["netbeheerder"], "Stedin");
         assert_eq!(cable.props["nlcs_object"], "ET_LS");
@@ -712,7 +779,7 @@ mod tests {
         let mid = arc[arc.len() / 2];
         assert!(((mid[0] - o[0]) - 5.0).abs() < 0.2 && ((mid[1] - o[1]) - 20.0).abs() > 4.8, "{mid:?}");
         let with = features(&doc(), &s, 1.0, &Options { annotation: true, ..Default::default() });
-        assert_eq!(with.len(), 4);
+        assert_eq!(with.len(), 11);
         let only = features(&doc(), &s, 1.0, &Options { layers: Some("kl-et".into()), ..Default::default() });
         assert_eq!(only.len(), 1);
     }

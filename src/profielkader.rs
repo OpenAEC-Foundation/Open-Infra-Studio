@@ -15,6 +15,11 @@ use crate::nlcs;
 /// Bounds `[x0, y0, x1, y1]`.
 pub type Bounds = [f64; 4];
 
+/// [`is_profile_graphics`] on object data already read (`host::data`).
+pub fn is_profile_data(data: &std::collections::BTreeMap<String, String>) -> bool {
+    data.get("rol").is_some_and(|v| v == "profiel") || data.contains_key("ontwerpprofiel")
+}
+
 /// Object data that says the element is drawn in a profile, not in plan:
 /// `rol=profiel`, or the design line of a design profile.
 pub fn is_profile_graphics(e: &EntityType) -> bool {
