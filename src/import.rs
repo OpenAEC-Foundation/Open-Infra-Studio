@@ -11,7 +11,7 @@ use crate::gis::raster::{self, Options as RasterOptions, WmsImport};
 use crate::gis::servers::{self, MapServer, ServerKind};
 use crate::gis::site::Site;
 use crate::gis::vector::{self, Feature};
-use crate::gis::{caps, osm, wfs};
+use crate::gis::{caps, crs, osm, wfs};
 
 fn target() -> Result<Target, String> {
     bridge::target().ok_or_else(|| "geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad".into())
@@ -203,11 +203,15 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
     }
 }
 
-/// The resolution of a WMS layer of [`service_layer`]: `given` (kept within
-/// the pixel limit for large areas), else chosen from the area.
+/// The resolution of a WMS layer of [`service_layer`]: `given`, made coarser
+/// where the image or the source it is reprojected from would exceed the
+/// pixel limit the import checks; else chosen from the area.
 pub(crate) fn service_wms_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLayer, given: Option<f64>) -> Result<f64, String> {
     match given {
-        Some(res) => Ok(res.max((site.width * site.height / raster::MAX_TOTAL_PX).sqrt())),
+        Some(res) => {
+            crs::ensure(&raster::request_crs(layer, &site.crs))?;
+            raster::wms_fit(site, layer, res)
+        }
         None => raster::wms_map_resolution(site, caps, layer),
     }
 }
