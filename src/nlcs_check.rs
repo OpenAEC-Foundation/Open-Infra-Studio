@@ -260,14 +260,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             });
         }
         // Layer properties against the table for this status.
-        let element = match parsed.element.as_str() {
-            "S" => nlcs::Element::S,
-            "A" => nlcs::Element::A,
-            "T" => nlcs::Element::T,
-            _ => nlcs::Element::G,
-        };
-        let spec = nlcs::layer(obj, parsed.status, &parsed.discipline, element);
-        let spec = LayerSpec { name: name.clone(), ..spec };
+        let spec = nlcs::layer_of(obj, &parsed, &name);
         let mut style = Vec::new();
         if opt.layer_props && color_index(&layer.color) != Some(spec.color.max(1)) {
             style.push(Rule::LayerColor);

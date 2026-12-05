@@ -11,6 +11,9 @@ pub struct Feature {
     pub lines: Vec<(Vec<XY>, bool)>,
     pub points: Vec<XY>,
     pub props: serde_json::Map<String, Value>,
+    /// The GeoPackage table it came from, when a file is read with several
+    /// tables: beside the attributes, never one of them.
+    pub table: Option<String>,
     /// The rings of one polygon each, as ranges of `lines`: its exterior
     /// first, then its holes. Placement clips these rings together; any
     /// other closed line is clipped on its own.

@@ -9,14 +9,26 @@
 //! - hatches and solids become areas (outer boundary and islands);
 //! - points, block references (symbols) and texts become points; a text
 //!   keeps its value as `tekst`.
+//!
+//! A drawing export ([`Options::round_trip`]) also carries what the
+//! geometry cannot, so Open Infra can rebuild the drawing from it (see
+//! `geoimport`): a text's height and angle as `teksthoogte` and `teksthoek`,
+//! and in one JSON field [`CAD_EXTRA`] the element's colour, linetype and
+//! lineweight when not ByLayer, its exact shape (arcs, circles, ellipses,
+//! polylines with bulges or widths, texts, symbols and hatch patterns;
+//! coordinates in the export's CRS, lengths in metres, angles in degrees)
+//! and the object data whose names the export's own fields take. The file
+//! is marked as an Open Infra export ([`FORMAT`]), with the CRS, the
+//! layers' styles and the definitions of the linetypes used.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::f64::consts::PI;
 use std::path::Path;
 
-use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch};
+use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchStyleType};
 use ocs_plugin_api::host::codec::types::Matrix3;
-use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, Vector3};
+use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, LineWeight, Vector3};
+use serde_json::json;
 
 use crate::gis::crs::{self, Transformer};
 use crate::gis::site::Site;
@@ -61,6 +73,380 @@ pub struct Options {
     pub layers: Option<String>,
     /// Also sheet and annotation (`nlcs::is_sheet_entity`); off by default.
     pub annotation: bool,
+    /// A drawing export to GeoJSON or GeoPackage: also the fields Open
+    /// Infra needs to rebuild the drawing (text height and angle,
+    /// [`CAD_EXTRA`]). Off for other users of the features (NLCS++).
+    pub round_trip: bool,
+}
+
+/// The name that marks a file as an Open Infra drawing export, and the
+/// version of its fields. Version 0 is an export from before the marker
+/// (recognised by its `laag`, `cad_type` and `cad_handle` fields).
+pub const FORMAT: &str = "open-infra-tekening";
+pub const FORMAT_VERSION: u32 = 1;
+/// The `md_standard_uri` of the marker in a GeoPackage's metadata.
+pub const MARKER_URI: &str = "https://github.com/OpenAEC-Foundation/Open-Infra-Studio#open-infra-tekening";
+
+/// The field (JSON) of a drawing export with what neither the geometry nor
+/// the public fields carry: `kleur`, `lijntype`, `lijndikte` and
+/// `lijntypeschaal` when not ByLayer, the exact shape (`vorm`), the sort
+/// key (hex) of an element whose draw order was set apart (`volgorde`), as
+/// `attributen` the object data whose names the export's own fields take,
+/// and the check of the geometry written (`xy_controle`, see [`geojson`] and
+/// [`geopackage`]), in a GeoJSON beside the positions in the project CRS
+/// (`xy`).
+pub const CAD_EXTRA: &str = "cad_extra";
+
+/// The NLCS fields of an element on an NLCS layer.
+pub const NLCS_FIELDS: [&str; 5] = ["nlcs_status", "nlcs_discipline", "nlcs_hoofdgroep", "nlcs_object", "nlcs_element"];
+
+/// Whether a drawing export made `key` only so Open Infra can rebuild the
+/// drawing (from version 1 on: [`CAD_EXTRA`], and a text's `teksthoogte`
+/// and `teksthoek`). A plain GIS import of a marked file leaves these out:
+/// they would take the room of the element's own attributes.
+pub fn restore_field(key: &str, kind: &str, layer: &str) -> bool {
+    generated_field(key, kind, layer, FORMAT_VERSION) && !generated_field(key, kind, layer, 0)
+}
+
+/// A check of a GeoJSON geometry as the export wrote it (its type and its
+/// longitudes and latitudes to 8 decimals): the same for the same
+/// geometry, whatever transformation (an RD correction grid or not) reads
+/// it. A drawing export keeps it beside the full-precision positions
+/// (`xy_controle` in the [`CAD_EXTRA`]), so a restore knows whether the
+/// geometry was edited elsewhere without transforming anything.
+pub fn geometry_check(geometry: &serde_json::Value) -> String {
+    // FNV-1a, 64 bits: stable across platforms and versions.
+    fn feed(h: &mut u64, bytes: &[u8]) {
+        for b in bytes {
+            *h ^= u64::from(*b);
+            *h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    fn walk(h: &mut u64, v: &serde_json::Value) {
+        match v {
+            serde_json::Value::Array(a) => {
+                feed(h, b"[");
+                a.iter().for_each(|x| walk(h, x));
+                feed(h, b"]");
+            }
+            serde_json::Value::Number(n) => feed(h, &((n.as_f64().unwrap_or(f64::NAN) * 1e8).round() as i64).to_le_bytes()),
+            _ => feed(h, b"?"),
+        }
+    }
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    feed(&mut h, geometry["type"].as_str().unwrap_or("").as_bytes());
+    walk(&mut h, &geometry["coordinates"]);
+    format!("{h:016x}")
+}
+
+/// A check of a geometry as a GeoPackage export wrote it (in the project
+/// CRS, with its heights): a restore knows by it whether the geometry was
+/// edited elsewhere.
+pub fn shape_check(g: &Geom) -> String {
+    let xyz = |p: &P3| json!([p[0], p[1], p[2]]);
+    let (kind, coordinates) = match g {
+        Geom::Point(p) => ("Point", xyz(p)),
+        Geom::Line(v) => ("LineString", json!(v.iter().map(xyz).collect::<Vec<_>>())),
+        Geom::Polygon(r) => ("Polygon", json!(r.iter().map(|ring| ring.iter().map(xyz).collect::<Vec<_>>()).collect::<Vec<_>>())),
+    };
+    geometry_check(&json!({"type": kind, "coordinates": coordinates}))
+}
+
+/// Whether the export made `key` itself for an element of kind `kind` on
+/// layer `layer`; every other field is the element's object data. `version`
+/// 0 is an export from before the marker, which made fewer fields.
+pub fn generated_field(key: &str, kind: &str, layer: &str, version: u32) -> bool {
+    matches!(key, "laag" | "cad_type" | "cad_handle")
+        || (version >= 1 && key == CAD_EXTRA)
+        || (NLCS_FIELDS.contains(&key) && crate::nlcs::parse_layer(layer).is_ok())
+        || (kind == "tekst" && (key == "tekst" || (version >= 1 && matches!(key, "teksthoogte" | "teksthoek"))))
+        || (kind == "symbool" && key == "blok")
+}
+
+/// How a layer looked in the drawing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LayerStyle {
+    /// [`color_text`]: an ACI number or `#rrggbb`.
+    pub color: String,
+    pub linetype: String,
+    /// Hundredths of a millimetre.
+    pub lineweight: Option<i16>,
+}
+
+/// The styles of the layers the features are on, by name.
+pub type Layers = BTreeMap<String, LayerStyle>;
+
+/// A simple linetype as the drawing defined it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinetypeDef {
+    pub description: String,
+    /// Signed lengths in metres: dash positive, gap negative, dot zero.
+    pub pattern: Vec<f64>,
+    /// It had shapes or texts, which the export leaves out.
+    pub simplified: bool,
+}
+
+/// The styles an export carries: the layers' and the linetypes used.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Styles {
+    pub layers: Layers,
+    pub linetypes: BTreeMap<String, LinetypeDef>,
+}
+
+/// Linetype names that need no definition.
+pub(crate) fn builtin_linetype(name: &str) -> bool {
+    let n = name.trim();
+    n.is_empty() || ["CONTINUOUS", "BYLAYER", "BYBLOCK"].iter().any(|b| n.eq_ignore_ascii_case(b))
+}
+
+/// The styles of the layers `feats` use and the definitions of the
+/// linetypes those layers and the exported elements use, from the
+/// drawing's tables (lengths per `unit_factor` drawing units a metre).
+/// Pass only full tables: a large drawing read from the shared view has
+/// names without styles (`bridge::snapshot_with_partial`).
+///
+/// A style goes under the layer name the elements carry: the layer table
+/// finds names regardless of case, so an element on `ROADS` has the style
+/// of layer `Roads`, and comes back with it.
+pub fn styles(doc: &CadDocument, feats: &[GeoFeature], unit_factor: f64) -> Styles {
+    let f = unit_factor.max(1e-9);
+    let used: BTreeSet<&str> = feats.iter().filter_map(|f| f.props.get("laag").map(String::as_str)).collect();
+    let layers: Layers = used
+        .iter()
+        .filter_map(|name| {
+            let l = doc.layers.get(name)?;
+            Some((name.to_string(), LayerStyle {
+                color: color_text(&l.color)?,
+                linetype: l.line_type.clone(),
+                lineweight: match l.line_weight {
+                    LineWeight::Value(v) => Some(v),
+                    _ => None,
+                },
+            }))
+        })
+        .collect();
+    let handles: HashSet<&str> = feats.iter().filter_map(|f| f.props.get("cad_handle").map(String::as_str)).collect();
+    let mut names: BTreeSet<String> = layers.values().map(|s| s.linetype.clone()).collect();
+    for e in doc.model_space_entities() {
+        let c = e.common();
+        if handles.contains(format!("{:X}", c.handle.value()).as_str()) {
+            names.insert(c.linetype.clone());
+        }
+    }
+    let linetypes = names
+        .into_iter()
+        .filter(|n| !builtin_linetype(n))
+        .filter_map(|n| {
+            let lt = doc.line_types.get(&n)?;
+            let pattern: Vec<f64> = lt.elements.iter().map(|e| e.length / f).collect();
+            (!pattern.is_empty()).then(|| (n, LinetypeDef { description: lt.description.clone(), pattern, simplified: lt.elements.iter().any(|e| e.complex.is_some()) }))
+        })
+        .collect();
+    Styles { layers, linetypes }
+}
+
+/// The marker of an export: the format and version, the CRS of the shapes
+/// in [`CAD_EXTRA`], the layers' styles, the linetype definitions and, for
+/// a GeoPackage, the attribute names its columns stand for where they
+/// differ.
+fn marker(crs: &str, styles: &Styles, columns: &BTreeMap<String, BTreeMap<String, String>>) -> serde_json::Value {
+    let layers: serde_json::Map<String, serde_json::Value> = styles
+        .layers
+        .iter()
+        .map(|(name, s)| (name.clone(), json!({"kleur": s.color, "lijntype": s.linetype, "lijndikte": s.lineweight})))
+        .collect();
+    let mut m = json!({"programma": "Open Infra", "formaat": FORMAT, "versie": FORMAT_VERSION, "crs": crs, "lagen": layers});
+    if !styles.linetypes.is_empty() {
+        let linetypes: serde_json::Map<String, serde_json::Value> = styles
+            .linetypes
+            .iter()
+            .map(|(name, d)| (name.clone(), json!({"omschrijving": d.description, "patroon": d.pattern, "vereenvoudigd": d.simplified})))
+            .collect();
+        m["lijntypen"] = serde_json::Value::Object(linetypes);
+    }
+    if columns.values().any(|c| !c.is_empty()) {
+        m["kolommen"] = json!(columns);
+    }
+    m
+}
+
+/// A colour as text: an ACI number, `#rrggbb` or `dublok`; `None` for ByLayer.
+pub(crate) fn color_text(c: &Color) -> Option<String> {
+    match c {
+        Color::Index(n) => Some(n.to_string()),
+        Color::Rgb { r, g, b } => Some(format!("#{r:02x}{g:02x}{b:02x}")),
+        Color::ByBlock => Some("dublok".into()),
+        _ => None,
+    }
+}
+
+/// The colour [`color_text`] wrote.
+pub(crate) fn color_from_text(s: &str) -> Option<Color> {
+    let s = s.trim();
+    if s.eq_ignore_ascii_case("dublok") {
+        return Some(Color::ByBlock);
+    }
+    if let Some(h) = s.strip_prefix('#') {
+        let v = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok());
+        return Some(Color::Rgb { r: v(0)?, g: v(2)?, b: v(4)? });
+    }
+    s.parse::<u8>().ok().filter(|n| *n > 0).map(Color::Index)
+}
+
+/// What a drawing export adds to an element: the text height and angle as
+/// public fields in `props`, and into `extra` (the [`CAD_EXTRA`] field) the
+/// style other than ByLayer and the exact shape (`vorm`).
+fn cad_fields(e: &EntityType, site: &Site, f: f64, props: &mut BTreeMap<String, String>, extra: &mut serde_json::Map<String, serde_json::Value>) {
+    let c = e.common();
+    if let Some(color) = color_text(&c.color) {
+        extra.insert("kleur".into(), json!(color));
+    }
+    if !c.linetype.is_empty() && !c.linetype.eq_ignore_ascii_case("ByLayer") {
+        extra.insert("lijntype".into(), json!(c.linetype));
+    }
+    match c.line_weight {
+        LineWeight::Value(v) => {
+            extra.insert("lijndikte".into(), json!(v));
+        }
+        LineWeight::ByBlock => {
+            extra.insert("lijndikte".into(), json!("dublok"));
+        }
+        LineWeight::Default => {
+            extra.insert("lijndikte".into(), json!("standaard"));
+        }
+        _ => {}
+    }
+    if (c.linetype_scale - 1.0).abs() > 1e-12 && c.linetype_scale > 0.0 {
+        extra.insert("lijntypeschaal".into(), json!(c.linetype_scale));
+    }
+    // Points in the project CRS (m), heights and lengths in metres.
+    let at = |x: f64, y: f64, z: f64| -> serde_json::Value {
+        let q = site.from_drawing([x, y], f);
+        json!([q[0], q[1], z / f])
+    };
+    // A polyline vertex: x, y and bulge, then its widths (m) when it has them.
+    let vertex = |x: f64, y: f64, bulge: f64, widths: (f64, f64)| -> serde_json::Value {
+        let q = site.from_drawing([x, y], f);
+        if widths == (0.0, 0.0) {
+            json!([q[0], q[1], bulge])
+        } else {
+            json!([q[0], q[1], bulge, widths.0 / f, widths.1 / f])
+        }
+    };
+    let deg = |a: f64| a.to_degrees();
+    let shape = match e {
+        EntityType::Arc(a) => Some(json!({"middelpunt": at(a.center.x, a.center.y, a.center.z), "straal": a.radius / f, "start": deg(a.start_angle), "eind": deg(a.end_angle)})),
+        EntityType::Circle(c) => Some(json!({"middelpunt": at(c.center.x, c.center.y, c.center.z), "straal": c.radius / f})),
+        EntityType::Ellipse(el) => Some(json!({
+            "middelpunt": at(el.center.x, el.center.y, el.center.z),
+            "as": [el.major_axis.x / f, el.major_axis.y / f, el.major_axis.z / f],
+            "verhouding": el.minor_axis_ratio,
+            "start": deg(el.start_parameter),
+            "eind": deg(el.end_parameter),
+        })),
+        // With bulges or widths: the vertices themselves, not arc points.
+        EntityType::LwPolyline(p) if p.constant_width != 0.0 || p.vertices.iter().any(|v| v.bulge != 0.0 || v.start_width != 0.0 || v.end_width != 0.0) => {
+            let mut v = json!({
+                "punten": p.vertices.iter().map(|v| vertex(v.location.x, v.location.y, v.bulge, (v.start_width, v.end_width))).collect::<Vec<_>>(),
+                "hoogte": p.elevation / f,
+                "gesloten": p.is_closed,
+            });
+            if p.constant_width != 0.0 {
+                v["breedte"] = json!(p.constant_width / f);
+            }
+            Some(v)
+        }
+        EntityType::Polyline2D(p) => {
+            // A vertex without widths of its own takes the polyline's.
+            let widths = |v: &ocs_plugin_api::host::codec::entities::Vertex2D| if v.start_width == 0.0 && v.end_width == 0.0 { (p.start_width, p.end_width) } else { (v.start_width, v.end_width) };
+            p.vertices.iter().any(|v| v.bulge != 0.0 || widths(v) != (0.0, 0.0)).then(|| {
+                json!({
+                    "punten": p.vertices.iter().map(|v| vertex(v.location.x, v.location.y, v.bulge, widths(v))).collect::<Vec<_>>(),
+                    "hoogte": p.vertices.first().map(|v| v.location.z / f).unwrap_or(0.0),
+                    "gesloten": p.flags.is_closed(),
+                })
+            })
+        }
+        EntityType::Polyline3D(_) => Some(json!({"3d": true})),
+        EntityType::Text(t) => {
+            props.insert("teksthoogte".into(), (t.height / f).to_string());
+            props.insert("teksthoek".into(), deg(t.rotation).to_string());
+            let mut v = json!({"uitlijning": [t.horizontal_alignment, t.vertical_alignment]});
+            if let Some(p) = t.alignment_point {
+                v["uitlijnpunt"] = at(p.x, p.y, p.z);
+                // From the insertion point (m), so it moves with it when the
+                // point is moved elsewhere.
+                let d = p - t.insertion_point;
+                v["uitlijnverschil"] = json!([d.x / f, d.y / f, d.z / f]);
+            }
+            if (t.width_factor - 1.0).abs() > 1e-12 {
+                v["breedtefactor"] = json!(t.width_factor);
+            }
+            if t.oblique_angle != 0.0 {
+                v["schuin"] = json!(deg(t.oblique_angle));
+            }
+            if !t.style.is_empty() && !t.style.eq_ignore_ascii_case("Standard") {
+                v["stijl"] = json!(t.style);
+            }
+            Some(v)
+        }
+        EntityType::MText(t) => {
+            props.insert("teksthoogte".into(), (t.height / f).to_string());
+            props.insert("teksthoek".into(), deg(t.rotation).to_string());
+            let mut v = json!({"mtekst": true, "breedte": t.rectangle_width / f, "aanhechting": t.attachment_point as i16});
+            if (t.line_spacing_factor - 1.0).abs() > 1e-12 {
+                v["regelafstand"] = json!(t.line_spacing_factor);
+            }
+            if t.background_fill_flags != 0 {
+                v["achtergrond"] = json!({"vlaggen": t.background_fill_flags, "schaal": t.background_scale, "kleur": color_text(&t.background_color), "transparantie": t.background_transparency});
+            }
+            if !t.style.is_empty() && !t.style.eq_ignore_ascii_case("Standard") {
+                v["stijl"] = json!(t.style);
+            }
+            Some(v)
+        }
+        EntityType::Insert(i) => {
+            let scale = [i.x_scale(), i.y_scale(), i.z_scale()];
+            if crate::civiel::landmeten::survey_block_shape(&i.block_name).is_some() {
+                // A survey symbol is drawn in paper millimetres, whatever the
+                // drawing units: its scale per metre comes back in others.
+                Some(json!({"schaal": scale, "hoek": deg(i.rotation), "schaal_per_meter": scale.map(|s| s / f)}))
+            } else {
+                (scale != [1.0, 1.0, 1.0] || i.rotation != 0.0).then(|| json!({"schaal": scale, "hoek": deg(i.rotation)}))
+            }
+        }
+        EntityType::Hatch(h) => {
+            let mut v = if h.is_solid {
+                json!({"massief": true})
+            } else {
+                json!({
+                    "patroon": h.pattern.name,
+                    "soort": h.pattern_type,
+                    "schaal": h.pattern_scale,
+                    "hoek": deg(h.pattern_angle),
+                    "lijnen": h.pattern.lines.iter().map(|l| json!({
+                        "hoek": deg(l.angle),
+                        "basis": site.from_drawing([l.base_point.x, l.base_point.y], f),
+                        "verschuiving": [l.offset.x / f, l.offset.y / f],
+                        "streepjes": l.dash_lengths.iter().map(|d| d / f).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>(),
+                })
+            };
+            // How islands are filled, and a crossed pattern: the defaults
+            // (normal, single) are left out.
+            if h.style != HatchStyleType::Normal {
+                v["stijl"] = json!(h.style);
+            }
+            if h.is_double {
+                v["dubbel"] = json!(true);
+            }
+            Some(v)
+        }
+        _ => None,
+    };
+    if let Some(v) = shape {
+        extra.insert("vorm".into(), v);
+    }
 }
 
 /// Points of a polyline with bulges, the arcs in steps of at most 5°.
@@ -370,6 +756,17 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
     let f = unit_factor.max(1e-9);
     let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
     let frames = Frames::new(doc.model_space_entities(), |e| geometry(e).map(|g| g.bounds()));
+    // The draw order set apart from the handles (DRAWORDER, HATCHTOBACK):
+    // the sort key of each element so moved.
+    let sort_keys: std::collections::HashMap<Handle, u64> = doc
+        .objects
+        .values()
+        .filter_map(|o| match o {
+            ocs_plugin_api::host::codec::objects::ObjectType::SortEntitiesTable(t) => Some(t),
+            _ => None,
+        })
+        .flat_map(|t| t.entries().map(|e| (e.entity_handle, e.sort_handle.value())))
+        .collect();
     let mut out = Vec::new();
     let mut left_out = Vec::new();
     let mut unmarked = Vec::new();
@@ -421,6 +818,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
         props.insert("cad_type".into(), kind_name(e).into());
         props.insert("cad_handle".into(), format!("{:X}", c.handle.value()));
         if let Some(p) = &nlcs {
+            // Keep in step with NLCS_FIELDS.
             props.insert("nlcs_status".into(), p.status.code().into());
             props.insert("nlcs_discipline".into(), p.discipline.clone());
             props.insert("nlcs_hoofdgroep".into(), p.group.clone());
@@ -439,8 +837,33 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             }
             _ => {}
         }
+        if !opt.round_trip {
+            for (k, v) in data {
+                props.entry(k).or_insert(v);
+            }
+            out.push(GeoFeature { geom, props });
+            continue;
+        }
+        let mut extra = serde_json::Map::new();
+        cad_fields(e, site, f, &mut props, &mut extra);
+        if let Some(k) = sort_keys.get(&c.handle) {
+            extra.insert("volgorde".into(), json!(format!("{k:X}")));
+        }
+        // Object data named like a field of the export travels apart, so
+        // neither overwrites the other.
+        let mut apart = serde_json::Map::new();
         for (k, v) in data {
-            props.entry(k).or_insert(v);
+            if props.contains_key(&k) || k == CAD_EXTRA {
+                apart.insert(k, json!(v));
+            } else {
+                props.insert(k, v);
+            }
+        }
+        if !apart.is_empty() {
+            extra.insert("attributen".into(), serde_json::Value::Object(apart));
+        }
+        if !extra.is_empty() {
+            props.insert(CAD_EXTRA.into(), serde_json::Value::Object(extra).to_string());
         }
         out.push(GeoFeature { geom, props });
     }
@@ -450,8 +873,15 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
 /// GeoJSON (RFC 7946: WGS 84 longitude and latitude). Project heights have
 /// no known ellipsoidal datum: keep them in an unused height property (metres),
 /// with the same nesting/order as the positions, instead of a third ordinate.
-/// `openaec:project_z_property` names that property for the whole collection.
-pub fn geojson(feats: &[GeoFeature], site: &Site) -> Result<String, String> {
+/// `openaec:project_z_property` names that property for the whole collection;
+/// `openinfra` marks the file as an Open Infra export (see [`FORMAT`]).
+///
+/// Longitude and latitude are rounded to 8 decimals (about a millimetre).
+/// So that elements that met still meet when they come back, the [`CAD_EXTRA`]
+/// of every drawing element (one with a `cad_type`) also has its positions in
+/// the project CRS at full precision, as `xy` (nested as the coordinates),
+/// and the [`geometry_check`] of the geometry written, as `xy_controle`.
+pub fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<String, String> {
     crs::ensure(&site.crs)?;
     let t = Transformer::new(&site.crs, "EPSG:4326")?;
     let ll = |p: &P3| -> Result<serde_json::Value, String> {
@@ -486,9 +916,32 @@ pub fn geojson(feats: &[GeoFeature], site: &Site) -> Result<String, String> {
         let mut properties: serde_json::Map<String, serde_json::Value> = f.props.iter()
             .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone()))).collect();
         properties.insert(height_property.clone(), heights);
+        if f.props.contains_key("cad_type") {
+            let extra = match f.props.get(CAD_EXTRA) {
+                Some(t) => serde_json::from_str::<serde_json::Value>(t).ok().filter(serde_json::Value::is_object),
+                None => Some(json!({})),
+            };
+            if let Some(mut extra) = extra {
+                let xy = |p: &P3| json!([p[0], p[1]]);
+                extra["xy_controle"] = json!(geometry_check(&geometry));
+                extra["xy"] = match &f.geom {
+                    Geom::Point(p) => xy(p),
+                    Geom::Line(v) => json!(v.iter().map(xy).collect::<Vec<_>>()),
+                    Geom::Polygon(r) => json!(r.iter().map(|ring| ring.iter().map(xy).collect::<Vec<_>>()).collect::<Vec<_>>()),
+                };
+                properties.insert(CAD_EXTRA.into(), serde_json::Value::String(extra.to_string()));
+            }
+        }
         list.push(serde_json::json!({"type": "Feature", "geometry": geometry, "properties": properties}));
     }
-    serde_json::to_string_pretty(&serde_json::json!({"type": "FeatureCollection", "name": "Open Infra", "openaec:project_z_property": height_property, "features": list})).map_err(|e| e.to_string())
+    serde_json::to_string_pretty(&serde_json::json!({
+        "type": "FeatureCollection",
+        "name": "Open Infra",
+        "openinfra": marker(&site.crs, styles, &BTreeMap::new()),
+        "openaec:project_z_property": height_property,
+        "features": list,
+    }))
+    .map_err(|e| e.to_string())
 }
 
 /// WKB (little endian, ISO Z) of a geometry.
@@ -536,10 +989,31 @@ fn column(k: &str) -> String {
 }
 
 /// A GeoPackage in the project CRS: tables `punten`, `lijnen` and `vlakken`
-/// (only those with features), each with all attribute keys as text columns.
-/// An existing file is replaced.
-pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path) -> Result<(), String> {
+/// (only those with features), each with all attribute keys as text columns,
+/// and the Open Infra marker as GeoPackage metadata. The [`CAD_EXTRA`] of
+/// every drawing element (one with a `cad_type`) also has the
+/// [`shape_check`] of its geometry, as `xy_controle`. An existing file is
+/// replaced.
+pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Styles) -> Result<(), String> {
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
+    let checked: Vec<GeoFeature> = feats
+        .iter()
+        .map(|f| {
+            let mut f = f.clone();
+            if f.props.contains_key("cad_type") {
+                let extra = match f.props.get(CAD_EXTRA) {
+                    Some(t) => serde_json::from_str::<serde_json::Value>(t).ok().filter(serde_json::Value::is_object),
+                    None => Some(json!({})),
+                };
+                if let Some(mut extra) = extra {
+                    extra["xy_controle"] = json!(shape_check(&f.geom));
+                    f.props.insert(CAD_EXTRA.into(), extra.to_string());
+                }
+            }
+            f
+        })
+        .collect();
+    let feats = &checked[..];
     let epsg: i32 = site.crs.trim_start_matches("EPSG:").parse().map_err(|_| format!("{} {}", tr("geen EPSG-code:", "not an EPSG code:"), site.crs))?;
     let tmp = path.with_extension("gpkg.tmp");
     let _ = std::fs::remove_file(&tmp);
@@ -559,6 +1033,7 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path) -> Result<(), 
             let name = crs::builtin_list().into_iter().find(|i| i.code == site.crs).map(|i| i.name).unwrap_or_else(|| site.crs.clone());
             db.execute("INSERT INTO gpkg_spatial_ref_sys VALUES (?1, ?2, 'EPSG', ?2, 'undefined', ?3)", rusqlite::params![name, epsg, "definition by EPSG code"]).map_err(err)?;
         }
+        let mut renamed: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         for (table, kind) in [("punten", "POINT"), ("lijnen", "LINESTRING"), ("vlakken", "POLYGON")] {
             let rows: Vec<&GeoFeature> = feats
                 .iter()
@@ -568,13 +1043,17 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path) -> Result<(), 
                 continue;
             }
             let keys: BTreeSet<String> = rows.iter().flat_map(|f| f.props.keys().cloned()).collect();
+            // Each key its own column: one that would clash gets a number.
             let cols: Vec<(String, String)> = {
-                let mut seen = BTreeSet::new();
-                keys.iter().filter_map(|k| {
-                    let c = column(k);
-                    (c != "fid" && c != "geom" && seen.insert(c.clone())).then(|| (k.clone(), c))
+                let mut seen: BTreeSet<String> = ["fid".to_string(), "geom".to_string()].into();
+                keys.iter().map(|k| {
+                    let base = column(k);
+                    let c = (1..).map(|i| if i == 1 { base.clone() } else { format!("{base}_{i}") }).find(|c| !seen.contains(c)).unwrap();
+                    seen.insert(c.clone());
+                    (k.clone(), c)
                 }).collect()
             };
+            renamed.insert(table.into(), cols.iter().filter(|(k, c)| k != c).map(|(k, c)| (c.clone(), k.clone())).collect());
             let defs: String = cols.iter().map(|(_, c)| format!(", \"{c}\" TEXT")).collect();
             db.execute_batch(&format!("CREATE TABLE \"{table}\" (fid INTEGER PRIMARY KEY AUTOINCREMENT, geom {kind}{defs});")).map_err(err)?;
             let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
@@ -607,7 +1086,23 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path) -> Result<(), 
             )
             .map_err(err)?;
             db.execute("INSERT INTO gpkg_geometry_columns VALUES (?1, 'geom', ?2, ?3, 1, 0)", rusqlite::params![table, kind, epsg]).map_err(err)?;
+            db.execute("UPDATE gpkg_contents SET description = ?2 WHERE table_name = ?1", rusqlite::params![table, format!("Open Infra: {} ({FORMAT} {FORMAT_VERSION})", tr("tekening als geodata", "drawing as geodata"))]).map_err(err)?;
         }
+        // The marker, by the GeoPackage metadata extension (for the whole file).
+        db.execute_batch(
+            "CREATE TABLE gpkg_extensions (table_name TEXT, column_name TEXT, extension_name TEXT NOT NULL, definition TEXT NOT NULL, scope TEXT NOT NULL, CONSTRAINT ge_tce UNIQUE (table_name, column_name, extension_name));
+             INSERT INTO gpkg_extensions VALUES ('gpkg_metadata', NULL, 'gpkg_metadata', 'http://www.geopackage.org/spec/#extension_metadata', 'read-write');
+             INSERT INTO gpkg_extensions VALUES ('gpkg_metadata_reference', NULL, 'gpkg_metadata', 'http://www.geopackage.org/spec/#extension_metadata', 'read-write');
+             CREATE TABLE gpkg_metadata (id INTEGER CONSTRAINT m_pk PRIMARY KEY ASC NOT NULL, md_scope TEXT NOT NULL DEFAULT 'dataset', md_standard_uri TEXT NOT NULL, mime_type TEXT NOT NULL DEFAULT 'text/xml', metadata TEXT NOT NULL DEFAULT '');
+             CREATE TABLE gpkg_metadata_reference (reference_scope TEXT NOT NULL, table_name TEXT, column_name TEXT, row_id_value INTEGER, timestamp DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), md_file_id INTEGER NOT NULL, md_parent_id INTEGER, CONSTRAINT crmr_mfi_fk FOREIGN KEY (md_file_id) REFERENCES gpkg_metadata(id), CONSTRAINT crmr_mpi_fk FOREIGN KEY (md_parent_id) REFERENCES gpkg_metadata(id));",
+        )
+        .map_err(err)?;
+        db.execute(
+            "INSERT INTO gpkg_metadata (id, md_scope, md_standard_uri, mime_type, metadata) VALUES (1, 'dataset', ?1, 'application/json', ?2)",
+            rusqlite::params![MARKER_URI, marker(&site.crs, styles, &renamed).to_string()],
+        )
+        .map_err(err)?;
+        db.execute("INSERT INTO gpkg_metadata_reference (reference_scope, md_file_id) VALUES ('geopackage', 1)", []).map_err(err)?;
     }
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -664,6 +1159,65 @@ mod tests {
             let _ = doc.add_entity(EntityType::Line(l));
         }
         doc
+    }
+
+    /// Without `round_trip` (NLCS++) the features carry what they did
+    /// before the drawing export learnt to come back: no CAD fields.
+    #[test]
+    fn only_a_drawing_export_carries_cad_fields() {
+        let s = site();
+        let mut d = doc();
+        let mut t = ocs_plugin_api::host::codec::entities::Text::with_value("A", Vector3::new(1.0, 1.0, 0.0)).with_height(2.0);
+        t.common.layer = "N-WE-VH-GESLOTENVERHARDING_ASFALT-T".into();
+        t.common.color = Color::Index(1);
+        let _ = d.add_entity(EntityType::Text(t));
+        let plain = features(&d, &s, 1.0, &Options::default());
+        assert!(plain.iter().all(|f| !f.props.contains_key(CAD_EXTRA) && !f.props.contains_key("teksthoogte")), "{plain:?}");
+        let full = features(&d, &s, 1.0, &Options { round_trip: true, ..Default::default() });
+        let text = full.iter().find(|f| f.props.get("cad_type").map(String::as_str) == Some("tekst")).unwrap();
+        assert_eq!(text.props["teksthoogte"], "2");
+        let extra: serde_json::Value = serde_json::from_str(&text.props[CAD_EXTRA]).unwrap();
+        assert_eq!(extra["kleur"], "1");
+    }
+
+    /// Object data named like the export's fields travels apart from them:
+    /// neither overwrites the other.
+    #[test]
+    fn object_data_named_like_an_export_field_is_kept_apart() {
+        let s = site();
+        let mut d = CadDocument::new();
+        let mut l = Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+        l.common.layer = "MIJN-LAAG".into();
+        l.common.color = Color::Index(2);
+        l.common.extended_data.add_record(crate::bridge::object_data([("laag", "eigen".to_string()), ("cad_kleur", "rood".to_string()), (CAD_EXTRA, "x".to_string())]));
+        let _ = d.add_entity(EntityType::Line(l));
+        let f = &features(&d, &s, 1.0, &Options { round_trip: true, ..Default::default() })[0];
+        assert_eq!(f.props["laag"], "MIJN-LAAG");
+        assert_eq!(f.props["cad_kleur"], "rood", "not the colour of the element");
+        let extra: serde_json::Value = serde_json::from_str(&f.props[CAD_EXTRA]).unwrap();
+        assert_eq!(extra["kleur"], "2");
+        assert_eq!(extra["attributen"], serde_json::json!({"laag": "eigen", "cad_extra": "x"}));
+    }
+
+    /// A polyline with widths keeps them, also a straight one.
+    #[test]
+    fn polyline_widths_travel_in_metres() {
+        let s = site();
+        let mut d = CadDocument::new();
+        let mut p = LwPolyline::new();
+        p.add_point_with_bulge(Vector2::new(0.0, 0.0), 0.0);
+        p.add_point_with_bulge(Vector2::new(1000.0, 0.0), 0.0);
+        p.vertices[0].start_width = 500.0;
+        p.vertices[0].end_width = 250.0;
+        p.constant_width = 200.0;
+        p.common.layer = "W".into();
+        let _ = d.add_entity(EntityType::LwPolyline(p));
+        let f = &features(&d, &s, 1000.0, &Options { round_trip: true, ..Default::default() })[0];
+        let extra: serde_json::Value = serde_json::from_str(&f.props[CAD_EXTRA]).unwrap();
+        let shape = &extra["vorm"];
+        assert_eq!(shape["breedte"], 0.2);
+        assert_eq!((shape["punten"][0][3].as_f64(), shape["punten"][0][4].as_f64()), (Some(0.5), Some(0.25)));
+        assert_eq!(shape["punten"][1].as_array().unwrap().len(), 3, "a vertex without widths stays short");
     }
 
     /// KLIC detail geometry goes into a default export whether the import
@@ -755,7 +1309,7 @@ mod tests {
         // Written and read back as a GeoPackage.
         let dir = std::env::temp_dir().join(format!("oi-ellips-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        geopackage(&feats, &s, &dir.join("export.gpkg")).unwrap();
+        geopackage(&feats, &s, &dir.join("export.gpkg"), &Styles::default()).unwrap();
         let areas = crate::gis::files::geopackage(&dir.join("export.gpkg"), Some("vlakken")).unwrap();
         assert_eq!(areas.features.len(), 4);
         let _ = std::fs::remove_dir_all(dir);
@@ -787,7 +1341,7 @@ mod tests {
     #[test]
     fn geojson_is_wgs84_with_properties() {
         let s = site();
-        let j: serde_json::Value = serde_json::from_str(&geojson(&features(&doc(), &s, 1.0, &Options::default()), &s).unwrap()).unwrap();
+        let j: serde_json::Value = serde_json::from_str(&geojson(&features(&doc(), &s, 1.0, &Options::default()), &s, &Styles::default()).unwrap()).unwrap();
         let c = &j["features"][0]["geometry"]["coordinates"][0];
         let (lon, lat) = (c[0].as_f64().unwrap(), c[1].as_f64().unwrap());
         assert!((lon - 4.66).abs() < 0.01 && (lat - 51.81).abs() < 0.01, "{lon} {lat}");
@@ -810,7 +1364,7 @@ mod tests {
                 vec![p(4.1, 52.05, 4.0), p(4.15, 52.1, 5.0), p(4.1, 52.1, 6.0), p(4.1, 52.05, 4.0)],
             ]), props: BTreeMap::new() },
         ];
-        let j: serde_json::Value = serde_json::from_str(&geojson(&feats, &s).unwrap()).unwrap();
+        let j: serde_json::Value = serde_json::from_str(&geojson(&feats, &s, &Styles::default()).unwrap()).unwrap();
         let fs = j["features"].as_array().unwrap();
         assert_eq!(fs[0]["geometry"]["coordinates"], serde_json::json!([4.0, 52.0]));
         assert_eq!(fs[0]["properties"]["openaec:project_z"], serde_json::json!(1.5));
@@ -834,7 +1388,7 @@ mod tests {
         let mut f = GeoFeature { geom: Geom::Point([104885.0, 425330.0, 1.5]), props: BTreeMap::new() };
         for z in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             f.geom = Geom::Point([104885.0, 425330.0, z]);
-            assert!(geojson(&[f.clone()], &s).unwrap_err().contains("not finite"));
+            assert!(geojson(&[f.clone()], &s, &Styles::default()).unwrap_err().contains("not finite"));
         }
     }
 
@@ -846,7 +1400,7 @@ mod tests {
             ("openaec:project_z_1".into(), "also existing".into()),
         ]) };
         let second = GeoFeature { geom: Geom::Point([104886.0, 425330.0, -2.0]), props: BTreeMap::new() };
-        let j: serde_json::Value = serde_json::from_str(&geojson(&[first, second], &s).unwrap()).unwrap();
+        let j: serde_json::Value = serde_json::from_str(&geojson(&[first, second], &s, &Styles::default()).unwrap()).unwrap();
         assert_eq!(j["openaec:project_z_property"], "openaec:project_z_2");
         assert_eq!(j["features"][0]["properties"]["openaec:project_z"], "existing data");
         assert_eq!(j["features"][0]["properties"]["openaec:project_z_1"], "also existing");
@@ -860,7 +1414,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oi-gpkg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("export.gpkg");
-        geopackage(&features(&doc(), &s, 1.0, &Options::default()), &s, &path).unwrap();
+        geopackage(&features(&doc(), &s, 1.0, &Options::default()), &s, &path, &Styles::default()).unwrap();
         let lines = crate::gis::files::geopackage(&path, Some("lijnen")).unwrap();
         assert_eq!(lines.crs.as_deref(), Some("EPSG:28992"));
         assert_eq!(lines.features.len(), 2);
@@ -869,5 +1423,92 @@ mod tests {
         assert_eq!(areas.features.len(), 1);
         assert_eq!(areas.features[0].props.get("nlcs_element").and_then(|v| v.as_str()), Some("A"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A plain GIS import of a marked export keeps the element's own
+    /// attributes as one from before the restore fields did: a point with
+    /// 36 attributes fills the 40 places of the object data with the
+    /// export's own fields and height, and the last one, `zoning`, stays;
+    /// the `cad_extra` takes none of them (#194).
+    #[test]
+    fn plain_import_of_a_marked_export_keeps_the_attributes_at_the_limit() {
+        let s = site();
+        let mut d = CadDocument::new();
+        let mut attrs: Vec<(String, String)> = (1..=35).map(|i| (format!("inspectie_{i:02}"), format!("waarde {i}"))).collect();
+        attrs.push(("zoning".into(), "wonen".into()));
+        let mut p = EntityType::Point(ocs_plugin_api::host::codec::entities::Point::at(Vector3::new(1.0, 2.0, 0.0)));
+        p.common_mut().layer = "MIJN-LAAG".into();
+        p.common_mut().extended_data.add_record(crate::bridge::object_data(attrs.iter().map(|(k, v)| (k.as_str(), v.clone()))));
+        d.add_entity(p).unwrap();
+        let feats = features(&d, &s, 1.0, &Options { round_trip: true, ..Default::default() });
+        let kept = |f: &crate::gis::vector::Feature, what: &str| {
+            assert!(!f.props.contains_key(CAD_EXTRA), "{what}: {:?}", f.props.keys().collect::<Vec<_>>());
+            let mut e = EntityType::Point(ocs_plugin_api::host::codec::entities::Point::default());
+            e.common_mut().extended_data.add_record(crate::emit::feature_data(f));
+            let data = crate::library::infra::host::data(&e);
+            assert_eq!(data.get("zoning").map(String::as_str), Some("wonen"), "{what}: {data:?}");
+            assert!(attrs.iter().all(|(k, v)| data.get(k) == Some(v)), "{what}: {data:?}");
+        };
+        let json = geojson(&feats, &s, &Styles::default()).unwrap();
+        let plain = crate::gis::files::geojson(json.as_bytes()).unwrap();
+        assert_eq!(plain.features[0].props.len(), 40, "{:?}", plain.features[0].props.keys().collect::<Vec<_>>());
+        kept(&plain.features[0], "GeoJSON");
+        let path = std::env::temp_dir().join(format!("oi-gpkg-limit-{}.gpkg", std::process::id()));
+        geopackage(&feats, &s, &path, &Styles::default()).unwrap();
+        let plain = crate::gis::files::geopackage(&path, None);
+        let _ = std::fs::remove_file(&path);
+        kept(&plain.unwrap().features[0], "GeoPackage");
+        // A text keeps its value; only its height and angle for the restore go.
+        assert!(restore_field("teksthoogte", "tekst", "L") && !restore_field("teksthoogte", "punt", "L") && !restore_field("tekst", "tekst", "L"));
+    }
+
+    /// A plain GIS import of a marked export keeps the element's own
+    /// attributes that the export kept apart because one of its fields had
+    /// their name: `cad_extra` of a point, `teksthoogte` and `teksthoek` of
+    /// a text (#194).
+    #[test]
+    fn plain_import_keeps_attributes_named_like_the_restore_fields() {
+        let s = site();
+        let mut d = CadDocument::new();
+        let mut p = EntityType::Point(ocs_plugin_api::host::codec::entities::Point::at(Vector3::new(1.0, 2.0, 0.0)));
+        p.common_mut().layer = "MIJN-LAAG".into();
+        p.common_mut().extended_data.add_record(crate::bridge::object_data([("cad_extra", "inspection complete".to_string()), ("put", "P-12".to_string())]));
+        d.add_entity(p).unwrap();
+        let mut t = EntityType::Text(ocs_plugin_api::host::codec::entities::Text::with_value("Duiker", Vector3::new(5.0, 2.0, 0.0)).with_height(0.75));
+        t.common_mut().layer = "MIJN-LAAG".into();
+        t.common_mut().extended_data.add_record(crate::bridge::object_data([("teksthoogte", "gemeten".to_string()), ("teksthoek", "noord".to_string())]));
+        d.add_entity(t).unwrap();
+        let feats = features(&d, &s, 1.0, &Options { round_trip: true, ..Default::default() });
+        let check = |plain: crate::gis::files::FileData, what: &str| {
+            let has = |k: &str, v: &str| plain.features.iter().any(|f| f.props.get(k).and_then(|x| x.as_str()) == Some(v));
+            assert!(has("cad_extra", "inspection complete") && has("put", "P-12"), "{what}: {:?}", plain.features);
+            assert!(has("teksthoogte", "gemeten") && has("teksthoek", "noord"), "{what}: {:?}", plain.features);
+            assert!(has("tekst", "Duiker"), "{what}");
+        };
+        let json = geojson(&feats, &s, &Styles::default()).unwrap();
+        check(crate::gis::files::geojson(json.as_bytes()).unwrap(), "GeoJSON");
+        let path = std::env::temp_dir().join(format!("oi-gpkg-apart-{}.gpkg", std::process::id()));
+        geopackage(&feats, &s, &path, &Styles::default()).unwrap();
+        let plain = crate::gis::files::geopackage(&path, None);
+        let _ = std::fs::remove_file(&path);
+        check(plain.unwrap(), "GeoPackage");
+    }
+
+    /// The layer table finds names regardless of case: an element on
+    /// `ROADS` has the style of layer `Roads`, kept under `ROADS` (#194).
+    #[test]
+    fn layer_style_goes_under_the_name_the_elements_carry() {
+        let s = site();
+        let mut d = CadDocument::new();
+        let mut roads = ocs_plugin_api::host::codec::tables::Layer::new("Roads");
+        roads.color = Color::Index(1);
+        roads.line_type = "DASHED".into();
+        let _ = d.layers.add(roads);
+        let mut l = Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+        l.common.layer = "ROADS".into();
+        let _ = d.add_entity(EntityType::Line(l));
+        let feats = features(&d, &s, 1.0, &Options { round_trip: true, ..Default::default() });
+        let st = styles(&d, &feats, 1.0);
+        assert_eq!(st.layers.get("ROADS"), Some(&LayerStyle { color: "1".into(), linetype: "DASHED".into(), lineweight: None }), "{:?}", st.layers);
     }
 }

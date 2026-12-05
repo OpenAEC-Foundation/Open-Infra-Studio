@@ -874,19 +874,24 @@ pub fn symbol_shapes(name: &str) -> Vec<SymbolShape> {
     }
 }
 
-/// The block of a symbol, defined once per drawing (layer 0, ByBlock, in
-/// paper millimetres: inserts scale it to the drawing scale). `made` holds
-/// the blocks this command checked already: an undo can take a block away
-/// between two commands.
-fn ensure_symbol(name: &str, made: &mut HashSet<String>) -> Result<String, String> {
+/// The shape of an Open Infra survey symbol block (`OI_SYMBOOL_<shape>`,
+/// in paper millimetres), lowercase; `None` for another block.
+pub fn survey_block_shape(block: &str) -> Option<String> {
+    let shape = block.get(..11).filter(|p| p.eq_ignore_ascii_case("OI_SYMBOOL_")).and(block.get(11..))?.to_ascii_lowercase();
+    SYMBOLS.contains(&shape.as_str()).then_some(shape)
+}
+
+/// The block of a symbol, defined in the drawing when it lacks it (layer 0,
+/// ByBlock, in paper millimetres: inserts scale it to the drawing scale).
+/// It asks the drawing every time: an undo can take a block away while the
+/// plugin stays loaded, so a caller keeps what it learnt for one operation
+/// only.
+pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, Color, LineWeight, LwPolyline, Vector2, Vector3};
     use ocs_plugin_api::host::TableOperation;
     use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
     let shape = if SYMBOLS.contains(&name.to_ascii_lowercase().as_str()) { name.to_ascii_lowercase() } else { "cirkel".into() };
     let block = format!("OI_SYMBOOL_{}", shape.to_ascii_uppercase());
-    if made.contains(&block) {
-        return Ok(block);
-    }
     let t = crate::bridge::target().ok_or_else(|| crate::lang::tr("geen tekening actief", "no drawing active").to_string())?;
     let table = |op: TableOperation| -> Result<(), String> {
         match t.sender.request(PluginRequest::TableOperation { operation: op }) {
@@ -896,17 +901,10 @@ fn ensure_symbol(name: &str, made: &mut HashSet<String>) -> Result<String, Strin
             Err(e) => Err(e.to_string()),
         }
     };
-    let description = t!("Open Infra meetsymbool {shape} (papiermillimeters)", "Open Infra survey symbol {shape} (paper millimetres)");
-    // Whether it exists, without changing it: OCS refuses a change of
-    // nothing, first for a block that does not exist, so a block a user
-    // changed keeps its settings.
-    let none = TableOperation::BlockModify { name: block.clone(), description: None, explodable: None, scale_uniformly: None };
-    let exists = match table(none) {
-        Err(e) if e == format!("block {block:?} does not exist") => false,
-        Err(e) if e != "no block properties to change" => return Err(e),
-        _ => true,
-    };
-    if !exists {
+    // Only asked: a block the drawing has keeps its settings (description,
+    // explodability, scaling) as the user left them.
+    if !crate::bridge::block_exists(&block) {
+        let description = t!("Open Infra meetsymbool {shape} (papiermillimeters)", "Open Infra survey symbol {shape} (paper millimetres)");
         let geometry: Vec<EntityType> = symbol_shapes(&shape)
             .into_iter()
             .map(|s| {
@@ -933,7 +931,6 @@ fn ensure_symbol(name: &str, made: &mut HashSet<String>) -> Result<String, Strin
         // A new block explodes already.
         table(TableOperation::BlockModify { name: block.clone(), description: None, explodable: None, scale_uniformly: Some(true) })?;
     }
-    made.insert(block.clone());
     Ok(block)
 }
 
@@ -950,6 +947,8 @@ pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyP
     use ocs_plugin_api::host::codec::entities::{Insert, Polyline3D};
     let f = ctx.f;
     let mut n = CodeCounts::default();
+    // The symbol blocks this operation has made sure of.
+    let mut blocks: HashMap<String, String> = HashMap::new();
     for fig in &lw.figures {
         let def = &table.codes[fig.def];
         let spec = code_layer(ctx, def, Element::G)?;
@@ -978,12 +977,19 @@ pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyP
         }
         v
     };
-    let mut made = HashSet::new();
     for (d, i, params) in &lw.symbols {
         let def = &table.codes[*d];
         let p = &points[*i];
         let spec = code_layer(ctx, def, Element::S)?;
-        let block = ensure_symbol(def.symbool.as_deref().unwrap_or("cirkel"), &mut made)?;
+        let symbol = def.symbool.as_deref().unwrap_or("cirkel");
+        let block = match blocks.get(symbol) {
+            Some(b) => b.clone(),
+            None => {
+                let b = ensure_symbol(symbol)?;
+                blocks.insert(symbol.to_string(), b.clone());
+                b
+            }
+        };
         let at = ctx.to_drawing([p.e, p.n]);
         let ins = Insert::new(block, v3(at, p.z.unwrap_or(0.0) * f)).with_scale(ctx.k, ctx.k, ctx.k);
         let mut e = EntityType::Insert(ins);

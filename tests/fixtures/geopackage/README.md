@@ -58,3 +58,26 @@ geometrie op rij 2 van `a_mix` en een gezonde laag `b_good`. De importpagina
 moet de goede objecten en beide laagnamen behouden en de kapotte rij met
 oorzaak melden. Ook de echte opdrachtimport wordt zonder CAD-installatie
 getest; de testhost bewaart de werkelijk aangemaakte tekenobjecten.
+
+`released_export_collision.sql` is gemaakt door de GeoPackage-export van
+Open Infra 2026.49.0 zelf (main 13082de, `geoexport::geopackage`), met
+verzonnen gegevens onder dezelfde GPL-3.0-only-licentie, en daarna met
+Python `sqlite3.iterdump()` als SQL bewaard. De tekening had op laag
+`MIJN-LAAG` een punt met objectgegevens `Cad_Type=inspection` en `put=P-12`,
+een tweede punt zonder objectgegevens en een lijn met `bron=BGT`. Die export
+gaf `Cad_Type` en het eigen veld `cad_type` dezelfde kolom en liet het eigen
+veld vallen: de kolom `cad_type` van `punten` bevat `inspection` en voor het
+tweede punt niets. Zo'n bestand mag niet als tekening worden teruggezet; het
+wordt gewoon als GIS-gegevens ingelezen, met alle objecten en attributen
+(#194).
+
+`released_export_collision_kind.sql` is daarvan afgeleid, onder dezelfde
+licentie: wat diezelfde export schrijft voor een tekening met alleen het
+eerste punt (objectgegevens `Cad_Type=tekst`, `put=P-12`) en de lijn.
+De kolomindeling van die export hangt af van de veldnamen, niet van de
+waarden; daarom zijn alleen de waarde `inspection`, het tweede punt en de
+omvang van `punten` aangepast. Nu bevat `cad_type` een geldige soort
+(`tekst`), maar het punt heeft geen veld `tekst`, zoals een tekst van de
+export altijd heeft. Ook dit bestand wordt gewoon als GIS-gegevens
+ingelezen, met het punt en zijn attributen, en niet als een lege tekst
+teruggezet (#194).

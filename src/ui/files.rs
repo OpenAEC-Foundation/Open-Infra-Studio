@@ -9,10 +9,15 @@ use super::browse::Browse;
 use super::jobs::{poll, Job};
 use crate::bestand::{self, FileOptions};
 use crate::bridge;
+use crate::geoimport::{self, Export};
 use crate::gis::files::{self, FileData};
 use crate::lang::tr;
 
 const ACCENT: Color32 = Color32::from_rgb(33, 150, 220);
+
+/// What the reading found: the GIS features, and the drawing when the
+/// file is an Open Infra export (read in the CRS named with it).
+type Read = (FileData, Option<(Export, String)>);
 
 #[derive(Default)]
 pub struct FilesPage {
@@ -20,8 +25,14 @@ pub struct FilesPage {
     browse: Browse,
     gpkg_layer: Option<String>,
     data: Option<FileData>,
+    export: Option<(Export, String)>,
+    /// Put an Open Infra export back as a drawing (else a plain GIS import).
+    restore: bool,
+    /// The read under way is the same file again (another GeoPackage
+    /// table): it keeps the mode the user chose.
+    keep_mode: bool,
     opt: Option<FileOptions>,
-    read: Option<Job<FileData>>,
+    read: Option<Job<Read>>,
     run: Option<Job<String>>,
     message: Option<(bool, String)>,
     /// The file (and GeoPackage layer) the preview was read from. An import
@@ -37,10 +48,18 @@ impl FilesPage {
     pub fn open(&mut self, path: PathBuf) {
         self.path = path.to_string_lossy().into_owned();
         self.gpkg_layer = None;
-        self.load();
+        self.load(false);
     }
 
-    fn load(&mut self) {
+    /// Read the file; `keep_mode` for the same file again, else a new file
+    /// opens in the recommended mode. A table chosen in the file read last
+    /// is not asked of another path.
+    fn load(&mut self, keep_mode: bool) {
+        self.keep_mode = keep_mode;
+        let path = PathBuf::from(self.path.trim().trim_matches('"'));
+        if self.loaded.as_ref().is_none_or(|(p, _)| *p != path) {
+            self.gpkg_layer = None;
+        }
         self.read_as(None);
     }
 
@@ -48,25 +67,34 @@ impl FilesPage {
     /// own system or, when it declares none, the project's.
     fn read_as(&mut self, chosen: Option<String>) {
         let (p, layer) = (PathBuf::from(self.path.trim().trim_matches('"')), self.gpkg_layer.clone());
+        let crs = bridge::site().map(|s| s.crs).unwrap_or_else(|| "EPSG:4326".into());
         self.data = None;
+        self.export = None;
         self.opt = None;
         self.message = None;
         self.loaded = Some((p.clone(), layer.clone()));
         let fallback = bridge::site().unwrap_or_default().crs;
         self.read = Some(Job::spawn(tr("Bestand lezen…", "Reading the file…"), move |_| {
-            files::read_in(&p, layer.as_deref(), files::Source { chosen: chosen.as_deref(), fallback: Some(&fallback) })
+            let data = files::read_in(&p, layer.as_deref(), files::Source { chosen: chosen.as_deref(), fallback: Some(&fallback) })?;
+            // Not recognisable as an export: still a plain GIS file.
+            let export = geoimport::read(&p, &crs).ok().flatten().map(|x| (x, crs));
+            Ok((data, export))
         }));
     }
 
     pub fn page(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.read) {
             match r {
-                Ok(d) => {
+                Ok((d, export)) => {
                     let site = bridge::site().unwrap_or_default();
                     let path = self.loaded.as_ref().map(|(p, _)| p.clone()).unwrap_or_default();
                     self.opt = Some(FileOptions::for_file(&path, &d, &site));
                     self.message = Some((true, d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")))));
                     self.data = Some(d);
+                    if !self.keep_mode {
+                        self.restore = export.is_some();
+                    }
+                    self.export = export;
                 }
                 Err(e) => self.message = Some((false, e)),
             }
@@ -93,7 +121,7 @@ impl FilesPage {
                 if picked {
                     self.gpkg_layer = None;
                 }
-                self.load();
+                self.load(false);
             }
         });
         if let Some(j) = &self.read {
@@ -114,6 +142,7 @@ impl FilesPage {
                     again = ui.add_enabled(!self.source.trim().is_empty(), egui::Button::new(tr("Opnieuw lezen in dit stelsel", "Read again in this system"))).clicked();
                 });
                 if again {
+                    self.keep_mode = false;
                     self.read_as(Some(self.source.trim().to_string()));
                 }
             }
@@ -121,82 +150,116 @@ impl FilesPage {
             return;
         };
         let Some(mut opt) = self.opt.take() else { return };
+        if let Some((x, _)) = &self.export {
+            ui.add_space(6.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.label(RichText::new(tr("Open Infra-export herkend", "Open Infra export recognised")).strong().color(ACCENT));
+                let tables = if x.tables.is_empty() { String::new() } else { format!(" ({})", x.tables.join(", ")) };
+                ui.label(format!(
+                    "{} {}{tables}, {} {}{}.",
+                    x.features.len(),
+                    tr("elementen", "elements"),
+                    x.layer_names().len(),
+                    tr("lagen", "layers"),
+                    if x.version == 0 { tr(", gemaakt vóór de exportmarkering", ", made before the export marker") } else { "" }
+                ));
+                ui.radio_value(&mut self.restore, true, tr("Tekening terugzetten (aanbevolen)", "Restore the drawing (recommended)"));
+                ui.label(RichText::new(tr(
+                    "Elk element op zijn eigen laag met de laagstijl (kleur, lijntype, lijndikte; NLCS), teksten als tekst met hun hoogte en hoek, cirkels, bogen, gesloten vormen en symbolen terug, en de objectgegevens zonder de exportvelden.",
+                    "Each element on its own layer with the layer style (colour, linetype, lineweight; NLCS), texts as text with their height and angle, circles, arcs, closed shapes and symbols back, and the object data without the export fields.",
+                )).small().weak());
+                ui.radio_value(&mut self.restore, false, tr("Gewone GIS-import", "Plain GIS import"));
+            });
+        }
+        let restore = self.restore && self.export.is_some();
         let mut reload = None;
         ui.add_space(6.0);
-        egui::Grid::new("files-opt").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-            ui.label(RichText::new(tr("Formaat", "Format")).weak());
-            ui.label(format!("{} · {} {}", data.format, data.features.len(), tr("objecten", "features")));
-            ui.end_row();
-            if let Some(b) = data.bounds() {
-                ui.label(RichText::new(tr("Bereik", "Extent")).weak());
-                ui.label(RichText::new(format!("{:.2}, {:.2} — {:.2}, {:.2}", b[0], b[1], b[2], b[3])).monospace());
+        if !restore {
+            egui::Grid::new("files-opt").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                ui.label(RichText::new(tr("Formaat", "Format")).weak());
+                ui.label(format!("{} · {} {}", data.format, data.features.len(), tr("objecten", "features")));
                 ui.end_row();
-            }
-            if data.layers.len() > 1 {
-                ui.label(RichText::new(tr("GeoPackage-laag", "GeoPackage layer")).weak());
-                let mut pick = None;
-                egui::ComboBox::from_id_salt("gpkg-layer").selected_text(self.gpkg_layer.clone().unwrap_or_else(|| data.layers[0].clone())).show_ui(ui, |ui| {
-                    for l in &data.layers {
-                        if ui.selectable_label(self.gpkg_layer.as_deref() == Some(l.as_str()), l).clicked() {
-                            pick = Some(l.clone());
+                if let Some(b) = data.bounds() {
+                    ui.label(RichText::new(tr("Bereik", "Extent")).weak());
+                    ui.label(RichText::new(format!("{:.2}, {:.2} — {:.2}, {:.2}", b[0], b[1], b[2], b[3])).monospace());
+                    ui.end_row();
+                }
+                if data.layers.len() > 1 {
+                    ui.label(RichText::new(tr("GeoPackage-laag", "GeoPackage layer")).weak());
+                    let mut pick = None;
+                    let all = format!("{} ({})", tr("Alle lagen", "All layers"), data.layers.len());
+                    egui::ComboBox::from_id_salt("gpkg-layer").selected_text(self.gpkg_layer.clone().unwrap_or_else(|| all.clone())).show_ui(ui, |ui| {
+                        if ui.selectable_label(self.gpkg_layer.is_none(), &all).clicked() {
+                            pick = Some(None);
                         }
+                        for l in &data.layers {
+                            if ui.selectable_label(self.gpkg_layer.as_deref() == Some(l.as_str()), l).clicked() {
+                                pick = Some(Some(l.clone()));
+                            }
+                        }
+                    });
+                    if let Some(l) = pick.filter(|l| *l != self.gpkg_layer) {
+                        reload = Some(l);
                     }
-                });
-                if let Some(l) = pick {
-                    reload = Some(l);
+                    ui.end_row();
                 }
+                ui.label(RichText::new(tr("Coördinatenstelsel", "Coordinate system")).weak());
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut opt.crs).desired_width(140.0));
+                    ui.label(RichText::new(if data.crs.is_some() { tr("uit het bestand", "from the file") } else { tr("niet in het bestand: controleer dit", "not in the file: check this") }).small().color(if data.crs.is_some() { Color32::GRAY } else { Color32::from_rgb(229, 192, 123) }));
+                });
                 ui.end_row();
-            }
-            ui.label(RichText::new(tr("Coördinatenstelsel", "Coordinate system")).weak());
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut opt.crs).desired_width(140.0));
-                ui.label(RichText::new(if data.crs.is_some() { tr("uit het bestand", "from the file") } else { tr("niet in het bestand: controleer dit", "not in the file: check this") }).small().color(if data.crs.is_some() { Color32::GRAY } else { Color32::from_rgb(229, 192, 123) }));
-            });
-            ui.end_row();
-            ui.label(RichText::new(tr("Laag", "Layer")).weak());
-            // Drawn on as typed; a layer group cannot name a layer with a
-            // space, so such a layer stays out of this file's group (#143).
-            ui.horizontal(|ui| {
-                if ui.add(egui::TextEdit::singleline(&mut opt.layer).desired_width(260.0)).changed() {
-                    opt.typed_layer = true;
-                }
-                if opt.layer.trim().contains(char::is_whitespace) {
-                    ui.label(RichText::new(tr("buiten de laaggroep", "outside the layer group")).small().color(Color32::GRAY))
-                        .on_hover_text(tr(
-                            "Een laag met een spatie in de naam kan niet in de laaggroep van dit bestand. Laat de spatie weg (bijvoorbeeld Ontwerp_wegen) om de laag in de groep te krijgen.",
-                            "A layer with a space in its name cannot be in this file's layer group. Leave out the space (for instance Ontwerp_wegen) to have the layer in the group.",
-                        ));
-                }
-            });
-            ui.end_row();
-            let fields = data.fields();
-            let field_combo = |ui: &mut egui::Ui, id: &str, value: &mut Option<String>| {
-                egui::ComboBox::from_id_salt(id).selected_text(value.clone().unwrap_or_else(|| "—".into())).show_ui(ui, |ui| {
-                    ui.selectable_value(value, None, "—");
-                    for f in &fields {
-                        ui.selectable_value(value, Some(f.clone()), f);
+                ui.label(RichText::new(tr("Laag", "Layer")).weak());
+                // Drawn on as typed; a layer group cannot name a layer with a
+                // space, so such a layer stays out of this file's group (#143).
+                ui.horizontal(|ui| {
+                    if ui.add(egui::TextEdit::singleline(&mut opt.layer).desired_width(260.0)).changed() {
+                        opt.typed_layer = true;
+                    }
+                    if opt.layer.trim().contains(char::is_whitespace) {
+                        ui.label(RichText::new(tr("buiten de laaggroep", "outside the layer group")).small().color(Color32::GRAY))
+                            .on_hover_text(tr(
+                                "Een laag met een spatie in de naam kan niet in de laaggroep van dit bestand. Laat de spatie weg (bijvoorbeeld Ontwerp_wegen) om de laag in de groep te krijgen.",
+                                "A layer with a space in its name cannot be in this file's layer group. Leave out the space (for instance Ontwerp_wegen) to have the layer in the group.",
+                            ));
                     }
                 });
-            };
-            ui.label(RichText::new(tr("Laag per waarde van", "One layer per value of")).weak());
-            field_combo(ui, "split-by", &mut opt.split_by);
-            ui.end_row();
-            ui.label(RichText::new(tr("Label", "Label")).weak());
-            field_combo(ui, "label-by", &mut opt.label_field);
-            ui.end_row();
-            ui.label(RichText::new(tr("Teksthoogte (m)", "Text height (m)")).weak());
-            ui.add(egui::DragValue::new(&mut opt.text_m).range(0.1..=50.0).speed(0.1));
-            ui.end_row();
-            ui.label(RichText::new(tr("Kleur (ACI)", "Colour (ACI)")).weak());
-            ui.add(egui::DragValue::new(&mut opt.aci).range(1..=255));
-            ui.end_row();
-            ui.label("");
-            ui.checkbox(&mut opt.clip, tr("Bijsnijden tot het importgebied", "Clip to the import area"));
-            ui.end_row();
-        });
+                ui.end_row();
+                let fields = data.fields();
+                let field_combo = |ui: &mut egui::Ui, id: &str, value: &mut Option<String>| {
+                    egui::ComboBox::from_id_salt(id).selected_text(value.clone().unwrap_or_else(|| "—".into())).show_ui(ui, |ui| {
+                        ui.selectable_value(value, None, "—");
+                        for f in &fields {
+                            ui.selectable_value(value, Some(f.clone()), f);
+                        }
+                    });
+                };
+                ui.label(RichText::new(tr("Laag per waarde van", "One layer per value of")).weak());
+                field_combo(ui, "split-by", &mut opt.split_by);
+                ui.end_row();
+                if self.gpkg_layer.is_none() && data.layers.len() > 1 {
+                    ui.label("");
+                    ui.checkbox(&mut opt.per_table, tr("Eén laag per GeoPackage-laag", "One layer per GeoPackage layer"));
+                    ui.end_row();
+                }
+                ui.label(RichText::new(tr("Label", "Label")).weak());
+                field_combo(ui, "label-by", &mut opt.label_field);
+                ui.end_row();
+                ui.label(RichText::new(tr("Teksthoogte (m)", "Text height (m)")).weak());
+                ui.add(egui::DragValue::new(&mut opt.text_m).range(0.1..=50.0).speed(0.1));
+                ui.end_row();
+                ui.label(RichText::new(tr("Kleur (ACI)", "Colour (ACI)")).weak());
+                ui.add(egui::DragValue::new(&mut opt.aci).range(1..=255));
+                ui.end_row();
+                ui.label("");
+                ui.checkbox(&mut opt.clip, tr("Bijsnijden tot het importgebied", "Clip to the import area"));
+                ui.end_row();
+            });
+        }
         if let Some(l) = reload {
-            self.gpkg_layer = Some(l);
-            self.load();
+            self.gpkg_layer = l;
+            self.opt = Some(opt);
+            self.load(true);
             return;
         }
         ui.add_space(8.0);
@@ -204,14 +267,26 @@ impl FilesPage {
         let b = egui::Button::new(RichText::new(tr("OK en importeren", "OK and import")).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
         if ui.add_enabled(can, b).clicked() {
             let (site, d, o) = (bridge::site().unwrap_or_default(), data.clone(), opt.clone());
+            // The file the preview came from, whatever the path field says by now.
             let (path, layer) = self.loaded.clone().unwrap_or_default();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-            // The system may have been edited here: GML arcs are read in it,
-            // from the file the preview came from.
-            self.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
-                let d = bestand::in_source_crs(&path, layer.as_deref(), d, &o.crs)?;
-                bestand::place(&site, &d, &o, &name, p)
-            }));
+            match self.export.clone().filter(|_| restore) {
+                Some((x, crs)) => {
+                    self.run = Some(Job::spawn(tr("Terugzetten…", "Restoring…"), move |p| {
+                        // Read in another CRS than the project's: read again.
+                        let x = if crs == site.crs { x } else { geoimport::read(&path, &site.crs)?.ok_or_else(|| tr("geen Open Infra-export meer", "no longer an Open Infra export").to_string())? };
+                        bestand::place_export(&site, &x, &o.layer, o.text_m, &name, p)
+                    }));
+                }
+                // The system may have been edited here: GML arcs are read in
+                // it, from the file the preview came from.
+                None => {
+                    self.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
+                        let d = bestand::in_source_crs(&path, layer.as_deref(), d, &o.crs)?;
+                        bestand::place(&site, &d, &o, &name, p)
+                    }));
+                }
+            }
         }
         self.opt = Some(opt);
         if bridge::site().is_none() {
@@ -273,6 +348,73 @@ mod tests {
             if page.read.is_some() { std::thread::sleep(std::time::Duration::from_millis(2)); }
         }
         assert!(page.read.is_none(), "bestandslezing niet binnen vijf seconden afgerond");
+    }
+
+    /// A marked export with two tables opens in restore mode; after the
+    /// user chose the plain GIS import, picking one table keeps that mode.
+    #[test]
+    fn choosing_a_table_keeps_the_plain_gis_import() {
+        use crate::geoexport::{self, GeoFeature, Geom};
+        use std::collections::BTreeMap;
+        let mut site = crate::gis::site::Site::default();
+        site.crs = "EPSG:28992".into();
+        let props = |kind: &str| BTreeMap::from([("laag".to_string(), "0".to_string()), ("cad_type".to_string(), kind.to_string()), ("cad_handle".to_string(), "1A".to_string())]);
+        let feats = vec![
+            GeoFeature { geom: Geom::Point([104885.0, 425330.0, 0.0]), props: props("punt") },
+            GeoFeature { geom: Geom::Line(vec![[104885.0, 425330.0, 0.0], [104895.0, 425330.0, 0.0]]), props: props("lijn") },
+        ];
+        let path = std::env::temp_dir().join(format!("oi-gpkg-mode-{}.gpkg", std::process::id()));
+        geoexport::geopackage(&feats, &site, &path, &geoexport::Styles::default()).unwrap();
+        let mut page = FilesPage::default();
+        page.open(path.clone());
+        wait(&mut page);
+        assert!(page.export.is_some() && page.restore, "a new export opens in restore mode");
+        page.restore = false;
+        page.gpkg_layer = Some("punten".into());
+        page.load(true);
+        wait(&mut page);
+        std::fs::remove_file(path).unwrap();
+        assert!(page.export.is_some());
+        assert!(!page.restore, "the chosen plain GIS import stays");
+        assert_eq!(page.data.as_ref().unwrap().features.len(), 1, "only the chosen table");
+    }
+
+    /// A table chosen in one GeoPackage is not asked of another file whose
+    /// path is typed after it: that file opens with all its tables.
+    #[test]
+    fn another_path_starts_without_the_chosen_table() {
+        use crate::geoexport::{self, GeoFeature, Geom};
+        use std::collections::BTreeMap;
+        let mut site = crate::gis::site::Site::default();
+        site.crs = "EPSG:28992".into();
+        let props = |kind: &str| BTreeMap::from([("laag".to_string(), "0".to_string()), ("cad_type".to_string(), kind.to_string()), ("cad_handle".to_string(), "1A".to_string())]);
+        let point = GeoFeature { geom: Geom::Point([104885.0, 425330.0, 0.0]), props: props("punt") };
+        let line = GeoFeature { geom: Geom::Line(vec![[104885.0, 425330.0, 0.0], [104895.0, 425330.0, 0.0]]), props: props("lijn") };
+        let dir = std::env::temp_dir();
+        let (first, second) = (dir.join(format!("oi-gpkg-a-{}.gpkg", std::process::id())), dir.join(format!("oi-gpkg-b-{}.gpkg", std::process::id())));
+        geoexport::geopackage(&[point.clone(), line], &site, &first, &geoexport::Styles::default()).unwrap();
+        geoexport::geopackage(&[point], &site, &second, &geoexport::Styles::default()).unwrap();
+        let mut page = FilesPage::default();
+        page.open(first.clone());
+        wait(&mut page);
+        page.gpkg_layer = Some("lijnen".into());
+        page.load(true);
+        wait(&mut page);
+        assert_eq!(page.data.as_ref().unwrap().features.len(), 1, "the chosen table");
+        // Typed: the other file, which has no table `lijnen`.
+        page.path = second.to_string_lossy().into_owned();
+        page.load(false);
+        wait(&mut page);
+        assert_eq!(page.gpkg_layer, None);
+        assert!(page.data.is_some(), "{:?}", page.message);
+        // The same file again keeps a chosen table.
+        page.gpkg_layer = Some("punten".into());
+        page.load(true);
+        assert_eq!(page.gpkg_layer.as_deref(), Some("punten"));
+        wait(&mut page);
+        let _ = std::fs::remove_file(first);
+        let _ = std::fs::remove_file(second);
+        assert!(page.data.is_some(), "{:?}", page.message);
     }
 
     #[test]
@@ -435,11 +577,14 @@ mod tests {
         drop(db);
         let page = load_page_path(path);
         let data = page.data.as_ref().unwrap();
-        assert_eq!(data.features.len(), 2);
+        // Both tables by default: two good rows of a_mix and the one of b_good.
+        assert_eq!(data.features.len(), 3);
         assert_eq!(data.layers, vec!["a_mix", "b_good"]);
         assert_eq!((data.skipped, data.warnings.len()), (1, 1));
         assert!(data.warnings[0].contains("a_mix") && data.warnings[0].contains('2'));
-        assert_eq!(page.message, Some((true, format!("GeoPackage: 2 {}\n{}", tr("objecten gelezen", "features read"), data.warnings[0]))));
+        assert!(page.export.is_none(), "not an Open Infra export");
+        assert!(page.opt.as_ref().unwrap().per_table);
+        assert_eq!(page.message, Some((true, format!("GeoPackage: 3 {}\n{}", tr("objecten gelezen", "features read"), data.warnings[0]))));
     }
 
     // The language is cached once per app session. Each probe therefore runs
