@@ -171,7 +171,7 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
             Ok(p) => {
                 let item = super::find(&p.item).expect("validated item");
                 // Conflicts must be acknowledged through an explicit command argument.
-                if !item.conflicts.is_empty() && !a.str("CONFIRM").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "ja" | "yes" | "1")) {
+                if !item.conflicts.is_empty() && a.str("CONFIRM") != Some("true") {
                     let e=format!("{}: bronconflict; controleer catalogus en geef CONFIRM=true met expliciete parameters",item.name());
                     host_api.push_error(&e);
                     bridge::reply(false, &e);

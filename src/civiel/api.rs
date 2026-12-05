@@ -24,7 +24,7 @@ pub struct Args {
 }
 
 /// Split on whitespace, keeping "quoted parts" together.
-pub fn split(s: &str) -> Vec<String> {
+fn split(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;
@@ -248,26 +248,11 @@ pub fn result_dir() -> PathBuf {
     crate::gis::servers::config_dir().join("api")
 }
 
-/// Where a command's answer goes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Reply {
-    /// A script's command line carried `ID=<name>`: the answer is written to
-    /// `<config>/api/<name>.json`.
-    Script(String),
-    /// A job of the AI tools' run tool: the answer stays in memory for the
-    /// status tool (see `agent::jobs`).
-    Job(String),
-}
-
-/// Answer a command: {"ok", "message", "data"}.
-pub fn write(reply: &Reply, ok: bool, message: &str, data: Map<String, Value>) {
-    let body = serde_json::json!({ "ok": ok, "message": message, "data": Value::Object(data) });
-    let id = match reply {
-        Reply::Job(job) => return crate::agent::jobs::finish(job, body),
-        Reply::Script(id) => id,
-    };
+/// Write `<config>/api/<id>.json`: {"ok", "message", "data"}.
+pub fn write(id: &str, ok: bool, message: &str, data: Map<String, Value>) {
     let dir = result_dir();
     let _ = std::fs::create_dir_all(&dir);
+    let body = serde_json::json!({ "ok": ok, "message": message, "data": Value::Object(data) });
     let tmp = dir.join(format!(".{id}.tmp"));
     if std::fs::write(&tmp, serde_json::to_vec_pretty(&body).unwrap_or_default()).is_ok() {
         let _ = std::fs::rename(&tmp, dir.join(format!("{id}.json")));

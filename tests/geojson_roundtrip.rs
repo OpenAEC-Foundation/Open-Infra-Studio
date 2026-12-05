@@ -12,6 +12,8 @@ impl PluginRequestSender for Drawing {
         Ok(match req {
             Q::AddLayer(_) => A::OptHandle(Some(Handle::from(1000u64))),
             Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
+            // The import's layer group (#143).
+            Q::RunCommand { request: ocs_plugin_api::host::CommandRequest::RunQuiet { .. } } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
             Q::ModifyLayer(config) if config.locked == Some(true) => A::Bool(true),
             Q::AddEntities(entities) => {
                 let mut all = self.0.lock().unwrap();
@@ -51,7 +53,7 @@ fn own_geojson_import_can_be_exported_again_without_replacing_its_source_heights
     let path = std::env::temp_dir().join(format!("oi-geojson-{}-{nonce}.geojson", std::process::id()));
     std::fs::write(&path, &first).unwrap();
     let drawing = Arc::new(Drawing::default());
-    let target = bridge::Target { sender: drawing.clone(), tab_id: 119001, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 119001, unit_factor: 1.0, doc_path: None };
     bridge::with_command_context(target, Some(site.clone()), None, || {
         bestand::import_path(&site, &path, None, &|_| {}).unwrap();
     });

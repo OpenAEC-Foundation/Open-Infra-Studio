@@ -20,9 +20,9 @@ fn target() -> Result<Target, String> {
 pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, opt: &RasterOptions, fade: u8, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = target()?;
     let result = raster::import_wms(site, caps, layer, opt, &bridge::image_dir(), progress)?;
-    let layer_name = emit::layer_name("GIS-WMS", &layer.title);
-    let former = emit::layer_name_before_160("GIS-WMS", &layer.title);
-    place_map(site, std::slice::from_ref(&result.image), &layer_name, former.as_deref(), t.unit_factor, fade, &format!("GIS WMS {}", layer.title))?;
+    let group = format!("WMS-{}", layer.title);
+    let (layer_name, former) = bridge::map_layer("GIS-WMS", &layer.title);
+    place_map(site, std::slice::from_ref(&result.image), &layer_name, former.as_deref(), &group, t.unit_factor, fade, &format!("GIS WMS {}", layer.title))?;
     bridge::zoom_extents();
     Ok(map_summary(site, false, &result.image, &wms_summary(server, &layer_name, &result)))
 }
@@ -58,9 +58,9 @@ fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
 pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = target()?;
     let placed = raster::import_xyz(site, server, opt, &bridge::image_dir(), progress)?;
-    let layer_name = emit::layer_name("GIS", &server.name);
-    let former = emit::layer_name_before_160("GIS", &server.name);
-    place_map(site, &placed, &layer_name, former.as_deref(), t.unit_factor, fade, &format!("GIS {}", server.name))?;
+    let group = format!("XYZ-{}", server.name);
+    let (layer_name, former) = bridge::map_layer("GIS", &server.name);
+    place_map(site, &placed, &layer_name, former.as_deref(), &group, t.unit_factor, fade, &format!("GIS {}", server.name))?;
     bridge::zoom_extents();
     Ok(xyz_summary(site, server, &layer_name, &placed))
 }
@@ -90,15 +90,17 @@ pub struct VectorStyle {
     pub clip: bool,
 }
 
-fn place_map(site: &Site, images: &[raster::PlacedImage], layer: &str, former: Option<&str>, unit_factor: f64, fade: u8, label: &str) -> Result<usize, String> {
+#[allow(clippy::too_many_arguments)]
+fn place_map(site: &Site, images: &[raster::PlacedImage], layer: &str, former: Option<&str>, group: &str, unit_factor: f64, fade: u8, label: &str) -> Result<usize, String> {
     bridge::with_import_undo(label, || {
         ensure_map_layer(layer, former)?;
         let entities = emit::images(site, images, layer, unit_factor, fade);
-        Ok(bridge::add_imported_map(label, entities)?.len())
+        Ok(bridge::add_imported_map(label, group, entities)?.len())
     })
 }
 
-fn place_features(site: &Site, features: &[Feature], data_crs: &str, layer: &str, label: &str, style: &VectorStyle, with_data: bool) -> Result<usize, String> {
+#[allow(clippy::too_many_arguments)]
+fn place_features(site: &Site, features: &[Feature], data_crs: &str, layer: &str, label: &str, group: &str, style: &VectorStyle, with_data: bool) -> Result<usize, String> {
     let t = target()?;
     let to_site = vector::data_to_site(site, data_crs, features)?;
     let text_h = style.text_m * t.unit_factor;
@@ -129,7 +131,7 @@ fn place_features(site: &Site, features: &[Feature], data_crs: &str, layer: &str
     }
     bridge::with_import_undo(label, || {
         bridge::ensure_layer(layer, Color::from_index(style.aci));
-        Ok(bridge::add_imported_entities(label, polylines)?.len())
+        Ok(bridge::add_imported_entities(label, group, polylines)?.len())
     })
 }
 
@@ -144,8 +146,10 @@ pub fn wfs_place(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &Vec
 }
 
 fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorStyle) -> Result<String, String> {
-    let layer = emit::layer_name("GIS", ft.name.rsplit(':').next().unwrap_or(&ft.name));
-    let n = place_features(site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), style, true)?;
+    let name = ft.name.rsplit(':').next().unwrap_or(&ft.name);
+    let group = format!("WFS-{name}");
+    let layer = bridge::gis_layer("GIS", name);
+    let n = place_features(site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true)?;
     Ok(format!("{n} objecten van {} op laag {layer}.", ft.title))
 }
 
@@ -224,7 +228,7 @@ pub fn osm_place(site: &Site, theme_ids: &[&str], per_theme: &[Vec<Feature>], la
         for (id, features) in theme_ids.iter().zip(per_theme) {
             let Some(theme) = osm::THEMES.iter().find(|t| t.id == *id) else { continue };
             let style = VectorStyle { aci: theme.aci, label_field: labels.then(|| theme.label_tag.map(str::to_string)).flatten(), text_m, clip };
-            let n = place_features(site, features, "EPSG:4326", theme.layer, &format!("GIS OSM {}", theme.label), &style, false)?;
+            let n = place_features(site, features, "EPSG:4326", theme.layer, &format!("GIS OSM {}", theme.label), "OSM", &style, false)?;
             summary.push(format!("{}: {n}", theme.label));
         }
         Ok(summary)
@@ -264,7 +268,8 @@ pub fn geo_origin(site: &Site) -> Result<String, String> {
     let label = "GIS basispunt";
     bridge::with_import_undo(label, || {
         bridge::ensure_layer(layer, Color::from_index(1));
-        bridge::append_entities(label, ents, &[])
+        // No layer group: the marker belongs to the project, not to a source.
+        bridge::append_entities(label, None, ents, &[])
     })?;
     Ok(format!("Basispunt geplaatst op laag {layer}."))
 }
@@ -299,18 +304,24 @@ pub const PDOK: &[Catalogued] = &[
 ];
 
 pub(crate) enum PreparedDataset {
-    /// `former`: the layer's name from before #160, when it differs.
-    Map { images: Vec<raster::PlacedImage>, layer: String, former: Option<String>, label: String, summary: String },
+    /// `former`: the layer's name from before #160, when it differs;
+    /// `group`: the layer group of the map.
+    Map { images: Vec<raster::PlacedImage>, layer: String, former: Option<String>, group: String, label: String, summary: String },
     Vector { features: wfs::WfsResult, feature_type: WfsType, style: VectorStyle },
 }
 
 impl PreparedDataset {
     fn write(self, site: &Site, layers: &mut bridge::ImportLayers, rasters: &mut Vec<Handle>) -> Result<String, String> {
         match self {
-            Self::Map { images, layer, former, summary, .. } => {
+            Self::Map { images, layer, former, group, summary, .. } => {
                 let entities = emit::images(site, &images, &layer, target()?.unit_factor, 0);
                 ensure_map_layer(&layer, former.as_deref())?;
-                rasters.extend(layers.write_entities(entities)?);
+                // One writer for all datasets (one undo step): its group
+                // for this map only.
+                let other = layers.group.replace(group);
+                let written = layers.write_entities(entities);
+                layers.group = other;
+                rasters.extend(written?);
                 Ok(summary)
             }
             Self::Vector { features, feature_type, style } => write_wfs(site, &feature_type, &features, &style),
@@ -329,11 +340,11 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
             if srv.kind == ServerKind::Xyz {
                 let opt = RasterOptions { resolution: raster::xyz_map_resolution(site, &srv)?, format: "image/png".into(), confirmed_large: false };
                 let images = raster::import_xyz(site, &srv, &opt, &bridge::image_dir(), progress)?;
-                let layer = emit::layer_name("GIS", &srv.name);
-                let former = emit::layer_name_before_160("GIS", &srv.name);
+                let group = format!("XYZ-{}", srv.name);
+                let (layer, former) = bridge::map_layer("GIS", &srv.name);
                 let label = format!("GIS {}", srv.name);
                 let summary = xyz_summary(site, &srv, &layer, &images);
-                return Ok(PreparedDataset::Map { images, layer, former, label, summary });
+                return Ok(PreparedDataset::Map { images, layer, former, group, label, summary });
             }
             let caps = caps::fetch_wms(&srv.url)?;
             let layer = caps.layers.iter().find(|l| l.name == srv.default_layer).or(caps.layers.first()).cloned().ok_or("geen lagen")?;
@@ -358,18 +369,19 @@ fn prepare_wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer
 }
 
 fn prepared_wms(site: &Site, server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial: bool) -> PreparedDataset {
-    let name = emit::layer_name("GIS-WMS", &layer.title);
-    let former = emit::layer_name_before_160("GIS-WMS", &layer.title);
+    let group = format!("WMS-{}", layer.title);
+    let (name, former) = bridge::map_layer("GIS-WMS", &layer.title);
     let label = format!("GIS WMS {}", layer.title);
     let summary = map_summary(site, aerial, &result.image, &wms_summary(server, &name, &result));
-    PreparedDataset::Map { images: vec![result.image], layer: name, former, label, summary }
+    PreparedDataset::Map { images: vec![result.image], layer: name, former, group, label, summary }
 }
 
 pub(crate) fn place_datasets(site: &Site, label: &str, origin: bool, datasets: Vec<PreparedDataset>) -> Result<Vec<String>, String> {
     if !origin && datasets.is_empty() {
         return Ok(Vec::new());
     }
-    let messages = bridge::with_import_layers(label, |layers| {
+    // Each dataset fills its own layer group (`PreparedDataset::write`).
+    let messages = bridge::with_import_layers(label, None, |layers| {
         let mut messages = Vec::new();
         let mut rasters = Vec::new();
         for dataset in datasets {
@@ -500,6 +512,18 @@ mod import_layer_tests {
                 }
                 Q::RemoveEntity { handle } => A::Bool(doc.remove_entity(handle).is_some()),
                 Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
+                Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
+                // The record of the layer groups (#143): a new source
+                // reads the drawing's groups from a snapshot.
+                Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
+                Q::UpdateXRecord { .. } => A::XRecordUpdateResult(Ok(Handle::new(1002))),
+                Q::OpenDocumentViewV4 { .. } => A::Error("no shared view in the test host".into()),
+                Q::CloseDocumentViewV4 { .. } => A::Ok,
+                Q::DocumentSnapshot => A::Document(Box::new(doc.clone().into())),
+                Q::TableOperation { operation: ocs_plugin_api::host::TableOperation::LayerRename { from, .. } } => {
+                    A::TableResult(Err(if doc.layers.contains(&from) { "the new layer name is the same as the current one".into() } else { format!("layer {from:?} does not exist") }))
+                }
+                Q::PushInfo(_) => A::Ok,
                 other => panic!("unexpected host request: {other:?}"),
             })
         }
@@ -509,7 +533,111 @@ mod import_layer_tests {
         let site = Site::default();
         let feature = Feature { points: vec![[site.lon, site.lat]], ..Default::default() };
         let style = VectorStyle { aci: 7, label_field: None, text_m: 1.0, clip: false };
-        place_features(&site, &[feature], "EPSG:4326", layer, "WFS", &style, false)
+        place_features(&site, &[feature], "EPSG:4326", layer, "WFS", "WFS", &style, false)
+    }
+
+    /// A map of a PDOK import fills its own layer group through the writer
+    /// the import's datasets share (#143).
+    #[test]
+    fn a_prepared_map_fills_its_own_layer_group() {
+        use crate::bridge::replacement_test_host::Drawing as Host;
+        crate::settings::with_test_file(|| {
+            let host = Arc::new(Host::new(CadDocument::new(), false));
+            let target = Target { sender: host.clone(), tab_id: 143_101, unit_factor: 1.0, doc_path: None };
+            bridge::with_command_context(target, None, None, || {
+                let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10] };
+                let map = PreparedDataset::Map {
+                    images: vec![image],
+                    layer: "GIS-WMS-LUCHTFOTO".into(),
+                    former: None,
+                    group: "Luchtfoto".into(),
+                    label: "GIS WMS Luchtfoto".into(),
+                    summary: String::new(),
+                };
+                bridge::with_import_layers("PDOK", None, |layers| map.write(&Site::default(), layers, &mut Vec::new())).unwrap();
+            });
+            assert_eq!(host.groups.lock().unwrap().clone(), [("Luchtfoto".to_string(), vec!["GIS-WMS-LUCHTFOTO".to_string()])]);
+        });
+    }
+
+    /// A feature type named like a fixed source keeps its own layer group:
+    /// OCS compares group names without case (#143).
+    #[test]
+    fn a_feature_type_named_like_a_source_keeps_its_own_layer_group() {
+        use crate::bridge::replacement_test_host::Drawing as Host;
+        crate::settings::with_test_file(|| {
+            let host = Arc::new(Host::new(CadDocument::new(), false));
+            host.groups.lock().unwrap().push(("BGT".into(), vec!["B-XX-WE-RIJBAAN-G".into()]));
+            let target = Target { sender: host.clone(), tab_id: 143_102, unit_factor: 1.0, doc_path: None };
+            let site = Site::default();
+            bridge::with_command_context(target, None, None, || {
+                let ft = WfsType { name: "bgt:bgt".into(), title: "BGT".into(), crs: vec![], bbox: None };
+                let feature = Feature { points: vec![[site.lon, site.lat]], ..Default::default() };
+                let result = wfs::WfsResult { features: vec![feature], data_crs: "EPSG:4326".into(), truncated: false };
+                write_wfs(&site, &ft, &result, &VectorStyle { aci: 7, label_field: None, text_m: 1.0, clip: false }).unwrap();
+            });
+            let groups = host.groups.lock().unwrap().clone();
+            assert_eq!(groups, [("BGT".to_string(), vec!["B-XX-WE-RIJBAAN-G".to_string()]), ("WFS-bgt".to_string(), vec!["GIS-BGT".to_string()])]);
+        });
+    }
+
+    /// A map in a drawing from before #143 draws on its old layer with
+    /// spaces as it is, renames nothing, and names that layer (#143).
+    #[test]
+    fn a_map_draws_on_its_old_layer_with_spaces() {
+        use crate::bridge::replacement_test_host::Drawing as Host;
+        use ocs_plugin_api::host::codec::tables::Layer;
+        crate::settings::with_test_file(|| {
+            let mut doc = CadDocument::new();
+            doc.layers.add(Layer::new("GIS-WMS-LUCHTFOTO 2025")).unwrap();
+            let host = Arc::new(Host::new(doc, false));
+            let target = Target { sender: host.clone(), tab_id: 143_104, unit_factor: 1.0, doc_path: None };
+            bridge::with_command_context(target, None, None, || {
+                let server = servers::find("pdok-luchtfoto").unwrap();
+                let layer = WmsLayer { name: server.default_layer.clone(), title: "Luchtfoto 2025".into(), crs: vec![], bbox: None };
+                let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10] };
+                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false);
+                let summary = bridge::with_import_layers("PDOK", None, |layers| map.write(&Site::default(), layers, &mut Vec::new())).unwrap();
+                assert!(summary.contains("GIS-WMS-LUCHTFOTO 2025 "), "{summary}");
+            });
+            let doc = host.doc.lock().unwrap();
+            assert!(!doc.layers.contains("GIS-WMS-LUCHTFOTO_2025"));
+            assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "GIS-WMS-LUCHTFOTO 2025").count(), 1);
+        });
+    }
+
+    /// A map's layer from before #160 is renamed when the map is written, as
+    /// on main, to the name without spaces: one layer, in the map's group,
+    /// as in a new drawing (#143, #160).
+    #[test]
+    fn a_map_takes_over_its_layer_from_before_160() {
+        use crate::bridge::replacement_test_host::Drawing as Host;
+        use ocs_plugin_api::host::codec::tables::Layer;
+        let write = |doc: CadDocument, tab: u64| {
+            let host = Arc::new(Host::new(doc, false));
+            let target = Target { sender: host.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
+            let summary = bridge::with_command_context(target, None, None, || {
+                let server = servers::find("pdok-luchtfoto").unwrap();
+                let layer = WmsLayer { name: server.default_layer.clone(), title: "DTM 0,5m".into(), crs: vec![], bbox: None };
+                let image = raster::PlacedImage { path: "dtm.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10] };
+                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false);
+                bridge::with_import_layers("PDOK", None, |layers| map.write(&Site::default(), layers, &mut Vec::new())).unwrap()
+            });
+            (host, summary)
+        };
+        crate::settings::with_test_file(|| {
+            let mut doc = CadDocument::new();
+            doc.layers.add(Layer::new("GIS-WMS-DTM 0-5M")).unwrap();
+            let group = [("WMS-DTM_0.5m".to_string(), vec!["GIS-WMS-DTM_0.5M".to_string()])];
+            for (tab, doc) in [(160_143, doc), (160_144, CadDocument::new())] {
+                let (host, summary) = write(doc, tab);
+                assert!(summary.contains("GIS-WMS-DTM_0.5M "), "{summary}");
+                let doc = host.doc.lock().unwrap();
+                assert!(!doc.layers.contains("GIS-WMS-DTM 0-5M"));
+                assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "GIS-WMS-DTM_0.5M").count(), 1);
+                assert_eq!(*host.groups.lock().unwrap(), group);
+            }
+        });
     }
 
     #[test]
@@ -521,9 +649,11 @@ mod import_layer_tests {
             parts: 3,
             missing: vec![2],
         };
-        let PreparedDataset::Map { images, summary, .. } = prepared_wms(&Site::default(), &server, &layer, result, true) else {
+        let PreparedDataset::Map { images, summary, group, .. } = prepared_wms(&Site::default(), &server, &layer, result, true) else {
             panic!("an aerial import must prepare a map");
         };
+        // A map's group names its kind: never the group of a fixed source (#143).
+        assert_eq!(group, format!("WMS-{}", server.name));
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].px, [2000, 1500]);
         assert!(summary.contains("0.080 m/px."));
@@ -547,7 +677,7 @@ mod import_layer_tests {
         crate::settings::with_test_file(|| {
             assert!(crate::settings::lock_imported_layers());
             let drawing = Arc::new(Drawing(Mutex::new(CadDocument::new())));
-            let target = Target { sender: drawing.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let target = Target { sender: drawing.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None };
             bridge::with_command_context(target, None, None, || {
                 let site = Site::default();
                 geo_origin(&site).unwrap();
@@ -591,7 +721,7 @@ mod import_layer_tests {
                 drawing: Drawing(Mutex::new(CadDocument::new())),
                 boundaries: Mutex::new(Vec::new()),
             });
-            let target = Target { sender: drawing.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let target = Target { sender: drawing.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None };
             bridge::with_command_context(target, None, None, || {
                 bridge::with_import_undo("Combined import", || {
                     assert_eq!(import_point("GIS-FIRST")?, 1);
@@ -611,7 +741,7 @@ mod import_layer_tests {
     fn vector_import_locks_layer_and_can_append_to_it() {
         crate::settings::with_test_file(|| {
             let drawing = Arc::new(Drawing(Mutex::new(CadDocument::new())));
-            let target = Target { sender: drawing.clone(), tab_id: 136, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let target = Target { sender: drawing.clone(), tab_id: 136, unit_factor: 1.0, doc_path: None };
             bridge::with_command_context(target, None, None, || {
                 for expected in 1..=2 {
                     assert_eq!(import_point("GIS-TEST").unwrap(), 1);
@@ -637,7 +767,7 @@ mod import_layer_tests {
             let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(settings::path()).unwrap()).unwrap();
             assert_eq!(settings["language"], "nl");
             let drawing = Arc::new(Drawing(Mutex::new(CadDocument::new())));
-            let target = Target { sender: drawing.clone(), tab_id: 137, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let target = Target { sender: drawing.clone(), tab_id: 137, unit_factor: 1.0, doc_path: None };
             bridge::with_command_context(target, None, None, || {
                 assert_eq!(import_point("GIS-OPEN").unwrap(), 1);
                 assert!(!drawing.0.lock().unwrap().layers.get("GIS-OPEN").unwrap().is_locked());
@@ -658,7 +788,7 @@ mod import_layer_tests {
             layer.flags.locked = true;
             doc.layers.add(layer).unwrap();
             let drawing = Arc::new(Drawing(Mutex::new(doc)));
-            let target = Target { sender: drawing.clone(), tab_id: 138, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let target = Target { sender: drawing.clone(), tab_id: 138, unit_factor: 1.0, doc_path: None };
             bridge::with_command_context(target, None, None, || {
                 assert!(import_point("GIS-REFUSED").is_err());
                 let doc = drawing.0.lock().unwrap();
@@ -672,7 +802,7 @@ mod import_layer_tests {
     fn lock_changes_keep_distinct_cad_layer_names() {
         crate::settings::with_test_file(|| {
             let drawing = Arc::new(Drawing(Mutex::new(CadDocument::new())));
-            let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None };
             bridge::with_command_context(target, None, None, || {
                 bridge::ensure_layer("STRASSE", Color::from_index(7));
                 assert_eq!(import_point("Straße").unwrap(), 1);
@@ -739,7 +869,7 @@ mod tests {
         let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false };
         let style = VectorStyle { aci: 30, label_field: None, text_m: 1.0, clip: true };
         let drawing = Arc::new(Drawing::default());
-        let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None };
 
         bridge::with_command_context(target, None, None, || wfs_place(&site, &ft, &result, &style)).unwrap();
 
@@ -786,7 +916,7 @@ mod tests {
         let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false };
         let style = VectorStyle { aci: 2, label_field: Some("name".into()), text_m: 1.0, clip: true };
         let drawing = Arc::new(Drawing::default());
-        let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None };
 
         bridge::with_command_context(target, None, None, || wfs_place(&site, &ft, &result, &style)).unwrap();
 

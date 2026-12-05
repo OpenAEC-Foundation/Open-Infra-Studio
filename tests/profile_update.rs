@@ -69,6 +69,7 @@ impl PluginRequestSender for Drawing {
                 *self.grouped.lock().unwrap() = false;
                 PluginResponse::Ok
             }
+            PluginRequest::RunCommand { .. } => PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
             PluginRequest::PushUndo { .. } => {
                 if !*self.grouped.lock().unwrap() {
                     self.undo.lock().unwrap().push(state.clone());
@@ -194,7 +195,6 @@ fn update(drawing: &Arc<Drawing>, tab_id: u64, every: f64) -> Result<String, Str
         tab_id,
         unit_factor: 1.0,
         doc_path: None,
-        writes: Default::default(),
     };
     bridge::with_command_context(target, None, None, || {
         graaf::update(

@@ -107,6 +107,17 @@ The ribbon tab **"Open Infra — GIS"** puts the worldwide tools first. Everythi
 | Output | **Drawing sheet** (Tekenblad) · Servers | Drawing sheet around the import area: frame, title block, legend of the layers used, north arrow, scale bar and coordinate crosses. Manage presets and your own WMS/WFS/XYZ servers. |
 | Library | **Infrastructure** · Vehicles · Catalogue · Swept path | 94 parametric infrastructure items on NLCS layers, checked connectors and regeneration of connected objects; design vehicles and swept paths. |
 
+### Layer groups per import
+
+Each import puts its layers in a layer group of its source in Open CAD Studio's Layer Manager, for overview: right-click the group in the tree to turn all its layers on or off, freeze or thaw them, or lock or unlock them in one go, or click it to list only its layers. A group is not a way to remove an import: a layer can hold other work too (drawn by hand, a design such as a corridor, another source), and a layer two sources draw on is in both their groups, so deleting a group's layers would take that work with them.
+
+- **Name:** the source, as the layers are named after it: `BGT` (also *BGT update*, its retired objects and BGT in 3D), `Kadaster`, `KLIC`, `GWSW`, `BRO`, `AHN`, `Tekenblad`. A source named by its data has its kind in front: a WMS map's title (`WMS-Luchtfoto_2025`), an XYZ map (`XYZ-…`), a WFS feature type (`WFS-pand`), a file's name with its extension (`Bestand-wegen.csv`, so `wegen.csv` and `wegen.gpkg` have a group each). Open CAD Studio compares group names without regard to case, so a file `bgt.csv` gets `Bestand-bgt.csv` and never joins the BGT group. A terrain made from AHN or a point cloud joins that source's group. Importing the same source again, also at another project location, fills the same group, because it draws on the same layers.
+- **Only its own groups:** Open Infra records in the drawing which groups it made, and only ever adds to those. When the drawing already has a group of that name that someone made, or the name is longer than 60 characters, the import's group ends in a short code of the source (`BGT-1A2B3C`).
+- **Undo:** an import and its layer groups are one step: one Ctrl+Z takes back both (Open CAD Studio v2026.48 or later). Only when the import finished while another drawing was active or a command ran does its group follow later, as a step of its own.
+- **No spaces:** Open CAD Studio reads group and layer names on its command line word by word. Spaces become `_`, also in the layer names Open Infra makes (`GIS-WMS-LUCHTFOTO_2025`). When a drawing from before layer groups has only the old layer with spaces (`GIS-WMS-LUCHTFOTO 2025`), the import draws on it as before and renames nothing; that layer stays out of the group and the command line says so. A layer name you type for a file import is drawn on exactly as typed; with a space it stays out of the group, and the dialog says so next to the field. Without a space, the layers per value it makes (*One layer per value of*) have no spaces either (`ADRESSEN-HOOFD_STRAAT`) and are in the group too; a value's old layer with spaces from before layer groups (`ADRESSEN-OUDE WEG`) is drawn on as it is and stays out.
+- **Busy:** if another drawing is active or a command is running when the import finishes, the command line says so and the group follows as soon as the drawing is active and free again. If the import is undone before then, the group lapses.
+- **Not locked:** the drawing sheet and a terrain from an outside source go into their group without being locked, also with *Lock imported layers* on.
+
 ### Infrastructure library and drawing skills
 
 The infrastructure library covers paving, kerbs, sewers and fittings, drainage, utilities, lighting, green spaces, street furniture, signs, annotations and configurable sections. Connections check system, diameter, direction and socket occupancy. Kerbs can follow a surface edge; dependent objects are regenerated when parameters change. The geometry is custom and schematic, classified using NLCS 5.0.2.
@@ -259,9 +270,7 @@ CIV_DESIGN_PROFILE AS=<handle> PVI=0:1.5;400:3.0;800:2.0 BOOG=120
 CIV_CORRIDOR AS=<handle> SJABLOON=weg RIJSTROOK=3.5 TALUD=3 DWARSPROFIELEN=ja ID=c1
 ```
 
-An agent connected to Open CAD Studio's own MCP server (`OpenCADStudio --mcp`) reaches these commands through three tools in each plugin: `commands`, `run` and `status`. Read [AI tools of the plugins](docs/ai-tools.md).
-
-The separate [MCP server](mcp/README.md) (`mcp/open_infra_mcp.py`, Python standard library only) offers one tool per command, from `oi_site` to `civ_corridor`, `civ_bag3d` and `oi_capture`. It finds every Open CAD Studio window by itself. The OpenAEC SuperCloud still uses it for its HTTP transport and work-folder guard.
+The [MCP server](mcp/README.md) (`mcp/open_infra_mcp.py`, Python standard library only) offers about 30 tools on top of this, from `oi_site` to `civ_corridor`, `civ_bag3d` and `oi_capture`. It finds every Open CAD Studio window by itself.
 
 ## The workbench window
 

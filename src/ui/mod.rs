@@ -406,7 +406,6 @@ mod widget_scope_tests {
             tab_id,
             unit_factor: 1.0,
             doc_path: None,
-            writes: Default::default(),
         };
         let mut widgets = None;
         ctx.run_ui(input, |ui| {

@@ -70,7 +70,7 @@ fn live_units_take_precedence_over_the_tab_cache() {
             Ok(A::XRecordUpdateResult(Ok(Handle::from(1u64))))
         }
     }
-    let target = bridge::Target { sender: Arc::new(UnitsWriter), tab_id: 120025, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let target = bridge::Target { sender: Arc::new(UnitsWriter), tab_id: 120025, unit_factor: 1.0, doc_path: None };
     bridge::with_command_context(target, None, None, || {
         let mut host = IdleHost { insunits: Some(4), ..Default::default() };
         assert_eq!(bridge::units(&mut host, 120025, false), 1000.0);
@@ -119,15 +119,15 @@ fn geodata_adoption_keeps_the_first_commands_reply_id() {
         }
     }
     let (done, finished) = mpsc::channel();
-    let target = bridge::Target { sender: Arc::new(NoGeodata(done)), tab_id: 120003, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let target = bridge::Target { sender: Arc::new(NoGeodata(done)), tab_id: 120003, unit_factor: 1.0, doc_path: None };
     bridge::with_command_context(target, None, None, || {
         // This is dispatch's ordering before the first GIS_SITE worker starts.
-        bridge::expect_reply(Some(crate::civiel::api::Reply::Script("eerste".into())));
+        bridge::expect_reply(Some("eerste".into()));
         adopt_geodata(&mut IdleHost::default());
         finished.recv_timeout(Duration::from_secs(5)).unwrap();
     });
     let reply = bridge::take_reply_id();
-    assert_eq!(reply, Some(crate::civiel::api::Reply::Script("eerste".into())), "alleen de gevraagde opdracht mag haar antwoord-ID innemen");
+    assert_eq!(reply.as_deref(), Some("eerste"), "alleen de gevraagde opdracht mag haar antwoord-ID innemen");
 }
 
 #[test]
@@ -148,6 +148,7 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
                 }
                 Q::PushInfo(_) => { self.done.send(()).unwrap(); A::Ok }
                 Q::BeginUndoGroup { .. } | Q::EndUndoGroup => A::Ok,
+                Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
                 Q::SetGeoLocation { .. } => A::GeoLocationSet(Ok(Handle::from(2u64))),
                 Q::RemoveGeoLocation => A::GeoLocationRemoved(Ok(false)),
                 Q::GetSystemVariable { name } if name == "INSUNITS" => A::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Number(6.0))),
@@ -158,7 +159,7 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
     let (done, finished) = mpsc::channel();
     let first = Arc::new(std::sync::Mutex::new(Vec::new()));
     let second = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let drawing = |tab_id, sites| bridge::Target { sender: Arc::new(Writer { sites, done: done.clone() }), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let drawing = |tab_id, sites| bridge::Target { sender: Arc::new(Writer { sites, done: done.clone() }), tab_id, unit_factor: 1.0, doc_path: None };
     let mut site = Site::default();
     site.label = "Project A".into();
     let mut host = IdleHost::default();

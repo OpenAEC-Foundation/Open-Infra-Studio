@@ -154,7 +154,20 @@ impl FilesPage {
             });
             ui.end_row();
             ui.label(RichText::new(tr("Laag", "Layer")).weak());
-            ui.add(egui::TextEdit::singleline(&mut opt.layer).desired_width(260.0));
+            // Drawn on as typed; a layer group cannot name a layer with a
+            // space, so such a layer stays out of this file's group (#143).
+            ui.horizontal(|ui| {
+                if ui.add(egui::TextEdit::singleline(&mut opt.layer).desired_width(260.0)).changed() {
+                    opt.typed_layer = true;
+                }
+                if opt.layer.trim().contains(char::is_whitespace) {
+                    ui.label(RichText::new(tr("buiten de laaggroep", "outside the layer group")).small().color(Color32::GRAY))
+                        .on_hover_text(tr(
+                            "Een laag met een spatie in de naam kan niet in de laaggroep van dit bestand. Laat de spatie weg (bijvoorbeeld Ontwerp_wegen) om de laag in de groep te krijgen.",
+                            "A layer with a space in its name cannot be in this file's layer group. Leave out the space (for instance Ontwerp_wegen) to have the layer in the group.",
+                        ));
+                }
+            });
             ui.end_row();
             let fields = data.fields();
             let field_combo = |ui: &mut egui::Ui, id: &str, value: &mut Option<String>| {
@@ -340,7 +353,7 @@ mod tests {
         // With the system given, and without: then the project's (RD) applies.
         for crs in [Some("EPSG:28992"), None] {
             let drawing = std::sync::Arc::new(import_drawing::Drawing::default());
-            let target = bridge::Target { sender: drawing.clone(), tab_id: 74119, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 74119, unit_factor: 1.0, doc_path: None };
             let site = crate::gis::site::Site::default();
             let result = bridge::with_command_context(target, Some(site.clone()), None, || bestand::import_path(&site, &path, crs, &|_| {}));
             let message = result.unwrap_or_else(|e| panic!("{crs:?}: {e}"));
@@ -381,7 +394,7 @@ mod tests {
         for (name, srs) in [("imro-wrong", " srsName=\"EPSG:4326\""), ("imro-none", "")] {
             let path = temp_gml(&imro_circle(srs), name);
             let drawing = std::sync::Arc::new(import_drawing::Drawing::default());
-            let target = bridge::Target { sender: drawing.clone(), tab_id: 74120, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 74120, unit_factor: 1.0, doc_path: None };
             let site = crate::gis::site::Site::default();
             let result = bridge::with_command_context(target, Some(site.clone()), None, || bestand::import_path(&site, &path, Some("EPSG:28992"), &|_| {}));
             std::fs::remove_file(&path).unwrap();
@@ -474,7 +487,7 @@ mod tests {
         let reason = if dutch { "geen tekenbare geometrie" } else { "no drawable geometry" };
         let warnings = if partial { format!("zone: {reason}\nmaten: {reason}") } else { format!("zone: {reason}") };
         let drawing = std::sync::Arc::new(import_drawing::Drawing::default());
-        let target = bridge::Target { sender: drawing.clone(), tab_id: 74118, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 74118, unit_factor: 1.0, doc_path: None };
         let site = crate::gis::site::Site::default();
         if case.starts_with("page-") {
             let page = bridge::with_command_context(target, Some(site), None, || load_page(text, "gml"));

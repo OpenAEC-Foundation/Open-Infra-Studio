@@ -267,17 +267,18 @@ pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Resul
             let crs = crs.unwrap_or_else(|| site.crs.clone());
             let (img, bbox) = to_site(site, img, bbox, &crs)?;
             let file = dir.join(format!("{name}.png"));
-            let file = super::raster::save(&img, &file, false)?;
+            img.save(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let placed = PlacedImage { path: file.clone(), bbox, px: [img.width(), img.height()] };
-            let layer = emit::layer_name("GIS", &name);
+            let group = bridge::file_source(path);
+            let layer = bridge::gis_layer("GIS", &name);
             let label = format!("Raster {name}");
             let n = bridge::with_import_undo(&label, || {
                 bridge::ensure_layer(&layer, ocs_plugin_api::host::codec::Color::ByLayer);
-                Ok(bridge::add_imported_entities(&label, emit::images(site, &[placed], &layer, f, 0))?.len())
+                Ok(bridge::add_imported_entities(&label, &group, emit::images(site, &[placed], &layer, f, 0))?.len())
             })?;
             Ok(format!("{name}: {}×{} px geplaatst ({crs}) — {n} element op {layer}.", img.width(), img.height()))
         }
-        Raster::Heights { grid, crs } => heights(site, &grid, &crs.unwrap_or_else(|| site.crs.clone()), &name, &dir, f, progress),
+        Raster::Heights { grid, crs } => heights(site, &grid, &crs.unwrap_or_else(|| site.crs.clone()), &name, &bridge::file_source(path), &dir, f, progress),
     }
 }
 
@@ -293,15 +294,15 @@ fn to_site(site: &Site, img: RgbaImage, bbox: [f64; 4], crs: &str) -> Result<(Rg
 }
 
 /// A height model: a shaded relief under contour lines.
-fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, dir: &Path, f: f64, progress: &dyn Fn(String)) -> Result<String, String> {
+fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &Path, f: f64, progress: &dyn Fn(String)) -> Result<String, String> {
     let (lo, hi) = grid.range().ok_or("het hoogtemodel heeft geen waarden")?;
     progress("Reliëf en hoogtelijnen…".into());
     let shade = hillshade(grid);
     let bbox = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
     let (shade, sbbox) = to_site(site, shade, bbox, crs)?;
     let file = dir.join(format!("{name}_relief.png"));
-    let file = super::raster::save(&shade, &file, false)?;
-    let relief_layer = emit::layer_name("GIS", &format!("{name} relief"));
+    shade.save(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let relief_layer = bridge::gis_layer("GIS", &format!("{name} relief"));
     let mut ents = emit::images(site, &[PlacedImage { path: file, bbox: sbbox, px: [shade.width(), shade.height()] }], &relief_layer, f, 0);
     // Contours: about twenty levels over the range.
     let interval = crate::civiel::nice_step(((hi - lo) / 20.0).max(0.01));
@@ -331,7 +332,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, dir: &Path, f: f64, 
     let n = bridge::with_import_undo(&label, || {
         bridge::ensure_layer(&relief_layer, ocs_plugin_api::host::codec::Color::ByLayer);
         bridge::ensure_nlcs_layer(&spec);
-        Ok(bridge::add_imported_entities(&label, ents)?.len())
+        Ok(bridge::add_imported_entities(&label, &group, ents)?.len())
     })?;
     Ok(format!(
         "{name}: hoogtemodel {}×{} cellen van {} m, {} tot {} m — reliëf en {count} hoogtelijnen om de {} m ({n} elementen).",
@@ -422,7 +423,7 @@ fn point_cloud(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<St
     crate::civiel::api::note("crs", crs.clone());
     crate::civiel::api::note("rcs", file.to_string_lossy().into_owned());
     let p = file.to_string_lossy().into_owned();
-    bridge::attach_imported_cloud(&p, &emit::layer_name("GIS", stem))?;
+    bridge::attach_imported_cloud(&p, &bridge::gis_layer("GIS", stem), &bridge::file_source(path))?;
     let thinned = if stride > 1 { crate::civiel::puntenwolk::trf!(", elke {}e", ", every {}th", stride) } else { String::new() };
     Ok(crate::civiel::puntenwolk::trf!(
         "{}: {} van {} punten ({} uit {}{}) gekoppeld als {}.",

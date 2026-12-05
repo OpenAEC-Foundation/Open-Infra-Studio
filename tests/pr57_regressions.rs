@@ -159,6 +159,7 @@ impl PluginRequestSender for Drawing {
             | PluginRequest::EndUndoGroup
             | PluginRequest::SetDirty
             | PluginRequest::BumpGeometry => PluginResponse::Ok,
+            PluginRequest::RunCommand { .. } => PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
             other => {
                 return Err(PluginRequestError(format!(
                     "onverwacht hostverzoek: {other:?}"
@@ -190,7 +191,6 @@ fn pr57_line_detail_keeps_its_geometry_and_openable_pdf() {
         tab_id: 57001,
         unit_factor: 1.0,
         doc_path: None,
-        writes: Default::default(),
     };
     bridge::with_command_context(target, None, None, || {
         basisdata::klic_place(&Site::default(), &lev, &KlicOptions::default())

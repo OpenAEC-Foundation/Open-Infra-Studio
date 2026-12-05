@@ -449,27 +449,38 @@ pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Resul
     if file.format != "IMRO" {
         return Err("Het bestand bevat geen IMRO-plangegevens".into());
     }
-    place(
+    place_with_text(
         site,
         &Data::from_file_data(&file)?,
         &path.display().to_string(),
+        &bridge::file_source(path),
+        1.,
         progress,
     )
 }
 
+/// The layer group of plans from the planning service. A local plan file is
+/// its own source, by its name with the extension (`Bestand-plan.gml`), like
+/// any other local file (#143).
+const SERVICE_GROUP: &str = "Ruimtelijke plannen";
+
+/// Place plans from the planning service, in its layer group.
 pub fn place(
     site: &Site,
     data: &Data,
     source: &str,
     progress: &dyn Fn(String),
 ) -> Result<String, String> {
-    place_with_text(site, data, source, 1., progress)
+    place_with_text(site, data, source, SERVICE_GROUP, 1., progress)
 }
 
+/// Place plans in layer group `group`: `SERVICE_GROUP` for the planning
+/// service, `bridge::file_source` for a local file.
 pub(crate) fn place_with_text(
     site: &Site,
     data: &Data,
     source: &str,
+    group: &str,
     text_m: f64,
     progress: &dyn Fn(String),
 ) -> Result<String, String> {
@@ -479,7 +490,7 @@ pub(crate) fn place_with_text(
     if rendered.entities.is_empty() {
         return Err("Geen tekenbare IMRO-objecten gevonden".into());
     }
-    let count = bridge::with_import_undo("IMRO-plangegevens", || write_plan(&target, &rendered.layers, rendered.entities))?;
+    let count = bridge::with_import_undo("IMRO-plangegevens", || write_plan(&target, &rendered.layers, rendered.entities, group))?;
     bridge::note_source(source);
     bridge::zoom_extents();
     for warning in &data.warnings {
@@ -494,7 +505,7 @@ pub(crate) fn place_with_text(
     ))
 }
 
-fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entities: Vec<EntityType>) -> Result<usize, String> {
+fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entities: Vec<EntityType>, group: &str) -> Result<usize, String> {
     if entities
         .iter()
         .any(|e| e.common().linetype == DASH)
@@ -526,5 +537,5 @@ fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entit
             },
         );
     }
-    Ok(bridge::add_imported_entities("IMRO-plangegevens", entities)?.len())
+    Ok(bridge::add_imported_entities("IMRO-plangegevens", group, entities)?.len())
 }

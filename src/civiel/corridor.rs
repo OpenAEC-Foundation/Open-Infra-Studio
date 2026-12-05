@@ -1527,8 +1527,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     }
     let file = name.replace(' ', "_").to_lowercase();
     let csv_path = crate::bridge::beside_drawing(&format!("corridor_{file}.csv"));
-    // The name it got: mass haul and the answer read it.
-    let csv_path = crate::output::write(&csv_path, csv);
+    let _ = std::fs::write(&csv_path, csv);
     // The material list.
     let layer_name = |id: NlcsId| nlcs_layer(&ctx, id, Element::G).map(|s| s.name).unwrap_or_default();
     let mut mcsv = String::from(crate::lang::tr("Soort;Materiaal;NLCS-laag;Hoeveelheid;Eenheid\n", "Kind;Material;NLCS layer;Quantity;Unit\n"));
@@ -1551,9 +1550,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     }
     let mcsv_path = crate::bridge::beside_drawing(&format!("corridor_{file}_materialen.csv"));
     if !qty.layers.is_empty() || !qty.kerbs.is_empty() {
-        if let Ok(mcsv_path) = crate::output::write(&mcsv_path, mcsv) {
-            super::api::note("materialen_csv", mcsv_path.to_string_lossy().into_owned());
-        }
+        let _ = std::fs::write(&mcsv_path, mcsv);
+        super::api::note("materialen_csv", mcsv_path.to_string_lossy().into_owned());
     }
     super::api::note("corridor", format!("Corridor {name}"));
     super::api::note("sjabloon", asm.name.clone());
@@ -1574,9 +1572,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     super::api::note("materialen", materials);
     super::api::note("banden", kerbs);
     super::api::note("oppervlakken", surfaces);
-    if let Ok(csv_path) = &csv_path {
-        super::api::note("csv", csv_path.to_string_lossy().into_owned());
-    }
+    super::api::note("csv", csv_path.to_string_lossy().into_owned());
     super::api::note("eerste_handle", handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default());
     super::api::note(
         "profielen",
@@ -1620,10 +1616,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         lines_n,
         views_t,
         handles.len() + body_count + view_count,
-        match &csv_path {
-            Ok(p) => p.display().to_string(),
-            Err(e) => trf!("niet geschreven ({})", "not written ({})", e),
-        }
+        csv_path.display()
     ))
 }
 

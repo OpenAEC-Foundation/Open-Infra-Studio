@@ -105,7 +105,7 @@ fn parking_and_swept_path_keep_their_drawing_and_reply_on_explicit_selected_and_
         let mut b = Host { tab: a.tab + 1, path: root.join("b.dwg"), drawing: second.clone(), selected: false, interactive: None };
         bridge::attach(&mut a);
         let id = format!("{name}-{nonce}");
-        bridge::expect_reply(Some(open_infra::civiel::api::Reply::Script(id.clone())));
+        bridge::expect_reply(Some(id.clone()));
         if command.starts_with("GIS_PARKING") { library::parking::command(&mut a, command); }
         else { library::place::swept_command(&mut a, command); }
         if *clicked {

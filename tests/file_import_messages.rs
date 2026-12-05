@@ -11,7 +11,7 @@ use import_drawing::Drawing;
 fn place(data: &files::FileData, tab: u64) -> (Result<String, String>, Arc<Drawing>) {
     let site = Site { crs: "EPSG:2056".into(), origin_e: 2600000.0, origin_n: 1200000.0, ..Site::default() };
     let drawing = Arc::new(Drawing::default());
-    let target = bridge::Target { sender: drawing.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let target = bridge::Target { sender: drawing.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
     let options = bestand::FileOptions::for_file(Path::new("partial.gml"), data, &site);
     let result = bridge::with_command_context(target, Some(site.clone()), None, || {
         bestand::place(&site, data, &options, "partial.gml", &|_| {})

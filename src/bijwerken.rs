@@ -162,11 +162,16 @@ fn update_drawing(
                 })
                 .collect();
             let label = tr("BGT bijwerken: vervallen objecten", "BGT update: removed objects");
-            bridge::with_import_layers(label, |layers| {
+            // The retired objects stay BGT's: their layer joins group BGT
+            // (#143).
+            bridge::with_import_layers(label, Some("BGT"), |layers| {
                 layers.unlock(vanished.iter().map(|h| entities[h].common().layer.clone())
                     .chain(std::iter::once(vanished_layer().to_owned())))?;
+                let proof = moved.first().map(|e| e.common().handle);
                 if bridge::update_entities(label, moved)? > 0 {
-                    layers.mark_written(vanished_layer());
+                    if let Some(handle) = proof {
+                        layers.moved(vanished_layer(), handle);
+                    }
                 }
                 Ok(())
             })?;
@@ -227,7 +232,7 @@ mod tests {
                 data.push((collection.into(), vec![Feature { lines: vec![(moved.to_vec(), false)], props, ..Feature::default() }]));
             }
             let drawing = Arc::new(Drawing::new(doc.clone(), reject_batch));
-            let target = bridge::Target { sender: drawing.clone(), tab_id: 13620 + u64::from(reject_batch), unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 13620 + u64::from(reject_batch), unit_factor: 1.0, doc_path: None };
             let result = bridge::with_command_context(target, None, None, || {
                 update_drawing(&site, &opt, 1.0, &doc, |_| Ok(data), &|_| {})
             });
@@ -238,6 +243,31 @@ mod tests {
             assert_eq!(doc.get_entity(originals[0]).is_some(), reject_batch);
             assert_eq!(result.is_err(), reject_batch, "{result:?}");
         }
+    }
+
+    /// An object the BGT no longer has moves to the layer of retired
+    /// objects, which joins group BGT: turning the group off hides it too
+    /// (review round 2 of #149, remark 2).
+    #[test]
+    fn retired_objects_stay_in_layer_group_bgt() {
+        crate::settings::with_test_file(|| {
+            let site = Site::default();
+            let opt = NlcsOptions { clip: false, ..NlcsOptions::default() };
+            let layer = nlcs::layer(nlcs::object(nlcs::bgt_default("wegdeel").unwrap()).unwrap(), opt.status, &opt.discipline, nlcs::Element::G).name;
+            let mut doc = CadDocument::new();
+            doc.layers.add(ocs_plugin_api::host::codec::tables::Layer::new(&layer)).unwrap();
+            let record = bridge::object_data([("bron", "BGT".into()), ("objecttype", "wegdeel".into()), ("lokaal_id", "gone".into())]);
+            let coords = vec![[site.origin_e, site.origin_n], [site.origin_e + 20.0, site.origin_n]];
+            let original = doc.add_entity(emit::polylines(&[(coords, false)], &layer, 1.0, Some(&record)).pop().unwrap()).unwrap();
+            let drawing = Arc::new(Drawing::new(doc.clone(), false));
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 143_201, unit_factor: 1.0, doc_path: None };
+            bridge::with_command_context(target, None, None, || {
+                update_drawing(&site, &opt, 1.0, &doc, |_| Ok(vec![("wegdeel".into(), Vec::new())]), &|_| {})
+            })
+            .unwrap();
+            assert_eq!(drawing.doc.lock().unwrap().get_entity(original).unwrap().common().layer, vanished_layer());
+            assert_eq!(drawing.groups.lock().unwrap().clone(), [("BGT".to_string(), vec![vanished_layer().to_string()])]);
+        });
     }
 
     #[test]

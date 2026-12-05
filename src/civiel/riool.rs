@@ -1120,7 +1120,7 @@ impl Uit {
     fn write(self, label: &str, originals: Option<&[(Handle, String)]>) -> Result<Written, String> {
         let tags = self.tags_in_order();
         let handles = match originals {
-            Some(originals) => self.out.write_to(label, super::LayerWrite::Append(originals))?,
+            Some(originals) => self.out.write_to(label, super::LayerWrite::Append(None, originals))?,
             None => self.out.write_handles(label)?,
         };
         let pairs = tags.into_iter().zip(handles.iter().copied()).collect();
@@ -1916,7 +1916,7 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         let mut entities = plan.out.into_entities();
         let plan_len = entities.len();
         entities.extend(profile.into_entities());
-        let mut handles = bridge::append_entities(&t!("{} bijwerken", "Update {}", g.net.naam), entities, &originals)?;
+        let mut handles = bridge::append_entities(&t!("{} bijwerken", "Update {}", g.net.naam), None, entities, &originals)?;
         let profile_handles = handles.split_off(plan_len);
         let pairs: Vec<_> = tags.into_iter().zip(handles.iter().copied()).collect();
         let (handles, puts, pipes) = index_net(&g, handles, pairs);
@@ -2206,7 +2206,7 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
     let mut out = Out::default();
     let (at, len, _) = draw_profile(&ctx, &g.net, &path, &mut ground, opt, at, &mut out)?;
     let originals = original_layers(&doc, old)?;
-    let hs = out.write_to(&t!("Lengteprofiel {}", "Length profile {}", g.net.naam), super::LayerWrite::Append(&originals))?;
+    let hs = out.write_to(&t!("Lengteprofiel {}", "Length profile {}", g.net.naam), super::LayerWrite::Append(None, &originals))?;
     bridge::index_add("rioolprofiel", &g.net.naam, &hs, true);
     ground.note_source();
     let names: Vec<String> = std::iter::once(g.net.putten[g.net.leidingen[path[0]].van].naam.clone()).chain(path.iter().map(|i| g.net.putten[g.net.leidingen[*i].naar].naam.clone())).collect();
@@ -2564,7 +2564,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     }
     let slug = checked.join("_").replace(' ', "_").to_lowercase();
     let csv_path = bridge::beside_drawing(&format!("riooltoets_{slug}.csv"));
-    let csv_path = crate::output::write(&csv_path, csv).unwrap_or(csv_path);
+    let _ = std::fs::write(&csv_path, csv);
     let errors = findings.iter().filter(|(_, b)| b.ernst == "fout").count();
     let warnings = findings.len() - errors;
     let mut by_kind: Vec<(&str, usize)> = Vec::new();
@@ -2767,7 +2767,7 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat
             let name = path.file_name().and_then(|n| n.to_str()).map(|n| n.trim_end_matches(".ttl").trim_end_matches(".orox").to_string()).unwrap_or(slug);
             let o = orox_of(&nets, &name, &*rd)?;
             let text = gwsw::write_orox(&o);
-            let path = crate::output::write(&path, &text)?;
+            std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
             api::note("bestand", path.to_string_lossy().into_owned());
             api::note("gwsw_versie", gwsw::OROX_VERSIE);
             Ok(t!("GWSW-OroX (GWSW {}): {} putten, {} leidingen → {}", "GWSW-OroX (GWSW {}): {} manholes, {} pipes → {}", gwsw::OROX_VERSIE, n_put, n_pipe, path.display()))
@@ -2785,8 +2785,8 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat
             let stem = base.with_extension("");
             let (p_put, p_pipe) = (std::path::PathBuf::from(format!("{}_putten.csv", stem.display())), std::path::PathBuf::from(format!("{}_leidingen.csv", stem.display())));
             let (a, b) = csv_of(&nets, &*rd)?;
-            let p_put = crate::output::write(&p_put, a)?;
-            let p_pipe = crate::output::write(&p_pipe, b)?;
+            std::fs::write(&p_put, a).map_err(|e| format!("{}: {e}", p_put.display()))?;
+            std::fs::write(&p_pipe, b).map_err(|e| format!("{}: {e}", p_pipe.display()))?;
             api::note("bestanden", vec![p_put.to_string_lossy().into_owned(), p_pipe.to_string_lossy().into_owned()]);
             Ok(t!("CSV: {} putten → {}, {} leidingen → {}", "CSV: {} manholes → {}, {} pipes → {}", n_put, p_put.display(), n_pipe, p_pipe.display()))
         }
@@ -2955,7 +2955,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
     }
     let originals = original_layers(&doc, used.into_iter().chain(old_labels))?;
     let label = tr("GWSW overnemen", "Take over GWSW");
-    bridge::with_import_layers(label, |layers| layers.remove_originals(&originals))?;
+    bridge::with_import_layers(label, None, |layers| layers.remove_originals(&originals))?;
     let removed = originals.len();
     ground.note_source();
     api::note("elementen", handles_all.len());
@@ -2990,7 +2990,7 @@ mod tests {
 
         for reject_batch in [true, false] {
             let drawing = Arc::new(Drawing::new(CadDocument::new(), reject_batch));
-            let target = bridge::Target { sender: drawing.clone(), tab_id: 13630 + u64::from(reject_batch), unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 13630 + u64::from(reject_batch), unit_factor: 1.0, doc_path: None };
             bridge::with_command_context(target, None, None, || {
                 let ctx = Ctx::new(&super::super::CivielOptions::default()).unwrap();
                 let mut net = run(2, 20.0, 250.0, Materiaal::Pvc, |_| 0.0);
@@ -3045,7 +3045,7 @@ mod tests {
         let mut drawing = Drawing::new(CadDocument::new(), false);
         drawing.reject_profile = reject_profile;
         let drawing = Arc::new(drawing);
-        let target = bridge::Target { sender: drawing.clone(), tab_id: 13640 + u64::from(reject_profile), unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 13640 + u64::from(reject_profile), unit_factor: 1.0, doc_path: None };
         bridge::with_command_context(target, None, None, || {
             let mut opt = super::super::CivielOptions::default();
             opt.nlcs.status = nlcs::Status::B;

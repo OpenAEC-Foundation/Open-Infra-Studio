@@ -139,17 +139,13 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
     image::load_from_memory(bytes).map(|i| i.to_rgba8()).map_err(|e| format!("afbeelding onleesbaar: {e}"))
 }
 
-/// An image as PNG or JPEG, written through `output` (beside the drawing).
-/// The path the file got (see `output`).
-pub(crate) fn save(img: &RgbaImage, path: &Path, jpeg: bool) -> Result<PathBuf, String> {
-    let mut out = crate::output::create(path)?;
+fn save(img: &RgbaImage, path: &Path, jpeg: bool) -> Result<(), String> {
     if jpeg {
-        image::DynamicImage::ImageRgba8(img.clone()).to_rgb8().write_to(&mut out, ImageFormat::Jpeg)
+        image::DynamicImage::ImageRgba8(img.clone()).to_rgb8().save_with_format(path, ImageFormat::Jpeg)
     } else {
-        img.write_to(&mut out, ImageFormat::Png)
+        img.save_with_format(path, ImageFormat::Png)
     }
-    .map_err(|e| format!("{}: {e}", path.display()))?;
-    out.finish()
+    .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn slug(s: &str) -> String {
@@ -616,22 +612,20 @@ fn save_wms_mosaic(img: &RgbaImage, layer: &str, out_dir: &Path, jpeg: bool) -> 
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let ext = if jpeg { "jpg" } else { "png" };
     let path = out_dir.join(format!("{}_{stamp:x}.{ext}", slug(layer)));
-    let mut out = crate::output::create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = std::fs::File::create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut file = std::io::BufWriter::new(file);
     let result = if jpeg {
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90).encode_image(img)
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 90).encode_image(img)
     } else {
-        img.write_to(&mut out, ImageFormat::Png)
+        img.write_to(&mut file, ImageFormat::Png)
     };
+    let result = result.and_then(|()| std::io::Write::flush(&mut file).map_err(image::ImageError::IoError));
     if let Err(e) = result {
-        // Outside managed mode the new file has its name already.
-        if out.abandon() {
-            let _ = std::fs::remove_file(&path);
-        }
+        drop(file);
+        let _ = std::fs::remove_file(&path);
         return Err(format!("{}: {e}", path.display()));
     }
-    // Published (folder still in the work folder) before the drawing
-    // refers to it.
-    out.finish()
+    Ok(path)
 }
 
 const ORIGIN: f64 = std::f64::consts::PI * 6_378_137.0;
@@ -1515,7 +1509,8 @@ pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path
         // No finer than the level the tile limit allowed.
         let [w, h] = tile_image_size(site, opt.resolution, drawing_pitch(site, &crs, pixel)?);
         let img = warp(&canvas, &crs, src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
-        let path = save(&img, &out_dir.join(format!("{}_{}.png", slug(&server.id), stamp())), false)?;
+        let path = out_dir.join(format!("{}_{}.png", slug(&server.id), stamp()));
+        save(&img, &path, false)?;
         return Ok(vec![PlacedImage { path, bbox, px: [w, h] }]);
     }
     let mut plan = xyz_plan(site, server, opt.resolution)?;
@@ -1545,7 +1540,8 @@ pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path
     ];
     progress(format!("Herprojecteren naar {}…", site.crs));
     let img = warp(&canvas, "EPSG:3857", src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
-    let path = save(&img, &out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp())), false)?;
+    let path = out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp()));
+    save(&img, &path, false)?;
     Ok(vec![PlacedImage { path, bbox, px: [w, h] }])
 }
 

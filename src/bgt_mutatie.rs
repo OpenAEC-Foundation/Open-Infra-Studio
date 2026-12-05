@@ -1448,20 +1448,15 @@ pub fn export(bronhouder: &str, as_built: bool, only: Option<std::collections::H
     if !m.bronhouder_ok() {
         return Err(m.issues.first().map(|i| i.message.clone()).unwrap_or_default());
     }
-    let mut gml_path = crate::bridge::beside_drawing("bgt-mutatie.gml");
+    let gml_path = crate::bridge::beside_drawing("bgt-mutatie.gml");
     let md_path = crate::bridge::beside_drawing("bgt-mutatie.md");
-    if m.features.is_empty() {
-        // Nothing to deliver: the previous delivery goes, unless this command
-        // never replaces or removes a file (a job in managed mode).
-        if crate::output::replaces() {
-            let _ = std::fs::remove_file(&gml_path);
-        }
-    } else {
-        // The name it got: the report names it.
-        gml_path = crate::output::write(&gml_path, gml(&m, &opt.now))?;
-    }
     let gml_name = gml_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let md_path = crate::output::write(&md_path, markdown(&m, &crate::bridge::drawing_name(), &gml_name, &opt.now))?;
+    if m.features.is_empty() {
+        let _ = std::fs::remove_file(&gml_path);
+    } else {
+        std::fs::write(&gml_path, gml(&m, &opt.now)).map_err(|e| format!("{}: {e}", gml_path.display()))?;
+    }
+    std::fs::write(&md_path, markdown(&m, &crate::bridge::drawing_name(), &gml_name, &opt.now)).map_err(|e| format!("{}: {e}", md_path.display()))?;
     crate::civiel::api::note("bronhouder", m.bronhouder.clone());
     crate::civiel::api::note("nieuw", m.count(Kind::Nieuw));
     crate::civiel::api::note("gewijzigd", m.count(Kind::Gewijzigd));
@@ -1495,12 +1490,7 @@ pub fn markdown(m: &Mutation, drawing: &str, gml_name: &str, now: &(String, Stri
     let mut s = String::new();
     let _ = writeln!(s, "# BGT-mutatie — {drawing}\n");
     let _ = writeln!(s, "{} · bronhouder {} · {}\n", now.1.replace('T', " "), if m.bronhouder.is_empty() { "onbekend" } else { &m.bronhouder }, summary(m));
-    if m.features.is_empty() {
-        // No file of this run: a GML of the name may be an earlier delivery.
-        let _ = writeln!(s, "Geen GML: er is niets om te leveren.\n");
-    } else {
-        let _ = writeln!(s, "Bestand: `{gml_name}` (IMGeo-GML 2.1.1). Het BGT-pakket van de bronhouder leest dit in; aanleveren aan de LV-BGT gaat als StUF-Geo IMGeo via BRAVO.\n");
-    }
+    let _ = writeln!(s, "Bestand: `{gml_name}` (IMGeo-GML 2.1.1). Het BGT-pakket van de bronhouder leest dit in; aanleveren aan de LV-BGT gaat als StUF-Geo IMGeo via BRAVO.\n");
     let plan = m.features.iter().filter(|f| f.plan).count();
     if plan > 0 {
         let _ = writeln!(s, "{plan} object(en) uit lagen met status N zijn **plantopografie** (plus-status `plan`): toekomstige topografie hoort niet in de BGT zelf. Is het werk zo aangelegd, maak de mutatie dan opnieuw als gerealiseerd.\n");

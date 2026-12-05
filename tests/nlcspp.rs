@@ -145,6 +145,7 @@ impl ocs_plugin_api::host::PluginRequestSender for Drawing {
                 A::XRecordCreateResult(Ok(Handle::from(1002u64)))
             }
             Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
+            Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
             Q::ModifyLayer(config) if config.locked == Some(true) => A::Bool(true),
             Q::WriteRecord { .. } => A::Bool(true),
             other => return Err(ocs_plugin_api::host::PluginRequestError(format!("unexpected host request: {other:?}"))),
@@ -193,7 +194,7 @@ fn import_then_export_keeps_relations_and_their_references() {
     let dir = std::env::temp_dir().join(format!("oi-nlcspp-refs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let drawing = std::sync::Arc::new(Drawing::default());
-    let target = || bridge::Target { sender: drawing.clone(), tab_id: 61002, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let target = || bridge::Target { sender: drawing.clone(), tab_id: 61002, unit_factor: 1.0, doc_path: None };
     let site = Site::default();
     for (tag, dx) in [("a", 0.0), ("b", 100.0)] {
         let file = dir.join(format!("gekoppeld-{tag}.xml"));

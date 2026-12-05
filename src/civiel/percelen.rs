@@ -601,8 +601,7 @@ pub struct Request {
     /// Prefix of the parcel numbers ("P" gives P1, P2, …) and the first number.
     pub prefix: String,
     pub first: usize,
-    /// Where the command answers.
-    pub reply: Option<super::api::Reply>,
+    pub id: Option<String>,
 }
 
 /// `CIV_PARCELS`: split the plot into parcels and draw them.
@@ -727,24 +726,14 @@ pub fn parcels(opt: &super::CivielOptions, req: Request) -> Result<String, Strin
     // The boundaries come first (their layer was used first).
     let bounds: Vec<Handle> = handles.iter().take(parcels.len()).copied().collect();
     crate::bridge::index_add("percelen", &plot_name, &bounds, true);
-    // A script's: the table beside its answer file. Otherwise (also for a
-    // job of the AI tools) beside the drawing.
-    let csv_path = match &req.reply {
-        Some(super::api::Reply::Script(id)) => {
-            let path = super::api::result_dir().join(format!("{id}.csv"));
-            let _ = std::fs::create_dir_all(super::api::result_dir());
-            std::fs::write(&path, &csv).map_err(|e| format!("{}: {e}", path.display()))?;
-            path
-        }
-        _ => {
-            // Beside an unsaved drawing is the configuration folder, which a new profile lacks.
-            let path = crate::bridge::beside_drawing("percelen.csv");
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            crate::output::write(&path, &csv)?
-        }
+    let csv_path = match &req.id {
+        Some(id) => super::api::result_dir().join(format!("{id}.csv")),
+        None => crate::bridge::beside_drawing("percelen.csv"),
     };
+    if let Some(dir) = csv_path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    std::fs::write(&csv_path, &csv).map_err(|e| format!("{}: {e}", csv_path.display()))?;
     let total: f64 = parcels.iter().map(|p| p.area).sum();
     super::api::note(
         "percelen",

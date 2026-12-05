@@ -17,7 +17,7 @@ pub mod corridor;
 pub mod step;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
@@ -95,9 +95,9 @@ impl Report {
 
 /// Write the drawing as IFC 4.3 to `path`.
 pub fn write(src: &Source, opt: &Options, path: &Path) -> Result<Report, String> {
-    let out = crate::output::create(path)?;
+    let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut report = Report { path: path.to_path_buf(), ..Report::default() };
-    report.path = export(src, opt, out, &mut report).map_err(|e| format!("{}: {e}", path.display()))?.finish()?;
+    export(src, opt, BufWriter::with_capacity(1 << 20, file), &mut report).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(report)
 }
 
