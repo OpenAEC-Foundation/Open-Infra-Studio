@@ -94,8 +94,7 @@ def main():
     shutil.copy2(DATA / "leeg-m.dwg", dwg)
     os.environ["XDG_CONFIG_HOME"] = str(cfg)
     ocs = subprocess.Popen([a.ocs or default_ocs(), str(dwg)], stdout=open(OUT / "ocs.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
-    sys.path.insert(0, str(ROOT / "mcp"))
-    import open_infra_mcp as mcp  # after XDG_CONFIG_HOME
+    from automation import OCS
     failures = []
 
     def check(cond, what):
@@ -106,29 +105,29 @@ def main():
     try:
         for _ in range(90):
             try:
-                mcp.OCS.pick()
-                d = mcp.OCS.document_id()
+                OCS.pick()
+                d = OCS.document_id()
                 break
             except Exception:
                 time.sleep(1)
         time.sleep(3)
-        print(mcp.OCS.run("GIS_SITE RD 104900 425350 160 120 Mutatietest")["message"])
-        print(mcp.OCS.run("GIS_Q_BGT", timeout=300)["message"])
-        ents = mcp.OCS.request("query", {"document_id": d, "detail": "full", "limit": 5000})["entities"]
+        print(OCS.run("GIS_SITE RD 104900 425350 160 120 Mutatietest")["message"])
+        print(OCS.run("GIS_Q_BGT", timeout=300)["message"])
+        ents = OCS.request("query", {"document_id": d, "detail": "full", "limit": 5000})["entities"]
         roads = sorted([e for e in ents if object_data(e).get("objecttype") == "wegdeel" and e["properties"].get("is_closed")], key=area, reverse=True)
         check(len(roads) >= 2, f"{len(roads)} wegdelen uit de BGT")
         w1, w2 = roads[0], roads[1]
-        relayer = lambda e, status: mcp.OCS.request("set_properties", {"document_id": d, "collection": "entities", "handle": e["handle"], "updates": [{"path": "/common/layer", "value": status + e["layer"][1:]}]})
+        relayer = lambda e, status: OCS.request("set_properties", {"document_id": d, "collection": "entities", "handle": e["handle"], "updates": [{"path": "/common/layer", "value": status + e["layer"][1:]}]})
         relayer(w1, "V")
         verts = [[p["location"]["x"], p["location"]["y"]] for p in w1["properties"]["vertices"]]
-        mcp.OCS.request("entities_create", {"document_id": d, "entities": [{"type": "LwPolyline", "vertices": verts, "closed": True, "layer": "R-XX-VH-GESLOTENVERHARDING_ASFALT-G"}]})
+        OCS.request("entities_create", {"document_id": d, "entities": [{"type": "LwPolyline", "vertices": verts, "closed": True, "layer": "R-XX-VH-GESLOTENVERHARDING_ASFALT-G"}]})
         relayer(w2, "R")
         b = w2["bounds"]
         cx, cy = (b["min"][0] + b["max"][0]) / 2, b["max"][1] + 3
-        made = mcp.OCS.request("entities_create", {"document_id": d, "entities": [{"type": "LwPolyline", "vertices": [[cx - 10, cy], [cx + 10, cy], [cx + 10, cy + 2.5], [cx - 10, cy + 2.5]], "closed": True, "layer": "N-XX-VH-GESLOTENVERHARDING_ASFALT-G"}]})
+        made = OCS.request("entities_create", {"document_id": d, "entities": [{"type": "LwPolyline", "vertices": [[cx - 10, cy], [cx + 10, cy], [cx + 10, cy + 2.5], [cx - 10, cy + 2.5]], "closed": True, "layer": "N-XX-VH-GESLOTENVERHARDING_ASFALT-G"}]})
         path_handle = made["result"]["handles"][0]
-        mcp.OCS.request("xdata_set", {"document_id": d, "app": "OPENINFRA", "handles": [path_handle], "data": [{"code": 1000, "value": "objecttype=wegdeel"}, {"code": 1000, "value": "functie=fietspad"}]})
-        out = mcp.OCS.run("GIS_BGT_MUTATION", timeout=300)
+        OCS.request("xdata_set", {"document_id": d, "app": "OPENINFRA", "handles": [path_handle], "data": [{"code": 1000, "value": "objecttype=wegdeel"}, {"code": 1000, "value": "functie=fietspad"}]})
+        out = OCS.run("GIS_BGT_MUTATION", timeout=300)
         print(out["message"])
         data = out.get("data") or {}
         check(out["ok"], "GIS_BGT_MUTATION geeft een resultaat")

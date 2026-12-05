@@ -3,10 +3,8 @@ import os, subprocess, sys, time, json
 from pathlib import Path
 V = Path(__file__).resolve().parent
 os.environ["XDG_CONFIG_HOME"] = str(V / "cfg")
-sys.path.insert(0, "/home/aia10/Documenten/Open-Infra/mcp")
 sys.path.insert(0, "/home/aia10/Documenten/Open-Infra/tests/e2e")
-import open_infra_mcp as mcp
-OCS = mcp.OCS
+from automation import OCS
 
 def start(drawing):
     from ocs_e2e import default_ocs

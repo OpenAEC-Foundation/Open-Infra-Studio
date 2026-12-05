@@ -13,7 +13,7 @@ The Civiel tab reads LandXML (points, surfaces, alignments). `CIV_LANDXML_EXPORT
 - **Where it goes:** without a path the file goes beside the drawing: `<drawing>_landxml.xml`. The ribbon button always writes there, because the plugin API has no save dialog.
 - **Result:** with `ID=` the JSON result lists the file, the number of points, the surfaces (name, status, points, triangles), the alignments (name, length, start station, segments, ground profile points, PVIs) and the corridors (name, feature lines).
 
-From a script or an agent (MCP tool `civ_landxml_export`):
+From a script, or from an agent with the AI tool `run` and `CIV_LANDXML_EXPORT` ([AI tools](ai-tools.md)):
 
 ```
 CIV_LANDXML_EXPORT BESTAND=/data/dordrecht.xml ALLES ID=lx

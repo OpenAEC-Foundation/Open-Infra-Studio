@@ -27,6 +27,8 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "tests" / "e2e"))
+import automation  # noqa: E402
 NAME = "dordrecht-3d"
 SITE = "GIS_SITE RD 104980 425430 700 560 Dordrecht binnenstad"
 # The street of the design: the NWB road section between these points (RD).
@@ -41,12 +43,8 @@ class Session:
     def __init__(self, a, dwg):
         self.port = a.port
         self.token = secrets.token_hex(16)
-        os.environ.update(OCS_API_TOKEN=self.token, OI_REST_PORT=str(a.port))
-        sys.path.insert(0, str(ROOT / "mcp"))
-        import open_infra_mcp as mcp
-
-        self.mcp = mcp
-        self.ocs = mcp.OCS
+        os.environ.update(OCS_API_TOKEN=self.token)
+        self.ocs = automation.Ocs(rest=(a.port, self.token))
         # A large drawing: let the plugin read it whole (IFC export).
         env = dict(os.environ, OCS_V4_SNAPSHOT_SEGMENT_SIZE="268435456")
         args = [a.ocs, "--new-instance", str(dwg), "--http", str(a.port)] + (["--backend", a.backend] if a.backend else [])
@@ -54,7 +52,7 @@ class Session:
         for _ in range(180):
             time.sleep(1)
             try:
-                if mcp._rest(self.port, self.token, "/ready", timeout=5).get("ready"):
+                if automation.rest(self.port, self.token, "/ready", timeout=5).get("ready"):
                     break
             except OSError:
                 pass
@@ -114,7 +112,7 @@ class Session:
         d = self.ocs.document_id()
         found = self.ocs.request("query", {"document_id": d, "layer": "GIS-WEGVAKKEN", "detail": "full", "limit": 5000}).get("entities")
         if found is None:
-            found = self.mcp._rest(self.port, self.token, "/entities?layer=GIS-WEGVAKKEN&detail=full&limit=5000").get("entities", [])
+            found = automation.rest(self.port, self.token, "/entities?layer=GIS-WEGVAKKEN&detail=full&limit=5000").get("entities", [])
         for e in found:
             v = e.get("properties", {}).get("vertices", [])
             pts = [(p["location"]["x"], p["location"]["y"]) if "location" in p else (p["position"]["x"], p["position"]["y"]) for p in v]

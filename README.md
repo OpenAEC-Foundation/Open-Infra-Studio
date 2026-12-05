@@ -19,7 +19,7 @@ Open, scriptable GIS and civil design inside CAD. Open Infra Studio is a plugin 
   - corridors with daylight, earthworks and a mass balance.
 - **CityGML and CityJSON import**: 3D city models from anywhere (CityGML 1.0–3.0, CityJSON 1.x/2.0 and CityJSONSeq), reprojected to the project location and streamed object by object, so files of a whole city district load in seconds.
 - **IFC 4.3 export**: the whole drawing as IFC4X3_ADD2 for BIM and infra software. Every object gets its IFC class (terrain, buildings, pavements, cables and pipes, boreholes, earthworks …), axes become IfcAlignments with horizontal and vertical layout, georeferenced, with object data as property sets.
-- **Scriptable and agent-ready**: every command takes arguments and reports back as JSON. An MCP server ([`mcp/`](mcp/README.md)) lets an AI agent build whole models.
+- **Scriptable and agent-ready**: every command takes arguments and reports back as JSON. Through Open CAD Studio's own MCP server an AI agent builds whole models with the plugins' AI tools ([AI tools](docs/ai-tools.md)).
 
 **Plus deep Dutch integration:**
 
@@ -50,7 +50,7 @@ Features you will not easily find together in one tool, let alone a free one:
 7. **A full 3D city model in one command.** Terrain coloured by the aerial photo, every building from 3D BAG (roof colours from the photo, walls by year of construction), the whole BGT in 3D, trees, water at its level.
 8. **Drawing-standard aware.** Every object lands on its NLCS layer with its source attributes as object data; NLCS check and repair, quantities per object, and design changes back to the BGT as an IMGeo-GML mutation.
 9. **Civil design after the FreeCAD Road workbench.** Survey points, LandXML, TIN, alignments with stationing, length, design and cross sections, corridors with daylight and a mass balance.
-10. **Agent-ready.** Every command takes arguments and answers in JSON; an MCP server exposes 39 tools, so an AI assistant can build whole models.
+10. **Agent-ready.** Every command takes arguments and answers in JSON; through Open CAD Studio's MCP server an AI assistant reaches 76 commands with three tools per plugin and builds whole models.
 11. **International first, Dutch when you need it.** English and Dutch interface following Open CAD Studio's language; the Dutch modules sit in one group and can be switched off.
 12. **Open BIM out.** One command writes the drawing as IFC 4.3, with alignments, the georeference and the object data: ready for any IFC 4.3 viewer or BIM tool.
 13. **Free and open source (GPL-3.0).** No licence fees, no lock-in, built on the open-source Open CAD Studio.
@@ -67,7 +67,7 @@ Features you will not easily find together in one tool, let alone a free one:
 | **One-click imports** | 11 OpenStreetMap themes, 11 PDOK datasets, 11 quick buttons |
 | **Civil design** | survey points (PNEZD/PENZD/CSV), LandXML 1.x, TIN, alignments, length, design and cross sections, corridors with 4 assemblies, earthworks with a mass balance |
 | **File formats** | 24 file formats to open (vector GIS, rasters and height grids, point clouds, survey points, LandXML, CityGML/CityJSON, KLIC), 9 kinds of output files including IFC 4.3, 12 web service and data protocols: see [File formats](#file-formats) |
-| **Automation** | arguments and JSON results for every `CIV_` command and the GIS data commands; MCP server with 39 tools |
+| **Automation** | arguments and JSON results for every `CIV_` command and the GIS data commands; AI tools `commands`, `run` and `status` in each plugin, through Open CAD Studio's MCP server |
 | **Commands** | 35 `GIS_*` commands for the ribbon, scripts and automation |
 | **Code** | about 29,000 lines of Rust, 120 unit tests; Linux, Windows and macOS builds |
 
@@ -152,7 +152,7 @@ Coverage is a bounding box in WGS 84 per service. `tools/import_gis2bim_servers.
 
 The separate weekly [catalogue health report](docs/kaartcatalogus-gezondheid.md) checks public endpoints and preset layers, saves JSON and Markdown artifacts, and lists failed probes without changing the catalogue. Pull-request tests use fixed offline fixtures.
 
-For scripts and the MCP server (`gis_services`, `gis_service_load`):
+For scripts and agents (`GIS_SERVICES`, `GIS_SERVICE_LOAD`):
 
 ```
 GIS_SERVICES ZOEK="cadastral parcels" HIER ID=s1          → data.services: id, type, name, provider, country, coverage,
@@ -213,7 +213,7 @@ Survey codes to linework and symbols, parcels, water drops, catchments and ponds
 |---|---|
 | ![Grote Kerk](docs/images/dordrecht-3d-grote-kerk.png) | ![Corridor](docs/images/dordrecht-corridor.png) |
 
-Dordrecht city centre (1.2 × 1.0 km), built by an agent through the MCP server (`tests/e2e/mcp_model.py`, 20 steps in about 110 s):
+Dordrecht city centre (1.2 × 1.0 km), built step by step as an AI agent builds it (`tests/e2e/mcp_model.py`):
 - 299,000 photo-coloured terrain cells;
 - 18,560 BGT objects (about 480,000 triangles);
 - 2,864 buildings in LoD 2.2 (204,000 triangles);
@@ -254,7 +254,7 @@ The BRO (Basisregistratie Ondergrond, the successor of DINOloket) holds the Dutc
 - **Arguments:** `BRON=sonderingen|boringen|alles`, `MAX=100` (of each kind, nearest to the centre), `STRAAL=0.4`, `MINLAAG=0.2`, `QC=nee` (no graphs), `LABELS=nee` (no plan symbols). With `ID=` the result lists every column with its layers. The MCP tool is `civ_subsurface`.
 - **Large areas:** the BRO answers a search with at most 2000 objects. A larger area is split in four automatically.
 
-## Scripting, API and MCP server
+## Scripting, API and AI tools
 
 Every `CIV_` command and the GIS data commands take arguments:
 - `KEY=value`;
@@ -270,9 +270,7 @@ CIV_DESIGN_PROFILE AS=<handle> PVI=0:1.5;400:3.0;800:2.0 BOOG=120
 CIV_CORRIDOR AS=<handle> SJABLOON=weg RIJSTROOK=3.5 TALUD=3 DWARSPROFIELEN=ja ID=c1
 ```
 
-An agent connected to Open CAD Studio's own MCP server (`OpenCADStudio --mcp`) reaches these commands through three tools in each plugin: `commands`, `run` and `status`. Read [AI tools of the plugins](docs/ai-tools.md).
-
-The separate [MCP server](mcp/README.md) (`mcp/open_infra_mcp.py`, Python standard library only) offers one tool per command, from `oi_site` to `civ_corridor`, `civ_bag3d` and `oi_capture`. It finds every Open CAD Studio window by itself. The OpenAEC SuperCloud still uses it for its HTTP transport and work-folder guard.
+An agent connected to Open CAD Studio's own MCP server (`OpenCADStudio --mcp`) reaches these commands through three tools in each plugin: `commands`, `run` and `status`. Read [AI tools of the plugins](docs/ai-tools.md), also for connecting Claude Code or Claude Desktop.
 
 ## The workbench window
 
@@ -563,8 +561,8 @@ src/civiel/       civil engine: landmeten (points), terrein (TIN, contours, anal
                   as_profiel (alignments, profiles, sections), corridor, landxml, model3d (3D BAG,
                   photo terrain, BGT in 3D), ondergrond (BRO columns), api (arguments, JSON results)
 src/gis/bag3d.rs  3D BAG client (CityJSON 2.0), rasterbestand.rs (GeoTIFF, ASC, world files, LAS/LAZ)
+src/agent/        AI tools for agents (commands, run, status) and the table of their commands
 civiel/           the Civiel plugin: its ribbon tab and CIV_ commands, on the shared engine
-mcp/              MCP server for AI agents
 ```
 
 The repository is a Cargo workspace with two plugins. The GIS plugin is the root crate, with its entry points behind the default feature `plugin`. The Civiel plugin links the same crate without that feature. Build them with separate `cargo build -p …` runs; `scripts/install.sh` does both.

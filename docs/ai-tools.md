@@ -13,6 +13,39 @@ MCP server is needed.
 The GIS plugin (`openaec.open-infra`) has the `GIS_` commands, the Civiel
 plugin (`openaec.open-infra-civiel`) the `CIV_` commands.
 
+## Connecting an agent
+
+Install both plugins (`scripts/install.sh`), then register Open CAD Studio's
+MCP server in the client as a local stdio server with the command
+`OpenCADStudio --mcp`. It finds every running Open CAD Studio window and
+opens one when none runs (`ocs_sessions`). The **MCP** button in Open CAD
+Studio's command line copies a ready-made entry with the path of the running
+install.
+
+Claude Code (`claude mcp add`, or `.mcp.json` in the project):
+
+```sh
+claude mcp add open-cad-studio -- /path/to/OpenCADStudio --mcp
+```
+
+Claude Desktop (`claude_desktop_config.json`), and other clients with an
+`mcpServers` list:
+
+```json
+{
+  "mcpServers": {
+    "open-cad-studio": {
+      "command": "/path/to/OpenCADStudio",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+Use the AppImage on Linux and `OpenCADStudio.exe` on Windows as the command.
+Coordinates are project coordinates: metres in the CRS of the project
+location (`GIS_SITE`), RD in the Netherlands.
+
 ## From an agent
 
 `ocs_read` with `op: "plugins"` lists both plugins with their tools.
@@ -34,6 +67,11 @@ plugin (`openaec.open-infra-civiel`) the `CIV_` commands.
 
 Views, captures, opening, saving and undo are Open CAD Studio's own tools
 (`ocs_render`, `ocs_capture`, `ocs_open`, `ocs_save`, `ocs_undo`).
+
+Open CAD Studio v2026.48 sends the drawing revision it read last along with
+every `ocs_execute`. After a job has changed the drawing, the next call (often
+a `status`) answers `stale_state` and nothing runs: read the state
+(`ocs_read`, `op: "state"`) and send the call again.
 
 ## How a command runs
 
@@ -100,6 +138,10 @@ With `OPENAEC_BEHEERD=1` (the OpenAEC SuperCloud):
 - the plugins themselves still refuse a command on a drawing outside the work
   folder.
 
-The Python MCP server in [`mcp/`](../mcp/README.md) keeps working as before.
-It is still needed in the SuperCloud, because the MCP server of Open CAD Studio
-speaks only stdio and does not guard the work folder for its own tools.
+In the SuperCloud Open CAD Studio's MCP server runs as
+`OpenCADStudio --mcp --http [host:]port` (streamable HTTP, `POST /mcp`; a
+bearer token in `OCS_MCP_TOKEN` is required off loopback) and, with
+`OPENAEC_BEHEERD=1`, keeps every file its own tools name in `OPENAEC_MAP`.
+Both came after Open CAD Studio v2026.48.
+
+The plugins take `OPENAEC_TAAL` (`nl` gives Dutch, other languages English).

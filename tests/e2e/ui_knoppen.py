@@ -133,19 +133,19 @@ class Ocs:
         time.sleep(3)
         self.start()
         time.sleep(3)
-        self.mcp.run(SITE, timeout=60)
+        self.auto.run(SITE, timeout=60)
 
     def start(self):
         a = self.a
         self.p = subprocess.Popen([str(a.ocs or default_ocs()), a.drawing], stdout=open(self.log, "a"), stderr=subprocess.STDOUT, start_new_session=True)
-        import open_infra_mcp as mcp  # after XDG_CONFIG_HOME is set
-        self.mcp = mcp.OCS
+        from automation import OCS
+        self.auto = OCS
         t0 = time.time()
         while time.time() - t0 < 90:
             try:
-                self.mcp.session = None  # after a restart: the new session, not the old one
-                self.mcp.pick()
-                self.mcp.document_id()
+                self.auto.session = None  # after a restart: the new session, not the old one
+                self.auto.pick()
+                self.auto.document_id()
                 return
             except Exception:
                 time.sleep(1)
@@ -179,7 +179,7 @@ class Ocs:
 
     def cancel(self):
         try:
-            self.mcp.request("cancel", {"document_id": self.mcp.document_id()}, timeout=10)
+            self.auto.request("cancel", {"document_id": self.auto.document_id()}, timeout=10)
         except Exception:
             pass
 
@@ -312,7 +312,7 @@ class Tester:
             w = self.ui.frame(marker, timeout=timeout)
             if w is not None:
                 return w
-        self.ocs.mcp.host(cmd)
+        self.ocs.auto.host(cmd)
         w = self.ui.frame(marker)
         if w is None:
             raise RuntimeError(f"venster '{title}' staat niet op de toegankelijkheidsbus (gebouwd met --features ui-test?)")
@@ -499,7 +499,7 @@ class Tester:
             return f"FOUT bij klikken: {e}"
         time.sleep(0.8)
         # A command waiting for a pick in the drawing.
-        state = self.ocs.mcp.request("state")
+        state = self.ocs.auto.request("state")
         picking = state.get("command") or state.get("operation")
         if picking:
             self.ocs.cancel()
@@ -575,7 +575,7 @@ def inner(a):
     t = Tester(a, ocs, Ui())
     try:
         time.sleep(3)
-        ocs.mcp.run(SITE, timeout=60)
+        ocs.auto.run(SITE, timeout=60)
         for key in ([a.venster] if a.venster else list(WINDOWS)):
             t.run_window(key)
     finally:
@@ -599,7 +599,6 @@ def main():
     ap.add_argument("--drawing", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if os.environ.get("OI_UI_INNER"):
-        sys.path.insert(0, str(ROOT / "mcp"))
         inner(a)
     else:
         outer(a)

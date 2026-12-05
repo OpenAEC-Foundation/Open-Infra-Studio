@@ -16,13 +16,13 @@ Open **Ruimtelijke plannen** via de GIS-werkbank of `GIS_PLANS`. Stel een projec
 
 De import ondersteunt polygonen met binnenringen, meerdere geometrieën, punten, lijnen en cirkelbogen. Bogen (`Arc`, `ArcString`, `Circle`, `ArcByCenterPoint`, `CircleByCenterPoint`) worden als korte rechte stukken getekend die hooguit 0,01 eenheid van het bronstelsel van de echte boog afwijken (1 cm in een stelsel in meters, zoals RD), met elk stuk over hooguit 5°; een segment met `orientation="-"` wordt omgedraaid gelezen. `ArcByCenterPoint` en `CircleByCenterPoint` geven hun straal in meters en worden daarom alleen gelezen in een stelsel in meters (zoals RD); een stelsel buiten de ingebouwde lijst wordt daarvoor eerst één keer bij epsg.io opgehaald. Het bestand wordt gelezen in het stelsel dat je bij het importeren kiest (`GIS_FILE_IMPORT <pad> EPSG:code`, of in het venster), anders in zijn eigen `srsName`, en zonder `srsName` in dat van het project. Een gekozen stelsel geldt ook voor een IMRO-plan zonder `srsName`. Levert het lezen niets tekenbaars op, dan biedt het venster aan het bestand opnieuw te lezen in een ander bronstelsel. Een ring moet op zijn beginpunt sluiten, ook als er een niet-ondersteund stuk in zit. Een object met een vorm die de lezer niet kan omzetten (B-spline, Bézier, clothoïde, geodetische lijn, een boog om een middelpunt in graden, of een boog zo groot dat hij niet binnen die afwijking in 10.000 stukken past) wordt overgeslagen met een melding; de rest van het plan wordt gewoon ingelezen. IMRO wordt als volledige planobjecten ingevoerd; afknippen via de algemene bestandsoptie is niet ondersteund.
 
-Beschikbare opdrachten en MCP-tools:
+Beschikbare opdrachten (een agent voert ze uit met de AI-tool `run`, zie [AI-tools](ai-tools.md)):
 
-| Opdracht | MCP-tool | Gebruik |
-| --- | --- | --- |
-| `GIS_PLAN_SEARCH X=100000 Y=400000` | `planning_search` | Zoekt op een RD-punt; zonder punt op de projectlocatie |
-| `GIS_PLAN_IMPORT PLAN=<plan-ID>` | `planning_import` | Haalt een gekozen plan op en plaatst de geometrie |
-| `GIS_PLAN_GML "C:/data/plan.gml"` | `planning_gml` | Importeert lokaal zonder sleutel |
+| Opdracht | Gebruik |
+| --- | --- |
+| `GIS_PLAN_SEARCH X=100000 Y=400000` | Zoekt op een RD-punt; zonder punt op de projectlocatie |
+| `GIS_PLAN_IMPORT PLAN=<plan-ID>` | Haalt een gekozen plan op en plaatst de geometrie |
+| `GIS_PLAN_GML "C:/data/plan.gml"` | Importeert lokaal zonder sleutel |
 
 Een sleutel hoort uitsluitend in het sessieveld of de lokale procesomgeving, nooit in een opdrachtargument.
 

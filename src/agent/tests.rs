@@ -105,7 +105,10 @@ fn refusals() {
     assert!(line("CIV_CORRIDOR", json!({"assembly": "pad"})).unwrap_err().contains("one of"));
     assert!(line("GIS_Q_SERVER", json!({"layer": "x"})).unwrap_err().contains("give one of id, year"));
     assert!(line("CIV_TIN", json!({"layer": "a\"b"})).unwrap_err().contains("quotes"));
-    assert!(line("CIV_TIN", json!({"layer": "a\tb"})).unwrap_err().contains("whitespace"));
+    // The plugins split on every Unicode space, so only a plain space is quoted.
+    for space in ['\t', '\u{a0}', '\u{2003}', '\u{202f}', '\u{3000}'] {
+        assert!(line("CIV_TIN", json!({"layer": format!("a{space}BESTAND=b")})).unwrap_err().contains("whitespace"), "{space:?}");
+    }
     assert!(line("CIV_WATER_LEVEL", json!({"level": "hoog"})).unwrap_err().contains("not a number"));
     // GIS_SITE names the location with the words after the numbers.
     assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "name": "Delft Zone=A"})).unwrap_err(), "GIS_SITE: name: 'Zone=A' reads as a KEY=value argument; the command would read it otherwise");
@@ -174,6 +177,15 @@ fn managed_mode_keeps_files_in_the_work_folder() {
         // Also a command without a file argument may not run.
         assert!(mode.check_links().unwrap_err().contains("link"));
         assert!(Mode::free().check_links().is_ok());
+        std::fs::remove_file(root.join("link")).unwrap();
+        mode.check_links().unwrap();
+        // A hard link names a file outside as well.
+        let away = root.with_extension("buiten");
+        std::fs::write(&away, "privé").unwrap();
+        std::fs::hard_link(&away, root.join("in/hard.csv")).unwrap();
+        assert!(mode.confine("in/punten.csv").unwrap_err().contains("link"));
+        assert!(mode.check_links().unwrap_err().contains("link"));
+        let _ = std::fs::remove_file(away);
     }
     let _ = std::fs::remove_dir_all(&root);
 }
