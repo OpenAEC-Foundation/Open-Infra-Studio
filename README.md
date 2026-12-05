@@ -98,7 +98,7 @@ The ribbon tab **"Open Infra — GIS"** puts the worldwide tools first. Everythi
 | Maps & data | **Services worldwide** | The service browser: search 600+ WMS, WFS and tile services in 45 countries, see what covers a place, and load a layer (see below). |
 | | **WMS / TMS** · **WFS** | Any server: browse its layers or feature types, **Test** on the map, then import as image underlay or as vectors with attributes. Historical maps too: Topotijdreis (every Dutch topographic map 1815–2014, an ArcGIS tile cache in RD) and the HisGIS cadastral maps of 1832. |
 | | **OpenStreetMap** | Worldwide themes: buildings, roads, rail, water, civil structures, land use, cables and pipelines, fences, house numbers. |
-| | **Quick (world)** ▾ | One click: OpenStreetMap map, Sentinel-2 satellite image, OpenStreetMap vectors. |
+| | **Quick (world)** ▾ | One click: OpenStreetMap map, Sentinel-2 satellite image, OpenStreetMap vectors. A map image from a quick button, the PDOK catalogue or a script without `RES=` (`GIS_SERVICE_LOAD`: without `RESOLUTIE=`) picks its resolution from the area: the finest of 10 cm, 25 cm, 50 cm, 1 m, 2.5 m … whose image stays within 25 million pixels, also when the server delivers it in another CRS (tiles: never finer than the server's deepest level, measured in the drawing; a level the server turns out not to have is retried up to three levels coarser), and the message names it. A WMS layer that only draws at certain scales (the cadastral map up to 1:6001, 1.68 m/px) gets a request just inside that scale when the next step would pass it (the scale of the request as the server receives it, in its own CRS), and refuses an area too large even then instead of importing an empty image. A list of layers gets a scale at which all of them draw when that fits, else one at which at least one does. The aerial photo keeps its own rule. |
 | | **Open file** | GeoJSON, Shapefile, GeoPackage, KML/KMZ, GPX, GML, CSV, GeoTIFF, ASC, JPG/PNG with world file, LAS/LAZ. |
 | Elevation | **Spot heights** · **Contours** · **Profile** | Heights from AHN4 in the Netherlands and from Terrain Tiles elsewhere: spot heights in a grid, labelled contour lines, and length profiles with a band of distances and heights. |
 | Netherlands | **Dutch base data** ▾ | BGT · BRK · KLIC window, BGT import and update, cadastre, KLIC delivery, GWSW sewers, BRO CPTs and boreholes, the AHN window and point cloud, the PDOK catalogue. |
@@ -158,7 +158,7 @@ For scripts and the MCP server (`gis_services`, `gis_service_load`):
 GIS_SERVICES ZOEK="cadastral parcels" HIER ID=s1          → data.services: id, type, name, provider, country, coverage,
                                                              category, url, default_layer, crs, license, terms, bbox
 GIS_SERVICES ZOEK=luchtfoto CATEGORIE=aerial TYPE=WMS LON=16.37 LAT=48.21 LIMIET=10
-GIS_SERVICE_LOAD DIENST=w-de-by-ldbv-alkis-parzellarkarte-25832 [LAAG=<layer>] [RESOLUTIE=0.25] [LIMIET=5000]
+GIS_SERVICE_LOAD DIENST=w-de-by-ldbv-alkis-parzellarkarte-25832 [LAAG=<layer>] [RESOLUTIE=<m/px>] [LIMIET=5000]
 ```
 
 ## The Civiel tab (civil design)
