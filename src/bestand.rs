@@ -79,14 +79,18 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     // spaces of the file's name. A layer name the user typed is drawn on
     // exactly as typed, as on main: cleaning it could land on someone's
     // own layer (`Ontwerp wegen` on `Ontwerp_wegen`) and put that in the
-    // import's group. One with a space stays out of the group.
+    // import's group. One with a space stays out of the group, with the
+    // layers per value after it. After a typed name without a space, the
+    // value's part has no spaces either, as after the default, so those
+    // layers are in the group too.
     let typed = opt.layer.trim();
     let generated = !opt.typed_layer && typed == emit::layer_name("GIS", stem);
-    let old_base = emit::spaced_layer_name("GIS", stem);
+    let old_base = if generated { emit::spaced_layer_name("GIS", stem) } else { typed.to_string() };
+    let spaced_base = !generated && typed.contains(char::is_whitespace);
     // A file is its own source, by its name with the extension: `wegen.csv`
     // and `wegen.gpkg` are two sources, each with its own group (#143).
     let group = bridge::file_source(Path::new(source));
-    let renamed = if generated { distinct_value_layers(typed, &old_base, opt.split_by.as_deref(), data) } else { Default::default() };
+    let renamed = if spaced_base { Default::default() } else { distinct_value_layers(typed, &old_base, opt.split_by.as_deref(), data) };
     let text_h = opt.text_m * f;
     let mut layers: Vec<String> = Vec::new();
     // Each value's layer from before #143, with the layer drawn on.
@@ -103,18 +107,12 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         }
         n_features += 1;
         let value = opt.split_by.as_ref().and_then(|k| feat.props.get(k)).and_then(emit::attribute_text);
-        let old = match (&value, generated) {
-            (Some(v), true) => emit::spaced_layer_name(&old_base, v),
-            (None, true) => old_base.clone(),
-            (Some(v), false) => emit::spaced_layer_name(typed, v),
-            (None, false) => typed.to_string(),
-        };
+        let old = value.as_deref().map_or_else(|| old_base.clone(), |v| emit::spaced_layer_name(&old_base, v));
         let layer = match chosen.iter().find(|(o, _)| *o == old) {
             Some((_, layer)) => layer.clone(),
-            None if !generated => {
-                let layer = value.as_deref().map_or_else(|| typed.to_string(), |v| emit::spaced_layer_name(typed, v));
-                chosen.push((old, layer.clone()));
-                layer
+            None if spaced_base || (!generated && value.is_none()) => {
+                chosen.push((old.clone(), old.clone()));
+                old
             }
             None => {
                 let layer = match (renamed.get(&old), value.as_deref()) {
@@ -487,6 +485,28 @@ mod tests {
         let doc = drawing.doc.lock().unwrap();
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "GIS-WEGEN_WEST").count(), 1);
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "GIS-WEGEN WEST").count(), 0);
+    }
+
+    /// Review round 1 of #149 (new process), item 4: after a typed layer
+    /// name without a space, a value's layer has no spaces either, so it is
+    /// in the file's layer group; one from before #143 with the value's
+    /// spaces is drawn on as it is (#143).
+    #[test]
+    fn a_typed_base_without_spaces_puts_its_value_layers_in_the_group() {
+        let mut doc = CadDocument::new();
+        doc.layers.add(Layer::new("ADRESSEN-OUDE WEG")).unwrap();
+        let drawing = Arc::new(Drawing::new(doc, false));
+        import(&drawing, 143_217, "adressen.gpkg", &per_value(&["Hoofd straat", "Oude weg"]), |opt| {
+            opt.layer = "Adressen".into();
+            opt.typed_layer = true;
+            opt.split_by = Some("soort".into());
+        });
+        assert_eq!(groups(&drawing), [group("Bestand-adressen.gpkg", &["ADRESSEN-HOOFD_STRAAT"])]);
+        let doc = drawing.doc.lock().unwrap();
+        for layer in ["ADRESSEN-HOOFD_STRAAT", "ADRESSEN-OUDE WEG"] {
+            assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == layer).count(), 1, "{layer}");
+        }
+        assert!(!doc.layers.contains("ADRESSEN-HOOFD STRAAT"));
     }
 
     /// A typed layer name without spaces is the user's choice of layer: the
