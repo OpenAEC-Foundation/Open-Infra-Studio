@@ -261,6 +261,48 @@ pub fn is_geographic(code: &str) -> bool {
     known(code).map(|i| i.proj4.contains("+proj=longlat")).unwrap_or(false)
 }
 
+/// The length of one coordinate unit of `code` in metres: from `+to_meter`
+/// or `+units` of its definition (US survey feet, for instance), a degree
+/// counted as 1/360 of the equator (as WMS 1.3 does) for a geographic
+/// system, else metres. `None` while the system is not loaded or names a
+/// unit this does not know.
+pub fn metres_per_unit(code: &str) -> Option<f64> {
+    let info = known(code)?;
+    if info.proj4.contains("+proj=longlat") || info.proj4.contains("+proj=latlong") {
+        return Some(6_378_137.0 * std::f64::consts::TAU / 360.0);
+    }
+    let param = |key: &str| info.proj4.split_whitespace().find_map(|p| p.strip_prefix(key));
+    if let Some(factor) = param("+to_meter=") {
+        // `+to_meter` may be a fraction, as in `1200/3937`.
+        let factor = match factor.split_once('/') {
+            Some((a, b)) => a.parse::<f64>().ok()? / b.parse::<f64>().ok()?,
+            None => factor.parse().ok()?,
+        };
+        return (factor.is_finite() && factor > 0.0).then_some(factor);
+    }
+    Some(match param("+units=").unwrap_or("m") {
+        "m" => 1.0,
+        "km" => 1000.0,
+        "dm" => 0.1,
+        "cm" => 0.01,
+        "mm" => 0.001,
+        "ft" => 0.3048,
+        "us-ft" => 1200.0 / 3937.0,
+        "yd" => 0.9144,
+        "us-yd" => 3600.0 / 3937.0,
+        "ch" => 20.1168,
+        "us-ch" => 79200.0 / 3937.0,
+        "link" => 0.201168,
+        "mi" => 1609.344,
+        "us-mi" => 6336000.0 / 3937.0,
+        "in" => 0.0254,
+        "us-in" => 100.0 / 3937.0,
+        "fath" => 1.8288,
+        "kmi" => 1852.0,
+        _ => return None,
+    })
+}
+
 fn proj(code: &str) -> Result<Proj, String> {
     let info = known(code).ok_or_else(|| format!("coördinatenstelsel {code} niet geladen"))?;
     Proj::from_proj_string(&info.proj4).map_err(|e| format!("{code}: {e}"))
@@ -390,6 +432,22 @@ mod tests {
         assert_eq!(support("EPSG:900913"), Support::Builtin);
         assert_eq!(support("urn:ogc:def:crs:EPSG::2180"), Support::Online);
         assert_eq!(support("IGNF:LAMB93"), Support::Unsupported);
+    }
+
+    #[test]
+    fn units_in_metres() {
+        assert_eq!(metres_per_unit("EPSG:28992"), Some(1.0));
+        assert!((metres_per_unit("EPSG:4326").unwrap() - 111_319.49).abs() < 0.01);
+        let lcc = "+proj=lcc +lat_0=40.1666666666667 +lon_0=-74 +lat_1=41.0333333333333 +lat_2=40.6666666666667 +x_0=300000 +y_0=0 +ellps=GRS80";
+        for (code, unit, metres) in [
+            ("TEST:FT", "+units=us-ft", 1200.0 / 3937.0),
+            ("TEST:IFT", "+units=ft", 0.3048),
+            ("TEST:TOM", "+to_meter=1200/3937", 1200.0 / 3937.0),
+            ("TEST:NONE", "", 1.0),
+        ] {
+            register(CrsInfo { code: code.into(), name: code.into(), region: "test".into(), proj4: format!("{lcc} {unit} +no_defs") });
+            assert_eq!(metres_per_unit(code), Some(metres), "{code}");
+        }
     }
 
     #[test]
