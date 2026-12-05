@@ -711,6 +711,8 @@ mod tests {
                         PluginResponse::Handles((1..=entities.len() as u64).map(Handle::new).collect())
                     }
                     PluginRequest::AddLayer(_) => PluginResponse::OptHandle(None),
+                    // The import reads back what it drew (#143): gone with the connection.
+                    PluginRequest::GetEntitiesBatch { .. } => return Err(PluginRequestError("disconnected".into())),
                     PluginRequest::TableOperation { .. } => PluginResponse::TableResult(Ok(Handle::new(1))),
                     PluginRequest::WriteRecord { .. } | PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,

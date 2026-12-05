@@ -517,9 +517,10 @@ mod import_layer_tests {
                     }
                 }
                 Q::RemoveEntity { handle } => A::Bool(doc.remove_entity(handle).is_some()),
+                Q::GetEntitiesBatch { handles } => A::GetEntitiesBatchResult(Ok(handles.iter().map(|h| doc.get_entity(*h).cloned()).collect())),
                 Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
                 Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
-                // The record of the layer groups (#143): a new source
+                // The import records and layer groups (#143): a new source
                 // reads the drawing's groups from a snapshot.
                 Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
                 Q::UpdateXRecord { .. } => A::XRecordUpdateResult(Ok(Handle::new(1002))),
