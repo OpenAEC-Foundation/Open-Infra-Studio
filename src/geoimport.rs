@@ -144,8 +144,7 @@ fn arc_through(v: &[P3]) -> Option<([f64; 2], f64)> {
 /// object data said `boog` does not, unless it is one such arc.
 fn sampled_arc(v: &[P3]) -> bool {
     let Some((c, r)) = arc_through(v) else { return false };
-    // A transformation into the drawing's CRS bends a few metres of arc
-    // far less than this.
+    // Checked in the file's CRS, before any transformation.
     let tol = 1e-4 * r;
     let step = |a: &P3, b: &P3| (b[0] - a[0]).hypot(b[1] - a[1]);
     let first = step(&v[0], &v[1]);
@@ -155,10 +154,10 @@ fn sampled_arc(v: &[P3]) -> bool {
 }
 
 /// `out`, unless it is an export from before the marker with an element
-/// whose own fields do not fit ([`legacy_fits`]): then the file is no
-/// export to put back, and is read as plain GIS data.
-fn checked(out: Export, geopackage: bool) -> Option<Export> {
-    (out.version >= 1 || out.features.iter().all(|f| legacy_fits(f, geopackage))).then_some(out)
+/// whose own fields do not fit ([`legacy_fits`], `fits` false): then the
+/// file is no export to put back, and is read as plain GIS data.
+fn checked(out: Export, fits: bool) -> Option<Export> {
+    (out.version >= 1 || fits).then_some(out)
 }
 
 /// The export in `path` with its coordinates in `crs`, or `None` when the
@@ -254,6 +253,7 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
         tables: tables.iter().map(|t| t.0.clone()).collect(),
         ..Default::default()
     };
+    let mut fits = true;
     for (table, geom_col, srs) in &tables {
         let from = files::gpkg_crs(&db, *srs).unwrap_or_else(|| crs.to_string());
         let shift = Shift::new(&from, crs)?;
@@ -289,18 +289,31 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
             let where_ = || format!("GeoPackage: {} {table}, {} {row_index}", tr("laag", "layer"), tr("rij", "row"));
             match shapes {
                 Some(Ok(s)) => {
-                    let geoms = geoms_of(s, &shift).map_err(|e| format!("{}: {e}", where_()))?;
+                    let geoms = geoms_of(s);
                     if geoms.is_empty() {
                         out.warnings.push(format!("{} {}: {}", where_(), tr("overgeslagen", "skipped"), tr("lege geometrie", "empty geometry")));
                     }
-                    out.features.extend(geoms.into_iter().map(|geom| GeoFeature { geom, props: props.clone() }));
+                    // Checked in the file's CRS, where the export wrote it.
+                    let check = match &geoms[..] {
+                        [g] => geoexport::shape_check(g),
+                        _ => String::new(),
+                    };
+                    without_edited_positions(&check, &mut props);
+                    for geom in geoms {
+                        let f = GeoFeature { geom, props: props.clone() };
+                        fits &= marker.is_some() || legacy_fits(&f, true);
+                        out.features.push(GeoFeature { geom: shift.geom(f.geom).map_err(|e| format!("{}: {e}", where_()))?, props: f.props });
+                    }
                 }
                 Some(Err(e)) => out.warnings.push(format!("{} {}: {e}", where_(), tr("overgeslagen", "skipped"))),
                 None => out.warnings.push(format!("{} {}: {}", where_(), tr("overgeslagen", "skipped"), tr("geen geometrie", "no geometry"))),
             }
         }
     }
-    Ok(checked(out, true))
+    // Across the tables in the order the drawing had them, as their
+    // handles give it: a hatch stays under the text on it.
+    out.features.sort_by_key(|f| f.props.get("cad_handle").and_then(|h| u64::from_str_radix(h, 16).ok()).unwrap_or(u64::MAX));
+    Ok(checked(out, fits))
 }
 
 /// From the file's CRS to the drawing's, when they differ.
@@ -339,23 +352,22 @@ impl Shift {
             }
         }
     }
+
+    fn geom(&self, g: Geom) -> Result<Geom, String> {
+        let line = |v: Vec<P3>| v.into_iter().map(|p| self.apply(p)).collect::<Result<Vec<_>, _>>();
+        Ok(match g {
+            Geom::Point(p) => Geom::Point(self.apply(p)?),
+            Geom::Line(v) => Geom::Line(line(v)?),
+            Geom::Polygon(r) => Geom::Polygon(r.into_iter().map(line).collect::<Result<Vec<_>, _>>()?),
+        })
+    }
 }
 
 /// One geometry per part: a multi-part geometry (from a file edited
 /// elsewhere) gives each part the same attributes.
-fn geoms_of(s: files::Shapes, shift: &Shift) -> Result<Vec<Geom>, String> {
-    let line = |v: Vec<P3>| v.into_iter().map(|p| shift.apply(p)).collect::<Result<Vec<_>, _>>();
-    let mut out = Vec::new();
-    for p in s.points {
-        out.push(Geom::Point(shift.apply(p)?));
-    }
-    for l in s.lines {
-        out.push(Geom::Line(line(l)?));
-    }
-    for poly in s.polygons {
-        out.push(Geom::Polygon(poly.into_iter().map(line).collect::<Result<Vec<_>, _>>()?));
-    }
-    Ok(out)
+fn geoms_of(s: files::Shapes) -> Vec<Geom> {
+    let points = s.points.into_iter().map(Geom::Point);
+    points.chain(s.lines.into_iter().map(Geom::Line)).chain(s.polygons.into_iter().map(Geom::Polygon)).collect()
 }
 
 fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
@@ -391,7 +403,7 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
             .as_object()
             .map(|m| m.iter().filter(|(k, _)| Some(k.as_str()) != height.as_deref()).filter_map(|(k, v)| Some((k.clone(), value_text(v)?))).collect())
             .unwrap_or_default();
-        without_edited_positions(f, &mut props);
+        without_edited_positions(&geoexport::geometry_check(&f["geometry"]), &mut props);
         let z = height.as_ref().map(|h| &f["properties"][h]).unwrap_or(&Value::Null);
         let exact = precise.as_ref().and_then(|to_drawing| precise_geoms(f, &props, z, to_drawing));
         all_precise &= exact.is_some();
@@ -404,24 +416,27 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
     if !all_precise {
         out.rounding_m = GEOJSON_ROUNDING_M;
     }
-    Ok(checked(out, false))
+    let fits = out.features.iter().all(|f| legacy_fits(f, false));
+    Ok(checked(out, fits))
 }
 
 /// How far a position of a GeoJSON export may lie from where it was, in
 /// metres: longitude and latitude to 8 decimals, through a projection.
 const GEOJSON_ROUNDING_M: f64 = 5e-3;
 
-/// Where the geometry was edited elsewhere (its [`geoexport::geometry_check`]
-/// is no longer the one the export kept), the edited coordinates hold for
+/// Where the geometry was edited elsewhere (its `check`, by
+/// [`geoexport::geometry_check`] in a GeoJSON and [`geoexport::shape_check`]
+/// in a GeoPackage, is no longer the one the export kept), the edited
+/// coordinates hold for
 /// the whole element: its exact shape keeps only what does not place it
 /// (style, text box, a symbol's scale and angle, a hatch pattern). Without
 /// its vertices, centre and alignment point, a polyline, arc, circle,
 /// ellipse or text is rebuilt from the edited geometry, so it moves with
 /// what joins it instead of staying where the export had it.
-fn without_edited_positions(f: &Value, props: &mut BTreeMap<String, String>) {
+fn without_edited_positions(check: &str, props: &mut BTreeMap<String, String>) {
     let Some(mut extra) = props.get(geoexport::CAD_EXTRA).and_then(|s| serde_json::from_str::<Value>(s).ok()) else { return };
     match extra["xy_controle"].as_str() {
-        Some(check) if check != geoexport::geometry_check(&f["geometry"]) => {}
+        Some(kept) if kept != check => {}
         _ => return,
     }
     if let Some(shape) = extra.get_mut("vorm").and_then(Value::as_object_mut) {
@@ -780,6 +795,13 @@ impl Builder<'_> {
             }
             if let Some(s) = shape["regelafstand"].as_f64() {
                 t.line_spacing_factor = s;
+            }
+            let mask = &shape["achtergrond"];
+            if let Some(flags) = mask["vlaggen"].as_i64() {
+                t.background_fill_flags = flags as i32;
+                t.background_scale = mask["schaal"].as_f64().unwrap_or(t.background_scale);
+                t.background_color = mask["kleur"].as_str().and_then(geoexport::color_from_text).unwrap_or(t.background_color);
+                t.background_transparency = mask["transparantie"].as_i64().unwrap_or(0) as i32;
             }
             if let Some(s) = style {
                 t.style = s.to_string();
@@ -1154,7 +1176,8 @@ mod tests {
         let square = vec![[cx, cy, 0.0], [cx + 1.0, cy, 0.0], [cx + 1.0, cy + 1.0, 0.0], [cx, cy + 1.0, 0.0], [cx, cy, 0.0]];
         assert!(!legacy_fits(&f(Geom::Polygon(vec![square]), "cirkel"), true));
         let x = Export { features: vec![f(Geom::Line(bent), "boog")], ..Export::default() };
-        assert!(checked(x, true).is_none());
+        let fits = x.features.iter().all(|f| legacy_fits(f, true));
+        assert!(checked(x, fits).is_none());
     }
 
     /// An arc of an export, edited elsewhere into a straight line, comes

@@ -866,3 +866,112 @@ fn explicit_crs_overrides_the_label_of_an_export() {
         "{all:#?}"
     );
 }
+
+/// Every coordinate of a GeoPackage geometry blob as the export writes it
+/// (no envelope, one little-endian polygon, line or point with heights),
+/// `dx` further east.
+fn moved_blob(blob: &[u8], dx: f64) -> Vec<u8> {
+    let mut b = blob.to_vec();
+    let kind = u32::from_le_bytes(b[9..13].try_into().unwrap());
+    let starts: Vec<usize> = match kind {
+        1001 => vec![13],
+        1002 => (0..u32::from_le_bytes(b[13..17].try_into().unwrap()) as usize).map(|i| 17 + 24 * i).collect(),
+        1003 => {
+            let (rings, mut at, mut out) = (u32::from_le_bytes(b[13..17].try_into().unwrap()), 17, Vec::new());
+            for _ in 0..rings {
+                let n = u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+                out.extend((0..n).map(|i| at + 4 + 24 * i));
+                at += 4 + 24 * n;
+            }
+            out
+        }
+        k => panic!("geometry type {k}"),
+    };
+    for s in starts {
+        let x = f64::from_le_bytes(b[s..s + 8].try_into().unwrap()) + dx;
+        b[s..s + 8].copy_from_slice(&x.to_le_bytes());
+    }
+    b
+}
+
+/// A circle moved in a GIS editor and saved in the same GeoPackage comes
+/// back where it was moved to, not where the export had it; the elements
+/// left alone keep their exact shape (#194).
+#[test]
+fn circle_moved_in_the_geopackage_comes_back_where_it_was_moved() {
+    let (drawing, message) = round_trip("gpkg", |path| {
+        let db = rusqlite::Connection::open(path).unwrap();
+        let (fid, blob): (i64, Vec<u8>) = db.query_row("SELECT fid, geom FROM vlakken WHERE cad_type = 'cirkel'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        db.execute("UPDATE vlakken SET geom = ?1 WHERE fid = ?2", rusqlite::params![moved_blob(&blob, 5.0), fid]).unwrap();
+    });
+    let all = drawing.entities.lock().unwrap().clone();
+    let EntityType::Circle(c) = find(&all, |e| matches!(e, EntityType::Circle(_) if data(e).contains_key("diameter"))) else { unreachable!() };
+    assert!(close(c.center.x, 35.0, 1e-6) && close(c.center.y, 30.0, 1e-6) && close(c.radius, 2.5, 1e-3), "{c:?} {message}");
+    let EntityType::Arc(r) = find(&all, |e| matches!(e, EntityType::Arc(_))) else { unreachable!() };
+    assert!(close(r.radius, 4.0, 1e-12) && close(r.start_angle, 0.25, 1e-12), "{r:?}");
+}
+
+/// A GeoPackage from before the marker, in RD, opened in a drawing in Web
+/// Mercator is still recognised: its arcs and circles are checked as the
+/// export sampled them, in the file's CRS (#194).
+#[test]
+fn geopackage_from_before_the_marker_is_recognised_in_another_crs() {
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Circle(Circle::from_center_radius(Vector3::new(50000.0, 38000.0, 0.0), 10.0)), EIGEN, &[])).unwrap();
+    doc.add_entity(on(EntityType::Text(Text::with_value("Put 1", Vector3::new(50000.0, 38000.0, 0.0))), EIGEN, &[])).unwrap();
+    let path = export(&doc, "gpkg");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("DROP TABLE gpkg_metadata_reference; DROP TABLE gpkg_metadata; DELETE FROM gpkg_extensions;").unwrap();
+    for table in ["punten", "vlakken"] {
+        for c in ["cad_extra", "teksthoogte", "teksthoek"] {
+            let _ = db.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {c}"));
+        }
+    }
+    drop(db);
+    let x = open_infra::geoimport::read(&path, "EPSG:3857").unwrap();
+    let _ = std::fs::remove_file(&path);
+    let x = x.expect("recognised as an export");
+    assert_eq!((x.version, x.features.len()), (0, 2));
+}
+
+/// A solid hatch with a text on it: the text comes back after the hatch,
+/// so it is drawn over it, though the GeoPackage keeps them in separate
+/// tables (#194).
+#[test]
+fn text_on_a_hatch_stays_over_it() {
+    let square = vec![Vector2::new(0.0, 0.0), Vector2::new(10.0, 0.0), Vector2::new(10.0, 10.0), Vector2::new(0.0, 10.0)];
+    let mut solid = Hatch::solid();
+    let mut ring = BoundaryPath::external();
+    ring.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(square, true)));
+    solid.paths = vec![ring];
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Hatch(Box::new(solid)), EIGEN, &[])).unwrap();
+    doc.add_entity(on(EntityType::Text(Text::with_value("Vak A", Vector3::new(5.0, 5.0, 0.0))), EIGEN, &[])).unwrap();
+    let path = export(&doc, "gpkg");
+    let drawing = Arc::new(Drawing::default());
+    import(&path, &drawing, 194_995);
+    let _ = std::fs::remove_file(&path);
+    let all = drawing.entities.lock().unwrap().clone();
+    let at = |f: fn(&EntityType) -> bool| all.iter().position(f).unwrap();
+    assert!(at(|e| matches!(e, EntityType::Hatch(_))) < at(|e| matches!(e, EntityType::Text(_))), "{all:#?}");
+}
+
+/// The background mask of an MTEXT comes back (#194).
+#[test]
+fn mtext_background_mask_comes_back() {
+    let mut m = MText::with_value("Put 1", Vector3::new(5.0, 5.0, 0.0)).with_height(0.5);
+    m.background_fill_flags = 1;
+    m.background_scale = 1.25;
+    m.background_color = Color::Index(2);
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::MText(Box::new(m)), EIGEN, &[])).unwrap();
+    for ext in ["gpkg", "geojson"] {
+        let path = export(&doc, ext);
+        let drawing = Arc::new(Drawing::default());
+        import(&path, &drawing, 194_996 + ext.len() as u64);
+        let _ = std::fs::remove_file(&path);
+        let all = drawing.entities.lock().unwrap().clone();
+        let EntityType::MText(t) = find(&all, |e| matches!(e, EntityType::MText(_))) else { unreachable!() };
+        assert_eq!((t.background_fill_flags, t.background_scale, t.background_color), (1, 1.25, Color::Index(2)), "{ext}");
+    }
+}

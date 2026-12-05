@@ -91,8 +91,9 @@ pub const MARKER_URI: &str = "https://github.com/OpenAEC-Foundation/Open-Infra-S
 /// the public fields carry: `kleur`, `lijntype`, `lijndikte` and
 /// `lijntypeschaal` when not ByLayer, the exact shape (`vorm`), as
 /// `attributen` the object data whose names the export's own fields take,
-/// and in a GeoJSON the positions in the project CRS with the check of the
-/// geometry written (`xy` and `xy_controle`, see [`geojson`]).
+/// and the check of the geometry written (`xy_controle`, see [`geojson`] and
+/// [`geopackage`]), in a GeoJSON beside the positions in the project CRS
+/// (`xy`).
 pub const CAD_EXTRA: &str = "cad_extra";
 
 /// The NLCS fields of an element on an NLCS layer.
@@ -135,6 +136,19 @@ pub fn geometry_check(geometry: &serde_json::Value) -> String {
     feed(&mut h, geometry["type"].as_str().unwrap_or("").as_bytes());
     walk(&mut h, &geometry["coordinates"]);
     format!("{h:016x}")
+}
+
+/// A check of a geometry as a GeoPackage export wrote it (in the project
+/// CRS, with its heights): a restore knows by it whether the geometry was
+/// edited elsewhere.
+pub fn shape_check(g: &Geom) -> String {
+    let xyz = |p: &P3| json!([p[0], p[1], p[2]]);
+    let (kind, coordinates) = match g {
+        Geom::Point(p) => ("Point", xyz(p)),
+        Geom::Line(v) => ("LineString", json!(v.iter().map(xyz).collect::<Vec<_>>())),
+        Geom::Polygon(r) => ("Polygon", json!(r.iter().map(|ring| ring.iter().map(xyz).collect::<Vec<_>>()).collect::<Vec<_>>())),
+    };
+    geometry_check(&json!({"type": kind, "coordinates": coordinates}))
 }
 
 /// Whether the export made `key` itself for an element of kind `kind` on
@@ -377,6 +391,9 @@ fn cad_fields(e: &EntityType, site: &Site, f: f64, props: &mut BTreeMap<String, 
             let mut v = json!({"mtekst": true, "breedte": t.rectangle_width / f, "aanhechting": t.attachment_point as i16});
             if (t.line_spacing_factor - 1.0).abs() > 1e-12 {
                 v["regelafstand"] = json!(t.line_spacing_factor);
+            }
+            if t.background_fill_flags != 0 {
+                v["achtergrond"] = json!({"vlaggen": t.background_fill_flags, "schaal": t.background_scale, "kleur": color_text(&t.background_color), "transparantie": t.background_transparency});
             }
             if !t.style.is_empty() && !t.style.eq_ignore_ascii_case("Standard") {
                 v["stijl"] = json!(t.style);
@@ -954,10 +971,30 @@ fn column(k: &str) -> String {
 
 /// A GeoPackage in the project CRS: tables `punten`, `lijnen` and `vlakken`
 /// (only those with features), each with all attribute keys as text columns,
-/// and the Open Infra marker as GeoPackage metadata. An existing file is
+/// and the Open Infra marker as GeoPackage metadata. The [`CAD_EXTRA`] of
+/// every drawing element (one with a `cad_type`) also has the
+/// [`shape_check`] of its geometry, as `xy_controle`. An existing file is
 /// replaced.
 pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Styles) -> Result<(), String> {
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
+    let checked: Vec<GeoFeature> = feats
+        .iter()
+        .map(|f| {
+            let mut f = f.clone();
+            if f.props.contains_key("cad_type") {
+                let extra = match f.props.get(CAD_EXTRA) {
+                    Some(t) => serde_json::from_str::<serde_json::Value>(t).ok().filter(serde_json::Value::is_object),
+                    None => Some(json!({})),
+                };
+                if let Some(mut extra) = extra {
+                    extra["xy_controle"] = json!(shape_check(&f.geom));
+                    f.props.insert(CAD_EXTRA.into(), extra.to_string());
+                }
+            }
+            f
+        })
+        .collect();
+    let feats = &checked[..];
     let epsg: i32 = site.crs.trim_start_matches("EPSG:").parse().map_err(|_| format!("{} {}", tr("geen EPSG-code:", "not an EPSG code:"), site.crs))?;
     let tmp = path.with_extension("gpkg.tmp");
     let _ = std::fs::remove_file(&tmp);

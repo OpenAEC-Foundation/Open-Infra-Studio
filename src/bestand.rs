@@ -113,10 +113,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
             continue;
         }
         n_features += 1;
-        let layer = match opt.split_by.as_ref().and_then(|k| feat.props.get(k)).and_then(emit::attribute_text) {
-            Some(v) => emit::layer_name(&opt.layer, &v),
-            None => feat.table.as_ref().and_then(|t| table_layers.get(t)).cloned().unwrap_or_else(|| opt.layer.clone()),
-        };
+        let layer = feature_layer(feat, &opt.layer, opt.split_by.as_deref(), &table_layers);
         if !layers.contains(&layer) {
             layers.push(layer.clone());
         }
@@ -161,6 +158,17 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         tr("elementen op", "entities on"),
         if layers.len() == 1 { layers[0].clone() } else { format!("{} {}", layers.len(), tr("lagen", "layers")) }
     )))
+}
+
+/// The layer of `feat`: its table's (`table_layers`, else `base`), and
+/// within that one per value of the attribute `split_by`, so the two
+/// choices hold together.
+fn feature_layer(feat: &vector::Feature, base: &str, split_by: Option<&str>, table_layers: &HashMap<String, String>) -> String {
+    let base = feat.table.as_ref().and_then(|t| table_layers.get(t)).map(String::as_str).unwrap_or(base);
+    match split_by.and_then(|k| feat.props.get(k)).and_then(emit::attribute_text) {
+        Some(v) => emit::layer_name(base, &v),
+        None => base.to_string(),
+    }
 }
 
 /// One drawing layer per GeoPackage table, each its own: where two tables
@@ -569,6 +577,23 @@ mod tests {
         assert!(names[1].ends_with("~2") && names[2].ends_with("~3"), "{names:?}");
         let unique: HashSet<String> = names.iter().map(|n| n.to_ascii_uppercase()).collect();
         assert_eq!(unique.len(), 3);
+    }
+
+    /// One layer per table and per value together: a line and a point
+    /// with the same value keep a layer per table (#194).
+    #[test]
+    fn layer_per_value_stays_within_the_layer_per_table() {
+        let layers = table_layers("GIS", &["lijnen".to_string(), "punten".to_string()]);
+        let feat = |table: &str| vector::Feature {
+            lines: Vec::new(),
+            points: Vec::new(),
+            props: serde_json::json!({"laag": "WEG"}).as_object().unwrap().clone(),
+            table: Some(table.into()),
+        };
+        let (line, point) = (feature_layer(&feat("lijnen"), "GIS", Some("laag"), &layers), feature_layer(&feat("punten"), "GIS", Some("laag"), &layers));
+        assert_eq!((line.as_str(), point.as_str()), ("GIS-LIJNEN-WEG", "GIS-PUNTEN-WEG"));
+        assert_eq!(feature_layer(&feat("lijnen"), "GIS", None, &layers), "GIS-LIJNEN");
+        assert_eq!(feature_layer(&feat("lijnen"), "GIS", Some("laag"), &HashMap::new()), "GIS-WEG");
     }
 
     #[test]
