@@ -150,8 +150,29 @@ fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
         // Bogen blijven meetellen totdat hun echte geometrie wordt vergeleken.
         EntityType::Arc(_) => None,
         EntityType::Circle(c) => Some(vec![5, mm(c.center.x), mm(c.center.y), mm(c.center.z), mm(c.radius)]),
+        // A precaution area's hatch: its rings, in any order.
+        EntityType::Hatch(_) => {
+            let h = boundary_hatch(e)?;
+            let mut rings: Vec<Vec<i64>> = hatch_paths(h).iter().map(|(pts, _)| poly(6, pts.iter().map(|(q, bulge)| [mm(q[0]), mm(q[1]), 0, b(*bulge)]).collect(), true)).collect();
+            rings.sort();
+            let mut key = vec![6, rings.len() as i64];
+            for r in rings {
+                key.push(r.len() as i64);
+                key.extend(r);
+            }
+            (key.len() > 2).then_some(key)
+        }
         _ => None,
     }
+}
+
+/// The hatch that stands for a KLIC precaution area (ZZ-GRENS-A, see
+/// `nlcs::is_sheet_layer`): it holds the area's rings, so it carries their
+/// length and is compared for duplicates like an outline.
+fn boundary_hatch(e: &EntityType) -> Option<&Hatch> {
+    let EntityType::Hatch(h) = e else { return None };
+    let p = nlcs::parse_layer(&e.common().layer).ok()?;
+    (p.group == "ZZ" && p.object == "GRENS" && p.element == "A").then_some(&**h)
 }
 
 /// Measure one element in drawing units: (length, area, closed).
@@ -206,7 +227,10 @@ pub fn measure(e: &EntityType) -> (f64, f64, bool) {
             let pts: Vec<[f64; 3]> = if s.fit_points.len() >= 2 { s.fit_points.iter().map(|p| [p.x, p.y, p.z]).collect() } else { s.control_points.iter().map(|p| [p.x, p.y, p.z]).collect() };
             (pts.windows(2).map(|w| dist3(w[0], w[1])).sum(), 0.0, false)
         }
-        EntityType::Hatch(h) => (0.0, hatch_area(h), true),
+        EntityType::Hatch(h) => {
+            let len = if boundary_hatch(e).is_some() { hatch_paths(h).iter().map(|(pts, _)| ring_measure(pts, true).0).sum() } else { 0.0 };
+            (len, hatch_area(h), true)
+        }
         EntityType::Solid(s) => {
             let c = [s.first_corner, s.second_corner, s.fourth_corner, s.third_corner];
             let pts: Vec<([f64; 2], f64)> = c.iter().map(|p| ([p.x, p.y], 0.0)).collect();
@@ -250,9 +274,10 @@ fn ring_measure(pts: &[([f64; 2], f64)], closed: bool) -> (f64, f64, bool) {
     (len, area, closed)
 }
 
-/// Area of a hatch: the outer boundaries minus the islands in them.
-fn hatch_area(h: &Hatch) -> f64 {
-    let mut areas = Vec::new();
+/// The boundary paths of a hatch as rings (bulge per point) with whether
+/// each is an outer boundary.
+fn hatch_paths(h: &Hatch) -> Vec<(Vec<([f64; 2], f64)>, bool)> {
+    let mut paths = Vec::new();
     for path in &h.paths {
         let mut pts: Vec<([f64; 2], f64)> = Vec::new();
         for edge in &path.edges {
@@ -306,9 +331,15 @@ fn hatch_area(h: &Hatch) -> f64 {
         }
         if pts.len() > 2 {
             let outer = path.flags.is_external() || path.flags.is_outermost();
-            areas.push((ring_measure(&pts, true).1, outer));
+            paths.push((pts, outer));
         }
     }
+    paths
+}
+
+/// Area of a hatch: the outer boundaries minus the islands in them.
+fn hatch_area(h: &Hatch) -> f64 {
+    let mut areas: Vec<(f64, bool)> = hatch_paths(h).iter().map(|(pts, outer)| (ring_measure(pts, true).1, *outer)).collect();
     if areas.is_empty() {
         return 0.0;
     }
@@ -621,12 +652,21 @@ mod tests {
         let measured: Vec<&str> = q.rows.iter().filter(|r| !r.annotation()).map(|r| r.layer.as_str()).collect();
         assert_eq!(measured.len(), 2, "{measured:?}");
         assert!(measured.contains(&"B-OI-ZZ-GRENS_WERK-G") && measured.contains(&"B-OI-ZZ-GRENS-A"), "{measured:?}");
-        let area = q.rows.iter().find(|r| r.layer == "B-OI-ZZ-GRENS-A").unwrap().area;
-        assert!((area - 1500.0).abs() < 1e-6, "{area}");
+        let row = q.rows.iter().find(|r| r.layer == "B-OI-ZZ-GRENS-A").unwrap();
+        assert!((row.area - 1500.0).abs() < 1e-6, "{row:?}");
+        // Its boundary: both rings.
+        assert!((row.length - 200.0).abs() < 1e-6, "{row:?}");
         let table = csv(&q);
         assert_eq!(table.lines().count(), 3, "the header and both boundaries: {table}");
         let objects: Vec<String> = per_object(&q).into_iter().filter(|r| !r.annotation()).map(|r| r.object).collect();
         assert_eq!(objects, ["GRENS", "GRENS_WERK"]);
+        // The same delivery imported again: the second hatch is a duplicate.
+        let mut again = EntityType::Hatch(Box::new(crate::plannen::hatch(&[rings[1].clone(), rings[0].clone()], true, 1.0)));
+        again.common_mut().layer = "B-OI-ZZ-GRENS-A".into();
+        let _ = doc.add_entity(again);
+        let q = compute(&doc, 1.0, None);
+        let row = q.rows.iter().find(|r| r.layer == "B-OI-ZZ-GRENS-A").unwrap();
+        assert!(row.count == 1 && row.duplicates == 1 && (row.area - 1500.0).abs() < 1e-6, "{row:?}");
     }
 
     /// A closed KLIC detail outline is measured (perimeter and area), also
