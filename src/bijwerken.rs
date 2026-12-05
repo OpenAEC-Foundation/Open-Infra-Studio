@@ -119,8 +119,12 @@ fn update_drawing(
                     todo.push(feat.clone());
                 }
                 Some(d) => {
-                    let new_fp = fingerprint(lines.iter().flat_map(|(l, _)| l.iter().copied()).chain(points.iter().copied()), f);
-                    if bgt::is_label(collection) || new_fp == fingerprint(d.points.iter().copied(), f) {
+                    let old_fp = fingerprint(d.points.iter().copied(), f);
+                    let fp = |lines: &[(Vec<[f64; 2]>, bool)]| fingerprint(lines.iter().flat_map(|(l, _)| l.iter().copied()).chain(points.iter().copied()), f);
+                    // Drawn by this version, or by one that clipped every ring
+                    // on its own (a polygon's holes apart from its exterior).
+                    let unchanged = || fp(&lines) == old_fp || fp(&vector::feature_to_drawing_by_ring(site, feat, &*to_site, f, opt.clip).0) == old_fp;
+                    if bgt::is_label(collection) || unchanged() {
                         same += 1;
                     } else {
                         replacements.insert(id, &d.handles);
@@ -162,11 +166,16 @@ fn update_drawing(
                 })
                 .collect();
             let label = tr("BGT bijwerken: vervallen objecten", "BGT update: removed objects");
-            bridge::with_import_layers(label, |layers| {
+            // The retired objects stay BGT's: their layer joins group BGT
+            // (#143).
+            bridge::with_import_layers(label, Some("BGT"), |layers| {
                 layers.unlock(vanished.iter().map(|h| entities[h].common().layer.clone())
                     .chain(std::iter::once(vanished_layer().to_owned())))?;
+                let proof = moved.first().map(|e| e.common().handle);
                 if bridge::update_entities(label, moved)? > 0 {
-                    layers.mark_written(vanished_layer());
+                    if let Some(handle) = proof {
+                        layers.moved(vanished_layer(), handle);
+                    }
                 }
                 Ok(())
             })?;
@@ -238,6 +247,73 @@ mod tests {
             assert_eq!(doc.get_entity(originals[0]).is_some(), reject_batch);
             assert_eq!(result.is_err(), reject_batch, "{result:?}");
         }
+    }
+
+    /// An object the BGT no longer has moves to the layer of retired
+    /// objects, which joins group BGT: turning the group off hides it too
+    /// (review round 2 of #149, remark 2).
+    #[test]
+    fn retired_objects_stay_in_layer_group_bgt() {
+        crate::settings::with_test_file(|| {
+            let site = Site::default();
+            let opt = NlcsOptions { clip: false, ..NlcsOptions::default() };
+            let layer = nlcs::layer(nlcs::object(nlcs::bgt_default("wegdeel").unwrap()).unwrap(), opt.status, &opt.discipline, nlcs::Element::G).name;
+            let mut doc = CadDocument::new();
+            doc.layers.add(ocs_plugin_api::host::codec::tables::Layer::new(&layer)).unwrap();
+            let record = bridge::object_data([("bron", "BGT".into()), ("objecttype", "wegdeel".into()), ("lokaal_id", "gone".into())]);
+            let coords = vec![[site.origin_e, site.origin_n], [site.origin_e + 20.0, site.origin_n]];
+            let original = doc.add_entity(emit::polylines(&[(coords, false)], &layer, 1.0, Some(&record)).pop().unwrap()).unwrap();
+            let drawing = Arc::new(Drawing::new(doc.clone(), false));
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 143_201, unit_factor: 1.0, doc_path: None };
+            bridge::with_command_context(target, None, None, || {
+                update_drawing(&site, &opt, 1.0, &doc, |_| Ok(vec![("wegdeel".into(), Vec::new())]), &|_| {})
+            })
+            .unwrap();
+            assert_eq!(drawing.doc.lock().unwrap().get_entity(original).unwrap().common().layer, vanished_layer());
+            assert_eq!(drawing.groups.lock().unwrap().clone(), [("BGT".to_string(), vec![vanished_layer().to_string()])]);
+        });
+    }
+
+    #[test]
+    fn an_unchanged_polygon_clipped_by_an_older_version_keeps_its_edits() {
+        // A 10 × 10 m site inside a BGT polygon whose hole covers its
+        // south-west corner up to [4, 4].
+        let (e, n) = (100_000.0, 400_000.0);
+        let site = Site { origin_e: e + 5.0, origin_n: n + 5.0, width: 10.0, height: 10.0, absolute: true, ..Site::default() };
+        let opt = NlcsOptions { object_data: false, clip: true, ..NlcsOptions::default() };
+        let layer = nlcs::layer(nlcs::object(nlcs::bgt_default("wegdeel").unwrap()).unwrap(), opt.status, &opt.discipline, nlcs::Element::G).name;
+        let square = |x0: f64, y0: f64, x1: f64, y1: f64| vec![[e + x0, n + y0], [e + x1, n + y0], [e + x1, n + y1], [e + x0, n + y1]];
+        let rings = [square(-5.0, -5.0, 15.0, 15.0), square(-2.0, -2.0, 4.0, 4.0)];
+        // As versions up to 2026.49 drew it: each ring clipped on its own,
+        // both with a vertex at the site's corner; the user recoloured one.
+        let mut doc = CadDocument::new();
+        let record = bridge::object_data([("bron", "BGT".into()), ("objecttype", "wegdeel".into()), ("lokaal_id", "plein".into())]);
+        let drawn: Vec<(Vec<[f64; 2]>, bool)> = rings.iter().map(|r| (vector::clip_ring(r, site.drawing_rect(1.0)), true)).collect();
+        let mut originals = Vec::new();
+        for (i, mut ent) in emit::polylines(&drawn, &layer, 1.0, Some(&record)).into_iter().enumerate() {
+            if i == 1 {
+                ent.common_mut().color = Color::from_index(3);
+            }
+            originals.push(doc.add_entity(ent).unwrap());
+        }
+        let mut props = serde_json::Map::new();
+        props.insert("lokaal_id".into(), "plein".into());
+        let mut feat = Feature { props, ..Feature::default() };
+        feat.push_area(rings.iter().cloned());
+        // This version clips the polygon as one outline, without that corner.
+        let (now, _) = vector::feature_to_drawing(&site, &feat, &|p: [f64; 2]| Some(p), 1.0, true);
+        assert!(now.iter().flat_map(|(l, _)| l).all(|p| *p != [e, n]), "{now:?}");
+        let data = vec![("wegdeel".to_string(), vec![feat])];
+        let drawing = Arc::new(Drawing::new(doc.clone(), false));
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 13630, unit_factor: 1.0, doc_path: None };
+        let result = bridge::with_command_context(target, None, None, || update_drawing(&site, &opt, 1.0, &doc, |_| Ok(data), &|_| {}));
+        assert!(result.is_ok(), "{result:?}");
+        let doc = drawing.doc.lock().unwrap();
+        assert_eq!(doc.model_space_entities().count(), 2);
+        for h in &originals {
+            assert!(doc.get_entity(*h).is_some(), "unchanged object must keep its original");
+        }
+        assert_eq!(doc.get_entity(originals[1]).unwrap().common().color, Color::from_index(3));
     }
 
     #[test]

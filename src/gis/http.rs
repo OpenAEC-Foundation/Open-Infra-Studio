@@ -59,6 +59,25 @@ fn finish(url: &str, resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>
     Ok(Fetched { content_type, body })
 }
 
+/// An error of [`finish`] for a request the server refused as such (4xx),
+/// such as a tile it does not have.
+pub fn is_client_error(error: &str) -> bool {
+    error.starts_with("HTTP 4")
+}
+
+/// An error of [`finish`] that refuses the client rather than the request:
+/// authentication (401, 403, 407) or a rate limit (429). Another request to
+/// the same server would be refused alike.
+pub fn is_refused(error: &str) -> bool {
+    ["HTTP 401 ", "HTTP 403 ", "HTTP 407 ", "HTTP 429 "].iter().any(|code| error.starts_with(code))
+}
+
+/// An error of [`finish`] for something the server does not have, such as a
+/// tile outside its coverage (404, or another 4xx that is not [`is_refused`]).
+pub fn is_missing(error: &str) -> bool {
+    is_client_error(error) && !is_refused(error)
+}
+
 pub fn get(url: &str) -> Result<Fetched, String> {
     finish(url, default_agent().get(url).header("Accept-Language", "nl,en").call())
 }
@@ -278,6 +297,17 @@ mod tests {
     fn params_replace_existing_case_insensitively() {
         let u = with_params("https://x/wms?map=a&SERVICE=WMS", &[("service", "WFS".into()), ("bbox", "1,2".into())]);
         assert_eq!(u, "https://x/wms?map=a&service=WFS&bbox=1%2C2");
+    }
+
+    #[test]
+    fn missing_is_kept_apart_from_refused() {
+        assert!(is_missing("HTTP 404 van tiles.example — Not Found"));
+        assert!(is_missing("HTTP 400 van tiles.example — zoom out of range"));
+        for code in [401, 403, 407, 429] {
+            let error = format!("HTTP {code} van tiles.example — no");
+            assert!(is_refused(&error) && !is_missing(&error), "{error}");
+        }
+        assert!(!is_missing("HTTP 500 van tiles.example — oops") && !is_missing("tiles.example: timeout"));
     }
 
     #[test]
