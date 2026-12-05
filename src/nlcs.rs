@@ -272,6 +272,26 @@ pub fn layer(obj: &Object, status: Status, discipline: &str, element: Element) -
     }
 }
 
+/// The NLCS style of a layer name as it stands: its object, drawing status
+/// and element (S, A and T their own style, the rest that of G), keeping
+/// the name. `None` for a name NLCS does not know.
+pub fn layer_named(name: &str) -> Option<LayerSpec> {
+    let parsed = parse_layer(name).ok()?;
+    let obj = object_by_name(&parsed.group, &parsed.object)?;
+    Some(layer_of(obj, &parsed, name))
+}
+
+/// [`layer_named`] for a name already taken apart.
+pub fn layer_of(obj: &Object, parsed: &LayerName, name: &str) -> LayerSpec {
+    let element = match parsed.element.as_str() {
+        "S" => Element::S,
+        "A" => Element::A,
+        "T" => Element::T,
+        _ => Element::G,
+    };
+    LayerSpec { name: name.to_string(), ..layer(obj, parsed.status, &parsed.discipline, element) }
+}
+
 /// The dash pattern of an NLCS linetype in paper millimetres (positive dash,
 /// negative gap, zero dot), or `None` for CONTINUOUS and unknown names.
 /// Complex linetypes lose their shape and text elements: the pattern keeps

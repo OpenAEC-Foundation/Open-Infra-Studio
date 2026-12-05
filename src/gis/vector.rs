@@ -11,6 +11,9 @@ pub struct Feature {
     pub lines: Vec<(Vec<XY>, bool)>,
     pub points: Vec<XY>,
     pub props: serde_json::Map<String, Value>,
+    /// The GeoPackage table it came from, when a file is read with several
+    /// tables: beside the attributes, never one of them.
+    pub table: Option<String>,
 }
 
 fn xy(v: &Value) -> Option<XY> {

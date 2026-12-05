@@ -39,6 +39,8 @@ impl PluginRequestSender for Drawing {
     }
 }
 
+/// A GeoJSON with a height property but without the Open Infra marker goes
+/// through the plain GIS import: its heights stay object data.
 #[test]
 fn own_geojson_import_can_be_exported_again_without_replacing_its_source_heights() {
     let mut site = Site::default();
@@ -46,7 +48,9 @@ fn own_geojson_import_can_be_exported_again_without_replacing_its_source_heights
     site.absolute = true;
     let input = GeoFeature { geom: Geom::Line(vec![[4.0, 52.0, -2.25], [4.1, 52.1, -2.15]]),
         props: BTreeMap::from([("naam".into(), "originele lijn".into())]) };
-    let first = geoexport::geojson(&[input], &site).unwrap();
+    let mut first: serde_json::Value = serde_json::from_str(&geoexport::geojson(&[input], &site, &Default::default()).unwrap()).unwrap();
+    first.as_object_mut().unwrap().remove("openinfra");
+    let first = first.to_string();
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let path = std::env::temp_dir().join(format!("oi-geojson-{}-{nonce}.geojson", std::process::id()));
     std::fs::write(&path, &first).unwrap();
@@ -61,7 +65,7 @@ fn own_geojson_import_can_be_exported_again_without_replacing_its_source_heights
     let imported = geoexport::features(&doc, &site, 1.0, &Options::default());
     assert_eq!(imported.len(), 1);
     assert_eq!(imported[0].props["openaec:project_z"], "[-2.25,-2.15]");
-    let second: serde_json::Value = serde_json::from_str(&geoexport::geojson(&imported, &site).unwrap()).unwrap();
+    let second: serde_json::Value = serde_json::from_str(&geoexport::geojson(&imported, &site, &Default::default()).unwrap()).unwrap();
     assert_eq!(second["openaec:project_z_property"], "openaec:project_z_1");
     let props = &second["features"][0]["properties"];
     assert_eq!(props["naam"], "originele lijn");
@@ -70,4 +74,34 @@ fn own_geojson_import_can_be_exported_again_without_replacing_its_source_heights
     // are distinct from the source height attribute, never substituted for it.
     assert_eq!(props["openaec:project_z_1"], serde_json::json!([0.0, 0.0]));
     assert!(second["features"][0]["geometry"]["coordinates"].as_array().unwrap().iter().all(|p| p.as_array().unwrap().len() == 2));
+}
+
+/// With the marker, the same file is put back as a drawing: the heights
+/// return to the geometry, and a second export carries them as heights.
+#[test]
+fn own_marked_geojson_comes_back_with_its_heights_in_the_geometry() {
+    let mut site = Site::default();
+    site.crs = "EPSG:4326".into();
+    site.absolute = true;
+    let input = GeoFeature { geom: Geom::Line(vec![[4.0, 52.0, -2.25], [4.1, 52.1, -2.15]]),
+        props: BTreeMap::from([("naam".into(), "originele lijn".into())]) };
+    let first = geoexport::geojson(&[input], &site, &Default::default()).unwrap();
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let path = std::env::temp_dir().join(format!("oi-geojson-marked-{}-{nonce}.geojson", std::process::id()));
+    std::fs::write(&path, &first).unwrap();
+    let drawing = Arc::new(Drawing::default());
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 119002, unit_factor: 1.0, doc_path: None };
+    bridge::with_command_context(target, Some(site.clone()), None, || {
+        bestand::import_path(&site, &path, None, &|_| {}).unwrap();
+    });
+    let _ = std::fs::remove_file(&path);
+    let mut doc = CadDocument::new();
+    for e in drawing.0.lock().unwrap().iter() { doc.add_entity(e.clone()).unwrap(); }
+    let imported = geoexport::features(&doc, &site, 1.0, &Options::default());
+    assert_eq!(imported.len(), 1);
+    assert_eq!(imported[0].props["naam"], "originele lijn");
+    assert!(!imported[0].props.contains_key("openaec:project_z"), "heights are geometry again, not object data");
+    let second: serde_json::Value = serde_json::from_str(&geoexport::geojson(&imported, &site, &Default::default()).unwrap()).unwrap();
+    assert_eq!(second["openaec:project_z_property"], "openaec:project_z");
+    assert_eq!(second["features"][0]["properties"]["openaec:project_z"], serde_json::json!([-2.25, -2.15]));
 }

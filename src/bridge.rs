@@ -553,8 +553,10 @@ pub fn split_id(cmd: &str) -> (String, Option<String>) {
     (rest.join(" "), id)
 }
 
-pub fn ensure_layer(name: &str, color: Color) {
-    let _ = request(PluginRequest::AddLayer(LayerConfig { name: name.into(), color: Some(color), ..Default::default() }));
+/// Create layer `name` in `color`. False when the host made no layer (it
+/// had one by that name).
+pub fn ensure_layer(name: &str, color: Color) -> bool {
+    matches!(request(PluginRequest::AddLayer(LayerConfig { name: name.into(), color: Some(color), ..Default::default() })), Ok(PluginResponse::OptHandle(Some(_))))
 }
 
 /// Rename the layer an earlier import made under the name from before #160
@@ -576,28 +578,65 @@ pub const XDATA_APP: &str = "OPENINFRA";
 /// Create an NLCS layer with its colour, lineweight and linetype. The NLCS
 /// linetype is defined in paper millimetres when the drawing lacks it (shape
 /// and text elements left out); an undefinable one leaves the layer
-/// Continuous.
-pub fn ensure_nlcs_layer(spec: &crate::nlcs::LayerSpec) {
-    let Some(tab) = target().map(|t| t.tab_id) else { return };
+/// Continuous. False when the host made no layer (it had one by that name).
+pub fn ensure_nlcs_layer(spec: &crate::nlcs::LayerSpec) -> bool {
+    let Some(tab) = target().map(|t| t.tab_id) else { return false };
     {
         let mut s = shared().lock().unwrap();
         if !s.nlcs_layers.iter().any(|(t, layer)| *t == tab && layer.name == spec.name) {
             s.nlcs_layers.push((tab, spec.clone()));
         }
     }
+    ensure_styled_layer(spec)
+}
+
+/// Create a layer with the colour, lineweight and linetype of `spec`, which
+/// need not be an NLCS layer (`object_id` 0): an NLCS linetype is defined
+/// when the drawing lacks it, another name is used as the drawing has it,
+/// and a linetype the drawing cannot give leaves the layer Continuous.
+/// False when the host made no layer (it had one by that name).
+pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) -> bool {
     // Undo can remove a layer or linetype while the plugin stays loaded.
-    let linetype = ensure_linetype(&spec.linetype);
+    let linetype = ensure_linetype(&spec.linetype)
+        .or_else(|| (!spec.linetype.is_empty() && !spec.linetype.eq_ignore_ascii_case("CONTINUOUS")).then(|| spec.linetype.clone()));
     let config = |linetype: Option<String>| LayerConfig {
         name: spec.name.clone(),
         color: Some(nlcs_color(spec)),
         linetype,
         lineweight: spec.lineweight.map(LineWeight::from_value),
-        description: Some(format!("NLCS object {}", spec.object_id)),
+        description: (spec.object_id != 0).then(|| format!("NLCS object {}", spec.object_id)),
         ..Default::default()
     };
     let made = matches!(request(PluginRequest::AddLayer(config(linetype.clone()))), Ok(PluginResponse::OptHandle(Some(_))));
     if !made && linetype.is_some() {
-        let _ = request(PluginRequest::AddLayer(config(None)));
+        return matches!(request(PluginRequest::AddLayer(config(None))), Ok(PluginResponse::OptHandle(Some(_))));
+    }
+    made
+}
+
+/// Define a simple linetype (`pattern` in drawing units: dash positive,
+/// gap negative, dot zero). Ok(true) when it made it, Ok(false) when the
+/// drawing had one by that name already (which it keeps, whatever its
+/// pattern); else why the host refused it.
+pub fn define_linetype(name: &str, description: &str, pattern: Vec<f64>) -> Result<bool, String> {
+    let op = TableOperation::LinetypeCreate { name: name.to_string(), description: description.to_string(), pattern };
+    match request(PluginRequest::TableOperation { operation: op })? {
+        PluginResponse::TableResult(Ok(_)) => Ok(true),
+        PluginResponse::TableResult(Err(e)) if e.contains("already exists") => Ok(false),
+        PluginResponse::TableResult(Err(e)) => Err(e),
+        other => Err(format!("LinetypeCreate: {other:?}")),
+    }
+}
+
+/// Whether the active drawing defines block `name`. Asked as an empty
+/// change, which the host refuses without changing anything, but only
+/// after it found the block.
+pub fn block_exists(name: &str) -> bool {
+    let op = TableOperation::BlockModify { name: name.to_string(), description: None, explodable: None, scale_uniformly: None };
+    match request(PluginRequest::TableOperation { operation: op }) {
+        Ok(PluginResponse::TableResult(Err(e))) => !e.contains("does not exist"),
+        Ok(PluginResponse::TableResult(Ok(_))) => true,
+        _ => false,
     }
 }
 
@@ -611,7 +650,7 @@ pub fn nlcs_color(spec: &crate::nlcs::LayerSpec) -> Color {
 
 /// Define an NLCS linetype in the drawing when it lacks it (shape and text
 /// elements left out). `None` for CONTINUOUS and names that cannot be made.
-fn ensure_linetype(name: &str) -> Option<String> {
+pub(crate) fn ensure_linetype(name: &str) -> Option<String> {
     let pattern = crate::nlcs::linetype_pattern(name)?;
     let description = if crate::nlcs::linetype_is_complex(name) { format!("NLCS {name} (vereenvoudigd, zonder symbolen)") } else { format!("NLCS {name}") };
     let op = TableOperation::LinetypeCreate { name: name.to_string(), description, pattern };
@@ -626,8 +665,6 @@ fn ensure_linetype(name: &str) -> Option<String> {
 /// Below this a full snapshot is safe: it travels in one message, and the
 /// host's messages may not exceed 64 MB.
 const SNAPSHOT_SAFE: usize = 40 * 1024 * 1024;
-
-static PARTIAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The host's shared-memory view of the drawing: the entities and the size
 /// of their encoding, or `None` when the host cannot share it (a drawing
@@ -730,30 +767,36 @@ pub fn small_drawing() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     Some((*full_snapshot().ok()?).into())
 }
 
+/// The drawing's layer and linetype tables, from [`small_drawing`].
+#[allow(clippy::type_complexity)]
+pub fn style_tables() -> Option<(
+    ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>,
+    ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::LineType>,
+)> {
+    small_drawing().map(|doc| (doc.layers, doc.line_types))
+}
+
 /// The whole drawing of the active tab, read from a worker or window thread.
 /// A small drawing comes as a full snapshot (with the layer table); a large
-/// one from the shared view, whose layers have names only (see [`partial`]).
-/// A drawing too large for both gives an error, never a stalled request.
+/// one from the shared view, whose layers have names only (see
+/// [`snapshot_with_partial`]). A drawing too large for both gives an error,
+/// never a stalled request.
 pub fn snapshot() -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+    snapshot_with_partial().map(|(doc, _)| doc)
+}
+
+/// [`snapshot`], and whether this drawing came from the shared view (a
+/// large drawing): its layers then have names only, no colours,
+/// lineweights or linetypes. The answer belongs to this document, whatever
+/// other tabs read meanwhile.
+pub fn snapshot_with_partial() -> Result<(ocs_plugin_api::host::codec::CadDocument, bool), String> {
     match view_entities(|size| size >= SNAPSHOT_SAFE) {
-        Some((_, _, size)) if size < SNAPSHOT_SAFE => {
-            PARTIAL.store(false, std::sync::atomic::Ordering::Relaxed);
-            full_snapshot().map(|doc| (*doc).into())
-        }
-        Some((entities, layers, _)) => {
-            PARTIAL.store(true, std::sync::atomic::Ordering::Relaxed);
-            Ok(document_of(entities, &layers))
-        }
+        Some((_, _, size)) if size < SNAPSHOT_SAFE => full_snapshot().map(|doc| ((*doc).into(), false)),
+        Some((entities, layers, _)) => Ok((document_of(entities, &layers), true)),
         None => Err("de tekening is te groot om in zijn geheel te lezen (Open CAD Studio deelt standaard tot 16 MB). \
              Start Open CAD Studio met OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456 voor tekeningen tot 256 MB"
             .into()),
     }
-}
-
-/// Whether the last snapshot came from the shared view (a large drawing):
-/// its layers have names only, no colours, lineweights or linetypes.
-pub fn partial() -> bool {
-    PARTIAL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A document of just these entities, fetched by handle (`per_request` at a

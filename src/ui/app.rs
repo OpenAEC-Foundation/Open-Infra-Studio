@@ -3368,8 +3368,8 @@ impl App {
             layer_props: true,
         };
         self.controle.job = Some(Job::spawn(tr("Tekening controleren…", "Checking drawing…"), move |_| {
-            let doc = bridge::snapshot()?;
-            let opt = nlcs_check::Options { layer_props: !bridge::partial(), ..opt };
+            let (doc, partial) = bridge::snapshot_with_partial()?;
+            let opt = nlcs_check::Options { layer_props: !partial, ..opt };
             Ok(nlcs_check::check(&doc, &opt))
         }));
     }
