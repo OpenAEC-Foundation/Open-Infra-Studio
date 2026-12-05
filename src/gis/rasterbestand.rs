@@ -267,7 +267,7 @@ pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Resul
             let crs = crs.unwrap_or_else(|| site.crs.clone());
             let (img, bbox) = to_site(site, img, bbox, &crs)?;
             let file = dir.join(format!("{name}.png"));
-            img.save(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let file = super::raster::save(&img, &file, false)?;
             let placed = PlacedImage { path: file.clone(), bbox, px: [img.width(), img.height()] };
             let group = bridge::file_source(path);
             let layer = bridge::gis_layer("GIS", &name);
@@ -301,7 +301,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
     let bbox = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
     let (shade, sbbox) = to_site(site, shade, bbox, crs)?;
     let file = dir.join(format!("{name}_relief.png"));
-    shade.save(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let file = super::raster::save(&shade, &file, false)?;
     let relief_layer = bridge::gis_layer("GIS", &format!("{name} relief"));
     let mut ents = emit::images(site, &[PlacedImage { path: file, bbox: sbbox, px: [shade.width(), shade.height()] }], &relief_layer, f, 0);
     // Contours: about twenty levels over the range.

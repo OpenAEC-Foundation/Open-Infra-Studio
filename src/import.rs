@@ -549,7 +549,7 @@ mod import_layer_tests {
         use crate::bridge::replacement_test_host::Drawing as Host;
         crate::settings::with_test_file(|| {
             let host = Arc::new(Host::new(CadDocument::new(), false));
-            let target = Target { sender: host.clone(), tab_id: 143_101, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: host.clone(), tab_id: 143_101, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10] };
                 let map = PreparedDataset::Map {
@@ -574,7 +574,7 @@ mod import_layer_tests {
         crate::settings::with_test_file(|| {
             let host = Arc::new(Host::new(CadDocument::new(), false));
             host.groups.lock().unwrap().push(("BGT".into(), vec!["B-XX-WE-RIJBAAN-G".into()]));
-            let target = Target { sender: host.clone(), tab_id: 143_102, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: host.clone(), tab_id: 143_102, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let site = Site::default();
             bridge::with_command_context(target, None, None, || {
                 let ft = WfsType { name: "bgt:bgt".into(), title: "BGT".into(), crs: vec![], bbox: None };
@@ -597,7 +597,7 @@ mod import_layer_tests {
             let mut doc = CadDocument::new();
             doc.layers.add(Layer::new("GIS-WMS-LUCHTFOTO 2025")).unwrap();
             let host = Arc::new(Host::new(doc, false));
-            let target = Target { sender: host.clone(), tab_id: 143_104, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: host.clone(), tab_id: 143_104, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 let server = servers::find("pdok-luchtfoto").unwrap();
                 let layer = WmsLayer { name: server.default_layer.clone(), title: "Luchtfoto 2025".into(), crs: vec![], bbox: None };
@@ -621,7 +621,7 @@ mod import_layer_tests {
         use ocs_plugin_api::host::codec::tables::Layer;
         let write = |doc: CadDocument, tab: u64| {
             let host = Arc::new(Host::new(doc, false));
-            let target = Target { sender: host.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: host.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let summary = bridge::with_command_context(target, None, None, || {
                 let server = servers::find("pdok-luchtfoto").unwrap();
                 let layer = WmsLayer { name: server.default_layer.clone(), title: "DTM 0,5m".into(), crs: vec![], bbox: None };
@@ -683,7 +683,7 @@ mod import_layer_tests {
         crate::settings::with_test_file(|| {
             assert!(crate::settings::lock_imported_layers());
             let drawing = Arc::new(Drawing(Mutex::new(CadDocument::new())));
-            let target = Target { sender: drawing.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: drawing.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 let site = Site::default();
                 geo_origin(&site).unwrap();
@@ -727,7 +727,7 @@ mod import_layer_tests {
                 drawing: Drawing(Mutex::new(CadDocument::new())),
                 boundaries: Mutex::new(Vec::new()),
             });
-            let target = Target { sender: drawing.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: drawing.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 bridge::with_import_undo("Combined import", || {
                     assert_eq!(import_point("GIS-FIRST")?, 1);
@@ -747,7 +747,7 @@ mod import_layer_tests {
     fn vector_import_locks_layer_and_can_append_to_it() {
         crate::settings::with_test_file(|| {
             let drawing = Arc::new(Drawing(Mutex::new(CadDocument::new())));
-            let target = Target { sender: drawing.clone(), tab_id: 136, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: drawing.clone(), tab_id: 136, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 for expected in 1..=2 {
                     assert_eq!(import_point("GIS-TEST").unwrap(), 1);
@@ -773,7 +773,7 @@ mod import_layer_tests {
             let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(settings::path()).unwrap()).unwrap();
             assert_eq!(settings["language"], "nl");
             let drawing = Arc::new(Drawing(Mutex::new(CadDocument::new())));
-            let target = Target { sender: drawing.clone(), tab_id: 137, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: drawing.clone(), tab_id: 137, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 assert_eq!(import_point("GIS-OPEN").unwrap(), 1);
                 assert!(!drawing.0.lock().unwrap().layers.get("GIS-OPEN").unwrap().is_locked());
@@ -794,7 +794,7 @@ mod import_layer_tests {
             layer.flags.locked = true;
             doc.layers.add(layer).unwrap();
             let drawing = Arc::new(Drawing(Mutex::new(doc)));
-            let target = Target { sender: drawing.clone(), tab_id: 138, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: drawing.clone(), tab_id: 138, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 assert!(import_point("GIS-REFUSED").is_err());
                 let doc = drawing.0.lock().unwrap();
@@ -808,7 +808,7 @@ mod import_layer_tests {
     fn lock_changes_keep_distinct_cad_layer_names() {
         crate::settings::with_test_file(|| {
             let drawing = Arc::new(Drawing(Mutex::new(CadDocument::new())));
-            let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 bridge::ensure_layer("STRASSE", Color::from_index(7));
                 assert_eq!(import_point("Straße").unwrap(), 1);
@@ -875,7 +875,7 @@ mod tests {
         let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false };
         let style = VectorStyle { aci: 30, label_field: None, text_m: 1.0, clip: true };
         let drawing = Arc::new(Drawing::default());
-        let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None };
+        let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None, writes: Default::default() };
 
         bridge::with_command_context(target, None, None, || wfs_place(&site, &ft, &result, &style)).unwrap();
 
@@ -922,7 +922,7 @@ mod tests {
         let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false };
         let style = VectorStyle { aci: 2, label_field: Some("name".into()), text_m: 1.0, clip: true };
         let drawing = Arc::new(Drawing::default());
-        let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None };
+        let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None, writes: Default::default() };
 
         bridge::with_command_context(target, None, None, || wfs_place(&site, &ft, &result, &style)).unwrap();
 

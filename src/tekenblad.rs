@@ -1289,7 +1289,7 @@ pub(crate) mod test_drawing {
     /// session layers).
     pub(crate) fn in_drawing<R>(tab: u64, drawing: Drawing, f: impl FnOnce() -> R) -> (R, std::sync::Arc<Drawing>) {
         let host = std::sync::Arc::new(drawing);
-        let target = bridge::Target { sender: host.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
+        let target = bridge::Target { sender: host.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         (bridge::with_command_context(target, None, None, f), host)
     }
 }

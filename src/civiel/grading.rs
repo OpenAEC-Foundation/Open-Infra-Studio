@@ -2031,7 +2031,7 @@ mod tests {
         // A drawing of its own, so no other test's drawing answers (#155).
         let drawing = std::sync::Arc::new(Drawing::new(ocs_plugin_api::host::codec::CadDocument::new(), false));
         *drawing.index.lock().unwrap() = vec![XRecordEntry::string(1, "grading\tPlateau 2\t1A")];
-        let target = bridge::Target { sender: drawing, tab_id: 155_001, unit_factor: 1.0, doc_path: None };
+        let target = bridge::Target { sender: drawing, tab_id: 155_001, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         bridge::with_command_context(target, None, None, || {
             assert_eq!(name_or(Some(String::new()), "grading", "Plateau"), "Plateau 3");
             assert_eq!(name_or(Some(" ".into()), "grading", "Talud"), "Talud 1");

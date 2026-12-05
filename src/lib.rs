@@ -10,6 +10,7 @@
 
 #![cfg_attr(not(feature = "plugin"), allow(dead_code))]
 
+pub mod agent;
 pub mod bridge;
 pub mod commands;
 pub mod civiel;
@@ -35,6 +36,7 @@ pub mod bgt_mutatie;
 pub mod planning_commands;
 pub mod nlcs;
 pub mod nlcs_check;
+pub mod output;
 pub mod profielkader;
 pub mod tekenblad;
 pub mod xmldoc;
@@ -581,7 +583,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 "GIS_QUANTITIES" => {
                     let q = hoeveelheden::compute(&doc, t.unit_factor, None);
                     let path = bridge::beside_drawing("hoeveelheden.csv");
-                    std::fs::write(&path, hoeveelheden::csv(&q)).map_err(|e| format!("{}: {e}", path.display()))?;
+                    let path = output::write(&path, hoeveelheden::csv(&q))?;
                     let rows = hoeveelheden::per_object(&q);
                     let top: Vec<String> = rows.iter().take(6).map(|r| {
                         let (v, u) = r.main();
@@ -593,7 +595,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 _ => {
                     let r = nlcs_check::check(&doc, &opt);
                     let path = bridge::beside_drawing("nlcs-controle.md");
-                    std::fs::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt)).map_err(|e| format!("{}: {e}", path.display()))?;
+                    let path = output::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt))?;
                     Ok(format!(
                         "NLCS-controle: {} conform — {}, {}, {}. Rapport: {}",
                         r.score_label(),
@@ -790,13 +792,13 @@ fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             civiel::api::note("waarschuwingen", b);
             civiel::api::note("informerend", c);
             let report = bridge::beside_drawing("nlcspp-controle.md");
-            std::fs::write(&report, nlcspp::check::markdown(&findings, &format!("{} ({operator})", bridge::drawing_name()))).map_err(|e| format!("{}: {e}", report.display()))?;
+            let report = output::write(&report, nlcspp::check::markdown(&findings, &format!("{} ({operator})", bridge::drawing_name())))?;
             let summary = format!("NLCS++ ({operator}, V12.1): {n} objecten — {a} fout(en), {b} waarschuwing(en), {c} informerend. Rapport: {}", report.display());
             if verb == "GIS_NLCSPP_CHECK" {
                 return Ok(summary);
             }
             let out = path.map(std::path::PathBuf::from).unwrap_or_else(|| bridge::beside_drawing("nlcspp.xml"));
-            std::fs::write(&out, xml).map_err(|e| format!("{}: {e}", out.display()))?;
+            let out = output::write(&out, xml)?;
             civiel::api::note("bestand", out.to_string_lossy().into_owned());
             Ok(format!("{summary} Levering: {} (met de DWG, minimaal R2000, als tekening; Handle = CAD-handle).", out.display()))
         };
@@ -894,25 +896,27 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     });
 }
 
-/// `GIS_Q_SERVER <id> [LAAG=] [RES=m/px]` (or `JAAR=` for Topotijdreis):
-/// import any server of the catalogue by id, for scripts and agents.
-fn server_command(host: &mut dyn HostApi, cmd: &str) {
-    let words: Vec<&str> = cmd.split_whitespace().skip(1).collect();
+/// Server id, layer and resolution of a `GIS_Q_SERVER` line. Quoted values
+/// stay whole: a WMS layer name has spaces.
+fn server_args(cmd: &str) -> Option<(String, Option<String>, Option<f64>)> {
+    let words: Vec<String> = civiel::api::split(cmd).into_iter().skip(1).collect();
     let kv = |k: &str| words.iter().find_map(|w| w.split_once('=').filter(|(a, _)| a.eq_ignore_ascii_case(k)).map(|(_, v)| v.to_string()));
     let id = match kv("JAAR") {
         Some(y) => format!("topotijdreis-{y}"),
-        None => match words.iter().find(|w| !w.contains('=')) {
-            Some(id) => id.to_string(),
-            None => {
-                host.push_error("[Open Infra] GIS_Q_SERVER <id> [LAAG=] [RES=] of GIS_Q_SERVER JAAR=<1815–2014>");
-                bridge::reply(false, "GIS_Q_SERVER <id> [LAAG=] [RES=]");
-                return;
-            }
-        },
+        None => words.iter().find(|w| !w.contains('='))?.clone(),
+    };
+    Some((id, kv("LAAG"), kv("RES").and_then(|r| r.replace(',', ".").parse::<f64>().ok())))
+}
+
+/// `GIS_Q_SERVER <id> [LAAG=] [RES=m/px]` (or `JAAR=` for Topotijdreis):
+/// import any server of the catalogue by id, for scripts and agents.
+fn server_command(host: &mut dyn HostApi, cmd: &str) {
+    let Some((id, layer, res)) = server_args(cmd) else {
+        host.push_error("[Open Infra] GIS_Q_SERVER <id> [LAAG=] [RES=] of GIS_Q_SERVER JAAR=<1815–2014>");
+        bridge::reply(false, "GIS_Q_SERVER <id> [LAAG=] [RES=]");
+        return;
     };
     let Some(site) = require_site(host) else { return };
-    let layer = kv("LAAG");
-    let res = kv("RES").and_then(|r| r.replace(',', ".").parse::<f64>().ok());
     host.push_info(&format!("[Open Infra] {id} ophalen…"));
     bridge::spawn_command(move || match import::run_server(&site, &id, layer.as_deref(), res, &|_| {}) {
         Ok(m) => bridge::info(&m),
@@ -956,6 +960,12 @@ fn quick(host: &mut dyn HostApi, q: &'static Quick, label: &'static str) {
 }
 
 /// `GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] [RELATIEF] [naam]` or
+/// A word after the numbers of `GIS_SITE` that names the location: not a
+/// number, CRS or option.
+pub(crate) fn site_name_word(a: &str) -> bool {
+    a.replace(',', ".").parse::<f64>().is_err() && !a.to_ascii_uppercase().starts_with("EPSG:") && !a.eq_ignore_ascii_case("RELATIEF") && !a.eq_ignore_ascii_case("ABSOLUUT")
+}
+
 /// `GIS_SITE RD <x> <y> [breedte] [hoogte] [RELATIEF] [naam]`: set the project
 /// location from a script, without the window.
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
@@ -994,7 +1004,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let name: Vec<&str> = args
         .iter()
         .skip(at + 2)
-        .filter(|a| a.replace(',', ".").parse::<f64>().is_err() && !a.to_ascii_uppercase().starts_with("EPSG:") && !a.eq_ignore_ascii_case("RELATIEF") && !a.eq_ignore_ascii_case("ABSOLUUT"))
+        .filter(|a| site_name_word(a))
         .copied()
         .collect();
     site.label = if !name.is_empty() {
@@ -1339,14 +1349,38 @@ impl BuiltinPlugin for OpenInfra {
 
     // Nothing from the drawing at load: since API 14 the host answers
     // requests only after loading, so the site and units are read on the
-    // first command (dispatch attaches).
-    fn on_load(&mut self, _host: &mut dyn HostApi) {}
+    // first command (dispatch attaches). Managed mode opens its work folder
+    // now, before any command checks or writes in it.
+    fn on_load(&mut self, host: &mut dyn HostApi) {
+        if let Err(e) = agent::Mode::from_env() {
+            host.push_error(&format!("[Open Infra] {e}"));
+        }
+    }
 
     fn on_notification(&mut self, _command_id: Option<u64>, notification: ocs_plugin_api::host::HostNotification) {
         bridge::handle_document_notification(notification);
     }
 
+    /// The AI tools (API v25): `commands`, `run` and `status`; see `open_infra::agent`.
+    fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {
+        crate::agent::tools("GIS_")
+    }
+
+    fn call_tool(&mut self, host: &mut dyn HostApi, name: &str, arguments: &str) -> Result<String, String> {
+        crate::agent::call("GIS_", name, arguments, &mut |line, call| {
+            bridge::with_call_writes(call.writes, || self.dispatch_line(host, line, Some(call)));
+        })
+    }
+
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
+        self.dispatch_line(host, cmd, None)
+    }
+}
+
+impl OpenInfra {
+    /// One command line: typed or from a script (`call` is `None`), or from the
+    /// AI tools, whose `call` says where the answer goes.
+    fn dispatch_line(&self, host: &mut dyn HostApi, cmd: &str, call: Option<&agent::Call>) -> bool {
         // The English name from here on, also for an older (Dutch) alias.
         let cmd = commands::normalise(cmd);
         let verb = cmd.split_whitespace().next().unwrap_or("").to_string();
@@ -1354,10 +1388,17 @@ impl BuiltinPlugin for OpenInfra {
             return false;
         }
         bridge::attach(host);
-        // Scripts: ID=<name> answers in <config>/api/<name>.json.
-        let (cmd_owned, id) = bridge::split_id(&cmd);
+        // Scripts: ID=<name> answers in <config>/api/<name>.json. The AI tools'
+        // line has no ID: its answer goes to its job.
+        let (cmd_owned, reply) = match call {
+            Some(c) => (cmd.to_string(), Some(civiel::api::Reply::Job(c.job.clone()))),
+            None => {
+                let (cmd, id) = bridge::split_id(&cmd);
+                (cmd, id.map(civiel::api::Reply::Script))
+            }
+        };
         let cmd = cmd_owned.as_str();
-        bridge::expect_reply(id);
+        bridge::expect_reply(reply);
         if let Err(e) = bridge::require_work_folder() {
             host.push_error(&format!("[Open Infra] {e}"));
             bridge::reply(false, &e);
@@ -1627,4 +1668,17 @@ mod gis_worker_tests;
 #[test]
 fn released_host_wire_schema() {
     assert_eq!(ocs_plugin_api::version_info::wire_schema(), "41d34bfbff82b9d1");
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    #[test]
+    fn server_layer_names_keep_their_spaces() {
+        let (id, layer, res) = server_args("GIS_Q_SERVER usgs-3dep LAAG=\"3DEPElevation:Contour Smoothed 25\" RES=2").unwrap();
+        assert_eq!((id.as_str(), layer.as_deref(), res), ("usgs-3dep", Some("3DEPElevation:Contour Smoothed 25"), Some(2.0)));
+        assert_eq!(server_args("GIS_Q_SERVER JAAR=1900").unwrap().0, "topotijdreis-1900");
+        assert!(server_args("GIS_Q_SERVER").is_none());
+    }
 }
