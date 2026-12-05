@@ -2813,31 +2813,32 @@ impl App {
 
     fn osm_actions(&mut self, ui: &mut egui::Ui) {
         let Some(site) = bridge::site() else { return };
-        let ids = self.osm.themes();
+        // One request for both buttons: what Test stores is what Import checks.
+        let key = self.osm.key(&site);
         let busy = self.osm.fetch.is_some() || self.osm.run.is_some();
         button_bar(ui, |ui| {
-            if ui.add_enabled(!ids.is_empty() && !busy, primary_button(tr("OK en importeren", "OK and import"))).clicked() {
-                let key = self.osm.key(&site);
+            if ui.add_enabled(!key.0.is_empty() && !busy, primary_button(tr("OK en importeren", "OK and import"))).clicked() {
                 let cached = self.osm.fetched.take().filter(|f| f.0 == key).map(|f| f.1);
-                let (s, ids2, labels, h, clip) = (site.clone(), ids.clone(), self.osm.labels, self.osm.text_m, self.osm.clip);
+                let ((ids, s, clip), labels, h) = (key.clone(), self.osm.labels, self.osm.text_m);
                 self.osm.run = Some(Job::spawn("OpenStreetMap…", move |p| {
                     let fetched = match cached {
                         Some(c) => c,
-                        None => import::osm_fetch(&s, &ids2, clip, p)?,
+                        None => import::osm_fetch(&s, &ids, clip, p)?,
                     };
-                    import::osm_place(&s, &ids2, &fetched, labels, h, clip)
+                    import::osm_place(&s, &ids, &fetched, labels, h, clip)
                 }));
             }
-            if ui.add_enabled(!ids.is_empty() && !busy, egui::Button::new(tr("Test — ophalen en tonen", "Test — fetch and display"))).clicked() {
-                let (s, ids2, clip) = (site.clone(), ids.clone(), self.osm.clip);
+            if ui.add_enabled(!key.0.is_empty() && !busy, egui::Button::new(tr("Test — ophalen en tonen", "Test — fetch and display"))).clicked() {
+                let key = key.clone();
                 self.osm.fetch = Some(Job::spawn(tr("OpenStreetMap ophalen…", "Fetching OpenStreetMap data…"), move |p| {
-                    let fetched = import::osm_fetch(&s, &ids2, clip, p)?;
+                    let (ids, s, clip) = &key;
+                    let fetched = import::osm_fetch(s, ids, *clip, p)?;
                     let mut lines = Vec::new();
-                    for (id, feats) in ids2.iter().zip(&fetched.per_theme) {
+                    for (id, feats) in ids.iter().zip(&fetched.per_theme) {
                         let color = THEMES.iter().find(|t| t.id == *id).map(|t| aci_color(t.aci)).unwrap_or(Color32::GRAY);
-                        lines.extend(vector::preview_lines(&s, "EPSG:4326", feats)?.into_iter().map(|l| (l, color)));
+                        lines.extend(vector::preview_lines(s, "EPSG:4326", feats)?.into_iter().map(|l| (l, color)));
                     }
-                    Ok(((ids2, s, clip), fetched, lines))
+                    Ok((key, fetched, lines))
                 }));
             }
             job_status(ui, &self.osm.run);
