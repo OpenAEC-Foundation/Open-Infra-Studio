@@ -1327,7 +1327,7 @@ mod tests {
             let old = [doc.add_entity(on(&frame.name)).unwrap(), doc.add_entity(on(&text.name)).unwrap()];
             let axis = doc.add_entity(on("0")).unwrap();
             let drawing = std::sync::Arc::new(Drawing::new(doc, false));
-            let target = bridge::Target { sender: drawing.clone(), tab_id: 142_102, unit_factor: 1.0, doc_path: None };
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 142_102, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let (new, index) = bridge::with_command_context(target, None, None, || {
                 bridge::index_add("bladen", "As 1 A3", &old, true);
                 drawing.log.lock().unwrap().clear();
@@ -1362,7 +1362,7 @@ mod tests {
             legend.flags.locked = true;
             doc.layers.add(legend).unwrap();
             let drawing = std::sync::Arc::new(Drawing::new(doc, false));
-            let target = bridge::Target { sender: drawing.clone(), tab_id: 142_101, unit_factor: 1.0, doc_path: None };
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 142_101, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 let mut paper = Sheets::new("As 1 A3");
                 let mut sample = Point::default();
@@ -1404,7 +1404,7 @@ mod tests {
         let mut drawing = crate::bridge::replacement_test_host::Drawing::new(doc, false);
         setup(&mut drawing);
         let drawing = std::sync::Arc::new(drawing);
-        let target = bridge::Target { sender: drawing.clone(), tab_id: 142_103, unit_factor: 1.0, doc_path: None };
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 142_103, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         bridge::with_command_context(target, None, None, || {
             bridge::index_add("bladen", "As 1 A3", &old, true);
             f(&drawing, &old, axis)

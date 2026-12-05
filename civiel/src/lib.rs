@@ -334,14 +334,23 @@ impl CadModule for CivielModule {
 
 /// Run an engine function on a worker (the callback runs inside the host's
 /// input handling; network and big drawings take longer than its timeout).
-fn job(host: &mut dyn HostApi, label: &str, id: Option<String>, f: impl FnOnce(&dyn Fn(String)) -> Result<String, String> + Send + 'static) {
-    let Some(target) = bridge::target() else { return };
+fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOnce(&dyn Fn(String)) -> Result<String, String> + Send + 'static) {
+    // Every command with an ID answers, also when it cannot start or panics:
+    // a job of the run tool would otherwise stay running.
+    let Some(target) = bridge::target() else {
+        if let Some(id) = id {
+            api::write(&id, false, &format!("{label}: {}", tr("geen tekening actief", "no active drawing")), Default::default());
+        }
+        return;
+    };
     let site = bridge::site();
     host.push_info(&format!("[Open Infra] {label} …"));
     let label = label.to_string();
     std::thread::spawn(move || bridge::with_command_context(target, site, None, || {
         let _ = api::take();
-        let r = f(&|_| {});
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&|_| {}))).unwrap_or_else(|p| {
+            Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
+        });
         let data = api::take();
         match &r {
             Ok(m) => bridge::info(m),
@@ -358,7 +367,7 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<String>, f: impl FnOnce(&
 }
 
 /// An argument error, reported like a failed job (also to the ID file).
-fn refuse(host: &mut dyn HostApi, id: Option<String>, label: &str, e: String) {
+fn refuse(host: &mut dyn HostApi, id: Option<api::Reply>, label: &str, e: String) {
     host.push_error(&format!("[Open Infra] {label}: {e}"));
     if let Some(id) = id {
         api::write(&id, false, &format!("{label}: {e}"), Default::default());
@@ -389,7 +398,7 @@ fn soil_args(args: &Args, radius: f64) -> Result<civiel::geotechnics::SoilArgs, 
 }
 
 /// `CIV_SOIL_PROFILE`, `CIV_SLOPE_STABILITY`, `CIV_SETTLEMENT`, `CIV_SOIL_UNITS`.
-fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<String>) -> Result<(), String> {
+fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) -> Result<(), String> {
     use civiel::geotechnics::{map, profile, section, settlement, stability};
     let base = civiel::settings();
     let soil_keys = ["LAGEN", "BASIS", "MODEL", "GROND", "BRON", "STRAAL", "MINLAAG"];
@@ -775,8 +784,10 @@ fn yes(v: Option<&str>) -> Option<bool> {
 /// The grading commands (`CIV_FEATURE_LINE…`, `CIV_PLATEAU`, `CIV_SLOPE`,
 /// `CIV_VOLUME BASIS=TIN`, `CIV_VOLUME_TIN`, `CIV_MASS_HAUL`); false when
 /// the verb is not one of them.
-fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<String>) -> Result<bool, String> {
-    let scripted = !args.is_empty();
+fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) -> Result<bool, String> {
+    // Arguments, or an answer to give (a script's `ID=`, a job of the AI
+    // tools): never wait for clicks.
+    let scripted = !args.is_empty() || id.is_some();
     let base = civiel::settings();
     let keep_status = args.str("STATUS").is_some();
     let ratio = |k: &str| args.str(k).map(grading::parse_ratio).transpose();
@@ -1169,23 +1180,53 @@ impl BuiltinPlugin for OpenInfraCiviel {
         bridge::handle_document_notification(notification);
     }
 
-    fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
-        // The English name from here on, also for an older (Dutch) alias.
-        let cmd = open_infra::commands::normalise(cmd);
-        let verb = cmd.split_whitespace().next().unwrap_or("").to_string();
-        if !verb.starts_with("CIV_") {
-            return false;
+    // Managed mode opens its work folder now, before any command checks or
+    // writes in it (the GIS plugin does the same; the first one opens it).
+    fn on_load(&mut self, host: &mut dyn HostApi) {
+        if let Err(e) = open_infra::agent::Mode::from_env() {
+            host.push_error(&format!("[Open Infra] {e}"));
         }
-        ui::set_product(ui::Product::Civiel);
-        bridge::attach(host);
-        let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim()).unwrap_or("");
-        let args = Args::parse(rest);
-        let id = args.id();
-        if let Err(e) = run(host, &verb, &args, id.clone()) {
-            refuse(host, id, &verb, e);
-        }
-        true
     }
+
+    /// The AI tools (API v25): `commands`, `run` and `status`; see `open_infra::agent`.
+    fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {
+        open_infra::agent::tools("CIV_")
+    }
+
+    fn call_tool(&mut self, host: &mut dyn HostApi, name: &str, arguments: &str) -> Result<String, String> {
+        open_infra::agent::call("CIV_", name, arguments, &mut |line, call| {
+            bridge::with_call_writes(call.writes, || dispatch_line(host, line, Some(call)));
+        })
+    }
+
+    fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
+        dispatch_line(host, cmd, None)
+    }
+}
+
+/// One command line: typed or from a script (`call` is `None`), or from the
+/// AI tools, whose `call` says where the answer goes.
+fn dispatch_line(host: &mut dyn HostApi, cmd: &str, call: Option<&open_infra::agent::Call>) -> bool {
+    // The English name from here on, also for an older (Dutch) alias.
+    let cmd = open_infra::commands::normalise(cmd);
+    let verb = cmd.split_whitespace().next().unwrap_or("").to_string();
+    if !verb.starts_with("CIV_") {
+        return false;
+    }
+    ui::set_product(ui::Product::Civiel);
+    bridge::attach(host);
+    let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim()).unwrap_or("");
+    let args = Args::parse(rest);
+    // A script's `ID=` answers in a file; the AI tools' line has no ID, its
+    // answer goes to its job.
+    let id = match call {
+        Some(c) => Some(api::Reply::Job(c.job.clone())),
+        None => args.id().map(api::Reply::Script),
+    };
+    if let Err(e) = run(host, &verb, &args, id.clone()) {
+        refuse(host, id, &verb, e);
+    }
+    true
 }
 
 /// KLEUR=realistisch (natural colours, the default) or KLEUR=nlcs (layer colours).
@@ -1246,10 +1287,12 @@ fn named_handles(args: &Args, key: &str) -> Result<Vec<(String, ocs_plugin_api::
 
 /// One command: from the ribbon (no arguments: selection and clicks) or
 /// from a script (arguments; see CIV_HELP).
-fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<String>) -> Result<(), String> {
+fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) -> Result<(), String> {
     bridge::require_work_folder()?;
     let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
-    let scripted = !args.is_empty();
+    // Arguments, or an answer to give (a script's `ID=`, a job of the AI
+    // tools): never wait for clicks.
+    let scripted = !args.is_empty() || id.is_some();
     let base = civiel::settings();
     let opt = |own: &[&str]| args.apply(&base, own);
     let path = || args.words.iter().find(|w| !w.contains(',') || std::path::Path::new(w).exists()).cloned();
@@ -1656,7 +1699,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<String>) -> R
                 sizing,
                 prefix: args.str("PREFIX").unwrap_or("P").to_string(),
                 first: args.f64("START")?.map(|v| v.max(0.0) as usize).unwrap_or(1),
-                id: id.clone(),
+                reply: id.clone(),
             };
             job(host, open_infra::lang::tr("Percelen", "Parcels"), id, move |_| civiel::percelen::parcels(&o, req));
         }

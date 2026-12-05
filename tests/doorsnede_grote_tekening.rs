@@ -162,12 +162,12 @@ fn drawing(queries: bool) -> Drawing {
 
 /// `CIV_PROFILES_UPDATE CONTROLE`.
 fn check(d: Arc<Drawing>, tab: u64) -> Result<String, String> {
-    let target = bridge::Target { sender: d, tab_id: tab, unit_factor: 1.0, doc_path: None };
+    let target = bridge::Target { sender: d, tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, None, None, || civiel::graaf::update(&civiel::CivielOptions::default(), true, &|_| {}))
 }
 
 fn run(d: Arc<Drawing>, tab: u64) -> Result<String, String> {
-    let target = bridge::Target { sender: d, tab_id: tab, unit_factor: 1.0, doc_path: None };
+    let target = bridge::Target { sender: d, tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, None, None, || {
         civiel::as_profiel::cross_sections(&civiel::CivielOptions::default(), Some(Handle::from(AXIS)), Some([0.0, -200.0]), &|_| {})
     })
