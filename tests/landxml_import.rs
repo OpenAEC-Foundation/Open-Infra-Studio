@@ -16,7 +16,7 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
     assert_eq!((parsed.points[0].e, parsed.points[0].n, parsed.points[0].z), (100.0, 200.0, Some(5.0)));
 
     let drawing = Arc::new(Drawing::default());
-    let target = bridge::Target { sender: drawing.clone(), tab_id: 73003, unit_factor: 1.0, doc_path: None };
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 73003, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     let options = CivielOptions { point_labels: false, ..Default::default() };
     let progress = std::cell::RefCell::new(Vec::new());
     let result = bridge::with_command_context(target, None, None, || {

@@ -232,7 +232,7 @@ mod tests {
                 data.push((collection.into(), vec![Feature { lines: vec![(moved.to_vec(), false)], props, ..Feature::default() }]));
             }
             let drawing = Arc::new(Drawing::new(doc.clone(), reject_batch));
-            let target = bridge::Target { sender: drawing.clone(), tab_id: 13620 + u64::from(reject_batch), unit_factor: 1.0, doc_path: None };
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 13620 + u64::from(reject_batch), unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let result = bridge::with_command_context(target, None, None, || {
                 update_drawing(&site, &opt, 1.0, &doc, |_| Ok(data), &|_| {})
             });
@@ -260,7 +260,7 @@ mod tests {
             let coords = vec![[site.origin_e, site.origin_n], [site.origin_e + 20.0, site.origin_n]];
             let original = doc.add_entity(emit::polylines(&[(coords, false)], &layer, 1.0, Some(&record)).pop().unwrap()).unwrap();
             let drawing = Arc::new(Drawing::new(doc.clone(), false));
-            let target = bridge::Target { sender: drawing.clone(), tab_id: 143_201, unit_factor: 1.0, doc_path: None };
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 143_201, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 update_drawing(&site, &opt, 1.0, &doc, |_| Ok(vec![("wegdeel".into(), Vec::new())]), &|_| {})
             })

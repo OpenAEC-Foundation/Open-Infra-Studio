@@ -17,6 +17,7 @@ use ocs_plugin_api::host::{
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
+use crate::civiel::api::Reply;
 use crate::gis::site::{unit_factor_for_insunits, Site};
 
 /// The document the workbench currently works on.
@@ -26,6 +27,32 @@ pub struct Target {
     pub tab_id: u64,
     pub unit_factor: f64,
     pub doc_path: Option<PathBuf>,
+    /// How the command bound to this target writes its files. Workers take
+    /// the target along, and with it this choice.
+    pub writes: Writes,
+}
+
+/// How a command writes the files it exports (see `output`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Writes {
+    /// Where asked, replacing a file of that name: typed commands, scripts
+    /// and the AI tools outside managed mode.
+    #[default]
+    Replace,
+    /// A job of the AI tools in managed mode: only in the work folder, and
+    /// only under a name that is still free.
+    Fresh,
+}
+
+thread_local! { static CALL_WRITES: std::cell::Cell<Writes> = const { std::cell::Cell::new(Writes::Replace) }; }
+
+/// Dispatch one command line of the AI tools: the command, and every worker
+/// that takes its target, writes by `writes`.
+pub fn with_call_writes<R>(writes: Writes, f: impl FnOnce() -> R) -> R {
+    struct Restore(Writes);
+    impl Drop for Restore { fn drop(&mut self) { CALL_WRITES.with(|c| c.set(self.0)); } }
+    let _restore = Restore(CALL_WRITES.with(|c| c.replace(writes)));
+    f()
 }
 
 struct DrawingSender {
@@ -60,7 +87,7 @@ fn closed_drawing_sender_refuses_and_does_not_forward_a_request() {
     assert!(sender.request(PluginRequest::PushInfo("probe".into())).is_err());
 }
 
-struct CommandContext { target: Option<Target>, site: Option<Site>, reply: Option<String> }
+struct CommandContext { target: Option<Target>, site: Option<Site>, reply: Option<Reply> }
 thread_local! { static COMMAND_CONTEXT: std::cell::RefCell<Option<CommandContext>> = const { std::cell::RefCell::new(None) }; }
 thread_local! { static IMPORT_UNDO_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static WRITES_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
@@ -72,7 +99,7 @@ thread_local! {
 }
 
 /// Bind a queued worker to its originating document and result ID, even if the active tab changes.
-pub fn with_command_context<R>(target: Target, site: Option<Site>, reply: Option<String>, f: impl FnOnce() -> R) -> R {
+pub fn with_command_context<R>(target: Target, site: Option<Site>, reply: Option<Reply>, f: impl FnOnce() -> R) -> R {
     with_context(Some(target), site, reply, f)
 }
 
@@ -81,9 +108,20 @@ pub(crate) fn with_workbench_document<R>(target: Option<Target>, site: Option<Si
     with_context(target, site, None, f)
 }
 
-fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<String>, f: impl FnOnce() -> R) -> R {
+fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Reply>, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<CommandContext>);
-    impl Drop for Restore { fn drop(&mut self) { COMMAND_CONTEXT.with(|c| *c.borrow_mut() = self.0.take()); } }
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let current = COMMAND_CONTEXT.with(|c| std::mem::replace(&mut *c.borrow_mut(), self.0.take()));
+            // A command that panics still answers: its script or job would
+            // wait for ever.
+            if std::thread::panicking() {
+                if let Some(reply) = current.and_then(|c| c.reply) {
+                    crate::civiel::api::write(&reply, false, crate::lang::tr("de opdracht brak af door een interne fout", "the command stopped on an internal error"), Default::default());
+                }
+            }
+        }
+    }
     let old = COMMAND_CONTEXT.with(|c| c.replace(Some(CommandContext { target, site, reply })));
     let _restore = Restore(old);
     f()
@@ -92,13 +130,15 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Str
 /// Start command work with the originating drawing, site and script reply.
 /// A worker without an originating drawing must not attach to a later one.
 pub fn spawn_command(f: impl FnOnce() + Send + 'static) {
-    let Some(target) = target() else { return };
+    let Some(target) = target() else {
+        return reply(false, crate::lang::tr("geen tekening actief", "no active drawing"));
+    };
     let site = site();
     let reply = take_reply_id();
     std::thread::spawn(move || with_command_context(target, site, reply, f));
 }
 
-pub fn take_reply_id() -> Option<String> {
+pub fn take_reply_id() -> Option<Reply> {
     let bound = COMMAND_CONTEXT.with(|c| c.borrow_mut().as_mut().map(|v| v.reply.take()));
     bound.unwrap_or_else(|| pending_reply().lock().unwrap().take())
 }
@@ -202,7 +242,7 @@ pub fn attach(host: &mut dyn HostApi) {
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
             Arc::new(DrawingSender { sender, closed: AtomicBool::new(false) })
         }).clone();
-        s.target = Some(Target { sender, tab_id, unit_factor, doc_path });
+        s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
         match stored {
             Some(site) => {
                 site.register_crs();
@@ -268,7 +308,7 @@ pub(crate) fn workbench_target_is_open(target: &Target) -> bool {
 pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSender>) -> Target {
     let sender = Arc::new(DrawingSender { sender, closed: AtomicBool::new(false) });
     shared().lock().unwrap().drawing_senders.insert(tab_id, sender.clone());
-    Target { sender, tab_id, unit_factor: 1.0, doc_path: None }
+    Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
 
 /// Drawing units per metre for the tab. The current host exposes INSUNITS
@@ -328,7 +368,8 @@ fn record_units(f: f64) {
 
 pub fn target() -> Option<Target> {
     if let Some(t) = COMMAND_CONTEXT.with(|c| c.borrow().as_ref().map(|v| v.target.clone())) { return t; }
-    shared().lock().unwrap().target.clone()
+    let writes = CALL_WRITES.with(|c| c.get());
+    shared().lock().unwrap().target.clone().map(|t| Target { writes, ..t })
 }
 
 pub fn site() -> Option<Site> {
@@ -524,16 +565,17 @@ pub fn error(msg: &str) {
     reply(false, msg);
 }
 
-fn pending_reply() -> &'static Mutex<Option<String>> {
-    static R: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+fn pending_reply() -> &'static Mutex<Option<Reply>> {
+    static R: OnceLock<Mutex<Option<Reply>>> = OnceLock::new();
     R.get_or_init(|| Mutex::new(None))
 }
 
-/// A script's command carried `ID=<name>`: the command's final message (the
-/// next `info` or `error`) is also written to `<config>/api/<name>.json`.
-/// One command at a time, as a script runs them.
-pub fn expect_reply(id: Option<String>) {
-    *pending_reply().lock().unwrap() = id;
+/// The command waits to answer: a script's that carried `ID=<name>` (the
+/// command's final message, the next `info` or `error`, is also written to
+/// `<config>/api/<name>.json`) or a job of the AI tools. One command at a
+/// time, as a script runs them.
+pub fn expect_reply(reply: Option<Reply>) {
+    *pending_reply().lock().unwrap() = reply;
 }
 
 /// A script waits for this command's answer (it carried `ID=`).
@@ -544,8 +586,8 @@ pub fn scripted() -> bool {
 /// Answer the waiting script now (argument errors, commands that finish at once).
 pub fn reply(ok: bool, msg: &str) {
     let bound = COMMAND_CONTEXT.with(|c| c.borrow_mut().as_mut().map(|v| v.reply.take()));
-    if let Some(id) = bound.unwrap_or_else(|| pending_reply().lock().unwrap().take()) {
-        crate::civiel::api::write(&id, ok, msg, crate::civiel::api::take());
+    if let Some(reply) = bound.unwrap_or_else(|| pending_reply().lock().unwrap().take()) {
+        crate::civiel::api::write(&reply, ok, msg, crate::civiel::api::take());
     }
 }
 
@@ -2560,7 +2602,7 @@ mod tests {
             let host = Arc::new(Host { refuse, locked, ..Host::default() });
             // An earlier cloud of the same drawing stays as it is.
             host.clouds.lock().unwrap().push(cloud(0xA0, Vector3::new(5.0, 5.0, 0.0)));
-            let target = Target { sender: host.clone(), tab_id: 158, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: host.clone(), tab_id: 158, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
             let result = with_command_context(target, None, None, || attach_imported_cloud("/home/x/OIS leerproject_GIS/ahn5.rcs", "GIS-AHN5 PUNTENWOLK", "AHN"));
             (host, result)
         };
@@ -2592,7 +2634,7 @@ mod tests {
         assert!(error.message.contains("POINTCLOUDLOCK 1") && error.left_output);
         assert!(!host.removed.lock().unwrap().contains(&Handle::new(0xE13)));
 
-        let refused = Target { sender: Arc::new(Host::default()), tab_id: 158, unit_factor: 1.0, doc_path: None };
+        let refused = Target { sender: Arc::new(Host::default()), tab_id: 158, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
         let quoted = with_command_context(refused, None, None, || attach_imported_cloud("/home/x/a\"b.rcs", "GIS-X", "AHN"));
         let error = quoted.unwrap_err();
         assert!(error.message.contains("POINTCLOUDATTACH") && !error.left_output);
@@ -2707,7 +2749,7 @@ mod tests {
                 resume: Mutex::new(Some(resume_rx)),
             });
             let import = |name: &str, host: &Arc<Host>| {
-                let target = Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None };
+                let target = Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
                 let path = format!("/home/x/{name}.rcs");
                 std::thread::Builder::new().name(name.into()).spawn(move || {
                     with_command_context(target, None, None, || attach_imported_cloud(&path, "GIS-AHN5 PUNTENWOLK", "AHN"))
@@ -2767,7 +2809,7 @@ mod tests {
             }
         }
         let adopt = |answer| {
-            let target = Target { sender: Arc::new(Sender(answer)), tab_id: 160, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: Arc::new(Sender(answer)), tab_id: 160, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
             with_command_context(target, None, None, || adopt_layer("GIS-WMS-DTM 0-5M", "GIS-WMS-DTM 0.5M"))
         };
         assert_eq!(adopt(""), Ok(()));
@@ -2810,7 +2852,7 @@ mod tests {
 
         let run = |command, restore| {
             let sender = Arc::new(Sender { command, restore, selections: Mutex::default() });
-            let target = Target { sender: sender.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: sender.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
             let result = with_command_context(target, None, None, || run_draw_order(&[Handle::new(2)], "DRAWORDER_BACK"));
             assert_eq!(*sender.selections.lock().unwrap(), [vec![Handle::new(2)], vec![Handle::new(1)]]);
             result
@@ -2853,7 +2895,7 @@ mod tests {
         }
 
         let sender = Arc::new(Sender::default());
-        let drawing = Target { sender: sender.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None };
+        let drawing = Target { sender: sender.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
         let points = vec![EntityType::Point(Point::from_coords(1.0, 2.0, 0.0)); 2001];
         let count = with_command_context(drawing, None, None, || add_entities("Import", points)).unwrap();
         assert_eq!(count, 2001);
@@ -3246,7 +3288,7 @@ mod layer_table_tests {
     }
 
     fn on(host: Arc<Host>, tab_id: u64, f: impl FnOnce()) {
-        with_command_context(Target { sender: host, tab_id, unit_factor: 1.0, doc_path: None }, None, None, f);
+        with_command_context(Target { sender: host, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }, None, None, f);
     }
 
     /// The legend of a sheet reads the pens of the drawing's layers (#142).
@@ -3303,6 +3345,7 @@ mod command_worker_tests {
                     tab_id: 130046,
                     unit_factor: 1.0,
                     doc_path: None,
+                    writes: Default::default(),
                 }),
                 state.site.replace(Site::default()),
             )
@@ -3332,6 +3375,7 @@ mod command_worker_tests {
         let drawing = |tab_id, name: &str| Target {
             sender: Arc::new(Sender), tab_id, unit_factor: 1.0,
             doc_path: Some(PathBuf::from(name)),
+            writes: Default::default(),
         };
         let mut first_site = Site::default();
         first_site.label = "Oorspronkelijk project".into();
@@ -3385,7 +3429,7 @@ mod command_worker_tests {
         }
         let writes = Arc::new(Mutex::new(Vec::new()));
         let sender = Arc::new(Writer(writes.clone()));
-        let drawing = |tab_id| Target { sender: sender.clone(), tab_id, unit_factor: 1.0, doc_path: None };
+        let drawing = |tab_id| Target { sender: sender.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
         {
             let mut s = shared().lock().unwrap();
             s.target = Some(drawing(120004));
@@ -3441,7 +3485,7 @@ mod command_worker_tests {
             }
         }
         let writes = Arc::new(Mutex::new(Vec::new()));
-        let target = Target { sender: Arc::new(Writer(writes.clone())), tab_id: 120006, unit_factor: 1.0, doc_path: None };
+        let target = Target { sender: Arc::new(Writer(writes.clone())), tab_id: 120006, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
         let adoption_target = target.clone();
         let (started, entered) = mpsc::channel();
         let (resume, paused) = mpsc::channel();
@@ -3532,7 +3576,7 @@ mod command_worker_tests {
     fn save_in(drawing: &Arc<Mutex<Drawing>>, tab_id: u64, unit_factor: f64, site: &Site) -> Vec<PluginRequest> {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sender = Arc::new(Recorder { seen: seen.clone(), drawing: drawing.clone() });
-        with_command_context(Target { sender, tab_id, unit_factor, doc_path: None }, None, None, || {
+        with_command_context(Target { sender, tab_id, unit_factor, doc_path: None, writes: Writes::Replace }, None, None, || {
             save_site(site).expect("de projectlocatie blijft opgeslagen");
             assert_eq!(super::site().as_ref(), Some(site));
             assert_eq!(target().unwrap().unit_factor, 1.0 / drawing.lock().unwrap().unit_scale, "vervolgwerk gebruikt de actuele eenheden");
@@ -3620,7 +3664,7 @@ mod layer_group_tests {
     fn in_drawing(tab_id: u64, test: impl FnOnce(&Arc<Drawing>)) {
         crate::settings::with_test_file(|| {
             let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
-            let target = Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             with_command_context(target, None, None, || test(&drawing));
         });
     }
@@ -3660,7 +3704,7 @@ mod layer_group_tests {
             let mut drawing = Drawing::new(CadDocument::new(), false);
             drawing.reject_profile = true;
             let drawing = Arc::new(drawing);
-            let target = Target { sender: drawing.clone(), tab_id: 143_009, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: drawing.clone(), tab_id: 143_009, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             with_command_context(target, None, None, || {
                 ensure_layer("B-XX-AL-TEKENBLADGRENS-G", Color::from_index(7));
                 let mut refused = on("B-XX-AL-TEKENBLADGRENS-G");
@@ -3808,7 +3852,7 @@ mod layer_group_tests {
         crate::settings::with_test_file(|| {
             let tab = 143_018;
             let old = Arc::new(Drawing::new(CadDocument::new(), false));
-            let target = Target { sender: old.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: old.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             with_command_context(target, None, None, || {
                 ensure_layer("GIS-OUD", Color::from_index(7));
                 *old.busy.lock().unwrap() = u32::MAX;
@@ -3818,7 +3862,7 @@ mod layer_group_tests {
             // Its worker may be asking OCS right now; let that one end too.
             *old.busy.lock().unwrap() = 0;
             let new = Arc::new(Drawing::new(CadDocument::new(), false));
-            let target = Target { sender: new.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
+            let target = Target { sender: new.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             with_command_context(target, None, None, || {
                 ensure_layer("GIS-NIEUW", Color::from_index(7));
                 *new.busy.lock().unwrap() = 2;

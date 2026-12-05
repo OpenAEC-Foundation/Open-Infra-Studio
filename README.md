@@ -270,7 +270,9 @@ CIV_DESIGN_PROFILE AS=<handle> PVI=0:1.5;400:3.0;800:2.0 BOOG=120
 CIV_CORRIDOR AS=<handle> SJABLOON=weg RIJSTROOK=3.5 TALUD=3 DWARSPROFIELEN=ja ID=c1
 ```
 
-The [MCP server](mcp/README.md) (`mcp/open_infra_mcp.py`, Python standard library only) offers about 30 tools on top of this, from `oi_site` to `civ_corridor`, `civ_bag3d` and `oi_capture`. It finds every Open CAD Studio window by itself.
+An agent connected to Open CAD Studio's own MCP server (`OpenCADStudio --mcp`) reaches these commands through three tools in each plugin: `commands`, `run` and `status`. Read [AI tools of the plugins](docs/ai-tools.md).
+
+The separate [MCP server](mcp/README.md) (`mcp/open_infra_mcp.py`, Python standard library only) offers one tool per command, from `oi_site` to `civ_corridor`, `civ_bag3d` and `oi_capture`. It finds every Open CAD Studio window by itself. The OpenAEC SuperCloud still uses it for its HTTP transport and work-folder guard.
 
 ## The workbench window
 

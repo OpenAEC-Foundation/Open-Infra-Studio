@@ -225,3 +225,113 @@ fn saved_ribbon_buttons_keep_their_ids_and_run_english_commands() {
         assert_eq!(cmd, open_infra::commands::canonical(id), "{id}: ribbon must run its English command");
     }
 }
+
+#[test]
+fn a_tool_job_never_waits_for_clicks() {
+    let _one = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use ocs_plugin_api::host::codec::{Line, Vector3};
+    let (done, finished) = mpsc::channel();
+    let entity = EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(100.0, 0.0, 0.0)));
+    let drawing = Drawing { entity, pause: Arc::new(Mutex::new(None)), done, messages: Arc::new(Mutex::new(Vec::new())) };
+    let mut host = Host { tab: 103010, path: PathBuf::from("/werkmap/a.dwg"), drawing, interactive: None, errors: Vec::new() };
+    // From the ribbon, with one line selected, the command waits for clicks…
+    assert!(OpenInfraCiviel.dispatch(&mut host, "CIV_FEATURE_LINE_POINT"));
+    assert!(host.interactive.take().is_some(), "the ribbon command picks its points");
+    // …the run tool refuses that input before it reaches the command.
+    let err = OpenInfraCiviel.call_tool(&mut host, "run", r#"{"command":"CIV_FEATURE_LINE_POINT","args":{"line":"1"}}"#).unwrap_err();
+    assert!(err.contains("'at' is required"), "{err}");
+    assert!(host.interactive.is_none(), "a tool job started a click command");
+    // With a point it is a job that answers through the real dispatch.
+    let out: serde_json::Value = serde_json::from_str(&OpenInfraCiviel.call_tool(&mut host, "run", r#"{"command":"CIV_FEATURE_LINE_POINT","args":{"line":"1","at":[40,5]}}"#).unwrap()).unwrap();
+    assert!(host.interactive.is_none(), "a tool job started a click command");
+    let job = out["job"].as_str().unwrap_or_else(|| panic!("{out}")).to_string();
+    let _ = finished.recv_timeout(Duration::from_secs(10));
+    let mut state = serde_json::Value::Null;
+    for _ in 0..500 {
+        state = serde_json::from_str(&OpenInfraCiviel.call_tool(&mut host, "status", &serde_json::json!({"job": job}).to_string()).unwrap()).unwrap();
+        if state["state"] != "running" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(state["state"] == "done" || state["state"] == "failed", "{state}");
+    // Without arguments the ribbon command takes the selected line and asks
+    // for the side; a tool job has an answer to give and never asks.
+    assert!(OpenInfraCiviel.dispatch(&mut host, "CIV_SLOPE"));
+    assert!(host.interactive.take().is_some(), "the ribbon command asks for the side");
+    let out: serde_json::Value = serde_json::from_str(&OpenInfraCiviel.call_tool(&mut host, "run", r#"{"command":"CIV_SLOPE"}"#).unwrap()).unwrap();
+    assert!(host.interactive.is_none(), "a tool job started a click command: {out}");
+}
+
+// Managed writing is implemented on Linux only; elsewhere managed mode refuses to write.
+#[cfg(target_os = "linux")]
+#[test]
+fn in_managed_mode_scripts_replace_as_before_and_tool_jobs_write_fresh_files() {
+    // Environment changes must not affect the other library tests.
+    if std::env::var("OI_WRITES_TEST_CHILD").as_deref() != Ok("1") {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "job_tests::in_managed_mode_scripts_replace_as_before_and_tool_jobs_write_fresh_files", "--nocapture"])
+            .env("OI_WRITES_TEST_CHILD", "1")
+            .status().unwrap();
+        assert!(status.success(), "proef in afzonderlijk proces faalde: {status}");
+        return;
+    }
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("oi-writes-{}-{nonce}", std::process::id()));
+    let work = root.join("werkmap");
+    std::fs::create_dir_all(&work).unwrap();
+    let work = work.canonicalize().unwrap();
+    std::fs::write(work.join("a.dwg"), b"synthetische tekening").unwrap();
+    std::env::set_var("OPENAEC_BEHEERD", "1");
+    std::env::set_var("OPENAEC_MAP", &work);
+    std::env::set_var("APPDATA", &root);
+    let (done, _finished) = mpsc::channel();
+    let mut point = Point::from_coords(1.0, 2.0, 3.5);
+    point.common.handle = Handle::from(1u64);
+    let drawing = Drawing { entity: EntityType::Point(point), pause: Arc::new(Mutex::new(None)), done, messages: Arc::new(Mutex::new(Vec::new())) };
+    let mut host = Host { tab: 103011, path: work.join("a.dwg"), drawing, interactive: None, errors: Vec::new() };
+    let script = |host: &mut Host, id: &str| {
+        let csv = work.join("script.csv");
+        assert!(OpenInfraCiviel.dispatch(host, &format!("CIV_POINTS_EXPORT PAD={} ID={id}", csv.display())));
+        let path = api::result_dir().join(format!("{id}.json"));
+        for _ in 0..500 {
+            if path.exists() { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let answer: serde_json::Value = serde_json::from_slice(&std::fs::read(path).expect("script krijgt een antwoord")).unwrap();
+        assert_eq!(answer["ok"], true, "{answer}");
+    };
+    let tool = |host: &mut Host| -> serde_json::Value {
+        let out: serde_json::Value = serde_json::from_str(&OpenInfraCiviel.call_tool(host, "run", r#"{"command":"CIV_POINTS_EXPORT","args":{"path":"tool.csv"}}"#).unwrap()).unwrap();
+        let job = out["job"].as_str().unwrap_or_else(|| panic!("{out}")).to_string();
+        let mut state = serde_json::Value::Null;
+        for _ in 0..500 {
+            state = serde_json::from_str(&OpenInfraCiviel.call_tool(host, "status", &serde_json::json!({"job": job}).to_string()).unwrap()).unwrap();
+            if state["state"] != "running" { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(state["state"], "done", "{state}");
+        // A job answers in memory, never in a file.
+        assert!(!api::result_dir().join(format!("{job}.json")).exists());
+        state
+    };
+    // A script (the Python tools) exports twice to one path: the second
+    // export replaces the first, as it always did.
+    script(&mut host, "writes-1");
+    std::fs::write(work.join("script.csv"), "oud").unwrap();
+    script(&mut host, "writes-2");
+    assert_ne!(std::fs::read_to_string(work.join("script.csv")).unwrap(), "oud", "het tweede script verving het bestand niet");
+    assert!(!work.join("script-2.csv").exists());
+    // A job of the AI tools never replaces: the second gets a free name, and
+    // its answer names it.
+    let first = tool(&mut host);
+    assert_eq!(first["data"]["bestand"], work.join("tool.csv").to_string_lossy().as_ref(), "{first}");
+    std::fs::write(work.join("tool.csv"), "van een ander").unwrap();
+    let second = tool(&mut host);
+    assert_eq!(second["data"]["bestand"], work.join("tool-2.csv").to_string_lossy().as_ref(), "{second}");
+    assert_eq!(std::fs::read_to_string(work.join("tool.csv")).unwrap(), "van een ander");
+    // A typed command after the jobs writes as typed commands do.
+    script(&mut host, "writes-3");
+    assert!(!work.join("script-2.csv").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
