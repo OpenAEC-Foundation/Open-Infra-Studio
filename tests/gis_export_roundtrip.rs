@@ -930,10 +930,16 @@ fn geopackage_from_before_the_marker_is_recognised_in_another_crs() {
     let mut doc = CadDocument::new();
     doc.add_entity(on(EntityType::Circle(Circle::from_center_radius(Vector3::new(50000.0, 38000.0, 0.0), 10.0)), EIGEN, &[])).unwrap();
     doc.add_entity(on(EntityType::Text(Text::with_value("Put 1", Vector3::new(50000.0, 38000.0, 0.0))), EIGEN, &[])).unwrap();
+    // A 10 m arc from 0 to 90 degrees around RD (155000, 463000).
+    let mut arc = CadArc::new();
+    arc.center = Vector3::new(50115.0, 37670.0, 0.0);
+    arc.radius = 10.0;
+    arc.end_angle = std::f64::consts::FRAC_PI_2;
+    doc.add_entity(on(EntityType::Arc(arc), EIGEN, &[])).unwrap();
     let path = export(&doc, "gpkg");
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch("DROP TABLE gpkg_metadata_reference; DROP TABLE gpkg_metadata; DELETE FROM gpkg_extensions;").unwrap();
-    for table in ["punten", "vlakken"] {
+    for table in ["punten", "lijnen", "vlakken"] {
         for c in ["cad_extra", "teksthoogte", "teksthoek"] {
             let _ = db.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {c}"));
         }
@@ -942,7 +948,11 @@ fn geopackage_from_before_the_marker_is_recognised_in_another_crs() {
     let x = open_infra::geoimport::read(&path, "EPSG:3857").unwrap();
     let _ = std::fs::remove_file(&path);
     let x = x.expect("recognised as an export");
-    assert_eq!((x.version, x.features.len()), (0, 2));
+    assert_eq!((x.version, x.features.len()), (0, 3));
+    // The arc comes back as an arc, through its transformed points.
+    let mercator = Site { crs: "EPSG:3857".into(), absolute: true, ..Site::default() };
+    let rebuilt = open_infra::geoimport::entities(&x, &mercator, 1.0, "GIS", 1.0, &mut |_: &str| false).unwrap();
+    assert!(rebuilt.entities.iter().any(|e| matches!(e, EntityType::Arc(_))), "{:#?}", rebuilt.entities);
 }
 
 /// A solid hatch with a text on it: the text comes back after the hatch,
@@ -1073,11 +1083,33 @@ fn hatch_sent_to_the_back_stays_behind_the_text() {
     let mut order = SortEntitiesTable::new();
     order.add_entry(hatch, Handle::new(1));
     doc.objects.insert(Handle::new(0xFFFF0), ObjectType::SortEntitiesTable(order));
-    let path = export(&doc, "gpkg");
-    let drawing = Arc::new(Drawing::default());
-    import(&path, &drawing, 194_998);
-    let _ = std::fs::remove_file(&path);
+    for ext in ["gpkg", "geojson"] {
+        let path = export(&doc, ext);
+        let drawing = Arc::new(Drawing::default());
+        import(&path, &drawing, 194_998 + ext.len() as u64);
+        let _ = std::fs::remove_file(&path);
+        let all = drawing.entities.lock().unwrap().clone();
+        let at = |f: fn(&EntityType) -> bool| all.iter().position(f).unwrap();
+        assert!(at(|e| matches!(e, EntityType::Hatch(_))) < at(|e| matches!(e, EntityType::Text(_))), "{ext}: {all:#?}");
+    }
+}
+
+/// An arc reversed elsewhere comes back as the same arc, not as the rest
+/// of its circle (#194).
+#[test]
+fn arc_reversed_elsewhere_comes_back_as_the_same_arc() {
+    let (drawing, _) = round_trip("gpkg", |path| {
+        edit_geometry(path, "lijnen", "boog", |b| {
+            let pts = std::cell::RefCell::new(Vec::new());
+            edited_blob(b, |_, p| {
+                pts.borrow_mut().push(p);
+                p
+            });
+            let pts = pts.into_inner();
+            edited_blob(b, |i, _| pts[pts.len() - 1 - i])
+        })
+    });
     let all = drawing.entities.lock().unwrap().clone();
-    let at = |f: fn(&EntityType) -> bool| all.iter().position(f).unwrap();
-    assert!(at(|e| matches!(e, EntityType::Hatch(_))) < at(|e| matches!(e, EntityType::Text(_))), "{all:#?}");
+    let EntityType::Arc(r) = find(&all, |e| matches!(e, EntityType::Arc(_))) else { unreachable!() };
+    assert!(close(r.radius, 4.0, 1e-6) && close(r.start_angle, 0.25, 1e-6) && close(r.end_angle, 2.0, 1e-6), "{r:?}");
 }

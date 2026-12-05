@@ -164,11 +164,21 @@ fn checked(out: Export, fits: bool) -> Option<Export> {
 /// file is not an Open Infra export.
 pub fn read(path: &Path, crs: &str) -> Result<Option<Export>, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    match ext.as_str() {
-        "gpkg" => read_geopackage(path, crs),
-        "geojson" | "json" => read_geojson(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?, crs),
-        _ => Ok(None),
+    let mut x = match ext.as_str() {
+        "gpkg" => read_geopackage(path, crs)?,
+        "geojson" | "json" => read_geojson(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?, crs)?,
+        _ => None,
+    };
+    // In the order the drawing had them (across a GeoPackage's tables), as
+    // their handles give it or the draw order set apart (`volgorde`): a
+    // hatch stays under the text on it.
+    if let Some(x) = &mut x {
+        x.features.sort_by_key(|f| {
+            let set = f.props.get(geoexport::CAD_EXTRA).and_then(|x| serde_json::from_str::<Value>(x).ok()).and_then(|x| x["volgorde"].as_str().map(str::to_string));
+            set.as_deref().or(f.props.get("cad_handle").map(String::as_str)).and_then(|h| u64::from_str_radix(h, 16).ok()).unwrap_or(u64::MAX)
+        });
     }
+    Ok(x)
 }
 
 /// The marker when it names our format.
@@ -310,13 +320,6 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
             }
         }
     }
-    // Across the tables in the order the drawing had them, as their
-    // handles give it or the draw order set apart (`volgorde`): a hatch
-    // stays under the text on it.
-    out.features.sort_by_key(|f| {
-        let set = f.props.get(geoexport::CAD_EXTRA).and_then(|x| serde_json::from_str::<Value>(x).ok()).and_then(|x| x["volgorde"].as_str().map(str::to_string));
-        set.as_deref().or(f.props.get("cad_handle").map(String::as_str)).and_then(|h| u64::from_str_radix(h, 16).ok()).unwrap_or(u64::MAX)
-    });
     Ok(checked(out, fits))
 }
 
@@ -750,17 +753,30 @@ impl Builder<'_> {
                 let (c, r) = circumcircle([p.x, p.y], [q.x, q.y], [s.x, s.y])?;
                 // Every point on one circle in the export's CRS, where it
                 // was sampled (to a millimetre through a transformation and
-                // back); else (edited elsewhere) the points themselves.
-                let own: Vec<P3> = v.iter().map(|p| self.back.apply(*p)).collect::<Result<_, _>>().ok()?;
-                let (oc, or) = arc_through(&own)?;
-                let tol = 1e-6 + self.rounding_m + if self.exact { 0.0 } else { 1e-3 };
-                if !own.iter().all(|p| ((p[0] - oc[0]).hypot(p[1] - oc[1]) - or).abs() <= tol) {
-                    return None;
+                // back); else (edited elsewhere) the points themselves. An
+                // export from before the marker has no CRS of its own, and
+                // its arcs were checked as sampled when it was read
+                // ([`legacy_fits`]).
+                if self.version >= 1 {
+                    let own: Vec<P3> = v.iter().map(|p| self.back.apply(*p)).collect::<Result<_, _>>().ok()?;
+                    let (oc, or) = arc_through(&own)?;
+                    let tol = 1e-6 + self.rounding_m + if self.exact { 0.0 } else { 1e-3 };
+                    if !own.iter().all(|p| ((p[0] - oc[0]).hypot(p[1] - oc[1]) - or).abs() <= tol) {
+                        return None;
+                    }
+                }
+                let angle = |p: &Vector3| (p.y - c[1]).atan2(p.x - c[0]).rem_euclid(2.0 * PI);
+                let (mut start, mut end) = (angle(p), angle(s));
+                // A CAD arc runs counterclockwise: points that run the other
+                // way (reversed elsewhere) are the arc from the last to the
+                // first, through the middle one.
+                if (angle(q) - start).rem_euclid(2.0 * PI) > (end - start).rem_euclid(2.0 * PI) {
+                    std::mem::swap(&mut start, &mut end);
                 }
                 a.center = Vector3::new(c[0], c[1], p.z);
                 a.radius = r;
-                a.start_angle = (p.y - c[1]).atan2(p.x - c[0]).rem_euclid(2.0 * PI);
-                a.end_angle = (s.y - c[1]).atan2(s.x - c[0]).rem_euclid(2.0 * PI);
+                a.start_angle = start;
+                a.end_angle = end;
             }
         }
         Some(EntityType::Arc(a))
