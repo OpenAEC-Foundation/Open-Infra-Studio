@@ -258,7 +258,7 @@ fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
     site.absolute = false;
     site.width = 300.0;
     site.height = 120.0;
-    let (feats, unmarked) = open_infra::geoexport::features_reporting(&doc, &site, 1.0, &Default::default());
+    let open_infra::geoexport::Report { features: feats, unmarked_in_frames: unmarked, .. } = open_infra::geoexport::features_reporting(&doc, &site, 1.0, &Default::default());
     let q = open_infra::hoeveelheden::compute(&doc, 1.0, None);
     let on = |object: &str| feats.iter().filter(|f| f.props["laag"].contains(object)).count();
     assert_eq!(on("AM-AS"), 1, "only the axis in plan is a map feature");
