@@ -848,7 +848,7 @@ fn scan_name(stem: &str, stamp: &str, suffix: &str) -> String {
 /// Reserve a new scan file in `dir` in one step (`create_new`): a name
 /// that equals no entry of `taken` in lower case, with a new `suffix()`
 /// whenever the name exists after all.
-fn create_scan(dir: &Path, stem: &str, stamp: &str, taken: &[String], suffix: &mut dyn FnMut() -> String) -> Result<(std::fs::File, std::path::PathBuf), String> {
+fn create_scan(dir: &Path, stem: &str, stamp: &str, taken: &[String], suffix: &mut dyn FnMut() -> String) -> Result<(crate::output::Output, std::path::PathBuf), String> {
     let taken: Vec<String> = taken.iter().map(|t| t.to_lowercase()).collect();
     for _ in 0..64 {
         let name = scan_name(stem, stamp, &suffix());
@@ -856,7 +856,7 @@ fn create_scan(dir: &Path, stem: &str, stamp: &str, taken: &[String], suffix: &m
             continue;
         }
         let path = dir.join(&name);
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        match crate::output::create_new(&path) {
             Ok(f) => return Ok((f, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -865,23 +865,24 @@ fn create_scan(dir: &Path, stem: &str, stamp: &str, taken: &[String], suffix: &m
     Err(format!("{}: {}", dir.display(), crate::lang::tr("geen vrije bestandsnaam voor de puntenwolk", "no free file name for the point cloud")))
 }
 
-/// Write a new scan file in `dir` through `write`. On an error the file is
-/// emptied through its own handle and left in place, and the message names
-/// it: nothing is ever removed by name.
-fn write_scan(dir: &Path, stem: &str, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> Result<std::path::PathBuf, String> {
+/// Write a new scan file in `dir` through `write`. On an error outside
+/// managed mode the file is emptied through its own handle and left in
+/// place, and the message names it: nothing is ever removed by name. In
+/// managed mode nothing is published. The file is in place (in managed
+/// mode: its folder still in the work folder) before the drawing refers to
+/// it.
+fn write_scan(dir: &Path, stem: &str, write: impl FnOnce(&mut crate::output::Output) -> std::io::Result<()>) -> Result<std::path::PathBuf, String> {
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
     let taken: Vec<String> = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     let (mut f, path) = create_scan(dir, stem, &stamp, &taken, &mut || format!("{:08x}", random_u64() as u32))?;
-    if let Err(e) = write(&mut f).and_then(|_| f.sync_all()) {
-        let _ = f.set_len(0);
-        drop(f);
-        return Err(crate::lang::tr_format!(
-            "{}: {e}. Het lege bestand kan weg.",
-            "{}: {e}. The empty file can be removed.",
-            path.display()
-        ));
+    if let Err(e) = write(&mut f) {
+        return Err(if f.abandon() {
+            crate::lang::tr_format!("{}: {e}. Het lege bestand kan weg.", "{}: {e}. The empty file can be removed.", path.display())
+        } else {
+            format!("{}: {e}", path.display())
+        });
     }
-    Ok(path)
+    f.finish()
 }
 
 /// A random number from the standard library's hasher seed, the time and

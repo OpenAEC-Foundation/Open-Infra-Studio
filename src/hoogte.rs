@@ -711,6 +711,8 @@ mod tests {
                         PluginResponse::Handles((1..=entities.len() as u64).map(Handle::new).collect())
                     }
                     PluginRequest::AddLayer(_) => PluginResponse::OptHandle(None),
+                    // The import reads back what it drew (#143): gone with the connection.
+                    PluginRequest::GetEntitiesBatch { .. } => return Err(PluginRequestError("disconnected".into())),
                     PluginRequest::TableOperation { .. } => PluginResponse::TableResult(Ok(Handle::new(1))),
                     PluginRequest::WriteRecord { .. } | PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
@@ -738,7 +740,7 @@ mod tests {
         }).collect();
         out.put(&spec, crosses);
         let host = Arc::new(Host::default());
-        let target = bridge::Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None };
+        let target = bridge::Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let result = bridge::with_command_context(target, None, None, || out.write("Hoogtepunten", Some("AHN")));
         let error: bridge::ImportError = result.unwrap_err().into();
         assert_eq!(host.batches.lock().unwrap().len(), 2, "the first batch was accepted before the error");

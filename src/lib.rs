@@ -10,6 +10,7 @@
 
 #![cfg_attr(not(feature = "plugin"), allow(dead_code))]
 
+pub mod agent;
 pub mod bridge;
 pub mod commands;
 pub mod civiel;
@@ -36,6 +37,7 @@ pub mod bgt_mutatie;
 pub mod planning_commands;
 pub mod nlcs;
 pub mod nlcs_check;
+pub mod output;
 pub mod profielkader;
 pub mod tekenblad;
 pub mod xmldoc;
@@ -229,6 +231,7 @@ impl CadModule for GisModule {
                             ("GIS_GEODATA", tr("DWG met GEODATA", "DWG with GEODATA"), I_LOCATION),
                         ], "GIS_IFC"),
                         small("GIS_SERVERS", "Servers", I_SERVER),
+                        small("GIS_IMPORT_REMOVE", tr("Import verwijderen", "Remove import"), I_LAYERS),
                     ],
                 },
                 // Block libraries (vehicles), like the vehicle sets of
@@ -582,7 +585,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 "GIS_QUANTITIES" => {
                     let q = hoeveelheden::compute(&doc, t.unit_factor, None);
                     let path = bridge::beside_drawing("hoeveelheden.csv");
-                    std::fs::write(&path, hoeveelheden::csv(&q)).map_err(|e| format!("{}: {e}", path.display()))?;
+                    let path = output::write(&path, hoeveelheden::csv(&q))?;
                     let rows = hoeveelheden::per_object(&q);
                     let top: Vec<String> = rows.iter().take(6).map(|r| {
                         let (v, u) = r.main();
@@ -594,7 +597,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 _ => {
                     let r = nlcs_check::check(&doc, &opt);
                     let path = bridge::beside_drawing("nlcs-controle.md");
-                    std::fs::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt)).map_err(|e| format!("{}: {e}", path.display()))?;
+                    let path = output::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt))?;
                     Ok(format!(
                         "NLCS-controle: {} conform — {}, {}, {}. Rapport: {}",
                         r.score_label(),
@@ -791,13 +794,13 @@ fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             civiel::api::note("waarschuwingen", b);
             civiel::api::note("informerend", c);
             let report = bridge::beside_drawing("nlcspp-controle.md");
-            std::fs::write(&report, nlcspp::check::markdown(&findings, &format!("{} ({operator})", bridge::drawing_name()))).map_err(|e| format!("{}: {e}", report.display()))?;
+            let report = output::write(&report, nlcspp::check::markdown(&findings, &format!("{} ({operator})", bridge::drawing_name())))?;
             let summary = format!("NLCS++ ({operator}, V12.1): {n} objecten — {a} fout(en), {b} waarschuwing(en), {c} informerend. Rapport: {}", report.display());
             if verb == "GIS_NLCSPP_CHECK" {
                 return Ok(summary);
             }
             let out = path.map(std::path::PathBuf::from).unwrap_or_else(|| bridge::beside_drawing("nlcspp.xml"));
-            std::fs::write(&out, xml).map_err(|e| format!("{}: {e}", out.display()))?;
+            let out = output::write(&out, xml)?;
             civiel::api::note("bestand", out.to_string_lossy().into_owned());
             Ok(format!("{summary} Levering: {} (met de DWG, minimaal R2000, als tekening; Handle = CAD-handle).", out.display()))
         };
@@ -898,25 +901,27 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     });
 }
 
-/// `GIS_Q_SERVER <id> [LAAG=] [RES=m/px]` (or `JAAR=` for Topotijdreis):
-/// import any server of the catalogue by id, for scripts and agents.
-fn server_command(host: &mut dyn HostApi, cmd: &str) {
-    let words: Vec<&str> = cmd.split_whitespace().skip(1).collect();
+/// Server id, layer and resolution of a `GIS_Q_SERVER` line. Quoted values
+/// stay whole: a WMS layer name has spaces.
+fn server_args(cmd: &str) -> Option<(String, Option<String>, Option<f64>)> {
+    let words: Vec<String> = civiel::api::split(cmd).into_iter().skip(1).collect();
     let kv = |k: &str| words.iter().find_map(|w| w.split_once('=').filter(|(a, _)| a.eq_ignore_ascii_case(k)).map(|(_, v)| v.to_string()));
     let id = match kv("JAAR") {
         Some(y) => format!("topotijdreis-{y}"),
-        None => match words.iter().find(|w| !w.contains('=')) {
-            Some(id) => id.to_string(),
-            None => {
-                host.push_error("[Open Infra] GIS_Q_SERVER <id> [LAAG=] [RES=] of GIS_Q_SERVER JAAR=<1815–2014>");
-                bridge::reply(false, "GIS_Q_SERVER <id> [LAAG=] [RES=]");
-                return;
-            }
-        },
+        None => words.iter().find(|w| !w.contains('='))?.clone(),
+    };
+    Some((id, kv("LAAG"), kv("RES").and_then(|r| r.replace(',', ".").parse::<f64>().ok())))
+}
+
+/// `GIS_Q_SERVER <id> [LAAG=] [RES=m/px]` (or `JAAR=` for Topotijdreis):
+/// import any server of the catalogue by id, for scripts and agents.
+fn server_command(host: &mut dyn HostApi, cmd: &str) {
+    let Some((id, layer, res)) = server_args(cmd) else {
+        host.push_error("[Open Infra] GIS_Q_SERVER <id> [LAAG=] [RES=] of GIS_Q_SERVER JAAR=<1815–2014>");
+        bridge::reply(false, "GIS_Q_SERVER <id> [LAAG=] [RES=]");
+        return;
     };
     let Some(site) = require_site(host) else { return };
-    let layer = kv("LAAG");
-    let res = kv("RES").and_then(|r| r.replace(',', ".").parse::<f64>().ok());
     host.push_info(&format!("[Open Infra] {id} ophalen…"));
     bridge::spawn_command(move || match import::run_server(&site, &id, layer.as_deref(), res, &|_| {}) {
         Ok(m) => bridge::info(&m),
@@ -960,6 +965,12 @@ fn quick(host: &mut dyn HostApi, q: &'static Quick, label: &'static str) {
 }
 
 /// `GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] [RELATIEF] [naam]` or
+/// A word after the numbers of `GIS_SITE` that names the location: not a
+/// number, CRS or option.
+pub(crate) fn site_name_word(a: &str) -> bool {
+    a.replace(',', ".").parse::<f64>().is_err() && !a.to_ascii_uppercase().starts_with("EPSG:") && !a.eq_ignore_ascii_case("RELATIEF") && !a.eq_ignore_ascii_case("ABSOLUUT")
+}
+
 /// `GIS_SITE RD <x> <y> [breedte] [hoogte] [RELATIEF] [naam]`: set the project
 /// location from a script, without the window.
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
@@ -998,7 +1009,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let name: Vec<&str> = args
         .iter()
         .skip(at + 2)
-        .filter(|a| a.replace(',', ".").parse::<f64>().is_err() && !a.to_ascii_uppercase().starts_with("EPSG:") && !a.eq_ignore_ascii_case("RELATIEF") && !a.eq_ignore_ascii_case("ABSOLUUT"))
+        .filter(|a| site_name_word(a))
         .copied()
         .collect();
     site.label = if !name.is_empty() {
@@ -1308,6 +1319,128 @@ fn vehicle_command(host: &mut dyn HostApi, cmd: &str) {
     bridge::start_interactive(host, Box::new(library::place::InsertCmd::new(v, view, unit)));
 }
 
+/// `GIS_IMPORT_REMOVE [<id> | LIST]`: remove one import from the drawing,
+/// and only what it drew (#143): the elements its record names, then each
+/// of their layers that is empty after it, as one undo step. Work drawn by
+/// hand on the same layers and other imports stay. Without an argument,
+/// pick an element of the import; `LIST` (`LIJST`) lists the imports.
+fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
+    match cmd.split_whitespace().nth(1).map(str::to_owned) {
+        None => bridge::start_interactive(host, Box::new(ImportPickCmd)),
+        Some(word) if word.eq_ignore_ascii_case("LIST") || word.eq_ignore_ascii_case("LIJST") => bridge::spawn_command(|| bridge::info(&import_list())),
+        Some(id) => bridge::spawn_command(move || {
+            let import = bridge::ImportRecord::all().into_iter().find(|import| import.id.eq_ignore_ascii_case(&id));
+            match import {
+                Some(import) => import_remove_report(&import),
+                None => bridge::error(&lang::tr_format!(
+                    "Geen import {id} in deze tekening; GIS_IMPORT_REMOVE LIST geeft ze.",
+                    "No import {id} in this drawing; GIS_IMPORT_REMOVE LIST lists them.",
+                )),
+            }
+        }),
+    }
+}
+
+/// `GIS_IMPORT_REMOVE` without an argument: the import of a picked element.
+struct ImportPickCmd;
+
+impl InteractiveCommand for ImportPickCmd {
+    fn prompt(&self) -> String {
+        lang::tr("Import verwijderen: wijs een element van de import aan", "Remove import: pick an element of the import").into()
+    }
+    fn needs_object_pick(&self) -> bool {
+        true
+    }
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+    fn on_object_pick(&mut self, handle: ocs_plugin_api::host::codec::Handle, _pt: [f64; 3]) -> CommandStep {
+        // A worker: this callback runs inside the host's input handling.
+        bridge::spawn_command(move || {
+            let import = bridge::ImportRecord::all().into_iter().find(|import| import.handles().contains(&handle));
+            match import {
+                Some(import) => import_remove_report(&import),
+                None => bridge::error(lang::tr(
+                    "Dit element hoort niet bij een import die Open Infra heeft vastgelegd; er is niets verwijderd.",
+                    "This element is not part of an import Open Infra recorded; nothing was removed.",
+                )),
+            }
+        });
+        CommandStep::Done
+    }
+}
+
+/// The imports recorded in the drawing, one per line.
+fn import_list() -> String {
+    let all = bridge::ImportRecord::all();
+    if all.is_empty() {
+        return lang::tr("Deze tekening heeft geen imports die Open Infra kan verwijderen.", "This drawing has no imports Open Infra can remove.").into();
+    }
+    let mut lines = vec![lang::tr("Imports in deze tekening (verwijder er een met GIS_IMPORT_REMOVE <id>):", "Imports in this drawing (remove one with GIS_IMPORT_REMOVE <id>):").to_string()];
+    for import in &all {
+        let when = chrono::DateTime::from_timestamp(import.at, 0)
+            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_default();
+        let count = import.handles().len();
+        lines.push(lang::tr_format!(
+            "{}  {}, {count} elementen, laaggroep {}, {when}",
+            "{}  {}, {count} elements, layer group {}, {when}",
+            import.id, import.label, import.group,
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Remove `import` ([`bridge::remove_import`]) and say what went, and
+/// what stayed and why.
+fn import_remove_report(import: &bridge::ImportRecord) {
+    match bridge::remove_import(import) {
+        Ok(removal) => {
+            let count = removal.removed;
+            let mut message = lang::tr_format!(
+                "Import {} ({}): {count} elementen verwijderd. Ander werk op dezelfde lagen blijft staan.",
+                "Import {} ({}): {count} elements removed. Other work on the same layers stays.",
+                import.label, import.id,
+            );
+            if !removal.layers.is_empty() {
+                message.push_str(&lang::tr_format!(" Lege lagen verwijderd: {}.", " Empty layers removed: {}.", removal.layers.join(", ")));
+            }
+            let list = |handles: &[ocs_plugin_api::host::codec::Handle]| {
+                let mut shown: Vec<String> = handles.iter().take(10).map(|h| format!("{:X}", u64::from(*h))).collect();
+                if handles.len() > 10 {
+                    shown.push("…".into());
+                }
+                shown.join(", ")
+            };
+            if !removal.changed.is_empty() {
+                let (n, which) = (removal.changed.len(), list(&removal.changed));
+                message.push_str(&lang::tr_format!(
+                    " {n} elementen blijven staan omdat ze sinds de import zijn veranderd (bijvoorbeeld met JOIN met ander werk samengevoegd): {which}. Ze horen niet meer bij de import; verwijder ze zelf als dat de bedoeling is.",
+                    " {n} elements stay because they changed since the import (for example joined with other work by JOIN): {which}. They are no longer part of the import; erase them yourself if that is what you want.",
+                ));
+            }
+            if !removal.linked.is_empty() {
+                let (n, which) = (removal.linked.len(), list(&removal.linked));
+                message.push_str(&lang::tr_format!(
+                    " {n} elementen blijven staan omdat Open CAD Studio ander werk mee zou wissen: de knipgrens van een viewport (VPCLIP), of een leader en zijn tekst: {which}. Haal die koppeling weg en voer GIS_IMPORT_REMOVE {} opnieuw uit.",
+                    " {n} elements stay because Open CAD Studio would erase other work with them: the clip boundary of a viewport (VPCLIP), or a leader and its text: {which}. Remove that link and run GIS_IMPORT_REMOVE {} again.",
+                    import.id,
+                ));
+            }
+            if !removal.refused.is_empty() {
+                let (n, which) = (removal.refused.len(), list(&removal.refused));
+                message.push_str(&lang::tr_format!(
+                    " {n} elementen blijven staan omdat Open CAD Studio ze niet wiste of niet teruggaf: {which}. Ze horen nog bij de import; voer GIS_IMPORT_REMOVE {} opnieuw uit.",
+                    " {n} elements stay because Open CAD Studio did not erase them or did not give them back: {which}. They are still part of the import; run GIS_IMPORT_REMOVE {} again.",
+                    import.id,
+                ));
+            }
+            bridge::info(&message);
+        }
+        Err(e) => bridge::error(&format!("{} {}: {e}", lang::tr("Import niet verwijderd", "Import not removed"), import.id)),
+    }
+}
+
 /// `GIS_SWEPT_PATH <id> [interval] [ACHTERUIT] [KNIK=] [PAD=]`: drive a vehicle
 /// along a selected polyline (or picked points, or `PAD=`) and draw its
 /// swept path, forward or in reverse.
@@ -1340,14 +1473,38 @@ impl BuiltinPlugin for OpenInfra {
 
     // Nothing from the drawing at load: since API 14 the host answers
     // requests only after loading, so the site and units are read on the
-    // first command (dispatch attaches).
-    fn on_load(&mut self, _host: &mut dyn HostApi) {}
+    // first command (dispatch attaches). Managed mode opens its work folder
+    // now, before any command checks or writes in it.
+    fn on_load(&mut self, host: &mut dyn HostApi) {
+        if let Err(e) = agent::Mode::from_env() {
+            host.push_error(&format!("[Open Infra] {e}"));
+        }
+    }
 
     fn on_notification(&mut self, _command_id: Option<u64>, notification: ocs_plugin_api::host::HostNotification) {
         bridge::handle_document_notification(notification);
     }
 
+    /// The AI tools (API v25): `commands`, `run` and `status`; see `open_infra::agent`.
+    fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {
+        crate::agent::tools("GIS_")
+    }
+
+    fn call_tool(&mut self, host: &mut dyn HostApi, name: &str, arguments: &str) -> Result<String, String> {
+        crate::agent::call("GIS_", name, arguments, &mut |line, call| {
+            bridge::with_call_writes(call.writes, || self.dispatch_line(host, line, Some(call)));
+        })
+    }
+
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool {
+        self.dispatch_line(host, cmd, None)
+    }
+}
+
+impl OpenInfra {
+    /// One command line: typed or from a script (`call` is `None`), or from the
+    /// AI tools, whose `call` says where the answer goes.
+    fn dispatch_line(&self, host: &mut dyn HostApi, cmd: &str, call: Option<&agent::Call>) -> bool {
         // The English name from here on, also for an older (Dutch) alias.
         let cmd = commands::normalise(cmd);
         let verb = cmd.split_whitespace().next().unwrap_or("").to_string();
@@ -1355,10 +1512,17 @@ impl BuiltinPlugin for OpenInfra {
             return false;
         }
         bridge::attach(host);
-        // Scripts: ID=<name> answers in <config>/api/<name>.json.
-        let (cmd_owned, id) = bridge::split_id(&cmd);
+        // Scripts: ID=<name> answers in <config>/api/<name>.json. The AI tools'
+        // line has no ID: its answer goes to its job.
+        let (cmd_owned, reply) = match call {
+            Some(c) => (cmd.to_string(), Some(civiel::api::Reply::Job(c.job.clone()))),
+            None => {
+                let (cmd, id) = bridge::split_id(&cmd);
+                (cmd, id.map(civiel::api::Reply::Script))
+            }
+        };
         let cmd = cmd_owned.as_str();
-        bridge::expect_reply(id);
+        bridge::expect_reply(reply);
         if let Err(e) = bridge::require_work_folder() {
             host.push_error(&format!("[Open Infra] {e}"));
             bridge::reply(false, &e);
@@ -1550,6 +1714,7 @@ impl BuiltinPlugin for OpenInfra {
                 };
                 file_import(host, path.trim_matches('"'), crs);
             }
+            "GIS_IMPORT_REMOVE" => import_remove_command(host, cmd),
             "GIS_VEHICLE" => vehicle_command(host, cmd),
             "GIS_SWEPT_PATH" => swept_command(host, cmd),
             "GIS_PARKING" => library::parking::command(host, cmd),
@@ -1570,7 +1735,8 @@ impl BuiltinPlugin for OpenInfra {
                  GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=graden] [PAD=x,y;x,y] (geselecteerde lijn of punten); \
                  GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                  bestanden / files: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code], \
-                 GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ>; scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
+                 GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ>; \
+                 import verwijderen / remove an import: GIS_IMPORT_REMOVE [<id> | LIST] (alleen wat die import tekende / only what that import drew); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
             ),
             v => match QUICK.iter().find(|(c, ..)| *c == v) {
                 Some((_, label, q)) => quick(host, q, ql(label)),
@@ -1628,4 +1794,17 @@ mod gis_worker_tests;
 #[test]
 fn released_host_wire_schema() {
     assert_eq!(ocs_plugin_api::version_info::wire_schema(), "41d34bfbff82b9d1");
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    #[test]
+    fn server_layer_names_keep_their_spaces() {
+        let (id, layer, res) = server_args("GIS_Q_SERVER usgs-3dep LAAG=\"3DEPElevation:Contour Smoothed 25\" RES=2").unwrap();
+        assert_eq!((id.as_str(), layer.as_deref(), res), ("usgs-3dep", Some("3DEPElevation:Contour Smoothed 25"), Some(2.0)));
+        assert_eq!(server_args("GIS_Q_SERVER JAAR=1900").unwrap().0, "topotijdreis-1900");
+        assert!(server_args("GIS_Q_SERVER").is_none());
+    }
 }

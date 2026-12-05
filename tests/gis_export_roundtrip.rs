@@ -125,7 +125,7 @@ fn import(path: &Path, drawing: &Arc<Drawing>, tab_id: u64) -> String {
 
 /// [`import`] into a drawing at `s` in units of `unit_factor` a metre.
 fn import_in(path: &Path, drawing: &Arc<Drawing>, tab_id: u64, s: &Site, unit_factor: f64) -> String {
-    let target = bridge::Target { sender: drawing.clone(), tab_id, unit_factor, doc_path: None };
+    let target = bridge::Target { sender: drawing.clone(), tab_id, unit_factor, doc_path: None, writes: Default::default() };
     let message = bridge::with_command_context(target, Some(s.clone()), None, || bestand::import_path(s, path, None, &|_| {})).unwrap();
     assert!(drawing.unexpected.lock().unwrap().is_empty(), "{:?}", drawing.unexpected.lock().unwrap());
     assert!(drawing.outside_group.lock().unwrap().is_empty(), "outside the undo step: {:?}", drawing.outside_group.lock().unwrap());
@@ -291,7 +291,7 @@ fn foreign_geopackage_imports_all_its_tables() {
     assert_eq!(data.features.len(), 3, "both tables");
     let s = Site { crs: "EPSG:2056".into(), origin_e: 2600000.0, origin_n: 1200000.0, ..Site::default() };
     let drawing = Arc::new(Drawing::default());
-    let target = bridge::Target { sender: drawing.clone(), tab_id: 191100, unit_factor: 1.0, doc_path: None };
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 191100, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, Some(s.clone()), None, || bestand::import_path(&s, &path, None, &|_| {})).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     let mut layers = drawing.layers.lock().unwrap().clone();
@@ -505,7 +505,7 @@ fn survey_import_after_an_undone_restore_makes_its_symbol_again() {
     std::fs::write(&codes, r#"{"versie":1,"stuurcodes":{},"codes":[{"code":"BM","soort":"punt","laag":"OI-BOMEN","symbool":"boom"}]}"#).unwrap();
     let s = site();
     let survey = || {
-        let target = bridge::Target { sender: drawing.clone(), tab_id: 194_500, unit_factor: 1.0, doc_path: None };
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 194_500, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         bridge::with_command_context(target, Some(s.clone()), None, || {
             open_infra::civiel::landmeten::import_coded(&points, &open_infra::civiel::CivielOptions::default(), Some(open_infra::civiel::landmeten::CodeOptions { table: Some(codes.clone()) }))
         })
@@ -856,7 +856,7 @@ fn explicit_crs_overrides_the_label_of_an_export() {
     drop(db);
     let s = site();
     let drawing = Arc::new(Drawing::default());
-    let target = bridge::Target { sender: drawing.clone(), tab_id: 194_990, unit_factor: 1.0, doc_path: None };
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 194_990, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     let message = bridge::with_command_context(target, Some(s.clone()), None, || bestand::import_path(&s, &path, Some("EPSG:28992"), &|_| {})).unwrap();
     let _ = std::fs::remove_file(&path);
     assert!(!message.contains("Open Infra"), "a plain GIS import: {message}");

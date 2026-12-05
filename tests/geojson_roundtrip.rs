@@ -57,7 +57,7 @@ fn own_geojson_import_can_be_exported_again_without_replacing_its_source_heights
     let path = std::env::temp_dir().join(format!("oi-geojson-{}-{nonce}.geojson", std::process::id()));
     std::fs::write(&path, &first).unwrap();
     let drawing = Arc::new(Drawing::default());
-    let target = bridge::Target { sender: drawing.clone(), tab_id: 119001, unit_factor: 1.0, doc_path: None };
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 119001, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, Some(site.clone()), None, || {
         bestand::import_path(&site, &path, None, &|_| {}).unwrap();
     });
@@ -92,7 +92,7 @@ fn own_marked_geojson_comes_back_with_its_heights_in_the_geometry() {
     let path = std::env::temp_dir().join(format!("oi-geojson-marked-{}-{nonce}.geojson", std::process::id()));
     std::fs::write(&path, &first).unwrap();
     let drawing = Arc::new(Drawing::default());
-    let target = bridge::Target { sender: drawing.clone(), tab_id: 119002, unit_factor: 1.0, doc_path: None };
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 119002, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, Some(site.clone()), None, || {
         bestand::import_path(&site, &path, None, &|_| {}).unwrap();
     });

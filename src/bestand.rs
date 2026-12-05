@@ -657,7 +657,7 @@ mod tests {
         let site = Site { crs: "EPSG:2056".into(), origin_e: 2600000.0, origin_n: 1200000.0, ..Site::default() };
         let mut opt = FileOptions::for_file(Path::new(file), data, &site);
         change(&mut opt);
-        let target = bridge::Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None };
+        let target = bridge::Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let mut message = String::new();
         crate::settings::with_test_file(|| {
             message = bridge::with_command_context(target, Some(site.clone()), None, || place(&site, data, &opt, file, &|_| {}).unwrap());

@@ -33,16 +33,20 @@ pub struct Row {
     pub duplicates: usize,
     /// Their length, in m.
     pub duplicate_length: f64,
+    /// KLIC detail geometry (`nlcs::is_klic_detail`): measured even on a
+    /// sheet layer, in a row of its own beside the sheet linework there.
+    pub klic_detail: bool,
 }
 
 impl Row {
     pub fn nlcs(&self) -> bool {
         !self.group.is_empty()
     }
-    /// Sheet and annotation layers (AL, ZZ): frames, legends, profile
-    /// bands. They are no quantities of the design.
+    /// Sheet and annotation layers (`nlcs::is_sheet_layer`): frames,
+    /// legends, profile bands. They are no quantities of the design; KLIC
+    /// detail geometry on such a layer is.
     pub fn annotation(&self) -> bool {
-        self.discipline == "AL" || self.discipline == "ZZ"
+        !self.klic_detail && nlcs::is_sheet_layer(&self.layer)
     }
     /// The object for people: "Geslotenverharding asfalt".
     pub fn object_label(&self) -> String {
@@ -146,8 +150,29 @@ fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
         // Bogen blijven meetellen totdat hun echte geometrie wordt vergeleken.
         EntityType::Arc(_) => None,
         EntityType::Circle(c) => Some(vec![5, mm(c.center.x), mm(c.center.y), mm(c.center.z), mm(c.radius)]),
+        // A precaution area's hatch: its rings, in any order.
+        EntityType::Hatch(_) => {
+            let h = boundary_hatch(e)?;
+            let mut rings: Vec<Vec<i64>> = hatch_paths(h).iter().map(|(pts, _)| poly(6, pts.iter().map(|(q, bulge)| [mm(q[0]), mm(q[1]), 0, b(*bulge)]).collect(), true)).collect();
+            rings.sort();
+            let mut key = vec![6, rings.len() as i64];
+            for r in rings {
+                key.push(r.len() as i64);
+                key.extend(r);
+            }
+            (key.len() > 2).then_some(key)
+        }
         _ => None,
     }
+}
+
+/// The hatch that stands for a KLIC precaution area (ZZ-GRENS-A, see
+/// `nlcs::is_sheet_layer`): it holds the area's rings, so it carries their
+/// length and is compared for duplicates like an outline.
+fn boundary_hatch(e: &EntityType) -> Option<&Hatch> {
+    let EntityType::Hatch(h) = e else { return None };
+    let p = nlcs::parse_layer(&e.common().layer).ok()?;
+    (p.group == "ZZ" && p.object == "GRENS" && p.element == "A").then_some(&**h)
 }
 
 /// Measure one element in drawing units: (length, area, closed).
@@ -202,7 +227,10 @@ pub fn measure(e: &EntityType) -> (f64, f64, bool) {
             let pts: Vec<[f64; 3]> = if s.fit_points.len() >= 2 { s.fit_points.iter().map(|p| [p.x, p.y, p.z]).collect() } else { s.control_points.iter().map(|p| [p.x, p.y, p.z]).collect() };
             (pts.windows(2).map(|w| dist3(w[0], w[1])).sum(), 0.0, false)
         }
-        EntityType::Hatch(h) => (0.0, hatch_area(h), true),
+        EntityType::Hatch(h) => {
+            let len = if boundary_hatch(e).is_some() { hatch_paths(h).iter().map(|(pts, _)| ring_measure(pts, true).0).sum() } else { 0.0 };
+            (len, hatch_area(h), true)
+        }
         EntityType::Solid(s) => {
             let c = [s.first_corner, s.second_corner, s.fourth_corner, s.third_corner];
             let pts: Vec<([f64; 2], f64)> = c.iter().map(|p| ([p.x, p.y], 0.0)).collect();
@@ -246,9 +274,10 @@ fn ring_measure(pts: &[([f64; 2], f64)], closed: bool) -> (f64, f64, bool) {
     (len, area, closed)
 }
 
-/// Area of a hatch: the outer boundaries minus the islands in them.
-fn hatch_area(h: &Hatch) -> f64 {
-    let mut areas = Vec::new();
+/// The boundary paths of a hatch as rings (bulge per point) with whether
+/// each is an outer boundary.
+fn hatch_paths(h: &Hatch) -> Vec<(Vec<([f64; 2], f64)>, bool)> {
+    let mut paths = Vec::new();
     for path in &h.paths {
         let mut pts: Vec<([f64; 2], f64)> = Vec::new();
         for edge in &path.edges {
@@ -302,9 +331,15 @@ fn hatch_area(h: &Hatch) -> f64 {
         }
         if pts.len() > 2 {
             let outer = path.flags.is_external() || path.flags.is_outermost();
-            areas.push((ring_measure(&pts, true).1, outer));
+            paths.push((pts, outer));
         }
     }
+    paths
+}
+
+/// Area of a hatch: the outer boundaries minus the islands in them.
+fn hatch_area(h: &Hatch) -> f64 {
+    let mut areas: Vec<(f64, bool)> = hatch_paths(h).iter().map(|(pts, outer)| (ring_measure(pts, true).1, *outer)).collect();
     if areas.is_empty() {
         return 0.0;
     }
@@ -347,9 +382,14 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         }
         let infra = crate::library::infra::host::data(e);
         if infra.get("infra_primary").is_some_and(|v| v == "0") { continue; }
-        let row_key = if let Some(unit)=infra.get("infra_unit") { format!("{}|{unit}",c.layer) } else { c.layer.clone() };
+        let mut row_key = if let Some(unit)=infra.get("infra_unit") { format!("{}|{unit}",c.layer) } else { c.layer.clone() };
+        let (len, area, closed) = measure(e);
+        let klic_detail = nlcs::is_klic_detail(&c.layer, &infra);
+        if klic_detail {
+            row_key.push_str("|KLIC");
+        }
         let row = rows.entry(row_key).or_insert_with(|| {
-            let mut r = Row { layer: c.layer.clone(), ..Default::default() };
+            let mut r = Row { layer: c.layer.clone(), klic_detail, ..Default::default() };
             if let Ok(p) = nlcs::parse_layer(&c.layer) {
                 r.status = p.status.code().into();
                 r.discipline = p.discipline;
@@ -359,7 +399,6 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             }
             r
         });
-        let (len, area, closed) = measure(e);
         if let Some(key) = shape_key(e, f) {
             let data = {
                 use std::hash::{Hash, Hasher};
@@ -416,6 +455,8 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
             element: String::new(),
             ..Default::default()
         });
+        // Measured KLIC detail geometry stays measured in the object view.
+        e.klic_detail |= r.klic_detail;
         e.count += r.count;
         if !r.quantity_unit.is_empty() { e.quantity_unit = r.quantity_unit.clone(); }
         e.length += r.length;
@@ -564,6 +605,120 @@ mod tests {
         assert!(!q.rows[1].nlcs());
         assert!(csv(&q).lines().nth(1).unwrap().starts_with("N-WE-VH-GESLOTENVERHARDING_ASFALT-G;N;WE;VH;Geslotenverharding asfalt;G;2;2;"));
         assert_eq!(per_object(&q).len(), 1);
+    }
+
+    #[test]
+    fn sheet_layers_are_annotation() {
+        let own = ["B-XX-AL-PROFIELBALK-G", "B-XX-AL-TEKENBLAD_TITELBLOK-T", "B-XX-AL-LEGENDA-T", "B-XX-AL-COORDINAATPUNT-G", "B-XX-AL-VERWIJZING_DOORSNEDE-G", "B-XX-AL-ORIENTATIE-S", "N-XX-ZZ-NAP-G", "B-AL-ZZ-KADER-G"];
+        let mut doc = CadDocument::new();
+        for (i, layer) in own.iter().chain(["N-WE-VH-BANDEN-G"].iter()).enumerate() {
+            let _ = doc.add_entity(line((0.0, i as f64), (10.0, i as f64), layer));
+        }
+        let q = compute(&doc, 1.0, None);
+        for r in &q.rows {
+            assert_eq!(r.annotation(), own.contains(&r.layer.as_str()), "{}", r.layer);
+        }
+        assert_eq!(csv(&q).lines().count(), 2, "the header and the kerbs");
+        let objects = per_object(&q);
+        assert_eq!(objects.len(), 1);
+        assert_eq!(objects[0].object, "BANDEN");
+    }
+
+    /// A KLIC excavation boundary and precaution area sit in the ZZ main
+    /// group but are measured work: they stay in the reports, the CSV and
+    /// the per-object totals. A precaution area is measured once, by its
+    /// hatch, which keeps the hole; its ring outlines are sheet graphics.
+    #[test]
+    fn klic_boundaries_are_quantities() {
+        let mut doc = CadDocument::new();
+        let _ = doc.add_entity(line((0.0, 0.0), (10.0, 0.0), "B-OI-ZZ-GRENS_WERK-G"));
+        let _ = doc.add_entity(line((0.0, 1.0), (10.0, 1.0), "N-XX-ZZ-NAP-G"));
+        // As the KLIC import draws a precaution area of 40 x 40 m with a
+        // 10 x 10 m hole: an outline per ring and one hatch of both.
+        let rings: Vec<Vec<[f64; 2]>> = vec![vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0], [0.0, 0.0]], vec![[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0], [10.0, 10.0]]];
+        for r in &rings {
+            let mut p = LwPolyline::new();
+            for q in &r[..4] {
+                p.add_point_with_bulge(Vector2::new(q[0], q[1]), 0.0);
+            }
+            p.is_closed = true;
+            p.common.layer = "B-OI-ZZ-GRENS-G".into();
+            let _ = doc.add_entity(EntityType::LwPolyline(p));
+        }
+        let mut h = EntityType::Hatch(Box::new(crate::plannen::hatch(&rings, true, 1.0)));
+        h.common_mut().layer = "B-OI-ZZ-GRENS-A".into();
+        let _ = doc.add_entity(h);
+        let q = compute(&doc, 1.0, None);
+        let measured: Vec<&str> = q.rows.iter().filter(|r| !r.annotation()).map(|r| r.layer.as_str()).collect();
+        assert_eq!(measured.len(), 2, "{measured:?}");
+        assert!(measured.contains(&"B-OI-ZZ-GRENS_WERK-G") && measured.contains(&"B-OI-ZZ-GRENS-A"), "{measured:?}");
+        let row = q.rows.iter().find(|r| r.layer == "B-OI-ZZ-GRENS-A").unwrap();
+        assert!((row.area - 1500.0).abs() < 1e-6, "{row:?}");
+        // Its boundary: both rings.
+        assert!((row.length - 200.0).abs() < 1e-6, "{row:?}");
+        let table = csv(&q);
+        assert_eq!(table.lines().count(), 3, "the header and both boundaries: {table}");
+        let objects: Vec<String> = per_object(&q).into_iter().filter(|r| !r.annotation()).map(|r| r.object).collect();
+        assert_eq!(objects, ["GRENS", "GRENS_WERK"]);
+        // The same delivery imported again: the second hatch is a duplicate.
+        let mut again = EntityType::Hatch(Box::new(crate::plannen::hatch(&[rings[1].clone(), rings[0].clone()], true, 1.0)));
+        again.common_mut().layer = "B-OI-ZZ-GRENS-A".into();
+        let _ = doc.add_entity(again);
+        let q = compute(&doc, 1.0, None);
+        let row = q.rows.iter().find(|r| r.layer == "B-OI-ZZ-GRENS-A").unwrap();
+        assert!(row.count == 1 && row.duplicates == 1 && (row.area - 1500.0).abs() < 1e-6, "{row:?}");
+    }
+
+    /// A closed KLIC detail outline is measured (perimeter and area), also
+    /// when it is the only selected entity, and stays in the CSV and the
+    /// per-object totals, whether the import wrote it under OI or under XX.
+    /// Sheet linework on the same layer, and a discipline's sheet detail
+    /// line, stay annotation.
+    #[test]
+    fn klic_detail_area_is_a_quantity() {
+        for layer in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G"] {
+            let mut doc = CadDocument::new();
+            let mut outline = square(0.0);
+            outline.common_mut().layer = layer.into();
+            outline.common_mut().extended_data.add_record(crate::bridge::object_data([("bron", "KLIC".to_string()), ("meldnummer", "24O0001234".to_string()), ("soort", "extra_detailinfo".to_string())]));
+            let detail = doc.add_entity(outline).unwrap();
+            let _ = doc.add_entity(line((0.0, 20.0), (10.0, 20.0), layer));
+            let _ = doc.add_entity(line((0.0, 30.0), (10.0, 30.0), "B-WE-ZZ-DETAIL3-G"));
+            let _ = doc.add_entity(line((0.0, 40.0), (10.0, 40.0), "B-XX-ZZ-NAP-G"));
+            let only = HashSet::from([detail]);
+            for q in [compute(&doc, 1.0, None), compute(&doc, 1.0, Some(&only))] {
+                let row = q.rows.iter().find(|r| r.layer == layer && !r.annotation()).expect("the detail outline");
+                assert!((row.length - 40.0).abs() < 1e-9 && (row.area - 100.0).abs() < 1e-9 && row.count == 1, "{row:?}");
+                for r in q.rows.iter().filter(|r| !std::ptr::eq(*r, row)) {
+                    assert!(r.annotation(), "{r:?}");
+                }
+                let table = csv(&q);
+                assert_eq!(table.lines().count(), 2, "the header and the detail: {table}");
+                // The object view filters its rows on annotation() again.
+                let objects: Vec<Row> = per_object(&q).into_iter().filter(|r| !r.annotation()).collect();
+                assert_eq!(objects.iter().map(|r| r.object.as_str()).collect::<Vec<_>>(), ["DETAIL1"]);
+                assert!((objects[0].length - 40.0).abs() < 1e-9 && (objects[0].area - 100.0).abs() < 1e-9, "{:?}", objects[0]);
+            }
+            let all = compute(&doc, 1.0, None);
+            assert_eq!(all.rows.iter().filter(|r| r.annotation()).count(), 3, "the sheet line beside the outline, DETAIL3 and NAP");
+        }
+    }
+
+    /// Geometry on ZZ-DETAIL1 without the import's provenance (an outline
+    /// imported by v2026.48 with Feature attributes cleared, or sheet
+    /// linework) is sheet, open or closed, as in the map export.
+    #[test]
+    fn untagged_detail_geometry_is_annotation() {
+        for layer in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G"] {
+            let mut doc = CadDocument::new();
+            let mut outline = square(0.0);
+            outline.common_mut().layer = layer.into();
+            let _ = doc.add_entity(outline);
+            let _ = doc.add_entity(line((0.0, 20.0), (10.0, 20.0), layer));
+            let q = compute(&doc, 1.0, None);
+            assert!(q.rows.iter().all(|r| r.annotation()), "{:?}", q.rows);
+            assert_eq!(csv(&q).lines().count(), 1, "only the header");
+        }
     }
 
     fn line(a: (f64, f64), b: (f64, f64), layer: &str) -> EntityType {

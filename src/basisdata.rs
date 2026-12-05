@@ -91,6 +91,12 @@ fn record<'a>(on: bool, pairs: impl IntoIterator<Item = (&'a str, String)>) -> O
     on.then(|| bridge::object_data(pairs))
 }
 
+/// The provenance a KLIC extra-detailinfo area carries without its feature
+/// attributes: what `nlcs::is_klic_detail` reads. Other kinds carry none.
+fn klic_detail_tag(kind: &str) -> Option<ExtendedDataRecord> {
+    (kind == "extra_detailinfo").then(|| bridge::object_data([("bron", "KLIC".to_string()), ("soort", kind.to_string())]))
+}
+
 // ── BGT ─────────────────────────────────────────────────────────────────────
 
 /// Attributes not worth carrying into the drawing. `creation_date` (the
@@ -399,7 +405,10 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
         if let Some(p) = &a.file {
             pairs.push(("bijlage", p.clone()));
         }
-        let d = record(o.object_data, pairs);
+        // Detail geometry on ZZ-DETAIL1 is told from sheet linework there by
+        // its provenance (`nlcs::is_klic_detail`), so it carries that even
+        // with the feature attributes off.
+        let d = if o.object_data { record(true, pairs) } else { klic_detail_tag(a.kind) };
         let mut feat = Feature { points: a.points.clone(), ..Default::default() };
         for p in &a.polygons {
             feat.push_area(p.iter().cloned());
@@ -466,4 +475,22 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
 
 fn length(pts: &[XY]) -> f64 {
     pts.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use ocs_plugin_api::host::codec::{EntityType, Line, Vector3};
+
+    /// With Feature attributes (XDATA) cleared, a KLIC detail outline still
+    /// carries the provenance that keeps it in the quantities and the map
+    /// export; a precaution area carries none.
+    #[test]
+    fn klic_detail_is_tagged_without_feature_attributes() {
+        let mut e = EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)));
+        e.common_mut().extended_data.add_record(super::klic_detail_tag("extra_detailinfo").expect("tagged"));
+        let data = crate::library::infra::host::data(&e);
+        assert!(crate::nlcs::is_klic_detail("B-XX-ZZ-DETAIL1-G", &data), "{data:?}");
+        assert_eq!(data.len(), 2, "only the provenance: {data:?}");
+        assert!(super::klic_detail_tag("eis_voorzorgsmaatregel").is_none());
+    }
 }

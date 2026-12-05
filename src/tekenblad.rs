@@ -692,9 +692,10 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
             bridge::ensure_nlcs_layer(&spec);
             entities.extend(parts);
         }
-        // In its own layer group, so a sheet is turned off in one go (#143).
-        // Not locked, as a sheet is edited after it is drawn; existing locks
-        // are restored.
+        // In its own layer group, so a sheet is turned off in one go, and
+        // an import of its own, which GIS_IMPORT_REMOVE removes (#143). Not
+        // locked, as a sheet is edited after it is drawn; existing locks are
+        // restored.
         bridge::append_entities(label, Some("Tekenblad"), entities, &[]).map(|handles| handles.len())
     })?;
     let mut msg = if shown < total {
@@ -1289,7 +1290,7 @@ pub(crate) mod test_drawing {
     /// session layers).
     pub(crate) fn in_drawing<R>(tab: u64, drawing: Drawing, f: impl FnOnce() -> R) -> (R, std::sync::Arc<Drawing>) {
         let host = std::sync::Arc::new(drawing);
-        let target = bridge::Target { sender: host.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None };
+        let target = bridge::Target { sender: host.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         (bridge::with_command_context(target, None, None, f), host)
     }
 }
