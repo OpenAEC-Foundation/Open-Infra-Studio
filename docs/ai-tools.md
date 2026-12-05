@@ -86,9 +86,9 @@ With `OPENAEC_BEHEERD=1` (the OpenAEC SuperCloud):
   the first free name `<name>-2.<ext>`, `<name>-3.<ext>` …, and the answer
   names the file it wrote. A folder moved out of the work folder meanwhile
   gets nothing. A job removes no file either: `GIS_BGT_MUTATION` with nothing
-  to deliver leaves the previous delivery. `CIV_MASS_HAUL` reads the axis's
-  corridor list; with several (`corridor_<axis>.csv`, `corridor_<axis>-2.csv` …)
-  it asks which with `csv`. The job carries this choice to its workers with
+  to deliver leaves the previous delivery. A job of `CIV_MASS_HAUL` that finds
+  numbered lists beside the axis's corridor list (`corridor_<axis>-2.csv` …)
+  asks which with `csv`. The job carries this choice to its workers with
   its drawing; typed commands and scripts (the Python tools) write as they
   always did;
 - the work folder is opened when either plugin loads and held open: the check

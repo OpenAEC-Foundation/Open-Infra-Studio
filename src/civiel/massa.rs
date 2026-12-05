@@ -226,20 +226,19 @@ pub fn corridor_csv(axis_name: &str) -> PathBuf {
     bridge::beside_drawing(&format!("corridor_{}.csv", name.replace(' ', "_").to_lowercase()))
 }
 
-/// The corridor lists of an axis: `base` ([`corridor_csv`]), and the
-/// numbered ones a job in managed mode publishes when that name is taken
-/// (`…corridor_<axis>-2.csv` …), which never replaces a file.
-fn corridor_csvs(base: &Path) -> Vec<PathBuf> {
+/// Numbered lists beside an axis's corridor list (`…corridor_<axis>-2.csv`
+/// …): a job in managed mode publishes its list so when the name is taken,
+/// as it never replaces a file. One may also be the list of an axis named
+/// `<axis>-2`; the files do not say.
+fn numbered_corridor_csvs(base: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(stem)) = (base.parent(), base.file_stem().and_then(|s| s.to_str())) else {
         return Vec::new();
     };
-    let ours = |p: &Path| {
+    let numbered = |p: &Path| {
         p.extension().is_some_and(|e| e == "csv")
-            && p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| {
-                s == stem || s.strip_prefix(stem).and_then(|r| r.strip_prefix('-')).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            })
+            && p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix(stem)).and_then(|r| r.strip_prefix('-')).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     };
-    let mut lists: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| ours(p)).collect();
+    let mut lists: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| numbered(p)).collect();
     lists.sort();
     lists
 }
@@ -344,24 +343,27 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     let doc = super::document(&["tin", "as"], &req.axis.into_iter().collect::<Vec<_>>())?;
     let (al, _, _) = as_profiel::axis(&doc, req.axis)?;
     let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
-    // The axis's corridor list; with several, which is meant is not known.
-    let corridor = || -> Result<Option<PathBuf>, String> {
-        match corridor_csvs(&corridor_csv(&al.name)).as_slice() {
-            [] => Ok(None),
-            [one] => Ok(Some(one.clone())),
-            several => Err(tf!(
-                "as {name} heeft {} corridorlijsten ({}): kies er een met CSV=<pad>",
-                "axis {name} has {} corridor lists ({}): choose one with CSV=<path>",
-                several.len(),
-                several.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>().join(", ")
-            )),
+    // The axis's corridor list. Beside it a job in managed mode may have
+    // published a newer one under a numbered name: a job then asks which
+    // (`csv`). Typed commands and scripts read the list by its name, as before.
+    let csv = corridor_csv(&al.name);
+    let corridor = || -> Result<PathBuf, String> {
+        let numbered = if crate::output::replaces() || !csv.exists() { Vec::new() } else { numbered_corridor_csvs(&csv) };
+        if numbered.is_empty() {
+            return Ok(csv.clone());
         }
+        let lists: Vec<String> = std::iter::once(&csv).chain(&numbered).map(|p| p.display().to_string()).collect();
+        Err(tf!(
+            "naast de corridorlijst van as {name} staan genummerde lijsten; kies er een met csv: {}",
+            "beside the corridor list of axis {name} are numbered lists; choose one with csv: {}",
+            lists.join(", ")
+        ))
     };
     let use_csv = match &req.from {
-        VolumeSource::Auto => corridor()?,
-        VolumeSource::Corridor => Some(corridor()?.unwrap_or_else(|| corridor_csv(&al.name))),
+        VolumeSource::Auto if csv.exists() => Some(corridor()?),
+        VolumeSource::Auto | VolumeSource::Tin => None,
+        VolumeSource::Corridor => Some(corridor()?),
         VolumeSource::Csv(p) => Some(p.clone()),
-        VolumeSource::Tin => None,
     };
     let (rows, source) = match use_csv {
         Some(p) => (read_corridor_csv(&p)?, tf!("dwarsprofielen van de corridor ({})", "corridor sections ({})", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
@@ -651,17 +653,16 @@ mod tests {
     }
 
     #[test]
-    fn the_numbered_corridor_lists_of_a_managed_job_count_as_the_axis_lists() {
+    fn numbered_corridor_lists_beside_an_axis_list() {
         let dir = std::env::temp_dir().join(format!("oi-corridor-lists-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let base = dir.join("t_corridor_as.csv");
-        assert!(corridor_csvs(&base).is_empty());
         for name in ["t_corridor_as.csv", "t_corridor_as_materialen.csv", "t_corridor_asfalt.csv", "t_corridor_as-x.csv"] {
             std::fs::write(dir.join(name), "").unwrap();
         }
-        assert_eq!(corridor_csvs(&base), vec![base.clone()]);
+        assert!(numbered_corridor_csvs(&base).is_empty());
         std::fs::write(dir.join("t_corridor_as-2.csv"), "").unwrap();
-        assert_eq!(corridor_csvs(&base), vec![dir.join("t_corridor_as-2.csv"), base.clone()]);
+        assert_eq!(numbered_corridor_csvs(&base), vec![dir.join("t_corridor_as-2.csv")]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -1495,7 +1495,12 @@ pub fn markdown(m: &Mutation, drawing: &str, gml_name: &str, now: &(String, Stri
     let mut s = String::new();
     let _ = writeln!(s, "# BGT-mutatie — {drawing}\n");
     let _ = writeln!(s, "{} · bronhouder {} · {}\n", now.1.replace('T', " "), if m.bronhouder.is_empty() { "onbekend" } else { &m.bronhouder }, summary(m));
-    let _ = writeln!(s, "Bestand: `{gml_name}` (IMGeo-GML 2.1.1). Het BGT-pakket van de bronhouder leest dit in; aanleveren aan de LV-BGT gaat als StUF-Geo IMGeo via BRAVO.\n");
+    if m.features.is_empty() {
+        // No file of this run: a GML of the name may be an earlier delivery.
+        let _ = writeln!(s, "Geen GML: er is niets om te leveren.\n");
+    } else {
+        let _ = writeln!(s, "Bestand: `{gml_name}` (IMGeo-GML 2.1.1). Het BGT-pakket van de bronhouder leest dit in; aanleveren aan de LV-BGT gaat als StUF-Geo IMGeo via BRAVO.\n");
+    }
     let plan = m.features.iter().filter(|f| f.plan).count();
     if plan > 0 {
         let _ = writeln!(s, "{plan} object(en) uit lagen met status N zijn **plantopografie** (plus-status `plan`): toekomstige topografie hoort niet in de BGT zelf. Is het werk zo aangelegd, maak de mutatie dan opnieuw als gerealiseerd.\n");
