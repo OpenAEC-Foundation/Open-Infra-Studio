@@ -13,6 +13,8 @@ case "$(uname -s)" in
   *) ext=so; pre=lib; cfg="${XDG_CONFIG_HOME:-$HOME/.config}" ;;
 esac
 
+# Where cargo puts the libraries.
+release="${CARGO_TARGET_DIR:-target}/release"
 rustc_version="$(rustc --version)"
 # The host's codec, acadrust (a git source); pointcloud-core brings a
 # crates.io acadrust as well.
@@ -22,7 +24,7 @@ install_plugin() { # <plugin id> <library name> <plugin.toml>
   local dest="$cfg/OpenCADStudio/plugins/$1"
   mkdir -p "$dest"
   rm -f "$dest"/*.so "$dest"/*.dll "$dest"/*.dylib
-  cp "target/release/${pre}$2.$ext" "$dest/"
+  cp "$release/${pre}$2.$ext" "$dest/"
   sed -e "s|__RUSTC_VERSION__|$rustc_version|" -e "s|__ACADRUST_SOURCE__|$acadrust_source|" "$3" > "$dest/plugin.toml"
   echo "Installed $1 in $dest"
 }

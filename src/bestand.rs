@@ -36,7 +36,9 @@ impl FileOptions {
     pub fn for_file(path: &Path, data: &FileData, site: &Site) -> Self {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
         FileOptions {
-            crs: data.crs.clone().unwrap_or_else(|| site.crs.clone()),
+            // The system the geometry was read in, when that mattered;
+            // otherwise the file's own, or the project's.
+            crs: data.source_crs.clone().or_else(|| data.crs.clone()).unwrap_or_else(|| site.crs.clone()),
             layer: emit::layer_name("GIS", stem),
             typed_layer: false,
             split_by: None,
@@ -51,12 +53,23 @@ impl FileOptions {
 /// Read a file and draw it.
 pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(format!("{} {}…", tr("Lezen", "Reading"), path.display()));
-    let data = files::read(path, None)?;
+    let data = files::read_in(path, None, files::Source { chosen: crs, fallback: Some(&site.crs) })?;
     let mut opt = FileOptions::for_file(path, &data, site);
     if let Some(c) = crs {
-        opt.crs = c.to_ascii_uppercase();
+        opt.crs = crate::gis::crs::normalize(c);
     }
     place(site, &data, &opt, &path.display().to_string(), progress)
+}
+
+/// `data` as read in the system `crs` it will be placed from: a GML file
+/// read in another one (edited in the dialog) is read again in `crs`, since
+/// its arcs given by a radius depend on it.
+pub fn in_source_crs(path: &Path, layer: Option<&str>, data: FileData, crs: &str) -> Result<FileData, String> {
+    let crs = crate::gis::crs::normalize(crs);
+    if !matches!(data.format, "GML" | "IMRO") || data.source_crs.as_deref() == Some(crs.as_str()) {
+        return Ok(data);
+    }
+    files::read_in(path, layer, files::Source { chosen: Some(&crs), fallback: None })
 }
 
 /// Draw file features: polylines and rings, points as small circles, labels,
@@ -449,6 +462,7 @@ mod tests {
         let plan = crate::gis::planning::Data {
             crs: "EPSG:2056".into(),
             warnings: vec![],
+            skipped: 0,
             objects: vec![crate::gis::planning::Object {
                 id: "zone-1".into(),
                 kind: "Enkelbestemming".into(),

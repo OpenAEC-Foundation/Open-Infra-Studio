@@ -18,7 +18,7 @@ PAGE_TITLE = re.compile(r'\bpage_header\(\s*ui,\s*"[^"]+",\s*' + LITERAL)
 PAGE_SUBTITLE = re.compile(r'\bpage_header\(\s*ui,\s*"[^"]+",\s*(?:tr\([^)]*\)|"[^"]*"),\s*' + LITERAL)
 # Technical identifiers, literal symbols and brand names are language neutral.
 UNCHANGED = {
-    "CRS", "G0505", "Interval", "Model", "OK", "PDOK", "Pixels", "Project", "URL",
+    "CRS", "EPSG:28992", "G0505", "Interval", "Model", "OK", "PDOK", "Pixels", "Project", "URL",
     "WFS", "WMS", "XYZ", "in / out / branch / left / right", "x,y,z",
     "https://…/wms  ·  https://…/wfs  ·  https://…/{z}/{x}/{y}.png",
 }

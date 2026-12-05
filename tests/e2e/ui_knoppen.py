@@ -59,9 +59,9 @@ def prepare(a):
     shutil.rmtree(cfg, ignore_errors=True)
     rustc = subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout.strip()
     lock = (ROOT / "Cargo.lock").read_text()
-    # The host's opencadcodec (git) up to plugin API 13; from API 14 the host
-    # no longer compares it, and the lock may not hold a git acadrust at all.
-    acad = next((b.split('source = "', 1)[1].split('"', 1)[0] for b in lock.split("[[package]]") if 'name = "acadrust"' in b and "opencadcodec" in b), "")
+    # The host's codec, the git acadrust, as scripts/install.sh picks it;
+    # pointcloud-core brings a crates.io acadrust as well.
+    acad = next((b.split('source = "', 1)[1].split('"', 1)[0] for b in lock.split("[[package]]") if 'name = "acadrust"' in b and 'source = "git+' in b), "")
     for pid, lib, toml in (("openaec.open-infra", "libopen_infra.so", ROOT / "plugin.toml"),
                            ("openaec.open-infra-civiel", "libopen_infra_civiel.so", ROOT / "civiel" / "plugin.toml")):
         src = LIB / lib
@@ -593,7 +593,8 @@ def main():
     ap.add_argument("--venster", choices=list(WINDOWS), help="alleen dit venster")
     ap.add_argument("--pagina", help="alleen pagina's met deze tekst in de naam")
     ap.add_argument("--tekening", help="begin met een kopie van deze tekening")
-    ap.add_argument("--overslaan", action="append", default=[], help="knoppen met deze tekst niet klikken (mag vaker)")
+    # "Bladeren…" opens a native file dialog outside the window, which the test cannot close.
+    ap.add_argument("--overslaan", action="append", default=["Bladeren", "Browse"], help="knoppen met deze tekst niet klikken (mag vaker; Bladeren/Browse altijd)")
     ap.add_argument("--alleen-lijst", action="store_true", help="knoppen alleen opsommen, niet klikken")
     ap.add_argument("--drawing", help=argparse.SUPPRESS)
     a = ap.parse_args()

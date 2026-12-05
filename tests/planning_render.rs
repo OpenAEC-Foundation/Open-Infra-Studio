@@ -15,6 +15,7 @@ fn data(kind: &str, group: &str) -> Data {
     Data {
         crs: "EPSG:28992".into(),
         warnings: vec![],
+        skipped: 0,
         objects: vec![Object {
             id: "zone-1".into(),
             kind: kind.into(),

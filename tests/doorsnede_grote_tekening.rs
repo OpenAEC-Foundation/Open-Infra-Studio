@@ -214,3 +214,65 @@ fn large_drawing_check_refuses_without_query_support() {
     let err = check(Arc::new(blind), 61_607).unwrap_err();
     assert!(err.contains(open_infra::lang::tr("gesneden objecten", "cut objects")), "{err}");
 }
+
+#[test]
+fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
+    // CIV_CROSS_SECTIONS draws each section's axis on AM-AS and its ground
+    // trace on GW-MAAIVELD, inside the section frames beside the project. A
+    // second survey point lies 0.2 m inside the edge of the section at 80 m:
+    // its mark there reaches past the frame.
+    let mut drawing = drawing(true);
+    let mut edge = Point::new();
+    edge.location = Vector3::new(80.0, 19.8, 1.1);
+    edge.common.handle = Handle::from(0x41u64);
+    edge.common.layer = "B-ME-MEETPUNT-G".into();
+    edge.common.extended_data.add_record(bridge::object_data([("puntnummer", "103".to_string()), ("z", "1.1".to_string())]));
+    drawing.entities.push(EntityType::Point(edge));
+    let d = Arc::new(drawing);
+    run(d.clone(), 61_608).unwrap();
+    let mut doc = ocs_plugin_api::host::codec::CadDocument::new();
+    for e in d.entities.iter().chain(d.added.lock().unwrap().iter()) {
+        let _ = doc.add_entity(e.clone());
+    }
+    // A section frame; next to it a surveyed point and above it a kerb: real objects.
+    let frame = d.added.lock().unwrap().iter().filter(|e| e.common().layer.contains("PROFIELBALK")).find_map(|e| match e {
+        EntityType::LwPolyline(p) if p.vertices.len() >= 4 => bbox(e),
+        _ => None,
+    }).unwrap();
+    let mut point = Point::new();
+    point.location = Vector3::new(frame[0] - 2.0, (frame[1] + frame[3]) / 2.0, 1.1);
+    point.common.layer = "B-ME-MEETPUNT-G".into();
+    point.common.extended_data.add_record(bridge::object_data([("puntnummer", "102".to_string())]));
+    let _ = doc.add_entity(EntityType::Point(point));
+    let _ = doc.add_entity(polyline(0, "B-WE-BANDEN-G", &[[frame[0] + 1.0, frame[3] + 1.0], [frame[0] + 5.0, frame[3] + 1.0]], false, &[]));
+    // A ground trace in the frame as an older version drew it, without a mark.
+    let (cx, cy) = ((frame[0] + frame[2]) / 2.0, (frame[1] + frame[3]) / 2.0);
+    let old_handle = doc.add_entity(polyline(0, "B-GW-MAAIVELD-G", &[[cx - 1.0, cy], [cx + 1.0, cy]], false, &[])).unwrap();
+    // A sewer profile's last shaft, across the frame's right edge (CIV_SEWER).
+    let (x, y) = (frame[2], (frame[1] + frame[3]) / 2.0);
+    let shaft = polyline(0, "B-RI-PUT-G", &[[x - 0.5, y], [x + 0.5, y], [x + 0.5, y + 3.0], [x - 0.5, y + 3.0]], true, &[("rioolprofiel", "R1"), ("rol", "profiel")]);
+    let _ = doc.add_entity(shaft);
+    let mut site = open_infra::gis::site::Site::default();
+    site.crs = "EPSG:28992".into();
+    site.set_origin(155000.0, 463000.0);
+    site.absolute = false;
+    site.width = 300.0;
+    site.height = 120.0;
+    let open_infra::geoexport::Report { features: feats, unmarked_in_frames: unmarked, .. } = open_infra::geoexport::features_reporting(&doc, &site, 1.0, &Default::default());
+    let q = open_infra::hoeveelheden::compute(&doc, 1.0, None);
+    let on = |object: &str| feats.iter().filter(|f| f.props["laag"].contains(object)).count();
+    assert_eq!(on("AM-AS"), 1, "only the axis in plan is a map feature");
+    // Of the ground traces only the unmarked one, as before, and named.
+    assert_eq!(on("MAAIVELD"), 1, "a plotted ground trace is no map feature");
+    assert_eq!(unmarked, [format!("{:X}", old_handle.value())]);
+    let survey = feats.iter().filter(|f| f.props["laag"].contains("MEETPUNT"));
+    assert_eq!(survey.clone().count(), 3, "the survey points, not their marks in the sections");
+    assert!(survey.clone().all(|f| matches!(f.geom, open_infra::geoexport::Geom::Point(_))));
+    assert_eq!(on("BANDEN"), 1, "a kerb above a frame is a map feature");
+    assert_eq!(on("RI-PUT"), 0, "a shaft drawn in a profile is no map feature");
+    let count = |object: &str| q.rows.iter().filter(|r| r.layer.contains(object)).map(|r| r.count).sum::<usize>();
+    assert_eq!((count("MEETPUNT"), count("BANDEN"), count("RI-PUT")), (3, 1, 0));
+    let length = |object: &str| q.rows.iter().filter(|r| r.layer.contains(object)).map(|r| r.length).sum::<f64>();
+    assert!((length("AM-AS") - 100.0).abs() < 1e-6, "axis length {}", length("AM-AS"));
+    assert!((length("MAAIVELD") - 2.0).abs() < 1e-6, "ground length {}", length("MAAIVELD"));
+}
