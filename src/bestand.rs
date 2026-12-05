@@ -135,7 +135,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
                     // name without spaces, so a layer another value drew
                     // there would pass for it.
                     (Some(layer), _) => layer.clone(),
-                    (None, Some(v)) => bridge::import_layer(&emit::layer_name(typed, v), &old),
+                    (None, Some(v)) => bridge::import_layer(&emit::value_layer_name(typed, v), &old),
                     (None, None) => bridge::import_layer(typed, &old),
                 };
                 chosen.push((old, layer.clone()));
@@ -207,7 +207,7 @@ fn distinct_value_layers(base: &str, old_base: &str, split_by: Option<&str>, dat
         .collect();
     bridge::value_layers(values.into_iter().map(|value| {
         let spaced = value.contains(char::is_whitespace);
-        (emit::layer_name(base, &value), emit::spaced_layer_name(old_base, &value), spaced)
+        (emit::value_layer_name(base, &value), emit::spaced_layer_name(old_base, &value), spaced)
     }))
 }
 
