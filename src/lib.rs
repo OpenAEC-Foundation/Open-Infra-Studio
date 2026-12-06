@@ -1788,7 +1788,7 @@ mod macos_plugin {
 #[cfg(test)]
 mod gis_worker_tests;
 
-// OCS v2026.48, revision fe7adfcef147; the released host schema (see #122).
+// OCS v2026.49, revision b261dd3cec12; the released host schema (see #122).
 // Runs in the offline lane and in every release platform before publication.
 #[cfg(test)]
 #[test]
