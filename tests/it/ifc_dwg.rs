@@ -2,8 +2,8 @@
 //! CAD Studio needed): the project location from the drawing's OPENINFRA
 //! dictionary, the units from its header.
 //!
-//!     cargo test --test ifc_dwg -- --ignored --nocapture
-//!     OI_IFC_DWG=docs/video/bron/data/dordrecht-showcase.dwg cargo test --test ifc_dwg -- --ignored --nocapture
+//!     cargo test --test it -- --ignored --nocapture ifc_dwg::
+//!     OI_IFC_DWG=docs/video/bron/data/dordrecht-showcase.dwg cargo test --test it -- --ignored --nocapture ifc_dwg::
 //!
 //! Writes target/ifc-test/<drawing>.ifc; check it with
 //! `python tests/ifc_validate.py target/ifc-test/<drawing>.ifc`.
@@ -16,9 +16,7 @@ use ocs_plugin_api::host::codec::DwgReader;
 use open_infra::gis::site::unit_factor_for_insunits;
 use open_infra::ifc;
 
-#[path = "support/ifc_drawing.rs"]
-mod ifc_drawing;
-use ifc_drawing::site_of;
+use crate::ifc_drawing::site_of;
 
 #[test]
 #[ignore = "reads a DWG from disk; run with --ignored"]

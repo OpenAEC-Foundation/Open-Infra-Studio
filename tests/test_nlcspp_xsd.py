@@ -1,7 +1,7 @@
 """The NLCS++ V12.1 files Open Infra writes, validated against the operators'
 XSDs (tests/fixtures/nlcspp/xsd, from mijnaansluiting/NLCSpp).
 
-The files come from `cargo test --test nlcspp` (target/nlcspp/*-v12.1.xml);
+The files come from `cargo test --test it nlcspp::` (target/nlcspp/*-v12.1.xml);
 without them, without xmlschema or without the GML schemas of
 schemas.opengis.net (network), the test is skipped.
 """
@@ -24,7 +24,7 @@ class NlcsppXsdTest(unittest.TestCase):
             self.skipTest("xmlschema not installed")
         files = {n: OUT / f"{n}-v12.1.xml" for n in CASES}
         if not all(f.exists() for f in files.values()):
-            self.skipTest("run cargo test --test nlcspp first")
+            self.skipTest("run cargo test --test it nlcspp:: first")
         for name, op in CASES.items():
             try:
                 schema = xmlschema.XMLSchema(str(XSD / f"NLCS_Netbeheer{op}V12.1Import_Keuzelijst.xsd"))
@@ -49,7 +49,7 @@ class NlcsppXsdTest(unittest.TestCase):
             self.skipTest("xmlschema not installed")
         path = OUT / "relaties-v12.1.xml"
         if not path.exists():
-            self.skipTest("run cargo test --test nlcspp first")
+            self.skipTest("run cargo test --test it nlcspp:: first")
         try:
             schema = xmlschema.XMLSchema(str(XSD / "NLCS_NetbeheerEnexisV12.1Import_Keuzelijst.xsd"))
         except Exception as e:  # the GML schemas come over the network

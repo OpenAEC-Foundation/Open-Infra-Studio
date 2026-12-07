@@ -31,7 +31,7 @@ De tests downloaden deze publicatie niet. Er is geen invoer uit overgenomen.
 
 `partial.xml` is eveneens zelfgemaakt en valt onder dezelfde bron en
 GPL-3.0-only-licentie. Eén punt is bruikbaar en één punt bevat kapotte tekst.
-`tests/landxml_import.rs` voert de echte import uit met een lokale testhost:
+`tests/it/landxml_import.rs` voert de echte import uit met een lokale testhost:
 één punt met twee kruisarmen, één undo-stap en de volledige bestaande
 succesmelding. De waarschuwing blijft intern. Er is geen CAD-installatie of
 live dienst nodig en de productielogica wordt niet gewijzigd.

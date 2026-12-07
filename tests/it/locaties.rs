@@ -1,6 +1,6 @@
 //! Testset: Open Infra op verschillende locaties.
 //!
-//! **Offline** (`cargo test --test locaties`, ook in CI):
+//! **Offline** (`cargo test --test it locaties::`, ook in CI):
 //! - het coördinatenstelsel per locatie (op land en op positie), ook rond
 //!   de Nederlandse landsgrenzen;
 //! - transformaties heen en terug;
@@ -10,7 +10,7 @@
 //! - hoogtelijnen en profielstations op een kunstmatig terrein;
 //! - het formaat van het tekenblad.
 //!
-//! **Online** (`cargo test --test locaties -- --ignored --nocapture`): per
+//! **Online** (`cargo test --test it -- --ignored --nocapture locaties::`): per
 //! locatie zoeken, kaartbeeld, BGT, BRK, OSM, AHN-hoogtes, -profiel en
 //! -puntenwolk ophalen en verwerken, met een rapport in
 //! `target/locatietest/rapport.md` (en `.json`). Overbelaste openbare

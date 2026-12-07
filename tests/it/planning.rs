@@ -2,7 +2,7 @@ use open_infra::gis::files;
 
 #[test]
 fn imro_preserves_repeated_value_type_pairs_texts_and_associations() {
-    let data = files::gml(include_str!("fixtures/planning/synthetic-imro.gml")).unwrap();
+    let data = files::gml(include_str!("../fixtures/planning/synthetic-imro.gml")).unwrap();
     let object = data
         .features
         .iter()
@@ -35,7 +35,7 @@ fn imro_preserves_repeated_value_type_pairs_texts_and_associations() {
 
 #[test]
 fn imro_rejects_excessively_nested_metadata() {
-    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let original = include_str!("../fixtures/planning/synthetic-imro.gml");
     let nested = format!(
         "{}value{}",
         "<imro:extra>".repeat(70),
@@ -47,7 +47,7 @@ fn imro_rejects_excessively_nested_metadata() {
 
 #[test]
 fn local_file_roundtrip_keeps_skipped_object_warning() {
-    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let original = include_str!("../fixtures/planning/synthetic-imro.gml");
     let xml = original.replace("<imro:geometrie xlink:href=\"#polygon\"/>", "");
     let file = files::gml(&xml).unwrap();
     let data = open_infra::gis::planning::Data::from_file_data(&file).unwrap();
@@ -57,7 +57,7 @@ fn local_file_roundtrip_keeps_skipped_object_warning() {
 
 #[test]
 fn imro_import_preserves_nested_metadata_and_referenced_geometry() {
-    let d = files::gml(include_str!("fixtures/planning/synthetic-imro.gml")).unwrap();
+    let d = files::gml(include_str!("../fixtures/planning/synthetic-imro.gml")).unwrap();
     let plan = d
         .features
         .iter()
@@ -81,7 +81,7 @@ fn imro_import_preserves_nested_metadata_and_referenced_geometry() {
 
 #[test]
 fn imro_rejects_external_missing_cyclic_references_and_ambiguous_crs() {
-    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let original = include_str!("../fixtures/planning/synthetic-imro.gml");
     for (from, to) in [
         ("#polygon", "https://example.invalid/geometry"),
         ("#polygon", "#missing"),
@@ -101,7 +101,7 @@ fn imro_rejects_external_missing_cyclic_references_and_ambiguous_crs() {
 /// a ring of arcs and lines, and an object with a spline is left out alone.
 #[test]
 fn imro_reads_arcs_and_skips_only_the_object_it_cannot_draw() {
-    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let original = include_str!("../fixtures/planning/synthetic-imro.gml");
     let square = "<gml:LinearRing><gml:posList>100002 400002 100008 400002 100008 400008 100002 400008 100002 400002</gml:posList></gml:LinearRing>";
     let rounded = "<gml:Ring><gml:curveMember><gml:Curve><gml:segments>\
         <gml:LineStringSegment><gml:posList>100002 400002 100008 400002</gml:posList></gml:LineStringSegment>\
@@ -132,7 +132,7 @@ fn imro_reads_arcs_and_skips_only_the_object_it_cannot_draw() {
 /// closes on its first point and the hole stays with its plane.
 #[test]
 fn imro_fixture_with_real_arc_structure_reads_closed_rings_and_holes() {
-    let data = files::gml(include_str!("fixtures/planning/arcs-imro.gml")).unwrap();
+    let data = files::gml(include_str!("../fixtures/planning/arcs-imro.gml")).unwrap();
     assert!(data.warnings.is_empty(), "{:?}", data.warnings);
     assert_eq!(data.crs.as_deref(), Some("EPSG:28992"));
     let rings = |id: &str| data.features.iter().find(|f| f.props["id"] == id).unwrap().lines.clone();
@@ -158,7 +158,7 @@ fn imro_fixture_with_real_arc_structure_reads_closed_rings_and_holes() {
 /// point, though the computed end (6.1e-16, 10) misses it by rounding.
 #[test]
 fn imro_ring_closing_on_an_arc_by_centre_point_is_exact() {
-    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let original = include_str!("../fixtures/planning/synthetic-imro.gml");
     let square = "<gml:LinearRing><gml:posList>100002 400002 100008 400002 100008 400008 100002 400008 100002 400002</gml:posList></gml:LinearRing>";
     let quarter = "<gml:Ring><gml:curveMember><gml:Curve><gml:segments>\
         <gml:LineStringSegment><gml:posList>0 10 0 0 10 0</gml:posList></gml:LineStringSegment>\
@@ -174,7 +174,7 @@ fn imro_ring_closing_on_an_arc_by_centre_point_is_exact() {
 /// reader cannot draw.
 #[test]
 fn imro_unsupported_member_does_not_hide_a_dangling_reference() {
-    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let original = include_str!("../fixtures/planning/synthetic-imro.gml");
     let polygon = "<gml:Polygon srsName=\"EPSG:28992\"><gml:exterior><gml:LinearRing><gml:posList>100002 400002 100008 400002 100008 400008 100002 400008 100002 400002</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon>";
     assert!(original.contains(polygon));
     let spline = "<gml:surfaceMember><gml:Polygon><gml:exterior><gml:Ring><gml:curveMember><gml:Curve><gml:segments>\
@@ -196,7 +196,7 @@ fn imro_unsupported_member_does_not_hide_a_dangling_reference() {
 /// A ring whose own ends are known must close, even with a spline between.
 #[test]
 fn imro_open_ring_around_a_spline_refuses_the_file() {
-    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let original = include_str!("../fixtures/planning/synthetic-imro.gml");
     let square = "<gml:LinearRing><gml:posList>100002 400002 100008 400002 100008 400008 100002 400008 100002 400002</gml:posList></gml:LinearRing>";
     let ring = |last: &str| format!("<gml:Ring><gml:curveMember><gml:Curve><gml:segments>\
         <gml:LineStringSegment><gml:posList>100002 400002 100008 400002</gml:posList></gml:LineStringSegment>\
@@ -212,7 +212,7 @@ fn imro_open_ring_around_a_spline_refuses_the_file() {
 /// be drawn.
 #[test]
 fn imro_plan_metadata_survives_an_undrawable_plan_boundary() {
-    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let original = include_str!("../fixtures/planning/synthetic-imro.gml");
     let boundary = "<gml:LinearRing><gml:posList>100000 400000 100020 400000 100020 400020 100000 400020 100000 400000</gml:posList></gml:LinearRing>";
     assert!(original.contains(boundary));
     let spline = "<gml:Ring><gml:curveMember><gml:Curve><gml:segments><gml:BSpline><gml:posList>100000 400000 100020 400010 100000 400000</gml:posList></gml:BSpline></gml:segments></gml:Curve></gml:curveMember></gml:Ring>";
@@ -228,7 +228,7 @@ fn imro_plan_metadata_survives_an_undrawable_plan_boundary() {
 #[test]
 fn imro_without_srs_name_reads_in_a_chosen_system_only() {
     use open_infra::gis::planning::gml::parse_in;
-    let original = include_str!("fixtures/planning/synthetic-imro.gml");
+    let original = include_str!("../fixtures/planning/synthetic-imro.gml");
     let bare = original.replace(" srsName=\"urn:ogc:def:crs:EPSG::28992\"", "").replace(" srsName=\"EPSG:28992\"", "");
     assert!(!bare.contains("srsName"));
     assert!(parse_in(&bare, files::Source { chosen: None, fallback: Some("EPSG:28992") }).is_err());

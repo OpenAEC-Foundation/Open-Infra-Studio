@@ -79,7 +79,7 @@ jobs:
         with:
           shared-key: test
           cache-bin: false
-      - run: cargo test --test locaties --locked -p open-infra -- --ignored --nocapture
+      - run: cargo test --test it --locked -p open-infra -- --ignored --nocapture locaties::
       - uses: actions/upload-artifact@v4
         if: always()
         with:

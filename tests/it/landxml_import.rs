@@ -4,9 +4,7 @@ use std::sync::Arc;
 use ocs_plugin_api::host::codec::EntityType;
 use open_infra::{bridge, civiel::{landxml, CivielOptions}};
 
-#[path = "support/import_drawing.rs"]
-mod import_drawing;
-use import_drawing::Drawing;
+use crate::import_drawing::Drawing;
 
 #[test]
 fn partially_readable_landxml_keeps_the_complete_original_success_message() {
