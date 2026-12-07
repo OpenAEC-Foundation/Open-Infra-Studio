@@ -9,9 +9,11 @@ Drie lagen tests. De locaties en hun verwachtingen staan in [`data/locaties.json
 
 ## 1. Offline (ook in CI)
 
+De integratietests van de engine staan in `tests/it/` en vormen samen één testprogramma (`cargo test --test it`); één onderwerp draai je met `cargo test --test it <bestand>::`. Een nieuw testbestand komt in `tests/it/` met een `mod`-regel in `tests/it/main.rs`. Alleen een test die iets voor het hele proces verandert (een omgevingsvariabele, de host waaraan de bridge hangt) blijft een eigen bestand in `tests/`, zoals `gis_library_workers.rs`.
+
 ```bash
 cargo test --lib            # eenheidstests van de engine
-cargo test --test locaties  # locatieset zonder netwerk
+cargo test --test it locaties::  # locatieset zonder netwerk
 ```
 
 | Test | Wat |
@@ -29,8 +31,8 @@ cargo test --test locaties  # locatieset zonder netwerk
 ## 2. Online: data ophalen per locatie
 
 ```bash
-cargo test --test locaties -- --ignored --nocapture
-LOCATIES=dordrecht,vaals cargo test --test locaties -- --ignored --nocapture
+cargo test --test it -- --ignored --nocapture locaties::
+LOCATIES=dordrecht,vaals cargo test --test it -- --ignored --nocapture locaties::
 ```
 
 Per locatie worden deze bronnen getest:
@@ -117,7 +119,7 @@ Met `--profile ui-test` in plaats van `--release` komen er regelnummers in backt
 
 - `tests/e2e/proefsleuf_e2e.py`: BGT en de KLIC-voorbeeldlevering in Dordrecht, een as over een echte laagspanningskabel, meetpunten, dwarsprofielen die BGT-vlakken, kabels en meetpunten snijden, de afhankelijkheidsgraaf (`CIV_PROFILES_UPDATE` na een nieuwe TIN) en een GeoPackage.
 - `tests/e2e/nlcspp_e2e.py`: de officiële Enexis-voorbeeldlevering in, controleren, als V12.1 weer uit, en (met `xmlschema`) tegen de XSD van Enexis.
-- `tests/nlcspp.rs` en `tests/test_nlcspp_xsd.py` (zonder Open CAD Studio): de officiële voorbeelden als golden files: alle objecten gelezen, de laaggrammatica tegen de lagen van de voorbeeldtekeningen, de geschreven V12.1 geldig tegen de XSD's en dezelfde keuzelijstfouten als de XSD.
+- `tests/it/nlcspp.rs` en `tests/test_nlcspp_xsd.py` (zonder Open CAD Studio): de officiële voorbeelden als golden files: alle objecten gelezen, de laaggrammatica tegen de lagen van de voorbeeldtekeningen, de geschreven V12.1 geldig tegen de XSD's en dezelfde keuzelijstfouten als de XSD.
 
 ## 6. BGT-mutatie
 
@@ -141,14 +143,14 @@ Ze schrijven `target/ifc-test/voorbeeld.ifc`. `tests/ifc_validate.py` toetst dat
 
 In CI worden bij iedere pull request en push naar `main` negen vaste exports gecontroleerd: dit gemengde model, drie opgeslagen DWG-voorbeelden en vijf synthetische grensgevallen. De controle toetst ook een eigen IDS-contract, aantallen, klassen, georeferentie en de millimeterconversie. De IFC-bestanden en het JSON-rapport worden als artifact bewaard. Er is geen live validatiedienst nodig. Zie [IFC 4.3-validatie](../docs/ifc43-validatie.md) voor de voorbeelden, reproduceerbare commando's en de grenzen van de claim.
 
-`tests/ifc_dwg.rs` exporteert een echte tekening rechtstreeks uit de DWG, zonder Open CAD Studio. De projectlocatie komt uit de tekening.
+`tests/it/ifc_dwg.rs` exporteert een echte tekening rechtstreeks uit de DWG, zonder Open CAD Studio. De projectlocatie komt uit de tekening.
 
 ```sh
 cargo test --lib -p open-infra ifc
 pip install ifcopenshell pytest
 python3 tests/ifc_validate.py target/ifc-test/voorbeeld.ifc
-cargo test --release --test ifc_dwg -- --ignored --nocapture
-OI_IFC_DWG=docs/video/bron/data/dordrecht-showcase.dwg cargo test --release --test ifc_dwg -- --ignored --nocapture
+cargo test --release --test it -- --ignored --nocapture ifc_dwg::
+OI_IFC_DWG=docs/video/bron/data/dordrecht-showcase.dwg cargo test --release --test it -- --ignored --nocapture ifc_dwg::
 python3 tests/ifc_validate.py target/ifc-test/dordrecht-showcase.ifc
 ```
 

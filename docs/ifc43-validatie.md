@@ -22,7 +22,7 @@ De tests gebruiken deze productieschrijver. De DWG-voorbeelden worden opnieuw in
 | `leeg.ifc` | Een lege tekening, met een project en terreinlocatie maar zonder geëxporteerde ontwerpobjecten. |
 | `lege-selectie.ifc` | Een lege expliciete selectie uit een niet-lege tekening. |
 
-De unit-test in `src/ifc/mod.rs` schrijft het gemengde model. `tests/ifc_examples.rs` schrijft de andere acht. `tests/data/ifc43-cases.json` legt de verwachte klassen, minimumaantallen producten, georeferentie en de millimeterconversie vast. Daardoor is ook een schema-geldige maar onverwacht lege export een fout.
+De unit-test in `src/ifc/mod.rs` schrijft het gemengde model. `tests/it/ifc_examples.rs` schrijft de andere acht. `tests/data/ifc43-cases.json` legt de verwachte klassen, minimumaantallen producten, georeferentie en de millimeterconversie vast. Daardoor is ook een schema-geldige maar onverwacht lege export een fout.
 
 ## Controles en bewijs in CI
 
@@ -48,7 +48,7 @@ Gebruik de Rust-versie uit `.github/workflows/test.yml` (momenteel 1.99.1) en Py
 python3 -m venv /tmp/open-infra-ifc-venv
 /tmp/open-infra-ifc-venv/bin/python -m pip install -r tests/requirements-ifc.txt
 cargo test --lib --locked -p open-infra ifc::
-cargo test --test ifc_examples --locked -p open-infra
+cargo test --test it --locked -p open-infra ifc_examples::
 /tmp/open-infra-ifc-venv/bin/python tests/ifc_suite.py target/ifc-test --report target/ifc-test/validatie.json
 /tmp/open-infra-ifc-venv/bin/python -m unittest discover -s tests -p test_ifc_suite.py -v
 ```

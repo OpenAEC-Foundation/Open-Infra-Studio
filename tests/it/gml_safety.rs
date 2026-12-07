@@ -4,7 +4,7 @@ use open_infra::gis::files;
 
 #[test]
 fn gml_original_xml_diagnostic_matches_sol_reproduction() {
-    let malformed = include_str!("fixtures/gml/malformed.gml");
+    let malformed = include_str!("../fixtures/gml/malformed.gml");
     let expected = "GML: expected 'gml:member' tag, not 'gml:FeatureCollection' at 1:75";
     assert_eq!(files::gml(malformed).unwrap_err(), expected);
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gml/malformed.gml");

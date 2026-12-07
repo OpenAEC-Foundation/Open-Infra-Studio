@@ -14,9 +14,7 @@ use ocs_plugin_api::host::codec::objects::{ObjectType, SortEntitiesTable};
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, Line, LineWeight, Vector2, Vector3};
 use open_infra::{bestand, bridge, geoexport, gis::site::Site, library::infra::host::data};
 
-#[path = "support/import_drawing.rs"]
-mod import_drawing;
-use import_drawing::Drawing;
+use crate::import_drawing::Drawing;
 
 const DUIKER: &str = "B-XX-KW-KUNSTWERK_DUIKER-G";
 const DUIKER_TEKST: &str = "B-XX-KW-KUNSTWERK_DUIKER-T";
@@ -285,7 +283,7 @@ fn foreign_geopackage_imports_all_its_tables() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("vreemd.gpkg");
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(include_str!("fixtures/geopackage/partial.sql")).unwrap();
+    db.execute_batch(include_str!("../fixtures/geopackage/partial.sql")).unwrap();
     drop(db);
     let data = open_infra::gis::files::read(&path, None).unwrap();
     assert_eq!(data.features.len(), 3, "both tables");
@@ -581,7 +579,7 @@ fn released_geopackage_with_a_column_collision_reads_as_gis_data() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("export.gpkg");
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(include_str!("fixtures/geopackage/released_export_collision.sql")).unwrap();
+    db.execute_batch(include_str!("../fixtures/geopackage/released_export_collision.sql")).unwrap();
     drop(db);
     let drawing = Arc::new(Drawing::default());
     let message = import(&path, &drawing, 194_800);
@@ -605,7 +603,7 @@ fn released_geopackage_whose_collision_names_a_kind_reads_as_gis_data() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("export.gpkg");
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(include_str!("fixtures/geopackage/released_export_collision_kind.sql")).unwrap();
+    db.execute_batch(include_str!("../fixtures/geopackage/released_export_collision_kind.sql")).unwrap();
     drop(db);
     let drawing = Arc::new(Drawing::default());
     let message = import(&path, &drawing, 194_850);
@@ -813,7 +811,7 @@ fn released_geopackage_whose_collision_names_an_arc_keeps_the_polyline() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("export.gpkg");
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(include_str!("fixtures/geopackage/released_export_collision_kind.sql")).unwrap();
+    db.execute_batch(include_str!("../fixtures/geopackage/released_export_collision_kind.sql")).unwrap();
     // The point as that export made it, so only the line can tell.
     db.execute_batch("UPDATE punten SET cad_type = 'punt'").unwrap();
     // GeoPackage header (little endian, no envelope, EPSG:28992) and a
