@@ -14,6 +14,7 @@ use super::{record, v3, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::nlcs::Element;
+use crate::object_data::DrawingPoint;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurveyPoint {
@@ -23,6 +24,13 @@ pub struct SurveyPoint {
     pub n: f64,
     pub z: Option<f64>,
     pub code: String,
+}
+
+impl SurveyPoint {
+    fn from_drawing(p: DrawingPoint<'_>, ctx: &Ctx, fallback: impl FnOnce() -> String) -> Self {
+        let [e, n] = ctx.from_drawing(p.xy);
+        Self { name: p.number.map_or_else(fallback, str::to_owned), e, n, z: p.height_m(ctx.f), code: p.code.unwrap_or_default().into() }
+    }
 }
 
 /// Column order of a point file: P(unt) N(oord) E(ast/oost) Z D(escription).
@@ -96,10 +104,10 @@ fn read_line(f: &[String], format: Format) -> Option<(Option<String>, f64, f64, 
     let rest = |from: usize| f.get(from..).map(|r| r.join(" ").trim().to_string()).unwrap_or_default();
     let named = match format {
         Format::Auto => {
-            // "P c1 c2 [z] [code]" unless the line starts with three numbers
-            // and has no fourth one: then it is "c1 c2 z [code]".
+            // Three leading numbers usually mean "c1 c2 z [code]". In a
+            // five-column export "105,x,y,,code" still has a point number.
             let lead = f.iter().take_while(|t| num(t).is_some()).count();
-            !(lead == 3 || (lead >= 3 && f.len() == 3))
+            lead != 3 || (f.len() >= 5 && f[3].is_empty())
         }
         fmt => fmt.named(),
     };
@@ -302,14 +310,11 @@ pub fn import_coded(path: &std::path::Path, opt: &super::CivielOptions, codes: O
 pub fn collect(doc: &CadDocument, ctx: &Ctx, selection: &HashSet<Handle>) -> Vec<SurveyPoint> {
     let mut out = Vec::new();
     for e in doc.model_space_entities() {
-        let EntityType::Point(p) = e else { continue };
-        if !selection.is_empty() && !selection.contains(&p.common.handle) {
+        if !selection.is_empty() && !selection.contains(&e.common().handle) {
             continue;
         }
-        let q = ctx.from_drawing([p.location.x, p.location.y]);
-        let name = super::data_value(e, "puntnummer").unwrap_or_else(|| (out.len() + 1).to_string());
-        let code = super::data_value(e, "code").unwrap_or_default();
-        out.push(SurveyPoint { name, e: q[0], n: q[1], z: Some(p.location.z / ctx.f), code });
+        let Some(p) = DrawingPoint::read(e) else { continue };
+        out.push(SurveyPoint::from_drawing(p, ctx, || (out.len() + 1).to_string()));
     }
     out
 }
@@ -334,8 +339,9 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>) -> R
 /// The next free point number in the drawing: one above the highest.
 pub fn next_number(doc: &CadDocument) -> usize {
     doc.model_space_entities()
-        .filter(|e| matches!(e, EntityType::Point(_)))
-        .filter_map(|e| super::data_value(e, "puntnummer"))
+        .filter_map(DrawingPoint::read)
+        .filter(|p| p.survey)
+        .filter_map(|p| p.number)
         .filter_map(|n| n.trim().parse::<usize>().ok())
         .max()
         .map(|n| n + 1)
@@ -1111,15 +1117,12 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
     let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
     let mut found: Vec<(u64, SurveyPoint)> = Vec::new();
     for e in doc.model_space_entities() {
-        let EntityType::Point(p) = e else { continue };
-        let h = p.common.handle;
-        if (!sel.is_empty() && !sel.contains(&h)) || super::data_value(e, "code").is_none() {
+        let h = e.common().handle;
+        if !sel.is_empty() && !sel.contains(&h) {
             continue;
         }
-        let q = ctx.from_drawing([p.location.x, p.location.y]);
-        let name = super::data_value(e, "puntnummer").unwrap_or_default();
-        let code = super::data_value(e, "code").unwrap_or_default();
-        found.push((u64::from(h), SurveyPoint { name, e: q[0], n: q[1], z: Some(p.location.z / ctx.f), code }));
+        let Some(p) = DrawingPoint::read(e).filter(|p| p.code.is_some()) else { continue };
+        found.push((u64::from(h), SurveyPoint::from_drawing(p, &ctx, String::new)));
     }
     if found.is_empty() {
         return Err(crate::lang::tr("geen meetpunten met een code in de tekening of de selectie", "no survey points with a code in the drawing or the selection").into());

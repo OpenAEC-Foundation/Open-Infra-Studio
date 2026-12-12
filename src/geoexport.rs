@@ -39,6 +39,8 @@ pub type P3 = [f64; 3];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Geom {
+    /// A surveyed position without an observed height.
+    Point2D([f64; 2]),
     Point(P3),
     Line(Vec<P3>),
     /// Outer ring first, then islands; rings closed (first = last).
@@ -46,11 +48,19 @@ pub enum Geom {
 }
 
 impl Geom {
+    pub(crate) fn point([x, y]: [f64; 2], z: Option<f64>) -> Self {
+        match z {
+            Some(z) => Self::Point([x, y, z]),
+            None => Self::Point2D([x, y]),
+        }
+    }
+
     /// Its bounds in plan.
     pub fn bounds(&self) -> Bounds {
         let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
         let mut add = |p: &P3| b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
         match self {
+            Geom::Point2D([x, y]) => return [*x, *y, *x, *y],
             Geom::Point(p) => add(p),
             Geom::Line(v) => v.iter().for_each(&mut add),
             Geom::Polygon(r) => r.iter().flatten().for_each(&mut add),
@@ -145,6 +155,7 @@ pub fn geometry_check(geometry: &serde_json::Value) -> String {
 pub fn shape_check(g: &Geom) -> String {
     let xyz = |p: &P3| json!([p[0], p[1], p[2]]);
     let (kind, coordinates) = match g {
+        Geom::Point2D(p) => ("Point", json!(p)),
         Geom::Point(p) => ("Point", xyz(p)),
         Geom::Line(v) => ("LineString", json!(v.iter().map(xyz).collect::<Vec<_>>())),
         Geom::Polygon(r) => ("Polygon", json!(r.iter().map(|ring| ring.iter().map(xyz).collect::<Vec<_>>()).collect::<Vec<_>>())),
@@ -642,7 +653,7 @@ fn to_world(normal: Vector3, pts: Vec<P3>) -> Vec<P3> {
 
 /// The geometry of one element in drawing units, or `None` for what has no
 /// place in geodata (dimensions, viewports, meshes, …).
-fn geometry(e: &EntityType) -> Option<Geom> {
+fn geometry(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
     let line_or_area = |pts: Vec<P3>, closed: bool| -> Option<Geom> {
         if pts.len() < 2 {
             return None;
@@ -658,7 +669,10 @@ fn geometry(e: &EntityType) -> Option<Geom> {
         }
     };
     match e {
-        EntityType::Point(p) => Some(Geom::Point([p.location.x, p.location.y, p.location.z])),
+        EntityType::Point(_) => {
+            let p = crate::object_data::DrawingPoint::read(e)?;
+            Some(Geom::point(p.xy, p.height_drawing(units_per_metre)))
+        }
         EntityType::Line(l) => Some(Geom::Line(vec![[l.start.x, l.start.y, l.start.z], [l.end.x, l.end.y, l.end.z]])),
         EntityType::LwPolyline(p) => {
             let v: Vec<([f64; 3], f64)> = p.vertices.iter().map(|v| ([v.location.x, v.location.y, p.elevation], v.bulge)).collect();
@@ -755,7 +769,7 @@ pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt:
 fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elliptic: bool) -> (Vec<GeoFeature>, Vec<(String, &'static str)>, Vec<String>) {
     let f = unit_factor.max(1e-9);
     let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
-    let frames = Frames::new(doc.model_space_entities(), |e| geometry(e).map(|g| g.bounds()));
+    let frames = Frames::new(doc.model_space_entities(), |e| geometry(e, f).map(|g| g.bounds()));
     // The draw order set apart from the handles (DRAWORDER, HATCHTOBACK):
     // the sort key of each element so moved.
     let sort_keys: std::collections::HashMap<Handle, u64> = doc
@@ -779,7 +793,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             continue;
         }
         let nlcs = crate::nlcs::parse_layer(&c.layer).ok();
-        let data = crate::library::infra::host::data(e);
+        let data = crate::object_data::data(e);
         if !opt.annotation && crate::nlcs::is_sheet_entity(&c.layer, &data) {
             continue;
         }
@@ -797,7 +811,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
                     None
                 }
             },
-            _ => geometry(e),
+            _ => geometry(e, f),
         };
         let Some(g) = g else { continue };
         if !opt.annotation && frames.unmarked_in_frame(e, &g.bounds()) {
@@ -808,6 +822,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             [q[0], q[1], p[2] / f]
         };
         let geom = match g {
+            Geom::Point2D(p) => Geom::Point2D(site.from_drawing(p, f)),
             Geom::Point(p) => Geom::Point(to(p)),
             Geom::Line(v) => Geom::Line(v.into_iter().map(to).collect()),
             Geom::Polygon(r) => Geom::Polygon(r.into_iter().map(|ring| ring.into_iter().map(to).collect()).collect()),
@@ -873,6 +888,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
 /// GeoJSON (RFC 7946: WGS 84 longitude and latitude). Project heights have
 /// no known ellipsoidal datum: keep them in an unused height property (metres),
 /// with the same nesting/order as the positions, instead of a third ordinate.
+/// A point with no measured height has a null project height.
 /// `openaec:project_z_property` names that property for the whole collection;
 /// `openinfra` marks the file as an Open Infra export (see [`FORMAT`]).
 ///
@@ -884,11 +900,12 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
 pub fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<String, String> {
     crs::ensure(&site.crs)?;
     let t = Transformer::new(&site.crs, "EPSG:4326")?;
-    let ll = |p: &P3| -> Result<serde_json::Value, String> {
-        let q = t.apply([p[0], p[1]])?;
+    let lon_lat = |p: [f64; 2]| -> Result<serde_json::Value, String> {
+        let q = t.apply(p)?;
         let r = |v: f64, d: i32| (v * 10f64.powi(d)).round() / 10f64.powi(d);
         Ok(serde_json::json!([r(q[0], 8), r(q[1], 8)]))
     };
+    let ll = |p: &P3| lon_lat([p[0], p[1]]);
     let z = |p: &P3| -> Result<serde_json::Value, String> {
         serde_json::Number::from_f64(p[2]).map(serde_json::Value::Number)
             .ok_or_else(|| "GeoJSON: project height is not finite".to_string())
@@ -904,11 +921,13 @@ pub fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<Str
     let mut list = Vec::with_capacity(feats.len());
     for f in feats {
         let heights = match &f.geom {
+            Geom::Point2D(_) => serde_json::Value::Null,
             Geom::Point(p) => z(p)?,
             Geom::Line(v) => serde_json::json!(v.iter().map(&z).collect::<Result<Vec<_>, _>>()?),
             Geom::Polygon(r) => serde_json::json!(r.iter().map(|ring| ring.iter().map(&z).collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?),
         };
         let geometry = match &f.geom {
+            Geom::Point2D(p) => serde_json::json!({"type": "Point", "coordinates": lon_lat(*p)?}),
             Geom::Point(p) => serde_json::json!({"type": "Point", "coordinates": ll(p)?}),
             Geom::Line(v) => serde_json::json!({"type": "LineString", "coordinates": v.iter().map(&ll).collect::<Result<Vec<_>, _>>()?}),
             Geom::Polygon(r) => serde_json::json!({"type": "Polygon", "coordinates": r.iter().map(|ring| ring.iter().map(&ll).collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?}),
@@ -925,6 +944,7 @@ pub fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<Str
                 let xy = |p: &P3| json!([p[0], p[1]]);
                 extra["xy_controle"] = json!(geometry_check(&geometry));
                 extra["xy"] = match &f.geom {
+                    Geom::Point2D(p) => json!(p),
                     Geom::Point(p) => xy(p),
                     Geom::Line(v) => json!(v.iter().map(xy).collect::<Vec<_>>()),
                     Geom::Polygon(r) => json!(r.iter().map(|ring| ring.iter().map(xy).collect::<Vec<_>>()).collect::<Vec<_>>()),
@@ -944,15 +964,19 @@ pub fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<Str
     .map_err(|e| e.to_string())
 }
 
-/// WKB (little endian, ISO Z) of a geometry.
+/// WKB (little endian, ISO Z where present) of a geometry.
 fn wkb(g: &Geom) -> Vec<u8> {
     let mut b = vec![1u8];
-    let pt = |b: &mut Vec<u8>, p: &P3| {
+    let pt = |b: &mut Vec<u8>, p: &[f64]| {
         for v in p {
             b.extend_from_slice(&v.to_le_bytes());
         }
     };
     match g {
+        Geom::Point2D(p) => {
+            b.extend_from_slice(&1u32.to_le_bytes());
+            pt(&mut b, p);
+        }
         Geom::Point(p) => {
             b.extend_from_slice(&1001u32.to_le_bytes());
             pt(&mut b, p);
@@ -1037,7 +1061,7 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Style
         for (table, kind) in [("punten", "POINT"), ("lijnen", "LINESTRING"), ("vlakken", "POLYGON")] {
             let rows: Vec<&GeoFeature> = feats
                 .iter()
-                .filter(|f| matches!((&f.geom, kind), (Geom::Point(_), "POINT") | (Geom::Line(_), "LINESTRING") | (Geom::Polygon(_), "POLYGON")))
+                .filter(|f| matches!((&f.geom, kind), (Geom::Point(_) | Geom::Point2D(_), "POINT") | (Geom::Line(_), "LINESTRING") | (Geom::Polygon(_), "POLYGON")))
                 .collect();
             if rows.is_empty() {
                 continue;
@@ -1062,17 +1086,11 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Style
                 let marks: String = (0..cols.len()).map(|i| format!(", ?{}", i + 2)).collect();
                 let mut st = db.prepare(&format!("INSERT INTO \"{table}\" (geom{names}) VALUES (?1{marks})")).map_err(err)?;
                 for f in &rows {
-                    let pts: Vec<&P3> = match &f.geom {
-                        Geom::Point(p) => vec![p],
-                        Geom::Line(v) => v.iter().collect(),
-                        Geom::Polygon(r) => r.iter().flatten().collect(),
-                    };
-                    for p in pts {
-                        x0 = x0.min(p[0]);
-                        y0 = y0.min(p[1]);
-                        x1 = x1.max(p[0]);
-                        y1 = y1.max(p[1]);
-                    }
+                    let [left, bottom, right, top] = f.geom.bounds();
+                    x0 = x0.min(left);
+                    y0 = y0.min(bottom);
+                    x1 = x1.max(right);
+                    y1 = y1.max(top);
                     let mut values: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Blob(gpkg_blob(&f.geom, epsg))];
                     for (k, _) in &cols {
                         values.push(f.props.get(k).map(|v| rusqlite::types::Value::Text(v.clone())).unwrap_or(rusqlite::types::Value::Null));
@@ -1085,7 +1103,12 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Style
                 rusqlite::params![table, x0, y0, x1, y1, epsg],
             )
             .map_err(err)?;
-            db.execute("INSERT INTO gpkg_geometry_columns VALUES (?1, 'geom', ?2, ?3, 1, 0)", rusqlite::params![table, kind, epsg]).map_err(err)?;
+            let z = match rows.iter().filter(|f| matches!(f.geom, Geom::Point2D(_))).count() {
+                0 => 1,                     // mandatory
+                n if n == rows.len() => 0,  // prohibited
+                _ => 2,                     // optional
+            };
+            db.execute("INSERT INTO gpkg_geometry_columns VALUES (?1, 'geom', ?2, ?3, ?4, 0)", rusqlite::params![table, kind, epsg, z]).map_err(err)?;
             db.execute("UPDATE gpkg_contents SET description = ?2 WHERE table_name = ?1", rusqlite::params![table, format!("Open Infra: {} ({FORMAT} {FORMAT_VERSION})", tr("tekening als geodata", "drawing as geodata"))]).map_err(err)?;
         }
         // The marker, by the GeoPackage metadata extension (for the whole file).
@@ -1110,7 +1133,7 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Style
 /// Counts per kind, for messages: (points, lines, areas).
 pub fn counts(feats: &[GeoFeature]) -> (usize, usize, usize) {
     feats.iter().fold((0, 0, 0), |(p, l, a), f| match f.geom {
-        Geom::Point(_) => (p + 1, l, a),
+        Geom::Point(_) | Geom::Point2D(_) => (p + 1, l, a),
         Geom::Line(_) => (p, l + 1, a),
         Geom::Polygon(_) => (p, l, a + 1),
     })
@@ -1445,7 +1468,7 @@ mod tests {
             assert!(!f.props.contains_key(CAD_EXTRA), "{what}: {:?}", f.props.keys().collect::<Vec<_>>());
             let mut e = EntityType::Point(ocs_plugin_api::host::codec::entities::Point::default());
             e.common_mut().extended_data.add_record(crate::emit::feature_data(f));
-            let data = crate::library::infra::host::data(&e);
+            let data = crate::object_data::data(&e);
             assert_eq!(data.get("zoning").map(String::as_str), Some("wonen"), "{what}: {data:?}");
             assert!(attrs.iter().all(|(k, v)| data.get(k) == Some(v)), "{what}: {data:?}");
         };

@@ -2,7 +2,7 @@
 use std::sync::Mutex;
 use ocs_plugin_api::host::{codec::{CadDocument, EntityType, Handle}, LayerConfig, PluginRequestError, PluginRequestSender, TableOperation};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
-use ocs_plugin_api::shm::{DocumentSnapshotStore, DocumentViewDataV4, EntityViewV4};
+use ocs_plugin_api::shm::{DocumentSnapshotStore, DocumentViewDataV4};
 
 #[derive(Default)]
 pub struct Drawing {
@@ -21,8 +21,7 @@ pub struct Drawing {
     /// Writes (entities, layers, table changes) made outside an undo group.
     pub outside_group: Mutex<Vec<String>>,
     group: Mutex<bool>,
-    /// The drawing as the host shares it, when it does: its layer and
-    /// linetype tables ([`Drawing::with_tables`]).
+    /// The initial drawing, both in the shared view and as a full snapshot.
     tables: Mutex<Option<(DocumentSnapshotStore<DocumentViewDataV4>, CadDocument)>>,
     pub unexpected: Mutex<Vec<String>>,
 }
@@ -33,11 +32,11 @@ impl Drawing {
     /// those layers again.
     #[allow(dead_code)]
     pub fn with_tables(tab_id: u64, doc: CadDocument) -> Drawing {
-        let point = EntityType::Point(ocs_plugin_api::host::codec::Point::default());
+        let document = ocs_plugin_api::host::Document::from(doc);
         let mut view = DocumentSnapshotStore::new(tab_id, 1 << 20).unwrap();
-        view.publish(&DocumentViewDataV4 { layers: Vec::new(), app_ids: Vec::new(), entities: vec![EntityViewV4::from(&point)] }).unwrap();
+        view.publish(&DocumentViewDataV4::from(&document)).unwrap();
         let drawing = Drawing::default();
-        *drawing.tables.lock().unwrap() = Some((view, doc));
+        *drawing.tables.lock().unwrap() = Some((view, document.into()));
         drawing
     }
 

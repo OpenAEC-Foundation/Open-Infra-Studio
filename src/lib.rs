@@ -36,6 +36,7 @@ mod settings;
 pub mod bgt_mutatie;
 pub mod planning_commands;
 pub mod nlcs;
+mod object_data;
 pub mod nlcs_check;
 pub mod output;
 pub mod profielkader;

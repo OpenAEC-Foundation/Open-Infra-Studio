@@ -117,9 +117,9 @@ fn legacy_fits(f: &GeoFeature, geopackage: bool) -> bool {
     let point = |is_text: bool, is_block: bool| !geopackage || (text == is_text && block == is_block);
     handle
         && match (&f.geom, kind) {
-            (Geom::Point(_), "punt") => point(false, false),
-            (Geom::Point(_), "tekst") => point(true, false),
-            (Geom::Point(_), "symbool") => point(false, true),
+            (Geom::Point(_) | Geom::Point2D(_), "punt") => point(false, false),
+            (Geom::Point(_) | Geom::Point2D(_), "tekst") => point(true, false),
+            (Geom::Point(_) | Geom::Point2D(_), "symbool") => point(false, true),
             (Geom::Line(v), "lijn") => v.len() == 2,
             (Geom::Line(v), "boog") => arc_through(v).is_some() && (!geopackage || sampled_arc(v)),
             (Geom::Line(_), "polylijn" | "ellips" | "spline") => true,
@@ -156,8 +156,45 @@ fn sampled_arc(v: &[P3]) -> bool {
 /// `out`, unless it is an export from before the marker with an element
 /// whose own fields do not fit ([`legacy_fits`], `fits` false): then the
 /// file is no export to put back, and is read as plain GIS data.
-fn checked(out: Export, fits: bool) -> Option<Export> {
-    (out.version >= 1 || fits).then_some(out)
+fn checked(mut out: Export, fits: bool) -> Option<Export> {
+    if out.version == 0 && !fits {
+        return None;
+    }
+    if out.version >= 1 {
+        out.features.iter_mut().for_each(restore_survey_height);
+    }
+    Some(out)
+}
+
+/// A GIS editor can change a point's elevation while leaving the exported
+/// survey attribute untouched. Only a survey record gives `z` this meaning.
+fn restore_survey_height(f: &mut GeoFeature) {
+    if f.props.get("cad_type").map(String::as_str) != Some("punt") {
+        return;
+    }
+    let layer = f.props.get("laag").map(String::as_str).unwrap_or("");
+    let fields = f.props.iter().map(|(k, v)| (k.as_str(), v.as_str()));
+    let record = crate::object_data::PointRecord::read(layer, fields);
+    if !record.is_survey() {
+        return;
+    }
+    let (xy, original) = match f.geom {
+        Geom::Point2D(xy) => (xy, None),
+        Geom::Point([x, y, z]) => ([x, y], Some(z)),
+        _ => return,
+    };
+    let height = record.restored_height_m(original);
+    f.geom = Geom::point(xy, height);
+    let recorded = f.props.get("z").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
+    match height {
+        None if recorded.is_some() => {
+            f.props.remove("z");
+        }
+        Some(z) if recorded.map_or(z != 0.0, |h| (h - z).abs() > 0.0005) => {
+            f.props.insert("z".into(), format!("{z:.3}"));
+        }
+        _ => {}
+    }
 }
 
 /// The export in `path` with its coordinates in `crs`, or `None` when the
@@ -280,7 +317,7 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
                 let v = row.get_ref(i).map_err(err)?;
                 if n.eq_ignore_ascii_case(geom_col) {
                     if let ValueRef::Blob(b) = v {
-                        shapes = Some(files::gpkg_shapes(b));
+                        shapes = Some(files::gpkg_measured_shapes(b));
                     }
                     continue;
                 }
@@ -350,19 +387,22 @@ impl Shift {
         }
     }
 
-    fn apply(&self, p: P3) -> Result<P3, String> {
+    fn xy(&self, p: [f64; 2]) -> Result<[f64; 2], String> {
         match &self.0 {
             None => Ok(p),
-            Some(t) => {
-                let q = t.apply([p[0], p[1]])?;
-                Ok([q[0], q[1], p[2]])
-            }
+            Some(t) => t.apply(p),
         }
+    }
+
+    fn apply(&self, [x, y, z]: P3) -> Result<P3, String> {
+        let [x, y] = self.xy([x, y])?;
+        Ok([x, y, z])
     }
 
     fn geom(&self, g: Geom) -> Result<Geom, String> {
         let line = |v: Vec<P3>| v.into_iter().map(|p| self.apply(p)).collect::<Result<Vec<_>, _>>();
         Ok(match g {
+            Geom::Point2D(p) => Geom::Point2D(self.xy(p)?),
             Geom::Point(p) => Geom::Point(self.apply(p)?),
             Geom::Line(v) => Geom::Line(line(v)?),
             Geom::Polygon(r) => Geom::Polygon(r.into_iter().map(line).collect::<Result<Vec<_>, _>>()?),
@@ -372,8 +412,8 @@ impl Shift {
 
 /// One geometry per part: a multi-part geometry (from a file edited
 /// elsewhere) gives each part the same attributes.
-fn geoms_of(s: files::Shapes) -> Vec<Geom> {
-    let points = s.points.into_iter().map(Geom::Point);
+fn geoms_of(s: files::MeasuredShapes) -> Vec<Geom> {
+    let points = s.points.into_iter().map(|(xy, z)| Geom::point(xy, z));
     points.chain(s.lines.into_iter().map(Geom::Line)).chain(s.polygons.into_iter().map(Geom::Polygon)).collect()
 }
 
@@ -479,24 +519,28 @@ fn precise_geoms(f: &Value, props: &BTreeMap<String, String>, z: &Value, to_draw
 /// A GeoJSON geometry with the heights the export kept beside it (same
 /// nesting as the positions), in the drawing's CRS.
 fn geojson_geom(g: &Value, z: &Value, shift: &Shift) -> Result<Vec<Geom>, String> {
-    let pos = |c: &Value, z: &Value| -> Result<P3, String> {
+    let pos = |c: &Value, z: &Value| -> Result<([f64; 2], Option<f64>), String> {
         let a = c.as_array().ok_or("coördinaat")?;
         let (x, y) = (a.first().and_then(Value::as_f64).ok_or("x")?, a.get(1).and_then(Value::as_f64).ok_or("y")?);
         // An older export kept the height as a third ordinate.
-        shift.apply([x, y, z.as_f64().or_else(|| a.get(2).and_then(Value::as_f64)).unwrap_or(0.0)])
+        Ok((shift.xy([x, y])?, z.as_f64().or_else(|| a.get(2).and_then(Value::as_f64))))
     };
+    let point = |c: &Value, z: &Value| pos(c, z).map(|(xy, z)| Geom::point(xy, z));
     let line = |c: &Value, z: &Value| -> Result<Vec<P3>, String> {
-        c.as_array().ok_or("lijn")?.iter().enumerate().map(|(i, p)| pos(p, &z[i])).collect()
+        c.as_array().ok_or("lijn")?.iter().enumerate().map(|(i, p)| {
+            let ([x, y], h) = pos(p, &z[i])?;
+            Ok([x, y, h.unwrap_or(0.0)])
+        }).collect()
     };
     let rings = |c: &Value, z: &Value| -> Result<Vec<Vec<P3>>, String> {
         c.as_array().ok_or("vlak")?.iter().enumerate().map(|(i, r)| line(r, &z[i])).collect()
     };
     let c = &g["coordinates"];
     Ok(match g["type"].as_str() {
-        Some("Point") => vec![Geom::Point(pos(c, z)?)],
+        Some("Point") => vec![point(c, z)?],
         Some("LineString") => vec![Geom::Line(line(c, z)?)],
         Some("Polygon") => vec![Geom::Polygon(rings(c, z)?)],
-        Some("MultiPoint") => c.as_array().into_iter().flatten().enumerate().map(|(i, p)| pos(p, &z[i]).map(Geom::Point)).collect::<Result<_, _>>()?,
+        Some("MultiPoint") => c.as_array().into_iter().flatten().enumerate().map(|(i, p)| point(p, &z[i])).collect::<Result<_, _>>()?,
         Some("MultiLineString") => c.as_array().into_iter().flatten().enumerate().map(|(i, l)| line(l, &z[i]).map(Geom::Line)).collect::<Result<_, _>>()?,
         Some("MultiPolygon") => c.as_array().into_iter().flatten().enumerate().map(|(i, r)| rings(r, &z[i]).map(Geom::Polygon)).collect::<Result<_, _>>()?,
         _ => Vec::new(),
@@ -710,7 +754,7 @@ impl Builder<'_> {
             return (lw.vertices.len() >= 2).then_some(EntityType::LwPolyline(lw));
         }
         let (pts, closed) = match &self.feat.geom {
-            Geom::Point(_) => return None,
+            Geom::Point(_) | Geom::Point2D(_) => return None,
             Geom::Line(v) => (v.clone(), false),
             Geom::Polygon(r) => (open_ring(r.first()?), true),
         };
@@ -994,6 +1038,9 @@ fn open_ring(r: &[P3]) -> Vec<P3> {
 
 fn point(g: &Geom) -> Option<P3> {
     match g {
+        // CAD requires a display Z even for XY observations. The survey
+        // record retains the absence of a measured height.
+        Geom::Point2D([x, y]) => Some([*x, *y, 0.0]),
         Geom::Point(p) => Some(*p),
         Geom::Line(v) => v.first().copied(),
         Geom::Polygon(r) => r.first()?.first().copied(),
@@ -1004,7 +1051,7 @@ fn ring(g: &Geom) -> Option<&[P3]> {
     match g {
         Geom::Polygon(r) => r.first().map(Vec::as_slice),
         Geom::Line(v) => Some(v.as_slice()),
-        Geom::Point(_) => None,
+        Geom::Point(_) | Geom::Point2D(_) => None,
     }
 }
 

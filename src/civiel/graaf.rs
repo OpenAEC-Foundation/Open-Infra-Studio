@@ -162,15 +162,16 @@ pub fn stale(doc: &CadDocument, products: &[Product]) -> Vec<Option<String>> {
 /// the objects in an area that `doc` does not hold (`super::read_area`), as
 /// `cross_sections` reads them.
 fn stale_reading(doc: &CadDocument, products: &[Product], around: &dyn Fn([f64; 4]) -> Result<CadDocument, String>) -> Result<Vec<Option<String>>, String> {
-    let base = if products.iter().any(|p| p.snijlijnen.is_some()) { doorsnede::cuttables(doc) } else { Vec::new() };
+    let mut by_units = std::collections::HashMap::new();
     products
         .iter()
         .map(|p| {
             let Some(h) = handle(&p.as_handle) else { return Ok(Some(String::new())) };
             let Some(mut now) = fingerprints(doc, h) else { return Ok(Some(String::new())) };
             if let Some(sn) = &p.snijlijnen {
+                let base = by_units.entry(sn.eenheid.to_bits()).or_insert_with(|| doorsnede::cuttables_in(doc, sn.eenheid));
                 let (lines, extra) = match doc.get_entity(h).and_then(Alignment::from_entity) {
-                    Some(al) => (sn.lines(&al), doorsnede::cuttables(&around(sn.area(&al))?)),
+                    Some(al) => (sn.lines(&al), doorsnede::cuttables_in(&around(sn.area(&al))?, sn.eenheid)),
                     None => (Vec::new(), Vec::new()),
                 };
                 now.extend(doorsnede::cut_fingerprints(base.iter().chain(&extra), &lines, sn.eenheid));

@@ -225,6 +225,128 @@ fn own_geojson_export_comes_back_as_the_drawing() {
     assert_restored(&drawing, &message, 1e-6);
 }
 
+/// Three observations in a millimetre drawing. The supplier already owns
+/// a field called openaec:project_z. Only B and C have measured heights.
+fn survey_heights(ext: &str) {
+    let mut doc = CadDocument::new();
+    for (number, x, z, recorded) in [("A", 1000.0, 0.0, None), ("B", 2000.0, 0.0, Some("0.000")), ("C", 3000.0, 304.8, Some("0.305"))] {
+        let east = (104885.0 + x / 1000.0).to_string();
+        let mut fields = vec![("puntnummer", number), ("x", east.as_str()), ("y", "425330"), ("openaec:project_z", "source")];
+        if let Some(h) = recorded {
+            fields.push(("z", h));
+        }
+        doc.add_entity(on(EntityType::Point(Point::from_coords(x, 0.0, z)), EIGEN, &fields)).unwrap();
+    }
+    let other = [("puntnummer", "D"), ("z", "supplier"), ("openaec:project_z", "source")];
+    doc.add_entity(on(EntityType::Point(Point::from_coords(4000.0, 0.0, 0.0)), EIGEN, &other)).unwrap();
+    let path = export_in(&doc, ext, &site(), 1000.0);
+    if ext == "geojson" {
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let height = json["openaec:project_z_property"].as_str().unwrap();
+        let feature = |id: &str| json["features"].as_array().unwrap().iter().find(|f| f["properties"]["puntnummer"] == id).unwrap();
+        assert_eq!(feature("A")["geometry"]["coordinates"].as_array().unwrap().len(), 2);
+        assert!(feature("A")["properties"][height].is_null(), "A has no project height");
+        assert_eq!(feature("B")["properties"][height], 0.0);
+        assert_eq!(feature("C")["properties"][height], 0.3048);
+    } else {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        let z: i32 = db.query_row("SELECT z FROM gpkg_geometry_columns WHERE table_name='punten'", [], |r| r.get(0)).unwrap();
+        assert_eq!(z, 2, "mixed XY and XYZ points need optional Z");
+        for (number, expected) in [("A", None), ("B", Some(0.0)), ("C", Some(0.3048))] {
+            let blob: Vec<u8> = db.query_row("SELECT geom FROM punten WHERE puntnummer=?1", [number], |r| r.get(0)).unwrap();
+            let kind = u32::from_le_bytes(blob[9..13].try_into().unwrap());
+            if let Some(height) = expected {
+                assert_eq!(kind, 1001, "Point Z for {number}");
+                assert_eq!(f64::from_le_bytes(blob[29..].try_into().unwrap()), height);
+            } else {
+                assert_eq!((kind, blob.len()), (1, 29), "2D Point for A");
+            }
+        }
+    }
+    // Export only A from the file again, without a CAD display Z in between.
+    let read = open_infra::geoimport::read(&path, &site().crs).unwrap().unwrap();
+    let a = read.features.iter().find(|f| f.props["puntnummer"] == "A").unwrap();
+    let xy = path.with_extension("xy.gpkg");
+    geoexport::geopackage(std::slice::from_ref(a), &site(), &xy, &geoexport::Styles::default()).unwrap();
+    let db = rusqlite::Connection::open(&xy).unwrap();
+    let z: i32 = db.query_row("SELECT z FROM gpkg_geometry_columns WHERE table_name='punten'", [], |r| r.get(0)).unwrap();
+    assert_eq!(z, 0, "A alone has no Z");
+    drop(db);
+    std::fs::remove_file(xy).unwrap();
+
+    let restore = |tab: u64, edited: bool| {
+        let drawing = Arc::new(Drawing::default());
+        let message = import_in(&path, &drawing, tab + ext.len() as u64, &site(), 1000.0);
+        assert!(message.contains("Open Infra"), "{message}");
+        let mut back = CadDocument::new();
+        let mut selection = std::collections::HashSet::new();
+        for e in drawing.entities.lock().unwrap().drain(..) {
+            assert_eq!(e.common().layer, EIGEN);
+            let attrs = data(&e);
+            assert_eq!(attrs["openaec:project_z"], "source");
+            let id = attrs["puntnummer"].as_str();
+            let handle = back.add_entity(e).unwrap();
+            if id == "D" {
+                assert_eq!(attrs["z"], "supplier", "unrelated object data");
+                continue;
+            }
+            if id == "C" && !edited {
+                assert_eq!(attrs["z"], "0.305", "original rounded attribute");
+            }
+            if id == "B" && edited {
+                assert_eq!(attrs["z"].parse::<f64>().unwrap(), 1.125, "updated survey attribute");
+            }
+            selection.insert(handle);
+        }
+        assert_eq!(back.model_space_entities().count(), 4);
+        open_infra::civiel::terrein::points_from(&back, &selection)
+    };
+    let heights = restore(195_300, false);
+    assert_eq!(heights.len(), 2);
+    assert!(heights.iter().any(|p| close(p[0], 2000.0, 1e-5) && p[2] == 0.0));
+    assert!(heights.iter().any(|p| close(p[0], 3000.0, 1e-5) && close(p[2], 304.8, 1e-9)));
+
+    // A GIS editor changes B and drops C's height, leaving the old attributes.
+    if ext == "geojson" {
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let height = json["openaec:project_z_property"].as_str().unwrap().to_string();
+        for f in json["features"].as_array_mut().unwrap() {
+            f["properties"][&height] = match f["properties"]["puntnummer"].as_str() {
+                Some("B") => 1.125.into(),
+                Some("C") => serde_json::Value::Null,
+                _ => continue,
+            };
+        }
+        std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+    } else {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        for id in ["B", "C"] {
+            let mut blob: Vec<u8> = db.query_row("SELECT geom FROM punten WHERE puntnummer=?1", [id], |r| r.get(0)).unwrap();
+            if id == "C" {
+                blob[9..13].copy_from_slice(&1u32.to_le_bytes());
+                blob.truncate(29);
+            } else {
+                blob[29..].copy_from_slice(&1.125f64.to_le_bytes());
+            }
+            db.execute("UPDATE punten SET geom=?1 WHERE puntnummer=?2", rusqlite::params![blob, id]).unwrap();
+        }
+    }
+    let heights = restore(195_400, true);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(heights.len(), 1, "C lost its Z and must leave the terrain");
+    assert!(close(heights[0][0], 2000.0, 1e-5) && close(heights[0][2], 1125.0, 1e-9));
+}
+
+#[test]
+fn geojson_survey_heights_distinguish_zero_and_unknown() {
+    survey_heights("geojson");
+}
+
+#[test]
+fn geopackage_survey_heights_distinguish_zero_and_unknown() {
+    survey_heights("gpkg");
+}
+
 /// An export from before the marker and the `cad_extra`, `teksthoogte` and
 /// `teksthoek` fields: recognised by its fields, shapes from the geometry.
 #[test]
