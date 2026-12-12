@@ -6,7 +6,11 @@
 [![NLCS](https://img.shields.io/badge/NLCS-5.02-98c379)](https://www.nlcs.nl)
 [![Licence](https://img.shields.io/badge/licence-GPL--3.0--only-lightgrey)](LICENSE)
 
-Open, scriptable GIS and civil design inside CAD. Open Infra Studio is a plugin for [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio) for infrastructure and civil engineering, anywhere in the world. It is a free, open-source (GPL) alternative to commercial civil-CAD and desktop-GIS suites: GIS context and civil design in one drawing, driven from the ribbon, from scripts or by an AI agent.
+**Our goal is to build the world’s best civil engineering design software.** Ease of use matters as much as accuracy, reliability and speed. Designers in every country should be able to get a trustworthy result quickly on their first project and keep control of the data, calculations and design choices on their most demanding one.
+
+Open Infra Studio brings GIS and civil design into one DWG through two free, open-source plugins for [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio). Designing a road? Start with a standard cross section, set the lane width and cross slope, then check cut and fill between sections. You can share the design in open formats such as LandXML and IFC 4.3.
+
+[User guide and worked example](docs/README.md) · [Install the plugins](#installing) · [Scripting and automation](#scripting-api-and-mcp-server) · [Product website](https://open-aec.com/en/open-infra-studio/)
 
 **Worldwide:**
 
@@ -38,8 +42,6 @@ Open, scriptable GIS and civil design inside CAD. Open Infra Studio is a plugin 
 <sub>[Example drawing](examples/dordrecht-nlcs): BGT, cadastre and a KLIC delivery around the Grote Kerk in Dordrecht. A1 at 1:500, made with five commands. Available as DWG, PDF and PNG.</sub>
 
 ## What makes Open Infra Studio different
-
-Features you will not easily find together in one tool, let alone a free one:
 
 1. **GIS and civil design in one CAD drawing.** No export–import between a GIS program and a CAD program: map services, open data, terrain, alignments, corridors and drawing sheets all live in the DWG.
 2. **600+ map services in 45 countries, searchable.** A built-in catalogue of checked public WMS, WFS and tile services without API keys. Search by place or theme in several languages (*cadastre*, *kadaster*, *Flurstücke*, *cadastro*), see what covers the place on the map, and load it reprojected into the project's coordinate system.
