@@ -151,7 +151,7 @@ pub fn set_geodata(doc: &mut ocs_plugin_api::host::codec::CadDocument, site: &Si
     g.handle = handle;
     g.owner = dict;
     g.host_block = ms;
-    doc.objects.insert(handle, ObjectType::GeoData(g));
+    doc.objects.insert(handle, ObjectType::GeoData(Box::new(g)));
     match doc.objects.get_mut(&dict) {
         Some(ObjectType::Dictionary(d)) => {
             d.entries.retain(|(k, h)| k != "ACAD_GEOGRAPHICDATA" && !old.contains(h));
