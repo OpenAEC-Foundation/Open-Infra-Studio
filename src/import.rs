@@ -17,11 +17,33 @@ fn target() -> Result<Target, String> {
     bridge::target().ok_or_else(|| "geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad".into())
 }
 
+pub(crate) fn wms_layer_name(layer: &WmsLayer) -> String {
+    // A long first title alone can fill the DWG name. Keep a combination
+    // distinct from its first layer even when their first 60 bytes match.
+    if layer.name.contains(',') {
+        let text = emit::clean_name(&format!("GIS-WMS-{}", layer.title)).to_uppercase();
+        if text.len() > 60 {
+            return bridge::coded(&text, &layer.name, 60);
+        }
+    }
+    emit::layer_name("GIS-WMS", &layer.title)
+}
+
+fn wms_drawing_layer(layer: &WmsLayer) -> (String, Option<String>) {
+    if layer.name.contains(',') {
+        // Previously a combination used its first layer's name. Never
+        // rename a drawing layer that may contain that individual map.
+        (wms_layer_name(layer), None)
+    } else {
+        bridge::map_layer("GIS-WMS", &layer.title)
+    }
+}
+
 pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, opt: &RasterOptions, fade: u8, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = target()?;
     let result = raster::import_wms(site, caps, layer, opt, &bridge::image_dir(), progress)?;
     let group = format!("WMS-{}", layer.title);
-    let (layer_name, former) = bridge::map_layer("GIS-WMS", &layer.title);
+    let (layer_name, former) = wms_drawing_layer(layer);
     place_map(site, std::slice::from_ref(&result.image), &layer_name, former.as_deref(), &group, t.unit_factor, fade, &format!("GIS WMS {}", layer.title))?;
     bridge::zoom_extents();
     Ok(map_summary(site, false, &result.image, &wms_summary(server, &layer_name, &result)))
@@ -153,14 +175,13 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     Ok(format!("{n} objecten van {} op laag {layer}.", ft.title))
 }
 
-/// One layer of any service (service browser, `GIS_SERVICE_LOAD`) for the
+/// A selection from a service (service browser, `GIS_SERVICE_LOAD`) for the
 /// project area: WMS and tiles as images, WFS as features with their
 /// attributes. Capabilities are fetched when not given; `layer` defaults to
 /// the server's preset layer, then the first. Without a `resolution` a map
 /// picks its own from the area, as the quick map commands do.
 #[allow(clippy::too_many_arguments)]
 pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>, wfs_caps: Option<&WfsCaps>, layer: Option<&str>, resolution: Option<f64>, limit: usize, progress: &dyn Fn(String)) -> Result<String, String> {
-    let wanted = layer.filter(|l| !l.is_empty()).or((!server.default_layer.is_empty()).then_some(server.default_layer.as_str()));
     match server.kind {
         ServerKind::Xyz => {
             let resolution = match resolution {
@@ -179,9 +200,9 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
                     &fetched
                 }
             };
-            let l = c.layers.iter().find(|l| Some(l.name.as_str()) == wanted).or(c.layers.first()).ok_or("de dienst heeft geen lagen")?;
-            let res = service_wms_resolution(site, c, l, resolution)?;
-            wms(site, server, c, l, &RasterOptions { resolution: res, format: raster::default_format(c, &l.name), confirmed_large: false }, 0, progress)
+            let l = c.resolve_layer(layer, &server.default_layer)?;
+            let res = service_wms_resolution(site, c, &l, resolution)?;
+            wms(site, server, c, &l, &RasterOptions { resolution: res, format: raster::default_format(c, &l.name), confirmed_large: false }, 0, progress)
         }
         ServerKind::Wfs => {
             let fetched;
@@ -193,7 +214,7 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
                     &fetched
                 }
             };
-            let t = c.types.iter().find(|t| Some(t.name.as_str()) == wanted).or(c.types.first()).ok_or("de dienst heeft geen objecttypen")?;
+            let t = c.resolve_type(layer, &server.default_layer)?;
             let res = wfs_fetch(site, c, t, limit, progress)?;
             let names = vector::property_names(&res.features);
             const HINTS: &[&str] = &["perceelnummer", "flurstueckskennzeichen", "flurstuecksnummer", "nationalCadastralReference", "label", "huisnummer", "naam", "name"];
@@ -353,18 +374,17 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
                 return Ok(PreparedDataset::Map { images, layer, former, group, label, summary });
             }
             let caps = caps::fetch_wms(&srv.url)?;
-            let layer = caps.layers.iter().find(|l| l.name == srv.default_layer).or(caps.layers.first()).cloned().ok_or("geen lagen")?;
+            let layer = caps.resolve_layer(None, &srv.default_layer)?;
             let opt = RasterOptions { resolution: raster::wms_map_resolution(site, &caps, &layer)?, format: raster::default_format(&caps, &layer.name), confirmed_large: false };
             prepare_wms(site, &srv, &caps, &layer, &opt, progress)
         }
         Dataset::Wfs { server, typename, label, aci } => {
             let srv = servers::find(server).ok_or_else(|| format!("server {server} onbekend"))?;
             let caps = caps::fetch_wfs(&srv.url)?;
-            let ft = if typename.is_empty() { caps.types.first().cloned() } else { caps.types.iter().find(|t| t.name.eq_ignore_ascii_case(typename)).cloned() }
-                .ok_or_else(|| format!("objecttype {typename} niet gevonden"))?;
-            let res = wfs_fetch(site, &caps, &ft, 20_000, progress)?;
+            let ft = caps.resolve_type(Some(typename), &srv.default_layer)?;
+            let res = wfs_fetch(site, &caps, ft, 20_000, progress)?;
             let style = VectorStyle { aci: *aci, label_field: label.map(str::to_string), text_m: 1.0, clip: true };
-            Ok(PreparedDataset::Vector { features: res, feature_type: ft, style })
+            Ok(PreparedDataset::Vector { features: res, feature_type: ft.clone(), style })
         }
     }
 }
@@ -376,7 +396,7 @@ fn prepare_wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer
 
 fn prepared_wms(site: &Site, server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial: bool) -> PreparedDataset {
     let group = format!("WMS-{}", layer.title);
-    let (name, former) = bridge::map_layer("GIS-WMS", &layer.title);
+    let (name, former) = wms_drawing_layer(layer);
     let label = format!("GIS WMS {}", layer.title);
     let summary = map_summary(site, aerial, &result.image, &wms_summary(server, &name, &result));
     PreparedDataset::Map { images: vec![result.image], layer: name, former, group, label, summary }
@@ -433,13 +453,7 @@ pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, 
         }
         ServerKind::Wms => {
             let caps = caps::fetch_wms(&srv.url)?;
-            let want = layer.unwrap_or(&srv.default_layer);
-            // A list of layers (`a,b`) goes as one request, on the first's settings.
-            let first = want.split(',').next().unwrap_or("").trim();
-            let mut l = caps.layers.iter().find(|l| l.name == want || l.name == first).or(caps.layers.iter().find(|l| !l.name.is_empty())).cloned().ok_or("geen lagen")?;
-            if want.contains(',') && l.name == first {
-                l.name = want.to_string();
-            }
+            let l = caps.resolve_layer(layer, &srv.default_layer)?;
             let resolution = match given {
                 Some(r) => r,
                 None => raster::wms_map_resolution(site, &caps, &l)?,
@@ -449,10 +463,9 @@ pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, 
         }
         ServerKind::Wfs => {
             let caps = caps::fetch_wfs(&srv.url)?;
-            let want = layer.unwrap_or(&srv.default_layer);
-            let ft = caps.types.iter().find(|t| t.name.eq_ignore_ascii_case(want)).or(caps.types.first()).cloned().ok_or("geen objecttypen")?;
-            let r = wfs_fetch(site, &caps, &ft, 20_000, progress)?;
-            wfs_place(site, &ft, &r, &VectorStyle { aci: 3, label_field: None, text_m: 1.0, clip: true })
+            let ft = caps.resolve_type(layer, &srv.default_layer)?;
+            let r = wfs_fetch(site, &caps, ft, 20_000, progress)?;
+            wfs_place(site, ft, &r, &VectorStyle { aci: 3, label_field: None, text_m: 1.0, clip: true })
         }
     }
 }
@@ -471,10 +484,9 @@ pub(crate) fn prepare_aerial(site: &Site, progress: &dyn Fn(String)) -> Result<P
 
 fn prepare_aerial_wms(site: &Site, srv: &MapServer, finest: f64, progress: &dyn Fn(String)) -> Result<PreparedDataset, String> {
     let caps = caps::fetch_wms(&srv.url)?;
-    let layer = caps.layers.iter().find(|l| l.name == srv.default_layer)
-        .ok_or_else(|| format!("WMS-laag {} ontbreekt", srv.default_layer))?;
-    let result = raster::import_aerial_wms(site, &caps, layer, finest, &bridge::image_dir(), progress)?;
-    Ok(prepared_wms(site, srv, layer, result, true))
+    let layer = caps.resolve_layer(None, &srv.default_layer)?;
+    let result = raster::import_aerial_wms(site, &caps, &layer, finest, &bridge::image_dir(), progress)?;
+    Ok(prepared_wms(site, srv, &layer, result, true))
 }
 
 #[cfg(test)]

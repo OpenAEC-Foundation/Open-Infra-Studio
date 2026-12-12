@@ -15,29 +15,63 @@ use crate::lang::tr;
 /// What a service's GetCapabilities brought.
 #[derive(Clone)]
 pub(super) enum Caps {
-    Wms(WmsCaps),
+    Wms(WmsMenu),
     Wfs(WfsCaps),
 }
 
 /// One layer or feature type, for the list.
-struct LayerRow {
-    name: String,
-    title: String,
-    crs: Vec<String>,
+struct LayerRow<'a> {
+    name: &'a str,
+    title: &'a str,
+    crs: &'a [String],
     bbox: Option<[f64; 4]>,
 }
 
+impl LayerRow<'_> {
+    fn label(&self, kind: ServerKind) -> String {
+        if kind == ServerKind::Wms {
+            wms_label(self.title, self.name)
+        } else if self.title != self.name {
+            format!("{}   ({})", self.title, self.name)
+        } else {
+            self.name.to_owned()
+        }
+    }
+}
+
 impl Caps {
-    fn rows(&self) -> Vec<LayerRow> {
+    fn rows(&self) -> impl Iterator<Item = LayerRow<'_>> {
+        let (wms, wfs) = match self {
+            Caps::Wms(menu) => (Some(menu), None),
+            Caps::Wfs(c) => (None, Some(c)),
+        };
+        let layers = wms.into_iter().flat_map(WmsMenu::layers).map(|l| LayerRow { name: &l.name, title: &l.title, crs: &l.crs, bbox: l.bbox });
+        let types = wfs.into_iter().flat_map(|c| &c.types).map(|t| LayerRow { name: &t.name, title: &t.title, crs: &t.crs, bbox: t.bbox });
+        layers.chain(types)
+    }
+
+    fn selection(&self, requested: Option<&str>) -> Option<LayerRow<'_>> {
+        let name = requested?;
+        self.rows().find(|row| row.name == name)
+    }
+
+    fn count(&self) -> usize {
         match self {
-            Caps::Wms(c) => c.layers.iter().map(|l| LayerRow { name: l.name.clone(), title: l.title.clone(), crs: l.crs.clone(), bbox: l.bbox }).collect(),
-            Caps::Wfs(c) => c.types.iter().map(|t| LayerRow { name: t.name.clone(), title: t.title.clone(), crs: t.crs.clone(), bbox: t.bbox }).collect(),
+            Caps::Wms(menu) => menu.caps.layers.len(),
+            Caps::Wfs(c) => c.types.len(),
+        }
+    }
+
+    fn selected(&self, choice: Option<&str>, preset: &str) -> Result<String, String> {
+        match self {
+            Caps::Wms(menu) => Ok(menu.selected(choice)?.name),
+            Caps::Wfs(c) => Ok(c.resolve_type(choice, preset)?.name.clone()),
         }
     }
 
     fn version(&self) -> String {
         match self {
-            Caps::Wms(c) => format!("WMS {}", c.version),
+            Caps::Wms(menu) => format!("WMS {}", menu.caps.version),
             Caps::Wfs(c) => format!("WFS {}", c.version),
         }
     }
@@ -57,6 +91,8 @@ pub(super) struct ServicesPage {
     selected: Option<Service>,
     caps: Option<Caps>,
     caps_job: Option<Job<Caps>>,
+    /// Also keep the request when it disappears on refresh. Only a
+    /// matching row in the latest capabilities enables import.
     layer: Option<String>,
     layer_filter: String,
     url: String,
@@ -161,17 +197,21 @@ impl App {
     }
 
     fn select_service(&mut self, s: Service) {
-        self.svc.caps = None;
-        self.svc.layer = (!s.default_layer.is_empty()).then(|| s.default_layer.clone());
+        self.svc.layer = None;
         self.svc.layer_filter.clear();
         self.svc.resolution = if s.kind == ServerKind::Xyz { 0.5 } else { 0.25 };
-        let (kind, url) = (s.kind, s.url.clone());
-        self.svc.caps_job = match kind {
-            ServerKind::Wms => Some(Job::spawn(tr("Capabilities ophalen…", "Fetching capabilities…"), move |_| caps::fetch_wms(&url).map(Caps::Wms))),
+        self.fetch_service_layers(&s);
+        self.svc.selected = Some(s);
+    }
+
+    fn fetch_service_layers(&mut self, s: &Service) {
+        self.svc.caps = None;
+        let (url, preset) = (s.url.clone(), s.default_layer.clone());
+        self.svc.caps_job = match s.kind {
+            ServerKind::Wms => Some(Job::spawn(tr("Capabilities ophalen…", "Fetching capabilities…"), move |_| WmsMenu::fetch(&url, &preset).map(Caps::Wms))),
             ServerKind::Wfs => Some(Job::spawn(tr("Capabilities ophalen…", "Fetching capabilities…"), move |_| caps::fetch_wfs(&url).map(Caps::Wfs))),
             ServerKind::Xyz => None,
         };
-        self.svc.selected = Some(s);
     }
 
     /// Keep a copy among the user's own servers (with the chosen layer).
@@ -212,51 +252,23 @@ impl App {
 
     /// Hand the service and layer to the WMS or WFS page for all its options.
     fn open_on_import_page(&mut self) {
-        let Some(s) = self.svc.selected.clone() else { return };
+        let Some(s) = &self.svc.selected else { return };
         let ms = s.to_map_server();
-        match (s.kind, self.svc.caps.clone()) {
-            (ServerKind::Wfs, fetched) => {
-                self.wfs.result = None;
-                self.wfs.preview.clear();
-                self.wfs.filter.clear();
-                match fetched {
-                    Some(Caps::Wfs(c)) => {
-                        self.wfs.ft = c.types.iter().find(|t| Some(&t.name) == self.svc.layer.as_ref()).or(c.types.first()).cloned();
-                        self.wfs.caps = Some(c);
-                    }
-                    _ => {
-                        let url = ms.url.clone();
-                        self.wfs.caps = None;
-                        self.wfs.ft = None;
-                        self.wfs.caps_job = Some(Job::spawn(tr("Capabilities ophalen…", "Fetching capabilities…"), move |_| caps::fetch_wfs(&url)));
-                    }
-                }
-                self.wfs.server = Some(ms);
+        let choice = self.svc.layer.clone();
+        match self.svc.caps.clone() {
+            Some(Caps::Wfs(c)) => {
+                self.select_wfs_service(ms, Some(c), choice.as_deref());
                 self.tab = Tab::Wfs;
             }
-            (kind, fetched) => {
-                self.raster.preview = None;
-                self.raster.filter.clear();
-                self.raster.resolution = if kind == ServerKind::Xyz { 0.5 } else { 0.25 };
-                self.raster.caps = None;
-                self.raster.layer = None;
-                match fetched {
-                    Some(Caps::Wms(c)) => {
-                        self.raster.layer = c.layers.iter().find(|l| Some(&l.name) == self.svc.layer.as_ref()).or(c.layers.first()).cloned();
-                        if let Some(l) = &self.raster.layer {
-                            self.raster.format = raster::default_format(&c, &l.name);
-                        }
-                        self.raster.caps = Some(c);
-                    }
-                    _ if kind == ServerKind::Wms => {
-                        let url = ms.url.clone();
-                        self.raster.caps_job = Some(Job::spawn(tr("Capabilities ophalen…", "Fetching capabilities…"), move |_| caps::fetch_wms(&url)));
-                    }
-                    _ => {}
-                }
-                self.raster.server = Some(ms);
+            Some(Caps::Wms(menu)) => {
+                self.select_raster_service(ms, Some(menu), choice.as_deref());
                 self.tab = Tab::Raster;
             }
+            None if s.kind == ServerKind::Xyz => {
+                self.select_raster_service(ms, None, None);
+                self.tab = Tab::Raster;
+            }
+            None => {}
         }
     }
 
@@ -267,11 +279,14 @@ impl App {
         if let Some(r) = poll(&mut self.svc.caps_job) {
             match r {
                 Ok(c) => {
-                    let rows = c.rows();
-                    if self.svc.layer.as_ref().is_none_or(|l| !rows.iter().any(|r| &r.name == l)) {
-                        self.svc.layer = rows.first().map(|r| r.name.clone());
+                    let preset = self.svc.selected.as_ref().map(|s| s.default_layer.as_str()).unwrap_or_default();
+                    match c.selected(self.svc.layer.as_deref(), preset) {
+                        Ok(layer) => {
+                            self.svc.layer = Some(layer);
+                            self.message = Some((true, format!("{}: {} {}", c.version(), c.count(), tr("lagen", "layers"))));
+                        }
+                        Err(e) => self.err(e),
                     }
-                    self.message = Some((true, format!("{}: {} {}", c.version(), rows.len(), tr("lagen", "layers"))));
                     self.svc.caps = Some(c);
                 }
                 Err(e) => self.err(format!("GetCapabilities: {e}")),
@@ -302,7 +317,7 @@ impl App {
             lines.push((ring(b), Color32::from_rgb(240, 140, 30)));
         }
         if let (Some(c), Some(l)) = (&self.svc.caps, &self.svc.layer) {
-            if let Some(b) = c.rows().into_iter().find(|r| &r.name == l).and_then(|r| r.bbox) {
+            if let Some(b) = c.rows().find(|r| r.name == l).and_then(|r| r.bbox) {
                 lines.push((ring(b), Color32::from_rgb(40, 170, 80)));
             }
         }
@@ -401,6 +416,9 @@ impl App {
                         });
                         let crs = if s.crs.len() > 3 { format!("{} …(+{})", s.crs[..3].join(", "), s.crs.len() - 3) } else { s.crs.join(", ") };
                         let mut parts = vec![s.provider.clone(), catalog::category_label(&s.category), crs];
+                        if s.source == Source::User && !s.default_layer.is_empty() {
+                            parts.insert(0, s.default_layer.clone());
+                        }
                         if !s.license.is_empty() {
                             parts.push(s.license.clone());
                         }
@@ -442,6 +460,8 @@ impl App {
         let mut add = false;
         let mut open_page = false;
         let mut refetch = false;
+        let selection = self.svc.caps.as_ref().and_then(|c| c.selection(self.svc.layer.as_deref()));
+        let needs_layer = self.svc.caps.is_some() && selection.is_none();
         group(ui, tr("Dienst", "Service"), |ui| {
             egui::Grid::new("svc_detail").num_columns(2).spacing([14.0, 5.0]).min_col_width(150.0).show(ui, |ui| {
                 ui.label(RichText::new(tr("Naam", "Name")).weak());
@@ -497,12 +517,10 @@ impl App {
                     }
                 }
                 cols[1].label(RichText::new(tr("STELSELS VAN DE DIENST", "SERVICE CRS")).small().strong().color(ACCENT));
-                let layer_crs = match (&self.svc.caps, &self.svc.layer) {
-                    (Some(c), Some(l)) => c.rows().into_iter().find(|r| &r.name == l).map(|r| r.crs).filter(|v| !v.is_empty()),
-                    _ => None,
-                };
-                let list = layer_crs.clone().unwrap_or_else(|| s.crs.clone());
-                if list.is_empty() {
+                let list = if needs_layer { &[][..] } else { selection.as_ref().map(|r| r.crs).filter(|v| !v.is_empty()).unwrap_or(&s.crs) };
+                if needs_layer {
+                    cols[1].label(RichText::new(tr("— kies hieronder —", "— choose below —")).weak());
+                } else if list.is_empty() {
                     cols[1].label(RichText::new(tr("nog onbekend (wacht op GetCapabilities)", "not known yet (waiting for GetCapabilities)")).weak());
                 }
                 egui::ScrollArea::vertical().id_salt("svc_crs").max_height(110.0).show(&mut cols[1], |ui| {
@@ -519,12 +537,9 @@ impl App {
                     }
                 });
             });
-            if site.is_some() && (!s.crs.is_empty() || s.kind == ServerKind::Xyz || self.svc.caps.is_some()) {
-                let offered = match (&self.svc.caps, &self.svc.layer) {
-                    (Some(c), Some(l)) => c.rows().into_iter().find(|r| &r.name == l).map(|r| r.crs).unwrap_or_default(),
-                    _ => s.crs.clone(),
-                };
-                let (txt, col) = plan_text(&catalog::crs_plan(s.kind, &offered, &site_crs), &site_crs);
+            if site.is_some() && !needs_layer && (!s.crs.is_empty() || s.kind == ServerKind::Xyz || self.svc.caps.is_some()) {
+                let offered = selection.as_ref().map(|r| r.crs).unwrap_or(&s.crs);
+                let (txt, col) = plan_text(&catalog::crs_plan(s.kind, offered, &site_crs), &site_crs);
                 ui.label(RichText::new(txt).color(col));
             }
 
@@ -533,10 +548,11 @@ impl App {
                 if s.kind != ServerKind::Xyz && ui.add_enabled(self.svc.caps_job.is_none(), egui::Button::new(tr("Capabilities opnieuw", "Fetch capabilities again"))).clicked() {
                     refetch = true;
                 }
-                if ui.button(tr("Toevoegen aan mijn servers", "Add to my servers")).clicked() {
+                let valid = s.kind == ServerKind::Xyz || selection.is_some();
+                if ui.add_enabled(valid, egui::Button::new(tr("Toevoegen aan mijn servers", "Add to my servers"))).clicked() {
                     add = true;
                 }
-                if ui.button(if s.kind == ServerKind::Wfs { tr("Openen op de WFS-pagina", "Open on the WFS page") } else { tr("Openen op de WMS-pagina", "Open on the WMS page") }).clicked() {
+                if ui.add_enabled(valid, egui::Button::new(if s.kind == ServerKind::Wfs { tr("Openen op de WFS-pagina", "Open on the WFS page") } else { tr("Openen op de WMS-pagina", "Open on the WMS page") })).clicked() {
                     open_page = true;
                 }
                 if let Some(b) = s.bbox {
@@ -550,22 +566,20 @@ impl App {
 
         // Layers / feature types with their extent and CRS.
         if let Some(c) = &self.svc.caps {
-            let rows = c.rows();
             let mut pick = None;
             let title = match c {
                 Caps::Wms(_) => tr("Lagen", "Layers"),
                 Caps::Wfs(_) => tr("Objecttypen", "Feature types"),
             };
-            group(ui, &format!("{title} ({})", rows.len()), |ui| {
+            group(ui, &format!("{title} ({})", c.count()), |ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.svc.layer_filter).hint_text(tr("Filter op naam of titel…", "Filter by name or title…")).desired_width(f32::INFINITY));
                 let f = catalog::fold(&self.svc.layer_filter);
                 list_frame(ui, 220.0, "svc_layers", |ui| {
-                    for r in rows.iter().filter(|r| f.is_empty() || catalog::fold(&r.name).contains(&f) || catalog::fold(&r.title).contains(&f)) {
-                        let sel = self.svc.layer.as_ref() == Some(&r.name);
+                    for r in c.rows().filter(|r| f.is_empty() || catalog::fold(r.name).contains(&f) || catalog::fold(r.title).contains(&f)) {
+                        let sel = self.svc.layer.as_deref() == Some(r.name);
                         ui.horizontal(|ui| {
-                            let txt = if r.title != r.name { format!("{}   ({})", r.title, r.name) } else { r.name.clone() };
-                            if ui.selectable_label(sel, txt).clicked() {
-                                pick = Some(r.name.clone());
+                            if ui.selectable_label(sel, r.label(s.kind)).clicked() {
+                                pick = Some(r.name.to_owned());
                             }
                             match r.bbox.map(|b| catalog::covers(b, point)) {
                                 Some(true) => ui.colored_label(OK_GREEN, RichText::new(tr("locatie binnen bereik", "location inside")).small()),
@@ -583,12 +597,15 @@ impl App {
                 });
             });
             if let Some(l) = pick {
+                if needs_layer {
+                    self.message = None;
+                }
                 self.svc.layer = Some(l);
             }
         }
 
         if refetch {
-            self.select_service(s.clone());
+            self.fetch_service_layers(&s);
         }
         if add {
             self.add_service_to_mine();
@@ -604,12 +621,8 @@ impl App {
             return;
         };
         let site = bridge::site();
-        let ready = site.is_some()
-            && self.svc.run.is_none()
-            && match s.kind {
-                ServerKind::Xyz => true,
-                _ => self.svc.caps.is_some() && self.svc.layer.is_some(),
-            };
+        let selection = self.svc.caps.as_ref().and_then(|c| c.selection(self.svc.layer.as_deref()));
+        let ready = site.is_some() && self.svc.run.is_none() && (s.kind == ServerKind::Xyz || selection.is_some());
         button_bar(ui, |ui| {
             if ui.add_enabled(ready, primary_button(tr("Laden in tekening", "Load into the drawing"))).clicked() {
                 let (site, caps, layer, res, limit) = (site.clone().unwrap(), self.svc.caps.clone(), self.svc.layer.clone(), self.svc.resolution, self.svc.limit);
@@ -630,6 +643,10 @@ impl App {
                 ui.colored_label(WARN, tr("Stel eerst de projectlocatie in.", "Set the project location first."));
             }
             job_status(ui, &self.svc.run);
+            // The filter or scroll position may hide the highlighted row.
+            if let Some(row) = selection {
+                ui.add(egui::Label::new(row.label(s.kind)).truncate());
+            }
         });
     }
 }
@@ -637,7 +654,7 @@ impl App {
 /// Load the chosen layer with the capabilities already fetched.
 fn load(site: &Site, server: &MapServer, caps: Option<&Caps>, layer: Option<&str>, resolution: f64, limit: usize, progress: &dyn Fn(String)) -> Result<String, String> {
     let (wms, wfs) = match caps {
-        Some(Caps::Wms(c)) => (Some(c), None),
+        Some(Caps::Wms(menu)) => (Some(&menu.caps), None),
         Some(Caps::Wfs(c)) => (None, Some(c)),
         None => (None, None),
     };

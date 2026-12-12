@@ -151,6 +151,7 @@ What it offers:
 - **Op deze locatie / At this location** keeps the services whose coverage contains the centre of the workbench map, or the project location. Pan and zoom the map to a place, or click it, to see what is available there. Local services come first, then national ones, then worldwide ones. Open CAD Studio does not share its view with plugins, so the workbench map stands in for it.
 - **Results** are grouped by country. Each shows the name, provider, type, category, coordinate systems (the request CRS first) and licence.
 - **A chosen service** fetches its GetCapabilities in the background. The page then lists the layers or feature types, each with its WGS 84 extent and its coordinate systems, and says whether the location lies inside. The map shows the service's coverage (orange) and the layer's extent (green).
+- **Combination** in a WMS list draws the preset layers together in one image. Pick an individual layer to inspect it, then choose the combination again to restore the preset. If a layer disappears or the layers share no coordinate system, you can still choose an available layer. A connection without a preset starts on the first layer.
 - **Coordinate systems side by side:** the project CRS next to the service's. Each service CRS is marked *built in*, *via epsg.io* or *cannot transform*, and a line says how the data will reach the project CRS. When none of the service's systems can be transformed, the page warns.
 - **Load into the drawing** for the project area, through the same code as the WMS and WFS pages. WMS and tiles become image underlays, reprojected when the server lacks the project CRS. Select an imported WFS object and open **Properties → Extended Data** to see its source attributes, such as `bouwjaar` and `identificatie` for BAG buildings. As with local GIS files, the import stores up to 40 non-empty attributes per feature as `OPENINFRA` XDATA. **Add to my servers** keeps a copy among your own servers. **Open on the WMS/WFS page** gives all the import options.
 - **Other service (URL):** open any WMS, WFS or tile URL in the same view.
@@ -168,6 +169,8 @@ GIS_SERVICES ZOEK="cadastral parcels" HIER ID=s1          → data.services: id,
 GIS_SERVICES ZOEK=luchtfoto CATEGORIE=aerial TYPE=WMS LON=16.37 LAT=48.21 LIMIET=10
 GIS_SERVICE_LOAD DIENST=w-de-by-ldbv-alkis-parzellarkarte-25832 [LAAG=<layer>] [RESOLUTIE=<m/px>] [LIMIET=5000]
 ```
+
+Use `LAAG` or `LAYER` with `GIS_SERVICE_LOAD` and `GIS_Q_SERVER` to specify one WFS feature type or a list of WMS layers in drawing order. For example, `GIS_SERVICE_LOAD DIENST=w-de-nw-geobasisnrw-alkis-25832 LAAG=adv_alkis_flurstuecke,adv_alkis_gebaeude` draws parcels first, then buildings. Omitting the option uses the catalogue selection. If the service no longer offers the requested layer or feature type, the command names it and leaves the drawing unchanged.
 
 ## The Civiel tab (civil design)
 

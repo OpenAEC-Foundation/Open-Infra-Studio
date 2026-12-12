@@ -30,7 +30,53 @@ pub struct WmsCaps {
     scales: Vec<(String, [f64; 2])>,
 }
 
+fn requested<'a>(choice: Option<&'a str>, preset: &'a str) -> &'a str {
+    choice.map(str::trim).filter(|s| !s.is_empty()).unwrap_or_else(|| preset.trim())
+}
+
 impl WmsCaps {
+    /// Resolve a WMS LAYERS parameter in drawing order. The first advertised
+    /// layer is a default only for a connection without a preset or a choice.
+    pub fn resolve_layer(&self, choice: Option<&str>, preset: &str) -> Result<WmsLayer, String> {
+        let names = requested(choice, preset);
+        if names.is_empty() {
+            return self.layers.first().cloned().ok_or_else(|| crate::lang::tr("Deze dienst heeft geen lagen.", "This service has no layers.").into());
+        }
+        let find = |name: &str| {
+            if name.is_empty() {
+                return Err(crate::lang::tr_format!("Lege laagnaam in WMS-keuze '{names}'.", "Empty layer name in WMS selection '{names}'."));
+            }
+            self.layers.iter().find(|l| l.name == name)
+                .ok_or_else(|| crate::lang::tr_format!("WMS-laag '{name}' ontbreekt bij deze dienst.", "This service has no WMS layer named '{name}'."))
+        };
+        let mut parts = names.split(',').map(str::trim);
+        let mut layer = find(parts.next().unwrap())?.clone();
+        for name in parts {
+            let next = find(name)?;
+            // An unadvertised CRS list leaves the choice open. Two known
+            // lists with no common CRS cannot form one GetMap request.
+            if layer.crs.is_empty() {
+                layer.crs.clone_from(&next.crs);
+            } else if !next.crs.is_empty() {
+                layer.crs.retain(|c| next.crs.contains(c));
+                if layer.crs.is_empty() {
+                    return Err(crate::lang::tr_format!(
+                        "De WMS-lagen '{names}' hebben geen gemeenschappelijk coördinatenstelsel.",
+                        "The WMS layers '{names}' have no coordinate system in common."
+                    ));
+                }
+            }
+            layer.bbox = layer.bbox.zip(next.bbox).map(|(a, b)| [
+                a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3]),
+            ]);
+            layer.name.push(',');
+            layer.name.push_str(&next.name);
+            layer.title.push_str(" + ");
+            layer.title.push_str(&next.title);
+        }
+        Ok(layer)
+    }
+
     /// The scale denominators `[min, max]` between which `layer` draws
     /// anything (`[0, ∞]` without limits). A list of layers (`a,b`) takes the
     /// range they share.
@@ -60,6 +106,27 @@ pub struct WfsCaps {
     pub get_feature_url: String,
     pub output_formats: Vec<String>,
     pub types: Vec<WfsType>,
+}
+
+impl WfsCaps {
+    pub fn resolve_type(&self, choice: Option<&str>, preset: &str) -> Result<&WfsType, String> {
+        let name = requested(choice, preset);
+        if name.is_empty() {
+            return self.types.first().ok_or_else(|| crate::lang::tr("Deze dienst heeft geen objecttypen.", "This service has no feature types.").into());
+        }
+        if let Some(t) = self.types.iter().find(|t| t.name == name) {
+            return Ok(t);
+        }
+        // Keep the command line's case-insensitive shorthand only for an
+        // explicit, unambiguous choice. Presets must match the advertised name.
+        if choice.is_some_and(|s| !s.trim().is_empty()) {
+            let mut matches = self.types.iter().filter(|t| t.name.eq_ignore_ascii_case(name));
+            if let (Some(t), None) = (matches.next(), matches.next()) {
+                return Ok(t);
+            }
+        }
+        Err(crate::lang::tr_format!("WFS-objecttype '{name}' ontbreekt bij deze dienst.", "This service has no WFS feature type named '{name}'."))
+    }
 }
 
 fn children<'a, 'i>(n: Node<'a, 'i>, local: &'a str) -> impl Iterator<Item = Node<'a, 'i>> + 'a {
