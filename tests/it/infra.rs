@@ -1,7 +1,6 @@
 use open_infra::library::infra::{self, connect, geometry, Placement};
 
-#[path = "support/dwg.rs"]
-mod dwg;
+use crate::dwg;
 
 #[test]
 fn surface_pattern_keeps_a_stable_entity_count_when_resized() {

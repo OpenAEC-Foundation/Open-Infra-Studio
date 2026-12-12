@@ -9,8 +9,7 @@ use std::sync::Arc;
 
 use crate::import_drawing::Drawing;
 
-#[path = "support/dwg.rs"]
-mod dwg;
+use crate::dwg;
 
 #[test]
 fn partially_readable_landxml_keeps_the_complete_original_success_message() {

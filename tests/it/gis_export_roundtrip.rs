@@ -16,8 +16,7 @@ use open_infra::{bestand, bridge, geoexport, gis::site::Site, library::infra::ho
 
 use crate::import_drawing::Drawing;
 
-#[path = "support/dwg.rs"]
-mod dwg;
+use crate::dwg;
 
 const DUIKER: &str = "B-XX-KW-KUNSTWERK_DUIKER-G";
 const DUIKER_TEKST: &str = "B-XX-KW-KUNSTWERK_DUIKER-T";

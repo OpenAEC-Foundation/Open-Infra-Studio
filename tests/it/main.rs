@@ -6,6 +6,8 @@
 //! the bridge is attached to) stays its own file in `tests/`, as
 //! `gis_library_workers.rs` does: here the tests share one process.
 
+#[path = "../support/dwg.rs"]
+mod dwg;
 #[path = "../support/ifc_drawing.rs"]
 mod ifc_drawing;
 #[path = "../support/import_drawing.rs"]
