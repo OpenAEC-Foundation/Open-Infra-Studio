@@ -13,6 +13,7 @@ use ocs_plugin_api::host::codec::entities::hatch::PolylineEdge;
 use ocs_plugin_api::host::codec::entities::{
     BoundaryEdge, BoundaryPath, Hatch, HatchPattern, HatchPatternLine, HatchPatternType,
 };
+use ocs_plugin_api::host::codec::types::Transform;
 use ocs_plugin_api::host::codec::{
     entities::Polyline3D, CadDocument, Circle, Color, EntityType, Handle, LineWeight, LwPolyline,
     Vector2, Vector3,
@@ -20,7 +21,7 @@ use ocs_plugin_api::host::codec::{
 use ocs_plugin_api::host::XDataValue;
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use std::{
-    cell::LazyCell,
+    cell::{LazyCell, OnceCell},
     collections::{BTreeMap, HashMap, HashSet},
     sync::OnceLock,
 };
@@ -130,31 +131,171 @@ pub(crate) struct Part {
     pub(crate) primary: Option<Primary>,
 }
 
-/// EXPLODE leaves a copy of the complete record on every segment. A
-/// centreline fragment is ordinary geometry, never a complete placement.
-/// An edge fragment is still decoration if this drawing contains the
-/// matching primary record, even on an exploded centreline.
+/// A part copied from another drawing can share a local instance ID
+/// and part number with an entirely different catalogue item.
+fn placement_key(e: &EntityType) -> Option<(&str, &str)> {
+    Some((
+        object_data::value(e, "infra_instance")?,
+        object_data::value(e, "infra_item")?,
+    ))
+}
+
+/// MOVE, ROTATE and SCALE leave the placement record unchanged. Compare
+/// the whole route, including when EXPLODE split it into unordered lines.
+fn axis_transforms(expected: EntityType, actual: &[&EntityType], units: f64) -> Vec<Transform> {
+    use crate::hoeveelheden::shape_key;
+    let mut original = expected.explode();
+    let pieces;
+    let drawn = match actual {
+        [axis] if !matches!(axis, EntityType::Line(_)) => {
+            pieces = axis.explode();
+            pieces.iter().collect::<Vec<_>>()
+        }
+        lines => lines.to_vec(),
+    };
+    let keys: HashSet<_> = drawn.iter().filter_map(|e| shape_key(e, units)).collect();
+    let matches = |e: &EntityType| shape_key(e, units).is_some_and(|k| keys.contains(&k));
+    // Reversing the axis alone and turning the whole object through 180
+    // degrees can yield identical axes. The edges distinguish the two.
+    let mut transforms = Vec::new();
+    let complete = original.len() == drawn.len();
+    if original.iter().all(matches) || (!complete && original.iter().any(matches)) {
+        transforms.push(Transform::identity());
+    }
+    // A partial axis cannot prove a move of the original route.
+    if complete {
+        if let Some(t) = align_start(&original, &drawn).filter(|t| !t.is_identity()) {
+            for e in &mut original {
+                e.apply_transform(&t);
+            }
+            if original.iter().all(matches) {
+                transforms.push(t);
+            }
+        }
+    }
+    transforms
+}
+
+fn align_start(original: &[EntityType], drawn: &[&EntityType]) -> Option<Transform> {
+    // The start of an open route is the one vertex with no incoming
+    // segment. The order of entities in a saved DWG is not route order.
+    let point = |p: Vector3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+    let mut lines = drawn.iter().filter_map(|e| match e {
+        EntityType::Line(line) => Some(line),
+        _ => None,
+    });
+    let ends: HashSet<_> = lines.clone().map(|l| point(l.end)).collect();
+    let b = lines.find(|l| !ends.contains(&point(l.start)))?;
+    let EntityType::Line(a) = original.first()? else {
+        return None;
+    };
+    let (u, v) = (a.end - a.start, b.end - b.start);
+    let scale = v.x.hypot(v.y) / u.x.hypot(u.y);
+    if !scale.is_finite() || scale <= 0. {
+        return None;
+    }
+    let angle = v.y.atan2(v.x) - u.y.atan2(u.x);
+    Some(
+        Transform::from_translation(-a.start)
+            .then(&Transform::from_scale(scale))
+            .then(&Transform::from_rotation(Vector3::UNIT_Z, angle))
+            .then(&Transform::from_translation(b.start)),
+    )
+}
+
+/// Different routes can share the same local ID and item after a paste
+/// or after someone has exploded the original and reused its name.
+#[derive(Default)]
+struct EdgeIndex<'a> {
+    primaries: Vec<&'a EntityType>,
+    segments: OnceCell<HashSet<(usize, Vec<i64>)>>,
+}
+
+impl EdgeIndex<'_> {
+    fn build(&self, units: f64) -> HashSet<(usize, Vec<i64>)> {
+        // EXPLODE copies the full record to every axis segment. Group
+        // those fragments before rebuilding a potentially long path.
+        // Intact copies can each have their own current position.
+        let mut routes: Vec<(Primary, Vec<&EntityType>)> = Vec::new();
+        let mut split = HashMap::<_, usize>::new();
+        for &e in &self.primaries {
+            let record = data(e);
+            if matches!(e, EntityType::Line(_)) {
+                if let Some(&i) = split.get(&record) {
+                    routes[i].1.push(e);
+                    continue;
+                }
+            }
+            let Some(main) = recorded_part(e, &record).and_then(|part| part.primary) else {
+                continue;
+            };
+            if matches!(e, EntityType::Line(_)) && main.placement.path.len() > 2 {
+                split.insert(record, routes.len());
+            }
+            routes.push((main, vec![e]));
+        }
+
+        let mut segments = HashSet::new();
+        for (main, drawn) in routes {
+            let Ok(built) = geometry::build(main.item, &main.placement) else {
+                continue;
+            };
+            let mut parts = built.parts.into_iter().enumerate();
+            let Some((_, axis)) = parts.next() else {
+                continue;
+            };
+            let transforms = if matches!(axis.geometry, Primitive::Poly { closed: false, .. }) {
+                let expected = drawing_entity(axis.geometry, units, "", "");
+                axis_transforms(expected, &drawn, units)
+            } else {
+                vec![Transform::identity()]
+            };
+            for (i, part) in parts {
+                if !matches!(part.geometry, Primitive::Poly { .. }) {
+                    continue;
+                }
+                let edge = drawing_entity(part.geometry, units, "", "");
+                for t in &transforms {
+                    for mut line in edge.explode() {
+                        line.apply_transform(t);
+                        if let Some(key) = crate::hoeveelheden::shape_key(&line, units) {
+                            segments.insert((i, key));
+                        }
+                    }
+                }
+            }
+        }
+        segments
+    }
+
+    fn contains(&self, index: usize, shape: Vec<i64>, units: f64) -> bool {
+        self.segments
+            .get_or_init(|| self.build(units))
+            .contains(&(index, shape))
+    }
+}
+
+/// A centreline fragment is ordinary geometry. A secondary LINE is a
+/// drawing aid only when it matches a segment of that numbered edge.
 pub(crate) fn output_parts(
     doc: &CadDocument,
+    units: f64,
 ) -> impl Fn(&EntityType, &BTreeMap<String, String>) -> Option<Part> + '_ {
-    let placements = LazyCell::new(|| {
-        let mut ids = HashSet::new();
+    let placements = LazyCell::new(move || {
+        let mut by_key = HashMap::new();
         for e in doc.model_space_entities() {
             if object_data::value(e, "infra_primary") != Some("1") {
                 continue;
             }
-            if let (Some(id), Some(item)) = (
-                object_data::value(e, "infra_instance"),
-                object_data::value(e, "infra_item"),
-            ) {
-                if !ids.contains(&(id, item))
-                    && recorded_part(e, &data(e)).is_some_and(|p| p.primary.is_some())
-                {
-                    ids.insert((id, item));
-                }
+            if let Some(key) = placement_key(e) {
+                by_key
+                    .entry(key)
+                    .or_insert_with(EdgeIndex::default)
+                    .primaries
+                    .push(e);
             }
         }
-        ids
+        by_key
     });
     move |e, d| {
         if !matches!(e, EntityType::Line(_)) {
@@ -164,8 +305,11 @@ pub(crate) fn output_parts(
             return None;
         }
         let edge = recorded_part(e, d)?;
-        let key = (d["infra_instance"].as_str(), d["infra_item"].as_str());
-        placements.contains(&key).then_some(edge)
+        let shape = crate::hoeveelheden::shape_key(e, units)?;
+        placements
+            .get(&placement_key(e)?)?
+            .contains(edge.index, shape, units)
+            .then_some(edge)
     }
 }
 
@@ -512,7 +656,7 @@ fn connection_check(
             if object_data::value(e, "infra_primary") != Some("0") {
                 continue;
             }
-            let Some(id) = object_data::value(e, "infra_instance") else {
+            let Some(key) = placement_key(e) else {
                 continue;
             };
             let Some(part) = part(e, &data(e)) else {
@@ -520,7 +664,7 @@ fn connection_check(
             };
             // A duplicated branch has no unambiguous endpoint.
             parts
-                .entry((id, part.index))
+                .entry((key, part.index))
                 .and_modify(|slot| *slot = None)
                 .or_insert(Some(e));
         }
@@ -533,10 +677,9 @@ fn connection_check(
                 Some(main)
             } else if built.ports.iter().any(|port| port.part_index == index) {
                 secondary
-                    .get(&(p.instance.as_str(), index))
+                    .get(&((p.instance.as_str(), p.item.as_str()), index))
                     .copied()
                     .flatten()
-                    .filter(|e| object_data::value(e, "infra_item") == Some(p.item.as_str()))
             } else {
                 continue;
             };
@@ -579,7 +722,7 @@ fn check_parent(
     let actual = doc
         .model_space_entities()
         .find(|e| {
-            object_data::value(e, "infra_instance") == Some(parent.instance.as_str())
+            placement_key(e) == Some((parent.instance.as_str(), parent.item.as_str()))
                 && primary(e).is_some()
         })
         .ok_or("ontbrekend bovenliggend object")?;
@@ -719,19 +862,16 @@ pub fn update(
     if let Some(target) = solved.iter().find(|p| p.instance == instance) {
         check_parent(&doc, target, &solved, t.unit_factor)?;
     }
-    let mut affected = std::collections::HashSet::from([instance.to_string()]);
-    loop {
-        let before = affected.len();
-        for p in &solved {
-            if p.link
+    // The solver emits parents before children. Restrict each affected
+    // instance to its own catalogue item before checking for duplicates.
+    let mut affected = HashMap::new();
+    for p in &solved {
+        if p.instance == instance
+            || p.link
                 .as_ref()
-                .is_some_and(|l| affected.contains(&l.instance))
-            {
-                affected.insert(p.instance.clone());
-            }
-        }
-        if affected.len() == before {
-            break;
+                .is_some_and(|l| affected.contains_key(l.instance.as_str()))
+        {
+            affected.insert(p.instance.as_str(), p.item.as_str());
         }
     }
     // Keep the original part numbers and reject ambiguous sets. A provider
@@ -740,10 +880,10 @@ pub fn update(
         || "onderdelenaantal gewijzigd of object onvolledig; update afgebroken".to_string();
     let mut originals = BTreeMap::new();
     for e in doc.model_space_entities() {
-        let Some(id) = object_data::value(e, "infra_instance") else {
+        let Some((id, item)) = placement_key(e) else {
             continue;
         };
-        if !affected.contains(id) {
+        if affected.get(id) != Some(&item) {
             continue;
         }
         let Some(part) = part(e, &data(e)) else {
@@ -757,7 +897,7 @@ pub fn update(
 
     let mut replacements = vec![];
     for p in &solved {
-        if !affected.contains(&p.instance) {
+        if !affected.contains_key(p.instance.as_str()) {
             continue;
         }
         let item = super::find(&p.item)?;
@@ -773,9 +913,6 @@ pub fn update(
         }
         for (index, e) in es.iter_mut().enumerate() {
             let (old, _) = members.get(&index).ok_or_else(incomplete)?;
-            if object_data::value(old, "infra_item") != Some(item.id.as_str()) {
-                return Err(incomplete());
-            }
             if !unedited(old, &expected[index], t.unit_factor) {
                 return Err(format!("{} {}", p.instance, crate::lang::tr(
                     "is in de tekening gewijzigd. Automatisch bijwerken is gestopt om uw wijzigingen te bewaren.",
@@ -795,6 +932,6 @@ pub fn update(
     }
     let _ = request(PluginRequest::BumpGeometry);
     Ok(
-        serde_json::json!({"updated":instance,"instances":affected.len(),"objects":solved.into_iter().filter(|p|affected.contains(&p.instance)).collect::<Vec<_>>()}),
+        serde_json::json!({"updated":instance,"instances":affected.len(),"objects":solved.iter().filter(|p|affected.contains_key(p.instance.as_str())).collect::<Vec<_>>()}),
     )
 }

@@ -176,6 +176,20 @@ fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer()
     let numbered = landmeten::parse("104,155000,463000,1.25,BM\n105,155003,463004,,\n", landmeten::Format::Auto).unwrap();
     let p = &numbered.points[1];
     assert_eq!((p.name.as_str(), p.e, p.n, p.z), ("105", 155003., 463004., None));
+    // The surveyor's column labels settle both the number and the order,
+    // even when all observations have a blank elevation and description.
+    for file in [
+        "puntnr,X,Y,Z,code\n104,155000,463000,,\n",
+        "\u{feff}# survey\nPoint Number;Northing;Easting;Elevation;Description\n104;463000;155000;;\n",
+        "P,N,E,Z,D\n104,463000,155000,,\n",
+    ] {
+        let auto = landmeten::parse(file, landmeten::Format::Auto).unwrap();
+        assert_eq!(landmeten::write(&auto.points, landmeten::Format::Penzd).trim(), "104,155000.000,463000.000,,");
+    }
+    let auto = landmeten::parse("X,Y,Z,code\n507000,100000,1.25,12\n", landmeten::Format::Auto).unwrap();
+    assert_eq!(landmeten::write(&auto.points, landmeten::Format::Enzd).trim(), "507000.000,100000.000,1.250,12");
+    let chosen = landmeten::parse("P,N,E,Z,D\n104,155000,463000,,\n", landmeten::Format::Penzd).unwrap();
+    assert_eq!((chosen.points[0].e, chosen.points[0].n), (155000., 463000.));
     let cuts = doorsnede::cuttables_in(&doc, ctx.f);
     assert_eq!(cuts.len(), 3);
     assert!(cuts.iter().any(|p| p.label == "A" && p.kind == doorsnede::Kind::Survey(0.0)));

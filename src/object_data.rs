@@ -50,7 +50,7 @@ pub(crate) struct PointRecord<'a> {
     number: Option<&'a str>,
     code: Option<&'a str>,
     z: Option<&'a str>,
-    stamped: bool,
+    has_xy: bool,
     survey: bool,
 }
 
@@ -70,15 +70,13 @@ impl<'a> PointRecord<'a> {
             }
         }
         let legacy = layer.contains("-OG-HOOGTEPUNT-") || (layer.contains("-MEETPUNT-") && number.is_some());
-        // PENZD also accepts an empty number. In that case the survey
-        // layer and the recorded coordinate pair identify the observation.
-        let stamped = (number.is_some() || legacy) && x.and_then(finite).is_some() && y.and_then(finite).is_some();
+        let has_xy = x.and_then(finite).is_some() && y.and_then(finite).is_some();
         Self {
             number,
             code,
             z,
-            stamped,
-            survey: stamped || legacy,
+            has_xy,
+            survey: legacy || (number.is_some() && has_xy),
         }
     }
 
@@ -89,8 +87,12 @@ impl<'a> PointRecord<'a> {
         match (self.survey, self.z) {
             _ if !current.is_finite() => None,
             (true, Some(s)) if finite(s).is_none() => None,
-            (true, Some(s)) if !self.stamped && current == 0.0 => finite(s).map(Height::Metres),
-            (true, None) if (self.stamped || self.number.is_some()) && current == 0.0 => None,
+            // Only a numbered observation with a coordinate pair proves
+            // that a drawing zero supersedes an older recorded height.
+            (true, Some(s)) if current == 0.0 && (self.number.is_none() || !self.has_xy) => finite(s).map(Height::Metres),
+            // An unnumbered PENZD observation still carries X/Y. A bare
+            // CAD point on the same legacy layer has neither attribute.
+            (true, None) if current == 0.0 && (self.number.is_some() || self.has_xy) => None,
             _ => Some(Height::Drawing(current)),
         }
     }

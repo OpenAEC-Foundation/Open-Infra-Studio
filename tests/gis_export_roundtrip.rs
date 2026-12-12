@@ -18,6 +18,9 @@ use open_infra::{bestand, bridge, geoexport, gis::site::Site, library::infra::ho
 mod import_drawing;
 use import_drawing::Drawing;
 
+#[path = "support/dwg.rs"]
+mod dwg;
+
 const DUIKER: &str = "B-XX-KW-KUNSTWERK_DUIKER-G";
 const DUIKER_TEKST: &str = "B-XX-KW-KUNSTWERK_DUIKER-T";
 const ASFALT: &str = "N-WE-VH-GESLOTENVERHARDING_ASFALT-A";
@@ -364,6 +367,46 @@ fn geojson_survey_heights_distinguish_zero_and_unknown() {
 #[test]
 fn geopackage_survey_heights_distinguish_zero_and_unknown() {
     survey_heights("gpkg");
+}
+
+#[test]
+fn legacy_survey_heights_survive_dwg_except_when_replaced_by_an_explicit_gis_zero() {
+    // Older drawings could keep a point's only elevation in the record.
+    let mut doc = CadDocument::new();
+    let a = EntityType::Point(Point::from_coords(115.0, -330.0, 0.0));
+    let b = EntityType::Point(Point::from_coords(116.0, -330.0, 0.0));
+    doc.add_entity(on(a, "B-XX-OG-HOOGTEPUNT-S", &[("x", "105000"), ("y", "425000"), ("z", "1.25")])).unwrap();
+    doc.add_entity(on(b, "N-XX-MEETPUNT-S", &[("puntnummer", "12"), ("z", "0.0004")])).unwrap();
+
+    let path = export(&dwg::reopen(doc), "geojson");
+    let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let height = json["openaec:project_z_property"].as_str().unwrap().to_string();
+    let read = |file: &serde_json::Value| {
+        let features = file["features"].as_array().unwrap();
+        let z = |id: Option<&str>| {
+            let f = features.iter().find(|f| f["properties"]["puntnummer"].as_str() == id).unwrap();
+            f["properties"][&height].as_f64()
+        };
+        (z(None), z(Some("12")))
+    };
+    let before = read(&json);
+    for f in json["features"].as_array_mut().unwrap() {
+        if f["properties"]["puntnummer"] == "12" {
+            f["properties"][&height] = 0.0.into();
+        }
+    }
+    std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+    let drawing = Arc::new(Drawing::default());
+    import(&path, &drawing, 195_620);
+    std::fs::remove_file(path).unwrap();
+    let mut doc = CadDocument::new();
+    for e in drawing.entities.lock().unwrap().drain(..) {
+        doc.add_entity(e).unwrap();
+    }
+    let path = export(&dwg::reopen(doc), "geojson");
+    let after = read(&serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap());
+    std::fs::remove_file(path).unwrap();
+    assert_eq!((before, after), ((Some(1.25), Some(0.0004)), (Some(1.25), Some(0.0))));
 }
 
 /// An export from before the marker and the `cad_extra`, `teksthoogte` and

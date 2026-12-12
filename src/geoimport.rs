@@ -193,7 +193,13 @@ fn restore_survey_height(f: &mut GeoFeature, optional_z: bool) {
         None if recorded.is_some() => {
             f.props.remove("z");
         }
-        Some(z) if recorded.map_or(optional_z || z != 0.0, |h| (h - z).abs() > 0.0005) => {
+        // A legacy point at display zero can take its entire elevation
+        // from this attribute. A previous 0.0004 m would override a new
+        // zero on reopen even though both round to the same millimetre.
+        Some(0.0) if optional_z && recorded != Some(0.0) => {
+            f.props.insert("z".into(), "0.000".into());
+        }
+        Some(z) if recorded.map_or(z != 0.0, |h| (h - z).abs() > 0.0005) => {
             f.props.insert("z".into(), format!("{z:.3}"));
         }
         _ => {}

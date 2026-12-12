@@ -136,23 +136,96 @@ def check(root, layer, status):
     print(layer, "passed")
 
 
+def check_pipes(command, path, name, count, length):
+    report = path.with_name(path.stem + "_hoeveelheden.csv")
+    report.unlink(missing_ok=True)
+    command("GIS_QUANTITIES_CSV", name + "_quantities")
+    with report.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream, delimiter=";"))
+    assert sum(int(row["Aantal"]) for row in rows) == count, rows
+    assert sum(float(row["Lengte (m)"].replace(",", ".")) for row in rows) == length, rows
+    out = path.with_name(name + ".ifc")
+    command(f"GIS_IFC BESTAND={out}", name + "_export")
+    assert out.read_text(encoding="utf-8").count("=IFCPIPESEGMENT(") == count
+
+
 def exploded_edges(root):
+    path = root / "pipe.dwg"
     with drawing(root) as (send, command):
         pipe = command("GIS_INFRA_PLACE ITEM=persleiding-pe75 INSTANCE=main AT=0,0,9 "
                        "LENGTH=10 SLOPE=0 CONFIRM=true", "place")
-        send("save", path=str(root / "pipe.dwg"))
+        send("save", path=str(path))
         send("select", handles=pipe["handles"][1:])
         send("run", cmd="EXPLODE")
         assert sorted(e["type"] for e in send("query")["entities"]) == ["Line", "Line", "Polyline"]
-        command("GIS_QUANTITIES_CSV", "quantities")
-        with (root / "pipe_hoeveelheden.csv").open(encoding="utf-8-sig", newline="") as stream:
-            row, = csv.DictReader(stream, delimiter=";")
-        assert row["Aantal"] == "1" and float(row["Lengte (m)"].replace(",", ".")) == 10, row
-        path = root / "pipe.ifc"
-        command(f"GIS_IFC BESTAND={path}", "export")
-        assert path.read_text(encoding="utf-8").count("=IFCPIPESEGMENT(") == 1
+        check_pipes(command, path, "before", 1, 10)
         # A fragment can identify a drawing aid without being replaceable.
         command("GIS_INFRA_UPDATE INSTANCE=main LENGTH=12", "protect", success=False)
+        # A half turn exchanges the side lines while the axis remains
+        # on exactly the same two coordinates.
+        send("select", handles=[e["handle"] for e in send("query")["entities"]])
+        send("run", cmd="ROTATE 5,0 180 ")
+        check_pipes(command, path, "reversed", 1, 10)
+        send("run", cmd="U")
+        # The edges follow the drawn route even when its parameters no
+        # longer describe the position, direction or length of the pipe.
+        for operation in ["MOVE 0,0 30,30 ", "ROTATE 30,30 60 ", "SCALE 30,30 2"]:
+            send("select", handles=[e["handle"] for e in send("query")["entities"]])
+            send("run", cmd=operation)
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        check_pipes(command, path, "after", 1, 20)
+
+
+def reused_instance(root):
+    path = root / "trunk.dwg"
+
+    place = "GIS_INFRA_PLACE ITEM=persleiding-pe75 INSTANCE=main LENGTH=10 SLOPE=0 CONFIRM=true"
+    with drawing(root) as (send, command):
+        main, edge, other = command(place + " AT=0,0,9", "place")["handles"]
+        send("select", handles=[edge])
+        send("run", cmd="EXPLODE")
+        send("select", handles=[main, other])
+        send("run", cmd="ERASE")
+        line, = send("query")["entities"]
+        send("select", handles=[line["handle"]])
+        send("run", cmd="MOVE 0,0 30,30 ")
+        send("save", path=str(path))
+        check_pipes(command, path, "before", 1, 10)
+        command(place + " AT=20,5,9", "replacement")
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        check_pipes(command, path, "after", 2, 20)
+
+
+def different_item_same_id(root):
+    # Transfer just one edge, including its record, into a copy of the
+    # catalogue. There the same instance and part number identify a tee.
+    path = root / "catalogue.dwg"
+    shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/catalogus.dwg", path)
+    with drawing(root) as (send, command):
+        pipe = command("GIS_INFRA_PLACE ITEM=persleiding-pe75 INSTANCE=catalogue-31 "
+                       "AT=40,40,0 LENGTH=10 SLOPE=0 CONFIRM=true", "place")
+        handle = pipe["handles"][1]
+        data = fields(send, handle, "OPENINFRA")
+        edge = next(e for e in send("query")["entities"] if e["handle"] == handle)
+    with drawing(root, path) as (send, command):
+        doc = send("query")
+        old = {e["handle"] for e in doc["entities"]}
+        send("run", cmd="-LAYER M " + edge["layer"] + " ")
+        send("run", cmd="PLINE " + " ".join(f"{x},{y}" for x, y in edge["vertices"]) + " ")
+        copied, = [e for e in send("query")["entities"] if e["handle"] not in old]
+        send("xdata_set", protocol=1, document_id=doc["document_id"], request_id="transfer",
+             handles=[copied["handle"]], app="OPENINFRA", data=[{"code": 1000, "value": v} for v in data])
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        tee, = command("GIS_INFRA_INSPECT INSTANCE=catalogue-31", "inspect")["objects"]
+        assert tee["item"] == "t-stuk-pe75" and {p["id"] for p in tee["ports"]} == {"in", "out", "branch"}, tee
+        command("GIS_INFRA_UPDATE INSTANCE=catalogue-31 LENGTH=0.6", "edit")
+        command("GIS_INFRA_PLACE ITEM=afsluiter-pe75 INSTANCE=joined CONNECT=catalogue-31 PORT=branch OWN=in CONFIRM=true", "join")
+        assert fields(send, copied["handle"], "OPENINFRA") == data
+        actual = next(e for e in send("query")["entities"] if e["handle"] == copied["handle"])
+        assert actual["vertices"] == edge["vertices"] and actual["layer"] == edge["layer"]
 
 
 def moved_branch(root):
@@ -226,7 +299,7 @@ if __name__ == "__main__":
     for destination, expected in [("RESEAUX", "N"), ("V-XX-RI-PERSLEIDING-G", "V")]:
         with tempfile.TemporaryDirectory() as work:
             check(Path(work), destination, expected)
-    for scenario in (exploded_edges, moved_branch, moved_hatch, separate_networks):
+    for scenario in (exploded_edges, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks):
         with tempfile.TemporaryDirectory() as work:
             scenario(Path(work))
             print(scenario.__name__, "passed")

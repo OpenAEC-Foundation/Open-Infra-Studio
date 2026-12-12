@@ -394,6 +394,15 @@ fn exploded_pipe_is_measured_as_two_lines_without_repeating_the_placement() {
     for factor in [1., 1000.] {
         let (_, parts) = infra::host::entities(pipe, &placement, factor).unwrap();
         let mut doc = CadDocument::new();
+        let mut moved = CadDocument::new();
+        let mut other_route = CadDocument::new();
+        let replacement = Placement {
+            at: [20., 5., 0.],
+            ..placement.clone()
+        };
+        for part in infra::host::entities(pipe, &replacement, factor).unwrap().1 {
+            other_route.add_entity(part).unwrap();
+        }
         // The edges come first. A selection of loose lines without any
         // matching placement must still be measured as ordinary CAD work.
         for part in parts.iter().rev() {
@@ -402,11 +411,20 @@ fn exploded_pipe_is_measured_as_two_lines_without_repeating_the_placement() {
                 assert_eq!(hoeveelheden::compute(&doc, factor, None).entities, 4);
             }
             // Open CAD Studio EXPLODE copies the polyline's XDATA onto every segment.
-            for mut piece in part.explode() {
+            for mut piece in part.explode().into_iter().rev() {
                 assert!(matches!(piece, EntityType::Line(_)));
                 piece.common_mut().layer = "RESEAUX".into();
                 piece.common_mut().extended_data = part.common().extended_data.clone();
-                doc.add_entity(piece).unwrap();
+                if !axis {
+                    other_route.add_entity(piece.clone()).unwrap();
+                }
+                doc.add_entity(piece.clone()).unwrap();
+                piece.translate(ocs_plugin_api::host::codec::Vector3::new(
+                    30. * factor,
+                    30. * factor,
+                    0.,
+                ));
+                moved.add_entity(piece).unwrap();
             }
         }
         let q = hoeveelheden::compute(&doc, factor, None);
@@ -414,6 +432,18 @@ fn exploded_pipe_is_measured_as_two_lines_without_repeating_the_placement() {
         assert_eq!(q.rows.iter().map(|r| r.length).sum::<f64>(), 10.);
         assert!(hoeveelheden::per_object(&q).is_empty());
         assert!(infra::host::scene(&doc).unwrap().is_empty());
+        // Both centreline segments moved along with all four edges.
+        // Their order in model space is the reverse of the route order.
+        let q = hoeveelheden::compute(&moved, factor, None);
+        assert_eq!(q.entities, 2);
+        assert_eq!(q.rows.iter().map(|r| r.length).sum::<f64>(), 10.);
+        // A pipe with the same local ID on another route cannot absorb the
+        // four independent segments. The two offsets together span 20 m.
+        let q = hoeveelheden::compute(&other_route, factor, None);
+        assert_eq!(q.entities, 5);
+        let loose = q.rows.iter().find(|r| r.layer == "RESEAUX").unwrap();
+        assert_eq!(loose.count, 4);
+        assert!((loose.length - 20.).abs() < 1e-8);
     }
 }
 

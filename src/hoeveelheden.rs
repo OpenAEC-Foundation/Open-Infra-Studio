@@ -105,7 +105,10 @@ impl Quantities {
 /// copy drawn the other way round or (closed) from another vertex, with a tag
 /// per kind. `None` for elements that are not compared (texts, hatches, …).
 pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
-    let mm = |v: f64| (v / f * 1000.0).round() as i64;
+    // A rotated Ø75 edge can land at 30.037499999999994 m in CAD and
+    // 30.0375 m when regenerated. Remove floating-point noise at 10 nm
+    // before comparing both values on the same millimetre grid.
+    let mm = |v: f64| ((v / f * 1e8).round() / 1e5).round() as i64;
     let b = |v: f64| (v * 1e4).round() as i64;
     // Points as [x, y, z, bulge-to-next], then canonical for direction and start.
     let poly = |tag: i64, pts: Vec<[i64; 4]>, closed: bool| -> Vec<i64> {
@@ -370,7 +373,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     // counts too: a copy carries the same, while two cables of a KLIC delivery
     // in one trench share the route but not their identifiers.
     let mut seen: std::collections::HashMap<(String, Vec<i64>, u64), Handle> = std::collections::HashMap::new();
-    let library_part = host::output_parts(doc);
+    let library_part = host::output_parts(doc, f);
     for e in doc.model_space_entities() {
         if matches!(e, EntityType::Viewport(_) | EntityType::AttributeDefinition(_) | EntityType::RasterImage(_)) {
             continue;

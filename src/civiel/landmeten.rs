@@ -73,6 +73,24 @@ impl Format {
     fn north_first(self) -> bool {
         matches!(self, Format::Pnezd | Format::Nezd)
     }
+
+    /// The position of the coordinate pair also tells us whether column
+    /// one holds a point number, regardless of the name of that column.
+    fn from_header(line: &str) -> Option<Self> {
+        let names = fields(line);
+        let axis = |i: usize| match names.get(i).map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("x" | "e" | "east" | "easting" | "oost") => 'x',
+            Some("y" | "n" | "north" | "northing" | "noord") => 'y',
+            _ => '-',
+        };
+        match (axis(0), axis(1), axis(2)) {
+            ('x', 'y', _) => Some(Self::Enzd),
+            ('y', 'x', _) => Some(Self::Nezd),
+            (_, 'x', 'y') => Some(Self::Penzd),
+            (_, 'y', 'x') => Some(Self::Pnezd),
+            _ => None,
+        }
+    }
 }
 
 /// A number, with a decimal point or comma.
@@ -122,13 +140,16 @@ pub struct Parsed {
     pub skipped: usize,
 }
 
-/// Points from a point file. With `Format::Auto` the order of the two
-/// coordinates follows the numbers: northings are larger than eastings in
-/// RD, UTM and Lambert-93.
+/// A selected layout takes precedence over a header. With neither, infer
+/// the order from the numbers (northings usually exceed eastings in RD).
 pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
     let mut rows = Vec::new();
     let mut skipped = 0;
-    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"));
+    let lines = text.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"));
+    let format = match format {
+        Format::Auto => lines.clone().next().and_then(Format::from_header).unwrap_or(Format::Auto),
+        selected => selected,
+    };
     // Only scan for evidence of a number column on ambiguous rows. A
     // non-numeric point name or four leading numbers establish PENZD/PNEZD.
     let numbered = std::cell::LazyCell::new(|| {

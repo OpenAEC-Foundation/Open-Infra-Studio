@@ -1082,7 +1082,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let mut by_key: HashMap<String, usize> = HashMap::new();
         let mut axes: Vec<(&EntityType, Data)> = Vec::new();
         let mut skip = |r: &str| *report.skipped.entry(r.to_string()).or_insert(0) += 1;
-        let library_part = host::output_parts(doc);
+        let library_part = host::output_parts(doc, fr.f);
         for e in doc.model_space_entities() {
             let h = e.common().handle;
             if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) {

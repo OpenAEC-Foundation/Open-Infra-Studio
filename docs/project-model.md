@@ -57,21 +57,28 @@ The existing `OPENINFRA` record mixes supplier fields and application data.
 Opening a drawing leaves it intact. The compatibility rules below apply to
 the tested workflows. They are deliberately narrower than the project model.
 
-**Survey observations.** [The point reader](../src/object_data.rs) recognises
+**Survey observations.** Point file import uses the selected layout first.
+In automatic mode the positions of recognised easting and northing headers
+determine both the coordinate order and the presence of a point number.
+Only files without a recognised header need a guess from the data rows.
+
+[The point reader](../src/object_data.rs) recognises
 a CAD point carrying a point number and numeric X and Y, or a supported
 legacy survey layer. An insert with the same number is a symbol. Use current
 geometry at drawing precision. An XY observation drawn at zero with no
 recorded height has unknown elevation. With a blank point number, the
 survey layer and the recorded X and Y identify the observation. A bare
 CAD point on that layer retains its geometric zero. A measured zero is valid.
-An older survey point whose only height is recorded in metres retains that value.
+An older survey point whose only height is recorded in metres retains that value,
+including an unnumbered point with recorded X and Y.
 Explicitly selected ordinary CAD points keep their coordinates.
 
 Terrain, survey labels, sections, point files and LandXML share this
 interpretation. GeoJSON, GeoPackage and IFC can carry an XY observation
 without giving it a measured Z. New GeoJSON and GeoPackage drawing exports
 set the optional `punt_z_optioneel` flag in their v1 metadata. A user can
-then supply a measured zero or clear a height in a GIS editor. Older v1
+then supply a measured zero or clear a height in a GIS editor. An explicit
+zero supersedes even a recorded height below half a millimetre. Older v1
 files still use the observation record to identify placeholder zeroes.
 Native CAD tools still see the display coordinate. A legacy record
 identical to a genuine survey record is
@@ -84,8 +91,14 @@ valid placement, unit and quantity. Quantities use the current geometry
 for measurable lengths and areas. The editor, quantities and IFC share
 this interpretation. Rendered edges of a pipe remain drawing geometry
 and produce no additional pipe products in IFC. After EXPLODE, a line
-from an edge retains that role when the drawing still contains a matching
-primary record. Fragments cannot be edited as complete placements. Isolated
+from an edge retains that role when its endpoints match a segment of that
+numbered edge reconstructed from a primary record with the same instance
+and item. A move, rotation or uniform scaling must account for the whole
+axis, even if its segments occur out of order. An incomplete axis can
+only establish the original location. Reusing an ID on another route
+leaves loose lines measurable. With the same identifiers and coincident
+geometry, a drawing alone cannot establish where a fragment came from.
+Fragments cannot be edited as complete placements. Isolated
 supplier fields such as `infra_primary` cannot turn an ordinary line into
 a library placement.
 
@@ -101,12 +114,16 @@ After a CAD edit the inspector reports the measured size. If the primary
 shape has changed it keeps the original parameters visible with a warning
 and withholds the old connectors and boundary. Connecting to a stale
 position is blocked. When only a tee's branch changes, its through ports
-remain usable. Regeneration checks the hatch plane as well as its boundary.
+remain usable. Inspection, connection and regeneration match parts by
+instance, catalogue item and part number. Regeneration checks the hatch
+plane as well as its boundary.
 Placement and update validate connections within the affected network,
 so a conflicting link elsewhere leaves independent work available.
-The comparison uses the drawing's duplicate detection
-rules for curves, including millimetre rounding and direction independence.
-It cannot establish the history of edits below that precision.
+Curve comparisons use the same millimetre grid as duplicate detection.
+They discard floating-point noise before rounding so that an edge exactly
+halfway between grid lines rounds the same way after a rotation. Reversing
+the direction of a segment preserves its shape. These comparisons cannot
+establish the history of edits below that precision.
 
 Axes, existing terrain meshes, sheets, source-specific updates and several
 other workflows still depend on local naming conventions. New project data
@@ -164,9 +181,11 @@ cargo test --locked -p open-infra --test landxml_import --test gis_export_roundt
 The tests write and read actual files and check calculations. The separate
 [host scenario](../tests/e2e/infra_objects.py) uses a temporary profile,
 two layer conventions, a DWG revision, undo, redo and process restarts.
-It checks the quantity report and IFC after exploding pipe edges, the
-connectors of a partially moved tee, a vertically moved hatch and two
-independent networks in a copy of the shipped connection example.
+It checks the quantity report and IFC after exploding and moving pipe
+edges and reusing a placement ID. It also checks the connectors of a
+partially moved tee, an unrelated pipe edge copied into the shipped
+catalogue, a vertically moved hatch and two independent networks in a
+copy of the shipped connection example.
 On Linux, point `OCS_BIN` at the matching Open CAD Studio executable and
 `OCS_BUNDLED_PLUGINS_DIR` at a directory containing the unpacked GIS
 plugin folder. Run it from the repository root.
