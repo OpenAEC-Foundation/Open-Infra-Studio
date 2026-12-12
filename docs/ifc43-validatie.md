@@ -13,8 +13,8 @@ De tests gebruiken deze productieschrijver. De DWG-voorbeelden worden opnieuw in
 | Export | Bron en onderzochte grens |
 |---|---|
 | `voorbeeld.ifc` | Bestaande synthetische gemengde tekening: TIN, fototerrein, gebouw, kabels, leidingen, bodemlagen, ontgraving, weg, markering, tekst en een as met verticaal ontwerpprofiel. Georeferentie EPSG:28992. |
-| `catalogus.ifc` | De opgeslagen DWG van alle 94 bibliotheekonderdelen. De export bevat meerdere CAD-elementen per onderdeel. |
-| `aansluitvoorbeeld.ifc` | De opgeslagen DWG met de leidingaansluiting en verharding met opsluitband. |
+| `catalogus.ifc` | Alle 94 onderdelen uit de bijgeleverde catalogus moeten precies één keer als hoofdobject terugkomen. De overige geëxporteerde lijnen en symbolen van zo’n onderdeel zijn annotaties. |
+| `aansluitvoorbeeld.ifc` | Twee leidingen, een afsluiter, een verloopstuk, een verhardingsvlak en een opsluitband. De controle vergelijkt de IFC-klasse van elk van deze zes objecten met zijn plaats in de tekening. |
 | `dordrecht-nlcs.ifc` | De opgeslagen voorbeeldtekening rond de Grote Kerk, inclusief de eigen projectlocatie in EPSG:28992. |
 | `assen.ifc` | Links- en rechtsdraaiende horizontale assen, met beginstation 125 m. |
 | `losse-objecten.ifc` | Een markering zonder onderliggende verharding en een ontgraving zonder terrein; de bestaande terugvalclassificaties moeten geldig blijven. |
@@ -23,6 +23,8 @@ De tests gebruiken deze productieschrijver. De DWG-voorbeelden worden opnieuw in
 | `lege-selectie.ifc` | Een lege expliciete selectie uit een niet-lege tekening. |
 
 De unit-test in `src/ifc/mod.rs` schrijft het gemengde model. `tests/ifc_examples.rs` schrijft de andere acht. `tests/data/ifc43-cases.json` legt de verwachte klassen, minimumaantallen producten, georeferentie en de millimeterconversie vast. Daardoor is ook een schema-geldige maar onverwacht lege export een fout.
+
+Bij beide bibliotheekvoorbeelden vergelijkt de controle de hoofdobjecten ook met de JSON-lijst naast de oorspronkelijke DWG. Zo valt het op als een afsluiter ontbreekt en een ander onderdeel dubbel wordt geteld. De getekende randen van een leiding blijven in de IFC zichtbaar als annotaties. Alleen de hartlijn levert een `IfcPipeSegment` op.
 
 ## Controles en bewijs in CI
 

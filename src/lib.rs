@@ -36,6 +36,7 @@ mod settings;
 pub mod bgt_mutatie;
 pub mod planning_commands;
 pub mod nlcs;
+mod object_data;
 pub mod nlcs_check;
 pub mod output;
 pub mod profielkader;
@@ -684,7 +685,10 @@ fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
             let t = bridge::target().ok_or("geen tekening actief")?;
             let (mut doc, partial) = bridge::snapshot_with_partial()?;
             if partial {
-                return Err(lang::tr("de tekening is te groot om in zijn geheel te lezen; start Open CAD Studio met OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456", "the drawing is too large to read whole; start Open CAD Studio with OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456").into());
+                return Err(lang::tr(
+                    "De tekening is te groot voor een volledige kopie met GEODATA. Er is geen kopie gemaakt.",
+                    "The drawing is too large for a complete copy with GEODATA. No copy was written.",
+                ).into());
             }
             gis::geodata::set_geodata(&mut doc, &site, t.unit_factor)?;
             let path = if arg.is_empty() { bridge::beside_drawing("geodata.dwg") } else { std::path::PathBuf::from(&arg) };

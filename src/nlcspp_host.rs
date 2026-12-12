@@ -311,6 +311,9 @@ pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str)
             o.set("Bedrijfstoestand", layer::parse(&lay).and_then(|l| l.toestand).unwrap_or_else(|| "IN BEDRIJF".into()));
         }
         o.geom = Some(match (&f.geom, def.geometrie.as_deref()) {
+            // The NLCS++ writer only accepts 3D GML. Keep the existing CAD
+            // display plane here for a tagged point without a measurement.
+            (crate::geoexport::Geom::Point2D([x, y]), _) => Geom::Point(to_rd(&[*x, *y, 0.0])),
             (crate::geoexport::Geom::Point(p), _) => Geom::Point(to_rd(p)),
             (crate::geoexport::Geom::Line(v), Some("point")) => Geom::Point(to_rd(&v[0])),
             (crate::geoexport::Geom::Line(v), _) => Geom::Line(v.iter().map(to_rd).collect()),

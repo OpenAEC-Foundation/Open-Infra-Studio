@@ -1309,8 +1309,8 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
         return Err(ground.error().unwrap_or_else(|| format!("geen hoogtes langs de as ({})", ground.label())));
     }
     // What the sections cut in plan: BGT surfaces and KLIC cables and pipes.
-    let mut things = super::doorsnede::cuttables(&doc);
-    things.extend(super::doorsnede::cuttables(&around));
+    let mut things = super::doorsnede::cuttables_in(&doc, f);
+    things.extend(super::doorsnede::cuttables_in(&around, f));
     let (outlines, texts, (surfaces, crossings, measured)) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
     SECTION_OUTLINES.with(|o| *o.borrow_mut() = outlines);
     SECTION_TEXTS.with(|o| *o.borrow_mut() = texts);

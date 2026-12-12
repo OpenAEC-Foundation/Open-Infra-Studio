@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+  <Units><Imperial linearUnit="foot"/></Units>
+  <CgPoints>
+    <CgPoint name="A">0 0 0</CgPoint>
+    <CgPoint name="B">0 10 1</CgPoint>
+    <CgPoint name="C">10 0 2</CgPoint>
+    <CgPoint name="D">2 2</CgPoint>
+  </CgPoints>
+</LandXML>

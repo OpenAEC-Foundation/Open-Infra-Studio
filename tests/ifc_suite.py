@@ -6,9 +6,11 @@ import importlib.metadata
 import json
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import ifcopenshell
+from ifcopenshell.util.element import get_pset
 import xmlschema
 from ifctester import ids
 
@@ -35,6 +37,38 @@ def check_ids(model, contract):
     return [s.name for s in contract.specifications if not s.status]
 
 
+def check_library(model, expected):
+    # Check the shipped drawing against its companion file. Equal totals
+    # alone cannot detect one missing object offset by a duplicate.
+    source = DATA.parents[1] / "examples/infra-bibliotheek" / expected["bibliotheek"]
+    items = json.loads(source.read_text(encoding="utf-8"))
+    wanted = Counter(row.get("item") or row["id"] for row in items)
+    found = Counter()
+    instances = {}
+    errors = []
+    for product in model.by_type("IfcProduct"):
+        data = get_pset(product, "OpenInfra_ObjectData", should_inherit=False)
+        if not data or "infra_item" not in data:
+            continue
+        instance = data["infra_instance"]
+        if data["infra_primary"] == 1:
+            if instance in instances:
+                errors.append(f"{instance}: dubbel hoofdobject")
+            instances[instance] = (data["infra_item"], product.is_a())
+            found[data["infra_item"]] += 1
+        elif not product.is_a("IfcAnnotation"):
+            errors.append(f"{instance}: tekenhulplijn geëxporteerd als {product.is_a()}")
+    if wanted != found:
+        errors.append(f"Bibliotheek: ontbreekt {dict(wanted - found)}, extra {dict(found - wanted)}")
+    for row in items:
+        if "instance" in row:
+            name = row["instance"]
+            placement = (row["item"], expected["instanties"][name])
+            if instances.get(name) != placement:
+                errors.append(f"{name}: verwacht {placement}, gevonden {instances.get(name)}")
+    return errors
+
+
 def check_case(path, expected, contract):
     result = {"bestand": path.name, "fouten": []}
     if not path.is_file():
@@ -54,6 +88,8 @@ def check_case(path, expected, contract):
     result["producten"] = len(model.by_type("IfcProduct"))
     result["ids_fouten"] = check_ids(model, contract)
     result["fouten"].extend(f"IDS: {name}" for name in result["ids_fouten"])
+    if "bibliotheek" in expected:
+        result["fouten"].extend(check_library(model, expected))
     for entity, count in expected["klassen"].items():
         actual = len(model.by_type(entity))
         if actual != count:

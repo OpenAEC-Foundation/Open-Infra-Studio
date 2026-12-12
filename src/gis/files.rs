@@ -326,8 +326,8 @@ impl Wkb<'_> {
     }
 
     /// One geometry into `out`. ISO (1001, 2001, 3001) and EWKB-style flag
-    /// dimensions are both read; Z is kept (0 without it), M is skipped.
-    fn geometry(&mut self, out: &mut Shapes) -> Result<Option<u32>, GpkgGeometryError> {
+    /// dimensions are both read. Keep missing point Z distinct from zero.
+    fn geometry(&mut self, out: &mut MeasuredShapes) -> Result<Option<u32>, GpkgGeometryError> {
         use GpkgGeometryError::{Corrupt, Unsupported};
         // WKB stores children immediately after each collection header. A
         // count of pending geometries consumes that preorder stream without
@@ -345,23 +345,23 @@ impl Wkb<'_> {
                 r if r >= 1000 => (r - 1000, 3, true),
                 r => (r, 2, false),
             };
-            let point = |w: &mut Self| -> Option<P3> {
+            let point = |w: &mut Self| {
                 let x = w.f64(le)?;
                 let y = w.f64(le)?;
-                let z = if has_z { w.f64(le)? } else { 0.0 };
+                let z = if has_z { Some(w.f64(le)?).filter(|z| z.is_finite()) } else { None };
                 for _ in 2 + has_z as usize..dims { w.f64(le)?; }
-                Some([x, y, if z.is_finite() { z } else { 0.0 }])
+                Some(([x, y], z))
             };
             let line = |w: &mut Self| -> Option<Vec<P3>> {
                 let n = w.u32(le)? as usize;
                 if n.checked_mul(dims * 8)? > w.b.len().saturating_sub(w.i) { return None; }
-                let points: Vec<P3> = (0..n).map(|_| point(w)).collect::<Option<_>>()?;
+                let points: Vec<P3> = (0..n).map(|_| point(w).map(position)).collect::<Option<_>>()?;
                 points.iter().all(|p| p[0].is_finite() && p[1].is_finite()).then_some(points)
             };
             match base {
                 1 => {
-                    let p = point(self).ok_or(Corrupt)?;
-                    if p[0].is_finite() && p[1].is_finite() { out.points.push(p); }
+                    let (p, z) = point(self).ok_or(Corrupt)?;
+                    if p[0].is_finite() && p[1].is_finite() { out.points.push((p, z)); }
                     else if !(p[0].is_nan() && p[1].is_nan()) { return Err(Corrupt); }
                 }
                 2 => out.lines.push(line(self).ok_or(Corrupt)?),
@@ -392,10 +392,16 @@ impl Wkb<'_> {
 /// The parts of one geometry with their heights (0 where the file has none):
 /// points, line strings and polygons (outer ring first, then islands).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Shapes {
-    pub points: Vec<P3>,
+pub struct Shapes<P = P3> {
+    pub points: Vec<P>,
     pub lines: Vec<Vec<P3>>,
     pub polygons: Vec<Vec<Vec<P3>>>,
+}
+
+pub(crate) type MeasuredShapes = Shapes<([f64; 2], Option<f64>)>;
+
+fn position(([x, y], z): ([f64; 2], Option<f64>)) -> P3 {
+    [x, y, z.unwrap_or(0.0)]
 }
 
 /// A GeoPackage geometry blob: the `GP` header (with an optional envelope),
@@ -407,7 +413,7 @@ pub fn gpkg_geometry(blob: &[u8], f: &mut Feature) -> bool {
 fn gpkg_geometry_result(blob: &[u8], f: &mut Feature) -> Result<(), GpkgGeometryError> {
     let parsed = gpkg_shapes_result(blob)?;
     let xy = |p: &P3| [p[0], p[1]];
-    f.points.extend(parsed.points.iter().map(xy));
+    f.points.extend(parsed.points.iter().map(|(xy, _)| *xy));
     f.lines.extend(parsed.lines.iter().map(|l| (l.iter().map(xy).collect(), false)));
     for polygon in &parsed.polygons {
         f.push_area(polygon.iter().map(|r| r.iter().map(xy).collect()));
@@ -417,6 +423,12 @@ fn gpkg_geometry_result(blob: &[u8], f: &mut Feature) -> Result<(), GpkgGeometry
 
 /// A GeoPackage geometry blob with its heights, or why it cannot be read.
 pub fn gpkg_shapes(blob: &[u8]) -> Result<Shapes, String> {
+    let Shapes { points, lines, polygons } = gpkg_measured_shapes(blob)?;
+    Ok(Shapes { points: points.into_iter().map(position).collect(), lines, polygons })
+}
+
+/// Drawing restores need to know which points carry an actual height.
+pub(crate) fn gpkg_measured_shapes(blob: &[u8]) -> Result<MeasuredShapes, String> {
     gpkg_shapes_result(blob).map_err(gpkg_error_text)
 }
 
@@ -428,7 +440,7 @@ fn gpkg_error_text(error: GpkgGeometryError) -> String {
     }
 }
 
-fn gpkg_shapes_result(blob: &[u8]) -> Result<Shapes, GpkgGeometryError> {
+fn gpkg_shapes_result(blob: &[u8]) -> Result<MeasuredShapes, GpkgGeometryError> {
     use GpkgGeometryError::{Corrupt, Unsupported, UnsupportedEncoding};
     let mut extended = false;
     let bytes = if blob.starts_with(b"GP") {

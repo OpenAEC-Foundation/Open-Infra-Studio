@@ -1,6 +1,5 @@
-//! Quantities per NLCS layer: count, length
-//! and area of the elements, grouped by layer, with the NLCS object, status
-//! and element read from the layer name. Lengths in m, areas in m².
+//! Quantities by drawing layer and object. Library objects keep their
+//! classification on custom layers. Lengths in m, areas in m².
 
 use std::collections::{BTreeMap, HashSet};
 use std::f64::consts::PI;
@@ -8,14 +7,14 @@ use std::f64::consts::PI;
 use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
-use crate::nlcs;
+use crate::{library::infra::host, nlcs};
 
 #[derive(Clone, Debug, Default)]
 pub struct Row {
     /// Explicit measure of a parametric library object; decoration is excluded.
     pub quantity_unit: String,
     pub layer: String,
-    /// From the layer name when it is an NLCS name.
+    /// From the library placement or the drawing standard.
     pub status: String,
     pub discipline: String,
     pub group: String,
@@ -102,11 +101,18 @@ impl Quantities {
     }
 }
 
+pub(crate) fn millimetres(v: f64, f: f64) -> i64 {
+    // A rotated Ø75 edge can land at 30.037499999999994 m in CAD and
+    // 30.0375 m when regenerated. Remove floating-point noise at 10 nm
+    // before comparing both values on the same millimetre grid.
+    ((v / f * 1e8).round() / 1e5).round() as i64
+}
+
 /// The shape of a line-like element in whole millimetres, the same for a
 /// copy drawn the other way round or (closed) from another vertex, with a tag
 /// per kind. `None` for elements that are not compared (texts, hatches, …).
-fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
-    let mm = |v: f64| (v / f * 1000.0).round() as i64;
+pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
+    let mm = |v| millimetres(v, f);
     let b = |v: f64| (v * 1e4).round() as i64;
     // Points as [x, y, z, bulge-to-next], then canonical for direction and start.
     let poly = |tag: i64, pts: Vec<[i64; 4]>, closed: bool| -> Vec<i64> {
@@ -150,9 +156,8 @@ fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
         // Bogen blijven meetellen totdat hun echte geometrie wordt vergeleken.
         EntityType::Arc(_) => None,
         EntityType::Circle(c) => Some(vec![5, mm(c.center.x), mm(c.center.y), mm(c.center.z), mm(c.radius)]),
-        // A precaution area's hatch: its rings, in any order.
-        EntityType::Hatch(_) => {
-            let h = boundary_hatch(e)?;
+        // A hatch's rings, in any order.
+        EntityType::Hatch(h) => {
             let mut rings: Vec<Vec<i64>> = hatch_paths(h).iter().map(|(pts, _)| poly(6, pts.iter().map(|(q, bulge)| [mm(q[0]), mm(q[1]), 0, b(*bulge)]).collect(), true)).collect();
             rings.sort();
             let mut key = vec![6, rings.len() as i64];
@@ -258,7 +263,10 @@ fn ring_measure(pts: &[([f64; 2], f64)], closed: bool) -> (f64, f64, bool) {
         let (a, bulge) = pts[i];
         let b = pts[(i + 1) % n].0;
         let chord = (b[0] - a[0]).hypot(b[1] - a[1]);
-        twice_area += a[0] * b[1] - b[0] * a[1];
+        // A small paved area can be millions of metres from the origin.
+        // Translate before multiplying to keep the measured area precise.
+        let (x, y) = (pts[0].0[0], pts[0].0[1]);
+        twice_area += (a[0] - x) * (b[1] - y) - (b[0] - x) * (a[1] - y);
         if bulge.abs() < 1e-12 || chord == 0.0 {
             len += chord;
         } else {
@@ -362,13 +370,14 @@ fn hatch_area(h: &Hatch) -> f64 {
 /// Quantities of the model space, or only of `selection`. What profiles and
 /// cross sections mark as drawn in them (`profielkader`) is left out.
 pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<Handle>>) -> Quantities {
-    let mut rows: BTreeMap<String, Row> = BTreeMap::new();
+    let mut rows = BTreeMap::new();
     let mut q = Quantities { from_selection: selection.is_some(), ..Default::default() };
     let f = unit_factor.max(1e-9);
     // Shapes seen per layer, to tell double-drawn copies. The object data
     // counts too: a copy carries the same, while two cables of a KLIC delivery
     // in one trench share the route but not their identifiers.
     let mut seen: std::collections::HashMap<(String, Vec<i64>, u64), Handle> = std::collections::HashMap::new();
+    let library_part = host::output_parts(doc, f);
     for e in doc.model_space_entities() {
         if matches!(e, EntityType::Viewport(_) | EntityType::AttributeDefinition(_) | EntityType::RasterImage(_)) {
             continue;
@@ -380,17 +389,26 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         if crate::profielkader::is_profile_graphics(e) {
             continue;
         }
-        let infra = crate::library::infra::host::data(e);
-        if infra.get("infra_primary").is_some_and(|v| v == "0") { continue; }
-        let mut row_key = if let Some(unit)=infra.get("infra_unit") { format!("{}|{unit}",c.layer) } else { c.layer.clone() };
+        let fields = crate::object_data::data(e);
+        let primary = match library_part(e, &fields) {
+            Some(part) => match part.primary {
+                Some(p) => Some(p),
+                None => continue, // secondary geometry of a library object
+            },
+            None => None,
+        };
         let (len, area, closed) = measure(e);
-        let klic_detail = nlcs::is_klic_detail(&c.layer, &infra);
-        if klic_detail {
-            row_key.push_str("|KLIC");
-        }
+        let klic_detail = nlcs::is_klic_detail(&c.layer, &fields);
+        // Two different pipes may share both the same layer and the same unit.
+        let library_key = primary.as_ref().map(|p| {
+            let r = &p.role;
+            (r.group.clone(), r.object.clone(), r.status.code(), r.discipline.clone(), r.element.clone(), p.unit())
+        });
+        let row_key = (c.layer.clone(), klic_detail, library_key);
         let row = rows.entry(row_key).or_insert_with(|| {
             let mut r = Row { layer: c.layer.clone(), klic_detail, ..Default::default() };
-            if let Ok(p) = nlcs::parse_layer(&c.layer) {
+            let role = primary.as_ref().map(|p| p.role.clone()).or_else(|| nlcs::parse_layer(&c.layer).ok());
+            if let Some(p) = role {
                 r.status = p.status.code().into();
                 r.discipline = p.discipline;
                 r.group = p.group;
@@ -399,7 +417,12 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             }
             r
         });
-        if let Some(key) = shape_key(e, f) {
+        // Only a KLIC precaution hatch represents the boundary itself.
+        let key = match e {
+            EntityType::Hatch(_) if boundary_hatch(e).is_none() => None,
+            _ => shape_key(e, f),
+        };
+        if let Some(key) = key {
             let data = {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -418,13 +441,12 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
                 }
             }
         }
-        if infra.get("infra_primary").is_some_and(|v| v == "1") {
-            let unit = infra.get("infra_unit").map(String::as_str).unwrap_or("");
-            let quantity = infra.get("infra_quantity").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
-            row.quantity_unit = unit.to_string();
+        if let Some(p) = primary {
+            let quantity = p.measured(e, f, len, area);
+            row.quantity_unit = p.unit().into();
             row.count += 1;
-            if unit == "m" { row.length += quantity; }
-            if unit == "m2" { row.area += quantity; row.closed += 1; }
+            if p.unit() == "m" { row.length += quantity; }
+            if p.unit() == "m2" { row.area += quantity; row.closed += 1; }
             q.entities += 1;
             continue;
         }
