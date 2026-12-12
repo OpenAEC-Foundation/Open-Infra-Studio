@@ -58,6 +58,15 @@ pub fn with_call_writes<R>(writes: Writes, f: impl FnOnce() -> R) -> R {
 struct DrawingSender {
     sender: Box<dyn PluginRequestSender>,
     closed: AtomicBool,
+    /// OCS shares one view per tab. Keep its lifetime and last refusal
+    /// with this drawing, including when a new one replaces it in the tab.
+    view: Mutex<Option<std::time::Instant>>,
+}
+
+impl DrawingSender {
+    fn new(sender: Box<dyn PluginRequestSender>) -> Self {
+        Self { sender, closed: AtomicBool::new(false), view: Mutex::new(None) }
+    }
 }
 
 impl PluginRequestSender for DrawingSender {
@@ -82,8 +91,8 @@ fn closed_drawing_sender_refuses_and_does_not_forward_a_request() {
         }
     }
 
-    let closed = AtomicBool::new(true);
-    let sender = DrawingSender { sender: Box::new(NeverSend), closed };
+    let sender = DrawingSender::new(Box::new(NeverSend));
+    sender.closed.store(true, Ordering::Release);
     assert!(sender.request(PluginRequest::PushInfo("probe".into())).is_err());
 }
 
@@ -239,9 +248,7 @@ pub fn attach(host: &mut dyn HostApi) {
         let unit_factor = s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor).unwrap_or(1.0);
         // Requests from this runner to one CAD tab use the same connection.
         // Keep the sender's identity stable until the drawing is closed.
-        let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
-            Arc::new(DrawingSender { sender, closed: AtomicBool::new(false) })
-        }).clone();
+        let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender::new(sender))).clone();
         s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
         match stored {
             Some(site) => {
@@ -298,15 +305,19 @@ pub(crate) fn workbench_document() -> (Option<Target>, Option<Site>) {
     (state.target.clone(), state.site.clone())
 }
 
-pub(crate) fn workbench_target_is_open(target: &Target) -> bool {
-    shared().lock().unwrap().drawing_senders.get(&target.tab_id).is_some_and(|sender| {
+fn drawing_sender(target: &Target) -> Option<Arc<DrawingSender>> {
+    shared().lock().unwrap().drawing_senders.get(&target.tab_id).filter(|sender| {
         std::ptr::addr_eq(Arc::as_ptr(sender), Arc::as_ptr(&target.sender))
-    })
+    }).cloned()
+}
+
+pub(crate) fn workbench_target_is_open(target: &Target) -> bool {
+    drawing_sender(target).is_some()
 }
 
 #[cfg(test)]
 pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSender>) -> Target {
-    let sender = Arc::new(DrawingSender { sender, closed: AtomicBool::new(false) });
+    let sender = Arc::new(DrawingSender::new(sender));
     shared().lock().unwrap().drawing_senders.insert(tab_id, sender.clone());
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
@@ -543,6 +554,10 @@ fn kind(req: &PluginRequest) -> String {
 
 pub(crate) fn request(req: PluginRequest) -> Result<PluginResponse, String> {
     let t = target().ok_or("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad")?;
+    request_on(&t, req)
+}
+
+fn request_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> {
     match traced(trace_on().then(|| kind(&req)), || t.sender.request(req)) {
         Ok(PluginResponse::Error(e)) => Err(e),
         Ok(r) => Ok(r),
@@ -731,37 +746,39 @@ const SNAPSHOT_SAFE: usize = 40 * 1024 * 1024;
 /// size alone skips the work.
 fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>, Vec<String>, usize)> {
     use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
-    // A refused view costs the host a full serialisation: after a refusal,
-    // do not ask again for a while (drawings rarely shrink).
-    static REFUSED: Mutex<Option<(u64, std::time::Instant)>> = Mutex::new(None);
     let t = target()?;
-    if let Some((tab, at)) = *REFUSED.lock().unwrap() {
-        if tab == t.tab_id && at.elapsed() < std::time::Duration::from_secs(600) {
+    let reader = {
+        // GEODATA discovery and the first command can start together.
+        // CloseDocumentViewV4 removes the file for *both* readers. Keep
+        // open, copy and close together, without blocking other drawings.
+        let drawing = drawing_sender(&t);
+        let mut refused = drawing.as_ref().map(|d| d.view.lock().unwrap_or_else(|e| e.into_inner()));
+        // A refused view costs the host a full serialisation.
+        if matches!(refused.as_deref(), Some(Some(at)) if at.elapsed().as_secs() < 600) {
             return None;
         }
+        let view = match request_on(&t, PluginRequest::OpenDocumentViewV4 { tab_id: t.tab_id }) {
+            Ok(PluginResponse::DocumentViewV4 { path, .. }) => {
+                SharedDocumentReader::<DocumentViewDataV4>::open(std::path::Path::new(&path)).ok()
+            }
+            _ => {
+                if let Some(at) = refused.as_deref_mut() { *at = Some(std::time::Instant::now()); }
+                None
+            }
+        };
+        // Also close a store that failed to publish. Otherwise the host
+        // keeps trying on every change. The reader owns a private copy.
+        let _ = request_on(&t, PluginRequest::CloseDocumentViewV4 { tab_id: t.tab_id });
+        view?
+    };
+    let p = reader.payload()?;
+    let size: usize = p.entities.iter().map(|e| e.data.len()).sum();
+    if !decode(size) {
+        return Some((Vec::new(), Vec::new(), size));
     }
-    let Ok(PluginResponse::DocumentViewV4 { path, .. }) = request(PluginRequest::OpenDocumentViewV4 { tab_id: t.tab_id }) else {
-        *REFUSED.lock().unwrap() = Some((t.tab_id, std::time::Instant::now()));
-        // The store was made before publishing failed: close it, or the
-        // host keeps trying on every change.
-        let _ = request(PluginRequest::CloseDocumentViewV4 { tab_id: t.tab_id });
-        return None;
-    };
-    let read = || -> Option<(Vec<EntityType>, Vec<String>, usize)> {
-        let reader = SharedDocumentReader::<DocumentViewDataV4>::open(std::path::Path::new(&path)).ok()?;
-        let p = reader.payload()?;
-        let size: usize = p.entities.iter().map(|e| e.data.len()).sum();
-        if !decode(size) {
-            return Some((Vec::new(), Vec::new(), size));
-        }
-        let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
-        let entities = p.entities.iter().filter_map(|e| bincode::deserialize::<EntityType>(e.data.as_slice()).ok()).collect();
-        Some((entities, layers, size))
-    };
-    let out = read();
-    // Closed again: an open view is republished on every change.
-    let _ = request(PluginRequest::CloseDocumentViewV4 { tab_id: t.tab_id });
-    out
+    let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
+    let entities = p.entities.iter().filter_map(|e| bincode::deserialize::<EntityType>(e.data.as_slice()).ok()).collect();
+    Some((entities, layers, size))
 }
 
 /// A document of these entities (their own handles, in model space) and layers.

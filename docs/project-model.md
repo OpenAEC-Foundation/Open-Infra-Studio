@@ -57,6 +57,13 @@ The existing `OPENINFRA` record mixes supplier fields and application data.
 Opening a drawing leaves it intact. The compatibility rules below apply to
 the tested workflows. They are deliberately narrower than the project model.
 
+**Reading a drawing.** The first GIS command can run while the plugin
+looks for the project location in GEODATA. Open CAD Studio shares one
+temporary file per tab. Within a plugin process, readers of the same
+drawing take turns opening, copying and closing that view. Each reader
+then processes its own copy. Reopening the tab with another drawing
+starts with a fresh view and no remembered refusal.
+
 **Survey observations.** Point file import uses the selected layout first.
 In automatic mode the positions of recognised easting and northing headers
 determine both the coordinate order and the presence of a point number.
@@ -194,8 +201,9 @@ It checks the quantity report and IFC after exploding and moving pipe
 edges, copying and mirroring a bend, moving a loop, rotating a pipe at
 map coordinates and reusing a placement ID. It also checks the connectors
 of a partially moved tee, an unrelated pipe edge copied into the shipped
-catalogue, a vertically moved hatch and two independent networks in a
-copy of the shipped connection example.
+catalogue and a vertically moved hatch. In the shipped connection example
+the first command checks the quantity total against the list of placements
+before the test edits the two independent networks.
 On Linux, point `OCS_BIN` at the matching Open CAD Studio executable and
 `OCS_BUNDLED_PLUGINS_DIR` at a directory containing the unpacked GIS
 plugin folder. Run it from the repository root.

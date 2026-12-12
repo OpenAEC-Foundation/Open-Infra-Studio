@@ -136,12 +136,16 @@ def check(root, layer, status):
     print(layer, "passed")
 
 
-def check_pipes(command, path, name, count, length):
+def quantities(command, path, name):
     report = path.with_name(path.stem + "_hoeveelheden.csv")
     report.unlink(missing_ok=True)
     command("GIS_QUANTITIES_CSV", name + "_quantities")
     with report.open(encoding="utf-8-sig", newline="") as stream:
-        rows = list(csv.DictReader(stream, delimiter=";"))
+        return list(csv.DictReader(stream, delimiter=";"))
+
+
+def check_pipes(command, path, name, count, length):
+    rows = quantities(command, path, name)
     assert sum(int(row["Aantal"]) for row in rows) == count, rows
     assert sum(float(row["Lengte (m)"].replace(",", ".")) for row in rows) == length, rows
     out = path.with_name(name + ".ifc")
@@ -303,8 +307,13 @@ def moved_hatch(root):
 def separate_networks(root):
     original = root / "example.dwg"
     edited = root / "edited.dwg"
-    shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg", original)
+    source = Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg"
+    shutil.copyfile(source, original)
     with drawing(root, original) as (send, command):
+        # The first GIS command reads the drawing alongside GEODATA discovery.
+        rows = quantities(command, original, "first")
+        placements = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
+        assert sum(int(row["Aantal"]) for row in rows) == len(placements), rows
         doc = send("query")
         main, = [e["handle"] for e in doc["entities"]
                  if {"infra_instance=hoofd", "infra_primary=1"}.issubset(fields(send, e["handle"], "OPENINFRA"))]
