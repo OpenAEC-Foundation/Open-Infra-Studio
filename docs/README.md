@@ -4,15 +4,17 @@ We want to make Open Infra Studio the world’s best civil engineering design so
 
 ## Check the fill for ten metres of street
 
-How much fill does the proposed street in Dordrecht need between the 90 m and 100 m marks? You can check the answer with two files from the [example project](../examples/dordrecht-3d/). You don’t need to install anything.
+Between the 90 m and 100 m marks on the proposed street in Dordrecht, what is the fill volume from the existing ground up to the finished road surface? You can check the answer with two files from the [example project](../examples/dordrecht-3d/). You don’t need to install anything.
 
-1. **Find the street** on the [plan](../examples/dordrecht-3d/dordrecht-3d-plattegrond.png). The cross sections at the top right show the proposed road and the existing ground. Where the road sits above the ground, the area between them is the fill area.
+1. **Find the street** on the [plan](../examples/dordrecht-3d/dordrecht-3d-plattegrond.png). The cross sections at the top right show the proposed road and the existing ground. Where the finished road surface lies above the existing ground, the area between them is the fill area.
 2. **Read the two areas** in the [earthwork table (CSV)](../examples/dordrecht-3d/dordrecht-3d_corridor_ontwerpstraat.csv). The station numbers measure distance along the road. In the Dutch column `Ophogen (m2)`, station `0+090` has 6.74 m² of fill and `0+100` has 8.34 m². The file uses semicolons between columns and commas for decimals.
 3. **Check the volume.** Average the two areas and multiply by the distance between them.
 
    **(6.74 m² + 8.34 m²) ÷ 2 × 10 m = 75.4 m³**
 
-   That matches `75,4` in `Ophogen (m3)` at `0+100`. The next column, `Balans (m3)`, tracks the running total of fill minus cut from the start of the street.
+   The fill volume up to the finished road surface is **75.4 m³**. This matches `75,4` in `Ophogen (m3)` at `0+100`. The next column, `Balans (m3)`, tracks the running total of fill minus cut from the start of the street.
+
+**Fill below the pavement** is measured to the underside of the pavement layers. The corridor calculates that volume separately. The example CSV has no `Ophogen tot onderkant (m3)` column, so you cannot read that quantity from this file.
 
 For your own road, first define the existing ground, alignment and design profile. Then choose the `weg` (road) template and set the lane width and cross slope to suit the project. The [corridor guide](civiel-corridor.md#what-a-corridor-builds) explains how to check quantities against the road surface and the underside of the pavement separately.
 
