@@ -7,12 +7,9 @@ use open_infra::{
 use std::path::Path;
 use std::sync::Arc;
 
-#[path = "support/import_drawing.rs"]
-mod import_drawing;
-use import_drawing::Drawing;
+use crate::import_drawing::Drawing;
 
-#[path = "support/dwg.rs"]
-mod dwg;
+use crate::dwg;
 
 #[test]
 fn partially_readable_landxml_keeps_the_complete_original_success_message() {

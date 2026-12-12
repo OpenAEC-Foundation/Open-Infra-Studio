@@ -54,7 +54,7 @@ class SuiteExportTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tests = Path(__file__).resolve().parent
-        # cargo test --test ifc_examples schrijft deze echte productie-export.
+        # cargo test --test it ifc_examples:: schrijft deze echte productie-export.
         # Een ontbrekende fixture is een fout, geen overgeslagen controle.
         cls.export = (cls.tests.parent / "target/ifc-test/millimeters.ifc").read_text(encoding="utf-8")
         cls.expected = json.loads((cls.tests / "data/ifc43-cases.json").read_text(encoding="utf-8"))["millimeters.ifc"]

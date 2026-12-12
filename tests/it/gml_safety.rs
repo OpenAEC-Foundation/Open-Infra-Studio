@@ -4,7 +4,7 @@ use open_infra::gis::files;
 
 #[test]
 fn gml_original_xml_diagnostic_matches_sol_reproduction() {
-    let malformed = include_str!("fixtures/gml/malformed.gml");
+    let malformed = include_str!("../fixtures/gml/malformed.gml");
     let expected = "GML: expected 'gml:member' tag, not 'gml:FeatureCollection' at 1:75";
     assert_eq!(files::gml(malformed).unwrap_err(), expected);
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gml/malformed.gml");
@@ -36,14 +36,19 @@ def limits():
         assert resource.getrlimit(key) == (value, value)
 
 result = subprocess.run(
-    [sys.argv[1], '--exact', 'gml_deep_malformed_child', '--ignored', '--nocapture'],
+    [sys.argv[1], '--exact', sys.argv[2], '--ignored', '--nocapture'],
     env=dict(os.environ, OPEN_INFRA_GML_LIMITED_CHILD='1'),
-    preexec_fn=limits, timeout=10, check=False)
+    preexec_fn=limits, timeout=10, check=False, capture_output=True, text=True)
 print('Begrensd GML-proces: exitcode', result.returncode)
-sys.exit(0 if result.returncode == 0 else 1)
+print(result.stdout, result.stderr)
+# An exact filter that matches nothing also exits 0: require that the child ran.
+sys.exit(0 if result.returncode == 0 and '1 passed' in result.stdout else 1)
 "#;
+    // libtest names a test by its path inside the test program, without the
+    // program's own name: `gml_safety::gml_deep_malformed_child`.
+    let child = format!("{}::gml_deep_malformed_child", module_path!().split_once("::").unwrap().1);
     let output = std::process::Command::new("python3")
-        .arg("-c").arg(script).arg(std::env::current_exe().unwrap())
+        .arg("-c").arg(script).arg(std::env::current_exe().unwrap()).arg(&child)
         .output().expect("Python voor de bestaande offline CI moet beschikbaar zijn");
     assert!(output.status.success(), "procesproef: {}\n{}\n{}", output.status,
         String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));

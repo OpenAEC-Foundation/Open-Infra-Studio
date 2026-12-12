@@ -1,7 +1,7 @@
 """The GEODATA object Open Infra writes (GIS_GEODATA), read by ezdxf: the
 coordinate system, the axis order and the drawing → CRS transformation.
 
-The DXF comes from `cargo test --test geodata_export` (target/geodata);
+The DXF comes from `cargo test --test it geodata_export::` (target/geodata);
 without it or without ezdxf the test is skipped.
 """
 
@@ -18,7 +18,7 @@ class GeodataEzdxfTest(unittest.TestCase):
         except ImportError:
             self.skipTest("ezdxf not installed")
         if not DXF.exists():
-            self.skipTest("run cargo test --test geodata_export first")
+            self.skipTest("run cargo test --test it geodata_export:: first")
         g = ezdxf.readfile(str(DXF)).modelspace().get_geodata()
         self.assertIsNotNone(g, "no GEODATA in the model space")
         self.assertEqual(g.get_crs(), (28992, True))

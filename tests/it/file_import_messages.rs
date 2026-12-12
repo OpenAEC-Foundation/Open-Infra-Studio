@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use open_infra::{bestand, bridge, gis::{files, site::Site}, lang::tr};
 
-#[path = "support/import_drawing.rs"]
-mod import_drawing;
-use import_drawing::Drawing;
+use crate::import_drawing::Drawing;
 
 fn place(data: &files::FileData, tab: u64) -> (Result<String, String>, Arc<Drawing>) {
     let site = Site { crs: "EPSG:2056".into(), origin_e: 2600000.0, origin_n: 1200000.0, ..Site::default() };

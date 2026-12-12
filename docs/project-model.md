@@ -185,13 +185,13 @@ real drawings on the supported host.
 
 ## Repeat the drawing checks
 
-Run the [survey](../tests/landxml_import.rs),
-[GIS exchange](../tests/gis_export_roundtrip.rs),
-[library](../tests/infra.rs) and
-[section](../tests/doorsnede_grote_tekening.rs) scenarios together.
+Run the [survey](../tests/it/landxml_import.rs),
+[GIS exchange](../tests/it/gis_export_roundtrip.rs),
+[library](../tests/it/infra.rs) and
+[section](../tests/it/doorsnede_grote_tekening.rs) scenarios together.
 
 ```sh
-cargo test --locked -p open-infra --test landxml_import --test gis_export_roundtrip --test infra --test doorsnede_grote_tekening
+cargo test --locked -p open-infra --test it -- landxml_import:: gis_export_roundtrip:: infra:: doorsnede_grote_tekening::
 ```
 
 The tests write and read actual files and check calculations. The separate
