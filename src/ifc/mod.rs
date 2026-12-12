@@ -24,7 +24,7 @@ use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 
 use crate::civiel::as_profiel::{Alignment, Pvi};
 use crate::gis::site::Site;
-use crate::library::infra::host;
+use crate::library::infra::{host, Item};
 use crate::nlcs::{self, LayerName};
 use crate::object_data::DrawingPoint;
 use alignment::{HSeg, VKind, VSeg};
@@ -474,6 +474,26 @@ fn klic(o: &str, ot: Option<String>, symbol: bool) -> Class {
         return class("IfcCableSegment", Some(if o.starts_with("DATA_") { "NOTDEFINED" } else { "CABLESEGMENT" }), ot);
     }
     class("IfcPipeSegment", Some("NOTDEFINED"), ot)
+}
+
+/// Several pressure fittings share one drawing layer. Only a verified
+/// placement tells us which component it is. Keep ordinary CAD linework
+/// and explicit layer classifications (e.g. hydrants) unchanged.
+fn library_class(fallback: Class, item: &Item) -> Class {
+    if fallback.ifc != "IfcPipeSegment" || item.kind == "line" {
+        return fallback;
+    }
+    let name = Some(item.name().to_owned());
+    match item.shape.as_str() {
+        "valve" => class("IfcValve", Some("ISOLATING"), name),
+        "check" => class("IfcValve", Some("CHECK"), name),
+        "vent" => class("IfcValve", Some("AIRRELEASE"), name),
+        "bend" => class("IfcPipeFitting", Some("BEND"), name),
+        "tee" => class("IfcPipeFitting", Some("JUNCTION"), name),
+        "reducer" => class("IfcPipeFitting", Some("TRANSITION"), name),
+        "chamber" => class("IfcDistributionChamberElement", Some("NOTDEFINED"), name),
+        _ => class("IfcCivilElement", None, name),
+    }
 }
 
 fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Result<Class, &'static str> {
@@ -1082,9 +1102,12 @@ impl<'a, W: Write> Exporter<'a, W> {
             let fields = crate::object_data::data(e);
             // Each library object contributes one product. Its other parts
             // remain visible as annotations, even on a pipe or cable layer.
-            let ln = match host::part(e, &fields) {
-                Some(part) => part.primary.map(|p| p.role),
-                None => nlcs::parse_layer(&layer).ok(),
+            let (ln, item) = match host::part(e, &fields) {
+                Some(part) => match part.primary {
+                    Some(p) => (Some(p.role), Some(p.item)),
+                    None => (None, None),
+                },
+                None => (nlcs::parse_layer(&layer).ok(), None),
             };
             let data = attributes(fields);
             // The design profile is drawn in its length profile; the alignment carries it.
@@ -1110,7 +1133,10 @@ impl<'a, W: Write> Exporter<'a, W> {
                 continue;
             }
             let mut cl = match classify(ln.as_ref(), &layer, &data, &geo) {
-                Ok(c) => c,
+                Ok(c) => match item {
+                    Some(item) => library_class(c, item),
+                    None => c,
+                },
                 Err(r) => {
                     skip(r);
                     continue;

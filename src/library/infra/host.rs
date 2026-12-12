@@ -86,15 +86,19 @@ fn signature(item: &Item, index: usize) -> Option<&'static Signature> {
 pub(crate) struct Primary {
     pub(crate) role: LayerName,
     quantity: f64,
-    pub(crate) unit: &'static str,
+    pub(crate) item: &'static Item,
     placement: Placement,
 }
 
 impl Primary {
+    pub(crate) fn unit(&self) -> &'static str {
+        &self.item.quantity_unit
+    }
+
     pub(crate) fn measured(&self, e: &EntityType, f: f64, len: f64, area: f64) -> f64 {
         // A native CAD edit can outlive the recorded parameters. Keep
         // the library's measure (plan length even on a sloping pipe).
-        let measured = match (self.unit, e) {
+        let measured = match (self.unit(), e) {
             ("m", EntityType::Polyline3D(poly)) => {
                 poly.vertices
                     .windows(2)
@@ -231,7 +235,7 @@ pub(crate) fn part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part>
     let primary = Primary {
         role,
         quantity,
-        unit: &item.quantity_unit,
+        item,
         placement,
     };
     Some(Part {
@@ -504,7 +508,7 @@ pub fn inspect(
         if instance.is_some_and(|id| id != p.instance) {
             continue;
         }
-        let mut built = geometry::build(super::find(&p.item)?, p)?;
+        let mut built = geometry::build(main.item, p)?;
         let (length, area, _) = crate::hoeveelheden::measure(e);
         built.quantity = main.measured(e, units, length, area);
         if !matches_primary(e, &mut built, units) {

@@ -394,7 +394,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         // Two different pipes may share both the same layer and the same unit.
         let library_key = primary.as_ref().map(|p| {
             let r = &p.role;
-            (r.group.clone(), r.object.clone(), r.status.code(), r.discipline.clone(), r.element.clone(), p.unit)
+            (r.group.clone(), r.object.clone(), r.status.code(), r.discipline.clone(), r.element.clone(), p.unit())
         });
         let row_key = (c.layer.clone(), klic_detail, library_key);
         let row = rows.entry(row_key).or_insert_with(|| {
@@ -435,10 +435,10 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         }
         if let Some(p) = primary {
             let quantity = p.measured(e, f, len, area);
-            row.quantity_unit = p.unit.into();
+            row.quantity_unit = p.unit().into();
             row.count += 1;
-            if p.unit == "m" { row.length += quantity; }
-            if p.unit == "m2" { row.area += quantity; row.closed += 1; }
+            if p.unit() == "m" { row.length += quantity; }
+            if p.unit() == "m2" { row.area += quantity; row.closed += 1; }
             q.entities += 1;
             continue;
         }
