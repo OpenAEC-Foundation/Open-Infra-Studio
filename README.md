@@ -172,6 +172,8 @@ GIS_SERVICE_LOAD DIENST=w-de-by-ldbv-alkis-parzellarkarte-25832 [LAAG=<layer>] [
 
 Use `LAAG` or `LAYER` with `GIS_SERVICE_LOAD` and `GIS_Q_SERVER` to specify one WFS feature type or a list of WMS layers in drawing order. For example, `GIS_SERVICE_LOAD DIENST=w-de-nw-geobasisnrw-alkis-25832 LAAG=adv_alkis_flurstuecke,adv_alkis_gebaeude` draws parcels first, then buildings. Omitting the option uses the catalogue selection. If the service no longer offers the requested layer or feature type, the command names it and leaves the drawing unchanged.
 
+You can save several choices from the same service. Use `GIS_SERVICES` to find their IDs. If an older profile gave them the same ID, the first keeps it and the others get unused numeric suffixes. Opening the list leaves the file untouched. The next edit to your server list saves the separate IDs.
+
 ## The Civiel tab (civil design)
 
 A second plugin, `openaec.open-infra-civiel`, adds the ribbon tab **"Open Infra — Civiel"**. It shares the engine and the project location with the GIS tab. Everything goes on NLCS layers.
@@ -622,6 +624,7 @@ cargo test --lib -p open-infra   # engine tests (CRS, clipping, NLCS, TIN, align
 cargo test --test it locaties::                          # location test set, offline
 cargo test --test it -- --ignored --nocapture locaties:: # fetch real data at 16 locations, report in target/locatietest
 python3 tests/e2e/ocs_e2e.py                        # end-to-end in Open CAD Studio: import, edit, save, reopen
+python3 tests/e2e/service_layers.py                 # offline WMS and WFS import and DWG reopen using OCS_BIN and OCS_BUNDLED_PLUGINS_DIR
 ```
 
 For repeated clean builds, `./scripts/build.sh --locked -p open-infra` uses `sccache` when it is available on `PATH`. This also applies to `--release`; opt out with `RUSTC_WRAPPER= ./scripts/build.sh --release`. An explicit `RUSTC_WRAPPER` value, including an empty value, takes precedence. See the [local compiler-cache measurements](docs/lokale-compiler-cache.md) for the measured benefit, first-fill cost and scope.
