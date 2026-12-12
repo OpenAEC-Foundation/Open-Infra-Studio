@@ -63,6 +63,8 @@ pub struct Report {
     pub instances: u64,
     /// The CRS of the georeference, when the drawing has a project location.
     pub crs: Option<String>,
+    /// Evidence for a single vertical datum is inconsistent.
+    pub height_warning: Option<String>,
 }
 
 impl Report {
@@ -89,6 +91,9 @@ impl Report {
         if !self.skipped.is_empty() {
             let sk: Vec<String> = self.skipped.iter().map(|(k, v)| format!("{k} {v}")).collect();
             s.push_str(&format!("; {}: {}", tr("niet in IFC", "not in IFC"), sk.join(", ")));
+        }
+        if let Some(warning) = &self.height_warning {
+            s.push_str(&format!(". {warning}"));
         }
         s
     }
@@ -777,9 +782,15 @@ impl<'a, W: Write> Exporter<'a, W> {
     }
 
     /// IfcProjectedCRS + IfcMapConversion from the project location.
-    fn georeference(&mut self, report: &mut Report) -> io::Result<()> {
+    fn georeference(&mut self, report: &mut Report, heights: &crate::civiel::heights::HeightReferences) -> io::Result<()> {
         let Some(site) = self.src.site else { return Ok(()) };
-        let vertical = if site.crs == "EPSG:28992" { "'EPSG:5709'" } else { "$" };
+        let vertical = match heights.common() {
+            Ok(reference) => opt_text(Some(&reference.datum)),
+            Err(why) => {
+                report.height_warning = Some(format!("{} ({why})", crate::lang::tr("Hoogtereferentie weggelaten", "Height reference omitted")));
+                "$".into()
+            }
+        };
         let crs = self.step.add(
             "IFCPROJECTEDCRS",
             &format!("{},{},$,{vertical},$,$,{}", text(&site.crs), opt_text(Some(&site.crs_name)), self.c.metre),
@@ -1045,7 +1056,7 @@ impl<'a, W: Write> Exporter<'a, W> {
     }
 
     fn run(&mut self, opt: &Options, report: &mut Report) -> io::Result<()> {
-        self.georeference(report)?;
+        let mut heights = crate::civiel::heights::HeightReferences::default();
         let doc = self.src.doc;
         let fr = self.fr;
         // Length profiles and cross sections are views in their own frame
@@ -1159,6 +1170,14 @@ impl<'a, W: Write> Exporter<'a, W> {
                 }
                 cl = annotation("USERDEFINED", cl.object_type.clone());
             }
+            // Only observations and terrain that actually reach this
+            // export can establish the height reference of its map.
+            if crate::object_data::DrawingPoint::read(e).is_some_and(|p| p.survey && p.height_drawing(fr.f).is_some())
+                || (cl.role == Role::Terrain && cl.predefined == Some("TERRAIN") && matches!(geo, Geo::Mesh { .. })
+                    && get(&data, "corridor").is_none())
+            {
+                heights.include(e);
+            }
             let id = get(&data, "identificatie").or_else(|| get(&data, "lokaal_id")).map(str::to_string);
             let bro = get(&data, "bro_id").map(str::to_string);
             let key = match cl.role {
@@ -1224,6 +1243,8 @@ impl<'a, W: Write> Exporter<'a, W> {
                 }
             }
         }
+
+        self.georeference(report, &heights)?;
 
         // Axes, each with its design profile.
         let mut alignments = Vec::new();
@@ -1930,6 +1951,9 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     crate::civiel::api::note("assen", report.alignments);
     crate::civiel::api::note("instanties", report.instances);
     crate::civiel::api::note("crs", report.crs.clone().unwrap_or_default());
+    if let Some(warning) = &report.height_warning {
+        crate::civiel::api::note("waarschuwing", warning.clone());
+    }
     Ok(report.summary())
 }
 

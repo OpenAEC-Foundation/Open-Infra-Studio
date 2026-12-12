@@ -254,3 +254,72 @@ fn terrain_from_observations(doc: CadDocument, tab_id: u64, unit_factor: f64, op
     }
     terrein::Tin::from_document(&output).unwrap()
 }
+
+#[test]
+fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
+    let drawing = Arc::new(Drawing::default());
+    let options = CivielOptions::default();
+    let source = include_str!("../fixtures/landxml/survey-feet.xml");
+    let mut doc = CadDocument::new();
+    let mut first = uitwisseling::Scope { all: false, selection: Default::default() };
+    for (i, datum) in ["Yard &amp; quay", "Pier"].into_iter().enumerate() {
+        let path = std::env::temp_dir().join(format!("ois-yard-{}-{i}.xml", std::process::id()));
+        std::fs::write(&path, source.replace("<CgPoints>", &format!(
+            r#"<CoordinateSystem verticalDatum="{datum}" verticalCoordinateSystemName="{datum} heights"/><CgPoints>"#
+        ))).unwrap();
+        let target = bridge::Target {
+            sender: drawing.clone(), tab_id: 73008 + i as u64, unit_factor: 1000.,
+            doc_path: None, writes: Default::default(),
+        };
+        bridge::with_command_context(target, None, None, || landxml::import(&path, &options, &|_| {})).unwrap();
+        std::fs::remove_file(path).unwrap();
+        for e in drawing.entities.lock().unwrap().drain(..) {
+            let handle = doc.add_entity(e).unwrap();
+            if i == 0 {
+                first.selection.insert(handle);
+            }
+        }
+    }
+    let doc = dwg::reopen(doc);
+    let mut ctx = Ctx { f: 1000., k: 100., site: Some(Default::default()), opt: options.clone() };
+    let export = |ctx: &Ctx, scope: &uitwisseling::Scope| {
+        let mut ground = uitwisseling::Ground::new(Box::new(|| None));
+        let model = uitwisseling::gather_from(ctx, &doc, scope, &[], &mut ground, &|_| {}).unwrap();
+        landxml::write(&model, &landxml::Stamp::now())
+    };
+    let selected = export(&ctx, &first);
+    // A window selection also includes the two arms of each cross.
+    // B and C have non-zero heights, so unmarked arms add eight points.
+    assert_eq!(terrein::points_from(&doc, &first.selection).len(), 3);
+    assert!(selected.contains(r#"verticalDatum="Yard &amp; quay""#), "{selected}");
+    assert!(selected.contains(r#"verticalCoordinateSystemName="Yard &amp; quay heights""#));
+    assert!(selected.contains(r#"epsgCode="28992""#));
+    let both = export(&ctx, &uitwisseling::Scope::everything());
+    assert!(!both.contains("verticalDatum=") && !both.contains("verticalCoordinateSystemName="), "{both}");
+    assert_eq!(landxml::parse(&both).unwrap().points.len(), 8);
+    let ifc = |only| {
+        let src = open_infra::ifc::Source { doc: &doc, f: ctx.f, site: ctx.site.as_ref(), name: "Quay".into() };
+        let opt = open_infra::ifc::Options { only, ..Default::default() };
+        let mut report = Default::default();
+        let bytes = open_infra::ifc::export(&src, &opt, Vec::new(), &mut report).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        text.lines().find(|line| line.contains("IFCPROJECTEDCRS(")).unwrap().to_owned()
+    };
+    let selected = ifc(Some(first.selection.clone()));
+    assert!(selected.contains(",'Yard & quay',"), "{selected}");
+    let mixed = ifc(None);
+    assert!(mixed.contains("'EPSG:28992'") && !mixed.contains("EPSG:5709") && !mixed.contains("Yard") && !mixed.contains("Pier"), "{mixed}");
+    ctx.site = None;
+    assert!(export(&ctx, &first).contains(r#"verticalDatum="Yard &amp; quay""#));
+
+    let output = Arc::new(Drawing::with_tables(73010, doc));
+    let target = bridge::Target {
+        sender: output.clone(), tab_id: 73010, unit_factor: 1000.,
+        doc_path: None, writes: Default::default(),
+    };
+    let error = bridge::with_command_context(target, None, None, || {
+        terrein::create(&options, terrein::TinSource::Points, &|_| {})
+    }).unwrap_err();
+    assert!(error.contains("Yard & quay") && error.contains("Pier"), "{error}");
+    assert!(output.entities.lock().unwrap().is_empty());
+}

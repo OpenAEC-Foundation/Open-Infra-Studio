@@ -221,12 +221,21 @@ pub fn write(points: &[SurveyPoint], format: Format) -> String {
     out
 }
 
+pub(super) const MARKER: &str = "oi.survey.v1.marker";
+
 /// Survey points in the drawing on OG-HOOGTEPUNT: a point and a cross at
 /// the true height (S), number, height and code beside it (T).
 pub fn draw(ctx: &Ctx, points: &[SurveyPoint], source: &str, out: &mut Out) -> Result<usize, String> {
+    draw_referenced(ctx, points, source, &Default::default(), out)
+}
+
+pub(super) fn draw_referenced(
+    ctx: &Ctx, points: &[SurveyPoint], source: &str, reference: &super::heights::HeightReference, out: &mut Out,
+) -> Result<usize, String> {
     let s_spec = ctx.layer("OG", "HOOGTEPUNT", Element::S)?;
     let t_spec = ctx.layer("OG", "HOOGTEPUNT", Element::T)?;
     let (f, k) = (ctx.f, ctx.k);
+    let cross = record(&[(MARKER, "cross".into())]);
     for p in points {
         let at = ctx.to_drawing([p.e, p.n]);
         let z = p.z.unwrap_or(0.0) * f;
@@ -240,6 +249,7 @@ pub fn draw(ctx: &Ctx, points: &[SurveyPoint], source: &str, out: &mut Out) -> R
         if !source.is_empty() {
             pairs.push(("bron", source.to_string()));
         }
+        reference.write(&mut pairs);
         let d = record(&pairs);
         let mut symbol = Vec::new();
         let mut pt = EntityType::Point(Point::from_coords(at[0], at[1], z));
@@ -247,7 +257,11 @@ pub fn draw(ctx: &Ctx, points: &[SurveyPoint], source: &str, out: &mut Out) -> R
         symbol.push(pt);
         let arm = 0.8 * k;
         for (a, b) in [([at[0] - arm, at[1]], [at[0] + arm, at[1]]), ([at[0], at[1] - arm], [at[0], at[1] + arm])] {
-            symbol.push(EntityType::Line(Line::from_points(v3(a, z), v3(b, z))));
+            // A window selection includes the two drawn arms. Their ends
+            // are not four more survey observations at the same height.
+            let mut line = Line::from_points(v3(a, z), v3(b, z));
+            line.common.extended_data.add_record(cross.clone());
+            symbol.push(EntityType::Line(line));
         }
         for e in symbol.iter_mut() {
             let c = e.common_mut();

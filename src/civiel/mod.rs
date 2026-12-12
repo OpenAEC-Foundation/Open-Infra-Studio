@@ -8,6 +8,7 @@ pub mod corridor;
 pub mod doorsnede;
 pub mod graaf;
 pub mod grading;
+pub mod heights;
 pub mod massa;
 pub mod landmeten;
 pub mod landxml;

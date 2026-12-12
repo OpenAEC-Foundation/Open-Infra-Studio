@@ -19,6 +19,7 @@ use crate::nlcs::Element;
 pub struct LandXml {
     /// Metres per file unit.
     pub unit: f64,
+    pub vertical: super::heights::HeightReference,
     pub points: Vec<SurveyPoint>,
     /// Name and triangles (easting, northing, height in metres).
     pub surfaces: Vec<(String, Vec<[P3; 3]>)>,
@@ -105,6 +106,12 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         return Err("geen LandXML-bestand".into());
     }
     let mut out = LandXml { unit: 1.0, ..Default::default() };
+    if let Some(crs) = child(root, "CoordinateSystem") {
+        out.vertical = super::heights::HeightReference::new(
+            crs.attribute("verticalDatum").unwrap_or_default(),
+            crs.attribute("verticalCoordinateSystemName").unwrap_or_default(),
+        )?;
+    }
     if let Some(units) = child(root, "Units") {
         if let Some(u) = units.children().find(|c| c.is_element()) {
             out.unit = unit_of(u.attribute("linearUnit").unwrap_or("meter"));
@@ -277,7 +284,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, progress: &dyn
     let mut parts = Vec::new();
     let mut n_points = 0;
     if !x.points.is_empty() {
-        n_points = super::landmeten::draw(&ctx, &x.points, &file, &mut out)?;
+        n_points = super::landmeten::draw_referenced(&ctx, &x.points, &file, &x.vertical, &mut out)?;
         parts.push(format!("{} punten", x.points.len()));
     }
     let mut surfaces: Vec<(String, usize)> = Vec::new();
@@ -288,7 +295,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, progress: &dyn
             [q[0], q[1], p[2] * f]
         })).collect();
         let Some(tin) = Tin::from_faces(&dfaces) else { continue };
-        let (spec, meshes) = super::terrein::draw(&ctx, &tin, name, &file, 0.0, &mut out)?;
+        let (spec, meshes) = super::terrein::draw_referenced(&ctx, &tin, name, &file, 0.0, &x.vertical, &mut out)?;
         surfaces.push((spec.name.chars().next().unwrap_or('B').to_string(), meshes));
         parts.push(format!("oppervlak {name} ({} driehoeken)", tin.triangles.len()));
     }
@@ -484,16 +491,23 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         stamp.date, stamp.time
     ));
     x.push_str("  <Units><Metric areaUnit=\"squareMeter\" linearUnit=\"meter\" volumeUnit=\"cubicMeter\" temperatureUnit=\"celsius\" pressureUnit=\"milliBars\" angularUnit=\"decimal degrees\" directionUnit=\"decimal degrees\"/></Units>\n");
-    if let Some(c) = &m.crs {
-        let mut a = format!("name=\"{}\"", esc(&c.name));
-        if let Some(code) = c.epsg {
-            a.push_str(&format!(" epsgCode=\"{code}\""));
+    let vertical = m.height_references.common().unwrap_or_default();
+    if m.crs.is_some() || vertical.known() {
+        let mut a = String::new();
+        if let Some(c) = &m.crs {
+            a.push_str(&format!(" name=\"{}\"", esc(&c.name)));
+            if let Some(code) = c.epsg {
+                a.push_str(&format!(" epsgCode=\"{code}\""));
+            }
+            a.push_str(&format!(" horizontalCoordinateSystemName=\"{}\"", esc(&c.code)));
         }
-        a.push_str(&format!(" horizontalCoordinateSystemName=\"{}\" verticalDatum=\"{}\"", esc(&c.code), esc(&c.vertical)));
-        if c.vertical == "NAP" {
-            a.push_str(" verticalCoordinateSystemName=\"NAP height (EPSG:5709)\"");
+        if !vertical.datum.is_empty() {
+            a.push_str(&format!(" verticalDatum=\"{}\"", esc(&vertical.datum)));
         }
-        x.push_str(&format!("  <CoordinateSystem {a}/>\n"));
+        if !vertical.system.is_empty() {
+            a.push_str(&format!(" verticalCoordinateSystemName=\"{}\"", esc(&vertical.system)));
+        }
+        x.push_str(&format!("  <CoordinateSystem{a}/>\n"));
     }
     if !m.name.is_empty() {
         x.push_str(&format!("  <Project name=\"{}\"/>\n", esc(&m.name)));
@@ -644,7 +658,16 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
             .collect::<Vec<_>>(),
     );
     api("corridors", m.corridors.iter().map(|c| json!({"naam": c.name, "kantlijnen": c.lines.len()})).collect::<Vec<_>>());
-    api("crs", m.crs.as_ref().map(|c| json!({"code": c.code, "verticaal": c.vertical})).unwrap_or(serde_json::Value::Null));
+    let reference = m.height_references.common();
+    let vertical = reference.as_ref().ok().filter(|r| r.known());
+    api("crs", if m.crs.is_some() || vertical.is_some() {
+        json!({
+            "code": m.crs.as_ref().map(|c| &c.code),
+            "verticaal": vertical.map(|r| if r.datum.is_empty() { &r.system } else { &r.datum })
+        })
+    } else {
+        serde_json::Value::Null
+    });
     let mut parts = Vec::new();
     if !m.points.is_empty() {
         parts.push(format!("{} {}", m.points.len(), tr("punten", "points")));
@@ -658,6 +681,11 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
     }
     if !m.corridors.is_empty() {
         parts.push(format!("{} corridor(s), {} {}", m.corridors.len(), m.corridors.iter().map(|c| c.lines.len()).sum::<usize>(), tr("kantlijnen", "feature lines")));
+    }
+    if let Err(why) = reference {
+        let warning = format!("{} ({why})", tr("hoogtereferentie weggelaten", "height reference omitted"));
+        api("waarschuwing", warning.clone());
+        parts.push(warning);
     }
     Ok(format!(
         "LandXML 1.2 ({}): {} — {}.",

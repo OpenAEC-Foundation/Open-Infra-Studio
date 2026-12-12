@@ -2,7 +2,7 @@
 //! drawing's Open Infra objects (the object index `OPENINFRA/INDEX`
 //! and the object data `OPENINFRA` on the entities). Everything is in
 //! project coordinates: easting and northing in metres in the site's CRS,
-//! heights in metres (NAP in the Netherlands).
+//! heights in metres relative to the reference supplied with the data.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,8 +22,6 @@ pub struct Crs {
     pub code: String,
     pub epsg: Option<u32>,
     pub name: String,
-    /// The height reference: "NAP" in the Netherlands, else "MSL".
-    pub vertical: String,
     /// The site's base point (m).
     pub base: XY,
 }
@@ -31,12 +29,10 @@ pub struct Crs {
 impl Crs {
     pub fn of_site(site: &crate::gis::site::Site) -> Crs {
         let epsg = site.crs.strip_prefix("EPSG:").or(site.crs.strip_prefix("epsg:")).and_then(|c| c.trim().parse().ok());
-        let nl = crate::gis::crs::in_netherlands(site.lon, site.lat);
         Crs {
             code: site.crs.clone(),
             epsg,
             name: if site.crs_name.is_empty() { site.crs.clone() } else { site.crs_name.clone() },
-            vertical: if nl { "NAP".into() } else { "MSL".into() },
             base: [site.origin_e, site.origin_n],
         }
     }
@@ -171,6 +167,8 @@ pub struct Model {
     /// Project name: the site label or the drawing name.
     pub name: String,
     pub crs: Option<Crs>,
+    /// Only references contributing to the selected export.
+    pub height_references: super::heights::HeightReferences,
     pub points: Vec<SurveyPoint>,
     pub surfaces: Vec<Surface>,
     pub axes: Vec<Axis>,
@@ -298,9 +296,14 @@ pub fn gather_from(
     // The same observations that terrain generation and labels discover.
     let survey: HashSet<Handle> = doc
         .model_space_entities()
-        .filter(|e| crate::object_data::DrawingPoint::is_survey(e))
-        .map(|e| e.common().handle)
-        .filter(|h| scope.wants([h]))
+        .filter(|e| scope.wants([&e.common().handle]))
+        .filter_map(|e| {
+            let point = crate::object_data::DrawingPoint::read(e).filter(|p| p.survey)?;
+            if point.height_drawing(f).is_some() {
+                model.height_references.include(e);
+            }
+            Some(e.common().handle)
+        })
         .collect();
     if !survey.is_empty() {
         model.points = super::landmeten::collect(doc, ctx, &survey);
@@ -459,6 +462,10 @@ pub fn gather_from(
     let mut new_index = vec![None; model.surfaces.len()];
     for (i, s) in std::mem::take(&mut model.surfaces).into_iter().enumerate() {
         if wanted[i] {
+            // A surface's meshes share one complete data record.
+            if let Some(first) = surface_handles[i].first().and_then(|h| doc.get_entity(*h)) {
+                model.height_references.include(first);
+            }
             new_index[i] = Some(keep.len());
             keep.push(s);
         }
@@ -466,6 +473,11 @@ pub fn gather_from(
     model.surfaces = keep;
     for c in model.corridors.iter_mut() {
         c.surface = c.surface.and_then(|i| new_index[i]);
+    }
+    // Profiles and corridor lines do not yet declare their own datum.
+    // A selected survey cannot assign one to the rest of the delivery.
+    if model.axes.iter().any(|a| a.ground.is_some() || a.design.is_some()) || model.corridors.iter().any(|c| !c.lines.is_empty()) {
+        model.height_references.unspecified();
     }
 
     Ok(model)
@@ -481,7 +493,8 @@ pub(crate) fn sample_model() -> Model {
     let len = al.length();
     Model {
         name: "Dordrecht & co".into(),
-        crs: Some(Crs { code: "EPSG:28992".into(), epsg: Some(28992), name: "Amersfoort / RD New".into(), vertical: "NAP".into(), base: o }),
+        crs: Some(Crs { code: "EPSG:28992".into(), epsg: Some(28992), name: "Amersfoort / RD New".into(), base: o }),
+        height_references: super::heights::HeightReference::nap().into(),
         points: vec![
             SurveyPoint { name: "101".into(), e: o[0] + 1.25, n: o[1] - 3.5, z: Some(1.2345), code: "PUT".into() },
             SurveyPoint { name: "101".into(), e: o[0] + 2.0, n: o[1] + 4.0, z: None, code: String::new() },

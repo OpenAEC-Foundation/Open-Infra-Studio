@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use ocs_plugin_api::host::codec::entities::{Face3D, Polyline3D};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
+use super::heights::{HeightReference, HeightReferences};
 use super::{record, v3, Ctx, Out};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
@@ -333,15 +334,16 @@ fn face_triangles(f: &Face3D) -> Vec<[P3; 3]> {
 /// lines and polylines at an elevation (contour lines), 3D faces.
 pub fn points_from(doc: &CadDocument, selection: &HashSet<Handle>) -> Vec<P3> {
     let f = crate::gis::site::unit_factor_for_insunits(doc.header.insertion_units as i64);
-    points_from_in(doc, selection, f)
+    points_from_in(doc, selection, f, &mut HeightReferences::default())
 }
 
-fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64) -> Vec<P3> {
+fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, references: &mut HeightReferences) -> Vec<P3> {
     let mut out = Vec::new();
     for e in doc.model_space_entities() {
         if !selection.contains(&e.common().handle) {
             continue;
         }
+        let before = out.len();
         match e {
             EntityType::Point(_) => {
                 if let Some(p) = crate::object_data::DrawingPoint::read(e) {
@@ -353,6 +355,9 @@ fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64) -> Vec
             EntityType::Polyline3D(p) => out.extend(p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z])),
             EntityType::LwPolyline(l) if l.elevation != 0.0 => out.extend(l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation])),
             EntityType::Line(l) if l.start.z != 0.0 || l.end.z != 0.0 => {
+                if crate::object_data::value(e, super::landmeten::MARKER) == Some("cross") {
+                    continue;
+                }
                 out.push([l.start.x, l.start.y, l.start.z]);
                 out.push([l.end.x, l.end.y, l.end.z]);
             }
@@ -362,6 +367,9 @@ fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64) -> Vec
                 }
             }
             _ => {}
+        }
+        if out.len() > before {
+            references.include(e);
         }
     }
     out
@@ -379,6 +387,12 @@ pub(crate) fn next_name() -> String {
 /// A TIN as 3D faces on OG-TRIANGULATIE and its outline on OG-GRENS; the
 /// object data sits on the first face and the outline. Returns the face layer.
 pub fn draw(ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, out: &mut Out) -> Result<(crate::nlcs::LayerSpec, usize), String> {
+    draw_referenced(ctx, tin, name, source, max_edge_m, &HeightReference::default(), out)
+}
+
+pub(super) fn draw_referenced(
+    ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, reference: &HeightReference, out: &mut Out,
+) -> Result<(crate::nlcs::LayerSpec, usize), String> {
     let mut pairs = vec![
         ("terrein", name.to_string()),
         ("bron", source.to_string()),
@@ -388,6 +402,7 @@ pub fn draw(ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, out
     if max_edge_m > 0.0 {
         pairs.push(("max_ribbe_m", format!("{max_edge_m:.1}")));
     }
+    reference.write(&mut pairs);
     let d = record(&pairs);
     let faces = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let border = ctx.layer("OG", "GRENS", Element::G)?;
@@ -460,13 +475,22 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
     if source == TinSource::Ahn {
         sel.clear();
     }
-    let (points, source, group) = if sel.is_empty() {
+    let (points, source, group, vertical) = if sel.is_empty() {
         let bron = super::hoogtebron(&ctx)?;
         progress(format!("{} ophalen…", bron.label()));
         let pts = bron.grid_points(&ctx, opt.ahn_spacing.max(0.5), progress)?;
-        (pts, format!("{} om de {} m", bron.label(), opt.ahn_spacing), Some(bron.src.short()))
+        let reference = match bron.src.kind {
+            crate::gis::terrain::Kind::Ahn => HeightReference::nap(),
+            crate::gis::terrain::Kind::Terrarium => HeightReference::default(),
+        };
+        (pts, format!("{} om de {} m", bron.label(), opt.ahn_spacing), Some(bron.src.short()), reference)
     } else {
-        (points_from_in(&doc, &sel, ctx.f), format!("{} geselecteerde elementen", sel.len()), None)
+        let mut references = HeightReferences::default();
+        let points = points_from_in(&doc, &sel, ctx.f, &mut references);
+        let reference = references.common().map_err(|why| format!("{why}. {}", crate::lang::tr(
+            "Selecteer punten met dezelfde hoogtereferentie.", "Select points with a common height reference.",
+        )))?;
+        (points, format!("{} geselecteerde elementen", sel.len()), None, reference)
     };
     progress(format!("Driehoeken maken van {} punten…", points.len()));
     let max_edge = if sel.is_empty() { opt.ahn_spacing * 3.0 } else { opt.max_edge } * ctx.f;
@@ -476,7 +500,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
     }
     let name = next_name();
     let mut out = Out::default();
-    let (faces, meshes) = draw(&ctx, &tin, &name, &source, max_edge / ctx.f, &mut out)?;
+    let (faces, meshes) = draw_referenced(&ctx, &tin, &name, &source, max_edge / ctx.f, &vertical, &mut out)?;
     let (zmin, zmax) = tin.range();
     super::api::note("terrein", name.clone());
     super::api::note("driehoeken", tin.triangles.len());
