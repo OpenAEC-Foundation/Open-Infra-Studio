@@ -1793,7 +1793,7 @@ mod gis_worker_tests;
 #[cfg(test)]
 #[test]
 fn released_host_wire_schema() {
-    assert_eq!(ocs_plugin_api::version_info::wire_schema(), "41d34bfbff82b9d1");
+    assert_eq!(ocs_plugin_api::version_info::wire_schema(), "a7aaeb1c3d6954d0");
 }
 
 #[cfg(test)]
