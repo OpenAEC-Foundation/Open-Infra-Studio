@@ -228,10 +228,10 @@ Dordrecht city centre (1.2 × 1.0 km), built by an agent through the MCP server 
 - a 1.2 km ring road and a 0.9 km dike as corridors, with 178 cross sections. Their earthworks from the sections and from the design TIN against the existing ground agree within 1 %.
 
 **Large drawings:**
-- Open CAD Studio sends a plugin at most 64 MB per message, and shares a document view of 16 MB by default.
+- Open CAD Studio limits individual plugin messages to 64 MB. Shared drawing views grow with the drawing.
 - Open Infra Studio sends entities in batches under that limit and draws 3D objects as light MESH entities.
 - It keeps an object index in the drawing (`OPENINFRA/INDEX`: terrains, alignments, profiles, corridors, survey points), so the civil commands fetch what they need by handle at any drawing size.
-- Whole-drawing tools (NLCS check, quantities) need the shared view. For drawings over 16 MB, start Open CAD Studio with `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456` (256 MB; larger values exceed the 1 GiB the plugin side maps).
+- Whole-drawing tools such as the NLCS check and quantities use the shared view. If it is temporarily unavailable, run the command again.
 
 ## Subsurface: CPTs and boreholes from the BRO
 

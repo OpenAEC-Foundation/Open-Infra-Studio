@@ -58,15 +58,6 @@ pub fn with_call_writes<R>(writes: Writes, f: impl FnOnce() -> R) -> R {
 struct DrawingSender {
     sender: Box<dyn PluginRequestSender>,
     closed: AtomicBool,
-    /// OCS shares one view per tab. Keep its lifetime and last refusal
-    /// with this drawing, including when a new one replaces it in the tab.
-    view: Mutex<Option<std::time::Instant>>,
-}
-
-impl DrawingSender {
-    fn new(sender: Box<dyn PluginRequestSender>) -> Self {
-        Self { sender, closed: AtomicBool::new(false), view: Mutex::new(None) }
-    }
 }
 
 impl PluginRequestSender for DrawingSender {
@@ -91,8 +82,8 @@ fn closed_drawing_sender_refuses_and_does_not_forward_a_request() {
         }
     }
 
-    let sender = DrawingSender::new(Box::new(NeverSend));
-    sender.closed.store(true, Ordering::Release);
+    let closed = AtomicBool::new(true);
+    let sender = DrawingSender { sender: Box::new(NeverSend), closed };
     assert!(sender.request(PluginRequest::PushInfo("probe".into())).is_err());
 }
 
@@ -203,6 +194,8 @@ struct Shared {
     target: Option<Target>,
     site: Option<Site>,
     drawing_senders: HashMap<u64, Arc<DrawingSender>>,
+    /// OCS opens and closes shared views by tab ID, even across a reload.
+    tab_views: HashMap<u64, Arc<Mutex<()>>>,
     /// The NLCS layers imports drew on, per tab, for the legend.
     nlcs_layers: Vec<(u64, crate::nlcs::LayerSpec)>,
     /// Data sources of the imports, per tab, for the title block.
@@ -248,7 +241,9 @@ pub fn attach(host: &mut dyn HostApi) {
         let unit_factor = s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor).unwrap_or(1.0);
         // Requests from this runner to one CAD tab use the same connection.
         // Keep the sender's identity stable until the drawing is closed.
-        let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender::new(sender))).clone();
+        let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
+            Arc::new(DrawingSender { sender, closed: AtomicBool::new(false) })
+        }).clone();
         s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
         match stored {
             Some(site) => {
@@ -284,6 +279,10 @@ pub fn drawing_closed(tab_id: u64) {
     if let Some(sender) = state.drawing_senders.remove(&tab_id) {
         sender.closed.store(true, Ordering::Release);
     }
+    // An old CloseDocumentViewV4 may already be on its way. Every reader
+    // holds a clone until close returns and can acquire one only under this
+    // same state lock. Keep those locks for the replacement drawing.
+    state.tab_views.retain(|_, view| Arc::strong_count(view) > 1);
     state.layer_groups.retain(|group| group.tab != tab_id);
     if state.target.as_ref().is_some_and(|target| target.tab_id == tab_id) {
         state.target = None;
@@ -305,19 +304,15 @@ pub(crate) fn workbench_document() -> (Option<Target>, Option<Site>) {
     (state.target.clone(), state.site.clone())
 }
 
-fn drawing_sender(target: &Target) -> Option<Arc<DrawingSender>> {
-    shared().lock().unwrap().drawing_senders.get(&target.tab_id).filter(|sender| {
-        std::ptr::addr_eq(Arc::as_ptr(sender), Arc::as_ptr(&target.sender))
-    }).cloned()
-}
-
 pub(crate) fn workbench_target_is_open(target: &Target) -> bool {
-    drawing_sender(target).is_some()
+    shared().lock().unwrap().drawing_senders.get(&target.tab_id).is_some_and(|sender| {
+        std::ptr::addr_eq(Arc::as_ptr(sender), Arc::as_ptr(&target.sender))
+    })
 }
 
 #[cfg(test)]
 pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSender>) -> Target {
-    let sender = Arc::new(DrawingSender::new(sender));
+    let sender = Arc::new(DrawingSender { sender, closed: AtomicBool::new(false) });
     shared().lock().unwrap().drawing_senders.insert(tab_id, sender.clone());
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
@@ -739,32 +734,22 @@ pub(crate) fn ensure_linetype(name: &str) -> Option<String> {
 const SNAPSHOT_SAFE: usize = 40 * 1024 * 1024;
 
 /// The host's shared-memory view of the drawing: the entities and the size
-/// of their encoding, or `None` when the host cannot share it (a drawing
-/// larger than its view segment, 16 MB unless Open CAD Studio is started
-/// with OCS_V4_SNAPSHOT_SEGMENT_SIZE). The entities and layer names are
-/// read only when `decode` says so for that size: a caller that needs the
-/// size alone skips the work.
+/// of their encoding, or `None` when the view is unavailable. OCS sizes the
+/// view to the drawing. A failure can be temporary, even on a small drawing.
+/// Decode entities and layer names only when the caller needs them.
 fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>, Vec<String>, usize)> {
     use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
     let t = target()?;
     let reader = {
-        // GEODATA discovery and the first command can start together.
-        // CloseDocumentViewV4 removes the file for *both* readers. Keep
-        // open, copy and close together, without blocking other drawings.
-        let drawing = drawing_sender(&t);
-        let mut refused = drawing.as_ref().map(|d| d.view.lock().unwrap_or_else(|e| e.into_inner()));
-        // A refused view costs the host a full serialisation.
-        if matches!(refused.as_deref(), Some(Some(at)) if at.elapsed().as_secs() < 600) {
-            return None;
-        }
+        // A close removes the file for every reader of this tab. Serialize
+        // open, private copy and close. Never wait while holding shared().
+        let tab = shared().lock().unwrap().tab_views.entry(t.tab_id).or_default().clone();
+        let _guard = tab.lock().unwrap_or_else(|e| e.into_inner());
         let view = match request_on(&t, PluginRequest::OpenDocumentViewV4 { tab_id: t.tab_id }) {
             Ok(PluginResponse::DocumentViewV4 { path, .. }) => {
                 SharedDocumentReader::<DocumentViewDataV4>::open(std::path::Path::new(&path)).ok()
             }
-            _ => {
-                if let Some(at) = refused.as_deref_mut() { *at = Some(std::time::Instant::now()); }
-                None
-            }
+            _ => None,
         };
         // Also close a store that failed to publish. Otherwise the host
         // keeps trying on every change. The reader owns a private copy.
@@ -872,9 +857,10 @@ pub fn snapshot_with_partial() -> Result<(ocs_plugin_api::host::codec::CadDocume
     match view_entities(|size| size >= SNAPSHOT_SAFE) {
         Some((_, _, size)) if size < SNAPSHOT_SAFE => full_snapshot().map(|doc| ((*doc).into(), false)),
         Some((entities, layers, _)) => Ok((document_of(entities, &layers), true)),
-        None => Err("de tekening is te groot om in zijn geheel te lezen (Open CAD Studio deelt standaard tot 16 MB). \
-             Start Open CAD Studio met OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456 voor tekeningen tot 256 MB"
-            .into()),
+        None => Err(crate::lang::tr(
+            "De gedeelde weergave van de tekening is niet beschikbaar. Probeer het opnieuw.",
+            "The shared drawing view is unavailable. Try again.",
+        ).into()),
     }
 }
 

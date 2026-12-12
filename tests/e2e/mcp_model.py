@@ -10,9 +10,7 @@ session id or drawing name: --venster) and builds in an empty metric drawing:
      curves, length and design profile, corridor with cross sections) and a
      dike (corridor at a fixed crest level), earthwork design against
      existing ground;
-  C. checks: model info, quantities, NLCS check (these two need the shared
-     view: start Open CAD Studio with OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456
-     for a drawing this size);
+  C. model information, then quantities and NLCS checks using the shared view.
   D. captures (overview, Grote Kerk, ring road, plan) in target/e2e/mcp/.
 
     python3 tests/e2e/mcp_model.py --venster dordrecht-mega

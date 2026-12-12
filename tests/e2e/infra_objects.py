@@ -17,7 +17,10 @@ from pathlib import Path
 
 @contextmanager
 def drawing(root, path=None):
+    scratch = root / "temp"
+    scratch.mkdir(exist_ok=True)
     env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root), APPDATA=str(root),
+               TMPDIR=str(scratch), TEMP=str(scratch), TMP=str(scratch),
                XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
                OCS_PLUGINS_DIR=str(root / "empty"),
                OCS_BUNDLED_PLUGINS_DIR=str(Path(os.environ["OCS_BUNDLED_PLUGINS_DIR"]).resolve()))
@@ -314,6 +317,23 @@ def separate_networks(root):
         rows = quantities(command, original, "first")
         placements = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
         assert sum(int(row["Aantal"]) for row in rows) == len(placements), rows
+        # If OCS cannot create the temporary view, a drafter who reduces
+        # the drawing and retries should immediately get a fresh report.
+        original_handles = {e["handle"] for e in send("query")["entities"]}
+        send("run", cmd="LINE 20,20 21,22 ")
+        extra, = {e["handle"] for e in send("query")["entities"]} - original_handles
+        scratch = root / "temp"
+        held = scratch.rename(root / "held")
+        try:
+            command("GIS_QUANTITIES_CSV", "unavailable", success=False)
+        finally:
+            held.rename(scratch)
+        send("select", handles=[extra])
+        send("run", cmd="ERASE")
+        assert {e["handle"] for e in send("query")["entities"]} == original_handles
+        assert quantities(command, original, "retry") == rows
+        send("open", path=str(original))
+        assert quantities(command, original, "reopened") == rows
         doc = send("query")
         main, = [e["handle"] for e in doc["entities"]
                  if {"infra_instance=hoofd", "infra_primary=1"}.issubset(fields(send, e["handle"], "OPENINFRA"))]

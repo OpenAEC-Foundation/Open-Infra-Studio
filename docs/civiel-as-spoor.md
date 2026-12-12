@@ -148,7 +148,7 @@ CIV_SIGHT_DISTANCE AS=<handle> [RICHTLIJN= CATEGORIE= V=] [NODIG=<m>] [OOG=<m>] 
 - **Output:** a graph per direction below the project (frame `AL-PROFIELBALK`): the required distance, the three kinds (thin, labelled) and the governing available distance (`KW-ZICHTRUIMTE`). Deficits are shaded between available and required on `AL-AANKLEDING`, with their stations and cause. In plan, each deficit gets a line beside the axis, the shortest sight line (`KW-ZICHTRUIMTE`) and a text. The JSON result has `stations` (per station and direction: `profiel_m`, `terrein_m`, `plattegrond_m`, `beschikbaar_m`) and `tekorten` (`van`, `tot`, `minimum_m`, `oorzaak`).
 - **Checked** against the textbook crest formula S = √(2R)·(√h₁ + √h₂) (sight line within the curve) to within 2 m in the unit tests.
 
-Obstacles are read from Open CAD Studio's shared view of the drawing. For drawings larger than that view (16 MB unless `OCS_V4_SNAPSHOT_SEGMENT_SIZE` is set), select the obstacles before running the command.
+Open CAD Studio sizes the shared view to the drawing. If the view is unavailable, select the obstacles before running the command so they are included in the calculation.
 
 ## Rail (`CIV_TRACK`, `CIV_TURNOUT`)
 
