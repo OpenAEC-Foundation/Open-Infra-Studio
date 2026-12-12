@@ -14,9 +14,9 @@ Between the 90 m and 100 m marks on the proposed street in Dordrecht, what is th
 
    The fill volume up to the finished road surface is **75.4 m³**. This matches `75,4` in `Ophogen (m3)` at `0+100`. The next column, `Balans (m3)`, tracks the running total of fill minus cut from the start of the street.
 
-**Fill below the pavement** is measured to the underside of the pavement layers. The corridor calculates that volume separately. The example CSV has no `Ophogen tot onderkant (m3)` column, so you cannot read that quantity from this file.
+**Fill to the corridor subgrade** is a separate volume across the full cross section. Under paved lanes, the calculation follows the bottom of the pavement layers. On unpaved shoulders and side slopes without layers, it follows the finished design surface. The example CSV omits the `Ophogen tot onderkant (m3)` (fill to subgrade) column, so you can’t read that volume from this file.
 
-For your own road, first define the existing ground, alignment and design profile. Then choose the `weg` (road) template and set the lane width and cross slope to suit the project. The [corridor guide](civiel-corridor.md#what-a-corridor-builds) explains how to check quantities against the road surface and the underside of the pavement separately.
+For your own road, first define the existing ground, alignment and design profile. Then choose the `weg` (road) template and set the lane width and cross slope to suit the project. The [corridor guide](civiel-corridor.md#what-a-corridor-builds) explains how to check quantities against the finished design surface and the corridor subgrade separately.
 
 ## Work on your own project
 
