@@ -67,20 +67,23 @@ fn spec_of(name: &str) -> LayerSpec {
     LayerSpec { name: name.to_string(), color: 7, rgb: (255, 255, 255), true_color: None, lineweight: None, linetype: "Continuous".into(), object_id: 0 }
 }
 
-/// The BGT surfaces and KLIC lines in a document.
+/// The surfaces, utility lines and measured points in a full document.
 pub fn cuttables(doc: &CadDocument) -> Vec<Cuttable> {
+    cuttables_in(doc, crate::gis::site::unit_factor_for_insunits(doc.header.insertion_units as i64))
+}
+
+/// Shared and spatial views may lack the document header. Use the same
+/// drawing units as the section and its saved calculation inputs.
+pub fn cuttables_in(doc: &CadDocument, units_per_metre: f64) -> Vec<Cuttable> {
     let mut out = Vec::new();
     for e in doc.model_space_entities() {
-        let data = crate::library::infra::host::data(e);
-        let source = data.get("bron").map(String::as_str).unwrap_or("");
-        if let EntityType::Point(p) = e {
-            // A measured point (CIV_POINTS_IMPORT): number, code and height.
-            if let (Some(n), Some(z)) = (data.get("puntnummer"), data.get("z").and_then(|z| z.parse::<f64>().ok())) {
-                let label = match data.get("code") {
+        if let Some(p) = crate::object_data::DrawingPoint::read(e) {
+            if let (true, Some(n), Some(z)) = (p.survey, p.number, p.height_m(units_per_metre)) {
+                let label = match p.code {
                     Some(c) if !c.is_empty() => format!("{n} {c}"),
-                    _ => n.clone(),
+                    _ => n.to_string(),
                 };
-                out.push(Cuttable { layer: spec_of(&e.common().layer), kind: Kind::Survey(z), pts: vec![[p.location.x, p.location.y]], label });
+                out.push(Cuttable { layer: spec_of(&e.common().layer), kind: Kind::Survey(z), pts: vec![p.xy], label });
             }
             continue;
         }
@@ -94,6 +97,8 @@ pub fn cuttables(doc: &CadDocument) -> Vec<Cuttable> {
         if pts.len() < 2 {
             continue;
         }
+        let data = crate::object_data::data(e);
+        let source = data.get("bron").map(String::as_str).unwrap_or("");
         let layer = e.common().layer.clone();
         let object = nlcs::parse_layer(&layer).map(|p| nlcs::humanize(&p.object)).unwrap_or_default();
         if source.eq_ignore_ascii_case("BGT") && closed && pts.len() >= 3 {

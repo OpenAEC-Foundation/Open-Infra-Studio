@@ -95,7 +95,11 @@ Dit bouwt in een lege metrische tekening hetzelfde als een AI-agent via de MCP-s
 - **Controle:** modelinfo, hoeveelheden en NLCS-controle.
 - **Beelden:** in `target/e2e/mcp/`.
 
-Start Open CAD Studio voor deze test met `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456`, anders kunnen hoeveelheden en NLCS-controle de tekening van ~80 MB niet lezen. Laatste run: 20/20 stappen in ongeveer 110 s. Het grondverzet uit de dwarsprofielen en uit TIN tegen TIN verschilt minder dan 1 %.
+Na de vensterkeuze telt de test 22 stappen, of 19 met `--zonder-3d`. Als het maken van de hoeveelhedenstaat of het NLCS-rapport mislukt, faalt de test. De bevindingen over de tekening zelf staan in het NLCS-rapport.
+
+Vanaf Open CAD Studio v2026.44 groeit de gedeelde weergave mee met de tekening. Beide rapporten zijn op v2026.49 met de standaardinstellingen gecontroleerd. Zet voor v2026.42 en v2026.43 de omgevingsvariabele `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456` vóór het starten van Open CAD Studio. Daarmee krijgt de weergave 256 MiB ruimte in plaats van 16 MiB.
+
+Het grondverzet uit de dwarsprofielen en uit TIN tegen TIN verschilt in dit model minder dan 1 %.
 
 ## 5. Alle knoppen van de vensters
 
@@ -176,7 +180,6 @@ Met het grote model gevonden en opgelost in de plugin:
 - **Strepen op water:** de gaten in AHN worden per aaneengesloten gebied vlak gevuld, onder de laagste oever.
 
 In Open CAD Studio (host), nog open. Gemeld bij Open CAD Studio, samengevat onder [RFC #2331](https://github.com/HakanSeven12/OpenCADStudio/issues/2331#issuecomment-6505337895):
-- **v2026.43:** de gedeelde documentweergave voor plugins is standaard 16 MB (`OCS_V4_SNAPSHOT_SEGMENT_SIZE`). Groter dan 256 MB lukt niet: de plugin-kant mapt hoogstens 1 GiB voor twee segmenten. ([#2334](https://github.com/HakanSeven12/OpenCADStudio/issues/2334))
 - **v2026.43:** plugins krijgen geen INSUNITS en geen tekeningextents (alleen CLAYER, SNAPANG en CTAB) ([#2333](https://github.com/HakanSeven12/OpenCADStudio/issues/2333)). Ook is er geen opvraging per laag of type ([#2335](https://github.com/HakanSeven12/OpenCADStudio/issues/2335)).
 - **Ongedaan maken:** een import van de plugin is niet ongedaan te maken. Elementen die een plugin op de achtergrond toevoegt komen niet in de ongedaan-maakstap. ([#2336](https://github.com/HakanSeven12/OpenCADStudio/issues/2336))
 - **Zonder venster** (`--http` zonder tekening) verwerkt Open CAD Studio de achtergrondverzoeken van een plugin alleen tijdens een plugin-commando. ([#2337](https://github.com/HakanSeven12/OpenCADStudio/issues/2337))

@@ -130,13 +130,9 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
         }
         "GIS_INFRA_INSPECT" => worker(move || {
             let doc = bridge::snapshot()?;
-            let objects = host::scene(&doc)?;
-            let filtered: Vec<_> = objects
-                .into_iter()
-                .filter(|p| a.str("INSTANCE").is_none_or(|id| p.instance == id))
-                .map(|p| host::result(super::find(&p.item)?, &p, &[]))
-                .collect::<Result<_, String>>()?;
-            Ok(serde_json::json!({"objects":filtered}))
+            let units = bridge::target().ok_or("geen tekening actief")?.unit_factor;
+            let objects = host::inspect(&doc, a.str("INSTANCE"), units)?;
+            Ok(serde_json::json!({"objects":objects}))
         }),
         "GIS_INFRA_UPDATE" => {
             worker(move || {

@@ -1,0 +1,364 @@
+"""Exercise the library editor in a real host, offline, using its stdin protocol.
+
+Set OCS_BIN to the Open CAD Studio executable and OCS_BUNDLED_PLUGINS_DIR
+to the directory containing the unpacked GIS plugin folder. No user
+configuration, installed plugins, network service or existing drawing is used.
+"""
+import csv
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+
+@contextmanager
+def drawing(root, path=None):
+    scratch = root / "temp"
+    scratch.mkdir(exist_ok=True)
+    env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root), APPDATA=str(root),
+               TMPDIR=str(scratch), TEMP=str(scratch), TMP=str(scratch),
+               XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
+               OCS_PLUGINS_DIR=str(root / "empty"),
+               OCS_BUNDLED_PLUGINS_DIR=str(Path(os.environ["OCS_BUNDLED_PLUGINS_DIR"]).resolve()))
+    with subprocess.Popen([os.environ["OCS_BIN"], "--serve"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env) as process:
+        def send(op, allow_error=False, **args):
+            print(json.dumps({"op": op, **args}), file=process.stdin, flush=True)
+            reply = json.loads(process.stdout.readline())
+            assert allow_error or reply.get("ok"), reply
+            return reply
+
+        def command(line, name, success=True):
+            result = root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")
+            result.unlink(missing_ok=True)
+            # In --serve the host handles plugin worker requests during
+            # plugin commands. A read-only catalogue query gives it a turn.
+            stop = time.monotonic() + 30
+            current = line + " ID=" + name
+            while not result.exists():
+                if time.monotonic() > stop:
+                    raise TimeoutError(line)
+                # The worker may push an expected error just before it
+                # writes its own reply. That reply determines success.
+                send("run", cmd=current, allow_error=not success)
+                current = "GIS_INFRA_CATALOG QUERY=persleiding"
+            reply = json.loads(result.read_text(encoding="utf-8"))
+            assert reply["ok"] == success, reply
+            return (reply.get("data") or {}).get("infra")
+
+        try:
+            banner = json.loads(process.stdout.readline())
+            assert banner["ready"], banner
+            if path:
+                send("open", path=str(path))
+            else:
+                send("new")
+            yield send, command
+        finally:
+            process.stdin.close()
+            process.wait(timeout=10)
+
+
+def fields(send, handle, app):
+    record = send("xdata_get", protocol=1, handles=[handle], app=app)["items"][0]
+    return record["xdata"].get(app, [])
+
+
+def check(root, layer, status):
+    original, revision = root / "original.dwg", root / "revision.dwg"
+    with drawing(root) as (send, command):
+        placed = command("GIS_INFRA_PLACE ITEM=persleiding-pe75 INSTANCE=main AT=0,0,9 "
+                         "LENGTH=10 SLOPE=0.003 CONFIRM=true", "place")
+        handles = placed["handles"]
+        doc = send("query")["document_id"]
+        send("run", cmd="-LAYER M " + layer + " ")
+        send("entities_set", protocol=1, document_id=doc, request_id="move-layer",
+             handles=handles, layer=layer)
+        for handle, app, extra in [(handles[0], "OPENINFRA", "owner=City"), (handles[1], "SURVEY", "revision=1973")]:
+            data = fields(send, handle, app) + [extra]
+            send("xdata_set", protocol=1, document_id=doc, request_id=app, handles=[handle],
+                 app=app, data=[{"code": 1000, "value": v} for v in data])
+        send("save", path=str(original))
+
+    def verify(send, length):
+        entities = send("query")["entities"]
+        assert {e["handle"]: e["layer"] for e in entities} == dict.fromkeys(handles, layer), entities
+        values = fields(send, handles[0], "OPENINFRA")
+        assert "owner=City" in values and f"infra_quantity={length}" in values, values
+        assert fields(send, handles[1], "SURVEY") == ["revision=1973"]
+
+    with drawing(root, original) as (send, command):
+        verify(send, 10)
+        command("GIS_INFRA_UPDATE INSTANCE=main LENGTH=12", "edit")
+        verify(send, 12)
+        send("run", cmd="U")
+        verify(send, 10)
+        send("run", cmd="REDO")
+        verify(send, 12)
+        send("save", path=str(revision))
+
+    def inspect(command, label, expected):
+        obj, = command("GIS_INFRA_INSPECT INSTANCE=main", label)["objects"]
+        report = root / "revision_hoeveelheden.csv"
+        report.unlink(missing_ok=True)
+        command("GIS_QUANTITIES_CSV", "report_" + label)
+        with report.open(encoding="utf-8-sig", newline="") as stream:
+            row, = csv.DictReader(stream, delimiter=";")
+        assert row["Laag"] == layer and row["Status"] == status and row["Aantal"] == "1", row
+        assert float(row["Lengte (m)"].replace(",", ".")) == obj["quantity"] == expected, obj
+        assert obj["placement"]["status"] == status, obj
+        return obj
+
+    with drawing(root, revision) as (send, command):
+        verify(send, 12)
+        inspect(command, "inspect", 12)
+        send("select", handles=handles)
+        send("run", cmd="SCALE 0,0 1.5")
+        # A native CAD edit changes the drawing but leaves its parameters.
+        # Never offer the former end of a 12 m pipe as a current connection.
+        obj = inspect(command, "scaled", 18)
+        assert not obj["ports"] and obj["warnings"], obj
+        command("GIS_INFRA_UPDATE INSTANCE=main LENGTH=15", "protect", success=False)
+        connect = (f"GIS_INFRA_PLACE ITEM=afsluiter-pe75 INSTANCE=valve STATUS={status} "
+                   "CONNECT=main PORT=out OWN=in CONFIRM=true")
+        command(connect, "connect", success=False)
+        # Refused writes must leave the saved parameters intact.
+        verify(send, 12)
+        send("run", cmd="U")
+        obj = inspect(command, "restored", 12)
+        assert len(obj["ports"]) == 2, obj
+        # A refusal due to an invalid test command would otherwise pass too.
+        valve = command(connect, "connect_after_undo")
+        end = next(port for port in obj["ports"] if port["id"] == "out")
+        inlet = next(port for port in valve["ports"] if port["id"] == "in")
+        assert all(abs(a - b) < 1e-8 for a, b in zip(end["at"], inlet["at"]))
+    print(layer, "passed")
+
+
+def quantities(command, path, name):
+    report = path.with_name(path.stem + "_hoeveelheden.csv")
+    report.unlink(missing_ok=True)
+    command("GIS_QUANTITIES_CSV", name + "_quantities")
+    with report.open(encoding="utf-8-sig", newline="") as stream:
+        return list(csv.DictReader(stream, delimiter=";"))
+
+
+def check_pipes(command, path, name, count, length):
+    rows = quantities(command, path, name)
+    assert sum(int(row["Aantal"]) for row in rows) == count, rows
+    assert sum(float(row["Lengte (m)"].replace(",", ".")) for row in rows) == length, rows
+    out = path.with_name(name + ".ifc")
+    command(f"GIS_IFC BESTAND={out}", name + "_export")
+    assert out.read_text(encoding="utf-8").count("=IFCPIPESEGMENT(") == count
+
+
+def exploded_edges(root):
+    path = root / "pipe.dwg"
+    with drawing(root) as (send, command):
+        pipe = command("GIS_INFRA_PLACE ITEM=persleiding-pe75 INSTANCE=main AT=0,0,9 "
+                       "LENGTH=10 SLOPE=0 CONFIRM=true", "place")
+        send("save", path=str(path))
+        send("select", handles=pipe["handles"][1:])
+        send("run", cmd="EXPLODE")
+        assert sorted(e["type"] for e in send("query")["entities"]) == ["Line", "Line", "Polyline"]
+        check_pipes(command, path, "before", 1, 10)
+        # A fragment can identify a drawing aid without being replaceable.
+        command("GIS_INFRA_UPDATE INSTANCE=main LENGTH=12", "protect", success=False)
+        # A half turn exchanges the side lines while the axis remains
+        # on exactly the same two coordinates.
+        send("select", handles=[e["handle"] for e in send("query")["entities"]])
+        send("run", cmd="ROTATE 5,0 180 ")
+        check_pipes(command, path, "reversed", 1, 10)
+        send("run", cmd="U")
+        # The edges follow the drawn route even when its parameters no
+        # longer describe the position, direction or length of the pipe.
+        for operation in ["MOVE 0,0 30,30 ", "ROTATE 30,30 60 ", "SCALE 30,30 2"]:
+            send("select", handles=[e["handle"] for e in send("query")["entities"]])
+            send("run", cmd=operation)
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        check_pipes(command, path, "after", 1, 20)
+
+
+def edited_routes(root):
+    # One IFC product per intact axis or exploded axis segment. The two
+    # sides of a pipe are never additional metres of pipe.
+    bend = "0,0;4,0;4,6"
+    for name, route, split_axis, operations, vertex, count, length in [
+        ("copy", bend, True, ["COPY 0,0 30,30 "], [34, 36], 4, 20),
+        ("loop", "0,0;4,0;4,3;0,0", False, ["MOVE 0,0 30,30 "], [34, 33], 1, 12),
+        ("mirror", bend, False, ["MIRROR 0,0 1,0 Y "], [4, -6], 1, 10),
+        ("short_start", "0,0;0.05,0;0.05,200;50,200", True,
+         ["MOVE 0,0 107462,428991 ", "ROTATE 107462,428991 90 "], [107262, 429041], 3, 250),
+    ]:
+        path = root / (name + ".dwg")
+        with drawing(root) as (send, command):
+            pipe = command("GIS_INFRA_PLACE ITEM=persleiding-pe75 INSTANCE=main AT=0,0,9 "
+                           f"PATH={route} SLOPE=0 CONFIRM=true", "place")
+            handles = pipe["handles"]
+            send("select", handles=handles if split_axis else handles[1:])
+            send("run", cmd="EXPLODE")
+            for operation in operations:
+                send("select", handles=[e["handle"] for e in send("query")["entities"]])
+                assert send("run", cmd=operation)["status"] == "completed"
+            send("save", path=str(path))
+        with drawing(root, path) as (send, command):
+            entities = send("query")["entities"]
+            lines = [e for e in entities if e["type"] == "Line"]
+            assert len(lines) == (3 * count if split_axis else 2 * route.count(";")), entities
+            assert any(vertex in e.get("vertices", []) or e.get("end", [])[:2] == vertex for e in entities), entities
+            check_pipes(command, path, name, count, length)
+
+
+def reused_instance(root):
+    path = root / "trunk.dwg"
+
+    place = "GIS_INFRA_PLACE ITEM=persleiding-pe75 INSTANCE=main LENGTH=10 SLOPE=0 CONFIRM=true"
+    with drawing(root) as (send, command):
+        main, edge, other = command(place + " AT=0,0,9", "place")["handles"]
+        send("select", handles=[edge])
+        send("run", cmd="EXPLODE")
+        send("select", handles=[main, other])
+        send("run", cmd="ERASE")
+        line, = send("query")["entities"]
+        send("select", handles=[line["handle"]])
+        send("run", cmd="MOVE 0,0 30,30 ")
+        send("save", path=str(path))
+        check_pipes(command, path, "before", 1, 10)
+        command(place + " AT=20,5,9", "replacement")
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        check_pipes(command, path, "after", 2, 20)
+
+
+def different_item_same_id(root):
+    # Transfer just one edge, including its record, into a copy of the
+    # catalogue. There the same instance and part number identify a tee.
+    path = root / "catalogue.dwg"
+    shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/catalogus.dwg", path)
+    with drawing(root) as (send, command):
+        pipe = command("GIS_INFRA_PLACE ITEM=persleiding-pe75 INSTANCE=catalogue-31 "
+                       "AT=40,40,0 LENGTH=10 SLOPE=0 CONFIRM=true", "place")
+        handle = pipe["handles"][1]
+        data = fields(send, handle, "OPENINFRA")
+        edge = next(e for e in send("query")["entities"] if e["handle"] == handle)
+    with drawing(root, path) as (send, command):
+        doc = send("query")
+        old = {e["handle"] for e in doc["entities"]}
+        send("run", cmd="-LAYER M " + edge["layer"] + " ")
+        send("run", cmd="PLINE " + " ".join(f"{x},{y}" for x, y in edge["vertices"]) + " ")
+        copied, = [e for e in send("query")["entities"] if e["handle"] not in old]
+        send("xdata_set", protocol=1, document_id=doc["document_id"], request_id="transfer",
+             handles=[copied["handle"]], app="OPENINFRA", data=[{"code": 1000, "value": v} for v in data])
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        tee, = command("GIS_INFRA_INSPECT INSTANCE=catalogue-31", "inspect")["objects"]
+        assert tee["item"] == "t-stuk-pe75" and {p["id"] for p in tee["ports"]} == {"in", "out", "branch"}, tee
+        command("GIS_INFRA_UPDATE INSTANCE=catalogue-31 LENGTH=0.6", "edit")
+        command("GIS_INFRA_PLACE ITEM=afsluiter-pe75 INSTANCE=joined CONNECT=catalogue-31 PORT=branch OWN=in CONFIRM=true", "join")
+        assert fields(send, copied["handle"], "OPENINFRA") == data
+        actual = next(e for e in send("query")["entities"] if e["handle"] == copied["handle"])
+        assert actual["vertices"] == edge["vertices"] and actual["layer"] == edge["layer"]
+
+
+def moved_branch(root):
+    with drawing(root) as (send, command):
+        tee = command("GIS_INFRA_PLACE ITEM=t-stuk-pe75 INSTANCE=tee AT=0,0,9", "place")
+        send("select", handles=[tee["handles"][1]])
+        send("run", cmd="MOVE 0,0 0,1 ")
+        obj, = command("GIS_INFRA_INSPECT INSTANCE=tee", "inspect")["objects"]
+        assert {p["id"] for p in obj["ports"]} == {"in", "out"} and obj["warnings"], obj
+        attach = "GIS_INFRA_PLACE ITEM=afsluiter-pe75 INSTANCE=valve CONNECT=tee PORT=branch OWN=in"
+        command(attach, "protect", success=False)
+        send("run", cmd="U")
+        valve = command(attach, "restored")
+        end = next(port for port in tee["ports"] if port["id"] == "branch")
+        inlet = next(port for port in valve["ports"] if port["id"] == "in")
+        assert all(abs(a - b) < 1e-8 for a, b in zip(end["at"], inlet["at"]))
+        # A stale branch must not disable the intact through run.
+        send("select", handles=[tee["handles"][1]])
+        send("run", cmd="MOVE 0,0 0,1 ")
+        through = command("GIS_INFRA_PLACE ITEM=afsluiter-pe75 INSTANCE=inline CONNECT=tee PORT=out OWN=in", "through")
+        end = next(port for port in tee["ports"] if port["id"] == "out")
+        inlet = next(port for port in through["ports"] if port["id"] == "in")
+        assert all(abs(a - b) < 1e-8 for a, b in zip(end["at"], inlet["at"]))
+
+
+def moved_hatch(root):
+    with drawing(root) as (send, command):
+        paving = command("GIS_INFRA_PLACE ITEM=straatbaksteen-kf INSTANCE=paving AT=0,0,9", "place")
+        send("select", handles=[paving["handles"][1]])
+        send("run", cmd="MOVE 0,0,0 0,0,1 ")
+        edit = "GIS_INFRA_UPDATE INSTANCE=paving LENGTH=6"
+        command(edit, "protect", success=False)
+        # Check the hatch plane in the saved file. The host's query only
+        # reports its two-dimensional boundary.
+        path = root / "moved.dxf"
+        send("save", path=str(path))
+        lines = path.read_text(encoding="latin-1").splitlines()
+        pairs = iter(zip(lines[::2], lines[1::2]))
+        next(value for code, value in pairs if code.strip() == "0" and value == "HATCH")
+        assert float(next(value for code, value in pairs if code.strip() == "30")) == 10
+        send("run", cmd="U")
+        command(edit, "restored")
+
+
+def separate_networks(root):
+    original = root / "example.dwg"
+    edited = root / "edited.dwg"
+    source = Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg"
+    shutil.copyfile(source, original)
+    with drawing(root, original) as (send, command):
+        # The first GIS command reads the drawing alongside GEODATA discovery.
+        rows = quantities(command, original, "first")
+        placements = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
+        assert sum(int(row["Aantal"]) for row in rows) == len(placements), rows
+        # If OCS cannot create the temporary view, a drafter who reduces
+        # the drawing and retries should immediately get a fresh report.
+        original_handles = {e["handle"] for e in send("query")["entities"]}
+        send("run", cmd="LINE 20,20 21,22 ")
+        extra, = {e["handle"] for e in send("query")["entities"]} - original_handles
+        scratch = root / "temp"
+        held = scratch.rename(root / "held")
+        try:
+            command("GIS_QUANTITIES_CSV", "unavailable", success=False)
+        finally:
+            held.rename(scratch)
+        send("select", handles=[extra])
+        send("run", cmd="ERASE")
+        assert {e["handle"] for e in send("query")["entities"]} == original_handles
+        assert quantities(command, original, "retry") == rows
+        send("open", path=str(original))
+        assert quantities(command, original, "reopened") == rows
+        doc = send("query")
+        main, = [e["handle"] for e in doc["entities"]
+                 if {"infra_instance=hoofd", "infra_primary=1"}.issubset(fields(send, e["handle"], "OPENINFRA"))]
+        layer = "V-OI-RI-PERSLEIDING-G"
+        send("run", cmd="-LAYER M " + layer + " ")
+        send("entities_set", protocol=1, document_id=doc["document_id"], request_id="move-layer",
+             handles=[main], layer=layer)
+        send("save", path=str(edited))
+    with drawing(root, edited) as (send, command):
+        # The pipe and valve now have conflicting statuses. The independent
+        # paving and its linked curb must still be editable together.
+        command("GIS_INFRA_UPDATE INSTANCE=hoofd LENGTH=13", "conflict", success=False)
+        command("GIS_INFRA_PLACE ITEM=straatbaksteen-kf INSTANCE=hoofd AT=40,40", "duplicate", success=False)
+        command("GIS_INFRA_PLACE ITEM=straatbaksteen-kf INSTANCE=extra AT=40,40", "place")
+        result = command("GIS_INFRA_UPDATE INSTANCE=vak LENGTH=9", "update")
+        assert {p["instance"] for p in result["objects"]} == {"vak", "band"}, result
+        assert next(e["layer"] for e in send("query")["entities"] if e["handle"] == main) == layer
+        assert "infra_instance=hoofd" in fields(send, main, "OPENINFRA")
+
+
+if __name__ == "__main__":
+    for destination, expected in [("RESEAUX", "N"), ("V-XX-RI-PERSLEIDING-G", "V")]:
+        with tempfile.TemporaryDirectory() as work:
+            check(Path(work), destination, expected)
+    for scenario in (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks):
+        with tempfile.TemporaryDirectory() as work:
+            scenario(Path(work))
+            print(scenario.__name__, "passed")

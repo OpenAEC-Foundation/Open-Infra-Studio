@@ -10,9 +10,7 @@ session id or drawing name: --venster) and builds in an empty metric drawing:
      curves, length and design profile, corridor with cross sections) and a
      dike (corridor at a fixed crest level), earthwork design against
      existing ground;
-  C. checks: model info, quantities, NLCS check (these two need the shared
-     view: start Open CAD Studio with OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456
-     for a drawing this size);
+  C. model information, then quantities and NLCS checks using the shared view.
   D. captures (overview, Grote Kerk, ring road, plan) in target/e2e/mcp/.
 
     python3 tests/e2e/mcp_model.py --venster dordrecht-mega
@@ -67,29 +65,33 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     c = Client(a.venster)
     results = []
-    step = lambda *x, **k: results.append((x[0], c.call(*x, **k)[0])) or results[-1]
+
+    def step(name, args=None, image=None):
+        ok, data = c.call(name, args, image)
+        results.append((name, ok))
+        return data
+
     t0 = time.time()
-    c.call("oi_sessions", {"select": a.venster} if a.venster else {})
+    session_ok, _ = c.call("oi_sessions", {"select": a.venster} if a.venster else {})
+    if not session_ok:
+        sys.exit(1)
     step("oi_site", {"x": 104900, "y": 425350, "width": 1200, "height": 1000, "name": "Dordrecht binnenstad"})
     if not a.zonder_3d:
         step("civ_photo_terrain", {"cell": 2})
         step("civ_bgt3d", {"buildings": False})
         step("civ_bag3d", {"lod": "2.2"})
     step("civ_tin", {"source": "AHN", "spacing": 5})
-    ok, road = c.call("civ_alignment", {"pis": [[104350, 424900], [104800, 424950], [105300, 424900], [105480, 425100]], "radii": [200, 150], "name": "Rondweg Zuid"})
-    results.append(("civ_alignment", ok))
+    road = step("civ_alignment", {"pis": [[104350, 424900], [104800, 424950], [105300, 424900], [105480, 425100]], "radii": [200, 150], "name": "Rondweg Zuid"})
     step("civ_length_profile", {"axis": road.get("as")})
     step("civ_design_profile", {"axis": road.get("as"), "pvis": [[0, 1.5], [400, 3.0], [800, 2.0], [road.get("lengte_m", 1180), 2.5]], "curve_length": 120})
     step("civ_corridor", {"axis": road.get("as"), "assembly": "weg", "frequency": 10, "sections": True})
-    ok, dike = c.call("civ_alignment", {"pis": [[104330, 424900], [104360, 425500], [104450, 425830]], "radii": [300], "name": "Dijk West"})
-    results.append(("civ_alignment", ok))
+    dike = step("civ_alignment", {"pis": [[104330, 424900], [104360, 425500], [104450, 425830]], "radii": [300], "name": "Dijk West"})
     step("civ_length_profile", {"axis": dike.get("as")})
     step("civ_corridor", {"axis": dike.get("as"), "assembly": "dijk", "level": 5.0, "crest_half_width": 3.0, "fill_slope": 3, "frequency": 20, "sections": True})
     step("civ_volume", {"cell": 1})
     step("oi_status")
-    # These two need the shared view of a large drawing (see above).
-    c.call("quantities")
-    c.call("nlcs_check")
+    step("quantities")
+    step("nlcs_check")
     step("oi_view", {"preset": "SWISO", "style": "GOURAUDSHADED"})
     step("oi_capture", {"max_dimension": 1600}, image=OUT / "overzicht.png")
     step("oi_capture", {"region": [104700, 425200, 105050, 425450], "max_dimension": 1600}, image=OUT / "grote-kerk.png")

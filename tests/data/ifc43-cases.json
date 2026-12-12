@@ -25,24 +25,39 @@
   },
   "catalogus.ifc": {
     "min_producten": 299,
+    "bibliotheek": "catalogus.json",
     "klassen": {
       "IfcProject": 1,
       "IfcAlignment": 0,
-      "IfcAnnotation": 123,
-      "IfcPavement": 19,
-      "IfcPipeSegment": 43,
-      "IfcFireSuppressionTerminal": 3
+      "IfcAnnotation": 211,
+      "IfcPavement": 15,
+      "IfcPipeSegment": 6,
+      "IfcPipeFitting": 7,
+      "IfcValve": 6,
+      "IfcFireSuppressionTerminal": 1
     },
     "crs": []
   },
   "aansluitvoorbeeld.ifc": {
     "min_producten": 13,
+    "bibliotheek": "aansluitvoorbeeld.json",
+    "instanties": {
+      "hoofd": "IfcPipeSegment",
+      "klep": "IfcValve",
+      "verloop": "IfcPipeFitting",
+      "tak": "IfcPipeSegment",
+      "vak": "IfcPavement",
+      "band": "IfcKerb"
+    },
     "klassen": {
       "IfcProject": 1,
       "IfcAlignment": 0,
-      "IfcAnnotation": 0,
+      "IfcAnnotation": 6,
       "IfcPavement": 1,
-      "IfcPipeSegment": 8
+      "IfcKerb": 1,
+      "IfcPipeSegment": 2,
+      "IfcValve": 1,
+      "IfcPipeFitting": 1
     },
     "crs": []
   },

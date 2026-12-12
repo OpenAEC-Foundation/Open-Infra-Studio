@@ -1,6 +1,6 @@
 [package]
 name = "open-infra"
-version = "2026.49.0"
+version = "2026.49.1"
 edition = "2021"
 description = "Open Infra — GIS-workbench voor Open CAD Studio (infra en civiele techniek, NL en wereldwijd)."
 license = "GPL-3.0-only"
@@ -24,10 +24,10 @@ ui-test = ["eframe/accesskit"]
 members = [".", "civiel", "nlcspp"]
 
 [dependencies]
-# Stable host contract, pinned to the Open CAD Studio v2026.48 release tag (API 33).
+# Stable host contract, pinned to the Open CAD Studio v2026.49 release tag (API 46).
 # From API 14 the plugin runs its own runner loop: the host no longer compares
 # compiler and opencadcodec commit, only the shape of the types on the wire.
-ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "fe7adfcef1475a785961500cdce7965ce2fb0a2a", features = ["host"] }
+ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "b261dd3cec12fae011c9560deeac9fa09ecbc1a7", features = ["host"] }
 
 # GIS engine
 proj4rs = "0.2"

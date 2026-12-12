@@ -42,6 +42,8 @@
               <xs:enumeration value="IFCCABLECARRIERSEGMENT" />
               <xs:enumeration value="IFCCABLEFITTING" />
               <xs:enumeration value="IFCPIPEFITTING" />
+              <xs:enumeration value="IFCVALVE" />
+              <xs:enumeration value="IFCFIRESUPPRESSIONTERMINAL" />
               <xs:enumeration value="IFCDISTRIBUTIONCHAMBERELEMENT" />
               <xs:enumeration value="IFCEARTHWORKSFILL" />
               <xs:enumeration value="IFCRAILING" />

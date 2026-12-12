@@ -1,10 +1,16 @@
-//! Volledige importuitvoer bij deels leesbare LandXML, zonder echte host.
+//! LandXML import, terrain and exchange with the drawing produced by the importer.
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Point};
+use open_infra::{
+    bridge,
+    civiel::{doorsnede, landmeten, landxml, terrein, uitwisseling, CivielOptions, Ctx},
+};
 use std::path::Path;
 use std::sync::Arc;
-use ocs_plugin_api::host::codec::EntityType;
-use open_infra::{bridge, civiel::{landxml, CivielOptions}};
 
 use crate::import_drawing::Drawing;
+
+#[path = "support/dwg.rs"]
+mod dwg;
 
 #[test]
 fn partially_readable_landxml_keeps_the_complete_original_success_message() {
@@ -14,8 +20,17 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
     assert_eq!((parsed.points[0].e, parsed.points[0].n, parsed.points[0].z), (100.0, 200.0, Some(5.0)));
 
     let drawing = Arc::new(Drawing::default());
-    let target = bridge::Target { sender: drawing.clone(), tab_id: 73003, unit_factor: 1.0, doc_path: None, writes: Default::default() };
-    let options = CivielOptions { point_labels: false, ..Default::default() };
+    let target = bridge::Target {
+        sender: drawing.clone(),
+        tab_id: 73003,
+        unit_factor: 1.0,
+        doc_path: None,
+        writes: Default::default(),
+    };
+    let options = CivielOptions {
+        point_labels: false,
+        ..Default::default()
+    };
     let progress = std::cell::RefCell::new(Vec::new());
     let result = bridge::with_command_context(target, None, None, || {
         landxml::import(&path, &options, &|message| progress.borrow_mut().push(message))
@@ -23,8 +38,220 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
 
     assert!(drawing.unexpected.lock().unwrap().is_empty(), "{:?}", drawing.unexpected.lock().unwrap());
     assert_eq!(drawing.entities.lock().unwrap().len(), 3);
-    assert_eq!(drawing.entities.lock().unwrap().iter().filter(|entity| matches!(entity, EntityType::Point(_))).count(), 1);
+    assert_eq!(
+        drawing
+            .entities
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|entity| matches!(entity, EntityType::Point(_)))
+            .count(),
+        1
+    );
     assert_eq!(*drawing.undo.lock().unwrap(), vec!["LandXML partial.xml"]);
     assert_eq!(*progress.borrow(), vec!["LandXML lezen…"]);
     assert_eq!(result.unwrap(), "partial.xml: 1 punten — 3 elementen.");
+}
+
+#[test]
+fn an_unnumbered_xy_observation_does_not_make_a_hole_in_the_terrain_after_reopening() {
+    let path = std::env::temp_dir().join(format!("ois-kerb-{}.csv", std::process::id()));
+    std::fs::write(&path, concat!(
+        "1,105000,425000,1,BM\n2,105010,425000,2,BM\n3,105000,425010,3,BM\n",
+        ",105003,425003,,KERB\n,105000,424990,1.25,\n"
+    )).unwrap();
+    let drawing = Arc::new(Drawing::default());
+    let target = bridge::Target {
+        sender: drawing.clone(),
+        tab_id: 73006,
+        unit_factor: 1.0,
+        doc_path: None,
+        writes: Default::default(),
+    };
+    let options = CivielOptions { format: landmeten::Format::Penzd, ..Default::default() };
+    let ctx = bridge::with_command_context(target, None, None, || {
+        landmeten::import(&path, &options).unwrap();
+        Ctx::new(&options).unwrap()
+    });
+    std::fs::remove_file(path).unwrap();
+    let mut doc = CadDocument::new();
+    for mut e in drawing.entities.lock().unwrap().drain(..) {
+        // The surveyor lowered the other unnumbered point to a measured
+        // zero. MOVE leaves its original 1.25 m in the drawing record.
+        if let EntityType::Point(point) = &mut e {
+            if point.location.y == 424990. {
+                assert_eq!(point.location.z, 1.25);
+                point.location.z = 0.;
+            }
+        }
+        doc.add_entity(e).unwrap();
+    }
+    let doc = dwg::reopen(doc);
+    let points = landmeten::collect(&doc, &ctx, &Default::default());
+    assert_eq!(points.len(), 5);
+    let csv = landmeten::write(&points, landmeten::Format::Enzd);
+    assert!(csv.lines().any(|row| row == "105000.000,424990.000,0.000,"), "{csv}");
+    assert!(csv.lines().any(|row| row == "105003.000,425003.000,,KERB"), "{csv}");
+    let tin = terrain_from_observations(doc, 73007, 1.0, &options);
+    assert_eq!(tin.height([105000., 424990.]), Some(0.));
+    // At the kerb, 1 + 3/10 * (2 - 1) + 3/10 * (3 - 1) = 1.9 m.
+    let height = tin.height([105003., 425003.]).unwrap();
+    assert!((height - 1.9).abs() < 1e-8, "terrain at kerb is {height} m");
+}
+
+#[test]
+fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/landxml/survey-feet.xml");
+    let drawing = Arc::new(Drawing::default());
+    let target = bridge::Target {
+        sender: drawing.clone(),
+        tab_id: 73004,
+        unit_factor: 1000.0,
+        doc_path: None,
+        writes: Default::default(),
+    };
+    let options = CivielOptions::default();
+    let ctx = bridge::with_command_context(target, None, None, || {
+        landxml::import(&path, &options, &|_| {}).unwrap();
+        Ctx::new(&options).unwrap()
+    });
+
+    let mut doc = CadDocument::new();
+    for mut e in drawing.entities.lock().unwrap().drain(..) {
+        if !matches!(e, EntityType::Text(_)) {
+            e.common_mut().layer = "Survey".into();
+        }
+        doc.add_entity(e).unwrap();
+    }
+    // An older drawing also has an unnumbered survey point at zero.
+    let mut legacy = Point::from_coords(-3048.0, 0.0, 0.0);
+    legacy.common.layer = "B-OG-HOOGTEPUNT-S".into();
+    doc.add_entity(EntityType::Point(legacy)).unwrap();
+    let mut doc = dwg::reopen(doc);
+
+    // A gets the only zero label. D keeps its number and has no height label.
+    let mut labels: Vec<_> = doc
+        .model_space_entities()
+        .filter_map(|e| match e {
+            EntityType::Text(t) => Some(t.value.as_str()),
+            _ => None,
+        })
+        .collect();
+    labels.sort_unstable();
+    assert_eq!(labels, ["+0,00", "+0,30", "+0,61", "A", "B", "C", "D"]);
+
+    // At D the measured plane gives (2 × 0.1 + 2 × 0.2) ft = 182.88 mm.
+    let check_terrain = |tin: terrein::Tin| {
+        let z = tin.height([609.6, 609.6]).unwrap();
+        assert!((z - 182.88).abs() < 1e-6, "terrain at D is {z} mm");
+        assert_eq!(tin.height([-3048.0, 0.0]), Some(0.0));
+        assert_eq!(tin.points.len(), 4);
+    };
+    let selected = doc
+        .model_space_entities()
+        .filter(|e| matches!(e, EntityType::Point(_)))
+        .map(|e| e.common().handle)
+        .collect();
+    check_terrain(terrein::Tin::build(&terrein::points_from(&doc, &selected), 0.0).unwrap());
+
+    // A point number alone does not turn an unrelated CAD point into a survey observation.
+    let mut unrelated = Point::from_coords(300.0, 500.0, 8000.0);
+    unrelated.common.layer = "Survey".into();
+    unrelated.common.extended_data.add_record(bridge::object_data([("puntnummer", "X".into())]));
+    doc.add_entity(EntityType::Point(unrelated)).unwrap();
+    let mut ground = uitwisseling::Ground::new(Box::new(|| None));
+    let model = uitwisseling::gather_from(&ctx, &doc, &uitwisseling::Scope::everything(), &[], &mut ground, &|_| {}).unwrap();
+    let file = landxml::write(&model, &landxml::Stamp::now());
+    let points = landxml::parse(&file).unwrap().points;
+    assert_eq!(points.len(), 5);
+    let point = |name: &str| points.iter().find(|p| p.name == name).unwrap();
+    assert_eq!(point("A").z, Some(0.0));
+    assert_eq!((point("B").e, point("B").n, point("B").z), (3.048, 0.0, Some(0.3048)));
+    assert_eq!((point("C").e, point("C").n, point("C").z), (0.0, 3.048, Some(0.6096)));
+    assert_eq!((point("D").e, point("D").n, point("D").z), (0.6096, 0.6096, None));
+    assert!(points.iter().any(|p| p.e == -3.048 && p.z == Some(0.0)));
+
+    // Both exchange formats preserve the distinction. The text in the DWG
+    // is rounded to 0.305 m, while B was actually measured at 0.3048 m.
+    let csv = landmeten::write(&model.points, landmeten::Format::Penzd);
+    let restored = landmeten::parse(&csv, landmeten::Format::Penzd).unwrap();
+    assert_eq!(restored.points.iter().find(|p| p.name == "A").unwrap().z, Some(0.0));
+    assert_eq!(restored.points.iter().find(|p| p.name == "D").unwrap().z, None);
+    // A numeric point number in the five-column file must not shift the
+    // coordinates one column left when the surveyor left the Z cell empty.
+    let mut numeric = model.points.iter().find(|p| p.name == "D").unwrap().clone();
+    numeric.name = "105".into();
+    numeric.code = "KERB".into();
+    let csv = landmeten::write(&[numeric], landmeten::Format::Auto);
+    let auto = landmeten::parse(&csv, landmeten::Format::Auto).unwrap();
+    let p = &auto.points[0];
+    assert_eq!((p.name.as_str(), p.e, p.n, p.z, p.code.as_str()), ("105", 0.610, 0.610, None, "KERB"));
+    // Blank spreadsheet columns are not evidence of a point number.
+    let auto = landmeten::parse("155000,463000,1.25,,\n", landmeten::Format::Auto).unwrap();
+    let p = &auto.points[0];
+    assert_eq!((p.e, p.n, p.z), (155000., 463000., Some(1.25)));
+    let numbered = landmeten::parse("104,155000,463000,1.25,BM\n105,155003,463004,,\n", landmeten::Format::Auto).unwrap();
+    let p = &numbered.points[1];
+    assert_eq!((p.name.as_str(), p.e, p.n, p.z), ("105", 155003., 463004., None));
+    // The surveyor's column labels settle both the number and the order,
+    // even when all observations have a blank elevation and description.
+    for file in [
+        "puntnr,X,Y,Z,code\n104,155000,463000,,\n",
+        "\u{feff}# survey\nPoint Number;Northing;Easting;Elevation;Description\n104;463000;155000;;\n",
+        "P,N,E,Z,D\n104,463000,155000,,\n",
+    ] {
+        let auto = landmeten::parse(file, landmeten::Format::Auto).unwrap();
+        assert_eq!(landmeten::write(&auto.points, landmeten::Format::Penzd).trim(), "104,155000.000,463000.000,,");
+    }
+    let auto = landmeten::parse("X,Y,Z,code\n507000,100000,1.25,12\n", landmeten::Format::Auto).unwrap();
+    assert_eq!(landmeten::write(&auto.points, landmeten::Format::Enzd).trim(), "507000.000,100000.000,1.250,12");
+    // N can be the point number or the northing. A blank number in a
+    // tab-separated file still occupies a column.
+    for (file, expected) in [
+        ("N,X,Y,Z,code\n104,155000,463000,1.25,BM\n", "104,155000.000,463000.000,1.250,BM"),
+        ("N,X,Z,code\n463000,155000,1.25,104\n", "1,155000.000,463000.000,1.250,104"),
+        ("Point Number\tX\tY\tZ\tCode\n\t155000\t463000\t1.25\tBM\n", ",155000.000,463000.000,1.250,BM"),
+    ] {
+        let auto = landmeten::parse(file, landmeten::Format::Auto).unwrap();
+        assert_eq!(landmeten::write(&auto.points, landmeten::Format::Penzd).trim(), expected);
+    }
+    let chosen = landmeten::parse("P,N,E,Z,D\n104,155000,463000,,\n", landmeten::Format::Penzd).unwrap();
+    assert_eq!((chosen.points[0].e, chosen.points[0].n), (155000., 463000.));
+    let cuts = doorsnede::cuttables_in(&doc, ctx.f);
+    assert_eq!(cuts.len(), 3);
+    assert!(cuts.iter().any(|p| p.label == "A" && p.kind == doorsnede::Kind::Survey(0.0)));
+    assert!(cuts.iter().any(|p| p.label == "B" && p.kind == doorsnede::Kind::Survey(0.3048)));
+
+    // The survey annotation of D must be two-dimensional in IFC. B retains
+    // its actual height and the recorded zero of A remains three-dimensional.
+    let source = open_infra::ifc::Source {
+        doc: &doc,
+        f: ctx.f,
+        site: None,
+        name: "Survey".into(),
+    };
+    let file = open_infra::ifc::export(&source, &Default::default(), Vec::new(), &mut Default::default()).unwrap();
+    let ifc = String::from_utf8(file).unwrap();
+    assert!(ifc.contains("IFCCARTESIANPOINT((0.6096,0.6096))"));
+    assert!(ifc.contains("IFCCARTESIANPOINT((3.048,0.,0.3048))"));
+
+    // CIV_TIN BRON=PUNTEN must discover the same points without a selection.
+    check_terrain(terrain_from_observations(doc, 73005, ctx.f, &options));
+}
+
+fn terrain_from_observations(doc: CadDocument, tab_id: u64, unit_factor: f64, options: &CivielOptions) -> terrein::Tin {
+    let reopened = Arc::new(Drawing::with_tables(tab_id, doc));
+    let target = bridge::Target {
+        sender: reopened.clone(),
+        tab_id,
+        unit_factor,
+        doc_path: None,
+        writes: Default::default(),
+    };
+    bridge::with_command_context(target, None, None, || terrein::create(options, terrein::TinSource::Points, &|_| {})).unwrap();
+    let mut output = CadDocument::new();
+    for e in reopened.entities.lock().unwrap().drain(..) {
+        output.add_entity(e).unwrap();
+    }
+    terrein::Tin::from_document(&output).unwrap()
 }

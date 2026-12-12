@@ -329,11 +329,7 @@ pub fn record(pairs: &[(&str, String)]) -> ExtendedDataRecord {
 
 /// One value of an entity's object data.
 pub fn data_value(e: &EntityType, key: &str) -> Option<String> {
-    let r = e.common().extended_data.get_record(bridge::XDATA_APP)?;
-    r.values.iter().find_map(|v| match v {
-        ocs_plugin_api::host::XDataValue::String(s) => s.strip_prefix(key).and_then(|r| r.strip_prefix('=')).map(str::to_string),
-        _ => None,
-    })
+    crate::object_data::value(e, key).map(str::to_owned)
 }
 
 pub fn v3(p: XY, z: f64) -> Vector3 {
@@ -545,7 +541,7 @@ pub fn info() -> Result<String, String> {
             json!({"driehoeken": t.triangles.len(), "punten": t.points.len(), "hoogte_min": lo / f, "hoogte_max": hi / f})
         })
     };
-    let points = doc.model_space_entities().filter(|e| matches!(e, EntityType::Point(_)) && e.common().layer.contains("-OG-HOOGTEPUNT-")).count();
+    let points = doc.model_space_entities().filter(|e| crate::object_data::DrawingPoint::is_survey(e)).count();
     api::note("projectlocatie", ctx.site.as_ref().map(|s| json!({"naam": s.label, "crs": s.crs, "x": s.origin_e, "y": s.origin_n, "breedte": s.width, "hoogte": s.height, "absoluut": s.absolute})).unwrap_or(serde_json::Value::Null));
     api::note("eenheid_per_m", f);
     api::note("assen", axes.clone());
