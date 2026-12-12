@@ -177,6 +177,36 @@ def exploded_edges(root):
         check_pipes(command, path, "after", 1, 20)
 
 
+def edited_routes(root):
+    # One IFC product per intact axis or exploded axis segment. The two
+    # sides of a pipe are never additional metres of pipe.
+    bend = "0,0;4,0;4,6"
+    for name, route, split_axis, operations, vertex, count, length in [
+        ("copy", bend, True, ["COPY 0,0 30,30 "], [34, 36], 4, 20),
+        ("loop", "0,0;4,0;4,3;0,0", False, ["MOVE 0,0 30,30 "], [34, 33], 1, 12),
+        ("mirror", bend, False, ["MIRROR 0,0 1,0 Y "], [4, -6], 1, 10),
+        ("short_start", "0,0;0.05,0;0.05,200;50,200", True,
+         ["MOVE 0,0 107462,428991 ", "ROTATE 107462,428991 90 "], [107262, 429041], 3, 250),
+    ]:
+        path = root / (name + ".dwg")
+        with drawing(root) as (send, command):
+            pipe = command("GIS_INFRA_PLACE ITEM=persleiding-pe75 INSTANCE=main AT=0,0,9 "
+                           f"PATH={route} SLOPE=0 CONFIRM=true", "place")
+            handles = pipe["handles"]
+            send("select", handles=handles if split_axis else handles[1:])
+            send("run", cmd="EXPLODE")
+            for operation in operations:
+                send("select", handles=[e["handle"] for e in send("query")["entities"]])
+                assert send("run", cmd=operation)["status"] == "completed"
+            send("save", path=str(path))
+        with drawing(root, path) as (send, command):
+            entities = send("query")["entities"]
+            lines = [e for e in entities if e["type"] == "Line"]
+            assert len(lines) == (3 * count if split_axis else 2 * route.count(";")), entities
+            assert any(vertex in e.get("vertices", []) or e.get("end", [])[:2] == vertex for e in entities), entities
+            check_pipes(command, path, name, count, length)
+
+
 def reused_instance(root):
     path = root / "trunk.dwg"
 
@@ -299,7 +329,7 @@ if __name__ == "__main__":
     for destination, expected in [("RESEAUX", "N"), ("V-XX-RI-PERSLEIDING-G", "V")]:
         with tempfile.TemporaryDirectory() as work:
             check(Path(work), destination, expected)
-    for scenario in (exploded_edges, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks):
+    for scenario in (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks):
         with tempfile.TemporaryDirectory() as work:
             scenario(Path(work))
             print(scenario.__name__, "passed")

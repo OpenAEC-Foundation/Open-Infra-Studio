@@ -140,35 +140,87 @@ fn placement_key(e: &EntityType) -> Option<(&str, &str)> {
     ))
 }
 
-/// MOVE, ROTATE and SCALE leave the placement record unchanged. Compare
-/// the whole route, including when EXPLODE split it into unordered lines.
+type Segment = [Vector3; 2];
+type SegmentKey = [[i64; 3]; 2];
+
+fn segment(e: &EntityType) -> Option<Segment> {
+    match e {
+        EntityType::Line(l) => Some([l.start, l.end]),
+        _ => None,
+    }
+}
+
+fn segment_key(line: Segment, units: f64) -> SegmentKey {
+    let mm = |v| crate::hoeveelheden::millimetres(v, units);
+    let mut points = line.map(|p| [mm(p.x), mm(p.y), mm(p.z)]);
+    points.sort_unstable();
+    points
+}
+
+/// COPY and EXPLODE can leave several unordered routes with the very same
+/// record. Match each complete copy by its geometry. A loop has no unique
+/// start, and two copies can even meet at a vertex.
 fn axis_transforms(expected: EntityType, actual: &[&EntityType], units: f64) -> Vec<Transform> {
-    use crate::hoeveelheden::shape_key;
-    let mut original = expected.explode();
-    let pieces;
-    let drawn = match actual {
-        [axis] if !matches!(axis, EntityType::Line(_)) => {
-            pieces = axis.explode();
-            pieces.iter().collect::<Vec<_>>()
-        }
-        lines => lines.to_vec(),
+    let original: Vec<_> = expected.explode().iter().filter_map(segment).collect();
+    // At map coordinates the difference between two nearby points loses
+    // precision. Fit on the longest leg so that, for example, a 5 cm stub
+    // cannot magnify that rounding error along a 250 m pipe.
+    let length2 = |line: &Segment| (line[1] - line[0]).length_squared();
+    let Some(&[a, b]) = original
+        .iter()
+        .rev()
+        .max_by(|a, b| length2(a).total_cmp(&length2(b)))
+    else {
+        return Vec::new();
     };
-    let keys: HashSet<_> = drawn.iter().filter_map(|e| shape_key(e, units)).collect();
-    let matches = |e: &EntityType| shape_key(e, units).is_some_and(|k| keys.contains(&k));
-    // Reversing the axis alone and turning the whole object through 180
-    // degrees can yield identical axes. The edges distinguish the two.
+    let drawn: Vec<_> = match actual {
+        [axis] if !matches!(axis, EntityType::Line(_)) => {
+            axis.explode().iter().filter_map(segment).collect()
+        }
+        lines => lines.iter().filter_map(|line| segment(line)).collect(),
+    };
+    let keys: HashSet<_> = drawn.iter().map(|&line| segment_key(line, units)).collect();
+    let matches = |line: Segment| keys.contains(&segment_key(line, units));
     let mut transforms = Vec::new();
-    let complete = original.len() == drawn.len();
-    if original.iter().all(matches) || (!complete && original.iter().any(matches)) {
+    // A surviving fragment can establish the original location only.
+    // Reversal of the axis alone also leaves the original edges in place.
+    if original.iter().copied().all(matches)
+        || (drawn.len() != original.len() && original.iter().copied().any(matches))
+    {
         transforms.push(Transform::identity());
     }
-    // A partial axis cannot prove a move of the original route.
-    if complete {
-        if let Some(t) = align_start(&original, &drawn).filter(|t| !t.is_identity()) {
-            for e in &mut original {
-                e.apply_transform(&t);
-            }
-            if original.iter().all(matches) {
+    if drawn.len() < original.len() {
+        return transforms;
+    }
+
+    // Fit that leg to each possible counterpart. Both orientations
+    // are possible: MIRROR and ROTATE can put that leg on the same line.
+    let u = b - a;
+    let length = u.x.hypot(u.y);
+    for [start, end] in drawn {
+        let v = end - start;
+        let scale = v.x.hypot(v.y) / length;
+        if !scale.is_finite() || scale <= 0. {
+            continue;
+        }
+        for sign in [1., -1.] {
+            let angle = v.y.atan2(v.x) - (sign * u.y).atan2(u.x);
+            let t = Transform::from_translation(-a)
+                .then(&Transform::from_scaling(Vector3::new(
+                    scale,
+                    sign * scale,
+                    scale,
+                )))
+                .then(&Transform::from_rotation(Vector3::UNIT_Z, angle))
+                .then(&Transform::from_translation(start));
+            // Test the far end first to reject a partial match quickly,
+            // even along a long straight run of equal-length segments.
+            if !t.is_identity()
+                && original
+                    .iter()
+                    .rev()
+                    .all(|line| matches(line.map(|p| t.apply(p))))
+            {
                 transforms.push(t);
             }
         }
@@ -176,43 +228,16 @@ fn axis_transforms(expected: EntityType, actual: &[&EntityType], units: f64) -> 
     transforms
 }
 
-fn align_start(original: &[EntityType], drawn: &[&EntityType]) -> Option<Transform> {
-    // The start of an open route is the one vertex with no incoming
-    // segment. The order of entities in a saved DWG is not route order.
-    let point = |p: Vector3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
-    let mut lines = drawn.iter().filter_map(|e| match e {
-        EntityType::Line(line) => Some(line),
-        _ => None,
-    });
-    let ends: HashSet<_> = lines.clone().map(|l| point(l.end)).collect();
-    let b = lines.find(|l| !ends.contains(&point(l.start)))?;
-    let EntityType::Line(a) = original.first()? else {
-        return None;
-    };
-    let (u, v) = (a.end - a.start, b.end - b.start);
-    let scale = v.x.hypot(v.y) / u.x.hypot(u.y);
-    if !scale.is_finite() || scale <= 0. {
-        return None;
-    }
-    let angle = v.y.atan2(v.x) - u.y.atan2(u.x);
-    Some(
-        Transform::from_translation(-a.start)
-            .then(&Transform::from_scale(scale))
-            .then(&Transform::from_rotation(Vector3::UNIT_Z, angle))
-            .then(&Transform::from_translation(b.start)),
-    )
-}
-
 /// Different routes can share the same local ID and item after a paste
 /// or after someone has exploded the original and reused its name.
 #[derive(Default)]
 struct EdgeIndex<'a> {
     primaries: Vec<&'a EntityType>,
-    segments: OnceCell<HashSet<(usize, Vec<i64>)>>,
+    segments: OnceCell<HashSet<(usize, SegmentKey)>>,
 }
 
 impl EdgeIndex<'_> {
-    fn build(&self, units: f64) -> HashSet<(usize, Vec<i64>)> {
+    fn build(&self, units: f64) -> HashSet<(usize, SegmentKey)> {
         // EXPLODE copies the full record to every axis segment. Group
         // those fragments before rebuilding a potentially long path.
         // Intact copies can each have their own current position.
@@ -255,12 +280,9 @@ impl EdgeIndex<'_> {
                     continue;
                 }
                 let edge = drawing_entity(part.geometry, units, "", "");
-                for t in &transforms {
-                    for mut line in edge.explode() {
-                        line.apply_transform(t);
-                        if let Some(key) = crate::hoeveelheden::shape_key(&line, units) {
-                            segments.insert((i, key));
-                        }
+                for line in edge.explode().iter().filter_map(segment) {
+                    for t in &transforms {
+                        segments.insert((i, segment_key(line.map(|p| t.apply(p)), units)));
                     }
                 }
             }
@@ -268,7 +290,7 @@ impl EdgeIndex<'_> {
         segments
     }
 
-    fn contains(&self, index: usize, shape: Vec<i64>, units: f64) -> bool {
+    fn contains(&self, index: usize, shape: SegmentKey, units: f64) -> bool {
         self.segments
             .get_or_init(|| self.build(units))
             .contains(&(index, shape))
@@ -305,7 +327,7 @@ pub(crate) fn output_parts(
             return None;
         }
         let edge = recorded_part(e, d)?;
-        let shape = crate::hoeveelheden::shape_key(e, units)?;
+        let shape = segment_key(segment(e)?, units);
         placements
             .get(&placement_key(e)?)?
             .contains(edge.index, shape, units)

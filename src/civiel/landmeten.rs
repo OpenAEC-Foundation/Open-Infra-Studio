@@ -84,6 +84,9 @@ impl Format {
             _ => '-',
         };
         match (axis(0), axis(1), axis(2)) {
+            // N can abbreviate Number. With both X and Y following it,
+            // the complete coordinate pair wins over the prefix N,X.
+            ('y', 'x', 'y') if names[0].eq_ignore_ascii_case("n") => Some(Self::Penzd),
             ('x', 'y', _) => Some(Self::Enzd),
             ('y', 'x', _) => Some(Self::Nezd),
             (_, 'x', 'y') => Some(Self::Penzd),
@@ -103,8 +106,7 @@ fn num(t: &str) -> Option<f64> {
 }
 
 /// Fields of one line: semicolons (decimal commas), tabs, commas or spaces.
-fn fields(line: &str) -> Vec<String> {
-    let l = line.trim();
+fn fields(l: &str) -> Vec<String> {
     let parts: Vec<&str> = if l.contains(';') {
         l.split(';').collect()
     } else if l.contains('\t') {
@@ -145,7 +147,11 @@ pub struct Parsed {
 pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
     let mut rows = Vec::new();
     let mut skipped = 0;
-    let lines = text.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"));
+    // Test for comments without stripping tabs that delimit empty cells.
+    let lines = text.trim_start_matches('\u{feff}').lines().filter(|line| {
+        let l = line.trim_start();
+        !l.is_empty() && !l.starts_with('#') && !l.starts_with("//")
+    });
     let format = match format {
         Format::Auto => lines.clone().next().and_then(Format::from_header).unwrap_or(Format::Auto),
         selected => selected,

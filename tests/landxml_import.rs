@@ -58,7 +58,10 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
 #[test]
 fn an_unnumbered_xy_observation_does_not_make_a_hole_in_the_terrain_after_reopening() {
     let path = std::env::temp_dir().join(format!("ois-kerb-{}.csv", std::process::id()));
-    std::fs::write(&path, "1,105000,425000,1,BM\n2,105010,425000,2,BM\n3,105000,425010,3,BM\n,105003,425003,,KERB\n").unwrap();
+    std::fs::write(&path, concat!(
+        "1,105000,425000,1,BM\n2,105010,425000,2,BM\n3,105000,425010,3,BM\n",
+        ",105003,425003,,KERB\n,105000,424990,1.25,\n"
+    )).unwrap();
     let drawing = Arc::new(Drawing::default());
     let target = bridge::Target {
         sender: drawing.clone(),
@@ -68,15 +71,31 @@ fn an_unnumbered_xy_observation_does_not_make_a_hole_in_the_terrain_after_reopen
         writes: Default::default(),
     };
     let options = CivielOptions { format: landmeten::Format::Penzd, ..Default::default() };
-    bridge::with_command_context(target, None, None, || landmeten::import(&path, &options)).unwrap();
+    let ctx = bridge::with_command_context(target, None, None, || {
+        landmeten::import(&path, &options).unwrap();
+        Ctx::new(&options).unwrap()
+    });
     std::fs::remove_file(path).unwrap();
     let mut doc = CadDocument::new();
-    for e in drawing.entities.lock().unwrap().drain(..) {
+    for mut e in drawing.entities.lock().unwrap().drain(..) {
+        // The surveyor lowered the other unnumbered point to a measured
+        // zero. MOVE leaves its original 1.25 m in the drawing record.
+        if let EntityType::Point(point) = &mut e {
+            if point.location.y == 424990. {
+                assert_eq!(point.location.z, 1.25);
+                point.location.z = 0.;
+            }
+        }
         doc.add_entity(e).unwrap();
     }
     let doc = dwg::reopen(doc);
-    assert_eq!(doc.model_space_entities().filter(|e| matches!(e, EntityType::Point(_))).count(), 4);
+    let points = landmeten::collect(&doc, &ctx, &Default::default());
+    assert_eq!(points.len(), 5);
+    let csv = landmeten::write(&points, landmeten::Format::Enzd);
+    assert!(csv.lines().any(|row| row == "105000.000,424990.000,0.000,"), "{csv}");
+    assert!(csv.lines().any(|row| row == "105003.000,425003.000,,KERB"), "{csv}");
     let tin = terrain_from_observations(doc, 73007, 1.0, &options);
+    assert_eq!(tin.height([105000., 424990.]), Some(0.));
     // At the kerb, 1 + 3/10 * (2 - 1) + 3/10 * (3 - 1) = 1.9 m.
     let height = tin.height([105003., 425003.]).unwrap();
     assert!((height - 1.9).abs() < 1e-8, "terrain at kerb is {height} m");
@@ -188,6 +207,16 @@ fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer()
     }
     let auto = landmeten::parse("X,Y,Z,code\n507000,100000,1.25,12\n", landmeten::Format::Auto).unwrap();
     assert_eq!(landmeten::write(&auto.points, landmeten::Format::Enzd).trim(), "507000.000,100000.000,1.250,12");
+    // N can be the point number or the northing. A blank number in a
+    // tab-separated file still occupies a column.
+    for (file, expected) in [
+        ("N,X,Y,Z,code\n104,155000,463000,1.25,BM\n", "104,155000.000,463000.000,1.250,BM"),
+        ("N,X,Z,code\n463000,155000,1.25,104\n", "1,155000.000,463000.000,1.250,104"),
+        ("Point Number\tX\tY\tZ\tCode\n\t155000\t463000\t1.25\tBM\n", ",155000.000,463000.000,1.250,BM"),
+    ] {
+        let auto = landmeten::parse(file, landmeten::Format::Auto).unwrap();
+        assert_eq!(landmeten::write(&auto.points, landmeten::Format::Penzd).trim(), expected);
+    }
     let chosen = landmeten::parse("P,N,E,Z,D\n104,155000,463000,,\n", landmeten::Format::Penzd).unwrap();
     assert_eq!((chosen.points[0].e, chosen.points[0].n), (155000., 463000.));
     let cuts = doorsnede::cuttables_in(&doc, ctx.f);

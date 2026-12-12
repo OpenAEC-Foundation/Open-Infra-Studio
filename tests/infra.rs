@@ -395,6 +395,7 @@ fn exploded_pipe_is_measured_as_two_lines_without_repeating_the_placement() {
         let (_, parts) = infra::host::entities(pipe, &placement, factor).unwrap();
         let mut doc = CadDocument::new();
         let mut moved = CadDocument::new();
+        let mut copied = CadDocument::new();
         let mut other_route = CadDocument::new();
         let replacement = Placement {
             at: [20., 5., 0.],
@@ -419,11 +420,13 @@ fn exploded_pipe_is_measured_as_two_lines_without_repeating_the_placement() {
                     other_route.add_entity(piece.clone()).unwrap();
                 }
                 doc.add_entity(piece.clone()).unwrap();
+                copied.add_entity(piece.clone()).unwrap();
                 piece.translate(ocs_plugin_api::host::codec::Vector3::new(
                     30. * factor,
                     30. * factor,
                     0.,
                 ));
+                copied.add_entity(piece.clone()).unwrap();
                 moved.add_entity(piece).unwrap();
             }
         }
@@ -437,6 +440,11 @@ fn exploded_pipe_is_measured_as_two_lines_without_repeating_the_placement() {
         let q = hoeveelheden::compute(&moved, factor, None);
         assert_eq!(q.entities, 2);
         assert_eq!(q.rows.iter().map(|r| r.length).sum::<f64>(), 10.);
+        // The copies have identical records and interleaved fragments.
+        // Both complete centrelines contribute their full length once.
+        let q = hoeveelheden::compute(&copied, factor, None);
+        assert_eq!(q.entities, 4);
+        assert_eq!(q.rows.iter().map(|r| r.length).sum::<f64>(), 20.);
         // A pipe with the same local ID on another route cannot absorb the
         // four independent segments. The two offsets together span 20 m.
         let q = hoeveelheden::compute(&other_route, factor, None);

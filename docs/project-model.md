@@ -60,6 +60,9 @@ the tested workflows. They are deliberately narrower than the project model.
 **Survey observations.** Point file import uses the selected layout first.
 In automatic mode the positions of recognised easting and northing headers
 determine both the coordinate order and the presence of a point number.
+In `N,X,Y,Z,code`, the X and Y pair identifies N as the number. In
+`N,X,Z,code`, N is the northing. A blank number in a tab-separated file
+still occupies its column.
 Only files without a recognised header need a guess from the data rows.
 
 [The point reader](../src/object_data.rs) recognises
@@ -69,8 +72,10 @@ geometry at drawing precision. An XY observation drawn at zero with no
 recorded height has unknown elevation. With a blank point number, the
 survey layer and the recorded X and Y identify the observation. A bare
 CAD point on that layer retains its geometric zero. A measured zero is valid.
-An older survey point whose only height is recorded in metres retains that value,
-including an unnumbered point with recorded X and Y.
+On a survey layer the importer records the source (`bron`) and X and Y even
+when the number is blank. Such a point follows its drawing height when
+moved to zero. An older unnumbered point with X and Y but no source
+retains its recorded height at display zero.
 Explicitly selected ordinary CAD points keep their coordinates.
 
 Terrain, survey labels, sections, point files and LandXML share this
@@ -93,11 +98,15 @@ this interpretation. Rendered edges of a pipe remain drawing geometry
 and produce no additional pipe products in IFC. After EXPLODE, a line
 from an edge retains that role when its endpoints match a segment of that
 numbered edge reconstructed from a primary record with the same instance
-and item. A move, rotation or uniform scaling must account for the whole
-axis, even if its segments occur out of order. An incomplete axis can
+and item. A move, rotation, reflection or uniform scaling must account for
+the whole axis. Each complete copy can establish its own position even
+when the copies share a record, a route loops back to its start or the
+segments occur out of order. An incomplete axis can
 only establish the original location. Reusing an ID on another route
 leaves loose lines measurable. With the same identifiers and coincident
 geometry, a drawing alone cannot establish where a fragment came from.
+Exploded axis fragments are ordinary CAD lines. Their length includes
+the slope, whereas an intact library pipe uses its plan length.
 Fragments cannot be edited as complete placements. Isolated
 supplier fields such as `infra_primary` cannot turn an ordinary line into
 a library placement.
@@ -182,8 +191,9 @@ The tests write and read actual files and check calculations. The separate
 [host scenario](../tests/e2e/infra_objects.py) uses a temporary profile,
 two layer conventions, a DWG revision, undo, redo and process restarts.
 It checks the quantity report and IFC after exploding and moving pipe
-edges and reusing a placement ID. It also checks the connectors of a
-partially moved tee, an unrelated pipe edge copied into the shipped
+edges, copying and mirroring a bend, moving a loop, rotating a pipe at
+map coordinates and reusing a placement ID. It also checks the connectors
+of a partially moved tee, an unrelated pipe edge copied into the shipped
 catalogue, a vertically moved hatch and two independent networks in a
 copy of the shipped connection example.
 On Linux, point `OCS_BIN` at the matching Open CAD Studio executable and

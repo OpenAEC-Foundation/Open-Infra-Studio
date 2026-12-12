@@ -101,14 +101,18 @@ impl Quantities {
     }
 }
 
+pub(crate) fn millimetres(v: f64, f: f64) -> i64 {
+    // A rotated Ø75 edge can land at 30.037499999999994 m in CAD and
+    // 30.0375 m when regenerated. Remove floating-point noise at 10 nm
+    // before comparing both values on the same millimetre grid.
+    ((v / f * 1e8).round() / 1e5).round() as i64
+}
+
 /// The shape of a line-like element in whole millimetres, the same for a
 /// copy drawn the other way round or (closed) from another vertex, with a tag
 /// per kind. `None` for elements that are not compared (texts, hatches, …).
 pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
-    // A rotated Ø75 edge can land at 30.037499999999994 m in CAD and
-    // 30.0375 m when regenerated. Remove floating-point noise at 10 nm
-    // before comparing both values on the same millimetre grid.
-    let mm = |v: f64| ((v / f * 1e8).round() / 1e5).round() as i64;
+    let mm = |v| millimetres(v, f);
     let b = |v: f64| (v * 1e4).round() as i64;
     // Points as [x, y, z, bulge-to-next], then canonical for direction and start.
     let poly = |tag: i64, pts: Vec<[i64; 4]>, closed: bool| -> Vec<i64> {

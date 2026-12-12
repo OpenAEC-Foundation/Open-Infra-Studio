@@ -51,6 +51,7 @@ pub(crate) struct PointRecord<'a> {
     code: Option<&'a str>,
     z: Option<&'a str>,
     has_xy: bool,
+    recorded_observation: bool,
     survey: bool,
 }
 
@@ -58,10 +59,12 @@ impl<'a> PointRecord<'a> {
     pub fn read(layer: &str, data: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let mut number = None;
         let mut code = None;
+        let mut has_source = false;
         let (mut x, mut y, mut z) = (None, None, None);
         for (k, v) in data {
             match k {
                 "puntnummer" => number = Some(v).filter(|s| !s.trim().is_empty()),
+                "bron" => has_source = !v.trim().is_empty(),
                 "code" => code = Some(v),
                 "x" => x = Some(v),
                 "y" => y = Some(v),
@@ -76,6 +79,9 @@ impl<'a> PointRecord<'a> {
             code,
             z,
             has_xy,
+            // The survey writer omits blank numbers but still records
+            // both coordinates and the source file on the survey layer.
+            recorded_observation: has_xy && (number.is_some() || has_source),
             survey: legacy || (number.is_some() && has_xy),
         }
     }
@@ -87,9 +93,9 @@ impl<'a> PointRecord<'a> {
         match (self.survey, self.z) {
             _ if !current.is_finite() => None,
             (true, Some(s)) if finite(s).is_none() => None,
-            // Only a numbered observation with a coordinate pair proves
-            // that a drawing zero supersedes an older recorded height.
-            (true, Some(s)) if current == 0.0 && (self.number.is_none() || !self.has_xy) => finite(s).map(Height::Metres),
+            // A legacy point may keep its only height in the record. A
+            // file observation, even without a number, follows CAD edits.
+            (true, Some(s)) if current == 0.0 && !self.recorded_observation => finite(s).map(Height::Metres),
             // An unnumbered PENZD observation still carries X/Y. A bare
             // CAD point on the same legacy layer has neither attribute.
             (true, None) if current == 0.0 && (self.number.is_some() || self.has_xy) => None,
