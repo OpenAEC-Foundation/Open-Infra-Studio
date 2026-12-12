@@ -266,7 +266,9 @@ fn marker(crs: &str, styles: &Styles, columns: &BTreeMap<String, BTreeMap<String
         .iter()
         .map(|(name, s)| (name.clone(), json!({"kleur": s.color, "lijntype": s.linetype, "lijndikte": s.lineweight})))
         .collect();
-    let mut m = json!({"programma": "Open Infra", "formaat": FORMAT, "versie": FORMAT_VERSION, "crs": crs, "lagen": layers});
+    // Earlier v1 writers filled missing survey elevations with display
+    // zero. The same optional flag covers GeoJSON null and GeoPackage XY.
+    let mut m = json!({"programma": "Open Infra", "formaat": FORMAT, "versie": FORMAT_VERSION, "crs": crs, "lagen": layers, "punt_z_optioneel": true});
     if !styles.linetypes.is_empty() {
         let linetypes: serde_json::Map<String, serde_json::Value> = styles
             .linetypes

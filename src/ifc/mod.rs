@@ -1082,6 +1082,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let mut by_key: HashMap<String, usize> = HashMap::new();
         let mut axes: Vec<(&EntityType, Data)> = Vec::new();
         let mut skip = |r: &str| *report.skipped.entry(r.to_string()).or_insert(0) += 1;
+        let library_part = host::output_parts(doc);
         for e in doc.model_space_entities() {
             let h = e.common().handle;
             if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) {
@@ -1102,7 +1103,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             let fields = crate::object_data::data(e);
             // Each library object contributes one product. Its other parts
             // remain visible as annotations, even on a pipe or cable layer.
-            let (ln, item) = match host::part(e, &fields) {
+            let (ln, item) = match library_part(e, &fields) {
                 Some(part) => match part.primary {
                     Some(p) => (Some(p.role), Some(p.item)),
                     None => (None, None),

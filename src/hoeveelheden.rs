@@ -370,6 +370,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     // counts too: a copy carries the same, while two cables of a KLIC delivery
     // in one trench share the route but not their identifiers.
     let mut seen: std::collections::HashMap<(String, Vec<i64>, u64), Handle> = std::collections::HashMap::new();
+    let library_part = host::output_parts(doc);
     for e in doc.model_space_entities() {
         if matches!(e, EntityType::Viewport(_) | EntityType::AttributeDefinition(_) | EntityType::RasterImage(_)) {
             continue;
@@ -382,7 +383,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             continue;
         }
         let fields = crate::object_data::data(e);
-        let primary = match host::part(e, &fields) {
+        let primary = match library_part(e, &fields) {
             Some(part) => match part.primary {
                 Some(p) => Some(p),
                 None => continue, // secondary geometry of a library object

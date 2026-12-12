@@ -393,22 +393,21 @@ fn exploded_pipe_is_measured_as_two_lines_without_repeating_the_placement() {
     };
     for factor in [1., 1000.] {
         let (_, parts) = infra::host::entities(pipe, &placement, factor).unwrap();
-        let mut axis = parts
-            .into_iter()
-            .find(|e| {
-                infra::host::data(e)
-                    .get("infra_primary")
-                    .map(String::as_str)
-                    == Some("1")
-            })
-            .unwrap();
-        axis.common_mut().layer = "RESEAUX".into();
         let mut doc = CadDocument::new();
-        // Open CAD Studio EXPLODE copies the polyline's XDATA onto every codec segment.
-        for mut piece in axis.explode() {
-            assert!(matches!(piece, EntityType::Line(_)));
-            piece.common_mut().extended_data = axis.common().extended_data.clone();
-            doc.add_entity(piece).unwrap();
+        // The edges come first. A selection of loose lines without any
+        // matching placement must still be measured as ordinary CAD work.
+        for part in parts.iter().rev() {
+            let axis = infra::host::data(part)["infra_primary"] == "1";
+            if axis {
+                assert_eq!(hoeveelheden::compute(&doc, factor, None).entities, 4);
+            }
+            // Open CAD Studio EXPLODE copies the polyline's XDATA onto every segment.
+            for mut piece in part.explode() {
+                assert!(matches!(piece, EntityType::Line(_)));
+                piece.common_mut().layer = "RESEAUX".into();
+                piece.common_mut().extended_data = part.common().extended_data.clone();
+                doc.add_entity(piece).unwrap();
+            }
         }
         let q = hoeveelheden::compute(&doc, factor, None);
         assert_eq!(q.entities, 2);

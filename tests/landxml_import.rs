@@ -56,6 +56,33 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
 }
 
 #[test]
+fn an_unnumbered_xy_observation_does_not_make_a_hole_in_the_terrain_after_reopening() {
+    let path = std::env::temp_dir().join(format!("ois-kerb-{}.csv", std::process::id()));
+    std::fs::write(&path, "1,105000,425000,1,BM\n2,105010,425000,2,BM\n3,105000,425010,3,BM\n,105003,425003,,KERB\n").unwrap();
+    let drawing = Arc::new(Drawing::default());
+    let target = bridge::Target {
+        sender: drawing.clone(),
+        tab_id: 73006,
+        unit_factor: 1.0,
+        doc_path: None,
+        writes: Default::default(),
+    };
+    let options = CivielOptions { format: landmeten::Format::Penzd, ..Default::default() };
+    bridge::with_command_context(target, None, None, || landmeten::import(&path, &options)).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let mut doc = CadDocument::new();
+    for e in drawing.entities.lock().unwrap().drain(..) {
+        doc.add_entity(e).unwrap();
+    }
+    let doc = dwg::reopen(doc);
+    assert_eq!(doc.model_space_entities().filter(|e| matches!(e, EntityType::Point(_))).count(), 4);
+    let tin = terrain_from_observations(doc, 73007, 1.0, &options);
+    // At the kerb, 1 + 3/10 * (2 - 1) + 3/10 * (3 - 1) = 1.9 m.
+    let height = tin.height([105003., 425003.]).unwrap();
+    assert!((height - 1.9).abs() < 1e-8, "terrain at kerb is {height} m");
+}
+
+#[test]
 fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/landxml/survey-feet.xml");
     let drawing = Arc::new(Drawing::default());
@@ -142,6 +169,13 @@ fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer()
     let auto = landmeten::parse(&csv, landmeten::Format::Auto).unwrap();
     let p = &auto.points[0];
     assert_eq!((p.name.as_str(), p.e, p.n, p.z, p.code.as_str()), ("105", 0.610, 0.610, None, "KERB"));
+    // Blank spreadsheet columns are not evidence of a point number.
+    let auto = landmeten::parse("155000,463000,1.25,,\n", landmeten::Format::Auto).unwrap();
+    let p = &auto.points[0];
+    assert_eq!((p.e, p.n, p.z), (155000., 463000., Some(1.25)));
+    let numbered = landmeten::parse("104,155000,463000,1.25,BM\n105,155003,463004,,\n", landmeten::Format::Auto).unwrap();
+    let p = &numbered.points[1];
+    assert_eq!((p.name.as_str(), p.e, p.n, p.z), ("105", 155003., 463004., None));
     let cuts = doorsnede::cuttables_in(&doc, ctx.f);
     assert_eq!(cuts.len(), 3);
     assert!(cuts.iter().any(|p| p.label == "A" && p.kind == doorsnede::Kind::Survey(0.0)));
@@ -161,18 +195,22 @@ fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer()
     assert!(ifc.contains("IFCCARTESIANPOINT((3.048,0.,0.3048))"));
 
     // CIV_TIN BRON=PUNTEN must discover the same points without a selection.
-    let reopened = Arc::new(Drawing::with_tables(73005, doc));
+    check_terrain(terrain_from_observations(doc, 73005, ctx.f, &options));
+}
+
+fn terrain_from_observations(doc: CadDocument, tab_id: u64, unit_factor: f64, options: &CivielOptions) -> terrein::Tin {
+    let reopened = Arc::new(Drawing::with_tables(tab_id, doc));
     let target = bridge::Target {
         sender: reopened.clone(),
-        tab_id: 73005,
-        unit_factor: ctx.f,
+        tab_id,
+        unit_factor,
         doc_path: None,
         writes: Default::default(),
     };
-    bridge::with_command_context(target, None, None, || terrein::create(&options, terrein::TinSource::Points, &|_| {})).unwrap();
+    bridge::with_command_context(target, None, None, || terrein::create(options, terrein::TinSource::Points, &|_| {})).unwrap();
     let mut output = CadDocument::new();
     for e in reopened.entities.lock().unwrap().drain(..) {
         output.add_entity(e).unwrap();
     }
-    check_terrain(terrein::Tin::from_document(&output).unwrap());
+    terrein::Tin::from_document(&output).unwrap()
 }

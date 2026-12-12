@@ -19,7 +19,11 @@ use ocs_plugin_api::host::codec::{
 };
 use ocs_plugin_api::host::XDataValue;
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{
+    cell::LazyCell,
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::OnceLock,
+};
 
 // Keep the existing public library API.
 pub use crate::object_data::data;
@@ -40,7 +44,7 @@ fn chunks(s: &str) -> Vec<String> {
 // In v1, parameters change the coordinates, not the order or kind of the
 // parts. Derive their signatures once from the bundled catalogue. Never
 // generate a hatch or rebuild a network just to read untrusted drawing data.
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Shape {
     Poly(bool),
     Circle,
@@ -126,9 +130,57 @@ pub(crate) struct Part {
     pub(crate) primary: Option<Primary>,
 }
 
+/// EXPLODE leaves a copy of the complete record on every segment. A
+/// centreline fragment is ordinary geometry, never a complete placement.
+/// An edge fragment is still decoration if this drawing contains the
+/// matching primary record, even on an exploded centreline.
+pub(crate) fn output_parts(
+    doc: &CadDocument,
+) -> impl Fn(&EntityType, &BTreeMap<String, String>) -> Option<Part> + '_ {
+    let placements = LazyCell::new(|| {
+        let mut ids = HashSet::new();
+        for e in doc.model_space_entities() {
+            if object_data::value(e, "infra_primary") != Some("1") {
+                continue;
+            }
+            if let (Some(id), Some(item)) = (
+                object_data::value(e, "infra_instance"),
+                object_data::value(e, "infra_item"),
+            ) {
+                if !ids.contains(&(id, item))
+                    && recorded_part(e, &data(e)).is_some_and(|p| p.primary.is_some())
+                {
+                    ids.insert((id, item));
+                }
+            }
+        }
+        ids
+    });
+    move |e, d| {
+        if !matches!(e, EntityType::Line(_)) {
+            return part(e, d);
+        }
+        if d.get("infra_primary")? != "0" {
+            return None;
+        }
+        let edge = recorded_part(e, d)?;
+        let key = (d["infra_instance"].as_str(), d["infra_item"].as_str());
+        placements.contains(&key).then_some(edge)
+    }
+}
+
+/// Editing and connections require an intact part. A line segment can
+/// have the same endpoints as its parent polyline but cannot replace it.
+fn part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part> {
+    if matches!(e, EntityType::Line(_)) {
+        return None;
+    }
+    recorded_part(e, d)
+}
+
 /// A library record must agree with the entity it is attached to. Provider
-/// attributes share the same record, and EXPLODE copies it to every line.
-pub(crate) fn part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part> {
+/// attributes share the same record.
+fn recorded_part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part> {
     if d.get("infra_version")? != "1" {
         return None;
     }
@@ -145,6 +197,7 @@ pub(crate) fn part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part>
     let index = d.get("infra_part")?.parse::<usize>().ok()?;
     let spec = signature(item, index)?;
     let shape = match e {
+        EntityType::Line(_) if matches!(spec.shape, Shape::Poly(_)) => spec.shape,
         EntityType::LwPolyline(p) if p.vertices.len() >= 2 + usize::from(p.is_closed) => {
             Shape::Poly(p.is_closed)
         }
@@ -409,7 +462,7 @@ pub fn place(p: Placement) -> Result<serde_json::Value, String> {
         return Err("instantie-ID bestaat al".into());
     }
     network.push(p.clone());
-    let solved = connect::resolve(&network)?;
+    let solved = connect::resolve_component(&network, &p.instance)?;
     let p = solved
         .iter()
         .find(|v| v.instance == p.instance)
@@ -447,17 +500,68 @@ fn description(p: &Placement, built: &geometry::Built, handles: &[Handle]) -> se
     })
 }
 
-/// Consume the generated primitives after building the connectors. Only the
-/// main geometry determines whether their positions are still usable.
-fn matches_primary(e: &EntityType, built: &mut geometry::Built, units: f64) -> bool {
-    let Some(part) = std::mem::take(&mut built.parts).into_iter().next() else {
-        return false;
-    };
-    let Some(obj) = nlcs::object(part.object_id) else {
-        return false;
-    };
-    let expected = drawing_entity(part.geometry, units, &obj.group, &e.common().layer);
-    unedited(e, &expected, units)
+/// Inspect and connect use the same set of usable ports. Only index
+/// secondary parts if a connector depends on one, once per snapshot.
+fn connection_check(
+    doc: &CadDocument,
+    units: f64,
+) -> impl Fn(&EntityType, &Placement, &mut geometry::Built) + '_ {
+    let secondary = LazyCell::new(|| {
+        let mut parts = HashMap::new();
+        for e in doc.model_space_entities() {
+            if object_data::value(e, "infra_primary") != Some("0") {
+                continue;
+            }
+            let Some(id) = object_data::value(e, "infra_instance") else {
+                continue;
+            };
+            let Some(part) = part(e, &data(e)) else {
+                continue;
+            };
+            // A duplicated branch has no unambiguous endpoint.
+            parts
+                .entry((id, part.index))
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(e));
+        }
+        parts
+    });
+    move |main, p, built| {
+        let mut changed = false;
+        for (index, part) in std::mem::take(&mut built.parts).into_iter().enumerate() {
+            let actual = if index == 0 {
+                Some(main)
+            } else if built.ports.iter().any(|port| port.part_index == index) {
+                secondary
+                    .get(&(p.instance.as_str(), index))
+                    .copied()
+                    .flatten()
+                    .filter(|e| object_data::value(e, "infra_item") == Some(p.item.as_str()))
+            } else {
+                continue;
+            };
+            if let (Some(e), Some(object)) = (actual, nlcs::object(part.object_id)) {
+                let expected =
+                    drawing_entity(part.geometry, units, &object.group, &e.common().layer);
+                if unedited(e, &expected, units) {
+                    continue;
+                }
+            }
+            changed = true;
+            if index == 0 {
+                built.ports.clear();
+                built.boundary.clear();
+                break;
+            }
+            built.ports.retain(|port| port.part_index != index);
+        }
+        if changed {
+            built.warnings.push(crate::lang::tr(
+                "De tekening wijkt af van de opgeslagen parameters. De betrokken aansluitpunten en vlakranden zijn niet beschikbaar.",
+                "The drawing differs from the saved parameters. The affected connectors and boundary are unavailable.",
+            ).to_string());
+        }
+    }
 }
 
 /// A new connection must not snap back to a position from before a CAD edit.
@@ -480,7 +584,13 @@ fn check_parent(
         })
         .ok_or("ontbrekend bovenliggend object")?;
     let mut built = geometry::build(super::find(&parent.item)?, parent)?;
-    if !matches_primary(actual, &mut built, units) {
+    connection_check(doc, units)(actual, parent, &mut built);
+    let available = if link.port.starts_with("edge-") {
+        !built.boundary.is_empty()
+    } else {
+        built.ports.iter().any(|port| port.id == link.port)
+    };
+    if !available {
         return Err(format!(
             "{} {}",
             parent.instance,
@@ -502,6 +612,7 @@ pub fn inspect(
         return Err("ongeldige tekeningeenheid".into());
     }
     let mut objects = Vec::new();
+    let check = connection_check(doc, units);
     for e in doc.model_space_entities() {
         let Some(main) = primary(e) else { continue };
         let p = &main.placement;
@@ -511,14 +622,7 @@ pub fn inspect(
         let mut built = geometry::build(main.item, p)?;
         let (length, area, _) = crate::hoeveelheden::measure(e);
         built.quantity = main.measured(e, units, length, area);
-        if !matches_primary(e, &mut built, units) {
-            built.ports.clear();
-            built.boundary.clear();
-            built.warnings.push(crate::lang::tr(
-                "De tekening wijkt af van de opgeslagen parameters. De oude aansluitpunten en vlakranden zijn niet beschikbaar.",
-                "The drawing differs from the saved parameters. The previous connectors and boundary are unavailable.",
-            ).to_string());
-        }
+        check(e, p, &mut built);
         objects.push(description(p, &built, &[]));
     }
     Ok(objects)
@@ -527,6 +631,13 @@ pub fn inspect(
 // Native CAD tools can move an object without changing its placement. Compare
 // the actual drawing with the previous placement before replacing any part.
 fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
+    // The quantity key only compares a hatch's 2D loops. Regeneration
+    // would replace its plane as well, even after a purely vertical move.
+    if let (EntityType::Hatch(a), EntityType::Hatch(b)) = (actual, expected) {
+        if a.normal != b.normal || (a.elevation - b.elevation).abs() > 1e-9 * units {
+            return false;
+        }
+    }
     match (actual, expected) {
         (EntityType::Text(a), EntityType::Text(b)) => {
             a.value == b.value
@@ -604,7 +715,7 @@ pub fn update(
             })
             .collect();
     }
-    let solved = connect::resolve(&network)?;
+    let solved = connect::resolve_component(&network, instance)?;
     if let Some(target) = solved.iter().find(|p| p.instance == instance) {
         check_parent(&doc, target, &solved, t.unit_factor)?;
     }

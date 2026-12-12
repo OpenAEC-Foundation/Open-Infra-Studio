@@ -91,9 +91,44 @@ pub fn attach(
     Ok(out)
 }
 
+/// Only a placement's connected component can constrain an edit. Follow
+/// links both ways so siblings still compete for the same socket, and
+/// leave duplicate IDs and cycles within the component for the solver.
+pub(super) fn resolve_component(
+    instances: &[Placement],
+    id: &str,
+) -> Result<Vec<Placement>, String> {
+    let mut links = std::collections::HashMap::<&str, Vec<&str>>::new();
+    for p in instances {
+        if let Some(parent) = &p.link {
+            links.entry(&p.instance).or_default().push(&parent.instance);
+            links.entry(&parent.instance).or_default().push(&p.instance);
+        }
+    }
+    let mut connected = std::collections::HashSet::new();
+    let mut queue = vec![id];
+    while let Some(current) = queue.pop() {
+        if connected.insert(current) {
+            if let Some(neighbours) = links.get(current) {
+                queue.extend(neighbours);
+            }
+        }
+    }
+    solve(
+        instances
+            .iter()
+            .filter(|p| connected.contains(p.instance.as_str()))
+            .cloned()
+            .collect(),
+    )
+}
+
 /// Re-resolve child placements topologically; invalid edits never alter the input network.
 pub fn resolve(instances: &[Placement]) -> Result<Vec<Placement>, String> {
-    let mut pending = instances.to_vec();
+    solve(instances.to_vec())
+}
+
+fn solve(mut pending: Vec<Placement>) -> Result<Vec<Placement>, String> {
     let mut ready: Vec<Placement> = vec![];
     let mut ids = std::collections::HashSet::new();
     for p in &pending {

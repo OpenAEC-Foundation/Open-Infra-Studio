@@ -54,15 +54,18 @@ def check_library(model, expected):
         if data["infra_primary"] == 1:
             if instance in instances:
                 errors.append(f"{instance}: dubbel hoofdobject")
-            instances[instance] = product.is_a()
+            instances[instance] = (data["infra_item"], product.is_a())
             found[data["infra_item"]] += 1
         elif not product.is_a("IfcAnnotation"):
             errors.append(f"{instance}: tekenhulplijn geëxporteerd als {product.is_a()}")
     if wanted != found:
         errors.append(f"Bibliotheek: ontbreekt {dict(wanted - found)}, extra {dict(found - wanted)}")
-    for name, cls in expected.get("instanties", {}).items():
-        if instances.get(name) != cls:
-            errors.append(f"{name}: verwacht {cls}, gevonden {instances.get(name)}")
+    for row in items:
+        if "instance" in row:
+            name = row["instance"]
+            placement = (row["item"], expected["instanties"][name])
+            if instances.get(name) != placement:
+                errors.append(f"{name}: verwacht {placement}, gevonden {instances.get(name)}")
     return errors
 
 

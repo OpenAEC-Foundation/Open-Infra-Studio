@@ -69,8 +69,10 @@ impl<'a> PointRecord<'a> {
                 _ => {}
             }
         }
-        let stamped = number.is_some() && x.and_then(finite).is_some() && y.and_then(finite).is_some();
         let legacy = layer.contains("-OG-HOOGTEPUNT-") || (layer.contains("-MEETPUNT-") && number.is_some());
+        // PENZD also accepts an empty number. In that case the survey
+        // layer and the recorded coordinate pair identify the observation.
+        let stamped = (number.is_some() || legacy) && x.and_then(finite).is_some() && y.and_then(finite).is_some();
         Self {
             number,
             code,
@@ -88,14 +90,13 @@ impl<'a> PointRecord<'a> {
             _ if !current.is_finite() => None,
             (true, Some(s)) if finite(s).is_none() => None,
             (true, Some(s)) if !self.stamped && current == 0.0 => finite(s).map(Height::Metres),
-            (true, None) if self.number.is_some() && current == 0.0 => None,
+            (true, None) if (self.stamped || self.number.is_some()) && current == 0.0 => None,
             _ => Some(Height::Drawing(current)),
         }
     }
 
-    /// Survey attributes in a GIS file can lag behind its edited geometry.
-    /// Old exports also used the drawing's display zero for a missing Z.
-    pub fn restored_height_m(&self, geometry_m: Option<f64>) -> Option<f64> {
+    /// Old exports used the drawing's display zero for a missing Z.
+    pub fn legacy_height_m(&self, geometry_m: Option<f64>) -> Option<f64> {
         match self.height(geometry_m?)? {
             Height::Drawing(z) | Height::Metres(z) => Some(z),
         }

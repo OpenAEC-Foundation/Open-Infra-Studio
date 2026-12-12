@@ -306,12 +306,14 @@ fn survey_heights(ext: &str) {
     assert!(heights.iter().any(|p| close(p[0], 2000.0, 1e-5) && p[2] == 0.0));
     assert!(heights.iter().any(|p| close(p[0], 3000.0, 1e-5) && close(p[2], 304.8, 1e-9)));
 
-    // A GIS editor changes B and drops C's height, leaving the old attributes.
+    // A GIS editor supplies an explicit zero for A, changes B and drops
+    // C's height, leaving the old survey attributes untouched.
     if ext == "geojson" {
         let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let height = json["openaec:project_z_property"].as_str().unwrap().to_string();
         for f in json["features"].as_array_mut().unwrap() {
             f["properties"][&height] = match f["properties"]["puntnummer"].as_str() {
+                Some("A") => 0.0.into(),
                 Some("B") => 1.125.into(),
                 Some("C") => serde_json::Value::Null,
                 _ => continue,
@@ -320,9 +322,12 @@ fn survey_heights(ext: &str) {
         std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
     } else {
         let db = rusqlite::Connection::open(&path).unwrap();
-        for id in ["B", "C"] {
+        for id in ["A", "B", "C"] {
             let mut blob: Vec<u8> = db.query_row("SELECT geom FROM punten WHERE puntnummer=?1", [id], |r| r.get(0)).unwrap();
-            if id == "C" {
+            if id == "A" {
+                blob[9..13].copy_from_slice(&1001u32.to_le_bytes());
+                blob.extend_from_slice(&0.0f64.to_le_bytes());
+            } else if id == "C" {
                 blob[9..13].copy_from_slice(&1u32.to_le_bytes());
                 blob.truncate(29);
             } else {
@@ -332,9 +337,23 @@ fn survey_heights(ext: &str) {
         }
     }
     let heights = restore(195_400, true);
+    assert_eq!(heights.len(), 2, "A gained a measured zero, C lost its height");
+    assert!(heights.iter().any(|p| close(p[0], 1000.0, 1e-5) && p[2] == 0.0));
+    assert!(heights.iter().any(|p| close(p[0], 2000.0, 1e-5) && close(p[2], 1125.0, 1e-9)));
+
+    // Earlier v1 files used this same zero for an unknown observation.
+    if ext == "geojson" {
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        json["openinfra"].as_object_mut().unwrap().remove("punt_z_optioneel");
+        std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+    } else {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("UPDATE gpkg_metadata SET metadata=json_remove(metadata, '$.punt_z_optioneel')", []).unwrap();
+    }
+    let legacy = restore(195_500, true);
     std::fs::remove_file(path).unwrap();
-    assert_eq!(heights.len(), 1, "C lost its Z and must leave the terrain");
-    assert!(close(heights[0][0], 2000.0, 1e-5) && close(heights[0][2], 1125.0, 1e-9));
+    assert_eq!(legacy.len(), 1);
+    assert!(close(legacy[0][0], 2000.0, 1e-5) && close(legacy[0][2], 1125.0, 1e-9));
 }
 
 #[test]

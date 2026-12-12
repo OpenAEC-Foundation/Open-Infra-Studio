@@ -16,7 +16,7 @@ pub fn reopen(mut doc: CadDocument) -> CadDocument {
             doc.layers.add(layer).unwrap();
         }
     }
-    let path = std::env::temp_dir().join(format!("open-infra-{}-{}.dwg", module_path!().replace("::", "-"), std::process::id()));
+    let path = std::env::temp_dir().join(format!("open-infra-{}-{:?}.dwg", std::process::id(), std::thread::current().id()));
     DwgWriter::write_to_file(&path, &doc).unwrap();
     let result = DwgReader::from_file(&path).unwrap().read();
     std::fs::remove_file(path).unwrap();

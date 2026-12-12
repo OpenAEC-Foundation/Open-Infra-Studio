@@ -156,19 +156,22 @@ fn sampled_arc(v: &[P3]) -> bool {
 /// `out`, unless it is an export from before the marker with an element
 /// whose own fields do not fit ([`legacy_fits`], `fits` false): then the
 /// file is no export to put back, and is read as plain GIS data.
-fn checked(mut out: Export, fits: bool) -> Option<Export> {
+fn checked(mut out: Export, fits: bool, marker: Option<&Value>) -> Option<Export> {
     if out.version == 0 && !fits {
         return None;
     }
     if out.version >= 1 {
-        out.features.iter_mut().for_each(restore_survey_height);
+        let optional_z = marker.is_some_and(|m| m["punt_z_optioneel"] == true);
+        for feature in &mut out.features {
+            restore_survey_height(feature, optional_z);
+        }
     }
     Some(out)
 }
 
 /// A GIS editor can change a point's elevation while leaving the exported
 /// survey attribute untouched. Only a survey record gives `z` this meaning.
-fn restore_survey_height(f: &mut GeoFeature) {
+fn restore_survey_height(f: &mut GeoFeature, optional_z: bool) {
     if f.props.get("cad_type").map(String::as_str) != Some("punt") {
         return;
     }
@@ -183,14 +186,14 @@ fn restore_survey_height(f: &mut GeoFeature) {
         Geom::Point([x, y, z]) => ([x, y], Some(z)),
         _ => return,
     };
-    let height = record.restored_height_m(original);
+    let height = if optional_z { original } else { record.legacy_height_m(original) };
     f.geom = Geom::point(xy, height);
     let recorded = f.props.get("z").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
     match height {
         None if recorded.is_some() => {
             f.props.remove("z");
         }
-        Some(z) if recorded.map_or(z != 0.0, |h| (h - z).abs() > 0.0005) => {
+        Some(z) if recorded.map_or(optional_z || z != 0.0, |h| (h - z).abs() > 0.0005) => {
             f.props.insert("z".into(), format!("{z:.3}"));
         }
         _ => {}
@@ -357,7 +360,7 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
             }
         }
     }
-    Ok(checked(out, fits))
+    Ok(checked(out, fits, marker.as_ref()))
 }
 
 /// From the file's CRS to the drawing's, when they differ.
@@ -464,7 +467,7 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
         out.rounding_m = GEOJSON_ROUNDING_M;
     }
     let fits = out.features.iter().all(|f| legacy_fits(f, false));
-    Ok(checked(out, fits))
+    Ok(checked(out, fits, marker.as_ref()))
 }
 
 /// How far a position of a GeoJSON export may lie from where it was, in
@@ -1277,7 +1280,7 @@ mod tests {
         assert!(!legacy_fits(&f(Geom::Polygon(vec![square]), "cirkel"), true));
         let x = Export { features: vec![f(Geom::Line(bent), "boog")], ..Export::default() };
         let fits = x.features.iter().all(|f| legacy_fits(f, true));
-        assert!(checked(x, fits).is_none());
+        assert!(checked(x, fits, None).is_none());
     }
 
     /// An arc of an export, edited elsewhere into a straight line, comes

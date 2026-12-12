@@ -100,17 +100,8 @@ fn fields(line: &str) -> Vec<String> {
 }
 
 /// One line as (name, first coordinate, second, z, code).
-fn read_line(f: &[String], format: Format) -> Option<(Option<String>, f64, f64, Option<f64>, String)> {
+fn read_line(f: &[String], named: bool) -> Option<(Option<String>, f64, f64, Option<f64>, String)> {
     let rest = |from: usize| f.get(from..).map(|r| r.join(" ").trim().to_string()).unwrap_or_default();
-    let named = match format {
-        Format::Auto => {
-            // Three leading numbers usually mean "c1 c2 z [code]". In a
-            // five-column export "105,x,y,,code" still has a point number.
-            let lead = f.iter().take_while(|t| num(t).is_some()).count();
-            lead != 3 || (f.len() >= 5 && f[3].is_empty())
-        }
-        fmt => fmt.named(),
-    };
     if named {
         let (a, b) = (num(f.get(1)?)?, num(f.get(2)?)?);
         let z = f.get(3).and_then(|t| num(t));
@@ -137,12 +128,25 @@ pub struct Parsed {
 pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
     let mut rows = Vec::new();
     let mut skipped = 0;
-    for line in text.lines() {
-        let l = line.trim();
-        if l.is_empty() || l.starts_with('#') || l.starts_with("//") {
-            continue;
-        }
-        match read_line(&fields(l), format) {
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"));
+    // Only scan for evidence of a number column on ambiguous rows. A
+    // non-numeric point name or four leading numbers establish PENZD/PNEZD.
+    let numbered = std::cell::LazyCell::new(|| {
+        lines.clone().map(fields).any(|f| {
+            f.len() >= 5 && num(&f[1]).is_some() && num(&f[2]).is_some() && (num(&f[0]).is_none() || num(&f[3]).is_some())
+        })
+    });
+    for f in lines.clone().map(fields) {
+        let named = match format {
+            Format::Auto => {
+                // Three numbers mean XYZ unless a code or another row
+                // identifies the layout "number,x,y,,code".
+                let lead = f.iter().take_while(|t| num(t).is_some()).count();
+                lead != 3 || (f.len() >= 5 && f[3].is_empty() && (f[4..].iter().any(|s| !s.is_empty()) || *numbered))
+            }
+            fmt => fmt.named(),
+        };
+        match read_line(&f, named) {
             Some(r) => rows.push(r),
             None => skipped += 1,
         }

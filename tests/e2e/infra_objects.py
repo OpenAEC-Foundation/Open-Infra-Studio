@@ -7,6 +7,7 @@ configuration, installed plugins, network service or existing drawing is used.
 import csv
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -135,7 +136,97 @@ def check(root, layer, status):
     print(layer, "passed")
 
 
+def exploded_edges(root):
+    with drawing(root) as (send, command):
+        pipe = command("GIS_INFRA_PLACE ITEM=persleiding-pe75 INSTANCE=main AT=0,0,9 "
+                       "LENGTH=10 SLOPE=0 CONFIRM=true", "place")
+        send("save", path=str(root / "pipe.dwg"))
+        send("select", handles=pipe["handles"][1:])
+        send("run", cmd="EXPLODE")
+        assert sorted(e["type"] for e in send("query")["entities"]) == ["Line", "Line", "Polyline"]
+        command("GIS_QUANTITIES_CSV", "quantities")
+        with (root / "pipe_hoeveelheden.csv").open(encoding="utf-8-sig", newline="") as stream:
+            row, = csv.DictReader(stream, delimiter=";")
+        assert row["Aantal"] == "1" and float(row["Lengte (m)"].replace(",", ".")) == 10, row
+        path = root / "pipe.ifc"
+        command(f"GIS_IFC BESTAND={path}", "export")
+        assert path.read_text(encoding="utf-8").count("=IFCPIPESEGMENT(") == 1
+        # A fragment can identify a drawing aid without being replaceable.
+        command("GIS_INFRA_UPDATE INSTANCE=main LENGTH=12", "protect", success=False)
+
+
+def moved_branch(root):
+    with drawing(root) as (send, command):
+        tee = command("GIS_INFRA_PLACE ITEM=t-stuk-pe75 INSTANCE=tee AT=0,0,9", "place")
+        send("select", handles=[tee["handles"][1]])
+        send("run", cmd="MOVE 0,0 0,1 ")
+        obj, = command("GIS_INFRA_INSPECT INSTANCE=tee", "inspect")["objects"]
+        assert {p["id"] for p in obj["ports"]} == {"in", "out"} and obj["warnings"], obj
+        attach = "GIS_INFRA_PLACE ITEM=afsluiter-pe75 INSTANCE=valve CONNECT=tee PORT=branch OWN=in"
+        command(attach, "protect", success=False)
+        send("run", cmd="U")
+        valve = command(attach, "restored")
+        end = next(port for port in tee["ports"] if port["id"] == "branch")
+        inlet = next(port for port in valve["ports"] if port["id"] == "in")
+        assert all(abs(a - b) < 1e-8 for a, b in zip(end["at"], inlet["at"]))
+        # A stale branch must not disable the intact through run.
+        send("select", handles=[tee["handles"][1]])
+        send("run", cmd="MOVE 0,0 0,1 ")
+        through = command("GIS_INFRA_PLACE ITEM=afsluiter-pe75 INSTANCE=inline CONNECT=tee PORT=out OWN=in", "through")
+        end = next(port for port in tee["ports"] if port["id"] == "out")
+        inlet = next(port for port in through["ports"] if port["id"] == "in")
+        assert all(abs(a - b) < 1e-8 for a, b in zip(end["at"], inlet["at"]))
+
+
+def moved_hatch(root):
+    with drawing(root) as (send, command):
+        paving = command("GIS_INFRA_PLACE ITEM=straatbaksteen-kf INSTANCE=paving AT=0,0,9", "place")
+        send("select", handles=[paving["handles"][1]])
+        send("run", cmd="MOVE 0,0,0 0,0,1 ")
+        edit = "GIS_INFRA_UPDATE INSTANCE=paving LENGTH=6"
+        command(edit, "protect", success=False)
+        # Check the hatch plane in the saved file. The host's query only
+        # reports its two-dimensional boundary.
+        path = root / "moved.dxf"
+        send("save", path=str(path))
+        lines = path.read_text(encoding="latin-1").splitlines()
+        pairs = iter(zip(lines[::2], lines[1::2]))
+        next(value for code, value in pairs if code.strip() == "0" and value == "HATCH")
+        assert float(next(value for code, value in pairs if code.strip() == "30")) == 10
+        send("run", cmd="U")
+        command(edit, "restored")
+
+
+def separate_networks(root):
+    original = root / "example.dwg"
+    edited = root / "edited.dwg"
+    shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg", original)
+    with drawing(root, original) as (send, command):
+        doc = send("query")
+        main, = [e["handle"] for e in doc["entities"]
+                 if {"infra_instance=hoofd", "infra_primary=1"}.issubset(fields(send, e["handle"], "OPENINFRA"))]
+        layer = "V-OI-RI-PERSLEIDING-G"
+        send("run", cmd="-LAYER M " + layer + " ")
+        send("entities_set", protocol=1, document_id=doc["document_id"], request_id="move-layer",
+             handles=[main], layer=layer)
+        send("save", path=str(edited))
+    with drawing(root, edited) as (send, command):
+        # The pipe and valve now have conflicting statuses. The independent
+        # paving and its linked curb must still be editable together.
+        command("GIS_INFRA_UPDATE INSTANCE=hoofd LENGTH=13", "conflict", success=False)
+        command("GIS_INFRA_PLACE ITEM=straatbaksteen-kf INSTANCE=hoofd AT=40,40", "duplicate", success=False)
+        command("GIS_INFRA_PLACE ITEM=straatbaksteen-kf INSTANCE=extra AT=40,40", "place")
+        result = command("GIS_INFRA_UPDATE INSTANCE=vak LENGTH=9", "update")
+        assert {p["instance"] for p in result["objects"]} == {"vak", "band"}, result
+        assert next(e["layer"] for e in send("query")["entities"] if e["handle"] == main) == layer
+        assert "infra_instance=hoofd" in fields(send, main, "OPENINFRA")
+
+
 if __name__ == "__main__":
     for destination, expected in [("RESEAUX", "N"), ("V-XX-RI-PERSLEIDING-G", "V")]:
         with tempfile.TemporaryDirectory() as work:
             check(Path(work), destination, expected)
+    for scenario in (exploded_edges, moved_branch, moved_hatch, separate_networks):
+        with tempfile.TemporaryDirectory() as work:
+            scenario(Path(work))
+            print(scenario.__name__, "passed")

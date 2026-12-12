@@ -35,6 +35,10 @@ pub struct Part {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Port {
+    /// Index of the drawn part that locates this connector. Used when
+    /// validating the current drawing, never stored in a placement.
+    #[serde(skip)]
+    pub(super) part_index: usize,
     pub id: String,
     pub at: [f64; 3],
     pub direction: [f64; 2],
@@ -238,6 +242,7 @@ pub fn build(item: &Item, p: &Placement) -> Result<Built, String> {
             let d = dist(a, b);
             let e = dist(y, z);
             ports.push(Port {
+                part_index: 0,
                 id: "in".into(),
                 at: [a[0], a[1], 0.],
                 direction: [(a[0] - b[0]) / d, (a[1] - b[1]) / d],
@@ -245,6 +250,7 @@ pub fn build(item: &Item, p: &Placement) -> Result<Built, String> {
                 diameter,
             });
             ports.push(Port {
+                part_index: 0,
                 id: "out".into(),
                 at: [z[0], z[1], -slope * out.quantity],
                 direction: [(z[0] - y[0]) / e, (z[1] - y[1]) / e],
@@ -528,6 +534,7 @@ pub fn build(item: &Item, p: &Placement) -> Result<Built, String> {
             };
             for (k, (id, at, direction)) in specs.into_iter().take(item.port_count).enumerate() {
                 ports.push(Port {
+                    part_index: usize::from(item.shape == "tee" && id == "branch"),
                     id: id.into(),
                     at,
                     direction,
