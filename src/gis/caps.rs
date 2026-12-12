@@ -9,6 +9,8 @@ use super::http;
 pub struct WmsLayer {
     pub name: String,
     pub title: String,
+    /// Advertised identifiers for GetMap. CRS:84 and EPSG:4326 differ
+    /// in axis order even though they use the same transformation.
     pub crs: Vec<String>,
     /// Extent in WGS 84 [west, south, east, north], inherited from the parent
     /// layer when the layer has none.
@@ -109,23 +111,28 @@ pub struct WfsCaps {
 }
 
 impl WfsCaps {
+    /// CLI commands historically accept case-insensitive layer arguments
+    /// and saved defaults, provided there is a single possible match.
     pub fn resolve_type(&self, choice: Option<&str>, preset: &str) -> Result<&WfsType, String> {
+        let name = requested(choice, preset);
+        self.selected_type(choice, preset).or_else(|error| {
+            let mut matches = self.types.iter().filter(|t| t.name.eq_ignore_ascii_case(name));
+            match (matches.next(), matches.next()) {
+                (Some(t), None) => Ok(t),
+                _ => Err(error),
+            }
+        })
+    }
+
+    /// A choice made in the UI is the provider's exact name. On refresh
+    /// a similar name can refer to an entirely different data set.
+    pub(crate) fn selected_type(&self, choice: Option<&str>, preset: &str) -> Result<&WfsType, String> {
         let name = requested(choice, preset);
         if name.is_empty() {
             return self.types.first().ok_or_else(|| crate::lang::tr("Deze dienst heeft geen objecttypen.", "This service has no feature types.").into());
         }
-        if let Some(t) = self.types.iter().find(|t| t.name == name) {
-            return Ok(t);
-        }
-        // Keep the command line's case-insensitive shorthand only for an
-        // explicit, unambiguous choice. Presets must match the advertised name.
-        if choice.is_some_and(|s| !s.trim().is_empty()) {
-            let mut matches = self.types.iter().filter(|t| t.name.eq_ignore_ascii_case(name));
-            if let (Some(t), None) = (matches.next(), matches.next()) {
-                return Ok(t);
-            }
-        }
-        Err(crate::lang::tr_format!("WFS-objecttype '{name}' ontbreekt bij deze dienst.", "This service has no WFS feature type named '{name}'."))
+        self.types.iter().find(|t| t.name == name)
+            .ok_or_else(|| crate::lang::tr_format!("WFS-objecttype '{name}' ontbreekt bij deze dienst.", "This service has no WFS feature type named '{name}'."))
     }
 }
 
@@ -237,9 +244,8 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
         let scale = [denominator("MinScaleDenominator").unwrap_or(parent_scale[0]), denominator("MaxScaleDenominator").unwrap_or(parent_scale[1])];
         for c in children(n, "CRS").chain(children(n, "SRS")) {
             for t in c.text().unwrap_or("").split_whitespace() {
-                let code = normalize(t);
-                if !crs.contains(&code) {
-                    crs.push(code);
+                if !crs.iter().any(|code| code == t) {
+                    crs.push(t.to_owned());
                 }
             }
         }
@@ -367,9 +373,9 @@ mod tests {
         assert_eq!((c.max_width, c.max_height), (Some(2500), Some(1200)));
         assert_eq!(c.layers.len(), 2);
         assert_eq!(c.layers[0].bbox, Some([5.8, 47.2, 15.1, 55.1]));
-        assert_eq!(c.layers[0].crs, vec!["EPSG:25832", "EPSG:4326"]);
+        assert_eq!(c.layers[0].crs, vec!["EPSG:25832", "CRS:84"]);
         assert_eq!(c.layers[1].bbox, Some([11.2, 51.3, 14.8, 53.6]));
-        assert_eq!(c.layers[1].crs, vec!["EPSG:25832", "EPSG:4326", "EPSG:25833"]);
+        assert_eq!(c.layers[1].crs, vec!["EPSG:25832", "CRS:84", "EPSG:25833"]);
         // https kept although the server advertises http.
         assert_eq!(c.get_map_url, "https://example.org/wms?");
     }

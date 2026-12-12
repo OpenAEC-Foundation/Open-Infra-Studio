@@ -17,33 +17,33 @@ fn target() -> Result<Target, String> {
     bridge::target().ok_or_else(|| "geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad".into())
 }
 
-pub(crate) fn wms_layer_name(layer: &WmsLayer) -> String {
-    // A long first title alone can fill the DWG name. Keep a combination
-    // distinct from its first layer even when their first 60 bytes match.
+pub(crate) fn wms_layer_name(server: &MapServer, layer: &WmsLayer) -> String {
+    let name = emit::layer_name("GIS-WMS", &layer.title);
+    // A standalone overview and several combinations can all have the
+    // same title. Identify each combination by endpoint and drawing order.
     if layer.name.contains(',') {
-        let text = emit::clean_name(&format!("GIS-WMS-{}", layer.title)).to_uppercase();
-        if text.len() > 60 {
-            return bridge::coded(&text, &layer.name, 60);
-        }
+        return bridge::coded(&name, &format!("{}\n{}", server.url.trim(), layer.name), 60);
     }
-    emit::layer_name("GIS-WMS", &layer.title)
+    name
 }
 
-fn wms_drawing_layer(layer: &WmsLayer) -> (String, Option<String>) {
+fn wms_destination(server: &MapServer, layer: &WmsLayer) -> (String, Option<String>, String) {
     if layer.name.contains(',') {
         // Previously a combination used its first layer's name. Never
         // rename a drawing layer that may contain that individual map.
-        (wms_layer_name(layer), None)
+        let name = wms_layer_name(server, layer);
+        let group = name.trim_start_matches("GIS-").to_owned();
+        (name, None, group)
     } else {
-        bridge::map_layer("GIS-WMS", &layer.title)
+        let (name, former) = bridge::map_layer("GIS-WMS", &layer.title);
+        (name, former, format!("WMS-{}", layer.title))
     }
 }
 
 pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, opt: &RasterOptions, fade: u8, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = target()?;
     let result = raster::import_wms(site, caps, layer, opt, &bridge::image_dir(), progress)?;
-    let group = format!("WMS-{}", layer.title);
-    let (layer_name, former) = wms_drawing_layer(layer);
+    let (layer_name, former, group) = wms_destination(server, layer);
     place_map(site, std::slice::from_ref(&result.image), &layer_name, former.as_deref(), &group, t.unit_factor, fade, &format!("GIS WMS {}", layer.title))?;
     bridge::zoom_extents();
     Ok(map_summary(site, false, &result.image, &wms_summary(server, &layer_name, &result)))
@@ -395,8 +395,7 @@ fn prepare_wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer
 }
 
 fn prepared_wms(site: &Site, server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial: bool) -> PreparedDataset {
-    let group = format!("WMS-{}", layer.title);
-    let (name, former) = wms_drawing_layer(layer);
+    let (name, former, group) = wms_destination(server, layer);
     let label = format!("GIS WMS {}", layer.title);
     let summary = map_summary(site, aerial, &result.image, &wms_summary(server, &name, &result));
     PreparedDataset::Map { images: vec![result.image], layer: name, former, group, label, summary }

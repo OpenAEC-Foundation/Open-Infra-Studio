@@ -55,6 +55,24 @@ impl Caps {
         self.rows().find(|row| row.name == name)
     }
 
+    /// The enclosing rectangle is useful for zooming. A location in a
+    /// gap between the individual maps is outside their coverage.
+    fn covers(&self, row: &LayerRow<'_>, point: LonLat) -> Option<bool> {
+        let menu = match self {
+            Caps::Wms(menu) if row.name.contains(',') => menu,
+            _ => return row.bbox.map(|b| catalog::covers(b, point)),
+        };
+        let mut outside = Some(false);
+        for name in row.name.split(',') {
+            match menu.caps.layers.iter().find(|l| l.name == name).and_then(|l| l.bbox) {
+                Some(b) if catalog::covers(b, point) => return Some(true),
+                None => outside = None,
+                _ => {}
+            }
+        }
+        outside
+    }
+
     fn count(&self) -> usize {
         match self {
             Caps::Wms(menu) => menu.caps.layers.len(),
@@ -65,7 +83,7 @@ impl Caps {
     fn selected(&self, choice: Option<&str>, preset: &str) -> Result<String, String> {
         match self {
             Caps::Wms(menu) => Ok(menu.selected(choice)?.name),
-            Caps::Wfs(c) => Ok(c.resolve_type(choice, preset)?.name.clone()),
+            Caps::Wfs(c) => Ok(c.selected_type(choice, preset)?.name.clone()),
         }
     }
 
@@ -525,10 +543,11 @@ impl App {
                 }
                 egui::ScrollArea::vertical().id_salt("svc_crs").max_height(110.0).show(&mut cols[1], |ui| {
                     for c in list.iter().take(40) {
-                        let code = crs::normalize(c);
+                        let code = if s.kind == ServerKind::Wms { raster::wms_transform(c) } else { crs::normalize(c) };
                         let (txt, col) = support_text(crs::support(&code));
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&code).monospace().color(if code == site_crs { OK_GREEN } else { ui.visuals().text_color() }));
+                            let label = if s.kind == ServerKind::Wms { c } else { &code };
+                            ui.label(RichText::new(label).monospace().color(if code == site_crs { OK_GREEN } else { ui.visuals().text_color() }));
                             ui.label(RichText::new(txt).small().color(col));
                         });
                     }
@@ -549,7 +568,7 @@ impl App {
                     refetch = true;
                 }
                 let valid = s.kind == ServerKind::Xyz || selection.is_some();
-                if ui.add_enabled(valid, egui::Button::new(tr("Toevoegen aan mijn servers", "Add to my servers"))).clicked() {
+                if ui.button(tr("Toevoegen aan mijn servers", "Add to my servers")).clicked() {
                     add = true;
                 }
                 if ui.add_enabled(valid, egui::Button::new(if s.kind == ServerKind::Wfs { tr("Openen op de WFS-pagina", "Open on the WFS page") } else { tr("Openen op de WMS-pagina", "Open on the WMS page") })).clicked() {
@@ -581,7 +600,7 @@ impl App {
                             if ui.selectable_label(sel, r.label(s.kind)).clicked() {
                                 pick = Some(r.name.to_owned());
                             }
-                            match r.bbox.map(|b| catalog::covers(b, point)) {
+                            match c.covers(&r, point) {
                                 Some(true) => ui.colored_label(OK_GREEN, RichText::new(tr("locatie binnen bereik", "location inside")).small()),
                                 Some(false) => ui.colored_label(WARN, RichText::new(tr("locatie buiten bereik", "location outside")).small()),
                                 None => ui.label(RichText::new(tr("bereik onbekend", "extent unknown")).small().weak()),

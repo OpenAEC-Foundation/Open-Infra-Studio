@@ -26,6 +26,12 @@ CAPS = b"""<WMS_Capabilities version="1.3.0">
   <Layer><Name>adv_alkis_flurstuecke</Name><Title>Parcels</Title><CRS>EPSG:3857 EPSG:25832</CRS></Layer>
   <Layer><Name>other</Name><CRS>EPSG:28992</CRS></Layer>
   <Layer><Name>stadt:Gr&#252;n 1</Name><Title>Green space</Title><CRS>EPSG:25832</CRS></Layer>
+  <Layer><Name>overview</Name><Title>Parcels + Buildings</Title><CRS>EPSG:25832</CRS></Layer>
+  <Layer><Name>east</Name><CRS>EPSG:32632 EPSG:4326</CRS></Layer>
+  <Layer><Name>west</Name><CRS>EPSG:32632 CRS:84</CRS></Layer>
+  <Layer><Name>lonlat</Name><CRS>CRS:84</CRS></Layer>
+  <Layer><Name>latlon</Name><CRS>EPSG:4326</CRS></Layer>
+  <Layer><Name>mercator</Name><CRS>EPSG:900913</CRS></Layer>
 </Layer></Capability></WMS_Capabilities>"""
 WFS = b"""<WFS_Capabilities version="2.0.0"><FeatureTypeList>
   <FeatureType><Name>test:road</Name><DefaultCRS>EPSG:25832</DefaultCRS></FeatureType>
@@ -82,11 +88,13 @@ def check(root, server):
     bare = dict(local, id="bare", default_layer="")
     stale = dict(local, id="stale", default_layer="land,missing")
     vector = dict(local, id="buildings", kind="wfs", default_layer="old:building")
+    saved = dict(vector, id="saved", default_layer="TEST:BUILDING")
+    city = dict(local, id="city", url=local["url"].replace("/maps", "/city"))
     # Older versions gave two choices from the same service the same ID.
     # A third preset already owns the first available-looking suffix.
     second = dict(local, default_layer="land")
     reserved = dict(local, id="fixture-nrw-2", default_layer="other")
-    profile = json.dumps([local, second, reserved, bare, stale, vector])
+    profile = json.dumps([local, second, reserved, bare, stale, vector, saved, city])
     (config / "servers.json").write_text(profile, encoding="utf-8")
     path = root / "site.dwg"
     with drawing(root) as (send, run):
@@ -127,13 +135,34 @@ def check(root, server):
         run("GIS_Q_SERVER buildings LAAG=test:removed", "missing", success=False)
         assert not server.types and send("query")["entities"] == before
         run("GIS_Q_SERVER buildings LAYER=test:building", "building")
-        assert server.types == ["test:building"], server.types
+        run("GIS_Q_SERVER saved", "saved")
+        assert server.types == ["test:building", "test:building"], server.types
+        run("GIS_Q_SERVER bare LAAG=overview RES=1", "standalone")
+        assert not send("save", path=str(path)).get("dropped_on_save")
+    with drawing(root, path) as (send, run):
+        run("GIS_Q_SERVER city RES=1", "city")
+        # The same transformation does not guarantee a common WMS identifier.
+        server.maps.clear()
+        run("GIS_Q_SERVER bare LAAG=lonlat,latlon RES=1", "no_common", success=False)
+        assert not server.maps
+        for choice, code in (("east,west", "EPSG:32632"), ("mercator", "EPSG:900913"),
+                             ("lonlat", "CRS:84"), ("latlon", "EPSG:4326")):
+            run(f"GIS_Q_SERVER bare LAAG={choice} RES=1", code.replace(":", "_"))
+            assert server.maps[-1]["CRS"] == [code], server.maps[-1]
+        # WMS 1.3.0 requests the same site in opposite axis orders.
+        for request, (x, y) in zip(server.maps[-2:], [(6.95697, 50.94130), (50.94130, 6.95697)]):
+            x0, y0, x1, y1 = map(float, request["BBOX"][0].split(","))
+            assert x0 < x < x1 and y0 < y < y1, request
         assert not send("save", path=str(path)).get("dropped_on_save")
     with drawing(root, path) as (send, _):
         layers = [e["layer"] for e in send("query")["entities"]]
-        assert layers.count("GIS-BUILDING") == 1, layers
-        assert len(layers) == 9 and len(set(layers)) == 4, layers
-        assert sum("PARCELS" in layer and "BUILDINGS" in layer for layer in layers) == 2, layers
+        assert layers.count("GIS-BUILDING") == 2, layers
+        assert len(layers) == 16 and len(set(layers)) == 10, layers
+        # Standalone map, two imports of the same combination and a
+        # separate service with the same advertised names and titles.
+        same_title = [l for l in layers if "PARCELS" in l and "BUILDINGS" in l]
+        assert same_title.count("GIS-WMS-PARCELS_+_BUILDINGS") == 1, layers
+        assert len(same_title) == 4 and len(set(same_title)) == 3, layers
     assert (config / "servers.json").read_text(encoding="utf-8") == profile
     print("WMS combinations, individual choices and WFS feature types survived reopening.")
 

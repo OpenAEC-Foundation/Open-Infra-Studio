@@ -55,27 +55,37 @@ pub fn default_format(caps: &WmsCaps, layer: &str) -> String {
     }
 }
 
-/// The project CRS when the layer offers it, otherwise a common fallback,
-/// otherwise a system that transforms offline, otherwise the layer's first.
+pub(crate) fn wms_transform(code: &str) -> String {
+    if super::crs::is_web_mercator(code) { "EPSG:3857".into() } else { super::crs::normalize(code) }
+}
+
+/// Keep the advertised identifier and its axis order on the request.
+/// Only the grid uses the canonical transformation code.
+pub(crate) fn wms_crs<'a>(offered: &'a [String], site_crs: &'a str) -> (&'a str, String) {
+    let site = wms_transform(site_crs);
+    if offered.is_empty() || offered.iter().any(|c| c == site_crs) {
+        return (site_crs, site);
+    }
+    offered.iter().map(|c| (c.as_str(), wms_transform(c)))
+        .min_by_key(|(_, transform)| match transform.as_str() {
+            c if c == site => 0,
+            "EPSG:3857" => 1,
+            "EPSG:4326" => 2,
+            c if super::crs::support(c) == super::crs::Support::Builtin => 3,
+            _ => 4,
+        })
+        .unwrap_or((site_crs, site))
+}
+
+/// The transformation CRS of a WMS request.
 pub fn request_crs(layer: &WmsLayer, site_crs: &str) -> String {
-    if layer.crs.is_empty() || layer.crs.iter().any(|c| c == site_crs) {
-        return site_crs.to_string();
-    }
-    for c in ["EPSG:3857", "EPSG:900913", "EPSG:4326"] {
-        if layer.crs.iter().any(|x| x == c) {
-            return if c == "EPSG:900913" { "EPSG:3857".into() } else { c.into() };
-        }
-    }
-    if let Some(c) = layer.crs.iter().find(|c| super::crs::support(c) == super::crs::Support::Builtin) {
-        return c.clone();
-    }
-    layer.crs[0].clone()
+    wms_crs(&layer.crs, site_crs).1
 }
 
 fn get_map_url(caps: &WmsCaps, layer: &str, crs: &str, b: [f64; 4], w: u32, h: u32, format: &str) -> String {
     let v13 = caps.version.starts_with("1.3");
     // WMS 1.3.0 uses the EPSG axis order: lat/lon for geographic systems.
-    let bb = if v13 && is_geographic(crs) { [b[1], b[0], b[3], b[2]] } else { b };
+    let bb = if v13 && !crs.eq_ignore_ascii_case("CRS:84") && is_geographic(crs) { [b[1], b[0], b[3], b[2]] } else { b };
     http::with_params(
         &caps.get_map_url,
         &[
@@ -537,7 +547,8 @@ fn import_wms_mosaic(
 ) -> Result<WmsImport, String> {
     wms_extent(site)?;
     valid_resolution(opt.resolution)?;
-    super::crs::ensure(&request_crs(layer, &site.crs))?;
+    let (identifier, transform) = wms_crs(&layer.crs, &site.crs);
+    super::crs::ensure(&transform)?;
     let grid = WmsGrid::new(site, layer)?;
     let (bbox, span, source_bbox, direct) = (grid.bbox, grid.span, grid.source_bbox, grid.direct());
     let crs = grid.crs.clone();
@@ -581,7 +592,7 @@ fn import_wms_mosaic(
             width = request_limit[0].min(2);
             height = request_limit[1].min(2);
         }
-        let url = get_map_url(caps, &layer.name, &crs, request_bbox, width, height, &opt.format);
+        let url = get_map_url(caps, &layer.name, identifier, request_bbox, width, height, &opt.format);
         progress(format!("{} {part}/{parts}…", tr("Kaartdeel ophalen", "Fetching map part")));
         let raster = fetch_wms_tile(&url, width, height, pdok_orthophoto).or_else(|_| {
             progress(format!("{} {part}/{parts}…", tr("Kaartdeel opnieuw ophalen", "Retrying map part")));
@@ -1943,12 +1954,11 @@ fn preview_size(site: &Site, max_px: u32) -> (u32, u32) {
 /// "Test" for a WMS layer: one GetMap of the import area, as the server
 /// delivers it (no reprojection; corners place it on the map).
 pub fn preview_wms(site: &Site, caps: &WmsCaps, layer: &WmsLayer, format: &str, max_px: u32) -> Result<Preview, String> {
-    let crs = request_crs(layer, &site.crs);
-    super::crs::ensure(&crs)?;
-    let data_crs =if crs == "CRS:84" { "EPSG:4326".to_string() } else { crs.clone() };
-    let b = if crs == site.crs { site.bbox() } else { envelope(site.bbox(), &Transformer::new(&site.crs, &data_crs)?)? };
+    let (identifier, data_crs) = wms_crs(&layer.crs, &site.crs);
+    super::crs::ensure(&data_crs)?;
+    let b = if data_crs == site.crs { site.bbox() } else { envelope(site.bbox(), &Transformer::new(&site.crs, &data_crs)?)? };
     let (w, h) = preview_size(site, max_px);
-    let img = decode(&http::get_image(&get_map_url(caps, &layer.name, &crs, b, w, h, format))?)?;
+    let img = decode(&http::get_image(&get_map_url(caps, &layer.name, identifier, b, w, h, format))?)?;
     Ok(Preview { size: [img.width() as usize, img.height() as usize], rgba: img.into_raw(), corners: corners_lonlat(b, &data_crs)? })
 }
 

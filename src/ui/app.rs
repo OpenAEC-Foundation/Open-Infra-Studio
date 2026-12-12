@@ -2396,7 +2396,7 @@ impl App {
                     let f = self.raster.filter.to_lowercase();
                     for l in menu.layers().filter(|l| f.is_empty() || l.name.to_lowercase().contains(&f) || l.title.to_lowercase().contains(&f)) {
                         let sel = self.raster.layer.as_ref().is_some_and(|x| x.name == l.name);
-                        let reproj = !l.crs.is_empty() && !l.crs.contains(&site.crs);
+                        let reproj = !l.crs.is_empty() && !l.crs.iter().any(|c| c == &site.crs || raster::wms_transform(c) == site.crs);
                         let txt = format!("{}{}", wms_label(&l.title, &l.name), if reproj { tr("   · herprojectie", "   · reprojection") } else { "" });
                         if ui.selectable_label(sel, txt).clicked() {
                             chosen = Some(l.clone());
@@ -2456,7 +2456,7 @@ impl App {
                     ui.label(tr("Laag in tekening", "Layer in drawing"));
                     let name = match (&self.raster.server, &self.raster.layer) {
                         (Some(s), _) if s.kind == ServerKind::Xyz => crate::emit::layer_name("GIS", &s.name),
-                        (_, Some(l)) => import::wms_layer_name(l),
+                        (Some(s), Some(l)) => import::wms_layer_name(s, l),
                         _ => "—".into(),
                     };
                     ui.label(RichText::new(name).monospace());
@@ -2485,7 +2485,7 @@ impl App {
 
     fn set_wfs_types(&mut self, c: WfsCaps, choice: Option<&str>) {
         let preset = self.wfs.server.as_ref().map(|s| s.default_layer.as_str()).unwrap_or_default();
-        match c.resolve_type(choice, preset) {
+        match c.selected_type(choice, preset) {
             Ok(t) => {
                 self.wfs.ft = Some(t.clone());
                 self.message = Some((true, tr_format!("{} objecttypen (WFS {}).", "{} feature types (WFS {}).", c.types.len(), c.version)));
