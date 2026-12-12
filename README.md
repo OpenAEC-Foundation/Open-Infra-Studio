@@ -221,17 +221,19 @@ Survey codes to linework and symbols, parcels, water drops, catchments and ponds
 |---|---|
 | ![Grote Kerk](docs/images/dordrecht-3d-grote-kerk.png) | ![Corridor](docs/images/dordrecht-corridor.png) |
 
-Dordrecht city centre (1.2 × 1.0 km), built by an agent through the MCP server (`tests/e2e/mcp_model.py`, 20 steps in about 110 s):
+An agent built this 1.2 × 1.0 km model of Dordrecht city centre through the MCP server. The [model test](tests/e2e/mcp_model.py) also checks that the quantity and NLCS reports run successfully.
+
 - 299,000 photo-coloured terrain cells;
 - 18,560 BGT objects (about 480,000 triangles);
 - 2,864 buildings in LoD 2.2 (204,000 triangles);
 - a 1.2 km ring road and a 0.9 km dike as corridors, with 178 cross sections. Their earthworks from the sections and from the design TIN against the existing ground agree within 1 %.
 
 **Large drawings:**
-- Open CAD Studio limits individual plugin messages to 64 MB. Shared drawing views grow with the drawing.
+- Open CAD Studio limits individual plugin messages to 64 MB.
 - Open Infra Studio sends entities in batches under that limit and draws 3D objects as light MESH entities.
 - It keeps an object index in the drawing (`OPENINFRA/INDEX`: terrains, alignments, profiles, corridors, survey points), so the civil commands fetch what they need by handle at any drawing size.
-- Whole-drawing tools such as the NLCS check and quantities use the shared view. If it is temporarily unavailable, run the command again.
+- The NLCS check and quantities use a shared view of the drawing. From Open CAD Studio v2026.44 onward the view grows with the drawing. We verified both reports on v2026.49 with the default settings. If the view is temporarily unavailable, run the command again.
+- **Open CAD Studio v2026.42 and v2026.43** use a fixed 16 MiB view by default. For large drawings such as Dordrecht, set the environment variable `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456` before starting Open CAD Studio to use a 256 MiB view.
 
 ## Subsurface: CPTs and boreholes from the BRO
 

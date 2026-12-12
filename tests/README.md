@@ -93,7 +93,11 @@ Dit bouwt in een lege metrische tekening hetzelfde als een AI-agent via de MCP-s
 - **Controle:** modelinfo, hoeveelheden en NLCS-controle.
 - **Beelden:** in `target/e2e/mcp/`.
 
-Open CAD Studio v2026.49 past de gedeelde weergave automatisch aan de tekening van ongeveer 80 MB aan. De laatste run doorliep alle 20 stappen in ongeveer 110 s. Het grondverzet uit de dwarsprofielen en uit TIN tegen TIN verschilt minder dan 1 %.
+Na de vensterkeuze telt de test 22 stappen, of 19 met `--zonder-3d`. Als het maken van de hoeveelhedenstaat of het NLCS-rapport mislukt, faalt de test. De bevindingen over de tekening zelf staan in het NLCS-rapport.
+
+Vanaf Open CAD Studio v2026.44 groeit de gedeelde weergave mee met de tekening. Beide rapporten zijn op v2026.49 met de standaardinstellingen gecontroleerd. Zet voor v2026.42 en v2026.43 de omgevingsvariabele `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456` vóór het starten van Open CAD Studio. Daarmee krijgt de weergave 256 MiB ruimte in plaats van 16 MiB.
+
+Het grondverzet uit de dwarsprofielen en uit TIN tegen TIN verschilt in dit model minder dan 1 %.
 
 ## 5. Alle knoppen van de vensters
 
