@@ -22,7 +22,7 @@
 - Restore #188, which the merge of main into #149 dropped (#218).
 - Remove an import by its own record: GIS_IMPORT_REMOVE (#143) (#205).
 - Fix main's test build: #205's test targets need the write policy (#221).
-- Put an own GeoPackage or GeoJSON export back as the drawing; import all GeoPackage tables (#194).
+- Restore a drawing from its Open Infra GeoPackage or GeoJSON export. When importing a GeoPackage, Open Infra reads vector tables that share the first vector table’s coordinate system together. Select tables in other coordinate systems separately (#194).
 
 **New in 2026.49.0 — Open CAD Studio v2026.48, large WMS images and survey code tables**
 
