@@ -169,6 +169,8 @@ pub struct Model {
     pub crs: Option<Crs>,
     /// Only references contributing to the selected export.
     pub height_references: super::heights::HeightReferences,
+    /// Survey geometry and alignments can travel without an unsafe ground profile.
+    pub ground_warning: Option<String>,
     pub points: Vec<SurveyPoint>,
     pub surfaces: Vec<Surface>,
     pub axes: Vec<Axis>,
@@ -214,7 +216,7 @@ impl Scope {
 }
 
 /// All values of an entity's object data, as one key.
-fn record_key(e: &EntityType) -> String {
+pub(crate) fn record_key(e: &EntityType) -> String {
     e.common()
         .extended_data
         .get_record(crate::bridge::XDATA_APP)
@@ -250,8 +252,17 @@ pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, 
     let selection: HashSet<Handle> = if all { HashSet::new() } else { crate::bridge::selection().unwrap_or_default().into_iter().collect() };
     let index = crate::bridge::index_read();
     let scope = Scope { all, selection };
-    let mut ground = Ground::new(Box::new(|| Maaiveld::find(ctx, &doc).ok()));
+    let mut ground_warning = None;
+    let mut ground = Ground::new(Box::new(|| match Maaiveld::find(ctx, &doc) {
+        Ok(g) => Some(g),
+        Err(why) => {
+            ground_warning = Some(format!("{} ({why})", tr("Maaiveldprofiel weggelaten", "Ground profile omitted")));
+            None
+        }
+    }));
     let mut model = gather_from(ctx, &doc, &scope, &index, &mut ground, progress)?;
+    drop(ground);
+    model.ground_warning = ground_warning;
     model.name = ctx.site.as_ref().map(|s| s.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(crate::bridge::drawing_name);
     Ok(model)
 }
@@ -330,7 +341,7 @@ pub fn gather_from(
     let mut unnamed = 0;
     for (status, _, handles, first) in &groups {
         let only: HashSet<Handle> = handles.iter().copied().collect();
-        let Some(tin) = Tin::from_document_with(doc, &only) else { continue };
+        let Some(tin) = Tin::from_document_with(doc, &only)? else { continue };
         let corridor = data_value(first, "corridor");
         let name = data_value(first, "terrein").or_else(|| corridor.clone()).unwrap_or_else(|| {
             unnamed += 1;
@@ -387,6 +398,7 @@ pub fn gather_from(
                     Maaiveld::Puntenwolk(p) => p.label(),
                 };
                 if pts.len() >= 2 {
+                    model.height_references.add(g.reference());
                     profile = Some((label, pts));
                 }
             }
@@ -474,9 +486,9 @@ pub fn gather_from(
     for c in model.corridors.iter_mut() {
         c.surface = c.surface.and_then(|i| new_index[i]);
     }
-    // Profiles and corridor lines do not yet declare their own datum.
+    // Design profiles and corridor lines do not yet declare their own datum.
     // A selected survey cannot assign one to the rest of the delivery.
-    if model.axes.iter().any(|a| a.ground.is_some() || a.design.is_some()) || model.corridors.iter().any(|c| !c.lines.is_empty()) {
+    if model.axes.iter().any(|a| a.design.is_some()) || model.corridors.iter().any(|c| !c.lines.is_empty()) {
         model.height_references.unspecified();
     }
 
@@ -495,6 +507,7 @@ pub(crate) fn sample_model() -> Model {
         name: "Dordrecht & co".into(),
         crs: Some(Crs { code: "EPSG:28992".into(), epsg: Some(28992), name: "Amersfoort / RD New".into(), base: o }),
         height_references: super::heights::HeightReference::nap().into(),
+        ground_warning: None,
         points: vec![
             SurveyPoint { name: "101".into(), e: o[0] + 1.25, n: o[1] - 3.5, z: Some(1.2345), code: "PUT".into() },
             SurveyPoint { name: "101".into(), e: o[0] + 2.0, n: o[1] + 4.0, z: None, code: String::new() },
@@ -574,7 +587,7 @@ mod tests {
         let line = Polyline3D::from_points(vec![Vector3::new(10_000.0, 50_000.0, 1600.0), Vector3::new(90_000.0, 50_000.0, 1600.0)]);
         let axis3 = put(&mut doc, EntityType::Polyline3D(line), "N-GR-AM-AS-G", &[("corridor", "Corridor As 1"), ("as", "As 1"), ("sjabloon", "weg")]);
         let index = vec![("tin".to_string(), "B".to_string(), vec![tin]), ("corridor".to_string(), "Corridor As 1".to_string(), vec![edge, axis3])];
-        let tin_b = Tin::from_document(&doc).unwrap();
+        let tin_b = Tin::from_document(&doc).unwrap().unwrap();
         let mut ground = Ground::new(Box::new(move || Some(Maaiveld::Tin(Tin::from_faces(&tin_b.triangles.iter().map(|t| t.map(|i| tin_b.points[i])).collect::<Vec<_>>()).unwrap()))));
         let m = gather_from(&ctx, &doc, &Scope::everything(), &index, &mut ground, &|_| {}).unwrap();
         assert_eq!(m.surfaces.len(), 1);

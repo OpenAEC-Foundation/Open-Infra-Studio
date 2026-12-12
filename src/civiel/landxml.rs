@@ -682,8 +682,15 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
     if !m.corridors.is_empty() {
         parts.push(format!("{} corridor(s), {} {}", m.corridors.len(), m.corridors.iter().map(|c| c.lines.len()).sum::<usize>(), tr("kantlijnen", "feature lines")));
     }
+    let mut warnings = Vec::new();
+    if let Some(warning) = m.ground_warning {
+        warnings.push(warning);
+    }
     if let Err(why) = reference {
-        let warning = format!("{} ({why})", tr("hoogtereferentie weggelaten", "height reference omitted"));
+        warnings.push(format!("{} ({why})", tr("hoogtereferentie weggelaten", "height reference omitted")));
+    }
+    if !warnings.is_empty() {
+        let warning = warnings.join(". ");
         api("waarschuwing", warning.clone());
         parts.push(warning);
     }

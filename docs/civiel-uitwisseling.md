@@ -37,7 +37,7 @@ The command reads the drawing the way the other civil commands do: through the o
 | LandXML | From |
 |---|---|
 | `Units/Metric` | metres, square and cubic metres; angles in decimal degrees |
-| `CoordinateSystem` | the site's CRS: `name`, `epsgCode`, `verticalDatum` (`NAP`, or `MSL` outside the Netherlands) |
+| `CoordinateSystem` | the site's horizontal CRS (`name`, `epsgCode`, `horizontalCoordinateSystemName`) and, when established, `verticalDatum` and `verticalCoordinateSystemName` from the selected heights |
 | `Project`, `Application` | the site name; Open Infra and its version |
 | `CgPoints/CgPoint` | survey points: name, `code`, "N E Z"; a repeated name gets a suffix (`101-2`), as names must be unique |
 | `Surfaces/Surface` | every TIN: `state="existing"` for B, `state="proposed"` for N; `Definition surfType="TIN"` with `Pnts` and `Faces` (counter-clockwise), `area2DSurf`, `elevMin`, `elevMax` |
@@ -52,6 +52,30 @@ Northing comes before easting everywhere, as LandXML requires and as the reader 
 **Checked:**
 - the file validates against the [LandXML 1.2 schema](http://www.landxml.org/schema/LandXML-1.2/LandXML-1.2.xsd);
 - read back with `CIV_LANDXML` it gives the same points, the same surfaces (triangle for triangle) and the same alignments (lengths to 1 mm); the unit test `exports_and_reads_back` and the e2e test check this.
+
+## Height references
+
+A survey in the Netherlands can use a local construction datum. Choosing RD
+for the project only tells the exporter how to label the horizontal coordinates.
+LandXML import keeps the declared height reference on observations and terrain
+meshes in the DWG. A terrain built from the observations inherits their common
+reference. A terrain sampled from the AHN height raster carries NAP.
+
+When creating a terrain from points, a measured zero counts and a point with
+no elevation contributes nothing. If the measured points have different
+references, or only some declare a reference, the command names the conflict
+and stops. Select points from one reference or reconcile their heights first.
+Points that all lack a declaration still work together with an unknown reference.
+The software converts linear units to metres. It does not transform heights
+between datums.
+
+The export uses only the selected data. LandXML can preserve a vertical
+reference even when there is no project location. Profiles and corridor lines
+without a declaration count as unknown. In a georeferenced IFC, the exported
+survey points and terrain determine `IfcProjectedCRS.VerticalDatum`.
+A system name alone does not establish a datum. Where the contributing heights
+conflict, the exporter reports why it left out the shared reference. It keeps
+the coordinates. Selecting just one delivery can resolve the conflict.
 
 ## Corridors in the IFC 4.3 export
 

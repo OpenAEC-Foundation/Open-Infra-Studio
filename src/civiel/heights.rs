@@ -7,42 +7,58 @@ use ocs_plugin_api::host::codec::EntityType;
 
 use crate::lang::tr;
 
-// A point and every mesh of a surface carry their own reference. The
-// record travels with the entity through clipboard and file operations.
 const DATUM: &str = "oi.height.v1.datum";
 const SYSTEM: &str = "oi.height.v1.system";
+// A breakline without metadata can be used alongside a declared survey.
+// Keep that survey's constraint on later calculations without attributing
+// a datum to the whole resulting surface.
+const INPUT_DATUM: &str = "oi.height.v1.input.datum";
+const INPUT_SYSTEM: &str = "oi.height.v1.input.system";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct HeightReference {
     pub datum: String,
     pub system: String,
+    partial: bool,
 }
 
 impl HeightReference {
     pub fn new(datum: &str, system: &str) -> Result<Self, String> {
-        // Never silently shorten two distinct datums to the same XDATA value.
-        for (key, value) in [(DATUM, datum.trim()), (SYSTEM, system.trim())] {
+        // Leave space for the longer keys even when a value first enters
+        // on a point. Never truncate two different datums to the same name.
+        for (key, value) in [(INPUT_DATUM, datum.trim()), (INPUT_SYSTEM, system.trim())] {
             if key.len() + 1 + value.len() > 255 || value.chars().any(char::is_control) {
                 return Err(tr("hoogtereferentie past niet in de objectgegevens", "height reference cannot be stored in the object data").into());
             }
         }
-        Ok(Self { datum: datum.trim().into(), system: system.trim().into() })
+        Ok(Self { datum: datum.trim().into(), system: system.trim().into(), partial: false })
     }
 
     pub(super) fn nap() -> Self {
-        Self { datum: "NAP".into(), system: "NAP height (EPSG:5709)".into() }
+        Self { datum: "NAP".into(), system: "NAP height (EPSG:5709)".into(), partial: false }
     }
 
     pub fn known(&self) -> bool {
         !self.datum.is_empty() || !self.system.is_empty()
     }
 
+    fn from_object(e: &EntityType) -> Self {
+        let read = |key| crate::object_data::value(e, key).unwrap_or_default().trim().to_owned();
+        let mut r = Self { datum: read(DATUM), system: read(SYSTEM), partial: false };
+        if !r.known() {
+            r.datum = read(INPUT_DATUM);
+            r.system = read(INPUT_SYSTEM);
+            r.partial = r.known();
+        }
+        r
+    }
+
     pub(super) fn write(&self, pairs: &mut Vec<(&'static str, String)>) {
         if !self.datum.is_empty() {
-            pairs.push((DATUM, self.datum.clone()));
+            pairs.push((if self.partial { INPUT_DATUM } else { DATUM }, self.datum.clone()));
         }
         if !self.system.is_empty() {
-            pairs.push((SYSTEM, self.system.clone()));
+            pairs.push((if self.partial { INPUT_SYSTEM } else { SYSTEM }, self.system.clone()));
         }
     }
 
@@ -54,10 +70,35 @@ impl HeightReference {
             (true, true) => tr("onbekend", "unknown").into(),
         }
     }
+
+    pub(super) fn check_against(&self, other: &Self) -> Result<(), String> {
+        HeightReferences(BTreeSet::from([self.clone(), other.clone()])).for_calculation().map(|_| ())
+    }
+
+    /// A remote source may fill gaps in legacy drawings. With declared
+    /// observations the source must establish the same reference.
+    pub(super) fn permits_fill(&self, source: &Self) -> bool {
+        !self.known() || (source.known() && self.agrees(source))
+    }
+
+    fn agrees(&self, other: &Self) -> bool {
+        // Compare names without changing the spelling in the file. Only
+        // initials lose their dots (N.A.P.). Numbers keep decimal points.
+        fn name(s: &str) -> String {
+            let s = s.to_lowercase();
+            if s.trim_end_matches('.').split('.').all(|t| t.len() == 1 && t.as_bytes()[0].is_ascii_alphabetic()) {
+                s.replace('.', "")
+            } else {
+                s
+            }
+        }
+        name(&self.datum) == name(&other.datum)
+            && (self.system.is_empty() || other.system.is_empty() || name(&self.system) == name(&other.system))
+    }
 }
 
-/// Includes "unknown" when any contributing height has no declaration.
-/// No contributions (e.g. a planar alignment) is distinct from that.
+/// No contributions (a planar alignment) is distinct from a height with
+/// no declaration. Multiple mesh tiles of a surface usually add just once.
 #[derive(Clone, Debug, Default)]
 pub struct HeightReferences(BTreeSet<HeightReference>);
 
@@ -69,31 +110,54 @@ impl From<HeightReference> for HeightReferences {
 
 impl HeightReferences {
     pub(crate) fn include(&mut self, e: &EntityType) {
-        use crate::object_data::value;
-        self.0.insert(HeightReference {
-            datum: value(e, DATUM).unwrap_or_default().into(),
-            system: value(e, SYSTEM).unwrap_or_default().into(),
-        });
+        self.0.insert(HeightReference::from_object(e));
     }
 
-    pub(super) fn unspecified(&mut self) {
-        self.0.insert(HeightReference::default());
+    pub(crate) fn add(&mut self, reference: HeightReference) {
+        self.0.insert(reference);
     }
 
-    pub fn common(&self) -> Result<HeightReference, String> {
-        // The optional system name may be missing in one delivery of
-        // the same datum. Distinct nonempty system names still conflict.
-        let Some(first) = self.0.first() else { return Ok(HeightReference::default()) };
-        let mut common = first.clone();
-        for value in self.0.iter().skip(1) {
-            if common.datum == value.datum && !common.datum.is_empty() && common.system.is_empty() {
-                common.system.clone_from(&value.system);
-            } else {
-                let names = self.0.iter().take(4).map(HeightReference::label).collect::<Vec<_>>().join(", ");
-                let more = if self.0.len() > 4 { ", …" } else { "" };
-                return Err(format!("{} ({names}{more})", tr("verschillende hoogtereferenties", "different height references")));
+    pub(crate) fn unspecified(&mut self) {
+        self.add(HeightReference::default());
+    }
+
+    fn resolve(&self) -> Result<HeightReference, String> {
+        let mut known = self.0.iter().filter(|r| r.known());
+        let Some(first) = known.next() else { return Ok(HeightReference::default()) };
+        let mut result = first.clone();
+        for r in known {
+            if !result.agrees(r) {
+                let names = self.0.iter().filter(|v| v.known()).take(4).map(HeightReference::label).collect::<Vec<_>>().join(", ");
+                return Err(format!("{} ({names})", tr("verschillende hoogtereferenties", "different height references")));
+            }
+            if result.system.is_empty() {
+                result.system.clone_from(&r.system);
             }
         }
-        Ok(common)
+        result.partial = self.0.iter().any(|r| !r.known() || r.partial);
+        Ok(result)
+    }
+
+    fn missing() -> &'static str {
+        tr("Voor een deel van de hoogtes is de hoogtereferentie onbekend.", "Some heights have no declared reference.")
+    }
+
+    /// Keep a hand-drawn breakline usable. Only explicit disagreement
+    /// prevents a calculation. No height conversion is implied.
+    pub(super) fn for_calculation(&self) -> Result<HeightReference, String> {
+        let reference = self.resolve()?;
+        if reference.partial {
+            super::api::note("hoogtereferentie_melding", Self::missing());
+        }
+        Ok(reference)
+    }
+
+    /// A file-wide declaration needs positive evidence for every height.
+    pub fn common(&self) -> Result<HeightReference, String> {
+        let reference = self.resolve()?;
+        if reference.partial {
+            return Err(Self::missing().into());
+        }
+        Ok(reference)
     }
 }

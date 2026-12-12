@@ -97,6 +97,16 @@ identical to a genuine survey record is
 indistinguishable from it. Existing 3D-only NLCS++ export still uses the
 display coordinate.
 
+**Height references.** A LandXML reference travels with the observation
+and each terrain mesh in `OPENINFRA` XDATA as `oi.height.v1.datum` and
+`oi.height.v1.system`. Both fields are optional. A new point's drawing
+cross carries `oi.survey.v1.marker=cross` so window selection excludes
+the arms of the symbol when building a terrain. Existing unmarked lines
+keep their ordinary CAD meaning. These additions do not rewrite old
+drawings. Missing evidence stays unknown, including for a drawing with
+a known horizontal CRS. See [height references](civiel-uitwisseling.md#height-references)
+for the selection and exchange rules.
+
 **Library objects.** [The library reader](../src/library/infra/host.rs)
 checks the version, item, instance, part and shape. A primary also needs a
 valid placement, unit and quantity. Quantities use the current geometry
@@ -144,7 +154,7 @@ establish the history of edits below that precision.
 Axes, existing terrain meshes, sheets, source-specific updates and several
 other workflows still depend on local naming conventions. New project data
 will need a versioned namespace separate from arbitrary supplier attributes.
-This change introduces no project file, automatic conversion or new DWG key.
+There is no new project file or automatic conversion.
 
 ## Identity and recovery before writing project history
 

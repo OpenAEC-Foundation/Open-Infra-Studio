@@ -823,18 +823,31 @@ impl Referentie {
 }
 
 impl Grond {
-    pub fn new(ctx: &Ctx, doc: &CadDocument, r: Referentie) -> Grond {
+    pub fn new(ctx: &Ctx, doc: &CadDocument, r: Referentie) -> Result<Grond, String> {
         let order: &[char] = match r {
             Referentie::Auto => &['B'],
             Referentie::Ontwerp => &['N', 'B'],
             Referentie::Ahn => &[],
         };
-        let tins = order.iter().filter_map(|c| Tin::of_status(doc, *c).map(|t| (*c, t))).collect();
-        let (bron, bron_err) = match hoogtebron(ctx) {
+        let mut tins = Vec::new();
+        for &c in order {
+            if let Some(tin) = Tin::of_status(doc, c)? {
+                tins.push((c, tin));
+            }
+        }
+        if let [(_, design), (_, ground)] = tins.as_slice() {
+            ground.check_against(design)?;
+        }
+        let (bron, bron_err) = match hoogtebron(ctx).and_then(|b| {
+            for (_, tin) in &tins {
+                b.check_fill(tin)?;
+            }
+            Ok(b)
+        }) {
             Ok(b) => (Some(b), None),
             Err(e) => (None, Some(e)),
         };
-        Grond { tins, bron, bron_err, used: BTreeSet::new(), f: ctx.f, site: ctx.site.clone() }
+        Ok(Grond { tins, bron, bron_err, used: BTreeSet::new(), f: ctx.f, site: ctx.site.clone() })
     }
 
     /// Ground level (m) at a point in project coordinates.
@@ -1624,7 +1637,7 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
         g.verhang_auto.push(o.verhang.is_none());
     }
     progress(t!("Maaiveld langs {} …", "Ground level along {} …", g.net.naam));
-    let mut ground = Grond::new(&ctx, &doc, if joined.is_some() { g.referentie } else { o.referentie });
+    let mut ground = Grond::new(&ctx, &doc, if joined.is_some() { g.referentie } else { o.referentie })?;
     g.referentie = if joined.is_some() { g.referentie } else { o.referentie };
     let step = opt.step.max(0.5);
     let notes = g.net.sample_ground(&mut |p| ground.height(p), step);
@@ -1900,7 +1913,7 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         progress(t!("{} bijwerken …", "Updating {} …", g.net.naam));
         let mut changes = std::mem::take(&mut g.changes);
         changes.extend(apply(&mut g, &w)?);
-        let mut ground = Grond::new(&ctx, &doc, g.referentie);
+        let mut ground = Grond::new(&ctx, &doc, g.referentie)?;
         let mut warnings = g.net.sample_ground(&mut |p| ground.height(p), opt.step.max(0.5));
         warnings.extend(g.net.bereken()?);
         // Old check markers no longer fit.
@@ -2202,7 +2215,7 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
     progress(t!("Lengteprofiel {} …", "Length profile {} …", g.net.naam));
     let (old, place) = old_profile(&doc, &g.net.naam);
     let at = at.or(place.map(|p| p.0));
-    let mut ground = Grond::new(&ctx, &doc, g.referentie);
+    let mut ground = Grond::new(&ctx, &doc, g.referentie)?;
     let mut out = Out::default();
     let (at, len, _) = draw_profile(&ctx, &g.net, &path, &mut ground, opt, at, &mut out)?;
     let originals = original_layers(&doc, old)?;
@@ -2425,7 +2438,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     for g in all.iter().filter(|g| names.contains(&g.net.naam)) {
         progress(t!("{} toetsen …", "Checking {} …", g.net.naam));
         let mut net = g.net.clone();
-        let mut ground = Grond::new(&ctx, &doc, g.referentie);
+        let mut ground = Grond::new(&ctx, &doc, g.referentie)?;
         let _ = net.sample_ground(&mut |p| ground.height(p), opt.step.max(0.5));
         let mut add = |b: Bevinding| findings.push((net.naam.clone(), b));
         if !g.changes.is_empty() {
@@ -2929,7 +2942,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
     opt_b.nlcs.status = nlcs::Status::B;
     let ctx_b = Ctx::new(&opt_b)?;
     let several = nets.len() > 1;
-    let mut ground = Grond::new(&ctx, &doc, Referentie::Auto);
+    let mut ground = Grond::new(&ctx, &doc, Referentie::Auto)?;
     let mut handles_all = Vec::new();
     for (s, mut net) in nets {
         let base = match &naam {
@@ -3059,7 +3072,7 @@ mod tests {
             let mut plan = Uit::default();
             draw_plan(&ctx, &g.net, &g, true, &mut plan).unwrap();
             let mut profile = Out::default();
-            let mut ground = Grond::new(&ctx, &CadDocument::new(), g.referentie);
+            let mut ground = Grond::new(&ctx, &CadDocument::new(), g.referentie).unwrap();
             let at = [100.0, -100.0];
             draw_profile(&ctx, &g.net, &[0], &mut ground, &opt, Some(at), &mut profile).unwrap();
             let pipe_layer = plan.out.layers[0].0.name.clone();

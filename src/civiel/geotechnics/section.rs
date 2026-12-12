@@ -95,11 +95,19 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let doc = crate::civiel::document(&["tin", "as"], &extra)?;
     let (plan, where_) = plan_points(&ctx, &doc, &req.place, 0.25)?;
     // The surface: design over existing (or one of them), else AHN.
-    let design = if req.surface == Surface::Existing { None } else { Tin::of_status(&doc, 'N') };
+    let design = if req.surface == Surface::Existing { None } else { Tin::of_status(&doc, 'N')? };
     if req.surface == Surface::Design && design.is_none() {
         return Err(tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE) in de tekening", "no design surface (N-…-OG-TRIANGULATIE) in the drawing").into());
     }
     let mut ground = Maaiveld::find(&ctx, &doc)?;
+    let allow_fill = match (&design, &ground) {
+        (Some(t), Maaiveld::Bron(b)) => b.check_fill(t).is_ok(),
+        (Some(t), Maaiveld::Tin(g)) => {
+            t.check_against(g)?;
+            true
+        }
+        _ => true,
+    };
     let mut surface = Vec::with_capacity(plan.len());
     let mut on_design = 0usize;
     for (x, p) in &plan {
@@ -107,7 +115,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         if d.is_some() {
             on_design += 1;
         }
-        if let Some(z) = d.or_else(|| ground.height(*p, f)) {
+        if let Some(z) = d.or_else(|| if allow_fill { ground.height(*p, f) } else { None }) {
             surface.push([*x, z]);
         }
     }

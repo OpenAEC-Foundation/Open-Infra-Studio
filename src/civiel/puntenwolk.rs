@@ -467,7 +467,10 @@ pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) 
     let gap = if v.gat > 0.0 { v.gat.max(3.0 * g.cell) * f } else { 0.0 };
     let t = dunnen::greedy_tin(&g.points, v.tol * f, v.max_driehoeken, gap)?;
     let faces: Vec<[P3; 3]> = t.triangles.iter().map(|tr| tr.map(|i| t.points[i])).collect();
-    let tin = terrein::Tin::from_faces(&faces).ok_or(tr("geen driehoeken", "no triangles"))?;
+    let mut tin = terrein::Tin::from_faces(&faces).ok_or(tr("geen driehoeken", "no triangles"))?;
+    if matches!(v.invoer, Invoer::Ahn(_)) {
+        tin.reference = super::heights::HeightReference::nap();
+    }
     let name = terrein::next_name();
     let how = if g.filtered { tr("grondfilter (SMRF)", "ground filter (SMRF)").to_string() } else { v.klassen.label() };
     let source = trf!("{}, {}, cel {} m, tol {} m", "{}, {}, cell {} m, tol {} m", bron.label(), how, fmt(g.cell), fmt(v.tol));

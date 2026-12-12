@@ -19,6 +19,7 @@ pub struct Tin {
     pub points: Vec<P3>,
     /// Counter-clockwise vertex indices.
     pub triangles: Vec<[usize; 3]>,
+    pub(super) reference: HeightReference,
     index: Index,
 }
 
@@ -82,7 +83,7 @@ impl Tin {
             }
         }
         let index = Index::build(&points, &triangles);
-        Tin { points, triangles, index }
+        Tin { points, triangles, reference: HeightReference::default(), index }
     }
 
     /// Delaunay triangulation of the points; triangles with an edge longer
@@ -139,33 +140,58 @@ impl Tin {
         (!triangles.is_empty()).then(|| Tin::assemble(points, triangles))
     }
 
+    /// Keep a missing terrain distinct from a conflict. Only the former
+    /// permits a caller to fall back to another source of ground heights.
+    fn read<'a>(entities: impl Iterator<Item = &'a EntityType>) -> Result<Option<Tin>, String> {
+        let mut references = HeightReferences::default();
+        let mut faces = Vec::new();
+        for e in entities {
+            let triangles = triangles_of(e);
+            if !triangles.is_empty() {
+                references.include(e);
+                faces.extend(triangles);
+            }
+        }
+        let reference = references.for_calculation()?;
+        Ok(Tin::from_faces(&faces).map(|mut tin| {
+            tin.reference = reference;
+            tin
+        }))
+    }
+
     /// The faces on the drawing's triangulation layers (OG-TRIANGULATIE),
     /// or the selected faces when `only` is not empty.
-    pub fn from_document_with(doc: &CadDocument, only: &HashSet<Handle>) -> Option<Tin> {
-        let faces: Vec<[P3; 3]> = doc
-            .model_space_entities()
-            .filter(|e| matches!(e, EntityType::Face3D(_) | EntityType::Mesh(_)))
-            .filter(|e| if only.is_empty() { e.common().layer.contains("-OG-TRIANGULATIE-") } else { only.contains(&e.common().handle) })
-            .flat_map(triangles_of)
-            .collect();
-        Tin::from_faces(&faces)
+    pub fn from_document_with(doc: &CadDocument, only: &HashSet<Handle>) -> Result<Option<Tin>, String> {
+        Self::read(doc.model_space_entities().filter(|e| {
+            if only.is_empty() { e.common().layer.contains("-OG-TRIANGULATIE-") } else { only.contains(&e.common().handle) }
+        }))
     }
 
     /// The existing ground: the faces on OG-TRIANGULATIE layers of status B
     /// (bestaand); a design surface sits on status N (nieuw).
-    pub fn from_document(doc: &CadDocument) -> Option<Tin> {
+    pub fn from_document(doc: &CadDocument) -> Result<Option<Tin>, String> {
         Tin::of_status(doc, 'B')
     }
 
+    pub(super) fn existing_or_any(doc: &CadDocument) -> Result<Option<Tin>, String> {
+        match Self::from_document(doc)? {
+            Some(tin) => Ok(Some(tin)),
+            None => Self::from_document_with(doc, &HashSet::new()),
+        }
+    }
+
+    /// Two independently referenced surfaces must agree before one is
+    /// subtracted from the other. A design level has no separate datum.
+    pub(super) fn check_against(&self, other: &Tin) -> Result<(), String> {
+        self.reference.check_against(&other.reference)
+    }
+
     /// The faces on the OG-TRIANGULATIE layers of one drawing status.
-    pub fn of_status(doc: &CadDocument, status: char) -> Option<Tin> {
+    pub fn of_status(doc: &CadDocument, status: char) -> Result<Option<Tin>, String> {
         let prefix = format!("{status}-");
-        let faces: Vec<[P3; 3]> = doc
-            .model_space_entities()
-            .filter(|e| e.common().layer.starts_with(&prefix) && e.common().layer.contains("-OG-TRIANGULATIE-"))
-            .flat_map(triangles_of)
-            .collect();
-        Tin::from_faces(&faces)
+        Self::read(doc.model_space_entities().filter(|e| {
+            e.common().layer.starts_with(&prefix) && e.common().layer.contains("-OG-TRIANGULATIE-")
+        }))
     }
 
     /// Height (drawing units) at a point, linear in its triangle.
@@ -387,7 +413,7 @@ pub(crate) fn next_name() -> String {
 /// A TIN as 3D faces on OG-TRIANGULATIE and its outline on OG-GRENS; the
 /// object data sits on the first face and the outline. Returns the face layer.
 pub fn draw(ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, out: &mut Out) -> Result<(crate::nlcs::LayerSpec, usize), String> {
-    draw_referenced(ctx, tin, name, source, max_edge_m, &HeightReference::default(), out)
+    draw_referenced(ctx, tin, name, source, max_edge_m, &tin.reference, out)
 }
 
 pub(super) fn draw_referenced(
@@ -479,15 +505,11 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
         let bron = super::hoogtebron(&ctx)?;
         progress(format!("{} ophalen…", bron.label()));
         let pts = bron.grid_points(&ctx, opt.ahn_spacing.max(0.5), progress)?;
-        let reference = match bron.src.kind {
-            crate::gis::terrain::Kind::Ahn => HeightReference::nap(),
-            crate::gis::terrain::Kind::Terrarium => HeightReference::default(),
-        };
-        (pts, format!("{} om de {} m", bron.label(), opt.ahn_spacing), Some(bron.src.short()), reference)
+        (pts, format!("{} om de {} m", bron.label(), opt.ahn_spacing), Some(bron.src.short()), bron.reference())
     } else {
         let mut references = HeightReferences::default();
         let points = points_from_in(&doc, &sel, ctx.f, &mut references);
-        let reference = references.common().map_err(|why| format!("{why}. {}", crate::lang::tr(
+        let reference = references.for_calculation().map_err(|why| format!("{why}. {}", crate::lang::tr(
             "Selecteer punten met dezelfde hoogtereferentie.", "Select points with a common height reference.",
         )))?;
         (points, format!("{} geselecteerde elementen", sel.len()), None, reference)
@@ -522,7 +544,10 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
     })?;
     let written = handles.len();
     if sel.is_empty() {
-        crate::bridge::note_source("AHN4 (PDOK, CC0)");
+        if let Some(site) = &ctx.site {
+            let source = crate::gis::terrain::Source::for_site(site, crate::gis::ahn::Model::Dtm);
+            crate::bridge::note_source(source.attribution());
+        }
     }
     Ok(format!(
         "{name}: {} punten, {} driehoeken, {} tot {} m ({source}) — {written} elementen op {}.",
@@ -544,17 +569,20 @@ pub enum Surface {
     Status(char),
 }
 
-fn surface_tin(doc: &CadDocument, which: Surface) -> Option<Tin> {
+fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
+    let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
+    doc.model_space_entities()
+        .filter(|e| matches!(e, EntityType::Face3D(_) | EntityType::Mesh(_)) && sel.contains(&e.common().handle))
+        .map(|e| e.common().handle)
+        .collect()
+}
+
+fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<Tin>, String> {
     match which {
         Surface::Status(c) => Tin::of_status(doc, c),
         Surface::Auto => {
-            let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
-            let faces: HashSet<Handle> = doc
-                .model_space_entities()
-                .filter(|e| matches!(e, EntityType::Face3D(_) | EntityType::Mesh(_)) && sel.contains(&e.common().handle))
-                .map(|e| e.common().handle)
-                .collect();
-            if faces.is_empty() { Tin::from_document(doc).or_else(|| Tin::from_document_with(doc, &HashSet::new())) } else { Tin::from_document_with(doc, &faces) }
+            let faces = selected_faces(doc);
+            if faces.is_empty() { Tin::existing_or_any(doc) } else { Tin::from_document_with(doc, &faces) }
         }
     }
 }
@@ -563,7 +591,7 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
-    let tin = surface_tin(&doc, which).ok_or("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken")?;
+    let tin = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken")?;
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / ctx.f, hi / ctx.f);
     let interval = opt.interval.max(0.01);
@@ -621,22 +649,15 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
 /// The selected 3D faces (the design surface, when any) and the TIN on the
 /// triangulation layers without them (the existing ground).
 fn surfaces(doc: &CadDocument) -> Result<(Option<Tin>, Option<Tin>), String> {
-    let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
-    let picked: HashSet<Handle> = doc
-        .model_space_entities()
-        .filter(|e| matches!(e, EntityType::Face3D(_) | EntityType::Mesh(_)) && sel.contains(&e.common().handle))
-        .map(|e| e.common().handle)
-        .collect();
+    let picked = selected_faces(doc);
     if picked.is_empty() {
-        return Ok((None, Tin::from_document(doc)));
+        return Ok((None, Tin::from_document(doc)?));
     }
-    let design = Tin::from_document_with(doc, &picked);
-    let rest: Vec<[P3; 3]> = doc
-        .model_space_entities()
-        .filter(|e| e.common().layer.starts_with("B-") && e.common().layer.contains("-OG-TRIANGULATIE-") && !picked.contains(&e.common().handle))
-        .flat_map(triangles_of)
-        .collect();
-    Ok((design, Tin::from_faces(&rest)))
+    let design = Tin::from_document_with(doc, &picked)?;
+    let ground = Tin::read(doc.model_space_entities().filter(|e| {
+        e.common().layer.starts_with("B-") && e.common().layer.contains("-OG-TRIANGULATIE-") && !picked.contains(&e.common().handle)
+    }))?;
+    Ok((design, ground))
 }
 
 /// Colours from low (blue) to high (red), as ACI colour indices.
@@ -671,7 +692,7 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
-    let tin = surface_tin(&doc, which).ok_or("geen terrein: maak eerst een TIN of selecteer 3D-vlakken")?;
+    let tin = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN of selecteer 3D-vlakken")?;
     let f = ctx.f;
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / f, hi / f);
@@ -788,16 +809,23 @@ pub fn volume(opt: &super::CivielOptions, design: Design, progress: &dyn Fn(Stri
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
-    let (selected, _) = surfaces(&doc)?;
+    let (selected, ground) = match design {
+        Design::Auto => surfaces(&doc)?,
+        Design::Level => (None, Tin::from_document(&doc)?),
+    };
     let f = ctx.f;
-    let ground = Tin::from_document(&doc).ok_or("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN")?;
+    let ground = ground.ok_or("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN")?;
     let level = opt.level * f;
-    let (picked, what) = match design {
-        Design::Level => (None, format!("terrein t.o.v. peil {} m", nap(opt.level, 2))),
-        Design::Auto => match selected.map(|t| (t, "ontwerp (selectie) t.o.v. terrein")).or_else(|| Tin::of_status(&doc, 'N').map(|t| (t, "ontwerpoppervlak (N) t.o.v. bestaand terrein (B)"))) {
-            Some((t, w)) => (Some(t), w.to_string()),
-            None => (None, format!("terrein t.o.v. peil {} m", nap(opt.level, 2))),
-        },
+    let (picked, title) = match (design, selected) {
+        (_, Some(t)) => (Some(t), "ontwerp (selectie) t.o.v. terrein"),
+        (Design::Auto, None) => (Tin::of_status(&doc, 'N')?, "ontwerpoppervlak (N) t.o.v. bestaand terrein (B)"),
+        (Design::Level, None) => (None, ""),
+    };
+    let what = if let Some(t) = &picked {
+        ground.check_against(t)?;
+        title.to_string()
+    } else {
+        format!("terrein t.o.v. peil {} m", nap(opt.level, 2))
     };
     let bbox = match &picked {
         Some(d) => tin_bbox(d),

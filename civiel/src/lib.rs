@@ -352,6 +352,15 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
             Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
         });
         let data = api::take();
+        let r = r.map(|mut message| {
+            if let Some(note) = data.get("hoogtereferentie_melding").and_then(|v| v.as_str()) {
+                if !message.contains(note) {
+                    message.push(' ');
+                    message.push_str(note);
+                }
+            }
+            message
+        });
         match &r {
             Ok(m) => bridge::info(m),
             Err(e) => bridge::error(&format!("{label}: {e}")),

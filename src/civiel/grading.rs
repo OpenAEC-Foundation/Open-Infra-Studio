@@ -1131,7 +1131,7 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
             progress(tr("Hoogtes van het oppervlak…", "Heights from the surface…").into());
             let doc = super::document(&["tin"], &[])?;
             if *c == 'N' {
-                let tin = Tin::of_status(&doc, 'N').ok_or(tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE) in de tekening", "no design surface (N-…-OG-TRIANGULATIE) in the drawing"))?;
+                let tin = Tin::of_status(&doc, 'N')?.ok_or(tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE) in de tekening", "no design surface (N-…-OG-TRIANGULATIE) in the drawing"))?;
                 let pts = drape(&line.pts, line.closed, req.step * f, 0.005 * f, &mut |p| tin.height(p))?;
                 (pts, tr("ontwerpoppervlak (N)", "design surface (N)").into())
             } else {
@@ -1853,15 +1853,15 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["tin"], &[])?;
-    let ground = Tin::of_status(&doc, 'B').ok_or("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN (CIV_TIN)")?;
-    let selected = || -> Option<Tin> {
+    let ground = Tin::of_status(&doc, 'B')?.ok_or("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN (CIV_TIN)")?;
+    let selected = || -> Result<Option<Tin>, String> {
         let sel: std::collections::HashSet<Handle> = bridge::selection().unwrap_or_default().into_iter().collect();
         let faces: std::collections::HashSet<Handle> = doc
             .model_space_entities()
             .filter(|e| matches!(e, EntityType::Face3D(_) | EntityType::Mesh(_)) && sel.contains(&e.common().handle) && !e.common().layer.starts_with("B-"))
             .map(|e| e.common().handle)
             .collect();
-        (!faces.is_empty()).then(|| Tin::from_document_with(&doc, &faces)).flatten()
+        if faces.is_empty() { Ok(None) } else { Tin::from_document_with(&doc, &faces) }
     };
     let level = || (terrein::level_tin(ground.extent(), opt.level * f), tf!("peil {}", "level {}", level_text(opt.level)));
     let (design, what) = match req.design {
@@ -1870,15 +1870,16 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
             let (tris, _, names) = read_bouwrijp()?;
             (tin_of(&tris), tf!("bouwrijp ontwerp ({})", "site grading design ({})", names.join(", ")))
         }
-        DesignPick::Auto => match selected() {
+        DesignPick::Auto => match selected()? {
             Some(t) => (Some(t), tr("ontwerp (selectie)", "design (selection)").to_string()),
-            None => match Tin::of_status(&doc, 'N') {
+            None => match Tin::of_status(&doc, 'N')? {
                 Some(t) => (Some(t), tr("ontwerpoppervlak (N)", "design surface (N)").to_string()),
                 None => level(),
             },
         },
     };
     let design = design.ok_or(tr("geen ontwerpoppervlak gevonden", "no design surface found"))?;
+    ground.check_against(&design)?;
     progress(tf!("TIN tegen TIN: {} × {} driehoeken…", "TIN against TIN: {} × {} triangles…", design.triangles.len(), ground.triangles.len()));
     let v = terrein::volume_between(&ground, &design, f);
     if v.area <= 0.0 {

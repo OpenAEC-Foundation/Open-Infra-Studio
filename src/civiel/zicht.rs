@@ -436,7 +436,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             })
         }
     };
-    let tin = Tin::of_status(&doc, 'B');
+    let tin = Tin::of_status(&doc, 'B')?;
     let edges = obstacle_edges(&doc, &req.layers);
     let n_edges = edges.len();
     let grid = EdgeGrid::new(edges, 10.0 * f);

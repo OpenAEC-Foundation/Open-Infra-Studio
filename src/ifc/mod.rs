@@ -783,7 +783,6 @@ impl<'a, W: Write> Exporter<'a, W> {
 
     /// IfcProjectedCRS + IfcMapConversion from the project location.
     fn georeference(&mut self, report: &mut Report, heights: &crate::civiel::heights::HeightReferences) -> io::Result<()> {
-        let Some(site) = self.src.site else { return Ok(()) };
         let vertical = match heights.common() {
             Ok(reference) => opt_text(Some(&reference.datum)),
             Err(why) => {
@@ -791,6 +790,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 "$".into()
             }
         };
+        let Some(site) = self.src.site else { return Ok(()) };
         let crs = self.step.add(
             "IFCPROJECTEDCRS",
             &format!("{},{},$,{vertical},$,$,{}", text(&site.crs), opt_text(Some(&site.crs_name)), self.c.metre),
@@ -1170,17 +1170,23 @@ impl<'a, W: Write> Exporter<'a, W> {
                 }
                 cl = annotation("USERDEFINED", cl.object_type.clone());
             }
-            // Only observations and terrain that actually reach this
-            // export can establish the height reference of its map.
+            // Count the heights carried by this selection. A design
+            // surface, sewer or corridor must not borrow a survey datum.
             if crate::object_data::DrawingPoint::read(e).is_some_and(|p| p.survey && p.height_drawing(fr.f).is_some())
-                || (cl.role == Role::Terrain && cl.predefined == Some("TERRAIN") && matches!(geo, Geo::Mesh { .. })
-                    && get(&data, "corridor").is_none())
+                || (cl.role == Role::Terrain && cl.predefined == Some("TERRAIN") && matches!(geo, Geo::Mesh { .. }))
+                || (get(&data, "corridor").is_some() && matches!(geo, Geo::Curve { .. } | Geo::Mesh { .. }))
+                || (matches!(cl.ifc, "IfcPipeSegment" | "IfcDistributionChamberElement") && !sewer_props(&data).is_empty())
             {
                 heights.include(e);
             }
             let id = get(&data, "identificatie").or_else(|| get(&data, "lokaal_id")).map(str::to_string);
             let bro = get(&data, "bro_id").map(str::to_string);
             let key = match cl.role {
+                // A file name is not a surface identifier. Use the same
+                // grouping as LandXML, including the declared height datum.
+                Role::Terrain if cl.predefined == Some("TERRAIN") && road_of(&data).is_none() => {
+                    format!("terrain:{layer}:{}", crate::civiel::uitwisseling::record_key(e))
+                }
                 Role::Terrain => format!("terrain:{layer}:{}:{}", get(&data, "bron").unwrap_or(""), road_of(&data).unwrap_or("")),
                 Role::Building => format!("building:{}", id.clone().unwrap_or_else(|| format!("{h:?}"))),
                 // A point cloud mesh (CIV_MESH) can span several MESH entities: one object.
@@ -1192,6 +1198,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 Some(i) => *i,
                 None => {
                     let name = match cl.role {
+                        Role::Terrain if get(&data, "terrein").is_some() => get(&data, "terrein").unwrap().to_string(),
                         Role::Building => format!("{} {}", crate::lang::tr("Pand", "Building"), id.clone().unwrap_or_default()).trim().to_string(),
                         Role::Stratum => get(&data, "grondsoort").or_else(|| get(&data, "grondsoort_nen")).map(str::to_string).unwrap_or_else(|| cl.object_type.clone().unwrap_or_default()),
                         _ => get(&data, "naam")
@@ -1244,8 +1251,6 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
         }
 
-        self.georeference(report, &heights)?;
-
         // Axes, each with its design profile.
         let mut alignments = Vec::new();
         let mut alignment_ids: HashMap<String, Id> = HashMap::new();
@@ -1253,22 +1258,30 @@ impl<'a, W: Write> Exporter<'a, W> {
             let Some(al) = Alignment::from_entity(e) else { continue };
             let pvis = if al.name.is_empty() { None } else { crate::civiel::corridor::profile_of(doc, &al.name) };
             if let Some(id) = self.alignment(e, &al, data, pvis.as_deref())? {
+                if pvis.is_some() {
+                    heights.unspecified();
+                }
                 alignments.push(id);
                 alignment_ids.insert(al.name.clone(), id);
             }
         }
         report.alignments = alignments.len();
+        self.georeference(report, &heights)?;
 
         // An excavation (IfcEarthworksCut) is an opening: it cuts the existing
         // ground and is not itself in the spatial structure. Without a ground
         // surface it stays a geographic element.
         // Empty terrain groups are skipped below. An outline, or a mesh whose
         // faces collapse during vertex merging, cannot host an excavation.
-        let has_ground = groups.iter().any(|g| {
-            g.class.role == Role::Terrain && g.class.predefined == Some("TERRAIN")
+        // Prefer a real existing TIN over a draped photo (OG-DTM).
+        // Multiple candidate surveys do not identify one host for a cut.
+        let mut grounds = groups.iter().enumerate().filter(|(_, g)| {
+            g.class.role == Role::Terrain && g.class.predefined == Some("TERRAIN") && g.road.is_none()
+                && g.ln.as_ref().is_some_and(|l| l.status == nlcs::Status::B && l.object == "TRIANGULATIE")
                 && g.merged.as_ref().is_some_and(|m| !m.tris.is_empty())
         });
-        if !has_ground {
+        let ground_index = grounds.next().map(|(i, _)| i).filter(|_| grounds.next().is_none());
+        if ground_index.is_none() {
             for g in groups.iter_mut().filter(|g| g.class.ifc == "IfcEarthworksCut") {
                 g.class = class("IfcGeographicElement", Some("USERDEFINED"), g.class.object_type.clone());
             }
@@ -1325,12 +1338,15 @@ impl<'a, W: Write> Exporter<'a, W> {
         for (gi, r) in joins {
             groups[gi].road = Some(r);
         }
-        // The cut voids the existing ground: only with a ground surface in the file.
-        let ground_tin = groups
-            .iter()
-            .any(|g| g.class.role == Role::Terrain && g.class.predefined == Some("TERRAIN") && g.road.is_none())
-            .then(|| crate::civiel::terrein::Tin::of_status(doc, 'B'))
-            .flatten();
+        // A road cut is computed only against its exported ground. In
+        // particular a selection must not draw on another survey in the DWG.
+        let ground_tin = match ground_index.map(|i| &groups[i]) {
+            Some(g) if groups.iter().any(|g| g.road.is_some() && g.merged.is_some()) => {
+                let handles = g.handles.iter().copied().collect();
+                crate::civiel::terrein::Tin::from_document_with(doc, &handles).map_err(io::Error::other)?
+            }
+            _ => None,
+        };
         let mut road_parts: BTreeMap<String, RoadParts> = BTreeMap::new();
         for (gi, gr) in groups.iter_mut().enumerate() {
             if let (Role::Terrain, Some(road), Some(m)) = (gr.class.role, gr.road.clone(), gr.merged.as_ref()) {
@@ -1377,7 +1393,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 }
                 _ => {
                     let id = self.element(&key, &gr.class, &gr.name, &description, tag.as_deref(), &shape)?;
-                    if gr.class.role == Role::Terrain && gr.class.predefined == Some("TERRAIN") && (ground.is_none() || gr.ln.as_ref().is_some_and(|l| l.status == nlcs::Status::B)) {
+                    if ground_index == Some(gi) {
                         ground = Some(id);
                     }
                     written[gi] = Some(id);
