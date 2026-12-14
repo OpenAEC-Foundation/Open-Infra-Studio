@@ -9,7 +9,7 @@ The Civiel tab reads LandXML (points, surfaces, alignments). `CIV_LANDXML_EXPORT
 | `CIV_LANDXML_EXPORT` | `[BESTAND=<path>]` (or a path as a word), `[ALLES]`, `[ID=<name>]` | LandXML 1.2 |
 
 - **Ribbon:** Civiel → Points (Punten) → **LandXML export**, beside the LandXML import.
-- **What goes out:** with a selection, only the objects that have an entity in it (an alignment, a TIN mesh, survey points, a corridor line). Without a selection, or with `ALLES`, everything.
+- **What goes out:** with a selection, only the objects that have an entity in it (an alignment, a TIN mesh, survey points, a corridor line). Without a selection, or with `ALLES`, everything except a [replaced survey](#a-survey-revision).
 - **Where it goes:** without a path the file goes beside the drawing: `<drawing>_landxml.xml`. The ribbon button always writes there, because the plugin API has no save dialog.
 - **Result:** with `ID=` the JSON result lists the file, the number of points, the surfaces (name, status, points, triangles), the alignments (name, length, start station, segments, ground profile points, PVIs) and the corridors (name, feature lines).
 
@@ -28,7 +28,7 @@ The command reads the drawing the way the other civil commands do: through the o
 | Survey points | POINTs on `OG-HOOGTEPUNT`, or with a point number in their object data |
 | Surfaces | meshes and 3D faces on `OG-TRIANGULATIE`; status B (existing) or N (design) from the layer; one surface per object data record, so two TINs never merge; the name from `terrein` (or `corridor`) |
 | Alignments | polylines on `AM-AS` with an alignment name, without offset, design profile or corridor data; the start station from `beginstation` |
-| Ground profile | sampled along the alignment every `STAP` m (and at every tangent point) on the existing TIN (B); with a length profile but no TIN, from AHN |
+| Ground profile | sampled along the alignment every `STAP` m (and at every tangent point) on the [existing ground](#one-existing-ground); with a length profile but no TIN, from AHN; left out with a warning where two surveys disagree |
 | Design profile | the PVIs (`pvi`) and curve length (`boog_m`) of the design profile, with the same parabolic curves the drawing shows |
 | Corridors | the feature lines of the index entry `corridor`, the design surface by its `corridor` data, the alignment and assembly from the corridor's 3D axis line |
 
@@ -266,6 +266,68 @@ and reports why. An imported GWSW manhole or pipe carries NAP levels in its
 properties, also when it has no height for a 3D body. It counts as NAP
 beside a terrain on a local zero. If a ground profile would combine conflicting terrains,
 LandXML keeps the alignment and reports the omitted profile.
+
+## One existing ground
+
+Every civil tool reads the existing ground the same way. The ground is the
+current terrain deliveries of status B: each LandXML surface, `CIV_TIN` or
+AHN download is one delivery.
+
+- Only the deliveries under the work take part. A profile, corridor, sewer,
+  plateau or survey point samples the ground where it lies. A survey on
+  another height reference 100 m away does not stop it.
+- Deliveries that meet at an edge are one ground.
+- Two deliveries of one status that give different heights at the same
+  place stop the tool before it draws. The message names both, says where,
+  and gives the command that resolves it.
+- The deliveries that are used must have the same height reference.
+- Without a terrain in the drawing the tools use AHN, or the worldwide
+  terrain outside the Netherlands.
+
+Tools that take a whole terrain use a natural scope. Contours, height
+analysis, labels and hydrology use the selected terrain, or else all current
+deliveries. Sight-line obstacles and the settlement map use the area around
+their axis or load. Volume commands keep their own rule: two surveys that
+overlap under the design stop the comparison, because the area would count
+twice. Select one or name it with `GROND=`.
+
+### A survey revision
+
+A new survey of the same place replaces the old one. Say so when you read it:
+
+```
+CIV_LANDXML r1.xml VERVANGT="Inmeting R0"
+CIV_TIN BRON=PUNTEN VERVANGT=86
+```
+
+`VERVANGT=` takes the terrain name or the handle of any of its meshes.
+Separate several with `;`. Or mark it afterwards:
+
+```
+CIV_TERRAIN_REVISION TERREIN="Inmeting R1" VERVANGT="Inmeting R0"
+CIV_TERRAIN_REVISION HERSTEL="Inmeting R0"
+```
+
+`HERSTEL=` makes a replaced survey current again. Each of these is one undo
+step.
+
+The old survey stays in the drawing. Its meshes and outline move to the
+status V layers (`V-…-OG-TRIANGULATIE-G`, `V-…-OG-GRENS-G`), NLCS
+"vervallen". Its object data records `vervangen_door` (the new survey's
+name) and `oi.terrain.v1.replaced_by` (its ID). The new survey records
+`vervangt` and `oi.terrain.v1.replaces`. This survives saving and reopening
+the DWG. No tool reads a replaced survey as ground.
+
+An import that overlaps a survey still succeeds without `VERVANGT=`. Its
+message says which survey it overlaps and how to mark the revision. Read
+from the ribbon or the command line, the import asks first. It offers
+"replaces <name>", preselected when the name and the extent match.
+`VERVANGT=GEEN` reads a new survey without asking. `CIV_INFO` lists the
+current and replaced deliveries (`leveringen`) and the overlaps that are
+not resolved (`overlappingen`).
+
+The LandXML and IFC exports leave a replaced survey out. Select it to
+export it. The export message names what it left out.
 
 ## Corridors in the IFC 4.3 export
 

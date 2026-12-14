@@ -100,6 +100,7 @@ An `opbouw.json` beside your assemblies (`{"opbouw": {"naam": {"omschrijving": "
   - per kerb its length (m) and volume (m³).
   All by average end areas between the sections.
 - **Section views** (`DWARSPROFIELEN=ja`): the ground, the design and the outline of every layer and kerb.
+- **The ground** is the [existing ground](civiel-uitwisseling.md#one-existing-ground) under the corridor and its views. If two surveys there give different heights, the corridor draws nothing and names both. Mark the newer one as the [revision](civiel-uitwisseling.md#a-survey-revision).
 - **3D bodies** (a second undo step): every pavement layer and kerb swept from section to section as a closed mesh, one per material, on its NLCS layer (`VH-GESLOTENVERHARDING_ASFALT_DEKLAAG`, `VH-FUNDERING_GRANULAAT`, `VH-KANTOPSLUITING_TROTTOIRBAND`, …). The ditches' slopes and bottom form a surface on `GW-WATERGANG_SLOOT`. They carry the object data `corridor`, `naam` and `laag` with `rol` (`verharding` or `fundering`), `band`, or `onderdeel=sloot`.
 
 ## IFC 4.3
