@@ -482,7 +482,7 @@ impl Drop for BackToModel {
     fn drop(&mut self) {
         // Under the write lock, as every layout switch of a set (see
         // `write_sheet`), and without an undo step.
-        let _ = bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }));
+        let _ = bridge::switching_layout(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }));
     }
 }
 
@@ -574,7 +574,7 @@ fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<
     // switch of a set, so no other set switches between this one and its
     // write; and before the undo step, as a switch with the block editor
     // open closes an open undo group.
-    bridge::with_writes_held(|| {
+    bridge::switching_layout(|| {
         table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
         bridge::with_import_undo(label, || {
             let mut originals = Vec::new();
@@ -604,7 +604,7 @@ fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<
 /// sheet layer (the legend layer, say): the write opens it and locks it
 /// again, so a set that replaces an older one is never left half made.
 fn write_sheet(paper: Sheets, label: &str, layout: &str) -> Result<(), String> {
-    bridge::with_writes_held(|| {
+    bridge::switching_layout(|| {
         table(TableOperation::LayoutSetCurrent { name: layout.into() }).map_err(|e| format!("layout {layout}: {e}"))?;
         paper.out.append(label).map(drop)
     })

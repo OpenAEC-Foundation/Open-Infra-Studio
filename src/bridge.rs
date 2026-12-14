@@ -261,7 +261,7 @@ pub fn attach(host: &mut dyn HostApi) {
     // before that write; dispatch reports the same refusal to its caller.
     if require_work_folder().is_err() { return; }
     // With the target in place the units can be asked for without the drawing.
-    let f = units(host, tab_id, false);
+    let f = units(host, tab_id);
     if let Some(t) = shared().lock().unwrap().target.as_mut() {
         t.unit_factor = f;
     }
@@ -319,18 +319,20 @@ pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSe
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
 
-/// Drawing units per metre for the tab. The current host exposes INSUNITS
-/// without a drawing snapshot. Only when it is unavailable do we fall back
-/// to the tab cache, OPENINFRA/UNITS, or a small drawing's header.
-/// `fresh` bypasses the cached/recorded value before trying the header.
-pub fn units(host: &mut dyn HostApi, tab_id: u64, fresh: bool) -> f64 {
+/// Drawing units per metre for the tab: INSUNITS as the host gives it;
+/// only when the host does not, the tab cache, a small drawing's header or
+/// the `OPENINFRA/UNITS` record older versions wrote. Reading never writes
+/// to the drawing: a write here, outside any command, was an undo step of
+/// its own before the command's step.
+pub fn units(host: &mut dyn HostApi, tab_id: u64) -> f64 {
     static CACHE: OnceLock<Mutex<std::collections::HashMap<u64, f64>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    let f = host.system_variable("INSUNITS").and_then(unit_factor_from_variable);
-    if f.is_none() && !fresh {
-        if let Some(f) = cache.lock().unwrap().get(&tab_id) {
-            return *f;
-        }
+    if let Some(f) = host.system_variable("INSUNITS").and_then(unit_factor_from_variable) {
+        cache.lock().unwrap().insert(tab_id, f);
+        return f;
+    }
+    if let Some(f) = cache.lock().unwrap().get(&tab_id) {
+        return *f;
     }
     let recorded = || -> Option<f64> {
         host.read_xrecord(SITE_DICT, UNITS_RECORD).ok()?.into_iter().find_map(|e| match e.value {
@@ -338,18 +340,12 @@ pub fn units(host: &mut dyn HostApi, tab_id: u64, fresh: bool) -> f64 {
             _ => None,
         })
     };
-    let f = match f.or_else(|| if fresh { None } else { recorded() }) {
-        Some(f) => f,
-        // The header, but only from a drawing small enough to send whole.
-        None => match view_entities(|_| false) {
-            Some((_, _, size)) if size < SNAPSHOT_SAFE => unit_factor_for_insunits(host.document().header.insertion_units as i64),
-            _ => recorded().unwrap_or(1.0),
-        },
+    // The header, but only from a drawing small enough to send whole.
+    let f = match view_entities(|_| false) {
+        Some((_, _, size)) if size < SNAPSHOT_SAFE => unit_factor_for_insunits(host.document().header.insertion_units as i64),
+        _ => recorded().unwrap_or(1.0),
     };
     cache.lock().unwrap().insert(tab_id, f);
-    if recorded().is_none_or(|r| (r - f).abs() > 1e-12) {
-        record_units(f);
-    }
     f
 }
 
@@ -362,17 +358,8 @@ fn unit_factor_from_variable(value: ocs_plugin_api::host::HostSettingValue) -> O
     }
 }
 
+/// The unit factor older versions kept in the drawing; read, never written.
 const UNITS_RECORD: &str = "UNITS";
-
-/// Keep the unit factor in the drawing, for when it is too large to read.
-fn record_units(f: f64) {
-    let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-    let entries = vec![XRecordEntry::string(1, format!("{f}"))];
-    let update = PluginRequest::UpdateXRecord { dictionary_path: path.clone(), name: UNITS_RECORD.into(), entries: entries.clone() };
-    if !matches!(request(update), Ok(PluginResponse::XRecordUpdateResult(Ok(_)))) {
-        let _ = request(PluginRequest::CreateXRecord { dictionary_path: path, name: UNITS_RECORD.into(), entries });
-    }
-}
 
 pub fn target() -> Option<Target> {
     if let Some(t) = COMMAND_CONTEXT.with(|c| c.borrow().as_ref().map(|v| v.target.clone())) { return t; }
@@ -974,6 +961,16 @@ pub fn layers_touching(filter: serde_json::Value, area: [f64; 4], layers_of: &dy
 /// commands never overlap. Returns the lower-left corner ("onder") or the
 /// upper-left corner ("rechts").
 pub fn layout_spot(side: &str, size: [f64; 2], area: [f64; 4], gap: f64) -> [f64; 2] {
+    // The cursor is written in the command's step, not in one of its own.
+    let mut spot = [area[2] + gap, area[3]];
+    let _ = in_step(|| {
+        spot = layout_spot_held(side, size, area, gap);
+        Ok(())
+    });
+    spot
+}
+
+fn layout_spot_held(side: &str, size: [f64; 2], area: [f64; 4], gap: f64) -> [f64; 2] {
     let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
     let mut cursors: Vec<(String, f64, f64)> = match request(PluginRequest::ReadXRecord { dictionary_path: path.clone(), name: "LAYOUT".into() }) {
@@ -1038,6 +1035,10 @@ pub fn json_record_read(name: &str) -> Option<String> {
 
 /// Writes a JSON document into the drawing (see [`json_record_read`]).
 pub fn json_record_write(name: &str, json: &str) -> Result<(), String> {
+    in_step(|| json_record_write_held(name, json))
+}
+
+fn json_record_write_held(name: &str, json: &str) -> Result<(), String> {
     let chars: Vec<char> = json.chars().collect();
     let entries: Vec<XRecordEntry> = chars.chunks(2000).map(|c| XRecordEntry::string(1, c.iter().collect::<String>())).collect();
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
@@ -1054,6 +1055,10 @@ pub fn json_record_write(name: &str, json: &str) -> Result<(), String> {
 
 /// Removes a JSON document from the drawing (see [`json_record_read`]).
 pub fn json_record_delete(name: &str) -> Result<(), String> {
+    in_step(|| json_record_delete_held(name))
+}
+
+fn json_record_delete_held(name: &str) -> Result<(), String> {
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
     match request(PluginRequest::DeleteXRecord { dictionary_path: path, name: name.into() })? {
         PluginResponse::XRecordDeleteResult(Ok(_)) => Ok(()),
@@ -1086,6 +1091,29 @@ pub fn index_add(kind: &str, key: &str, handles: &[Handle], replace: bool) {
     if handles.is_empty() {
         return;
     }
+    let _ = in_step(|| {
+        index_add_held(kind, key, handles, replace);
+        Ok(())
+    });
+}
+
+/// The label of a write of the object index alone, outside a command.
+const INDEX_STEP: (&str, &str) = ("Objectindex", "Object index");
+
+/// A write of the drawing's records (index, XRecords, object data): inside
+/// a command that is one undo step ([`as_one_step`]), or while an undo group
+/// is open, it joins that step, opening it when it is the first write.
+/// Elsewhere it is written as it is, beside the step the command's own
+/// entities make.
+fn in_step<R>(write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    if IMPORT_UNDO_OPEN.get() || COMMAND_STEP.with(|s| s.borrow().is_some()) {
+        with_import_undo(crate::lang::tr(INDEX_STEP.0, INDEX_STEP.1), write)
+    } else {
+        write()
+    }
+}
+
+fn index_add_held(kind: &str, key: &str, handles: &[Handle], replace: bool) {
     let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut all = index_read();
     match all.iter_mut().find(|(k, n, _)| k == kind && n == key) {
@@ -1120,15 +1148,38 @@ pub fn index_set_many(kind: &str, keys: &[(String, Vec<Handle>)]) {
     if keys.is_empty() {
         return;
     }
-    let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = index_read();
-    for (key, handles) in keys {
-        all.retain(|(k, n, _)| !(k == kind && n == key));
-        if !handles.is_empty() {
-            all.push((kind.to_string(), key.clone(), handles.clone()));
+    let _ = in_step(|| {
+        let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = index_read();
+        for (key, handles) in keys {
+            all.retain(|(k, n, _)| !(k == kind && n == key));
+            if !handles.is_empty() {
+                all.push((kind.to_string(), key.clone(), handles.clone()));
+            }
         }
+        index_store(&all);
+        Ok(())
+    });
+}
+
+/// Drop `handles` from every kind of the index: what a command removed.
+pub(crate) fn index_forget(handles: &HashSet<Handle>) {
+    if handles.is_empty() {
+        return;
     }
-    index_store(&all);
+    let _ = in_step(|| {
+        let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = index_read();
+        let before: usize = all.iter().map(|(_, _, hs)| hs.len()).sum();
+        for (_, _, hs) in &mut all {
+            hs.retain(|h| !handles.contains(h));
+        }
+        all.retain(|(_, _, hs)| !hs.is_empty());
+        if all.iter().map(|(_, _, hs)| hs.len()).sum::<usize>() != before {
+            index_store(&all);
+        }
+        Ok(())
+    });
 }
 
 /// Drop `handles` from the index under `kind` (#143): `GIS_IMPORT_REMOVE`
@@ -1215,8 +1266,17 @@ pub fn remove_entities(label: &str, handles: &[Handle]) -> Result<usize, String>
 }
 
 fn remove_entities_as(label: &str, handles: &[Handle], retire: bool) -> Result<usize, String> {
+    remove_listed(label, handles, retire).map(|removed| removed.len())
+}
+
+/// [`remove_entities`], returning the handles OCS removed.
+pub(crate) fn remove_entities_listed(label: &str, handles: &[Handle]) -> Result<Vec<Handle>, String> {
+    remove_listed(label, handles, true)
+}
+
+fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Handle>, String> {
     if handles.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     with_import_undo(label, || {
         let retiring = crate::identity::Retiring::read(if retire { handles } else { &[] });
@@ -1229,7 +1289,7 @@ fn remove_entities_as(label: &str, handles: &[Handle], retire: bool) -> Result<u
         retiring.done(removed.iter().copied());
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
-        Ok(removed.len())
+        Ok(removed)
     })
 }
 
@@ -1312,13 +1372,15 @@ pub(crate) fn object_data_bytes(record: &ExtendedDataRecord) -> usize {
 /// The host registers an XDATA application name only through WriteRecord:
 /// rewrite one entity's record so the drawing carries the APPID.
 pub fn register_object_data(handle: Handle, record: ExtendedDataRecord) {
-    let _ = request(PluginRequest::WriteRecord { handle, record });
+    let _ = in_step(|| request(PluginRequest::WriteRecord { handle, record }));
 }
 
 const BATCH_BYTES: usize = 12 * 1024 * 1024;
 
 /// Hold API 23's history step across worker requests. Nested placement
-/// functions join the outer import. Keep fetches outside this scope.
+/// functions join the outer import. Keep fetches outside this scope. Inside
+/// a command that is one step ([`as_one_step`]) the first write opens that
+/// step and every later write joins it.
 pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
     if IMPORT_UNDO_OPEN.get() {
         return write();
@@ -1326,6 +1388,10 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
     if COMMAND_CONTEXT.with(|c| c.borrow().is_none()) {
         let t = target().ok_or("geen tekening actief")?;
         return with_command_context(t, site(), None, || with_import_undo(label, write));
+    }
+    if let Some(step) = COMMAND_STEP.with(|s| s.borrow().clone()) {
+        open_command_step(&step)?;
+        return write();
     }
     with_writes_held(|| {
         begin_layer_undo(label)?;
@@ -1342,21 +1408,122 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
         let _close = CloseUndo;
         STEP_IMPORTS.set(Some(StepImports::default()));
         let result = write();
-        // Also after a failed write: what it drew stays in the drawing.
-        if let Some(imports) = STEP_IMPORTS.take() {
-            imports.finish();
-        }
-        // Since OCS v2026.48 a command the plug-in runs inside its held undo
-        // group joins that group: the import's layer groups are part of its
-        // one undo step (#143).
-        flush_layer_groups(false);
-        let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
-            PluginResponse::Ok => Ok(()),
-            other => Err(format!("EndUndoGroup: {other:?}")),
-        });
-        IMPORT_UNDO_OPEN.set(false);
+        let closed = finish_step();
         result.and_then(|value| closed.map(|()| value))
     })
+}
+
+/// Close the open undo step: what it drew becomes its imports, layer groups
+/// follow, then the group ends.
+fn finish_step() -> Result<(), String> {
+    // Also after a failed write: what it drew stays in the drawing.
+    if let Some(imports) = STEP_IMPORTS.take() {
+        imports.finish();
+    }
+    // Since OCS v2026.48 a command the plug-in runs inside its held undo
+    // group joins that group: the import's layer groups are part of its
+    // one undo step (#143).
+    flush_layer_groups(false);
+    let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
+        PluginResponse::Ok => Ok(()),
+        other => Err(format!("EndUndoGroup: {other:?}")),
+    });
+    IMPORT_UNDO_OPEN.set(false);
+    closed
+}
+
+thread_local! {
+    /// What [`collect_drawn`] collects: every entity added in its scope.
+    static DRAWN: std::cell::RefCell<Option<Vec<Handle>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` and return the handles of every entity it added to the drawing,
+/// in the order added. An outer collection sees them too.
+pub(crate) fn collect_drawn<R>(f: impl FnOnce() -> R) -> (R, Vec<Handle>) {
+    struct Restore(Option<Option<Vec<Handle>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let outer = self.0.take().flatten();
+            DRAWN.with(|d| {
+                let mine = d.replace(outer);
+                if let (Some(outer), Some(mine)) = (d.borrow_mut().as_mut(), mine) {
+                    outer.extend(mine);
+                }
+            });
+        }
+    }
+    let restore = Restore(Some(DRAWN.with(|d| d.replace(Some(Vec::new())))));
+    let r = f();
+    let drawn = DRAWN.with(|d| d.borrow().clone().unwrap_or_default());
+    drop(restore);
+    (r, drawn)
+}
+
+thread_local! {
+    /// The label of the command that runs as one undo step ([`as_one_step`]).
+    static COMMAND_STEP: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// The write lock that command holds from its first write to its end.
+    static STEP_LOCK: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run a command as one undo step: everything it writes, the drawing and
+/// the records that say what it drew, from its first write to its end. A
+/// command that writes nothing leaves no step. One `U` takes it all back.
+/// The write lock is held from the first write to the end, so the command
+/// computes before it writes. Nested calls join the outer step.
+pub fn as_one_step<R>(label: &str, f: impl FnOnce() -> R) -> R {
+    if COMMAND_STEP.with(|s| s.borrow().is_some()) || IMPORT_UNDO_OPEN.get() {
+        return f();
+    }
+    struct End;
+    impl Drop for End {
+        fn drop(&mut self) {
+            COMMAND_STEP.take();
+            close_command_step();
+        }
+    }
+    COMMAND_STEP.set(Some(label.to_owned()));
+    let _end = End;
+    f()
+}
+
+/// Open the command's undo step at its first write.
+fn open_command_step(label: &str) -> Result<(), String> {
+    if !WRITES_HELD.get() {
+        STEP_LOCK.set(Some(WRITING.lock().unwrap_or_else(|e| e.into_inner())));
+        WRITES_HELD.set(true);
+    }
+    if let Err(e) = begin_layer_undo(label) {
+        release_step_lock();
+        return Err(e);
+    }
+    IMPORT_UNDO_OPEN.set(true);
+    STEP_IMPORTS.set(Some(StepImports::default()));
+    Ok(())
+}
+
+fn close_command_step() {
+    if IMPORT_UNDO_OPEN.get() {
+        let _ = finish_step();
+    }
+    release_step_lock();
+}
+
+fn release_step_lock() {
+    if STEP_LOCK.take().is_some() {
+        WRITES_HELD.set(false);
+    }
+}
+
+/// Switch layouts outside any undo step, under the write lock: a switch
+/// with the block editor open closes an open undo group. A command that
+/// is one step ([`as_one_step`]) ends the part it wrote so far; its next
+/// write opens the next step.
+pub(crate) fn switching_layout<R>(f: impl FnOnce() -> R) -> R {
+    if STEP_LOCK.with(|l| l.borrow().is_some()) && IMPORT_UNDO_OPEN.get() {
+        let _ = finish_step();
+    }
+    with_writes_held(f)
 }
 
 /// Hold the write lock that serialises plug-in writes, without an undo
@@ -1368,15 +1535,19 @@ pub(crate) fn with_writes_held<R>(f: impl FnOnce() -> R) -> R {
     if WRITES_HELD.get() {
         return f();
     }
-    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    struct Release;
+    struct Release(Option<std::sync::MutexGuard<'static, ()>>);
     impl Drop for Release {
         fn drop(&mut self) {
+            // A command's step that opened inside keeps the lock to its end.
+            if IMPORT_UNDO_OPEN.get() && COMMAND_STEP.with(|s| s.borrow().is_some()) && STEP_LOCK.with(|l| l.borrow().is_none()) {
+                STEP_LOCK.set(self.0.take());
+                return;
+            }
             WRITES_HELD.set(false);
         }
     }
+    let _release = Release(Some(WRITING.lock().unwrap_or_else(|e| e.into_inner())));
     WRITES_HELD.set(true);
-    let _release = Release;
     f()
 }
 
@@ -2678,7 +2849,14 @@ pub(crate) fn write_records(label: &str, records: &[(Handle, String, ExtendedDat
 fn send_entities(entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     let count = entities.len();
     match request(PluginRequest::AddEntities(entities))? {
-        PluginResponse::Handles(handles) if handles.len() == count => Ok(handles),
+        PluginResponse::Handles(handles) if handles.len() == count => {
+            DRAWN.with(|d| {
+                if let Some(drawn) = d.borrow_mut().as_mut() {
+                    drawn.extend(handles.iter().filter(|h| !h.is_null()));
+                }
+            });
+            Ok(handles)
+        }
         _ => Err(crate::lang::tr("OCS bevestigde de toegevoegde elementen niet", "OCS did not confirm the added entities").into()),
     }
 }

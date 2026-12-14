@@ -554,9 +554,6 @@ def failed_export_changes_nothing(root):
         with drawing(root, old, disk=disk) as (send, command):
             if disk:
                 command.inside(out).write_text(existing, encoding="utf-8")
-            # Open Infra's first command on this drawing takes an undo step
-            # of its own; the line comes after it.
-            command("GIS_INFRA_CATALOG QUERY=persleiding", "first_" + name, part=None)
             before = sorted(e["handle"] for e in send("query")["entities"])
             send("run", cmd="LINE 200,200 210,220 ")
             line, = new_handles(send, before)
@@ -752,23 +749,15 @@ def updated_sewer_keeps_its_ids(root):
         third = export_ifc(command, root / "third.ifc", "third")[0]
         assert sewer_ids(third) == issued, ("enlarged", issued, sewer_ids(third))
         after_enlarge = sewer_objects(send)
-        # The update writes the drawing index after its own undo step.
-        undone = step(send, "U", after_enlarge)
+        # The update is one undo step, its drawing index included.
+        assert send("run", cmd="U")["status"] == "completed"
+        undone = sewer_objects(send)
         assert undone == after_move, ("undo", after_move, undone)
         assert sewer_ids(export_ifc(command, root / "undone.ifc", "undone")[0]) == issued
-        redone = step(send, "REDO", undone)
+        assert send("run", cmd="REDO")["status"] == "completed"
+        redone = sewer_objects(send)
         assert redone == after_enlarge, ("redo", after_enlarge, redone)
         assert sewer_ids(export_ifc(command, root / "redone.ifc", "redone")[0]) == issued
-
-
-def step(send, cmd, current):
-    """Undo or redo until the manholes and pipes in the drawing change."""
-    for _ in range(3):
-        assert send("run", cmd=cmd)["status"] == "completed"
-        now = sewer_objects(send)
-        if now != current:
-            return now
-    return now
 
 
 def inserted_manhole(root):
