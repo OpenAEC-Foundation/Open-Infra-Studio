@@ -182,6 +182,11 @@ once when the distinction matters. Assign persistent identity when an
 object is first referenced or issued. A copied object has a new identity
 and may retain a reference to its origin.
 
+Open Infra stores an object's identity in XDATA `OPENINFRA_ID` when it
+draws the object, and when an IFC export first issues it. A copy keeps a
+reference to its origin in `oi.from` once it is issued. See
+[object identity in the IFC export](civiel-uitwisseling.md#object-identity-in-the-ifc-export).
+
 The following checks concern [Open CAD Studio v2026.49, API 46](https://github.com/HakanSeven12/OpenCADStudio/tree/b261dd3cec12fae011c9560deeac9fa09ecbc1a7).
 
 | Evidence | Consequence |
@@ -200,8 +205,8 @@ real drawings on the supported host.
   as complete.
 - Test Save As, file copy, CAD copy, paste into another drawing, WBLOCK,
   EXPLODE and a round trip through another editor. Check both object
-  identities and the published IFC identifiers. IFC identifiers still
-  depend on the filename today.
+  identities and the published IFC identifiers. IFC identifiers follow
+  the object identity, not the filename. Save As and CAD copy are checked.
 - Move a referenced drawing, disconnect it and restore it. Verify the
   exact accepted revision, including when a colleague created another one
   concurrently. Prove that the host exposes enough information for a
@@ -237,10 +242,20 @@ line, it checks that the original report returns immediately and again
 after reopening the drawing in the same tab. It then edits the two
 independent networks.
 
+The identity scenarios check IFC GlobalIds. A drawing saved under another
+name keeps them, the project and site included. Two drawings with the same
+file name share none. A copied pipe gets its own, and the original keeps
+its own. A placed pipe stores its identity, and a fresh host reads it back.
+In the shipped connection example, the first export issues the identities
+of its pipes and their copy, and leaves a plain line untouched. A second
+export gives the same file apart from its time. After renaming the file
+and erasing the original pipe, the copy keeps its GlobalId.
+
 On Linux, point `OCS_BIN` at the matching Open CAD Studio executable and
 `OCS_BUNDLED_PLUGINS_DIR` at a directory containing the unpacked GIS
 plugin folder. Run it from the repository root.
 
 ```sh
 python3 tests/e2e/infra_objects.py
+python3 tests/e2e/infra_objects.py copied_pipe drawing_from_before_ids   # only these scenarios
 ```

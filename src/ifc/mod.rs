@@ -72,6 +72,9 @@ pub struct Report {
     pub crs: Option<String>,
     /// Evidence for a single vertical datum is inconsistent.
     pub height_warning: Option<String>,
+    /// The identities of exported objects that still depend on handles,
+    /// to store in the drawing so they stay what this file says.
+    pub identities: Vec<(Handle, ocs_plugin_api::host::ExtendedDataRecord)>,
 }
 
 impl Report {
@@ -705,6 +708,8 @@ struct Exporter<'a, W: Write> {
     base: [f64; 2],
     ids: Identities,
     guids: HashSet<Uuid>,
+    /// The entities that went into IFC objects.
+    exported: Vec<Handle>,
     c: Common,
     surface_styles: HashMap<(u8, u8, u8, u8), Id>,
     curve_styles: HashMap<(u8, u8, u8), Id>,
@@ -774,6 +779,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             base,
             ids,
             guids,
+            exported: Vec::new(),
             c,
             surface_styles: HashMap::new(),
             curve_styles: HashMap::new(),
@@ -1189,6 +1195,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             if cl.role == Role::Axis {
                 if Alignment::from_entity(e).is_some() {
                     axes.push((e, data));
+                    self.exported.push(h);
                     continue;
                 }
                 cl = annotation("USERDEFINED", cl.object_type.clone());
@@ -1262,6 +1269,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 }
             };
             groups[gi].handles.push(h);
+            self.exported.push(h);
             let b = geo.bbox();
             let gb = &mut groups[gi].bbox;
             *gb = [gb[0].min(b[0]), gb[1].min(b[1]), gb[2].max(b[2]), gb[3].max(b[3])];
@@ -1539,6 +1547,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         if report.alignments > 0 {
             *report.classes.entry("IfcAlignment".into()).or_insert(0) += report.alignments;
         }
+        report.identities = self.ids.stamps(self.exported.iter().copied());
         Ok(())
     }
 
@@ -2072,6 +2081,9 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     let drawing = crate::identity::drawing_id()?;
     let src = Source { doc: &doc, f: t.unit_factor, site: site.as_ref(), name, drawing };
     let report = write(&src, &Options { only, no_texts: !texts }, &path)?;
+    // From now on the issued identities no longer depend on handles.
+    let assigned = crate::identity::store(&report.identities)?;
+    crate::civiel::api::note("identiteiten", assigned);
     crate::civiel::api::note("bestand", path.to_string_lossy().into_owned());
     crate::civiel::api::note("klassen", serde_json::to_value(&report.classes).unwrap_or_default());
     crate::civiel::api::note("overgeslagen", serde_json::to_value(&report.skipped).unwrap_or_default());
@@ -2081,7 +2093,11 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     if let Some(warning) = &report.height_warning {
         crate::civiel::api::note("waarschuwing", warning.clone());
     }
-    Ok(report.summary())
+    let mut summary = report.summary();
+    if assigned > 0 {
+        summary.push_str(&format!("; {assigned} {}", crate::lang::tr("objecten kregen een vaste identiteit", "objects got a persistent identity")));
+    }
+    Ok(summary)
 }
 
 #[cfg(test)]

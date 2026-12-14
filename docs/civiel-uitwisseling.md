@@ -131,6 +131,16 @@ properties, also when it has no height for a 3D body. It counts as NAP
 beside a terrain on a local zero. If a ground profile would combine conflicting terrains,
 LandXML keeps the alignment and reports the omitted profile.
 
+## Object identity in the IFC export
+
+Every object Open Infra draws carries its identity in the XDATA application `OPENINFRA_ID`, as plain strings. Each of its entities has `oi.id=<uuid>`. An object drawn as several entities numbers the later ones with `oi.part=<n>`. A terrain keeps its delivery id as its identity. The drawing itself gets a UUID in `OPENINFRA/DRAWING` at its first IFC export.
+
+An IFC product's GlobalId is its object's UUID. A product made from a later part derives its GlobalId from that UUID and the part number. Property sets, relations and the layouts of an alignment derive theirs from the object's UUID and their role. The project, the site and their relations derive theirs from the drawing's UUID. The file name plays no part, so a drawing saved under another name keeps every GlobalId.
+
+A CAD copy duplicates `OPENINFRA_ID`. The entity with the lowest handle keeps the id. A copy gets an id derived from that id and its own first handle. An object without an id derives its id from the drawing's UUID and its handle. This applies to an object drawn before identities existed and to a plain CAD entity. A library object from an older drawing uses its `infra_instance`, and an older terrain its `oi.terrain.v1.id`.
+
+An IFC export stores the identity of every exported object that still depends on a handle: copies, and objects from older drawings. Erasing the original of a copy then no longer changes what was issued. The export reports how many objects got a persistent identity. The drawing has changed when it does, so save it to keep them. Plain CAD entities that Open Infra did not draw are never changed. Their id stays derived from the drawing's UUID and their handle, which a rename does not change.
+
 ## Corridors in the IFC 4.3 export
 
 Main's IFC 4.3 export (`src/ifc/`) maps every object to its IFC class by its NLCS layer and object data. A corridor became an `IfcRoad` holding its design surface as terrain. Now the design surface is split into what it is:

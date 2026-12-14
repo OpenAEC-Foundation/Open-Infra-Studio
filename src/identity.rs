@@ -8,6 +8,7 @@
 //! ```text
 //! oi.id=<uuid>     the object (the same on all its entities)
 //! oi.part=<n>      the entity's part number, when not 0
+//! oi.from=<uuid>   the object it was copied from, once a copy is stamped
 //! ```
 //!
 //! A CAD copy duplicates the record. Inside one drawing a copy always gets
@@ -17,9 +18,9 @@
 //! without a stored id derives its id from the drawing's own UUID
 //! (`OPENINFRA/DRAWING` in the named object dictionary) and its handle.
 //! Reading never writes. Open Infra writes the record when it draws an
-//! object ([`stamp_new`]).
+//! object ([`stamp_new`]) and when an export issues it ([`Identities::stamps`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
@@ -32,6 +33,7 @@ pub const DRAWING_RECORD: &str = "DRAWING";
 
 const ID: &str = "oi.id";
 const PART: &str = "oi.part";
+const FROM: &str = "oi.from";
 /// The delivery id terrain carried before `oi.id` (`civiel::terrein`).
 const TERRAIN_ID: &str = "oi.terrain.v1.id";
 
@@ -72,6 +74,9 @@ impl Identity {
         if self.part != 0 {
             r.add_value(XDataValue::String(format!("{PART}={}", self.part)));
         }
+        if let State::Copy(from) = self.state {
+            r.add_value(XDataValue::String(format!("{FROM}={from}")));
+        }
         r
     }
 }
@@ -79,29 +84,44 @@ impl Identity {
 /// The identity of every entity of a drawing, read in one pass.
 pub struct Identities {
     drawing: Uuid,
-    of: HashMap<Handle, Identity>,
+    of: HashMap<Handle, (Identity, usize)>,
+    /// The handles of each instance, so a copy is stamped as a whole.
+    instances: Vec<Vec<Handle>>,
+    /// Entities Open Infra drew (they carry its object data or an identity).
+    made: std::collections::HashSet<Handle>,
 }
 
 impl Identities {
     pub fn read(doc: &CadDocument, drawing: Uuid) -> Self {
         // Per stored id: (handle, part if known, stored in oi.id).
         let mut by_id: HashMap<Uuid, Vec<(Handle, Option<u32>, bool)>> = HashMap::new();
+        let mut made = std::collections::HashSet::new();
         let mut plain = Vec::new();
         for e in doc.entities() {
             let h = e.common().handle;
             if h.is_null() {
                 continue;
             }
+            let data = e.common().extended_data.get_record(crate::bridge::XDATA_APP).is_some();
             match stored(e).map(|(id, part)| (id, Some(part), true)).or_else(|| legacy(e, drawing).map(|(id, part)| (id, part, false))) {
-                Some((id, part, own)) => by_id.entry(id).or_default().push((h, part, own)),
-                None => plain.push(h),
+                Some((id, part, own)) => {
+                    by_id.entry(id).or_default().push((h, part, own));
+                    made.insert(h);
+                }
+                None => {
+                    if data {
+                        made.insert(h);
+                    }
+                    plain.push(h);
+                }
             }
         }
         let mut of = HashMap::new();
+        let mut instances = Vec::new();
         for (id, mut members) in by_id {
             members.sort_by_key(|m| m.0.value());
             // A legacy terrain tile has no part number: its rank among
-            // all entities with this id.
+            // all entities with this id, so stamping some keeps the rest.
             let members: Vec<(Handle, u32, bool)> = members.iter().enumerate().map(|(rank, (h, part, own))| (*h, part.unwrap_or(rank as u32), *own)).collect();
             let mut current: Vec<(Handle, u32, bool)> = Vec::new();
             let mut first = true;
@@ -110,14 +130,16 @@ impl Identities {
                     return;
                 }
                 let object = if *first { id } else { derive(id, &handle_text(current[0].0)) };
+                let at = instances.len();
                 for &(h, part, own) in current.iter() {
                     let state = match (*first, own) {
                         (true, true) => State::Stored,
                         (true, false) => State::Legacy,
                         (false, _) => State::Copy(id),
                     };
-                    of.insert(h, Identity { object, part, state });
+                    of.insert(h, (Identity { object, part, state }, at));
                 }
+                instances.push(current.iter().map(|m| m.0).collect());
                 current.clear();
                 *first = false;
             };
@@ -130,9 +152,10 @@ impl Identities {
             flush(&mut current, &mut first);
         }
         for h in plain {
-            of.insert(h, derived(drawing, h));
+            of.insert(h, (derived(drawing, h), instances.len()));
+            instances.push(vec![h]);
         }
-        Identities { drawing, of }
+        Identities { drawing, of, instances, made }
     }
 
     /// The drawing's UUID.
@@ -141,7 +164,27 @@ impl Identities {
     }
 
     pub fn get(&self, h: Handle) -> Identity {
-        self.of.get(&h).copied().unwrap_or_else(|| derived(self.drawing, h))
+        self.of.get(&h).map(|(id, _)| *id).unwrap_or_else(|| derived(self.drawing, h))
+    }
+
+    /// The records that make the identities of `handles` independent of
+    /// handles: every instance with an exported entity whose identity is not
+    /// stored yet, as a whole. Entities Open Infra did not draw stay as they
+    /// are. The reader answers the same before and after they are written.
+    pub fn stamps(&self, handles: impl IntoIterator<Item = Handle>) -> Vec<(Handle, ExtendedDataRecord)> {
+        let mut out = BTreeMap::new();
+        for h in handles {
+            let Some((id, at)) = self.of.get(&h) else { continue };
+            if id.state == State::Stored {
+                continue;
+            }
+            for m in &self.instances[*at] {
+                if self.made.contains(m) {
+                    out.entry(m.value()).or_insert_with(|| (*m, self.get(*m).record()));
+                }
+            }
+        }
+        out.into_values().collect()
     }
 }
 
@@ -275,4 +318,23 @@ pub fn drawing_id() -> Result<Uuid, String> {
         Some(stored) if stored == id => Ok(id),
         _ => Err(crate::lang::tr("OCS kon de identiteit van de tekening niet opslaan", "OCS could not store the drawing's identity").into()),
     }
+}
+
+/// Write the identities an export issued ([`Identities::stamps`]) as one
+/// undo step. Returns how many were written; an entity on a locked layer
+/// keeps its derived identity.
+pub fn store(stamps: &[(Handle, ExtendedDataRecord)]) -> Result<usize, String> {
+    use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
+    if stamps.is_empty() {
+        return Ok(0);
+    }
+    crate::bridge::with_import_undo(crate::lang::tr("Open Infra: identiteiten", "Open Infra: identities"), || {
+        let mut written = 0;
+        for (handle, record) in stamps {
+            if matches!(crate::bridge::request(PluginRequest::WriteRecord { handle: *handle, record: record.clone() }), Ok(PluginResponse::Bool(true))) {
+                written += 1;
+            }
+        }
+        Ok(written)
+    })
 }

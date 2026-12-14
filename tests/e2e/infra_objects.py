@@ -457,7 +457,48 @@ def copied_pipe(root):
     assert second == third == fourth, (second, third, fourth)
 
 
-IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe)
+def drawing_from_before_ids(root):
+    # A drawing saved before objects had an identity. The first export
+    # issues them; from then on a second export, a rename or erasing the
+    # original of a copy changes no GlobalId. A plain CAD line is left as
+    # the drafter drew it.
+    old, renamed = root / "oud.dwg", root / "hernoemd.dwg"
+    shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg", old)
+    with drawing(root, old) as (send, command):
+        entities = send("query")["entities"]
+        assert not any(fields(send, e["handle"], "OPENINFRA_ID") for e in entities)
+        main = [e["handle"] for e in entities if "infra_instance=hoofd" in fields(send, e["handle"], "OPENINFRA")]
+        primary = next(h for h in main if "infra_primary=1" in fields(send, h, "OPENINFRA"))
+        before = [e["handle"] for e in entities]
+        send("run", cmd="LINE 200,200 210,220 ")
+        line, = new_handles(send, before)
+        before.append(line)
+        send("select", handles=main)
+        assert send("run", cmd="COPY 0,0 0,40 ")["status"] == "completed"
+        copies = new_handles(send, before)
+        copy = next(h for h in copies if "infra_primary=1" in fields(send, h, "OPENINFRA"))
+        send("save", path=str(old))
+        first, issued = export_ifc(command, root / "first.ifc", "first")
+        second, again = export_ifc(command, root / "second.ifc", "second")
+        line_record = fields(send, line, "OPENINFRA_ID")
+        stamped = [h for h in main + copies if fields(send, h, "OPENINFRA_ID")]
+        send("save", path=str(old))
+    # Byte for byte the same file, apart from the time it was written.
+    assert re.sub(r"FILE_NAME\(.*", "", first) == re.sub(r"FILE_NAME\(.*", "", second)
+    shutil.move(old, renamed)
+    with drawing(root, renamed) as (send, command):
+        third = export_ifc(command, root / "third.ifc", "third")[0]
+        send("select", handles=main)
+        send("run", cmd="ERASE")
+        fourth = element_ids(export_ifc(command, root / "fourth.ifc", "fourth")[0])
+    assert globalids(first) == globalids(third)
+    assert fourth[copy] == element_ids(first)[copy] != element_ids(first)[primary], (fourth, element_ids(first))
+    assert issued.get("identiteiten", 0) > 0 and again.get("identiteiten") == 0, (issued, again)
+    assert sorted(stamped) == sorted(main + copies), stamped
+    assert line_record == [], line_record
+
+
+IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 
 
