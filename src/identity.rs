@@ -563,9 +563,9 @@ impl Retiring {
 }
 
 /// The drawing's UUID, made once and kept in the drawing itself
-/// (`OPENINFRA/DRAWING`): never derived from its path or name.
+/// (`OPENINFRA/DRAWING`): never derived from its path or name, never nil.
 pub fn drawing_id() -> Result<Uuid, String> {
-    let read = || crate::bridge::json_record_read(DRAWING_RECORD).and_then(|s| Uuid::parse_str(s.trim()).ok());
+    let read = || crate::bridge::json_record_read(DRAWING_RECORD).and_then(|s| Uuid::parse_str(s.trim()).ok()).filter(|id| !id.is_nil());
     if let Some(id) = read() {
         return Ok(id);
     }
@@ -577,21 +577,45 @@ pub fn drawing_id() -> Result<Uuid, String> {
     }
 }
 
-/// Write the identities an export issued ([`Identities::stamps`]) as one
-/// undo step. Returns how many were written; an entity on a locked layer
-/// keeps its derived identity.
-pub fn store(stamps: &[(Handle, ExtendedDataRecord)]) -> Result<usize, String> {
-    use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
-    if stamps.is_empty() {
-        return Ok(0);
+/// The UUID of a drawing read from its file without Open CAD Studio that
+/// has none (`OPENINFRA/DRAWING` is written by the first IFC export in Open
+/// CAD Studio): one from the file name, as GlobalIds were seeded before
+/// drawings had an identity. Unrelated files stay apart; a copy under
+/// another name counts as another drawing until Open CAD Studio gives it
+/// its own UUID.
+pub fn file_drawing(name: &str) -> Uuid {
+    derive(Uuid::nil(), &format!("file:{name}"))
+}
+
+/// What [`store`] did with the identities an export issued, per object.
+#[derive(Debug, Default)]
+pub struct Stored {
+    /// Objects whose identity is now in the drawing.
+    pub objects: usize,
+    /// Objects whose identity could not be written, and why.
+    pub refused: usize,
+    pub why: Option<String>,
+}
+
+/// Write the identities an export issued ([`Identities::stamps`], each with
+/// its entity's layer) as one undo step, also on a locked layer.
+pub fn store(stamps: &[(Handle, String, ExtendedDataRecord)]) -> Stored {
+    fn objects<'a>(records: impl Iterator<Item = &'a ExtendedDataRecord>) -> std::collections::HashSet<Uuid> {
+        records.filter_map(|r| stored_in(r).map(|s| s.0)).collect()
     }
-    crate::bridge::with_import_undo(crate::lang::tr("Open Infra: identiteiten", "Open Infra: identities"), || {
-        let mut written = 0;
-        for (handle, record) in stamps {
-            if matches!(crate::bridge::request(PluginRequest::WriteRecord { handle: *handle, record: record.clone() }), Ok(PluginResponse::Bool(true))) {
-                written += 1;
+    if stamps.is_empty() {
+        return Stored::default();
+    }
+    match crate::bridge::write_records(crate::lang::tr("Open Infra: identiteiten", "Open Infra: identities"), stamps) {
+        Ok(written) => {
+            let refused = objects(stamps.iter().zip(&written).filter(|(_, ok)| !**ok).map(|(s, _)| &s.2));
+            let stored = objects(stamps.iter().zip(&written).filter(|(_, ok)| **ok).map(|(s, _)| &s.2));
+            Stored {
+                objects: stored.difference(&refused).count(),
+                refused: refused.len(),
+                why: (!refused.is_empty()).then(|| crate::lang::tr("OCS weigerde het record", "OCS refused the record").to_string()),
             }
         }
-        Ok(written)
-    })
+        Err(why) => Stored { objects: 0, refused: objects(stamps.iter().map(|s| &s.2)).len(), why: Some(why) },
+    }
 }

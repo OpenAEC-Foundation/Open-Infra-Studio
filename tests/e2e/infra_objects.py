@@ -398,6 +398,12 @@ def renamed_drawing_keeps_its_ids(root):
     with drawing(root) as (send, command):
         command(PIPE + " INSTANCE=main AT=0,0,9", "place")
         send("save", path=str(original))
+        # A destination that cannot be written fails before the drawing
+        # gets its identity: undo takes back the pipe, not an export step.
+        command(f"GIS_IFC BESTAND={original / 'out.ifc'}", "nowhere", success=False, part=None)
+        assert send("run", cmd="U")["status"] == "completed"
+        assert not send("query")["entities"], "the failed export changed the drawing"
+        assert send("run", cmd="REDO")["status"] == "completed"
         before, _ = export_ifc(command, root / "before.ifc", "before")
         send("save", path=str(revision))
     with drawing(root, revision) as (send, command):
@@ -497,6 +503,73 @@ def drawing_from_before_ids(root):
     assert issued.get("identiteiten", 0) > 0 and again.get("identiteiten") == 0, (issued, again)
     assert sorted(stamped) == sorted(main + copies), stamped
     assert line_record == [], line_record
+
+
+def locked_drawing_from_before_ids(root):
+    # A sewer saved before objects had an identity, on locked layers. The
+    # first export stores every identity it issues, in one undo step, with
+    # the layers locked again; a recalculation after reopening keeps it.
+    path = root / "oud.dwg"
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(SEWER, "sewer", part=None)
+        doc = send("query")
+        for e in doc["entities"]:
+            send("xdata_set", protocol=1, document_id=doc["document_id"], request_id="strip-" + e["handle"],
+                 handles=[e["handle"]], app="OPENINFRA_ID", data=[])
+        layers = sorted({e["layer"] for e in doc["entities"] if e["layer"].startswith("N-XX-RI-")})
+        for layer in layers:
+            send("run", cmd=f"-LAYER LO {layer} ")
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        assert not any(oid for oid, _ in sewer_objects(send).values())
+        first, issued_report = export_ifc(command, root / "first.ifc", "first")
+        stamped = {n: oid for n, (oid, _) in sewer_objects(send).items()}
+        locked = {l["name"] for l in send("layers")["layers"] if l["locked"]}
+        assert send("run", cmd="U")["status"] == "completed"
+        undone = {n: oid for n, (oid, _) in sewer_objects(send).items()}
+        assert send("run", cmd="REDO")["status"] == "completed"
+        redone = {n: oid for n, (oid, _) in sewer_objects(send).items()}
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        command("CIV_SEWER_UPDATE RIOOL=net LEIDING=P101-P102 DIAMETER=400", "enlarged", part=None)
+        after = sewer_ids(export_ifc(command, root / "second.ifc", "second")[0])
+    issued = sewer_ids(first)
+    assert set(stamped) == NETWORK and all(stamped.values()), (issued_report, stamped)
+    assert issued == {n: ifc_guid(oid) for n, oid in stamped.items()}, (issued, stamped)
+    assert set(layers) <= locked, (layers, locked)
+    assert not any(undone.values()) and redone == stamped, (undone, redone)
+    assert after == issued, (issued, after)
+
+
+def road_ids(ifc):
+    """The GlobalId of each road, by its name."""
+    return dict((m[2], m[1]) for m in re.finditer(r"IFCROAD\('([0-9A-Za-z_$]{22})',\$,'([^']*)'", ifc))
+
+
+def selected_road_keeps_its_id(root):
+    # A road spans the corridor's design surface, its bodies and its 3D
+    # axis line. Exported whole or only in part, it has one GlobalId.
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        axis = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "axis", part=None)["as"]
+        command(f"CIV_LONG_PROFILE AS={axis}", "length", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.5;50:10.5", "design", part=None)
+        command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "corridor", part=None)
+        whole = road_ids(export_ifc(command, root / "whole.ifc", "whole")[0])
+        parts = {}
+        for e in send("query")["entities"]:
+            if "corridor=Corridor Weg" in fields(send, e["handle"], "OPENINFRA"):
+                parts.setdefault(e["type"], []).append(e["handle"])
+        selected = {}
+        for kind, handles in sorted(parts.items()):
+            for handle in (handles[0], handles[-1]):
+                send("select", handles=[handle])
+                path = root / f"{handle}.ifc"
+                command(f"GIS_IFC BESTAND={path} SELECTIE", "selection_" + handle, part=None)
+                selected[f"{kind} {handle}"] = road_ids(path.read_text(encoding="utf-8"))
+    assert list(whole) == ["Corridor Weg"], whole
+    assert all(ids == whole for ids in selected.values()), (whole, selected)
 
 
 SEWER = "CIV_SEWER PUNTEN=5,5;20,5;35,5 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=net"
@@ -689,7 +762,7 @@ def design_surface_keeps_its_ids(root):
 
 
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
-            updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
+            locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
             design_surface_keeps_its_ids)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 
@@ -697,6 +770,11 @@ LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_i
 if __name__ == "__main__":
     # `infra_objects.py [scenario …]` runs only the named scenarios.
     wanted = set(sys.argv[1:])
+    known = {"check"} | {s.__name__ for s in LIBRARY + IDENTITY}
+    if wanted - known:
+        print("unknown scenario:", ", ".join(sorted(wanted - known)))
+        print("available:", ", ".join(sorted(known)))
+        sys.exit(2)
     if not wanted or "check" in wanted:
         for destination, expected in [("RESEAUX", "N"), ("V-XX-RI-PERSLEIDING-G", "V")]:
             with tempfile.TemporaryDirectory() as work:

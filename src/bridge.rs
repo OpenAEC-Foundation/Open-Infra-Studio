@@ -2611,6 +2611,19 @@ pub(crate) fn remove_replaced(label: &str, originals: &[(Handle, String)]) -> Re
     with_layer_writes(label, false, None, |layers| layers.remove_originals(originals))
 }
 
+/// Write `records` (handle, its layer, record) in one undo step, also on a
+/// locked layer, which is locked again after it. Says per record whether
+/// OCS took it.
+pub(crate) fn write_records(label: &str, records: &[(Handle, String, ExtendedDataRecord)]) -> Result<Vec<bool>, String> {
+    with_layer_writes(label, false, None, |layers| {
+        layers.unlock(records.iter().map(|(_, layer, _)| layer.clone()))?;
+        Ok(records
+            .iter()
+            .map(|(handle, _, record)| matches!(request(PluginRequest::WriteRecord { handle: *handle, record: record.clone() }), Ok(PluginResponse::Bool(true))))
+            .collect())
+    })
+}
+
 fn send_entities(entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     let count = entities.len();
     match request(PluginRequest::AddEntities(entities))? {

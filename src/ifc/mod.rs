@@ -55,7 +55,9 @@ pub struct Source<'a> {
     pub name: String,
     /// The drawing's own UUID ([`crate::identity`]): seeds the GlobalIds
     /// of the project, the site and objects without a stored identity.
-    pub drawing: uuid::Uuid,
+    /// `None` for a file read without Open CAD Studio that has none yet:
+    /// then the file name seeds them ([`identity::file_drawing`]).
+    pub drawing: Option<uuid::Uuid>,
 }
 
 /// What was written.
@@ -73,8 +75,9 @@ pub struct Report {
     /// Evidence for a single vertical datum is inconsistent.
     pub height_warning: Option<String>,
     /// The identities of exported objects that still depend on handles,
-    /// to store in the drawing so they stay what this file says.
-    pub identities: Vec<(Handle, ocs_plugin_api::host::ExtendedDataRecord)>,
+    /// to store in the drawing so they stay what this file says: per
+    /// entity its handle, layer and record.
+    pub identities: Vec<(Handle, String, ocs_plugin_api::host::ExtendedDataRecord)>,
 }
 
 impl Report {
@@ -111,7 +114,11 @@ impl Report {
 
 /// Write the drawing as IFC 4.3 to `path`.
 pub fn write(src: &Source, opt: &Options, path: &Path) -> Result<Report, String> {
-    let out = crate::output::create(path)?;
+    write_to(src, opt, crate::output::create(path)?, path)
+}
+
+/// [`write`] into `out`, already opened at `path`.
+pub fn write_to(src: &Source, opt: &Options, out: crate::output::Output, path: &Path) -> Result<Report, String> {
     let mut report = Report { path: path.to_path_buf(), ..Report::default() };
     report.path = export(src, opt, out, &mut report).map_err(|e| format!("{}: {e}", path.display()))?.finish()?;
     Ok(report)
@@ -751,7 +758,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let volume = step.add("IFCSIUNIT", "*,.VOLUMEUNIT.,$,.CUBIC_METRE.")?;
         let angle = step.add("IFCSIUNIT", "*,.PLANEANGLEUNIT.,$,.RADIAN.")?;
         let units = step.add("IFCUNITASSIGNMENT", &refs(&[metre, area, volume, angle]))?;
-        let ids = Identities::read(src.doc, src.drawing);
+        let ids = Identities::read(src.doc, src.drawing.filter(|d| !d.is_nil()).unwrap_or_else(|| identity::file_drawing(&src.name)));
         let drawing = ids.drawing();
         let mut guids = HashSet::new();
         let mut g = |role: &str| unique(&mut guids, identity::derive(drawing, role));
@@ -1403,20 +1410,12 @@ impl<'a, W: Write> Exporter<'a, W> {
         }
         // Each group is one object of the drawing: its first entity's.
         let objects: Vec<Uuid> = groups.iter().map(|g| g.handles.first().map(|h| self.ids.get(*h).element()).unwrap_or_else(|| self.ids.drawing())).collect();
-        // A road spans several objects: the one first drawn leads it.
-        let mut road_lead: HashMap<String, (u64, Uuid)> = HashMap::new();
-        for (g, object) in groups.iter().zip(&objects) {
-            if let (Some(road), Some(first)) = (&g.road, g.handles.first()) {
-                let lead = road_lead.entry(road.clone()).or_insert((first.value(), *object));
-                if first.value() < lead.0 {
-                    *lead = (first.value(), *object);
-                }
-            }
-        }
+        let (road_ids, borehole_ids) = self.aggregates();
         let mut road_parts: BTreeMap<String, RoadParts> = BTreeMap::new();
         for (gi, gr) in groups.iter_mut().enumerate() {
             if let (Role::Terrain, Some(road), Some(m)) = (gr.class.role, gr.road.clone(), gr.merged.as_ref()) {
-                if let Some(mut rp) = self.corridor_parts(gr, m, &grounds, report)? {
+                let lead = road_ids.get(&road).copied().unwrap_or_else(|| identity::derive(self.ids.drawing(), &format!("road:{road}")));
+                if let Some(mut rp) = self.corridor_parts(gr, m, lead, &grounds, report)? {
                     cuts.append(&mut rp.cuts);
                     road_parts.insert(road, rp);
                     continue;
@@ -1464,7 +1463,10 @@ impl<'a, W: Write> Exporter<'a, W> {
                     match (&gr.class.role, &gr.parent, &gr.road) {
                         _ if gr.class.ifc == "IfcEarthworksCut" => cuts.extend(ground_index.map(|i| (i, id, object))),
                         _ if gr.class.ifc == "IfcSurfaceFeature" => features.push((hosts[gi].unwrap_or(0), id)),
-                        (Role::Stratum, Some(p), _) => strata.entry(p.clone()).or_insert_with(|| (Vec::new(), gr.class.object_type.clone().unwrap_or_default(), object)).0.push(id),
+                        (Role::Stratum, Some(p), _) => {
+                            let hole = get(&gr.data, "bro_id").and_then(|bro| borehole_ids.get(bro)).copied().unwrap_or(object);
+                            strata.entry(p.clone()).or_insert_with(|| (Vec::new(), gr.class.object_type.clone().unwrap_or_default(), hole)).0.push(id)
+                        }
                         (_, _, Some(r)) => roads.entry(r.clone()).or_default().push(id),
                         _ => contained.push(id),
                     }
@@ -1508,7 +1510,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         names.sort();
         names.dedup();
         for name in names {
-            let lead = road_lead.get(name.as_str()).map(|l| l.1).unwrap_or_else(|| identity::derive(self.ids.drawing(), &format!("road:{name}")));
+            let lead = road_ids.get(name.as_str()).copied().unwrap_or_else(|| identity::derive(self.ids.drawing(), &format!("road:{name}")));
             let g = self.guid(lead, "road");
             let road = self.step.add("IFCROAD", &format!("{g},$,{},$,$,{},$,$,.ELEMENT.,$", text(name), self.c.placement))?;
             let mut members = roads.get(name).cloned().unwrap_or_default();
@@ -1547,8 +1549,35 @@ impl<'a, W: Write> Exporter<'a, W> {
         if report.alignments > 0 {
             *report.classes.entry("IfcAlignment".into()).or_insert(0) += report.alignments;
         }
-        report.identities = self.ids.stamps(self.exported.iter().copied());
+        report.identities = self
+            .ids
+            .stamps(self.exported.iter().copied())
+            .into_iter()
+            .map(|(h, record)| (h, doc.get_entity(h).map(|e| e.common().layer.clone()).unwrap_or_default(), record))
+            .collect();
         Ok(())
+    }
+
+    /// The identity of each road (by its name) and each borehole (by its
+    /// BRO id): they span several objects, so each takes the identity of
+    /// the first of them in the whole drawing, exported or not. A selection
+    /// then gives them the same GlobalId as the whole drawing.
+    fn aggregates(&self) -> (HashMap<String, Uuid>, HashMap<String, Uuid>) {
+        let mut first: [BTreeMap<String, Handle>; 2] = Default::default();
+        for e in self.src.doc.model_space_entities() {
+            let h = e.common().handle;
+            let data = attributes(crate::object_data::data(e));
+            for (of, key) in first.iter_mut().zip([road_of(&data), get(&data, "bro_id")]) {
+                if let Some(key) = key {
+                    let at = of.entry(key.to_string()).or_insert(h);
+                    if h.value() < at.value() {
+                        *at = h;
+                    }
+                }
+            }
+        }
+        let [roads, holes] = first.map(|of| of.into_iter().map(|(key, h)| (key, self.ids.get(h).object)).collect());
+        (roads, holes)
     }
 
     fn contain(&mut self, guid: &str, members: &[Id], structure: Id) -> io::Result<()> {
@@ -1788,7 +1817,7 @@ impl<W: Write> Exporter<'_, W> {
     /// asphalt edge, then the shoulder or crest, then the slopes), and the
     /// fill and cut bodies against the existing ground (`grounds`, drawing
     /// units). `None` when the corridor's axis is not in the drawing.
-    fn corridor_parts(&mut self, gr: &Group, m: &Merged, grounds: &[Ground], report: &mut Report) -> io::Result<Option<RoadParts>> {
+    fn corridor_parts(&mut self, gr: &Group, m: &Merged, lead: Uuid, grounds: &[Ground], report: &mut Report) -> io::Result<Option<RoadParts>> {
         use corridor::{Edges, Part};
         let tr = crate::lang::tr;
         let (doc, fr) = (self.src.doc, self.fr);
@@ -1825,8 +1854,7 @@ impl<W: Write> Exporter<'_, W> {
             })
             .collect();
         let is_road = edges.pavement.is_some();
-        // The corridor's design surface leads its road parts and earthworks.
-        let lead = self.ids.get(gr.handles[0]).element();
+        // The road leads its parts and earthworks.
         let layer = gr.layer.clone();
         let mut out = RoadParts { parts: Vec::new(), members: Vec::new(), cuts: Vec::new(), axis: axis_name };
         // A triangulated body as a product shape, styled and on the corridor's layer.
@@ -2078,12 +2106,18 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     let name = t.doc_path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "tekening".into());
     let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("IFC4X3.ifc"));
     progress(format!("IFC 4x3 → {}", path.display()));
+    // A destination that cannot be written fails before the drawing gets
+    // its identity.
+    let out = crate::output::create(&path)?;
     let drawing = crate::identity::drawing_id()?;
-    let src = Source { doc: &doc, f: t.unit_factor, site: site.as_ref(), name, drawing };
-    let report = write(&src, &Options { only, no_texts: !texts }, &path)?;
+    let src = Source { doc: &doc, f: t.unit_factor, site: site.as_ref(), name, drawing: Some(drawing) };
+    let report = write_to(&src, &Options { only, no_texts: !texts }, out, &path)?;
     // From now on the issued identities no longer depend on handles.
-    let assigned = crate::identity::store(&report.identities)?;
-    crate::civiel::api::note("identiteiten", assigned);
+    let stored = crate::identity::store(&report.identities);
+    crate::civiel::api::note("identiteiten", stored.objects);
+    if stored.refused > 0 {
+        crate::civiel::api::note("identiteiten_niet_opgeslagen", stored.refused);
+    }
     crate::civiel::api::note("bestand", path.to_string_lossy().into_owned());
     crate::civiel::api::note("klassen", serde_json::to_value(&report.classes).unwrap_or_default());
     crate::civiel::api::note("overgeslagen", serde_json::to_value(&report.skipped).unwrap_or_default());
@@ -2094,10 +2128,19 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
         crate::civiel::api::note("waarschuwing", warning.clone());
     }
     let mut summary = report.summary();
-    if assigned > 0 {
-        summary.push_str(&format!("; {assigned} {}", crate::lang::tr(
+    if stored.objects > 0 {
+        summary.push_str(&format!("; {} {}", stored.objects, crate::lang::tr(
             "objecten kregen een vaste identiteit: sla de tekening op om die te bewaren",
             "objects got a persistent identity: save the drawing to keep them",
+        )));
+    }
+    if stored.refused > 0 {
+        summary.push_str(&format!("; {} {} ({}). {}", stored.refused, crate::lang::tr(
+            "objecten kregen geen vaste identiteit",
+            "objects got no persistent identity",
+        ), stored.why.unwrap_or_default(), crate::lang::tr(
+            "Hun GlobalId in dit bestand hangt nog aan het handle: een volgende export kan ze een andere geven",
+            "Their GlobalId in this file still depends on the handle: a later export can give them another",
         )));
     }
     Ok(summary)
@@ -2238,7 +2281,7 @@ pub mod tests {
     fn export_drawing(name: &str, drawing: Uuid) -> (String, Report) {
         let doc = sample();
         let site = sample_site();
-        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: name.into(), drawing };
+        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: name.into(), drawing: Some(drawing) };
         let mut report = Report::default();
         let out = export(&src, &Options::default(), Vec::new(), &mut report).unwrap();
         (String::from_utf8(out).unwrap(), report)
@@ -2402,6 +2445,20 @@ pub mod tests {
         let (c, _) = export_drawing("voorbeeld.dwg", Uuid::from_u128(0x7c0e_1a4e_0000_4000_8000_0000_0000_0002));
         let other: HashSet<String> = ids(&c, &objects).into_iter().collect();
         assert!(ids(&a, &objects).iter().all(|g| !other.contains(g)));
+        // A road and a borehole span several objects. Exported whole or
+        // only in part, each keeps its GlobalId.
+        let doc = sample();
+        let site = sample_site();
+        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "voorbeeld.dwg".into(), drawing: Some(drawing) };
+        let aggregates = ["IFCROAD", "IFCBOREHOLE"];
+        for (field, value) in [("corridor", "Corridor A1"), ("grondsoort", "klei")] {
+            let last = doc.model_space_entities().filter(|e| crate::object_data::value(e, field).as_deref() == Some(value)).map(|e| e.common().handle).max().unwrap();
+            let mut report = Report::default();
+            let only = Options { only: Some(HashSet::from([last])), ..Options::default() };
+            let part = String::from_utf8(export(&src, &only, Vec::new(), &mut report).unwrap()).unwrap();
+            let found = ids(&part, &aggregates);
+            assert!(!found.is_empty() && found.iter().all(|g| ids(&a, &aggregates).contains(g)), "{field}: {found:?} {:?}", ids(&a, &aggregates));
+        }
     }
 
     fn check_excavation_without_exported_ground(terrain: EntityType, name: &str) {

@@ -249,7 +249,7 @@ its own. A placed pipe stores its identity, and a fresh host reads it back.
 In the shipped connection example, the first export issues the identities
 of its pipes and their copy, and leaves a plain line untouched. A second
 export gives the same file apart from its time. After renaming the file
-and erasing the original pipe, the copy keeps its GlobalId.
+and erasing the original pipe, the copy keeps its GlobalId. A sewer from before identities existed, on locked layers, gets its identities at the first export, with the layers locked again, and keeps them through a recalculation after reopening. A road exported whole, or only one of its parts, has one GlobalId. An export to a destination that cannot be written leaves the drawing unchanged, and a scenario name the runner does not know fails the run.
 
 On Linux, point `OCS_BIN` at the matching Open CAD Studio executable and
 `OCS_BUNDLED_PLUGINS_DIR` at a directory containing the unpacked GIS
