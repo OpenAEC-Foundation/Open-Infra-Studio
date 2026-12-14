@@ -194,8 +194,13 @@ fn commands_tool() {
     assert!(call("CIV_", "frobnicate", "{}", &mut |_, _| {}).is_err());
 }
 
+/// The job store is one for the whole process: a test that counts its
+/// finished jobs holds this, and so does every test that finishes a job.
+static JOBS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn run_and_status() {
+    let _jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
     // A dispatch that answers at once, as an argument error or a quick command does.
     let mut seen = Vec::new();
     let out = call("CIV_", "run", r#"{"command":"CIV_WATER_LEVEL","args":{"level":1.25}}"#, &mut |l, c| {
@@ -260,6 +265,7 @@ fn run_and_status() {
 
 #[test]
 fn a_command_that_panics_still_answers() {
+    let _jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
     use ocs_plugin_api::host::PluginRequestSender;
     use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
     struct Quiet;
