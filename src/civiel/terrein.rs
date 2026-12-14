@@ -378,7 +378,7 @@ fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, refere
             EntityType::Polyline3D(p) => out.extend(p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z])),
             EntityType::LwPolyline(l) if l.elevation != 0.0 => out.extend(l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation])),
             EntityType::Line(l) if l.start.z != 0.0 || l.end.z != 0.0 => {
-                if crate::object_data::value(e, super::landmeten::MARKER) == Some("cross") {
+                if super::landmeten::is_cross(e) {
                     continue;
                 }
                 out.push([l.start.x, l.start.y, l.start.z]);
@@ -646,15 +646,17 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     Ok(format!("{count} hoogtelijnen van het terrein ({} driehoeken), {} tot {} m om de {} m — {written} elementen.", tin.triangles.len(), nap(lo, 2), nap(hi, 2), interval))
 }
 
-/// Both volume methods compare the same surfaces. Two imported deliveries
-/// can both be on B. In that case the selected one is the design. When a
-/// selection spans ground and design, keep the selected B faces as ground.
+/// A selection can narrow either side of B against N. When there is no
+/// design surface, two imported deliveries can both be on B. In that
+/// case only, compare the selected B faces against those left unselected.
 pub(super) fn volume_surfaces(doc: &CadDocument, use_selection: bool) -> Result<(Tin, Option<Tin>), String> {
     let picked = if use_selection { selected_faces(doc) } else { HashSet::new() };
     let (base, design): (Vec<_>, Vec<_>) = doc.model_space_entities()
         .filter(|e| picked.contains(&e.common().handle))
         .partition(|e| terrain_status(e) == Some('B'));
-    let (ground, selected) = if design.is_empty() {
+    let (ground, selected) = if design.is_empty() && !base.is_empty()
+        && !doc.model_space_entities().any(|e| terrain_status(e) == Some('N'))
+    {
         let ground = Tin::read(doc.model_space_entities().filter(|e| terrain_status(e) == Some('B') && !picked.contains(&e.common().handle)))?;
         (ground, base)
     } else {

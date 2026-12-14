@@ -23,7 +23,7 @@ const FIXED_SYSTEM: &str = "oi.height.v1.fixed.system";
 pub struct HeightReference {
     pub datum: String,
     pub system: String,
-    partial: bool,
+    pub(super) partial: bool,
 }
 
 impl HeightReference {
@@ -115,8 +115,14 @@ impl HeightReference {
                 s
             }
         }
-        name(&self.datum) == name(&other.datum)
-            && (self.system.is_empty() || other.system.is_empty() || name(&self.system) == name(&other.system))
+        // A datum establishes the zero. Different display names for its
+        // vertical CRS are common, e.g. with and without an EPSG suffix.
+        // A system-only declaration needs a matching system on both sides.
+        if !self.datum.is_empty() && !other.datum.is_empty() {
+            name(&self.datum) == name(&other.datum)
+        } else {
+            !self.system.is_empty() && name(&self.system) == name(&other.system)
+        }
     }
 }
 
@@ -149,15 +155,20 @@ impl HeightReferences {
     }
 
     fn resolve(&self) -> Result<HeightReference, String> {
-        let mut known = self.0.iter().filter(|r| r.known());
-        let Some(first) = known.next() else { return Ok(HeightReference::default()) };
+        let known = self.0.iter().filter(|r| r.known());
+        // Prefer an input declaring both names, so a datum-only and a
+        // system-only delivery can be reconciled by explicit evidence.
+        let Some(first) = known.clone().max_by_key(|r| (!r.datum.is_empty(), !r.system.is_empty())) else {
+            return Ok(HeightReference::default());
+        };
         let mut result = first.clone();
         for r in known {
-            if !result.agrees(r) {
-                return Err(format!("{} ({}, {})", tr("verschillende hoogtereferenties", "different height references"), result.label(), r.label()));
+            if !first.agrees(r) {
+                return Err(format!("{} ({}, {})", tr("verschillende hoogtereferenties", "different height references"), first.label(), r.label()));
             }
-            if result.system.is_empty() {
-                result.system.clone_from(&r.system);
+            // Only advertise a system name shared by the contributors.
+            if !r.system.is_empty() && !r.system.eq_ignore_ascii_case(&first.system) {
+                result.system.clear();
             }
         }
         result.partial = self.0.iter().any(|r| !r.known() || r.partial);

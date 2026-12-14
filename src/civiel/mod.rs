@@ -561,14 +561,31 @@ pub fn info() -> Result<String, String> {
             }
         }
     }
-    let surface = |c: char| -> Result<_, String> {
-        Ok(terrein::Tin::of_status(&doc, c)?.map(|t| {
-            let (lo, hi) = t.range();
-            json!({"driehoeken": t.triangles.len(), "punten": t.points.len(), "hoogte_min": lo / f, "hoogte_max": hi / f})
-        }))
+    // Inspection must remain available precisely when a calculation is
+    // refused. Do not combine extrema measured from different zeroes.
+    let mut conflicts = Vec::new();
+    let mut surface = |c: char| {
+        match terrein::Tin::of_status(&doc, c) {
+            Ok(Some(t)) => {
+                let (lo, hi) = t.range();
+                let mut summary = json!({"driehoeken": t.triangles.len(), "punten": t.points.len(), "hoogte_min": lo / f, "hoogte_max": hi / f});
+                if t.reference.known() && !t.reference.partial {
+                    summary["hoogtereferentie"] = json!(t.reference.label());
+                }
+                Some(summary)
+            }
+            Ok(None) => None,
+            Err(why) => {
+                conflicts.push(format!("{c} — {why}"));
+                Some(json!({"conflict": why}))
+            }
+        }
     };
-    let existing = surface('B')?;
-    let design = surface('N')?;
+    let existing = surface('B');
+    let design = surface('N');
+    if !conflicts.is_empty() {
+        api::note("hoogtereferentie_melding", conflicts.join(". "));
+    }
     let points = doc.model_space_entities().filter(|e| crate::object_data::DrawingPoint::is_survey(e)).count();
     api::note("projectlocatie", ctx.site.as_ref().map(|s| json!({"naam": s.label, "crs": s.crs, "x": s.origin_e, "y": s.origin_n, "breedte": s.width, "hoogte": s.height, "absoluut": s.absolute})).unwrap_or(serde_json::Value::Null));
     api::note("eenheid_per_m", f);

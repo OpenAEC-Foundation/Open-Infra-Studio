@@ -70,6 +70,12 @@ input has a reference. It keeps the known constraint on the resulting terrain
 for future calculations. Older drawings without declarations still work.
 The software converts linear units to metres. Heights keep their original datum.
 
+Use `CIV_INFO` to diagnose conflicting terrain. It names both references
+and still reports the other objects in the drawing. Different names for
+the vertical coordinate system can describe the same declared datum.
+When the datum is missing from one input, a shared vertical system name
+is needed to establish that they agree.
+
 The export uses only the selected data. LandXML can preserve a vertical
 reference even when there is no project location. A horizontal alignment
 alone contributes no height. Its design profile and corridor geometry count

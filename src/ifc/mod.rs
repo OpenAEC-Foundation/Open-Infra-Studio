@@ -1171,13 +1171,18 @@ impl<'a, W: Write> Exporter<'a, W> {
                 }
                 cl = annotation("USERDEFINED", cl.object_type.clone());
             }
-            // Count the heights carried by this selection. A design
-            // surface, sewer or corridor must not borrow a survey datum.
-            if crate::object_data::DrawingPoint::read(e).is_some_and(|p| p.survey && p.height_drawing(fr.f).is_some())
-                || (cl.role == Role::Terrain && cl.predefined == Some("TERRAIN") && matches!(geo, Geo::Mesh { .. }))
-                || (get(&data, "corridor").is_some() && matches!(geo, Geo::Curve { .. } | Geo::Mesh { .. }))
-                || (matches!(cl.ifc, "IfcPipeSegment" | "IfcDistributionChamberElement") && !sewer_props(&data).is_empty())
-            {
+            // Count all heights actually carried into the IFC. A plain 3D
+            // line, a building or a borehole cannot borrow a nearby datum.
+            // Symbols at drawing zero and label positions are decoration.
+            let elevations = match &geo {
+                Geo::Mesh { .. } => true,
+                Geo::Curve { .. } => get(&data, "corridor").is_some()
+                    || (geo.is_3d() && !crate::civiel::landmeten::is_cross(e)),
+                Geo::Point(_, Some(z)) => matches!(e, EntityType::Point(_)) || *z != 0.0,
+                Geo::Point(_, None) | Geo::Text { .. } => false,
+            };
+            // Plan geometry may carry invert and ground levels in properties.
+            if elevations || (matches!(cl.ifc, "IfcPipeSegment" | "IfcDistributionChamberElement") && !sewer_props(&data).is_empty()) {
                 heights.include(e);
             }
             let id = get(&data, "identificatie").or_else(|| get(&data, "lokaal_id")).map(str::to_string);

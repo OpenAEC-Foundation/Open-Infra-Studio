@@ -97,10 +97,11 @@ So a fill slope only raises what it runs over and a cut slope only lowers it: th
 
 ## Exact earthwork between two TINs (`CIV_VOLUME BASIS=TIN`, `CIV_VOLUME_TIN`)
 
-The grid and exact methods use the same selection. If two deliveries are
-both on existing-ground layers, select the one you want to use as the design.
-The other supplies the ground. When you select both existing and proposed
-faces, the selected existing faces supply the ground. Two different declared
+The grid and exact methods use the same selection. With an existing surface
+(B) and a design surface (N), select either to narrow that side of the
+comparison. If both deliveries are on existing-ground layers and there is
+no design surface, select the delivery to use as the design. The other
+supplies the ground. Two different declared
 height references stop the comparison. A partly declared comparison carries
 a warning. See [height references](civiel-uitwisseling.md#height-references).
 

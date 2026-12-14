@@ -221,7 +221,11 @@ pub fn write(points: &[SurveyPoint], format: Format) -> String {
     out
 }
 
-pub(super) const MARKER: &str = "oi.survey.v1.marker";
+const MARKER: &str = "oi.survey.v1.marker";
+
+pub(crate) fn is_cross(e: &EntityType) -> bool {
+    matches!(e, EntityType::Line(_)) && crate::object_data::value(e, MARKER) == Some("cross")
+}
 
 /// Survey points in the drawing on OG-HOOGTEPUNT: a point and a cross at
 /// the true height (S), number, height and code beside it (T).

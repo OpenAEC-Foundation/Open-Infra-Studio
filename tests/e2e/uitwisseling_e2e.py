@@ -80,8 +80,9 @@ def height_references(root):
     """Two deliveries of the same 100 m² triangle at different heights."""
     from infra_objects import drawing, fields
 
-    def surface(name, height, datum, east=None):
-        crs = f'<CoordinateSystem verticalDatum="{datum}"/>' if datum else ""
+    def surface(name, height, datum, east=None, system=""):
+        vertical = (f' verticalDatum="{datum}"' if datum else "") + (f' verticalCoordinateSystemName="{system}"' if system else "")
+        crs = f'<CoordinateSystem{vertical}/>' if vertical else ""
         path = root / (name + ".xml")
         path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
           <Units><Metric linearUnit="meter"/></Units>{crs}
@@ -125,6 +126,10 @@ def height_references(root):
             run("CIV_ELEVATION_ANALYSIS", "both", success=not datum)
             if datum:
                 assert "Pier" in result("both")["message"] and "Yard" in result("both")["message"]
+                run("CIV_INFO", "diagnose")
+                info = result("diagnose")
+                assert all(name in info["message"] for name in ("Yard", "Pier")), info
+                assert info["data"]["terrein_bestaand"]["conflict"] and info["data"]["meetpunten"] == 0
             for key, handles in (("first_only", meshes[:1]), ("all_surfaces", meshes)):
                 send("select", handles=handles)
                 out = root / (key + ".xml")
@@ -132,6 +137,27 @@ def height_references(root):
                 crs = ET.parse(out).find("{*}CoordinateSystem")
                 assert crs is not None and crs.get("verticalDatum") == ("Pier" if len(handles) == 1 else None)
                 assert bool(result(key)["data"].get("waarschuwing")) == (len(handles) > 1)
+
+    # A selection of the existing ground itself must still find the design.
+    with drawing(root) as (send, run):
+        run("GIS_SITE RD 155000 463000 100 100 Pier", "site")
+        run(f"CIV_LANDXML {pier} STATUS=B", "ground")
+        meshes = [e["handle"] for e in send("query")["entities"] if e["type"] == "Mesh"]
+        run(f"CIV_LANDXML {surface('design', 11, 'Pier')} STATUS=N", "proposal")
+        for key, command in (("gridB", "CIV_VOLUME"), ("exactB", "CIV_VOLUME_TIN KAART=nee")):
+            send("select", handles=meshes)
+            run(command, key)
+            data = result(key)["data"]
+            assert math.isclose(data["ophogen_m3"], 100) and data["afgraven_m3"] == 0, data
+        # A plain 3D line also carries elevations. It cannot inherit the
+        # reference of the terrain by appearing beside it in the exchange.
+        send("select", handles=[])
+        send("run", cmd="3DPOLY 1,1,7 1,2,8 3,3,7  ")
+        out = root / "line.ifc"
+        run(f"CIV_IFC BESTAND={out}", "line")
+        crs = next(line for line in out.read_text().splitlines() if "IFCPROJECTEDCRS(" in line)
+        assert "'Pier'" not in crs and result("line")["data"]["waarschuwing"], crs
+
     # A hand-drawn breakline contributes geometry, not a declaration.
     # The result must still remember the survey when compared with Yard.
     survey = root / "observations.xml"
@@ -237,7 +263,7 @@ def height_references(root):
 
     # A temporary manual ground level must not erase the supplied pipe
     # levels' reference or leave the next fully derived result uncertain.
-    nap = surface("nap", 10, "NAP", 12)
+    nap = surface("nap", 10, "NAP", 12, "NAP height")
     orox = root / "measured.orox.ttl"
     with drawing(root) as (send, run):
         run("GIS_SITE RD 25 3 100 100 Survey", "site")
