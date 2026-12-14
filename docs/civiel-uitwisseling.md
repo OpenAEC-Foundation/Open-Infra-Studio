@@ -74,7 +74,7 @@ coordinates, the project location and other deliveries untouched.
 2. Select the survey points, or the whole terrain including its boundary.
    The command ignores point symbols, labels and unrelated drawing elements.
    Select one delivery at a time when their declared references disagree.
-3. Choose **Civil → Points → Height reference**. Check the selection and
+3. Choose **Civiel → Points → Height reference**. Check the selection and
    current reference, enter the verified name and apply. For locked imports
    you can explicitly allow a temporary unlock for this edit.
 
