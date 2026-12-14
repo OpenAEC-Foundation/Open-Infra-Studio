@@ -7,8 +7,10 @@ configuration, installed plugins, network service or existing drawing is used.
 import csv
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -32,7 +34,7 @@ def drawing(root, path=None):
             assert allow_error or reply.get("ok"), reply
             return reply
 
-        def command(line, name, success=True):
+        def command(line, name, success=True, part="infra"):
             result = root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")
             result.unlink(missing_ok=True)
             # In --serve the host handles plugin worker requests during
@@ -48,7 +50,8 @@ def drawing(root, path=None):
                 current = "GIS_INFRA_CATALOG QUERY=persleiding"
             reply = json.loads(result.read_text(encoding="utf-8"))
             assert reply["ok"] == success, reply
-            return (reply.get("data") or {}).get("infra")
+            data = reply.get("data") or {}
+            return data.get(part) if part else data
 
         try:
             banner = json.loads(process.stdout.readline())
@@ -354,11 +357,112 @@ def separate_networks(root):
         assert "infra_instance=hoofd" in fields(send, main, "OPENINFRA")
 
 
+PIPE = "GIS_INFRA_PLACE ITEM=persleiding-pe75 LENGTH=10 SLOPE=0 CONFIRM=true"
+
+
+def export_ifc(command, path, name):
+    """Export the drawing as IFC: the file's text and the command's result."""
+    data = command(f"GIS_IFC BESTAND={path}", name, part=None)
+    return path.read_text(encoding="utf-8"), data
+
+
+def globalids(ifc):
+    """The GlobalId of every rooted instance, by class, in file order."""
+    ids = {}
+    for line in ifc.splitlines():
+        match = re.match(r"#\d+=(IFC\w+)\('([0-9A-Za-z_$]{22})'", line)
+        if match:
+            ids.setdefault(match[1], []).append(match[2])
+    return ids
+
+
+def element_ids(ifc):
+    """The GlobalId of each exported product by its first DWG handle."""
+    out = {}
+    for line in ifc.splitlines():
+        match = re.match(r"#\d+=IFC\w+\('([0-9A-Za-z_$]{22})'.*?'DWG ([0-9A-F]+)", line)
+        if match:
+            out[match[2]] = match[1]
+    return out
+
+
+def new_handles(send, before):
+    return [e["handle"] for e in send("query")["entities"] if e["handle"] not in before]
+
+
+def renamed_drawing_keeps_its_ids(root):
+    # Save under another name, reopen: every GlobalId stays, the project
+    # and the site included.
+    original, revision = root / "original.dwg", root / "revisie.dwg"
+    with drawing(root) as (send, command):
+        command(PIPE + " INSTANCE=main AT=0,0,9", "place")
+        send("save", path=str(original))
+        before, _ = export_ifc(command, root / "before.ifc", "before")
+        send("save", path=str(revision))
+    with drawing(root, revision) as (send, command):
+        after, _ = export_ifc(command, root / "after.ifc", "after")
+    assert globalids(before) == globalids(after), (globalids(before), globalids(after))
+    assert {"IFCPROJECT", "IFCSITE", "IFCPIPESEGMENT"} <= set(globalids(after))
+
+
+def same_name_other_drawing(root):
+    # Two drawings with the same file name and the same handles hold
+    # different pipes: they share no GlobalId.
+    exports = []
+    for folder in ("a", "b"):
+        (root / folder).mkdir()
+        path = root / folder / "leiding.dwg"
+        with drawing(root) as (send, command):
+            handles = command(PIPE + " INSTANCE=main AT=0,0,9", "place")["handles"]
+            send("save", path=str(path))
+            exports.append((handles, export_ifc(command, root / folder / "leiding.ifc", "export_" + folder)[0]))
+    (first, a), (second, b) = exports
+    assert first == second, exports
+    shared = {g for ids in globalids(a).values() for g in ids} & {g for ids in globalids(b).values() for g in ids}
+    assert not shared, shared
+
+
+def copied_pipe(root):
+    # The original keeps its GlobalId, the copy gets its own; both stay
+    # the same over a second export and after saving and reopening.
+    path = root / "kopie.dwg"
+    with drawing(root) as (send, command):
+        handles = command(PIPE + " INSTANCE=main AT=0,0,9", "place")["handles"]
+        main = handles[0]
+        first = element_ids(export_ifc(command, root / "first.ifc", "first")[0])
+        send("select", handles=handles)
+        assert send("run", cmd="COPY 0,0 30,30 ")["status"] == "completed"
+        copy = next(h for h in new_handles(send, handles) if "infra_primary=1" in fields(send, h, "OPENINFRA"))
+        second = element_ids(export_ifc(command, root / "second.ifc", "second")[0])
+        third = element_ids(export_ifc(command, root / "third.ifc", "third")[0])
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        fourth = element_ids(export_ifc(command, root / "fourth.ifc", "fourth")[0])
+    assert second[main] == first[main] and second[copy] != first[main], (first, second)
+    assert second == third == fourth, (second, third, fourth)
+
+
+IDENTITY = (renamed_drawing_keeps_its_ids, same_name_other_drawing, copied_pipe)
+LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
+
+
 if __name__ == "__main__":
-    for destination, expected in [("RESEAUX", "N"), ("V-XX-RI-PERSLEIDING-G", "V")]:
+    # `infra_objects.py [scenario …]` runs only the named scenarios.
+    wanted = set(sys.argv[1:])
+    if not wanted or "check" in wanted:
+        for destination, expected in [("RESEAUX", "N"), ("V-XX-RI-PERSLEIDING-G", "V")]:
+            with tempfile.TemporaryDirectory() as work:
+                check(Path(work), destination, expected)
+    failed = []
+    for scenario in LIBRARY + IDENTITY:
+        if wanted and scenario.__name__ not in wanted:
+            continue
         with tempfile.TemporaryDirectory() as work:
-            check(Path(work), destination, expected)
-    for scenario in (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks):
-        with tempfile.TemporaryDirectory() as work:
-            scenario(Path(work))
+            try:
+                scenario(Path(work))
+            except AssertionError as error:
+                failed.append(scenario.__name__)
+                print(scenario.__name__, "FAILED:", str(error)[:600])
+                continue
             print(scenario.__name__, "passed")
+    sys.exit(1 if failed else 0)

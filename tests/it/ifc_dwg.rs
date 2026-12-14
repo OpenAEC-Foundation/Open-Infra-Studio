@@ -33,7 +33,7 @@ fn export_a_real_drawing() {
     let out = dir.join(format!("{}.ifc", dwg.file_stem().unwrap().to_string_lossy()));
     let name = dwg.file_name().unwrap().to_string_lossy().into_owned();
     let t = Instant::now();
-    let src = ifc::Source { doc: &doc, f, site: site.as_ref(), name };
+    let src = ifc::Source { doc: &doc, f, site: site.as_ref(), name, drawing: open_infra::identity::drawing_of(&doc).unwrap_or_default() };
     let r = ifc::write(&src, &ifc::Options::default(), &out).expect("export");
     println!("{} in {:.1} s, {:.1} MB", r.summary(), t.elapsed().as_secs_f64(), std::fs::metadata(&out).unwrap().len() as f64 / 1e6);
     assert!(r.objects() > 0);

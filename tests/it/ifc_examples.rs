@@ -46,6 +46,7 @@ fn write(doc: &CadDocument, name: &str, f: f64, site: Option<&Site>, options: &i
         f,
         site,
         name: format!("{name}.dwg"),
+        drawing: Default::default(),
     };
     let report = ifc::write(&source, options, &out.join(format!("{name}.ifc"))).unwrap();
     println!(

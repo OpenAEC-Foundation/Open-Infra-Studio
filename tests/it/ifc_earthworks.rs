@@ -113,6 +113,7 @@ fn check_earthworks(name: &str, centre: f64, level: f64, expected: &[f64]) {
                 f,
                 site: Some(&site),
                 name: format!("{file}.dwg"),
+                drawing: Default::default(),
             };
             let report = ifc::write(
                 &source,
@@ -147,7 +148,7 @@ fn check_earthworks(name: &str, centre: f64, level: f64, expected: &[f64]) {
                     "B-XX-OG-TRIANGULATIE-G",
                     &[("terrein", "Second survey"), ("oi.height.v1.datum", "Pier")],
                 );
-                let src = ifc::Source { doc: &doc, f, site: Some(&site), name: file.clone() };
+                let src = ifc::Source { doc: &doc, f, site: Some(&site), name: file.clone(), drawing: Default::default() };
                 let mut report = ifc::Report::default();
                 let bytes = ifc::export(&src, &ifc::Options::default(), Vec::new(), &mut report).unwrap();
                 assert!(report.skipped.keys().any(|s| s.contains("Proefvak")));
@@ -183,7 +184,7 @@ fn earthworks_split_crossing_surfaces() {
         add(&mut doc, mesh(&face.map(|i| ground[i]), &[[0, 1, 2]]),
             "B-XX-OG-TRIANGULATIE-G", &[("terrein", name)]);
     }
-    let src = ifc::Source { doc: &doc, f: 1., site: None, name: "Adjacent".into() };
+    let src = ifc::Source { doc: &doc, f: 1., site: None, name: "Adjacent".into(), drawing: Default::default() };
     let mut report = ifc::Report::default();
     let bytes = ifc::export(&src, &ifc::Options::default(), Vec::new(), &mut report).unwrap();
     let output = String::from_utf8(bytes).unwrap();
@@ -205,7 +206,7 @@ fn a_gwsw_shaft_keeps_its_own_ground_level_when_exported_with_local_terrain() {
         &[("maaiveldhoogte", "2.5"), ("hoogte_put", "1500")],
     );
     let export = |doc: &CadDocument| {
-        let source = ifc::Source { doc, f: 1., site: Some(&site), name: "Pier.dwg".into() };
+        let source = ifc::Source { doc, f: 1., site: Some(&site), name: "Pier.dwg".into(), drawing: Default::default() };
         let mut report = ifc::Report::default();
         let bytes = ifc::export(&source, &ifc::Options::default(), Vec::new(), &mut report).unwrap();
         let output = String::from_utf8(bytes).unwrap();
