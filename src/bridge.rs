@@ -2286,6 +2286,33 @@ pub(crate) fn import_layer(name: &str, old: &str) -> String {
 /// #143 (`…-DICHT ASFALT`) that draws on it (#143).
 const VALUE_LAYERS_RECORD: &str = "WAARDELAGEN";
 
+/// A short suffix is only a suggested display name. Look up the recorded
+/// owner before sharing a layer, and reserve it only inside the import's
+/// write lock. No endpoint or query string is written into the drawing.
+pub(crate) fn combination_layer(suggestion: &str, owner: &str, reserve: bool) -> Result<String, String> {
+    const RECORD: &str = "WMS_SELECTIONS_V1";
+    let mut owners: BTreeMap<String, String> = match json_record_read(RECORD) {
+        Some(data) => serde_json::from_str(&data).map_err(|e| e.to_string())?,
+        None => BTreeMap::new(),
+    };
+    if let Some((name, _)) = owners.iter().find(|(name, key)| name.starts_with("GIS-WMS-") && *key == owner) {
+        return Ok(name.clone());
+    }
+    let mut name = suggestion.to_owned();
+    // Bound attempts even if the host cannot answer a layer lookup.
+    for i in 1..=owners.len() + 32 {
+        if !owners.contains_key(&name) && (!reserve || !layer_exists(&name)) {
+            if reserve {
+                owners.insert(name.clone(), owner.into());
+                json_record_write(RECORD, &serde_json::to_string(&owners).map_err(|e| e.to_string())?)?;
+            }
+            return Ok(name);
+        }
+        name = coded(suggestion, &format!("{owner}/{i}"), 60);
+    }
+    Err(crate::lang::tr("Geen vrije laagnaam voor de kaart.", "No free layer name for the map.").into())
+}
+
 /// The layer without spaces of each value whose name two values can share:
 /// `(name, old, spaced)` per value, its layer without spaces, its layer from
 /// before #143 and whether the value has a space. Answers by `old`.

@@ -60,7 +60,7 @@ impl WmsCaps {
             if layer.crs.is_empty() {
                 layer.crs.clone_from(&next.crs);
             } else if !next.crs.is_empty() {
-                layer.crs.retain(|c| next.crs.contains(c));
+                layer.crs.retain(|c| next.crs.iter().any(|id| id.eq_ignore_ascii_case(c)));
                 if layer.crs.is_empty() {
                     return Err(crate::lang::tr_format!(
                         "De WMS-lagen '{names}' hebben geen gemeenschappelijk coördinatenstelsel.",
@@ -111,9 +111,13 @@ pub struct WfsCaps {
 }
 
 impl WfsCaps {
-    /// CLI commands historically accept case-insensitive layer arguments
-    /// and saved defaults, provided there is a single possible match.
-    pub fn resolve_type(&self, choice: Option<&str>, preset: &str) -> Result<&WfsType, String> {
+    /// Only typed arguments and legacy defaults may abbreviate the
+    /// capitalization, and only when there is one possible match.
+    pub fn resolve_type(&self, choice: Option<&str>, server: &super::servers::MapServer) -> Result<&WfsType, String> {
+        let preset = &server.default_layer;
+        if choice.is_none_or(|s| s.trim().is_empty()) && (server.builtin || server.exact_layer) {
+            return self.selected_type(None, preset);
+        }
         let name = requested(choice, preset);
         self.selected_type(choice, preset).or_else(|error| {
             let mut matches = self.types.iter().filter(|t| t.name.eq_ignore_ascii_case(name));
@@ -244,7 +248,7 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
         let scale = [denominator("MinScaleDenominator").unwrap_or(parent_scale[0]), denominator("MaxScaleDenominator").unwrap_or(parent_scale[1])];
         for c in children(n, "CRS").chain(children(n, "SRS")) {
             for t in c.text().unwrap_or("").split_whitespace() {
-                if !crs.iter().any(|code| code == t) {
+                if !crs.iter().any(|code| code.eq_ignore_ascii_case(t)) {
                     crs.push(t.to_owned());
                 }
             }

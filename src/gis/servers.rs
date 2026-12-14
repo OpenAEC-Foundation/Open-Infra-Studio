@@ -42,6 +42,10 @@ pub struct MapServer {
     /// Layer / feature type preselected in the workbench.
     #[serde(default)]
     pub default_layer: String,
+    /// A WFS type saved from Services is an exact provider identifier.
+    /// Older user files can contain hand-typed, case-insensitive defaults.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exact_layer: bool,
     /// XYZ only: highest zoom level the server provides.
     #[serde(default)]
     pub max_zoom: Option<u32>,
@@ -63,6 +67,7 @@ fn preset(id: &str, kind: ServerKind, region: &str, name: &str, url: &str, layer
         default_layer: layer.into(),
         max_zoom: if kind == ServerKind::Xyz { Some(19) } else { None },
         min_zoom: None,
+        exact_layer: false,
         builtin: true,
     }
 }
@@ -126,6 +131,7 @@ pub fn presets() -> Vec<MapServer> {
         default_layer: w.default_layer.clone(),
         max_zoom: if w.kind == Xyz { Some(19) } else { None },
         min_zoom: None,
+        exact_layer: false,
         builtin: true,
     }));
     v

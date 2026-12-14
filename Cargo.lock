@@ -2827,6 +2827,7 @@ dependencies = [
  "proj4rs",
  "quick-xml 0.41.0",
  "rfd",
+ "ring",
  "roxmltree 0.21.1",
  "rusqlite",
  "rustix 1.1.5",

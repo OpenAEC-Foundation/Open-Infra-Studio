@@ -265,9 +265,8 @@ struct WmsGrid {
 }
 
 impl WmsGrid {
-    fn new(site: &Site, layer: &WmsLayer) -> Result<Self, String> {
+    fn new(site: &Site, crs: String) -> Result<Self, String> {
         let (bbox, span) = wms_extent(site)?;
-        let crs = request_crs(layer, &site.crs);
         let (source_bbox, displacement) = wms_source(site, bbox, &crs)?;
         Ok(Self { bbox, span, crs, source_bbox, displacement })
     }
@@ -318,7 +317,7 @@ impl WmsGrid {
 /// an Err when the layer's CRS is not loaded yet.
 pub fn wms_size(site: &Site, layer: &WmsLayer, resolution: f64) -> Result<WmsSize, String> {
     valid_resolution(resolution)?;
-    Ok(WmsGrid::new(site, layer)?.at(resolution))
+    Ok(WmsGrid::new(site, request_crs(layer, &site.crs))?.at(resolution))
 }
 
 /// The coarser choice for a manual WMS import over [`MAX_TOTAL_PX`]: the
@@ -326,7 +325,7 @@ pub fn wms_size(site: &Site, layer: &WmsLayer, resolution: f64) -> Result<WmsSiz
 /// at which both the image and its source fit. Offline, as [`wms_size`].
 pub fn wms_fit(site: &Site, layer: &WmsLayer, resolution: f64) -> Result<f64, String> {
     valid_resolution(resolution)?;
-    WmsGrid::new(site, layer)?.fit(resolution)
+    WmsGrid::new(site, request_crs(layer, &site.crs))?.fit(resolution)
 }
 
 fn valid_resolution(resolution: f64) -> Result<(), String> {
@@ -549,7 +548,7 @@ fn import_wms_mosaic(
     valid_resolution(opt.resolution)?;
     let (identifier, transform) = wms_crs(&layer.crs, &site.crs);
     super::crs::ensure(&transform)?;
-    let grid = WmsGrid::new(site, layer)?;
+    let grid = WmsGrid::new(site, transform)?;
     let (bbox, span, source_bbox, direct) = (grid.bbox, grid.span, grid.source_bbox, grid.direct());
     let crs = grid.crs.clone();
     let budget = pixel_budget(automatic, opt.confirmed_large);
@@ -741,8 +740,9 @@ pub fn map_resolution(span: [f64; 2], finest: f64) -> f64 {
 /// would stay empty).
 pub fn wms_map_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLayer) -> Result<f64, String> {
     wms_extent(site)?;
-    super::crs::ensure(&request_crs(layer, &site.crs))?;
-    let grid = WmsGrid::new(site, layer)?;
+    let crs = request_crs(layer, &site.crs);
+    super::crs::ensure(&crs)?;
+    let grid = WmsGrid::new(site, crs)?;
     let fits = |res: f64| grid.at(res).pixels() as f64 <= MAP_BUDGET_PX;
     // Scale denominators count metres: a request in feet or degrees is
     // converted (WMS 1.3 counts a degree as 1/360 of the equator).

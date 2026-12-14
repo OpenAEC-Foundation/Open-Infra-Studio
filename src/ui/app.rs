@@ -143,13 +143,15 @@ struct LocationPage {
 struct WmsMenu {
     caps: WmsCaps,
     preset: Result<WmsLayer, String>,
+    combination_name: Option<String>,
 }
 
 impl WmsMenu {
     fn fetch(url: &str, preset: &str) -> Result<Self, String> {
         let caps = caps::fetch_wms(url)?;
         let preset = caps.resolve_layer(None, preset);
-        Ok(Self { caps, preset })
+        let combination_name = preset.as_ref().ok().filter(|l| l.name.contains(',')).map(|l| import::wms_combination_preview(url, l));
+        Ok(Self { caps, preset, combination_name })
     }
 
     fn layers(&self) -> impl Iterator<Item = &WmsLayer> {
@@ -2456,7 +2458,8 @@ impl App {
                     ui.label(tr("Laag in tekening", "Layer in drawing"));
                     let name = match (&self.raster.server, &self.raster.layer) {
                         (Some(s), _) if s.kind == ServerKind::Xyz => crate::emit::layer_name("GIS", &s.name),
-                        (Some(s), Some(l)) => import::wms_layer_name(s, l),
+                        (Some(_), Some(l)) if l.name.contains(',') => self.raster.menu.as_ref().and_then(|m| m.combination_name.clone()).unwrap_or_default(),
+                        (Some(_), Some(l)) => crate::emit::layer_name("GIS-WMS", &l.title),
                         _ => "—".into(),
                     };
                     ui.label(RichText::new(name).monospace());
@@ -3993,6 +3996,7 @@ impl App {
                         url: if kind == ServerKind::Xyz { self.srv.url.trim().to_string() } else { crate::gis::http::clean_service_url(&self.srv.url) },
                         attribution: String::new(),
                         default_layer: String::new(),
+                        exact_layer: false,
                         max_zoom: (kind == ServerKind::Xyz).then_some(19),
                         min_zoom: None,
                         builtin: false,
@@ -4578,6 +4582,7 @@ mod server_combo_tests {
             default_layer: String::new(),
             max_zoom: None,
             min_zoom: None,
+            exact_layer: false,
             builtin: true,
         }
     }

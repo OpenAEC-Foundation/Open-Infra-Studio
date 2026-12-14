@@ -294,6 +294,7 @@ impl Service {
             url: self.url.clone(),
             attribution: self.attribution.clone(),
             default_layer: self.default_layer.clone(),
+            exact_layer: self.kind == ServerKind::Wfs && !self.default_layer.is_empty(),
             max_zoom: (self.kind == ServerKind::Xyz).then_some(19),
             min_zoom: None,
             builtin: self.source != Source::User,

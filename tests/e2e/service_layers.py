@@ -28,7 +28,7 @@ CAPS = b"""<WMS_Capabilities version="1.3.0">
   <Layer><Name>stadt:Gr&#252;n 1</Name><Title>Green space</Title><CRS>EPSG:25832</CRS></Layer>
   <Layer><Name>overview</Name><Title>Parcels + Buildings</Title><CRS>EPSG:25832</CRS></Layer>
   <Layer><Name>east</Name><CRS>EPSG:32632 EPSG:4326</CRS></Layer>
-  <Layer><Name>west</Name><CRS>EPSG:32632 CRS:84</CRS></Layer>
+  <Layer><Name>west</Name><CRS>epsg:32632 CRS:84</CRS></Layer>
   <Layer><Name>lonlat</Name><CRS>CRS:84</CRS></Layer>
   <Layer><Name>latlon</Name><CRS>EPSG:4326</CRS></Layer>
   <Layer><Name>mercator</Name><CRS>EPSG:900913</CRS></Layer>
@@ -89,12 +89,13 @@ def check(root, server):
     stale = dict(local, id="stale", default_layer="land,missing")
     vector = dict(local, id="buildings", kind="wfs", default_layer="old:building")
     saved = dict(vector, id="saved", default_layer="TEST:BUILDING")
+    exact = dict(vector, id="chosen", default_layer="test:Building", exact_layer=True)
     city = dict(local, id="city", url=local["url"].replace("/maps", "/city"))
     # Older versions gave two choices from the same service the same ID.
     # A third preset already owns the first available-looking suffix.
     second = dict(local, default_layer="land")
     reserved = dict(local, id="fixture-nrw-2", default_layer="other")
-    profile = json.dumps([local, second, reserved, bare, stale, vector, saved, city])
+    profile = json.dumps([local, second, reserved, bare, stale, vector, saved, exact, city])
     (config / "servers.json").write_text(profile, encoding="utf-8")
     path = root / "site.dwg"
     with drawing(root) as (send, run):
@@ -133,6 +134,10 @@ def check(root, server):
         before = send("query")["entities"]
         run("GIS_SERVICE_LOAD DIENST=buildings", "retired", success=False)
         run("GIS_Q_SERVER buildings LAAG=test:removed", "missing", success=False)
+        # A saved choice vanished, but a different type remains whose
+        # name differs only in case. A scripted load must not substitute it.
+        run("GIS_Q_SERVER chosen", "quick_case", success=False)
+        run("GIS_SERVICE_LOAD DIENST=chosen", "service_case", success=False)
         assert not server.types and send("query")["entities"] == before
         run("GIS_Q_SERVER buildings LAYER=test:building", "building")
         run("GIS_Q_SERVER saved", "saved")
@@ -154,7 +159,7 @@ def check(root, server):
             x0, y0, x1, y1 = map(float, request["BBOX"][0].split(","))
             assert x0 < x < x1 and y0 < y < y1, request
         assert not send("save", path=str(path)).get("dropped_on_save")
-    with drawing(root, path) as (send, _):
+    with drawing(root, path) as (send, run):
         layers = [e["layer"] for e in send("query")["entities"]]
         assert layers.count("GIS-BUILDING") == 2, layers
         assert len(layers) == 16 and len(set(layers)) == 10, layers
@@ -163,6 +168,11 @@ def check(root, server):
         same_title = [l for l in layers if "PARCELS" in l and "BUILDINGS" in l]
         assert same_title.count("GIS-WMS-PARCELS_+_BUILDINGS") == 1, layers
         assert len(same_title) == 4 and len(set(same_title)) == 3, layers
+        # A saved DWG must recognise its own combination the next time.
+        original = next(l for l in same_title if same_title.count(l) == 2)
+        run("GIS_Q_SERVER fixture-nrw RES=1", "reload")
+        repeated = [e["layer"] for e in send("query")["entities"]]
+        assert repeated.count(original) == 3 and set(repeated) == set(layers), repeated
     assert (config / "servers.json").read_text(encoding="utf-8") == profile
     print("WMS combinations, individual choices and WFS feature types survived reopening.")
 
