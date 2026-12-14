@@ -14,6 +14,7 @@ use super::{record, Ctx, Out};
 use ocs_plugin_api::host::codec::Handle;
 use crate::gis::crs::XY;
 use crate::nlcs::Element;
+use super::puntenwolk::trf;
 
 #[derive(Debug, Default)]
 pub struct LandXml {
@@ -26,6 +27,10 @@ pub struct LandXml {
     pub alignments: Vec<XmlAlignment>,
     /// Objects that could not be read; unrelated objects remain available.
     pub warnings: Vec<String>,
+    /// The survey date the file states (`LandXML date`), as `YYYY-MM-DD`.
+    pub date: Option<String>,
+    /// The surfaces the file itself calls a design (`state="proposed"`).
+    pub proposed: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -97,7 +102,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     if local(&root) != "LandXML" {
         return Err("geen LandXML-bestand".into());
     }
-    let mut out = LandXml { unit: 1.0, ..Default::default() };
+    let mut out = LandXml { unit: 1.0, date: root.attribute("date").and_then(super::levering::survey_date), ..Default::default() };
     if let Some(units) = child(root, "Units") {
         if let Some(u) = units.children().find(|c| c.is_element()) {
             out.unit = unit_of(u.attribute("linearUnit").unwrap_or("meter"));
@@ -162,7 +167,11 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
             }
         }
         if !faces.is_empty() {
-            out.surfaces.push((surf.attribute("name").unwrap_or("Oppervlak").to_string(), faces));
+            let name = surf.attribute("name").unwrap_or("Oppervlak").to_string();
+            if surf.attribute("state").is_some_and(|s| s.eq_ignore_ascii_case("proposed")) {
+                out.proposed.push(name.clone());
+            }
+            out.surfaces.push((name, faces));
         }
         Ok(())
         })();
@@ -269,20 +278,69 @@ fn seg_to_drawing(ctx: &Ctx, s: &Seg) -> Seg {
     }
 }
 
-/// `CIV_LANDXML <file> [VERVANGT=<terrain>]`: points, surfaces and
-/// alignments in one undo step. With `replaces` the file's surface is the
-/// revision of that terrain, in the same step.
-pub fn import(path: &std::path::Path, opt: &super::CivielOptions, replaces: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+/// The surfaces of a file in drawing coordinates, with whether each is
+/// read as a design: named in `design`, or `state="proposed"` in the file.
+fn surfaces_of(ctx: &Ctx, x: &LandXml, design: &[String]) -> Vec<(String, Tin, bool)> {
+    let f = ctx.f;
+    x.surfaces
+        .iter()
+        .filter_map(|(name, faces)| {
+            let d: Vec<[P3; 3]> = faces.iter().map(|t| t.map(|p| {
+                let q = ctx.to_drawing([p[0], p[1]]);
+                [q[0], q[1], p[2] * f]
+            })).collect();
+            let is_design = design.iter().any(|n| n.eq_ignore_ascii_case(name)) || x.proposed.contains(name);
+            Tin::from_faces(&d).map(|t| (name.clone(), t, is_design))
+        })
+        .collect()
+}
+
+/// `CIV_LANDXML <file> [VERVANGT=|BOVEN=|ONDER=<terrain>] [ONTWERP=<surfaces>]`:
+/// points, surfaces and alignments in one undo step. `choice` places the
+/// file's existing ground in the drawing's (and with VERVANGT= marks it as
+/// the revision of that terrain, in the same step); `design` names the
+/// surfaces read as a design (status N).
+pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super::levering::Choice, design: &[String], progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     progress("LandXML lezen…".into());
     let x = parse(&text)?;
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    // Checked before anything is drawn.
-    if replaces.is_some() && x.surfaces.is_empty() {
-        return Err(crate::lang::tr("VERVANGT: dit bestand heeft geen oppervlak", "VERVANGT: this file has no surface").into());
+    if let Some(n) = design.iter().find(|n| !x.surfaces.iter().any(|(s, _)| s.eq_ignore_ascii_case(n))) {
+        return Err(trf!(
+            "ONTWERP: geen oppervlak '{}' in dit bestand (wel: {})",
+            "ONTWERP: no surface '{}' in this file (there are: {})",
+            n,
+            x.surfaces.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>().join(", ")
+        ));
     }
-    let replacement = super::levering::Replacement::before_import(replaces, ctx.opt.nlcs.status)?;
+    // A design surface goes on the N layers, whatever the import's status.
+    let existing_status = ctx.opt.nlcs.status;
+    let design_ctx = if existing_status == crate::nlcs::Status::B {
+        let mut o = opt.clone();
+        o.nlcs.status = crate::nlcs::Status::N;
+        Some(Ctx::new(&o)?)
+    } else {
+        None
+    };
+    let surfaces_new = surfaces_of(&ctx, &x, design);
+    let ground: Vec<&Tin> = surfaces_new.iter().filter(|(_, _, d)| !d || design_ctx.is_none()).map(|(_, t, _)| t).collect();
+    // Checked before anything is drawn.
+    let placement = super::levering::Placement::plan(choice, existing_status, super::levering::Origin::Survey, x.date.clone(), &ground)?;
+    // Existing ground of one file that overlaps itself: say so, and how
+    // to read one of them as a design.
+    let own: Vec<(&str, &str)> = {
+        let b: Vec<&(String, Tin, bool)> = surfaces_new.iter().filter(|(_, _, d)| !d || design_ctx.is_none()).collect();
+        let mut pairs = Vec::new();
+        for (i, a) in b.iter().enumerate() {
+            for c in &b[i + 1..] {
+                if super::terrein::surfaces_overlap(&a.1, &c.1) {
+                    pairs.push((a.0.as_str(), c.0.as_str()));
+                }
+            }
+        }
+        if existing_status == crate::nlcs::Status::B { pairs } else { Vec::new() }
+    };
     let mut out = Out::default();
     let mut parts = Vec::new();
     let mut n_points = 0;
@@ -291,16 +349,24 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, replaces: Opti
         parts.push(format!("{} punten", x.points.len()));
     }
     let mut surfaces: Vec<(String, usize)> = Vec::new();
-    for (name, faces) in &x.surfaces {
-        let f = ctx.f;
-        let dfaces: Vec<[P3; 3]> = faces.iter().map(|t| t.map(|p| {
-            let q = ctx.to_drawing([p[0], p[1]]);
-            [q[0], q[1], p[2] * f]
-        })).collect();
-        let Some(tin) = Tin::from_faces(&dfaces) else { continue };
-        let (spec, meshes) = super::terrein::draw_referenced(&ctx, &tin, name, &file, 0.0, &x.vertical, &mut out)?;
-        surfaces.push((spec.name.chars().next().unwrap_or('B').to_string(), meshes));
-        parts.push(format!("oppervlak {name} ({} driehoeken)", tin.triangles.len()));
+    let mut ground_meshes = 0;
+    let mut i = 0;
+    for (name, tin, is_design) in &surfaces_new {
+        let (c, place) = match (&design_ctx, is_design) {
+            (Some(n), true) => (n, Vec::new()),
+            _ => {
+                i += 1;
+                (&ctx, placement.stamp(i - 1))
+            }
+        };
+        let (spec, meshes) = super::terrein::draw_referenced(c, tin, name, &file, 0.0, &x.vertical, &place, &mut out)?;
+        let status = spec.name.chars().next().unwrap_or('B').to_string();
+        if status == "B" {
+            ground_meshes += meshes;
+        }
+        surfaces.push((status, meshes));
+        let what = if *is_design && design_ctx.is_some() { trf!("ontwerp", "design") } else { String::new() };
+        parts.push(format!("oppervlak {name}{} ({} driehoeken)", if what.is_empty() { String::new() } else { format!(" ({what})") }, tin.triangles.len()));
     }
     let axis = ctx.layer("AM", "AS", Element::G)?;
     for a in &x.alignments {
@@ -328,20 +394,29 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, replaces: Opti
     // follows it (#143).
     let label = format!("LandXML {file}");
     let mut replaced = None;
+    let mut new_ground = Vec::new();
     let handles = crate::bridge::with_import_undo(&label, || {
         let handles = out.write_import(&label, "LandXML")?;
         // Into the drawing's object index: points first, then the surfaces'
         // meshes (each surface's outline follows on its own layer), axes last.
         super::landmeten::index_points(&handles, n_points);
-        if let Some((status, _)) = surfaces.first() {
-            // Point labels vary in number: find the meshes among the new entities.
+        if !surfaces.is_empty() {
+            // Point labels vary in number: find the meshes among the new
+            // entities, in the order of the surfaces, each on its status.
             let mesh_total: usize = surfaces.iter().map(|s| s.1).sum();
             let found = crate::bridge::entities(&handles).unwrap_or_default();
             let meshes: Vec<Handle> = handles.iter().zip(found).filter(|(_, e)| matches!(e, Some(ocs_plugin_api::host::codec::EntityType::Mesh(_)))).map(|(h, _)| *h).take(mesh_total).collect();
-            crate::bridge::index_add("tin", status, &meshes, false);
-            if let Some(r) = &replacement {
-                replaced = Some(r.apply(&label, &meshes)?);
+            let mut rest = meshes.as_slice();
+            for (status, n) in &surfaces {
+                let (mine, after) = rest.split_at((*n).min(rest.len()));
+                crate::bridge::index_add("tin", status, mine, false);
+                if status == "B" {
+                    new_ground.extend_from_slice(mine);
+                }
+                rest = after;
             }
+            debug_assert!(new_ground.len() <= ground_meshes);
+            replaced = placement.apply(&label, &new_ground)?;
         }
         // The axes were put last, on their own layer: their handles end the list.
         for (a, h) in x.alignments.iter().zip(&handles[handles.len().saturating_sub(x.alignments.len())..]) {
@@ -355,38 +430,51 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, replaces: Opti
     let axes = &handles[handles.len().saturating_sub(x.alignments.len())..];
     super::api::note("assen", x.alignments.iter().zip(axes).map(|(a, h)| serde_json::json!({"naam": a.name, "handle": super::api::handle_text(*h), "beginstation": a.start})).collect::<Vec<_>>());
     let hint = if x.alignments.is_empty() { "" } else { " Selecteer een as en klik op As voor de stationering." };
-    // A survey over another one that it does not replace: say so, and how.
-    let after = super::levering::after_import(replaced, &handles);
+    // Where the new ground lies in the existing ground, and what it replaced.
+    let mut after = placement.report(replaced, &new_ground);
+    if !own.is_empty() {
+        super::api::note("eigen_overlap", own.iter().map(|(a, b)| vec![a.to_string(), b.to_string()]).collect::<Vec<_>>());
+        after.push_str(&trf!(
+            " In dit bestand overlappen {}; het laatste ligt boven. Is een ervan het ontwerp, lees het dan in met ONTWERP=<naam>.",
+            " In this file {} overlap; the later one lies on top. Is one of them the design, read it with ONTWERP=<name>.",
+            own.iter().map(|(a, b)| format!("{a} {} {b}", trf!("en", "and"))).collect::<Vec<_>>().join(", ")
+        ));
+    }
     Ok(format!("{file}: {} — {n} elementen.{hint}{after}", parts.join(", ")))
 }
 
-/// For the import dialog: the surveys in the drawing that the file's
-/// surfaces overlap, as (handle, how the designer knows it, whether name
-/// and extent match). Empty when the file is not existing ground or
-/// overlaps nothing.
-pub fn revision_candidates(path: &std::path::Path, opt: &super::CivielOptions) -> Vec<(String, String, bool)> {
+/// One current delivery of the existing ground that a file overlaps, for
+/// the import dialog.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    pub handle: String,
+    /// How the designer knows it: `'Inmeting R0' (r0.xml, 2A)`.
+    pub label: String,
+    /// Name and extent match: likely the predecessor of this file.
+    pub alike: bool,
+    /// The file would lie above it by default.
+    pub above: bool,
+}
+
+/// For the import dialog: the current deliveries of the existing ground
+/// that the file's existing ground overlaps, top first. Empty when the file
+/// is not existing ground or overlaps nothing.
+pub fn revision_candidates(path: &std::path::Path, opt: &super::CivielOptions) -> Vec<Candidate> {
     let Ok(ctx) = Ctx::new(opt) else { return Vec::new() };
     if ctx.opt.nlcs.status != crate::nlcs::Status::B {
         return Vec::new();
     }
     let Some(x) = std::fs::read_to_string(path).ok().and_then(|t| parse(&t).ok()) else { return Vec::new() };
-    let f = ctx.f;
-    let new: Vec<(String, Tin)> = x
-        .surfaces
-        .iter()
-        .filter_map(|(name, faces)| {
-            let d: Vec<[P3; 3]> = faces.iter().map(|t| t.map(|p| {
-                let q = ctx.to_drawing([p[0], p[1]]);
-                [q[0], q[1], p[2] * f]
-            })).collect();
-            Tin::from_faces(&d).map(|t| (name.clone(), t))
-        })
-        .collect();
+    let new: Vec<(String, Tin)> = surfaces_of(&ctx, &x, &[]).into_iter().filter(|s| !s.2).map(|(n, t, _)| (n, t)).collect();
     if new.is_empty() {
         return Vec::new();
     }
     let Ok(doc) = super::document(&["tin"], &[]) else { return Vec::new() };
-    super::levering::candidates(&doc, &new).into_iter().map(|(h, label, alike)| (super::api::handle_text(h), label, alike)).collect()
+    let key = super::levering::Key::arriving(super::levering::Origin::Survey, x.date.clone());
+    super::levering::candidates(&doc, &new, &key)
+        .into_iter()
+        .map(|(h, label, alike, above)| Candidate { handle: super::api::handle_text(h), label, alike, above })
+        .collect()
 }
 
 // ── Export: LandXML 1.2 ─────────────────────────────────────────────────────
@@ -759,7 +847,7 @@ mod tests {
             let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
             let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 143_303, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let options = super::super::CivielOptions { point_labels: false, ..Default::default() };
-            crate::bridge::with_command_context(target, None, None, || import(&path, &options, None, &|_| {}).unwrap());
+            crate::bridge::with_command_context(target, None, None, || import(&path, &options, &super::super::levering::Choice::Default, &[], &|_| {}).unwrap());
             let group = "LandXML B-XX-AM-AS-G B-XX-OG-GRENS-G B-XX-OG-HOOGTEPUNT-S B-XX-OG-TRIANGULATIE-G";
             assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", "record", "record", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}"), "end"]);
         });

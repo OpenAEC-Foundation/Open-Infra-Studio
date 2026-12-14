@@ -218,14 +218,37 @@ fn read_document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], 
     let mut seen = std::collections::HashSet::new();
     small.retain(|h| seen.insert(*h));
     meshes.retain(|h| seen.insert(*h));
-    // Terrain meshes are large: a few at a time.
     let mut doc = bridge::partial_document(&small, 500)?;
-    for chunk in meshes.chunks(4) {
-        for e in bridge::entities(chunk)?.into_iter().flatten() {
-            put(&mut doc, e);
+    // Every part of the existing ground and the designs: the index lists
+    // the meshes as they were imported, not a copy, a city model's relief,
+    // 3D faces from other CAD, or the outlines. Without host queries, the
+    // index.
+    let terrain = if needs.contains(&"tin") { terrain_objects() } else { Err(String::new()) };
+    match terrain {
+        Ok(found) => found.into_iter().for_each(|e| put(&mut doc, e)),
+        Err(_) => {
+            // Terrain meshes are large: a few at a time.
+            for chunk in meshes.chunks(4) {
+                for e in bridge::entities(chunk)?.into_iter().flatten() {
+                    put(&mut doc, e);
+                }
+            }
         }
     }
     Ok(doc)
+}
+
+/// The meshes and 3D faces on the terrain layers and their outlines, by
+/// host query: all or nothing.
+fn terrain_objects() -> Result<Vec<EntityType>, String> {
+    let mut out = Vec::new();
+    for (kind, layer, page) in [("MESH", "*-OG-TRIANGULATIE-*", 4), ("3DFACE", "*-OG-TRIANGULATIE-*", 500), ("POLYLINE3D", "*-OG-GRENS-*", 500)] {
+        bridge::visit_query_pages(serde_json::json!({"type": kind, "layer": layer}), page, |e| {
+            out.push(e);
+            Ok(())
+        })?;
+    }
+    Ok(out)
 }
 
 /// The Open Infra lines and points whose extents touch `area` (drawing
@@ -508,7 +531,7 @@ impl Maaiveld {
         if let Some(g) = &ctx.opt.puntenwolk {
             return Ok(Maaiveld::Puntenwolk(puntenwolk::Strook::new(ctx, g)?));
         }
-        let ground = levering::Ground::read(doc, &['B'], ctx.f)?;
+        let ground = levering::Ground::read(doc, &['B'])?;
         if ground.is_empty() { Ok(Maaiveld::Bron(hoogtebron(ctx)?)) } else { Ok(Maaiveld::Tin(ground)) }
     }
 
@@ -529,8 +552,8 @@ impl Maaiveld {
         }
     }
 
-    /// What was sampled may be drawn: two surveys that gave different
-    /// heights, or different height references, stop the command here.
+    /// What was sampled may be drawn: different height references among
+    /// the deliveries that gave the heights stop the command here.
     /// Notes the source of downloaded heights. Call before drawing.
     pub fn confirm(&self) -> Result<(), String> {
         match self {
@@ -550,7 +573,7 @@ impl Maaiveld {
 
     pub fn error(&self) -> Option<String> {
         match self {
-            Maaiveld::Tin(g) => g.conflict(),
+            Maaiveld::Tin(_) => None,
             Maaiveld::Bron(b) => b.error(),
             Maaiveld::Puntenwolk(s) => s.error(),
         }
@@ -587,7 +610,7 @@ pub fn info() -> Result<String, String> {
     // refused. Do not combine extrema measured from different zeroes.
     let mut conflicts = Vec::new();
     let mut surface = |c: char| {
-        let read = if c == 'N' { terrein::Tin::design(&doc) } else { levering::surface(&doc, c, levering::Scope::All) };
+        let read = if c == 'N' { terrein::Tin::design(&doc) } else { levering::surface(&doc, c, levering::Scope::All).map(|s| s.map(|s| s.tin)) };
         match read {
             Ok(Some(t)) => {
                 let (lo, hi) = t.range();
@@ -609,8 +632,8 @@ pub fn info() -> Result<String, String> {
     if !conflicts.is_empty() {
         api::note("hoogtereferentie_melding", conflicts.join(". "));
     }
-    // Every survey of the existing ground: current, superseded, and the
-    // overlaps the designer has not resolved.
+    // Every delivery of the existing ground from top to bottom, the
+    // superseded ones, and where two overlap the largest height step.
     let (deliveries, overlaps) = levering::info(&doc);
     let superseded = deliveries.iter().filter(|d| d["status"] == "vervangen").count();
     let points = doc.model_space_entities().filter(|e| crate::object_data::DrawingPoint::is_survey(e)).count();
@@ -623,22 +646,21 @@ pub fn info() -> Result<String, String> {
     api::note("terrein_bestaand", existing.clone());
     api::note("terrein_ontwerp", design.clone());
     api::note("meetpunten", points);
-    let surveys = match (deliveries.len(), superseded, overlaps.len()) {
-        (0, _, _) => String::new(),
-        (n, v, o) => {
-            let mut parts = vec![format!("{} {}", n - v, crate::lang::tr("actueel", "current"))];
-            if v > 0 {
-                parts.push(format!("{v} {}", crate::lang::tr("vervangen", "superseded")));
-            }
-            if o > 0 {
-                parts.push(format!("{o} {}", crate::lang::tr("onopgeloste overlap(pen)", "unresolved overlap(s)")));
-            }
-            let mut text = format!(" {}: {}.", crate::lang::tr("Terreinleveringen", "Terrain deliveries"), parts.join(", "));
-            for o in &overlaps {
-                text.push_str(&format!(" {} {} {} {} {}.", crate::lang::tr("Overlap:", "Overlap:"), o["a"].as_str().unwrap_or_default(), crate::lang::tr("en", "and"), o["b"].as_str().unwrap_or_default(), o["bij"].as_str().unwrap_or_default()));
-            }
-            text
+    let surveys = if deliveries.is_empty() {
+        String::new()
+    } else {
+        let label = |d: &serde_json::Value| d["label"].as_str().unwrap_or_default().to_owned();
+        let current: Vec<String> = deliveries.iter().filter(|d| d["status"] == "actueel").map(label).collect();
+        let mut text = format!(" {}: {}.", crate::lang::tr("Bestaand maaiveld van boven naar onder", "Existing ground from top to bottom"), current.join(", "));
+        if superseded > 0 {
+            let old: Vec<String> = deliveries.iter().filter(|d| d["status"] == "vervangen").map(label).collect();
+            text.push_str(&format!(" {}: {}.", crate::lang::tr("Vervangen", "Superseded"), old.join(", ")));
         }
+        let plain: Vec<String> = deliveries.iter().filter(|d| d["zonder_leveringsgegevens"] == true).map(label).collect();
+        if !plain.is_empty() {
+            text.push_str(&format!(" {}: {}.", crate::lang::tr("Zonder leveringsgegevens (3D-vlakken uit andere CAD, één terrein, op tekenvolgorde)", "Without delivery data (3D faces from other CAD, one terrain, in drawing order)"), plain.join(", ")));
+        }
+        text + &levering::overlap_text(&overlaps)
     };
     api::note("leveringen", deliveries);
     api::note("overlappingen", overlaps);

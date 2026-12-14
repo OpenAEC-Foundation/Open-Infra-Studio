@@ -489,7 +489,10 @@ pub fn gather_from(
         .map(|i| {
             let old = surface_handles[i].first().and_then(|h| doc.get_entity(*h)).is_some_and(|e| super::levering::superseded_by(e).is_some());
             if old && !selected(&surface_handles[i]) {
-                model.left_out.push(model.surfaces[i].name.clone());
+                // Said only when this export would otherwise have taken it.
+                if scope.wants(&surface_handles[i]) {
+                    model.left_out.push(model.surfaces[i].name.clone());
+                }
                 return false;
             }
             scope.wants(&surface_handles[i]) || model.corridors.iter().any(|c| c.surface == Some(i))
@@ -613,7 +616,7 @@ mod tests {
         let line = Polyline3D::from_points(vec![Vector3::new(10_000.0, 50_000.0, 1600.0), Vector3::new(90_000.0, 50_000.0, 1600.0)]);
         let axis3 = put(&mut doc, EntityType::Polyline3D(line), "N-GR-AM-AS-G", &[("corridor", "Corridor As 1"), ("as", "As 1"), ("sjabloon", "weg")]);
         let index = vec![("tin".to_string(), "B".to_string(), vec![tin]), ("corridor".to_string(), "Corridor As 1".to_string(), vec![edge, axis3])];
-        let existing = super::super::levering::Ground::read(&doc, &['B'], ctx.f).unwrap();
+        let existing = super::super::levering::Ground::read(&doc, &['B']).unwrap();
         let mut existing = Some(existing);
         let mut ground = Ground::new(Box::new(move || existing.take().map(Maaiveld::Tin)));
         let m = gather_from(&ctx, &doc, &Scope::everything(), &index, &mut ground, &|_| {}).unwrap();

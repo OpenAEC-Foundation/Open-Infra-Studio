@@ -6,6 +6,7 @@ use open_infra::{
 };
 use std::path::Path;
 use std::sync::Arc;
+use open_infra::civiel::levering::Choice;
 
 use crate::import_drawing::Drawing;
 
@@ -32,7 +33,7 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
     };
     let progress = std::cell::RefCell::new(Vec::new());
     let result = bridge::with_command_context(target, None, None, || {
-        landxml::import(&path, &options, None, &|message| progress.borrow_mut().push(message))
+        landxml::import(&path, &options, &Choice::Default, &[], &|message| progress.borrow_mut().push(message))
     });
 
     assert!(drawing.unexpected.lock().unwrap().is_empty(), "{:?}", drawing.unexpected.lock().unwrap());
@@ -101,7 +102,7 @@ fn an_unnumbered_xy_observation_does_not_make_a_hole_in_the_terrain_after_reopen
 #[test]
 fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/landxml/survey-feet.xml");
-    check_survey(|options| { landxml::import(&path, options, None, &|_| {}).unwrap(); });
+    check_survey(|options| { landxml::import(&path, options, &Choice::Default, &[], &|_| {}).unwrap(); });
 
     // The same square delivered as GeoJSON. These are synthetic observations
     // in the two published field layouts, not survey data from either site.
@@ -274,12 +275,12 @@ fn terrain_from_observations(doc: CadDocument, tab_id: u64, unit_factor: f64, op
         doc_path: None,
         writes: Default::default(),
     };
-    bridge::with_command_context(target, None, None, || terrein::create(options, terrein::TinSource::Points, None, &|_| {})).unwrap();
+    bridge::with_command_context(target, None, None, || terrein::create(options, terrein::TinSource::Points, &Choice::Default, &|_| {})).unwrap();
     let mut output = CadDocument::new();
     for e in reopened.entities.lock().unwrap().drain(..) {
         output.add_entity(e).unwrap();
     }
-    open_infra::civiel::levering::surface(&output, 'B', open_infra::civiel::levering::Scope::All).unwrap().unwrap()
+    open_infra::civiel::levering::surface(&output, 'B', open_infra::civiel::levering::Scope::All).unwrap().unwrap().tin
 }
 
 #[test]
@@ -304,7 +305,7 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
             sender: drawing.clone(), tab_id: 73008 + i as u64, unit_factor: 1000.,
             doc_path: None, writes: Default::default(),
         };
-        bridge::with_command_context(target, None, None, || landxml::import(&path, &options, None, &|_| {})).unwrap();
+        bridge::with_command_context(target, None, None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
         std::fs::remove_file(path).unwrap();
         for e in drawing.entities.lock().unwrap().drain(..) {
             let handle = doc.add_entity(e).unwrap();
@@ -364,7 +365,7 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
         doc_path: None, writes: Default::default(),
     };
     let error = bridge::with_command_context(target, None, None, || {
-        terrein::create(&options, terrein::TinSource::Points, None, &|_| {})
+        terrein::create(&options, terrein::TinSource::Points, &Choice::Default, &|_| {})
     }).unwrap_err();
     assert!(error.contains("Yard & quay") && error.contains("Pier"), "{error}");
     assert!(output.entities.lock().unwrap().is_empty());

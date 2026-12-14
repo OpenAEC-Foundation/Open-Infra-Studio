@@ -528,7 +528,7 @@
   "name": "infra_civ_points_export"
  },
  {
-  "description": "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). The result says when the new surface overlaps a survey it does not replace.",
+  "description": "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -537,7 +537,19 @@
     },
     "replaces": {
      "type": "string",
-     "description": "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for a new survey"
+     "description": "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for the default order"
+    },
+    "above": {
+     "type": "string",
+     "description": "Put the new existing ground directly above this terrain (name or handle) instead of in the default order"
+    },
+    "below": {
+     "type": "string",
+     "description": "Put the new existing ground directly under this terrain (name or handle) instead of in the default order"
+    },
+    "design": {
+     "type": "string",
+     "description": "Surfaces of the file (names, several with ;) to read as a design (status N)"
     }
    },
    "required": [
@@ -578,7 +590,15 @@
     },
     "replaces": {
      "type": "string",
-     "description": "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for a new survey"
+     "description": "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for the default order"
+    },
+    "above": {
+     "type": "string",
+     "description": "Put the new existing ground directly above this terrain (name or handle) instead of in the default order"
+    },
+    "below": {
+     "type": "string",
+     "description": "Put the new existing ground directly under this terrain (name or handle) instead of in the default order"
     }
    },
    "required": []
@@ -586,17 +606,25 @@
   "name": "infra_civ_tin"
  },
  {
-  "description": "Mark a survey as the revision of another: the old one moves to the V layers, stays in the drawing and is no longer read as ground. restore makes a superseded survey current again. One undo step.",
+  "description": "The order of the existing ground: where terrains overlap, the one on top gives the height. Without arguments: the order, the superseded surveys and each overlap with its largest height difference. terrain with above/below moves a terrain; terrain with replaces marks it as the revision of another (the old one moves to the V layers, stays in the drawing and is no longer read as ground); restore makes a superseded survey current again at its default place. One undo step.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "terrain": {
      "type": "string",
-     "description": "The new survey (name or handle)"
+     "description": "The terrain to move or that replaces (name or handle)"
+    },
+    "above": {
+     "type": "string",
+     "description": "Put it directly above this terrain"
+    },
+    "below": {
+     "type": "string",
+     "description": "Put it directly under this terrain"
     },
     "replaces": {
      "type": "string",
-     "description": "The survey it replaces (name or handle)"
+     "description": "The survey it replaces (name or handle; several with ;)"
     },
     "restore": {
      "type": "string",
@@ -605,7 +633,7 @@
    },
    "required": []
   },
-  "name": "infra_civ_terrain_revision"
+  "name": "infra_civ_terrain_order"
  },
  {
   "description": "Contour lines of a terrain (default: existing ground).",

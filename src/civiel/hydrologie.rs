@@ -830,48 +830,65 @@ fn tool_layer(name: &str, aci: u8) -> LayerSpec {
     LayerSpec { name: name.into(), color: aci, rgb: crate::nlcs::color_rgb(aci), true_color: None, lineweight: None, linetype: "CONTINUOUS".into(), object_id: 0 }
 }
 
-/// The whole current existing ground (refused where two surveys
-/// disagree), else the design surface.
-fn existing_or_design(doc: &ocs_plugin_api::host::codec::CadDocument) -> Result<Option<Tin>, String> {
-    match super::levering::surface(doc, 'B', super::levering::Scope::All)? {
-        Some(t) => Ok(Some(t)),
-        None => Tin::design(doc),
+/// The current existing ground that water from `from` can reach (the
+/// deliveries under those points and the ones they touch, on and on, as
+/// one surface), else the design surface, and what it is.
+fn existing_or_design(doc: &ocs_plugin_api::host::codec::CadDocument, from: &[XY]) -> Result<Option<(Tin, String)>, String> {
+    match super::levering::surface(doc, 'B', super::levering::Scope::Connected(from.to_vec()))? {
+        Some(c) => {
+            let label = t!("TIN in de tekening ({} driehoeken){}", "TIN in the drawing ({} triangles){}", c.tin.triangles.len(), c.said());
+            Ok(Some((c.tin, label)))
+        }
+        None => Ok(Tin::design(doc)?.map(|t| {
+            let label = t!("TIN in de tekening ({} driehoeken)", "TIN in the drawing ({} triangles)", t.triangles.len());
+            (t, label)
+        })),
     }
 }
 
-/// The ground for a water drop: the TIN in the drawing (existing ground
-/// first), else an AHN TIN in memory every `spacing` m.
-fn surface(ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<(Tin, String), String> {
-    let doc = super::document(&["tin"], &[])?;
-    if let Some(t) = existing_or_design(&doc)? {
-        let label = t!("TIN in de tekening ({} driehoeken)", "TIN in the drawing ({} triangles)", t.triangles.len());
-        return Ok((t, label));
-    }
-    let bron = super::hoogtebron(ctx)?;
-    progress(t!("{} ophalen…", "Fetching {}…", bron.label()));
-    let pts = bron.grid_points(ctx, spacing, progress)?;
-    crate::bridge::note_source(bron.attribution());
-    let tin = Tin::build(&pts, spacing * 3.0 * ctx.f)?;
-    Ok((tin, t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.label())))
+/// The ground of a water drop, kept between clicks: the drawing's own
+/// terrain, read per run for the ground the drops can reach, else an AHN
+/// TIN in memory every `spacing` m.
+enum DropGround {
+    Drawing(ocs_plugin_api::host::codec::CadDocument),
+    Fetched(Flow, String),
 }
 
 /// Water drops from picked points, kept between clicks.
 pub struct DropSession {
     ctx: Ctx,
-    flow: Flow,
-    source: String,
+    ground: DropGround,
     count: usize,
 }
 
 impl DropSession {
     pub fn new(opt: &super::CivielOptions, spacing: f64, progress: &dyn Fn(String)) -> Result<DropSession, String> {
         let ctx = Ctx::new(opt)?;
-        let (tin, source) = surface(&ctx, spacing, progress)?;
-        Ok(DropSession { ctx, flow: Flow::new(tin), source, count: 0 })
+        let doc = super::document(&["tin"], &[])?;
+        let ground = if existing_or_design(&doc, &[])?.is_some() {
+            DropGround::Drawing(doc)
+        } else {
+            let bron = super::hoogtebron(&ctx)?;
+            progress(t!("{} ophalen…", "Fetching {}…", bron.label()));
+            let pts = bron.grid_points(&ctx, spacing, progress)?;
+            crate::bridge::note_source(bron.attribution());
+            let tin = Tin::build(&pts, spacing * 3.0 * ctx.f)?;
+            DropGround::Fetched(Flow::new(tin), t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.label()))
+        };
+        Ok(DropSession { ctx, ground, count: 0 })
     }
 
     /// Paths from drawing points, drawn as 3D polylines on OI-WATERDRUPPEL.
     pub fn run(&mut self, starts: &[XY]) -> Result<String, String> {
+        let built;
+        let (flow, source) = match &self.ground {
+            DropGround::Fetched(flow, source) => (flow, source.clone()),
+            DropGround::Drawing(doc) => {
+                let (tin, source) = existing_or_design(doc, starts)?.ok_or(tr("geen terrein in de tekening", "no terrain in the drawing"))?;
+                built = Flow::new(tin);
+                (&built, source)
+            }
+        };
         let f = self.ctx.f;
         let k = self.ctx.k;
         let line_l = tool_layer("OI-WATERDRUPPEL", 5);
@@ -879,7 +896,7 @@ impl DropSession {
         let mut rows = Vec::new();
         let mut texts = Vec::new();
         for p in starts {
-            let Some(path) = self.flow.drop_path(*p) else {
+            let Some(path) = flow.drop_path(*p) else {
                 texts.push(t!("{:.1}, {:.1}: buiten het terrein", "{:.1}, {:.1}: outside the surface", p[0], p[1]));
                 continue;
             };
@@ -892,7 +909,7 @@ impl DropSession {
                 ("lengte_m", format!("{length:.2}")),
                 ("verval_m", format!("{drop:.3}")),
                 ("einde", path.stop.label().to_string()),
-                ("bron", self.source.clone()),
+                ("bron", source.clone()),
             ]);
             let mut pl = Polyline3D::from_points(path.points.iter().map(|q| v3([q[0], q[1]], q[2])).collect());
             pl.flags.closed = false;
@@ -936,8 +953,8 @@ impl DropSession {
         }
         out.write(crate::lang::tr("Waterdruppel", "Water drop"))?;
         super::api::note("druppels", rows);
-        super::api::note("bron", self.source.clone());
-        Ok(t!("Waterdruppel over {} — {}.", "Water drop over {} — {}.", self.source, texts.join("; ")))
+        super::api::note("bron", source.clone());
+        Ok(t!("Waterdruppel over {} — {}.", "Water drop over {} — {}.", source, texts.join("; ")))
     }
 }
 
@@ -999,14 +1016,16 @@ struct Model {
     source: String,
 }
 
-fn model(ctx: &Ctx, req: &CatchmentRequest, progress: &dyn Fn(String)) -> Result<Model, String> {
+/// The grid of the catchment: the drawing's terrain that can drain to the
+/// `outlets` (drawing points), else AHN.
+fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(String)) -> Result<Model, String> {
     let want = req.source.as_deref().map(|s| s.to_ascii_uppercase());
     if want.as_deref() != Some("AHN") {
         let doc = super::document(&["tin"], &[])?;
-        if let Some(t) = existing_or_design(&doc)? {
+        if let Some((t, label)) = existing_or_design(&doc, outlets)? {
             progress(tr("Raster van de TIN…", "Grid from the TIN…"));
             let grid = grid_from_tin(&t, req.cell, ctx.f)?;
-            return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), source: t!("TIN in de tekening, cel {} m", "TIN in the drawing, cell {} m", req.cell) });
+            return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), source: t!("{label}, cel {} m", "{label}, cell {} m", req.cell) });
         }
         if want.as_deref() == Some("TIN") {
             return Err(tr("geen TIN in de tekening: maak er een (CIV_TIN) of kies BRON=AHN", "no TIN in the drawing: make one (CIV_TIN) or choose BRON=AHN"));
@@ -1079,7 +1098,8 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
     if !req.outlets.layers.is_empty() && wanted.len() == req.outlets.points.len() {
         return Err(t!("niets gevonden op laag {} (punten, blokken of cirkels)", "nothing found on layer {} (points, blocks or circles)", req.outlets.layers.join(";")));
     }
-    let m = model(&ctx, &req, progress)?;
+    let at: Vec<XY> = wanted.iter().map(|(_, p)| *p).collect();
+    let m = model(&ctx, &req, &at, progress)?;
     let g = &m.grid;
     progress(tr("Afvoerrichtingen (Priority-Flood, D8)…", "Flow directions (Priority-Flood, D8)…"));
     let d = drainage(g);

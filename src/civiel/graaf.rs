@@ -25,6 +25,8 @@ use crate::gis::crs::XY;
 use crate::lang::tr;
 
 const RECORD: &str = "GRAAF";
+/// The ground fingerprint of a ground that could not be read, before why.
+const UNREADABLE: &str = "onleesbaar:";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Product {
@@ -99,16 +101,19 @@ fn handle(s: &str) -> Option<Handle> {
 /// data, and the ground (the TIN in the drawing, else AHN or Terrain Tiles).
 pub fn fingerprints(doc: &CadDocument, axis: Handle) -> Option<Vec<(String, String)>> {
     let e = doc.get_entity(axis)?;
-    // The current surveys that reach within 100 m of the axis: a revision
-    // that replaces one of them changes this, a survey elsewhere does not.
-    // A conflict has no usable fingerprint, just like missing axis data.
-    // It must not be recorded as if the terrain came from the web.
+    // The existing ground within 100 m of the axis: a revision that
+    // replaces a survey there, or a change of their order, changes this; a
+    // survey elsewhere does not. A ground that cannot be read now (height
+    // references that differ) is recorded as such: the product stays in
+    // the graph, out of date, and an update refuses until it can be read.
+    // It must never be recorded as if the terrain came from the web.
     let b = Alignment::from_entity(e)?.bbox();
     let m = 100.0 * bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
     let area = super::levering::Scope::Area([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
-    let ground = match super::levering::surface(doc, 'B', area).ok()? {
-        Some(t) => super::labels::tin_fingerprint(&t),
-        None => "ahn".into(),
+    let ground = match super::levering::surface(doc, 'B', area) {
+        Ok(Some(c)) => super::labels::tin_fingerprint(&c.tin),
+        Ok(None) => "ahn".into(),
+        Err(e) => format!("{UNREADABLE}{e}"),
     };
     Some(vec![(format!("as:{}", hex(axis)), super::labels::entity_fingerprint(e)), ("maaiveld".into(), ground)])
 }
@@ -192,10 +197,13 @@ fn stale_reading(doc: &CadDocument, products: &[Product], around: &dyn Fn([f64; 
 fn reasons(p: &Product, now: &[(String, String)]) -> Option<String> {
     let changed: Vec<String> = now
         .iter()
-        .filter(|(k, v)| p.bronnen.iter().find(|(pk, _)| pk == k).is_none_or(|(_, pv)| pv != v))
+        .filter(|(k, v)| !v.starts_with(UNREADABLE) && p.bronnen.iter().find(|(pk, _)| pk == k).is_none_or(|(_, pv)| pv != v))
         .map(|(k, _)| source_name(k))
         .collect();
     let mut out = Vec::new();
+    if let Some((_, why)) = now.iter().find_map(|(k, v)| v.strip_prefix(UNREADABLE).map(|why| (k, why))) {
+        out.push(format!("{} ({why})", tr("maaiveld niet te lezen", "ground cannot be read")));
+    }
     if !changed.is_empty() {
         out.push(format!("{} {}", changed.join(" + "), tr("gewijzigd", "changed")));
     }
@@ -246,6 +254,17 @@ pub fn update(opt: &CivielOptions, only_check: bool, progress: &dyn Fn(String)) 
             continue;
         }
         let axis = handle(&p.as_handle);
+        // Never make a product again, or take it out, on a ground that
+        // cannot be read: refuse, and leave everything as it is.
+        if let Some(why) = axis.and_then(|h| fingerprints(&doc, h)).and_then(|f| f.into_iter().find_map(|(_, v)| v.strip_prefix(UNREADABLE).map(str::to_owned))) {
+            return Err(format!(
+                "{} {} {}: {why}. {}",
+                tr("Niet bijgewerkt:", "Not updated:"),
+                p.soort,
+                p.as_handle,
+                tr("de profielen blijven staan zoals ze waren.", "the profiles stay as they were.")
+            ));
+        }
         let prepared = match p.soort.as_str() {
             "lengteprofiel" => super::as_profiel::prepare_length_profile(opt, doc.clone(), axis, p.plaats, progress),
             _ => super::as_profiel::prepare_cross_sections(opt, doc.clone(), axis, p.plaats, progress),

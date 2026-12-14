@@ -166,7 +166,7 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         Some(b) => crate::civiel::levering::Scope::Area([b[0] - m, b[1] - m, b[2] + m, b[3] + m]),
         None => crate::civiel::levering::Scope::All,
     };
-    let existing = crate::civiel::levering::surface(&doc, 'B', scope)?;
+    let existing = crate::civiel::levering::surface(&doc, 'B', scope)?.map(|c| c.tin);
     if let (Some(a), Some(b)) = (&existing, &design) {
         a.check_against(b)?;
     }

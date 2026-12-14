@@ -465,20 +465,9 @@ impl Placer {
     /// Find the ground before a batch writes its first point. A point
     /// with a typed height must not stay behind when a later one of the
     /// same command has no ground to sample.
-    /// The places without a height are sampled first: two surveys that
-    /// disagree at any of them stop the command before a point is drawn.
-    pub fn prepare(&mut self, places: &[XY]) -> Result<(), String> {
+    pub fn prepare(&mut self) -> Result<(), String> {
         let doc = super::document(&["tin", "punten"], &[])?;
-        let mut ground = Maaiveld::find(&self.ctx, &doc)?;
-        for p in places {
-            ground.height(*p, self.ctx.f);
-        }
-        if let Maaiveld::Tin(g) = &mut ground {
-            if let Some(why) = g.conflict() {
-                return Err(why);
-            }
-            g.reset();
-        }
+        let ground = Maaiveld::find(&self.ctx, &doc)?;
         self.maaiveld = Some(ground);
         self.next.get_or_insert_with(|| next_number(&doc));
         Ok(())
@@ -510,10 +499,7 @@ impl Placer {
                     g.confirm()?;
                     (Some(h), g.label(), g.reference())
                 }
-                None => match g {
-                    Maaiveld::Tin(t) if t.conflict().is_some() => return Err(t.conflict().unwrap_or_default()),
-                    _ => (None, g.error().unwrap_or_else(|| g.label()), HeightReference::default()),
-                },
+                None => (None, g.error().unwrap_or_else(|| g.label()), HeightReference::default()),
             },
             None => (z, crate::lang::tr("handmatig", "manual").to_owned(), HeightReference::default()),
         };

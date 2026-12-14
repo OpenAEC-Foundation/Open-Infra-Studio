@@ -890,7 +890,7 @@ impl Grond {
             Referentie::Ontwerp => &['N', 'B'],
             Referentie::Ahn => &[],
         };
-        let tins = super::levering::Ground::read(doc, order, ctx.f)?;
+        let tins = super::levering::Ground::read(doc, order)?;
         // A terrain elsewhere in the drawing says nothing about this
         // network. `decide` judges the fallback by the terrains used.
         let (bron, bron_err) = match hoogtebron(ctx) {
@@ -932,23 +932,16 @@ impl Grond {
 
     /// Ground level (m) at a point in project coordinates.
     pub fn height(&mut self, p: XY) -> Option<f64> {
-        if self.tins.conflict().is_some() {
-            return None;
-        }
         let d = match &self.site {
             Some(s) => s.to_drawing(p, self.f),
             None => [p[0] * self.f, p[1] * self.f],
         };
-        // The deliveries of the first status covering this station. A
-        // shared edge gives the same elevation in both surveys. A fallback
-        // status that never contributes imposes no constraint.
+        // The highest delivery of the first status covering this station.
+        // A fallback status that never contributes imposes no constraint.
         if let Some((c, z)) = self.tins.sample(d) {
             self.used.insert(format!("TIN {c}"));
             self.references.extend(self.tins.references());
             return Some(z / self.f);
-        }
-        if self.tins.conflict().is_some() {
-            return None;
         }
         if self.fill != Some(true) {
             return None;
@@ -963,11 +956,7 @@ impl Grond {
 
     fn validate(&self, mut inputs: HeightReferences) -> Result<HeightReference, String> {
         inputs.extend(&self.references);
-        let reference = inputs.for_calculation()?;
-        if let Some(why) = self.tins.conflict() {
-            return Err(why);
-        }
-        Ok(reference)
+        inputs.for_calculation()
     }
 
     /// Only actual samples establish a datum. Previous computed levels are

@@ -1371,7 +1371,13 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
                     continue;
                 }
                 faces += m.faces();
-                out.put(&layer, m.finish(&layer.name, colour, Some(&d)));
+                // A city model's relief describes the area: in the existing
+                // ground it lies under a survey of the work.
+                let mut data = d.clone();
+                if smooth {
+                    data.values.extend(record(&[(super::levering::ORIGIN, super::levering::Origin::Model.text().to_owned())]).values);
+                }
+                out.put(&layer, m.finish(&layer.name, colour, Some(&data)));
             }
         }
         *per_theme.entry(o.theme.label()).or_default() += 1;

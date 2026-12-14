@@ -725,32 +725,39 @@ def t_points_export(a):
     return OCS.run(f"CIV_POINTS_EXPORT {_kv(PAD=_file(a), FORMAAT=a.get('format'))}")
 
 
-REPLACES = {"type": "string", "description": "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for a new survey"}
+REPLACES = {"type": "string", "description": "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for the default order"}
+ABOVE = {"type": "string", "description": "Put the new existing ground directly above this terrain (name or handle) instead of in the default order"}
+BELOW = {"type": "string", "description": "Put the new existing ground directly under this terrain (name or handle) instead of in the default order"}
 
 
 @tool("civ_landxml", "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). "
-      "The result says when the new surface overlaps a survey it does not replace.", {"path": STR, "replaces": REPLACES}, ["path"])
+      "Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later "
+      "survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it.",
+      {"path": STR, "replaces": REPLACES, "above": ABOVE, "below": BELOW,
+       "design": {"type": "string", "description": "Surfaces of the file (names, several with ;) to read as a design (status N)"}}, ["path"])
 def t_landxml(a):
-    return OCS.run(f"CIV_LANDXML {_quote(_file(a))} {_kv(VERVANGT=a.get('replaces'))}")
+    return OCS.run(f"CIV_LANDXML {_quote(_file(a))} {_kv(VERVANGT=a.get('replaces'), BOVEN=a.get('above'), ONDER=a.get('below'), ONTWERP=a.get('design'))}")
 
 
 @tool("civ_tin", "Make a terrain (TIN, 3D faces on OG-TRIANGULATIE): from AHN in the project area, the survey points, the selection or a layer. status N makes a design surface.",
-      {"source": {"type": "string", "enum": ["AHN", "PUNTEN", "SELECTIE"]}, "layer": STR, "spacing": NUM, "max_edge": NUM, "status": SURF, "replaces": REPLACES})
+      {"source": {"type": "string", "enum": ["AHN", "PUNTEN", "SELECTIE"]}, "layer": STR, "spacing": NUM, "max_edge": NUM, "status": SURF,
+       "replaces": REPLACES, "above": ABOVE, "below": BELOW})
 def t_tin(a):
-    return OCS.run(f"CIV_TIN {_kv(BRON=a.get('source'), LAAG=a.get('layer'), AFSTAND=a.get('spacing'), MAXRIBBE=a.get('max_edge'), STATUS=a.get('status'), VERVANGT=a.get('replaces'))}")
+    return OCS.run(f"CIV_TIN {_kv(BRON=a.get('source'), LAAG=a.get('layer'), AFSTAND=a.get('spacing'), MAXRIBBE=a.get('max_edge'), STATUS=a.get('status'), VERVANGT=a.get('replaces'), BOVEN=a.get('above'), ONDER=a.get('below'))}")
 
 
-@tool("civ_terrain_revision", "Mark a survey as the revision of another: the old one moves to the V layers, stays in the drawing and is "
-      "no longer read as ground. restore makes a superseded survey current again. One undo step.",
-      {"terrain": {"type": "string", "description": "The new survey (name or handle)"},
-       "replaces": {"type": "string", "description": "The survey it replaces (name or handle)"},
+@tool("civ_terrain_order", "The order of the existing ground: where terrains overlap, the one on top gives the height. "
+      "Without arguments: the order, the superseded surveys and each overlap with its largest height difference. "
+      "terrain with above/below moves a terrain; terrain with replaces marks it as the revision of another (the old one moves "
+      "to the V layers, stays in the drawing and is no longer read as ground); restore makes a superseded survey current "
+      "again at its default place. One undo step.",
+      {"terrain": {"type": "string", "description": "The terrain to move or that replaces (name or handle)"},
+       "above": {"type": "string", "description": "Put it directly above this terrain"},
+       "below": {"type": "string", "description": "Put it directly under this terrain"},
+       "replaces": {"type": "string", "description": "The survey it replaces (name or handle; several with ;)"},
        "restore": {"type": "string", "description": "A superseded survey (name or handle) to make current again"}})
-def t_terrain_revision(a):
-    if a.get("restore"):
-        return OCS.run(f"CIV_TERRAIN_REVISION {_kv(HERSTEL=a['restore'])}")
-    if not (a.get("terrain") and a.get("replaces")):
-        raise OcsError("civ_terrain_revision: give terrain and replaces, or restore")
-    return OCS.run(f"CIV_TERRAIN_REVISION {_kv(TERREIN=a['terrain'], VERVANGT=a['replaces'])}")
+def t_terrain_order(a):
+    return OCS.run(f"CIV_TERRAIN_ORDER {_kv(TERREIN=a.get('terrain'), BOVEN=a.get('above'), ONDER=a.get('below'), VERVANGT=a.get('replaces'), HERSTEL=a.get('restore'))}".strip())
 
 
 @tool("civ_contours", "Contour lines of a terrain (default: existing ground).", {"interval": NUM, "major_every": NUM, "surface": SURF})

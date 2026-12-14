@@ -1865,7 +1865,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
             (terrein::Against::Surface(design), Some(tf!("bouwrijp ontwerp ({})", "site grading design ({})", names.join(", "))))
         }
     };
-    let terrein::Comparison { ground, design, selected, order } = terrein::volume_surfaces(&doc, against, req.ground)?;
+    let terrein::Comparison { ground, design, selected, order, said } = terrein::volume_surfaces(&doc, against, req.ground)?;
     let (design, what) = match (design, bouwrijp) {
         (Some(t), Some(what)) => (t, what),
         (Some(t), None) => (t, match &order {
@@ -1878,6 +1878,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
             (level, tf!("peil {}", "level {}", level_text(opt.level)))
         }
     };
+    let what = what + &said;
     progress(tf!("TIN tegen TIN: {} × {} driehoeken…", "TIN against TIN: {} × {} triangles…", design.triangles.len(), ground.triangles.len()));
     let v = terrein::volume_between(&ground, &design, f);
     if v.area <= 0.0 {

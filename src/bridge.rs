@@ -889,12 +889,18 @@ pub fn query(query: serde_json::Value) -> Result<Vec<EntityType>, String> {
 }
 
 /// Read a page at a time when only a few fields of each entity are needed.
-pub(crate) fn visit_query(mut query: serde_json::Value, mut visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
+pub(crate) fn visit_query(query: serde_json::Value, visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
+    visit_query_pages(query, 500, visit)
+}
+
+/// [`visit_query`] `page` entities at a time: a few for large entities
+/// such as terrain meshes.
+pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
     let mut offset = 0u64;
     loop {
         // Pages well under the 1 GiB limit of one host message.
         query["offset"] = offset.into();
-        query["limit"] = 500.into();
+        query["limit"] = page.max(1).into();
         let page = query_page(&query)?;
         for e in page.entities {
             visit(e)?;
@@ -1470,6 +1476,17 @@ impl ImportLayers {
             self.writable.insert(key);
         }
         Ok(())
+    }
+
+    /// Whether [`unlock`](Self::unlock) found `layer` locked: it is
+    /// locked again when the write ends.
+    pub(crate) fn was_locked(&self, layer: &str) -> bool {
+        self.relock.contains_key(&normalize_name(layer))
+    }
+
+    /// Lock `layer` again when the write ends, whatever it was before.
+    pub(crate) fn relock(&mut self, layer: &str) {
+        self.relock.insert(normalize_name(layer), layer.to_owned());
     }
 
     pub(crate) fn mark_written(&mut self, layer: &str) {
