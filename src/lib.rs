@@ -36,6 +36,7 @@ mod settings;
 pub mod bgt_mutatie;
 pub mod planning_commands;
 pub mod nlcs;
+mod object_data;
 pub mod nlcs_check;
 pub mod output;
 pub mod profielkader;
@@ -684,7 +685,10 @@ fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
             let t = bridge::target().ok_or("geen tekening actief")?;
             let (mut doc, partial) = bridge::snapshot_with_partial()?;
             if partial {
-                return Err(lang::tr("de tekening is te groot om in zijn geheel te lezen; start Open CAD Studio met OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456", "the drawing is too large to read whole; start Open CAD Studio with OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456").into());
+                return Err(lang::tr(
+                    "De tekening is te groot voor een volledige kopie met GEODATA. Er is geen kopie gemaakt.",
+                    "The drawing is too large for a complete copy with GEODATA. No copy was written.",
+                ).into());
             }
             gis::geodata::set_geodata(&mut doc, &site, t.unit_factor)?;
             let path = if arg.is_empty() { bridge::beside_drawing("geodata.dwg") } else { std::path::PathBuf::from(&arg) };
@@ -1788,12 +1792,12 @@ mod macos_plugin {
 #[cfg(test)]
 mod gis_worker_tests;
 
-// OCS v2026.48, revision fe7adfcef147; the released host schema (see #122).
+// OCS v2026.49, revision b261dd3cec12; the released host schema (see #122).
 // Runs in the offline lane and in every release platform before publication.
 #[cfg(test)]
 #[test]
 fn released_host_wire_schema() {
-    assert_eq!(ocs_plugin_api::version_info::wire_schema(), "41d34bfbff82b9d1");
+    assert_eq!(ocs_plugin_api::version_info::wire_schema(), "a7aaeb1c3d6954d0");
 }
 
 #[cfg(test)]

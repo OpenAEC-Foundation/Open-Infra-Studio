@@ -295,10 +295,10 @@ pub fn gather_from(
         [q[0], q[1], p[2] / f]
     };
 
-    // Survey points: on OG-HOOGTEPUNT, or with a point number.
+    // The same observations that terrain generation and labels discover.
     let survey: HashSet<Handle> = doc
         .model_space_entities()
-        .filter(|e| matches!(e, EntityType::Point(_)) && (e.common().layer.contains("-OG-HOOGTEPUNT-") || data_value(e, "puntnummer").is_some()))
+        .filter(|e| crate::object_data::DrawingPoint::is_survey(e))
         .map(|e| e.common().handle)
         .filter(|h| scope.wants([h]))
         .collect();

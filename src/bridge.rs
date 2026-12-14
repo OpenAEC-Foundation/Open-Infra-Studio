@@ -194,6 +194,8 @@ struct Shared {
     target: Option<Target>,
     site: Option<Site>,
     drawing_senders: HashMap<u64, Arc<DrawingSender>>,
+    /// OCS opens and closes shared views by tab ID, even across a reload.
+    tab_views: HashMap<u64, Arc<Mutex<()>>>,
     /// The NLCS layers imports drew on, per tab, for the legend.
     nlcs_layers: Vec<(u64, crate::nlcs::LayerSpec)>,
     /// Data sources of the imports, per tab, for the title block.
@@ -277,6 +279,10 @@ pub fn drawing_closed(tab_id: u64) {
     if let Some(sender) = state.drawing_senders.remove(&tab_id) {
         sender.closed.store(true, Ordering::Release);
     }
+    // An old CloseDocumentViewV4 may already be on its way. Every reader
+    // holds a clone until close returns and can acquire one only under this
+    // same state lock. Keep those locks for the replacement drawing.
+    state.tab_views.retain(|_, view| Arc::strong_count(view) > 1);
     state.layer_groups.retain(|group| group.tab != tab_id);
     if state.target.as_ref().is_some_and(|target| target.tab_id == tab_id) {
         state.target = None;
@@ -543,6 +549,10 @@ fn kind(req: &PluginRequest) -> String {
 
 pub(crate) fn request(req: PluginRequest) -> Result<PluginResponse, String> {
     let t = target().ok_or("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad")?;
+    request_on(&t, req)
+}
+
+fn request_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> {
     match traced(trace_on().then(|| kind(&req)), || t.sender.request(req)) {
         Ok(PluginResponse::Error(e)) => Err(e),
         Ok(r) => Ok(r),
@@ -724,44 +734,36 @@ pub(crate) fn ensure_linetype(name: &str) -> Option<String> {
 const SNAPSHOT_SAFE: usize = 40 * 1024 * 1024;
 
 /// The host's shared-memory view of the drawing: the entities and the size
-/// of their encoding, or `None` when the host cannot share it (a drawing
-/// larger than its view segment, 16 MB unless Open CAD Studio is started
-/// with OCS_V4_SNAPSHOT_SEGMENT_SIZE). The entities and layer names are
-/// read only when `decode` says so for that size: a caller that needs the
-/// size alone skips the work.
+/// of their encoding, or `None` when the view is unavailable. OCS sizes the
+/// view to the drawing. A failure can be temporary, even on a small drawing.
+/// Decode entities and layer names only when the caller needs them.
 fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>, Vec<String>, usize)> {
     use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
-    // A refused view costs the host a full serialisation: after a refusal,
-    // do not ask again for a while (drawings rarely shrink).
-    static REFUSED: Mutex<Option<(u64, std::time::Instant)>> = Mutex::new(None);
     let t = target()?;
-    if let Some((tab, at)) = *REFUSED.lock().unwrap() {
-        if tab == t.tab_id && at.elapsed() < std::time::Duration::from_secs(600) {
-            return None;
-        }
+    let reader = {
+        // A close removes the file for every reader of this tab. Serialize
+        // open, private copy and close. Never wait while holding shared().
+        let tab = shared().lock().unwrap().tab_views.entry(t.tab_id).or_default().clone();
+        let _guard = tab.lock().unwrap_or_else(|e| e.into_inner());
+        let view = match request_on(&t, PluginRequest::OpenDocumentViewV4 { tab_id: t.tab_id }) {
+            Ok(PluginResponse::DocumentViewV4 { path, .. }) => {
+                SharedDocumentReader::<DocumentViewDataV4>::open(std::path::Path::new(&path)).ok()
+            }
+            _ => None,
+        };
+        // Also close a store that failed to publish. Otherwise the host
+        // keeps trying on every change. The reader owns a private copy.
+        let _ = request_on(&t, PluginRequest::CloseDocumentViewV4 { tab_id: t.tab_id });
+        view?
+    };
+    let p = reader.payload()?;
+    let size: usize = p.entities.iter().map(|e| e.data.len()).sum();
+    if !decode(size) {
+        return Some((Vec::new(), Vec::new(), size));
     }
-    let Ok(PluginResponse::DocumentViewV4 { path, .. }) = request(PluginRequest::OpenDocumentViewV4 { tab_id: t.tab_id }) else {
-        *REFUSED.lock().unwrap() = Some((t.tab_id, std::time::Instant::now()));
-        // The store was made before publishing failed: close it, or the
-        // host keeps trying on every change.
-        let _ = request(PluginRequest::CloseDocumentViewV4 { tab_id: t.tab_id });
-        return None;
-    };
-    let read = || -> Option<(Vec<EntityType>, Vec<String>, usize)> {
-        let reader = SharedDocumentReader::<DocumentViewDataV4>::open(std::path::Path::new(&path)).ok()?;
-        let p = reader.payload()?;
-        let size: usize = p.entities.iter().map(|e| e.data.len()).sum();
-        if !decode(size) {
-            return Some((Vec::new(), Vec::new(), size));
-        }
-        let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
-        let entities = p.entities.iter().filter_map(|e| bincode::deserialize::<EntityType>(e.data.as_slice()).ok()).collect();
-        Some((entities, layers, size))
-    };
-    let out = read();
-    // Closed again: an open view is republished on every change.
-    let _ = request(PluginRequest::CloseDocumentViewV4 { tab_id: t.tab_id });
-    out
+    let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
+    let entities = p.entities.iter().filter_map(|e| bincode::deserialize::<EntityType>(e.data.as_slice()).ok()).collect();
+    Some((entities, layers, size))
 }
 
 /// A document of these entities (their own handles, in model space) and layers.
@@ -855,9 +857,10 @@ pub fn snapshot_with_partial() -> Result<(ocs_plugin_api::host::codec::CadDocume
     match view_entities(|size| size >= SNAPSHOT_SAFE) {
         Some((_, _, size)) if size < SNAPSHOT_SAFE => full_snapshot().map(|doc| ((*doc).into(), false)),
         Some((entities, layers, _)) => Ok((document_of(entities, &layers), true)),
-        None => Err("de tekening is te groot om in zijn geheel te lezen (Open CAD Studio deelt standaard tot 16 MB). \
-             Start Open CAD Studio met OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456 voor tekeningen tot 256 MB"
-            .into()),
+        None => Err(crate::lang::tr(
+            "De gedeelde weergave van de tekening is niet beschikbaar. Probeer het opnieuw.",
+            "The shared drawing view is unavailable. Try again.",
+        ).into()),
     }
 }
 

@@ -45,7 +45,7 @@ onder dezelfde GPL-3.0-only-licentie. Het legt de bestaande fout uit Sols
 reproductie vast, inclusief de verwachte tag en de positie `1:75`. De
 algemene bestandsroute moet dezelfde oorspronkelijke XML-fout teruggeven.
 
-`tests/gml_safety.rs` maakt twee vaste diepe varianten met 256 geneste
+`tests/it/gml_safety.rs` maakt twee vaste diepe varianten met 256 geneste
 `MultiGeometry`/`geometryMember`-paren: een verkeerde sluittag en een
 onbekende entiteit. De Linux-procesproef begrenst het kindproces op tien
 seconden wandtijd, vijf seconden CPU en 1 GiB virtueel geheugen; core dumps

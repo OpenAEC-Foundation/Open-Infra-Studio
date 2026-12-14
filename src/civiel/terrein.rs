@@ -332,13 +332,24 @@ fn face_triangles(f: &Face3D) -> Vec<[P3; 3]> {
 /// Points with a height from the selected entities: points, 3D polylines,
 /// lines and polylines at an elevation (contour lines), 3D faces.
 pub fn points_from(doc: &CadDocument, selection: &HashSet<Handle>) -> Vec<P3> {
+    let f = crate::gis::site::unit_factor_for_insunits(doc.header.insertion_units as i64);
+    points_from_in(doc, selection, f)
+}
+
+fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64) -> Vec<P3> {
     let mut out = Vec::new();
     for e in doc.model_space_entities() {
         if !selection.contains(&e.common().handle) {
             continue;
         }
         match e {
-            EntityType::Point(p) => out.push([p.location.x, p.location.y, p.location.z]),
+            EntityType::Point(_) => {
+                if let Some(p) = crate::object_data::DrawingPoint::read(e) {
+                    if let Some(z) = p.height_drawing(f) {
+                        out.push([p.xy[0], p.xy[1], z]);
+                    }
+                }
+            }
             EntityType::Polyline3D(p) => out.extend(p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z])),
             EntityType::LwPolyline(l) if l.elevation != 0.0 => out.extend(l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation])),
             EntityType::Line(l) if l.start.z != 0.0 || l.end.z != 0.0 => {
@@ -433,7 +444,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
             .model_space_entities()
             .filter(|e| {
                 let l = &e.common().layer;
-                (matches!(e, EntityType::Point(_)) && l.contains("-OG-HOOGTEPUNT-")) || l.contains("-OG-BREUKLIJN-")
+                crate::object_data::DrawingPoint::is_survey(e) || l.contains("-OG-BREUKLIJN-")
             })
             .map(|e| e.common().handle)
             .collect(),
@@ -455,7 +466,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
         let pts = bron.grid_points(&ctx, opt.ahn_spacing.max(0.5), progress)?;
         (pts, format!("{} om de {} m", bron.label(), opt.ahn_spacing), Some(bron.src.short()))
     } else {
-        (points_from(&doc, &sel), format!("{} geselecteerde elementen", sel.len()), None)
+        (points_from_in(&doc, &sel, ctx.f), format!("{} geselecteerde elementen", sel.len()), None)
     };
     progress(format!("Driehoeken maken van {} punten…", points.len()));
     let max_edge = if sel.is_empty() { opt.ahn_spacing * 3.0 } else { opt.max_edge } * ctx.f;

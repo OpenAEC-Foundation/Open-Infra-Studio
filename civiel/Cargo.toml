@@ -1,6 +1,6 @@
 [package]
 name = "open-infra-civiel"
-version = "2026.49.0"
+version = "2026.49.1"
 edition = "2021"
 description = "Open Infra — Civiel: civiele ontwerptools voor Open CAD Studio (punten, oppervlakken, assen, profielen, grondverzet)."
 license = "GPL-3.0-only"
@@ -11,8 +11,8 @@ repository = "https://github.com/OpenAEC-Foundation/Open-Infra-Studio"
 crate-type = ["cdylib"]
 
 [dependencies]
-# Same released host API as GIS; API 33 checks the codec wire schema.
-ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "fe7adfcef1475a785961500cdce7965ce2fb0a2a", features = ["host"] }
+# Same released host API as GIS; API 46 checks the codec wire schema.
+ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "b261dd3cec12fae011c9560deeac9fa09ecbc1a7", features = ["host"] }
 # The engine, without the GIS plugin's entry points.
 open-infra = { path = "..", default-features = false }
 serde_json = "1"

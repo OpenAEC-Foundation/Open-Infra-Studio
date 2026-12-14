@@ -8,8 +8,6 @@ use open_infra::{
     ifc, nlcs,
 };
 
-#[path = "support/ifc_drawing.rs"]
-mod ifc_drawing;
 
 fn add(
     doc: &mut CadDocument,
@@ -77,7 +75,7 @@ fn export_fixed_models() {
             .read()
             .unwrap();
         assert!(doc.model_space_entities().count() > 0, "{path}");
-        let site = ifc_drawing::site_of(&doc);
+        let site = crate::ifc_drawing::site_of(&doc);
         let factor = unit_factor_for_insunits(doc.header.insertion_units as i64);
         write(&doc, name, factor, site.as_ref(), &options);
     }

@@ -21,11 +21,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
-use ocs_plugin_api::host::XDataValue;
 
 use crate::civiel::as_profiel::{Alignment, Pvi};
 use crate::gis::site::Site;
+use crate::library::infra::{host, Item};
 use crate::nlcs::{self, LayerName};
+use crate::object_data::DrawingPoint;
 use alignment::{HSeg, VKind, VSeg};
 use step::{coord, coord_list, index_list, opt_text, real, refs, text, Id, Step};
 
@@ -145,26 +146,30 @@ enum Geo {
     Mesh { verts: Vec<[f64; 3]>, tris: Vec<[usize; 3]> },
     /// Points, and per segment an arc's middle point (`None`: straight).
     Curve { pts: Vec<[f64; 3]>, mids: Vec<Option<[f64; 3]>>, closed: bool },
-    Point([f64; 3]),
+    Point([f64; 2], Option<f64>),
     Text { at: [f64; 3], value: String, rotation: f64 },
 }
 
 impl Geo {
+    fn point([x, y, z]: [f64; 3]) -> Self {
+        Self::Point([x, y], Some(z))
+    }
+
     fn bbox(&self) -> [f64; 4] {
         let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
-        let mut add = |p: &[f64; 3]| {
+        let mut add = |p: &[f64]| {
             b[0] = b[0].min(p[0]);
             b[1] = b[1].min(p[1]);
             b[2] = b[2].max(p[0]);
             b[3] = b[3].max(p[1]);
         };
         match self {
-            Geo::Mesh { verts, .. } => verts.iter().for_each(&mut add),
+            Geo::Mesh { verts, .. } => verts.iter().for_each(|p| add(p)),
             Geo::Curve { pts, mids, .. } => {
-                pts.iter().for_each(&mut add);
-                mids.iter().flatten().for_each(&mut add);
+                pts.iter().chain(mids.iter().flatten()).for_each(|p| add(p));
             }
-            Geo::Point(p) | Geo::Text { at: p, .. } => add(p),
+            Geo::Point(p, _) => add(p),
+            Geo::Text { at, .. } => add(at),
         }
         b
     }
@@ -333,7 +338,11 @@ fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
                 .collect();
             polyline(pts, full)
         }
-        EntityType::Point(pt) => Ok(Geo::Point(p(&pt.location))),
+        EntityType::Point(pt) => {
+            let [x, y, _] = p(&pt.location);
+            let height = DrawingPoint::read(e).and_then(|point| point.height_m(fr.f));
+            Ok(Geo::Point([x, y], height))
+        }
         EntityType::Text(t) => {
             let at = match (t.horizontal_alignment, t.alignment_point) {
                 (H::Left, _) | (_, None) => t.insertion_point,
@@ -356,7 +365,7 @@ fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
         EntityType::Hatch(_) => Err("arcering"),
         // A survey symbol (placed from a point code) stands for its object at
         // the measured point; other blocks (vehicles, sheets) stay out.
-        EntityType::Insert(i) if crate::civiel::data_value(e, "code").is_some() => Ok(Geo::Point(p(&i.insert_point))),
+        EntityType::Insert(i) if crate::civiel::data_value(e, "code").is_some() => Ok(Geo::point(p(&i.insert_point))),
         EntityType::Insert(_) => Err("blokverwijzing"),
         EntityType::Viewport(_) => Err("viewport"),
         EntityType::Dimension(_) => Err("maatvoering"),
@@ -397,14 +406,9 @@ fn annotation(kind: &'static str, object_type: Option<String>) -> Class {
 /// Object data as key/value pairs, in their order.
 type Data = Vec<(String, String)>;
 
-fn data_of(e: &EntityType) -> Data {
-    let Some(r) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) else { return Vec::new() };
-    r.values
-        .iter()
-        .filter_map(|v| match v {
-            XDataValue::String(s) => s.split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().to_string())),
-            _ => None,
-        })
+fn attributes(data: BTreeMap<String, String>) -> Data {
+    data.into_iter()
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
         .filter(|(k, _)| !k.is_empty())
         .collect()
 }
@@ -470,6 +474,26 @@ fn klic(o: &str, ot: Option<String>, symbol: bool) -> Class {
         return class("IfcCableSegment", Some(if o.starts_with("DATA_") { "NOTDEFINED" } else { "CABLESEGMENT" }), ot);
     }
     class("IfcPipeSegment", Some("NOTDEFINED"), ot)
+}
+
+/// Several pressure fittings share one drawing layer. Only a verified
+/// placement tells us which component it is. Keep ordinary CAD linework
+/// and explicit layer classifications (e.g. hydrants) unchanged.
+fn library_class(fallback: Class, item: &Item) -> Class {
+    if fallback.ifc != "IfcPipeSegment" || item.kind == "line" {
+        return fallback;
+    }
+    let name = Some(item.name().to_owned());
+    match item.shape.as_str() {
+        "valve" => class("IfcValve", Some("ISOLATING"), name),
+        "check" => class("IfcValve", Some("CHECK"), name),
+        "vent" => class("IfcValve", Some("AIRRELEASE"), name),
+        "bend" => class("IfcPipeFitting", Some("BEND"), name),
+        "tee" => class("IfcPipeFitting", Some("JUNCTION"), name),
+        "reducer" => class("IfcPipeFitting", Some("TRANSITION"), name),
+        "chamber" => class("IfcDistributionChamberElement", Some("NOTDEFINED"), name),
+        _ => class("IfcCivilElement", None, name),
+    }
 }
 
 fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Result<Class, &'static str> {
@@ -872,8 +896,12 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let id = if !element { "Annotation" } else if *closed && closed_footprint { "FootPrint" } else { "Axis" };
                 out.push(((id, ty), item));
             }
-            Geo::Point(p) => {
-                let item = self.step.add("IFCCARTESIANPOINT", &format!("({},{},{})", coord(p[0]), coord(p[1]), coord(p[2])))?;
+            Geo::Point([x, y], height) => {
+                let coords = match height {
+                    Some(z) => format!("({},{},{})", coord(*x), coord(*y), coord(*z)),
+                    None => format!("({},{})", coord(*x), coord(*y)),
+                };
+                let item = self.step.add("IFCCARTESIANPOINT", &coords)?;
                 out.push(((if element { "Reference" } else { "Annotation" }, "Point"), item));
             }
             Geo::Text { at, value, rotation } => {
@@ -1054,6 +1082,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let mut by_key: HashMap<String, usize> = HashMap::new();
         let mut axes: Vec<(&EntityType, Data)> = Vec::new();
         let mut skip = |r: &str| *report.skipped.entry(r.to_string()).or_insert(0) += 1;
+        let library_part = host::output_parts(doc, fr.f);
         for e in doc.model_space_entities() {
             let h = e.common().handle;
             if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) {
@@ -1071,8 +1100,17 @@ impl<'a, W: Write> Exporter<'a, W> {
                 continue;
             }
             let layer = e.common().layer.clone();
-            let ln = nlcs::parse_layer(&layer).ok();
-            let data = data_of(e);
+            let fields = crate::object_data::data(e);
+            // Each library object contributes one product. Its other parts
+            // remain visible as annotations, even on a pipe or cable layer.
+            let (ln, item) = match library_part(e, &fields) {
+                Some(part) => match part.primary {
+                    Some(p) => (Some(p.role), Some(p.item)),
+                    None => (None, None),
+                },
+                None => (nlcs::parse_layer(&layer).ok(), None),
+            };
+            let data = attributes(fields);
             // The design profile is drawn in its length profile; the alignment carries it.
             if get(&data, "ontwerpprofiel").is_some() {
                 skip("profiel- en dwarsprofielweergave");
@@ -1096,7 +1134,10 @@ impl<'a, W: Write> Exporter<'a, W> {
                 continue;
             }
             let mut cl = match classify(ln.as_ref(), &layer, &data, &geo) {
-                Ok(c) => c,
+                Ok(c) => match item {
+                    Some(item) => library_class(c, item),
+                    None => c,
+                },
                 Err(r) => {
                     skip(r);
                     continue;
@@ -1108,7 +1149,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
             // A symbol stands for its object: a circle marks a point.
             let geo = match (&geo, ln.as_ref().map(|l| l.element.as_str()), e) {
-                (Geo::Curve { .. }, Some("S"), EntityType::Circle(c)) => Geo::Point(fr.p(c.center.x, c.center.y, c.center.z)),
+                (Geo::Curve { .. }, Some("S"), EntityType::Circle(c)) => Geo::point(fr.p(c.center.x, c.center.y, c.center.z)),
                 _ => geo,
             };
             if cl.role == Role::Axis {
@@ -1622,7 +1663,7 @@ impl<W: Write> Exporter<'_, W> {
             .model_space_entities()
             .filter(|e| matches!(e, EntityType::LwPolyline(_)) && e.common().layer.contains("-AM-AS-"))
             .filter(|e| {
-                let d = data_of(e);
+                let d = attributes(crate::object_data::data(e));
                 get(&d, "as") == Some(axis_name.as_str()) && ["verschuiving_m", "corridor", "ontwerpprofiel", "lengteprofiel"].iter().all(|k| get(&d, k).is_none())
             })
             .find_map(Alignment::from_entity);

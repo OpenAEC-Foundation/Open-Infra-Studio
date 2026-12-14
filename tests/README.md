@@ -9,9 +9,11 @@ Drie lagen tests. De locaties en hun verwachtingen staan in [`data/locaties.json
 
 ## 1. Offline (ook in CI)
 
+De integratietests van de engine staan in `tests/it/` en vormen samen één testprogramma (`cargo test --test it`); één onderwerp draai je met `cargo test --test it <bestand>::`. Een nieuw testbestand komt in `tests/it/` met een `mod`-regel in `tests/it/main.rs`. Alleen een test die iets voor het hele proces verandert (een omgevingsvariabele, de host waaraan de bridge hangt) blijft een eigen bestand in `tests/`, zoals `gis_library_workers.rs`.
+
 ```bash
 cargo test --lib            # eenheidstests van de engine
-cargo test --test locaties  # locatieset zonder netwerk
+cargo test --test it locaties::  # locatieset zonder netwerk
 ```
 
 | Test | Wat |
@@ -29,8 +31,8 @@ cargo test --test locaties  # locatieset zonder netwerk
 ## 2. Online: data ophalen per locatie
 
 ```bash
-cargo test --test locaties -- --ignored --nocapture
-LOCATIES=dordrecht,vaals cargo test --test locaties -- --ignored --nocapture
+cargo test --test it -- --ignored --nocapture locaties::
+LOCATIES=dordrecht,vaals cargo test --test it -- --ignored --nocapture locaties::
 ```
 
 Per locatie worden deze bronnen getest:
@@ -93,7 +95,11 @@ Dit bouwt in een lege metrische tekening hetzelfde als een AI-agent via de MCP-s
 - **Controle:** modelinfo, hoeveelheden en NLCS-controle.
 - **Beelden:** in `target/e2e/mcp/`.
 
-Start Open CAD Studio voor deze test met `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456`, anders kunnen hoeveelheden en NLCS-controle de tekening van ~80 MB niet lezen. Laatste run: 20/20 stappen in ongeveer 110 s. Het grondverzet uit de dwarsprofielen en uit TIN tegen TIN verschilt minder dan 1 %.
+Na de vensterkeuze telt de test 22 stappen, of 19 met `--zonder-3d`. Als het maken van de hoeveelhedenstaat of het NLCS-rapport mislukt, faalt de test. De bevindingen over de tekening zelf staan in het NLCS-rapport.
+
+Vanaf Open CAD Studio v2026.44 groeit de gedeelde weergave mee met de tekening. Beide rapporten zijn op v2026.49 met de standaardinstellingen gecontroleerd. Zet voor v2026.42 en v2026.43 de omgevingsvariabele `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456` vóór het starten van Open CAD Studio. Daarmee krijgt de weergave 256 MiB ruimte in plaats van 16 MiB.
+
+Het grondverzet uit de dwarsprofielen en uit TIN tegen TIN verschilt in dit model minder dan 1 %.
 
 ## 5. Alle knoppen van de vensters
 
@@ -117,7 +123,7 @@ Met `--profile ui-test` in plaats van `--release` komen er regelnummers in backt
 
 - `tests/e2e/proefsleuf_e2e.py`: BGT en de KLIC-voorbeeldlevering in Dordrecht, een as over een echte laagspanningskabel, meetpunten, dwarsprofielen die BGT-vlakken, kabels en meetpunten snijden, de afhankelijkheidsgraaf (`CIV_PROFILES_UPDATE` na een nieuwe TIN) en een GeoPackage.
 - `tests/e2e/nlcspp_e2e.py`: de officiële Enexis-voorbeeldlevering in, controleren, als V12.1 weer uit, en (met `xmlschema`) tegen de XSD van Enexis.
-- `tests/nlcspp.rs` en `tests/test_nlcspp_xsd.py` (zonder Open CAD Studio): de officiële voorbeelden als golden files: alle objecten gelezen, de laaggrammatica tegen de lagen van de voorbeeldtekeningen, de geschreven V12.1 geldig tegen de XSD's en dezelfde keuzelijstfouten als de XSD.
+- `tests/it/nlcspp.rs` en `tests/test_nlcspp_xsd.py` (zonder Open CAD Studio): de officiële voorbeelden als golden files: alle objecten gelezen, de laaggrammatica tegen de lagen van de voorbeeldtekeningen, de geschreven V12.1 geldig tegen de XSD's en dezelfde keuzelijstfouten als de XSD.
 
 ## 6. BGT-mutatie
 
@@ -141,14 +147,14 @@ Ze schrijven `target/ifc-test/voorbeeld.ifc`. `tests/ifc_validate.py` toetst dat
 
 In CI worden bij iedere pull request en push naar `main` negen vaste exports gecontroleerd: dit gemengde model, drie opgeslagen DWG-voorbeelden en vijf synthetische grensgevallen. De controle toetst ook een eigen IDS-contract, aantallen, klassen, georeferentie en de millimeterconversie. De IFC-bestanden en het JSON-rapport worden als artifact bewaard. Er is geen live validatiedienst nodig. Zie [IFC 4.3-validatie](../docs/ifc43-validatie.md) voor de voorbeelden, reproduceerbare commando's en de grenzen van de claim.
 
-`tests/ifc_dwg.rs` exporteert een echte tekening rechtstreeks uit de DWG, zonder Open CAD Studio. De projectlocatie komt uit de tekening.
+`tests/it/ifc_dwg.rs` exporteert een echte tekening rechtstreeks uit de DWG, zonder Open CAD Studio. De projectlocatie komt uit de tekening.
 
 ```sh
 cargo test --lib -p open-infra ifc
 pip install ifcopenshell pytest
 python3 tests/ifc_validate.py target/ifc-test/voorbeeld.ifc
-cargo test --release --test ifc_dwg -- --ignored --nocapture
-OI_IFC_DWG=docs/video/bron/data/dordrecht-showcase.dwg cargo test --release --test ifc_dwg -- --ignored --nocapture
+cargo test --release --test it -- --ignored --nocapture ifc_dwg::
+OI_IFC_DWG=docs/video/bron/data/dordrecht-showcase.dwg cargo test --release --test it -- --ignored --nocapture ifc_dwg::
 python3 tests/ifc_validate.py target/ifc-test/dordrecht-showcase.ifc
 ```
 
@@ -174,7 +180,6 @@ Met het grote model gevonden en opgelost in de plugin:
 - **Strepen op water:** de gaten in AHN worden per aaneengesloten gebied vlak gevuld, onder de laagste oever.
 
 In Open CAD Studio (host), nog open. Gemeld bij Open CAD Studio, samengevat onder [RFC #2331](https://github.com/HakanSeven12/OpenCADStudio/issues/2331#issuecomment-6505337895):
-- **v2026.43:** de gedeelde documentweergave voor plugins is standaard 16 MB (`OCS_V4_SNAPSHOT_SEGMENT_SIZE`). Groter dan 256 MB lukt niet: de plugin-kant mapt hoogstens 1 GiB voor twee segmenten. ([#2334](https://github.com/HakanSeven12/OpenCADStudio/issues/2334))
 - **v2026.43:** plugins krijgen geen INSUNITS en geen tekeningextents (alleen CLAYER, SNAPANG en CTAB) ([#2333](https://github.com/HakanSeven12/OpenCADStudio/issues/2333)). Ook is er geen opvraging per laag of type ([#2335](https://github.com/HakanSeven12/OpenCADStudio/issues/2335)).
 - **Ongedaan maken:** een import van de plugin is niet ongedaan te maken. Elementen die een plugin op de achtergrond toevoegt komen niet in de ongedaan-maakstap. ([#2336](https://github.com/HakanSeven12/OpenCADStudio/issues/2336))
 - **Zonder venster** (`--http` zonder tekening) verwerkt Open CAD Studio de achtergrondverzoeken van een plugin alleen tijdens een plugin-commando. ([#2337](https://github.com/HakanSeven12/OpenCADStudio/issues/2337))

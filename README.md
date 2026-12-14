@@ -1,12 +1,18 @@
 # Open Infra Studio — GIS, NLCS and civil design for Open CAD Studio
 
+[Our vision](vision.md) · [Onze visie](vision.nl.md)
+
 [![Release](https://img.shields.io/github/v/release/OpenAEC-Foundation/Open-Infra-Studio?label=release)](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/latest)
-[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.48-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
-[![Plugin API](https://img.shields.io/badge/plugin%20API-33-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
+[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.49-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
+[![Plugin API](https://img.shields.io/badge/plugin%20API-46-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
 [![NLCS](https://img.shields.io/badge/NLCS-5.02-98c379)](https://www.nlcs.nl)
 [![Licence](https://img.shields.io/badge/licence-GPL--3.0--only-lightgrey)](LICENSE)
 
-Open, scriptable GIS and civil design inside CAD. Open Infra Studio is a plugin for [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio) for infrastructure and civil engineering, anywhere in the world. It is a free, open-source (GPL) alternative to commercial civil-CAD and desktop-GIS suites: GIS context and civil design in one drawing, driven from the ribbon, from scripts or by an AI agent.
+**Our goal is to build the world’s best civil engineering design software.** Ease of use matters as much as accuracy, reliability and speed. Designers in every country should be able to get a trustworthy result quickly on their first project and keep control of the data, calculations and design choices on their most demanding one.
+
+Open Infra Studio brings GIS and civil design into one DWG through two free, open-source plugins for [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio). Designing a road? Start with a standard cross section, set the lane width and cross slope, then check cut and fill between sections. You can share the design in open formats such as LandXML and IFC 4.3.
+
+[User guide and worked example](docs/README.md) · [Install the plugins](#installing) · [Scripting and automation](#scripting-api-and-mcp-server) · [Product website](https://open-aec.com/en/open-infra-studio/)
 
 **Worldwide:**
 
@@ -38,8 +44,6 @@ Open, scriptable GIS and civil design inside CAD. Open Infra Studio is a plugin 
 <sub>[Example drawing](examples/dordrecht-nlcs): BGT, cadastre and a KLIC delivery around the Grote Kerk in Dordrecht. A1 at 1:500, made with five commands. Available as DWG, PDF and PNG.</sub>
 
 ## What makes Open Infra Studio different
-
-Features you will not easily find together in one tool, let alone a free one:
 
 1. **GIS and civil design in one CAD drawing.** No export–import between a GIS program and a CAD program: map services, open data, terrain, alignments, corridors and drawing sheets all live in the DWG.
 2. **600+ map services in 45 countries, searchable.** A built-in catalogue of checked public WMS, WFS and tile services without API keys. Search by place or theme in several languages (*cadastre*, *kadaster*, *Flurstücke*, *cadastro*), see what covers the place on the map, and load it reprojected into the project's coordinate system.
@@ -217,17 +221,19 @@ Survey codes to linework and symbols, parcels, water drops, catchments and ponds
 |---|---|
 | ![Grote Kerk](docs/images/dordrecht-3d-grote-kerk.png) | ![Corridor](docs/images/dordrecht-corridor.png) |
 
-Dordrecht city centre (1.2 × 1.0 km), built by an agent through the MCP server (`tests/e2e/mcp_model.py`, 20 steps in about 110 s):
+An agent built this 1.2 × 1.0 km model of Dordrecht city centre through the MCP server. The [model test](tests/e2e/mcp_model.py) also checks that the quantity and NLCS reports run successfully.
+
 - 299,000 photo-coloured terrain cells;
 - 18,560 BGT objects (about 480,000 triangles);
 - 2,864 buildings in LoD 2.2 (204,000 triangles);
 - a 1.2 km ring road and a 0.9 km dike as corridors, with 178 cross sections. Their earthworks from the sections and from the design TIN against the existing ground agree within 1 %.
 
 **Large drawings:**
-- Open CAD Studio sends a plugin at most 64 MB per message, and shares a document view of 16 MB by default.
+- Open CAD Studio limits individual plugin messages to 64 MB.
 - Open Infra Studio sends entities in batches under that limit and draws 3D objects as light MESH entities.
 - It keeps an object index in the drawing (`OPENINFRA/INDEX`: terrains, alignments, profiles, corridors, survey points), so the civil commands fetch what they need by handle at any drawing size.
-- Whole-drawing tools (NLCS check, quantities) need the shared view. For drawings over 16 MB, start Open CAD Studio with `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456` (256 MB; larger values exceed the 1 GiB the plugin side maps).
+- The NLCS check and quantities use a shared view of the drawing. From Open CAD Studio v2026.44 onward the view grows with the drawing. We verified both reports on v2026.49 with the default settings. If the view is temporarily unavailable, run the command again.
+- **Open CAD Studio v2026.42 and v2026.43** use a fixed 16 MiB view by default. For large drawings such as Dordrecht, set the environment variable `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456` before starting Open CAD Studio to use a 256 MiB view.
 
 ## Subsurface: CPTs and boreholes from the BRO
 
@@ -584,6 +590,7 @@ Choose the Open Infra Studio download that matches your Open CAD Studio version.
 
 | Open CAD Studio | Open Infra Studio download |
 | --- | --- |
+| v2026.49 (API 46) | [v2026.49.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.1) |
 | v2026.48 (API 33) | [v2026.49.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.0) |
 | v2026.47 (API 28) | [v2026.48.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.48.0) |
 | v2026.46 (API 23) | [v2026.47.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.47.0) |
@@ -609,8 +616,8 @@ Release numbers follow Open CAD Studio's calendar numbering. Each Open Infra rel
 ./scripts/install.sh      # build both plugins and install them into ~/.config/OpenCADStudio/plugins/
 ./scripts/version.sh      # set both plugins to JJJJ.W.N: this ISO week, the next free number (the release refuses a tag that differs)
 cargo test --lib -p open-infra   # engine tests (CRS, clipping, NLCS, TIN, alignments, corridor, 3D BAG, …)
-cargo test --test locaties                          # location test set, offline
-cargo test --test locaties -- --ignored --nocapture # fetch real data at 16 locations, report in target/locatietest
+cargo test --test it locaties::                          # location test set, offline
+cargo test --test it -- --ignored --nocapture locaties:: # fetch real data at 16 locations, report in target/locatietest
 python3 tests/e2e/ocs_e2e.py                        # end-to-end in Open CAD Studio: import, edit, save, reopen
 ```
 
@@ -625,7 +632,7 @@ The test set ([`tests/`](tests/README.md)) covers 16 locations: Dutch cities, a 
 
 It also lists the host issues still open in Open CAD Studio.
 
-`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.48 release tag. `scripts/check_host_api.py` checks this against the latest release.
+`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.49 release tag. `scripts/check_host_api.py` checks this against the latest release.
 
 A new Open CAD Studio release needs no one to notice it. Every hour the `host-pin` workflow looks for one and opens a pull request, made with `scripts/pin_host.py`. That pull request moves the pin, `Cargo.lock`, `api_version` and the wire-schema hash, sets the next version and adds release notes. If the plugins fail to build or test against the new host, it opens as a draft that shows the failure. The build runs in a job without write access or secrets and hands over only the allow-listed files it may change; a second job checks them on a fresh checkout and opens the pull request. When a new version reaches `main` (from this pull request or a release pull request), `release-tag.yml` tags it, and that tag starts the release as a tag pushed by hand does. Both workflows use the repository secret `HOST_PIN_TOKEN`, because a pull request or tag made with `GITHUB_TOKEN` starts no workflows. Without it, `host-pin` pushes the branch and opens an issue instead of the pull request, and `release-tag` fails with a message instead of tagging.
 
