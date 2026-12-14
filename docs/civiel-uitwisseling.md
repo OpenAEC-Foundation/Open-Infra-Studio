@@ -76,17 +76,19 @@ is missing, the command places none of them.
 
 Open the file under **Maps & data → Files**. Leave **Import as** on **GIS
 features** to draw the points as map symbols. To use them for terrain,
-sections and point exports, choose a survey description. The list shows
-descriptions whose fields match the first point. Check the source, the
-height field, its unit, the reference and the number of points with and
-without a height before you import. Matching field names alone cannot tell
+sections and point exports, choose a survey description. The list only
+shows descriptions that fit the file: every feature is one `Point`, every
+field the description names is present on every point, and the coordinates
+can be in the source coordinate system. Check the source, the height field,
+its unit, the reference, where the points will land and the number of
+points with and without a height before you import. Matching field names alone cannot tell
 you where the file came from or how accurately the points were measured.
 
 The [catalogue](../assets/servers/surveys.json) includes two examples.
 
 | Description | What the height represents |
 |---|---|
-| `bro-gmw-ground` | [BRO groundwater monitoring wells](https://docs.geostandaarden.nl/bro/cv-im-gmw-20231201/#x6-3-6-4-maaiveldpositie) in the Netherlands. Ground level at the well, in metres relative to NAP. Check the observation method before using it for design. |
+| `bro-gmw-ground` | [BRO groundwater monitoring wells](https://docs.geostandaarden.nl/bro/cv-im-gmw-20231201/#x6-3-6-4-maaiveldpositie) in the Netherlands. Ground level at the well, in metres relative to NAP. Check the observation method before using it for design. A file without a coordinate system is read as ETRS89 longitude and latitude. |
 | `ri-ninigret-2018` | [Ninigret marsh survey](https://services8.arcgis.com/HHb8XkBvFqtzGH36/arcgis/rest/services/TOPO_Post_TLD_ni_MarshElevation_2018_05_pt_2011prj/FeatureServer/0/metadata) in Rhode Island, May 2018. Elevation in metres relative to NAVD88, with GEOID 12B. |
 
 For another supplier, save one description as a JSON file and choose
@@ -120,6 +122,11 @@ point without height. A measured zero counts. Use `meter`, `millimeter`,
 metres and keeps the original attributes and credit on the point in the
 DWG. It does not convert between height references.
 
+Add `"default_crs": "EPSG:4258"` when the supplier always delivers in one
+coordinate system and its files do not say so. A coordinate system declared
+in the file, or chosen in the dialog or the command, comes first. Without
+either, GeoJSON is longitude and latitude in WGS 84.
+
 Set `datum` to `"unknown"` if the reference is unknown. A named datum
 can include a `system` description and a `datum_field` to check against
 every row. Set the project to a projected coordinate system in metres.
@@ -134,6 +141,34 @@ The command takes the same description as its last argument.
 GIS_FILE_IMPORT wells.geojson SURVEY=bro-gmw-ground
 GIS_FILE_IMPORT "pier survey.geojson" EPSG:28992 SURVEY="field team.json"
 ```
+
+A description that does not fit the file is refused with the first point
+that does not fit. A plain `GIS_FILE_IMPORT` of a GeoJSON file names the
+catalogue descriptions that fit it in its message.
+
+### Where survey points land
+
+A survey point is only placed when the program can vouch for its position
+in the project coordinate system. A map layer may be a few decimetres off.
+A survey point may not.
+
+- The file and the project use the same coordinate system: the
+  coordinates are kept.
+- Both systems share one geodetic reference frame, such as WGS 84 or
+  ETRS89: only the map projections are applied.
+- ETRS89 to RD New, or back: NSGI's RDNAPTRANS 2018 procedure with its
+  correction grid. The program downloads the grid once from NSGI. Without
+  it the position would be several centimetres off, so the import stops
+  when the grid cannot be downloaded.
+- Anything else is refused. That includes WGS 84 to RD and NAD83(2011) to
+  WGS 84. These look alike but differ by decimetres up to a metre.
+
+The message names both coordinate systems and their reference frames.
+Ask the surveyor for the points in the project coordinate system, or
+choose the coordinate system they were really measured in. Do not choose
+another system only to get past the check. A system outside the built-in
+list needs its definition from epsg.io once, so the first import in that
+system needs an internet connection.
 
 ### Confirming or correcting a survey
 

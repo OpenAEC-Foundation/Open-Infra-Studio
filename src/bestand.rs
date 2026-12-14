@@ -91,7 +91,13 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
     if let Some(description) = survey {
         return crate::survey::Description::load(description)?.place_file(site, path, &data, crs);
     }
-    place(site, &data, &opt, &path.display().to_string(), progress)
+    let message = place(site, &data, &opt, &path.display().to_string(), progress)?;
+    // Name the descriptions that would make these points survey points.
+    let fitting = if data.format == "GeoJSON" { crate::survey::fitting(&data, crs) } else { Vec::new() };
+    Ok(match fitting.as_slice() {
+        [] => message,
+        ids => format!("{message} · {} SURVEY={}", tr("Als meetpunten:", "As survey points:"), ids.join(" | SURVEY=")),
+    })
 }
 
 /// `data` as read in the system `crs` it will be placed from: a GML file

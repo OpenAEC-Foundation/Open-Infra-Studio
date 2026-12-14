@@ -32,10 +32,11 @@ uploaded anywhere.
 Usage
   python3 tests/e2e/uitwisseling_e2e.py [--ocs PATH] [--port 18813]
   python3 tests/e2e/uitwisseling_e2e.py --height-references [--ahn]
-  python3 tests/e2e/uitwisseling_e2e.py --survey-sources
+  python3 tests/e2e/uitwisseling_e2e.py --survey-sources [--online]
 
 The last two commands are offline. With --ahn the height checks also run
-the sewer checks that fetch AHN from PDOK. Set OCS_BIN and
+the sewer checks that fetch AHN from PDOK. With --online the survey checks
+also download NSGI's RD correction grid and EPSG definitions. Set OCS_BIN and
 OCS_BUNDLED_PLUGINS_DIR to the host and a directory with both plugins.
 No GUI or venv is needed.
 
@@ -629,7 +630,7 @@ def height_references(root, ahn=False):
     print("A declared CSV, its corrected reference and its heights survived undo, redo and DWG reopen.")
 
 
-def survey_sources(root):
+def survey_sources(root, online=False):
     """Two field crews measured the same points with different units and column names."""
     from infra_objects import drawing, fields
 
@@ -702,12 +703,6 @@ def survey_sources(root):
                     source.write_text(json.dumps(dict(type="FeatureCollection", features=rows, **extra)))
                     run(mapped, "incomplete", success=False)
                     assert not send("query")["entities"]
-                # Valid degree ranges alone cannot detect swapped axes or local coordinates.
-                for xy in [[52, 5], [20, 10]]:
-                    remote = dict(last, geometry=dict(type="Point", coordinates=xy))
-                    source.write_text(json.dumps(dict(type="FeatureCollection", features=[remote])))
-                    run(f'GIS_FILE_IMPORT "{source}" SURVEY="{profile}"', "remote", success=False)
-                    assert not send("query")["entities"]
                 # Projected coordinates without a usable declaration need an explicit choice.
                 source.write_text(json.dumps(dict(type="FeatureCollection", features=rows,
                                                   crs=dict(type="name", properties=dict(name="LOCAL:grid")))))
@@ -765,6 +760,121 @@ def survey_sources(root):
                     assert point.items() <= recovered[name].items(), recovered[name]
                 assert "z" not in recovered["D"]
     print("Both survey descriptions preserved zero, unknown, attribution and terrain after DWG reopen.")
+    survey_frames(root, online)
+
+
+def survey_frames(root, online=False):
+    """A delivered point lands where it was measured, or nowhere. Offline the
+    program cannot fetch NSGI's grid or an EPSG definition; `online` runs the
+    cases that need them."""
+    from infra_objects import drawing, fields
+
+    def reply(name):
+        return json.loads((root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")).read_text(encoding="utf-8"))
+
+    def delivery(name, rows, crs=None):
+        doc = dict(type="FeatureCollection", features=[
+            dict(type="Feature", properties=props, geometry=dict(type="Point", coordinates=xy)) for xy, props in rows])
+        if crs:
+            doc["crs"] = dict(type="name", properties=dict(name=crs))
+        path = root / f"{name}.geojson"
+        path.write_text(json.dumps(doc))
+        return path
+
+    def observations(send):
+        points = {}
+        for e in send("query")["entities"]:
+            if e["type"] == "Point":
+                record = dict(item.split("=", 1) for item in fields(send, e["handle"], "OPENINFRA"))
+                points[record["puntnummer"]] = record
+        return points
+
+    def refused(send, run, command, name, *words):
+        run(command, name, success=False)
+        message = reply(name)["message"]
+        assert all(w in message for w in words), message
+        assert not send("query")["entities"], "a refused delivery drew something"
+
+    def at(record, x, y):
+        # The drawing keeps millimetres; the reference has a tenth of one.
+        assert abs(float(record["x"]) - x) <= 0.0011 and abs(float(record["y"]) - y) <= 0.0011, (record["x"], record["y"], x, y)
+
+    # NSGI's self-validation set for RDNAPTRANS 2018 (Z001_ETRS89andRDNAP.txt,
+    # first row): ETRS89 51.728601274 N, 4.712120126 E is RD 108360.8790, 415757.2745.
+    lon, lat, x, y = 4.712120126, 51.728601274, 108360.8790, 415757.2745
+
+    def wells(first):
+        return [([lon, lat], {"bro_id": f"GMW{first:012d}", "ground_level_position": 0, "local_vertical_reference_point": "NAP"}),
+                ([lon + 0.0002, lat], {"bro_id": f"GMW{first + 1:012d}", "ground_level_position": None, "local_vertical_reference_point": "NAP"})]
+
+    declared = delivery("wells etrs89", wells(1), "urn:ogc:def:crs:EPSG::4258")
+    bare = delivery("wells", wells(3))
+    wgs84 = delivery("wells wgs84", wells(5), "urn:ogc:def:crs:OGC:1.3:CRS84")
+    site = f"GIS_SITE RD {x:.0f} {y:.0f} 100 100 Wells"
+    with drawing(root, offline=True) as (send, run):
+        run(site, "site")
+        # A plain import names the one description that fits these fields.
+        run(f'GIS_FILE_IMPORT "{declared}"', "plainwells")
+        message = reply("plainwells")["message"]
+        assert "SURVEY=bro-gmw-ground" in message and "ri-ninigret-2018" not in message, message
+        send("run", cmd="U")
+        refused(send, run, f'GIS_FILE_IMPORT "{declared}" SURVEY=ri-ninigret-2018', "misfit", "'ID'")
+        # Without NSGI's correction grid ETRS89 lands centimetres off in RD.
+        refused(send, run, f'GIS_FILE_IMPORT "{declared}" SURVEY=bro-gmw-ground', "nogrid", "NSGI")
+        # WGS 84 and ETRS89 drift apart by centimetres a year: no silent equation.
+        refused(send, run, f'GIS_FILE_IMPORT "{wgs84}" SURVEY=bro-gmw-ground', "wgs84",
+                "World Geodetic System 1984", "Amersfoort")
+    if online:
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f'GIS_FILE_IMPORT "{declared}" SURVEY=bro-gmw-ground', "etrs89")
+            # The supplier's ETRS89 applies when the file declares nothing.
+            run(f'GIS_FILE_IMPORT "{bare}" SURVEY=bro-gmw-ground', "bare")
+            placed = observations(send)
+            assert len(placed) == 4, placed
+            assert not send("save", path=str(root / "wells.dwg")).get("dropped_on_save")
+        with drawing(root, root / "wells.dwg", offline=True) as (send, run):
+            points = observations(send)
+            for number in ("GMW000000000001", "GMW000000000003"):
+                at(points[number], x, y)
+                assert points[number]["z"] == "0.000" and points[number]["oi.height.v1.datum"] == "NAP", points[number]
+            assert "z" not in points["GMW000000000002"] and "z" not in points["GMW000000000004"]
+
+    # PROJ 9.8.1, conversion only (cs2cs EPSG:4326 EPSG:32619):
+    # 71.66 W, 41.36 N is WGS 84 / UTM 19N E 277501.2884, N 4582135.9048.
+    lon, lat, e, n = -71.66, 41.36, 277501.2884, 4582135.9048
+    marsh = [([lon, lat], {"ID": "M1", "Elevation_m": 0}),
+             ([lon + 0.0005, lat], {"ID": "M2", "Elevation_m": 0.5}),
+             ([lon, lat + 0.0005], {"ID": "M3", "Elevation_m": 1.2}),
+             ([lon + 0.0001, lat + 0.0001], {"ID": "M4", "Elevation_m": None})]
+    plain = delivery("marsh", marsh)
+    claimed = delivery("marsh etrs89", marsh, "urn:ogc:def:crs:EPSG::4258")
+    swapped = delivery("marsh swapped", [([lat, lon], marsh[0][1])])
+    nad83 = delivery("marsh nad83", marsh, "urn:ogc:def:crs:EPSG::6318")
+    with drawing(root, offline=True) as (send, run):
+        run(f"GIS_SITE {lon} {lat} 200 200 EPSG:32619 Marsh", "site")
+        refused(send, run, f'GIS_FILE_IMPORT "{claimed}" SURVEY=ri-ninigret-2018', "claimed",
+                "European Terrestrial Reference System 1989", "World Geodetic System 1984")
+        # Valid degree ranges alone cannot detect swapped axes.
+        refused(send, run, f'GIS_FILE_IMPORT "{swapped}" SURVEY=ri-ninigret-2018', "swapped", "EPSG:4326 → EPSG:32619")
+        run(f'GIS_FILE_IMPORT "{plain}" SURVEY=ri-ninigret-2018', "marsh")
+        assert not send("save", path=str(root / "marsh.dwg")).get("dropped_on_save")
+    with drawing(root, root / "marsh.dwg", offline=True) as (send, run):
+        points = observations(send)
+        at(points["M1"], e, n)
+        assert points["M1"]["z"] == "0.000" and "z" not in points["M4"], points
+        assert points["M1"]["oi.height.v1.datum"] == "NAVD88"
+        run("CIV_TIN BRON=PUNTEN", "marshtin")
+        xml = root / "marsh.xml"
+        run(f"CIV_LANDXML_EXPORT PAD={xml}", "marshxml")
+        assert ET.parse(xml).find("{*}CoordinateSystem").get("verticalDatum") == "NAVD88"
+    if online:
+        # NAD83(2011) and WGS 84 differ by about a metre here.
+        with drawing(root) as (send, run):
+            run(f"GIS_SITE {lon} {lat} 200 200 EPSG:32619 Marsh", "site")
+            refused(send, run, f'GIS_FILE_IMPORT "{nad83}" SURVEY=ri-ninigret-2018', "nad83",
+                    "NAD83 (National Spatial Reference System 2011)", "World Geodetic System 1984")
+    print("Survey points landed within a millimetre of NSGI's and PROJ's values, or were refused with the missing transformation.")
 
 
 def main():
@@ -775,16 +885,19 @@ def main():
     ap.add_argument("--height-references", action="store_true", help="run the offline DWG height checks only")
     ap.add_argument("--ahn", action="store_true", help="with --height-references: also the sewer checks that fetch AHN from PDOK")
     ap.add_argument("--survey-sources", action="store_true", help="run the offline survey description checks")
+    ap.add_argument("--online", action="store_true", help="with --survey-sources: also the cases that download NSGI's grid and EPSG definitions")
     args = ap.parse_args()
     if args.ahn and not args.height_references:
         ap.error("--ahn only applies to --height-references")
+    if args.online and not args.survey_sources:
+        ap.error("--online only applies to --survey-sources")
     if args.height_references or args.survey_sources:
         os.environ["OCS_BIN"] = args.ocs
         with tempfile.TemporaryDirectory() as work:
             if args.height_references:
                 height_references(Path(work), args.ahn)
             if args.survey_sources:
-                survey_sources(Path(work))
+                survey_sources(Path(work), args.online)
         return
     OUT.mkdir(parents=True, exist_ok=True)
     xdg = OUT / "xdg"

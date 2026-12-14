@@ -5,6 +5,7 @@
     "name": "BRO GMW · Maaiveld bij grondwatermonitoringputten",
     "attribution": "Basisregistratie Ondergrond (BRO) · PDOK, gm_gmw",
     "identifier": "bro_id",
+    "default_crs": "EPSG:4258",
     "height": {
       "field": "ground_level_position",
       "unit": "meter",

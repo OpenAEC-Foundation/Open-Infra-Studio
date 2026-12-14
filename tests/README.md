@@ -80,7 +80,17 @@ De tweede proef leest dezelfde vier punten in meters en in feet met twee
 verschillende bronbeschrijvingen. Ze vergelijkt een gemeten nul met een
 ontbrekende hoogte, ook na opnieuw openen van de DWG en uitwisseling via
 GeoJSON en GeoPackage. Een fout in de laatste meting moet de tekening leeg
-laten. Beide proeven werken zonder externe kaartdienst.
+laten. Daarna controleert ze waar meetpunten landen. Een Nederlands punt
+in ETRS89 en een punt in Rhode Island in WGS 84 moeten binnen een millimeter
+van de officiële waarde van NSGI en van PROJ liggen. Een levering in een
+ander referentiestelsel zonder gecontroleerde omzetting moet worden
+geweigerd en niets tekenen. Beide proeven werken zonder internet. Met
+`--online` erbij haalt de tweede proef ook het RD-correctiegrid bij NSGI en
+een EPSG-definitie bij epsg.io op.
+
+```bash
+python3 tests/e2e/uitwisseling_e2e.py --survey-sources --online
+```
 
 De online proef hieronder opent een venster en haalt gegevens op.
 

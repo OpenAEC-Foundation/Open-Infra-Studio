@@ -47,6 +47,8 @@ pub(crate) struct Description {
     identifier: String,
     code: Option<String>,
     keep: Option<Vec<String>>,
+    /// The CRS of the supplier's coordinates when a file declares none.
+    default_crs: Option<String>,
     height: Height,
 }
 
@@ -200,6 +202,9 @@ impl Description {
         if self.code.iter().chain(&h.datum_field).chain(self.keep.iter().flatten()).any(|s| s.trim().is_empty()) {
             return Err(tr("Lege veldnaam in code, datum_field of keep.", "Empty field name in code, datum_field or keep.").into());
         }
+        if self.default_crs.as_deref().is_some_and(|c| epsg(c).is_none()) {
+            return Err(tr("Geef default_crs als EPSG:nnnn.", "Specify default_crs as EPSG:nnnn.").into());
+        }
         if h.missing.iter().any(|v| !v.is_string() && !v.is_number() && !v.is_null()) {
             return Err(tr("Geef in missing tekst, getallen of null.", "Use strings, numbers or null in missing.").into());
         }
@@ -225,11 +230,43 @@ impl Description {
             tr("Hoogte", "Height"), h.field, h.unit, h.datum)
     }
 
-    /// Only suggest descriptions whose fields exist. The suggestion never
-    /// replaces the full check of the delivery, including the last point.
-    pub fn matches(&self, first: &Feature) -> bool {
-        first.point_geometry && [&self.identifier, &self.height.field].into_iter()
-            .chain(&self.code).chain(&self.height.datum_field).all(|key| first.props.contains_key(key))
+    /// The CRS of the coordinates: the designer's explicit choice, else the
+    /// file's own declaration, else the supplier's from this description,
+    /// else the format's default (longitude and latitude for GeoJSON).
+    pub fn source_crs(&self, data: &FileData, chosen: Option<&str>) -> Result<String, String> {
+        let declared = chosen.or(data.crs.as_deref()).or(self.default_crs.as_deref()).or(data.source_crs.as_deref())
+            .filter(|c| !c.trim().is_empty())
+            .ok_or_else(|| tr("Onbekend bronstelsel. Geef de EPSG-code van het bestand.", "Unknown source CRS. Specify the file's EPSG code.").to_owned())?;
+        epsg(declared).ok_or_else(|| format!("{} '{declared}' · EPSG:nnnn", tr("Onbekend bronstelsel", "Unknown source CRS")))
+    }
+
+    /// Whether this description fits the file: one Point per observation,
+    /// every field it names present on every observation, and coordinates
+    /// that can be in the source CRS. Answers with that CRS, else with the
+    /// first misfit. The dialog only offers descriptions that fit, and the
+    /// command refuses one that does not, with this reason.
+    pub fn fits(&self, data: &FileData, chosen: Option<&str>) -> Result<String, String> {
+        let fields: Vec<&String> = [&self.identifier, &self.height.field].into_iter()
+            .chain(&self.code).chain(&self.height.datum_field).collect();
+        let crs = self.source_crs(data, chosen)?;
+        let geographic = crs::is_geographic(&crs);
+        for (i, feature) in data.features.iter().enumerate() {
+            let at = |e: String| format!("{} {} · {e}", tr("Meting", "Observation"), i + 1);
+            if !feature.point_geometry || feature.points.len() != 1 {
+                return Err(at(tr("Gebruik Point voor een meting.", "Use a Point for each observation.").into()));
+            }
+            if let Some(field) = fields.iter().find(|f| !feature.props.contains_key(f.as_str())) {
+                return Err(at(tr_format!("Veld '{field}' ontbreekt.", "Missing field '{field}'.")));
+            }
+            if geographic && feature.points.iter().any(|[x, y]| x.abs() > 180.0 || y.abs() > 90.0) {
+                return Err(at(format!("{crs} · {}", tr("Controleer het bronstelsel en de lengte- en breedtegraad.",
+                    "Check the source CRS and longitude and latitude."))));
+            }
+        }
+        if data.features.is_empty() {
+            return Err(tr("Geen meetpunten gevonden.", "No survey points found.").into());
+        }
+        Ok(crs)
     }
 
     fn observation(&self, feature: &Feature, factor: f64) -> Result<SurveyPoint, String> {
@@ -286,50 +323,27 @@ impl Description {
         Ok(())
     }
 
-    /// Run on the file worker, before the user commits to an import.
-    pub fn preview(&self, data: &FileData) -> Result<Heights, String> {
+    /// Everything the import checks, before it draws anything. The dialog
+    /// runs it on the file worker to show the outcome before the designer
+    /// commits; the import runs it again on the drawing as it is then.
+    pub fn check(&self, site: &Site, path: &Path, data: &FileData, chosen: Option<&str>) -> Result<Plan, String> {
         Self::complete(data)?;
-        let (_, factor) = self.settings()?;
-        let mut heights = Heights::default();
-        for (i, feature) in data.features.iter().enumerate() {
-            let point = self.observation(feature, factor)
-                .map_err(|e| format!("{} {} · {e}", tr("Meting", "Observation"), i + 1))?;
-            heights.add(point.z);
-        }
-        Ok(heights)
-    }
-
-    pub fn place_file(&self, site: &Site, path: &Path, data: &FileData, chosen: Option<&str>) -> Result<String, String> {
-        Self::complete(data)?;
-        let declared = chosen.or(data.crs.as_deref()).or(data.source_crs.as_deref()).filter(|c| !c.trim().is_empty())
-            .ok_or_else(|| tr("Onbekend bronstelsel. Geef de EPSG-code van het bestand.", "Unknown source CRS. Specify the file's EPSG code.").to_owned())?;
-        let code = declared.trim().to_ascii_uppercase();
-        let number = code.strip_prefix("EPSG:").unwrap_or(&code);
-        if code != "CRS:84" && (number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit())) {
-            return Err(format!("{} '{declared}' · EPSG:nnnn", tr("Onbekend bronstelsel", "Unknown source CRS")));
-        }
-        let source = path.file_name().unwrap_or_default().to_string_lossy();
-        self.place(site, &source, &data.features, &crs::normalize(declared))
-    }
-
-    fn place(&self, site: &Site, source: &str, features: &[Feature], source_crs: &str) -> Result<String, String> {
-        if features.is_empty() {
-            return Err(tr("Geen meetpunten gevonden.", "No survey points found.").into());
-        }
+        let source_crs = self.fits(data, chosen)?;
         let (reference, factor) = self.settings()?;
-        crs::ensure(source_crs).map_err(|e| format!("{} {source_crs} · {e}", tr("Kan bronstelsel niet laden", "Cannot load source CRS")))?;
+        crs::ensure(&source_crs).map_err(|e| format!("{} {source_crs} · {e}", tr("Kan bronstelsel niet laden", "Cannot load source CRS")))?;
         if !crs::in_metres(&site.crs)? {
             return Err(tr("Kies een projectstelsel in meters voor meetpunten.", "Choose a project CRS in metres for survey points.").into());
         }
-        let transform = crs::Transformer::new(source_crs, &site.crs)?;
-        let geographic = crs::is_geographic(source_crs);
-        storable("bron", source)?;
+        // A point may only land where the program can vouch for it.
+        let transform = crs::Transformer::verified(&source_crs, &site.crs)?;
+        let source = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        storable("bron", &source)?;
         let provenance = [
             (KIND, "survey"),
             (ID, self.id.as_str()),
             (CREDIT, self.attribution.as_str()),
             ("oi.source.v1.identifier", self.identifier.as_str()),
-            ("oi.source.v1.crs", source_crs),
+            ("oi.source.v1.crs", source_crs.as_str()),
             ("oi.source.v1.height", self.height.field.as_str()),
             ("oi.source.v1.unit", self.height.unit.as_str()),
         ];
@@ -339,15 +353,11 @@ impl Description {
         // Validate the entire delivery before creating layers or entities.
         // Supplier keys never enter the application's own key space.
         let mut names = HashSet::new();
-        let mut rows = Vec::with_capacity(features.len());
+        let mut rows = Vec::with_capacity(data.features.len());
         let mut heights = Heights::default();
         let [west, south, east, north] = site.bbox();
         let mut nearest = f64::INFINITY;
-        for (i, feature) in features.iter().enumerate() {
-            if geographic && feature.points.iter().any(|[x, y]| x.abs() > 180.0 || y.abs() > 90.0) {
-                return Err(format!("{} {} · {source_crs} · {}", tr("Meting", "Observation"), i + 1,
-                    tr("Controleer het bronstelsel en de lengte- en breedtegraad.", "Check the source CRS and longitude and latitude.")));
-            }
+        for (i, feature) in data.features.iter().enumerate() {
             let mut point = self.observation(feature, factor)
                 .map_err(|e| format!("{} {} · {e}", tr("Meting", "Observation"), i + 1))?;
             [point.e, point.n] = transform.apply([point.e, point.n])?;
@@ -391,10 +401,16 @@ impl Description {
             }
             Ok(())
         })?;
+        Ok(Plan { source, source_crs, project_crs: site.crs.clone(), reference, rows, heights })
+    }
+
+    pub fn place_file(&self, site: &Site, path: &Path, data: &FileData, chosen: Option<&str>) -> Result<String, String> {
+        let plan = self.check(site, path, data, chosen)?;
         let mut ctx = Ctx::new(&civiel::settings())?;
         ctx.site = Some(site.clone());
         let mut out = Out::default();
-        let count = landmeten::draw_observations(&ctx, rows.iter().map(|(p, f)| (p, f.as_slice())), source, &reference, &mut out)?;
+        let Plan { source, reference, rows, heights, .. } = plan;
+        let count = landmeten::draw_observations(&ctx, rows.iter().map(|(p, f)| (p, f.as_slice())), &source, &reference, &mut out)?;
         let label = format!("{} {source}", tr("Meetpunten", "Survey points"));
         bridge::with_import_undo(&label, || {
             let handles = out.write_import(&label, "Landmeten")?;
@@ -409,4 +425,32 @@ impl Description {
         Ok(format!("{count} {} · {} · {} · {}", tr("meetpunten", "survey points"),
             heights.summary(count), self.height.datum, self.attribution))
     }
+}
+
+/// What an import would draw, after every check passed.
+pub(crate) struct Plan {
+    source: String,
+    pub source_crs: String,
+    pub project_crs: String,
+    reference: HeightReference,
+    rows: Vec<(SurveyPoint, Vec<(String, String)>)>,
+    pub heights: Heights,
+}
+
+impl Plan {
+    pub fn count(&self) -> usize {
+        self.rows.len()
+    }
+}
+
+/// `EPSG:nnnn` (or CRS:84) in its normal form, else nothing.
+fn epsg(code: &str) -> Option<String> {
+    let upper = code.trim().to_ascii_uppercase();
+    let number = upper.strip_prefix("EPSG:").unwrap_or(&upper);
+    (upper == "CRS:84" || (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))).then(|| crs::normalize(code))
+}
+
+/// The catalogue descriptions that fit a file, for a plain import's message.
+pub(crate) fn fitting(data: &FileData, chosen: Option<&str>) -> Vec<&'static str> {
+    catalogue().map(|c| c.iter().filter(|d| d.fits(data, chosen).is_ok()).map(|d| d.id.as_str()).collect()).unwrap_or_default()
 }

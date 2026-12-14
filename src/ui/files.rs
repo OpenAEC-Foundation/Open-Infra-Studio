@@ -26,16 +26,22 @@ struct Read {
     export: Option<(Export, String)>,
 }
 
-type SurveyPreview = (Description, survey::Heights);
+type SurveyCheck = (Description, Result<survey::Plan, String>);
 
 #[derive(Default)]
 pub struct FilesPage {
     pub path: String,
     browse: Browse,
-    survey: Option<Result<SurveyPreview, String>>,
-    inspecting: Option<Job<SurveyPreview>>,
+    /// The survey description chosen for this file, and its check.
+    selected: Option<Description>,
+    survey: Option<Result<survey::Plan, String>>,
+    inspecting: Option<Job<SurveyCheck>>,
+    /// The descriptions that fit the file in the source CRS of `checked_crs`.
+    fitting: Option<Result<Vec<Description>, String>>,
+    checked_crs: Option<String>,
     survey_browse: Browse,
     crs_edited: bool,
+    crs_typing: bool,
     gpkg_layer: Option<String>,
     data: Option<Arc<FileData>>,
     bounds: Option<[f64; 4]>,
@@ -84,8 +90,11 @@ impl FilesPage {
         let (p, layer) = (PathBuf::from(self.path.trim().trim_matches('"')), self.gpkg_layer.clone());
         let crs = bridge::site().map(|s| s.crs).unwrap_or_else(|| "EPSG:4326".into());
         self.data = None;
+        self.selected = None;
         self.survey = None;
         self.inspecting = None;
+        self.fitting = None;
+        self.checked_crs = None;
         self.survey_browse = Browse::default();
         self.crs_edited = false;
         self.export = None;
@@ -102,73 +111,112 @@ impl FilesPage {
     }
 
     /// Survey interpretation is opt-in and belongs only to the file just
-    /// read. A failed description keeps import disabled until corrected.
-    fn survey_choice(&mut self, ui: &mut egui::Ui, data: &Arc<FileData>) {
-        let Some(first) = data.features.first().filter(|f| f.point_geometry) else { return };
-        if let Some(result) = poll(&mut self.inspecting) {
-            self.survey = Some(result);
+    /// read. Only descriptions that fit the file are offered. A failed check
+    /// keeps import disabled until corrected; the check runs again when the
+    /// designer changes the source CRS.
+    fn survey_choice(&mut self, ui: &mut egui::Ui, data: &Arc<FileData>, chosen: Option<String>) {
+        if !data.features.first().is_some_and(|f| f.point_geometry) {
+            return;
         }
-        let checking = tr("Meetpunten controleren…", "Checking survey points…");
+        if let Some(result) = poll(&mut self.inspecting) {
+            match result {
+                Ok((description, outcome)) => {
+                    self.selected = Some(description);
+                    self.survey = Some(outcome);
+                }
+                Err(e) => {
+                    self.selected = None;
+                    self.survey = Some(Err(e));
+                }
+            }
+        }
+        let path = self.loaded.as_ref().map(|(p, _)| p.clone()).unwrap_or_default();
+        let check = |description: Description, chosen: Option<String>| {
+            let (data, path) = (data.clone(), path.clone());
+            Job::spawn(tr("Meetpunten controleren…", "Checking survey points…"), move |_| {
+                let site = bridge::site().ok_or_else(|| tr("Kies eerst een projectlocatie.", "Choose a project location first.").to_owned())?;
+                let outcome = description.check(&site, &path, &data, chosen.as_deref());
+                Ok((description, outcome))
+            })
+        };
+        // Check the source CRS the designer settled on, not each keystroke.
+        if self.checked_crs != chosen && !self.crs_typing {
+            self.checked_crs = chosen.clone();
+            self.fitting = None;
+            if let Some(description) = self.selected.clone() {
+                self.inspecting = Some(check(description, chosen.clone()));
+                self.survey = None;
+            }
+        }
+        let settled = self.checked_crs.clone();
+        let fitting = self.fitting.get_or_insert_with(|| match survey::catalogue() {
+            Ok(catalogue) => Ok(catalogue.iter().filter(|d| d.fits(data, settled.as_deref()).is_ok()).cloned().collect()),
+            Err(e) => Err(e),
+        }).clone();
         let plain = tr("GIS-objecten", "GIS features");
-        let label = match &self.survey {
-            None if self.inspecting.is_some() => checking,
-            None => plain,
-            Some(Ok((s, _))) => s.name.as_str(),
-            Some(Err(_)) => tr("Ongeldige beschrijving", "Invalid description"),
+        let label = match (&self.selected, &self.survey) {
+            _ if self.inspecting.is_some() => tr("Meetpunten controleren…", "Checking survey points…"),
+            (Some(s), _) => s.name.as_str(),
+            (None, Some(Err(_))) => tr("Ongeldige beschrijving", "Invalid description"),
+            (None, _) => plain,
         }.to_owned();
         ui.label(RichText::new(tr("Importeren als", "Import as")).weak());
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("survey-source").width(300.0).selected_text(label).show_ui(ui, |ui| {
-                if ui.selectable_label(self.survey.is_none() && self.inspecting.is_none(), plain).clicked() {
+                if ui.selectable_label(self.selected.is_none() && self.survey.is_none() && self.inspecting.is_none(), plain).clicked() {
+                    self.selected = None;
                     self.survey = None;
                     self.inspecting = None;
                     self.message = None;
                 }
                 ui.separator();
                 ui.weak(tr("Meetpunten voor Civiel", "Survey points for Civiel"));
-                match survey::catalogue() {
-                    Ok(catalogue) => {
-                        let mut choices = catalogue.iter().filter(|p| p.matches(first)).peekable();
-                        if choices.peek().is_none() {
-                            ui.weak(tr("Kies een eigen beschrijving voor deze velden.", "Choose a custom description for these fields."));
-                        }
-                        for source in choices {
-                            let current = matches!(&self.survey, Some(Ok((s, _))) if s == source);
-                            if ui.selectable_label(current, &source.name).on_hover_text(source.summary()).clicked() {
-                                let data = data.clone();
-                                self.inspecting = Some(Job::spawn(checking, move |_| Ok((source.clone(), source.preview(&data)?))));
-                                self.survey = None;
-                                self.message = None;
-                            }
+                match &fitting {
+                    Ok(choices) if choices.is_empty() => {
+                        ui.weak(tr("Geen beschrijving past bij dit bestand. Kies een eigen beschrijving.",
+                            "No description fits this file. Choose a custom description."));
+                    }
+                    Ok(choices) => for source in choices {
+                        if ui.selectable_label(self.selected.as_ref() == Some(source), &source.name).on_hover_text(source.summary()).clicked() {
+                            self.inspecting = Some(check(source.clone(), settled.clone()));
+                            self.survey = None;
+                            self.message = None;
                         }
                     },
                     Err(e) => { ui.colored_label(Color32::LIGHT_RED, e); }
                 }
             });
             ui.label(tr("Eigen beschrijving", "Custom description"));
-            if let Some(path) = self.survey_browse.button(ui, &mut String::new(),
+            if let Some(file) = self.survey_browse.button(ui, &mut String::new(),
                 tr("Meetpuntbeschrijving openen", "Open survey description"), "JSON", &["json"])
             {
-                let data = data.clone();
-                self.inspecting = Some(Job::spawn(checking, move |_| {
-                    let source = Description::load(&path.to_string_lossy())?;
-                    let known = source.preview(&data)?;
-                    Ok((source, known))
+                let (data, path, chosen) = (data.clone(), path.clone(), settled.clone());
+                self.inspecting = Some(Job::spawn(tr("Meetpunten controleren…", "Checking survey points…"), move |_| {
+                    let description = Description::load(&file.to_string_lossy())?;
+                    let site = bridge::site().ok_or_else(|| tr("Kies eerst een projectlocatie.", "Choose a project location first.").to_owned())?;
+                    let outcome = description.check(&site, &path, &data, chosen.as_deref());
+                    Ok((description, outcome))
                 }));
+                self.selected = None;
                 self.survey = None;
                 self.message = None;
             }
         });
         ui.end_row();
-        if let Some(choice) = &self.survey {
+        if let Some(outcome) = &self.survey {
             ui.label(RichText::new(tr("Meetpunten", "Survey points")).weak());
-            ui.vertical(|ui| match choice {
-                Ok((s, heights)) => {
-                    ui.strong(heights.summary(data.features.len()));
+            ui.vertical(|ui| {
+                match outcome {
+                    Ok(plan) => {
+                        ui.strong(plan.heights.summary(plan.count()));
+                        ui.label(format!("{} {} → {}", tr("Ligging", "Position"), plan.source_crs, plan.project_crs));
+                    }
+                    Err(e) => { ui.colored_label(Color32::LIGHT_RED, e); }
+                }
+                if let Some(s) = &self.selected {
                     ui.label(s.summary());
                     ui.weak(&s.attribution);
                 }
-                Err(e) => { ui.colored_label(Color32::LIGHT_RED, e); }
             });
             ui.end_row();
         }
@@ -299,7 +347,9 @@ impl FilesPage {
                 }
                 ui.label(RichText::new(tr("Coördinatenstelsel", "Coordinate system")).weak());
                 ui.horizontal(|ui| {
-                    self.crs_edited |= ui.add(egui::TextEdit::singleline(&mut opt.crs).desired_width(140.0)).changed();
+                    let edit = ui.add(egui::TextEdit::singleline(&mut opt.crs).desired_width(140.0));
+                    self.crs_edited |= edit.changed();
+                    self.crs_typing = edit.has_focus();
                     if self.crs_edited {
                         ui.weak(tr("handmatig ingesteld", "entered manually"));
                     } else if data.format == "GeoJSON" && data.source_crs.is_some() {
@@ -312,8 +362,8 @@ impl FilesPage {
                 });
                 ui.end_row();
                 if data.format == "GeoJSON" && self.export.is_none() {
-                    self.survey_choice(ui, &data);
-                    if self.survey.is_some() || self.inspecting.is_some() {
+                    self.survey_choice(ui, &data, self.crs_edited.then(|| opt.crs.trim().to_owned()));
+                    if self.selected.is_some() || self.survey.is_some() || self.inspecting.is_some() {
                         return;
                     }
                 }
@@ -371,7 +421,7 @@ impl FilesPage {
         }
         ui.add_space(8.0);
         let can = self.run.is_none() && self.inspecting.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));
-        let action = if self.survey.is_some() { tr("Meetpunten importeren", "Import survey points") } else { tr("OK en importeren", "OK and import") };
+        let action = if self.selected.is_some() || self.survey.is_some() { tr("Meetpunten importeren", "Import survey points") } else { tr("OK en importeren", "OK and import") };
         let b = egui::Button::new(RichText::new(action).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
         if ui.add_enabled(can, b).clicked() {
             let (site, d, o) = (bridge::site().unwrap_or_default(), data.clone(), opt.clone());
@@ -379,10 +429,10 @@ impl FilesPage {
             let (path, layer) = self.loaded.clone().unwrap_or_default();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
             match self.export.clone().filter(|_| restore) {
-                None if self.survey.is_some() => {
-                    if let Some(Ok((description, _))) = &self.survey {
+                None if self.selected.is_some() || self.survey.is_some() => {
+                    if let (Some(description), Some(Ok(_))) = (&self.selected, &self.survey) {
                         let description = description.clone();
-                        let chosen = self.crs_edited.then_some(o.crs);
+                        let chosen = self.crs_edited.then(|| o.crs.trim().to_owned());
                         self.run = Some(Job::spawn(tr("Meetpunten importeren…", "Importing survey points…"), move |_| {
                             description.place_file(&site, &path, &d, chosen.as_deref())
                         }));

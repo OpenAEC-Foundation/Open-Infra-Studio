@@ -19,27 +19,33 @@ pub struct CrsInfo {
     pub proj4: String,
 }
 
-const BUILTIN: &[(&str, &str, &str, &str)] = &[
+/// EPSG names of the two reference frames the program meets most. The name
+/// is the identity of a frame: a Proj string cannot tell ETRS89 from WGS 84.
+const WGS84_FRAME: &str = "World Geodetic System 1984 ensemble";
+const ETRS89_FRAME: &str = "European Terrestrial Reference System 1989 ensemble";
+
+/// Code, name, region, geodetic reference frame (EPSG datum name), Proj.
+const BUILTIN: &[(&str, &str, &str, &str, &str)] = &[
     // Position-vector 7-parameter set (proj4 convention); ~0.2 m from
     // RDNAPTRANS, which needs the correction grid for better.
-    ("EPSG:28992", "Amersfoort / RD New", "Nederland",
+    ("EPSG:28992", "Amersfoort / RD New", "Nederland", "Amersfoort",
      "+proj=sterea +lat_0=52.15616055555555 +lon_0=5.38763888888889 +k=0.9999079 +x_0=155000 +y_0=463000 +ellps=bessel +towgs84=565.417,50.3319,465.552,-0.398957,0.343988,-1.8774,4.0725 +units=m +no_defs"),
-    ("EPSG:4326", "WGS 84 (lat/lon)", "Wereld", "+proj=longlat +datum=WGS84 +no_defs"),
-    ("EPSG:4258", "ETRS89 (lat/lon)", "Europa", "+proj=longlat +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +no_defs"),
-    ("EPSG:3857", "WGS 84 / Pseudo-Mercator", "Wereld (webkaarten)",
+    ("EPSG:4326", "WGS 84 (lat/lon)", "Wereld", WGS84_FRAME, "+proj=longlat +datum=WGS84 +no_defs"),
+    ("EPSG:4258", "ETRS89 (lat/lon)", "Europa", ETRS89_FRAME, "+proj=longlat +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +no_defs"),
+    ("EPSG:3857", "WGS 84 / Pseudo-Mercator", "Wereld (webkaarten)", WGS84_FRAME,
      "+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +no_defs"),
-    ("EPSG:25831", "ETRS89 / UTM zone 31N", "Europa (0°–6°O)", "+proj=utm +zone=31 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
-    ("EPSG:25832", "ETRS89 / UTM zone 32N", "Europa (6°–12°O)", "+proj=utm +zone=32 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
-    ("EPSG:25833", "ETRS89 / UTM zone 33N", "Europa (12°–18°O)", "+proj=utm +zone=33 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
-    ("EPSG:31370", "Belge 1972 / Belgian Lambert 72", "België",
+    ("EPSG:25831", "ETRS89 / UTM zone 31N", "Europa (0°–6°O)", ETRS89_FRAME, "+proj=utm +zone=31 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
+    ("EPSG:25832", "ETRS89 / UTM zone 32N", "Europa (6°–12°O)", ETRS89_FRAME, "+proj=utm +zone=32 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
+    ("EPSG:25833", "ETRS89 / UTM zone 33N", "Europa (12°–18°O)", ETRS89_FRAME, "+proj=utm +zone=33 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
+    ("EPSG:31370", "Belge 1972 / Belgian Lambert 72", "België", "Reseau National Belge 1972",
      "+proj=lcc +lat_0=90 +lon_0=4.36748666666667 +lat_1=51.1666672333333 +lat_2=49.8333339 +x_0=150000.013 +y_0=5400088.438 +ellps=intl +towgs84=-106.8686,52.2978,-103.7239,0.3366,-0.457,1.8422,-1.2747 +units=m +no_defs"),
-    ("EPSG:3812", "ETRS89 / Belgian Lambert 2008", "België",
+    ("EPSG:3812", "ETRS89 / Belgian Lambert 2008", "België", "Belgian Reference Frame 2002",
      "+proj=lcc +lat_0=50.797815 +lon_0=4.35921583333333 +lat_1=49.8333333333333 +lat_2=51.1666666666667 +x_0=649328 +y_0=665262 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
-    ("EPSG:27700", "OSGB36 / British National Grid", "Verenigd Koninkrijk",
+    ("EPSG:27700", "OSGB36 / British National Grid", "Verenigd Koninkrijk", "Ordnance Survey of Great Britain 1936",
      "+proj=tmerc +lat_0=49 +lon_0=-2 +k=0.9996012717 +x_0=400000 +y_0=-100000 +ellps=airy +towgs84=446.448,-125.157,542.06,0.15,0.247,0.842,-20.489 +units=m +no_defs"),
-    ("EPSG:2056", "CH1903+ / LV95", "Zwitserland",
+    ("EPSG:2056", "CH1903+ / LV95", "Zwitserland", "CH1903+",
      "+proj=somerc +lat_0=46.9524055555556 +lon_0=7.43958333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +towgs84=674.374,15.056,405.346,0,0,0,0 +units=m +no_defs"),
-    ("EPSG:2154", "RGF93 / Lambert-93", "Frankrijk",
+    ("EPSG:2154", "RGF93 / Lambert-93", "Frankrijk", "Reseau Geodesique Francais 1993 v1",
      "+proj=lcc +lat_0=46.5 +lon_0=3 +lat_1=49 +lat_2=44 +x_0=700000 +y_0=6600000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
 ];
 
@@ -47,7 +53,7 @@ fn registry() -> &'static Mutex<HashMap<String, CrsInfo>> {
     static REG: OnceLock<Mutex<HashMap<String, CrsInfo>>> = OnceLock::new();
     REG.get_or_init(|| {
         let mut m = HashMap::new();
-        for (code, name, region, proj4) in BUILTIN {
+        for (code, name, region, _, proj4) in BUILTIN {
             m.insert(code.to_string(), CrsInfo { code: code.to_string(), name: name.to_string(), region: region.to_string(), proj4: proj4.to_string() });
         }
         Mutex::new(m)
@@ -194,13 +200,58 @@ pub fn ensure(code: &str) -> Result<CrsInfo, String> {
         return Err(format!("onbekend coördinatenstelsel {code}"));
     }
     Proj::from_proj_string(&def).map_err(|e| format!("{code}: {e}"))?;
-    let name = http::get_json(&format!("https://epsg.io/{num}.json"))
-        .ok()
-        .and_then(|j| j.get("name").and_then(|n| n.as_str()).map(str::to_string))
-        .unwrap_or_else(|| code.clone());
+    let name = definition(num).ok().and_then(|(name, _)| name).unwrap_or_else(|| code.clone());
     let info = CrsInfo { code: code.clone(), name, region: "epsg.io".into(), proj4: def };
     registry().lock().unwrap().insert(code, info.clone());
     Ok(info)
+}
+
+/// The reference frame of each system whose definition was read, by code.
+fn frames() -> &'static Mutex<HashMap<String, String>> {
+    static FRAMES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    FRAMES.get_or_init(|| Mutex::new(BUILTIN.iter().map(|(code, _, _, frame, _)| (code.to_string(), frame.to_string())).collect()))
+}
+
+/// The name of EPSG:`num`, and the geodetic reference frame of its
+/// horizontal part, from the authority's definition at epsg.io.
+fn definition(num: &str) -> Result<(Option<String>, Option<String>), String> {
+    let json = http::get_json(&format!("https://epsg.io/{num}.json"))?;
+    let mut crs = &json;
+    if crs["type"] == "BoundCRS" {
+        crs = &crs["source_crs"];
+    }
+    // epsg.io may answer for a successor code: its frame is not this one's.
+    let id = &crs["id"];
+    if id["authority"] != "EPSG" || id["code"].as_u64().map(|c| c.to_string()).as_deref() != Some(num) {
+        return Ok((None, None));
+    }
+    let name = crs["name"].as_str().map(str::to_owned);
+    if crs["type"] == "CompoundCRS" {
+        crs = &crs["components"][0];
+    }
+    let geographic = crs.get("base_crs").unwrap_or(crs);
+    let frame = geographic.get("datum").or_else(|| geographic.get("datum_ensemble"))
+        .and_then(|d| d["name"].as_str()).map(str::to_owned);
+    if let Some(f) = &frame {
+        frames().lock().unwrap().insert(format!("EPSG:{num}"), f.clone());
+    }
+    Ok((name, frame))
+}
+
+/// The geodetic reference frame of `code` (its EPSG datum or datum
+/// ensemble): built in, WGS 84 for automatic UTM, else read once from the
+/// definition at epsg.io. Two systems share a frame only by this name.
+pub fn frame(code: &str) -> Result<String, String> {
+    let code = normalize(code);
+    if let Some(f) = frames().lock().unwrap().get(&code) {
+        return Ok(f.clone());
+    }
+    if define_utm(&code).is_some() {
+        return Ok(WGS84_FRAME.into());
+    }
+    let num = code.strip_prefix("EPSG:").filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| format!("{code}: geen EPSG-code / not an EPSG code"))?;
+    definition(num)?.1.ok_or_else(|| format!("{code}: epsg.io noemt geen datum / epsg.io names no datum"))
 }
 
 /// Register a definition that was stored with a drawing (no network needed).
@@ -323,6 +374,19 @@ enum Rd {
     To,
 }
 
+/// How a transformation treats the reference frames of its two systems.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Frames {
+    /// Maps: Proj's datum shift from the definitions, and RD through NSGI's
+    /// procedure, without its correction grid until that is downloaded.
+    Map,
+    /// One reference frame: latitude and longitude carry over unchanged,
+    /// only the two projections apply.
+    Same,
+    /// ETRS89 and RD New through NSGI's procedure with its correction grid.
+    Rdnap,
+}
+
 /// A reusable transformation between two systems (degrees for geographic CRS).
 pub struct Transformer {
     src: Proj,
@@ -331,12 +395,62 @@ pub struct Transformer {
     dst_geo: bool,
     identity: bool,
     rd: Rd,
+    /// The geographic systems of `src` and `dst` (same ellipsoid and datum
+    /// parameters), when no datum shift may happen between them.
+    frame: Option<(Proj, Proj)>,
+}
+
+/// Latitude and longitude on the ellipsoid and datum parameters of `code`.
+fn geographic_of(code: &str) -> Result<Proj, String> {
+    let info = known(code).ok_or_else(|| format!("coördinatenstelsel {code} niet geladen"))?;
+    let datum: Vec<&str> = info.proj4.split_whitespace().filter(|t| {
+        ["+ellps=", "+datum=", "+a=", "+b=", "+rf=", "+f=", "+R=", "+es=", "+e=", "+towgs84=", "+nadgrids="]
+            .iter().any(|k| t.starts_with(k))
+    }).collect();
+    Proj::from_proj_string(&format!("+proj=longlat {} +no_defs", datum.join(" "))).map_err(|e| format!("{code}: {e}"))
 }
 
 impl Transformer {
     pub fn new(from: &str, to: &str) -> Result<Self, String> {
+        Self::build(from, to, Frames::Map)
+    }
+
+    /// For observations that become design coordinates: only a
+    /// transformation the program can vouch for. Within one reference frame
+    /// that is the projections alone. Between frames it is an official
+    /// transformation that is implemented in full and available here; today
+    /// that is NSGI's RDNAPTRANS 2018 between ETRS89 and RD New, with its
+    /// correction grid. Anything else is refused: a map's approximate datum
+    /// shift can place a point decimetres to a metre away without notice.
+    pub fn verified(from: &str, to: &str) -> Result<Self, String> {
+        use crate::lang::tr;
+        let (a, b) = (normalize(from), normalize(to));
+        for code in [&a, &b] {
+            ensure(code).map_err(|e| format!("{code} · {} · {e}", tr("Kan het stelsel niet laden", "Cannot load the CRS")))?;
+        }
+        if a == b {
+            return Self::new(&a, &b);
+        }
+        let frame = |code: &str| frame(code).map_err(|e| format!("{code} · {} · {e}",
+            tr("Kan het referentiestelsel niet vaststellen", "Cannot determine the reference frame")));
+        let (fa, fb) = (frame(&a)?, frame(&b)?);
+        if fa == fb {
+            return Self::build(&a, &b, Frames::Same);
+        }
+        if (b == RD && fa == ETRS89_FRAME) || (a == RD && fb == ETRS89_FRAME) {
+            super::rdnap::ensure_grids(&|_| {}).map_err(|e| format!("{a} → {b} · {} · {e}", tr(
+                "Het RD-correctiegrid van NSGI ontbreekt en kan nu niet worden opgehaald. Maak verbinding met internet, of vraag de punten aan in het projectstelsel.",
+                "The NSGI RD correction grid is missing and cannot be downloaded now. Connect to the internet, or ask for the points in the project CRS.")))?;
+            return Self::build(&a, &b, Frames::Rdnap);
+        }
+        Err(format!("{a} ({fa}) → {b} ({fb}) · {}", tr(
+            "Geen gecontroleerde omzetting tussen deze referentiestelsels. Vraag de punten aan in het projectstelsel, of kies het stelsel waarin ze werkelijk zijn gemeten.",
+            "No verified transformation between these reference frames. Ask for the points in the project CRS, or choose the CRS they were actually measured in.")))
+    }
+
+    fn build(from: &str, to: &str, frames: Frames) -> Result<Self, String> {
         let (from, to) = (normalize(from), normalize(to));
-        let rd = if from == to {
+        let rd = if from == to || frames == Frames::Same {
             Rd::None
         } else if from == RD {
             Rd::From
@@ -345,7 +459,7 @@ impl Transformer {
         } else {
             Rd::None
         };
-        if rd != Rd::None {
+        if rd != Rd::None && frames == Frames::Map {
             // The correction grid comes from NSGI once; until it is there the
             // correction is 0 (the procedure's rule outside the grid).
             super::rdnap::prefetch();
@@ -355,6 +469,10 @@ impl Transformer {
             Rd::To => (from.clone(), LL.to_string()),
             Rd::None => (from.clone(), to.clone()),
         };
+        let frame = match frames {
+            Frames::Map => None,
+            Frames::Same | Frames::Rdnap => Some((geographic_of(&pf)?, geographic_of(&pt)?)),
+        };
         Ok(Self {
             src: proj(&pf)?,
             dst: proj(&pt)?,
@@ -362,6 +480,7 @@ impl Transformer {
             dst_geo: is_geographic(&pt),
             identity: pf == pt,
             rd,
+            frame,
         })
     }
 
@@ -370,7 +489,19 @@ impl Transformer {
             return Ok(p);
         }
         let mut pt = if self.src_geo { (p[0].to_radians(), p[1].to_radians(), 0.0) } else { (p[0], p[1], 0.0) };
-        proj4rs::transform::transform(&self.src, &self.dst, &mut pt).map_err(|e| e.to_string())?;
+        match &self.frame {
+            None => proj4rs::transform::transform(&self.src, &self.dst, &mut pt).map_err(|e| e.to_string())?,
+            Some((src_ll, dst_ll)) => {
+                // Each leg stays on one set of datum parameters, so Proj
+                // applies no datum shift: the frame is the same on both sides.
+                if !self.src_geo {
+                    proj4rs::transform::transform(&self.src, src_ll, &mut pt).map_err(|e| e.to_string())?;
+                }
+                if !self.dst_geo {
+                    proj4rs::transform::transform(dst_ll, &self.dst, &mut pt).map_err(|e| e.to_string())?;
+                }
+            }
+        }
         Ok(if self.dst_geo { [pt.0.to_degrees(), pt.1.to_degrees()] } else { [pt.0, pt.1] })
     }
 
