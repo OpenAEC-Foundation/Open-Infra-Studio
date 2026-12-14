@@ -3948,6 +3948,26 @@ mod layer_table_tests {
 #[cfg(test)]
 mod command_worker_tests {
     use super::*;
+
+    // Other commands may still be importing into their own drawings.
+    // Replacing Shared would discard their pending groups and tab state.
+    struct ActiveDocument(Option<Target>, Option<Site>);
+
+    impl ActiveDocument {
+        fn replace(target: Target, site: Site) -> Self {
+            let mut state = shared().lock().unwrap();
+            Self(state.target.replace(target), state.site.replace(site))
+        }
+    }
+
+    impl Drop for ActiveDocument {
+        fn drop(&mut self) {
+            let mut state = shared().lock().unwrap_or_else(|e| e.into_inner());
+            state.target = self.0.take();
+            state.site = self.1.take();
+        }
+    }
+
     #[test]
     fn workbench_without_a_drawing_cannot_use_a_later_global_target() {
         let _one = COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -3957,28 +3977,13 @@ mod command_worker_tests {
                 panic!("the documentless workbench contacted CAD");
             }
         }
-        struct Restore(Option<Target>, Option<Site>);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                let mut state = shared().lock().unwrap();
-                state.target = self.0.take();
-                state.site = self.1.take();
-            }
-        }
-
-        let restore = {
-            let mut state = shared().lock().unwrap();
-            Restore(
-                state.target.replace(Target {
-                    sender: Arc::new(NeverSend),
-                    tab_id: 130046,
-                    unit_factor: 1.0,
-                    doc_path: None,
-                    writes: Default::default(),
-                }),
-                state.site.replace(Site::default()),
-            )
-        };
+        let _restore = ActiveDocument::replace(Target {
+            sender: Arc::new(NeverSend),
+            tab_id: 130046,
+            unit_factor: 1.0,
+            doc_path: None,
+            writes: Default::default(),
+        }, Site::default());
         std::thread::spawn(|| with_workbench_document(None, None, || {
             assert!(target().is_none());
             assert!(site().is_none());
@@ -3987,7 +3992,6 @@ mod command_worker_tests {
             assert!(request(PluginRequest::PushInfo("probe".into())).is_err());
         })).join().unwrap();
         assert_eq!(target().unwrap().tab_id, 130046);
-        drop(restore);
     }
 
     #[test]
@@ -4032,11 +4036,6 @@ mod command_worker_tests {
         let _one = COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use std::sync::mpsc;
         use std::time::Duration;
-        struct Restore(Option<Shared>);
-        impl Drop for Restore {
-            fn drop(&mut self) { *shared().lock().unwrap_or_else(|e| e.into_inner()) = self.0.take().unwrap(); }
-        }
-        let _restore = Restore(Some(std::mem::take(&mut *shared().lock().unwrap())));
         struct Writer(Arc<Mutex<Vec<String>>>);
         impl PluginRequestSender for Writer {
             fn request(&self, req: PluginRequest) -> Result<PluginResponse, ocs_plugin_api::host::PluginRequestError> {
@@ -4059,11 +4058,7 @@ mod command_worker_tests {
         let writes = Arc::new(Mutex::new(Vec::new()));
         let sender = Arc::new(Writer(writes.clone()));
         let drawing = |tab_id| Target { sender: sender.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-        {
-            let mut s = shared().lock().unwrap();
-            s.target = Some(drawing(120004));
-            s.site = Some(Site::default());
-        }
+        let _restore = ActiveDocument::replace(drawing(120004), Site::default());
         let (resume, paused) = mpsc::channel();
         let (done, finished) = mpsc::channel();
         spawn_command(move || {
