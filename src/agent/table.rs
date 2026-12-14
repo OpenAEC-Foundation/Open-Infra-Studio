@@ -327,6 +327,7 @@ pub fn of(prefix: &str) -> impl Iterator<Item = &'static Cmd> + '_ {
 // ── Shared arguments ─────────────────────────────────────────────────────────
 
 const AXIS: Arg = k("axis", "AS", Ty::Handle, "Handle of the axis (alignment); empty: the selection");
+const GROUND: Arg = k("ground", "GROND", Ty::Handle, "Handle of a mesh of the existing ground when several surveys overlap; the selection is then the design");
 const LINE: Arg = k("line", "LIJN", Ty::Handle, "Handle of a line, polyline or feature line; empty: the selection or points");
 const POINTS: Arg = k("points", "PUNTEN", Ty::Points, "Corner points instead of a line (project coordinates, m)");
 const AT: Arg = k("at", "PLAATS", Ty::Point, "Where to draw the view (drawing position, project coordinates)");
@@ -559,12 +560,12 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_VOLUME",
         doc: "Earthwork (cut/fill m³): the design surface (N, or selected faces) against the existing ground, or the ground against a level.",
-        args: &[k("design", "ONTWERP", Ty::Choice(&["PEIL"]), "PEIL: against a level"), k("level", "PEIL", Ty::Num, "Level (m)"), k("cell", "CEL", Ty::Num, "Grid cell (m)")],
+        args: &[k("design", "ONTWERP", Ty::Choice(&["PEIL"]), "PEIL: against a level"), GROUND, k("level", "PEIL", Ty::Num, "Level (m)"), k("cell", "CEL", Ty::Num, "Grid cell (m)")],
     },
     Cmd {
         name: "CIV_VOLUME_TIN",
         doc: "Exact cut and fill (prismoidal, TIN against TIN) of the design against the existing ground, with bulking and compaction factors and a cut/fill map in colour bands. design: BOUWRIJP (gradings only), PEIL (a level) or empty (selection / design surface N).",
-        args: &[k("design", "ONTWERP", Ty::Choice(&["BOUWRIJP", "PEIL"]), "What the design is"), k("level", "PEIL", Ty::Num, "Level (m)"), k("bulking", "LOSFACTOR", Ty::Num, "Bulking factor"), k("compaction", "VERDICHTING", Ty::Num, "Compaction factor"), k("bands", "BANDEN", Ty::Int, "Colour bands"), k("map", "KAART", Ty::Bool, "Draw the cut/fill map"), k("compare", "VERGELIJK", Ty::Bool, "Also compare with a grid method"), k("cell", "CEL", Ty::Num, "Grid cell of the comparison (m)")],
+        args: &[k("design", "ONTWERP", Ty::Choice(&["BOUWRIJP", "PEIL"]), "What the design is"), GROUND, k("level", "PEIL", Ty::Num, "Level (m)"), k("bulking", "LOSFACTOR", Ty::Num, "Bulking factor"), k("compaction", "VERDICHTING", Ty::Num, "Compaction factor"), k("bands", "BANDEN", Ty::Int, "Colour bands"), k("map", "KAART", Ty::Bool, "Draw the cut/fill map"), k("compare", "VERGELIJK", Ty::Bool, "Also compare with a grid method"), k("cell", "CEL", Ty::Num, "Grid cell of the comparison (m)")],
     },
     // Alignments and profiles.
     Cmd {

@@ -1257,15 +1257,15 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
             if sewer {
                 let body = self.sewer_body(e, &geo, &data)?;
-                if elevations || body.is_some() || !sewer_props(&data).is_empty() {
-                    // Raw GWSW imports carry their source fields on the RI
-                    // object. A designed network has its own declaration.
+                // Raw GWSW imports carry their source fields on the RI
+                // object. A designed network has its own declaration.
+                // The ground level alone already goes out as a property,
+                // also for a chamber without the depth to build a shaft.
+                let gwsw = ln.as_ref().is_some_and(|l| l.group == "RI")
+                    && get(&data, "riool").is_none()
+                    && ["bob_beginpunt_leiding", "bob_eindpunt_leiding", "maaiveldhoogte"].iter().any(|k| get(&data, k).is_some());
+                if elevations || body.is_some() || gwsw || !sewer_props(&data).is_empty() {
                     let reference = HeightReference::from_object(e);
-                    let gwsw = ln.as_ref().is_some_and(|l| l.group == "RI")
-                        && get(&data, "riool").is_none()
-                        && (get(&data, "bob_beginpunt_leiding").is_some()
-                            || get(&data, "bob_eindpunt_leiding").is_some()
-                            || (get(&data, "maaiveldhoogte").is_some() && get(&data, "hoogte_put").is_some()));
                     heights.add(if !reference.known() && gwsw { HeightReference::nap() } else { reference });
                 }
                 if let Some(item) = body {

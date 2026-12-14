@@ -632,6 +632,10 @@
     },
     "cell": {
      "type": "number"
+    },
+    "ground": {
+     "type": "string",
+     "description": "Handle of a mesh of the existing ground when several surveys overlap"
     }
    },
    "required": []
@@ -1153,6 +1157,10 @@
     },
     "compare_grid_cell": {
      "type": "number"
+    },
+    "ground": {
+     "type": "string",
+     "description": "Handle of a mesh of the existing ground when several surveys overlap"
     }
    },
    "required": []

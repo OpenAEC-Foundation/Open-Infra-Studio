@@ -424,6 +424,16 @@ impl Placer {
         self.place_with(at, None, None, String::new())
     }
 
+    /// Find the ground before a batch writes its first point. A point
+    /// with a typed height must not stay behind when a later one of the
+    /// same command has no ground to sample.
+    pub fn prepare(&mut self) -> Result<(), String> {
+        let doc = super::document(&["tin", "punten"], &[])?;
+        self.maaiveld = Some(Maaiveld::find(&self.ctx, &doc)?);
+        self.next.get_or_insert_with(|| next_number(&doc));
+        Ok(())
+    }
+
     /// A point at a drawing position; without a height, the ground's.
     pub fn place_with(&mut self, at: XY, z: Option<f64>, name: Option<String>, code: String) -> Result<String, String> {
         // A typed Z needs no ground (even when there are conflicting

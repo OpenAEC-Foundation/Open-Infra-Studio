@@ -847,6 +847,9 @@ pub struct Grond {
     overlap: Option<(char, XY)>,
     bron: Option<Hoogtebron>,
     bron_err: Option<String>,
+    /// Whether the remote source may fill gaps for the network being
+    /// sampled. Undecided: judge by the terrains that contributed so far.
+    fill: Option<bool>,
     used: BTreeSet<String>,
     references: HeightReferences,
     f: f64,
@@ -893,16 +896,35 @@ impl Grond {
         for &c in order {
             tins.extend(groups.by_status(doc, c)?.into_iter().map(|tin| (c, tin)));
         }
-        let (bron, bron_err) = match hoogtebron(ctx).and_then(|b| {
-            for (_, tin) in &tins {
-                b.check_fill(tin)?;
-            }
-            Ok(b)
-        }) {
+        // A terrain elsewhere in the drawing says nothing about this
+        // network. `sample` decides the fallback from the terrains used.
+        let (bron, bron_err) = match hoogtebron(ctx) {
             Ok(b) => (Some(b), None),
             Err(e) => (None, Some(e)),
         };
-        Ok(Grond { tins, overlap: None, bron, bron_err, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
+        Ok(Grond { tins, overlap: None, bron, bron_err, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
+    }
+
+    fn reset(&mut self) {
+        self.references = HeightReferences::default();
+        self.overlap = None;
+        self.used.clear();
+    }
+
+    /// Ground levels for one network. The terrains it samples decide
+    /// whether the remote source may fill the gaps between them: first a
+    /// pass over the terrains alone, then the pass that counts.
+    fn sample(&mut self, net: &mut Net, step: f64) -> Vec<Bevinding> {
+        self.reset();
+        self.fill = Some(false);
+        if let Some(reference) = self.bron.as_ref().map(|b| b.reference()) {
+            if !self.tins.is_empty() {
+                net.sample_ground(&mut |p| self.height(p), step);
+            }
+            self.fill = Some(self.references.permit_fill(&reference));
+            self.reset();
+        }
+        net.sample_ground(&mut |p| self.height(p), step)
     }
 
     /// Ground level (m) at a point in project coordinates.
@@ -935,6 +957,9 @@ impl Grond {
             return Some(z / self.f);
         }
         let b = self.bron.as_mut()?;
+        if !self.fill.unwrap_or_else(|| self.references.permit_fill(&b.reference())) {
+            return None;
+        }
         let z = b.height(d);
         if z.is_some() && self.used.insert(b.label()) {
             self.references.add(b.reference());
@@ -959,10 +984,7 @@ impl Grond {
     /// replaced. Imported fixed levels still constrain the new calculation.
     fn recalculate(&mut self, net: &mut Net, step: f64) -> Result<Vec<String>, String> {
         // Several networks can share the loaded terrain, never its samples.
-        self.references = HeightReferences::default();
-        self.overlap = None;
-        self.used.clear();
-        let findings = net.sample_ground(&mut |p| self.height(p), step);
+        let findings = self.sample(net, step);
         let mut inputs = HeightReferences::default();
         for l in net.leidingen.iter().filter(|l| l.bestaand) {
             inputs.add(l.bob_referentie.clone());
@@ -990,6 +1012,12 @@ impl Grond {
     }
 
     pub fn error(&self) -> String {
+        if let (Some(false), Some(b)) = (self.fill, &self.bron) {
+            return format!("{} {}.", b.label(), tr(
+                "kan dit terrein niet aanvullen met dezelfde hoogtereferentie",
+                "cannot fill gaps in this terrain with the same height reference",
+            ));
+        }
         self.bron.as_ref().and_then(|b| b.error()).or(self.bron_err.clone()).unwrap_or_else(|| tr("geen TIN in de tekening en geen hoogtebron op deze plek", "no TIN in the drawing and no height source at this place").into())
     }
 }
@@ -2579,7 +2607,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         progress(t!("{} toetsen …", "Checking {} …", g.net.naam));
         let mut net = g.net.clone();
         let mut ground = Grond::new(&ctx, &doc, g.referentie)?;
-        let ground_findings = net.sample_ground(&mut |p| ground.height(p), opt.step.max(0.5));
+        let ground_findings = ground.sample(&mut net, opt.step.max(0.5));
         let others = other_sewers(&doc, &ctx, &all, &net.naam, &gwsw);
         let mut add = |b: Bevinding| findings.push((net.naam.clone(), b));
         for b in ground_findings {

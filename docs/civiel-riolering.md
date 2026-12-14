@@ -61,6 +61,8 @@ The levels are computed again, the network is redrawn, its length profile is red
 
 Every update samples the current terrain at the current manhole positions. Moving a manhole outside a survey removes the sample from its old location. If nearby terrain supplies an estimate, the plan and profile mark the value with `≈`. The update reports the sampling distance in metres. The drawing keeps that distance in `maaiveld_schatting_m` and the API returns it on the manhole. A level fixed with `MAAIVELD=` stays fixed until you choose `AUTO`.
 
+Where the terrain in the drawing has no height, AHN or the worldwide terrain fills the gap. It does so only when its reference agrees with the terrain this network actually lies on. A survey with a local zero elsewhere in the drawing does not stop it. A survey with a local zero under the network does, and the result says so.
+
 The network inherits its height reference from the levels used in the design. Replacing the terrain allows a fully calculated network to be recalculated on a new basis. Existing fixed levels still constrain the calculation. A manually entered value carries no declaration of its own. If only some heights have a declared reference, the command warns and retains that information for later checks. Conflicting declarations stop the calculation. The software does not convert levels between vertical datums.
 
 ### `CIV_SEWER_PROFILE`

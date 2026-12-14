@@ -69,6 +69,8 @@ coordinates, the project location and other deliveries untouched.
 With `CIV_POINT 3,2` the point inherits the reference of the terrain
 or elevation service that supplied its height. With `CIV_POINT 3,2,10`
 you supply the height yourself. Its reference stays open until you confirm it.
+One command can place both kinds. If the ground for a point without a height
+is missing, the command places none of them.
 
 ### Confirming or correcting a survey
 
@@ -81,6 +83,11 @@ you supply the height yourself. Its reference stays open until you confirm it.
 3. Choose **Civiel → Points → Height reference**. Check the selection and
    current reference, enter the verified name and apply. For locked imports
    you can explicitly allow a temporary unlock for this edit.
+
+A breakline drawn from point codes belongs to the observations it joins. It
+is corrected together with them, once every one of its observations carries
+the new reference. Until then it keeps the old one and a terrain from these
+points is refused. The points can be corrected in several steps.
 
 Undo reverses the correction in one step. The first declared reference stays
 in the object's data. Rebuild any dependent surfaces or designs that used the
@@ -118,7 +125,9 @@ as undeclared unless they have their own reference. The same rule applies
 to `IfcProjectedCRS.VerticalDatum` in georeferenced IFC. A system name alone
 does not establish a datum. If declarations conflict or cover only part of
 the export, the exporter keeps the coordinates, omits the shared reference
-and reports why. If a ground profile would combine conflicting terrains,
+and reports why. An imported GWSW manhole or pipe carries NAP levels in its
+properties, also when it has no height for a 3D body. It counts as NAP
+beside a terrain on a local zero. If a ground profile would combine conflicting terrains,
 LandXML keeps the alignment and reports the omitted profile.
 
 ## Corridors in the IFC 4.3 export

@@ -168,6 +168,9 @@ impl HeightReference {
 pub struct HeightSelection {
     objects: Vec<EntityType>,
     points: usize,
+    /// Breaklines coded from the selected points, each with the
+    /// references of its observations outside the selection.
+    lines: Vec<(EntityType, Vec<HeightReference>)>,
     terrains: usize,
     current: HeightReference,
 }
@@ -201,14 +204,40 @@ impl HeightSelection {
             return Err(tr("selecteer eerst meetpunten of een volledig terrein met grens", "select survey points or a complete terrain with its boundary first").into());
         }
         let current = references.resolve()?;
-        if !terrains.is_empty() {
-            let selected: HashSet<_> = handles.iter().copied().collect();
-            if bridge::snapshot()?.model_space_entities().any(|e| !selected.contains(&e.common().handle)
-                && terrain_key(e).is_some_and(|key| terrains.contains(&key))) {
-                return Err(tr("selecteer alle delen van het terrein, inclusief de grens", "select every part of the terrain, including its boundary").into());
+        let selected: HashSet<_> = handles.iter().copied().collect();
+        let doc = if points > 0 || !terrains.is_empty() { Some(bridge::snapshot()?) } else { None };
+        let entities = || doc.iter().flat_map(|d| d.model_space_entities());
+        if !terrains.is_empty() && entities().any(|e| !selected.contains(&e.common().handle)
+            && terrain_key(e).is_some_and(|key| terrains.contains(&key))) {
+            return Err(tr("selecteer alle delen van het terrein, inclusief de grens", "select every part of the terrain, including its boundary").into());
+        }
+        // A coded breakline has the heights of its observations and no
+        // evidence of its own. It follows a correction once every one of
+        // them has the new reference, selected or not. Point numbers
+        // repeat between deliveries, so the source is part of the name.
+        let observation = |e: &EntityType, number: &str| (object_data::value(e, "bron").unwrap_or_default().to_owned(), number.to_owned());
+        let corrected: HashSet<_> = objects.iter()
+            .filter_map(|e| object_data::value(e, "puntnummer").map(|n| observation(e, n)))
+            .collect();
+        let mut others = std::collections::HashMap::<_, Vec<HeightReference>>::new();
+        let mut lines = Vec::new();
+        if !corrected.is_empty() {
+            for e in entities().filter(|e| !selected.contains(&e.common().handle) && object_data::DrawingPoint::is_survey(e)) {
+                if let Some(n) = object_data::value(e, "puntnummer") {
+                    others.entry(observation(e, n)).or_default().push(HeightReference::from_object(e));
+                }
+            }
+            for e in entities().filter(|e| matches!(e, EntityType::Polyline3D(_)) && object_data::value(e, "code").is_some()) {
+                let Some(numbers) = object_data::value(e, "punten") else { continue };
+                let names: Vec<_> = numbers.split(';').map(|n| observation(e, n)).collect();
+                let known = names.iter().all(|n| corrected.contains(n) || others.contains_key(n));
+                if known && names.iter().any(|n| corrected.contains(n)) && HeightReference::from_object(e).known() {
+                    let rest = names.iter().filter_map(|n| others.get(n)).flatten().cloned().collect();
+                    lines.push((e.clone(), rest));
+                }
             }
         }
-        Ok(Self { objects, points, terrains: terrains.len(), current })
+        Ok(Self { objects, points, lines, terrains: terrains.len(), current })
     }
 
     pub fn name(&self) -> &str {
@@ -245,6 +274,9 @@ impl HeightSelection {
             return Err(format!("{} {}. {} VAN=\"{escaped}\".", tr("Huidig peil", "Current reference"), self.current.label(),
                 tr("Controleer de bron en bevestig met", "Check the source and confirm with")));
         }
+        let follows = |rest: &[HeightReference]| rest.iter().all(|r| !r.partial && r.datum == reference.datum);
+        let lines = std::mem::take(&mut self.lines);
+        self.objects.extend(lines.into_iter().filter(|(_, rest)| follows(rest)).map(|(e, _)| e));
         self.objects.retain_mut(|e| reference.correct(e));
         let label = tr("Hoogtereferentie", "Height reference");
         let n = if unlock && !self.objects.is_empty() {
@@ -286,6 +318,11 @@ impl HeightReferences {
 
     pub(crate) fn add(&mut self, reference: HeightReference) {
         self.0.insert(reference);
+    }
+
+    /// Whether a remote source may fill gaps beside all of these.
+    pub(super) fn permit_fill(&self, source: &HeightReference) -> bool {
+        self.0.iter().all(|r| r.permits_fill(source))
     }
 
     pub(super) fn extend(&mut self, other: &Self) {

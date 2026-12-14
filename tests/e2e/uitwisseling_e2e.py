@@ -43,6 +43,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -115,6 +116,10 @@ def height_references(root):
         quoted = point("Ref", 2, 1, "Pier &quot;7&quot;")
         run(f"CIV_LANDXML {quoted}", "quoted")
         h, = handles("Point")
+        # The second point needs a ground that is not there. The first,
+        # with its own Z, must not stay behind from the refused command.
+        run("CIV_POINT 4,3,2 3,2 NR=P", "halfPlaced", success=False)
+        assert handles("Point") == [h]
         send("select", handles=[h])
         run('CIV_HEIGHT_REFERENCE VAN="Pier ""7""" DATUM="Pier 7" ONTGRENDEL=ja', "quotedEdit")
         assert 'oi.height.v1.prior.datum=Pier "7"' in fields(send, h, "OPENINFRA")
@@ -125,6 +130,18 @@ def height_references(root):
             run(f"CIV_LANDXML {path}", path.stem)
         run("CIV_TIN BRON=PUNTEN", "sameZero")
         assert "oi.height.v1.datum=NAP" in fields(send, handles("Mesh")[0], "OPENINFRA")
+
+    # Two adjacent surveys spell the system of NAP differently. The design
+    # of 24 m² crosses their shared edge and names the system only.
+    with drawing(root) as (send, run):
+        run(f"CIV_LANDXML {surface('west', 10, 'NAP', system='NAP height')}", "west")
+        east = surface("east", 10, "NAP", system="NAP height (EPSG:5709)", xy=((20, 0), (20, 10), (0, 10)))
+        run(f"CIV_LANDXML {east}", "east")
+        design = surface("crossing", 11, "", system="NAP height", xy=((2, 1), (9, 5), (4, 9)))
+        run(f"CIV_LANDXML {design} STATUS=N", "crossing")
+        for key, command in (("gridJoined", "CIV_VOLUME"), ("exactJoined", "CIV_VOLUME_TIN KAART=nee")):
+            run(command, key)
+            assert math.isclose(result(key)["data"]["ophogen_m3"], 24, rel_tol=0.02), result(key)
 
     with drawing(root) as (send, run):
         run(f"CIV_LANDXML {pier}", "sampleGround")
@@ -146,6 +163,16 @@ def height_references(root):
             codes.write_text(f"A,0,0,4,LBRK1 B\nB,10,0,4,LBRK1\nC,0,10,{z},LBRK1\n")
             run(f"CIV_POINTS_IMPORT {codes} FORMAAT=PENZD DATUM=Pier CODES=ja", "coded")
             assert handles("Polyline3D" if z else "Polyline")
+            if z:
+                # The breakline stays on Pier while one of its observations
+                # is. It follows when the last one is corrected to Yard.
+                line, = handles("Polyline3D")
+                by_number = {n: h for h in handles("Point") for n in "ABC" if f"puntnummer={n}" in fields(send, h, "OPENINFRA")}
+                for key, numbers, datum in (("two", "AB", "Pier"), ("third", "C", "Yard")):
+                    send("select", handles=[by_number[n] for n in numbers])
+                    run("CIV_HEIGHT_REFERENCE VAN=Pier DATUM=Yard ONTGRENDEL=ja", key)
+                    assert f"oi.height.v1.datum={datum}" in fields(send, line, "OPENINFRA")
+                send("select", handles=[])
             run("CIV_TIN BRON=PUNTEN", "codedGround", success=bool(z))
             assert bool(handles("Mesh")) == bool(z)
 
@@ -217,6 +244,7 @@ def height_references(root):
     # Three revisions have identical file names, metadata and footprints.
     # The 100 m² triangle must never be measured twice against both bases.
     with drawing(root) as (send, run):
+        run("GIS_SITE RD 155000 463000 400 400 Pier", "site")
         for i in range(3):
             run(f"CIV_LANDXML {surface(f'r{i}/survey', 10+i, 'Pier')}", f"survey{i}")
         assert not send("save", path=str(root / "revisions.dwg")).get("dropped_on_save")
@@ -229,7 +257,26 @@ def height_references(root):
             send("select", handles=meshes[2:])
             run(command, key, success=False)
             assert "overlap" in result(key)["message"].lower()
-        send("select", handles=meshes[2:] + handles("Polyline3D")[2:])
+            # Two selected revisions are a pair: the first one read is the
+            # ground. GROND= names the ground and reverses the comparison.
+            send("select", handles=[meshes[0], meshes[2]])
+            run(command, key + "Pair")
+            data = result(key + "Pair")["data"]
+            assert math.isclose(data["ophogen_m3"], 200) and data["afgraven_m3"] == 0, data
+            assert data["ondergrond"] == meshes[0], data
+            send("select", handles=[meshes[0]])
+            run(f"{command} GROND={meshes[2]}", key + "Reversed")
+            data = result(key + "Reversed")["data"]
+            assert math.isclose(data["afgraven_m3"], 200) and data["ophogen_m3"] == 0, data
+        latest = meshes[2:] + handles("Polyline3D")[2:]
+        # A pad 100 m away lies on one survey. The overlapping revisions
+        # are not under it and take no part in its volume.
+        send("select", handles=[])
+        run(f"CIV_LANDXML {surface('plain', 10, 'Pier', xy=((100, 0), (200, 0), (100, 100)))}", "plain")
+        run("CIV_PLATEAU PUNTEN=120,10;140,10;140,30;120,30 PEIL=11 TALUD=1:2 NAAM=Kavel", "pad")
+        run("CIV_VOLUME_TIN ONTWERP=BOUWRIJP KAART=nee", "padVolume")
+        assert math.isclose(result("padVolume")["data"]["ophogen_m3"], result("pad")["data"]["ophogen_m3"], rel_tol=1e-6), result("padVolume")
+        send("select", handles=latest)
         run("CIV_HEIGHT_REFERENCE DATUM=Yard VAN=Pier ONTGRENDEL=ja", "latest")
         assert ["oi.height.v1.datum=Yard" in fields(send, h, "OPENINFRA") for h in meshes] == [False, False, True]
 
@@ -271,6 +318,28 @@ def height_references(root):
         run("CIV_VOLUME_TIN KAART=nee", "chosenPair")
         assert math.isclose(result("chosenPair")["data"]["ophogen_m3"], 100)
 
+    # A design of 102,400 points is stored as two meshes. A copy of the
+    # second one is another terrain. Either original mesh still selects
+    # the whole design of 31.9 x 31.9 m, 1 m above the ground.
+    n = 320
+    nodes = "".join(f'<P id="{r * n + c + 1}">{r / 10} {c / 10} 11</P>' for r in range(n) for c in range(n))
+    faces = "".join(f"<F>{a} {a + 1} {a + n}</F><F>{a + 1} {a + n + 1} {a + n}</F>"
+                    for r in range(n - 1) for a in range(r * n + 1, r * n + n))
+    tiles = landxml("tiles", f"""<Surfaces><Surface name="Design"><Definition surfType="TIN">
+      <Pnts>{nodes}</Pnts><Faces>{faces}</Faces></Definition></Surface></Surfaces>""", "Pier")
+    with drawing(root) as (send, run):
+        run(f"CIV_LANDXML {surface('under', 10, 'Pier', xy=((-10, -10), (100, -10), (-10, 100)))} STATUS=B", "under")
+        run(f"CIV_LANDXML {tiles} STATUS=N", "tiles")
+        first, last = [e for e in send("query")["entities"] if e["type"] == "Mesh"][1:]
+        send("run", cmd=f"-LAYER UNLOCK {last['layer']} ")
+        send("select", handles=[last["handle"]])
+        assert send("run", cmd="COPY 0,0 200,0  ")["added"] == 1
+        assert not send("save", path=str(root / "tiles.dwg")).get("dropped_on_save")
+    with drawing(root, root / "tiles.dwg") as (send, run):
+        send("select", handles=[first["handle"]])
+        run("CIV_VOLUME_TIN KAART=nee", "tileVolume")
+        assert math.isclose(result("tileVolume")["data"]["ophogen_m3"], 31.9 ** 2, rel_tol=1e-6), result("tileVolume")
+
     # A hand-drawn breakline contributes geometry, not a declaration.
     # The result must still remember the survey when compared with Yard.
     survey = root / "observations.xml"
@@ -311,6 +380,17 @@ def height_references(root):
         run(f"CIV_SEWER_EXPORT RIOOL=cover FORMAAT=CSV PAD={root / 'cover.csv'}", "savedCover")
         row = (root / "cover_leidingen.csv").read_text().splitlines()[1].split(";")
         assert row[14:16] == ["3,757", "0,80"], row
+
+    # A design on NAP covers half of a street in Dordrecht. AHN gives the
+    # other half. A survey on Yard, 100 m away, is not under this sewer.
+    with drawing(root) as (send, run):
+        run("GIS_SITE RD 104885 425320 200 150 Dordrecht", "street")
+        run(f"CIV_LANDXML {surface('yardSurvey', 11, 'Yard', xy=((104960, 425380), (104975, 425380), (104960, 425390)))}", "yardSurvey")
+        half = surface("half", 2.5, "NAP", system="NAP height", xy=((104880, 425270), (104920, 425270), (104880, 425300)))
+        run(f"CIV_LANDXML {half} STATUS=N", "half")
+        run("CIV_SEWER PUNTEN=104910,425283;104850,425285 DIAMETER=250 MATERIAAL=PVC VERHANG=1:250 STELSEL=DWA NAAM=street MAAIVELD=ONTWERP", "filled")
+        ground = result("filled")["data"]["maaiveld"]
+        assert "AHN" in ground and "TIN N" in ground, result("filled")
 
     # The only sampled terrain is at x=7. A first estimate at x=10
     # is not evidence for the next one at x=16 or for pipe cover.
@@ -419,17 +499,23 @@ def height_references(root):
         run(f"CIV_LANDXML {nap}", "survey")
         run("CIV_SEWER PUNTEN=1,2;8,2 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=survey", "build")
         run(f"CIV_SEWER_EXPORT RIOOL=survey FORMAAT=GWSW PAD={orox}", "deliver")
-    with drawing(root) as (send, run):
-        run("GIS_SITE RD 25 3 100 100 Existing", "site")
-        run(f"CIV_LANDXML {pier}", "local")
-        run(f"CIV_SEWER_IMPORT {orox}", "import")
-        send("select", handles=handles("Mesh") + handles("Circle")[:1])
-        out = root / "raw.ifc"
-        run(f"CIV_IFC BESTAND={out} SELECTIE", "raw")
-        text = out.read_text()
-        assert "IFCDISTRIBUTIONCHAMBERELEMENT(" in text
-        assert "'Pier'" not in next(s for s in text.splitlines() if "IFCPROJECTEDCRS(" in s)
-        assert all(name in result("raw")["message"] for name in ("NAP", "Pier"))
+    # Without the height of its shaft a chamber has no body in IFC. Its
+    # ground level is still on NAP and cannot be delivered as Pier.
+    flat = root / "flat.orox.ttl"
+    flat.write_text(re.sub(r"\n *\[ a gwsw:HoogtePut ; gwsw:hasValue \d+ \] ,", "", orox.read_text()))
+    for source in (orox, flat):
+        with drawing(root) as (send, run):
+            run("GIS_SITE RD 25 3 100 100 Existing", "site")
+            run(f"CIV_LANDXML {pier}", "local")
+            run(f"CIV_SEWER_IMPORT {source}", "import")
+            send("select", handles=handles("Mesh") + handles("Circle")[:1])
+            out = root / "raw.ifc"
+            run(f"CIV_IFC BESTAND={out} SELECTIE", "raw")
+            text = out.read_text()
+            assert "IFCDISTRIBUTIONCHAMBERELEMENT(" in text
+            assert ("IFCEXTRUDEDAREASOLID(" in text) == (source is orox)
+            assert "'Pier'" not in next(s for s in text.splitlines() if "IFCPROJECTEDCRS(" in s)
+            assert all(name in result("raw")["message"] for name in ("NAP", "Pier"))
     with drawing(root) as (send, run):
         run("GIS_SITE RD 25 3 100 100 Existing", "site")
         run(f"CIV_LANDXML {nap}", "terrain")
