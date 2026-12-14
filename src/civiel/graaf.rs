@@ -152,6 +152,17 @@ fn write(all: &[Product]) -> Result<(), String> {
     bridge::json_record_write(RECORD, &serde_json::to_string(all).map_err(|e| e.to_string())?)
 }
 
+/// The elements of the product of this kind on `axis`, as the graph keeps
+/// them: what a product made again replaces.
+pub fn made(soort: &str, axis: Handle) -> Vec<Handle> {
+    read().into_iter().filter(|p| p.soort == soort && p.as_handle == hex(axis)).flat_map(|p| p.gemaakt).filter_map(|h| handle(&h)).collect()
+}
+
+/// Where the product of this kind on `axis` was drawn.
+pub fn placed(soort: &str, axis: Handle) -> Option<XY> {
+    read().into_iter().find(|p| p.soort == soort && p.as_handle == hex(axis)).and_then(|p| p.plaats)
+}
+
 /// Records a product just made (replacing the one of the same kind and
 /// axis). Cross sections pass their layout and the objects they cut from.
 pub fn register(doc: &CadDocument, soort: &str, axis: Handle, plaats: XY, cut: Option<(Snijlijnen, &[Cuttable])>, made: &[Handle]) -> Result<(), String> {
@@ -272,39 +283,24 @@ pub fn update(opt: &CivielOptions, only_check: bool, progress: &dyn Fn(String)) 
         replacements.push((i, prepared));
     }
 
-    use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
     bridge::with_import_undo(tr("Profielen bijwerken", "Update profiles"), || {
         let mut done = Vec::new();
-        // Add all replacements before removing any old geometry. Failed
-        // host writes are errors too; the old geometry remains available.
+        // Each product drawn again in place of its old one (`write`), which
+        // keeps the identities of the old one.
         for (i, prepared) in replacements {
             let p = &products[i];
             done.push(format!("{} {}: {}", p.soort, p.as_handle, prepared.write()?));
         }
+        // A product whose axis is gone is taken out, with its drawing.
         let mut gone = 0;
-        for i in order {
+        for i in order.into_iter().filter(|i| state[*i].as_deref() == Some("")) {
             let p = &products[i];
             let old: Vec<Handle> = p.gemaakt.iter().filter_map(|h| handle(h)).collect();
-            // A profile drawn again keeps the identities of the old one.
-            let retiring = crate::identity::Retiring::read(&old);
-            let mut removed = Vec::new();
-            for e in bridge::entities(&old)?.into_iter().flatten() {
-                let h = e.common().handle;
-                match bridge::request(PluginRequest::RemoveEntity { handle: h })? {
-                    PluginResponse::Bool(true) => removed.push(h),
-                    _ => {
-                        retiring.done(removed);
-                        return Err(format!("{} {}", tr("Profielelement niet verwijderd:", "Profile element not removed:"), hex(h)));
-                    }
-                }
-            }
-            retiring.done(removed);
-            if state[i].as_deref() == Some("") {
-                gone += 1;
-                let mut all = read();
-                all.retain(|q| !(q.soort == p.soort && q.as_handle == p.as_handle));
-                write(&all)?;
-            }
+            super::rerun::replace(tr("Profielen bijwerken", "Update profiles"), None, old, || Ok(()))?;
+            gone += 1;
+            let mut all = read();
+            all.retain(|q| !(q.soort == p.soort && q.as_handle == p.as_handle));
+            write(&all)?;
         }
         Ok(format!(
             "{} {} {}{}. {}",

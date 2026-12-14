@@ -1194,7 +1194,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     opt.nlcs.status = Status::N;
     let ctx = Ctx::new(&opt)?;
     let extra: Vec<Handle> = req.axis.into_iter().chain(req.targets.iter().map(|t| t.1)).collect();
-    let doc = super::document(&["tin", "ontwerpprofiel"], &extra)?;
+    let doc = super::document(&["tin", "ontwerpprofiel", "corridor"], &extra)?;
     let (al, _, _) = as_profiel::axis(&doc, req.axis)?;
     let (f, k) = (ctx.f, ctx.k);
     let len_m = al.length() / f;
@@ -1441,7 +1441,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         Vec::new()
     };
     ground.confirm()?;
-    let handles = out.write_handles(&format!("Corridor {name}"))?;
     // The materials in 3D (pavement layers, kerbs, ditches): one more step.
     let solids = bodies(&sections, &p3);
     let mut bout = Out::default();
@@ -1471,13 +1470,25 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         let d = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("onderdeel", "sloot".into()), ("naam", format!("{name}: {}", crate::lang::tr("sloot", "ditch")))]);
         bout.put(&spec, solids.ditches.finish(&spec.name, colour(nlcs_id("GW", "WATERGANG_SLOOT_BODEM")), Some(&d)));
     }
-    let body_count = if bout.is_empty() { 0 } else { bout.write(&trf!("Corridor {} in 3D", "Corridor {} in 3D", name))? };
-    super::api::note("lichamen", body_count);
-    // Section views with the design and its layers, when asked: one more step.
+    // The corridor's earlier run on this axis and range, which this one
+    // replaces (`rerun`).
+    let whole = req.from.is_none() && req.to.is_none();
+    let corridor = format!("Corridor {name}");
+    let run = super::rerun::key("corridor", &if whole { corridor.clone() } else { format!("{corridor} {}-{}", station(al.start + lo), station(al.start + hi)) });
+    let mut earlier = super::rerun::drawn(&run);
+    if earlier.is_empty() && whole {
+        // A corridor drawn before its runs were kept: what carries its name.
+        earlier = doc.model_space_entities().filter(|e| super::data_value(e, "corridor").as_deref() == Some(corridor.as_str())).map(|e| e.common().handle).collect();
+    }
+    // Section views with the design and its layers, when asked: without a
+    // place, where the earlier run drew its views.
     let mut view_rows = 0;
-    let mut view_count = 0;
-    if let Some(at) = req.views {
-        let mut vout = Out::default();
+    let mut vout = Out::default();
+    let views_at = match req.views {
+        Some(at) if at[0].is_nan() => Some(earlier_views(&earlier, k).unwrap_or(at)),
+        other => other,
+    };
+    if let Some(at) = views_at {
         let (left, right) = view_span(&sections);
         let mut layer_lines = Vec::new();
         let views: Vec<SectionView> = sections
@@ -1517,14 +1528,22 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         view_rows = rows;
         super::api::note("dwarsprofielen_plaats", serde_json::json!([at[0], at[1]]));
         as_profiel::SECTION_OUTLINES.with(|o| o.borrow_mut().clear());
-        view_count = vout.write(&trf!("Dwarsprofielen corridor {}", "Cross sections corridor {}", name))?;
     }
-    // The design surface and the corridor's lines, for later commands.
-    let first_line = (mesh_count + other_meshes).min(handles.len());
-    crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
-    // A corridor over a station range joins the others on its axis.
-    let whole = req.from.is_none() && req.to.is_none();
-    crate::bridge::index_add("corridor", &format!("Corridor {name}"), &handles[first_line..(first_line + lines_n).min(handles.len())], whole);
+    // Drawn in place of the corridor's earlier run on this axis and range:
+    // its surfaces, lines, bodies and views, in one undo step. Each object
+    // keeps its identity, and so its IFC GlobalId.
+    let ((handles, body_count, view_count), _) = super::rerun::replace(&corridor, Some(&run), earlier, || {
+        let handles = out.write_handles(&corridor)?;
+        let body_count = if bout.is_empty() { 0 } else { bout.write(&trf!("Corridor {} in 3D", "Corridor {} in 3D", name))? };
+        let view_count = if vout.is_empty() { 0 } else { vout.write(&trf!("Dwarsprofielen corridor {}", "Cross sections corridor {}", name))? };
+        // The design surface and the corridor's lines, for later commands.
+        let first_line = (mesh_count + other_meshes).min(handles.len());
+        crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
+        // A corridor over a station range joins the others on its axis.
+        crate::bridge::index_add("corridor", &corridor, &handles[first_line..(first_line + lines_n).min(handles.len())], whole);
+        Ok((handles, body_count, view_count))
+    })?;
+    super::api::note("lichamen", body_count);
     // The earthwork list beside the drawing.
     let mut csv = String::from(crate::lang::tr(
         "Station;Afstand (m);Ontwerphoogte (m);Afgraven (m2);Ophogen (m2);Afgraven (m3);Ophogen (m3);Balans (m3);Afgraven tot onderkant (m3);Ophogen tot onderkant (m3)\n",
@@ -1648,15 +1667,31 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     ))
 }
 
+/// Where the section views of a corridor's earlier run lie: the place
+/// `draw_section_views` drew them at (upper left), from their frames.
+fn earlier_views(earlier: &[Handle], k: f64) -> Option<XY> {
+    if earlier.is_empty() {
+        return None;
+    }
+    let mut corner: Option<XY> = None;
+    for e in crate::bridge::entities(earlier).ok()?.into_iter().flatten() {
+        let EntityType::LwPolyline(p) = &e else { continue };
+        if !nlcs::parse_layer(&e.common().layer).is_ok_and(|l| l.group == "AL" && l.object == "PROFIELBALK") {
+            continue;
+        }
+        for v in &p.vertices {
+            let c = corner.get_or_insert([v.location.x, v.location.y]);
+            *c = [c[0].min(v.location.x), c[1].max(v.location.y)];
+        }
+    }
+    corner.map(|c| [c[0] - 20.0 * k, c[1] + 12.0 * k])
+}
+
 /// The design surface of a corridor read back (for checks).
 pub fn design_surface(doc: &CadDocument) -> Result<Option<Tin>, String> {
     Tin::design(doc)
 }
 
-/// Handles of everything a corridor drew (by its object data), to replace it.
-pub fn corridor_handles(doc: &CadDocument, name: &str) -> HashSet<Handle> {
-    doc.model_space_entities().filter(|e| super::data_value(e, "corridor").as_deref() == Some(name)).map(|e| e.common().handle).collect()
-}
 
 #[cfg(test)]
 mod tests {

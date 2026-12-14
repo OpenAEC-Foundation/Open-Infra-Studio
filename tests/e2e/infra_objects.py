@@ -849,9 +849,113 @@ def design_surface_keeps_its_ids(root):
     assert {ifc_guid(v[0]) for v in first.values()} <= issued <= again, (first, issued, again)
 
 
+def oi_ids(send, handles):
+    """The `oi.id` of each of `handles` that has one."""
+    out = {}
+    for h in handles:
+        oid = next((v[6:] for v in fields(send, h, "OPENINFRA_ID") if v.startswith("oi.id=")), None)
+        if oid:
+            out[h] = oid
+    return out
+
+
+def tagged(send, value):
+    """The handles of the entities whose object data holds `value`."""
+    return {e["handle"] for e in send("query")["entities"] if value in fields(send, e["handle"], "OPENINFRA")}
+
+
+def corridor_drawn_again(root):
+    # A corridor computed again on its axis replaces the one it computed
+    # before, in one undo step: its surfaces, bodies, cross sections and
+    # volumes table, in the place they had. The road and its courses keep
+    # their GlobalIds; a corridor on another axis is not touched. After
+    # saving and reopening it is still the same corridor.
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        axis = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "axis", part=None)["as"]
+        layer = next(e["layer"] for e in send("query")["entities"] if e["handle"] == axis)
+        other = command("CIV_ALIGNMENT PI=5,25;55,25 NAAM=Pad", "other", part=None)["as"]
+        for a, n in ((axis, "weg"), (other, "pad")):
+            command(f"CIV_LONG_PROFILE AS={a}", "length_" + n, part=None)
+            command(f"CIV_DESIGN_PROFILE AS={a} PVI=0:10.5;50:10.5", "design_" + n, part=None)
+        command(f"CIV_CORRIDOR AS={other} SJABLOON=weg FREQUENTIE=10", "pad", part=None)
+        pad = tagged(send, "corridor=Corridor Pad")
+        start = {e["handle"] for e in send("query")["entities"]}
+        command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "first", part=None)
+        drawn = {e["handle"] for e in send("query")["entities"]} - start
+        first = tagged(send, "corridor=Corridor Weg")
+        first_ids = sorted(oi_ids(send, first).values())
+        first_ifc = export_ifc(command, root / "first.ifc", "first_ifc")[0]
+        command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.8;50:10.8", "design_again", part=None)
+        before = {e["handle"] for e in send("query")["entities"]}
+        again = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "again", part=None)
+        now = {e["handle"] for e in send("query")["entities"]}
+        second = tagged(send, "corridor=Corridor Weg")
+        second_ids = sorted(oi_ids(send, second).values())
+        second_ifc = export_ifc(command, root / "second.ifc", "second_ifc")[0]
+        pad_after = tagged(send, "corridor=Corridor Pad")
+        assert send("run", cmd="U")["status"] == "completed"
+        undone = {e["handle"] for e in send("query")["entities"]}
+        send("save", path=str(root / "weg.dwg"))
+    with drawing(root, root / "weg.dwg") as (send, command):
+        command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "reopened", part=None)
+        reopened = tagged(send, "corridor=Corridor Weg")
+        reopened_ids = sorted(oi_ids(send, reopened).values())
+        total = len(send("query")["entities"])
+    assert layer.startswith("N-"), ("a new axis is new work", layer)
+    # Everything the first run drew (views and table included) is gone;
+    # nothing else is.
+    assert again.get("vervangen") == len(drawn) and not drawn & now, (again, len(drawn), drawn & now)
+    assert before - drawn <= now, ("drawn again removed more", (before - drawn) - now)
+    assert len(second) == len(first) and second_ids == first_ids, (len(first), len(second))
+    assert road_ids(second_ifc) == road_ids(first_ifc) and road_ids(first_ifc), (road_ids(first_ifc), road_ids(second_ifc))
+    assert generated_courses(second_ifc, "Corridor Weg") == generated_courses(first_ifc, "Corridor Weg"), "the courses changed GlobalId"
+    assert pad_after == pad and pad, ("the other corridor changed", pad, pad_after)
+    assert undone == before, ("one undo brings back the earlier corridor", len(before), len(undone))
+    assert len(reopened) == len(first) and reopened_ids == first_ids and total == len(now), (len(reopened), total, len(now))
+
+
+def grading_drawn_again(root):
+    # A plateau, slope or feature line drawn again under its name replaces
+    # the one drawn before, in one undo step, and keeps its identity. The
+    # design surface is laid again with the new plateau in the old one's
+    # place: the same as when it had been drawn so from the start.
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command("CIV_PLATEAU PUNTEN=10,8;20,8;20,18;10,18 PEIL=11 TALUD=1:2 NAAM=A", "a", part=None)
+        a = tagged(send, "grading=A")
+        a_ids = sorted(oi_ids(send, a).values())
+        command("CIV_PLATEAU PUNTEN=24,8;34,8;34,18;24,18 PEIL=11 TALUD=1:2 NAAM=B", "b", part=None)
+        b = tagged(send, "grading=B")
+        command("CIV_FEATURE_LINE PUNTEN=40,5;50,5;50,25 HOOGTE=MAAIVELD NAAM=K", "k", part=None)
+        k = tagged(send, "kantlijn=K")
+        before = {e["handle"] for e in send("query")["entities"]}
+        again = command("CIV_PLATEAU PUNTEN=12,8;23,8;23,18;12,18 PEIL=11.5 TALUD=1:2 NAAM=A", "a_again", part=None)
+        k_again = command("CIV_FEATURE_LINE PUNTEN=40,6;50,6;50,26 HOOGTE=MAAIVELD NAAM=K", "k_again", part=None)
+        now = {e["handle"] for e in send("query")["entities"]}
+        a2, b2, k2 = tagged(send, "grading=A"), tagged(send, "grading=B"), tagged(send, "kantlijn=K")
+        a2_ids = sorted(oi_ids(send, a2).values())
+        assert send("run", cmd="U")["status"] == "completed"
+        assert send("run", cmd="U")["status"] == "completed"
+        undone = {e["handle"] for e in send("query")["entities"]}
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        fresh_a = command("CIV_PLATEAU PUNTEN=12,8;23,8;23,18;12,18 PEIL=11.5 TALUD=1:2 NAAM=A", "fresh_a", part=None)
+        fresh = command("CIV_PLATEAU PUNTEN=24,8;34,8;34,18;24,18 PEIL=11 TALUD=1:2 NAAM=B", "fresh_b", part=None)
+        command("CIV_FEATURE_LINE PUNTEN=40,6;50,6;50,26 HOOGTE=MAAIVELD NAAM=K", "fresh_k", part=None)
+        drawn = len(send("query")["entities"])
+    assert len(now) == drawn and not (a | k) & now, ("drawn again adds or leaves entities", drawn, len(now))
+    assert again["vervangen"] >= len(a) and k_again["vervangen"] >= 1, (again, k_again)
+    assert b2 == b, "the other plateau changed"
+    assert len(a2) == len(a) and a2_ids == a_ids and len(k2) == len(k), (a_ids, a2_ids, len(k), len(k2))
+    assert again["gradings_in_ontwerp"] == 2 and again["ontwerp_driehoeken"] == fresh["ontwerp_driehoeken"], (again, fresh)
+    assert math.isclose(again["ophogen_m3"], fresh_a["ophogen_m3"]), (again, fresh_a)
+    assert undone == before, ("one undo per command", len(before), len(undone))
+
+
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
             failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
-            design_surface_keeps_its_ids)
+            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 
 

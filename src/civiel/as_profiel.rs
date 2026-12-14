@@ -1053,20 +1053,31 @@ pub(super) struct PreparedProfile {
 }
 
 impl PreparedProfile {
+    /// Draw the profile in place of the one of the same kind that the
+    /// dependency graph keeps for its axis (`rerun`), and record it there.
     pub(super) fn write(self) -> Result<String, String> {
-        let expected: usize = self.out.layers.iter().map(|(_, entities)| entities.len()).sum();
-        let handles = self.out.write_handles(&self.title)?;
-        if handles.len() != expected {
-            return Err(crate::lang::tr("Niet alle profielelementen zijn toegevoegd.", "Not all profile elements were added.").into());
-        }
-        if self.kind == "lengteprofiel" {
+        let PreparedProfile { out, doc, kind, axis, at, name, title, summary, suffix, cut_from } = self;
+        let expected: usize = out.layers.iter().map(|(_, entities)| entities.len()).sum();
+        let earlier = super::graaf::made(kind, axis);
+        let (handles, _) = super::rerun::replace(&title, None, earlier, || {
+            let handles = out.write_handles(&title)?;
+            if handles.len() != expected {
+                return Err(crate::lang::tr("Niet alle profielelementen zijn toegevoegd.", "Not all profile elements were added.").into());
+            }
+            if kind == "lengteprofiel" {
+                if let Some(h) = handles.first() {
+                    crate::bridge::index_add("lengteprofiel", &name, &[*h], false);
+                }
+            }
+            super::graaf::register(&doc, kind, axis, at, cut_from.as_ref().map(|(s, t)| (*s, t.as_slice())), &handles)?;
+            Ok(handles)
+        })?;
+        if kind == "lengteprofiel" {
             if let Some(h) = handles.first() {
                 super::api::note("lengteprofiel", super::api::handle_text(*h));
-                crate::bridge::index_add("lengteprofiel", &self.name, &[*h], false);
             }
         }
-        super::graaf::register(&self.doc, self.kind, self.axis, self.at, self.cut_from.as_ref().map(|(s, t)| (*s, t.as_slice())), &handles)?;
-        Ok(format!("{}, {} elementen.{}", self.summary, handles.len(), self.suffix))
+        Ok(format!("{summary}, {} elementen.{suffix}", handles.len()))
     }
 }
 
@@ -1074,7 +1085,8 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let (al, axis_h, _) = axis(&doc, handle)?;
-    let wanted = at;
+    // Made again: where the earlier one of this axis lies.
+    let wanted = at.or_else(|| super::graaf::placed("lengteprofiel", axis_h));
     let mut ground = Maaiveld::find(&ctx, &doc)?;
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
@@ -1265,6 +1277,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let (al, axis_h, _) = axis(&doc, handle)?;
+    let at = at.or_else(|| super::graaf::placed("dwarsprofielen", axis_h));
     let mut ground = Maaiveld::find(&ctx, &doc)?;
     let f = ctx.f;
     // The layout the dependency graph keeps, to find what the sections cut.
@@ -1728,11 +1741,23 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         let t = ctx.text([at[0] - 1.0 * k, at[1] + 7.0 * k], &label, 1.8, FRAC_PI_2, &spec_t, Some(&tag));
         out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
-    let handles = out.write_handles("Ontwerpprofiel")?;
+    // In place of the axis's earlier design profile, with its grades and
+    // PVI marks: the curve keeps its identity.
+    let run = super::rerun::key("ontwerpprofiel", &as_name);
+    let mut earlier = super::rerun::drawn(&run);
+    if earlier.is_empty() {
+        earlier = doc.model_space_entities().filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && super::data_value(e, "as").as_deref() == Some(as_name.as_str())).map(|e| e.common().handle).collect();
+    }
+    let (handles, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
+        let handles = out.write_handles("Ontwerpprofiel")?;
+        if let Some(h) = handles.first() {
+            crate::bridge::index_add("ontwerpprofiel", &as_name, &[*h], true);
+        }
+        Ok(handles)
+    })?;
     let n = handles.len();
     if let Some(h) = handles.first() {
         super::api::note("ontwerpprofiel", super::api::handle_text(*h));
-        crate::bridge::index_add("ontwerpprofiel", &as_name, &[*h], true);
     }
     super::api::note("pvi", pvis.iter().map(|p| serde_json::json!({"station": start + p.s, "hoogte": p.z, "boog_m": p.l})).collect::<Vec<_>>());
     super::api::note("hellingen_pct", pvis.windows(2).map(|w| grade(&w[0], &w[1]) * 100.0).collect::<Vec<_>>());

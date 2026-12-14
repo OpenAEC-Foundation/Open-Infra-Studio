@@ -1166,10 +1166,24 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
     out.put(&spec, [poly3(&pts, line.closed, &spec, ctx.k, Some(&data))]);
     let labels = feature_labels(&ctx, &pts, line.closed, &spec_t);
     out.put(&spec_t, labels);
-    let handles = out.write_handles(&name)?;
-    let h = *handles.first().ok_or(tr("de kantlijn is niet getekend", "the feature line was not drawn"))?;
-    bridge::index_add("kantlijn", &name, &[h], true);
-    bridge::index_add("kantlijnlabel", &api::handle_text(h), &handles[1..], true);
+    // A feature line drawn again under its name takes the place of the
+    // earlier one with that name, and of its labels.
+    let run = super::rerun::key("kantlijn", &name);
+    let mut earlier = super::rerun::drawn(&run);
+    if earlier.is_empty() {
+        let index = bridge::index_read();
+        let lines: Vec<Handle> = index.iter().filter(|(k, n, _)| k == "kantlijn" && *n == name).flat_map(|(_, _, hs)| hs.clone()).collect();
+        let keys: Vec<String> = lines.iter().map(|h| api::handle_text(*h)).collect();
+        earlier.extend(index.into_iter().filter(|(k, n, _)| k == "kantlijnlabel" && keys.contains(n)).flat_map(|(_, _, hs)| hs));
+        earlier.extend(lines);
+    }
+    let (h, _) = super::rerun::replace(&name, Some(&run), earlier, || {
+        let handles = out.write_handles(&name)?;
+        let h = *handles.first().ok_or(tr("de kantlijn is niet getekend", "the feature line was not drawn"))?;
+        bridge::index_add("kantlijn", &name, &[h], true);
+        bridge::index_add("kantlijnlabel", &api::handle_text(h), &handles[1..], true);
+        Ok(h)
+    })?;
     let (lo, hi) = zs_m(&pts, f);
     let s = cumulative(&pts);
     let len = (s[s.len() - 1] + if line.closed { plan(pts[pts.len() - 1], pts[0]) } else { 0.0 }) / f;
@@ -1386,8 +1400,26 @@ fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], lab
 
 /// Add a grading's triangles to the design surface (or draw them as a
 /// surface of their own); the number of triangles of the result.
+///
+/// The design surface is the gradings in it laid over each other in order.
+/// A grading drawn again takes its own place in that order: the surface is
+/// laid again from each grading's own triangles, which the drawing keeps
+/// ([`GRADINGS`]), with the new triangles in place of the old. A drawing
+/// that does not keep them for every grading in the surface (made before
+/// they were kept) lays the new triangles over the surface, as a new
+/// grading. A grading drawn again apart (`SAMENVOEGEN=nee`) leaves the
+/// surface the same way.
 fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn Fn(String)) -> Result<(usize, usize), String> {
     let tol = 1e-5 * ctx.f;
+    let (old, handles, names) = read_bouwrijp()?;
+    let mut kept = own_triangles();
+    let again = names.iter().any(|n| n == name);
+    let layers: Option<Vec<String>> = (again && names.iter().all(|n| n == name || kept.contains_key(n))).then(|| names.iter().filter(|n| join || *n != name).cloned().collect());
+    if join {
+        kept.insert(name.to_string(), tris.to_vec());
+    } else {
+        kept.remove(name);
+    }
     if !join {
         let all = conform(tris.to_vec(), tol);
         let spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
@@ -1400,15 +1432,80 @@ fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn
         out.put(&spec, mb.finish(&spec.name, None, Some(&d)));
         let hs = out.write_handles(name)?;
         bridge::index_add("tin", "N", &hs, false);
+        if let Some(rest) = layers {
+            let all = lay(&rest, &kept, tol);
+            write_bouwrijp(ctx, &all, &rest, &handles, BOUWRIJP)?;
+        }
+        keep_own_triangles(&kept)?;
         return Ok((all.len(), 1));
     }
-    let (old, handles, mut names) = read_bouwrijp()?;
-    progress(tf!("Ontwerpoppervlak samenvoegen ({} + {} driehoeken)…", "Joining the design surface ({} + {} triangles)…", old.len(), tris.len()));
-    let all = if old.is_empty() { conform(tris.to_vec(), tol) } else { combine(&old, tris, tol) };
-    names.retain(|n| n != name);
-    names.push(name.to_string());
+    let (all, names) = match layers {
+        Some(order) => {
+            progress(tf!("Ontwerpoppervlak opnieuw leggen ({} gradings)…", "Laying the design surface again ({} gradings)…", order.len()));
+            (lay(&order, &kept, tol), order)
+        }
+        None => {
+            progress(tf!("Ontwerpoppervlak samenvoegen ({} + {} driehoeken)…", "Joining the design surface ({} + {} triangles)…", old.len(), tris.len()));
+            let mut names = names;
+            names.retain(|n| n != name);
+            names.push(name.to_string());
+            (if old.is_empty() { conform(tris.to_vec(), tol) } else { combine(&old, tris, tol) }, names)
+        }
+    };
     write_bouwrijp(ctx, &all, &names, &handles, BOUWRIJP)?;
+    keep_own_triangles(&kept)?;
     Ok((all.len(), names.len()))
+}
+
+/// The gradings `order` laid over each other, each from its own triangles.
+fn lay(order: &[String], own: &HashMap<String, Vec<Tri>>, tol: f64) -> Vec<Tri> {
+    let mut all: Vec<Tri> = Vec::new();
+    for n in order {
+        let Some(t) = own.get(n) else { continue };
+        all = if all.is_empty() { conform(t.clone(), tol) } else { combine(&all, t, tol) };
+    }
+    all
+}
+
+/// The drawing's record of each grading's own triangles (NOD XRecord
+/// `OPENINFRA/GRADINGS`), so the design surface can be laid again when one
+/// changes: per grading its name and its triangles, as
+/// `x,y,z,x,y,z,x,y,z,part;…` in drawing units.
+const GRADINGS: &str = "GRADINGS";
+
+fn own_triangles() -> HashMap<String, Vec<Tri>> {
+    let Some(json) = bridge::json_record_read(GRADINGS) else { return HashMap::new() };
+    let Ok(all) = serde_json::from_str::<Vec<(String, String)>>(&json) else { return HashMap::new() };
+    all.into_iter()
+        .filter_map(|(name, text)| {
+            let tris: Option<Vec<Tri>> = text
+                .split(';')
+                .filter(|t| !t.is_empty())
+                .map(|t| {
+                    let v: Vec<&str> = t.split(',').collect();
+                    let n: Vec<f64> = v.get(..9)?.iter().map(|x| x.parse().ok()).collect::<Option<_>>()?;
+                    Some(([[n[0], n[1], n[2]], [n[3], n[4], n[5]], [n[6], n[7], n[8]]], Part::from_code(v.get(9)?)?))
+                })
+                .collect();
+            Some((name, tris?))
+        })
+        .collect()
+}
+
+fn keep_own_triangles(own: &HashMap<String, Vec<Tri>>) -> Result<(), String> {
+    let mut all: Vec<(&String, String)> = own
+        .iter()
+        .map(|(name, tris)| {
+            let text = tris
+                .iter()
+                .map(|(t, p)| format!("{},{}", t.iter().flat_map(|q| q.iter()).map(|x| format!("{x:.6}")).collect::<Vec<_>>().join(","), p.code()))
+                .collect::<Vec<_>>()
+                .join(";");
+            (name, text)
+        })
+        .collect();
+    all.sort();
+    bridge::json_record_write(GRADINGS, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
 }
 
 /// Daylight (or target) lines of a grading in runs of fill (toe) and cut
@@ -1669,9 +1766,11 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
     }
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let handles = out.write_handles(&name)?;
-    bridge::index_add("grading", &name, &handles, true);
-    let (tris, gradings) = add_to_design(&ctx, &name, &g.tris, req.join, progress)?;
+    let ((handles, (tris, gradings)), _) = drawn_again(&name, || {
+        let handles = out.write_handles(&name)?;
+        bridge::index_add("grading", &name, &handles, true);
+        Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))
+    })?;
     let core_area: f64 = g.tris.iter().filter(|t| t.1 == Part::Core).map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     let slope_area: f64 = g.tris.iter().filter(|t| t.1 != Part::Core).map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     api::note("plateau", name.clone());
@@ -1707,6 +1806,24 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
 
 fn m3(v: f64) -> String {
     whole(v)
+}
+
+/// Draw a grading in place of the grading of the same name (`rerun`): its
+/// lines, texts and own surface. Its triangles in the design surface follow
+/// in [`add_to_design`].
+fn drawn_again<R>(name: &str, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>), String> {
+    let run = super::rerun::key("grading", name);
+    let mut earlier = super::rerun::drawn(&run);
+    if earlier.is_empty() {
+        // Drawn before its runs were kept: the grading's index entry, and
+        // its own surface (`SAMENVOEGEN=nee`).
+        earlier = bridge::index_read().into_iter().filter(|(k, n, _)| k == "grading" && n == name).flat_map(|(_, _, h)| h).collect();
+        let tins: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, n, _)| k == "tin" && n == "N").flat_map(|(_, _, h)| h).collect();
+        for chunk in tins.chunks(4) {
+            earlier.extend(bridge::entities(chunk)?.into_iter().flatten().filter(|e| super::data_value(e, "grading").as_deref() == Some(name) && super::data_value(e, "terrein").as_deref() == Some(name)).map(|e| e.common().handle));
+        }
+    }
+    super::rerun::replace(name, Some(&run), earlier, draw)
 }
 
 /// A number with at most two decimals, trailing zeros dropped.
@@ -1783,9 +1900,11 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
     let length = draw_grading(&ctx, &g, from_feature.is_none().then_some((&edge[..], line.closed)), &data, &mut out)?;
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let handles = out.write_handles(&name)?;
-    bridge::index_add("grading", &name, &handles, true);
-    let (tris, gradings) = add_to_design(&ctx, &name, &g.tris, req.join, progress)?;
+    let ((handles, (tris, gradings)), _) = drawn_again(&name, || {
+        let handles = out.write_handles(&name)?;
+        bridge::index_add("grading", &name, &handles, true);
+        Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))
+    })?;
     let slope_area: f64 = g.tris.iter().map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     let missing = g.rays.iter().filter(|r| matches!(r.end, End::Reach | End::NoGround)).count();
     api::note("talud", name.clone());

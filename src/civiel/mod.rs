@@ -15,6 +15,7 @@ pub mod landxml;
 pub mod levering;
 pub mod model3d;
 pub mod ondergrond;
+pub mod rerun;
 pub mod riool;
 pub mod terrein;
 // Plan production: sheets and labels.
