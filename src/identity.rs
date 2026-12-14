@@ -562,18 +562,40 @@ impl Retiring {
     }
 }
 
-/// The drawing's UUID, made once and kept in the drawing itself
-/// (`OPENINFRA/DRAWING`): never derived from its path or name, never nil.
-pub fn drawing_id() -> Result<Uuid, String> {
-    let read = || crate::bridge::json_record_read(DRAWING_RECORD).and_then(|s| Uuid::parse_str(s.trim()).ok()).filter(|id| !id.is_nil());
-    if let Some(id) = read() {
-        return Ok(id);
+/// The drawing's UUID (`OPENINFRA/DRAWING`): made once and kept in the
+/// drawing itself, never derived from its path or name, never nil.
+pub struct DrawingId {
+    pub id: Uuid,
+    /// Whether the drawing keeps it already.
+    kept: bool,
+}
+
+impl DrawingId {
+    /// The UUID the drawing keeps, or a new one that it does not keep yet
+    /// ([`DrawingId::keep`]). Reading changes nothing.
+    pub fn read() -> DrawingId {
+        match crate::bridge::json_record_read(DRAWING_RECORD).and_then(|s| Uuid::parse_str(s.trim()).ok()).filter(|id| !id.is_nil()) {
+            Some(id) => DrawingId { id, kept: true },
+            None => DrawingId { id: Uuid::new_v4(), kept: false },
+        }
     }
-    let id = Uuid::new_v4();
-    crate::bridge::json_record_write(DRAWING_RECORD, &id.to_string())?;
-    match read() {
-        Some(stored) if stored == id => Ok(id),
-        _ => Err(crate::lang::tr("OCS kon de identiteit van de tekening niet opslaan", "OCS could not store the drawing's identity").into()),
+
+    /// Store a new UUID in the drawing. Returns whether this call stored it,
+    /// for [`DrawingId::forget`].
+    pub fn keep(&self) -> Result<bool, String> {
+        if self.kept {
+            return Ok(false);
+        }
+        crate::bridge::json_record_write(DRAWING_RECORD, &self.id.to_string())?;
+        match crate::bridge::json_record_read(DRAWING_RECORD).and_then(|s| Uuid::parse_str(s.trim()).ok()) {
+            Some(stored) if stored == self.id => Ok(true),
+            _ => Err(crate::lang::tr("OCS kon de identiteit van de tekening niet opslaan", "OCS could not store the drawing's identity").into()),
+        }
+    }
+
+    /// Take back a UUID that [`DrawingId::keep`] stored.
+    pub fn forget(&self) {
+        let _ = crate::bridge::json_record_delete(DRAWING_RECORD);
     }
 }
 

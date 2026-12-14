@@ -3,7 +3,10 @@
 //!
 //! How is the command's choice, carried in its target (`bridge::Writes`).
 //! Typed commands, scripts and the AI tools outside managed mode write where
-//! the file is asked for, as before, and replace a file of that name.
+//! the file is asked for and replace a file of that name: the new file is
+//! written under a temporary name beside it and moved over it once complete
+//! ([`Output::finish`]), so a write that fails leaves the old file as it was
+//! and nothing beside it.
 //!
 //! A job of the AI tools in managed mode (`OPENAEC_BEHEERD=1`) writes only in
 //! the work folder (`OPENAEC_MAP`), and never replaces or writes into a file
@@ -63,74 +66,167 @@ pub fn no_links(root: &Path) -> Result<(), String> {
     anchored::no_links(root)
 }
 
-/// A file being written; [`Output::finish`] publishes it. Dropped unfinished,
-/// a managed write leaves nothing behind.
+/// A file being written; [`Output::finish`] puts it in place. Dropped
+/// unfinished, it leaves nothing behind (but see [`create_new`]).
 pub struct Output {
     file: BufWriter<File>,
     path: PathBuf,
-    publish: Option<anchored::Publish>,
+    place: Place,
+}
+
+/// Where the file goes once it is complete.
+enum Place {
+    /// It is there already: [`create_new`] outside managed mode.
+    Here,
+    /// Over the file asked for, from a temporary file beside it.
+    Over(Staged),
+    /// Published in the work folder (managed mode).
+    Fresh(anchored::Publish),
+}
+
+/// A temporary file beside `to`, removed unless it was moved over `to`.
+struct Staged {
+    tmp: PathBuf,
+    to: PathBuf,
+    done: bool,
+}
+
+impl Staged {
+    /// A new temporary file in the folder of `to`. A link at `to` is
+    /// followed, as writing to it would; an existing file passes on its
+    /// permissions.
+    fn create(to: &Path) -> std::io::Result<(File, Staged)> {
+        let to = match std::fs::symlink_metadata(to) {
+            Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(to).unwrap_or_else(|_| to.to_path_buf()),
+            _ => to.to_path_buf(),
+        };
+        let existing = std::fs::metadata(&to).ok();
+        if existing.as_ref().is_some_and(|m| m.is_dir()) {
+            return Err(std::io::Error::new(std::io::ErrorKind::IsADirectory, "is a folder"));
+        }
+        let name = to.file_name().ok_or(std::io::ErrorKind::InvalidInput)?.to_string_lossy().into_owned();
+        let dir = to.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let mut n = 0u32;
+        loop {
+            let tmp = dir.join(format!(".{name}.{}-{n}.tmp", std::process::id()));
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+                Ok(file) => {
+                    let staged = Staged { tmp, to, done: false };
+                    if let Some(m) = existing.filter(|m| m.is_file()) {
+                        file.set_permissions(m.permissions())?;
+                    }
+                    return Ok((file, staged));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn done(mut self) -> std::io::Result<()> {
+        std::fs::rename(&self.tmp, &self.to)?;
+        self.done = true;
+        Ok(())
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = std::fs::remove_file(&self.tmp);
+        }
+    }
 }
 
 /// Open `path` for writing (see the module). Fresh files get missing
 /// folders made.
 pub fn create(path: &Path) -> Result<Output, String> {
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
-    let (file, publish) = match fresh()? {
-        None => (File::create(path).map_err(err)?, None),
+    let (file, place) = match fresh()? {
+        None => {
+            let (file, staged) = Staged::create(path).map_err(err)?;
+            (file, Place::Over(staged))
+        }
         Some(root) => {
             let (file, publish) = anchored::create(&root, &inside(&root, path)?, false).map_err(err)?;
-            (file, Some(publish))
+            (file, Place::Fresh(publish))
         }
     };
-    Ok(Output::new(file, path, publish))
+    Ok(Output::new(file, path, place))
 }
 
 /// A new file under exactly this name, for a writer that picks a free name
 /// itself: an existing entry gives `AlreadyExists`, also when it appears
 /// before the file is published.
 pub fn create_new(path: &Path) -> std::io::Result<Output> {
-    let (file, publish) = match fresh().map_err(std::io::Error::other)? {
-        None => (std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, None),
+    let (file, place) = match fresh().map_err(std::io::Error::other)? {
+        None => (std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, Place::Here),
         Some(root) => {
             let (file, publish) = anchored::create(&root, &inside(&root, path).map_err(std::io::Error::other)?, true)?;
-            (file, Some(publish))
+            (file, Place::Fresh(publish))
         }
     };
-    Ok(Output::new(file, path, publish))
+    Ok(Output::new(file, path, place))
 }
 
 impl Output {
-    fn new(file: File, path: &Path, publish: Option<anchored::Publish>) -> Output {
-        Output { file: BufWriter::with_capacity(1 << 20, file), path: path.to_path_buf(), publish }
+    fn new(file: File, path: &Path, place: Place) -> Output {
+        Output { file: BufWriter::with_capacity(1 << 20, file), path: path.to_path_buf(), place }
     }
 
     /// Write out what is buffered, put the file in place, and give the path
     /// it got.
-    pub fn finish(mut self) -> Result<PathBuf, String> {
+    pub fn finish(self) -> Result<PathBuf, String> {
+        self.complete()?.publish()
+    }
+
+    /// Write out what is buffered: the file is complete but not yet in
+    /// place. [`Complete::publish`] puts it there; dropped, it leaves
+    /// nothing behind.
+    pub fn complete(mut self) -> Result<Complete, String> {
         let err = |e: std::io::Error| format!("{}: {e}", self.path.display());
         self.file.flush().map_err(err)?;
         self.file.get_ref().sync_all().map_err(err)?;
-        match self.publish.take() {
-            None => Ok(self.path.clone()),
-            Some(p) => {
+        Ok(Complete { path: self.path, place: self.place })
+    }
+
+    /// Give the file up: nothing is published. Only a file made with
+    /// [`create_new`] outside managed mode already has its name; it is
+    /// emptied through its own handle and stays (`true`), never removed by
+    /// name.
+    pub fn abandon(self) -> bool {
+        let (file, _) = self.file.into_parts();
+        match self.place {
+            Place::Here => {
+                let _ = file.set_len(0);
+                true
+            }
+            Place::Over(_) | Place::Fresh(_) => false,
+        }
+    }
+}
+
+/// A complete file, not yet in place ([`Output::complete`]).
+pub struct Complete {
+    path: PathBuf,
+    place: Place,
+}
+
+impl Complete {
+    /// Put the file in place and give the path it got.
+    pub fn publish(self) -> Result<PathBuf, String> {
+        let err = |e: std::io::Error| format!("{}: {e}", self.path.display());
+        match self.place {
+            Place::Here => Ok(self.path),
+            Place::Over(staged) => {
+                staged.done().map_err(err)?;
+                Ok(self.path)
+            }
+            Place::Fresh(p) => {
                 // OPENAEC_MAP and its folder are still the session's.
                 crate::agent::Mode::from_env()?;
                 let name = p.done().map_err(err)?;
                 Ok(self.path.with_file_name(name))
-            }
-        }
-    }
-
-    /// Give the file up: nothing is published. Written where asked, the file
-    /// already has its name; it is emptied through its own handle and stays
-    /// (`true`), never removed by name.
-    pub fn abandon(self) -> bool {
-        let (file, _) = self.file.into_parts();
-        match self.publish {
-            Some(_) => false,
-            None => {
-                let _ = file.set_len(0);
-                true
             }
         }
     }

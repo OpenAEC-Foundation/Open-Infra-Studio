@@ -19,7 +19,10 @@ from pathlib import Path
 
 
 @contextmanager
-def drawing(root, path=None):
+def drawing(root, path=None, disk=None):
+    """Open CAD Studio on `path` (or a new drawing). `disk`: a folder and a
+    size in KiB; Open CAD Studio sees a disk of that size there (a tmpfs in
+    its own mount namespace), which `command.inside(path)` reaches."""
     scratch = root / "temp"
     scratch.mkdir(exist_ok=True)
     env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root), APPDATA=str(root),
@@ -27,7 +30,11 @@ def drawing(root, path=None):
                XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
                OCS_PLUGINS_DIR=str(root / "empty"),
                OCS_BUNDLED_PLUGINS_DIR=str(Path(os.environ["OCS_BUNDLED_PLUGINS_DIR"]).resolve()))
-    with subprocess.Popen([os.environ["OCS_BIN"], "--serve"], stdin=subprocess.PIPE,
+    program = [os.environ["OCS_BIN"], "--serve"]
+    if disk:
+        program = ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c",
+                   'mount -t tmpfs -o size="$1"k tmpfs "$0" && shift && exec "$@"', str(disk[0]), str(disk[1])] + program
+    with subprocess.Popen(program, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env) as process:
         def send(op, allow_error=False, **args):
             print(json.dumps({"op": op, **args}), file=process.stdin, flush=True)
@@ -54,6 +61,7 @@ def drawing(root, path=None):
             data = reply.get("data") or {}
             return data.get(part) if part else data
 
+        command.inside = lambda p: Path(f"/proc/{process.pid}/root") / Path(p).resolve().relative_to("/")
         try:
             banner = json.loads(process.stdout.readline())
             assert banner["ready"], banner
@@ -505,6 +513,46 @@ def drawing_from_before_ids(root):
     assert line_record == [], line_record
 
 
+def failed_export_changes_nothing(root):
+    # A drawing saved before it had an identity. An export that fails after
+    # it opened its file (a full disk) leaves the drawing as it was, keeps
+    # an IFC already at the destination, and leaves nothing beside it.
+    old = root / "oud.dwg"
+    shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg", old)
+    with drawing(root, old) as (send, command):
+        whole, _ = export_ifc(command, root / "whole.ifc", "whole")
+        send("select", handles=[send("query")["entities"][0]["handle"]])
+        command(f"GIS_IFC BESTAND={root / 'part.ifc'} SELECTIE", "part", part=None)
+    existing = (root / "part.ifc").read_text(encoding="utf-8")
+    # A disk that holds the earlier export, not the new one.
+    size = (len(existing.encode()) + len(whole.encode())) // 2 // 1024
+    assert len(existing.encode()) < size * 1024 - 4096 and len(whole.encode()) > size * 1024, (len(existing), len(whole), size)
+    out = root / "uit" / "model.ifc"
+    out.parent.mkdir()
+    for name, target, disk in [("unwritable", "/dev/full", None), ("full_disk", out, (out.parent, size))]:
+        with drawing(root, old, disk) as (send, command):
+            if disk:
+                command.inside(out).write_text(existing, encoding="utf-8")
+            # Open Infra's first command on this drawing takes an undo step
+            # of its own; the line comes after it.
+            command("GIS_INFRA_CATALOG QUERY=persleiding", "first_" + name, part=None)
+            before = sorted(e["handle"] for e in send("query")["entities"])
+            send("run", cmd="LINE 200,200 210,220 ")
+            line, = new_handles(send, before)
+            command(f"GIS_IFC BESTAND={target}", name, success=False, part=None)
+            stamped = [h for h in before if fields(send, h, "OPENINFRA_ID")]
+            if disk:
+                kept = command.inside(out).read_text(encoding="utf-8") == existing
+                beside = sorted(p.name for p in command.inside(out.parent).iterdir())
+            # Undo takes back the line, not a step of the export.
+            assert send("run", cmd="U")["status"] == "completed"
+            after = sorted(e["handle"] for e in send("query")["entities"])
+        assert not stamped, (name, stamped)
+        assert after == before, (name, line, after)
+    assert kept, "the IFC at the destination changed"
+    assert beside == ["model.ifc"], beside
+
+
 def locked_drawing_from_before_ids(root):
     # A sewer saved before objects had an identity, on locked layers. The
     # first export stores every identity it issues, in one undo step, with
@@ -547,29 +595,44 @@ def road_ids(ifc):
     return dict((m[2], m[1]) for m in re.finditer(r"IFCROAD\('([0-9A-Za-z_$]{22})',\$,'([^']*)'", ifc))
 
 
+def generated_courses(ifc, road):
+    """The GlobalIds of the courses Open Infra makes from a road's surfaces."""
+    return sorted(re.findall(r"IFCCOURSE\('([0-9A-Za-z_$]{22})',\$,'[^']*','" + re.escape(road) + "'", ifc))
+
+
 def selected_road_keeps_its_id(root):
-    # A road spans the corridor's design surface, its bodies and its 3D
-    # axis line. Exported whole or only in part, it has one GlobalId.
+    # A road spans the corridor's design surface, its subgrade and other
+    # surfaces, its bodies and its 3D axis line. Exported whole or only in
+    # part, it has one GlobalId, and each course made from a surface keeps
+    # the GlobalId the whole drawing gives it.
     with drawing(root) as (send, command):
         on_local_ground(root, command)
         axis = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "axis", part=None)["as"]
         command(f"CIV_LONG_PROFILE AS={axis}", "length", part=None)
         command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.5;50:10.5", "design", part=None)
         command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "corridor", part=None)
-        whole = road_ids(export_ifc(command, root / "whole.ifc", "whole")[0])
-        parts = {}
+        whole_ifc = export_ifc(command, root / "whole.ifc", "whole")[0]
+        whole, courses = road_ids(whole_ifc), generated_courses(whole_ifc, "Corridor Weg")
+        parts, surfaces = {}, {}
         for e in send("query")["entities"]:
-            if "corridor=Corridor Weg" in fields(send, e["handle"], "OPENINFRA"):
+            data = fields(send, e["handle"], "OPENINFRA")
+            if "corridor=Corridor Weg" in data:
                 parts.setdefault(e["type"], []).append(e["handle"])
-        selected = {}
-        for kind, handles in sorted(parts.items()):
-            for handle in (handles[0], handles[-1]):
-                send("select", handles=[handle])
-                path = root / f"{handle}.ifc"
-                command(f"GIS_IFC BESTAND={path} SELECTIE", "selection_" + handle, part=None)
-                selected[f"{kind} {handle}"] = road_ids(path.read_text(encoding="utf-8"))
+                if any(v.startswith(("sjabloon=", "oppervlak=")) for v in data):
+                    surfaces.setdefault(e["layer"], e["handle"])
+
+        def selection(handle):
+            send("select", handles=[handle])
+            path = root / f"{handle}.ifc"
+            command(f"GIS_IFC BESTAND={path} SELECTIE", "selection_" + handle, part=None)
+            return path.read_text(encoding="utf-8")
+
+        selected = {f"{kind} {h}": road_ids(selection(h)) for kind, handles in sorted(parts.items()) for h in (handles[0], handles[-1])}
+        alone = [g for h in surfaces.values() for g in generated_courses(selection(h), "Corridor Weg")]
     assert list(whole) == ["Corridor Weg"], whole
     assert all(ids == whole for ids in selected.values()), (whole, selected)
+    assert len(surfaces) >= 2 and alone, surfaces
+    assert len(set(alone)) == len(alone) and set(alone) <= set(courses), (courses, alone)
 
 
 SEWER = "CIV_SEWER PUNTEN=5,5;20,5;35,5 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=net"
@@ -762,7 +825,7 @@ def design_surface_keeps_its_ids(root):
 
 
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
-            locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
+            failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
             design_surface_keeps_its_ids)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 

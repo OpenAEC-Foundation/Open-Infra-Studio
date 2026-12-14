@@ -1035,6 +1035,16 @@ pub fn json_record_write(name: &str, json: &str) -> Result<(), String> {
     }
 }
 
+/// Removes a JSON document from the drawing (see [`json_record_read`]).
+pub fn json_record_delete(name: &str) -> Result<(), String> {
+    let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
+    match request(PluginRequest::DeleteXRecord { dictionary_path: path, name: name.into() })? {
+        PluginResponse::XRecordDeleteResult(Ok(_)) => Ok(()),
+        PluginResponse::XRecordDeleteResult(Err(e)) => Err(e),
+        other => Err(format!("DeleteXRecord: {other:?}")),
+    }
+}
+
 pub fn index_read() -> Vec<(String, String, Vec<Handle>)> {
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
     let Ok(PluginResponse::XRecordEntries(Ok(entries))) = request(PluginRequest::ReadXRecord { dictionary_path: path, name: INDEX_RECORD.into() }) else {
@@ -1772,12 +1782,7 @@ impl ImportRecord {
     }
 
     fn delete(&self) -> Result<(), String> {
-        let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-        match request(PluginRequest::DeleteXRecord { dictionary_path: path, name: format!("{IMPORT_RECORD}{}", self.id) })? {
-            PluginResponse::XRecordDeleteResult(Ok(_)) => Ok(()),
-            PluginResponse::XRecordDeleteResult(Err(e)) => Err(e),
-            other => Err(format!("DeleteXRecord: {other:?}")),
-        }
+        json_record_delete(&format!("{IMPORT_RECORD}{}", self.id))
     }
 
     /// The imports recorded in the target drawing, oldest first.
