@@ -649,9 +649,7 @@ pub fn place(p: Placement) -> Result<serde_json::Value, String> {
         PluginResponse::Handles(h) if h.len() == expected => h,
         _ => return Err("host heeft niet alle objectonderdelen bevestigd; controleer Undo".into()),
     };
-    if let Some((i, record)) = stamped {
-        crate::identity::register(handles[i], record);
-    }
+    stamped.written(&handles);
     let _ = request(PluginRequest::SetDirty);
     let _ = request(PluginRequest::BumpGeometry);
     result(item, p, &handles)

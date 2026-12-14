@@ -141,6 +141,18 @@ A CAD copy duplicates `OPENINFRA_ID`. The entity with the lowest handle keeps th
 
 An IFC export stores the identity of every exported object that still depends on a handle: copies, and objects from older drawings. Erasing the original of a copy then no longer changes what was issued. The export reports how many objects got a persistent identity and asks to save the drawing: closing it without saving loses them, and the next export can give those objects other GlobalIds. Plain CAD entities that Open Infra did not draw are never changed. Their id stays derived from the drawing's UUID and their handle, which a rename does not change.
 
+A command that recomputes an object removes its entities and draws new ones: `CIV_SEWER_UPDATE`, a sewer length profile drawn again, code linework applied again, the design surface when a grading joins it. The object keeps its identity. Within one command, an object it removes and an object it draws are one object when their object data say so. The whole record may be the same. Otherwise the name must be the same: the record's first field (what it is and its name, such as `riool=…` or `terrein=…`), its role (`rol`, `deel`, `onderdeel`, `oppervlak`) and its own name there (`put`, `van` and `naar`, `lijnnummer`, `puntnummer`, `naam`). A name counts only when exactly one removed object and one drawn object carry it. This holds for an identity stamped when the object was drawn and for one an IFC export issued.
+
+For a sewer this means:
+
+- A moved manhole, an enlarged pipe and every pipe and manhole around them keep their GlobalIds.
+- A manhole inserted with `INVOEGEN=` is new. Both halves of the pipe it splits are new as well: no pipe runs between the old two manholes any more, so the old pipe is gone.
+- A manhole erased in the drawing is gone. The pipe that joins its two pipes is new.
+- A manhole renumbered in its object data before the update keeps its identity, because its entity already carries the new number when the update reads it. A pipe keeps its identity when its `van` and `naar` are renumbered with it.
+- Undo brings back the old entities with their identity. Redo brings back the new ones with the same identity.
+
+An object that carries a name shared by other objects, and whose record changed, gets a new identity: several lines of one survey code without a line number, for example.
+
 ## Corridors in the IFC 4.3 export
 
 Main's IFC 4.3 export (`src/ifc/`) maps every object to its IFC class by its NLCS layer and object data. A corridor became an `IfcRoad` holding its design surface as terrain. Now the design surface is split into what it is:

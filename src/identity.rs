@@ -198,7 +198,11 @@ fn handle_text(h: Handle) -> String {
 
 /// `oi.id` and `oi.part` of an entity's identity record.
 fn stored(e: &EntityType) -> Option<(Uuid, u32)> {
-    let r = e.common().extended_data.get_record(APP)?;
+    stored_in(e.common().extended_data.get_record(APP)?)
+}
+
+/// `oi.id` and `oi.part` of an identity record.
+fn stored_in(r: &ExtendedDataRecord) -> Option<(Uuid, u32)> {
     let mut id = None;
     let mut part = 0;
     for v in &r.values {
@@ -251,22 +255,25 @@ pub fn drawing_of(doc: &CadDocument) -> Option<Uuid> {
 }
 
 /// Give the objects among `entities`, about to be drawn, their identity:
-/// one new UUID per object, a part number per entity. Entities with the
-/// same object data in one write are one object (a terrain's tiles and
-/// outline, a symbol and its label); a library instance is one object; a
-/// terrain keeps its delivery UUID. Entities without object data and
-/// entities that already carry an identity are left as they are. Returns
-/// the first stamped entity's position and record, to register the
-/// application with once the entities are in the drawing ([`register`]).
-pub fn stamp_new(entities: &mut [EntityType]) -> Option<(usize, ExtendedDataRecord)> {
-    let mut objects: HashMap<String, (Uuid, u32)> = HashMap::new();
-    let mut first = None;
-    for (i, e) in entities.iter_mut().enumerate() {
-        let c = e.common_mut();
-        if c.extended_data.get_record(APP).is_some() {
+/// one UUID per object, a part number per entity. Entities with the same
+/// object data in one write are one object (a terrain's tiles and outline,
+/// a symbol and its label); a library instance is one object; a terrain
+/// keeps its delivery UUID. An object that continues one this command
+/// removed takes that object's UUID ([`Lineage`]); any other gets a new
+/// one. Entities without object data and entities that already carry an
+/// identity are left as they are. Call [`Stamped::written`] with the new
+/// handles once the entities are in the drawing.
+pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
+    // Per object, in the order first drawn: its key, entities and description.
+    let mut keys: HashMap<String, usize> = HashMap::new();
+    let mut objects: Vec<(Option<Uuid>, Described, Vec<usize>)> = Vec::new();
+    let mut carried = Vec::new();
+    for (i, e) in entities.iter().enumerate() {
+        if e.common().extended_data.get_record(APP).is_some() {
+            carried.extend(stored(e).map(|s| s.0));
             continue;
         }
-        let Some(data) = c.extended_data.get_record(crate::bridge::XDATA_APP) else { continue };
+        let Some(data) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) else { continue };
         let field = |key: &str| {
             data.values.iter().rev().find_map(|v| match v {
                 XDataValue::String(s) => s.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v.trim().to_string()),
@@ -274,27 +281,87 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Option<(usize, ExtendedDataReco
             })
         };
         let terrain = field(TERRAIN_ID).and_then(|v| Uuid::parse_str(&v).ok());
+        let what = Described::of(data);
         let key = match (terrain, field("infra_instance")) {
             (Some(t), _) => format!("terrain:{t}"),
             (None, Some(instance)) => format!("infra:{instance}"),
-            (None, None) => data
-                .values
-                .iter()
-                .map(|v| match v {
-                    XDataValue::String(s) => s.clone(),
-                    other => format!("{other:?}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\u{1f}"),
+            (None, None) => what.record.clone(),
         };
-        let (object, next) = objects.entry(key).or_insert_with(|| (terrain.unwrap_or_else(Uuid::new_v4), 0));
-        let identity = Identity { object: *object, part: *next, state: State::Stored };
-        *next += 1;
-        let record = identity.record();
-        c.extended_data.add_record(record.clone());
-        first.get_or_insert((i, record));
+        let at = *keys.entry(key).or_insert_with(|| {
+            objects.push((terrain, what, Vec::new()));
+            objects.len() - 1
+        });
+        objects[at].2.push(i);
     }
-    first
+    // Which objects continue one this command removed.
+    let continued = LINEAGE.with(|l| {
+        let mut l = l.borrow_mut();
+        let Some(l) = l.as_mut() else { return HashMap::new() };
+        l.taken.extend(carried.iter().copied().chain(objects.iter().filter_map(|o| o.0)));
+        l.retired.retain(|(id, _)| !l.taken.contains(id));
+        let open: Vec<usize> = (0..objects.len()).filter(|&o| objects[o].0.is_none()).collect();
+        let new: Vec<&Described> = open.iter().map(|&o| &objects[o].1).collect();
+        let old: Vec<&Described> = l.retired.iter().map(|r| &r.1).collect();
+        let pairs = pair(&old, &new);
+        let ids: Vec<(usize, Uuid)> = pairs.iter().map(|&(n, o)| (open[n], l.retired[o].0)).collect();
+        l.taken.extend(ids.iter().map(|x| x.1));
+        let mut gone: Vec<usize> = pairs.iter().map(|p| p.1).collect();
+        gone.sort_unstable();
+        for o in gone.into_iter().rev() {
+            l.retired.remove(o);
+        }
+        ids.into_iter().collect()
+    });
+    let mut stamped = Stamped { first: None, fresh: Vec::new() };
+    for (o, (terrain, what, members)) in objects.into_iter().enumerate() {
+        let object = terrain.or_else(|| continued.get(&o).copied()).unwrap_or_else(Uuid::new_v4);
+        let mut parts = Vec::with_capacity(members.len());
+        for (part, &i) in members.iter().enumerate() {
+            let identity = Identity { object, part: part as u32, state: State::Stored };
+            let record = identity.record();
+            entities[i].common_mut().extended_data.add_record(record.clone());
+            parts.push((i, part as u32));
+            if stamped.first.as_ref().is_none_or(|(at, _)| i < *at) {
+                stamped.first = Some((i, record));
+            }
+        }
+        if terrain.is_none() && !continued.contains_key(&o) {
+            stamped.fresh.push((what, parts));
+        }
+    }
+    stamped
+}
+
+/// The identities [`stamp_new`] gave, until the entities are drawn.
+pub struct Stamped {
+    /// The first stamped entity's position and record, to register the
+    /// application with.
+    first: Option<(usize, ExtendedDataRecord)>,
+    /// The objects that got a new UUID, with each entity's position and part.
+    fresh: Vec<(Described, Vec<(usize, u32)>)>,
+}
+
+impl Stamped {
+    /// The entities are in the drawing as `handles` (in the order stamped):
+    /// register the application, and remember the new objects so that a
+    /// removal later in this command can still hand them its identity.
+    pub fn written(self, handles: &[Handle]) {
+        if let Some((i, record)) = self.first {
+            if let Some(&h) = handles.get(i) {
+                register(h, record);
+            }
+        }
+        LINEAGE.with(|l| {
+            if let Some(l) = l.borrow_mut().as_mut() {
+                for (what, parts) in self.fresh {
+                    let parts: Vec<(Handle, u32)> = parts.into_iter().filter_map(|(i, part)| handles.get(i).map(|h| (*h, part))).collect();
+                    if !parts.is_empty() {
+                        l.fresh.push(Fresh { what, parts });
+                    }
+                }
+            }
+        });
+    }
 }
 
 /// The host registers an XDATA application only through a record write:
@@ -302,6 +369,196 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Option<(usize, ExtendedDataReco
 pub fn register(handle: Handle, record: ExtendedDataRecord) {
     if !handle.is_null() {
         crate::bridge::register_object_data(handle, record);
+    }
+}
+
+// ── An object redrawn keeps its identity ────────────────────────────────────
+//
+// A command that recomputes an object (CIV_SEWER_UPDATE, a profile, code
+// linework, the design surface of the gradings) removes its entities and
+// draws new ones. Within one command an object it removed and an object it
+// drew are one object when their object data say so: the same record, else
+// the same name ([`Described::name`]) where exactly one removed and one drawn
+// object carry it. The drawn object then takes the removed one's UUID,
+// whichever came first: an object drawn after the removal gets it when it is
+// stamped, one drawn before when the removal is done (its record is
+// rewritten). Only what was removed hands its identity on, so a removal that
+// fails leaves no two objects with one id. What is left over is new or gone.
+
+/// The fields of an object data record that say which object it is, after
+/// its first field (the kind and name of what Open Infra drew: `riool=…`,
+/// `grading=…`, `terrein=…`, `code=…`): its role in that whole (`rol`,
+/// `deel`, `onderdeel`, `oppervlak`) and its own name there (a manhole's
+/// `put`, a pipe's `van` and `naar`, a code line's `lijnnummer`, a symbol's
+/// `puntnummer`, a `naam`). The other fields are what it measures.
+const NAMING: &[&str] = &["rol", "deel", "onderdeel", "oppervlak", "put", "van", "naar", "lijnnummer", "puntnummer", "naam"];
+
+/// An object as its object data describe it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Described {
+    /// All values, as one key.
+    record: String,
+    /// The first field and the [`NAMING`] fields.
+    name: String,
+}
+
+impl Described {
+    fn of(data: &ExtendedDataRecord) -> Described {
+        let values: Vec<String> = data
+            .values
+            .iter()
+            .map(|v| match v {
+                XDataValue::String(s) => s.clone(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        let name = values
+            .iter()
+            .enumerate()
+            .filter(|(i, v)| *i == 0 || v.split_once('=').is_some_and(|(k, _)| NAMING.contains(&k)))
+            .map(|(_, v)| v.as_str())
+            .collect::<Vec<_>>()
+            .join("\u{1f}");
+        Described { record: values.join("\u{1f}"), name }
+    }
+}
+
+/// Which of `new` continue which of `old`, as (new, old) positions: the
+/// same record first, then the same name when exactly one object on each
+/// side still carries it.
+fn pair(old: &[&Described], new: &[&Described]) -> Vec<(usize, usize)> {
+    let mut old_free = vec![true; old.len()];
+    let mut new_free = vec![true; new.len()];
+    let mut out = Vec::new();
+    for n in 0..new.len() {
+        if let Some(o) = (0..old.len()).find(|&o| old_free[o] && old[o].record == new[n].record) {
+            old_free[o] = false;
+            new_free[n] = false;
+            out.push((n, o));
+        }
+    }
+    for n in 0..new.len() {
+        if !new_free[n] {
+            continue;
+        }
+        let name = &new[n].name;
+        let olds: Vec<usize> = (0..old.len()).filter(|&o| old_free[o] && old[o].name == *name).collect();
+        let news = (0..new.len()).filter(|&m| new_free[m] && new[m].name == *name).count();
+        if let ([o], 1) = (olds.as_slice(), news) {
+            old_free[*o] = false;
+            new_free[n] = false;
+            out.push((n, *o));
+        }
+    }
+    out
+}
+
+/// What one command removed and drew, for [`stamp_new`] and [`Retiring`].
+#[derive(Default)]
+struct Lineage {
+    /// Removed objects whose identity nothing drawn has taken yet.
+    retired: Vec<(Uuid, Described)>,
+    /// Objects drawn with a new UUID that no removal has continued yet.
+    fresh: Vec<Fresh>,
+    /// Identities in the drawing from this command: never handed on again.
+    taken: std::collections::HashSet<Uuid>,
+}
+
+struct Fresh {
+    what: Described,
+    parts: Vec<(Handle, u32)>,
+}
+
+thread_local! {
+    static LINEAGE: std::cell::RefCell<Option<Lineage>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run one command: what it removes can hand its identity to what it draws.
+/// Outside a command every object drawn is new.
+pub fn in_command<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Option<Lineage>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let outer = self.0.take().flatten();
+            LINEAGE.with(|l| *l.borrow_mut() = outer);
+        }
+    }
+    let outer = LINEAGE.with(|l| l.replace(Some(Lineage::default())));
+    let _restore = Restore(Some(outer));
+    f()
+}
+
+/// The identities of entities about to be removed: read before the
+/// removal, handed on by [`Retiring::done`] for what was removed.
+pub struct Retiring(Vec<(Handle, Uuid, u32, Described)>);
+
+impl Retiring {
+    /// Read the stored identity and object data of `handles`. Outside a
+    /// command nothing is read.
+    pub fn read(handles: &[Handle]) -> Retiring {
+        use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
+        if LINEAGE.with(|l| l.borrow().is_none()) {
+            return Retiring(Vec::new());
+        }
+        let read = |handle: Handle, app: &str| match crate::bridge::request(PluginRequest::ReadRecord { handle, app_name: app.into() }) {
+            Ok(PluginResponse::Record(r)) => r,
+            _ => None,
+        };
+        let mut out = Vec::new();
+        for &h in handles {
+            let Some(identity) = read(h, APP) else { continue };
+            let Some((id, part)) = stored_in(&identity) else { continue };
+            let Some(data) = read(h, crate::bridge::XDATA_APP) else { continue };
+            out.push((h, id, part, Described::of(&data)));
+        }
+        Retiring(out)
+    }
+
+    /// `removed` are gone: their objects hand their identity to an object
+    /// this command drew before, or keep it for one it draws next.
+    pub fn done(self, removed: impl IntoIterator<Item = Handle>) {
+        let removed: std::collections::HashSet<Handle> = removed.into_iter().collect();
+        let mut rewrites = Vec::new();
+        LINEAGE.with(|l| {
+            let mut l = l.borrow_mut();
+            let Some(l) = l.as_mut() else { return };
+            // One description per object: that of its lowest part.
+            let mut objects: BTreeMap<Uuid, (u32, Described)> = BTreeMap::new();
+            for (h, id, part, what) in self.0 {
+                if removed.contains(&h) && !l.taken.contains(&id) && !l.retired.iter().any(|r| r.0 == id) {
+                    match objects.get(&id) {
+                        Some((p, _)) if *p <= part => {}
+                        _ => {
+                            objects.insert(id, (part, what));
+                        }
+                    }
+                }
+            }
+            l.retired.extend(objects.into_iter().map(|(id, (_, what))| (id, what)));
+            let old: Vec<&Described> = l.retired.iter().map(|r| &r.1).collect();
+            let new: Vec<&Described> = l.fresh.iter().map(|f| &f.what).collect();
+            let pairs = pair(&old, &new);
+            let mut handed: Vec<(usize, usize)> = pairs.clone();
+            for &(n, o) in &pairs {
+                let id = l.retired[o].0;
+                l.taken.insert(id);
+                for &(h, part) in &l.fresh[n].parts {
+                    rewrites.push((h, Identity { object: id, part, state: State::Stored }.record()));
+                }
+            }
+            handed.sort_unstable_by_key(|p| std::cmp::Reverse(p.1));
+            for (_, o) in &handed {
+                l.retired.remove(*o);
+            }
+            handed.sort_unstable_by_key(|p| std::cmp::Reverse(p.0));
+            for (n, _) in handed {
+                l.fresh.remove(n);
+            }
+        });
+        // The drawn object takes the identity: its records are rewritten.
+        for (handle, record) in rewrites {
+            crate::bridge::register_object_data(handle, record);
+        }
     }
 }
 

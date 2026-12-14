@@ -6,6 +6,7 @@ configuration, installed plugins, network service or existing drawing is used.
 """
 import csv
 import json
+import math
 import os
 import re
 import shutil
@@ -498,7 +499,198 @@ def drawing_from_before_ids(root):
     assert line_record == [], line_record
 
 
-IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids)
+SEWER = "CIV_SEWER PUNTEN=5,5;20,5;35,5 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=net"
+NETWORK = {"P101", "P102", "P103", "P101-P102", "P102-P103"}
+
+
+def local_ground(root):
+    """A flat terrain of 60 by 30 m at +10 m, in a local datum."""
+    path = root / "ground.xml"
+    points = "".join(f'<P id="{i}">{y} {x} 10</P>' for i, (x, y) in enumerate(((0, 0), (60, 0), (60, 30), (0, 30)), 1))
+    path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+      <Units><Metric linearUnit="meter"/></Units><CoordinateSystem verticalDatum="Pier"/>
+      <Surfaces><Surface name="Ground" state="existing"><Definition surfType="TIN">
+      <Pnts>{points}</Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces></LandXML>""",
+                    encoding="utf-8")
+    return path
+
+
+def on_local_ground(root, command):
+    command("GIS_SITE RD 155000 463000 100 100 Pier", "site", part=None)
+    command(f"CIV_LANDXML {local_ground(root)}", "ground", part=None)
+
+
+def sewer_ids(ifc):
+    """The GlobalId of each manhole and pipe, by its name."""
+    out = {}
+    for line in ifc.splitlines():
+        match = re.match(r"#\d+=IFC(?:PIPESEGMENT|DISTRIBUTIONCHAMBERELEMENT)\('([0-9A-Za-z_$]{22})',[^,]*,'([^']*)'", line)
+        if match:
+            out[match[2]] = match[1]
+    return out
+
+
+def sewer_objects(send):
+    """The identity (oi.id) and handle of each manhole and pipe, by its name."""
+    out = {}
+    for e in send("query")["entities"]:
+        data = fields(send, e["handle"], "OPENINFRA")
+        role = next((v[4:] for v in data if v.startswith("rol=")), None)
+        name = next((v.split("=", 1)[1] for v in data if v.startswith(f"{role}=")), None) if role in ("put", "leiding") else None
+        if name:
+            oid = next((v[6:] for v in fields(send, e["handle"], "OPENINFRA_ID") if v.startswith("oi.id=")), None)
+            out[name] = (oid, e["handle"])
+    return out
+
+
+def move_manhole(send, objects, name, dx, dy):
+    send("select", handles=[objects[name][1]])
+    assert send("run", cmd=f"MOVE 0,0 {dx},{dy} ")["status"] == "completed"
+
+
+def manhole(data, name):
+    return next(p for p in data["putten"] if p["naam"] == name)
+
+
+def without_time(ifc):
+    return re.sub(r"FILE_NAME\(.*", "", ifc)
+
+
+def updated_sewer_keeps_its_ids(root):
+    # Move a manhole and recompute; enlarge a pipe and recompute: every
+    # manhole and pipe keeps the GlobalId it was issued with. Undo brings
+    # back the old entities with that id, redo the new ones.
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(SEWER, "sewer", part=None)
+        first = export_ifc(command, root / "first.ifc", "first")[0]
+        issued = sewer_ids(first)
+        assert set(issued) == NETWORK, issued
+        before = sewer_objects(send)
+        move_manhole(send, before, "P102", 0, 4)
+        moved = command("CIV_SEWER_UPDATE RIOOL=net", "moved", part=None)
+        assert math.isclose(manhole(moved, "P102")["y"], 9), moved
+        second = export_ifc(command, root / "second.ifc", "second")[0]
+        assert without_time(second) != without_time(first)
+        assert sewer_ids(second) == issued, ("moved", issued, sewer_ids(second))
+        after_move = sewer_objects(send)
+        assert all(after_move[n][1] != before[n][1] for n in NETWORK), (before, after_move)
+        enlarged = command("CIV_SEWER_UPDATE RIOOL=net LEIDING=P101-P102 DIAMETER=400", "enlarged", part=None)
+        assert {l["naam"]: l["diameter"] for l in enlarged["leidingen"]} == {"P101-P102": 400, "P102-P103": 250}, enlarged
+        third = export_ifc(command, root / "third.ifc", "third")[0]
+        assert sewer_ids(third) == issued, ("enlarged", issued, sewer_ids(third))
+        after_enlarge = sewer_objects(send)
+        # The update writes the drawing index after its own undo step.
+        undone = step(send, "U", after_enlarge)
+        assert undone == after_move, ("undo", after_move, undone)
+        assert sewer_ids(export_ifc(command, root / "undone.ifc", "undone")[0]) == issued
+        redone = step(send, "REDO", undone)
+        assert redone == after_enlarge, ("redo", after_enlarge, redone)
+        assert sewer_ids(export_ifc(command, root / "redone.ifc", "redone")[0]) == issued
+
+
+def step(send, cmd, current):
+    """Undo or redo until the manholes and pipes in the drawing change."""
+    for _ in range(3):
+        assert send("run", cmd=cmd)["status"] == "completed"
+        now = sewer_objects(send)
+        if now != current:
+            return now
+    return now
+
+
+def inserted_manhole(root):
+    # A manhole inserted in a pipe is new, and so are both halves of the
+    # pipe it splits: no pipe runs from P101 to P102 any more. Every other
+    # manhole and pipe keeps its GlobalId.
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(SEWER, "sewer", part=None)
+        issued = sewer_ids(export_ifc(command, root / "first.ifc", "first")[0])
+        inserted = command("CIV_SEWER_UPDATE RIOOL=net INVOEGEN=12,5", "inserted", part=None)
+        new, = {p["naam"] for p in inserted["putten"]} - {"P101", "P102", "P103"}
+        after = sewer_ids(export_ifc(command, root / "second.ifc", "second")[0])
+    kept = NETWORK - {"P101-P102"}
+    added = {new, f"P101-{new}", f"{new}-P102"}
+    assert set(after) == kept | added, after
+    assert {n: after[n] for n in kept} == {n: issued[n] for n in kept}, (issued, after)
+    assert not {after[n] for n in added} & set(issued.values()), (issued, after)
+
+
+def saved_sewer_keeps_its_ids(root):
+    # Exported, saved and opened again: an update keeps every GlobalId.
+    path = root / "riool.dwg"
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(SEWER, "sewer", part=None)
+        issued = sewer_ids(export_ifc(command, root / "first.ifc", "first")[0])
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        move_manhole(send, sewer_objects(send), "P103", 3, 0)
+        command("CIV_SEWER_UPDATE RIOOL=net", "moved", part=None)
+        after = sewer_ids(export_ifc(command, root / "second.ifc", "second")[0])
+    assert after == issued, (issued, after)
+
+
+def ifc_guid(uuid_text):
+    b = bytes.fromhex(uuid_text.replace("-", ""))
+    alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
+    out = [alphabet[(b[0] >> 6) & 63], alphabet[b[0] & 63]]
+    for i in range(1, 16, 3):
+        v = (b[i] << 16) | (b[i + 1] << 8) | b[i + 2]
+        out += [alphabet[(v >> (6 * k)) & 63] for k in (3, 2, 1, 0)]
+    return "".join(out)
+
+
+def unexported_sewer_keeps_its_ids(root):
+    # Never exported, only stamped when drawn: after saving, opening and
+    # an update every manhole and pipe has the identity it was drawn with,
+    # and the first export issues exactly that.
+    path = root / "riool.dwg"
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(SEWER, "sewer", part=None)
+        drawn = {n: oid for n, (oid, _) in sewer_objects(send).items()}
+        assert set(drawn) == NETWORK and all(drawn.values()), drawn
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        move_manhole(send, sewer_objects(send), "P101", 0, -2)
+        command("CIV_SEWER_UPDATE RIOOL=net", "moved", part=None)
+        after = {n: oid for n, (oid, _) in sewer_objects(send).items()}
+        issued = sewer_ids(export_ifc(command, root / "first.ifc", "first")[0])
+    assert after == drawn, (drawn, after)
+    assert issued == {n: ifc_guid(oid) for n, oid in drawn.items()}, (drawn, issued)
+
+
+def design_surface_keeps_its_ids(root):
+    # A second plateau joins the design surface, which is drawn anew: each
+    # of its parts keeps its identity and its GlobalId.
+    def parts(send):
+        out = {}
+        for e in send("query")["entities"]:
+            data = fields(send, e["handle"], "OPENINFRA")
+            if "grading=bouwrijp" in data:
+                part = next(v[5:] for v in data if v.startswith("deel="))
+                out[part] = (next(v[6:] for v in fields(send, e["handle"], "OPENINFRA_ID") if v.startswith("oi.id=")), e["handle"])
+        return out
+
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command("CIV_PLATEAU PUNTEN=10,8;20,8;20,18;10,18 PEIL=11 TALUD=1:2 NAAM=A", "first", part=None)
+        first = parts(send)
+        issued = set(globalids(export_ifc(command, root / "first.ifc", "first_ifc")[0]).get("IFCGEOGRAPHICELEMENT", []))
+        command("CIV_PLATEAU PUNTEN=38,8;48,8;48,18;38,18 PEIL=11 TALUD=1:2 NAAM=B", "second", part=None)
+        second = parts(send)
+        again = set(globalids(export_ifc(command, root / "second.ifc", "second_ifc")[0]).get("IFCGEOGRAPHICELEMENT", []))
+    assert first and set(first) == set(second), (first, second)
+    assert all(second[p][1] != first[p][1] for p in first), (first, second)
+    assert {p: v[0] for p, v in second.items()} == {p: v[0] for p, v in first.items()}, (first, second)
+    assert {ifc_guid(v[0]) for v in first.values()} <= issued <= again, (first, issued, again)
+
+
+IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
+            updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
+            design_surface_keeps_its_ids)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 
 

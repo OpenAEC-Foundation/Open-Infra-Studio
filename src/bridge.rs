@@ -125,7 +125,8 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     }
     let old = COMMAND_CONTEXT.with(|c| c.replace(Some(CommandContext { target, site, reply })));
     let _restore = Restore(old);
-    f()
+    // What the command removes can hand its identity to what it draws.
+    crate::identity::in_command(f)
 }
 
 /// Start command work with the originating drawing, site and script reply.
@@ -1180,21 +1181,28 @@ pub fn restyle_layer(spec: &crate::nlcs::LayerSpec) -> Result<(), String> {
     request(PluginRequest::ModifyLayer(config)).map(|_| ())
 }
 
-/// Remove elements, as one undo step.
+/// Remove elements, as one undo step. An object removed hands its
+/// identity to what the command draws in its place ([`crate::identity`]).
 pub fn remove_entities(label: &str, handles: &[Handle]) -> Result<usize, String> {
+    remove_entities_as(label, handles, true)
+}
+
+fn remove_entities_as(label: &str, handles: &[Handle], retire: bool) -> Result<usize, String> {
     if handles.is_empty() {
         return Ok(0);
     }
     with_import_undo(label, || {
-        let mut n = 0;
+        let retiring = crate::identity::Retiring::read(if retire { handles } else { &[] });
+        let mut removed = Vec::new();
         for h in handles {
             if matches!(request(PluginRequest::RemoveEntity { handle: *h }), Ok(PluginResponse::Bool(true))) {
-                n += 1;
+                removed.push(*h);
             }
         }
+        retiring.done(removed.iter().copied());
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
-        Ok(n)
+        Ok(removed.len())
     })
 }
 
@@ -1364,9 +1372,7 @@ pub fn add_entities_handles(label: &str, mut entities: Vec<EntityType>) -> Resul
             handles.extend(confirmed_entities(send_entities(chunk)?)?);
             Ok(())
         })?;
-        if let Some((i, record)) = stamped {
-            crate::identity::register(handles[i], record);
-        }
+        stamped.written(&handles);
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
         Ok(handles)
@@ -1921,6 +1927,7 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     if let Some(layers) = layers {
         layers.unlock(found.iter().map(|(_, _, entity)| entity.common().layer.clone()))?;
     }
+    let retiring = crate::identity::Retiring::read(&found.iter().map(|(handle, ..)| *handle).collect::<Vec<_>>());
     for (handle, print, _) in found {
         let Some((expected, _)) = print else { continue };
         // Again, right before the erase: a native edit may have come since.
@@ -1943,6 +1950,7 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
             _ => erased.refused.push((handle, print)),
         }
     }
+    retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
     if !erased.removed.is_empty() {
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
@@ -2584,7 +2592,8 @@ pub(crate) fn owner(handle: Handle) -> Result<Handle, String> {
 /// Remove what a failed write added; `error` says why the write failed,
 /// with a request to undo when OCS kept part of it.
 fn take_back(label: &str, handles: &[Handle], error: String) -> String {
-    match remove_entities(label, handles) {
+    // What this write drew hands no identity on.
+    match remove_entities_as(label, handles, false) {
         Ok(count) if count == handles.len() => {
             step_imports(|imports| imports.take_back(handles));
             error
@@ -2644,17 +2653,27 @@ impl ImportLayers {
     /// ([`append_entities`]).
     pub(crate) fn remove_originals(&mut self, originals: &[(Handle, String)]) -> Result<(), String> {
         self.unlock(originals.iter().map(|(_, layer)| layer.clone()))?;
-        for (handle, _) in originals {
-            match request(PluginRequest::RemoveEntity { handle: *handle })? {
-                PluginResponse::Bool(true) => {}
-                // Gone already (a user deleted it meanwhile): removed.
-                _ if entities(&[*handle])?.first().is_some_and(Option::is_none) => {}
-                _ => return Err(crate::lang::tr(
-                    "OCS kon een origineel object niet verwijderen.",
-                    "OCS could not remove an original entity.",
-                ).into()),
+        let handles: Vec<Handle> = originals.iter().map(|(handle, _)| *handle).collect();
+        let retiring = crate::identity::Retiring::read(&handles);
+        let mut removed = Vec::new();
+        let result = (|| -> Result<(), String> {
+            for handle in &handles {
+                match request(PluginRequest::RemoveEntity { handle: *handle })? {
+                    PluginResponse::Bool(true) => removed.push(*handle),
+                    // Gone already (a user deleted it meanwhile): removed.
+                    _ if entities(&[*handle])?.first().is_some_and(Option::is_none) => {}
+                    _ => return Err(crate::lang::tr(
+                        "OCS kon een origineel object niet verwijderen.",
+                        "OCS could not remove an original entity.",
+                    ).into()),
+                }
             }
-        }
+            Ok(())
+        })();
+        // An object replaced hands its identity to its successor, while
+        // the layers are still open.
+        retiring.done(removed);
+        result?;
         if !originals.is_empty() {
             let _ = request(PluginRequest::SetDirty);
             let _ = request(PluginRequest::BumpGeometry);
@@ -2676,9 +2695,7 @@ impl ImportLayers {
             });
         }
         // While the layers are still open: a locked layer refuses the record.
-        if let Some((i, record)) = stamped {
-            crate::identity::register(handles[i], record);
-        }
+        stamped.written(&handles);
         let _ = request(PluginRequest::SetDirty);
         // Force a rebuild after a batch (an image can hide newer lines).
         let _ = request(PluginRequest::BumpGeometry);
@@ -3782,6 +3799,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     A::Bool(removed)
                 }
                 Q::WriteRecord { handle, .. } => A::Bool(doc.get_entity(handle).is_some_and(|e| !locked(&doc, e))),
+                Q::ReadRecord { handle, app_name } => A::Record(doc.get_entity(handle).and_then(|e| e.common().extended_data.get_record(&app_name).cloned())),
                 // As OCS: refused without a change when it cannot rename.
                 // As OCS: a layer that does not exist first, then a name
                 // that stays the same.
