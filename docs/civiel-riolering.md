@@ -78,7 +78,7 @@ The profile draws, after the alignment's length profile:
 
 ### `CIV_SEWER_CHECK`
 
-The check uses the saved pipe levels. It flags estimated manhole levels and places a marker at the first missing sample on each pipe with gaps in its ground coverage. Minimum cover uses the available samples. The CSV and JSON reports state how many samples were missing. A profile or check stops if the saved levels conflict with the ground it actually samples. The check also compares height references at each crossing for which it can calculate clearance. A conflict leaves the previous report, markers and profile in place.
+The check uses the saved pipe levels. It flags estimated manhole levels and places a marker at the first missing sample on each pipe with gaps in its ground coverage. Minimum cover uses the available samples. The CSV and JSON reports state how many samples were missing. A profile or check stops if the saved levels conflict with the ground it actually samples. The previous report, markers and profile stay in place.
 
 `RIOOL=` (default: all networks), and the design flow:
 - `Q=` in l/s at the outlet; or
@@ -97,7 +97,14 @@ What it checks:
 | Capacity | error | design flow above the full-pipe capacity (Prandtl-Colebrook) |
 | Velocity | warning | full-pipe velocity below 0.6 m/s (self-cleansing) or above 4 m/s (3 m/s for concrete) |
 | KLIC | error or warning | a plan crossing with a cable or pipe of a KLIC delivery (object data `bron=KLIC`, or an NLCS `KL` layer). With a known level the vertical clearance is checked (error below 0.20 m); without one, a warning with the sewer's invert at the crossing. |
-| Other sewers | error | a plan crossing with a pipe of another network or an imported GWSW pipe with its BOB; error below 0.15 m clearance, outside to outside |
+| Other sewers | error or warning | a plan crossing with a pipe of another network or an imported GWSW pipe with its BOB. Error below 0.15 m clearance, outside to outside. |
+
+If the crossing utility uses a different vertical datum, the check marks
+that crossing in orange and names both references in the CSV. The API
+returns `null` for `vrije_ruimte` and `ok`. Cover, slope, capacity and
+other crossings remain available. A conflict between the saved sewer and
+the current ground affects the whole comparison. In that case the existing
+report and markers stay in place until the ground or design is corrected.
 
 KLIC is Dutch data. A KLIC delivery (IMKL 2.0) rarely carries depths, and `GIS_KLIC_IMPORT` draws it in plan, so most crossings come out as warnings. A level is taken from a 3D line (a vertex off zero) or from object data `diepte`, `diepte_m`, `diepteTovMaaiveld`, `dekking` (below ground) or `diepte_nap`, `hoogte_nap` (absolute). The same check works on any cable or pipe on an NLCS `KL` layer, Dutch or not.
 

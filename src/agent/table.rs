@@ -528,7 +528,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_POINTS_IMPORT",
         doc: "Import a survey point file (PNEZD/PENZD/CSV; separator and decimal comma detected).",
-        args: &[req(w("path", Ty::Path, "Point file")), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout"), k("codes", "CODES", Ty::Bool, "Point codes become linework and symbols"), k("code_table", "CODETABEL", Ty::Path, "Own code table")],
+        args: &[req(w("path", Ty::Path, "Point file")), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout"), k("datum", "DATUM", Ty::Text, "Vertical datum of the supplied heights, only when known. Does not convert heights."), k("codes", "CODES", Ty::Bool, "Point codes become linework and symbols"), k("code_table", "CODETABEL", Ty::Path, "Own code table")],
     },
     Cmd { name: "CIV_POINT", doc: "Place survey points; without z the ground height (TIN or AHN) is used.", args: &[req(w("points", Ty::Coords, "Points [[x, y(, z)], …]")), k("number", "NR", Ty::Text, "Point number"), k("code", "CODE", Ty::Text, "Point code")] },
     Cmd { name: "CIV_POINTS_EXPORT", doc: "Export the drawing's points (or the selection) to a point file.", args: &[k("path", "PAD", Ty::Path, "Output file"), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout")] },

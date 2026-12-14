@@ -1314,10 +1314,12 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let Some(file) = path() else {
                 return Err("geef een bestand: CIV_POINTS_IMPORT <pad> (of kies via de knop in het lint)".into());
             };
-            let o = opt(&["CODES", "CODETABEL"])?;
             if verb == "CIV_LANDXML" {
+                let o = opt(&["CODES", "CODETABEL"])?;
                 job(host, "LandXML", id, move |p| landxml::import(std::path::Path::new(&file), &o, p));
             } else {
+                let o = opt(&["CODES", "CODETABEL", "DATUM"])?;
+                let reference = args.str("DATUM").map(civiel::heights::HeightReference::declared).transpose()?.unwrap_or_default();
                 // CODES=JA: the point codes become linework and symbols.
                 let table = args.str("CODETABEL").map(std::path::PathBuf::from);
                 let codes = match args.str("CODES").map(|v| v.to_ascii_lowercase()) {
@@ -1325,7 +1327,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                     None if table.is_some() => Some(landmeten::CodeOptions { table }),
                     _ => None,
                 };
-                job(host, "Punten importeren", id, move |_| landmeten::import_coded(std::path::Path::new(&file), &o, codes));
+                job(host, "Punten importeren", id, move |_| landmeten::import_referenced(std::path::Path::new(&file), &o, codes, &reference));
             }
         }
         "CIV_POINTS_EXPORT" => {
@@ -2032,7 +2034,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             ));
             host.push_info(
             "[Open Infra — Civiel] Lint: selectie en klikken; scripts: argumenten SLEUTEL=waarde, coördinaten x,y in het projectstelsel, ID=<naam> schrijft <config>/api/<naam>.json. \
-             CIV_POINTS_IMPORT <pad> [FORMAAT=], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad>; \
+             CIV_POINTS_IMPORT <pad> [FORMAAT=] [DATUM=], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad>; \
              CIV_TIN [BRON=AHN|PUNTEN|SELECTIE] [LAAG=] [STATUS=B|N] [AFSTAND=] [MAXRIBBE=]; CIV_CONTOURS / CIV_ELEVATION_ANALYSIS [OPPERVLAK=B|N]; CIV_VOLUME [ONTWERP=PEIL] [PEIL=] [CEL=]; \
              CIV_ALIGNMENT AS=<handle> | PI=x,y;x,y;… R=r;… [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
              CIV_LONG_PROFILE AS= [PLAATS=x,y]; CIV_DESIGN_PROFILE AS= PVI=station:hoogte;… [BOOG=]; CIV_CROSS_SECTIONS AS= [PLAATS=] [OM=] [LINKS=] [RECHTS=]; \

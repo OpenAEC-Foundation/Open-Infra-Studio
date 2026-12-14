@@ -2604,6 +2604,26 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
             // KLIC crossings in plan.
             let pipe_top = |x: f64| l.bob_at(x, len) + l.d() + l.t();
             let pipe_bottom = |x: f64| l.bob_at(x, len) - l.t();
+            // Clearance is local to this pair. Do not mix the other
+            // utility's datum into the network or into later crossings.
+            let incompatible = |soort, label: &str, x: f64, other: &HeightReferences, ground: &Grond| {
+                let mut pair = net.references.clone();
+                pair.extend(&ground.references);
+                pair.extend(other);
+                let reason = pair.for_calculation().err()?;
+                let xy = along(x);
+                let row = json!({
+                    "riool": net.naam, "leiding": name, "met": label, "x": xy[0], "y": xy[1],
+                    "afstand_van": x, "bob": l.bob_at(x, len), "vrije_ruimte": null, "ok": null,
+                    "waarschuwing": reason,
+                });
+                let warning = Bevinding {
+                    soort, ernst: "waarschuwing", object: name.clone(), xy,
+                    tekst: t!("leiding {} kruist {}. Vrije ruimte onbekend door {}.", "Pipe {} crosses {}. Clearance unknown due to {}.", name, label, reason),
+                    kort: tr("vrije ruimte onbekend", "clearance unknown").into(),
+                };
+                Some((row, warning))
+            };
             let vrij_k = t.vrij.unwrap_or(VRIJ_KLIC);
             for c in &cables {
                 for w in c.pts.windows(2) {
@@ -2613,7 +2633,11 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
                     let g_here = ground.height(at);
                     let top = match (w[0].1, w[1].1) {
                         (Some(z0), Some(z1)) => {
-                            references.extend(&c.references);
+                            if let Some((row, warning)) = incompatible("klic", &c.label, x, &c.references, &ground) {
+                                crossings.push(row);
+                                add(warning);
+                                continue;
+                            }
                             Some(z0 + (z1 - z0) * u)
                         }
                         _ => c.diepte.zip(g_here).map(|(d, g)| g - d),
@@ -2647,8 +2671,12 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
                 if (tt < 1e-6 || tt > 1.0 - 1e-6) && (u < 1e-6 || u > 1.0 - 1e-6) {
                     continue;
                 }
-                references.extend(o.references);
                 let x = tt * len;
+                if let Some((row, warning)) = incompatible("kruising", &o.label, x, o.references, &ground) {
+                    crossings.push(row);
+                    add(warning);
+                    continue;
+                }
                 let at = along(x);
                 let ob = o.bob_a + (o.bob_b - o.bob_a) * u;
                 let (o_top, o_bottom) = (ob + o.d + o.t, ob - o.t);
@@ -2659,9 +2687,8 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
                 }
             }
         }
-        // Include only actual crossings and samples, including terrain
-        // sampled between stations for the KLIC clearance. Check before
-        // replacing any existing markers or report.
+        // A conflict between the saved network and the ground invalidates
+        // the check itself. Leave the existing markers and report intact.
         references.extend(&ground.references);
         references.for_calculation().map_err(|why| format!("{} — {why}", net.naam))?;
         ground.note_source();

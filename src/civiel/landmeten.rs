@@ -315,6 +315,12 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions) -> Result<Stri
 /// checked before the first write (`Out` only buffers, `write_import`
 /// writes): a refused code table leaves no points behind (#181).
 pub fn import_coded(path: &std::path::Path, opt: &super::CivielOptions, codes: Option<CodeOptions>) -> Result<String, String> {
+    import_referenced(path, opt, codes, &Default::default())
+}
+
+pub fn import_referenced(
+    path: &std::path::Path, opt: &super::CivielOptions, codes: Option<CodeOptions>, reference: &super::heights::HeightReference,
+) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
@@ -325,7 +331,7 @@ pub fn import_coded(path: &std::path::Path, opt: &super::CivielOptions, codes: O
     };
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = Out::default();
-    let n = draw(&ctx, &parsed.points, &name, &mut out)?;
+    let n = draw_referenced(&ctx, &parsed.points, &name, reference, &mut out)?;
     let label = format!("Punten {name}");
     let (written, coded) = crate::bridge::with_import_undo(&label, || {
         let handles = out.write_import(&label, "Landmeten")?;
@@ -338,6 +344,9 @@ pub fn import_coded(path: &std::path::Path, opt: &super::CivielOptions, codes: O
     })?;
     super::api::note("punten", n);
     super::api::note("formaat", parsed.format.short());
+    if reference.known() {
+        super::api::note("hoogtereferentie", reference.label());
+    }
     super::api::note("overgeslagen", parsed.skipped);
     let zs: Vec<f64> = parsed.points.iter().filter_map(|p| p.z).collect();
     let range = if zs.is_empty() {
@@ -347,8 +356,9 @@ pub fn import_coded(path: &std::path::Path, opt: &super::CivielOptions, codes: O
         format!(", {} tot {} m", nap(lo, 2), nap(hi, 2))
     };
     Ok(format!(
-        "{n} punten uit {name} ({}{range}){} — {written} elementen{}.{coded}",
+        "{n} punten uit {name} ({}{range}){}{} — {written} elementen{}.{coded}",
         parsed.format.short(),
+        if reference.known() { format!(" · {}", reference.label()) } else { String::new() },
         if parsed.skipped > 0 { format!(", {} regels overgeslagen", parsed.skipped) } else { String::new() },
         if ctx.site.is_none() { "; zonder projectlocatie: coördinaten zoals ze zijn" } else { "" }
     ))

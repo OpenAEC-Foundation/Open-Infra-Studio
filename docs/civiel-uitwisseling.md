@@ -61,6 +61,11 @@ LandXML import keeps the declared height reference on observations and terrain
 meshes in the DWG. A terrain built from the observations inherits their common
 reference. Terrains built from the AHN raster or AHN point cloud carry NAP.
 
+For a point file, use `CIV_POINTS_IMPORT bank.csv FORMAAT=PENZD DATUM="Pier 7"`
+when the surveyor has identified that local zero. Leave `DATUM` out if the
+reference is unknown. The declaration applies to that import. It leaves the
+coordinates, the project location and other deliveries untouched.
+
 When creating a terrain from points, a measured zero counts and a point with
 no elevation contributes nothing. Two different declared references stop a
 calculation before drawing the result. Select points or a surface from one

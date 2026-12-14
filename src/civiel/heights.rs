@@ -27,6 +27,15 @@ pub struct HeightReference {
 }
 
 impl HeightReference {
+    /// An explicit user declaration. A blank argument cannot silently
+    /// turn a referenced import into an unreferenced one.
+    pub fn declared(datum: &str) -> Result<Self, String> {
+        if datum.trim().is_empty() {
+            return Err(tr("vul de hoogtereferentie in", "enter the height reference").into());
+        }
+        Self::new(datum, "")
+    }
+
     pub fn new(datum: &str, system: &str) -> Result<Self, String> {
         // Leave space for the longer keys even when a value first enters
         // on a point. Never truncate two different datums to the same name.

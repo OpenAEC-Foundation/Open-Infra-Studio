@@ -247,10 +247,19 @@ def height_references(root):
         replace_ground(yard, "yardGround")
         refuse(check, "foreignGround")
         refuse(profile, "foreignProfile")
+        assert report.read_bytes() == original
         run("CIV_SEWER PUNTEN=5,0.5;5,6 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=across", "across")
         replace_ground(root / "slope.xml", "pierAgain")
-        refuse(check, "foreignCrossing")
-        assert report.read_bytes() == original
+        # A conflicting crossing invalidates one clearance, not the
+        # hydraulics of the pipe or the rest of the report.
+        run(check, "foreignCrossing")
+        data = result("foreignCrossing")["data"]
+        crossing, = data["kruisingen"]
+        assert crossing["ok"] is None and crossing["vrije_ruimte"] is None, crossing
+        assert data["leidingen"] and any(b["soort"] == "dekking" for b in data["bevindingen"]), data
+        assert any(b["soort"] == "kruising" and b["ernst"] == "waarschuwing"
+                   and all(x in b["tekst"] for x in ("Pier", "Yard")) for b in data["bevindingen"])
+        assert all(name in report.read_text() for name in ("Yard", "Pier"))
         replace_ground(yard, "yardAgain")
         run("CIV_SEWER_UPDATE RIOOL=gap", "redesign")
         redesigned = {p["naam"]: p for p in result("redesign")["data"]["putten"]}
@@ -258,7 +267,8 @@ def height_references(root):
         assert math.isclose(redesigned["P102"]["maaiveld"], 16.6), redesigned
         assert math.isclose(redesigned["P102"]["maaiveld_schatting_m"], 34), redesigned
         run(check, "sameReference")
-        assert len(result("sameReference")["data"]["kruisingen"]) == 1
+        crossing, = result("sameReference")["data"]["kruisingen"]
+        assert isinstance(crossing["ok"], bool) and math.isfinite(crossing["vrije_ruimte"]), crossing
     print("Estimated ground and the local reference are visible after DWG reopen and CSV export.")
 
     # A temporary manual ground level must not erase the supplied pipe
@@ -288,6 +298,26 @@ def height_references(root):
         rows = (root / "restored_putten.csv").read_text().splitlines()
         assert any("P101" in row.split(";") and "10,100" in row.split(";") for row in rows), rows
     print("GWSW, manual override and return to sampled ground survived DWG reopen.")
+
+    # A CSV survey can use a local zero even at an RD site. Declaring
+    # the reference does not change elevations or fill a missing value.
+    csv = root / "bank.csv"
+    csv.write_text("A,0,0,0,K\nB,20,0,1,K\nC,0,10,2,K\nD,2,2,,K\n")
+    with drawing(root) as (send, run):
+        run("GIS_SITE RD 155000 463000 100 100 Pier", "site")
+        run(f'CIV_POINTS_IMPORT {csv} FORMAAT=PENZD DATUM="Pier 7"', "measured")
+        assert not send("save", path=str(root / "declared.dwg")).get("dropped_on_save")
+    with drawing(root, root / "declared.dwg") as (send, run):
+        points = [e["handle"] for e in send("query")["entities"] if e["type"] == "Point"]
+        assert len(points) == 4, points
+        records = [fields(send, h, "OPENINFRA") for h in points]
+        assert all("oi.height.v1.datum=Pier 7" in p for p in records), records
+        assert any("puntnummer=A" in p and "z=0.000" in p for p in records)
+        assert any("puntnummer=D" in p and not any(k.startswith("z=") for k in p) for p in records)
+        run("CIV_TIN BRON=PUNTEN", "bankTerrain")
+        out = root / "bank.xml"
+        run(f"CIV_LANDXML_EXPORT PAD={out}", "bankDelivery")
+        assert ET.parse(out).find("{*}CoordinateSystem").get("verticalDatum") == "Pier 7"
 
 
 def main():
