@@ -1625,7 +1625,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, "Grondverzet", id, move |p| terrein::volume(&o, design, ground, p));
         }
         "CIV_ALIGNMENT" => {
-            let o = opt(&["AS", "PI", "R", "NAAM", "BEGIN", "LS", "A"])?;
+            // A road axis is design (N), as the corridor on it, unless
+            // STATUS= says otherwise.
+            let o = grading::design_options(&opt(&["AS", "PI", "R", "NAAM", "BEGIN", "LS", "A"])?, args.str("STATUS").is_some());
             let input = layout_input(args, unit)?;
             let (name, start) = (args.str("NAAM").map(str::to_string), args.f64("BEGIN")?);
             job(host, "As maken", id, move |_| as_profiel::create(&o, input, name, start));

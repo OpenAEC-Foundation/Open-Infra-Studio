@@ -25,6 +25,8 @@ and against the series x = l·Σ(−1)ⁿ l⁴ⁿ/((4n+1)(2n)! 2²ⁿ), y = l·�
 
 ### `CIV_ALIGNMENT` with clothoids
 
+The axis is new work: it goes on `N-…-AM-AS-G` unless `STATUS=` says otherwise, like the corridor that follows it.
+
 ```
 CIV_ALIGNMENT PI=x,y;x,y;… R=r;… LS=l;…   (clothoid length per PI)
 CIV_ALIGNMENT PI=x,y;x,y;… R=r;… A=a;…    (clothoid parameter per PI)
