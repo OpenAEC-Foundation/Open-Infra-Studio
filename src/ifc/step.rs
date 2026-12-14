@@ -186,38 +186,8 @@ pub fn index_list<const N: usize>(v: &[[usize; N]]) -> String {
 
 // ── GlobalId ─────────────────────────────────────────────────────────────────
 
+/// The IFC base-64 alphabet of a GlobalId.
 const B64: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
-
-/// A GlobalId that stays the same for the same object in the same drawing,
-/// so a second export of an unchanged drawing gives the same ids: a
-/// version-4 style UUID from a hash of `seed` and `key`, in the 22
-/// characters of the IFC base-64 alphabet.
-pub fn guid(seed: &str, key: &str) -> String {
-    let h1 = mix(fnv(0xcbf2_9ce4_8422_2325, seed, key));
-    let h2 = mix(fnv(0x6c62_272e_07bb_0142, key, seed) ^ h1.rotate_left(29));
-    let mut b = [0u8; 16];
-    b[..8].copy_from_slice(&h1.to_be_bytes());
-    b[8..].copy_from_slice(&h2.to_be_bytes());
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    compress(&b)
-}
-
-fn fnv(basis: u64, a: &str, b: &str) -> u64 {
-    let mut h = basis;
-    for byte in a.bytes().chain(std::iter::once(0)).chain(b.bytes()) {
-        h ^= byte as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
-}
-
-/// splitmix64's finaliser: spreads FNV's weak low bits over the word.
-fn mix(mut z: u64) -> u64 {
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
 
 /// 16 bytes → 22 characters: the first byte in 2, then 5 × 3 bytes in 4 each.
 pub fn compress(b: &[u8; 16]) -> String {
@@ -260,14 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn guids_are_22_characters_and_stable() {
-        let a = guid("drawing.dwg", "entity:1A2B");
-        assert_eq!(a.len(), 22);
-        assert_eq!(a, guid("drawing.dwg", "entity:1A2B"));
-        assert_ne!(a, guid("drawing.dwg", "entity:1A2C"));
-        assert!(a.bytes().all(|c| B64.contains(&c)));
-        // The first character holds only the top two bits of the first byte.
-        assert!("0123".contains(&a[..1]));
+    fn guids_are_22_characters() {
         // The ifcopenshell reference: 00000000-0000-0000-0000-000000000000 → 22 zeros.
         assert_eq!(compress(&[0; 16]), "0".repeat(22));
         assert_eq!(compress(&[255; 16]), format!("3{}", "$".repeat(21)));

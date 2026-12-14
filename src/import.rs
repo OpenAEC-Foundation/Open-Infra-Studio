@@ -874,6 +874,13 @@ mod tests {
         records_written: Mutex<Vec<(Handle, ExtendedDataRecord)>>,
     }
 
+    impl Drawing {
+        /// The object data records written (the identity has its own).
+        fn object_data_written(&self) -> Vec<(Handle, ExtendedDataRecord)> {
+            self.records_written.lock().unwrap().iter().filter(|(_, r)| r.application_name == bridge::XDATA_APP).cloned().collect()
+        }
+    }
+
     impl PluginRequestSender for Drawing {
         fn request(&self, request: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
             Ok(match request {
@@ -925,7 +932,7 @@ mod tests {
             .expect("GIS-PAND must carry OPENINFRA XDATA");
         assert!(record.values.contains(&XDataValue::String("bouwjaar=1984".into())));
         assert!(record.values.contains(&XDataValue::String("identificatie=0503100000000001".into())));
-        assert_eq!(*drawing.records_written.lock().unwrap(), vec![(Handle::new(1), record.clone())]);
+        assert_eq!(drawing.object_data_written(), vec![(Handle::new(1), record.clone())]);
     }
 
     #[test]
@@ -978,6 +985,6 @@ mod tests {
         for i in [3, 4, 6] {
             assert_eq!(records[i].unwrap().values, [XDataValue::String("active=true".into()), expected("stops")]);
         }
-        assert_eq!(*drawing.records_written.lock().unwrap(), vec![(Handle::new(2), records[1].unwrap().clone())]);
+        assert_eq!(drawing.object_data_written(), vec![(Handle::new(2), records[1].unwrap().clone())]);
     }
 }

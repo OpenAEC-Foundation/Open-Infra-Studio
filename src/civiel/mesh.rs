@@ -423,7 +423,7 @@ mod tests {
         doc.add_entity(tri(5.0, &layer("KW", "KUNSTWERK_BRUG"), &bridge)).unwrap();
         doc.add_entity(tri(0.0, &layer("OG", "TRIANGULATIE"), &tin)).unwrap();
         doc.add_entity(tri(0.5, &layer("OG", "TRIANGULATIE"), &tin)).unwrap();
-        let src = crate::ifc::Source { doc: &doc, f: 1.0, site: None, name: "puntenwolk.dwg".into() };
+        let src = crate::ifc::Source { doc: &doc, f: 1.0, site: None, name: "puntenwolk.dwg".into(), drawing: Default::default() };
         let mut report = crate::ifc::Report::default();
         let out = crate::ifc::export(&src, &crate::ifc::Options::default(), Vec::new(), &mut report).unwrap();
         let ifc = String::from_utf8(out).unwrap();

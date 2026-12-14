@@ -635,10 +635,11 @@ pub fn place(p: Placement) -> Result<serde_json::Value, String> {
         .ok_or("instantie")?;
     check_parent(&doc, p, &solved, t.unit_factor)?;
     let item = super::find(&p.item)?;
-    let (layers, es) = entities(item, p, t.unit_factor)?;
+    let (layers, mut es) = entities(item, p, t.unit_factor)?;
     for layer in &layers {
         bridge::ensure_nlcs_layer(layer);
     }
+    let stamped = crate::identity::stamp_new(&mut es);
     // One batch avoids partially placed objects across multiple AddEntities requests.
     request(PluginRequest::PushUndo {
         label: "Open Infra: infra-object".into(),
@@ -648,6 +649,7 @@ pub fn place(p: Placement) -> Result<serde_json::Value, String> {
         PluginResponse::Handles(h) if h.len() == expected => h,
         _ => return Err("host heeft niet alle objectonderdelen bevestigd; controleer Undo".into()),
     };
+    stamped.written(&handles);
     let _ = request(PluginRequest::SetDirty);
     let _ = request(PluginRequest::BumpGeometry);
     result(item, p, &handles)

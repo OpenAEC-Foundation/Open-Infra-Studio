@@ -255,6 +255,7 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
         f: ctx.f,
         site: None,
         name: "Survey".into(),
+        drawing: Default::default(),
     };
     let file = open_infra::ifc::export(&source, &Default::default(), Vec::new(), &mut Default::default()).unwrap();
     let ifc = String::from_utf8(file).unwrap();
@@ -335,7 +336,7 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
     let exchange = landxml::parse(&both).unwrap();
     assert_eq!((exchange.points.len(), exchange.surfaces.len()), (8, 2));
     let ifc = |only| {
-        let src = open_infra::ifc::Source { doc: &doc, f: ctx.f, site: ctx.site.as_ref(), name: "Quay".into() };
+        let src = open_infra::ifc::Source { doc: &doc, f: ctx.f, site: ctx.site.as_ref(), name: "Quay".into(), drawing: Default::default() };
         let opt = open_infra::ifc::Options { only, ..Default::default() };
         let mut report = Default::default();
         let bytes = open_infra::ifc::export(&src, &opt, Vec::new(), &mut report).unwrap();
