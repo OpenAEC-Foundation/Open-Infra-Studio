@@ -19,7 +19,7 @@ from pathlib import Path
 
 
 @contextmanager
-def drawing(root, path=None, disk=None):
+def drawing(root, path=None, offline=False, disk=None):
     """Open CAD Studio on `path` (or a new drawing). `disk`: a folder and a
     size in KiB; Open CAD Studio sees a disk of that size there (a tmpfs in
     its own mount namespace), which `command.inside(path)` reaches."""
@@ -30,6 +30,11 @@ def drawing(root, path=None, disk=None):
                XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
                OCS_PLUGINS_DIR=str(root / "empty"),
                OCS_BUNDLED_PLUGINS_DIR=str(Path(os.environ["OCS_BUNDLED_PLUGINS_DIR"]).resolve()))
+    if offline:
+        # Every download fails at once, as on a machine without internet.
+        env.update({k: "http://127.0.0.1:9" for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")})
+        env.pop("NO_PROXY", None)
+        env.pop("no_proxy", None)
     program = [os.environ["OCS_BIN"], "--serve"]
     if disk:
         program = ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c",
@@ -42,7 +47,8 @@ def drawing(root, path=None, disk=None):
             assert allow_error or reply.get("ok"), reply
             return reply
 
-        def command(line, name, success=True, part="infra"):
+        def command(line, name, success=True, part="infra", warned=False):
+            # `warned`: the command succeeds and also pushes an error.
             result = root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")
             result.unlink(missing_ok=True)
             # In --serve the host handles plugin worker requests during
@@ -54,7 +60,7 @@ def drawing(root, path=None, disk=None):
                     raise TimeoutError(line)
                 # The worker may push an expected error just before it
                 # writes its own reply. That reply determines success.
-                send("run", cmd=current, allow_error=not success)
+                send("run", cmd=current, allow_error=warned or not success)
                 current = "GIS_INFRA_CATALOG QUERY=persleiding"
             reply = json.loads(result.read_text(encoding="utf-8"))
             assert reply["ok"] == success, reply
@@ -530,7 +536,7 @@ def failed_export_changes_nothing(root):
     out = root / "uit" / "model.ifc"
     out.parent.mkdir()
     for name, target, disk in [("unwritable", "/dev/full", None), ("full_disk", out, (out.parent, size))]:
-        with drawing(root, old, disk) as (send, command):
+        with drawing(root, old, disk=disk) as (send, command):
             if disk:
                 command.inside(out).write_text(existing, encoding="utf-8")
             # Open Infra's first command on this drawing takes an undo step

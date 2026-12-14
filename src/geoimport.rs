@@ -28,7 +28,7 @@
 //! vertices; sizes and angles (texts, symbols, widths, hatch patterns) take
 //! the scale and rotation of the transformation at the element.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 use std::path::Path;
 
@@ -171,6 +171,7 @@ fn checked(mut out: Export, fits: bool, marker: Option<&Value>) -> Option<Export
 
 /// A GIS editor can change a point's elevation while leaving the exported
 /// survey attribute untouched. Only a survey record gives `z` this meaning.
+/// Its `x` and `y` follow the restored position likewise.
 fn restore_survey_height(f: &mut GeoFeature, optional_z: bool) {
     if f.props.get("cad_type").map(String::as_str) != Some("punt") {
         return;
@@ -188,6 +189,14 @@ fn restore_survey_height(f: &mut GeoFeature, optional_z: bool) {
     };
     let height = if optional_z { original } else { record.legacy_height_m(original) };
     f.geom = Geom::point(xy, height);
+    // The record's position is where the point now is: in another project
+    // CRS, or moved in a GIS editor, not where the export had it.
+    for (key, value) in [("x", xy[0]), ("y", xy[1])] {
+        let recorded = f.props.get(key).and_then(|v| v.parse::<f64>().ok());
+        if recorded.is_some_and(|r| (r - value).abs() > 0.0005) {
+            f.props.insert(key.into(), format!("{value:.3}"));
+        }
+    }
     let recorded = f.props.get("z").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
     match height {
         None if recorded.is_some() => {
@@ -310,14 +319,22 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
         ..Default::default()
     };
     let mut fits = true;
+    // First every row in its table's CRS; then the survey transformations,
+    // before any geometry is transformed (see [`SurveyShifts`]).
+    let mut read = Vec::new();
+    let mut survey = SurveyShifts::default();
     for (table, geom_col, srs) in &tables {
-        let from = files::gpkg_crs(&db, *srs).unwrap_or_else(|| crs.to_string());
-        let shift = Shift::new(&from, crs)?;
+        // The project's CRS stands in for an undefined one, for map geometry
+        // only. Survey points need the system an authority names.
+        let from = files::gpkg_crs(&db, *srs);
+        let survey_crs = files::gpkg_epsg(&db, *srs);
+        let shift = Shift::new(from.as_deref().unwrap_or(crs), crs)?;
         let renamed = marker.as_ref().and_then(|m| m["kolommen"][table.as_str()].as_object().cloned()).unwrap_or_default();
         let mut st = db.prepare(&format!("SELECT * FROM {}", files::sql_name(table))).map_err(err)?;
         let names: Vec<String> = st.column_names().into_iter().map(str::to_string).collect();
         let mut rows = st.query([]).map_err(err)?;
         let mut row_index = 0;
+        let mut table_rows = Vec::new();
         while let Some(row) = rows.next().map_err(err)? {
             row_index += 1;
             let mut props = BTreeMap::new();
@@ -342,12 +359,12 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
                 let key = renamed.get(n).and_then(Value::as_str).unwrap_or(n.as_str()).to_string();
                 props.insert(key, text);
             }
-            let where_ = || format!("GeoPackage: {} {table}, {} {row_index}", tr("laag", "layer"), tr("rij", "row"));
+            let where_ = format!("GeoPackage: {} {table}, {} {row_index}", tr("laag", "layer"), tr("rij", "row"));
             match shapes {
                 Some(Ok(s)) => {
                     let geoms = geoms_of(s);
                     if geoms.is_empty() {
-                        out.warnings.push(format!("{} {}: {}", where_(), tr("overgeslagen", "skipped"), tr("lege geometrie", "empty geometry")));
+                        out.warnings.push(format!("{where_} {}: {}", tr("overgeslagen", "skipped"), tr("lege geometrie", "empty geometry")));
                     }
                     // Checked in the file's CRS, where the export wrote it.
                     let check = match &geoms[..] {
@@ -355,15 +372,24 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
                         _ => String::new(),
                     };
                     without_edited_positions(&check, &mut props);
+                    let survey_from = is_survey(&props).then(|| survey.need(survey_crs.as_deref(), table));
                     for geom in geoms {
                         let f = GeoFeature { geom, props: props.clone() };
                         fits &= marker.is_some() || legacy_fits(&f, true);
-                        out.features.push(GeoFeature { geom: shift.geom(f.geom).map_err(|e| format!("{}: {e}", where_()))?, props: f.props });
+                        table_rows.push((where_.clone(), survey_from.clone(), f));
                     }
                 }
-                Some(Err(e)) => out.warnings.push(format!("{} {}: {e}", where_(), tr("overgeslagen", "skipped"))),
-                None => out.warnings.push(format!("{} {}: {}", where_(), tr("overgeslagen", "skipped"), tr("geen geometrie", "no geometry"))),
+                Some(Err(e)) => out.warnings.push(format!("{where_} {}: {e}", tr("overgeslagen", "skipped"))),
+                None => out.warnings.push(format!("{where_} {}: {}", tr("overgeslagen", "skipped"), tr("geen geometrie", "no geometry"))),
             }
+        }
+        read.push((shift, table_rows));
+    }
+    let survey = survey.build(crs)?;
+    for (shift, rows) in read {
+        for (where_, survey_from, f) in rows {
+            let to_drawing = survey_from.map_or(&shift, |from| &survey[&from]);
+            out.features.push(GeoFeature { geom: to_drawing.geom(f.geom).map_err(|e| format!("{where_}: {e}"))?, props: f.props });
         }
     }
     Ok(checked(out, fits, marker.as_ref()))
@@ -419,6 +445,61 @@ impl Shift {
     }
 }
 
+fn is_survey(props: &BTreeMap<String, String>) -> bool {
+    props.get(crate::survey::KIND).is_some_and(|k| k == "survey")
+}
+
+/// The transformations the survey points of one restore need. A survey
+/// point lands only as a described import places it: through
+/// [`Transformer::verified`], which also refuses a CRS whose two ordinates
+/// fix no position (geocentric), the same CRS on both sides included. The
+/// reader first notes the CRS of each survey point's coordinates
+/// ([`Self::need`]), then builds them all ([`Self::build`]) before it
+/// transforms any geometry: a correction grid one of them needs is then
+/// there for every table and feature of the restore alike, and a refusal
+/// comes before anything was drawn.
+#[derive(Default)]
+struct SurveyShifts {
+    from: BTreeSet<String>,
+    /// The first table whose survey points have no identified CRS.
+    unidentified: Option<String>,
+}
+
+impl SurveyShifts {
+    /// Note that survey points in `place` have coordinates in `from`.
+    fn need(&mut self, from: Option<&str>, place: &str) -> String {
+        match from {
+            Some(from) => {
+                self.from.insert(from.to_owned());
+                from.to_owned()
+            }
+            None => {
+                self.unidentified.get_or_insert_with(|| place.to_owned());
+                String::new()
+            }
+        }
+    }
+
+    /// Why the survey points of the export cannot be put back.
+    fn refused(e: String) -> String {
+        format!("{} · {e}", tr("Meetpunten in deze export", "Survey points in this export"))
+    }
+
+    fn build(self, to: &str) -> Result<BTreeMap<String, Shift>, String> {
+        let refused = Self::refused;
+        if let Some(place) = self.unidentified {
+            // The project's CRS is no evidence of where they were measured.
+            return Err(refused(format!("{place} · {}", tr(
+                "Het bestand noemt het coördinatenstelsel van deze punten niet met een EPSG-code. Zet ze terug vanuit een export met die code erin.",
+                "The file does not name the coordinate system of these points by an EPSG code. Restore them from an export that names it."))));
+        }
+        self.from.into_iter().map(|from| {
+            let shift = Transformer::verified(&from, to).map_err(refused)?;
+            Ok((from, Shift(Some(shift))))
+        }).collect()
+    }
+}
+
 /// One geometry per part: a multi-part geometry (from a file edited
 /// elsewhere) gives each part the same attributes.
 fn geoms_of(s: files::MeasuredShapes) -> Vec<Geom> {
@@ -449,21 +530,64 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
         ..Default::default()
     };
     // The full-precision positions, from the export's CRS into the drawing's.
-    let precise = match out.shape_crs.as_deref().filter(|_| out.version >= 1) {
+    let precise_from = out.shape_crs.clone().filter(|_| out.version >= 1);
+    let precise = match &precise_from {
         Some(from) => Some(Shift::new(from, crs)?),
         None => None,
     };
-    let mut all_precise = true;
-    for (i, f) in list.iter().enumerate() {
+    // First which coordinates each survey point has: the exact positions the
+    // export kept in its CRS, or, without them or when its geometry was
+    // edited elsewhere, its longitude and latitude. Then their verified
+    // transformations, before any geometry is transformed (see [`SurveyShifts`]).
+    let mut survey = SurveyShifts::default();
+    // An edited survey point's longitude and latitude are in the system the
+    // file declares, read by the rule of a described import.
+    let (crs_declared, crs_default) = files::geojson_crs(&v);
+    let public_crs = crate::survey::coordinate_crs(&files::FileData { crs: crs_declared, source_crs: crs_default, ..Default::default() }, None, None);
+    let mut read = Vec::with_capacity(list.len());
+    for f in list {
+        let is_survey = f["properties"][crate::survey::KIND] == "survey";
         let mut props: BTreeMap<String, String> = f["properties"]
             .as_object()
-            .map(|m| m.iter().filter(|(k, _)| Some(k.as_str()) != height.as_deref()).filter_map(|(k, v)| Some((k.clone(), value_text(v)?))).collect())
+            .map(|m| m.iter().filter(|(k, _)| Some(k.as_str()) != height.as_deref()).filter_map(|(k, v)| {
+                let text = if is_survey && k.starts_with(crate::survey::FIELD) {
+                    crate::survey::stored_value(v)
+                } else {
+                    value_text(v)?
+                };
+                Some((k.clone(), text))
+            }).collect())
             .unwrap_or_default();
         without_edited_positions(&geoexport::geometry_check(&f["geometry"]), &mut props);
+        let surveyed = match is_survey.then(|| precise_from.as_deref().and_then(|_| precise_geometry(f, &props))) {
+            None => None,
+            Some(Some(exact)) => Some((survey.need(precise_from.as_deref(), "GeoJSON"), Some(exact))),
+            Some(None) => {
+                let from = public_crs.as_deref().map_err(|e| SurveyShifts::refused(format!("GeoJSON · {e}")))?;
+                Some((survey.need(Some(from), "GeoJSON"), None))
+            }
+        };
+        read.push((f, props, surveyed));
+    }
+    let survey = survey.build(crs)?;
+    let mut all_precise = true;
+    for (i, (f, props, surveyed)) in read.into_iter().enumerate() {
         let z = height.as_ref().map(|h| &f["properties"][h]).unwrap_or(&Value::Null);
-        let exact = precise.as_ref().and_then(|to_drawing| precise_geoms(f, &props, z, to_drawing));
-        all_precise &= exact.is_some();
-        match exact.map(Ok).unwrap_or_else(|| geojson_geom(&f["geometry"], z, &shift)) {
+        let geoms = match surveyed {
+            // A survey point in the coordinates chosen for it, and no others:
+            // one it cannot place there stops the restore, as in a GeoPackage.
+            Some((from, exact)) => {
+                all_precise &= exact.is_some();
+                let geoms = geojson_geom(exact.as_ref().unwrap_or(&f["geometry"]), z, &survey[&from]);
+                Ok(geoms.map_err(|e| format!("GeoJSON: {} {}: {e}", tr("object", "feature"), i + 1))?)
+            }
+            None => {
+                let exact = precise.as_ref().and_then(|to_drawing| precise_geometry(f, &props).and_then(|g| geojson_geom(&g, z, to_drawing).ok()));
+                all_precise &= exact.is_some();
+                exact.map(Ok).unwrap_or_else(|| geojson_geom(&f["geometry"], z, &shift))
+            }
+        };
+        match geoms {
             Ok(geoms) if !geoms.is_empty() => out.features.extend(geoms.into_iter().map(|geom| GeoFeature { geom, props: props.clone() })),
             Ok(_) => out.warnings.push(format!("GeoJSON: {} {}: {}", tr("object", "feature"), i + 1, tr("geen tekenbare geometrie", "no drawable geometry"))),
             Err(e) => out.warnings.push(format!("GeoJSON: {} {}: {e}", tr("object", "feature"), i + 1)),
@@ -510,19 +634,30 @@ fn without_edited_positions(check: &str, props: &mut BTreeMap<String, String>) {
 }
 
 /// The feature's geometry from its full-precision positions (`xy` in the
-/// [`geoexport::CAD_EXTRA`]), in the drawing's CRS; `None` without them,
-/// or when the geometry is no longer the one the export wrote (edited
-/// elsewhere, by its [`geoexport::geometry_check`]): that geometry then
-/// holds. The check compares the file with itself, so the positions hold
-/// whatever transformation wrote the longitudes and latitudes (with or
-/// without the RD correction grid) and whatever one reads them.
-fn precise_geoms(f: &Value, props: &BTreeMap<String, String>, z: &Value, to_drawing: &Shift) -> Option<Vec<Geom>> {
+/// [`geoexport::CAD_EXTRA`]), in the export's CRS; `None` without them,
+/// when they do not have the geometry's parts and positions
+/// ([`same_nesting`]), or when the geometry is no longer the one the export
+/// wrote (edited elsewhere, by its [`geoexport::geometry_check`]): that
+/// geometry then holds. The check compares the file with itself, so the
+/// positions hold whatever transformation wrote the longitudes and
+/// latitudes (with or without the RD correction grid) and whatever one
+/// reads them.
+fn precise_geometry(f: &Value, props: &BTreeMap<String, String>) -> Option<Value> {
     let extra: Value = serde_json::from_str(props.get(geoexport::CAD_EXTRA)?).ok()?;
-    if extra["xy_controle"].as_str()? != geoexport::geometry_check(&f["geometry"]) {
+    if extra["xy_controle"].as_str()? != geoexport::geometry_check(&f["geometry"]) || !same_nesting(&extra["xy"], &f["geometry"]["coordinates"]) {
         return None;
     }
-    let g = serde_json::json!({"type": f["geometry"]["type"], "coordinates": extra["xy"]});
-    geojson_geom(&g, z, to_drawing).ok()
+    Some(serde_json::json!({"type": f["geometry"]["type"], "coordinates": extra["xy"]}))
+}
+
+/// Whether the exact positions `xy` have the parts, rings and positions of
+/// the `public` coordinates, each position two finite numbers.
+fn same_nesting(xy: &Value, public: &Value) -> bool {
+    match (xy.as_array(), public.as_array()) {
+        (Some(x), Some(p)) if p.first().is_some_and(Value::is_array) => x.len() == p.len() && x.iter().zip(p).all(|(x, p)| same_nesting(x, p)),
+        (Some(x), Some(_)) => x.len() == 2 && x.iter().all(|v| v.as_f64().is_some_and(f64::is_finite)),
+        _ => false,
+    }
 }
 
 /// A GeoJSON geometry with the heights the export kept beside it (same

@@ -88,15 +88,7 @@ fn number_attr(n: roxmltree::Node, name: &str, unit: f64) -> Result<Option<f64>,
 }
 
 fn unit_of(name: &str) -> f64 {
-    match name.to_ascii_lowercase().as_str() {
-        "millimeter" => 0.001,
-        "centimeter" => 0.01,
-        "decimeter" => 0.1,
-        "kilometer" => 1000.0,
-        "foot" | "internationalfoot" => 0.3048,
-        "ussurveyfoot" => 1200.0 / 3937.0,
-        _ => 1.0,
-    }
+    super::landmeten::metres_per_unit(name).unwrap_or(1.0)
 }
 
 pub fn parse(text: &str) -> Result<LandXml, String> {

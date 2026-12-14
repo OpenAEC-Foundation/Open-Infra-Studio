@@ -28,7 +28,7 @@ pub struct FileData {
     /// Source objects omitted while keeping the rest of the file readable.
     pub skipped: usize,
     /// The system the geometry was read in, when reading depends on it (GML
-    /// arcs given by a radius): [`Source::resolve`] of the file's own.
+    /// arcs given by a radius), or the GeoJSON default when none was given.
     pub source_crs: Option<String>,
 }
 
@@ -149,11 +149,15 @@ pub fn kind(path: &Path) -> Kind {
 
 /// `EPSG:xxxx` from a GeoJSON `crs` name, a URN or a URL.
 fn epsg_from_name(name: &str) -> Option<String> {
-    let digits: String = name.rsplit([':', '/', '#']).next()?.chars().filter(|c| c.is_ascii_digit()).collect();
-    if name.to_ascii_uppercase().contains("CRS84") {
+    let name = name.trim().to_ascii_uppercase();
+    let last = name.rsplit([':', '/', '#']).next()?;
+    if last == "CRS84" {
         return Some("EPSG:4326".into());
     }
-    (!digits.is_empty() && name.to_ascii_uppercase().contains("EPSG")).then(|| format!("EPSG:{digits}"))
+    // The legacy GML form http://www.opengis.net/gml/srs/epsg.xml#3857.
+    let legacy = name.rsplit_once('#').is_some_and(|(head, _)| head.rsplit('/').next() == Some("EPSG.XML"));
+    (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) && (legacy || name.split([':', '/', '#']).any(|s| s == "EPSG")))
+        .then(|| format!("EPSG:{last}"))
 }
 
 /// The EPSG code a WKT names: the root `AUTHORITY` / `ID` (the last one in
@@ -207,17 +211,32 @@ pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
 
 // ── GeoJSON ─────────────────────────────────────────────────────────────────
 
+/// The CRS a GeoJSON document declares, and the one it is read in when it
+/// declares none ([`FileData::crs`] and [`FileData::source_crs`]). RFC 7946
+/// uses longitude, latitude. A legacy declaration that we cannot understand
+/// is different from a file without one: both are then `None`.
+pub(crate) fn geojson_crs(v: &Value) -> (Option<String>, Option<String>) {
+    match v.get("crs") {
+        None => (None, Some("EPSG:4326".into())),
+        Some(c) => (c["properties"]["name"].as_str().and_then(epsg_from_name), None),
+    }
+}
+
 pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
     let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("GeoJSON: {e}"))?;
+    let (crs, source_crs) = geojson_crs(&v);
     let v = if v["type"] == "Feature" { serde_json::json!({"type": "FeatureCollection", "features": [v]}) } else { v };
-    let crs = v["crs"]["properties"]["name"].as_str().and_then(epsg_from_name).or(Some("EPSG:4326".into()));
     let mut features = vector::parse_geojson(&v);
     if v["openinfra"]["formaat"] == crate::geoexport::FORMAT {
         for f in &mut features {
             without_restore_fields(&mut f.props, &Map::new());
         }
     }
-    Ok(FileData { format: "GeoJSON", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
+    let mut warnings = Vec::new();
+    if vector::more_results(&v, features.len()) {
+        warnings.push(tr("Dit bestand bevat een deel van de resultaten.", "This file contains part of the results.").to_owned());
+    }
+    Ok(FileData { format: "GeoJSON", features, crs, source_crs, warnings, ..Default::default() })
 }
 
 /// The attributes of an element of an Open Infra drawing export without
@@ -477,12 +496,19 @@ pub fn gpkg_tables(db: &rusqlite::Connection) -> Result<Vec<(String, String, i64
     Ok(tables)
 }
 
-/// `EPSG:xxxx` of a GeoPackage srs id.
+/// `EPSG:xxxx` of a GeoPackage srs id: the one its spatial reference names
+/// ([`gpkg_epsg`]), else the srs id itself when it is positive, as many
+/// writers number them. Good enough to put map geometry in place.
 pub fn gpkg_crs(db: &rusqlite::Connection, srs: i64) -> Option<String> {
+    gpkg_epsg(db, srs).or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")))
+}
+
+/// `EPSG:xxxx` when the spatial reference of a GeoPackage srs id is EPSG's
+/// (its `organization`); a database-local id is no evidence of a system.
+pub fn gpkg_epsg(db: &rusqlite::Connection, srs: i64) -> Option<String> {
     db.query_row("SELECT organization, organization_coordsys_id FROM gpkg_spatial_ref_sys WHERE srs_id = ?1", [srs], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
         .ok()
         .and_then(|(org, id)| org.eq_ignore_ascii_case("EPSG").then(|| format!("EPSG:{id}")))
-        .or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")))
 }
 
 /// Quote an SQLite identifier.

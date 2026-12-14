@@ -934,8 +934,16 @@ pub fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<Str
             Geom::Line(v) => serde_json::json!({"type": "LineString", "coordinates": v.iter().map(&ll).collect::<Result<Vec<_>, _>>()?}),
             Geom::Polygon(r) => serde_json::json!({"type": "Polygon", "coordinates": r.iter().map(|ring| ring.iter().map(&ll).collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?}),
         };
+        let survey = f.props.get(crate::survey::KIND).is_some_and(|s| s == "survey");
         let mut properties: serde_json::Map<String, serde_json::Value> = f.props.iter()
-            .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone()))).collect();
+            .map(|(k, v)| {
+                let value = if survey && k.starts_with(crate::survey::FIELD) {
+                    serde_json::from_str(v).unwrap_or_else(|_| json!(v))
+                } else {
+                    json!(v)
+                };
+                (k.clone(), value)
+            }).collect();
         properties.insert(height_property.clone(), heights);
         if f.props.contains_key("cad_type") {
             let extra = match f.props.get(CAD_EXTRA) {

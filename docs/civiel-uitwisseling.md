@@ -72,6 +72,142 @@ you supply the height yourself. Its reference stays open until you confirm it.
 One command can place both kinds. If the ground for a point without a height
 is missing, the command places none of them.
 
+### Survey points from GeoJSON
+
+Open the file under **Maps & data → Files**. Leave **Import as** on **GIS
+features** to draw the points as map symbols. To use them for terrain,
+sections and point exports, choose a survey description. The list only
+shows descriptions that fit the file: every feature is one `Point`, every
+field the description names is present on every point, and the coordinates
+can be in the source coordinate system. Check the source, the height field,
+its unit, the reference, where the points will land and the number of
+points with and without a height before you import. Matching field names alone cannot tell
+you where the file came from or how accurately the points were measured.
+
+The [catalogue](../assets/servers/surveys.json) includes two examples.
+
+| Description | What the height represents |
+|---|---|
+| `bro-gmw-ground` | [BRO groundwater monitoring wells](https://docs.geostandaarden.nl/bro/cv-im-gmw-20231201/#x6-3-6-4-maaiveldpositie) in the Netherlands. Ground level at the well, in metres relative to NAP. Check the observation method before using it for design. A file without a coordinate system is read as ETRS89 longitude and latitude. |
+| `ri-ninigret-2018` | [Ninigret marsh survey](https://services8.arcgis.com/HHb8XkBvFqtzGH36/arcgis/rest/services/TOPO_Post_TLD_ni_MarshElevation_2018_05_pt_2011prj/FeatureServer/0/metadata) in Rhode Island, May 2018. Elevation in metres relative to NAVD88, with GEOID 12B. |
+
+For another supplier, save one description as a JSON file and choose
+**Custom description → Browse**. For example, a surveyor who delivers
+international feet relative to a local zero and writes `-9999` for
+unmeasured heights could use this file.
+
+```json
+{
+  "version": 1,
+  "id": "pier-7-survey",
+  "name": "Pier 7 survey",
+  "attribution": "Pier 7 field team",
+  "identifier": "Station",
+  "code": "type",
+  "height": {
+    "field": "Level",
+    "unit": "foot",
+    "datum": "Pier 7",
+    "missing": [-9999]
+  }
+}
+```
+
+Each feature must be one `Point` with a unique, nonempty identifier.
+Use the exact field names. Omit `code` when the survey has no code column.
+Only the named height property supplies a height. A third coordinate in
+the geometry is ignored. A null value or a listed missing value gives a
+point without height. A missing value only matches a value of its own
+type: the text `"0"` does not match the number `0`. A measured zero
+counts. Use `meter`, `millimeter`, `foot` or `usSurveyFoot` as
+appropriate. The importer converts units to metres and keeps the original
+attributes and credit on the point in the DWG. It does not convert between
+height references.
+
+A DWG keeps at most 32,767 bytes of object data per point. When the
+attributes of one point need more, the import stops and names that point.
+List the attributes you need in `keep`. The point number, height,
+reference and source are always kept.
+
+Add `"default_crs": "EPSG:4258"` when the supplier always delivers in one
+coordinate system and its files do not say so. A coordinate system declared
+in the file, or chosen in the dialog or the command, comes first. Without
+either, GeoJSON is longitude and latitude in WGS 84. When the file declares
+a coordinate system the program cannot read, `default_crs` does not apply.
+Specify the source EPSG code yourself.
+
+Set `datum` to `"unknown"` if the reference is unknown. A named datum
+can include a `system` description and a `datum_field` to check against
+every row. Set the project to a projected coordinate system in metres.
+For longitude and latitude use GeoJSON order, longitude first. For a
+projected file without a usable declaration, specify the source EPSG code.
+Always supply the complete survey. A response marked as a partial page or
+an invalid observation stops the import before any points are drawn.
+
+The command takes the same description as its last argument.
+
+```text
+GIS_FILE_IMPORT wells.geojson SURVEY=bro-gmw-ground
+GIS_FILE_IMPORT "pier survey.geojson" EPSG:28992 SURVEY="field team.json"
+```
+
+A description that does not fit the file is refused with the first point
+that does not fit. A plain `GIS_FILE_IMPORT` of a GeoJSON file names the
+catalogue descriptions that fit it in its message.
+
+### Where survey points land
+
+A survey point is only placed when the program can vouch for its position
+in the project coordinate system. A map layer may be a few decimetres off.
+A survey point may not.
+
+- The file and the project use the same coordinate system: the
+  coordinates are kept.
+- Both systems share one geodetic reference frame, such as WGS 84 or
+  ETRS89: only the map projections are applied.
+- ETRS89 to RD New, or back: NSGI's RDNAPTRANS 2018 procedure with its
+  correction grid. The program downloads the grid once from NSGI. Without
+  it the position would be several centimetres off, so the import stops
+  when the grid cannot be downloaded.
+- Anything else is refused. That includes WGS 84 to RD and NAD83(2011) to
+  WGS 84. These look alike but differ by decimetres up to a metre.
+- A geocentric system, such as EPSG:4978, is refused. Its X and Y alone
+  do not give a position on the ground.
+
+The message names both coordinate systems and their reference frames.
+Ask the surveyor for the points in the project coordinate system, or
+choose the coordinate system they were really measured in. Do not choose
+another system only to get past the check. A system outside the built-in
+list needs its definition from epsg.io once, so the first import in that
+system needs an internet connection. The drawing keeps the reference frame
+of its project coordinate system. After reopening, an import works
+offline. A drawing saved before this version does not have it yet and
+still needs the connection.
+
+The same rule applies when you put an Open Infra GeoJSON or GeoPackage
+export back, in another project or in the same one. Its survey points are
+refused when no verified transformation exists. The dialog then offers the
+file only as GIS features and says why. Other elements follow the map
+transformation.
+
+- A survey point comes back from the exact position the export kept. If
+  the point was moved in a GIS editor, or its exact position is missing or
+  incomplete, its GeoJSON coordinates count instead, and the check uses
+  their system. That is the system the file declares, or longitude and
+  latitude in WGS 84 when it declares none. A declaration the program
+  cannot read stops the restore.
+- A GeoPackage layer that does not name its coordinate system by an EPSG
+  code (`srs_id` -1 or 0, or a system of another organisation, such as a
+  local grid) cannot bring survey points back. The project coordinate
+  system is no proof of where they were measured.
+- All survey points are checked before anything is drawn. A correction
+  grid that one of them needs is downloaded first, so points and their
+  symbols land with the same grid.
+- The object data of a restored point holds its new position.
+- If you change the project location while the dialog has the file open,
+  the dialog checks the restore again before it imports anything. The
+  settings you entered for the file stay.
+
 ### Confirming or correcting a survey
 
 1. Check the surveyor's report. A correction changes the name of the
