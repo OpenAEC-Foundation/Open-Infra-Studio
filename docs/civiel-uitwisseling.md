@@ -84,10 +84,11 @@ is missing, the command places none of them.
    current reference, enter the verified name and apply. For locked imports
    you can explicitly allow a temporary unlock for this edit.
 
-A breakline drawn from point codes belongs to the observations it joins. It
-is corrected together with them, once every one of its observations carries
-the new reference. Until then it keeps the old one and a terrain from these
-points is refused. The points can be corrected in several steps.
+A breakline drawn from point codes, on import or with `CIV_CODES_APPLY`,
+belongs to the observations it joins. It is corrected or confirmed together
+with them, once every one of its observations carries the new reference.
+Until then it keeps the old one and a terrain from these points is refused.
+The points can be corrected in several steps.
 
 Undo reverses the correction in one step. The first declared reference stays
 in the object's data. Rebuild any dependent surfaces or designs that used the

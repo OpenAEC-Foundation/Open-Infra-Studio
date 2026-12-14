@@ -54,13 +54,19 @@ In GitHub Actions draait deze test elke maandag. Hij is ook op verzoek te starte
 
 ## 3. End-to-end in Open CAD Studio
 
-De proef voor hoogtes gebruikt een eigen tijdelijke tekening. Ze werkt
-zonder venster en haalt alleen voor één rioolstap AHN op bij PDOK.
+De offline proef voor hoogtes gebruikt een eigen tijdelijke tekening.
 Zet `OCS_BIN` op de executable en `OCS_BUNDLED_PLUGINS_DIR` op de map
 met de twee pluginmappen voor GIS en Civiel.
 
 ```bash
 python3 tests/e2e/uitwisseling_e2e.py --height-references
+```
+
+Met `--ahn` erbij draaien ook de rioolstappen die AHN ophalen bij PDOK.
+Die hebben internet nodig.
+
+```bash
+python3 tests/e2e/uitwisseling_e2e.py --height-references --ahn
 ```
 
 De proef volgt meetpunten, breuklijnen, terrein en riolering door een

@@ -31,10 +31,11 @@ uploaded anywhere.
 
 Usage
   python3 tests/e2e/uitwisseling_e2e.py [--ocs PATH] [--port 18813]
-  python3 tests/e2e/uitwisseling_e2e.py --height-references
+  python3 tests/e2e/uitwisseling_e2e.py --height-references [--ahn]
 
-The second command is offline. Set OCS_BIN and OCS_BUNDLED_PLUGINS_DIR
-to the host and a directory with both plugins. No GUI or venv is needed.
+The second command is offline. With --ahn it also runs the sewer checks
+that fetch AHN from PDOK. Set OCS_BIN and OCS_BUNDLED_PLUGINS_DIR to the
+host and a directory with both plugins. No GUI or venv is needed.
 
 The report goes to target/e2e-uitwisseling/rapport.md.
 """
@@ -77,8 +78,9 @@ def check(**files):
         raise RuntimeError(f"uitwisseling_check.py: {r.stderr[-800:]}")
 
 
-def height_references(root):
-    """Follow survey heights through design, DWG reopen and exchange."""
+def height_references(root, ahn=False):
+    """Follow survey heights through design, DWG reopen and exchange.
+    With `ahn` the sewer cases that fetch AHN from PDOK run as well."""
     from infra_objects import drawing, fields
 
     def landxml(name, body, datum, system=""):
@@ -143,6 +145,17 @@ def height_references(root):
             run(command, key)
             assert math.isclose(result(key)["data"]["ophogen_m3"], 24, rel_tol=0.02), result(key)
 
+    # The two surveys name only the system. A design 1 m higher on each
+    # links both spellings to NAP, so the 200 m² compare as one ground.
+    with drawing(root) as (send, run):
+        for name, height, datum, status in (("westGround", 10, "", ""), ("westDesign", 11, "NAP", " STATUS=N")):
+            run(f"CIV_LANDXML {surface(name, height, datum, system='NAP height')}{status}", name)
+            east = surface(name.replace("west", "east"), height, datum, system="NAP height (EPSG:5709)", xy=((20, 0), (20, 10), (0, 10)))
+            run(f"CIV_LANDXML {east}{status}", name.replace("west", "east"))
+        for key, command in (("gridLinked", "CIV_VOLUME"), ("exactLinked", "CIV_VOLUME_TIN KAART=nee")):
+            run(command, key)
+            assert math.isclose(result(key)["data"]["ophogen_m3"], 200, rel_tol=0.02), result(key)
+
     with drawing(root) as (send, run):
         run(f"CIV_LANDXML {pier}", "sampleGround")
         run("CIV_POINT 3,2 NR=X", "sample")
@@ -175,6 +188,25 @@ def height_references(root):
                 send("select", handles=[])
             run("CIV_TIN BRON=PUNTEN", "codedGround", success=bool(z))
             assert bool(handles("Mesh")) == bool(z)
+
+    # Confirming all points of an undeclared import also declares their
+    # breakline. A line from CIV_CODES_APPLY follows a correction as well,
+    # also after DWG reopen.
+    codes.write_text("A,0,0,4,LBRK1 B\nB,10,0,4,LBRK1\nC,0,10,0,LBRK1\n")
+    for key, imported, correction in (("confirmed", "CODES=ja", "DATUM=Yard"), ("applied", "DATUM=Pier", "VAN=Pier DATUM=Yard")):
+        with drawing(root) as (send, run):
+            run(f"CIV_POINTS_IMPORT {codes} FORMAAT=PENZD {imported}", key)
+            if "CODES" not in imported:
+                run("CIV_CODES_APPLY", key + "Codes")
+            assert not send("save", path=str(root / (key + ".dwg"))).get("dropped_on_save")
+        with drawing(root, root / (key + ".dwg")) as (send, run):
+            send("select", handles=handles("Point"))
+            run(f"CIV_HEIGHT_REFERENCE {correction} ONTGRENDEL=ja", key + "Points")
+            line, = handles("Polyline3D")
+            assert "oi.height.v1.datum=Yard" in fields(send, line, "OPENINFRA"), key
+            send("select", handles=[])
+            run("CIV_TIN BRON=PUNTEN", key + "Ground")
+            assert "hoogtereferentie_melding" not in result(key + "Ground")["data"], result(key + "Ground")
 
     for datum in ("", "Yard"):
         dwg = root / ((datum or "undeclared") + ".dwg")
@@ -381,16 +413,28 @@ def height_references(root):
         row = (root / "cover_leidingen.csv").read_text().splitlines()[1].split(";")
         assert row[14:16] == ["3,757", "0,80"], row
 
-    # A design on NAP covers half of a street in Dordrecht. AHN gives the
-    # other half. A survey on Yard, 100 m away, is not under this sewer.
-    with drawing(root) as (send, run):
-        run("GIS_SITE RD 104885 425320 200 150 Dordrecht", "street")
-        run(f"CIV_LANDXML {surface('yardSurvey', 11, 'Yard', xy=((104960, 425380), (104975, 425380), (104960, 425390)))}", "yardSurvey")
-        half = surface("half", 2.5, "NAP", system="NAP height", xy=((104880, 425270), (104920, 425270), (104880, 425300)))
-        run(f"CIV_LANDXML {half} STATUS=N", "half")
-        run("CIV_SEWER PUNTEN=104910,425283;104850,425285 DIAMETER=250 MATERIAAL=PVC VERHANG=1:250 STELSEL=DWA NAAM=street MAAIVELD=ONTWERP", "filled")
-        ground = result("filled")["data"]["maaiveld"]
-        assert "AHN" in ground and "TIN N" in ground, result("filled")
+    if ahn:
+        # A design on NAP covers half of a street in Dordrecht. AHN gives the
+        # other half. A survey on Yard, 100 m away, is not under this sewer.
+        with drawing(root) as (send, run):
+            run("GIS_SITE RD 104885 425320 200 150 Dordrecht", "street")
+            run(f"CIV_LANDXML {surface('yardSurvey', 11, 'Yard', xy=((104960, 425380), (104975, 425380), (104960, 425390)))}", "yardSurvey")
+            half = surface("half", 2.5, "NAP", system="NAP height", xy=((104880, 425270), (104920, 425270), (104880, 425300)))
+            run(f"CIV_LANDXML {half} STATUS=N", "half")
+            run("CIV_SEWER PUNTEN=104910,425283;104850,425285 DIAMETER=250 MATERIAAL=PVC VERHANG=1:250 STELSEL=DWA NAAM=street MAAIVELD=ONTWERP", "filled")
+            ground = result("filled")["data"]["maaiveld"]
+            assert "AHN" in ground and "TIN N" in ground, result("filled")
+
+        # The same half on Pier, with the sewer starting outside it. AHN
+        # cannot fill the gap, so the profile draws without it.
+        with drawing(root) as (send, run):
+            run("GIS_SITE RD 104885 425320 200 150 Dordrecht", "localStreet")
+            half = surface("pierHalf", 2.5, "Pier", xy=((104880, 425270), (104920, 425270), (104880, 425300)))
+            run(f"CIV_LANDXML {half} STATUS=N", "pierHalf")
+            run("CIV_SEWER PUNTEN=104850,425285;104890,425283 DIAMETER=250 MATERIAAL=PVC VERHANG=1:250 STELSEL=DWA NAAM=local MAAIVELD=ONTWERP", "local")
+            assert "AHN" not in result("local")["data"]["maaiveld"], result("local")
+            run("CIV_SEWER_PROFILE RIOOL=local", "localProfile")
+            assert "AHN" not in result("localProfile")["message"], result("localProfile")
 
     # The only sampled terrain is at x=7. A first estimate at x=10
     # is not evidence for the next one at x=16 or for pipe cover.
@@ -589,11 +633,14 @@ def main():
     ap.add_argument("--port", type=int, default=18813)
     ap.add_argument("--no-install", action="store_true", help="use the plugins already in the isolated folder")
     ap.add_argument("--height-references", action="store_true", help="run the offline DWG height checks only")
+    ap.add_argument("--ahn", action="store_true", help="with --height-references: also the sewer checks that fetch AHN from PDOK")
     args = ap.parse_args()
+    if args.ahn and not args.height_references:
+        ap.error("--ahn only applies to --height-references")
     if args.height_references:
         os.environ["OCS_BIN"] = args.ocs
         with tempfile.TemporaryDirectory() as work:
-            height_references(Path(work))
+            height_references(Path(work), args.ahn)
         return
     OUT.mkdir(parents=True, exist_ok=True)
     xdg = OUT / "xdg"

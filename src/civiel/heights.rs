@@ -23,6 +23,12 @@ const INPUT_SYSTEM: &str = "oi.height.v1.input.system";
 // The last result may also contain estimates and manual overrides.
 const FIXED_DATUM: &str = "oi.height.v1.fixed.datum";
 const FIXED_SYSTEM: &str = "oi.height.v1.fixed.system";
+/// The handles of the points coded linework was drawn from.
+pub(super) const OBSERVATIONS: &str = "punt_handles";
+
+pub(super) fn observation_key(h: Handle) -> String {
+    format!("{:X}", u64::from(h))
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct HeightReference {
@@ -204,40 +210,54 @@ impl HeightSelection {
             return Err(tr("selecteer eerst meetpunten of een volledig terrein met grens", "select survey points or a complete terrain with its boundary first").into());
         }
         let current = references.resolve()?;
-        let selected: HashSet<_> = handles.iter().copied().collect();
-        let doc = if points > 0 || !terrains.is_empty() { Some(bridge::snapshot()?) } else { None };
-        let entities = || doc.iter().flat_map(|d| d.model_space_entities());
-        if !terrains.is_empty() && entities().any(|e| !selected.contains(&e.common().handle)
-            && terrain_key(e).is_some_and(|key| terrains.contains(&key))) {
-            return Err(tr("selecteer alle delen van het terrein, inclusief de grens", "select every part of the terrain, including its boundary").into());
-        }
-        // A coded breakline has the heights of its observations and no
-        // evidence of its own. It follows a correction once every one of
-        // them has the new reference, selected or not. Point numbers
-        // repeat between deliveries, so the source is part of the name.
-        let observation = |e: &EntityType, number: &str| (object_data::value(e, "bron").unwrap_or_default().to_owned(), number.to_owned());
-        let corrected: HashSet<_> = objects.iter()
-            .filter_map(|e| object_data::value(e, "puntnummer").map(|n| observation(e, n)))
-            .collect();
-        let mut others = std::collections::HashMap::<_, Vec<HeightReference>>::new();
-        let mut lines = Vec::new();
-        if !corrected.is_empty() {
-            for e in entities().filter(|e| !selected.contains(&e.common().handle) && object_data::DrawingPoint::is_survey(e)) {
-                if let Some(n) = object_data::value(e, "puntnummer") {
-                    others.entry(observation(e, n)).or_default().push(HeightReference::from_object(e));
-                }
-            }
-            for e in entities().filter(|e| matches!(e, EntityType::Polyline3D(_)) && object_data::value(e, "code").is_some()) {
-                let Some(numbers) = object_data::value(e, "punten") else { continue };
-                let names: Vec<_> = numbers.split(';').map(|n| observation(e, n)).collect();
-                let known = names.iter().all(|n| corrected.contains(n) || others.contains_key(n));
-                if known && names.iter().any(|n| corrected.contains(n)) && HeightReference::from_object(e).known() {
-                    let rest = names.iter().filter_map(|n| others.get(n)).flatten().cloned().collect();
-                    lines.push((e.clone(), rest));
-                }
+        if !terrains.is_empty() {
+            let selected: HashSet<_> = handles.iter().copied().collect();
+            if bridge::snapshot()?.model_space_entities().any(|e| !selected.contains(&e.common().handle)
+                && terrain_key(e).is_some_and(|key| terrains.contains(&key))) {
+                return Err(tr("selecteer alle delen van het terrein, inclusief de grens", "select every part of the terrain, including its boundary").into());
             }
         }
+        let lines = if points > 0 { Self::coded_lines(&objects, handles)? } else { Vec::new() };
         Ok(Self { objects, points, lines, terrains: terrains.len(), current })
+    }
+
+    /// A coded breakline has the heights of its observations and no
+    /// evidence of its own. It follows a correction once every one of
+    /// them has the new reference, selected or not. The points and lines
+    /// are read like the other survey commands read them.
+    fn coded_lines(objects: &[EntityType], handles: &[Handle]) -> Result<Vec<(EntityType, Vec<HeightReference>)>, String> {
+        let doc = super::document(&["punten", "codes"], handles)?;
+        let selected: HashSet<_> = handles.iter().copied().collect();
+        // A line names its points by handle. A line drawn before that
+        // names them by number. Numbers repeat between deliveries, so the
+        // source is part of the name; on such a line it is the point file.
+        let named = |source: &EntityType, number: &str| format!("{}\u{1f}{number}", object_data::value(source, "bron").unwrap_or_default());
+        let keys = |e: &EntityType| {
+            let mut keys = vec![observation_key(e.common().handle)];
+            keys.extend(object_data::value(e, "puntnummer").map(|n| named(e, n)));
+            keys
+        };
+        let corrected: HashSet<_> = objects.iter().filter(|e| object_data::DrawingPoint::is_survey(e)).flat_map(keys).collect();
+        let mut others = std::collections::HashMap::<_, Vec<HeightReference>>::new();
+        for e in doc.model_space_entities().filter(|e| !selected.contains(&e.common().handle) && object_data::DrawingPoint::is_survey(e)) {
+            for key in keys(e) {
+                others.entry(key).or_default().push(HeightReference::from_object(e));
+            }
+        }
+        let mut lines = Vec::new();
+        for e in doc.model_space_entities().filter(|e| matches!(e, EntityType::Polyline3D(_)) && object_data::value(e, "code").is_some()) {
+            let names: Vec<_> = match (object_data::value(e, OBSERVATIONS), object_data::value(e, "punten")) {
+                (Some(ids), _) => ids.split(';').map(str::to_owned).collect(),
+                (None, Some(numbers)) => numbers.split(';').map(|n| named(e, n)).collect(),
+                (None, None) => continue,
+            };
+            let known = names.iter().all(|n| corrected.contains(n) || others.contains_key(n));
+            if known && names.iter().any(|n| corrected.contains(n)) {
+                let rest = names.iter().filter_map(|n| others.get(n)).flatten().cloned().collect();
+                lines.push((e.clone(), rest));
+            }
+        }
+        Ok(lines)
     }
 
     pub fn name(&self) -> &str {

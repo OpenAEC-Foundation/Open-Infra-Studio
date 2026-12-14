@@ -847,8 +847,8 @@ pub struct Grond {
     overlap: Option<(char, XY)>,
     bron: Option<Hoogtebron>,
     bron_err: Option<String>,
-    /// Whether the remote source may fill gaps for the network being
-    /// sampled. Undecided: judge by the terrains that contributed so far.
+    /// Whether the remote source may fill gaps for the stations being
+    /// sampled, as `decide` found. Undecided: it does not.
     fill: Option<bool>,
     used: BTreeSet<String>,
     references: HeightReferences,
@@ -897,7 +897,7 @@ impl Grond {
             tins.extend(groups.by_status(doc, c)?.into_iter().map(|tin| (c, tin)));
         }
         // A terrain elsewhere in the drawing says nothing about this
-        // network. `sample` decides the fallback from the terrains used.
+        // network. `decide` judges the fallback by the terrains used.
         let (bron, bron_err) = match hoogtebron(ctx) {
             Ok(b) => (Some(b), None),
             Err(e) => (None, Some(e)),
@@ -911,19 +911,27 @@ impl Grond {
         self.used.clear();
     }
 
-    /// Ground levels for one network. The terrains it samples decide
-    /// whether the remote source may fill the gaps between them: first a
-    /// pass over the terrains alone, then the pass that counts.
-    fn sample(&mut self, net: &mut Net, step: f64) -> Vec<Bevinding> {
+    /// Whether the remote source may fill the gaps between the terrains
+    /// that `stations` hit, beside the `given` levels. `stations` samples
+    /// the terrains alone; the samples that count follow.
+    fn decide(&mut self, given: &HeightReferences, stations: impl FnOnce(&mut dyn FnMut(XY) -> Option<f64>)) {
         self.reset();
         self.fill = Some(false);
         if let Some(reference) = self.bron.as_ref().map(|b| b.reference()) {
             if !self.tins.is_empty() {
-                net.sample_ground(&mut |p| self.height(p), step);
+                stations(&mut |p| self.height(p));
             }
+            self.references.extend(given);
             self.fill = Some(self.references.permit_fill(&reference));
             self.reset();
         }
+    }
+
+    /// Ground levels for one network.
+    fn sample(&mut self, net: &mut Net, step: f64) -> Vec<Bevinding> {
+        self.decide(&HeightReferences::default(), |height| {
+            net.sample_ground(height, step);
+        });
         net.sample_ground(&mut |p| self.height(p), step)
     }
 
@@ -956,10 +964,10 @@ impl Grond {
         if let Some((_, z)) = hit {
             return Some(z / self.f);
         }
-        let b = self.bron.as_mut()?;
-        if !self.fill.unwrap_or_else(|| self.references.permit_fill(&b.reference())) {
+        if self.fill != Some(true) {
             return None;
         }
+        let b = self.bron.as_mut()?;
         let z = b.height(d);
         if z.is_some() && self.used.insert(b.label()) {
             self.references.add(b.reference());
@@ -2136,7 +2144,7 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
     let len = *st.last().unwrap();
     // Ground every step along the pipes.
     let step = opt.step.max(0.25);
-    let mut samples: Vec<(f64, Option<f64>)> = Vec::new();
+    let mut stations: Vec<(f64, XY)> = Vec::new();
     for (j, &i) in path.iter().enumerate() {
         let l = &net.leidingen[i];
         let (a, b) = (net.putten[l.van].xy, net.putten[l.naar].xy);
@@ -2147,10 +2155,16 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
                 continue;
             }
             let t = q as f64 / n as f64;
-            let z = ground.height([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-            samples.push((st[j] + pl * t, z));
+            stations.push((st[j] + pl * t, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]));
         }
     }
+    // The saved levels count as much as the terrain under this run.
+    ground.decide(&net.references, |height| {
+        for &(_, p) in &stations {
+            height(p);
+        }
+    });
+    let samples: Vec<(f64, Option<f64>)> = stations.iter().map(|&(s, p)| (s, ground.height(p))).collect();
     // A profile overlays the saved inverts on the current terrain. A
     // replacement survey must not silently change the reference underneath.
     ground.validate(net.references.clone())?;

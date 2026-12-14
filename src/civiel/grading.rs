@@ -1854,7 +1854,8 @@ fn band_colour(ramp: &[u8; 5], i: usize, n: usize) -> u8 {
 pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
-    let doc = super::document(&["tin"], &[])?;
+    // A named ground need not be indexed or selected.
+    let doc = super::document(&["tin"], req.ground.as_slice())?;
     // The gradings are read first: only the ground under them takes part.
     let (against, bouwrijp) = match req.design {
         DesignPick::Auto => (terrein::Against::Selection, None),
@@ -1875,7 +1876,6 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         }),
         (None, _) => {
             let level = terrein::level_tin(ground.extent(), opt.level * f).ok_or(tr("geen ontwerpoppervlak gevonden", "no design surface found"))?;
-            ground.check_against(&level)?;
             (level, tf!("peil {}", "level {}", level_text(opt.level)))
         }
     };

@@ -299,10 +299,11 @@ pub(super) fn draw_referenced(
 }
 
 /// Register the drawn points (the first of every three entities: point and
-/// two cross lines) in the drawing's object index.
-pub fn index_points(handles: &[Handle], n: usize) {
+/// two cross lines) in the drawing's object index. Returns their handles.
+pub fn index_points(handles: &[Handle], n: usize) -> Vec<Handle> {
     let points: Vec<Handle> = handles.iter().step_by(3).take(n).copied().collect();
     crate::bridge::index_add("punten", "", &points, false);
+    points
 }
 
 /// Import a point file: parse, draw, one undo step.
@@ -336,9 +337,9 @@ pub fn import_referenced(
     let label = format!("Punten {name}");
     let (written, coded) = crate::bridge::with_import_undo(&label, || {
         let handles = out.write_import(&label, "Landmeten")?;
-        index_points(&handles, n);
+        let points = index_points(&handles, n);
         let coded = match &table {
-            Some(table) => format!(" {}", apply_codes_from(&ctx, table, &parsed.points, &name, false, &|_, refs| refs.add(reference.clone()))?),
+            Some(table) => format!(" {}", apply_codes_from(&ctx, table, &parsed.points, &name, false, &|i| (reference.clone(), points.get(i).copied()))?),
             None => String::new(),
         };
         Ok((handles.len(), coded))
@@ -1048,12 +1049,16 @@ pub struct CodeCounts {
 
 /// The linework, symbols and texts of `lw` into `out`.
 pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyPoint], source: &str, out: &mut Out) -> Result<CodeCounts, String> {
-    draw_codes_from(ctx, table, lw, points, source, out, &|_, refs| refs.unspecified())
+    draw_codes_from(ctx, table, lw, points, source, out, &|_| (HeightReference::default(), None))
 }
+
+/// The reference of the point at an index, and its handle once it is in
+/// the drawing.
+type Observation<'a> = dyn Fn(usize) -> (HeightReference, Option<Handle>) + 'a;
 
 fn draw_codes_from(
     ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyPoint], source: &str, out: &mut Out,
-    include: &dyn Fn(usize, &mut HeightReferences),
+    observation: &Observation,
 ) -> Result<CodeCounts, String> {
     use ocs_plugin_api::host::codec::entities::{Insert, Polyline3D};
     let f = ctx.f;
@@ -1071,10 +1076,16 @@ fn draw_codes_from(
         if !source.is_empty() {
             pairs.push(("bron", source.to_string()));
         }
+        // `bron` is what the user reads. A correction of the points finds
+        // the line by their handles, when the list fits in the record.
+        let observed: Option<Vec<_>> = fig.indices.iter().map(|&i| observation(i).1.map(super::heights::observation_key)).collect();
+        if let Some(observed) = observed.map(|o| o.join(";")).filter(|o| super::heights::OBSERVATIONS.len() + 1 + o.len() <= 255) {
+            pairs.push((super::heights::OBSERVATIONS, observed));
+        }
         let mut e = if fig.indices.iter().all(|&i| points[i].z.is_some()) {
             let mut refs = HeightReferences::default();
             for &i in &fig.indices {
-                include(i, &mut refs);
+                refs.add(observation(i).0);
             }
             refs.for_calculation()?.write(&mut pairs);
             let mut pl = Polyline3D::from_points(pts.iter().map(|p| v3(ctx.to_drawing([p[0], p[1]]), p[2] * f)).collect());
@@ -1122,8 +1133,7 @@ fn draw_codes_from(
         let mut pairs: Vec<(&str, String)> = vec![("code", def.code.clone()), ("omschrijving", def.omschrijving.clone()), ("puntnummer", p.name.clone())];
         pairs.extend(attrs.iter().map(|(k, v)| (k.as_str(), v.clone())));
         if p.z.is_some() {
-            let mut refs = HeightReferences::default();
-            include(*i, &mut refs);
+            let refs = HeightReferences::from(observation(*i).0);
             let mut evidence = Vec::new();
             refs.for_calculation()?.write(&mut evidence);
             for (key, value) in evidence {
@@ -1170,18 +1180,18 @@ fn draw_codes_from(
 /// locked layer stays, as before #143, and stays in the index, to be
 /// replaced once the layer is open (review round 5 of #149).
 pub fn apply_codes(ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: bool) -> Result<String, String> {
-    apply_codes_from(ctx, table, points, source, replace, &|_, refs| refs.unspecified())
+    apply_codes_from(ctx, table, points, source, replace, &|_| (HeightReference::default(), None))
 }
 
 fn apply_codes_from(
     ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: bool,
-    include: &dyn Fn(usize, &mut HeightReferences),
+    observation: &Observation,
 ) -> Result<String, String> {
     let lw = linework(table, points);
     let label = format!("Codes {source}");
     let (n, replaced) = crate::bridge::with_import_undo(&label, || {
         let mut out = Out::default();
-        let n = draw_codes_from(ctx, table, &lw, points, source, &mut out, include)?;
+        let n = draw_codes_from(ctx, table, &lw, points, source, &mut out, observation)?;
         let old: Vec<Handle> = if replace {
             crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect()
         } else {
@@ -1273,7 +1283,7 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
     let (entities, points): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     super::api::note("punten", points.len());
     apply_codes_from(&ctx, &table, &points, &t!("{} punten", "{} points", points.len()), sel.is_empty(),
-        &|i, refs| refs.include(entities[i]))
+        &|i| (HeightReference::from_object(entities[i]), Some(entities[i].common().handle)))
 }
 
 #[cfg(test)]

@@ -726,8 +726,8 @@ impl TerrainGroups {
 
 /// Only neighbouring tiles can be joined without making an implicit
 /// choice between surveys. Shared edges and corners have no plan area.
-/// The declarations of every joined survey are returned as well. Two
-/// spellings of one datum's system must not hide a match on either.
+/// The declarations of every joined survey are returned, unchecked: a
+/// system named on one side can be linked to its datum by the other.
 fn comparison_side(mut surfaces: Vec<Tin>, opposite: &[Tin]) -> Result<Option<(Tin, HeightReferences)>, String> {
     use crate::lang::tr;
     if !opposite.is_empty() && surfaces.len() > 1 {
@@ -766,9 +766,7 @@ fn comparison_side(mut surfaces: Vec<Tin>, opposite: &[Tin]) -> Result<Option<(T
         points.extend(tin.points);
         triangles.extend(tin.triangles.into_iter().map(|t| t.map(|i| i + offset)));
     }
-    let mut joined = Tin::assemble(points, triangles);
-    joined.reference = refs.for_calculation()?;
-    Ok(Some((joined, refs)))
+    Ok(Some((Tin::assemble(points, triangles), refs)))
 }
 
 /// Two selected surveys: say which one is the ground and how to swap.
@@ -882,12 +880,15 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
             &ground,
         )?,
     };
-    let (design, design_refs) = design.unzip();
-    let (ground, mut references) = comparison_side(ground, design.as_slice())?
+    let (mut design, design_refs) = design.unzip();
+    let (mut ground, mut references) = comparison_side(ground, design.as_slice())?
         .ok_or("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN")?;
-    if let Some(d) = design_refs {
-        references.extend(&d);
-        references.for_calculation()?;
+    // Both sides agree, so the common reference describes either.
+    references.extend(&design_refs.unwrap_or_default());
+    let reference = references.for_calculation()?;
+    ground.reference = reference.clone();
+    if let Some(d) = design.as_mut() {
+        d.reference = reference;
     }
     Ok(Comparison { ground, design, selected, order })
 }
@@ -1040,7 +1041,8 @@ pub enum Design {
 pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>, progress: &dyn Fn(String)) -> Result<String, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
-    let doc = super::document(&["tin"], &[])?;
+    // A named ground need not be indexed or selected.
+    let doc = super::document(&["tin"], ground.as_slice())?;
     let against = if design == Design::Auto { Against::Selection } else { Against::Level };
     let Comparison { ground, design: picked, selected, order } = volume_surfaces(&doc, against, ground)?;
     let f = ctx.f;
