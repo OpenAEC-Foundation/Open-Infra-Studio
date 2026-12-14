@@ -120,7 +120,7 @@ fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer()
         let path = std::env::temp_dir().join(format!("oi-survey-{}-{profile}.geojson", std::process::id()));
         std::fs::write(&path, serde_json::json!({"type": "FeatureCollection", "features": rows}).to_string()).unwrap();
         check_survey(|_| {
-            let site = open_infra::gis::site::Site::default();
+            let site = open_infra::gis::site::Site { origin_e: 0.0, origin_n: 0.0, ..Default::default() };
             open_infra::bestand::import_described(&site, &path, Some("EPSG:28992"), Some(profile), &|_| {}).unwrap();
         });
         std::fs::remove_file(path).unwrap();

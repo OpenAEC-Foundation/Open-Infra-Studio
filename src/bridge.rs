@@ -879,18 +879,29 @@ pub fn partial_document(handles: &[Handle], per_request: usize) -> Result<ocs_pl
 
 /// The entities matching a host query (the JSON of the control API's
 /// `query` operation, API v14), all pages, for drawings of any size.
-pub fn query(mut query: serde_json::Value) -> Result<Vec<EntityType>, String> {
+pub fn query(query: serde_json::Value) -> Result<Vec<EntityType>, String> {
     let mut out = Vec::new();
+    visit_query(query, |e| {
+        out.push(e);
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// Read a page at a time when only a few fields of each entity are needed.
+pub(crate) fn visit_query(mut query: serde_json::Value, mut visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
     let mut offset = 0u64;
     loop {
         // Pages well under the 1 GiB limit of one host message.
         query["offset"] = offset.into();
         query["limit"] = 500.into();
         let page = query_page(&query)?;
-        out.extend(page.entities);
+        for e in page.entities {
+            visit(e)?;
+        }
         match page.next_offset {
             Some(next) if next > offset => offset = next,
-            _ => return Ok(out),
+            _ => return Ok(()),
         }
     }
 }
@@ -1232,7 +1243,11 @@ pub fn note_source(source: &str) {
 
 pub fn sources() -> Vec<String> {
     let Some(tab) = target().map(|t| t.tab_id) else { return Vec::new() };
-    shared().lock().unwrap().sources.iter().filter(|(t, _)| *t == tab).map(|(_, v)| v.clone()).collect()
+    let mut credits = shared().lock().unwrap().sources.iter().filter(|(t, _)| *t == tab).map(|(_, v)| v.clone()).collect();
+    if let Err(e) = crate::survey::append_credits(&mut credits) {
+        push_info(&format!("{} · {e}", crate::lang::tr("Controleer de bronvermelding van de meetpunten", "Check the survey credits")));
+    }
+    credits
 }
 
 /// An XDATA record with `key=value` strings (each at most 255 characters).

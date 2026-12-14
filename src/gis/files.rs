@@ -28,7 +28,7 @@ pub struct FileData {
     /// Source objects omitted while keeping the rest of the file readable.
     pub skipped: usize,
     /// The system the geometry was read in, when reading depends on it (GML
-    /// arcs given by a radius): [`Source::resolve`] of the file's own.
+    /// arcs given by a radius), or the GeoJSON default when none was given.
     pub source_crs: Option<String>,
 }
 
@@ -213,9 +213,9 @@ pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
     let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("GeoJSON: {e}"))?;
     // RFC 7946 uses longitude, latitude. A legacy declaration that we
     // cannot understand is different from a file without one.
-    let crs = match v.get("crs") {
-        None => Some("EPSG:4326".into()),
-        Some(c) => c["properties"]["name"].as_str().and_then(epsg_from_name),
+    let (crs, source_crs) = match v.get("crs") {
+        None => (None, Some("EPSG:4326".into())),
+        Some(c) => (c["properties"]["name"].as_str().and_then(epsg_from_name), None),
     };
     let v = if v["type"] == "Feature" { serde_json::json!({"type": "FeatureCollection", "features": [v]}) } else { v };
     let mut features = vector::parse_geojson(&v);
@@ -228,7 +228,7 @@ pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
     if vector::more_results(&v, features.len()) {
         warnings.push(tr("Dit bestand bevat een deel van de resultaten.", "This file contains part of the results.").to_owned());
     }
-    Ok(FileData { format: "GeoJSON", features, crs, warnings, ..Default::default() })
+    Ok(FileData { format: "GeoJSON", features, crs, source_crs, warnings, ..Default::default() })
 }
 
 /// The attributes of an element of an Open Infra drawing export without

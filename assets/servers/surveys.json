@@ -9,6 +9,7 @@
       "field": "ground_level_position",
       "unit": "meter",
       "datum": "NAP",
+      "range_m": [-10, 325],
       "datum_field": "local_vertical_reference_point"
     }
   },
@@ -22,6 +23,7 @@
       "field": "Elevation_m",
       "unit": "meter",
       "datum": "NAVD88",
+      "range_m": [-1, 2],
       "system": "NAVD88 (GEOID 12B)"
     }
   }

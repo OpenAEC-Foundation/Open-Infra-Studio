@@ -455,9 +455,17 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
     };
     let mut all_precise = true;
     for (i, f) in list.iter().enumerate() {
+        let survey = f["properties"][crate::survey::KIND] == "survey";
         let mut props: BTreeMap<String, String> = f["properties"]
             .as_object()
-            .map(|m| m.iter().filter(|(k, _)| Some(k.as_str()) != height.as_deref()).filter_map(|(k, v)| Some((k.clone(), value_text(v)?))).collect())
+            .map(|m| m.iter().filter(|(k, _)| Some(k.as_str()) != height.as_deref()).filter_map(|(k, v)| {
+                let text = if survey && k.starts_with(crate::survey::FIELD) {
+                    crate::survey::stored_value(v)
+                } else {
+                    value_text(v)?
+                };
+                Some((k.clone(), text))
+            }).collect())
             .unwrap_or_default();
         without_edited_positions(&geoexport::geometry_check(&f["geometry"]), &mut props);
         let z = height.as_ref().map(|h| &f["properties"][h]).unwrap_or(&Value::Null);

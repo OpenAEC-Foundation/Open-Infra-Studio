@@ -60,6 +60,7 @@ met de twee pluginmappen voor GIS en Civiel.
 
 ```bash
 python3 tests/e2e/uitwisseling_e2e.py --height-references
+python3 tests/e2e/uitwisseling_e2e.py --survey-sources
 ```
 
 Met `--ahn` erbij draaien ook de rioolstappen die AHN ophalen bij PDOK.
@@ -74,6 +75,12 @@ DWG heen. Ze controleert ook de uitwisseling met LandXML, IFC, GWSW en
 CSV. Bij drie metingen met dezelfde bestandsnaam en bij een gekopieerd
 terrein controleert ze welke oppervlakken de volumeberekening gebruikt,
 ook als het terrein uit meer dan één mesh bestaat.
+
+De tweede proef leest dezelfde vier punten in meters en in feet met twee
+verschillende bronbeschrijvingen. Ze vergelijkt een gemeten nul met een
+ontbrekende hoogte, ook na opnieuw openen van de DWG en uitwisseling via
+GeoJSON en GeoPackage. Een fout in de laatste meting moet de tekening leeg
+laten. Beide proeven werken zonder externe kaartdienst.
 
 De online proef hieronder opent een venster en haalt gegevens op.
 

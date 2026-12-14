@@ -258,7 +258,7 @@ fn proj4_in_metres(proj4: &str) -> bool {
 }
 
 pub fn is_geographic(code: &str) -> bool {
-    known(code).map(|i| i.proj4.contains("+proj=longlat")).unwrap_or(false)
+    known(code).is_some_and(|i| i.proj4.contains("+proj=longlat") || i.proj4.contains("+proj=latlong"))
 }
 
 /// The length of one coordinate unit of `code` in metres: from `+to_meter`

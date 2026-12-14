@@ -654,7 +654,8 @@ def survey_sources(root):
         profile.write_text(json.dumps(definition))
         rows = []
         for name, z, (x, y) in zip("ABCD", values, [(0, 0), (20, 0), (0, 10), (5, 2)]):
-            props = {identifier: name, column: z, "type": "SUR", "z": -555, "bron": "other", "code": "ZZ"}
+            props = {identifier: name, column: z, "type": "SUR", "z": -555, "bron": "other", "code": "ZZ",
+                     "prefix": "0003", "text": "123", "ok": False, "empty": None}
             rows.append(dict(type="Feature", properties=props,
                              geometry=dict(type="Point", coordinates=[155000 + x, 463000 + y, 42])))
         source.write_text(json.dumps(dict(type="FeatureCollection", features=rows)))
@@ -671,6 +672,7 @@ def survey_sources(root):
                 last = rows[-1]
                 for damaged in [
                     dict(last, properties={**last["properties"], identifier: "A"}),
+                    dict(last, properties={**last["properties"], identifier: None}),
                     dict(last, properties={k: v for k, v in last["properties"].items() if k != column}),
                     dict(last, properties={**last["properties"], column: "NaN"}),
                     dict(last, geometry=dict(type="MultiPoint", coordinates=[[155005, 463002]])),
@@ -679,12 +681,32 @@ def survey_sources(root):
                     source.write_text(json.dumps(dict(type="FeatureCollection", features=rows[:-1] + [damaged])))
                     run(mapped, "badrow", success=False)
                     assert not send("query")["entities"]
+                # Exclude an oversized optional comment without editing the original delivery.
+                profile.write_text(json.dumps(dict(definition, keep=["bron"])))
+                run(mapped, "nocomment")
+                kept = observations(send)["D"]
+                assert kept["oi.source.v1.field.bron"] == "other" and "oi.source.v1.field.remark" not in kept
+                assert kept[f"oi.source.v1.field.{identifier}"] == "D" and "z" not in kept
+                send("run", cmd="U")
+                profile.write_text(json.dumps(dict(definition, id="bro-gmw-ground")))
+                run(mapped, "reserved", success=False)
                 profile.write_text(json.dumps(dict(definition, height=dict(definition["height"], unit="feet?"))))
                 run(mapped, "badunit", success=False)
+                profile.write_text(json.dumps(dict(definition, height=dict(definition["height"], missing=[]))))
+                bottom = dict(last, properties={**last["properties"], column: -9999})
+                source.write_text(json.dumps(dict(type="FeatureCollection", features=rows[:-1] + [bottom])))
+                run(mapped, "undeclared", success=False)
+                assert not send("query")["entities"]
                 profile.write_text(json.dumps(definition))
                 for extra in [dict(numberMatched=8), dict(links=[{"rel": "next", "href": "more"}])]:
                     source.write_text(json.dumps(dict(type="FeatureCollection", features=rows, **extra)))
                     run(mapped, "incomplete", success=False)
+                    assert not send("query")["entities"]
+                # Valid degree ranges alone cannot detect swapped axes or local coordinates.
+                for xy in [[52, 5], [20, 10]]:
+                    remote = dict(last, geometry=dict(type="Point", coordinates=xy))
+                    source.write_text(json.dumps(dict(type="FeatureCollection", features=[remote])))
+                    run(f'GIS_FILE_IMPORT "{source}" SURVEY="{profile}"', "remote", success=False)
                     assert not send("query")["entities"]
                 # Projected coordinates without a usable declaration need an explicit choice.
                 source.write_text(json.dumps(dict(type="FeatureCollection", features=rows,
@@ -692,6 +714,8 @@ def survey_sources(root):
                 run(f'GIS_FILE_IMPORT "{source}" SURVEY="{profile}"', "unknown_crs", success=False)
                 assert not send("query")["entities"]
             run(mapped, "survey")
+            answer = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / "survey.json").read_text())
+            assert answer["data"]["hoogtebereik_m"] == [0, 0.6096] and "0.610" in answer["message"], answer
             assert len(observations(send)) == 4
             send("run", cmd="U")
             assert not send("query")["entities"]
@@ -706,13 +730,25 @@ def survey_sources(root):
                 assert record["oi.source.v1.id"] == crew
                 assert record["oi.source.v1.attribution"] == f"Crew {crew}"
                 assert record["oi.source.v1.field.z"] == "-555"
+                assert record["oi.source.v1.field.bron"] == "other"
                 assert record["oi.height.v1.datum"] == "Pier 7"
+            run(mapped, "twice", success=False)
+            assert len([e for e in send("query")["entities"] if e["type"] == "Point"]) == 4
+            run("GIS_SHEET Survey", "sheet")
+            assert any(f"Crew {crew}" in e.get("text", "") for e in send("query")["entities"])
+            send("run", cmd="U")
             csv = root / f"{crew}.csv"
             run(f"CIV_POINTS_EXPORT PAD={csv} FORMAAT=PENZD", "csv")
             heights = {r.split(",")[0]: r.split(",")[3] for r in csv.read_text().splitlines()}
             assert heights == dict(A="0.000", B="0.305", C="0.610", D=""), heights
             for ext in ["geojson", "gpkg"]:
                 run(f"GIS_EXPORT {root}/{crew}.{ext}", "exchange")
+            exported = json.loads((root / f"{crew}.geojson").read_text())["features"]
+            values = [f["properties"] for f in exported if "oi.source.v1.id" in f["properties"]]
+            assert len(values) == 4
+            for record in values:
+                for key, value in {"bron": "other", "prefix": "0003", "text": "123", "z": -555, "ok": False, "empty": None}.items():
+                    assert record[f"oi.source.v1.field.{key}"] == value, record
             run("CIV_TIN BRON=PUNTEN", "surface")
             xml = root / f"{crew}.xml"
             run(f"CIV_LANDXML_EXPORT PAD={xml}", "xml")

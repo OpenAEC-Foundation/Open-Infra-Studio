@@ -98,11 +98,16 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
 /// read in another one (edited in the dialog) is read again in `crs`, since
 /// its arcs given by a radius depend on it.
 pub fn in_source_crs(path: &Path, layer: Option<&str>, data: FileData, crs: &str) -> Result<FileData, String> {
+    Ok(reread_in(path, layer, &data, crs)?.unwrap_or(data))
+}
+
+/// Keep the preview shared with the UI unless the arcs need to be read again.
+pub(crate) fn reread_in(path: &Path, layer: Option<&str>, data: &FileData, crs: &str) -> Result<Option<FileData>, String> {
     let crs = crate::gis::crs::normalize(crs);
     if !matches!(data.format, "GML" | "IMRO") || data.source_crs.as_deref() == Some(crs.as_str()) {
-        return Ok(data);
+        return Ok(None);
     }
-    files::read_in(path, layer, files::Source { chosen: Some(&crs), fallback: None })
+    files::read_in(path, layer, files::Source { chosen: Some(&crs), fallback: None }).map(Some)
 }
 
 /// Draw file features: polylines and rings, points as small circles, labels,
