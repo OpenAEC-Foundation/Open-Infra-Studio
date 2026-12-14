@@ -144,13 +144,23 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = crate::civiel::document(&["tin"], &[])?;
-    let existing = Tin::of_status(&doc, 'B');
-    // AHN (or the worldwide terrain) where the TIN has no height.
-    let mut bron = if existing.is_none() { Some(crate::civiel::hoogtebron(&ctx)?) } else { crate::civiel::hoogtebron(&ctx).ok() };
+    let existing = Tin::of_status(&doc, 'B')?;
     let design = match &req.fill {
-        Fill::Design(_) => Some(Tin::of_status(&doc, 'N').ok_or_else(|| tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE): maak eerst een ontwerp of geef GEBIED= HOOGTE=", "no design surface (N-…-OG-TRIANGULATIE): make a design first or give GEBIED= HOOGTE=").to_string())?),
+        Fill::Design(_) => Some(Tin::of_status(&doc, 'N')?.ok_or_else(|| tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE): maak eerst een ontwerp of geef GEBIED= HOOGTE=", "no design surface (N-…-OG-TRIANGULATIE): make a design first or give GEBIED= HOOGTE=").to_string())?),
         Fill::Area(..) => None,
     };
+    if let (Some(a), Some(b)) = (&existing, &design) {
+        a.check_against(b)?;
+    }
+    // At a gap, do not subtract a local design height from an unrelated
+    // web height or silently change the reference halfway across the site.
+    let fallback = crate::civiel::hoogtebron(&ctx).and_then(|b| {
+        for surface in existing.iter().chain(&design) {
+            b.check_fill(surface)?;
+        }
+        Ok(b)
+    });
+    let mut bron = if existing.is_none() { Some(fallback?) } else { fallback.ok() };
     // The ground (m) at a point in project coordinates.
     let mut ground_at = |p: XY| -> Option<f64> {
         let d = ctx.to_drawing(p);

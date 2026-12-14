@@ -3962,7 +3962,7 @@ impl App {
                 (tr("TIN maken", "Create TIN"), (|opt, p| terrein::create(opt, terrein::TinSource::Auto, p)) as fn(&CivielOptions, &dyn Fn(String)) -> Result<String, String>),
                 (tr("Hoogtelijnen", "Contours"), |opt, p| terrein::contours(opt, terrein::Surface::Auto, p)),
                 (tr("Hoogteanalyse", "Elevation analysis"), |opt, _| terrein::analysis(opt, terrein::Surface::Auto)),
-                (tr("Grondverzet", "Earthworks"), |opt, p| terrein::volume(opt, terrein::Design::Auto, p)),
+                (tr("Grondverzet", "Earthworks"), |opt, p| terrein::volume(opt, terrein::Design::Auto, None, p)),
                 (tr("As maken", "Create alignment"), |opt, _| as_profiel::create(opt, as_profiel::AxisInput::Line(None), None, None)),
                 (tr("As verschuiven", "Offset alignment"), |opt, _| as_profiel::offsets(opt, None)),
                 (tr("Ontwerpprofiel", "Design profile"), |opt, _| as_profiel::design_profile(opt, None, None, None)),

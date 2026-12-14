@@ -16,7 +16,7 @@ All commands take `KEY=value` arguments and `ID=<name>` for a JSON result in `<c
 | `CIV_SEWER_UPDATE` | Bijwerken (Update) | Reads the network back from the drawing, applies edits and recomputes it. |
 | `CIV_SEWER_PROFILE` | Lengteprofiel (Length profile) | The length profile of a run. |
 | `CIV_SEWER_CHECK` | Toetsen (Check) | Cover, slope, manhole spacing, capacity and velocity, crossings with KLIC and with other sewers. |
-| `CIV_SEWER_EXPORT` | Exporteren (Export) | GWSW-OroX (`FORMAAT=GWSW`, the default) or two CSV tables (`FORMAAT=CSV`). |
+| `CIV_SEWER_EXPORT` | Exporteren (Export) | GWSW-OroX (`FORMAAT=GWSW`, the default), HydX (`FORMAAT=HYDX`) or two CSV tables (`FORMAAT=CSV`). |
 | `CIV_SEWER_IMPORT <file.orox.ttl>` | GWSW-bestand (GWSW file), Dutch modules only | Reads a GWSW-OroX file and draws it the way `GIS_Q_GWSW` draws the PDOK service. |
 | `CIV_SEWER_GWSW` | GWSW overnemen (Take over GWSW), Dutch modules only | Turns GWSW pipes and manholes in the drawing into an editable network. |
 
@@ -29,7 +29,7 @@ All commands take `KEY=value` arguments and `ID=<name>` for a JSON result in `<c
 | `MATERIAAL=` | `beton`, `PVC`, `PP`, `PE`, `gres` | PVC up to 630, concrete above |
 | `DEKKING=` | minimum cover in m, from ground level to the outside top of the pipe (the wall included) | 0.80 |
 | `VERHANG=` | minimum slope: `1:250`, in per mille (`4` = 4 ‰) or as a fraction (`0,004`) | 1 : DN |
-| `BOB=` | invert level at the first manhole (m NAP), or `AUTO` | automatic |
+| `BOB=` | invert level at the first manhole in metres, or `AUTO` | automatic |
 | `PUT=` | inner manhole size in mm: `1000` round, `800x1000` rectangular | by pipe size |
 | `PUTNR=` | first manhole number with its prefix: `P101` → P101, P102 …; `DWA-008` keeps the zeros | `P<n>01` |
 | `NAAM=` | network name | `Riool <n>` (`Sewer <n>`) |
@@ -57,6 +57,14 @@ Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
 
 The levels are computed again, the network is redrawn, its length profile is redrawn in its place, and old check markers are removed (run the check again). The removal and the new drawing are two undo steps.
 
+### Ground levels and their reference
+
+Every update samples the current terrain at the current manhole positions. Moving a manhole outside a survey removes the sample from its old location. If nearby terrain supplies an estimate, the plan and profile mark the value with `≈`. The update reports the sampling distance in metres. The drawing keeps that distance in `maaiveld_schatting_m` and the API returns it on the manhole. A level fixed with `MAAIVELD=` stays fixed until you choose `AUTO`.
+
+Where the terrain in the drawing has no height, AHN or the worldwide terrain fills the gap. It does so only when its reference agrees with the terrain this network actually lies on. A survey with a local zero elsewhere in the drawing does not stop it. A survey with a local zero under the network does, and the result says so. A length profile decides this for the run it draws, together with the levels the network was calculated with. Where that rules out AHN, the ground line has a gap.
+
+The network inherits its height reference from the levels used in the design. Replacing the terrain allows a fully calculated network to be recalculated on a new basis. Existing fixed levels still constrain the calculation. A manually entered value carries no declaration of its own. If only some heights have a declared reference, the command warns and retains that information for later checks. Conflicting declarations stop the calculation. The software does not convert levels between vertical datums.
+
 ### `CIV_SEWER_PROFILE`
 
 `RIOOL=`, `VAN=` and `NAAR=` (manhole numbers; default: the longest run through the network), `PLAATS=x,y` (lower-left corner of the graph). Without `PLAATS=` the profile goes in the row of views below the project, or where the network's previous profile was. `STAP=` (ground sample distance) and `OVERHOGING=` (vertical exaggeration, default 10) are the general settings.
@@ -67,10 +75,12 @@ The profile draws, after the alignment's length profile:
 - the ground line (`GW-MAAIVELD`), broken where the source has no height;
 - each pipe as a double line, invert and inside crown, on its pipe layer;
 - each manhole as a shaft at its true width, from its bottom to the ground;
-- a height grid with NAP labels;
+- a height grid in metres;
 - a band (`AL-PROFIELBALK`) with the manhole numbers, ground levels, BOB in and out (two values where they differ), distance, length and slope, size and material.
 
 ### `CIV_SEWER_CHECK`
+
+The check uses the saved pipe levels. It flags estimated manhole levels and places a marker at the first missing sample on each pipe with gaps in its ground coverage. Minimum cover uses the available samples. The CSV and JSON reports state how many samples were missing. A profile or check stops if the saved levels conflict with the ground it actually samples. The previous report, markers and profile stay in place.
 
 `RIOOL=` (default: all networks), and the design flow:
 - `Q=` in l/s at the outlet; or
@@ -89,7 +99,14 @@ What it checks:
 | Capacity | error | design flow above the full-pipe capacity (Prandtl-Colebrook) |
 | Velocity | warning | full-pipe velocity below 0.6 m/s (self-cleansing) or above 4 m/s (3 m/s for concrete) |
 | KLIC | error or warning | a plan crossing with a cable or pipe of a KLIC delivery (object data `bron=KLIC`, or an NLCS `KL` layer). With a known level the vertical clearance is checked (error below 0.20 m); without one, a warning with the sewer's invert at the crossing. |
-| Other sewers | error | a plan crossing with a pipe of another network or an imported GWSW pipe with its BOB; error below 0.15 m clearance, outside to outside |
+| Other sewers | error or warning | a plan crossing with a pipe of another network or an imported GWSW pipe with its BOB. Error below 0.15 m clearance, outside to outside. |
+
+If the crossing utility uses a different vertical datum, the check marks
+that crossing in orange and names both references in the CSV. The API
+returns `null` for `vrije_ruimte` and `ok`. Cover, slope, capacity and
+other crossings remain available. A conflict between the saved sewer and
+the current ground affects the whole comparison. In that case the existing
+report and markers stay in place until the ground or design is corrected.
 
 KLIC is Dutch data. A KLIC delivery (IMKL 2.0) rarely carries depths, and `GIS_KLIC_IMPORT` draws it in plan, so most crossings come out as warnings. A level is taken from a 3D line (a vertex off zero) or from object data `diepte`, `diepte_m`, `diepteTovMaaiveld`, `dekking` (below ground) or `diepte_nap`, `hoogte_nap` (absolute). The same check works on any cable or pipe on an NLCS `KL` layer, Dutch or not.
 
@@ -100,7 +117,9 @@ Results:
 
 ### `CIV_SEWER_EXPORT`
 
-`RIOOL=` (default: all networks), `FORMAAT=GWSW|CSV`, `PAD=` (default beside the drawing).
+`RIOOL=` (default: all networks), `FORMAAT=GWSW|HYDX|CSV`, `PAD=` (default beside the drawing).
+
+The Dutch GWSW and HydX exports expect NAP. A conflicting declared reference stops the export before any files are written. A drawing with undeclared heights remains usable with a warning to check those levels. These exports transform horizontal coordinates to RD (EPSG:28992) when a project CRS is available.
 
 - **GWSW-OroX** (`<name>.orox.ttl`): RDF Turtle on the GWSW ontology of Stichting RIONED, version **1.7** (namespace `http://data.gwsw.nl/1.7/totaal/`), after the official example dataset `GwswDataset__Voorbeeldstelsel_v1.7.orox.ttl` and the handbook *GWSW.orox Opbouw dataset* (apps.gwsw.nl/doc). It holds:
   - one `Vuilwaterstelsel` / `Hemelwaterstelsel` / `GemengdStelsel` / `Infiltratiestelsel` per network and system, with its `rdfs:label`;
@@ -108,8 +127,18 @@ Results:
   - each pipe as `gwsw:Vuilwaterriool` / `Hemelwaterriool` / `GemengdRiool` / `Infiltratieriool` with `BreedteLeiding` and `HoogteLeiding` (the nominal size), `VormLeiding Rond`, `MateriaalLeiding` (`Beton`, `PVC`, `PE`, `Polypropyleen`, `Gres`), `LengteLeiding`, and a `Leidingorientatie` with its `Lijn` and its `BeginpuntLeiding` / `EindpuntLeiding`, which connect to the manholes' orientations and carry `BobBeginpuntLeiding` / `BobEindpuntLeiding`;
   - for design values, `WijzeVanInwinning Plan_Ontwerp` on the BOB;
   - objects belong to their system through `gwsw:isPartOf`.
-  The coordinates are RD (EPSG:28992), with NAP heights; a project in another CRS is transformed to RD.
-- **CSV**: `<name>_putten.csv` (manhole, system, X, Y, ground level, size, lowest BOB, depth) and `<name>_leidingen.csv` (pipe, from, to, system, material, nominal, inner diameter, wall, length, BOB from and to, slope, smallest cover, the design rules), with `;` and a decimal comma.
+  The export omits both `Maaiveldhoogte` and the derived `HoogtePut` where the ground level is an estimate.
+- **GWSW-HydX** writes a directory of tables. It leaves `MVD_NIV` empty at a manhole with an estimated ground level.
+- **CSV** writes `<name>_putten.csv` (manhole, system, X, Y, ground level, size, lowest BOB, depth) and `<name>_leidingen.csv` (pipe, from, to, system, material, nominal, inner diameter, wall, length, BOB from and to, slope, smallest cover, the design rules). Both tables use semicolons and a decimal comma. The added height reference column stays empty when no common reference is known for that network. The last manhole column gives the distance in metres to the ground used for an estimate. A blank distance means no estimate was used.
+
+The estimate distance runs to the ground sample itself, even when another
+manhole depends on the same sample. Estimates supply no evidence of pipe
+cover. The pipe table keeps the smallest calculated cover separate from
+the required cover. A blank calculated value means there was no usable
+sample or an older drawing did not store the result. Run `CIV_SEWER_UPDATE`
+with the relevant terrain available to recalculate it.
+
+The IFC property `OpenInfra_Sewer.GroundEstimateDistanceMetres` carries the same distance. The IFC file can only declare a single vertical datum when the exported heights agree.
 
 **Reading back.** `CIV_SEWER_IMPORT` reads an OroX file of any GWSW version (1.5, 1.6, 1.7) into the properties of the PDOK GWSW service (`beheerleiding`, `beheerput`: `naam`, `type`, `stelseltype`, `beginpunt`, `eindpunt`, `bob_beginpunt_leiding`, `bob_eindpunt_leiding`, `breedte_leiding`, `materiaal_leiding`, `maaiveldhoogte`, `breedte_put` …), and draws them through the same function as `GIS_Q_GWSW`. A file exported by `CIV_SEWER_EXPORT` comes back on the same NLCS objects, with its levels.
 

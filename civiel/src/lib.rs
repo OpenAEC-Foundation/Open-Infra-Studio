@@ -6,11 +6,13 @@
 
 use std::sync::{Mutex, OnceLock};
 
+use ocs_plugin_api::dialog::{DialogControl, DialogDef, DialogResponse, DialogValue};
 use ocs_plugin_api::host::{BuiltinPlugin, CommandStep, HostApi, InteractiveCommand, PreviewWire};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 
 use open_infra::civiel::api::{self, Args};
+use open_infra::civiel::heights::HeightSelection;
 use open_infra::civiel::{self, as_profiel, corridor, landmeten, landxml, riool, terrein};
 use open_infra::lang::tr;
 use open_infra::{bridge, ui};
@@ -216,6 +218,7 @@ impl CadModule for CivielModule {
                         file_tool("CIV_LANDXML", "LandXML", I_LANDXML, tr("LandXML openen", "Open LandXML"), "LandXML", &["xml", "landxml"], false),
                         menu("CIV_MENU_PUNTEN", tr("Punten", "Points"), I_PLACE, vec![
                             ("CIV_POINT", tr("Punt plaatsen", "Place point"), I_PLACE),
+                            ("CIV_HEIGHT_REFERENCE", tr("Hoogtereferentie", "Height reference"), I_ANALYSIS),
                             ("CIV_POINTS_EXPORT", tr("Punten exporteren", "Export points"), I_EXPORT),
                             ("CIV_CODES_APPLY", tr("Codes toepassen", "Apply codes"), I_CODES),
                         ], "CIV_POINT"),
@@ -352,6 +355,15 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
             Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
         });
         let data = api::take();
+        let r = r.map(|mut message| {
+            if let Some(note) = data.get("hoogtereferentie_melding").and_then(|v| v.as_str()) {
+                if !message.contains(note) {
+                    message.push(' ');
+                    message.push_str(note);
+                }
+            }
+            message
+        });
         match &r {
             Ok(m) => bridge::info(m),
             Err(e) => bridge::error(&format!("{label}: {e}")),
@@ -537,6 +549,66 @@ fn selected_axis(host: &mut dyn HostApi) -> Option<as_profiel::Alignment> {
     }
     let e = bridge::entities(&sel).ok()?.into_iter().next()??;
     as_profiel::Alignment::from_entity(&e)
+}
+
+struct ReferenceDialog {
+    tab: u64,
+    handles: Vec<ocs_plugin_api::host::codec::Handle>,
+    description: String,
+    previous: String,
+}
+
+struct ReferenceEdit {
+    handles: Vec<ocs_plugin_api::host::codec::Handle>,
+    previous: Option<String>,
+    datum: String,
+    unlock: bool,
+}
+
+// OCS gives an interactive dialog a restricted host. Dispatch the edit as
+// a regular command after the dialog closes. Keep the original selection
+// and arbitrary user text off the command line, and consume them only once.
+static SUBMITTED_REFERENCE: Mutex<Option<(u64, ReferenceEdit)>> = Mutex::new(None);
+
+impl InteractiveCommand for ReferenceDialog {
+    fn prompt(&self) -> String {
+        tr("Hoogtereferentie", "Height reference").into()
+    }
+
+    fn on_point(&mut self, _: [f64; 3]) -> CommandStep { CommandStep::Done }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        Some(DialogDef::new(self.prompt()).width(470.0)
+            .with_control(DialogControl::InfoText { text: self.description.clone(), align_h: None })
+            .with_control(DialogControl::Text {
+                id: "datum".into(), label: tr("Peil volgens de meting", "Survey reference").into(), default: self.previous.clone(),
+            })
+            .with_control(DialogControl::Checkbox {
+                id: "unlock".into(), label: tr("Vergrendelde lagen tijdelijk vrijgeven", "Temporarily unlock affected layers").into(), default: false,
+            })
+            .with_control(DialogControl::InfoText {
+                text: tr("Controleer het peil bij de bron. De hoogtewaarden blijven gelijk.",
+                    "Check the reference with the source. Elevations stay unchanged.").into(),
+                align_h: None,
+            })
+            .submit_label(tr("Toepassen", "Apply")).cancel_label(tr("Annuleren", "Cancel")))
+    }
+
+    fn on_dialog_response(&mut self, response: DialogResponse) -> CommandStep {
+        if let DialogResponse::Submitted(mut values) = response {
+            if let Some(DialogValue::Text(datum)) = values.remove("datum") {
+                let edit = ReferenceEdit {
+                    handles: std::mem::take(&mut self.handles),
+                    previous: Some(self.previous.clone()),
+                    datum,
+                    unlock: values.get("unlock") == Some(&DialogValue::Bool(true)),
+                };
+                *SUBMITTED_REFERENCE.lock().unwrap() = Some((self.tab, edit));
+                return CommandStep::Dispatch("CIV_HEIGHT_REFERENCE APPLY".into());
+            }
+        }
+        CommandStep::Done
+    }
 }
 
 /// `CIV_POINT`: click points; each gets the next number and its ground height.
@@ -920,7 +992,7 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
             job(host, tr("Talud", "Slope"), id, move |p| grading::slope(&o, req, p));
         }
         "CIV_VOLUME_TIN" | "CIV_VOLUME" if verb == "CIV_VOLUME_TIN" || args.str("BASIS").is_some_and(|b| b.eq_ignore_ascii_case("TIN")) => {
-            let o = args.apply(&base, &["BASIS", "ONTWERP", "LOSFACTOR", "VERDICHTING", "VERGELIJK", "KAART"])?;
+            let o = args.apply(&base, &["BASIS", "ONTWERP", "GROND", "LOSFACTOR", "VERDICHTING", "VERGELIJK", "KAART"])?;
             let design = match args.str("ONTWERP").map(|s| s.to_ascii_uppercase()) {
                 Some(s) if s == "PEIL" => grading::DesignPick::Level,
                 Some(s) if s == "BOUWRIJP" || s == "GRADING" => grading::DesignPick::Bouwrijp,
@@ -929,6 +1001,7 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
             };
             let req = grading::VolumeRequest {
                 design,
+                ground: args.handle("GROND")?,
                 loose: args.f64("LOSFACTOR")?.unwrap_or(1.0).max(0.01),
                 compaction: args.f64("VERDICHTING")?.unwrap_or(1.0).max(0.01),
                 bands: if yes(args.str("KAART")) == Some(false) { 0 } else { o.bands.max(2) },
@@ -963,8 +1036,8 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
             job(host, tr("Grondbalans", "Mass haul"), id, move |p| massa::mass_haul_diagram(&o, req, p));
         }
         "CIV_HELP" if args.words.first().is_some_and(|w| w.eq_ignore_ascii_case("GRADING") || w.eq_ignore_ascii_case("GRONDWERK")) => host.push_info(tr(
-            "[Open Infra — Grondwerk] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|O|Z|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (of CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
-            "[Open Infra — Grading] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|E|S|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (or CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
+            "[Open Infra — Grondwerk] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|O|Z|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (of CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
+            "[Open Infra — Grading] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|E|S|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (or CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
         )),
         _ => return Ok(false),
     }
@@ -1301,14 +1374,42 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         return Ok(());
     }
     match verb {
+        "CIV_HEIGHT_REFERENCE" => {
+            if !scripted {
+                let handles = host.selection();
+                let selected = HeightSelection::read(&handles)?;
+                let dialog = ReferenceDialog {
+                    tab: host.tab_id(), handles, description: selected.description(), previous: selected.name().into(),
+                };
+                bridge::start_interactive(host, Box::new(dialog));
+                return Ok(());
+            }
+            let edit = if args.words == ["APPLY"] && id.is_none() {
+                SUBMITTED_REFERENCE.lock().unwrap().take().filter(|(tab, _)| *tab == host.tab_id())
+                    .ok_or(tr("selecteer de meting opnieuw", "select the survey again"))?.1
+            } else {
+                opt(&["DATUM", "DATUM_HEX", "VAN", "VAN_HEX", "ONTGRENDEL"])?;
+                ReferenceEdit {
+                    handles: host.selection(),
+                    previous: args.datum_name("VAN")?,
+                    datum: args.datum_name("DATUM")?.ok_or("CIV_HEIGHT_REFERENCE DATUM=… [VAN=…]")?,
+                    unlock: yes(args.str("ONTGRENDEL")).unwrap_or(false),
+                }
+            };
+            job(host, tr("Hoogtereferentie", "Height reference"), id, move |_| {
+                HeightSelection::update(&edit.handles, edit.previous.as_deref(), &edit.datum, edit.unlock)
+            });
+        }
         "CIV_POINTS_IMPORT" | "CIV_LANDXML" => {
             let Some(file) = path() else {
                 return Err("geef een bestand: CIV_POINTS_IMPORT <pad> (of kies via de knop in het lint)".into());
             };
-            let o = opt(&["CODES", "CODETABEL"])?;
             if verb == "CIV_LANDXML" {
+                let o = opt(&["CODES", "CODETABEL"])?;
                 job(host, "LandXML", id, move |p| landxml::import(std::path::Path::new(&file), &o, p));
             } else {
+                let o = opt(&["CODES", "CODETABEL", "DATUM", "DATUM_HEX"])?;
+                let reference = args.datum_name("DATUM")?.as_deref().map(civiel::heights::HeightReference::declared).transpose()?.unwrap_or_default();
                 // CODES=JA: the point codes become linework and symbols.
                 let table = args.str("CODETABEL").map(std::path::PathBuf::from);
                 let codes = match args.str("CODES").map(|v| v.to_ascii_lowercase()) {
@@ -1316,7 +1417,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                     None if table.is_some() => Some(landmeten::CodeOptions { table }),
                     _ => None,
                 };
-                job(host, "Punten importeren", id, move |_| landmeten::import_coded(std::path::Path::new(&file), &o, codes));
+                job(host, "Punten importeren", id, move |_| landmeten::import_referenced(std::path::Path::new(&file), &o, codes, &reference));
             }
         }
         "CIV_POINTS_EXPORT" => {
@@ -1335,6 +1436,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let pts: Vec<([f64; 2], Option<f64>)> = coords.iter().map(|c| Ok((to_drawing([c[0], c[1]])?, c.get(2).copied()))).collect::<Result<_, String>>()?;
             job(host, "Punten plaatsen", id, move |_| {
                 let mut placer = landmeten::Placer::new(&o)?;
+                if pts.iter().any(|(_, z)| z.is_none()) {
+                    placer.prepare()?;
+                }
                 let mut lines = Vec::new();
                 for (i, (at, z)) in pts.into_iter().enumerate() {
                     let name = nr.as_ref().map(|n| if i == 0 { n.clone() } else { format!("{n}.{i}") });
@@ -1378,13 +1482,14 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             }
         }
         "CIV_VOLUME" => {
-            let o = opt(&["ONTWERP"])?;
+            let o = opt(&["ONTWERP", "GROND"])?;
             let design = match args.str("ONTWERP").map(|s| s.to_ascii_uppercase()) {
                 Some(s) if s == "PEIL" => terrein::Design::Level,
                 _ if args.str("PEIL").is_some() => terrein::Design::Level,
                 _ => terrein::Design::Auto,
             };
-            job(host, "Grondverzet", id, move |p| terrein::volume(&o, design, p));
+            let ground = args.handle("GROND")?;
+            job(host, "Grondverzet", id, move |p| terrein::volume(&o, design, ground, p));
         }
         "CIV_ALIGNMENT" => {
             let o = opt(&["AS", "PI", "R", "NAAM", "BEGIN", "LS", "A"])?;
@@ -2023,7 +2128,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             ));
             host.push_info(
             "[Open Infra — Civiel] Lint: selectie en klikken; scripts: argumenten SLEUTEL=waarde, coördinaten x,y in het projectstelsel, ID=<naam> schrijft <config>/api/<naam>.json. \
-             CIV_POINTS_IMPORT <pad> [FORMAAT=], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad>; \
+             CIV_POINTS_IMPORT <pad> [FORMAAT=] [DATUM=], CIV_HEIGHT_REFERENCE DATUM= [VAN=] [ONTGRENDEL=ja], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad>; \
              CIV_TIN [BRON=AHN|PUNTEN|SELECTIE] [LAAG=] [STATUS=B|N] [AFSTAND=] [MAXRIBBE=]; CIV_CONTOURS / CIV_ELEVATION_ANALYSIS [OPPERVLAK=B|N]; CIV_VOLUME [ONTWERP=PEIL] [PEIL=] [CEL=]; \
              CIV_ALIGNMENT AS=<handle> | PI=x,y;x,y;… R=r;… [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
              CIV_LONG_PROFILE AS= [PLAATS=x,y]; CIV_DESIGN_PROFILE AS= PVI=station:hoogte;… [BOOG=]; CIV_CROSS_SECTIONS AS= [PLAATS=] [OM=] [LINKS=] [RECHTS=]; \

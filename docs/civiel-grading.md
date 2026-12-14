@@ -97,6 +97,24 @@ So a fill slope only raises what it runs over and a cut slope only lowers it: th
 
 ## Exact earthwork between two TINs (`CIV_VOLUME BASIS=TIN`, `CIV_VOLUME_TIN`)
 
+The grid and exact methods use the same selection. With an existing surface
+(B) and a design surface (N), select either to narrow that side of the
+comparison. If both deliveries are on existing-ground layers and there is
+no design surface, select the delivery to use as the design. The other
+supplies the ground. With two overlapping existing surveys selected, the
+one imported first is the ground and the result says so. `GROND=<handle>`
+names the ground yourself: any mesh of that delivery will do, and the
+selection is then the design. Use it to swap the two, or to pick a pair
+out of three surveys of the same area. Adjacent surveys can cover different
+parts of a design. If two surveys cover the same area there, select one
+existing surface and one design surface, or name the ground. Only surveys
+under the design take part: overlapping surveys elsewhere in the drawing
+do not stop a comparison. Each new terrain
+keeps its own identity when you save and reopen the DWG, even when
+two surveyors both sent a file called `survey.xml`. Two different declared
+height references stop the comparison. A partly declared comparison carries
+a warning. See [height references](civiel-uitwisseling.md#height-references).
+
 Inside one triangle of each TIN both surfaces are planes, so the height difference is linear over every convex piece where two triangles overlap. The command overlays the design and the existing ground (status B), splits each piece where the design crosses the ground, and integrates exactly (area × difference at the centroid): the prismoidal volume, whatever the two triangulations look like. Only the part where both surfaces exist counts.
 
 | Argument | Meaning |

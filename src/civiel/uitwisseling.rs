@@ -2,7 +2,7 @@
 //! drawing's Open Infra objects (the object index `OPENINFRA/INDEX`
 //! and the object data `OPENINFRA` on the entities). Everything is in
 //! project coordinates: easting and northing in metres in the site's CRS,
-//! heights in metres (NAP in the Netherlands).
+//! heights in metres relative to the reference supplied with the data.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,8 +22,6 @@ pub struct Crs {
     pub code: String,
     pub epsg: Option<u32>,
     pub name: String,
-    /// The height reference: "NAP" in the Netherlands, else "MSL".
-    pub vertical: String,
     /// The site's base point (m).
     pub base: XY,
 }
@@ -31,12 +29,10 @@ pub struct Crs {
 impl Crs {
     pub fn of_site(site: &crate::gis::site::Site) -> Crs {
         let epsg = site.crs.strip_prefix("EPSG:").or(site.crs.strip_prefix("epsg:")).and_then(|c| c.trim().parse().ok());
-        let nl = crate::gis::crs::in_netherlands(site.lon, site.lat);
         Crs {
             code: site.crs.clone(),
             epsg,
             name: if site.crs_name.is_empty() { site.crs.clone() } else { site.crs_name.clone() },
-            vertical: if nl { "NAP".into() } else { "MSL".into() },
             base: [site.origin_e, site.origin_n],
         }
     }
@@ -171,6 +167,10 @@ pub struct Model {
     /// Project name: the site label or the drawing name.
     pub name: String,
     pub crs: Option<Crs>,
+    /// Only references contributing to the selected export.
+    pub height_references: super::heights::HeightReferences,
+    /// Survey geometry and alignments can travel without an unsafe ground profile.
+    pub ground_warning: Option<String>,
     pub points: Vec<SurveyPoint>,
     pub surfaces: Vec<Surface>,
     pub axes: Vec<Axis>,
@@ -216,7 +216,7 @@ impl Scope {
 }
 
 /// All values of an entity's object data, as one key.
-fn record_key(e: &EntityType) -> String {
+pub(crate) fn record_key(e: &EntityType) -> String {
     e.common()
         .extended_data
         .get_record(crate::bridge::XDATA_APP)
@@ -252,8 +252,17 @@ pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, 
     let selection: HashSet<Handle> = if all { HashSet::new() } else { crate::bridge::selection().unwrap_or_default().into_iter().collect() };
     let index = crate::bridge::index_read();
     let scope = Scope { all, selection };
-    let mut ground = Ground::new(Box::new(|| Maaiveld::find(ctx, &doc).ok()));
+    let mut ground_warning = None;
+    let mut ground = Ground::new(Box::new(|| match Maaiveld::find(ctx, &doc) {
+        Ok(g) => Some(g),
+        Err(why) => {
+            ground_warning = Some(format!("{} ({why})", tr("Maaiveldprofiel weggelaten", "Ground profile omitted")));
+            None
+        }
+    }));
     let mut model = gather_from(ctx, &doc, &scope, &index, &mut ground, progress)?;
+    drop(ground);
+    model.ground_warning = ground_warning;
     model.name = ctx.site.as_ref().map(|s| s.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(crate::bridge::drawing_name);
     Ok(model)
 }
@@ -298,9 +307,14 @@ pub fn gather_from(
     // The same observations that terrain generation and labels discover.
     let survey: HashSet<Handle> = doc
         .model_space_entities()
-        .filter(|e| crate::object_data::DrawingPoint::is_survey(e))
-        .map(|e| e.common().handle)
-        .filter(|h| scope.wants([h]))
+        .filter(|e| scope.wants([&e.common().handle]))
+        .filter_map(|e| {
+            let point = crate::object_data::DrawingPoint::read(e).filter(|p| p.survey)?;
+            if point.height_drawing(f).is_some() {
+                model.height_references.include(e);
+            }
+            Some(e.common().handle)
+        })
         .collect();
     if !survey.is_empty() {
         model.points = super::landmeten::collect(doc, ctx, &survey);
@@ -309,6 +323,7 @@ pub fn gather_from(
     // Surfaces: the meshes and faces on OG-TRIANGULATIE, one surface per
     // object data record (a TIN's meshes all carry the same record).
     progress(tr("Oppervlakken lezen…", "Reading surfaces…").into());
+    let terrains = super::terrein::TerrainGroups::new(doc);
     let mut groups: Vec<(char, String, Vec<Handle>, &EntityType)> = Vec::new();
     for e in doc.model_space_entities() {
         let layer = &e.common().layer;
@@ -316,7 +331,7 @@ pub fn gather_from(
             continue;
         }
         let status = layer.chars().next().unwrap_or('B').to_ascii_uppercase();
-        let key = record_key(e);
+        let key = terrains.key(e);
         match groups.iter_mut().find(|g| g.0 == status && g.1 == key) {
             Some(g) => g.2.push(e.common().handle),
             None => groups.push((status, key, vec![e.common().handle], e)),
@@ -326,8 +341,10 @@ pub fn gather_from(
     let mut surface_handles: Vec<Vec<Handle>> = Vec::new();
     let mut unnamed = 0;
     for (status, _, handles, first) in &groups {
-        let only: HashSet<Handle> = handles.iter().copied().collect();
-        let Some(tin) = Tin::from_document_with(doc, &only) else { continue };
+        // Here we only transfer geometry. Include a group's reference
+        // once we know it is part of the export, including corridor picks.
+        let faces = handles.iter().filter_map(|h| doc.get_entity(*h)).flat_map(super::terrein::triangles_of).collect::<Vec<_>>();
+        let Some(tin) = Tin::from_faces(&faces) else { continue };
         let corridor = data_value(first, "corridor");
         let name = data_value(first, "terrein").or_else(|| corridor.clone()).unwrap_or_else(|| {
             unnamed += 1;
@@ -384,6 +401,7 @@ pub fn gather_from(
                     Maaiveld::Puntenwolk(p) => p.label(),
                 };
                 if pts.len() >= 2 {
+                    model.height_references.add(g.reference());
                     profile = Some((label, pts));
                 }
             }
@@ -459,6 +477,10 @@ pub fn gather_from(
     let mut new_index = vec![None; model.surfaces.len()];
     for (i, s) in std::mem::take(&mut model.surfaces).into_iter().enumerate() {
         if wanted[i] {
+            // A surface's meshes share one complete data record.
+            if let Some(first) = surface_handles[i].first().and_then(|h| doc.get_entity(*h)) {
+                model.height_references.include(first);
+            }
             new_index[i] = Some(keep.len());
             keep.push(s);
         }
@@ -466,6 +488,11 @@ pub fn gather_from(
     model.surfaces = keep;
     for c in model.corridors.iter_mut() {
         c.surface = c.surface.and_then(|i| new_index[i]);
+    }
+    // Design profiles and corridor lines do not yet declare their own datum.
+    // A selected survey cannot assign one to the rest of the delivery.
+    if model.axes.iter().any(|a| a.design.is_some()) || model.corridors.iter().any(|c| !c.lines.is_empty()) {
+        model.height_references.unspecified();
     }
 
     Ok(model)
@@ -481,7 +508,9 @@ pub(crate) fn sample_model() -> Model {
     let len = al.length();
     Model {
         name: "Dordrecht & co".into(),
-        crs: Some(Crs { code: "EPSG:28992".into(), epsg: Some(28992), name: "Amersfoort / RD New".into(), vertical: "NAP".into(), base: o }),
+        crs: Some(Crs { code: "EPSG:28992".into(), epsg: Some(28992), name: "Amersfoort / RD New".into(), base: o }),
+        height_references: super::heights::HeightReference::nap().into(),
+        ground_warning: None,
         points: vec![
             SurveyPoint { name: "101".into(), e: o[0] + 1.25, n: o[1] - 3.5, z: Some(1.2345), code: "PUT".into() },
             SurveyPoint { name: "101".into(), e: o[0] + 2.0, n: o[1] + 4.0, z: None, code: String::new() },
@@ -561,7 +590,7 @@ mod tests {
         let line = Polyline3D::from_points(vec![Vector3::new(10_000.0, 50_000.0, 1600.0), Vector3::new(90_000.0, 50_000.0, 1600.0)]);
         let axis3 = put(&mut doc, EntityType::Polyline3D(line), "N-GR-AM-AS-G", &[("corridor", "Corridor As 1"), ("as", "As 1"), ("sjabloon", "weg")]);
         let index = vec![("tin".to_string(), "B".to_string(), vec![tin]), ("corridor".to_string(), "Corridor As 1".to_string(), vec![edge, axis3])];
-        let tin_b = Tin::from_document(&doc).unwrap();
+        let tin_b = Tin::from_document(&doc).unwrap().unwrap();
         let mut ground = Ground::new(Box::new(move || Some(Maaiveld::Tin(Tin::from_faces(&tin_b.triangles.iter().map(|t| t.map(|i| tin_b.points[i])).collect::<Vec<_>>()).unwrap()))));
         let m = gather_from(&ctx, &doc, &Scope::everything(), &index, &mut ground, &|_| {}).unwrap();
         assert_eq!(m.surfaces.len(), 1);

@@ -377,7 +377,12 @@ pub(crate) fn tin_fingerprint(t: &super::terrein::Tin) -> String {
     for p in &t.points {
         v.extend(p);
     }
-    fingerprint(&v, &[])
+    let reference = &t.reference;
+    if reference.known() {
+        fingerprint(&v, &[reference.datum.clone(), reference.system.clone()])
+    } else {
+        fingerprint(&v, &[])
+    }
 }
 
 fn hex(h: Handle) -> String {
@@ -866,7 +871,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
     let status = if req.surface == 'N' { 'N' } else { 'B' };
     let tin = if kinds.iter().any(|k| matches!(k, Kind::Hoogtes | Kind::Afschot)) {
-        Some(super::terrein::Tin::of_status(&doc, status).ok_or_else(|| t2(format!("geen terrein (TIN) met status {status} in de tekening: maak er eerst een (CIV_TIN)"), format!("no terrain (TIN) with status {status} in the drawing: make one first (CIV_TIN)")))?)
+        Some(super::terrein::Tin::of_status(&doc, status)?.ok_or_else(|| t2(format!("geen terrein (TIN) met status {status} in de tekening: maak er eerst een (CIV_TIN)"), format!("no terrain (TIN) with status {status} in the drawing: make one first (CIV_TIN)")))?)
     } else {
         None
     };
@@ -946,7 +951,7 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
     let needs: &[&str] = if tins { &["lengteprofiel", "tin"] } else { &["lengteprofiel"] };
     progress(tr("Labels: bronnen lezen …", "Labels: reading the sources …").into());
     let doc = super::document(needs, &sources)?;
-    let mut tin_cache: HashMap<char, Option<super::terrein::Tin>> = HashMap::new();
+    let mut tin_cache = HashMap::new();
     let (mut redraw, mut changes, mut gone, mut same, mut removed) = (Vec::new(), Vec::new(), 0usize, 0usize, Vec::new());
     for (key, handles) in groups {
         let Some((kind, bron, variant)) = parse_key(&key) else { continue };
@@ -963,6 +968,7 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         let stored = labels.iter().find_map(|e| data_value(e, "vingerafdruk")).unwrap_or_default();
         if let Some(status) = bron.strip_prefix("tin:").and_then(|s| s.chars().next()) {
             let tin = tin_cache.entry(status).or_insert_with(|| super::terrein::Tin::of_status(&doc, status));
+            let tin = tin.as_ref().map_err(Clone::clone)?;
             let Some(tin) = tin.as_ref() else {
                 removed.extend(live);
                 changes.push((key, Vec::new()));

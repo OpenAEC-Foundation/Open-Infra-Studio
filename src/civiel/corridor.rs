@@ -1628,7 +1628,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
 }
 
 /// The design surface of a corridor read back (for checks).
-pub fn design_surface(doc: &CadDocument) -> Option<Tin> {
+pub fn design_surface(doc: &CadDocument) -> Result<Option<Tin>, String> {
     Tin::of_status(doc, 'N')
 }
 

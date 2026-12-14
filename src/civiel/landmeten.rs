@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use ocs_plugin_api::host::codec::{entities::TextHorizontalAlignment, CadDocument, EntityType, Handle, Line, Point};
 
+use super::heights::{HeightReference, HeightReferences};
 use super::{record, v3, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
@@ -221,12 +222,25 @@ pub fn write(points: &[SurveyPoint], format: Format) -> String {
     out
 }
 
+const MARKER: &str = "oi.survey.v1.marker";
+
+pub(crate) fn is_cross(e: &EntityType) -> bool {
+    matches!(e, EntityType::Line(_)) && crate::object_data::value(e, MARKER) == Some("cross")
+}
+
 /// Survey points in the drawing on OG-HOOGTEPUNT: a point and a cross at
 /// the true height (S), number, height and code beside it (T).
 pub fn draw(ctx: &Ctx, points: &[SurveyPoint], source: &str, out: &mut Out) -> Result<usize, String> {
+    draw_referenced(ctx, points, source, &Default::default(), out)
+}
+
+pub(super) fn draw_referenced(
+    ctx: &Ctx, points: &[SurveyPoint], source: &str, reference: &super::heights::HeightReference, out: &mut Out,
+) -> Result<usize, String> {
     let s_spec = ctx.layer("OG", "HOOGTEPUNT", Element::S)?;
     let t_spec = ctx.layer("OG", "HOOGTEPUNT", Element::T)?;
     let (f, k) = (ctx.f, ctx.k);
+    let cross = record(&[(MARKER, "cross".into())]);
     for p in points {
         let at = ctx.to_drawing([p.e, p.n]);
         let z = p.z.unwrap_or(0.0) * f;
@@ -240,6 +254,7 @@ pub fn draw(ctx: &Ctx, points: &[SurveyPoint], source: &str, out: &mut Out) -> R
         if !source.is_empty() {
             pairs.push(("bron", source.to_string()));
         }
+        reference.write(&mut pairs);
         let d = record(&pairs);
         let mut symbol = Vec::new();
         let mut pt = EntityType::Point(Point::from_coords(at[0], at[1], z));
@@ -247,7 +262,11 @@ pub fn draw(ctx: &Ctx, points: &[SurveyPoint], source: &str, out: &mut Out) -> R
         symbol.push(pt);
         let arm = 0.8 * k;
         for (a, b) in [([at[0] - arm, at[1]], [at[0] + arm, at[1]]), ([at[0], at[1] - arm], [at[0], at[1] + arm])] {
-            symbol.push(EntityType::Line(Line::from_points(v3(a, z), v3(b, z))));
+            // A window selection includes the two drawn arms. Their ends
+            // are not four more survey observations at the same height.
+            let mut line = Line::from_points(v3(a, z), v3(b, z));
+            line.common.extended_data.add_record(cross.clone());
+            symbol.push(EntityType::Line(line));
         }
         for e in symbol.iter_mut() {
             let c = e.common_mut();
@@ -280,10 +299,11 @@ pub fn draw(ctx: &Ctx, points: &[SurveyPoint], source: &str, out: &mut Out) -> R
 }
 
 /// Register the drawn points (the first of every three entities: point and
-/// two cross lines) in the drawing's object index.
-pub fn index_points(handles: &[Handle], n: usize) {
+/// two cross lines) in the drawing's object index. Returns their handles.
+pub fn index_points(handles: &[Handle], n: usize) -> Vec<Handle> {
     let points: Vec<Handle> = handles.iter().step_by(3).take(n).copied().collect();
     crate::bridge::index_add("punten", "", &points, false);
+    points
 }
 
 /// Import a point file: parse, draw, one undo step.
@@ -297,6 +317,12 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions) -> Result<Stri
 /// checked before the first write (`Out` only buffers, `write_import`
 /// writes): a refused code table leaves no points behind (#181).
 pub fn import_coded(path: &std::path::Path, opt: &super::CivielOptions, codes: Option<CodeOptions>) -> Result<String, String> {
+    import_referenced(path, opt, codes, &Default::default())
+}
+
+pub fn import_referenced(
+    path: &std::path::Path, opt: &super::CivielOptions, codes: Option<CodeOptions>, reference: &super::heights::HeightReference,
+) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
@@ -307,19 +333,22 @@ pub fn import_coded(path: &std::path::Path, opt: &super::CivielOptions, codes: O
     };
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = Out::default();
-    let n = draw(&ctx, &parsed.points, &name, &mut out)?;
+    let n = draw_referenced(&ctx, &parsed.points, &name, reference, &mut out)?;
     let label = format!("Punten {name}");
     let (written, coded) = crate::bridge::with_import_undo(&label, || {
         let handles = out.write_import(&label, "Landmeten")?;
-        index_points(&handles, n);
+        let points = index_points(&handles, n);
         let coded = match &table {
-            Some(table) => format!(" {}", apply_codes(&ctx, table, &parsed.points, &name, false)?),
+            Some(table) => format!(" {}", apply_codes_from(&ctx, table, &parsed.points, &name, false, &|i| (reference.clone(), points.get(i).copied()))?),
             None => String::new(),
         };
         Ok((handles.len(), coded))
     })?;
     super::api::note("punten", n);
     super::api::note("formaat", parsed.format.short());
+    if reference.known() {
+        super::api::note("hoogtereferentie", reference.label());
+    }
     super::api::note("overgeslagen", parsed.skipped);
     let zs: Vec<f64> = parsed.points.iter().filter_map(|p| p.z).collect();
     let range = if zs.is_empty() {
@@ -329,8 +358,9 @@ pub fn import_coded(path: &std::path::Path, opt: &super::CivielOptions, codes: O
         format!(", {} tot {} m", nap(lo, 2), nap(hi, 2))
     };
     Ok(format!(
-        "{n} punten uit {name} ({}{range}){} — {written} elementen{}.{coded}",
+        "{n} punten uit {name} ({}{range}){}{} — {written} elementen{}.{coded}",
         parsed.format.short(),
+        if reference.known() { format!(" · {}", reference.label()) } else { String::new() },
         if parsed.skipped > 0 { format!(", {} regels overgeslagen", parsed.skipped) } else { String::new() },
         if ctx.site.is_none() { "; zonder projectlocatie: coördinaten zoals ze zijn" } else { "" }
     ))
@@ -382,36 +412,68 @@ pub fn next_number(doc: &CadDocument) -> usize {
 /// A point placed by clicking: its ground height from the TIN or AHN.
 pub struct Placer {
     ctx: Ctx,
-    maaiveld: Maaiveld,
-    next: usize,
+    maaiveld: Option<Maaiveld>,
+    next: Option<usize>,
 }
 
 impl Placer {
     pub fn new(opt: &super::CivielOptions) -> Result<Placer, String> {
-        let ctx = Ctx::new(opt)?;
-        let doc = super::document(&["tin", "punten"], &[])?;
-        let maaiveld = Maaiveld::find(&ctx, &doc)?;
-        Ok(Placer { next: next_number(&doc), ctx, maaiveld })
+        Ok(Placer { ctx: Ctx::new(opt)?, next: None, maaiveld: None })
     }
 
     pub fn place(&mut self, at: XY) -> Result<String, String> {
         self.place_with(at, None, None, String::new())
     }
 
+    /// Find the ground before a batch writes its first point. A point
+    /// with a typed height must not stay behind when a later one of the
+    /// same command has no ground to sample.
+    pub fn prepare(&mut self) -> Result<(), String> {
+        let doc = super::document(&["tin", "punten"], &[])?;
+        self.maaiveld = Some(Maaiveld::find(&self.ctx, &doc)?);
+        self.next.get_or_insert_with(|| next_number(&doc));
+        Ok(())
+    }
+
     /// A point at a drawing position; without a height, the ground's.
     pub fn place_with(&mut self, at: XY, z: Option<f64>, name: Option<String>, code: String) -> Result<String, String> {
-        let z = z.or_else(|| self.maaiveld.height(at, self.ctx.f));
+        // A typed Z needs no ground (even when there are conflicting
+        // terrains). Read the drawing once for a run of clicked points.
+        let next = match self.next {
+            Some(n) if z.is_some() || self.maaiveld.is_some() => n,
+            _ => {
+                let needs: &[&str] = if z.is_some() { &["punten"] } else { &["tin", "punten"] };
+                let doc = super::document(needs, &[])?;
+                if z.is_none() {
+                    self.maaiveld = Some(Maaiveld::find(&self.ctx, &doc)?);
+                }
+                self.next.unwrap_or_else(|| next_number(&doc))
+            }
+        };
+        let mut ground = self.maaiveld.as_mut().filter(|_| z.is_none());
+        let (height, source, reference) = match ground.as_deref_mut() {
+            Some(g) => match g.height(at, self.ctx.f) {
+                Some(h) => (Some(h), g.label(), g.reference()),
+                None => (None, g.error().unwrap_or_else(|| g.label()), HeightReference::default()),
+            },
+            None => (z, crate::lang::tr("handmatig", "manual").to_owned(), HeightReference::default()),
+        };
         let q = self.ctx.from_drawing(at);
-        let p = SurveyPoint { name: name.unwrap_or_else(|| self.next.to_string()), e: q[0], n: q[1], z, code };
+        let p = SurveyPoint { name: name.unwrap_or_else(|| next.to_string()), e: q[0], n: q[1], z: height, code };
         let mut out = Out::default();
-        draw(&self.ctx, std::slice::from_ref(&p), &self.maaiveld.label(), &mut out)?;
+        // A manual or XY-only point comes from the placement command.
+        // Keep translated messages and sample errors out of the DWG.
+        let origin = if z.is_none() && height.is_some() { source.as_str() } else { "CIV_POINT" };
+        draw_referenced(&self.ctx, std::slice::from_ref(&p), origin, &reference, &mut out)?;
         let handles = out.append(&format!("Punt {}", p.name))?;
         index_points(&handles, 1);
-        self.maaiveld.note_source();
-        self.next += 1;
-        Ok(match z {
-            Some(h) => format!("Punt {}: {} m ({}).", p.name, nap(h, 2), self.maaiveld.label()),
-            None => format!("Punt {}: geen hoogte op deze plek ({}).", p.name, self.maaiveld.error().unwrap_or_else(|| self.maaiveld.label())),
+        if let Some(g) = ground.filter(|_| height.is_some()) {
+            g.note_source();
+        }
+        self.next = Some(next + 1);
+        Ok(match height {
+            Some(h) => format!("Punt {}: {} m ({source}).", p.name, nap(h, 2)),
+            None => format!("Punt {}: geen hoogte op deze plek ({source}).", p.name),
         })
     }
 }
@@ -686,6 +748,8 @@ pub struct Figure {
     pub line: String,
     /// Positions (easting, northing, height in m) and arc marks.
     pub nodes: Vec<([f64; 3], ArcMark)>,
+    /// Survey indices in measuring order. Point numbers can repeat.
+    indices: Vec<usize>,
     pub names: Vec<String>,
     pub closed: bool,
 }
@@ -729,7 +793,7 @@ pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
                 let f = match open.get(&key) {
                     Some(&f) => f,
                     None => {
-                        lw.figures.push(Figure { def: c.def, line: c.line.clone(), nodes: Vec::new(), names: Vec::new(), closed: false });
+                        lw.figures.push(Figure { def: c.def, line: c.line.clone(), nodes: Vec::new(), indices: Vec::new(), names: Vec::new(), closed: false });
                         done.push(false);
                         open.insert(key.clone(), lw.figures.len() - 1);
                         lw.figures.len() - 1
@@ -745,6 +809,9 @@ pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
                     ArcMark::None
                 };
                 let fig = &mut lw.figures[f];
+                fig.indices.push(i);
+                // The arc construction needs XY even for plan-only lines.
+                // The original observations decide whether Z may be used.
                 fig.nodes.push(([p.e, p.n, p.z.unwrap_or(0.0)], mark));
                 fig.names.push(p.name.clone());
                 if has(Control::Close) {
@@ -975,12 +1042,24 @@ pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
 #[derive(Debug, Default)]
 pub struct CodeCounts {
     pub lines: usize,
+    pub planar: usize,
     pub symbols: usize,
     pub texts: usize,
 }
 
 /// The linework, symbols and texts of `lw` into `out`.
 pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyPoint], source: &str, out: &mut Out) -> Result<CodeCounts, String> {
+    draw_codes_from(ctx, table, lw, points, source, out, &|_| (HeightReference::default(), None))
+}
+
+/// The reference of the point at an index, and its handle once it is in
+/// the drawing.
+type Observation<'a> = dyn Fn(usize) -> (HeightReference, Option<Handle>) + 'a;
+
+fn draw_codes_from(
+    ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyPoint], source: &str, out: &mut Out,
+    observation: &Observation,
+) -> Result<CodeCounts, String> {
     use ocs_plugin_api::host::codec::entities::{Insert, Polyline3D};
     let f = ctx.f;
     let mut n = CodeCounts::default();
@@ -990,9 +1069,6 @@ pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyP
         let def = &table.codes[fig.def];
         let spec = code_layer(ctx, def, Element::G)?;
         let pts = fig.points();
-        let mut pl = Polyline3D::from_points(pts.iter().map(|p| v3(ctx.to_drawing([p[0], p[1]]), p[2] * f)).collect());
-        pl.flags.closed = fig.closed;
-        let mut e = EntityType::Polyline3D(pl);
         let mut pairs = vec![("code", def.code.clone()), ("omschrijving", def.omschrijving.clone()), ("punten", fig.names.join(";"))];
         if !fig.line.is_empty() {
             pairs.push(("lijnnummer", fig.line.clone()));
@@ -1000,6 +1076,29 @@ pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyP
         if !source.is_empty() {
             pairs.push(("bron", source.to_string()));
         }
+        // `bron` is what the user reads. A correction of the points finds
+        // the line by their handles, when the list fits in the record.
+        let observed: Option<Vec<_>> = fig.indices.iter().map(|&i| observation(i).1.map(super::heights::observation_key)).collect();
+        if let Some(observed) = observed.map(|o| o.join(";")).filter(|o| super::heights::OBSERVATIONS.len() + 1 + o.len() <= 255) {
+            pairs.push((super::heights::OBSERVATIONS, observed));
+        }
+        let mut e = if fig.indices.iter().all(|&i| points[i].z.is_some()) {
+            let mut refs = HeightReferences::default();
+            for &i in &fig.indices {
+                refs.add(observation(i).0);
+            }
+            refs.for_calculation()?.write(&mut pairs);
+            let mut pl = Polyline3D::from_points(pts.iter().map(|p| v3(ctx.to_drawing([p[0], p[1]]), p[2] * f)).collect());
+            pl.flags.closed = fig.closed;
+            EntityType::Polyline3D(pl)
+        } else {
+            // A 3D polyline cannot express a missing height. Preserve the
+            // whole plan (including closure and arcs) as a 2D entity. Its
+            // measured POINTs still supply the terrain's real elevations.
+            n.planar += 1;
+            let xy: Vec<_> = pts.iter().map(|p| ctx.to_drawing([p[0], p[1]])).collect();
+            crate::emit::polyline(&xy, fig.closed, !fig.closed, &spec.name, ctx.k, None)
+        };
         let c = e.common_mut();
         c.layer = spec.name.clone();
         c.color = ocs_plugin_api::host::codec::Color::ByLayer;
@@ -1033,6 +1132,14 @@ pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyP
         let attrs = attributes(def, params);
         let mut pairs: Vec<(&str, String)> = vec![("code", def.code.clone()), ("omschrijving", def.omschrijving.clone()), ("puntnummer", p.name.clone())];
         pairs.extend(attrs.iter().map(|(k, v)| (k.as_str(), v.clone())));
+        if p.z.is_some() {
+            let refs = HeightReferences::from(observation(*i).0);
+            let mut evidence = Vec::new();
+            refs.for_calculation()?.write(&mut evidence);
+            for (key, value) in evidence {
+                pairs.push((key, value));
+            }
+        }
         let c = e.common_mut();
         c.layer = spec.name.clone();
         c.color = ocs_plugin_api::host::codec::Color::ByLayer;
@@ -1073,11 +1180,18 @@ pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyP
 /// locked layer stays, as before #143, and stays in the index, to be
 /// replaced once the layer is open (review round 5 of #149).
 pub fn apply_codes(ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: bool) -> Result<String, String> {
+    apply_codes_from(ctx, table, points, source, replace, &|_| (HeightReference::default(), None))
+}
+
+fn apply_codes_from(
+    ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: bool,
+    observation: &Observation,
+) -> Result<String, String> {
     let lw = linework(table, points);
     let label = format!("Codes {source}");
     let (n, replaced) = crate::bridge::with_import_undo(&label, || {
         let mut out = Out::default();
-        let n = draw_codes(ctx, table, &lw, points, source, &mut out)?;
+        let n = draw_codes_from(ctx, table, &lw, points, source, &mut out, observation)?;
         let old: Vec<Handle> = if replace {
             crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect()
         } else {
@@ -1098,6 +1212,12 @@ pub fn apply_codes(ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source:
         *per_code.entry(table.codes[f.def].code.as_str()).or_default() += 1;
     }
     super::api::note("lijnen", n.lines);
+    let planar = if n.planar > 0 {
+        super::api::note("lijnen_2d", n.planar);
+        t!(" {} lijn(en) in 2D wegens ontbrekende hoogtes.", " {} line(s) drawn in 2D because elevations are missing.", n.planar)
+    } else {
+        String::new()
+    };
     super::api::note("symbolen", n.symbols);
     super::api::note("teksten", n.texts);
     super::api::note("codetabel", table.bron.clone());
@@ -1129,8 +1249,8 @@ pub fn apply_codes(ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source:
     let replaced = replaced_text;
     let skipped = if table.waarschuwingen.is_empty() { String::new() } else { format!("; {}", table.waarschuwingen.join("; ")) };
     Ok(t!(
-        "Codes ({}): {} lijnen, {} symbolen, {} teksten{single}{replaced}{unknown}{skipped}.",
-        "Codes ({}): {} lines, {} symbols, {} texts{single}{replaced}{unknown}{skipped}.",
+        "Codes ({}): {} lijnen, {} symbolen, {} teksten{single}{replaced}{unknown}{skipped}.{planar}",
+        "Codes ({}): {} lines, {} symbols, {} texts{single}{replaced}{unknown}{skipped}.{planar}",
         table.bron,
         n.lines,
         n.symbols,
@@ -1146,23 +1266,24 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
     let table = CodeTable::load(codes.table.as_deref())?;
     let doc = super::document(&["punten"], &[])?;
     let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
-    let mut found: Vec<(u64, SurveyPoint)> = Vec::new();
+    let mut found = Vec::new();
     for e in doc.model_space_entities() {
         let h = e.common().handle;
         if !sel.is_empty() && !sel.contains(&h) {
             continue;
         }
         let Some(p) = DrawingPoint::read(e).filter(|p| p.code.is_some()) else { continue };
-        found.push((u64::from(h), SurveyPoint::from_drawing(p, &ctx, String::new)));
+        found.push((e, SurveyPoint::from_drawing(p, &ctx, String::new)));
     }
     if found.is_empty() {
         return Err(crate::lang::tr("geen meetpunten met een code in de tekening of de selectie", "no survey points with a code in the drawing or the selection").into());
     }
     // Handles grow as points are added: this is the measuring order.
-    found.sort_by_key(|(h, _)| *h);
-    let points: Vec<SurveyPoint> = found.into_iter().map(|(_, p)| p).collect();
+    found.sort_by_key(|(e, _)| u64::from(e.common().handle));
+    let (entities, points): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     super::api::note("punten", points.len());
-    apply_codes(&ctx, &table, &points, &t!("{} punten", "{} points", points.len()), sel.is_empty())
+    apply_codes_from(&ctx, &table, &points, &t!("{} punten", "{} points", points.len()), sel.is_empty(),
+        &|i| (HeightReference::from_object(entities[i]), Some(entities[i].common().handle)))
 }
 
 #[cfg(test)]

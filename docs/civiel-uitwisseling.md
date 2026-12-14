@@ -37,7 +37,7 @@ The command reads the drawing the way the other civil commands do: through the o
 | LandXML | From |
 |---|---|
 | `Units/Metric` | metres, square and cubic metres; angles in decimal degrees |
-| `CoordinateSystem` | the site's CRS: `name`, `epsgCode`, `verticalDatum` (`NAP`, or `MSL` outside the Netherlands) |
+| `CoordinateSystem` | the site's horizontal CRS (`name`, `epsgCode`, `horizontalCoordinateSystemName`) and, when established, `verticalDatum` and `verticalCoordinateSystemName` from the selected heights |
 | `Project`, `Application` | the site name; Open Infra and its version |
 | `CgPoints/CgPoint` | survey points: name, `code`, "N E Z"; a repeated name gets a suffix (`101-2`), as names must be unique |
 | `Surfaces/Surface` | every TIN: `state="existing"` for B, `state="proposed"` for N; `Definition surfType="TIN"` with `Pnts` and `Faces` (counter-clockwise), `area2DSurf`, `elevMin`, `elevMax` |
@@ -52,6 +52,84 @@ Northing comes before easting everywhere, as LandXML requires and as the reader 
 **Checked:**
 - the file validates against the [LandXML 1.2 schema](http://www.landxml.org/schema/LandXML-1.2/LandXML-1.2.xsd);
 - read back with `CIV_LANDXML` it gives the same points, the same surfaces (triangle for triangle) and the same alignments (lengths to 1 mm); the unit test `exports_and_reads_back` and the e2e test check this.
+
+## Height references
+
+A survey in the Netherlands can use a local construction datum. Choosing RD
+for the project only tells the exporter how to label the horizontal coordinates.
+LandXML import keeps the declared height reference on observations and terrain
+meshes in the DWG. A terrain built from the observations inherits their common
+reference. Terrains built from the AHN raster or AHN point cloud carry NAP.
+
+For a point file, use `CIV_POINTS_IMPORT bank.csv FORMAAT=PENZD DATUM="Pier 7"`
+when the surveyor has identified that local zero. Leave `DATUM` out if the
+reference is unknown. The declaration applies to that import. It leaves the
+coordinates, the project location and other deliveries untouched.
+
+With `CIV_POINT 3,2` the point inherits the reference of the terrain
+or elevation service that supplied its height. With `CIV_POINT 3,2,10`
+you supply the height yourself. Its reference stays open until you confirm it.
+One command can place both kinds. If the ground for a point without a height
+is missing, the command places none of them.
+
+### Confirming or correcting a survey
+
+1. Check the surveyor's report. A correction changes the name of the
+   reference only. If the numbers need a transformation, get the heights
+   in the required system before comparing them.
+2. Select the survey points, or the whole terrain including its boundary.
+   The command ignores point symbols, labels and unrelated drawing elements.
+   Select one delivery at a time when their declared references disagree.
+3. Choose **Civiel → Points → Height reference**. Check the selection and
+   current reference, enter the verified name and apply. For locked imports
+   you can explicitly allow a temporary unlock for this edit.
+
+A breakline drawn from point codes, on import or with `CIV_CODES_APPLY`,
+belongs to the observations it joins. It is corrected or confirmed together
+with them, once every one of its observations carries the new reference.
+Until then it keeps the old one and a terrain from these points is refused.
+The points can be corrected in several steps.
+
+Undo reverses the correction in one step. The first declared reference stays
+in the object's data. Rebuild any dependent surfaces or designs that used the
+old label. They keep the evidence recorded when they were calculated.
+
+Scripts can set `CIV_HEIGHT_REFERENCE DATUM="Pier 7"` on an undeclared
+selection. To correct it, supply the existing name as well, for example
+`CIV_HEIGHT_REFERENCE VAN="Pier 7" DATUM=Yard ONTGRENDEL=ja`. The last
+option allows temporary unlocking. Omit it to respect all existing locks.
+Double a quotation mark inside a quoted name. A survey called `Pier "7"`
+therefore takes `VAN="Pier ""7"""`. In the dialog and MCP tools use the
+exact name as the surveyor wrote it.
+
+### Using the declared heights
+
+When creating a terrain from points, a measured zero counts and a point with
+no elevation contributes nothing. Two different declared references stop a
+calculation before drawing the result. Select points or a surface from one
+reference or reconcile their heights first. If you add an ordinary 3D
+breakline to a referenced survey, the command warns that only part of the
+input has a reference. It keeps the known constraint on the resulting terrain
+for future calculations. Older drawings without declarations still work.
+The software converts linear units to metres. Heights keep their original datum.
+
+Use `CIV_INFO` to diagnose conflicting terrain. It names both references
+and still reports the other objects in the drawing. Different names for
+the vertical coordinate system can describe the same declared datum.
+When the datum is missing from one input, a shared vertical system name
+is needed to establish that they agree.
+
+The export uses only the selected data. LandXML can preserve a vertical
+reference even when there is no project location. A horizontal alignment
+alone contributes no height. Its design profile and corridor geometry count
+as undeclared unless they have their own reference. The same rule applies
+to `IfcProjectedCRS.VerticalDatum` in georeferenced IFC. A system name alone
+does not establish a datum. If declarations conflict or cover only part of
+the export, the exporter keeps the coordinates, omits the shared reference
+and reports why. An imported GWSW manhole or pipe carries NAP levels in its
+properties, also when it has no height for a 3D body. It counts as NAP
+beside a terrain on a local zero. If a ground profile would combine conflicting terrains,
+LandXML keeps the alignment and reports the omitted profile.
 
 ## Corridors in the IFC 4.3 export
 

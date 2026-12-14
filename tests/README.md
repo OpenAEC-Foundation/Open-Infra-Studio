@@ -54,6 +54,29 @@ In GitHub Actions draait deze test elke maandag. Hij is ook op verzoek te starte
 
 ## 3. End-to-end in Open CAD Studio
 
+De offline proef voor hoogtes gebruikt een eigen tijdelijke tekening.
+Zet `OCS_BIN` op de executable en `OCS_BUNDLED_PLUGINS_DIR` op de map
+met de twee pluginmappen voor GIS en Civiel.
+
+```bash
+python3 tests/e2e/uitwisseling_e2e.py --height-references
+```
+
+Met `--ahn` erbij draaien ook de rioolstappen die AHN ophalen bij PDOK.
+Die hebben internet nodig.
+
+```bash
+python3 tests/e2e/uitwisseling_e2e.py --height-references --ahn
+```
+
+De proef volgt meetpunten, breuklijnen, terrein en riolering door een
+DWG heen. Ze controleert ook de uitwisseling met LandXML, IFC, GWSW en
+CSV. Bij drie metingen met dezelfde bestandsnaam en bij een gekopieerd
+terrein controleert ze welke oppervlakken de volumeberekening gebruikt,
+ook als het terrein uit meer dan één mesh bestaat.
+
+De online proef hieronder opent een venster en haalt gegevens op.
+
 ```bash
 ./scripts/install.sh                       # plugin installeren
 python3 tests/e2e/ocs_e2e.py               # Dordrecht, Vaals, Lelystad, Londen

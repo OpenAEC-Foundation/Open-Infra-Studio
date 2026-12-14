@@ -252,5 +252,90 @@ fn terrain_from_observations(doc: CadDocument, tab_id: u64, unit_factor: f64, op
     for e in reopened.entities.lock().unwrap().drain(..) {
         output.add_entity(e).unwrap();
     }
-    terrein::Tin::from_document(&output).unwrap()
+    terrein::Tin::from_document(&output).unwrap().unwrap()
+}
+
+#[test]
+fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
+    let drawing = Arc::new(Drawing::default());
+    let options = CivielOptions::default();
+    let source = include_str!("../fixtures/landxml/survey-feet.xml");
+    let mut doc = CadDocument::new();
+    let mut first = uitwisseling::Scope { all: false, selection: Default::default() };
+    for (i, datum) in ["Yard &amp; quay", "Pier"].into_iter().enumerate() {
+        // Two deliveries can have identical file, layer and surface names.
+        let path = std::env::temp_dir().join(format!("ois-yard-{}.xml", std::process::id()));
+        let survey = source.replace("<CgPoints>", &format!(
+            r#"<CoordinateSystem verticalDatum="{datum}" verticalCoordinateSystemName="{datum} heights"/><CgPoints>"#
+        ));
+        let z = i * 10;
+        let mesh = format!(r#"<Surfaces><Surface name="Ground"><Definition surfType="TIN">
+            <Pnts><P id="1">0 0 {z}</P><P id="2">0 10 {z}</P><P id="3">10 0 {z}</P></Pnts>
+            <Faces><F>1 2 3</F></Faces></Definition></Surface></Surfaces></LandXML>"#);
+        std::fs::write(&path, survey.replace("</LandXML>", &mesh)).unwrap();
+        let target = bridge::Target {
+            sender: drawing.clone(), tab_id: 73008 + i as u64, unit_factor: 1000.,
+            doc_path: None, writes: Default::default(),
+        };
+        bridge::with_command_context(target, None, None, || landxml::import(&path, &options, &|_| {})).unwrap();
+        std::fs::remove_file(path).unwrap();
+        for e in drawing.entities.lock().unwrap().drain(..) {
+            let handle = doc.add_entity(e).unwrap();
+            if i == 0 {
+                first.selection.insert(handle);
+            }
+        }
+    }
+    let doc = dwg::reopen(doc);
+    let mut ctx = Ctx { f: 1000., k: 100., site: Some(Default::default()), opt: options.clone() };
+    let export = |ctx: &Ctx, scope: &uitwisseling::Scope| {
+        let mut ground = uitwisseling::Ground::new(Box::new(|| None));
+        let model = uitwisseling::gather_from(ctx, &doc, scope, &[], &mut ground, &|_| {}).unwrap();
+        landxml::write(&model, &landxml::Stamp::now())
+    };
+    let selected = export(&ctx, &first);
+    // A window selection also includes the two arms of each cross.
+    // B and C have non-zero heights, so unmarked arms add eight points.
+    let symbols = doc.model_space_entities()
+        .filter(|e| matches!(e, EntityType::Point(_) | EntityType::Line(_)) && first.selection.contains(&e.common().handle))
+        .map(|e| e.common().handle).collect();
+    assert_eq!(terrein::points_from(&doc, &symbols).len(), 3);
+    assert!(selected.contains(r#"verticalDatum="Yard &amp; quay""#), "{selected}");
+    assert!(selected.contains(r#"verticalCoordinateSystemName="Yard &amp; quay heights""#));
+    assert!(selected.contains(r#"epsgCode="28992""#));
+    let both = export(&ctx, &uitwisseling::Scope::everything());
+    assert!(!both.contains("verticalDatum=") && !both.contains("verticalCoordinateSystemName="), "{both}");
+    let exchange = landxml::parse(&both).unwrap();
+    assert_eq!((exchange.points.len(), exchange.surfaces.len()), (8, 2));
+    let ifc = |only| {
+        let src = open_infra::ifc::Source { doc: &doc, f: ctx.f, site: ctx.site.as_ref(), name: "Quay".into() };
+        let opt = open_infra::ifc::Options { only, ..Default::default() };
+        let mut report = Default::default();
+        let bytes = open_infra::ifc::export(&src, &opt, Vec::new(), &mut report).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert_eq!(text.matches(".TERRAIN.").count(), if opt.only.is_some() { 1 } else { 2 });
+        assert_eq!(report.height_warning.is_some(), opt.only.is_none());
+        text.lines().find(|line| line.contains("IFCPROJECTEDCRS(")).unwrap().to_owned()
+    };
+    let selected = ifc(Some(first.selection.clone()));
+    assert!(selected.contains(",'Yard & quay',"), "{selected}");
+    let mixed = ifc(None);
+    assert!(mixed.contains("'EPSG:28992'") && !mixed.contains("EPSG:5709") && !mixed.contains("Yard") && !mixed.contains("Pier"), "{mixed}");
+    // Neither a merged ground nor a fallback to a remote height service
+    // can represent these two surfaces for a profile.
+    let Err(conflict) = open_infra::civiel::Maaiveld::find(&ctx, &doc) else { panic!("used incompatible terrain heights") };
+    assert!(conflict.contains("Yard & quay") && conflict.contains("Pier"), "{conflict}");
+    ctx.site = None;
+    assert!(export(&ctx, &first).contains(r#"verticalDatum="Yard &amp; quay""#));
+
+    let output = Arc::new(Drawing::with_tables(73010, doc));
+    let target = bridge::Target {
+        sender: output.clone(), tab_id: 73010, unit_factor: 1000.,
+        doc_path: None, writes: Default::default(),
+    };
+    let error = bridge::with_command_context(target, None, None, || {
+        terrein::create(&options, terrein::TinSource::Points, &|_| {})
+    }).unwrap_err();
+    assert!(error.contains("Yard & quay") && error.contains("Pier"), "{error}");
+    assert!(output.entities.lock().unwrap().is_empty());
 }

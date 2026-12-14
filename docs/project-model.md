@@ -97,6 +97,33 @@ identical to a genuine survey record is
 indistinguishable from it. Existing 3D-only NLCS++ export still uses the
 display coordinate.
 
+**Height references.** A LandXML reference or an explicit declaration
+when importing a point file travels with the observation
+and each terrain mesh in `OPENINFRA` XDATA as `oi.height.v1.datum` and
+`oi.height.v1.system`. Both fields are optional. When only some inputs have
+a declaration, the derived surface stores the known constraint separately
+in `oi.height.v1.input.datum` and `oi.height.v1.input.system`. This prevents
+subsequent calculations with a conflicting datum while leaving the surface's
+own reference undeclared. An explicit correction on selected survey points
+or a complete terrain keeps the first known names in `oi.height.v1.prior.datum`
+and `oi.height.v1.prior.system`. They document the earlier declaration and
+do not enter calculations. A new point's drawing
+cross carries `oi.survey.v1.marker=cross` so window selection excludes
+the arms of the symbol when building a terrain. Existing unmarked lines
+keep their ordinary CAD meaning. These additions do not rewrite old
+drawings. Missing evidence stays unknown, including for a drawing with
+a known horizontal CRS. See [height references](civiel-uitwisseling.md#height-references)
+for the selection and exchange rules.
+
+Sewer networks keep the calculated reference on each manhole and pipe.
+When GWSW supplies a fixed ground or invert level, its original declaration
+also travels on the corresponding object in `oi.height.v1.fixed.datum` and
+`oi.height.v1.fixed.system`. A redesign uses the current samples and any
+remaining fixed values. An override has no declared reference, so removing
+it can restore a fully declared result without relabelling an old drawing.
+The [sewer checks](civiel-riolering.md#civ_sewer_check) compare a saved
+network against the terrain and the pipes it actually crosses.
+
 **Library objects.** [The library reader](../src/library/infra/host.rs)
 checks the version, item, instance, part and shape. A primary also needs a
 valid placement, unit and quantity. Quantities use the current geometry
@@ -144,7 +171,7 @@ establish the history of edits below that precision.
 Axes, existing terrain meshes, sheets, source-specific updates and several
 other workflows still depend on local naming conventions. New project data
 will need a versioned namespace separate from arbitrary supplier attributes.
-This change introduces no project file, automatic conversion or new DWG key.
+There is no new project file or automatic conversion.
 
 ## Identity and recovery before writing project history
 

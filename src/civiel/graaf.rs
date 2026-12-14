@@ -99,7 +99,9 @@ fn handle(s: &str) -> Option<Handle> {
 /// data, and the ground (the TIN in the drawing, else AHN or Terrain Tiles).
 pub fn fingerprints(doc: &CadDocument, axis: Handle) -> Option<Vec<(String, String)>> {
     let e = doc.get_entity(axis)?;
-    let ground = match super::terrein::Tin::from_document(doc) {
+    // A conflict has no usable fingerprint, just like missing axis data.
+    // It must not be recorded as if the terrain came from the web.
+    let ground = match super::terrein::Tin::from_document(doc).ok()? {
         Some(t) => super::labels::tin_fingerprint(&t),
         None => "ahn".into(),
     };
