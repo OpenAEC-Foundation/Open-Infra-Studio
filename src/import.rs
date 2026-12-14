@@ -27,9 +27,9 @@ fn combination(url: &str, layer: &WmsLayer) -> (String, String) {
     (bridge::coded(&name, &key, 60), format!("WMS/{fingerprint}"))
 }
 
-pub(crate) fn wms_combination_preview(url: &str, layer: &WmsLayer) -> String {
+pub(crate) fn wms_combination_preview(url: &str, layer: &WmsLayer) -> Option<String> {
     let (name, owner) = combination(url, layer);
-    bridge::combination_layer(&name, &owner, false).unwrap_or(name)
+    bridge::combination_layer(&name, &owner, false).ok()
 }
 
 pub(crate) struct MapDestination {
@@ -49,6 +49,7 @@ impl MapDestination {
         if let Some(key) = &self.owner {
             self.layer = bridge::combination_layer(&self.layer, key, true)?;
             self.group = self.layer.trim_start_matches("GIS-").to_owned();
+            return Ok(());
         }
         ensure_map_layer(&self.layer, self.former.as_deref())
     }

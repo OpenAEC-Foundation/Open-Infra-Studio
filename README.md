@@ -174,7 +174,7 @@ Use `LAAG` or `LAYER` with `GIS_SERVICE_LOAD` and `GIS_Q_SERVER` to specify one 
 
 You can save a connection even when the service is temporarily unavailable. Loading waits for a valid selection. A WFS type saved in Services keeps its exact spelling. For a typed command argument or an older handwritten default, a case-insensitive match works only if it identifies a single type.
 
-Combined WMS maps have a short code at the end of their drawing layer and group names so you can switch them off separately from a map with the same title. The drawing remembers which layer belongs to each combination using a fingerprint of the endpoint and ordered layer names. Reopening the drawing and loading the same combination reuses its layer.
+Combined WMS maps have a short code at the end of their drawing layer and group names so you can switch them off separately from a map with the same title. The drawing links a fingerprint of the endpoint and ordered layer names to the DWG layer's identifier. Rename that layer, save and reopen the drawing, and the next import follows the new name. You can safely use the old name for your own linework.
 
 You can save several choices from the same service. Use `GIS_SERVICES` to find their IDs. If an older profile gave them the same ID, the first keeps it and the others get unused numeric suffixes. Opening the list leaves the file untouched. The next edit to your server list saves the separate IDs.
 

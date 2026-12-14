@@ -150,7 +150,7 @@ impl WmsMenu {
     fn fetch(url: &str, preset: &str) -> Result<Self, String> {
         let caps = caps::fetch_wms(url)?;
         let preset = caps.resolve_layer(None, preset);
-        let combination_name = preset.as_ref().ok().filter(|l| l.name.contains(',')).map(|l| import::wms_combination_preview(url, l));
+        let combination_name = preset.as_ref().ok().filter(|l| l.name.contains(',')).and_then(|l| import::wms_combination_preview(url, l));
         Ok(Self { caps, preset, combination_name })
     }
 
@@ -2487,8 +2487,8 @@ impl App {
     }
 
     fn set_wfs_types(&mut self, c: WfsCaps, choice: Option<&str>) {
-        let preset = self.wfs.server.as_ref().map(|s| s.default_layer.as_str()).unwrap_or_default();
-        match c.selected_type(choice, preset) {
+        let Some(server) = self.wfs.server.as_ref() else { return };
+        match c.menu_type(choice, server) {
             Ok(t) => {
                 self.wfs.ft = Some(t.clone());
                 self.message = Some((true, tr_format!("{} objecttypen (WFS {}).", "{} feature types (WFS {}).", c.types.len(), c.version)));

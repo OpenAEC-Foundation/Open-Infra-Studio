@@ -80,10 +80,10 @@ impl Caps {
         }
     }
 
-    fn selected(&self, choice: Option<&str>, preset: &str) -> Result<String, String> {
+    fn selected(&self, choice: Option<&str>, service: &Service) -> Result<String, String> {
         match self {
             Caps::Wms(menu) => Ok(menu.selected(choice)?.name),
-            Caps::Wfs(c) => Ok(c.selected_type(choice, preset)?.name.clone()),
+            Caps::Wfs(c) => Ok(c.menu_type(choice, &service.to_map_server())?.name.clone()),
         }
     }
 
@@ -112,6 +112,8 @@ pub(super) struct ServicesPage {
     /// Also keep the request when it disappears on refresh. Only a
     /// matching row in the latest capabilities enables import.
     layer: Option<String>,
+    /// An automatic match of an older WFS profile is not a new choice.
+    picked_layer: bool,
     layer_filter: String,
     url: String,
     url_kind: ServerKind,
@@ -135,6 +137,7 @@ impl Default for ServicesPage {
             caps: None,
             caps_job: None,
             layer: None,
+            picked_layer: false,
             layer_filter: String::new(),
             url: String::new(),
             url_kind: ServerKind::Wms,
@@ -216,6 +219,7 @@ impl App {
 
     fn select_service(&mut self, s: Service) {
         self.svc.layer = None;
+        self.svc.picked_layer = false;
         self.svc.layer_filter.clear();
         self.svc.resolution = if s.kind == ServerKind::Xyz { 0.5 } else { 0.25 };
         self.fetch_service_layers(&s);
@@ -235,7 +239,8 @@ impl App {
     /// Keep a copy among the user's own servers (with the chosen layer).
     fn add_service_to_mine(&mut self) {
         let Some(s) = self.svc.selected.clone() else { return };
-        let layer = self.svc.layer.clone().unwrap_or_else(|| s.default_layer.clone());
+        let inherited = s.kind == ServerKind::Wfs && !s.default_layer.is_empty() && !self.svc.picked_layer;
+        let layer = if inherited { s.default_layer.clone() } else { self.svc.layer.clone().unwrap_or_else(|| s.default_layer.clone()) };
         let id = if s.source == Source::User && !s.id.starts_with("url-") { s.id.clone() } else { format!("user-{}", s.id.trim_start_matches("url-")) };
         let server = MapServer {
             id,
@@ -244,7 +249,7 @@ impl App {
             region: tr("Eigen servers", "My servers").into(),
             url: s.url.clone(),
             attribution: if s.attribution.is_empty() { s.provider.clone() } else { s.attribution.clone() },
-            exact_layer: s.kind == ServerKind::Wfs && !layer.is_empty(),
+            exact_layer: s.kind == ServerKind::Wfs && !layer.is_empty() && (!inherited || s.to_map_server().exact_layer),
             default_layer: layer,
             max_zoom: (s.kind == ServerKind::Xyz).then_some(19),
             min_zoom: None,
@@ -296,11 +301,10 @@ impl App {
         if self.svc.catalogue.is_empty() {
             self.svc.catalogue = catalog::all();
         }
-        if let Some(r) = poll(&mut self.svc.caps_job) {
+        if let (Some(r), Some(service)) = (poll(&mut self.svc.caps_job), self.svc.selected.as_ref()) {
             match r {
                 Ok(c) => {
-                    let preset = self.svc.selected.as_ref().map(|s| s.default_layer.as_str()).unwrap_or_default();
-                    match c.selected(self.svc.layer.as_deref(), preset) {
+                    match c.selected(self.svc.layer.as_deref(), service) {
                         Ok(layer) => {
                             self.svc.layer = Some(layer);
                             self.message = Some((true, format!("{}: {} {}", c.version(), c.count(), tr("lagen", "layers"))));
@@ -622,6 +626,7 @@ impl App {
                     self.message = None;
                 }
                 self.svc.layer = Some(l);
+                self.svc.picked_layer = true;
             }
         }
 

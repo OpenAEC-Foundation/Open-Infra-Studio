@@ -29,6 +29,8 @@ CAPS = b"""<WMS_Capabilities version="1.3.0">
   <Layer><Name>overview</Name><Title>Parcels + Buildings</Title><CRS>EPSG:25832</CRS></Layer>
   <Layer><Name>east</Name><CRS>EPSG:32632 EPSG:4326</CRS></Layer>
   <Layer><Name>west</Name><CRS>epsg:32632 CRS:84</CRS></Layer>
+  <Layer><Name>north</Name><CRS>https://crs.example.test/defs/World/4326 EPSG:25832</CRS></Layer>
+  <Layer><Name>south</Name><CRS>https://crs.example.test/defs/world/4326 EPSG:25832</CRS></Layer>
   <Layer><Name>lonlat</Name><CRS>CRS:84</CRS></Layer>
   <Layer><Name>latlon</Name><CRS>EPSG:4326</CRS></Layer>
   <Layer><Name>mercator</Name><CRS>EPSG:900913</CRS></Layer>
@@ -173,6 +175,37 @@ def check(root, server):
         run("GIS_Q_SERVER fixture-nrw RES=1", "reload")
         repeated = [e["layer"] for e in send("query")["entities"]]
         assert repeated.count(original) == 3 and set(repeated) == set(layers), repeated
+        # A drafter renames the map and reuses the old name for linework.
+        # Reloading should follow the original layer through a DWG save.
+        send("run", cmd=f"RENAME LAYER {original} NRW-BASEMAP")
+        send("run", cmd=f"-LAYER M {original} ")
+        send("run", cmd="LINE 1,1 2,2 ")
+        send("run", cmd="-LAYER S 0 ")
+        assert not send("save", path=str(path)).get("dropped_on_save")
+    with drawing(root, path) as (send, run):
+        def verify_layers(expected):
+            rows = send("query")["entities"]
+            on_old_layer = [e["type"] for e in rows if e["layer"] == original]
+            assert on_old_layer == ["Line"], (expected, on_old_layer)
+            assert sum(e["layer"] == "NRW-BASEMAP" for e in rows) == expected, rows
+
+        verify_layers(3)
+        run("GIS_Q_SERVER fixture-nrw RES=1", "renamed")
+        verify_layers(4)
+        # After deletion, even the suggested name is already in use.
+        send("run", cmd="-LAYER UNLOCK NRW-BASEMAP ")
+        send("run", cmd="LAYDEL NRW-BASEMAP")
+        verify_layers(0)
+        before = {e["layer"] for e in send("query")["entities"]}
+        run("GIS_SERVICE_LOAD DIENST=fixture-nrw RESOLUTIE=1", "replacement")
+        verify_layers(0)
+        replacement, = {e["layer"] for e in send("query")["entities"]} - before
+        run("GIS_Q_SERVER fixture-nrw RES=1", "after_deletion")
+        assert sum(e["layer"] == replacement for e in send("query")["entities"]) == 2
+        # An EPSG authority is case-insensitive. A URI path is not.
+        run("GIS_SITE 6.95697 50.94130 1 1 EPSG:3857", "mercatorSite")
+        run("GIS_Q_SERVER bare LAAG=north,south RES=1", "uri")
+        assert server.maps[-1]["CRS"] == ["EPSG:25832"], server.maps[-1]
     assert (config / "servers.json").read_text(encoding="utf-8") == profile
     print("WMS combinations, individual choices and WFS feature types survived reopening.")
 

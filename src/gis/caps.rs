@@ -60,7 +60,7 @@ impl WmsCaps {
             if layer.crs.is_empty() {
                 layer.crs.clone_from(&next.crs);
             } else if !next.crs.is_empty() {
-                layer.crs.retain(|c| next.crs.iter().any(|id| id.eq_ignore_ascii_case(c)));
+                layer.crs.retain(|c| next.crs.iter().any(|id| same_wms_crs(id, c)));
                 if layer.crs.is_empty() {
                     return Err(crate::lang::tr_format!(
                         "De WMS-lagen '{names}' hebben geen gemeenschappelijk coördinatenstelsel.",
@@ -111,6 +111,15 @@ pub struct WfsCaps {
 }
 
 impl WfsCaps {
+    /// A menu choice already has the provider's spelling. Only an inherited
+    /// preset is eligible for the legacy match used by the commands.
+    pub fn menu_type(&self, choice: Option<&str>, server: &super::servers::MapServer) -> Result<&WfsType, String> {
+        match choice {
+            Some(name) => self.selected_type(Some(name), ""),
+            None => self.resolve_type(None, server),
+        }
+    }
+
     /// Only typed arguments and legacy defaults may abbreviate the
     /// capitalization, and only when there is one possible match.
     pub fn resolve_type(&self, choice: Option<&str>, server: &super::servers::MapServer) -> Result<&WfsType, String> {
@@ -138,6 +147,15 @@ impl WfsCaps {
         self.types.iter().find(|t| t.name == name)
             .ok_or_else(|| crate::lang::tr_format!("WFS-objecttype '{name}' ontbreekt bij deze dienst.", "This service has no WFS feature type named '{name}'."))
     }
+}
+
+/// Compare advertised identifiers on the wire. URI paths can be case
+/// sensitive even when their final numbers give the same projection.
+fn same_wms_crs(a: &str, b: &str) -> bool {
+    a == b || a.split_once(':').is_some_and(|(key, code)| {
+        (key.eq_ignore_ascii_case("EPSG") || key.eq_ignore_ascii_case("CRS"))
+            && !code.is_empty() && code.bytes().all(|c| c.is_ascii_digit()) && a.eq_ignore_ascii_case(b)
+    })
 }
 
 fn children<'a, 'i>(n: Node<'a, 'i>, local: &'a str) -> impl Iterator<Item = Node<'a, 'i>> + 'a {
@@ -248,7 +266,7 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
         let scale = [denominator("MinScaleDenominator").unwrap_or(parent_scale[0]), denominator("MaxScaleDenominator").unwrap_or(parent_scale[1])];
         for c in children(n, "CRS").chain(children(n, "SRS")) {
             for t in c.text().unwrap_or("").split_whitespace() {
-                if !crs.iter().any(|code| code.eq_ignore_ascii_case(t)) {
+                if !crs.iter().any(|code| same_wms_crs(code, t)) {
                     crs.push(t.to_owned());
                 }
             }
