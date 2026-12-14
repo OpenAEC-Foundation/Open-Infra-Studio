@@ -2095,7 +2095,10 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     }
     let mut summary = report.summary();
     if assigned > 0 {
-        summary.push_str(&format!("; {assigned} {}", crate::lang::tr("objecten kregen een vaste identiteit", "objects got a persistent identity")));
+        summary.push_str(&format!("; {assigned} {}", crate::lang::tr(
+            "objecten kregen een vaste identiteit: sla de tekening op om die te bewaren",
+            "objects got a persistent identity: save the drawing to keep them",
+        )));
     }
     Ok(summary)
 }

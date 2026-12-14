@@ -139,7 +139,7 @@ An IFC product's GlobalId is its object's UUID. A product made from a later part
 
 A CAD copy duplicates `OPENINFRA_ID`. The entity with the lowest handle keeps the id. A copy gets an id derived from that id and its own first handle. An object without an id derives its id from the drawing's UUID and its handle. This applies to an object drawn before identities existed and to a plain CAD entity. A library object from an older drawing uses its `infra_instance`, and an older terrain its `oi.terrain.v1.id`.
 
-An IFC export stores the identity of every exported object that still depends on a handle: copies, and objects from older drawings. Erasing the original of a copy then no longer changes what was issued. The export reports how many objects got a persistent identity. The drawing has changed when it does, so save it to keep them. Plain CAD entities that Open Infra did not draw are never changed. Their id stays derived from the drawing's UUID and their handle, which a rename does not change.
+An IFC export stores the identity of every exported object that still depends on a handle: copies, and objects from older drawings. Erasing the original of a copy then no longer changes what was issued. The export reports how many objects got a persistent identity and asks to save the drawing: closing it without saving loses them, and the next export can give those objects other GlobalIds. Plain CAD entities that Open Infra did not draw are never changed. Their id stays derived from the drawing's UUID and their handle, which a rename does not change.
 
 ## Corridors in the IFC 4.3 export
 
