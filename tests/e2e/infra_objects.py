@@ -37,7 +37,8 @@ def drawing(root, path=None, offline=False):
             assert allow_error or reply.get("ok"), reply
             return reply
 
-        def command(line, name, success=True):
+        def command(line, name, success=True, warned=False):
+            # `warned`: the command succeeds and also pushes an error.
             result = root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")
             result.unlink(missing_ok=True)
             # In --serve the host handles plugin worker requests during
@@ -49,7 +50,7 @@ def drawing(root, path=None, offline=False):
                     raise TimeoutError(line)
                 # The worker may push an expected error just before it
                 # writes its own reply. That reply determines success.
-                send("run", cmd=current, allow_error=not success)
+                send("run", cmd=current, allow_error=warned or not success)
                 current = "GIS_INFRA_CATALOG QUERY=persleiding"
             reply = json.loads(result.read_text(encoding="utf-8"))
             assert reply["ok"] == success, reply

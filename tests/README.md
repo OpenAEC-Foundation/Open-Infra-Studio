@@ -85,7 +85,11 @@ in ETRS89 en een punt in Rhode Island in WGS 84 moeten binnen een millimeter
 van de officiële waarde van NSGI en van PROJ liggen. Een levering in een
 ander referentiestelsel zonder gecontroleerde omzetting moet worden
 geweigerd en niets tekenen. Dat geldt ook voor een export die in een
-ander project wordt teruggezet. Beide proeven werken zonder internet. Met
+ander project wordt teruggezet, voor een GeoPackage-laag zonder
+coördinatenstelsel en voor een punt dat in een GIS-programma is verplaatst:
+dan tellen zijn nieuwe lengte en breedte. Een DWG uit `eedbfcc`
+(`tests/fixtures/dwg`), van vóór het referentiestelsel in de projectlocatie,
+mag het referentiestelsel van RD niet overnemen. Beide proeven werken zonder internet. Met
 `--online` erbij haalt de tweede proef ook het RD-correctiegrid bij NSGI en
 EPSG-definities bij epsg.io op. Dan controleert ze ook dat een tekening
 het referentiestelsel van haar projectstelsel bewaart, zodat een import na

@@ -185,9 +185,23 @@ offline. A drawing saved before this version does not have it yet and
 still needs the connection.
 
 The same rule applies when you put an Open Infra GeoJSON or GeoPackage
-export back in another project. Its survey points are refused when no
-verified transformation exists. The dialog then offers the file only as
-GIS features and says why. Other elements follow the map transformation.
+export back, in another project or in the same one. Its survey points are
+refused when no verified transformation exists. The dialog then offers the
+file only as GIS features and says why. Other elements follow the map
+transformation.
+
+- A survey point comes back from the exact position the export kept. If
+  the point was moved in a GIS editor, its edited longitude and latitude
+  count instead, and the check uses their system.
+- A GeoPackage layer that does not name its coordinate system (`srs_id`
+  -1 or 0) cannot bring survey points back. The project coordinate system
+  is no proof of where they were measured.
+- All survey points are checked before anything is drawn. A correction
+  grid that one of them needs is downloaded first, so points and their
+  symbols land with the same grid.
+- The object data of a restored point holds its new position.
+- If you change the project location while the dialog has the file open,
+  the dialog reads the file again before it imports anything.
 
 ### Confirming or correcting a survey
 

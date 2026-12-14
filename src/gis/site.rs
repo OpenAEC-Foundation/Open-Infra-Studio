@@ -17,11 +17,17 @@ pub struct Site {
     pub lon: f64,
     pub lat: f64,
     pub crs: String,
+    // What describes `crs` comes only from the record itself: a record
+    // without it gets nothing, never the description of the default
+    // location's RD.
     /// Proj definition of `crs`, kept so the drawing reopens without epsg.io.
+    #[serde(default)]
     pub crs_proj4: String,
+    #[serde(default)]
     pub crs_name: String,
     /// The geodetic reference frame of `crs` (its EPSG datum), kept so a
     /// survey import can be verified after reopening without epsg.io.
+    #[serde(default)]
     pub crs_frame: String,
     /// Base point in the project CRS (metres).
     pub origin_e: f64,

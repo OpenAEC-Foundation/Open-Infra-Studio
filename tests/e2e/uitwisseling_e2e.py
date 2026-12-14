@@ -49,6 +49,7 @@ import math
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -819,6 +820,22 @@ def survey_frames(root, online=False):
         # The drawing keeps millimetres; the reference has a tenth of one.
         assert abs(float(record["x"]) - x) <= 0.0011 and abs(float(record["y"]) - y) <= 0.0011, (record["x"], record["y"], x, y)
 
+    def mercator(lon, lat, ellipsoid=True):
+        # EPSG Guidance Note 7-2, Mercator variant A: World Mercator
+        # (EPSG:3395) on the WGS 84 ellipsoid, Pseudo-Mercator (EPSG:3857)
+        # on its sphere.
+        a, f = 6378137.0, 1 / 298.257223563
+        ecc = math.sqrt(f * (2 - f)) if ellipsoid else 0
+        phi = math.radians(lat)
+        return (a * math.radians(lon),
+                a * math.log(math.tan(math.pi / 4 + phi / 2) * ((1 - ecc * math.sin(phi)) / (1 + ecc * math.sin(phi))) ** (ecc / 2)))
+
+    def csv_points(run, name):
+        # CIV_POINTS_EXPORT reads the positions from the drawn points.
+        csv = root / f"{name}.csv"
+        run(f"CIV_POINTS_EXPORT PAD={csv} FORMAAT=PENZD", name)
+        return {r.split(",")[0]: (float(r.split(",")[1]), float(r.split(",")[2])) for r in csv.read_text().splitlines()}
+
     # NSGI's self-validation set for RDNAPTRANS 2018 (Z001_ETRS89andRDNAP.txt,
     # first row): ETRS89 51.728601274 N, 4.712120126 E is RD 108360.8790, 415757.2745.
     lon, lat, x, y = 4.712120126, 51.728601274, 108360.8790, 415757.2745
@@ -914,12 +931,22 @@ def survey_frames(root, online=False):
             run(f'GIS_FILE_IMPORT "{plain}" SURVEY=ri-ninigret-2018', "mercator")
             points = observations(send)
             assert len(points) == 4, points
-            # World Mercator on the WGS 84 ellipsoid (EPSG Guidance Note 7-2, Mercator variant A).
-            a, f = 6378137.0, 1 / 298.257223563
-            ecc = math.sqrt(f * (2 - f))
-            phi = math.radians(lat)
-            at(points["M1"], a * math.radians(lon),
-               a * math.log(math.tan(math.pi / 4 + phi / 2) * ((1 - ecc * math.sin(phi)) / (1 + ecc * math.sin(phi))) ** (ecc / 2)))
+            at(points["M1"], *mercator(lon, lat))
+    # A drawing saved before its SITE record kept the reference frame (the
+    # same World Mercator location, saved at eedbfcc): the frame of the
+    # default RD location must not stand in for its own. Offline the frame
+    # cannot be looked up; online the import goes through.
+    before = root / "mercator before frame.dwg"
+    shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "mercator-site-2026-12-14.dwg", before)
+    with drawing(root, before, offline=True) as (send, run):
+        refused(send, run, f'GIS_FILE_IMPORT "{plain}" SURVEY=ri-ninigret-2018', "beforeframe", "EPSG:3395")
+        assert "Amersfoort" not in reply("beforeframe")["message"], reply("beforeframe")
+    if online:
+        with drawing(root, before) as (send, run):
+            run(f'GIS_FILE_IMPORT "{plain}" SURVEY=ri-ninigret-2018', "beforeframeonline")
+            points = observations(send)
+            assert len(points) == 4, points
+            at(points["M1"], *mercator(lon, lat))
     # An export put back in another project follows the same rule as the
     # delivery: its survey points need a transformation the program can
     # vouch for. Dordrecht measured in WGS 84, designed in UTM 31N.
@@ -941,7 +968,59 @@ def survey_frames(root, online=False):
         with drawing(root, offline=True) as (send, run):
             run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3857 Pier", "site")
             run(f'GIS_FILE_IMPORT "{root}/pier-export.{ext}"', "piermercator")
-            assert set(observations(send)) == {"P1", "P2"}
+            points = observations(send)
+            assert set(points) == {"P1", "P2"}
+            # The object record says where the point is now, as the point does.
+            drawn = csv_points(run, f"piermercator-{ext}")
+            for name, point in points.items():
+                at(point, *drawn[name])
+            at(points["P1"], *mercator(lon, lat, ellipsoid=False))
+    # A layer whose coordinate system the file no longer names (srs_id -1,
+    # undefined Cartesian): the project's does not stand in for the system
+    # survey points were measured in.
+    undefined = root / "pier-undefined.gpkg"
+    shutil.copy(root / "pier-export.gpkg", undefined)
+    with sqlite3.connect(undefined) as db:
+        column = db.execute("SELECT column_name FROM gpkg_geometry_columns WHERE table_name = 'punten'").fetchone()[0]
+        db.execute("UPDATE gpkg_geometry_columns SET srs_id = -1 WHERE table_name = 'punten'")
+        db.execute("UPDATE gpkg_contents SET srs_id = -1 WHERE table_name = 'punten'")
+        for fid, blob in db.execute(f'SELECT fid, "{column}" FROM punten').fetchall():
+            db.execute(f'UPDATE punten SET "{column}" = ? WHERE fid = ?', (blob[:4] + b"\xff\xff\xff\xff" + blob[8:], fid))
+    db.close()
+    with drawing(root, offline=True) as (send, run):
+        run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3857 Pier", "site")
+        refused(send, run, f'GIS_FILE_IMPORT "{undefined}"', "pierundefined", "punten")
+    # A survey point moved in a GIS editor: its edited longitude and latitude
+    # hold, and they are verified, not the RD position the export also kept.
+    rd = delivery("pier rd", [([104885.0, 425320.0], {"Station": "R1", "Level": 1})], "urn:ogc:def:crs:EPSG::28992")
+    with drawing(root, offline=True) as (send, run):
+        run("GIS_SITE RD 104885 425320 200 200 Pier", "site")
+        run(f'GIS_FILE_IMPORT "{rd}" SURVEY="{profile}"', "pierrdimport")
+        run(f"GIS_EXPORT {root}/pier-rd-export.geojson", "pierrdexport")
+    edited = json.loads((root / "pier-rd-export.geojson").read_text())
+    moved = [f for f in edited["features"] if f["properties"].get("oi.source.v1.kind") == "survey"]
+    assert len(moved) == 1, edited
+    moved[0]["geometry"]["coordinates"] = [lon, lat]
+    (root / "pier-rd-edited.geojson").write_text(json.dumps(edited))
+    with drawing(root, offline=True) as (send, run):
+        run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3857 Pier", "site")
+        run(f'GIS_FILE_IMPORT "{root}/pier-rd-edited.geojson"', "pieredited")
+        x, y = mercator(lon, lat, ellipsoid=False)
+        # GeoJSON keeps 8 decimals of a degree: about a millimetre.
+        e, n = csv_points(run, "pieredited")["R1"]
+        assert abs(e - x) <= 0.002 and abs(n - y) <= 0.002, (e, n, x, y)
+        at(observations(send)["R1"], e, n)
+    if online:
+        # A geocentric system gives no position with two ordinates, also when
+        # the export and the project name the same one.
+        geocentric = json.loads((root / "pier-export.geojson").read_text())
+        geocentric["openinfra"]["crs"] = "EPSG:4978"
+        (root / "pier-geocentric.geojson").write_text(json.dumps(geocentric))
+        with drawing(root) as (send, run):
+            # The location is kept; only GEODATA for other CAD programs is refused.
+            run("GIS_SITE 0 0 100 100 EPSG:4978", "site", warned=True)
+            assert reply("site")["data"]["projectlocatie"]["crs"] == "EPSG:4978", reply("site")
+            refused(send, run, f'GIS_FILE_IMPORT "{root}/pier-geocentric.geojson"', "piergeocentric", "EPSG:4978", "X, Y, Z")
     print("Survey points landed within a millimetre of NSGI's and PROJ's values, or were refused with the missing transformation.")
 
 
