@@ -16,12 +16,13 @@
 //! an id derived from the stored id and the copy's first handle. An entity
 //! without a stored id derives its id from the drawing's own UUID
 //! (`OPENINFRA/DRAWING` in the named object dictionary) and its handle.
-//! Reading never writes.
+//! Reading never writes. Open Infra writes the record when it draws an
+//! object ([`stamp_new`]).
 
 use std::collections::HashMap;
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
-use ocs_plugin_api::host::XDataValue;
+use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 use uuid::Uuid;
 
 /// The XDATA application of the identity record.
@@ -62,6 +63,16 @@ impl Identity {
     /// 0, a stable id per part for the others.
     pub fn element(&self) -> Uuid {
         if self.part == 0 { self.object } else { derive(self.object, &format!("part:{}", self.part)) }
+    }
+
+    /// The `OPENINFRA_ID` record that stores this identity.
+    pub fn record(&self) -> ExtendedDataRecord {
+        let mut r = ExtendedDataRecord::new(APP);
+        r.add_value(XDataValue::String(format!("{ID}={}", self.object)));
+        if self.part != 0 {
+            r.add_value(XDataValue::String(format!("{PART}={}", self.part)));
+        }
+        r
     }
 }
 
@@ -194,6 +205,61 @@ pub fn drawing_of(doc: &CadDocument) -> Option<Uuid> {
         }),
         _ => None,
     })
+}
+
+/// Give the objects among `entities`, about to be drawn, their identity:
+/// one new UUID per object, a part number per entity. Entities with the
+/// same object data in one write are one object (a terrain's tiles and
+/// outline, a symbol and its label); a library instance is one object; a
+/// terrain keeps its delivery UUID. Entities without object data and
+/// entities that already carry an identity are left as they are. Returns
+/// the first stamped entity's position and record, to register the
+/// application with once the entities are in the drawing ([`register`]).
+pub fn stamp_new(entities: &mut [EntityType]) -> Option<(usize, ExtendedDataRecord)> {
+    let mut objects: HashMap<String, (Uuid, u32)> = HashMap::new();
+    let mut first = None;
+    for (i, e) in entities.iter_mut().enumerate() {
+        let c = e.common_mut();
+        if c.extended_data.get_record(APP).is_some() {
+            continue;
+        }
+        let Some(data) = c.extended_data.get_record(crate::bridge::XDATA_APP) else { continue };
+        let field = |key: &str| {
+            data.values.iter().rev().find_map(|v| match v {
+                XDataValue::String(s) => s.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v.trim().to_string()),
+                _ => None,
+            })
+        };
+        let terrain = field(TERRAIN_ID).and_then(|v| Uuid::parse_str(&v).ok());
+        let key = match (terrain, field("infra_instance")) {
+            (Some(t), _) => format!("terrain:{t}"),
+            (None, Some(instance)) => format!("infra:{instance}"),
+            (None, None) => data
+                .values
+                .iter()
+                .map(|v| match v {
+                    XDataValue::String(s) => s.clone(),
+                    other => format!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join("\u{1f}"),
+        };
+        let (object, next) = objects.entry(key).or_insert_with(|| (terrain.unwrap_or_else(Uuid::new_v4), 0));
+        let identity = Identity { object: *object, part: *next, state: State::Stored };
+        *next += 1;
+        let record = identity.record();
+        c.extended_data.add_record(record.clone());
+        first.get_or_insert((i, record));
+    }
+    first
+}
+
+/// The host registers an XDATA application only through a record write:
+/// rewrite one stamped entity's record so the drawing carries `OPENINFRA_ID`.
+pub fn register(handle: Handle, record: ExtendedDataRecord) {
+    if !handle.is_null() {
+        crate::bridge::register_object_data(handle, record);
+    }
 }
 
 /// The drawing's UUID, made once and kept in the drawing itself

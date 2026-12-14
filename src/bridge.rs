@@ -1353,16 +1353,20 @@ pub fn add_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, Str
 static WRITING: Mutex<()> = Mutex::new(());
 
 /// Like [`add_entities`], returning the new handles.
-pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
+pub fn add_entities_handles(label: &str, mut entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     if entities.is_empty() {
         return Ok(Vec::new());
     }
     with_import_undo(label, || {
         let mut handles = Vec::with_capacity(entities.len());
+        let stamped = crate::identity::stamp_new(&mut entities);
         entity_batches(entities, |chunk| {
             handles.extend(confirmed_entities(send_entities(chunk)?)?);
             Ok(())
         })?;
+        if let Some((i, record)) = stamped {
+            crate::identity::register(handles[i], record);
+        }
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
         Ok(handles)
@@ -2662,13 +2666,18 @@ impl ImportLayers {
         self.write_entities_inner(entities, None)
     }
 
-    fn write_entities_inner(&mut self, entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
+    fn write_entities_inner(&mut self, mut entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
         let mut handles = Vec::with_capacity(entities.len());
+        let stamped = crate::identity::stamp_new(&mut entities);
         if let Err(error) = entity_batches(entities, |chunk| self.add(chunk, &mut handles)) {
             return Err(match rollback_label {
                 Some(label) => take_back(label, &handles, error),
                 None => error,
             });
+        }
+        // While the layers are still open: a locked layer refuses the record.
+        if let Some((i, record)) = stamped {
+            crate::identity::register(handles[i], record);
         }
         let _ = request(PluginRequest::SetDirty);
         // Force a rebuild after a batch (an image can hide newer lines).

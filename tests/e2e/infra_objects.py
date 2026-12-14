@@ -405,6 +405,21 @@ def renamed_drawing_keeps_its_ids(root):
     assert {"IFCPROJECT", "IFCSITE", "IFCPIPESEGMENT"} <= set(globalids(after))
 
 
+def placed_object_keeps_its_id(root):
+    # A command stores the object's identity on each of its entities; a
+    # fresh host reads it back from the saved file.
+    path = root / "pipe.dwg"
+    with drawing(root) as (send, command):
+        handles = command(PIPE + " INSTANCE=main AT=0,0,9", "place")["handles"]
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        records = [fields(send, h, "OPENINFRA_ID") for h in handles]
+    ids = {v for r in records for v in r if v.startswith("oi.id=")}
+    assert len(ids) == 1 and all(any(v.startswith("oi.id=") for v in r) for r in records), records
+    parts = sorted(next((int(v[8:]) for v in r if v.startswith("oi.part=")), 0) for r in records)
+    assert parts == list(range(len(handles))), records
+
+
 def same_name_other_drawing(root):
     # Two drawings with the same file name and the same handles hold
     # different pipes: they share no GlobalId.
@@ -442,7 +457,7 @@ def copied_pipe(root):
     assert second == third == fourth, (second, third, fourth)
 
 
-IDENTITY = (renamed_drawing_keeps_its_ids, same_name_other_drawing, copied_pipe)
+IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 
 
