@@ -830,11 +830,20 @@ fn tool_layer(name: &str, aci: u8) -> LayerSpec {
     LayerSpec { name: name.into(), color: aci, rgb: crate::nlcs::color_rgb(aci), true_color: None, lineweight: None, linetype: "CONTINUOUS".into(), object_id: 0 }
 }
 
+/// The whole current existing ground (refused where two surveys
+/// disagree), else the design surface.
+fn existing_or_design(doc: &ocs_plugin_api::host::codec::CadDocument) -> Result<Option<Tin>, String> {
+    match super::levering::surface(doc, 'B', super::levering::Scope::All)? {
+        Some(t) => Ok(Some(t)),
+        None => Tin::design(doc),
+    }
+}
+
 /// The ground for a water drop: the TIN in the drawing (existing ground
 /// first), else an AHN TIN in memory every `spacing` m.
 fn surface(ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<(Tin, String), String> {
     let doc = super::document(&["tin"], &[])?;
-    if let Some(t) = Tin::existing_or_any(&doc)? {
+    if let Some(t) = existing_or_design(&doc)? {
         let label = t!("TIN in de tekening ({} driehoeken)", "TIN in the drawing ({} triangles)", t.triangles.len());
         return Ok((t, label));
     }
@@ -994,7 +1003,7 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, progress: &dyn Fn(String)) -> Result
     let want = req.source.as_deref().map(|s| s.to_ascii_uppercase());
     if want.as_deref() != Some("AHN") {
         let doc = super::document(&["tin"], &[])?;
-        if let Some(t) = Tin::existing_or_any(&doc)? {
+        if let Some(t) = existing_or_design(&doc)? {
             progress(tr("Raster van de TIN…", "Grid from the TIN…"));
             let grid = grid_from_tin(&t, req.cell, ctx.f)?;
             return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), source: t!("TIN in de tekening, cel {} m", "TIN in the drawing, cell {} m", req.cell) });

@@ -22,7 +22,6 @@ use serde_json::{json, Value};
 
 use super::api::{self, handle_text};
 use super::heights::{HeightReference, HeightReferences};
-use super::terrein::Tin;
 use super::{data_value, hoogtebron, nice_step, record, Ctx, Hoogtebron, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
@@ -843,8 +842,8 @@ fn m(v: f64) -> String {
 /// Where ground levels come from: the TINs in the drawing (design N first
 /// when asked, then existing B), else AHN (or the worldwide terrain).
 pub struct Grond {
-    tins: Vec<(char, Tin)>,
-    overlap: Option<(char, XY)>,
+    /// The deliveries in the drawing, read per place like every tool.
+    tins: super::levering::Ground,
     bron: Option<Hoogtebron>,
     bron_err: Option<String>,
     /// Whether the remote source may fill gaps for the stations being
@@ -891,23 +890,19 @@ impl Grond {
             Referentie::Ontwerp => &['N', 'B'],
             Referentie::Ahn => &[],
         };
-        let mut tins = Vec::new();
-        let groups = super::terrein::TerrainGroups::new(doc);
-        for &c in order {
-            tins.extend(groups.by_status(doc, c)?.into_iter().map(|tin| (c, tin)));
-        }
+        let tins = super::levering::Ground::read(doc, order, ctx.f)?;
         // A terrain elsewhere in the drawing says nothing about this
         // network. `decide` judges the fallback by the terrains used.
         let (bron, bron_err) = match hoogtebron(ctx) {
             Ok(b) => (Some(b), None),
             Err(e) => (None, Some(e)),
         };
-        Ok(Grond { tins, overlap: None, bron, bron_err, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
+        Ok(Grond { tins, bron, bron_err, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
     }
 
     fn reset(&mut self) {
         self.references = HeightReferences::default();
-        self.overlap = None;
+        self.tins.reset();
         self.used.clear();
     }
 
@@ -937,32 +932,23 @@ impl Grond {
 
     /// Ground level (m) at a point in project coordinates.
     pub fn height(&mut self, p: XY) -> Option<f64> {
-        if self.overlap.is_some() {
+        if self.tins.conflict().is_some() {
             return None;
         }
         let d = match &self.site {
             Some(s) => s.to_drawing(p, self.f),
             None => [p[0] * self.f, p[1] * self.f],
         };
-        // Check all deliveries of the first status covering this station.
-        // A shared edge may give the same elevation in both surveys. A
-        // fallback status that never contributes imposes no constraint.
-        let mut hit: Option<(char, f64)> = None;
-        for &(c, ref tin) in &self.tins {
-            if hit.is_some_and(|(status, _)| status != c) {
-                break;
-            }
-            let Some(z) = tin.height(d) else { continue };
+        // The deliveries of the first status covering this station. A
+        // shared edge gives the same elevation in both surveys. A fallback
+        // status that never contributes imposes no constraint.
+        if let Some((c, z)) = self.tins.sample(d) {
             self.used.insert(format!("TIN {c}"));
-            self.references.add(tin.reference.clone());
-            if hit.is_some_and(|(_, prev)| (z - prev).abs() > 1e-6 * self.f) {
-                self.overlap = Some((c, p));
-                return None;
-            }
-            hit = Some((c, z));
-        }
-        if let Some((_, z)) = hit {
+            self.references.extend(self.tins.references());
             return Some(z / self.f);
+        }
+        if self.tins.conflict().is_some() {
+            return None;
         }
         if self.fill != Some(true) {
             return None;
@@ -978,12 +964,8 @@ impl Grond {
     fn validate(&self, mut inputs: HeightReferences) -> Result<HeightReference, String> {
         inputs.extend(&self.references);
         let reference = inputs.for_calculation()?;
-        if let Some((status, p)) = self.overlap {
-            return Err(t!(
-                "overlappende terreinen met status {} geven verschillende hoogtes bij X={} Y={}",
-                "overlapping surfaces with status {} give different elevations at X={} Y={}",
-                status, m(p[0]), m(p[1])
-            ));
+        if let Some(why) = self.tins.conflict() {
+            return Err(why);
         }
         Ok(reference)
     }

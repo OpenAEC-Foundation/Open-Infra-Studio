@@ -437,7 +437,9 @@ pub fn ground_points(
 
 /// `CIV_TIN BRON=PUNTENWOLK`: a TIN from the ground points of a point cloud,
 /// on OG-TRIANGULATIE like every terrain (status from the settings).
-pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) -> Result<String, String> {
+/// With `replacement` the new terrain is the revision of that survey, in the
+/// same undo step.
+pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, replacement: Option<super::levering::Replacement>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
     let bron = Bron::open(&ctx, &v.invoer)?;
@@ -502,9 +504,12 @@ pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) 
     let status = faces_l.name.chars().next().unwrap_or('B').to_string();
     let handles = bridge::with_import_undo(&name, || {
         let handles = out.write_from(&name, &bron.invoer.group())?;
-        bridge::index_add("tin", &status, &handles[..meshes.min(handles.len())], false);
-        Ok(handles)
+        let new = &handles[..meshes.min(handles.len())];
+        bridge::index_add("tin", &status, new, false);
+        let replaced = replacement.as_ref().map(|r| r.apply(&name, new)).transpose()?;
+        Ok((handles, replaced))
     })?;
+    let (handles, replaced) = handles;
     let written = handles.len();
     if let Some(a) = bron.attribution() {
         bridge::note_source(&a);
@@ -531,7 +536,7 @@ pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) 
         capped,
         written,
         faces_l.name
-    ))
+    ) + &super::levering::after_import(replaced, &handles))
 }
 
 

@@ -725,15 +725,32 @@ def t_points_export(a):
     return OCS.run(f"CIV_POINTS_EXPORT {_kv(PAD=_file(a), FORMAAT=a.get('format'))}")
 
 
-@tool("civ_landxml", "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals).", {"path": STR}, ["path"])
+REPLACES = {"type": "string", "description": "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for a new survey"}
+
+
+@tool("civ_landxml", "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). "
+      "The result says when the new surface overlaps a survey it does not replace.", {"path": STR, "replaces": REPLACES}, ["path"])
 def t_landxml(a):
-    return OCS.run(f"CIV_LANDXML {_quote(_file(a))}")
+    return OCS.run(f"CIV_LANDXML {_quote(_file(a))} {_kv(VERVANGT=a.get('replaces'))}")
 
 
 @tool("civ_tin", "Make a terrain (TIN, 3D faces on OG-TRIANGULATIE): from AHN in the project area, the survey points, the selection or a layer. status N makes a design surface.",
-      {"source": {"type": "string", "enum": ["AHN", "PUNTEN", "SELECTIE"]}, "layer": STR, "spacing": NUM, "max_edge": NUM, "status": SURF})
+      {"source": {"type": "string", "enum": ["AHN", "PUNTEN", "SELECTIE"]}, "layer": STR, "spacing": NUM, "max_edge": NUM, "status": SURF, "replaces": REPLACES})
 def t_tin(a):
-    return OCS.run(f"CIV_TIN {_kv(BRON=a.get('source'), LAAG=a.get('layer'), AFSTAND=a.get('spacing'), MAXRIBBE=a.get('max_edge'), STATUS=a.get('status'))}")
+    return OCS.run(f"CIV_TIN {_kv(BRON=a.get('source'), LAAG=a.get('layer'), AFSTAND=a.get('spacing'), MAXRIBBE=a.get('max_edge'), STATUS=a.get('status'), VERVANGT=a.get('replaces'))}")
+
+
+@tool("civ_terrain_revision", "Mark a survey as the revision of another: the old one moves to the V layers, stays in the drawing and is "
+      "no longer read as ground. restore makes a superseded survey current again. One undo step.",
+      {"terrain": {"type": "string", "description": "The new survey (name or handle)"},
+       "replaces": {"type": "string", "description": "The survey it replaces (name or handle)"},
+       "restore": {"type": "string", "description": "A superseded survey (name or handle) to make current again"}})
+def t_terrain_revision(a):
+    if a.get("restore"):
+        return OCS.run(f"CIV_TERRAIN_REVISION {_kv(HERSTEL=a['restore'])}")
+    if not (a.get("terrain") and a.get("replaces")):
+        raise OcsError("civ_terrain_revision: give terrain and replaces, or restore")
+    return OCS.run(f"CIV_TERRAIN_REVISION {_kv(TERREIN=a['terrain'], VERVANGT=a['replaces'])}")
 
 
 @tool("civ_contours", "Contour lines of a terrain (default: existing ground).", {"interval": NUM, "major_every": NUM, "surface": SURF})

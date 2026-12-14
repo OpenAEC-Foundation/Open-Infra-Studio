@@ -1092,6 +1092,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     progress(format!("Hoogtes langs {} ({}) …", if al.name.is_empty() { "de as" } else { &al.name }, ground.label()));
     let pts: Vec<XY> = ss.iter().map(|s| al.at(*s).0).collect();
     let zs = heights(&mut ground, &pts, f);
+    ground.confirm()?;
     let known: Vec<f64> = zs.iter().flatten().copied().collect();
     if known.is_empty() {
         return Err(ground.error().unwrap_or_else(|| format!("geen hoogtes langs de as ({})", ground.label())));
@@ -1245,7 +1246,6 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let sub = format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", ground.label(), opt.nlcs.scale, (opt.nlcs.scale / v).round(), v, len / f);
     let t = ctx.text([x0, y1 + 4.0 * k], &sub.replace('.', ","), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-    ground.note_source();
     super::api::note("maaiveld_min", zmin);
     super::api::note("maaiveld_max", zmax);
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
@@ -1305,6 +1305,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
         let axis_z = ground.height(p, f);
         views.push(SectionView { s: *s, ground: zs, design: Vec::new(), axis_z, cut: None, fill: None, plan: layout.line(&al, *s) });
     }
+    ground.confirm()?;
     if views.iter().all(|v| v.ground.iter().all(|p| p.1.is_none())) {
         return Err(ground.error().unwrap_or_else(|| format!("geen hoogtes langs de as ({})", ground.label())));
     }
@@ -1321,7 +1322,6 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     SECTION_TEXTS.with(|o| o.borrow_mut().clear());
     let (rows, at) = drawn?;
     let title = format!("Dwarsprofielen {}", if al.name.is_empty() { "as" } else { &al.name });
-    ground.note_source();
     super::api::note("dwarsprofielen", views.len());
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
     super::api::note("gesneden_bgt", surfaces);

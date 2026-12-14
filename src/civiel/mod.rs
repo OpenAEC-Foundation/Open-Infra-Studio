@@ -12,6 +12,7 @@ pub mod heights;
 pub mod massa;
 pub mod landmeten;
 pub mod landxml;
+pub mod levering;
 pub mod model3d;
 pub mod ondergrond;
 pub mod riool;
@@ -468,40 +469,41 @@ impl Hoogtebron {
     }
 }
 
-/// Heights for profiles and sections: the TIN in the drawing when there is
-/// one, AHN otherwise.
+/// Heights for profiles and sections: the existing ground in the drawing
+/// when there is one (read per place, see [`levering::Ground`]), AHN
+/// otherwise.
 pub enum Maaiveld {
-    Tin(terrein::Tin),
+    Tin(levering::Ground),
     Bron(Hoogtebron),
     /// A strip of ground points along the axis (`BRON=PUNTENWOLK`).
     Puntenwolk(puntenwolk::Strook),
 }
 
 impl Maaiveld {
-    fn reference(&self) -> heights::HeightReference {
+    /// The reference of the heights sampled so far, or of the source.
+    pub(crate) fn reference(&self) -> heights::HeightReference {
         match self {
-            Self::Tin(t) => t.reference.clone(),
+            Self::Tin(g) => g.references().for_calculation().unwrap_or_default(),
             Self::Bron(b) => b.reference(),
             Self::Puntenwolk(_) => heights::HeightReference::default(),
         }
     }
 
-    /// The TIN on the triangulation layers of the drawing, or AHN; a point
-    /// cloud when the command asks for one.
+    /// The current deliveries of the existing ground (status B) of the
+    /// drawing, or AHN when it has none; a point cloud when the command
+    /// asks for one.
     pub fn find(ctx: &Ctx, doc: &ocs_plugin_api::host::codec::CadDocument) -> Result<Maaiveld, String> {
         if let Some(g) = &ctx.opt.puntenwolk {
             return Ok(Maaiveld::Puntenwolk(puntenwolk::Strook::new(ctx, g)?));
         }
-        match terrein::Tin::from_document(doc)? {
-            Some(t) => Ok(Maaiveld::Tin(t)),
-            None => Ok(Maaiveld::Bron(hoogtebron(ctx)?)),
-        }
+        let ground = levering::Ground::read(doc, &['B'], ctx.f)?;
+        if ground.is_empty() { Ok(Maaiveld::Bron(hoogtebron(ctx)?)) } else { Ok(Maaiveld::Tin(ground)) }
     }
 
     /// Height in metres at a drawing point (the TIN stores drawing units).
     pub fn height(&mut self, p: XY, f: f64) -> Option<f64> {
         match self {
-            Maaiveld::Tin(t) => t.height(p).map(|z| z / f),
+            Maaiveld::Tin(g) => g.sample(p).map(|(_, z)| z / f),
             Maaiveld::Bron(b) => b.height(p),
             Maaiveld::Puntenwolk(s) => s.height(p),
         }
@@ -509,26 +511,34 @@ impl Maaiveld {
 
     pub fn label(&self) -> String {
         match self {
-            Maaiveld::Tin(t) => format!("terrein (TIN, {} driehoeken)", t.triangles.len()),
+            Maaiveld::Tin(g) => g.label(),
             Maaiveld::Bron(b) => b.label().to_string(),
             Maaiveld::Puntenwolk(s) => s.label(),
         }
     }
 
-    pub fn note_source(&self) {
-        if let Maaiveld::Bron(b) = self {
-            bridge::note_source(b.attribution());
-        }
-        if let Maaiveld::Puntenwolk(s) = self {
-            if let Some(a) = s.attribution() {
-                bridge::note_source(&a);
+    /// What was sampled may be drawn: two surveys that gave different
+    /// heights, or different height references, stop the command here.
+    /// Notes the source of downloaded heights. Call before drawing.
+    pub fn confirm(&self) -> Result<(), String> {
+        match self {
+            Maaiveld::Tin(g) => g.check().map(drop),
+            Maaiveld::Bron(b) => {
+                bridge::note_source(b.attribution());
+                Ok(())
+            }
+            Maaiveld::Puntenwolk(s) => {
+                if let Some(a) = s.attribution() {
+                    bridge::note_source(&a);
+                }
+                Ok(())
             }
         }
     }
 
     pub fn error(&self) -> Option<String> {
         match self {
-            Maaiveld::Tin(_) => None,
+            Maaiveld::Tin(g) => g.conflict(),
             Maaiveld::Bron(b) => b.error(),
             Maaiveld::Puntenwolk(s) => s.error(),
         }
@@ -565,7 +575,8 @@ pub fn info() -> Result<String, String> {
     // refused. Do not combine extrema measured from different zeroes.
     let mut conflicts = Vec::new();
     let mut surface = |c: char| {
-        match terrein::Tin::of_status(&doc, c) {
+        let read = if c == 'N' { terrein::Tin::design(&doc) } else { levering::surface(&doc, c, levering::Scope::All) };
+        match read {
             Ok(Some(t)) => {
                 let (lo, hi) = t.range();
                 let mut summary = json!({"driehoeken": t.triangles.len(), "punten": t.points.len(), "hoogte_min": lo / f, "hoogte_max": hi / f});
@@ -586,6 +597,10 @@ pub fn info() -> Result<String, String> {
     if !conflicts.is_empty() {
         api::note("hoogtereferentie_melding", conflicts.join(". "));
     }
+    // Every survey of the existing ground: current, superseded, and the
+    // overlaps the designer has not resolved.
+    let (deliveries, overlaps) = levering::info(&doc);
+    let superseded = deliveries.iter().filter(|d| d["status"] == "vervangen").count();
     let points = doc.model_space_entities().filter(|e| crate::object_data::DrawingPoint::is_survey(e)).count();
     api::note("projectlocatie", ctx.site.as_ref().map(|s| json!({"naam": s.label, "crs": s.crs, "x": s.origin_e, "y": s.origin_n, "breedte": s.width, "hoogte": s.height, "absoluut": s.absolute})).unwrap_or(serde_json::Value::Null));
     api::note("eenheid_per_m", f);
@@ -596,8 +611,27 @@ pub fn info() -> Result<String, String> {
     api::note("terrein_bestaand", existing.clone());
     api::note("terrein_ontwerp", design.clone());
     api::note("meetpunten", points);
+    let surveys = match (deliveries.len(), superseded, overlaps.len()) {
+        (0, _, _) => String::new(),
+        (n, v, o) => {
+            let mut parts = vec![format!("{} {}", n - v, crate::lang::tr("actueel", "current"))];
+            if v > 0 {
+                parts.push(format!("{v} {}", crate::lang::tr("vervangen", "superseded")));
+            }
+            if o > 0 {
+                parts.push(format!("{o} {}", crate::lang::tr("onopgeloste overlap(pen)", "unresolved overlap(s)")));
+            }
+            let mut text = format!(" {}: {}.", crate::lang::tr("Terreinleveringen", "Terrain deliveries"), parts.join(", "));
+            for o in &overlaps {
+                text.push_str(&format!(" {} {} {} {} {}.", crate::lang::tr("Overlap:", "Overlap:"), o["a"].as_str().unwrap_or_default(), crate::lang::tr("en", "and"), o["b"].as_str().unwrap_or_default(), o["bij"].as_str().unwrap_or_default()));
+            }
+            text
+        }
+    };
+    api::note("leveringen", deliveries);
+    api::note("overlappingen", overlaps);
     Ok(format!(
-        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.",
+        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{surveys}",
         axes.len(),
         frames.len(),
         designs.len(),

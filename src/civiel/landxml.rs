@@ -269,13 +269,20 @@ fn seg_to_drawing(ctx: &Ctx, s: &Seg) -> Seg {
     }
 }
 
-/// `CIV_LANDXML <file>`: points, surfaces and alignments in one undo step.
-pub fn import(path: &std::path::Path, opt: &super::CivielOptions, progress: &dyn Fn(String)) -> Result<String, String> {
+/// `CIV_LANDXML <file> [VERVANGT=<terrain>]`: points, surfaces and
+/// alignments in one undo step. With `replaces` the file's surface is the
+/// revision of that terrain, in the same step.
+pub fn import(path: &std::path::Path, opt: &super::CivielOptions, replaces: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     progress("LandXML lezen…".into());
     let x = parse(&text)?;
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // Checked before anything is drawn.
+    if replaces.is_some() && x.surfaces.is_empty() {
+        return Err(crate::lang::tr("VERVANGT: dit bestand heeft geen oppervlak", "VERVANGT: this file has no surface").into());
+    }
+    let replacement = super::levering::Replacement::before_import(replaces, ctx.opt.nlcs.status)?;
     let mut out = Out::default();
     let mut parts = Vec::new();
     let mut n_points = 0;
@@ -320,6 +327,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, progress: &dyn
     // One undo step with the drawing's object index; the layer group
     // follows it (#143).
     let label = format!("LandXML {file}");
+    let mut replaced = None;
     let handles = crate::bridge::with_import_undo(&label, || {
         let handles = out.write_import(&label, "LandXML")?;
         // Into the drawing's object index: points first, then the surfaces'
@@ -331,6 +339,9 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, progress: &dyn
             let found = crate::bridge::entities(&handles).unwrap_or_default();
             let meshes: Vec<Handle> = handles.iter().zip(found).filter(|(_, e)| matches!(e, Some(ocs_plugin_api::host::codec::EntityType::Mesh(_)))).map(|(h, _)| *h).take(mesh_total).collect();
             crate::bridge::index_add("tin", status, &meshes, false);
+            if let Some(r) = &replacement {
+                replaced = Some(r.apply(&label, &meshes)?);
+            }
         }
         // The axes were put last, on their own layer: their handles end the list.
         for (a, h) in x.alignments.iter().zip(&handles[handles.len().saturating_sub(x.alignments.len())..]) {
@@ -344,7 +355,38 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, progress: &dyn
     let axes = &handles[handles.len().saturating_sub(x.alignments.len())..];
     super::api::note("assen", x.alignments.iter().zip(axes).map(|(a, h)| serde_json::json!({"naam": a.name, "handle": super::api::handle_text(*h), "beginstation": a.start})).collect::<Vec<_>>());
     let hint = if x.alignments.is_empty() { "" } else { " Selecteer een as en klik op As voor de stationering." };
-    Ok(format!("{file}: {} — {n} elementen.{hint}", parts.join(", ")))
+    // A survey over another one that it does not replace: say so, and how.
+    let after = super::levering::after_import(replaced, &handles);
+    Ok(format!("{file}: {} — {n} elementen.{hint}{after}", parts.join(", ")))
+}
+
+/// For the import dialog: the surveys in the drawing that the file's
+/// surfaces overlap, as (handle, how the designer knows it, whether name
+/// and extent match). Empty when the file is not existing ground or
+/// overlaps nothing.
+pub fn revision_candidates(path: &std::path::Path, opt: &super::CivielOptions) -> Vec<(String, String, bool)> {
+    let Ok(ctx) = Ctx::new(opt) else { return Vec::new() };
+    if ctx.opt.nlcs.status != crate::nlcs::Status::B {
+        return Vec::new();
+    }
+    let Some(x) = std::fs::read_to_string(path).ok().and_then(|t| parse(&t).ok()) else { return Vec::new() };
+    let f = ctx.f;
+    let new: Vec<(String, Tin)> = x
+        .surfaces
+        .iter()
+        .filter_map(|(name, faces)| {
+            let d: Vec<[P3; 3]> = faces.iter().map(|t| t.map(|p| {
+                let q = ctx.to_drawing([p[0], p[1]]);
+                [q[0], q[1], p[2] * f]
+            })).collect();
+            Tin::from_faces(&d).map(|t| (name.clone(), t))
+        })
+        .collect();
+    if new.is_empty() {
+        return Vec::new();
+    }
+    let Ok(doc) = super::document(&["tin"], &[]) else { return Vec::new() };
+    super::levering::candidates(&doc, &new).into_iter().map(|(h, label, alike)| (super::api::handle_text(h), label, alike)).collect()
 }
 
 // ── Export: LandXML 1.2 ─────────────────────────────────────────────────────
@@ -682,6 +724,10 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
     if let Some(warning) = m.ground_warning {
         warnings.push(warning);
     }
+    if let Some(note) = super::levering::left_out_note(&m.left_out) {
+        api("weggelaten", m.left_out.clone());
+        warnings.push(note);
+    }
     if let Err(why) = reference {
         warnings.push(format!("{} ({why})", tr("hoogtereferentie weggelaten", "height reference omitted")));
     }
@@ -713,7 +759,7 @@ mod tests {
             let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
             let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 143_303, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let options = super::super::CivielOptions { point_labels: false, ..Default::default() };
-            crate::bridge::with_command_context(target, None, None, || import(&path, &options, &|_| {}).unwrap());
+            crate::bridge::with_command_context(target, None, None, || import(&path, &options, None, &|_| {}).unwrap());
             let group = "LandXML B-XX-AM-AS-G B-XX-OG-GRENS-G B-XX-OG-HOOGTEPUNT-S B-XX-OG-TRIANGULATIE-G";
             assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", "record", "record", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}"), "end"]);
         });

@@ -239,7 +239,11 @@ def height_references(root, ahn=False):
             send("select", handles=[meshes[0]])
             run("CIV_ELEVATION_ANALYSIS", "one")
             send("select", handles=[])
-            run("CIV_ELEVATION_ANALYSIS", "both", success=not datum)
+            # Two surveys of the same place, 1 m apart: the analysis of
+            # the whole ground cannot choose one and names both.
+            run("CIV_ELEVATION_ANALYSIS", "both", success=False)
+            if not datum:
+                assert all(name in result("both")["message"] for name in ("pier.xml", "revision.xml")), result("both")
             if datum:
                 assert "Pier" in result("both")["message"] and "Yard" in result("both")["message"]
                 run("CIV_INFO", "diagnose")
@@ -315,6 +319,9 @@ def height_references(root, ahn=False):
         send("select", handles=latest)
         run("CIV_HEIGHT_REFERENCE DATUM=Yard VAN=Pier ONTGRENDEL=ja", "latest")
         assert ["oi.height.v1.datum=Yard" in fields(send, h, "OPENINFRA") for h in meshes] == [False, False, True]
+        # A survey on Yard 100 m away is not under a second pad on Pier.
+        run("CIV_PLATEAU PUNTEN=120,40;130,40;130,50;120,50 PEIL=11 TALUD=1:2 NAAM=Buur", "beside")
+        assert result("beside")["data"]["ophogen_m3"] > 0, result("beside")
 
     # A selection of the existing ground itself must still find the design.
     with drawing(root) as (send, run):
@@ -400,6 +407,118 @@ def height_references(root, ahn=False):
         run("CIV_ELEVATION_ANALYSIS", "conflict", success=False)
         assert all(name in result("conflict")["message"] for name in ("Yard", "Pier"))
     print("Both volume methods, terrain selection and breakline warnings survived DWG reopen.")
+
+    # Survey R1 of a street raises x 40-80 by 0.5 m over R0 (F1). Read
+    # in either order, the length profile, corridor and sewer check refuse
+    # and name both, until the designer marks R1 as the revision of R0.
+    def street(revision):
+        rows = [(x, y, 2.0 + 0.01 * x + (0.5 if revision and 40 <= x <= 80 else 0)) for y in range(0, 61, 10) for x in range(0, 121, 10)]
+        points = "".join(f'<P id="{i}">{463000 + y} {155000 + x} {z:.3f}</P>' for i, (x, y, z) in enumerate(rows, 1))
+        faces = "".join(f"<F>{a} {a + 1} {a + 14}</F><F>{a} {a + 14} {a + 13}</F>" for j in range(6) for a in range(j * 13 + 1, j * 13 + 13))
+        return landxml(f"r{revision}", f"""<Surfaces><Surface name="Inmeting R{revision}" state="existing"><Definition surfType="TIN">
+          <Pnts>{points}</Pnts><Faces>{faces}</Faces></Definition></Surface></Surfaces>""", "NAP", "NAP height")
+
+    def cut(key):
+        return round(result(key)["data"]["afgraven_m3"])
+
+    def refused(command, key):
+        before = send("query")["entities"]
+        run(command, key, success=False)
+        assert all(name in result(key)["message"] for name in ("Inmeting R0", "Inmeting R1")), result(key)
+        assert send("query")["entities"] == before
+
+    r0, r1 = street(0), street(1)
+    cuts = {}
+    for first, second in ((r0, r1), (r1, r0)):
+        with drawing(root) as (send, run):
+            run("GIS_SITE RD 155060 463030 300 200 Proef", "streetSite")
+            run(f"CIV_LANDXML {first}", "firstSurvey")
+            run("CIV_ALIGNMENT PI=155000,463015;155120,463015 NAAM=Weg STATUS=N", "road")
+            axis = result("road")["data"]["as"]
+            run(f"CIV_LONG_PROFILE AS={axis}", "streetProfile")
+            run(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:1.90;120:2.90", "streetDesign")
+            run("CIV_SEWER PUNTEN=155020,463015;155060,463015;155100,463015 DIAMETER=315 MATERIAAL=PVC NAAM=net", "streetSewer")
+            corridor = f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10"
+            run(corridor, "alone")
+            cuts[first.stem] = cut("alone")
+            # The second delivery is read, and its answer says it overlaps
+            # the first and how to mark it as the revision.
+            run(f"CIV_LANDXML {second}", "secondSurvey")
+            message = result("secondSurvey")["message"]
+            assert f"Inmeting R{first.stem[1]}" in message and "VERVANGT" in message, message
+            refused(f"CIV_LONG_PROFILE AS={axis}", "overlapProfile")
+            refused(corridor, "overlapCorridor")
+            refused("CIV_SEWER_CHECK RIOOL=net Q=10", "overlapSewer")
+            print(f"[{first.stem} first] corridor refused: {result('overlapCorridor')['message']}")
+            run("CIV_INFO", "unresolved")
+            overlap, = result("unresolved")["data"]["overlappingen"]
+            assert all(name in overlap["a"] + overlap["b"] for name in ("Inmeting R0", "Inmeting R1")), overlap
+            if first == r0:
+                # Undo the plain import and read R1 again as the revision.
+                send("run", cmd="U")
+                run(f'CIV_LANDXML {r1} VERVANGT="Inmeting R0"', "revision")
+                # One undo takes back the import and the replacement.
+                send("run", cmd="U")
+                assert not any(e["layer"].startswith("V-") for e in send("query")["entities"])
+                run(corridor, "undone")
+                assert cut("undone") == cuts["r0"]
+                run(f'CIV_LANDXML {r1} VERVANGT="Inmeting R0"', "revision")
+            else:
+                run('CIV_TERRAIN_REVISION TERREIN="Inmeting R1" VERVANGT="Inmeting R0"', "revision")
+            print(f"[{first.stem} first] {result('revision')['message']}")
+            run(corridor, "revised")
+            cuts[f"revised {first.stem}"] = cut("revised")
+            run(f"CIV_LONG_PROFILE AS={axis}", "revisedProfile")
+            assert "Inmeting R1" in result("revisedProfile")["message"] and "Inmeting R0" not in result("revisedProfile")["message"], result("revisedProfile")
+            run("CIV_SEWER_CHECK RIOOL=net Q=10", "revisedSewer")
+            run("CIV_INFO", "resolved")
+            assert not result("resolved")["data"]["overlappingen"], result("resolved")
+            assert not send("save", path=str(root / f"street_{first.stem}.dwg")).get("dropped_on_save")
+    print(f"Cut (m3) per order: {cuts}")
+    assert cuts["r1"] != cuts["r0"] and cuts["revised r0"] == cuts["revised r1"] == cuts["r1"], cuts
+
+    # The replacement survives DWG reopen. R0 stays in the drawing,
+    # marked; making it current again restores the refusal, and one undo
+    # takes that back.
+    with drawing(root, root / "street_r0.dwg") as (send, run):
+        meshes = {e["handle"]: e["layer"] for e in send("query")["entities"] if e["type"] == "Mesh"}
+        records = {h: fields(send, h, "OPENINFRA") for h in meshes}
+        old, = [h for h, r in records.items() if "terrein=Inmeting R0" in r]
+        new, = [h for h, r in records.items() if "terrein=Inmeting R1" in r]
+        assert meshes[old].startswith("V-") and meshes[new].startswith("B-"), meshes
+        assert "vervangen_door=Inmeting R1" in records[old] and "vervangt=Inmeting R0" in records[new], records
+        run("CIV_INFO", "deliveries")
+        surveys = {d["naam"]: d for d in result("deliveries")["data"]["leveringen"]}
+        assert surveys["Inmeting R0"]["vervangen_door"] == "Inmeting R1" and not surveys["Inmeting R1"].get("vervangen_door"), surveys
+        axis = result("deliveries")["data"]["assen"][0]["handle"]
+        corridor = f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10"
+        run(corridor, "reopened")
+        assert cut("reopened") == cuts["r1"]
+        # Exports carry the current ground; the superseded survey only
+        # when it is selected, and they say so.
+        send("select", handles=[])
+        out = root / "street.xml"
+        run(f"CIV_LANDXML_EXPORT PAD={out}", "streetExport")
+        names = [s.get("name") for s in ET.parse(out).iterfind(".//{*}Surface")]
+        assert "Inmeting R1" in names and "Inmeting R0" not in names, names
+        assert "Inmeting R0" in result("streetExport")["message"], result("streetExport")
+        send("select", handles=[old])
+        run(f"CIV_LANDXML_EXPORT PAD={out}", "oldExport")
+        assert [s.get("name") for s in ET.parse(out).iterfind(".//{*}Surface")] == ["Inmeting R0"], out.read_text()[:400]
+        send("select", handles=[])
+        out = root / "street.ifc"
+        run(f"CIV_IFC BESTAND={out}", "streetIfc")
+        terrains = [line for line in out.read_text().splitlines() if "IFCGEOGRAPHICELEMENT(" in line and ".TERRAIN." in line]
+        assert any("'Inmeting R1'" in t for t in terrains) and not any("'Inmeting R0'" in t for t in terrains), terrains
+        assert "Inmeting R0" in result("streetIfc")["message"], result("streetIfc")
+        print(f"[reopened] {result('streetIfc')['message']}")
+        run('CIV_TERRAIN_REVISION HERSTEL="Inmeting R0"', "restored")
+        assert not any(e["layer"].startswith("V-") for e in send("query")["entities"])
+        refused(corridor, "restoredCorridor")
+        send("run", cmd="U")
+        run(corridor, "replacedAgain")
+        assert cut("replacedAgain") == cuts["r1"]
+    print("A survey revision replaced its predecessor in either order, through DWG reopen, restore and undo.")
 
     # The design covers the entire network. An unused fallback terrain
     # cannot change its datum or invalidate a saved cover calculation.

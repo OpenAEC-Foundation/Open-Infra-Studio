@@ -371,6 +371,16 @@ pub fn entity_fingerprint(e: &EntityType) -> String {
     fingerprint(&v, &texts)
 }
 
+/// The surface labels are taken from: the design (N), or the whole current
+/// existing ground (B), refused where two surveys disagree.
+fn surface_of(doc: &CadDocument, status: char) -> Result<Option<super::terrein::Tin>, String> {
+    if status == 'N' {
+        super::terrein::Tin::design(doc)
+    } else {
+        super::levering::surface(doc, status, super::levering::Scope::All)
+    }
+}
+
 pub(crate) fn tin_fingerprint(t: &super::terrein::Tin) -> String {
     let mut v = Vec::with_capacity(t.points.len() * 3 + 1);
     v.push(t.triangles.len() as f64);
@@ -871,7 +881,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
     let status = if req.surface == 'N' { 'N' } else { 'B' };
     let tin = if kinds.iter().any(|k| matches!(k, Kind::Hoogtes | Kind::Afschot)) {
-        Some(super::terrein::Tin::of_status(&doc, status)?.ok_or_else(|| t2(format!("geen terrein (TIN) met status {status} in de tekening: maak er eerst een (CIV_TIN)"), format!("no terrain (TIN) with status {status} in the drawing: make one first (CIV_TIN)")))?)
+        Some(surface_of(&doc, status)?.ok_or_else(|| t2(format!("geen terrein (TIN) met status {status} in de tekening: maak er eerst een (CIV_TIN)"), format!("no terrain (TIN) with status {status} in the drawing: make one first (CIV_TIN)")))?)
     } else {
         None
     };
@@ -967,7 +977,7 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         let live: Vec<Handle> = labels.iter().map(|e| e.common().handle).collect();
         let stored = labels.iter().find_map(|e| data_value(e, "vingerafdruk")).unwrap_or_default();
         if let Some(status) = bron.strip_prefix("tin:").and_then(|s| s.chars().next()) {
-            let tin = tin_cache.entry(status).or_insert_with(|| super::terrein::Tin::of_status(&doc, status));
+            let tin = tin_cache.entry(status).or_insert_with(|| surface_of(&doc, status));
             let tin = tin.as_ref().map_err(Clone::clone)?;
             let Some(tin) = tin.as_ref() else {
                 removed.extend(live);

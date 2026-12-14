@@ -528,12 +528,16 @@
   "name": "infra_civ_points_export"
  },
  {
-  "description": "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals).",
+  "description": "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). The result says when the new surface overlaps a survey it does not replace.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "path": {
      "type": "string"
+    },
+    "replaces": {
+     "type": "string",
+     "description": "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for a new survey"
     }
    },
    "required": [
@@ -571,11 +575,37 @@
       "N"
      ],
      "description": "B = existing ground, N = design surface"
+    },
+    "replaces": {
+     "type": "string",
+     "description": "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for a new survey"
     }
    },
    "required": []
   },
   "name": "infra_civ_tin"
+ },
+ {
+  "description": "Mark a survey as the revision of another: the old one moves to the V layers, stays in the drawing and is no longer read as ground. restore makes a superseded survey current again. One undo step.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "terrain": {
+     "type": "string",
+     "description": "The new survey (name or handle)"
+    },
+    "replaces": {
+     "type": "string",
+     "description": "The survey it replaces (name or handle)"
+    },
+    "restore": {
+     "type": "string",
+     "description": "A superseded survey (name or handle) to make current again"
+    }
+   },
+   "required": []
+  },
+  "name": "infra_civ_terrain_revision"
  },
  {
   "description": "Contour lines of a terrain (default: existing ground).",

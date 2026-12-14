@@ -1264,6 +1264,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         let curve = curve_share(&al, *s, f, asm.runoff);
         sections.push(section_with(&asm, *s, z0, curve, &mut g, &targets));
     }
+    ground.confirm()?;
     if sections.len() < 2 {
         return Err(ground.error().unwrap_or_else(|| crate::lang::tr("te weinig dwarsprofielen met een ontwerphoogte", "too few cross sections with a design height").into()));
     }
@@ -1412,6 +1413,34 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             lines_n += 1;
         }
     }
+    // The ground of the cross section views, sampled before anything is
+    // drawn: an overlap of surveys there stops the corridor too.
+    let view_span = |sections: &[Section]| {
+        let left = sections.iter().map(|s| -s.pts[0].o).fold(0.0, f64::max).ceil() + 2.0;
+        let right = sections.iter().map(|s| s.pts[s.pts.len() - 1].o).fold(0.0, f64::max).ceil() + 2.0;
+        (left, right)
+    };
+    let view_ground: Vec<Vec<(f64, Option<f64>)>> = if req.views.is_some() {
+        let (left, right) = view_span(&sections);
+        let step = ((left + right) / 200.0).max(0.25);
+        sections
+            .iter()
+            .map(|sct| {
+                let (p, dir) = al.at(sct.s * f);
+                let rn = [dir.sin(), -dir.cos()];
+                let mut o = -left;
+                let mut g = Vec::new();
+                while o <= right + 1e-9 {
+                    g.push((o, ground.height([p[0] + rn[0] * o * f, p[1] + rn[1] * o * f], f)));
+                    o += step;
+                }
+                g
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    ground.confirm()?;
     let handles = out.write_handles(&format!("Corridor {name}"))?;
     // The materials in 3D (pavement layers, kerbs, ditches): one more step.
     let solids = bodies(&sections, &p3);
@@ -1449,22 +1478,15 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let mut view_count = 0;
     if let Some(at) = req.views {
         let mut vout = Out::default();
-        let left = sections.iter().map(|s| -s.pts[0].o).fold(0.0, f64::max).ceil() + 2.0;
-        let right = sections.iter().map(|s| s.pts[s.pts.len() - 1].o).fold(0.0, f64::max).ceil() + 2.0;
+        let (left, right) = view_span(&sections);
         let mut layer_lines = Vec::new();
         let views: Vec<SectionView> = sections
             .iter()
-            .map(|sct| {
+            .zip(view_ground)
+            .map(|(sct, g)| {
                 let (p, dir) = al.at(sct.s * f);
                 let rn = [dir.sin(), -dir.cos()];
                 let plan_at = |o: f64| [p[0] + rn[0] * o * f, p[1] + rn[1] * o * f];
-                let step = ((left + right) / 200.0).max(0.25);
-                let mut o = -left;
-                let mut g = Vec::new();
-                while o <= right + 1e-9 {
-                    g.push((o, ground.height(plan_at(o), f)));
-                    o += step;
-                }
                 let mut outlines = Vec::new();
                 for b in &sct.bodies {
                     let spec = specs.get(&b.nlcs).cloned().or_else(|| nlcs_layer(&ctx, b.nlcs, Element::G).ok());
@@ -1497,7 +1519,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         as_profiel::SECTION_OUTLINES.with(|o| o.borrow_mut().clear());
         view_count = vout.write(&trf!("Dwarsprofielen corridor {}", "Cross sections corridor {}", name))?;
     }
-    ground.note_source();
     // The design surface and the corridor's lines, for later commands.
     let first_line = (mesh_count + other_meshes).min(handles.len());
     crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
@@ -1629,7 +1650,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
 
 /// The design surface of a corridor read back (for checks).
 pub fn design_surface(doc: &CadDocument) -> Result<Option<Tin>, String> {
-    Tin::of_status(doc, 'N')
+    Tin::design(doc)
 }
 
 /// Handles of everything a corridor drew (by its object data), to replace it.

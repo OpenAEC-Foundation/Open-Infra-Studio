@@ -16,7 +16,7 @@ pub mod alignment;
 pub mod corridor;
 pub mod step;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -67,6 +67,8 @@ pub struct Report {
     pub crs: Option<String>,
     /// Evidence for a single vertical datum is inconsistent.
     pub height_warning: Option<String>,
+    /// Superseded surveys left out because they were not selected.
+    pub superseded: BTreeSet<String>,
 }
 
 impl Report {
@@ -96,6 +98,9 @@ impl Report {
         }
         if let Some(warning) = &self.height_warning {
             s.push_str(&format!(". {warning}"));
+        }
+        if let Some(note) = crate::civiel::levering::left_out_note(&self.superseded.iter().cloned().collect::<Vec<_>>()) {
+            s.push_str(&format!("; {note}"));
         }
         s
     }
@@ -1101,6 +1106,12 @@ impl<'a, W: Write> Exporter<'a, W> {
         for e in doc.model_space_entities() {
             let h = e.common().handle;
             if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) {
+                continue;
+            }
+            // A superseded survey only when it is selected: an export
+            // carries the current ground.
+            if opt.only.is_none() && crate::civiel::levering::superseded_by(e).is_some() {
+                report.superseded.insert(crate::object_data::value(e, "terrein").unwrap_or_default().to_owned());
                 continue;
             }
             let geo = match geometry(e, &fr) {

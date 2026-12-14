@@ -424,7 +424,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             }
             ground_heights = raw.iter().enumerate().map(|(i, z)| z.unwrap_or_else(|| known.iter().min_by_key(|(j, _)| j.abs_diff(i)).unwrap().1)).collect();
             surface_label = ground.label();
-            ground.note_source();
+            ground.confirm()?;
             let zs = ground_heights.clone();
             Box::new(move |s| {
                 let x = s.clamp(0.0, (zs.len() - 1) as f64);
@@ -436,11 +436,14 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             })
         }
     };
-    let tin = Tin::of_status(&doc, 'B')?;
     let edges = obstacle_edges(&doc, &req.layers);
     let n_edges = edges.len();
     let grid = EdgeGrid::new(edges, 10.0 * f);
     let max = req.max.unwrap_or((need * 1.5).max(100.0)).clamp(10.0, 1500.0);
+    // The ground that can block a sight line: the surveys within reach.
+    let b = al.bbox();
+    let reach = max * f;
+    let tin = super::levering::surface(&doc, 'B', super::levering::Scope::Area([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]))?;
     let step = (max / 250.0).clamp(0.5, 2.0);
     let sg = Sight { al: &al, f, road: &*road, eye, object, lane: req.lane, tin: tin.as_ref(), clear: req.clear, obstacles: &grid, max, step };
     let every = req.every.max(1.0);

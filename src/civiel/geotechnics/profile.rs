@@ -74,6 +74,7 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let n = ((len / step).ceil() as usize).clamp(2, 4000);
     let stations: Vec<f64> = (0..=n).map(|i| len * i as f64 / n as f64).collect();
     let gz: Vec<Option<f64>> = stations.iter().map(|s| ground.height(al.at(s * f).0, f)).collect();
+    ground.confirm()?;
     // The soil at every station, clipped to the ground.
     let samples: Vec<(f64, Vec<model::Band>)> = stations
         .iter()
@@ -207,7 +208,6 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     out.put(&frame_t, [side_text(&ctx, [x0, y1 + 5.0 * k], disclaimer(), 1.8, &frame_t, false)]);
     progress(tr("Grondprofiel tekenen…", "Drawing the soil profile…").into());
     let handles = out.write_handles(&name)?;
-    ground.note_source();
     model::save(&m)?;
     if let Some(h) = handles.first() {
         crate::bridge::index_add("grondprofiel", &name, &[*h], true);

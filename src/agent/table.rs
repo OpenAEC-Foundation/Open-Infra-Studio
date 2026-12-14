@@ -328,6 +328,7 @@ pub fn of(prefix: &str) -> impl Iterator<Item = &'static Cmd> + '_ {
 
 const AXIS: Arg = k("axis", "AS", Ty::Handle, "Handle of the axis (alignment); empty: the selection");
 const GROUND: Arg = k("ground", "GROND", Ty::Handle, "Handle of a mesh of the existing ground when several surveys overlap; the selection is then the design");
+const REPLACES: Arg = k("replaces", "VERVANGT", Ty::Text, "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for a new survey");
 const LINE: Arg = k("line", "LIJN", Ty::Handle, "Handle of a line, polyline or feature line; empty: the selection or points");
 const POINTS: Arg = k("points", "PUNTEN", Ty::Points, "Corner points instead of a line (project coordinates, m)");
 const AT: Arg = k("at", "PLAATS", Ty::Point, "Where to draw the view (drawing position, project coordinates)");
@@ -547,13 +548,22 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd { name: "CIV_POINT", doc: "Place survey points; without z the ground height (TIN or AHN) is used.", args: &[req(w("points", Ty::Coords, "Points [[x, y(, z)], …]")), k("number", "NR", Ty::Text, "Point number"), k("code", "CODE", Ty::Text, "Point code")] },
     Cmd { name: "CIV_POINTS_EXPORT", doc: "Export the drawing's points (or the selection) to a point file.", args: &[k("path", "PAD", Ty::Path, "Output file"), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout")] },
-    Cmd { name: "CIV_LANDXML", doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals).", args: &[req(w("path", Ty::Path, "LandXML file"))] },
+    Cmd {
+        name: "CIV_LANDXML",
+        doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). The result says when the new surface overlaps a survey it does not replace.",
+        args: &[req(w("path", Ty::Path, "LandXML file")), REPLACES],
+    },
     Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects, and with nothing selected everything"), "ALLES=ja")] },
     // Terrain.
     Cmd {
         name: "CIV_TIN",
         doc: "Make a terrain (TIN, 3D faces on OG-TRIANGULATIE) from AHN in the project area, the survey points, the selection, a point cloud or a layer. status N makes a design surface.",
-        args: &[k("source", "BRON", Ty::Choice(&["AUTO", "AHN", "PUNTEN", "SELECTIE", "PUNTENWOLK"]), "Source of the heights"), k("layer", "LAAG", Ty::Text, "A layer as the source"), k("spacing", "AFSTAND", Ty::Num, "AHN point spacing (m)"), k("max_edge", "MAXRIBBE", Ty::Num, "Longest triangle edge (m)"), k("status", "STATUS", SURFACE, "B existing ground, N design surface")],
+        args: &[k("source", "BRON", Ty::Choice(&["AUTO", "AHN", "PUNTEN", "SELECTIE", "PUNTENWOLK"]), "Source of the heights"), k("layer", "LAAG", Ty::Text, "A layer as the source"), k("spacing", "AFSTAND", Ty::Num, "AHN point spacing (m)"), k("max_edge", "MAXRIBBE", Ty::Num, "Longest triangle edge (m)"), k("status", "STATUS", SURFACE, "B existing ground, N design surface"), REPLACES],
+    },
+    Cmd {
+        name: "CIV_TERRAIN_REVISION",
+        doc: "Mark a survey as the revision of another: the old one moves to the V layers, stays in the drawing and is no longer read as ground. restore takes the mark back. One undo step.",
+        args: &[k("terrain", "TERREIN", Ty::Text, "The new survey (name or handle)"), k("replaces", "VERVANGT", Ty::Text, "The survey it replaces (name or handle)"), k("restore", "HERSTEL", Ty::Text, "A superseded survey (name or handle) to make current again")],
     },
     Cmd { name: "CIV_CONTOURS", doc: "Contour lines of a terrain (default: the existing ground).", args: &[k("interval", "INTERVAL", Ty::Num, "Interval (m)"), k("major_every", "HOOFD", Ty::Int, "Every n-th line is a major line"), k("surface", "OPPERVLAK", SURFACE, "B existing, N design")] },
     Cmd { name: "CIV_ELEVATION_ANALYSIS", doc: "Height analysis: the terrain coloured in height bands with a legend.", args: &[k("bands", "BANDEN", Ty::Int, "Number of bands"), k("surface", "OPPERVLAK", SURFACE, "B existing, N design")] },

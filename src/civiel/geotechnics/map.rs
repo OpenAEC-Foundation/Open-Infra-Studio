@@ -144,11 +144,29 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = crate::civiel::document(&["tin"], &[])?;
-    let existing = Tin::of_status(&doc, 'B')?;
     let design = match &req.fill {
-        Fill::Design(_) => Some(Tin::of_status(&doc, 'N')?.ok_or_else(|| tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE): maak eerst een ontwerp of geef GEBIED= HOOGTE=", "no design surface (N-…-OG-TRIANGULATIE): make a design first or give GEBIED= HOOGTE=").to_string())?),
+        Fill::Design(_) => Some(Tin::design(&doc)?.ok_or_else(|| tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE): maak eerst een ontwerp of geef GEBIED= HOOGTE=", "no design surface (N-…-OG-TRIANGULATIE): make a design first or give GEBIED= HOOGTE=").to_string())?),
         Fill::Area(..) => None,
     };
+    // The surveys under the load and its margin: one elsewhere has no say.
+    let outline = match &req.fill {
+        Fill::Area(p, _) => Some(p.clone()),
+        Fill::Design(p) => p.clone(),
+    };
+    let reach = match (outline, &design) {
+        (Some(p), _) => {
+            let d: Vec<XY> = p.iter().map(|q| ctx.to_drawing(*q)).collect();
+            Some(d.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, q| [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]))
+        }
+        (None, Some(t)) => Some(t.extent()),
+        (None, None) => None,
+    };
+    let m = req.margin.max(0.0) * f;
+    let scope = match reach {
+        Some(b) => crate::civiel::levering::Scope::Area([b[0] - m, b[1] - m, b[2] + m, b[3] + m]),
+        None => crate::civiel::levering::Scope::All,
+    };
+    let existing = crate::civiel::levering::surface(&doc, 'B', scope)?;
     if let (Some(a), Some(b)) = (&existing, &design) {
         a.check_against(b)?;
     }

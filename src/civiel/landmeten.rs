@@ -465,9 +465,21 @@ impl Placer {
     /// Find the ground before a batch writes its first point. A point
     /// with a typed height must not stay behind when a later one of the
     /// same command has no ground to sample.
-    pub fn prepare(&mut self) -> Result<(), String> {
+    /// The places without a height are sampled first: two surveys that
+    /// disagree at any of them stop the command before a point is drawn.
+    pub fn prepare(&mut self, places: &[XY]) -> Result<(), String> {
         let doc = super::document(&["tin", "punten"], &[])?;
-        self.maaiveld = Some(Maaiveld::find(&self.ctx, &doc)?);
+        let mut ground = Maaiveld::find(&self.ctx, &doc)?;
+        for p in places {
+            ground.height(*p, self.ctx.f);
+        }
+        if let Maaiveld::Tin(g) = &mut ground {
+            if let Some(why) = g.conflict() {
+                return Err(why);
+            }
+            g.reset();
+        }
+        self.maaiveld = Some(ground);
         self.next.get_or_insert_with(|| next_number(&doc));
         Ok(())
     }
@@ -488,10 +500,20 @@ impl Placer {
             }
         };
         let mut ground = self.maaiveld.as_mut().filter(|_| z.is_none());
+        // Each point takes the reference of the survey under it alone.
+        if let Some(Maaiveld::Tin(g)) = ground.as_deref_mut() {
+            g.reset();
+        }
         let (height, source, reference) = match ground.as_deref_mut() {
             Some(g) => match g.height(at, self.ctx.f) {
-                Some(h) => (Some(h), g.label(), g.reference()),
-                None => (None, g.error().unwrap_or_else(|| g.label()), HeightReference::default()),
+                Some(h) => {
+                    g.confirm()?;
+                    (Some(h), g.label(), g.reference())
+                }
+                None => match g {
+                    Maaiveld::Tin(t) if t.conflict().is_some() => return Err(t.conflict().unwrap_or_default()),
+                    _ => (None, g.error().unwrap_or_else(|| g.label()), HeightReference::default()),
+                },
             },
             None => (z, crate::lang::tr("handmatig", "manual").to_owned(), HeightReference::default()),
         };
@@ -504,9 +526,6 @@ impl Placer {
         draw_referenced(&self.ctx, std::slice::from_ref(&p), origin, &reference, &mut out)?;
         let handles = out.append(&format!("Punt {}", p.name))?;
         index_points(&handles, 1);
-        if let Some(g) = ground.filter(|_| height.is_some()) {
-            g.note_source();
-        }
         self.next = Some(next + 1);
         Ok(match height {
             Some(h) => format!("Punt {}: {} m ({source}).", p.name, nap(h, 2)),

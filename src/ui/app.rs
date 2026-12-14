@@ -3959,7 +3959,7 @@ impl App {
         button_bar(ui, |ui| {
             use civiel::{as_profiel, landmeten, terrein};
             for (label, f) in [
-                (tr("TIN maken", "Create TIN"), (|opt, p| terrein::create(opt, terrein::TinSource::Auto, p)) as fn(&CivielOptions, &dyn Fn(String)) -> Result<String, String>),
+                (tr("TIN maken", "Create TIN"), (|opt, p| terrein::create(opt, terrein::TinSource::Auto, None, p)) as fn(&CivielOptions, &dyn Fn(String)) -> Result<String, String>),
                 (tr("Hoogtelijnen", "Contours"), |opt, p| terrein::contours(opt, terrein::Surface::Auto, p)),
                 (tr("Hoogteanalyse", "Elevation analysis"), |opt, _| terrein::analysis(opt, terrein::Surface::Auto)),
                 (tr("Grondverzet", "Earthworks"), |opt, p| terrein::volume(opt, terrein::Design::Auto, None, p)),

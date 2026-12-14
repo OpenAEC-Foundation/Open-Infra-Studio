@@ -99,9 +99,14 @@ fn handle(s: &str) -> Option<Handle> {
 /// data, and the ground (the TIN in the drawing, else AHN or Terrain Tiles).
 pub fn fingerprints(doc: &CadDocument, axis: Handle) -> Option<Vec<(String, String)>> {
     let e = doc.get_entity(axis)?;
+    // The current surveys that reach within 100 m of the axis: a revision
+    // that replaces one of them changes this, a survey elsewhere does not.
     // A conflict has no usable fingerprint, just like missing axis data.
     // It must not be recorded as if the terrain came from the web.
-    let ground = match super::terrein::Tin::from_document(doc).ok()? {
+    let b = Alignment::from_entity(e)?.bbox();
+    let m = 100.0 * bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
+    let area = super::levering::Scope::Area([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
+    let ground = match super::levering::surface(doc, 'B', area).ok()? {
         Some(t) => super::labels::tin_fingerprint(&t),
         None => "ahn".into(),
     };

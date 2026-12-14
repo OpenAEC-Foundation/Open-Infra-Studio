@@ -611,6 +611,56 @@ impl InteractiveCommand for ReferenceDialog {
     }
 }
 
+/// A LandXML file overlaps surveys in the drawing: is it a revision?
+/// "Replaces …" is preselected when name and extent match.
+struct ImportDialog {
+    tab: u64,
+    file: String,
+    opt: civiel::CivielOptions,
+    /// (handle, label, whether name and extent match)
+    candidates: Vec<(String, String, bool)>,
+}
+
+static SUBMITTED_IMPORT: Mutex<Option<(u64, String, civiel::CivielOptions, Option<String>)>> = Mutex::new(None);
+
+impl InteractiveCommand for ImportDialog {
+    fn prompt(&self) -> String {
+        tr("LandXML inlezen", "Import LandXML").into()
+    }
+
+    fn on_point(&mut self, _: [f64; 3]) -> CommandStep { CommandStep::Done }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        let mut options = vec![tr("Nee, een nieuwe meting", "No, a new survey").to_string()];
+        options.extend(self.candidates.iter().map(|(_, label, _)| format!("{} {label}", tr("Ja, vervangt", "Yes, replaces"))));
+        let default_index = self.candidates.iter().position(|c| c.2).map_or(0, |i| i + 1);
+        let name = std::path::Path::new(&self.file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Some(DialogDef::new(self.prompt()).width(520.0)
+            .with_control(DialogControl::InfoText {
+                text: format!("{name}: {}", tr(
+                    "dit terrein overlapt een meting in de tekening. Is het een revisie? De oude meting blijft in de tekening, op de V-lagen, en telt niet meer mee.",
+                    "this terrain overlaps a survey in the drawing. Is it a revision? The old survey stays in the drawing, on the V layers, and no longer counts.",
+                )),
+                align_h: None,
+            })
+            .with_control(DialogControl::Choice { id: "vervangt".into(), label: tr("Revisie", "Revision").into(), options, default_index })
+            .submit_label(tr("Inlezen", "Import")).cancel_label(tr("Annuleren", "Cancel")))
+    }
+
+    fn on_dialog_response(&mut self, response: DialogResponse) -> CommandStep {
+        if let DialogResponse::Submitted(values) = response {
+            let index = match values.get("vervangt") {
+                Some(DialogValue::Choice { index, .. }) => *index,
+                _ => 0,
+            };
+            let replaces = index.checked_sub(1).and_then(|i| self.candidates.get(i)).map(|c| c.0.clone());
+            *SUBMITTED_IMPORT.lock().unwrap() = Some((self.tab, std::mem::take(&mut self.file), self.opt.clone(), replaces));
+            return CommandStep::Dispatch("CIV_LANDXML APPLY".into());
+        }
+        CommandStep::Done
+    }
+}
+
 /// `CIV_POINT`: click points; each gets the next number and its ground height.
 struct PlaceCmd { placer: std::sync::Arc<Mutex<Option<landmeten::Placer>>> }
 
@@ -1374,6 +1424,21 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         return Ok(());
     }
     match verb {
+        "CIV_TERRAIN_REVISION" => {
+            // TERREIN=<new> VERVANGT=<old>, or HERSTEL=<old>.
+            let label = tr("Terreinrevisie", "Terrain revision");
+            match (args.str("HERSTEL"), args.str("TERREIN"), args.str("VERVANGT")) {
+                (Some(old), None, None) => {
+                    let old = old.to_owned();
+                    job(host, label, id, move |_| civiel::levering::restore(&old));
+                }
+                (None, Some(new), Some(old)) => {
+                    let (new, old) = (new.to_owned(), old.to_owned());
+                    job(host, label, id, move |_| civiel::levering::revise(&new, &old));
+                }
+                _ => return Err("CIV_TERRAIN_REVISION TERREIN=<nieuw> VERVANGT=<oud> | HERSTEL=<oud>".into()),
+            }
+        }
         "CIV_HEIGHT_REFERENCE" => {
             if !scripted {
                 let handles = host.selection();
@@ -1400,13 +1465,33 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 HeightSelection::update(&edit.handles, edit.previous.as_deref(), &edit.datum, edit.unlock)
             });
         }
+        "CIV_LANDXML" if args.words == ["APPLY"] && id.is_none() => {
+            // The import dialog's answer.
+            let (file, o, replaces) = SUBMITTED_IMPORT.lock().unwrap().take().filter(|(tab, ..)| *tab == host.tab_id())
+                .map(|(_, file, o, replaces)| (file, o, replaces))
+                .ok_or(tr("kies het bestand opnieuw", "choose the file again"))?;
+            job(host, "LandXML", id, move |p| landxml::import(std::path::Path::new(&file), &o, replaces.as_deref(), p));
+        }
         "CIV_POINTS_IMPORT" | "CIV_LANDXML" => {
             let Some(file) = path() else {
                 return Err("geef een bestand: CIV_POINTS_IMPORT <pad> (of kies via de knop in het lint)".into());
             };
             if verb == "CIV_LANDXML" {
-                let o = opt(&["CODES", "CODETABEL"])?;
-                job(host, "LandXML", id, move |p| landxml::import(std::path::Path::new(&file), &o, p));
+                let o = opt(&["CODES", "CODETABEL", "VERVANGT"])?;
+                // VERVANGT=GEEN: a new survey, not a revision.
+                let replaces = args.str("VERVANGT").map(str::trim)
+                    .filter(|v| !v.is_empty() && !["GEEN", "NEE", "NONE", "NO"].iter().any(|n| v.eq_ignore_ascii_case(n)))
+                    .map(str::to_owned);
+                // The designer did not say: ask when the file overlaps a survey.
+                if id.is_none() && args.str("VERVANGT").is_none() {
+                    let candidates = landxml::revision_candidates(std::path::Path::new(&file), &o);
+                    if !candidates.is_empty() {
+                        let tab = host.tab_id();
+                        bridge::start_interactive(host, Box::new(ImportDialog { tab, file, opt: o, candidates }));
+                        return Ok(());
+                    }
+                }
+                job(host, "LandXML", id, move |p| landxml::import(std::path::Path::new(&file), &o, replaces.as_deref(), p));
             } else {
                 let o = opt(&["CODES", "CODETABEL", "DATUM", "DATUM_HEX"])?;
                 let reference = args.datum_name("DATUM")?.as_deref().map(civiel::heights::HeightReference::declared).transpose()?.unwrap_or_default();
@@ -1436,8 +1521,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let pts: Vec<([f64; 2], Option<f64>)> = coords.iter().map(|c| Ok((to_drawing([c[0], c[1]])?, c.get(2).copied()))).collect::<Result<_, String>>()?;
             job(host, "Punten plaatsen", id, move |_| {
                 let mut placer = landmeten::Placer::new(&o)?;
-                if pts.iter().any(|(_, z)| z.is_none()) {
-                    placer.prepare()?;
+                let places: Vec<[f64; 2]> = pts.iter().filter(|(_, z)| z.is_none()).map(|(p, _)| *p).collect();
+                if !places.is_empty() {
+                    placer.prepare(&places)?;
                 }
                 let mut lines = Vec::new();
                 for (i, (at, z)) in pts.into_iter().enumerate() {
@@ -1449,9 +1535,10 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             });
         }
         "CIV_TIN" => {
-            let mut own = vec!["BRON", "LAAG"];
+            let mut own = vec!["BRON", "LAAG", "VERVANGT"];
             own.extend(civiel::puntenwolk::TinVraag::ARGS);
             let o = opt(&own)?;
+            let replaces = args.str("VERVANGT").map(str::to_owned);
             let source = match args.str("BRON").map(|s| s.to_ascii_uppercase()) {
                 None | Some(_) if args.str("LAAG").is_some() => terrein::TinSource::Layer(args.str("LAAG").unwrap().to_string()),
                 None if args.str("BESTAND").is_some() => terrein::TinSource::Puntenwolk(civiel::puntenwolk::TinVraag::from_args(args)?),
@@ -1465,7 +1552,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                     _ => return Err("BRON: AHN, SELECTIE, PUNTEN, PUNTENWOLK of AUTO (of LAAG=<laagnaam>)".into()),
                 },
             };
-            job(host, "TIN maken", id, move |p| terrein::create(&o, source, p));
+            job(host, "TIN maken", id, move |p| terrein::create(&o, source, replaces.as_deref(), p));
         }
         "CIV_CONTOURS" | "CIV_ELEVATION_ANALYSIS" => {
             let o = opt(&["OPPERVLAK"])?;
@@ -1852,7 +1939,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             } else if verb == "CIV_POINT_CLOUD_FILE" && args.str("BESTAND").is_none() {
                 return Err(open_infra::lang::tr("geef een puntenwolkbestand: CIV_POINT_CLOUD_FILE <pad> (of kies via de knop in het lint)", "give a point cloud file: CIV_POINT_CLOUD_FILE <path> (or pick one with the ribbon button)").into());
             }
-            job(host, open_infra::lang::tr("TIN uit puntenwolk", "TIN from point cloud"), id, move |p| terrein::create(&o, terrein::TinSource::Puntenwolk(v), p));
+            job(host, open_infra::lang::tr("TIN uit puntenwolk", "TIN from point cloud"), id, move |p| terrein::create(&o, terrein::TinSource::Puntenwolk(v), None, p));
         }
         "CIV_MESH" => {
             let o = opt(civiel::mesh::MeshVraag::ARGS)?;
@@ -2128,8 +2215,8 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             ));
             host.push_info(
             "[Open Infra — Civiel] Lint: selectie en klikken; scripts: argumenten SLEUTEL=waarde, coördinaten x,y in het projectstelsel, ID=<naam> schrijft <config>/api/<naam>.json. \
-             CIV_POINTS_IMPORT <pad> [FORMAAT=] [DATUM=], CIV_HEIGHT_REFERENCE DATUM= [VAN=] [ONTGRENDEL=ja], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad>; \
-             CIV_TIN [BRON=AHN|PUNTEN|SELECTIE] [LAAG=] [STATUS=B|N] [AFSTAND=] [MAXRIBBE=]; CIV_CONTOURS / CIV_ELEVATION_ANALYSIS [OPPERVLAK=B|N]; CIV_VOLUME [ONTWERP=PEIL] [PEIL=] [CEL=]; \
+             CIV_POINTS_IMPORT <pad> [FORMAAT=] [DATUM=], CIV_HEIGHT_REFERENCE DATUM= [VAN=] [ONTGRENDEL=ja], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad> [VERVANGT=<terrein>|GEEN]; \
+             CIV_TIN [BRON=AHN|PUNTEN|SELECTIE] [LAAG=] [STATUS=B|N] [AFSTAND=] [MAXRIBBE=] [VERVANGT=<terrein>]; CIV_TERRAIN_REVISION TERREIN=<nieuw> VERVANGT=<oud> | HERSTEL=<oud>; CIV_CONTOURS / CIV_ELEVATION_ANALYSIS [OPPERVLAK=B|N]; CIV_VOLUME [ONTWERP=PEIL] [PEIL=] [CEL=]; \
              CIV_ALIGNMENT AS=<handle> | PI=x,y;x,y;… R=r;… [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
              CIV_LONG_PROFILE AS= [PLAATS=x,y]; CIV_DESIGN_PROFILE AS= PVI=station:hoogte;… [BOOG=]; CIV_CROSS_SECTIONS AS= [PLAATS=] [OM=] [LINKS=] [RECHTS=]; \
              3D: CIV_BAG3D [LOD=1.2|1.3|2.2] [MAX=] [STIJL=mooi|maquette|realistisch|nlcs] [RAMEN=nee], CIV_AERIAL_TERRAIN [CEL=2|10] [FOTO=auto|pdok|usgs|sentinel2|sentinel2-<jaar>] (wereldwijd: AHN of Terrain Tiles met luchtfoto), CIV_BGT3D [GROEPEN=wegen;terrein;water;gebouwen;kunstwerken;scheidingen;spoor;inrichting;vegetatie] [PANDEN=nee], CIV_3DMODEL (alles), CIV_WATER_LEVEL PEIL=<m NAP>, CIV_CITYGML <pad> [STIJL=], CIV_KLIC3D [<levering>] [VERGROOT=], CIV_SEE_THROUGH [PCT=70] [ALLES] [UIT], CIV_CPT3D [BRON=sonderingen|boringen|alles] [MAX=100] [STRAAL=0.4] [MINLAAG=0.2] [QC=nee] [LABELS=nee] (BRO: kolommen met grondsoorten); \
