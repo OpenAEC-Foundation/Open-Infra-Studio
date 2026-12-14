@@ -14,6 +14,7 @@ use super::heights::{HeightReference, HeightReferences};
 use super::{record, v3, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
+use crate::lang::tr;
 use crate::nlcs::Element;
 use crate::object_data::DrawingPoint;
 
@@ -25,6 +26,21 @@ pub struct SurveyPoint {
     pub n: f64,
     pub z: Option<f64>,
     pub code: String,
+}
+
+/// Linear survey units. LandXML has its own historical default for an
+/// unrecognised unit. A source description must specify a supported one.
+pub(crate) fn metres_per_unit(unit: &str) -> Option<f64> {
+    Some(match unit.trim().to_ascii_lowercase().as_str() {
+        "meter" | "metre" | "m" => 1.0,
+        "millimeter" | "millimetre" | "mm" => 0.001,
+        "centimeter" | "centimetre" | "cm" => 0.01,
+        "decimeter" | "decimetre" | "dm" => 0.1,
+        "kilometer" | "kilometre" | "km" => 1000.0,
+        "foot" | "internationalfoot" | "ft" => 0.3048,
+        "ussurveyfoot" | "us-ft" => 1200.0 / 3937.0,
+        _ => return None,
+    })
 }
 
 impl SurveyPoint {
@@ -237,13 +253,26 @@ pub fn draw(ctx: &Ctx, points: &[SurveyPoint], source: &str, out: &mut Out) -> R
 pub(super) fn draw_referenced(
     ctx: &Ctx, points: &[SurveyPoint], source: &str, reference: &super::heights::HeightReference, out: &mut Out,
 ) -> Result<usize, String> {
+    draw_observations(ctx, points.iter().map(|p| (p, &[][..])), source, reference, out)
+}
+
+/// All survey imports produce the same native point, symbol and labels.
+/// A described delivery can also carry its provenance on each point.
+pub(crate) fn draw_observations<'a>(
+    ctx: &Ctx, points: impl ExactSizeIterator<Item = (&'a SurveyPoint, &'a [(String, String)])>,
+    source: &str, reference: &super::heights::HeightReference, out: &mut Out,
+) -> Result<usize, String> {
     let s_spec = ctx.layer("OG", "HOOGTEPUNT", Element::S)?;
     let t_spec = ctx.layer("OG", "HOOGTEPUNT", Element::T)?;
     let (f, k) = (ctx.f, ctx.k);
     let cross = record(&[(MARKER, "cross".into())]);
-    for p in points {
+    let count = points.len();
+    for (p, attributes) in points {
         let at = ctx.to_drawing([p.e, p.n]);
         let z = p.z.unwrap_or(0.0) * f;
+        if !at.iter().all(|v| v.is_finite()) || !z.is_finite() {
+            return Err(format!("{} '{}'", tr("Ongeldige coördinaten voor punt", "Invalid coordinates for point"), p.name));
+        }
         let mut pairs = vec![("puntnummer", p.name.clone()), ("x", format!("{:.3}", p.e)), ("y", format!("{:.3}", p.n))];
         if let Some(h) = p.z {
             pairs.push(("z", format!("{h:.3}")));
@@ -255,7 +284,7 @@ pub(super) fn draw_referenced(
             pairs.push(("bron", source.to_string()));
         }
         reference.write(&mut pairs);
-        let d = record(&pairs);
+        let d = crate::bridge::object_data(pairs.into_iter().chain(attributes.iter().map(|(key, value)| (key.as_str(), value.clone()))));
         let mut symbol = Vec::new();
         let mut pt = EntityType::Point(Point::from_coords(at[0], at[1], z));
         pt.common_mut().extended_data.add_record(d.clone());
@@ -295,7 +324,7 @@ pub(super) fn draw_referenced(
             out.put(&t_spec, labels);
         }
     }
-    Ok(points.len())
+    Ok(count)
 }
 
 /// Register the drawn points (the first of every three entities: point and

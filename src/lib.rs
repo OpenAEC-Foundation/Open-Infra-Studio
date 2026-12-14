@@ -26,6 +26,7 @@ pub mod gis;
 pub mod import;
 pub mod basisdata;
 pub mod bestand;
+mod survey;
 pub mod plannen;
 pub mod bijwerken;
 pub mod lang;
@@ -1135,16 +1136,16 @@ fn adopt_geodata(host: &mut dyn HostApi) {
     }));
 }
 
-/// `GIS_FILE_IMPORT <pad> [EPSG:code]`: a GIS file straight into the drawing.
-fn file_import(host: &mut dyn HostApi, path: &str, crs: Option<String>) {
+/// `GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description]`.
+fn file_import(host: &mut dyn HostApi, path: &str, crs: Option<String>, survey: Option<String>) {
     let Some(site) = require_site(host) else { return };
     if path.is_empty() {
-        host.push_error("[Open Infra] GIS_FILE_IMPORT <path> [EPSG:code]");
+        host.push_error("[Open Infra] GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description]");
         return;
     }
     let path = std::path::PathBuf::from(path);
     host.push_info(&format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
-    bridge::spawn_command(move || match bestand::import_path(&site, &path, crs.as_deref(), &|_| {}) {
+    bridge::spawn_command(move || match bestand::import_described(&site, &path, crs.as_deref(), survey.as_deref(), &|_| {}) {
         Ok(m) => bridge::info(&m),
         Err(e) => bridge::error(&format!("{}: {e}", path.display())),
     });
@@ -1668,7 +1669,7 @@ impl OpenInfra {
                 } else if ui::open(ui::Tab::Files).is_ok() {
                     ui::send(ui::UiMsg::File(arg.into()));
                 } else {
-                    file_import(host, arg, None);
+                    file_import(host, arg, None, None);
                 }
             }
             "GIS_BGT_UPDATE" => {
@@ -1712,11 +1713,14 @@ impl OpenInfra {
             }
             "GIS_FILE_IMPORT" => {
                 let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim()).unwrap_or("");
+                // Preserve spaces in old unquoted paths. A description can
+                // itself be a quoted path and must be the last argument.
+                let (rest, survey) = survey::split_option(rest);
                 let (path, crs) = match rest.rsplit_once(char::is_whitespace) {
                     Some((p, c)) if c.to_ascii_uppercase().starts_with("EPSG:") => (p.trim(), Some(c.to_string())),
                     _ => (rest, None),
                 };
-                file_import(host, path.trim_matches('"'), crs);
+                file_import(host, path.trim_matches('"'), crs, survey);
             }
             "GIS_IMPORT_REMOVE" => import_remove_command(host, cmd),
             "GIS_VEHICLE" => vehicle_command(host, cmd),
@@ -1738,7 +1742,7 @@ impl OpenInfra {
                  GIS_VEHICLE_CATALOG [categorie] [ZIJ|SIDE], \
                  GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=graden] [PAD=x,y;x,y] (geselecteerde lijn of punten); \
                  GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
-                 bestanden / files: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code], \
+                 bestanden / files: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=description], \
                  GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ>; \
                  import verwijderen / remove an import: GIS_IMPORT_REMOVE [<id> | LIST] (alleen wat die import tekende / only what that import drew); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
             ),

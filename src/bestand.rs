@@ -47,7 +47,9 @@ impl FileOptions {
         FileOptions {
             // The system the geometry was read in, when that mattered;
             // otherwise the file's own, or the project's.
-            crs: data.source_crs.clone().or_else(|| data.crs.clone()).unwrap_or_else(|| site.crs.clone()),
+            crs: data.source_crs.clone().or_else(|| data.crs.clone()).unwrap_or_else(|| {
+                if data.format == "GeoJSON" { "EPSG:4326".into() } else { site.crs.clone() }
+            }),
             layer: emit::layer_name("GIS", stem),
             typed_layer: false,
             split_by: None,
@@ -65,9 +67,18 @@ impl FileOptions {
 /// file's own: the file is then read as GIS features in that CRS, also an
 /// export, whose exact shapes are in the CRS the file states.
 pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+    import_described(site, path, crs, None, progress)
+}
+
+/// Import with an optional survey description (catalogue ID or JSON path).
+/// Only an explicit choice may turn a delivery into terrain observations.
+pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(format!("{} {}…", tr("Lezen", "Reading"), path.display()));
-    if crs.is_none() {
+    if survey.is_some() || crs.is_none() {
         if let Some(export) = geoimport::read(path, &site.crs)? {
+            if survey.is_some() {
+                return Err(tr("Open deze Open Infra-export zonder meetpuntbeschrijving.", "Open this Open Infra export without a survey description.").into());
+            }
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
             return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &path.display().to_string(), progress);
         }
@@ -76,6 +87,9 @@ pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn F
     let mut opt = FileOptions::for_file(path, &data, site);
     if let Some(c) = crs {
         opt.crs = crate::gis::crs::normalize(c);
+    }
+    if let Some(description) = survey {
+        return crate::survey::Description::load(description)?.place_file(site, path, &data, crs);
     }
     place(site, &data, &opt, &path.display().to_string(), progress)
 }

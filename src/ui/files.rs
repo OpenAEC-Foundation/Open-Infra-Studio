@@ -12,6 +12,7 @@ use crate::bridge;
 use crate::geoimport::{self, Export};
 use crate::gis::files::{self, FileData};
 use crate::lang::tr;
+use crate::survey::{self, Description};
 
 const ACCENT: Color32 = Color32::from_rgb(33, 150, 220);
 
@@ -23,6 +24,9 @@ type Read = (FileData, Option<(Export, String)>);
 pub struct FilesPage {
     pub path: String,
     browse: Browse,
+    survey: Option<Result<Description, String>>,
+    survey_browse: Browse,
+    crs_edited: bool,
     gpkg_layer: Option<String>,
     data: Option<FileData>,
     export: Option<(Export, String)>,
@@ -69,6 +73,9 @@ impl FilesPage {
         let (p, layer) = (PathBuf::from(self.path.trim().trim_matches('"')), self.gpkg_layer.clone());
         let crs = bridge::site().map(|s| s.crs).unwrap_or_else(|| "EPSG:4326".into());
         self.data = None;
+        self.survey = None;
+        self.survey_browse = Browse::default();
+        self.crs_edited = false;
         self.export = None;
         self.opt = None;
         self.message = None;
@@ -80,6 +87,57 @@ impl FilesPage {
             let export = geoimport::read(&p, &crs).ok().flatten().map(|x| (x, crs));
             Ok((data, export))
         }));
+    }
+
+    /// Survey interpretation is opt-in and belongs only to the file just
+    /// read. A failed description keeps import disabled until corrected.
+    fn survey_choice(&mut self, ui: &mut egui::Ui) {
+        let plain = tr("GIS-objecten", "GIS features");
+        let label = match &self.survey {
+            None => plain,
+            Some(Ok(s)) => s.name.as_str(),
+            Some(Err(_)) => tr("Ongeldige beschrijving", "Invalid description"),
+        }.to_owned();
+        ui.label(RichText::new(tr("Importeren als", "Import as")).weak());
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("survey-source").width(300.0).selected_text(label).show_ui(ui, |ui| {
+                if ui.selectable_label(self.survey.is_none(), plain).clicked() {
+                    self.survey = None;
+                        self.message = None;
+                }
+                ui.separator();
+                ui.weak(tr("Meetpunten voor Civiel", "Survey points for Civiel"));
+                match survey::catalogue() {
+                    Ok(catalogue) => for source in catalogue {
+                        let current = matches!(&self.survey, Some(Ok(s)) if s.id == source.id);
+                        if ui.selectable_label(current, &source.name).on_hover_text(source.summary()).clicked() {
+                            self.survey = Some(Ok(source.clone()));
+                            self.message = None;
+                        }
+                    },
+                    Err(e) => { ui.colored_label(Color32::LIGHT_RED, e); }
+                }
+            });
+            ui.label(tr("Eigen beschrijving", "Custom description"));
+            if let Some(path) = self.survey_browse.button(ui, &mut String::new(),
+                tr("Meetpuntbeschrijving openen", "Open survey description"), "JSON", &["json"])
+            {
+                self.survey = Some(Description::load(&path.to_string_lossy()));
+                self.message = None;
+            }
+        });
+        ui.end_row();
+        if let Some(choice) = &self.survey {
+            ui.label(RichText::new(tr("Meetpunten", "Survey points")).weak());
+            ui.vertical(|ui| match choice {
+                Ok(s) => {
+                    ui.label(s.summary());
+                    ui.weak(&s.attribution);
+                }
+                Err(e) => { ui.colored_label(Color32::LIGHT_RED, e); }
+            });
+            ui.end_row();
+        }
     }
 
     pub fn page(&mut self, ui: &mut egui::Ui) {
@@ -205,10 +263,22 @@ impl FilesPage {
                 }
                 ui.label(RichText::new(tr("Coördinatenstelsel", "Coordinate system")).weak());
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut opt.crs).desired_width(140.0));
-                    ui.label(RichText::new(if data.crs.is_some() { tr("uit het bestand", "from the file") } else { tr("niet in het bestand: controleer dit", "not in the file: check this") }).small().color(if data.crs.is_some() { Color32::GRAY } else { Color32::from_rgb(229, 192, 123) }));
+                    self.crs_edited |= ui.add(egui::TextEdit::singleline(&mut opt.crs).desired_width(140.0)).changed();
+                    if self.crs_edited {
+                        ui.weak(tr("handmatig ingesteld", "entered manually"));
+                    } else if data.crs.is_some() {
+                        ui.weak(tr("uit het bestand", "from the file"));
+                    } else {
+                        ui.colored_label(Color32::from_rgb(229, 192, 123), tr("Controleer het bronstelsel.", "Check the source CRS."));
+                    }
                 });
                 ui.end_row();
+                if data.format == "GeoJSON" && self.export.is_none() {
+                    self.survey_choice(ui);
+                    if self.survey.is_some() {
+                        return;
+                    }
+                }
                 ui.label(RichText::new(tr("Laag", "Layer")).weak());
                 // Drawn on as typed; a layer group cannot name a layer with a
                 // space, so such a layer stays out of this file's group (#143).
@@ -263,14 +333,23 @@ impl FilesPage {
             return;
         }
         ui.add_space(8.0);
-        let can = self.run.is_none() && bridge::site().is_some();
-        let b = egui::Button::new(RichText::new(tr("OK en importeren", "OK and import")).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
+        let can = self.run.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));
+        let action = if self.survey.is_some() { tr("Meetpunten importeren", "Import survey points") } else { tr("OK en importeren", "OK and import") };
+        let b = egui::Button::new(RichText::new(action).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
         if ui.add_enabled(can, b).clicked() {
             let (site, d, o) = (bridge::site().unwrap_or_default(), data.clone(), opt.clone());
             // The file the preview came from, whatever the path field says by now.
             let (path, layer) = self.loaded.clone().unwrap_or_default();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
             match self.export.clone().filter(|_| restore) {
+                None if self.survey.is_some() => {
+                    if let Some(Ok(description)) = self.survey.clone() {
+                        let chosen = self.crs_edited.then_some(o.crs);
+                        self.run = Some(Job::spawn(tr("Meetpunten importeren…", "Importing survey points…"), move |_| {
+                            description.place_file(&site, &path, &d, chosen.as_deref())
+                        }));
+                    }
+                }
                 Some((x, crs)) => {
                     self.run = Some(Job::spawn(tr("Terugzetten…", "Restoring…"), move |p| {
                         // Read in another CRS than the project's: read again.
@@ -306,7 +385,7 @@ impl FilesPage {
             ui.label(RichText::new(m).color(if *ok { Color32::from_rgb(152, 195, 121) } else { Color32::from_rgb(224, 108, 117) }));
         }
         ui.add_space(4.0);
-        ui.label(RichText::new(format!("{} GIS_FILE_IMPORT <path> [EPSG:code]", tr("Commando:", "Command:"))).small().monospace().weak());
+        ui.label(RichText::new(format!("{} GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=…]", tr("Commando:", "Command:"))).small().monospace().weak());
     }
 }
 

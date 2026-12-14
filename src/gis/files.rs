@@ -149,11 +149,13 @@ pub fn kind(path: &Path) -> Kind {
 
 /// `EPSG:xxxx` from a GeoJSON `crs` name, a URN or a URL.
 fn epsg_from_name(name: &str) -> Option<String> {
-    let digits: String = name.rsplit([':', '/', '#']).next()?.chars().filter(|c| c.is_ascii_digit()).collect();
-    if name.to_ascii_uppercase().contains("CRS84") {
+    let name = name.trim().to_ascii_uppercase();
+    let last = name.rsplit([':', '/', '#']).next()?;
+    if last == "CRS84" {
         return Some("EPSG:4326".into());
     }
-    (!digits.is_empty() && name.to_ascii_uppercase().contains("EPSG")).then(|| format!("EPSG:{digits}"))
+    (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) && name.split([':', '/', '#']).any(|s| s == "EPSG"))
+        .then(|| format!("EPSG:{last}"))
 }
 
 /// The EPSG code a WKT names: the root `AUTHORITY` / `ID` (the last one in
@@ -209,15 +211,24 @@ pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
 
 pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
     let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("GeoJSON: {e}"))?;
+    // RFC 7946 uses longitude, latitude. A legacy declaration that we
+    // cannot understand is different from a file without one.
+    let crs = match v.get("crs") {
+        None => Some("EPSG:4326".into()),
+        Some(c) => c["properties"]["name"].as_str().and_then(epsg_from_name),
+    };
     let v = if v["type"] == "Feature" { serde_json::json!({"type": "FeatureCollection", "features": [v]}) } else { v };
-    let crs = v["crs"]["properties"]["name"].as_str().and_then(epsg_from_name).or(Some("EPSG:4326".into()));
     let mut features = vector::parse_geojson(&v);
     if v["openinfra"]["formaat"] == crate::geoexport::FORMAT {
         for f in &mut features {
             without_restore_fields(&mut f.props, &Map::new());
         }
     }
-    Ok(FileData { format: "GeoJSON", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
+    let mut warnings = Vec::new();
+    if vector::more_results(&v, features.len()) {
+        warnings.push(tr("Dit bestand bevat een deel van de resultaten.", "This file contains part of the results.").to_owned());
+    }
+    Ok(FileData { format: "GeoJSON", features, crs, warnings, ..Default::default() })
 }
 
 /// The attributes of an element of an Open Infra drawing export without

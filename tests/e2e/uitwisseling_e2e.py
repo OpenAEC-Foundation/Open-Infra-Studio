@@ -32,10 +32,12 @@ uploaded anywhere.
 Usage
   python3 tests/e2e/uitwisseling_e2e.py [--ocs PATH] [--port 18813]
   python3 tests/e2e/uitwisseling_e2e.py --height-references [--ahn]
+  python3 tests/e2e/uitwisseling_e2e.py --survey-sources
 
-The second command is offline. With --ahn it also runs the sewer checks
-that fetch AHN from PDOK. Set OCS_BIN and OCS_BUNDLED_PLUGINS_DIR to the
-host and a directory with both plugins. No GUI or venv is needed.
+The last two commands are offline. With --ahn the height checks also run
+the sewer checks that fetch AHN from PDOK. Set OCS_BIN and
+OCS_BUNDLED_PLUGINS_DIR to the host and a directory with both plugins.
+No GUI or venv is needed.
 
 The report goes to target/e2e-uitwisseling/rapport.md.
 """
@@ -627,6 +629,108 @@ def height_references(root, ahn=False):
     print("A declared CSV, its corrected reference and its heights survived undo, redo and DWG reopen.")
 
 
+def survey_sources(root):
+    """Two field crews measured the same points with different units and column names."""
+    from infra_objects import drawing, fields
+
+    def observations(send):
+        points = {}
+        for e in send("query")["entities"]:
+            if e["type"] == "Point":
+                record = dict(item.split("=", 1) for item in fields(send, e["handle"], "OPENINFRA"))
+                points[record["puntnummer"]] = record
+        return points
+
+    for crew, unit, column, values in [
+        ("bank", "meter", "hoogte", [0, 0.3048, 0.6096, None]),
+        ("field", "foot", "Level", [0, 1, 2, -9999]),
+    ]:
+        profile = root / f"{crew} profile.json"
+        source = root / f"{crew} survey.geojson"
+        identifier = "nummer" if crew == "bank" else "Station"
+        definition = dict(version=1, id=crew, name=crew, attribution=f"Crew {crew}",
+                          identifier=identifier, code="type",
+                          height=dict(field=column, unit=unit, missing=[-9999], datum="Pier 7"))
+        profile.write_text(json.dumps(definition))
+        rows = []
+        for name, z, (x, y) in zip("ABCD", values, [(0, 0), (20, 0), (0, 10), (5, 2)]):
+            props = {identifier: name, column: z, "type": "SUR", "z": -555, "bron": "other", "code": "ZZ"}
+            rows.append(dict(type="Feature", properties=props,
+                             geometry=dict(type="Point", coordinates=[155000 + x, 463000 + y, 42])))
+        source.write_text(json.dumps(dict(type="FeatureCollection", features=rows)))
+        dwg = root / f"{crew}.dwg"
+        plain = f'GIS_FILE_IMPORT "{source}" EPSG:28992'
+        mapped = f'{plain} SURVEY="{profile}"'
+        with drawing(root) as (send, run):
+            run("GIS_SITE RD 155000 463000 100 100 Pier", "site")
+            run(plain, "plain")
+            assert [e["type"] for e in send("query")["entities"]] == ["Circle"] * 4
+            send("run", cmd="U")
+            if crew == "bank":
+                # Changing the last row must never leave the first three in the drawing.
+                last = rows[-1]
+                for damaged in [
+                    dict(last, properties={**last["properties"], identifier: "A"}),
+                    dict(last, properties={k: v for k, v in last["properties"].items() if k != column}),
+                    dict(last, properties={**last["properties"], column: "NaN"}),
+                    dict(last, geometry=dict(type="MultiPoint", coordinates=[[155005, 463002]])),
+                    dict(last, properties={**last["properties"], "remark": "x" * 256}),
+                ]:
+                    source.write_text(json.dumps(dict(type="FeatureCollection", features=rows[:-1] + [damaged])))
+                    run(mapped, "badrow", success=False)
+                    assert not send("query")["entities"]
+                profile.write_text(json.dumps(dict(definition, height=dict(definition["height"], unit="feet?"))))
+                run(mapped, "badunit", success=False)
+                profile.write_text(json.dumps(definition))
+                for extra in [dict(numberMatched=8), dict(links=[{"rel": "next", "href": "more"}])]:
+                    source.write_text(json.dumps(dict(type="FeatureCollection", features=rows, **extra)))
+                    run(mapped, "incomplete", success=False)
+                    assert not send("query")["entities"]
+                # Projected coordinates without a usable declaration need an explicit choice.
+                source.write_text(json.dumps(dict(type="FeatureCollection", features=rows,
+                                                  crs=dict(type="name", properties=dict(name="LOCAL:grid")))))
+                run(f'GIS_FILE_IMPORT "{source}" SURVEY="{profile}"', "unknown_crs", success=False)
+                assert not send("query")["entities"]
+            run(mapped, "survey")
+            assert len(observations(send)) == 4
+            send("run", cmd="U")
+            assert not send("query")["entities"]
+            send("run", cmd="REDO")
+            assert not send("save", path=str(dwg)).get("dropped_on_save")
+        with drawing(root, dwg) as (send, run):
+            points = observations(send)
+            assert set(points) == set("ABCD"), points
+            assert points["A"]["z"] == "0.000" and "z" not in points["D"]
+            for record in points.values():
+                assert record["bron"] == source.name and record["code"] == "SUR", record
+                assert record["oi.source.v1.id"] == crew
+                assert record["oi.source.v1.attribution"] == f"Crew {crew}"
+                assert record["oi.source.v1.field.z"] == "-555"
+                assert record["oi.height.v1.datum"] == "Pier 7"
+            csv = root / f"{crew}.csv"
+            run(f"CIV_POINTS_EXPORT PAD={csv} FORMAAT=PENZD", "csv")
+            heights = {r.split(",")[0]: r.split(",")[3] for r in csv.read_text().splitlines()}
+            assert heights == dict(A="0.000", B="0.305", C="0.610", D=""), heights
+            for ext in ["geojson", "gpkg"]:
+                run(f"GIS_EXPORT {root}/{crew}.{ext}", "exchange")
+            run("CIV_TIN BRON=PUNTEN", "surface")
+            xml = root / f"{crew}.xml"
+            run(f"CIV_LANDXML_EXPORT PAD={xml}", "xml")
+            doc = ET.parse(xml)
+            assert doc.find("{*}CoordinateSystem").get("verticalDatum") == "Pier 7"
+            assert len(doc.findall(".//{*}Faces/{*}F")) == 1
+        for ext in ["geojson", "gpkg"]:
+            with drawing(root) as (send, run):
+                run("GIS_SITE RD 155000 463000 100 100 Pier", "site")
+                run(f"GIS_FILE_IMPORT {root}/{crew}.{ext}", "restore")
+                recovered = observations(send)
+                assert set(recovered) == set(points)
+                for name, point in points.items():
+                    assert point.items() <= recovered[name].items(), recovered[name]
+                assert "z" not in recovered["D"]
+    print("Both survey descriptions preserved zero, unknown, attribution and terrain after DWG reopen.")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ocs", default=os.environ.get("OCS_BIN", ocs_e2e.default_ocs()))
@@ -634,13 +738,17 @@ def main():
     ap.add_argument("--no-install", action="store_true", help="use the plugins already in the isolated folder")
     ap.add_argument("--height-references", action="store_true", help="run the offline DWG height checks only")
     ap.add_argument("--ahn", action="store_true", help="with --height-references: also the sewer checks that fetch AHN from PDOK")
+    ap.add_argument("--survey-sources", action="store_true", help="run the offline survey description checks")
     args = ap.parse_args()
     if args.ahn and not args.height_references:
         ap.error("--ahn only applies to --height-references")
-    if args.height_references:
+    if args.height_references or args.survey_sources:
         os.environ["OCS_BIN"] = args.ocs
         with tempfile.TemporaryDirectory() as work:
-            height_references(Path(work), args.ahn)
+            if args.height_references:
+                height_references(Path(work), args.ahn)
+            if args.survey_sources:
+                survey_sources(Path(work))
         return
     OUT.mkdir(parents=True, exist_ok=True)
     xdg = OUT / "xdg"

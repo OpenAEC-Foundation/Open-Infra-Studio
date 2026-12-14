@@ -101,6 +101,33 @@ fn an_unnumbered_xy_observation_does_not_make_a_hole_in_the_terrain_after_reopen
 #[test]
 fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/landxml/survey-feet.xml");
+    check_survey(|options| { landxml::import(&path, options, &|_| {}).unwrap(); });
+
+    // The same square delivered as GeoJSON. These are synthetic observations
+    // in the two published field layouts, not survey data from either site.
+    // Both must give precisely the same plane, sections and IFC coordinates.
+    for (profile, number, field) in [
+        ("ri-ninigret-2018", "ID", "Elevation_m"),
+        ("bro-gmw-ground", "bro_id", "ground_level_position"),
+    ] {
+        let rows: Vec<_> = [
+            ("A", 0.0, 0.0, Some(0.0)), ("B", 3.048, 0.0, Some(0.3048)),
+            ("C", 0.0, 3.048, Some(0.6096)), ("D", 0.6096, 0.6096, None),
+        ].into_iter().map(|(id, x, y, z)| serde_json::json!({
+            "type": "Feature", "geometry": {"type": "Point", "coordinates": [x, y, 42.0]},
+            "properties": {(number): id, (field): z, "local_vertical_reference_point": "NAP", "z": -555}
+        })).collect();
+        let path = std::env::temp_dir().join(format!("oi-survey-{}-{profile}.geojson", std::process::id()));
+        std::fs::write(&path, serde_json::json!({"type": "FeatureCollection", "features": rows}).to_string()).unwrap();
+        check_survey(|_| {
+            let site = open_infra::gis::site::Site::default();
+            open_infra::bestand::import_described(&site, &path, Some("EPSG:28992"), Some(profile), &|_| {}).unwrap();
+        });
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+fn check_survey(import: impl FnOnce(&CivielOptions)) {
     let drawing = Arc::new(Drawing::default());
     let target = bridge::Target {
         sender: drawing.clone(),
@@ -111,7 +138,7 @@ fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer()
     };
     let options = CivielOptions::default();
     let ctx = bridge::with_command_context(target, None, None, || {
-        landxml::import(&path, &options, &|_| {}).unwrap();
+        import(&options);
         Ctx::new(&options).unwrap()
     });
 
