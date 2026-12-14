@@ -333,7 +333,7 @@ CIV_TERRAIN_ORDER TERREIN="Inmeting R0" BOVEN="Inmeting R1"
 CIV_TERRAIN_ORDER TERREIN="Inmeting R0" ONDER=86
 ```
 
-Without arguments `CIV_TERRAIN_ORDER` (Dutch `CIV_TERREINVOLGORDE`) lists the
+Without arguments `CIV_TERRAIN_ORDER` lists the
 current deliveries top first, the superseded ones, and for every two that
 overlap the largest height difference and where. A terrain is named by its
 name or the handle of any of its objects; an exact name goes first, and two
