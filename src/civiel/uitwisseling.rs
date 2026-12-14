@@ -340,8 +340,10 @@ pub fn gather_from(
     let mut surface_handles: Vec<Vec<Handle>> = Vec::new();
     let mut unnamed = 0;
     for (status, _, handles, first) in &groups {
-        let only: HashSet<Handle> = handles.iter().copied().collect();
-        let Some(tin) = Tin::from_document_with(doc, &only)? else { continue };
+        // Here we only transfer geometry. Include a group's reference
+        // once we know it is part of the export, including corridor picks.
+        let faces = handles.iter().filter_map(|h| doc.get_entity(*h)).flat_map(super::terrein::triangles_of).collect::<Vec<_>>();
+        let Some(tin) = Tin::from_faces(&faces) else { continue };
         let corridor = data_value(first, "corridor");
         let name = data_value(first, "terrein").or_else(|| corridor.clone()).unwrap_or_else(|| {
             unnamed += 1;

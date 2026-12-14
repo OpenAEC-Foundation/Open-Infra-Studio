@@ -99,7 +99,11 @@ display coordinate.
 
 **Height references.** A LandXML reference travels with the observation
 and each terrain mesh in `OPENINFRA` XDATA as `oi.height.v1.datum` and
-`oi.height.v1.system`. Both fields are optional. A new point's drawing
+`oi.height.v1.system`. Both fields are optional. When only some inputs have
+a declaration, the derived surface stores the known constraint separately
+in `oi.height.v1.input.datum` and `oi.height.v1.input.system`. This prevents
+subsequent calculations with a conflicting datum while leaving the surface's
+own reference undeclared. A new point's drawing
 cross carries `oi.survey.v1.marker=cross` so window selection excludes
 the arms of the symbol when building a terrain. Existing unmarked lines
 keep their ordinary CAD meaning. These additions do not rewrite old

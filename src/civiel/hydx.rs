@@ -109,7 +109,7 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>, date: &str, 
                 field(&p.naam),
                 n(q[0], 2),
                 n(q[1], 2),
-                p.maaiveld.map(|v| n(v, 2)).unwrap_or_default(),
+                p.direct_ground().map(|v| n(v, 2)).unwrap_or_default(),
                 if rect { "RHK" } else { "RND" },
                 bottom.map(|v| n(v, 2)).unwrap_or_default(),
                 p.maat[0],
@@ -195,7 +195,7 @@ mod tests {
         let mut l = Leiding::new(0, 1, 250.0, Materiaal::Pvc, Stelsel::Dwa);
         l.bob_van = -0.40;
         l.bob_naar = -0.52;
-        Net { naam: "Riool 1".into(), putten: vec![a, b], leidingen: vec![l] }
+        Net { naam: "Riool 1".into(), putten: vec![a, b], leidingen: vec![l], ..Net::default() }
     }
 
     #[test]

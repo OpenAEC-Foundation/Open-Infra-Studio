@@ -31,6 +31,10 @@ uploaded anywhere.
 
 Usage
   python3 tests/e2e/uitwisseling_e2e.py [--ocs PATH] [--port 18813]
+  python3 tests/e2e/uitwisseling_e2e.py --height-references
+
+The second command is offline. Set OCS_BIN and OCS_BUNDLED_PLUGINS_DIR
+to the host and a directory with both plugins. No GUI or venv is needed.
 
 The report goes to target/e2e-uitwisseling/rapport.md.
 """
@@ -42,7 +46,9 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -70,12 +76,136 @@ def check(**files):
         raise RuntimeError(f"uitwisseling_check.py: {r.stderr[-800:]}")
 
 
+def height_references(root):
+    """Two deliveries of the same 100 m² triangle at different heights."""
+    from infra_objects import drawing, fields
+
+    def surface(name, height, datum, east=None):
+        crs = f'<CoordinateSystem verticalDatum="{datum}"/>' if datum else ""
+        path = root / (name + ".xml")
+        path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+          <Units><Metric linearUnit="meter"/></Units>{crs}
+          <Surfaces><Surface name="Ground" state="existing"><Definition surfType="TIN">
+          <Pnts><P id="1">0 0 {height}</P><P id="2">0 20 {height if east is None else east}</P><P id="3">10 0 {height}</P></Pnts>
+          <Faces><F>1 2 3</F></Faces></Definition></Surface></Surfaces></LandXML>""", encoding="utf-8")
+        return path
+
+    def result(key):
+        file = root / "OpenCADStudio" / "open-infra" / "api" / (key + ".json")
+        return json.loads(file.read_text(encoding="utf-8"))
+
+    pier = surface("pier", 10, "Pier")
+    for datum in ("", "Yard"):
+        dwg = root / ((datum or "undeclared") + ".dwg")
+        with drawing(root) as (send, run):
+            run("GIS_SITE RD 155000 463000 100 100 Pier", "site")
+            run(f"CIV_LANDXML {pier}", "first")
+            run(f"CIV_LANDXML {surface('revision', 11, datum)}", "second")
+            assert not send("save", path=str(dwg)).get("dropped_on_save")
+        with drawing(root, dwg) as (send, run):
+            meshes = [e["handle"] for e in send("query")["entities"] if e["type"] == "Mesh"]
+            assert len(meshes) == 2, meshes
+            for key, command in (("grid", "CIV_VOLUME"), ("exact", "CIV_VOLUME_TIN KAART=nee")):
+                send("select", handles=[meshes[1]])
+                before = send("query")["entities"]
+                run(command, key, success=not datum)
+                reply = result(key)
+                if datum:
+                    assert "Pier" in reply["message"] and "Yard" in reply["message"], reply
+                    assert send("query")["entities"] == before
+                else:
+                    # The selected B mesh is the design. Its own triangles
+                    # cannot also contribute to the existing ground.
+                    data = reply["data"]
+                    assert math.isclose(data["ophogen_m3"], 100) and data["afgraven_m3"] == 0, reply
+                    assert data["hoogtereferentie_melding"] in reply["message"], reply
+            send("select", handles=[meshes[0]])
+            run("CIV_ELEVATION_ANALYSIS", "one")
+            send("select", handles=[])
+            run("CIV_ELEVATION_ANALYSIS", "both", success=not datum)
+            if datum:
+                assert "Pier" in result("both")["message"] and "Yard" in result("both")["message"]
+            for key, handles in (("first_only", meshes[:1]), ("all_surfaces", meshes)):
+                send("select", handles=handles)
+                out = root / (key + ".xml")
+                run(f"CIV_LANDXML_EXPORT PAD={out}", key)
+                crs = ET.parse(out).find("{*}CoordinateSystem")
+                assert crs is not None and crs.get("verticalDatum") == ("Pier" if len(handles) == 1 else None)
+                assert bool(result(key)["data"].get("waarschuwing")) == (len(handles) > 1)
+    # A hand-drawn breakline contributes geometry, not a declaration.
+    # The result must still remember the survey when compared with Yard.
+    survey = root / "observations.xml"
+    fixture = REPO / "tests" / "fixtures" / "landxml" / "survey-feet.xml"
+    survey.write_text(fixture.read_text().replace("<CgPoints>", '<CoordinateSystem verticalDatum="Pier"/><CgPoints>'))
+    with drawing(root) as (send, run):
+        run(f"CIV_LANDXML {survey}", "observations")
+        send("run", cmd="LINE 0,8,2 3,8,2 ")
+        send("select", handles=[e["handle"] for e in send("query")["entities"]])
+        run("CIV_TIN BRON=SELECTIE", "with_line")
+        reply = result("with_line")
+        assert reply["data"]["hoogtereferentie_melding"] in reply["message"], reply
+        assert not send("save", path=str(root / "breakline.dwg")).get("dropped_on_save")
+    with drawing(root, root / "breakline.dwg") as (send, run):
+        send("select", handles=[e["handle"] for e in send("query")["entities"] if e["type"] == "Mesh"])
+        out = root / "partial.xml"
+        run(f"CIV_LANDXML_EXPORT PAD={out}", "partial")
+        assert ET.parse(out).find(".//{*}Surface") is not None
+        assert "verticalDatum" not in out.read_text() and result("partial")["data"]["waarschuwing"]
+        run(f"CIV_LANDXML {surface('other', 11, 'Yard')}", "other")
+        send("select", handles=[])
+        run("CIV_ELEVATION_ANALYSIS", "conflict", success=False)
+        assert all(name in result("conflict")["message"] for name in ("Yard", "Pier"))
+    print("Both volume methods, terrain selection and breakline warnings survived DWG reopen.")
+
+    # Ground at (x,2) rises by 0.1 m per metre and ends at x=16.
+    # Moving P102 from x=8 to x=50 replaces the old level of 10.80 m
+    # with an estimate of 11.60 m from the last sample, 34 m away.
+    with drawing(root) as (send, run):
+        run("GIS_SITE RD 155000 463000 100 100 Pier", "sewer_site")
+        run(f"CIV_LANDXML {surface('slope', 10, 'Pier', 12)}", "sewer_ground")
+        run("CIV_SEWER PUNTEN=1,2;8,2 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=gap", "gap")
+        assert math.isclose(result("gap")["data"]["putten"][1]["maaiveld"], 10.8)
+        handle = next(e["handle"] for e in send("query")["entities"] if "put=P102" in fields(send, e["handle"], "OPENINFRA"))
+        send("select", handles=[handle])
+        send("run", cmd="MOVE 0,0 42,0 ")
+        run("CIV_SEWER_UPDATE RIOOL=gap", "moved")
+        assert not send("save", path=str(root / "sewer.dwg")).get("dropped_on_save")
+    with drawing(root, root / "sewer.dwg") as (send, run):
+        run(f"CIV_SEWER_EXPORT RIOOL=gap FORMAAT=CSV PAD={root / 'gap.csv'}", "csv")
+        for suffix in ("putten", "leidingen"):
+            table = (root / f"gap_{suffix}.csv").read_text()
+            assert "NAP" not in table and "Pier" in table, table
+        records = [fields(send, e["handle"], "OPENINFRA") for e in send("query")["entities"]]
+        manholes = [r for r in records if "rol=put" in r and "riool=gap" in r]
+        assert len(manholes) == 2 and all("oi.height.v1.datum=Pier" in r for r in manholes)
+        assert any("maaiveld=11.600" in r and "maaiveld_schatting_m=34.000" in r for r in manholes), manholes
+        rows = (root / "gap_putten.csv").read_text().splitlines()
+        assert sum(row.endswith(";Pier;34,000") and "11,600" in row.split(";") for row in rows) == 1, rows
+        for fmt in ("GWSW", "HYDX"):
+            out = root / ("gap.ttl" if fmt == "GWSW" else "gap_hydx")
+            run(f"CIV_SEWER_EXPORT RIOOL=gap FORMAAT={fmt} PAD={out}", fmt.lower(), success=False)
+            assert not out.exists() and all(name in result(fmt.lower())["message"] for name in ("Pier", "NAP"))
+        run("CIV_SEWER_UPDATE RIOOL=gap", "again")
+        for key in ("moved", "again"):
+            reply = result(key)
+            put = next(p for p in reply["data"]["putten"] if p["naam"] == "P102")
+            assert math.isclose(put["maaiveld"], 11.6) and math.isclose(put["maaiveld_schatting_m"], 34), reply
+            assert any("P102" in msg for msg in reply["data"]["waarschuwingen"]), reply
+    print("Estimated ground and the local reference are visible after DWG reopen and CSV export.")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ocs", default=os.environ.get("OCS_BIN", ocs_e2e.default_ocs()))
     ap.add_argument("--port", type=int, default=18813)
     ap.add_argument("--no-install", action="store_true", help="use the plugins already in the isolated folder")
+    ap.add_argument("--height-references", action="store_true", help="run the offline DWG height checks only")
     args = ap.parse_args()
+    if args.height_references:
+        os.environ["OCS_BIN"] = args.ocs
+        with tempfile.TemporaryDirectory() as work:
+            height_references(Path(work))
+        return
     OUT.mkdir(parents=True, exist_ok=True)
     xdg = OUT / "xdg"
     if not args.no_install:
@@ -154,6 +284,12 @@ def main():
         state["ground"] = (d["hoogte_min"], d["hoogte_max"])
         return d["driehoeken"] > 500 and d["laag"].startswith("B-"), f"{d['driehoeken']} triangles on {d['laag']}, {d['hoogte_min']:.2f}–{d['hoogte_max']:.2f} m"
 
+    def ahn_datum():
+        path = OUT / "ahn.ifc"
+        run_id(f"CIV_IFC BESTAND={path}", "ux-ahn-ifc", 900)
+        mc = check(ifc=path)["ifc"]["map_conversion"]
+        return mc.get("vertical") in ("NAP", "EPSG:5709"), f"AHN terrain only: {mc}"
+
     def points():
         r = run_id("CIV_POINT 104850,425300 104920,425340 NR=501 CODE=PUT", "ux-pt")
         return r["data"].get("punten") == 2, r["message"][:160]
@@ -223,7 +359,9 @@ def main():
             and abs(mc.get("eastings", 0) - SITE[0]) < 1e-6
             and abs(mc.get("northings", 0) - SITE[1]) < 1e-6
             and mc.get("crs") == "EPSG:28992"
-            and mc.get("vertical") in ("NAP", "EPSG:5709")
+            # The design has no declaration. AHN's NAP cannot label it.
+            and mc.get("vertical") is None
+            and r["data"].get("waarschuwing")
             and abs(al.get("horizontal_length", 0) - state["axis_len"]) < 1e-3
             and abs(al.get("vertical_length", 0) - state["axis_len"]) < 1e-3
             and al.get("start_station") == 0.0
@@ -301,6 +439,7 @@ def main():
     try:
         step("site", site)
         if step("tin", tin):
+            step("AHN height reference", ahn_datum)
             step("points", points)
         if step("axis", axis) and step("profiles", profiles) and step("corridor", corridor):
             ocs.call("/run", {"cmd": "ZOOM EXTENTS", "document_id": ocs.doc()})

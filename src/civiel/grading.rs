@@ -1853,16 +1853,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["tin"], &[])?;
-    let ground = Tin::of_status(&doc, 'B')?.ok_or("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN (CIV_TIN)")?;
-    let selected = || -> Result<Option<Tin>, String> {
-        let sel: std::collections::HashSet<Handle> = bridge::selection().unwrap_or_default().into_iter().collect();
-        let faces: std::collections::HashSet<Handle> = doc
-            .model_space_entities()
-            .filter(|e| matches!(e, EntityType::Face3D(_) | EntityType::Mesh(_)) && sel.contains(&e.common().handle) && !e.common().layer.starts_with("B-"))
-            .map(|e| e.common().handle)
-            .collect();
-        if faces.is_empty() { Ok(None) } else { Tin::from_document_with(&doc, &faces) }
-    };
+    let (ground, selected) = terrein::volume_surfaces(&doc, req.design == DesignPick::Auto)?;
     let level = || (terrein::level_tin(ground.extent(), opt.level * f), tf!("peil {}", "level {}", level_text(opt.level)));
     let (design, what) = match req.design {
         DesignPick::Level => level(),
@@ -1870,7 +1861,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
             let (tris, _, names) = read_bouwrijp()?;
             (tin_of(&tris), tf!("bouwrijp ontwerp ({})", "site grading design ({})", names.join(", ")))
         }
-        DesignPick::Auto => match selected()? {
+        DesignPick::Auto => match selected {
             Some(t) => (Some(t), tr("ontwerp (selectie)", "design (selection)").to_string()),
             None => match Tin::of_status(&doc, 'N')? {
                 Some(t) => (Some(t), tr("ontwerpoppervlak (N)", "design surface (N)").to_string()),

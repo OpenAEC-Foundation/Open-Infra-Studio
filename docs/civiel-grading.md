@@ -97,6 +97,13 @@ So a fill slope only raises what it runs over and a cut slope only lowers it: th
 
 ## Exact earthwork between two TINs (`CIV_VOLUME BASIS=TIN`, `CIV_VOLUME_TIN`)
 
+The grid and exact methods use the same selection. If two deliveries are
+both on existing-ground layers, select the one you want to use as the design.
+The other supplies the ground. When you select both existing and proposed
+faces, the selected existing faces supply the ground. Two different declared
+height references stop the comparison. A partly declared comparison carries
+a warning. See [height references](civiel-uitwisseling.md#height-references).
+
 Inside one triangle of each TIN both surfaces are planes, so the height difference is linear over every convex piece where two triangles overlap. The command overlays the design and the existing ground (status B), splits each piece where the design crosses the ground, and integrates exactly (area × difference at the centroid): the prismoidal volume, whatever the two triangulations look like. Only the part where both surfaces exist counts.
 
 | Argument | Meaning |

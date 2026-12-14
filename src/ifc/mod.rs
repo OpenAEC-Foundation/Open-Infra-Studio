@@ -446,6 +446,7 @@ fn sewer_props(d: &Data) -> Data {
         ("ToManhole", &["naar", "eindpunt"]),
         ("ManholeNumber", &["put"]),
         ("GroundLevel", &["maaiveld", "maaiveldhoogte"]),
+        ("GroundEstimateDistanceMetres", &["maaiveld_schatting_m"]),
         ("BottomLevel", &["bob_laagst"]),
         ("Depth", &["diepte"]),
         ("ManholeSize", &["afmeting", "breedte_put"]),
@@ -1197,10 +1198,10 @@ impl<'a, W: Write> Exporter<'a, W> {
             let gi = match by_key.get(&key) {
                 Some(i) => *i,
                 None => {
-                    let name = match cl.role {
-                        Role::Terrain if get(&data, "terrein").is_some() => get(&data, "terrein").unwrap().to_string(),
-                        Role::Building => format!("{} {}", crate::lang::tr("Pand", "Building"), id.clone().unwrap_or_default()).trim().to_string(),
-                        Role::Stratum => get(&data, "grondsoort").or_else(|| get(&data, "grondsoort_nen")).map(str::to_string).unwrap_or_else(|| cl.object_type.clone().unwrap_or_default()),
+                    let name = match (cl.role, get(&data, "terrein")) {
+                        (Role::Terrain, Some(name)) => name.to_string(),
+                        (Role::Building, _) => format!("{} {}", crate::lang::tr("Pand", "Building"), id.clone().unwrap_or_default()).trim().to_string(),
+                        (Role::Stratum, _) => get(&data, "grondsoort").or_else(|| get(&data, "grondsoort_nen")).map(str::to_string).unwrap_or_else(|| cl.object_type.clone().unwrap_or_default()),
                         _ => get(&data, "naam")
                             .or_else(|| get(&data, "name"))
                             // A designed sewer (CIV_SEWER): manhole number, pipe "from-to".

@@ -62,7 +62,7 @@ impl HeightReference {
         }
     }
 
-    fn label(&self) -> String {
+    pub(super) fn label(&self) -> String {
         match (self.datum.is_empty(), self.system.is_empty()) {
             (false, true) => self.datum.clone(),
             (true, false) => self.system.clone(),
@@ -99,7 +99,7 @@ impl HeightReference {
 
 /// No contributions (a planar alignment) is distinct from a height with
 /// no declaration. Multiple mesh tiles of a surface usually add just once.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeightReferences(BTreeSet<HeightReference>);
 
 impl From<HeightReference> for HeightReferences {
@@ -127,8 +127,7 @@ impl HeightReferences {
         let mut result = first.clone();
         for r in known {
             if !result.agrees(r) {
-                let names = self.0.iter().filter(|v| v.known()).take(4).map(HeightReference::label).collect::<Vec<_>>().join(", ");
-                return Err(format!("{} ({names})", tr("verschillende hoogtereferenties", "different height references")));
+                return Err(format!("{} ({}, {})", tr("verschillende hoogtereferenties", "different height references"), result.label(), r.label()));
             }
             if result.system.is_empty() {
                 result.system.clone_from(&r.system);

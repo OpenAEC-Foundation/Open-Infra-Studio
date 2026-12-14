@@ -188,10 +188,7 @@ impl Tin {
 
     /// The faces on the OG-TRIANGULATIE layers of one drawing status.
     pub fn of_status(doc: &CadDocument, status: char) -> Result<Option<Tin>, String> {
-        let prefix = format!("{status}-");
-        Self::read(doc.model_space_entities().filter(|e| {
-            e.common().layer.starts_with(&prefix) && e.common().layer.contains("-OG-TRIANGULATIE-")
-        }))
+        Self::read(doc.model_space_entities().filter(|e| terrain_status(e) == Some(status)))
     }
 
     /// Height (drawing units) at a point, linear in its triangle.
@@ -338,7 +335,7 @@ fn mesh_triangles(m: &ocs_plugin_api::host::codec::entities::Mesh) -> Vec<[P3; 3
 }
 
 /// The triangles of a terrain entity: 3D faces and meshes.
-fn triangles_of(e: &EntityType) -> Vec<[P3; 3]> {
+pub(super) fn triangles_of(e: &EntityType) -> Vec<[P3; 3]> {
     match e {
         EntityType::Face3D(f) => face_triangles(f),
         EntityType::Mesh(m) => mesh_triangles(m),
@@ -501,11 +498,11 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
     if source == TinSource::Ahn {
         sel.clear();
     }
-    let (points, source, group, vertical) = if sel.is_empty() {
+    let (points, source, provider, vertical) = if sel.is_empty() {
         let bron = super::hoogtebron(&ctx)?;
         progress(format!("{} ophalen…", bron.label()));
         let pts = bron.grid_points(&ctx, opt.ahn_spacing.max(0.5), progress)?;
-        (pts, format!("{} om de {} m", bron.label(), opt.ahn_spacing), Some(bron.src.short()), bron.reference())
+        (pts, format!("{} om de {} m", bron.label(), opt.ahn_spacing), Some((bron.src.short(), bron.attribution())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
         let points = points_from_in(&doc, &sel, ctx.f, &mut references);
@@ -535,19 +532,16 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
     // undo step with the drawing's index and the group.
     let status = faces.name.chars().next().unwrap_or('B').to_string();
     let handles = crate::bridge::with_import_undo(&name, || {
-        let handles = match group {
-            Some(group) => out.write_from(&name, group)?,
+        let handles = match provider {
+            Some((group, _)) => out.write_from(&name, group)?,
             None => out.write_handles(&name)?,
         };
         crate::bridge::index_add("tin", &status, &handles[..meshes.min(handles.len())], false);
         Ok(handles)
     })?;
     let written = handles.len();
-    if sel.is_empty() {
-        if let Some(site) = &ctx.site {
-            let source = crate::gis::terrain::Source::for_site(site, crate::gis::ahn::Model::Dtm);
-            crate::bridge::note_source(source.attribution());
-        }
+    if let Some((_, attribution)) = provider {
+        crate::bridge::note_source(attribution);
     }
     Ok(format!(
         "{name}: {} punten, {} driehoeken, {} tot {} m ({source}) — {written} elementen op {}.",
@@ -567,6 +561,12 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
 pub enum Surface {
     Auto,
     Status(char),
+}
+
+fn terrain_status(e: &EntityType) -> Option<char> {
+    let layer = &e.common().layer;
+    let (prefix, _) = layer.split_once('-')?;
+    if prefix.len() == 1 && layer.contains("-OG-TRIANGULATIE-") { prefix.chars().next() } else { None }
 }
 
 fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
@@ -646,18 +646,28 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     Ok(format!("{count} hoogtelijnen van het terrein ({} driehoeken), {} tot {} m om de {} m — {written} elementen.", tin.triangles.len(), nap(lo, 2), nap(hi, 2), interval))
 }
 
-/// The selected 3D faces (the design surface, when any) and the TIN on the
-/// triangulation layers without them (the existing ground).
-fn surfaces(doc: &CadDocument) -> Result<(Option<Tin>, Option<Tin>), String> {
-    let picked = selected_faces(doc);
-    if picked.is_empty() {
-        return Ok((None, Tin::from_document(doc)?));
-    }
-    let design = Tin::from_document_with(doc, &picked)?;
-    let ground = Tin::read(doc.model_space_entities().filter(|e| {
-        e.common().layer.starts_with("B-") && e.common().layer.contains("-OG-TRIANGULATIE-") && !picked.contains(&e.common().handle)
-    }))?;
-    Ok((design, ground))
+/// Both volume methods compare the same surfaces. Two imported deliveries
+/// can both be on B. In that case the selected one is the design. When a
+/// selection spans ground and design, keep the selected B faces as ground.
+pub(super) fn volume_surfaces(doc: &CadDocument, use_selection: bool) -> Result<(Tin, Option<Tin>), String> {
+    let picked = if use_selection { selected_faces(doc) } else { HashSet::new() };
+    let (base, design): (Vec<_>, Vec<_>) = doc.model_space_entities()
+        .filter(|e| picked.contains(&e.common().handle))
+        .partition(|e| terrain_status(e) == Some('B'));
+    let (ground, selected) = if design.is_empty() {
+        let ground = Tin::read(doc.model_space_entities().filter(|e| terrain_status(e) == Some('B') && !picked.contains(&e.common().handle)))?;
+        (ground, base)
+    } else {
+        let ground = if base.is_empty() { Tin::from_document(doc)? } else { Tin::read(base.into_iter())? };
+        (ground, design)
+    };
+    let ground = ground.ok_or("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN")?;
+    let design = if selected.is_empty() {
+        None
+    } else {
+        Some(Tin::read(selected.into_iter())?.ok_or(crate::lang::tr("geen bruikbare driehoeken in de selectie", "no usable triangles in the selection"))?)
+    };
+    Ok((ground, design))
 }
 
 /// Colours from low (blue) to high (red), as ACI colour indices.
@@ -809,12 +819,8 @@ pub fn volume(opt: &super::CivielOptions, design: Design, progress: &dyn Fn(Stri
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
-    let (selected, ground) = match design {
-        Design::Auto => surfaces(&doc)?,
-        Design::Level => (None, Tin::from_document(&doc)?),
-    };
+    let (ground, selected) = volume_surfaces(&doc, design == Design::Auto)?;
     let f = ctx.f;
-    let ground = ground.ok_or("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN")?;
     let level = opt.level * f;
     let (picked, title) = match (design, selected) {
         (_, Some(t)) => (Some(t), "ontwerp (selectie) t.o.v. terrein"),

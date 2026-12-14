@@ -59,23 +59,26 @@ A survey in the Netherlands can use a local construction datum. Choosing RD
 for the project only tells the exporter how to label the horizontal coordinates.
 LandXML import keeps the declared height reference on observations and terrain
 meshes in the DWG. A terrain built from the observations inherits their common
-reference. A terrain sampled from the AHN height raster carries NAP.
+reference. Terrains built from the AHN raster or AHN point cloud carry NAP.
 
 When creating a terrain from points, a measured zero counts and a point with
-no elevation contributes nothing. If the measured points have different
-references, or only some declare a reference, the command names the conflict
-and stops. Select points from one reference or reconcile their heights first.
-Points that all lack a declaration still work together with an unknown reference.
-The software converts linear units to metres. It does not transform heights
-between datums.
+no elevation contributes nothing. Two different declared references stop a
+calculation before drawing the result. Select points or a surface from one
+reference or reconcile their heights first. If you add an ordinary 3D
+breakline to a referenced survey, the command warns that only part of the
+input has a reference. It keeps the known constraint on the resulting terrain
+for future calculations. Older drawings without declarations still work.
+The software converts linear units to metres. Heights keep their original datum.
 
 The export uses only the selected data. LandXML can preserve a vertical
-reference even when there is no project location. Profiles and corridor lines
-without a declaration count as unknown. In a georeferenced IFC, the exported
-survey points and terrain determine `IfcProjectedCRS.VerticalDatum`.
-A system name alone does not establish a datum. Where the contributing heights
-conflict, the exporter reports why it left out the shared reference. It keeps
-the coordinates. Selecting just one delivery can resolve the conflict.
+reference even when there is no project location. A horizontal alignment
+alone contributes no height. Its design profile and corridor geometry count
+as undeclared unless they have their own reference. The same rule applies
+to `IfcProjectedCRS.VerticalDatum` in georeferenced IFC. A system name alone
+does not establish a datum. If declarations conflict or cover only part of
+the export, the exporter keeps the coordinates, omits the shared reference
+and reports why. If a ground profile would combine conflicting terrains,
+LandXML keeps the alignment and reports the omitted profile.
 
 ## Corridors in the IFC 4.3 export
 
