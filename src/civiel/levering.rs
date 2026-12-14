@@ -539,7 +539,7 @@ impl Replacement {
     /// Mark the delivery of `new` (any of its handles) as the revision:
     /// inside the caller's undo step.
     pub(crate) fn apply(&self, label: &str, new: &[Handle]) -> Result<String, String> {
-        let doc = super::document(&["tin"], new)?;
+        let doc = super::document_without_selection(&["tin"], new)?;
         let deliveries = Deliveries::read(&doc)?;
         let successor = new
             .iter()
@@ -662,7 +662,7 @@ pub(crate) fn after_import(replaced: Option<String>, new: &[Handle]) -> String {
 /// After an import: the current deliveries of the same status that the
 /// new terrain overlaps, and how to mark it as their revision.
 pub(crate) fn overlap_note(new: &[Handle]) -> Option<String> {
-    let doc = super::document(&["tin"], new).ok()?;
+    let doc = super::document_without_selection(&["tin"], new).ok()?;
     let deliveries = Deliveries::read(&doc).ok()?;
     let mine: Vec<&Delivery> = deliveries.all.iter().filter(|d| d.faces.iter().any(|h| new.contains(h)) && d.status == 'B').collect();
     let mut lines = Vec::new();

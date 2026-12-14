@@ -192,11 +192,23 @@ impl Ctx {
 /// "as", "lengteprofiel", "ontwerpprofiel", "corridor", "punten"), the
 /// selection and `extra`, fetched by handle — drawings of any size.
 pub fn document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+    read_document(needs, extra, true)
+}
+
+/// [`document`] without the selection: for a step that follows its own
+/// writes, such as an import checking what its new terrain overlaps.
+pub(crate) fn document_without_selection(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+    read_document(needs, extra, false)
+}
+
+fn read_document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], selection: bool) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
     if let Some(doc) = bridge::view() {
         return Ok(doc);
     }
     let mut small: Vec<ocs_plugin_api::host::codec::Handle> = extra.to_vec();
-    small.extend(bridge::selection().unwrap_or_default());
+    if selection {
+        small.extend(bridge::selection().unwrap_or_default());
+    }
     let mut meshes = Vec::new();
     for (kind, _, hs) in bridge::index_read() {
         if needs.contains(&kind.as_str()) {

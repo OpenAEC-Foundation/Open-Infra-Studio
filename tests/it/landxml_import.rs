@@ -349,8 +349,11 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
     let mixed = ifc(None);
     assert!(mixed.contains("'EPSG:28992'") && !mixed.contains("EPSG:5709") && !mixed.contains("Yard") && !mixed.contains("Pier"), "{mixed}");
     // Neither a merged ground nor a fallback to a remote height service
-    // can represent these two surfaces for a profile.
-    let Err(conflict) = open_infra::civiel::Maaiveld::find(&ctx, &doc) else { panic!("used incompatible terrain heights") };
+    // can represent these two surfaces for a profile: a tool that samples
+    // where both lie refuses before it draws, naming both references.
+    let mut ground = open_infra::civiel::Maaiveld::find(&ctx, &doc).unwrap();
+    ground.height([500.0, 500.0], ctx.f);
+    let Err(conflict) = ground.confirm() else { panic!("used incompatible terrain heights") };
     assert!(conflict.contains("Yard & quay") && conflict.contains("Pier"), "{conflict}");
     ctx.site = None;
     assert!(export(&ctx, &first).contains(r#"verticalDatum="Yard &amp; quay""#));
