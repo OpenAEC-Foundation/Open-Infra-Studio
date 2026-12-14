@@ -523,6 +523,11 @@ pub static COMMANDS: &[Cmd] = &[
     },
     // Civiel: model.
     Cmd { name: "CIV_INFO", doc: "The civil model of the drawing: alignments, profiles, corridors and terrains with their handles.", args: &[] },
+    Cmd {
+        name: "CIV_HEIGHT_REFERENCE",
+        doc: "Declare the vertical datum on selected survey points or complete terrains with their boundaries. No elevation conversion. Confirm a correction with the previous name.",
+        args: &[req(k("datum", "DATUM", Ty::Text, "Verified vertical datum")), k("previous", "VAN", Ty::Text, "Expected current name when correcting a declaration"), k("unlock", "ONTGRENDEL", Ty::Bool, "Temporarily unlock affected layers for this edit (default false)")],
+    },
     Cmd { name: "CIV_IFC", doc: "Export the drawing as IFC 4.3 (IFC4X3_ADD2), beside it as <drawing>_IFC4X3.ifc or to path: every object becomes its IFC class from its NLCS layer and object data, axes become IfcAlignments, georeferenced from the project location. Answers with the counts per IFC class.", args: &[EXPORT_FILE, f("selection", "SELECTIE", "Only the selection"), k("texts", "TEKST", Ty::Bool, "Include texts (default true)")] },
     // Survey.
     Cmd {

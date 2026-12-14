@@ -1,14 +1,19 @@
 //! A height reference is evidence from the source. Neither the horizontal
 //! CRS, the drawing's location nor the interface language establishes one.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
-use ocs_plugin_api::host::codec::EntityType;
+use ocs_plugin_api::host::codec::{EntityType, Handle};
+use ocs_plugin_api::host::XDataValue;
 
+use crate::{bridge, object_data};
 use crate::lang::tr;
 
 const DATUM: &str = "oi.height.v1.datum";
 const SYSTEM: &str = "oi.height.v1.system";
+// Keep the first known declaration when correcting its label in a DWG.
+const PRIOR_DATUM: &str = "oi.height.v1.prior.datum";
+const PRIOR_SYSTEM: &str = "oi.height.v1.prior.system";
 // A breakline without metadata can be used alongside a declared survey.
 // Keep that survey's constraint on later calculations without attributing
 // a datum to the whole resulting surface.
@@ -53,6 +58,29 @@ impl HeightReference {
 
     pub fn known(&self) -> bool {
         !self.datum.is_empty() || !self.system.is_empty()
+    }
+
+    fn name(&self) -> &str {
+        if self.datum.is_empty() { &self.system } else { &self.datum }
+    }
+
+    fn correct(&self, e: &mut EntityType) -> bool {
+        let current = Self::from_object(e);
+        if !current.partial && current.datum == self.datum {
+            return false;
+        }
+        let mut pairs = Vec::new();
+        if !Self::read(e, PRIOR_DATUM, PRIOR_SYSTEM).known() {
+            current.write_as(&mut pairs, PRIOR_DATUM, PRIOR_SYSTEM);
+        }
+        self.write(&mut pairs);
+        let data = &mut e.common_mut().extended_data;
+        let mut record = data.get_record(bridge::XDATA_APP).cloned().unwrap_or_else(|| super::record(&[]));
+        record.values.retain(|v| !matches!(v, XDataValue::String(s)
+            if matches!(s.split_once('='), Some((DATUM | SYSTEM | INPUT_DATUM | INPUT_SYSTEM, _)))));
+        record.values.extend(super::record(&pairs).values);
+        data.upsert_record(record);
+        true
     }
 
     fn read(e: &EntityType, datum: &str, system: &str) -> Self {
@@ -132,6 +160,110 @@ impl HeightReference {
         } else {
             !self.system.is_empty() && name(&self.system) == name(&other.system)
         }
+    }
+}
+
+/// Correct only surveyed points and the parts of complete TINs. A window
+/// selection usually includes labels, marker lines and other design work.
+pub struct HeightSelection {
+    objects: Vec<EntityType>,
+    points: usize,
+    terrains: usize,
+    current: HeightReference,
+}
+
+impl HeightSelection {
+    pub fn read(handles: &[Handle]) -> Result<Self, String> {
+        let mut references = HeightReferences::default();
+        let mut objects = Vec::new();
+        let mut points = 0;
+        let mut terrains = HashSet::new();
+        // A TIN can span multiple meshes and boundary loops. They have
+        // the same record as the faces used for exchange.
+        let terrain_key = |e: &EntityType| {
+            (matches!(e, EntityType::Mesh(_) | EntityType::Polyline3D(_))
+                && object_data::value(e, "terrein").is_some() && object_data::value(e, "driehoeken").is_some())
+                .then(|| super::uitwisseling::record_key(e))
+        };
+        for entity in bridge::entities(handles)? {
+            let e = entity.ok_or_else(|| tr("de selectie is gewijzigd", "the selection has changed"))?;
+            if object_data::DrawingPoint::is_survey(&e) {
+                points += 1;
+            } else if let Some(key) = terrain_key(&e) {
+                terrains.insert(key);
+            } else {
+                continue;
+            }
+            references.include(&e);
+            objects.push(e);
+        }
+        if objects.is_empty() {
+            return Err(tr("selecteer eerst meetpunten of een volledig terrein met grens", "select survey points or a complete terrain with its boundary first").into());
+        }
+        let current = references.resolve()?;
+        if !terrains.is_empty() {
+            let selected: HashSet<_> = handles.iter().copied().collect();
+            if bridge::snapshot()?.model_space_entities().any(|e| !selected.contains(&e.common().handle)
+                && terrain_key(e).is_some_and(|key| terrains.contains(&key))) {
+                return Err(tr("selecteer alle delen van het terrein, inclusief de grens", "select every part of the terrain, including its boundary").into());
+            }
+        }
+        Ok(Self { objects, points, terrains: terrains.len(), current })
+    }
+
+    pub fn name(&self) -> &str {
+        self.current.name()
+    }
+
+    pub fn description(&self) -> String {
+        let current = if self.current.partial {
+            format!("{} ({})", self.current.label(), tr("deels onbekend", "partly unknown"))
+        } else {
+            self.current.label()
+        };
+        let mut parts = Vec::new();
+        if self.points > 0 {
+            let unit = if self.points == 1 { tr("meetpunt", "survey point") } else { tr("meetpunten", "survey points") };
+            parts.push(format!("{} {unit}", self.points));
+        }
+        if self.terrains > 0 {
+            let unit = if self.terrains == 1 { tr("terrein", "terrain") } else { tr("terreinen", "terrains") };
+            parts.push(format!("{} {unit}", self.terrains));
+        }
+        format!("{}  ·  {} {current}", parts.join(tr(" en ", " and ")), tr("Huidig peil", "Current reference"))
+    }
+
+    pub fn update(handles: &[Handle], previous: Option<&str>, datum: &str, unlock: bool) -> Result<String, String> {
+        bridge::with_writes_held(|| Self::read(handles)?.apply(previous, datum, unlock))
+    }
+
+    fn apply(mut self, previous: Option<&str>, datum: &str, unlock: bool) -> Result<String, String> {
+        let reference = HeightReference::declared(datum)?;
+        let old = self.name();
+        if previous.map_or(!old.is_empty() && old != reference.datum, |expected| expected != old) {
+            return Err(format!("{} {}. {} VAN=\"{old}\".", tr("Huidig peil", "Current reference"), self.current.label(),
+                tr("Controleer de bron en bevestig met", "Check the source and confirm with")));
+        }
+        self.objects.retain_mut(|e| reference.correct(e));
+        let label = tr("Hoogtereferentie", "Height reference");
+        let n = if unlock && !self.objects.is_empty() {
+            bridge::with_import_layers(label, None, |layers| {
+                layers.unlock(self.objects.iter().map(|e| e.common().layer.clone()))?;
+                bridge::update_entities(label, self.objects)
+            })?
+        } else {
+            bridge::update_entities(label, self.objects).map_err(|why| {
+                if why.contains("locked layer") {
+                    tr("De selectie bevat vergrendelde lagen. Geef ze tijdelijk vrij voor deze correctie (ONTGRENDEL=ja).",
+                       "The selection includes locked layers. Unlock them temporarily for this correction (ONTGRENDEL=yes).").into()
+                } else {
+                    why
+                }
+            })?
+        };
+        super::api::note("gewijzigd", n);
+        super::api::note("hoogtereferentie", reference.datum.clone());
+        Ok(format!("{} · {n} {}", reference.datum, tr("objecten bijgewerkt. Hoogtes zijn ongewijzigd.", "objects updated. Elevations are unchanged.")))
     }
 }
 

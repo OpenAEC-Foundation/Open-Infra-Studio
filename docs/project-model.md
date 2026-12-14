@@ -97,13 +97,17 @@ identical to a genuine survey record is
 indistinguishable from it. Existing 3D-only NLCS++ export still uses the
 display coordinate.
 
-**Height references.** A LandXML reference travels with the observation
+**Height references.** A LandXML reference or an explicit declaration
+when importing a point file travels with the observation
 and each terrain mesh in `OPENINFRA` XDATA as `oi.height.v1.datum` and
 `oi.height.v1.system`. Both fields are optional. When only some inputs have
 a declaration, the derived surface stores the known constraint separately
 in `oi.height.v1.input.datum` and `oi.height.v1.input.system`. This prevents
 subsequent calculations with a conflicting datum while leaving the surface's
-own reference undeclared. A new point's drawing
+own reference undeclared. An explicit correction on selected survey points
+or a complete terrain keeps the first known names in `oi.height.v1.prior.datum`
+and `oi.height.v1.prior.system`. They document the earlier declaration and
+do not enter calculations. A new point's drawing
 cross carries `oi.survey.v1.marker=cross` so window selection excludes
 the arms of the symbol when building a terrain. Existing unmarked lines
 keep their ordinary CAD meaning. These additions do not rewrite old

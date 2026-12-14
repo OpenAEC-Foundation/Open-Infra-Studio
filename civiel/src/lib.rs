@@ -6,11 +6,13 @@
 
 use std::sync::{Mutex, OnceLock};
 
+use ocs_plugin_api::dialog::{DialogControl, DialogDef, DialogResponse, DialogValue};
 use ocs_plugin_api::host::{BuiltinPlugin, CommandStep, HostApi, InteractiveCommand, PreviewWire};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 
 use open_infra::civiel::api::{self, Args};
+use open_infra::civiel::heights::HeightSelection;
 use open_infra::civiel::{self, as_profiel, corridor, landmeten, landxml, riool, terrein};
 use open_infra::lang::tr;
 use open_infra::{bridge, ui};
@@ -216,6 +218,7 @@ impl CadModule for CivielModule {
                         file_tool("CIV_LANDXML", "LandXML", I_LANDXML, tr("LandXML openen", "Open LandXML"), "LandXML", &["xml", "landxml"], false),
                         menu("CIV_MENU_PUNTEN", tr("Punten", "Points"), I_PLACE, vec![
                             ("CIV_POINT", tr("Punt plaatsen", "Place point"), I_PLACE),
+                            ("CIV_HEIGHT_REFERENCE", tr("Hoogtereferentie", "Height reference"), I_ANALYSIS),
                             ("CIV_POINTS_EXPORT", tr("Punten exporteren", "Export points"), I_EXPORT),
                             ("CIV_CODES_APPLY", tr("Codes toepassen", "Apply codes"), I_CODES),
                         ], "CIV_POINT"),
@@ -546,6 +549,66 @@ fn selected_axis(host: &mut dyn HostApi) -> Option<as_profiel::Alignment> {
     }
     let e = bridge::entities(&sel).ok()?.into_iter().next()??;
     as_profiel::Alignment::from_entity(&e)
+}
+
+struct ReferenceDialog {
+    tab: u64,
+    handles: Vec<ocs_plugin_api::host::codec::Handle>,
+    description: String,
+    previous: String,
+}
+
+struct ReferenceEdit {
+    handles: Vec<ocs_plugin_api::host::codec::Handle>,
+    previous: Option<String>,
+    datum: String,
+    unlock: bool,
+}
+
+// OCS gives an interactive dialog a restricted host. Dispatch the edit as
+// a regular command after the dialog closes. Keep the original selection
+// and arbitrary user text off the command line, and consume them only once.
+static SUBMITTED_REFERENCE: Mutex<Option<(u64, ReferenceEdit)>> = Mutex::new(None);
+
+impl InteractiveCommand for ReferenceDialog {
+    fn prompt(&self) -> String {
+        tr("Hoogtereferentie", "Height reference").into()
+    }
+
+    fn on_point(&mut self, _: [f64; 3]) -> CommandStep { CommandStep::Done }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        Some(DialogDef::new(self.prompt()).width(470.0)
+            .with_control(DialogControl::InfoText { text: self.description.clone(), align_h: None })
+            .with_control(DialogControl::Text {
+                id: "datum".into(), label: tr("Peil volgens de meting", "Survey reference").into(), default: self.previous.clone(),
+            })
+            .with_control(DialogControl::Checkbox {
+                id: "unlock".into(), label: tr("Vergrendelde lagen tijdelijk vrijgeven", "Temporarily unlock affected layers").into(), default: false,
+            })
+            .with_control(DialogControl::InfoText {
+                text: tr("Controleer het peil bij de bron. De hoogtewaarden blijven gelijk.",
+                    "Check the reference with the source. Elevations stay unchanged.").into(),
+                align_h: None,
+            })
+            .submit_label(tr("Toepassen", "Apply")).cancel_label(tr("Annuleren", "Cancel")))
+    }
+
+    fn on_dialog_response(&mut self, response: DialogResponse) -> CommandStep {
+        if let DialogResponse::Submitted(mut values) = response {
+            if let Some(DialogValue::Text(datum)) = values.remove("datum") {
+                let edit = ReferenceEdit {
+                    handles: std::mem::take(&mut self.handles),
+                    previous: Some(self.previous.clone()),
+                    datum,
+                    unlock: values.get("unlock") == Some(&DialogValue::Bool(true)),
+                };
+                *SUBMITTED_REFERENCE.lock().unwrap() = Some((self.tab, edit));
+                return CommandStep::Dispatch("CIV_HEIGHT_REFERENCE APPLY".into());
+            }
+        }
+        CommandStep::Done
+    }
 }
 
 /// `CIV_POINT`: click points; each gets the next number and its ground height.
@@ -1310,6 +1373,32 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         return Ok(());
     }
     match verb {
+        "CIV_HEIGHT_REFERENCE" => {
+            if !scripted {
+                let handles = host.selection();
+                let selected = HeightSelection::read(&handles)?;
+                let dialog = ReferenceDialog {
+                    tab: host.tab_id(), handles, description: selected.description(), previous: selected.name().into(),
+                };
+                bridge::start_interactive(host, Box::new(dialog));
+                return Ok(());
+            }
+            let edit = if args.words == ["APPLY"] && id.is_none() {
+                SUBMITTED_REFERENCE.lock().unwrap().take().filter(|(tab, _)| *tab == host.tab_id())
+                    .ok_or(tr("selecteer de meting opnieuw", "select the survey again"))?.1
+            } else {
+                opt(&["DATUM", "VAN", "ONTGRENDEL"])?;
+                ReferenceEdit {
+                    handles: host.selection(),
+                    previous: args.str("VAN").map(str::to_string),
+                    datum: args.str("DATUM").ok_or("CIV_HEIGHT_REFERENCE DATUM=… [VAN=…]")?.to_owned(),
+                    unlock: yes(args.str("ONTGRENDEL")).unwrap_or(false),
+                }
+            };
+            job(host, tr("Hoogtereferentie", "Height reference"), id, move |_| {
+                HeightSelection::update(&edit.handles, edit.previous.as_deref(), &edit.datum, edit.unlock)
+            });
+        }
         "CIV_POINTS_IMPORT" | "CIV_LANDXML" => {
             let Some(file) = path() else {
                 return Err("geef een bestand: CIV_POINTS_IMPORT <pad> (of kies via de knop in het lint)".into());
@@ -2034,7 +2123,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             ));
             host.push_info(
             "[Open Infra — Civiel] Lint: selectie en klikken; scripts: argumenten SLEUTEL=waarde, coördinaten x,y in het projectstelsel, ID=<naam> schrijft <config>/api/<naam>.json. \
-             CIV_POINTS_IMPORT <pad> [FORMAAT=] [DATUM=], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad>; \
+             CIV_POINTS_IMPORT <pad> [FORMAAT=] [DATUM=], CIV_HEIGHT_REFERENCE DATUM= [VAN=] [ONTGRENDEL=ja], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad>; \
              CIV_TIN [BRON=AHN|PUNTEN|SELECTIE] [LAAG=] [STATUS=B|N] [AFSTAND=] [MAXRIBBE=]; CIV_CONTOURS / CIV_ELEVATION_ANALYSIS [OPPERVLAK=B|N]; CIV_VOLUME [ONTWERP=PEIL] [PEIL=] [CEL=]; \
              CIV_ALIGNMENT AS=<handle> | PI=x,y;x,y;… R=r;… [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
              CIV_LONG_PROFILE AS= [PLAATS=x,y]; CIV_DESIGN_PROFILE AS= PVI=station:hoogte;… [BOOG=]; CIV_CROSS_SECTIONS AS= [PLAATS=] [OM=] [LINKS=] [RECHTS=]; \

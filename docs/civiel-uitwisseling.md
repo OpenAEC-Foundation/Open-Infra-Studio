@@ -66,6 +66,29 @@ when the surveyor has identified that local zero. Leave `DATUM` out if the
 reference is unknown. The declaration applies to that import. It leaves the
 coordinates, the project location and other deliveries untouched.
 
+### Confirming or correcting a survey
+
+1. Check the surveyor's report. A correction changes the name of the
+   reference only. If the numbers need a transformation, get the heights
+   in the required system before comparing them.
+2. Select the survey points, or the whole terrain including its boundary.
+   The command ignores point symbols, labels and unrelated drawing elements.
+   Select one delivery at a time when their declared references disagree.
+3. Choose **Civil → Points → Height reference**. Check the selection and
+   current reference, enter the verified name and apply. For locked imports
+   you can explicitly allow a temporary unlock for this edit.
+
+Undo reverses the correction in one step. The first declared reference stays
+in the object's data. Rebuild any dependent surfaces or designs that used the
+old label. They keep the evidence recorded when they were calculated.
+
+Scripts can set `CIV_HEIGHT_REFERENCE DATUM="Pier 7"` on an undeclared
+selection. To correct it, supply the existing name as well, for example
+`CIV_HEIGHT_REFERENCE VAN="Pier 7" DATUM=Yard ONTGRENDEL=ja`. The last
+option allows temporary unlocking. Omit it to respect all existing locks.
+
+### Using the declared heights
+
 When creating a terrain from points, a measured zero counts and a point with
 no elevation contributes nothing. Two different declared references stop a
 calculation before drawing the result. Select points or a surface from one

@@ -137,6 +137,29 @@ def height_references(root):
                 crs = ET.parse(out).find("{*}CoordinateSystem")
                 assert crs is not None and crs.get("verticalDatum") == ("Pier" if len(handles) == 1 else None)
                 assert bool(result(key)["data"].get("waarschuwing")) == (len(handles) > 1)
+            if datum:
+                # The surveyor has confirmed a mislabel on Yard. Resolve
+                # that delivery, keeping the other one byte-for-byte intact.
+                records = {e["handle"]: fields(send, e["handle"], "OPENINFRA") for e in send("query")["entities"]}
+                yard_parts = [h for h, row in records.items() if "oi.height.v1.datum=Yard" in row]
+                assert len(yard_parts) == 2, records
+                send("select", handles=list(records))
+                correction = "CIV_HEIGHT_REFERENCE VAN=Yard DATUM=Pier ONTGRENDEL=ja"
+                run(correction, "mixed", success=False)
+                send("select", handles=[meshes[1]])
+                run(correction, "incomplete", success=False)
+                assert records == {h: fields(send, h, "OPENINFRA") for h in records}
+                send("select", handles=yard_parts)
+                run(correction, "repair")
+                for h, row in records.items():
+                    changed = fields(send, h, "OPENINFRA")
+                    if h in yard_parts:
+                        assert "oi.height.v1.datum=Pier" in changed and "oi.height.v1.prior.datum=Yard" in changed
+                    else:
+                        assert changed == row
+                send("select", handles=[meshes[1]])
+                run("CIV_VOLUME_TIN KAART=nee", "repaired")
+                assert math.isclose(result("repaired")["data"]["ophogen_m3"], 100)
 
     # A selection of the existing ground itself must still find the design.
     with drawing(root) as (send, run):
@@ -314,10 +337,37 @@ def height_references(root):
         assert all("oi.height.v1.datum=Pier 7" in p for p in records), records
         assert any("puntnummer=A" in p and "z=0.000" in p for p in records)
         assert any("puntnummer=D" in p and not any(k.startswith("z=") for k in p) for p in records)
+        # A wrong declaration is corrected on a selection only. An
+        # ordinary window selection also includes symbols and labels.
+        run("CIV_HEIGHT_REFERENCE DATUM=Yard", "empty", success=False)
+        send("select", handles=[e["handle"] for e in send("query")["entities"]])
+        run("CIV_HEIGHT_REFERENCE DATUM=Yard", "ambiguous", success=False)
+        assert "Pier 7" in result("ambiguous")["message"], result("ambiguous")
+        correction = 'CIV_HEIGHT_REFERENCE VAN="Pier 7" DATUM=Yard'
+        locks = {l["name"]: l["locked"] for l in send("layers")["layers"]}
+        run(correction, "locked", success=False)
+        assert [fields(send, h, "OPENINFRA") for h in points] == records
+        run(correction + " ONTGRENDEL=ja", "correction")
+        assert result("correction")["data"]["gewijzigd"] == 4
+        assert {l["name"]: l["locked"] for l in send("layers")["layers"]} == locks
+        updated = [fields(send, h, "OPENINFRA") for h in points]
+        for before, after in zip(records, updated):
+            assert "oi.height.v1.datum=Yard" in after and "oi.height.v1.prior.datum=Pier 7" in after
+            assert all(k in after for k in before if not k.startswith("oi.height.")), (before, after)
+        send("run", cmd="U")
+        assert [fields(send, h, "OPENINFRA") for h in points] == records
+        assert {l["name"]: l["locked"] for l in send("layers")["layers"]} == locks
+        send("run", cmd="REDO")
+        assert [fields(send, h, "OPENINFRA") for h in points] == updated
+        assert {l["name"]: l["locked"] for l in send("layers")["layers"]} == locks
+        send("select", handles=[])
         run("CIV_TIN BRON=PUNTEN", "bankTerrain")
+        assert not send("save", path=str(root / "corrected.dwg")).get("dropped_on_save")
+    with drawing(root, root / "corrected.dwg") as (send, run):
         out = root / "bank.xml"
         run(f"CIV_LANDXML_EXPORT PAD={out}", "bankDelivery")
-        assert ET.parse(out).find("{*}CoordinateSystem").get("verticalDatum") == "Pier 7"
+        assert ET.parse(out).find("{*}CoordinateSystem").get("verticalDatum") == "Yard"
+    print("A declared CSV, its corrected reference and its heights survived undo, redo and DWG reopen.")
 
 
 def main():
