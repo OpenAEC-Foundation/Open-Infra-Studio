@@ -349,13 +349,12 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
     assert!(selected.contains(",'Yard & quay',"), "{selected}");
     let mixed = ifc(None);
     assert!(mixed.contains("'EPSG:28992'") && !mixed.contains("EPSG:5709") && !mixed.contains("Yard") && !mixed.contains("Pier"), "{mixed}");
-    // Neither a merged ground nor a fallback to a remote height service
-    // can represent these two surfaces for a profile: a tool that samples
-    // where both lie refuses before it draws, naming both references.
+    // Where both lie, the later delivery lies on top and gives the height
+    // alone: a profile there takes its reference, never a mix of the two.
     let mut ground = open_infra::civiel::Maaiveld::find(&ctx, &doc).unwrap();
-    ground.height([500.0, 500.0], ctx.f);
-    let Err(conflict) = ground.confirm() else { panic!("used incompatible terrain heights") };
-    assert!(conflict.contains("Yard & quay") && conflict.contains("Pier"), "{conflict}");
+    let height = ground.height([500.0, 500.0], ctx.f).unwrap();
+    assert!(height > 1.0, "the Pier survey (10 ft) lies on top of the Yard survey (0): {height}");
+    ground.confirm().unwrap();
     ctx.site = None;
     assert!(export(&ctx, &first).contains(r#"verticalDatum="Yard &amp; quay""#));
 

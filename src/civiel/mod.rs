@@ -221,18 +221,22 @@ fn read_document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], 
     let mut doc = bridge::partial_document(&small, 500)?;
     // Every part of the existing ground and the designs: the index lists
     // the meshes as they were imported, not a copy, a city model's relief,
-    // 3D faces from other CAD, or the outlines. Without host queries, the
-    // index.
-    let terrain = if needs.contains(&"tin") { terrain_objects() } else { Err(String::new()) };
-    match terrain {
-        Ok(found) => found.into_iter().for_each(|e| put(&mut doc, e)),
-        Err(_) => {
-            // Terrain meshes are large: a few at a time.
-            for chunk in meshes.chunks(4) {
-                for e in bridge::entities(chunk)?.into_iter().flatten() {
+    // 3D faces from other CAD, or the outlines. A host without queries
+    // gives the index alone.
+    if needs.contains(&"tin") {
+        if let Ok(found) = terrain_objects() {
+            for e in found {
+                if seen.insert(e.common().handle) {
                     put(&mut doc, e);
                 }
             }
+        }
+    }
+    meshes.retain(|h| doc.get_entity(*h).is_none());
+    // Terrain meshes are large: a few at a time.
+    for chunk in meshes.chunks(4) {
+        for e in bridge::entities(chunk)?.into_iter().flatten() {
+            put(&mut doc, e);
         }
     }
     Ok(doc)
