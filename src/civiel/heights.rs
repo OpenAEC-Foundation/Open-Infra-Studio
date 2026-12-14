@@ -45,14 +45,14 @@ impl HeightReference {
         // Leave space for the longer keys even when a value first enters
         // on a point. Never truncate two different datums to the same name.
         for (key, value) in [(INPUT_DATUM, datum.trim()), (INPUT_SYSTEM, system.trim())] {
-            if key.len() + 1 + value.len() > 255 || value.chars().any(char::is_control) {
+            if key.len() + 1 + value.len() > 255 || value.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
                 return Err(tr("hoogtereferentie past niet in de objectgegevens", "height reference cannot be stored in the object data").into());
             }
         }
         Ok(Self { datum: datum.trim().into(), system: system.trim().into(), partial: false })
     }
 
-    pub(super) fn nap() -> Self {
+    pub(crate) fn nap() -> Self {
         Self { datum: "NAP".into(), system: "NAP height (EPSG:5709)".into(), partial: false }
     }
 
@@ -88,7 +88,7 @@ impl HeightReference {
         Self { datum: read(datum), system: read(system), partial: false }
     }
 
-    fn from_object(e: &EntityType) -> Self {
+    pub(crate) fn from_object(e: &EntityType) -> Self {
         let mut r = Self::read(e, DATUM, SYSTEM);
         if !r.known() {
             r = Self::read(e, INPUT_DATUM, INPUT_SYSTEM);
@@ -241,7 +241,8 @@ impl HeightSelection {
         let reference = HeightReference::declared(datum)?;
         let old = self.name();
         if previous.map_or(!old.is_empty() && old != reference.datum, |expected| expected != old) {
-            return Err(format!("{} {}. {} VAN=\"{old}\".", tr("Huidig peil", "Current reference"), self.current.label(),
+            let escaped = old.replace('"', "\"\"");
+            return Err(format!("{} {}. {} VAN=\"{escaped}\".", tr("Huidig peil", "Current reference"), self.current.label(),
                 tr("Controleer de bron en bevestig met", "Check the source and confirm with")));
         }
         self.objects.retain_mut(|e| reference.correct(e));
@@ -297,14 +298,17 @@ impl HeightReferences {
 
     fn resolve(&self) -> Result<HeightReference, String> {
         let known = self.0.iter().filter(|r| r.known());
-        // Prefer an input declaring both names, so a datum-only and a
-        // system-only delivery can be reconciled by explicit evidence.
+        // Establish the datum first. A system-only input can match any
+        // explicit declaration of that datum, even if a different spelling
+        // of the system was picked as the representative for export.
         let Some(first) = known.clone().max_by_key(|r| (!r.datum.is_empty(), !r.system.is_empty())) else {
             return Ok(HeightReference::default());
         };
         let mut result = first.clone();
         for r in known {
-            if !first.agrees(r) {
+            let linked = r.datum.is_empty() && !first.datum.is_empty()
+                && self.0.iter().any(|d| !d.datum.is_empty() && d.agrees(r));
+            if !first.agrees(r) && !linked {
                 return Err(format!("{} ({}, {})", tr("verschillende hoogtereferenties", "different height references"), first.label(), r.label()));
             }
             // Only advertise a system name shared by the contributors.
@@ -322,7 +326,7 @@ impl HeightReferences {
 
     /// Keep a hand-drawn breakline usable. Only explicit disagreement
     /// prevents a calculation. No height conversion is implied.
-    pub(super) fn for_calculation(&self) -> Result<HeightReference, String> {
+    pub(crate) fn for_calculation(&self) -> Result<HeightReference, String> {
         let reference = self.resolve()?;
         if reference.partial {
             super::api::note("hoogtereferentie_melding", Self::missing());

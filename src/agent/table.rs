@@ -15,6 +15,8 @@ use super::{check_text, number, Mode, Text};
 #[derive(Clone, Copy)]
 pub enum Ty {
     Text,
+    /// An exact name from a survey, including literal double quotes.
+    Datum,
     Num,
     Int,
     /// `ja` / `nee` after a key.
@@ -111,7 +113,7 @@ pub fn one_of(command: &str) -> Option<(&'static [&'static str], &'static str)> 
 impl Ty {
     pub fn label(&self) -> String {
         match self {
-            Ty::Text => "text".into(),
+            Ty::Text | Ty::Datum => "text".into(),
             Ty::Num => "number".into(),
             Ty::Int => "integer".into(),
             Ty::Bool => "boolean".into(),
@@ -136,7 +138,7 @@ impl Ty {
         let num = json!({"type": "number"});
         let pt = json!({"type": "array", "items": num, "minItems": 2, "maxItems": 3});
         match self {
-            Ty::Text | Ty::Path | Ty::Assembly => json!({"type": "string"}),
+            Ty::Text | Ty::Datum | Ty::Path | Ty::Assembly => json!({"type": "string"}),
             Ty::Num => num,
             Ty::Int => json!({"type": "integer"}),
             Ty::Bool => json!({"type": "boolean"}),
@@ -157,7 +159,7 @@ impl Ty {
 
     pub fn example(&self) -> Value {
         match self {
-            Ty::Text => json!("…"),
+            Ty::Text | Ty::Datum => json!("…"),
             Ty::Num | Ty::Int => json!(0),
             Ty::Bool => json!(true),
             Ty::Point => json!([155000, 463000]),
@@ -203,6 +205,13 @@ impl Ty {
         let one = |s: String| -> Result<Text, String> { Ok(Text::One(s)) };
         match self {
             Ty::Text => one(check_text(v.as_str().ok_or_else(|| format!("{v}: not text"))?)?),
+            Ty::Datum => {
+                let name = v.as_str().ok_or_else(|| format!("{v}: not text"))?;
+                if name.trim().is_empty() || name.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
+                    return Err("give a height reference without control characters".into());
+                }
+                one(name.trim().to_owned())
+            }
             Ty::Num => one(num(v)?),
             Ty::Int => match v.as_i64() {
                 Some(i) => one(i.to_string()),
@@ -526,14 +535,14 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_HEIGHT_REFERENCE",
         doc: "Declare the vertical datum on selected survey points or complete terrains with their boundaries. No elevation conversion. Confirm a correction with the previous name.",
-        args: &[req(k("datum", "DATUM", Ty::Text, "Verified vertical datum")), k("previous", "VAN", Ty::Text, "Expected current name when correcting a declaration"), k("unlock", "ONTGRENDEL", Ty::Bool, "Temporarily unlock affected layers for this edit (default false)")],
+        args: &[req(k("datum", "DATUM", Ty::Datum, "Verified vertical datum")), k("previous", "VAN", Ty::Datum, "Expected current name when correcting a declaration"), k("unlock", "ONTGRENDEL", Ty::Bool, "Temporarily unlock affected layers for this edit (default false)")],
     },
     Cmd { name: "CIV_IFC", doc: "Export the drawing as IFC 4.3 (IFC4X3_ADD2), beside it as <drawing>_IFC4X3.ifc or to path: every object becomes its IFC class from its NLCS layer and object data, axes become IfcAlignments, georeferenced from the project location. Answers with the counts per IFC class.", args: &[EXPORT_FILE, f("selection", "SELECTIE", "Only the selection"), k("texts", "TEKST", Ty::Bool, "Include texts (default true)")] },
     // Survey.
     Cmd {
         name: "CIV_POINTS_IMPORT",
         doc: "Import a survey point file (PNEZD/PENZD/CSV; separator and decimal comma detected).",
-        args: &[req(w("path", Ty::Path, "Point file")), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout"), k("datum", "DATUM", Ty::Text, "Vertical datum of the supplied heights, only when known. Does not convert heights."), k("codes", "CODES", Ty::Bool, "Point codes become linework and symbols"), k("code_table", "CODETABEL", Ty::Path, "Own code table")],
+        args: &[req(w("path", Ty::Path, "Point file")), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout"), k("datum", "DATUM", Ty::Datum, "Vertical datum of the supplied heights, only when known. Does not convert heights."), k("codes", "CODES", Ty::Bool, "Point codes become linework and symbols"), k("code_table", "CODETABEL", Ty::Path, "Own code table")],
     },
     Cmd { name: "CIV_POINT", doc: "Place survey points; without z the ground height (TIN or AHN) is used.", args: &[req(w("points", Ty::Coords, "Points [[x, y(, z)], …]")), k("number", "NR", Ty::Text, "Point number"), k("code", "CODE", Ty::Text, "Point code")] },
     Cmd { name: "CIV_POINTS_EXPORT", doc: "Export the drawing's points (or the selection) to a point file.", args: &[k("path", "PAD", Ty::Path, "Output file"), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout")] },

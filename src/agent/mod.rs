@@ -326,7 +326,11 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
                     if !keys.insert(k.to_string()) {
                         return Err(format!("{}: {} sets {k}, which another argument already sets", cmd.name, a.name));
                     }
-                    out.push(format!("{k}={}", quote(&t)))
+                    if matches!(a.ty, Ty::Datum) && check_text(&t).is_err() {
+                        out.push(format!("{k}_HEX={}", hex::encode(t)));
+                    } else {
+                        out.push(format!("{k}={}", quote(&t)));
+                    }
                 }
                 Text::Pairs(pairs) => {
                     for (k, v) in pairs {

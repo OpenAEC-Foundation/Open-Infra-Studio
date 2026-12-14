@@ -353,13 +353,15 @@ pub struct Leiding {
     pub verhang_min: f64,
     pub bestaand: bool,
     pub bob_referentie: HeightReference,
-    /// Ground along the pipe after a computation: (m from `van`, height in m).
+    /// Actual stations only (including fixed end levels): (m from `van`, height in m).
     pub grond: Vec<(f64, f64)>,
+    /// Achieved cover in the saved design. For export only, never a constraint.
+    pub opgeslagen_dekking: Option<f64>,
 }
 
 impl Leiding {
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { van, naar, dn, materiaal, stelsel, bob_van: 0.0, bob_naar: 0.0, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new() }
+        Leiding { van, naar, dn, materiaal, stelsel, bob_van: 0.0, bob_naar: 0.0, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), opgeslagen_dekking: None }
     }
 
     /// Inner diameter (m).
@@ -396,19 +398,20 @@ pub struct Net {
     pub references: HeightReferences,
 }
 
-/// The mean ground in a ring around a point (0,5 to 3 m), where the point
-/// itself has none.
-fn near(ground: &mut dyn FnMut(XY) -> Option<f64>, p: XY) -> Option<(f64, f64)> {
+/// Samples on the first ring with ground (0.5 to 3 m). Retain the locations
+/// so another manhole can measure its distance to the actual observations.
+fn near(ground: &mut dyn FnMut(XY) -> Option<f64>, p: XY) -> Vec<(XY, f64)> {
     for r in [0.5, 1.0, 2.0, 3.0] {
-        let found: Vec<f64> = (0..8).filter_map(|i| {
+        let found: Vec<_> = (0..8).filter_map(|i| {
             let a = i as f64 * std::f64::consts::FRAC_PI_4;
-            ground([p[0] + r * a.cos(), p[1] + r * a.sin()])
+            let xy = [p[0] + r * a.cos(), p[1] + r * a.sin()];
+            ground(xy).map(|z| (xy, z))
         }).collect();
         if !found.is_empty() {
-            return Some((r, found.iter().sum::<f64>() / found.len() as f64));
+            return found;
         }
     }
-    None
+    Vec::new()
 }
 
 pub fn dist(a: XY, b: XY) -> f64 {
@@ -491,14 +494,15 @@ impl Net {
     /// those estimates and the parts of a pipe without coverage.
     pub fn sample_ground(&mut self, ground: &mut dyn FnMut(XY) -> Option<f64>, step: f64) -> Vec<Bevinding> {
         let mut findings = Vec::new();
-        for p in &mut self.putten {
+        let mut rings = vec![Vec::new(); self.putten.len()];
+        for (p, samples) in self.putten.iter_mut().zip(&mut rings) {
             p.maaiveld_schatting_m = None;
             if !p.maaiveld_vast {
                 // A moved manhole cannot use a sample from its old position.
                 p.maaiveld = ground(p.xy).or_else(|| {
-                    let (r, z) = near(ground, p.xy)?;
-                    p.maaiveld_schatting_m = Some(r);
-                    Some(z)
+                    *samples = near(ground, p.xy);
+                    p.maaiveld_schatting_m = Some(dist(p.xy, samples.first()?.0));
+                    Some(samples.iter().map(|(_, z)| z).sum::<f64>() / samples.len() as f64)
                 });
             }
         }
@@ -511,9 +515,9 @@ impl Net {
             for j in 0..=n {
                 let x = len * j as f64 / n as f64;
                 let z = if j == 0 {
-                    self.putten[self.leidingen[i].van].maaiveld
+                    self.putten[self.leidingen[i].van].direct_ground()
                 } else if j == n {
-                    self.putten[self.leidingen[i].naar].maaiveld
+                    self.putten[self.leidingen[i].naar].direct_ground()
                 } else {
                     let t = j as f64 / n as f64;
                     ground([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
@@ -540,20 +544,22 @@ impl Net {
                 });
             }
             self.leidingen[i].grond = g;
+            self.leidingen[i].opgeslagen_dekking = None;
         }
-        // Still none: the nearest ground along its pipes.
+        // Still none: the nearest actual station or ring sample on a
+        // connected pipe. An estimate is never itself a sample.
         for k in 0..self.putten.len() {
             if self.putten[k].maaiveld.is_some() || self.putten[k].maaiveld_vast {
                 continue;
             }
             let mut best: Option<(f64, f64)> = None;
             for (i, l) in self.leidingen.iter().enumerate() {
-                let len = self.lengte(i);
-                let end = if l.van == k { 0.0 } else if l.naar == k { len } else { continue };
-                for (x, z) in &l.grond {
-                    let d = (x - end).abs();
+                let (end, other) = if l.van == k { (0.0, l.naar) } else if l.naar == k { (self.lengte(i), l.van) } else { continue };
+                let on_pipe = l.grond.iter().map(|(x, z)| ((x - end).abs(), *z));
+                let nearby = rings[other].iter().map(|(xy, z)| (dist(self.putten[k].xy, *xy), *z));
+                for (d, z) in on_pipe.chain(nearby) {
                     if best.is_none_or(|b| d < b.0) {
-                        best = Some((d, *z));
+                        best = Some((d, z));
                     }
                 }
             }
@@ -601,7 +607,11 @@ impl Net {
                 })
                 .reduce(f64::min);
             let lim0 = lim.iter().find(|(x, _)| *x < 1e-6).map(|(_, v)| *v).or_else(|| lim.iter().map(|(_, v)| *v).reduce(f64::min));
-            let mut b = match (lim0, from_in) {
+            // With no station on the pipe an estimate can still guide a
+            // preliminary design. It cannot prove or disprove cover.
+            let start = lim0.or_else(|| [van, naar].iter().filter_map(|&p| self.putten[p].maaiveld)
+                .reduce(f64::min).map(|z| z - l.dekking_min - h));
+            let mut b = match (start, from_in) {
                 (Some(a), Some(c)) => a.min(c),
                 (Some(a), None) => a,
                 (None, Some(c)) => c,
@@ -834,6 +844,7 @@ fn m(v: f64) -> String {
 /// when asked, then existing B), else AHN (or the worldwide terrain).
 pub struct Grond {
     tins: Vec<(char, Tin)>,
+    overlap: Option<(char, XY)>,
     bron: Option<Hoogtebron>,
     bron_err: Option<String>,
     used: BTreeSet<String>,
@@ -878,13 +889,9 @@ impl Grond {
             Referentie::Ahn => &[],
         };
         let mut tins = Vec::new();
+        let groups = super::terrein::TerrainGroups::new(doc);
         for &c in order {
-            if let Some(tin) = Tin::of_status(doc, c)? {
-                tins.push((c, tin));
-            }
-        }
-        if let [(_, design), (_, ground)] = tins.as_slice() {
-            ground.check_against(design)?;
+            tins.extend(groups.by_status(doc, c)?.into_iter().map(|tin| (c, tin)));
         }
         let (bron, bron_err) = match hoogtebron(ctx).and_then(|b| {
             for (_, tin) in &tins {
@@ -895,22 +902,37 @@ impl Grond {
             Ok(b) => (Some(b), None),
             Err(e) => (None, Some(e)),
         };
-        Ok(Grond { tins, bron, bron_err, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
+        Ok(Grond { tins, overlap: None, bron, bron_err, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
     }
 
     /// Ground level (m) at a point in project coordinates.
     pub fn height(&mut self, p: XY) -> Option<f64> {
+        if self.overlap.is_some() {
+            return None;
+        }
         let d = match &self.site {
             Some(s) => s.to_drawing(p, self.f),
             None => [p[0] * self.f, p[1] * self.f],
         };
-        for (c, t) in &self.tins {
-            if let Some(z) = t.height(d) {
-                if self.used.insert(format!("TIN {c}")) {
-                    self.references.add(t.reference.clone());
-                }
-                return Some(z / self.f);
+        // Check all deliveries of the first status covering this station.
+        // A shared edge may give the same elevation in both surveys. A
+        // fallback status that never contributes imposes no constraint.
+        let mut hit: Option<(char, f64)> = None;
+        for &(c, ref tin) in &self.tins {
+            if hit.is_some_and(|(status, _)| status != c) {
+                break;
             }
+            let Some(z) = tin.height(d) else { continue };
+            self.used.insert(format!("TIN {c}"));
+            self.references.add(tin.reference.clone());
+            if hit.is_some_and(|(_, prev)| (z - prev).abs() > 1e-6 * self.f) {
+                self.overlap = Some((c, p));
+                return None;
+            }
+            hit = Some((c, z));
+        }
+        if let Some((_, z)) = hit {
+            return Some(z / self.f);
         }
         let b = self.bron.as_mut()?;
         let z = b.height(d);
@@ -920,14 +942,28 @@ impl Grond {
         z
     }
 
+    fn validate(&self, mut inputs: HeightReferences) -> Result<HeightReference, String> {
+        inputs.extend(&self.references);
+        let reference = inputs.for_calculation()?;
+        if let Some((status, p)) = self.overlap {
+            return Err(t!(
+                "overlappende terreinen met status {} geven verschillende hoogtes bij X={} Y={}",
+                "overlapping surfaces with status {} give different elevations at X={} Y={}",
+                status, m(p[0]), m(p[1])
+            ));
+        }
+        Ok(reference)
+    }
+
     /// Only actual samples establish a datum. Previous computed levels are
     /// replaced. Imported fixed levels still constrain the new calculation.
     fn recalculate(&mut self, net: &mut Net, step: f64) -> Result<Vec<String>, String> {
         // Several networks can share the loaded terrain, never its samples.
         self.references = HeightReferences::default();
+        self.overlap = None;
         self.used.clear();
         let findings = net.sample_ground(&mut |p| self.height(p), step);
-        let mut inputs = self.references.clone();
+        let mut inputs = HeightReferences::default();
         for l in net.leidingen.iter().filter(|l| l.bestaand) {
             inputs.add(l.bob_referentie.clone());
         }
@@ -937,7 +973,7 @@ impl Grond {
         if net.putten.iter().any(|p| p.bob_vast.is_some()) {
             inputs.unspecified();
         }
-        net.references = inputs.for_calculation()?.into();
+        net.references = self.validate(inputs)?.into();
         Ok(findings.into_iter().map(|b| b.tekst).collect())
     }
 
@@ -1082,6 +1118,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.bob_van = num(e, "bob_van").unwrap_or(0.0);
         l.bob_naar = num(e, "bob_naar").unwrap_or(0.0);
         l.dekking_min = num(e, "dekking_min").unwrap_or(DEKKING);
+        l.opgeslagen_dekking = num(e, "dekking_berekend");
         l.verhang_min = num(e, "verhang_min").unwrap_or_else(|| min_verhang(dn));
         l.bestaand = yes(e, "bestaand");
         l.bob_referentie = HeightReference::fixed(e);
@@ -1249,7 +1286,7 @@ fn put_record(net: &Net, i: usize, referentie: Referentie, reference: &HeightRef
 fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) -> ExtendedDataRecord {
     let l = &net.leidingen[i];
     let cover = net.dekking(i);
-    let at = |x: f64| cover.iter().min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs())).map(|c| m(c.1)).unwrap_or_default();
+    let at = |x: f64| cover.iter().find(|c| (c.0 - x).abs() < 1e-6).map(|c| m(c.1)).unwrap_or_default();
     let len = net.lengte(i);
     let mut data = vec![
         ("riool", net.naam.clone()),
@@ -1269,6 +1306,7 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
         ("verhang", format!("{:.6}", net.verhang(i))),
         ("dekking_van", at(0.0)),
         ("dekking_naar", at(len)),
+        ("dekking_berekend", cover.iter().map(|c| c.1).reduce(f64::min).map(m).unwrap_or_default()),
         ("dekking_min", m(l.dekking_min)),
         ("verhang_min", format!("{:.6}", l.verhang_min)),
         ("verhang_auto", if auto { "ja".into() } else { "nee".into() }),
@@ -2087,9 +2125,7 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
     }
     // A profile overlays the saved inverts on the current terrain. A
     // replacement survey must not silently change the reference underneath.
-    let mut references = net.references.clone();
-    references.extend(&ground.references);
-    references.for_calculation()?;
+    ground.validate(net.references.clone())?;
     let mut lo = f64::MAX;
     let mut hi = f64::MIN;
     for &i in path {
@@ -2544,7 +2580,6 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         let mut net = g.net.clone();
         let mut ground = Grond::new(&ctx, &doc, g.referentie)?;
         let ground_findings = net.sample_ground(&mut |p| ground.height(p), opt.step.max(0.5));
-        let mut references = net.references.clone();
         let others = other_sewers(&doc, &ctx, &all, &net.naam, &gwsw);
         let mut add = |b: Bevinding| findings.push((net.naam.clone(), b));
         for b in ground_findings {
@@ -2689,8 +2724,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         }
         // A conflict between the saved network and the ground invalidates
         // the check itself. Leave the existing markers and report intact.
-        references.extend(&ground.references);
-        references.for_calculation().map_err(|why| format!("{} — {why}", net.naam))?;
+        ground.validate(net.references.clone()).map_err(|why| format!("{} — {why}", net.naam))?;
         ground.note_source();
         checked.push(net.naam.clone());
     }
@@ -2887,7 +2921,7 @@ pub fn csv_of(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>) -> Result<(S
             ));
         }
         for (i, l) in net.leidingen.iter().enumerate() {
-            let cover = net.dekking(i).iter().map(|c| c.1).reduce(f64::min);
+            let cover = net.dekking(i).iter().map(|c| c.1).reduce(f64::min).or(l.opgeslagen_dekking);
             pipes.push_str(&format!(
                 "{};{};{};{};{};{};{:.0};{};{};{};{};{};{};{};{};{};{};{};{}\n",
                 csv_field(&net.naam),

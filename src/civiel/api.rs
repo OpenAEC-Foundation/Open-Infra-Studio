@@ -23,13 +23,16 @@ pub struct Args {
     kv: HashMap<String, String>,
 }
 
-/// Split on whitespace, keeping "quoted parts" together.
+/// Split on whitespace, keeping "quoted parts" together. A doubled quote
+/// inside a quoted part is a literal quote, as in VAN="Pier ""7""".
 pub fn split(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;
-    for c in s.chars() {
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
         match c {
+            '"' if quoted && chars.next_if_eq(&'"').is_some() => cur.push('"'),
             '"' => quoted = !quoted,
             c if c.is_whitespace() && !quoted => {
                 if !cur.is_empty() {
@@ -117,6 +120,20 @@ impl Args {
 
     pub fn str(&self, k: &str) -> Option<&str> {
         self.kv.get(k).map(String::as_str)
+    }
+
+    /// MCP carries names with quotes or non-ASCII spaces as a single hex
+    /// token. Decode only after argument parsing, only for a datum name.
+    pub fn datum_name(&self, key: &str) -> Result<Option<String>, String> {
+        let Some(encoded) = self.str(&format!("{key}_HEX")) else {
+            return Ok(self.str(key).map(str::to_owned));
+        };
+        if self.str(key).is_some() {
+            return Err(format!("{key} en {key}_HEX zijn beide opgegeven"));
+        }
+        let name = hex::decode(encoded).ok().and_then(|b| String::from_utf8(b).ok())
+            .ok_or_else(|| format!("{key}_HEX: ongeldige UTF-8"))?;
+        Ok(Some(name))
     }
 
     pub fn f64(&self, k: &str) -> Result<Option<f64>, String> {

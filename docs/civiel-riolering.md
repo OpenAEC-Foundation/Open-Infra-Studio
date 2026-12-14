@@ -129,6 +129,13 @@ The Dutch GWSW and HydX exports expect NAP. A conflicting declared reference sto
 - **GWSW-HydX** writes a directory of tables. It leaves `MVD_NIV` empty at a manhole with an estimated ground level.
 - **CSV** writes `<name>_putten.csv` (manhole, system, X, Y, ground level, size, lowest BOB, depth) and `<name>_leidingen.csv` (pipe, from, to, system, material, nominal, inner diameter, wall, length, BOB from and to, slope, smallest cover, the design rules). Both tables use semicolons and a decimal comma. The added height reference column stays empty when no common reference is known for that network. The last manhole column gives the distance in metres to the ground used for an estimate. A blank distance means no estimate was used.
 
+The estimate distance runs to the ground sample itself, even when another
+manhole depends on the same sample. Estimates supply no evidence of pipe
+cover. The pipe table keeps the smallest calculated cover separate from
+the required cover. A blank calculated value means there was no usable
+sample or an older drawing did not store the result. Run `CIV_SEWER_UPDATE`
+with the relevant terrain available to recalculate it.
+
 The IFC property `OpenInfra_Sewer.GroundEstimateDistanceMetres` carries the same distance. The IFC file can only declare a single vertical datum when the exported heights agree.
 
 **Reading back.** `CIV_SEWER_IMPORT` reads an OroX file of any GWSW version (1.5, 1.6, 1.7) into the properties of the PDOK GWSW service (`beheerleiding`, `beheerput`: `naam`, `type`, `stelseltype`, `beginpunt`, `eindpunt`, `bob_beginpunt_leiding`, `bob_eindpunt_leiding`, `breedte_leiding`, `materiaal_leiding`, `maaiveldhoogte`, `breedte_put` …), and draws them through the same function as `GIS_Q_GWSW`. A file exported by `CIV_SEWER_EXPORT` comes back on the same NLCS objects, with its levels.

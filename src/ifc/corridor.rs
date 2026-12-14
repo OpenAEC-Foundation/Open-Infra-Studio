@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use crate::civiel::terrein::{overlay, Plane, Tin};
+
 pub type P3 = [f64; 3];
 
 /// Which part of a corridor a design triangle belongs to.
@@ -125,20 +127,24 @@ fn finish(points: Vec<P3>, triangles: Vec<[usize; 3]>) -> Body {
     Body { points, triangles, closed, volume }
 }
 
-/// Fill and cut on the common subdivision of both TINs. The design is in
-/// local IFC metres, the ground in drawing units. Keep every terrain edge
-/// before interpolating thickness, including ground inside a design face.
-pub(super) fn earth_bodies(points: &[P3], triangles: &[[usize; 3]], ground: &crate::civiel::terrein::Tin, fr: super::Frame) -> [Body; 2] {
-    use crate::civiel::terrein::{overlay, Plane, Tin};
+/// Transform the design from local IFC metres to the drawing units of
+/// the existing terrains once per corridor.
+pub(super) fn design_surface(points: &[P3], triangles: &[[usize; 3]], fr: super::Frame) -> Option<Tin> {
     let faces: Vec<_> = triangles.iter().map(|t| t.map(|i| {
         let p = points[i];
         [(p[0] - fr.dx) * fr.f, (p[1] - fr.dy) * fr.f, p[2] * fr.f]
     })).collect();
-    let Some(design) = Tin::from_faces(&faces) else { return Default::default() };
+    Tin::from_faces(&faces)
+}
+
+/// Fill and cut on the common subdivision of both TINs. Keep every terrain
+/// edge before interpolating thickness, including ground inside a design
+/// face.
+pub(super) fn earth_bodies(design: &Tin, ground: &Tin, fr: super::Frame) -> [Body; 2] {
     let mut pts = Points::default();
     let mut under = Vec::new();
     let mut tris = Vec::new();
-    overlay(&design, ground, |poly, td, tg| {
+    overlay(design, ground, |poly, td, tg| {
         let (pd, pg) = (Plane::of(design.corners(td)), Plane::of(ground.corners(tg)));
         let ids: Vec<_> = poly.iter().map(|&xy| {
             let i = pts.at(fr.p(xy[0], xy[1], pd.z(xy)));
@@ -314,7 +320,7 @@ mod tests {
         // new points, and some overlay pieces have more than three corners.
         let g = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0], [0.0, 10.0, 0.0], [4.0, 6.0, 1.0]];
         let ground = Tin::from_faces(&[[g[0], g[1], g[4]], [g[1], g[2], g[4]], [g[2], g[3], g[4]], [g[3], g[0], g[4]]]).unwrap();
-        let [fill, cut] = earth_bodies(&points, &triangles, &ground, super::super::Frame { f: 1.0, dx: 0.0, dy: 0.0 });
+        let [fill, cut] = earth_bodies(&design, &ground, super::super::Frame { f: 1.0, dx: 0.0, dy: 0.0 });
         let expected = volume_between(&ground, &design, 1.0);
         assert!(fill.closed && cut.closed);
         assert!((fill.volume - 125.0 / 6.0).abs() < 1e-9, "{}", fill.volume);
@@ -330,7 +336,9 @@ mod tests {
         // Ground entirely inside the design; none of the design corners
         // have a ground height. Only the common 6 × 6 m area has thickness.
         let ground = level_tin([2.0, 2.0, 8.0, 8.0], 0.0).unwrap();
-        let [fill, cut] = earth_bodies(&points, &triangles, &ground, super::super::Frame { f: 1.0, dx: 0.0, dy: 0.0 });
+        let fr = super::super::Frame { f: 1.0, dx: 0.0, dy: 0.0 };
+        let design = design_surface(&points, &triangles, fr).unwrap();
+        let [fill, cut] = earth_bodies(&design, &ground, fr);
         assert!(fill.closed);
         assert!((fill.volume - 72.0).abs() < 1e-9, "{}", fill.volume);
         assert!(fill.points.iter().all(|p| p[0] >= 2.0 && p[0] <= 8.0 && p[1] >= 2.0 && p[1] <= 8.0));

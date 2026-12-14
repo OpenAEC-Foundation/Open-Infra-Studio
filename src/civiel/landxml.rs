@@ -106,12 +106,6 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         return Err("geen LandXML-bestand".into());
     }
     let mut out = LandXml { unit: 1.0, ..Default::default() };
-    if let Some(crs) = child(root, "CoordinateSystem") {
-        out.vertical = super::heights::HeightReference::new(
-            crs.attribute("verticalDatum").unwrap_or_default(),
-            crs.attribute("verticalCoordinateSystemName").unwrap_or_default(),
-        )?;
-    }
     if let Some(units) = child(root, "Units") {
         if let Some(u) = units.children().find(|c| c.is_element()) {
             out.unit = unit_of(u.attribute("linearUnit").unwrap_or("meter"));
@@ -260,6 +254,16 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     }
     if out.points.is_empty() && out.surfaces.is_empty() && out.alignments.is_empty() {
         return Err("geen punten, oppervlakken of assen in dit LandXML-bestand".into());
+    }
+    // Only objects that receive a vertical declaration in the drawing
+    // need it to fit in the object record. Horizontal axes do not use it.
+    if !out.points.is_empty() || !out.surfaces.is_empty() {
+        if let Some(crs) = child(root, "CoordinateSystem") {
+            out.vertical = super::heights::HeightReference::new(
+                crs.attribute("verticalDatum").unwrap_or_default(),
+                crs.attribute("verticalCoordinateSystemName").unwrap_or_default(),
+            )?;
+        }
     }
     Ok(out)
 }

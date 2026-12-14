@@ -37,6 +37,9 @@ nlcspp = { path = "nlcspp" }
 quick-xml = "0.41"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
+# One identity for the tiles and boundaries of a terrain delivery.
+uuid = { version = "1", features = ["v4"] }
+hex = "0.4"
 # Large drawings: entities of the host's shared-memory view are bincode-encoded
 bincode = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

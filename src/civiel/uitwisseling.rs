@@ -323,6 +323,7 @@ pub fn gather_from(
     // Surfaces: the meshes and faces on OG-TRIANGULATIE, one surface per
     // object data record (a TIN's meshes all carry the same record).
     progress(tr("Oppervlakken lezen…", "Reading surfaces…").into());
+    let terrains = super::terrein::TerrainGroups::new(doc);
     let mut groups: Vec<(char, String, Vec<Handle>, &EntityType)> = Vec::new();
     for e in doc.model_space_entities() {
         let layer = &e.common().layer;
@@ -330,7 +331,7 @@ pub fn gather_from(
             continue;
         }
         let status = layer.chars().next().unwrap_or('B').to_ascii_uppercase();
-        let key = record_key(e);
+        let key = terrains.key(e);
         match groups.iter_mut().find(|g| g.0 == status && g.1 == key) {
             Some(g) => g.2.push(e.common().handle),
             None => groups.push((status, key, vec![e.common().handle], e)),

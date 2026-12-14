@@ -1387,11 +1387,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 SUBMITTED_REFERENCE.lock().unwrap().take().filter(|(tab, _)| *tab == host.tab_id())
                     .ok_or(tr("selecteer de meting opnieuw", "select the survey again"))?.1
             } else {
-                opt(&["DATUM", "VAN", "ONTGRENDEL"])?;
+                opt(&["DATUM", "DATUM_HEX", "VAN", "VAN_HEX", "ONTGRENDEL"])?;
                 ReferenceEdit {
                     handles: host.selection(),
-                    previous: args.str("VAN").map(str::to_string),
-                    datum: args.str("DATUM").ok_or("CIV_HEIGHT_REFERENCE DATUM=… [VAN=…]")?.to_owned(),
+                    previous: args.datum_name("VAN")?,
+                    datum: args.datum_name("DATUM")?.ok_or("CIV_HEIGHT_REFERENCE DATUM=… [VAN=…]")?,
                     unlock: yes(args.str("ONTGRENDEL")).unwrap_or(false),
                 }
             };
@@ -1407,8 +1407,8 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 let o = opt(&["CODES", "CODETABEL"])?;
                 job(host, "LandXML", id, move |p| landxml::import(std::path::Path::new(&file), &o, p));
             } else {
-                let o = opt(&["CODES", "CODETABEL", "DATUM"])?;
-                let reference = args.str("DATUM").map(civiel::heights::HeightReference::declared).transpose()?.unwrap_or_default();
+                let o = opt(&["CODES", "CODETABEL", "DATUM", "DATUM_HEX"])?;
+                let reference = args.datum_name("DATUM")?.as_deref().map(civiel::heights::HeightReference::declared).transpose()?.unwrap_or_default();
                 // CODES=JA: the point codes become linework and symbols.
                 let table = args.str("CODETABEL").map(std::path::PathBuf::from);
                 let codes = match args.str("CODES").map(|v| v.to_ascii_lowercase()) {

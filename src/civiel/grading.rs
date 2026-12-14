@@ -1853,7 +1853,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["tin"], &[])?;
-    let (ground, selected) = terrein::volume_surfaces(&doc, req.design == DesignPick::Auto)?;
+    let terrein::Comparison { ground, design, selected } = terrein::volume_surfaces(&doc, req.design == DesignPick::Auto)?;
     let level = || (terrein::level_tin(ground.extent(), opt.level * f), tf!("peil {}", "level {}", level_text(opt.level)));
     let (design, what) = match req.design {
         DesignPick::Level => level(),
@@ -1861,12 +1861,10 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
             let (tris, _, names) = read_bouwrijp()?;
             (tin_of(&tris), tf!("bouwrijp ontwerp ({})", "site grading design ({})", names.join(", ")))
         }
-        DesignPick::Auto => match selected {
-            Some(t) => (Some(t), tr("ontwerp (selectie)", "design (selection)").to_string()),
-            None => match Tin::of_status(&doc, 'N')? {
-                Some(t) => (Some(t), tr("ontwerpoppervlak (N)", "design surface (N)").to_string()),
-                None => level(),
-            },
+        DesignPick::Auto => match design {
+            Some(t) if selected => (Some(t), tr("ontwerp (selectie)", "design (selection)").to_string()),
+            Some(t) => (Some(t), tr("ontwerpoppervlak (N)", "design surface (N)").to_string()),
+            None => level(),
         },
     };
     let design = design.ok_or(tr("geen ontwerpoppervlak gevonden", "no design surface found"))?;

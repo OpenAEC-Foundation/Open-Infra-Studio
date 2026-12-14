@@ -66,6 +66,10 @@ when the surveyor has identified that local zero. Leave `DATUM` out if the
 reference is unknown. The declaration applies to that import. It leaves the
 coordinates, the project location and other deliveries untouched.
 
+With `CIV_POINT 3,2` the point inherits the reference of the terrain
+or elevation service that supplied its height. With `CIV_POINT 3,2,10`
+you supply the height yourself. Its reference stays open until you confirm it.
+
 ### Confirming or correcting a survey
 
 1. Check the surveyor's report. A correction changes the name of the
@@ -86,6 +90,9 @@ Scripts can set `CIV_HEIGHT_REFERENCE DATUM="Pier 7"` on an undeclared
 selection. To correct it, supply the existing name as well, for example
 `CIV_HEIGHT_REFERENCE VAN="Pier 7" DATUM=Yard ONTGRENDEL=ja`. The last
 option allows temporary unlocking. Omit it to respect all existing locks.
+Double a quotation mark inside a quoted name. A survey called `Pier "7"`
+therefore takes `VAN="Pier ""7"""`. In the dialog and MCP tools use the
+exact name as the surveyor wrote it.
 
 ### Using the declared heights
 
