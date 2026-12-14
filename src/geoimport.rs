@@ -313,6 +313,8 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
     for (table, geom_col, srs) in &tables {
         let from = files::gpkg_crs(&db, *srs).unwrap_or_else(|| crs.to_string());
         let shift = Shift::new(&from, crs)?;
+        // Made at the first survey point of the table.
+        let mut survey_shift = None;
         let renamed = marker.as_ref().and_then(|m| m["kolommen"][table.as_str()].as_object().cloned()).unwrap_or_default();
         let mut st = db.prepare(&format!("SELECT * FROM {}", files::sql_name(table))).map_err(err)?;
         let names: Vec<String> = st.column_names().into_iter().map(str::to_string).collect();
@@ -355,10 +357,15 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
                         _ => String::new(),
                     };
                     without_edited_positions(&check, &mut props);
+                    let to_drawing = if props.get(crate::survey::KIND).is_some_and(|k| k == "survey") {
+                        survey_shift.get_or_insert_with(|| Shift::verified(&from, crs)).as_ref().map_err(Clone::clone)?
+                    } else {
+                        &shift
+                    };
                     for geom in geoms {
                         let f = GeoFeature { geom, props: props.clone() };
                         fits &= marker.is_some() || legacy_fits(&f, true);
-                        out.features.push(GeoFeature { geom: shift.geom(f.geom).map_err(|e| format!("{}: {e}", where_()))?, props: f.props });
+                        out.features.push(GeoFeature { geom: to_drawing.geom(f.geom).map_err(|e| format!("{}: {e}", where_()))?, props: f.props });
                     }
                 }
                 Some(Err(e)) => out.warnings.push(format!("{} {}: {e}", where_(), tr("overgeslagen", "skipped"))),
@@ -380,6 +387,16 @@ impl Shift {
         crate::gis::crs::ensure(from)?;
         crate::gis::crs::ensure(to)?;
         Ok(Shift(Some(Transformer::new(from, to)?)))
+    }
+
+    /// For survey points: only a transformation the program can vouch for,
+    /// as for a described import ([`Transformer::verified`]).
+    fn verified(from: &str, to: &str) -> Result<Shift, String> {
+        if from.eq_ignore_ascii_case(to) {
+            return Ok(Shift(None));
+        }
+        Transformer::verified(from, to).map(|t| Shift(Some(t)))
+            .map_err(|e| format!("{} · {e}", tr("Meetpunten in deze export", "Survey points in this export")))
     }
 
     /// The scale and rotation (radians) of the transformation around `p`;
@@ -449,10 +466,15 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
         ..Default::default()
     };
     // The full-precision positions, from the export's CRS into the drawing's.
-    let precise = match out.shape_crs.as_deref().filter(|_| out.version >= 1) {
+    let precise_from = out.shape_crs.clone().filter(|_| out.version >= 1);
+    let precise = match &precise_from {
         Some(from) => Some(Shift::new(from, crs)?),
         None => None,
     };
+    // Survey points land only through a transformation the program can
+    // vouch for, as in a described import; the rest stays on the map's.
+    // Made at the first survey point that needs it.
+    let (mut survey_precise, mut survey_shift) = (None, None);
     let mut all_precise = true;
     for (i, f) in list.iter().enumerate() {
         let survey = f["properties"][crate::survey::KIND] == "survey";
@@ -469,9 +491,23 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
             .unwrap_or_default();
         without_edited_positions(&geoexport::geometry_check(&f["geometry"]), &mut props);
         let z = height.as_ref().map(|h| &f["properties"][h]).unwrap_or(&Value::Null);
-        let exact = precise.as_ref().and_then(|to_drawing| precise_geoms(f, &props, z, to_drawing));
+        let exact = match (survey, &precise_from) {
+            (false, _) => precise.as_ref().and_then(|to_drawing| precise_geoms(f, &props, z, to_drawing)),
+            // The exact positions where the export kept them.
+            (true, Some(from)) => {
+                let to_drawing = survey_precise.get_or_insert_with(|| Shift::verified(from, crs)).as_ref().map_err(Clone::clone)?;
+                precise_geoms(f, &props, z, to_drawing)
+            }
+            (true, None) => None,
+        };
+        // A survey point without them: its longitude and latitude.
+        let shift = if survey && exact.is_none() {
+            survey_shift.get_or_insert_with(|| Shift::verified("EPSG:4326", crs)).as_ref().map_err(Clone::clone)?
+        } else {
+            &shift
+        };
         all_precise &= exact.is_some();
-        match exact.map(Ok).unwrap_or_else(|| geojson_geom(&f["geometry"], z, &shift)) {
+        match exact.map(Ok).unwrap_or_else(|| geojson_geom(&f["geometry"], z, shift)) {
             Ok(geoms) if !geoms.is_empty() => out.features.extend(geoms.into_iter().map(|geom| GeoFeature { geom, props: props.clone() })),
             Ok(_) => out.warnings.push(format!("GeoJSON: {} {}: {}", tr("object", "feature"), i + 1, tr("geen tekenbare geometrie", "no drawable geometry"))),
             Err(e) => out.warnings.push(format!("GeoJSON: {} {}: {e}", tr("object", "feature"), i + 1)),

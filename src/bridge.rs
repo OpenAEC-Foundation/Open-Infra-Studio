@@ -1271,6 +1271,20 @@ pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Ex
     r
 }
 
+/// A DWG frames one application's XDATA on an entity with a signed 16-bit
+/// size. Open CAD Studio refuses to save a DWG with a larger record.
+pub(crate) const OBJECT_DATA_MAX_BYTES: usize = i16::MAX as usize;
+
+/// The bytes a record of [`object_data`] takes in a DWG (2007 and later:
+/// UTF-16 strings), counted as Open CAD Studio counts them.
+pub(crate) fn object_data_bytes(record: &ExtendedDataRecord) -> usize {
+    record.values.iter().map(|v| match v {
+        XDataValue::String(s) => 4 + 2 * s.encode_utf16().count(),
+        // Not made by `object_data`; at most a 3D point.
+        _ => 25,
+    }).sum()
+}
+
 /// The host registers an XDATA application name only through WriteRecord:
 /// rewrite one entity's record so the drawing carries the APPID.
 pub fn register_object_data(handle: Handle, record: ExtendedDataRecord) {

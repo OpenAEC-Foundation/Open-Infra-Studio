@@ -642,6 +642,9 @@ def survey_sources(root, online=False):
                 points[record["puntnummer"]] = record
         return points
 
+    def reply(name):
+        return json.loads((root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")).read_text(encoding="utf-8"))
+
     for crew, unit, column, values in [
         ("bank", "meter", "hoogte", [0, 0.3048, 0.6096, None]),
         ("field", "foot", "Level", [0, 1, 2, -9999]),
@@ -682,6 +685,13 @@ def survey_sources(root, online=False):
                     source.write_text(json.dumps(dict(type="FeatureCollection", features=rows[:-1] + [damaged])))
                     run(mapped, "badrow", success=False)
                     assert not send("query")["entities"]
+                # Fields that each fit but together exceed what a DWG keeps for
+                # one object: the drawing could no longer be saved as DWG.
+                wide = dict(last, properties={**last["properties"], **{f"p{i:02d}": "x" * 220 for i in range(80)}})
+                source.write_text(json.dumps(dict(type="FeatureCollection", features=rows[:-1] + [wide])))
+                run(mapped, "wide", success=False)
+                assert "D · " in reply("wide")["message"], reply("wide")
+                assert not send("query")["entities"]
                 # Exclude an oversized optional comment without editing the original delivery.
                 profile.write_text(json.dumps(dict(definition, keep=["bron"])))
                 run(mapped, "nocomment")
@@ -697,6 +707,16 @@ def survey_sources(root, online=False):
                 bottom = dict(last, properties={**last["properties"], column: -9999})
                 source.write_text(json.dumps(dict(type="FeatureCollection", features=rows[:-1] + [bottom])))
                 run(mapped, "undeclared", success=False)
+                assert not send("query")["entities"]
+                # A marker matches only its own JSON type: the text "0" as
+                # missing value leaves a measured number 0 alone.
+                profile.write_text(json.dumps(dict(definition, height=dict(definition["height"], missing=["0"]))))
+                text_zero = dict(last, properties={**last["properties"], column: "0"})
+                source.write_text(json.dumps(dict(type="FeatureCollection", features=rows[:-1] + [text_zero])))
+                run(mapped, "textzero")
+                typed = observations(send)
+                assert typed["A"]["z"] == "0.000" and "z" not in typed["D"], typed
+                send("run", cmd="U")
                 assert not send("query")["entities"]
                 profile.write_text(json.dumps(definition))
                 for extra in [dict(numberMatched=8), dict(links=[{"rel": "next", "href": "more"}])]:
@@ -810,6 +830,7 @@ def survey_frames(root, online=False):
     declared = delivery("wells etrs89", wells(1), "urn:ogc:def:crs:EPSG::4258")
     bare = delivery("wells", wells(3))
     wgs84 = delivery("wells wgs84", wells(5), "urn:ogc:def:crs:OGC:1.3:CRS84")
+    local = delivery("wells local", wells(7), "LOCAL:grid")
     site = f"GIS_SITE RD {x:.0f} {y:.0f} 100 100 Wells"
     with drawing(root, offline=True) as (send, run):
         run(site, "site")
@@ -824,6 +845,10 @@ def survey_frames(root, online=False):
         # WGS 84 and ETRS89 drift apart by centimetres a year: no silent equation.
         refused(send, run, f'GIS_FILE_IMPORT "{wgs84}" SURVEY=bro-gmw-ground', "wgs84",
                 "World Geodetic System 1984", "Amersfoort")
+        # A declaration that cannot be read is no absent one: the supplier's
+        # ETRS89 does not stand in for it, the designer names the system.
+        refused(send, run, f'GIS_FILE_IMPORT "{local}" SURVEY=bro-gmw-ground', "localgrid", "EPSG")
+        assert "4258" not in reply("localgrid")["message"], reply("localgrid")
     if online:
         with drawing(root) as (send, run):
             run(site, "site")
@@ -874,6 +899,49 @@ def survey_frames(root, online=False):
             run(f"GIS_SITE {lon} {lat} 200 200 EPSG:32619 Marsh", "site")
             refused(send, run, f'GIS_FILE_IMPORT "{nad83}" SURVEY=ri-ninigret-2018', "nad83",
                     "NAD83 (National Spatial Reference System 2011)", "World Geodetic System 1984")
+        # Two ordinates of a geocentric position fix no place on the ground.
+        geocentric = delivery("marsh geocentric", [([6378136.999035, 0, 110.574276], {"ID": "G1", "Elevation_m": 0})],
+                              "urn:ogc:def:crs:EPSG::4978")
+        with drawing(root) as (send, run):
+            run("GIS_SITE 0 0 100 100 EPSG:3857", "site")
+            refused(send, run, f'GIS_FILE_IMPORT "{geocentric}" SURVEY=ri-ninigret-2018', "geocentric", "EPSG:4978", "X, Y, Z")
+        # A project system fetched once keeps its reference frame in the
+        # drawing: the next import is verified offline after reopening.
+        with drawing(root) as (send, run):
+            run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3395 Marsh", "site")
+            assert not send("save", path=str(root / "mercator.dwg")).get("dropped_on_save")
+        with drawing(root, root / "mercator.dwg", offline=True) as (send, run):
+            run(f'GIS_FILE_IMPORT "{plain}" SURVEY=ri-ninigret-2018', "mercator")
+            points = observations(send)
+            assert len(points) == 4, points
+            # World Mercator on the WGS 84 ellipsoid (EPSG Guidance Note 7-2, Mercator variant A).
+            a, f = 6378137.0, 1 / 298.257223563
+            ecc = math.sqrt(f * (2 - f))
+            phi = math.radians(lat)
+            at(points["M1"], a * math.radians(lon),
+               a * math.log(math.tan(math.pi / 4 + phi / 2) * ((1 - ecc * math.sin(phi)) / (1 + ecc * math.sin(phi))) ** (ecc / 2)))
+    # An export put back in another project follows the same rule as the
+    # delivery: its survey points need a transformation the program can
+    # vouch for. Dordrecht measured in WGS 84, designed in UTM 31N.
+    profile = root / "pier.json"
+    profile.write_text(json.dumps(dict(version=1, id="pier-7-survey", name="Pier 7 survey", attribution="Pier 7 field team",
+                                       identifier="Station", height=dict(field="Level", unit="foot", datum="Pier 7"))))
+    lon, lat = 4.6606, 51.8141
+    pier = delivery("pier", [([lon, lat], {"Station": "P1", "Level": 1}), ([lon + 0.0002, lat], {"Station": "P2", "Level": 0})])
+    with drawing(root, offline=True) as (send, run):
+        run(f"GIS_SITE {lon} {lat} 200 200 EPSG:32631 Pier", "site")
+        run(f'GIS_FILE_IMPORT "{pier}" SURVEY="{profile}"', "pier")
+        for ext in ["geojson", "gpkg"]:
+            run(f"GIS_EXPORT {root}/pier-export.{ext}", "pierexport")
+    for ext in ["geojson", "gpkg"]:
+        with drawing(root, offline=True) as (send, run):
+            run("GIS_SITE RD 104885 425320 200 200 Pier", "site")
+            refused(send, run, f'GIS_FILE_IMPORT "{root}/pier-export.{ext}"', "pierrd", "World Geodetic System 1984", "Amersfoort")
+        # The same frame: only the projections apply.
+        with drawing(root, offline=True) as (send, run):
+            run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3857 Pier", "site")
+            run(f'GIS_FILE_IMPORT "{root}/pier-export.{ext}"', "piermercator")
+            assert set(observations(send)) == {"P1", "P2"}
     print("Survey points landed within a millimetre of NSGI's and PROJ's values, or were refused with the missing transformation.")
 
 

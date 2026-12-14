@@ -117,15 +117,24 @@ Each feature must be one `Point` with a unique, nonempty identifier.
 Use the exact field names. Omit `code` when the survey has no code column.
 Only the named height property supplies a height. A third coordinate in
 the geometry is ignored. A null value or a listed missing value gives a
-point without height. A measured zero counts. Use `meter`, `millimeter`,
-`foot` or `usSurveyFoot` as appropriate. The importer converts units to
-metres and keeps the original attributes and credit on the point in the
-DWG. It does not convert between height references.
+point without height. A missing value only matches a value of its own
+type: the text `"0"` does not match the number `0`. A measured zero
+counts. Use `meter`, `millimeter`, `foot` or `usSurveyFoot` as
+appropriate. The importer converts units to metres and keeps the original
+attributes and credit on the point in the DWG. It does not convert between
+height references.
+
+A DWG keeps at most 32,767 bytes of object data per point. When the
+attributes of one point need more, the import stops and names that point.
+List the attributes you need in `keep`. The point number, height,
+reference and source are always kept.
 
 Add `"default_crs": "EPSG:4258"` when the supplier always delivers in one
 coordinate system and its files do not say so. A coordinate system declared
 in the file, or chosen in the dialog or the command, comes first. Without
-either, GeoJSON is longitude and latitude in WGS 84.
+either, GeoJSON is longitude and latitude in WGS 84. When the file declares
+a coordinate system the program cannot read, `default_crs` does not apply.
+Specify the source EPSG code yourself.
 
 Set `datum` to `"unknown"` if the reference is unknown. A named datum
 can include a `system` description and a `datum_field` to check against
@@ -162,13 +171,23 @@ A survey point may not.
   when the grid cannot be downloaded.
 - Anything else is refused. That includes WGS 84 to RD and NAD83(2011) to
   WGS 84. These look alike but differ by decimetres up to a metre.
+- A geocentric system, such as EPSG:4978, is refused. Its X and Y alone
+  do not give a position on the ground.
 
 The message names both coordinate systems and their reference frames.
 Ask the surveyor for the points in the project coordinate system, or
 choose the coordinate system they were really measured in. Do not choose
 another system only to get past the check. A system outside the built-in
 list needs its definition from epsg.io once, so the first import in that
-system needs an internet connection.
+system needs an internet connection. The drawing keeps the reference frame
+of its project coordinate system. After reopening, an import works
+offline. A drawing saved before this version does not have it yet and
+still needs the connection.
+
+The same rule applies when you put an Open Infra GeoJSON or GeoPackage
+export back in another project. Its survey points are refused when no
+verified transformation exists. The dialog then offers the file only as
+GIS features and says why. Other elements follow the map transformation.
 
 ### Confirming or correcting a survey
 

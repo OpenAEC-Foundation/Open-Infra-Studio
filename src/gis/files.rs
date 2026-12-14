@@ -154,7 +154,9 @@ fn epsg_from_name(name: &str) -> Option<String> {
     if last == "CRS84" {
         return Some("EPSG:4326".into());
     }
-    (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) && name.split([':', '/', '#']).any(|s| s == "EPSG"))
+    // The legacy GML form http://www.opengis.net/gml/srs/epsg.xml#3857.
+    let legacy = name.rsplit_once('#').is_some_and(|(head, _)| head.rsplit('/').next() == Some("EPSG.XML"));
+    (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) && (legacy || name.split([':', '/', '#']).any(|s| s == "EPSG")))
         .then(|| format!("EPSG:{last}"))
 }
 

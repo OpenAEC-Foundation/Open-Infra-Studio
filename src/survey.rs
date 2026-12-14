@@ -231,12 +231,22 @@ impl Description {
     }
 
     /// The CRS of the coordinates: the designer's explicit choice, else the
-    /// file's own declaration, else the supplier's from this description,
-    /// else the format's default (longitude and latitude for GeoJSON).
+    /// file's own declaration, else, when the file declares none, the
+    /// supplier's from this description or the format's default (longitude
+    /// and latitude for GeoJSON). A declaration that cannot be read is not
+    /// an absent one: then only the designer's choice counts.
     pub fn source_crs(&self, data: &FileData, chosen: Option<&str>) -> Result<String, String> {
-        let declared = chosen.or(data.crs.as_deref()).or(self.default_crs.as_deref()).or(data.source_crs.as_deref())
+        // The GeoJSON reader gives its default only to a file that declares nothing.
+        let undeclared = data.source_crs.is_some();
+        let declared = chosen.or(data.crs.as_deref())
+            .or_else(|| self.default_crs.as_deref().or(data.source_crs.as_deref()).filter(|_| undeclared))
             .filter(|c| !c.trim().is_empty())
-            .ok_or_else(|| tr("Onbekend bronstelsel. Geef de EPSG-code van het bestand.", "Unknown source CRS. Specify the file's EPSG code.").to_owned())?;
+            .ok_or_else(|| if data.crs.is_none() && !undeclared {
+                tr("Het coördinatenstelsel in het bestand is onleesbaar. Geef de EPSG-code waarin de punten zijn gemeten.",
+                    "The file's coordinate system declaration cannot be read. Specify the EPSG code the points were measured in.")
+            } else {
+                tr("Onbekend bronstelsel. Geef de EPSG-code van het bestand.", "Unknown source CRS. Specify the file's EPSG code.")
+            }.to_owned())?;
         epsg(declared).ok_or_else(|| format!("{} '{declared}' · EPSG:nnnn", tr("Onbekend bronstelsel", "Unknown source CRS")))
     }
 
@@ -299,11 +309,17 @@ impl Description {
             }
         }
         let raw = property(&h.field)?;
-        let value = number(raw);
-        let z = if raw.is_null() || h.missing.iter().any(|m| m == raw || value.zip(number(m)).is_some_and(|(a, b)| a == b)) {
+        // A marker matches only a value of its own JSON type: the text "0"
+        // as marker leaves a measured number 0 alone, and the number -9999
+        // matches -9999.0.
+        let missing = |m: &Value| match (m, raw) {
+            (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+            _ => m == raw,
+        };
+        let z = if raw.is_null() || h.missing.iter().any(missing) {
             None
         } else {
-            let z = value.map(|z| z * factor).filter(|z| z.is_finite()).ok_or_else(||
+            let z = number(raw).map(|z| z * factor).filter(|z| z.is_finite()).ok_or_else(||
                 format!("{name} · {} {} = {raw}", tr("Ongeldige hoogte", "Invalid height"), h.field))?;
             let [lo, hi] = h.range_m.unwrap_or([-500.0, 9000.0]);
             if !(lo..=hi).contains(&z) {
@@ -386,6 +402,15 @@ impl Description {
                 })?;
                 fields.push((field, value));
             }
+            // A DWG cannot keep a larger record: the drawing could not be
+            // saved. Keep every native field and refuse rather than drop
+            // supplier attributes without notice.
+            let bytes = bridge::object_data_bytes(&landmeten::survey_record(&point, &source, &reference, &fields));
+            if bytes > bridge::OBJECT_DATA_MAX_BYTES {
+                return Err(format!("{} · {bytes} > {} bytes · {}", point.name, bridge::OBJECT_DATA_MAX_BYTES, tr(
+                    "De velden van dit punt passen niet in de objectgegevens van een DWG. Kies de extra velden met keep.",
+                    "The fields of this point do not fit in the object data of a DWG. Select the extra fields with keep.")));
+            }
             rows.push((point, fields));
         }
         // A survey can straddle the area or provide control points just
@@ -395,13 +420,9 @@ impl Description {
                 tr("Het dichtstbijzijnde punt ligt ver buiten het projectgebied. Controleer X/Y, het bronstelsel en het gebied.",
                     "The closest point is far outside the project area. Check X/Y order, source CRS and project area.")));
         }
-        visit_recorded(|id, number, _| {
-            if id == self.id && names.contains(number) {
-                return Err(format!("{id} · {number} · {}", tr("Dit meetpunt staat al in de tekening.", "This survey point is already in the drawing.")));
-            }
-            Ok(())
-        })?;
-        Ok(Plan { source, source_crs, project_crs: site.crs.clone(), reference, rows, heights })
+        let plan = Plan { id: self.id.clone(), source, source_crs, project_crs: site.crs.clone(), reference, rows, heights };
+        plan.unrecorded()?;
+        Ok(plan)
     }
 
     pub fn place_file(&self, site: &Site, path: &Path, data: &FileData, chosen: Option<&str>) -> Result<String, String> {
@@ -409,26 +430,30 @@ impl Description {
         let mut ctx = Ctx::new(&civiel::settings())?;
         ctx.site = Some(site.clone());
         let mut out = Out::default();
-        let Plan { source, reference, rows, heights, .. } = plan;
-        let count = landmeten::draw_observations(&ctx, rows.iter().map(|(p, f)| (p, f.as_slice())), &source, &reference, &mut out)?;
-        let label = format!("{} {source}", tr("Meetpunten", "Survey points"));
+        let count = landmeten::draw_observations(&ctx, plan.rows.iter().map(|(p, f)| (p, f.as_slice())), &plan.source, &plan.reference, &mut out)?;
+        let label = format!("{} {}", tr("Meetpunten", "Survey points"), plan.source);
         bridge::with_import_undo(&label, || {
+            // Again under the write lock: another import may have placed
+            // the same points since the check.
+            plan.unrecorded()?;
             let handles = out.write_import(&label, "Landmeten")?;
             landmeten::index_points(&handles, count);
             Ok(())
         })?;
         api::note("punten", count);
-        api::note("met_hoogte", heights.known);
-        api::note("hoogtebereik_m", heights.range);
+        api::note("met_hoogte", plan.heights.known);
+        api::note("hoogtebereik_m", plan.heights.range);
         api::note("bron", self.id.clone());
-        api::note("hoogtereferentie", reference.datum.clone());
+        api::note("hoogtereferentie", plan.reference.datum.clone());
         Ok(format!("{count} {} · {} · {} · {}", tr("meetpunten", "survey points"),
-            heights.summary(count), self.height.datum, self.attribution))
+            plan.heights.summary(count), self.height.datum, self.attribution))
     }
 }
 
 /// What an import would draw, after every check passed.
 pub(crate) struct Plan {
+    /// The description's ID, under which the points are recorded.
+    id: String,
     source: String,
     pub source_crs: String,
     pub project_crs: String,
@@ -440,6 +465,17 @@ pub(crate) struct Plan {
 impl Plan {
     pub fn count(&self) -> usize {
         self.rows.len()
+    }
+
+    /// Refuse a point the drawing already has from the same description.
+    fn unrecorded(&self) -> Result<(), String> {
+        let names: HashSet<&str> = self.rows.iter().map(|(p, _)| p.name.as_str()).collect();
+        visit_recorded(|id, number, _| {
+            if id == self.id && names.contains(number) {
+                return Err(format!("{id} · {number} · {}", tr("Dit meetpunt staat al in de tekening.", "This survey point is already in the drawing.")));
+            }
+            Ok(())
+        })
     }
 }
 

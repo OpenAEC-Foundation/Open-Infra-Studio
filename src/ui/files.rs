@@ -24,6 +24,8 @@ struct Read {
     bounds: Option<[f64; 4]>,
     fields: Vec<String>,
     export: Option<(Export, String)>,
+    /// Why the file cannot be put back as a drawing, when it could not.
+    unrestorable: Option<String>,
 }
 
 type SurveyCheck = (Description, Result<survey::Plan, String>);
@@ -104,9 +106,13 @@ impl FilesPage {
         let fallback = bridge::site().unwrap_or_default().crs;
         self.read = Some(Job::spawn(tr("Bestand lezen…", "Reading the file…"), move |_| {
             let data = files::read_in(&p, layer.as_deref(), files::Source { chosen: chosen.as_deref(), fallback: Some(&fallback) })?;
-            // Not recognisable as an export: still a plain GIS file.
-            let export = geoimport::read(&p, &crs).ok().flatten().map(|x| (x, crs));
-            Ok(Read { bounds: data.bounds(), fields: data.fields(), data, export })
+            // Not recognisable as an export: still a plain GIS file. Say
+            // why an export cannot be restored (its survey points, say).
+            let (export, unrestorable) = match geoimport::read(&p, &crs) {
+                Ok(x) => (x.map(|x| (x, crs)), None),
+                Err(e) => (None, Some(e)),
+            };
+            Ok(Read { bounds: data.bounds(), fields: data.fields(), data, export, unrestorable })
         }));
     }
 
@@ -225,11 +231,15 @@ impl FilesPage {
     pub fn page(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.read) {
             match r {
-                Ok(Read { data: d, bounds, fields, export }) => {
+                Ok(Read { data: d, bounds, fields, export, unrestorable }) => {
                     let site = bridge::site().unwrap_or_default();
                     let path = self.loaded.as_ref().map(|(p, _)| p.clone()).unwrap_or_default();
                     self.opt = Some(FileOptions::for_file(&path, &d, &site));
-                    self.message = Some((true, d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")))));
+                    let mut report = d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")));
+                    if let Some(e) = unrestorable {
+                        report.push_str(&format!("\n{} {e}", tr("Niet terug te zetten als tekening:", "Cannot be restored as a drawing:")));
+                    }
+                    self.message = Some((true, report));
                     self.data = Some(Arc::new(d));
                     self.fields = fields;
                     self.bounds = bounds;

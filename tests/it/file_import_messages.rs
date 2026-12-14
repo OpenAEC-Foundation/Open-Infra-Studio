@@ -40,3 +40,31 @@ fn unreadable_gml_import_returns_the_object_and_reason_without_drawing() {
     assert!(drawing.undo.lock().unwrap().is_empty());
     assert_eq!(result.unwrap_err(), format!("{}\n{}", tr("geen tekenbare objecten in het bestand", "no drawable features in the file"), data.warnings[0]));
 }
+
+/// Older GIS software still writes the legacy URL form of an EPSG code.
+/// A GeoJSON with it lands where it says, and GML names the same system.
+#[test]
+fn a_legacy_epsg_url_still_names_the_system_of_geojson_and_gml() {
+    let srs = "http://www.opengis.net/gml/srs/epsg.xml#3857";
+    let dir = std::env::temp_dir().join(format!("oi-legacy-srs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let geojson = dir.join("legacy.geojson");
+    std::fs::write(&geojson, serde_json::json!({"type": "FeatureCollection", "crs": {"type": "name", "properties": {"name": srs}},
+        "features": [{"type": "Feature", "properties": {"naam": "A"}, "geometry": {"type": "Point", "coordinates": [1000.0, 1000.0]}}]}).to_string()).unwrap();
+    let gml = dir.join("legacy.gml");
+    std::fs::write(&gml, format!(r#"<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:t="urn:open-infra:test"><wfs:member><t:point gml:id="p1"><t:geometry><gml:Point srsName="{srs}"><gml:pos>1000 1000</gml:pos></gml:Point></t:geometry></t:point></wfs:member></wfs:FeatureCollection>"#)).unwrap();
+    for path in [&geojson, &gml] {
+        assert_eq!(files::read(path, None).unwrap().crs.as_deref(), Some("EPSG:3857"), "{}", path.display());
+    }
+    let site = Site { crs: "EPSG:3857".into(), origin_e: 1000.0, origin_n: 1000.0, ..Site::default() };
+    let drawing = Arc::new(Drawing::default());
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 74103, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let result = bridge::with_command_context(target, Some(site.clone()), None, || bestand::import_path(&site, &geojson, None, &|_| {}));
+    std::fs::remove_dir_all(&dir).unwrap();
+    result.unwrap();
+    let centres: Vec<_> = drawing.entities.lock().unwrap().iter().filter_map(|e| match e {
+        ocs_plugin_api::host::codec::EntityType::Circle(c) => Some((c.center.x, c.center.y)),
+        _ => None,
+    }).collect();
+    assert_eq!(centres, vec![(1000.0, 1000.0)]);
+}

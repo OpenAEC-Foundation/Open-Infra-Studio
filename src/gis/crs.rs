@@ -243,15 +243,27 @@ fn definition(num: &str) -> Result<(Option<String>, Option<String>), String> {
 /// definition at epsg.io. Two systems share a frame only by this name.
 pub fn frame(code: &str) -> Result<String, String> {
     let code = normalize(code);
-    if let Some(f) = frames().lock().unwrap().get(&code) {
-        return Ok(f.clone());
-    }
-    if define_utm(&code).is_some() {
-        return Ok(WGS84_FRAME.into());
+    if let Some(f) = known_frame(&code) {
+        return Ok(f);
     }
     let num = code.strip_prefix("EPSG:").filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         .ok_or_else(|| format!("{code}: geen EPSG-code / not an EPSG code"))?;
     definition(num)?.1.ok_or_else(|| format!("{code}: epsg.io noemt geen datum / epsg.io names no datum"))
+}
+
+/// The reference frame of `code` when it is known without the network:
+/// built in, automatic UTM, read before or stored with the drawing.
+pub fn known_frame(code: &str) -> Option<String> {
+    let code = normalize(code);
+    if let Some(f) = frames().lock().unwrap().get(&code) {
+        return Some(f.clone());
+    }
+    define_utm(&code).map(|_| WGS84_FRAME.into())
+}
+
+/// Register the frame of a system that was stored with a drawing.
+pub fn register_frame(code: &str, frame: &str) {
+    frames().lock().unwrap().entry(normalize(code)).or_insert_with(|| frame.to_owned());
 }
 
 /// Register a definition that was stored with a drawing (no network needed).
@@ -426,7 +438,14 @@ impl Transformer {
         use crate::lang::tr;
         let (a, b) = (normalize(from), normalize(to));
         for code in [&a, &b] {
-            ensure(code).map_err(|e| format!("{code} · {} · {e}", tr("Kan het stelsel niet laden", "Cannot load the CRS")))?;
+            let info = ensure(code).map_err(|e| format!("{code} · {} · {e}", tr("Kan het stelsel niet laden", "Cannot load the CRS")))?;
+            // A point carries two ordinates. In a geocentric system those
+            // two do not fix a position on the ground: the third is needed.
+            if info.proj4.split_whitespace().any(|t| t == "+proj=geocent" || t == "+proj=cart") {
+                return Err(format!("{code} · {}", tr(
+                    "Een geocentrisch stelsel (X, Y, Z vanaf het middelpunt van de aarde) geeft geen ligging met twee coördinaten. Vraag de punten aan in lengte- en breedtegraad of in het projectstelsel.",
+                    "A geocentric CRS (X, Y, Z from the centre of the earth) gives no position with two coordinates. Ask for the points in longitude and latitude or in the project CRS.")));
+            }
         }
         if a == b {
             return Self::new(&a, &b);

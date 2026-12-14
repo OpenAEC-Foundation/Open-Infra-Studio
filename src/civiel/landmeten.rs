@@ -256,6 +256,25 @@ pub(super) fn draw_referenced(
     draw_observations(ctx, points.iter().map(|p| (p, &[][..])), source, reference, out)
 }
 
+/// The object data of a native survey point: its own fields first, then
+/// the provenance of a described delivery.
+pub(crate) fn survey_record(
+    p: &SurveyPoint, source: &str, reference: &super::heights::HeightReference, attributes: &[(String, String)],
+) -> ocs_plugin_api::host::ExtendedDataRecord {
+    let mut pairs = vec![("puntnummer", p.name.clone()), ("x", format!("{:.3}", p.e)), ("y", format!("{:.3}", p.n))];
+    if let Some(h) = p.z {
+        pairs.push(("z", format!("{h:.3}")));
+    }
+    if !p.code.is_empty() {
+        pairs.push(("code", p.code.clone()));
+    }
+    if !source.is_empty() {
+        pairs.push(("bron", source.to_string()));
+    }
+    reference.write(&mut pairs);
+    crate::bridge::object_data(pairs.into_iter().chain(attributes.iter().map(|(key, value)| (key.as_str(), value.clone()))))
+}
+
 /// All survey imports produce the same native point, symbol and labels.
 /// A described delivery can also carry its provenance on each point.
 pub(crate) fn draw_observations<'a>(
@@ -273,18 +292,7 @@ pub(crate) fn draw_observations<'a>(
         if !at.iter().all(|v| v.is_finite()) || !z.is_finite() {
             return Err(format!("{} '{}'", tr("Ongeldige coördinaten voor punt", "Invalid coordinates for point"), p.name));
         }
-        let mut pairs = vec![("puntnummer", p.name.clone()), ("x", format!("{:.3}", p.e)), ("y", format!("{:.3}", p.n))];
-        if let Some(h) = p.z {
-            pairs.push(("z", format!("{h:.3}")));
-        }
-        if !p.code.is_empty() {
-            pairs.push(("code", p.code.clone()));
-        }
-        if !source.is_empty() {
-            pairs.push(("bron", source.to_string()));
-        }
-        reference.write(&mut pairs);
-        let d = crate::bridge::object_data(pairs.into_iter().chain(attributes.iter().map(|(key, value)| (key.as_str(), value.clone()))));
+        let d = survey_record(p, source, reference, attributes);
         let mut symbol = Vec::new();
         let mut pt = EntityType::Point(Point::from_coords(at[0], at[1], z));
         pt.common_mut().extended_data.add_record(d.clone());
