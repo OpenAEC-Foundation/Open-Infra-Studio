@@ -2,7 +2,7 @@
 
 The **Grondwerk / Grading** group on the Civiel tab adds the tools to design a site's ground: 3D feature lines, building plot plateaus and slopes that run out to the existing ground, one design surface for all of them ("bouwrijp maken"), exact cut and fill between two TINs, and the mass haul diagram of a corridor.
 
-Everything works on drawings in metres, millimetres or centimetres, at any location: the existing ground is the current terrain of status B in the drawing (`CIV_TIN`, LandXML), otherwise the height source of the project (AHN in the Netherlands, worldwide terrain elsewhere). Only the surveys under a grading take part, and two surveys that disagree there stop it (see [one existing ground](civiel-uitwisseling.md#one-existing-ground)). Every command takes `KEY=value` arguments and `ID=<name>` (see the main README); `CIV_HELP GRADING` lists them on the command line.
+Everything works on drawings in metres, millimetres or centimetres, at any location: the existing ground is the current terrain of status B in the drawing (`CIV_TIN`, LandXML), otherwise the height source of the project (AHN in the Netherlands, worldwide terrain elsewhere). Only the surveys under a grading take part; where they overlap, the one on top in the order gives the height, and only different height references among them stop it (see [one existing ground](civiel-uitwisseling.md#one-existing-ground)). Every command takes `KEY=value` arguments and `ID=<name>` (see the main README); `CIV_HELP GRADING` lists them on the command line.
 
 ## Ribbon
 
@@ -102,15 +102,16 @@ The grid and exact methods use the same selection. With an existing surface
 comparison. If both deliveries are on existing-ground layers and there is
 no design surface, select the delivery to use as the design. The other
 supplies the ground. With two overlapping existing surveys selected, the
-one imported first is the ground and the result says so. `GROND=<handle>`
-names the ground yourself: any mesh of that delivery will do, and the
-selection is then the design. Use it to swap the two, or to pick a pair
-out of three surveys of the same area. Adjacent surveys can cover different
-parts of a design. If two surveys cover the same area there, select one
-existing surface and one design surface, or name the ground. If the newer
-survey replaces the older one, [mark it as the revision](civiel-uitwisseling.md#a-survey-revision).
-Only surveys under the design take part: overlapping surveys elsewhere in
-the drawing do not stop a comparison. A replaced survey never takes part. Each new terrain
+superseded one, else the lower one in the [order](civiel-uitwisseling.md#the-order),
+is the ground and the result says so: the sign stays the same when the newer
+survey [replaces](civiel-uitwisseling.md#a-survey-revision) the older one.
+`GROND=<handle>` names the ground yourself: any mesh of that delivery will
+do, and the selection is then the design. Use it to swap the two, or to pick
+a pair out of three surveys of the same area. Otherwise the ground side is
+the existing ground as one surface: where surveys overlap under the design,
+the one on top counts, and the result names them in order. Only surveys
+under the design take part. A replaced survey takes part only when it is
+selected. Two overlapping designs still stop the comparison. Each new terrain
 keeps its own identity when you save and reopen the DWG, even when
 two surveyors both sent a file called `survey.xml`. Two different declared
 height references stop the comparison. A partly declared comparison carries

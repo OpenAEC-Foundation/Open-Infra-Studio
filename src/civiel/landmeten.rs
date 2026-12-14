@@ -475,8 +475,8 @@ impl Placer {
 
     /// A point at a drawing position; without a height, the ground's.
     pub fn place_with(&mut self, at: XY, z: Option<f64>, name: Option<String>, code: String) -> Result<String, String> {
-        // A typed Z needs no ground (even when there are conflicting
-        // terrains). Read the drawing once for a run of clicked points.
+        // A typed Z needs no ground. Read the drawing once for a run of
+        // clicked points.
         let next = match self.next {
             Some(n) if z.is_some() || self.maaiveld.is_some() => n,
             _ => {

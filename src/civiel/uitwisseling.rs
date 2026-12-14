@@ -405,8 +405,8 @@ pub fn gather_from(
                     Maaiveld::Bron(b) => b.label(),
                     Maaiveld::Puntenwolk(p) => p.label(),
                 };
-                // Overlapping surveys with different heights along the axis:
-                // no ground line rather than a mixed one.
+                // Surveys on different height references along the axis: no
+                // ground line rather than one mixed from two zeroes.
                 if let Some(why) = match g { Maaiveld::Tin(t) => t.check().err(), _ => None } {
                     pts.clear();
                     let warning = format!("{} {name}: {why}", tr("Maaiveldprofiel weggelaten bij", "Ground profile omitted for"));

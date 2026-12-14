@@ -76,6 +76,18 @@ CSV. Bij drie metingen met dezelfde bestandsnaam en bij een gekopieerd
 terrein controleert ze welke oppervlakken de volumeberekening gebruikt,
 ook als het terrein uit meer dan één mesh bestaat.
 
+Het bestaand maaiveld als geordende stapel heeft een eigen reeks
+gevallen, elk in een eigen tekening, die allemaal gemeld worden voor de
+eerste fout: een model onder een gedetailleerde meting; twee
+aangrenzende metingen met een overlapstrook (`STAP=1` en `STAP=0.5`,
+`CIV_INFO` toont de strook); een revisie in beide inleesvolgordes, met en
+zonder meetdatum, met `CIV_TERRAIN_ORDER`, `U` en opslaan en heropenen;
+vervangen (geweigerd zonder overlap, het deel zonder maaiveld, terugzetten
+in een keten); `CIV_PROFILES_UPDATE` bij een onleesbaar maaiveld; het
+teken van `CIV_VOLUME` voor en na vervangen; `CIV_TIN VERVANGT=` met een
+`;`-lijst; en een LandXML-bestand met bestaand en ontwerp. Met `--ahn`
+komt AHN na een meting eronder te liggen.
+
 De tweede proef leest dezelfde vier punten in meters en in feet met twee
 verschillende bronbeschrijvingen. Ze vergelijkt een gemeten nul met een
 ontbrekende hoogte, ook na opnieuw openen van de DWG en uitwisseling via

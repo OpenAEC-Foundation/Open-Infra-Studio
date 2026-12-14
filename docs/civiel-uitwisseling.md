@@ -28,7 +28,7 @@ The command reads the drawing the way the other civil commands do: through the o
 | Survey points | POINTs on `OG-HOOGTEPUNT`, or with a point number in their object data |
 | Surfaces | meshes and 3D faces on `OG-TRIANGULATIE`; status B (existing) or N (design) from the layer; one surface per object data record, so two TINs never merge; the name from `terrein` (or `corridor`) |
 | Alignments | polylines on `AM-AS` with an alignment name, without offset, design profile or corridor data; the start station from `beginstation` |
-| Ground profile | sampled along the alignment every `STAP` m (and at every tangent point) on the [existing ground](#one-existing-ground); with a length profile but no TIN, from AHN; left out with a warning where two surveys disagree |
+| Ground profile | sampled along the alignment every `STAP` m (and at every tangent point) on the [existing ground](#one-existing-ground); with a length profile but no TIN, from AHN; left out with a warning where the surveys along it have different height references |
 | Design profile | the PVIs (`pvi`) and curve length (`boog_m`) of the design profile, with the same parabolic curves the drawing shows |
 | Corridors | the feature lines of the index entry `corridor`, the design surface by its `corridor` data, the alignment and assembly from the corridor's 3D axis line |
 
@@ -270,64 +270,150 @@ LandXML keeps the alignment and reports the omitted profile.
 ## One existing ground
 
 Every civil tool reads the existing ground the same way. The ground is the
-current terrain deliveries of status B: each LandXML surface, `CIV_TIN` or
-AHN download is one delivery.
+current terrain deliveries of status B: each LandXML surface, `CIV_TIN`,
+AHN download, point cloud terrain or city model relief is one delivery. A
+copy of a delivery (`COPY`) is a delivery of its own.
+
+The deliveries lie in an order. Where several cover a place, the one on top
+gives the height there, exactly; the ones under it give the height where it
+does not lie. Nothing is blended, and an overlap never stops a tool.
 
 - Only the deliveries under the work take part. A profile, corridor, sewer,
   plateau or survey point samples the ground where it lies. A survey on
   another height reference 100 m away does not stop it.
-- Deliveries that meet at an edge are one ground.
-- Two deliveries of one status that give different heights at the same
-  place stop the tool before it draws. The message names both, says where,
-  and gives the command that resolves it.
-- The deliveries that are used must have the same height reference.
+- The deliveries that give the heights a tool uses must have the same height
+  reference. That is the only reason the ground can refuse.
+- A tool that used more than one delivery says so in order, top first:
+  `bestaand maaiveld: Inmeting R1 boven AHN` (`existing ground: … over …`).
 - Without a terrain in the drawing the tools use AHN, or the worldwide
   terrain outside the Netherlands.
 
-Tools that take a whole terrain use a natural scope. Contours, height
-analysis, labels and hydrology use the selected terrain, or else all current
-deliveries. Sight-line obstacles and the settlement map use the area around
-their axis or load. Volume commands keep their own rule: two surveys that
-overlap under the design stop the comparison, because the area would count
-twice. Select one or name it with `GROND=`.
+### The order
+
+Each delivery records its place in its object data, so the order survives
+saving and reopening the DWG and every change of it is one undo step:
+
+| Key | Value |
+|---|---|
+| `oi.terrain.v1.order` | a number; higher lies on top |
+| `oi.terrain.v1.origin` | `model` (downloaded from a source of the catalogue, AHN as a point cloud, or a city model relief) or `survey` (everything else) |
+| `oi.terrain.v1.date` | the survey date the file states (the LandXML `date`), `YYYY-MM-DD` |
+
+A new delivery gets its place when it arrives, by the same rule for every
+country and source:
+
+1. A survey lies above a model.
+2. Between two of the same kind, the later survey date lies on top when both
+   state one; otherwise the one read later.
+
+It goes directly under the lowest delivery that would lie above it by these
+rules, else on top. A delivery without an order number (from before this
+rule, or drawn by other CAD) takes its place by the same rules, with the
+handle order as its arrival. 3D faces without any delivery data form one
+terrain, read in handle order; `CIV_INFO` says they carry no delivery data.
+
+The import result lists, for every current delivery the new one overlaps,
+which lies on top and why (`volgorde`: `terrein`, `overlapt`, `boven`,
+`reden` = `soort`, `datum`, `later`, `gekozen` or `volgorde`), and the
+command that changes it.
+
+Say where a new delivery goes when you read it:
+
+```
+CIV_LANDXML r1.xml BOVEN="Inmeting R0"
+CIV_LANDXML model.xml ONDER=86
+CIV_TIN BRON=PUNTEN VERVANGT="Terrein 2"
+```
+
+Or change the order afterwards:
+
+```
+CIV_TERRAIN_ORDER
+CIV_TERRAIN_ORDER TERREIN="Inmeting R0" BOVEN="Inmeting R1"
+CIV_TERRAIN_ORDER TERREIN="Inmeting R0" ONDER=86
+```
+
+Without arguments `CIV_TERRAIN_ORDER` (Dutch `CIV_TERREINVOLGORDE`) lists the
+current deliveries top first, the superseded ones, and for every two that
+overlap the largest height difference and where. A terrain is named by its
+name or the handle of any of its objects; an exact name goes first, and two
+deliveries with the same name (a copy) need the handle.
+
+Read from the ribbon, a LandXML file that overlaps existing ground asks
+first: the default order (it says above or under what), or for each
+delivery it overlaps "replaces", "lies above" and "lies under". "Replaces"
+is preselected when the name and the extent match, otherwise the default
+order. Cancel reads nothing. A script, the command line and the AI tools
+never get the dialog: they give `VERVANGT=`, `BOVEN=` or `ONDER=`, or get the
+default order.
 
 ### A survey revision
 
-A new survey of the same place replaces the old one. Say so when you read it:
+A new survey of the same place replaces the old one:
 
 ```
 CIV_LANDXML r1.xml VERVANGT="Inmeting R0"
 CIV_TIN BRON=PUNTEN VERVANGT=86
+CIV_TERRAIN_ORDER TERREIN="Inmeting R1" VERVANGT="Inmeting R0"
+CIV_TERRAIN_ORDER HERSTEL="Inmeting R0"
 ```
 
-`VERVANGT=` takes the terrain name or the handle of any of its meshes.
-Separate several with `;`. Or mark it afterwards:
+`VERVANGT=` takes names or handles, several separated with `;`.
+`VERVANGT=GEEN` reads in the default order. A delivery can only replace
+existing ground it lies over: without overlap it is refused, because it
+would only take ground away. The result says how much of the old survey's
+area is now without any ground (`zonder_maaiveld_m2`), that `BOVEN=` keeps it,
+which profiles in the dependency graph were made on it (`opnieuw`), and which
+other products to make again. When one file brings several surfaces, the
+first that lies over the old one becomes its successor and is named.
 
-```
-CIV_TERRAIN_REVISION TERREIN="Inmeting R1" VERVANGT="Inmeting R0"
-CIV_TERRAIN_REVISION HERSTEL="Inmeting R0"
-```
-
-`HERSTEL=` makes a replaced survey current again. Each of these is one undo
-step.
-
-The old survey stays in the drawing. Its meshes and outline move to the
+The old survey stays in the drawing. Its meshes and outlines move to the
 status V layers (`V-…-OG-TRIANGULATIE-G`, `V-…-OG-GRENS-G`), NLCS
-"vervallen". Its object data records `vervangen_door` (the new survey's
-name) and `oi.terrain.v1.replaced_by` (its ID). The new survey records
-`vervangt` and `oi.terrain.v1.replaces`. This survives saving and reopening
-the DWG. No tool reads a replaced survey as ground.
+"vervallen". Its object data records `vervangen_door` (the new survey's name)
+and `oi.terrain.v1.replaced_by` (its ID). The new survey records `vervangt`
+and `oi.terrain.v1.replaces`. No tool reads a replaced survey as ground. Only
+the replaced delivery's own objects move: a copy of it stays. The layers are
+unlocked for the change, and only those that were locked are locked again.
 
-An import that overlaps a survey still succeeds without `VERVANGT=`. Its
-message says which survey it overlaps and how to mark the revision. Read
-from the ribbon or the command line, the import asks first. It offers
-"replaces <name>", preselected when the name and the extent match.
-`VERVANGT=GEEN` reads a new survey without asking. `CIV_INFO` lists the
-current and replaced deliveries (`leveringen`) and the overlaps that are
-not resolved (`overlappingen`).
+`HERSTEL=` makes a replaced survey current again at its default place, and
+says what lies above and under it. Each of these is one undo step.
 
-The LandXML and IFC exports leave a replaced survey out. Select it to
-export it. The export message names what it left out.
+The LandXML and IFC exports leave a replaced survey out. Select it to export
+it. When the export would otherwise have taken it, its message names what it
+left out.
+
+### A file with existing ground and a design
+
+A LandXML file can hold both (Civil 3D's EG and FG). A surface with
+`state="proposed"` is read as a design (status N). Name others with
+`ONTWERP=<surface>[;…]`. When two surfaces of one file read as existing
+ground overlap, the import says so (`eigen_overlap`) and how to read one as
+a design; the later one in the file lies on top.
+
+### Whole terrains
+
+A tool that takes a whole terrain gets the composite as one surface: each
+lower delivery clipped by the outline of the ones above it, triangle by
+triangle, exactly. Each tool takes the ground of its own work:
+
+| Tool | Scope |
+|---|---|
+| Contours, height analysis (`OPPERVLAK=B` or automatic) | the selected deliveries, else all current ones |
+| Spot heights at given points | the deliveries that reach those points |
+| Spot heights and slope arrows on a grid | all current deliveries |
+| Water drop, catchment | the deliveries under the start points or outlets and those they touch, on and on |
+| Sight lines, settlement map | the area around the axis or load |
+| Dependency graph of profiles | 100 m around the axis |
+| Volume | the deliveries the design overlaps; two selected surveys, of which one may be superseded: the superseded or lower one is the ground |
+
+Contours, the height analysis, the water tools and the volume say which
+deliveries showed, in order. A design (status N) has no order: two designs
+that overlap under a volume still stop it.
+
+In a drawing too large to share with the plugin, the terrain is read by host
+query on the `*-OG-TRIANGULATIE-*` and `*-OG-GRENS-*` layers, so a copy, a
+city model relief and the outlines take part; without host queries, the
+drawing's object index.
 
 ## Corridors in the IFC 4.3 export
 
