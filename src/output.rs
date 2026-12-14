@@ -3,7 +3,14 @@
 //!
 //! How is the command's choice, carried in its target (`bridge::Writes`).
 //! Typed commands, scripts and the AI tools outside managed mode write where
-//! the file is asked for, as before, and replace a file of that name.
+//! the file is asked for and replace a file of that name: the new file is
+//! written under a temporary name beside it and moved over it once complete
+//! ([`Output::finish`]), so a write that fails leaves the old file as it was
+//! and nothing beside it. An existing file must allow writing before
+//! anything is written: one the user protected, or (Windows) one a viewer
+//! holds open, refuses the command before it changes the drawing. A
+//! destination that is no file (a pipe, a device, a link to nothing) is
+//! written into directly.
 //!
 //! A job of the AI tools in managed mode (`OPENAEC_BEHEERD=1`) writes only in
 //! the work folder (`OPENAEC_MAP`), and never replaces or writes into a file
@@ -63,74 +70,188 @@ pub fn no_links(root: &Path) -> Result<(), String> {
     anchored::no_links(root)
 }
 
-/// A file being written; [`Output::finish`] publishes it. Dropped unfinished,
-/// a managed write leaves nothing behind.
+/// A file being written; [`Output::finish`] puts it in place. Dropped
+/// unfinished, it leaves nothing behind (but see [`create_new`]).
 pub struct Output {
     file: BufWriter<File>,
     path: PathBuf,
-    publish: Option<anchored::Publish>,
+    place: Place,
+}
+
+/// Where the file goes once it is complete.
+enum Place {
+    /// It is there already: [`create_new`] outside managed mode, or a
+    /// destination that is no file.
+    Here,
+    /// Over the file asked for, from a temporary file beside it.
+    Over(Staged),
+    /// Published in the work folder (managed mode).
+    Fresh(anchored::Publish),
+}
+
+/// A temporary file beside `to`, removed unless it was moved over `to`.
+struct Staged {
+    tmp: PathBuf,
+    to: PathBuf,
+    done: bool,
+}
+
+/// The name of temporary file `n`: short, whatever the destination's name.
+fn tmp_name(n: u32) -> String {
+    format!(".open-infra-{}-{n}.tmp", std::process::id())
+}
+
+/// Outside managed mode (see the module): a temporary file beside `to` when
+/// `to` is absent or a file, which must then allow writing; `to` itself
+/// when it is something else that is no folder.
+fn over(to: &Path) -> std::io::Result<(File, Place)> {
+    match std::fs::metadata(to) {
+        Ok(m) if m.is_dir() => Err(std::io::Error::new(std::io::ErrorKind::IsADirectory, "is a folder")),
+        Ok(m) if m.is_file() => {
+            drop(std::fs::OpenOptions::new().write(true).open(to)?);
+            let (file, staged) = Staged::create(to, Some(m.permissions()))?;
+            Ok((file, Place::Over(staged)))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::fs::symlink_metadata(to).is_err() => {
+            let (file, staged) = Staged::create(to, None)?;
+            Ok((file, Place::Over(staged)))
+        }
+        _ => Ok((File::create(to)?, Place::Here)),
+    }
+}
+
+impl Staged {
+    /// A new temporary file in the folder of `to`, with the permissions of
+    /// the file it replaces. A link at `to` is followed, as writing to it
+    /// would.
+    fn create(to: &Path, permissions: Option<std::fs::Permissions>) -> std::io::Result<(File, Staged)> {
+        let to = match std::fs::symlink_metadata(to) {
+            Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(to)?,
+            _ => to.to_path_buf(),
+        };
+        to.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+        let dir = to.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let mut n = 0u32;
+        loop {
+            let tmp = dir.join(tmp_name(n));
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+                Ok(file) => {
+                    let staged = Staged { tmp, to, done: false };
+                    if let Some(p) = permissions {
+                        file.set_permissions(p)?;
+                    }
+                    return Ok((file, staged));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn done(mut self) -> std::io::Result<()> {
+        std::fs::rename(&self.tmp, &self.to)?;
+        self.done = true;
+        Ok(())
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = std::fs::remove_file(&self.tmp);
+        }
+    }
 }
 
 /// Open `path` for writing (see the module). Fresh files get missing
 /// folders made.
 pub fn create(path: &Path) -> Result<Output, String> {
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
-    let (file, publish) = match fresh()? {
-        None => (File::create(path).map_err(err)?, None),
+    let (file, place) = match fresh()? {
+        None => over(path).map_err(err)?,
         Some(root) => {
             let (file, publish) = anchored::create(&root, &inside(&root, path)?, false).map_err(err)?;
-            (file, Some(publish))
+            (file, Place::Fresh(publish))
         }
     };
-    Ok(Output::new(file, path, publish))
+    Ok(Output::new(file, path, place))
 }
 
 /// A new file under exactly this name, for a writer that picks a free name
 /// itself: an existing entry gives `AlreadyExists`, also when it appears
 /// before the file is published.
 pub fn create_new(path: &Path) -> std::io::Result<Output> {
-    let (file, publish) = match fresh().map_err(std::io::Error::other)? {
-        None => (std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, None),
+    let (file, place) = match fresh().map_err(std::io::Error::other)? {
+        None => (std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, Place::Here),
         Some(root) => {
             let (file, publish) = anchored::create(&root, &inside(&root, path).map_err(std::io::Error::other)?, true)?;
-            (file, Some(publish))
+            (file, Place::Fresh(publish))
         }
     };
-    Ok(Output::new(file, path, publish))
+    Ok(Output::new(file, path, place))
 }
 
 impl Output {
-    fn new(file: File, path: &Path, publish: Option<anchored::Publish>) -> Output {
-        Output { file: BufWriter::with_capacity(1 << 20, file), path: path.to_path_buf(), publish }
+    fn new(file: File, path: &Path, place: Place) -> Output {
+        Output { file: BufWriter::with_capacity(1 << 20, file), path: path.to_path_buf(), place }
     }
 
     /// Write out what is buffered, put the file in place, and give the path
     /// it got.
-    pub fn finish(mut self) -> Result<PathBuf, String> {
+    pub fn finish(self) -> Result<PathBuf, String> {
+        self.complete()?.publish()
+    }
+
+    /// Write out what is buffered: the file is complete but not yet in
+    /// place. [`Complete::publish`] puts it there; dropped, it leaves
+    /// nothing behind.
+    pub fn complete(mut self) -> Result<Complete, String> {
         let err = |e: std::io::Error| format!("{}: {e}", self.path.display());
         self.file.flush().map_err(err)?;
-        self.file.get_ref().sync_all().map_err(err)?;
-        match self.publish.take() {
-            None => Ok(self.path.clone()),
-            Some(p) => {
+        // A pipe or a device written directly cannot be synced.
+        if self.file.get_ref().metadata().map_err(err)?.is_file() {
+            self.file.get_ref().sync_all().map_err(err)?;
+        }
+        Ok(Complete { path: self.path, place: self.place })
+    }
+
+    /// Give the file up: nothing is published. Only a file made with
+    /// [`create_new`] outside managed mode (or a destination that is no
+    /// file) already has its name; it is emptied through its own handle and
+    /// stays (`true`), never removed by name.
+    pub fn abandon(self) -> bool {
+        let (file, _) = self.file.into_parts();
+        match self.place {
+            Place::Here => {
+                let _ = file.set_len(0);
+                true
+            }
+            Place::Over(_) | Place::Fresh(_) => false,
+        }
+    }
+}
+
+/// A complete file, not yet in place ([`Output::complete`]).
+pub struct Complete {
+    path: PathBuf,
+    place: Place,
+}
+
+impl Complete {
+    /// Put the file in place and give the path it got.
+    pub fn publish(self) -> Result<PathBuf, String> {
+        let err = |e: std::io::Error| format!("{}: {e}", self.path.display());
+        match self.place {
+            Place::Here => Ok(self.path),
+            Place::Over(staged) => {
+                staged.done().map_err(err)?;
+                Ok(self.path)
+            }
+            Place::Fresh(p) => {
                 // OPENAEC_MAP and its folder are still the session's.
                 crate::agent::Mode::from_env()?;
                 let name = p.done().map_err(err)?;
                 Ok(self.path.with_file_name(name))
-            }
-        }
-    }
-
-    /// Give the file up: nothing is published. Written where asked, the file
-    /// already has its name; it is emptied through its own handle and stays
-    /// (`true`), never removed by name.
-    pub fn abandon(self) -> bool {
-        let (file, _) = self.file.into_parts();
-        match self.publish {
-            Some(_) => false,
-            None => {
-                let _ = file.set_len(0);
-                true
             }
         }
     }
@@ -314,7 +435,7 @@ mod anchored {
         }
         let mut n = 0u32;
         loop {
-            let tmp = OsString::from(format!(".{}.{}-{n}.tmp", name.to_string_lossy(), std::process::id()));
+            let tmp = OsString::from(super::tmp_name(n));
             match rustix::fs::openat(&dir, tmp.as_os_str(), NEW, Mode::from_raw_mode(0o644)) {
                 Ok(fd) => return Ok((File::from(fd), Publish { root: root.to_path_buf(), names: names.to_vec(), dir, tmp, exact, done: false })),
                 Err(Errno::EXIST) if n < 1000 => n += 1,

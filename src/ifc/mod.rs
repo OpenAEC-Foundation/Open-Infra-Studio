@@ -26,11 +26,13 @@ use crate::civiel::as_profiel::{Alignment, Pvi};
 use crate::civiel::heights::{HeightReference, HeightReferences};
 use crate::civiel::terrein::{overlap_within, surfaces_overlap, Tin};
 use crate::gis::site::Site;
+use crate::identity::{self, Identities};
 use crate::library::infra::{host, Item};
 use crate::nlcs::{self, LayerName};
 use crate::object_data::DrawingPoint;
 use alignment::{HSeg, VKind, VSeg};
 use step::{coord, coord_list, index_list, opt_text, real, refs, text, Id, Step};
+use uuid::Uuid;
 
 pub const SCHEMA: &str = "IFC4X3_ADD2";
 
@@ -49,8 +51,13 @@ pub struct Source<'a> {
     /// Drawing units per metre.
     pub f: f64,
     pub site: Option<&'a Site>,
-    /// The drawing's file name: names the project and seeds the GlobalIds.
+    /// The drawing's file name: names the project.
     pub name: String,
+    /// The drawing's own UUID ([`crate::identity`]): seeds the GlobalIds
+    /// of the project, the site and objects without a stored identity.
+    /// `None` for a file read without Open CAD Studio that has none yet:
+    /// then the file name seeds them ([`identity::file_drawing`]).
+    pub drawing: Option<uuid::Uuid>,
 }
 
 /// What was written.
@@ -69,6 +76,10 @@ pub struct Report {
     pub height_warning: Option<String>,
     /// Superseded surveys left out because they were not selected.
     pub superseded: BTreeSet<String>,
+    /// The identities of exported objects that still depend on handles,
+    /// to store in the drawing so they stay what this file says: per
+    /// entity its handle, layer and record.
+    pub identities: Vec<(Handle, String, ocs_plugin_api::host::ExtendedDataRecord)>,
 }
 
 impl Report {
@@ -108,10 +119,17 @@ impl Report {
 
 /// Write the drawing as IFC 4.3 to `path`.
 pub fn write(src: &Source, opt: &Options, path: &Path) -> Result<Report, String> {
-    let out = crate::output::create(path)?;
-    let mut report = Report { path: path.to_path_buf(), ..Report::default() };
-    report.path = export(src, opt, out, &mut report).map_err(|e| format!("{}: {e}", path.display()))?.finish()?;
+    let (mut report, file) = stage(src, opt, path)?;
+    report.path = file.publish()?;
     Ok(report)
+}
+
+/// [`write`] up to a complete file that is not yet at `path`: an existing
+/// file there stays until [`crate::output::Complete::publish`].
+fn stage(src: &Source, opt: &Options, path: &Path) -> Result<(Report, crate::output::Complete), String> {
+    let mut report = Report { path: path.to_path_buf(), ..Report::default() };
+    let out = export(src, opt, crate::output::create(path)?, &mut report).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((report, out.complete()?))
 }
 
 /// Write the drawing as IFC 4.3 into any writer (tests).
@@ -703,8 +721,10 @@ struct Exporter<'a, W: Write> {
     step: Step<W>,
     fr: Frame,
     base: [f64; 2],
-    seed: String,
-    guids: HashSet<String>,
+    ids: Identities,
+    guids: HashSet<Uuid>,
+    /// The entities that went into IFC objects.
+    exported: Vec<Handle>,
     c: Common,
     surface_styles: HashMap<(u8, u8, u8, u8), Id>,
     curve_styles: HashMap<(u8, u8, u8), Id>,
@@ -746,9 +766,10 @@ impl<'a, W: Write> Exporter<'a, W> {
         let volume = step.add("IFCSIUNIT", "*,.VOLUMEUNIT.,$,.CUBIC_METRE.")?;
         let angle = step.add("IFCSIUNIT", "*,.PLANEANGLEUNIT.,$,.RADIAN.")?;
         let units = step.add("IFCUNITASSIGNMENT", &refs(&[metre, area, volume, angle]))?;
-        let seed = src.name.clone();
+        let ids = Identities::read(src.doc, src.drawing.filter(|d| !d.is_nil()).unwrap_or_else(|| identity::file_drawing(&src.name)));
+        let drawing = ids.drawing();
         let mut guids = HashSet::new();
-        let mut g = |key: &str| unique(&mut guids, &seed, key);
+        let mut g = |role: &str| unique(&mut guids, identity::derive(drawing, role));
         let project_name = src.site.map(|s| s.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| src.name.clone());
         let project = step.add(
             "IFCPROJECT",
@@ -771,8 +792,9 @@ impl<'a, W: Write> Exporter<'a, W> {
             step,
             fr,
             base,
-            seed,
+            ids,
             guids,
+            exported: Vec::new(),
             c,
             surface_styles: HashMap::new(),
             curve_styles: HashMap::new(),
@@ -785,8 +807,20 @@ impl<'a, W: Write> Exporter<'a, W> {
         Ok(x)
     }
 
-    fn guid(&mut self, key: &str) -> String {
-        text(&unique(&mut self.guids, &self.seed, key))
+    /// The GlobalId of an object (an IFC product of drawing entities).
+    fn gid(&mut self, object: Uuid) -> String {
+        text(&unique(&mut self.guids, object))
+    }
+
+    /// The GlobalId of what belongs to `owner` (a property set, a relation,
+    /// a layout) in `role`.
+    fn guid(&mut self, owner: Uuid, role: &str) -> String {
+        self.gid(identity::derive(owner, role))
+    }
+
+    /// The GlobalId of what belongs to the drawing as a whole.
+    fn drawing_guid(&mut self, role: &str) -> String {
+        self.guid(self.ids.drawing(), role)
     }
 
     /// IfcProjectedCRS + IfcMapConversion from the project location.
@@ -1009,7 +1043,9 @@ impl<'a, W: Write> Exporter<'a, W> {
         Ok(Some(item))
     }
 
-    fn psets(&mut self, key: &str, owner: Id, layer: &str, ln: Option<&LayerName>, data: &Data) -> io::Result<()> {
+    /// The NLCS and object data property sets of `owner`, an object's
+    /// product; `prefix` tells them apart from other products of the object.
+    fn psets(&mut self, object: Uuid, prefix: &str, owner: Id, layer: &str, ln: Option<&LayerName>, data: &Data) -> io::Result<()> {
         let mut nlcs_props: Data = vec![("Laag".into(), layer.to_string())];
         if let Some(ln) = ln {
             nlcs_props.push(("Status".into(), format!("{} ({})", ln.status.code(), ln.status.label())));
@@ -1018,14 +1054,14 @@ impl<'a, W: Write> Exporter<'a, W> {
             nlcs_props.push(("Object".into(), ln.object.clone()));
             nlcs_props.push(("Element".into(), ln.element.clone()));
         }
-        self.pset(&format!("{key}:nlcs"), "OpenInfra_NLCS", &nlcs_props, owner)?;
+        self.pset(object, &format!("{prefix}nlcs"), "OpenInfra_NLCS", &nlcs_props, owner)?;
         if !data.is_empty() {
-            self.pset(&format!("{key}:data"), "OpenInfra_ObjectData", data, owner)?;
+            self.pset(object, &format!("{prefix}data"), "OpenInfra_ObjectData", data, owner)?;
         }
         Ok(())
     }
 
-    fn pset(&mut self, key: &str, name: &str, props: &Data, owner: Id) -> io::Result<()> {
+    fn pset(&mut self, object: Uuid, key: &str, name: &str, props: &Data, owner: Id) -> io::Result<()> {
         let mut seen = HashSet::new();
         let mut ids = Vec::new();
         for (k, v) in props {
@@ -1037,15 +1073,14 @@ impl<'a, W: Write> Exporter<'a, W> {
         if ids.is_empty() {
             return Ok(());
         }
-        let g = self.guid(&format!("pset:{key}"));
+        let g = self.guid(object, &format!("pset:{key}"));
         let set = self.step.add("IFCPROPERTYSET", &format!("{g},$,{},$,{}", text(name), refs(&ids)))?;
-        let g = self.guid(&format!("rel:{key}"));
+        let g = self.guid(object, &format!("rel:{key}"));
         self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({owner}),{set}")).map(|_| ())
     }
 
-    /// An element of any class, after its class's attribute list.
-    fn element(&mut self, key: &str, class: &Class, name: &str, description: &str, tag: Option<&str>, shape: &str) -> io::Result<Id> {
-        let g = self.guid(&format!("el:{key}"));
+    /// An element of any class with GlobalId `g`, after its class's attribute list.
+    fn element(&mut self, g: &str, class: &Class, name: &str, description: &str, tag: Option<&str>, shape: &str) -> io::Result<Id> {
         let (has_tag, has_type) = tail(class.ifc);
         let mut args = format!(
             "{g},$,{},{},{},{},{shape}",
@@ -1181,6 +1216,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             if cl.role == Role::Axis {
                 if Alignment::from_entity(e).is_some() {
                     axes.push((e, data));
+                    self.exported.push(h);
                     continue;
                 }
                 cl = annotation("USERDEFINED", cl.object_type.clone());
@@ -1254,6 +1290,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 }
             };
             groups[gi].handles.push(h);
+            self.exported.push(h);
             let b = geo.bbox();
             let gb = &mut groups[gi].bbox;
             *gb = [gb[0].min(b[0]), gb[1].min(b[1]), gb[2].max(b[2]), gb[3].max(b[3])];
@@ -1321,7 +1358,8 @@ impl<'a, W: Write> Exporter<'a, W> {
                 g.class = class("IfcGeographicElement", Some("USERDEFINED"), g.class.object_type.clone());
             }
         }
-        let mut cuts: Vec<(usize, Id)> = Vec::new();
+        // An excavation: its ground's group, its product and the object it is.
+        let mut cuts: Vec<(usize, Id, Uuid)> = Vec::new();
         // A marking (IfcSurfaceFeature) adheres to the pavement it lies on;
         // with no pavement beneath it is a civil element.
         let hosts: Vec<Option<usize>> = groups
@@ -1350,7 +1388,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         // Elements, buildings, boreholes and roads.
         let mut contained: Vec<Id> = Vec::new();
         let mut buildings: Vec<Id> = Vec::new();
-        let mut strata: BTreeMap<String, (Vec<Id>, String)> = BTreeMap::new();
+        let mut strata: BTreeMap<String, (Vec<Id>, String, Uuid)> = BTreeMap::new();
         let mut roads: BTreeMap<String, Vec<Id>> = BTreeMap::new();
         // A corridor's design surface split into road parts and earthworks.
         // Feature lines that run through a corridor's design surface belong
@@ -1384,12 +1422,14 @@ impl<'a, W: Write> Exporter<'a, W> {
                 grounds.push(Ground { index, handle: g.handles[0], bbox: g.bbox, tin });
             }
         }
+        // Each group is one object of the drawing: its first entity's.
+        let objects: Vec<Uuid> = groups.iter().map(|g| g.handles.first().map(|h| self.ids.get(*h).element()).unwrap_or_else(|| self.ids.drawing())).collect();
         let mut road_parts: BTreeMap<String, RoadParts> = BTreeMap::new();
         for (gi, gr) in groups.iter_mut().enumerate() {
             if let (Role::Terrain, Some(road), Some(m)) = (gr.class.role, gr.road.clone(), gr.merged.as_ref()) {
-                if let Some(mut rp) = self.corridor_parts(gr, m, &grounds, report)? {
+                if let Some(mut rp) = self.corridor_parts(gr, m, objects[gi], &grounds, report)? {
                     cuts.append(&mut rp.cuts);
-                    road_parts.insert(road, rp);
+                    road_parts.entry(road).or_default().join(rp);
                     continue;
                 }
             }
@@ -1414,12 +1454,12 @@ impl<'a, W: Write> Exporter<'a, W> {
                 gr.reps.entry(("Body", "Tessellation")).or_default().push(item);
             }
             let shape = self.shape(&gr.reps)?;
-            let key = format!("{}:{}", gr.class.ifc, gr.handles.first().map(|h| handle_text(*h)).unwrap_or_default());
+            let object = objects[gi];
             let tag = gr.handles.first().map(|h| handle_text(*h));
             let description = format!("DWG {}", gr.handles.iter().take(8).map(|h| handle_text(*h)).collect::<Vec<_>>().join(" "));
             let id = match gr.class.role {
                 Role::Building => {
-                    let g = self.guid(&format!("el:{key}"));
+                    let g = self.gid(object);
                     let terrain = get(&gr.data, "maaiveld_m").and_then(|v| v.parse::<f64>().ok()).map(real).unwrap_or_else(|| "$".into());
                     let id = self.step.add(
                         "IFCBUILDING",
@@ -1429,12 +1469,18 @@ impl<'a, W: Write> Exporter<'a, W> {
                     id
                 }
                 _ => {
-                    let id = self.element(&key, &gr.class, &gr.name, &description, tag.as_deref(), &shape)?;
+                    let g = self.gid(object);
+                    let id = self.element(&g, &gr.class, &gr.name, &description, tag.as_deref(), &shape)?;
                     written[gi] = Some(id);
                     match (&gr.class.role, &gr.parent, &gr.road) {
-                        _ if gr.class.ifc == "IfcEarthworksCut" => cuts.extend(ground_index.map(|i| (i, id))),
+                        _ if gr.class.ifc == "IfcEarthworksCut" => cuts.extend(ground_index.map(|i| (i, id, object))),
                         _ if gr.class.ifc == "IfcSurfaceFeature" => features.push((hosts[gi].unwrap_or(0), id)),
-                        (Role::Stratum, Some(p), _) => strata.entry(p.clone()).or_insert_with(|| (Vec::new(), gr.class.object_type.clone().unwrap_or_default())).0.push(id),
+                        (Role::Stratum, Some(p), _) => {
+                            // A borehole is its BRO id in this drawing,
+                            // whichever of its strata and views are drawn.
+                            let hole = get(&gr.data, "bro_id").map(|bro| identity::derive(self.ids.drawing(), &format!("borehole:{bro}"))).unwrap_or(object);
+                            strata.entry(p.clone()).or_insert_with(|| (Vec::new(), gr.class.object_type.clone().unwrap_or_default(), hole)).0.push(id)
+                        }
                         (_, _, Some(r)) => roads.entry(r.clone()).or_default().push(id),
                         _ => contained.push(id),
                     }
@@ -1443,15 +1489,15 @@ impl<'a, W: Write> Exporter<'a, W> {
             };
             *report.classes.entry(if gr.class.role == Role::Building { "IfcBuilding".into() } else { gr.class.ifc.to_string() }).or_insert(0) += 1;
             let (layer, ln, data) = (gr.layer.clone(), gr.ln.clone(), std::mem::take(&mut gr.data));
-            self.psets(&key, id, &layer, ln.as_ref(), &data)?;
+            self.psets(object, "", id, &layer, ln.as_ref(), &data)?;
             let sewer = sewer_props(&data);
             if !sewer.is_empty() {
-                self.pset(&format!("{key}:riool"), "OpenInfra_Sewer", &sewer, id)?;
+                self.pset(object, "riool", "OpenInfra_Sewer", &sewer, id)?;
             }
         }
-        for (i, (host, cut)) in cuts.into_iter().enumerate() {
+        for (host, cut, object) in cuts {
             let ground = written[host].ok_or_else(|| io::Error::other("IFC cut without an exported ground"))?;
-            let g = self.guid(&format!("rel:voids:{i}"));
+            let g = self.guid(object, "rel:voids");
             self.step.add("IFCRELVOIDSELEMENT", &format!("{g},$,$,$,{ground},{cut}"))?;
         }
         let mut by_host: BTreeMap<usize, Vec<Id>> = BTreeMap::new();
@@ -1460,15 +1506,15 @@ impl<'a, W: Write> Exporter<'a, W> {
         }
         for (host, members) in by_host {
             if let Some(pavement) = written[host] {
-                let g = self.guid(&format!("rel:adheres:{host}"));
+                let g = self.guid(objects[host], "rel:adheres");
                 self.step.add("IFCRELADHERESTOELEMENT", &format!("{g},$,$,$,{pavement},{}", refs(&members)))?;
             }
         }
-        for (bro, (members, kind)) in &strata {
-            let g = self.guid(&format!("borehole:{bro}"));
+        for (bro, (members, kind, object)) in &strata {
+            let g = self.guid(*object, "borehole");
             let name = format!("{} {bro}", if kind.to_ascii_lowercase().contains("sondering") { "Sondering" } else { "Boring" });
             let hole = self.step.add("IFCBOREHOLE", &format!("{g},$,{},$,{},{},$,{}", text(&name), opt_text(Some(kind)), self.c.placement, text(bro)))?;
-            let g = self.guid(&format!("rel:borehole:{bro}"));
+            let g = self.guid(*object, "rel:borehole");
             self.step.add("IFCRELAGGREGATES", &format!("{g},$,$,$,{hole},{}", refs(members)))?;
             contained.push(hole);
             *report.classes.entry("IfcBorehole".into()).or_insert(0) += 1;
@@ -1478,35 +1524,38 @@ impl<'a, W: Write> Exporter<'a, W> {
         names.sort();
         names.dedup();
         for name in names {
-            let g = self.guid(&format!("road:{name}"));
+            // A road is its name in this drawing, whichever of its surfaces,
+            // bodies and lines are drawn or exported.
+            let lead = identity::derive(self.ids.drawing(), &format!("road:{name}"));
+            let g = self.guid(lead, "road");
             let road = self.step.add("IFCROAD", &format!("{g},$,{},$,$,{},$,$,.ELEMENT.,$", text(name), self.c.placement))?;
             let mut members = roads.get(name).cloned().unwrap_or_default();
             if let Some(rp) = road_parts.get(name) {
                 members.extend(&rp.members);
-                self.road_parts(name, road, rp, &alignment_ids, report)?;
+                self.road_parts(lead, road, rp, &alignment_ids, report)?;
             }
             if !members.is_empty() {
-                let g = self.guid(&format!("rel:road:{name}"));
+                let g = self.guid(lead, "rel:road");
                 self.contain(&g, &members, road)?;
             }
             facilities.push(road);
             *report.classes.entry("IfcRoad".into()).or_insert(0) += 1;
         }
         if !facilities.is_empty() {
-            let g = self.guid("rel:site-facilities");
+            let g = self.drawing_guid("rel:site-facilities");
             self.step.add("IFCRELAGGREGATES", &format!("{g},$,$,$,{},{}", self.site, refs(&facilities)))?;
         }
         if !contained.is_empty() {
             let site = self.site;
             for (i, chunk) in contained.chunks(20_000).enumerate() {
-                let g = self.guid(&format!("rel:site-contains:{i}"));
+                let g = self.drawing_guid(&format!("rel:site-contains:{i}"));
                 self.contain(&g, chunk, site)?;
             }
         }
         if !alignments.is_empty() {
-            let g = self.guid("rel:project-alignments");
+            let g = self.drawing_guid("rel:project-alignments");
             self.step.add("IFCRELAGGREGATES", &format!("{g},$,$,$,{},{}", self.project, refs(&alignments)))?;
-            let g = self.guid("rel:site-alignments");
+            let g = self.drawing_guid("rel:site-alignments");
             self.step.add("IFCRELREFERENCEDINSPATIALSTRUCTURE", &format!("{g},$,$,$,{},{}", refs(&alignments), self.site))?;
         }
         let layers = std::mem::take(&mut self.layer_items);
@@ -1516,6 +1565,12 @@ impl<'a, W: Write> Exporter<'a, W> {
         if report.alignments > 0 {
             *report.classes.entry("IfcAlignment".into()).or_insert(0) += report.alignments;
         }
+        report.identities = self
+            .ids
+            .stamps(self.exported.iter().copied())
+            .into_iter()
+            .map(|(h, record)| (h, doc.get_entity(h).map(|e| e.common().layer.clone()).unwrap_or_default(), record))
+            .collect();
         Ok(())
     }
 
@@ -1550,7 +1605,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         }
         let v: Vec<VSeg> = pvis.map(alignment::vertical).unwrap_or_default();
         let handle = handle_text(e.common().handle);
-        let key = format!("alignment:{handle}");
+        let object = self.ids.get(e.common().handle).element();
 
         // Geometry: the horizontal composite curve …
         let mut segs = Vec::new();
@@ -1610,11 +1665,11 @@ impl<'a, W: Write> Exporter<'a, W> {
         }
         let shape = self.step.add("IFCPRODUCTDEFINITIONSHAPE", &format!("$,$,{}", refs(&reps)))?;
         let name = if al.name.is_empty() { format!("{} {handle}", crate::lang::tr("As", "Alignment")) } else { al.name.clone() };
-        let g = self.guid(&format!("el:{key}"));
+        let g = self.gid(object);
         let alignment = self.step.add("IFCALIGNMENT", &format!("{g},$,{},{},$,{},{shape},$", text(&name), text(&format!("DWG {handle}")), self.c.placement))?;
 
         // Semantics: the layouts and their segments.
-        let g = self.guid(&format!("{key}:horizontal"));
+        let g = self.guid(object, "horizontal");
         let horizontal = self.step.add("IFCALIGNMENTHORIZONTAL", &format!("{g},$,$,$,$,$,$"))?;
         let mut layouts = vec![horizontal];
         let mut hs = Vec::new();
@@ -1624,13 +1679,13 @@ impl<'a, W: Write> Exporter<'a, W> {
                 "IFCALIGNMENTHORIZONTALSEGMENT",
                 &format!("$,$,{p},{},{},{},{},$,.{}.", real(s.dir.rem_euclid(std::f64::consts::TAU)), real(s.radius), real(s.end_radius), real(s.length), s.kind()),
             )?;
-            let g = self.guid(&format!("{key}:h{i}"));
+            let g = self.guid(object, &format!("h{i}"));
             hs.push(self.step.add("IFCALIGNMENTSEGMENT", &format!("{g},$,$,$,$,$,$,{dp}"))?);
         }
-        let g = self.guid(&format!("{key}:hnest"));
+        let g = self.guid(object, "hnest");
         self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{horizontal},{}", refs(&hs)))?;
         if !v.is_empty() {
-            let g = self.guid(&format!("{key}:vertical"));
+            let g = self.guid(object, "vertical");
             let vertical = self.step.add("IFCALIGNMENTVERTICAL", &format!("{g},$,$,$,$,$,$"))?;
             layouts.push(vertical);
             let last = v.last().unwrap().clone();
@@ -1642,17 +1697,17 @@ impl<'a, W: Write> Exporter<'a, W> {
                     "IFCALIGNMENTVERTICALSEGMENT",
                     &format!("$,$,{},{},{},{},{},{radius},.{}.", real(s.start), real(s.length), real(s.z), real(s.g0), real(s.g1), s.kind_name()),
                 )?;
-                let g = self.guid(&format!("{key}:v{i}"));
+                let g = self.guid(object, &format!("v{i}"));
                 vs.push(self.step.add("IFCALIGNMENTSEGMENT", &format!("{g},$,$,$,$,$,$,{dp}"))?);
             }
-            let g = self.guid(&format!("{key}:vnest"));
+            let g = self.guid(object, "vnest");
             self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{vertical},{}", refs(&vs)))?;
         }
         // The cant of a rail track (IfcAlignmentCant), from its object data:
         // the outer rail raised, constant in curves, linear along clothoids.
         let cant = get(data, "verkanting_mm").map(|c| crate::civiel::spoor::cant_segments(al, self.fr.f, c)).unwrap_or_default();
         if let Some(last) = cant.last().cloned() {
-            let g = self.guid(&format!("{key}:cant"));
+            let g = self.guid(object, "cant");
             let layout = self.step.add("IFCALIGNMENTCANT", &format!("{g},$,$,$,$,$,$,{}", real(crate::civiel::spoor::RAIL_HEAD_DISTANCE)))?;
             layouts.push(layout);
             let end_seg = crate::civiel::spoor::CantSeg { s0: last.s0 + last.len, len: 0.0, d0: last.d1, d1: last.d1, side: last.side };
@@ -1667,13 +1722,13 @@ impl<'a, W: Write> Exporter<'a, W> {
                     "IFCALIGNMENTCANTSEGMENT",
                     &format!("$,$,{},{},{},{},{},{},.{}.", real(c.s0), real(c.len), real(l0), ends.0, real(r0), ends.1, if linear { "LINEARTRANSITION" } else { "CONSTANTCANT" }),
                 )?;
-                let g = self.guid(&format!("{key}:c{i}"));
+                let g = self.guid(object, &format!("c{i}"));
                 cs.push(self.step.add("IFCALIGNMENTSEGMENT", &format!("{g},$,$,$,$,$,$,{dp}"))?);
             }
-            let g = self.guid(&format!("{key}:cnest"));
+            let g = self.guid(object, "cnest");
             self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{layout},{}", refs(&cs)))?;
         }
-        let g = self.guid(&format!("{key}:layouts"));
+        let g = self.guid(object, "layouts");
         self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{alignment},{}", refs(&layouts)))?;
 
         // Stationing: a referent at the start.
@@ -1685,19 +1740,19 @@ impl<'a, W: Write> Exporter<'a, W> {
         let d0 = self.step.add("IFCDIRECTION", &format!("({},{},0.)", real(h[0].dir.cos()), real(h[0].dir.sin())))?;
         let cart = self.step.add("IFCAXIS2PLACEMENT3D", &format!("{p0},{},{d0}", self.c.z_axis))?;
         let lp = self.step.add("IFCLINEARPLACEMENT", &format!("$,{linear},{cart}"))?;
-        let g = self.guid(&format!("{key}:referent"));
+        let g = self.guid(object, "referent");
         let referent = self.step.add("IFCREFERENT", &format!("{g},$,{},$,$,{lp},$,.STATION.", text(&crate::civiel::station(al.start))))?;
         let station = self.step.add("IFCPROPERTYSINGLEVALUE", &format!("'Station',$,IFCLENGTHMEASURE({}),$", real(al.start)))?;
-        let g = self.guid(&format!("{key}:stationing"));
+        let g = self.guid(object, "stationing");
         let pset = self.step.add("IFCPROPERTYSET", &format!("{g},$,'Pset_Stationing',$,({station})"))?;
-        let g = self.guid(&format!("{key}:stationing-rel"));
+        let g = self.guid(object, "stationing-rel");
         self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({referent}),{pset}"))?;
-        let g = self.guid(&format!("{key}:referents"));
+        let g = self.guid(object, "referents");
         self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{alignment},({referent})"))?;
 
         let layer = e.common().layer.clone();
         let ln = nlcs::parse_layer(&layer).ok();
-        self.psets(&key, alignment, &layer, ln.as_ref(), data)?;
+        self.psets(object, "", alignment, &layer, ln.as_ref(), data)?;
         self.layer_items.entry(layer).or_default().push(composite);
         Ok(Some(alignment))
     }
@@ -1718,15 +1773,34 @@ fn boxes_overlap(a: [f64; 4], b: [f64; 4]) -> bool {
 }
 
 /// What a corridor's design surface became.
+#[derive(Default)]
 struct RoadParts {
     /// Road parts: name, IfcRoadPartTypeEnum, the elements they contain.
     parts: Vec<(String, &'static str, Vec<Id>)>,
     /// Elements of the road itself (the fill body; for a dike everything).
     members: Vec<Id>,
     /// Each cut voids the particular ground it was measured against.
-    cuts: Vec<(usize, Id)>,
+    cuts: Vec<(usize, Id, Uuid)>,
     /// The corridor's axis, which positions the road.
     axis: String,
+}
+
+impl RoadParts {
+    /// Add the parts of another surface of the same road: one road part of
+    /// each kind.
+    fn join(&mut self, other: RoadParts) {
+        for (name, kind, members) in other.parts {
+            match self.parts.iter_mut().find(|p| p.1 == kind) {
+                Some(part) => part.2.extend(members),
+                None => self.parts.push((name, kind, members)),
+            }
+        }
+        self.members.extend(other.members);
+        self.cuts.extend(other.cuts);
+        if self.axis.is_empty() {
+            self.axis = other.axis;
+        }
+    }
 }
 
 impl<W: Write> Exporter<'_, W> {
@@ -1751,12 +1825,14 @@ impl<W: Write> Exporter<'_, W> {
         Ok(selected)
     }
 
-    /// The corridor's design surface as road parts and earthworks: each
-    /// triangle by the offset of its centre from the axis (pavement up to the
-    /// asphalt edge, then the shoulder or crest, then the slopes), and the
-    /// fill and cut bodies against the existing ground (`grounds`, drawing
-    /// units). `None` when the corridor's axis is not in the drawing.
-    fn corridor_parts(&mut self, gr: &Group, m: &Merged, grounds: &[Ground], report: &mut Report) -> io::Result<Option<RoadParts>> {
+    /// A surface of the corridor (its design surface, the subgrade) as road
+    /// parts and earthworks: each triangle by the offset of its centre from
+    /// the axis (pavement up to the asphalt edge, then the shoulder or crest,
+    /// then the slopes), and the fill and cut bodies against the existing
+    /// ground (`grounds`, drawing units). What it makes derives its identity
+    /// from the surface's own (`surface`). `None` when the corridor's axis is
+    /// not in the drawing.
+    fn corridor_parts(&mut self, gr: &Group, m: &Merged, surface: Uuid, grounds: &[Ground], report: &mut Report) -> io::Result<Option<RoadParts>> {
         use corridor::{Edges, Part};
         let tr = crate::lang::tr;
         let (doc, fr) = (self.src.doc, self.fr);
@@ -1793,7 +1869,6 @@ impl<W: Write> Exporter<'_, W> {
             })
             .collect();
         let is_road = edges.pavement.is_some();
-        let key = format!("corridor:{road}");
         let layer = gr.layer.clone();
         let mut out = RoadParts { parts: Vec::new(), members: Vec::new(), cuts: Vec::new(), axis: axis_name };
         // A triangulated body as a product shape, styled and on the corridor's layer.
@@ -1835,16 +1910,18 @@ impl<W: Write> Exporter<'_, W> {
                 continue;
             }
             let shape = body(self, &pts, &t, Some(false), rgb, 0)?;
-            let course = self.element(&format!("{key}:{id}"), &class("IfcCourse", Some(kind), None), name, &road, None, &shape)?;
+            let g = self.guid(surface, &format!("el:{id}"));
+            let course = self.element(&g, &class("IfcCourse", Some(kind), None), name, &road, None, &shape)?;
             *report.classes.entry("IfcCourse".into()).or_insert(0) += 1;
             let element = if kind == "PAVEMENT" {
                 // The course is the pavement's top: the assembly has no build-up.
                 let desc = tr("rijstroken (alleen het bovenvlak; het sjabloon heeft geen opbouw)", "lanes (top surface only; the assembly has no layer build-up)");
-                let pavement = self.element(&format!("{key}:verharding"), &class("IfcPavement", Some("FLEXIBLE"), None), tr("Verharding", "Pavement"), desc, None, "$")?;
-                let g = self.guid(&format!("rel:{key}:verharding"));
+                let g = self.guid(surface, "el:verharding");
+                let pavement = self.element(&g, &class("IfcPavement", Some("FLEXIBLE"), None), tr("Verharding", "Pavement"), desc, None, "$")?;
+                let g = self.guid(surface, "rel:verharding");
                 self.step.add("IFCRELAGGREGATES", &format!("{g},$,$,$,{pavement},({course})"))?;
                 *report.classes.entry("IfcPavement".into()).or_insert(0) += 1;
-                self.psets(&format!("{key}:verharding"), pavement, &gr.layer, gr.ln.as_ref(), &gr.data)?;
+                self.psets(surface, "verharding:", pavement, &gr.layer, gr.ln.as_ref(), &gr.data)?;
                 pavement
             } else {
                 course
@@ -1873,9 +1950,10 @@ impl<W: Write> Exporter<'_, W> {
                 return Ok(Some(out));
             }
         };
-        let multiple = selected.len() > 1;
         for ground in selected {
-            let key = if multiple { format!("{key}:{}", handle_text(ground.handle)) } else { key.clone() };
+            // A body lies between this surface and one ground: both name it,
+            // however many grounds the export holds.
+            let key = format!("{}:", self.ids.get(ground.handle).element());
             for (fill, b) in [true, false].into_iter().zip(corridor::earth_bodies(&design, &ground.tin, fr)) {
                 if b.triangles.is_empty() {
                     continue;
@@ -1887,14 +1965,16 @@ impl<W: Write> Exporter<'_, W> {
                 };
                 let shape = body(self, &b.points, &b.triangles, Some(b.closed), rgb, 100)?;
                 let desc = tr("tussen het ontwerp en het bestaande maaiveld", "between the design and the existing ground");
-                let e = self.element(&format!("{key}:{id}"), &class(ifc, Some(kind), None), name, desc, None, &shape)?;
+                let role = format!("{key}{id}");
+                let g = self.guid(surface, &format!("el:{role}"));
+                let e = self.element(&g, &class(ifc, Some(kind), None), name, desc, None, &shape)?;
                 let props: Data = vec![("Volume".into(), format!("{:.3}", b.volume)), ("Closed".into(), if b.closed { "true".into() } else { "false".into() })];
-                self.pset(&format!("{key}:{id}:earthworks"), "OpenInfra_Earthworks", &props, e)?;
+                self.pset(surface, &format!("{role}:earthworks"), "OpenInfra_Earthworks", &props, e)?;
                 *report.classes.entry(ifc.into()).or_insert(0) += 1;
                 if fill {
                     out.members.push(e);
                 } else {
-                    out.cuts.push((ground.index, e));
+                    out.cuts.push((ground.index, e, identity::derive(surface, &format!("el:{role}"))));
                 }
             }
         }
@@ -1903,22 +1983,22 @@ impl<W: Write> Exporter<'_, W> {
 
     /// The road's parts, each containing its element, and the alignment
     /// that positions the road.
-    fn road_parts(&mut self, name: &str, road: Id, rp: &RoadParts, alignments: &HashMap<String, Id>, report: &mut Report) -> io::Result<()> {
+    fn road_parts(&mut self, lead: Uuid, road: Id, rp: &RoadParts, alignments: &HashMap<String, Id>, report: &mut Report) -> io::Result<()> {
         let mut parts = Vec::new();
         for (part_name, kind, members) in &rp.parts {
-            let g = self.guid(&format!("roadpart:{name}:{kind}"));
+            let g = self.guid(lead, &format!("roadpart:{kind}"));
             let part = self.step.add("IFCROADPART", &format!("{g},$,{},$,$,{},$,$,$,.LONGITUDINAL.,.{kind}.", text(part_name), self.c.placement))?;
-            let g = self.guid(&format!("rel:roadpart:{name}:{kind}"));
+            let g = self.guid(lead, &format!("rel:roadpart:{kind}"));
             self.contain(&g, members, part)?;
             parts.push(part);
             *report.classes.entry("IfcRoadPart".into()).or_insert(0) += 1;
         }
         if !parts.is_empty() {
-            let g = self.guid(&format!("rel:road-parts:{name}"));
+            let g = self.guid(lead, "rel:road-parts");
             self.step.add("IFCRELAGGREGATES", &format!("{g},$,$,$,{road},{}", refs(&parts)))?;
         }
         if let Some(al) = alignments.get(&rp.axis) {
-            let g = self.guid(&format!("rel:positions:{name}"));
+            let g = self.guid(lead, "rel:positions");
             self.step.add("IFCRELPOSITIONS", &format!("{g},$,$,$,{al},({road})"))?;
         }
         Ok(())
@@ -1934,14 +2014,16 @@ fn area(b: &[f64; 4]) -> f64 {
     (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0)
 }
 
-fn unique(seen: &mut HashSet<String>, seed: &str, key: &str) -> String {
-    let mut g = step::guid(seed, key);
+/// A GlobalId that is not yet in this file: `id` itself, compressed to the
+/// 22 characters of IFC, or an id derived from it should it repeat.
+fn unique(seen: &mut HashSet<Uuid>, id: Uuid) -> String {
+    let mut u = id;
     let mut n = 1;
-    while !seen.insert(g.clone()) {
-        g = step::guid(seed, &format!("{key}#{n}"));
+    while !seen.insert(u) {
+        u = identity::derive(id, &format!("#{n}"));
         n += 1;
     }
-    g
+    step::compress(u.as_bytes())
 }
 
 fn handle_text(h: Handle) -> String {
@@ -2039,9 +2121,25 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     let name = t.doc_path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "tekening".into());
     let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("IFC4X3.ifc"));
     progress(format!("IFC 4x3 → {}", path.display()));
-    let src = Source { doc: &doc, f: t.unit_factor, site: site.as_ref(), name };
-    let report = write(&src, &Options { only, no_texts: !texts }, &path)?;
-    crate::civiel::api::note("bestand", path.to_string_lossy().into_owned());
+    // The drawing changes only once the file is complete: its UUID is kept
+    // before the file replaces one at `path`, and taken back should that
+    // fail. Until then a failure leaves the drawing and `path` as they were.
+    let drawing = crate::identity::DrawingId::read();
+    let src = Source { doc: &doc, f: t.unit_factor, site: site.as_ref(), name, drawing: Some(drawing.id) };
+    let (mut report, file) = stage(&src, &Options { only, no_texts: !texts }, &path)?;
+    let kept = drawing.keep()?;
+    report.path = file.publish().inspect_err(|_| {
+        if kept {
+            drawing.forget();
+        }
+    })?;
+    // From now on the issued identities no longer depend on handles.
+    let stored = crate::identity::store(&report.identities);
+    crate::civiel::api::note("identiteiten", stored.objects);
+    if stored.refused > 0 {
+        crate::civiel::api::note("identiteiten_niet_opgeslagen", stored.refused);
+    }
+    crate::civiel::api::note("bestand", report.path.to_string_lossy().into_owned());
     crate::civiel::api::note("klassen", serde_json::to_value(&report.classes).unwrap_or_default());
     crate::civiel::api::note("overgeslagen", serde_json::to_value(&report.skipped).unwrap_or_default());
     crate::civiel::api::note("assen", report.alignments);
@@ -2050,7 +2148,23 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     if let Some(warning) = &report.height_warning {
         crate::civiel::api::note("waarschuwing", warning.clone());
     }
-    Ok(report.summary())
+    let mut summary = report.summary();
+    if stored.objects > 0 {
+        summary.push_str(&format!("; {} {}", stored.objects, crate::lang::tr(
+            "objecten kregen een vaste identiteit: sla de tekening op om die te bewaren",
+            "objects got a persistent identity: save the drawing to keep them",
+        )));
+    }
+    if stored.refused > 0 {
+        summary.push_str(&format!("; {} {} ({}). {}", stored.refused, crate::lang::tr(
+            "objecten kregen geen vaste identiteit",
+            "objects got no persistent identity",
+        ), stored.why.unwrap_or_default(), crate::lang::tr(
+            "Hun GlobalId in dit bestand hangt nog aan het handle: een volgende export kan ze een andere geven",
+            "Their GlobalId in this file still depends on the handle: a later export can give them another",
+        )));
+    }
+    Ok(summary)
 }
 
 #[cfg(test)]
@@ -2182,9 +2296,13 @@ pub mod tests {
     }
 
     fn export_sample() -> (String, Report) {
+        export_drawing("voorbeeld.dwg", Uuid::default())
+    }
+
+    fn export_drawing(name: &str, drawing: Uuid) -> (String, Report) {
         let doc = sample();
         let site = sample_site();
-        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "voorbeeld.dwg".into() };
+        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: name.into(), drawing: Some(drawing) };
         let mut report = Report::default();
         let out = export(&src, &Options::default(), Vec::new(), &mut report).unwrap();
         (String::from_utf8(out).unwrap(), report)
@@ -2208,7 +2326,7 @@ pub mod tests {
         add(on(line3(&[[0.0, 5.0, 1.0], [100.0, 5.0, 1.0]]), &nl("GW", "WATERGANG_SLOOT_BODEM", Element::G, Status::N), &with(&[])));
         add(on(block(80.0, 1.0), &nl("OG", "TRIANGULATIE", Element::G, Status::N), &[("kruispunt", "Kruispunt A1 / B1")]));
         add(on(lw(&[[500.0, 0.0], [510.0, 0.0]], false, 0.0), &nl("VH", "GESLOTENVERHARDING_ASFALT_DEKLAAG", Element::G, Status::N), &[("profieltype", "stadsstraat")]));
-        let src = Source { doc: &doc, f: 1.0, site: None, name: "corridor.dwg".into() };
+        let src = Source { doc: &doc, f: 1.0, site: None, name: "corridor.dwg".into(), drawing: Default::default() };
         let mut r = Report::default();
         let out = String::from_utf8(export(&src, &Options::default(), Vec::new(), &mut r).unwrap()).unwrap();
         let n = |k: &str| r.classes.get(k).copied().unwrap_or(0);
@@ -2239,7 +2357,7 @@ pub mod tests {
         }
         doc.add_entity(on(lw(&[[19.0, 0.5], [20.0, 0.0], [19.0, -0.5]], false, 0.0), &nl("RI", "DWA_STROMINGSRICHTING", Element::G, Status::N), &[("riool", "DWA1"), ("rol", "label")])).unwrap();
         let site = sample_site();
-        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "riool.dwg".into() };
+        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "riool.dwg".into(), drawing: Default::default() };
         let mut r = Report::default();
         let ifc = String::from_utf8(export(&src, &Options::default(), Vec::new(), &mut r).unwrap()).unwrap();
         assert_eq!(r.classes.get("IfcPipeSegment"), Some(&1), "{:?}", r.classes);
@@ -2313,7 +2431,7 @@ pub mod tests {
         for e in [tree, gully, hydrant, vehicle, parcel, catchment, pond, drop] {
             doc.add_entity(e).unwrap();
         }
-        let src = Source { doc: &doc, f: 1.0, site: None, name: "overig.dwg".into() };
+        let src = Source { doc: &doc, f: 1.0, site: None, name: "overig.dwg".into(), drawing: Default::default() };
         let mut r = Report::default();
         let out = String::from_utf8(export(&src, &Options::default(), Vec::new(), &mut r).unwrap()).unwrap();
         let n = |k: &str| r.classes.get(k).copied().unwrap_or(0);
@@ -2327,13 +2445,118 @@ pub mod tests {
         }
     }
 
+    /// A drawing saved under another name keeps every GlobalId; another
+    /// drawing with the same name and the same handles shares none.
     #[test]
     fn the_same_drawing_gives_the_same_ids() {
-        let ids = |s: &str| s.lines().filter(|l| l.contains("=IFCBUILDING(") || l.contains("=IFCALIGNMENT(")).map(|l| l.split('\'').nth(1).unwrap_or("").to_string()).collect::<Vec<_>>();
-        let (a, _) = export_sample();
-        let (b, _) = export_sample();
-        assert_eq!(ids(&a), ids(&b));
-        assert_eq!(ids(&a).len(), 3);
+        // The GlobalId of every rooted instance: its first attribute.
+        let ids = |s: &str, classes: &[&str]| {
+            s.lines()
+                .filter(|l| classes.is_empty() || classes.iter().any(|c| l.contains(&format!("={c}("))))
+                .filter_map(|l| l.split_once("=IFC")?.1.split_once("('")?.1.split_once('\'').map(|(g, _)| g.to_string()))
+                .filter(|g| g.len() == 22)
+                .collect::<Vec<_>>()
+        };
+        let drawing = Uuid::from_u128(0x7c0e_1a4e_0000_4000_8000_0000_0000_0001);
+        let (a, _) = export_drawing("voorbeeld.dwg", drawing);
+        let (b, _) = export_drawing("revisie 2.dwg", drawing);
+        assert_eq!(ids(&a, &[]), ids(&b, &[]));
+        let objects = ["IFCPROJECT", "IFCSITE", "IFCBUILDING", "IFCALIGNMENT"];
+        assert_eq!(ids(&a, &objects).len(), 5);
+        let (c, _) = export_drawing("voorbeeld.dwg", Uuid::from_u128(0x7c0e_1a4e_0000_4000_8000_0000_0000_0002));
+        let other: HashSet<String> = ids(&c, &objects).into_iter().collect();
+        assert!(ids(&a, &objects).iter().all(|g| !other.contains(g)));
+        // A road and a borehole span several objects. Exported whole or
+        // only in part, each keeps its GlobalId.
+        let doc = sample();
+        let site = sample_site();
+        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "voorbeeld.dwg".into(), drawing: Some(drawing) };
+        let aggregates = ["IFCROAD", "IFCBOREHOLE"];
+        for (field, value) in [("corridor", "Corridor A1"), ("grondsoort", "klei")] {
+            let last = doc.model_space_entities().filter(|e| crate::object_data::value(e, field).as_deref() == Some(value)).map(|e| e.common().handle).max().unwrap();
+            let mut report = Report::default();
+            let only = Options { only: Some(HashSet::from([last])), ..Options::default() };
+            let part = String::from_utf8(export(&src, &only, Vec::new(), &mut report).unwrap()).unwrap();
+            let found = ids(&part, &aggregates);
+            assert!(!found.is_empty() && found.iter().all(|g| ids(&a, &aggregates).contains(g)), "{field}: {found:?} {:?}", ids(&a, &aggregates));
+        }
+
+        // A borehole is its BRO id in this drawing: a soil-profile label
+        // that carries the same BRO id, drawn before the strata, comes and
+        // goes without changing the borehole's GlobalId.
+        let mut doc = CadDocument::new();
+        let bro = [("bron", "BRO CPT"), ("bro_id", "CPT000000012345")];
+        let text = Text::with_value("CPT000000012345".to_string(), Vector3::new(50.0, 52.0, 0.0)).with_height(1.0);
+        let label = doc.add_entity(on(EntityType::Text(text), &nl("MO", "ONDERZOEK_SONDERING", Element::T, Status::B), &bro)).unwrap();
+        for (top, bottom, soil) in [(1.2, -3.0, "zand"), (-3.0, -8.5, "klei")] {
+            let stratum = mesh(&[[50.0, 50.0, top], [50.5, 50.0, top], [50.5, 50.0, bottom], [50.0, 50.0, bottom]], &[&[0, 1, 2, 3]], None);
+            let data: Vec<(&str, &str)> = bro.iter().copied().chain([("grondsoort", soil)]).collect();
+            doc.add_entity(on(stratum, &nl("MO", "ONDERZOEK_SONDERING", Element::G, Status::B), &data)).unwrap();
+        }
+        let borehole = |doc: &CadDocument| {
+            let src = Source { doc, f: 1.0, site: None, name: "boring.dwg".into(), drawing: Some(drawing) };
+            let out = export(&src, &Options { no_texts: true, ..Options::default() }, Vec::new(), &mut Report::default()).unwrap();
+            ids(&String::from_utf8(out).unwrap(), &["IFCBOREHOLE"])
+        };
+        let with_label = borehole(&doc);
+        doc.remove_entity(label);
+        assert_eq!(with_label.len(), 1);
+        assert_eq!(with_label, borehole(&doc), "the borehole's GlobalId follows its view graphics");
+
+        // Every surface of a corridor (its design surface, the subgrade
+        // below it) gives its own courses: no two ask for one GlobalId, and
+        // a surface exported alone keeps the GlobalIds the whole drawing
+        // gives it. Each course is in a part of the road.
+        let mut doc = corridor_sample();
+        let Some(EntityType::Mesh(design)) = doc.model_space_entities().find(|e| matches!(e, EntityType::Mesh(_)) && crate::object_data::value(e, "corridor").is_some()).cloned() else { panic!("no design surface") };
+        let lower: Vec<[f64; 3]> = design.vertices.iter().map(|v| [v.x, v.y, v.z - 0.25]).collect();
+        let faces: Vec<Vec<usize>> = design.faces.iter().map(|f| f.vertices.clone()).collect();
+        let faces: Vec<&[usize]> = faces.iter().map(|f| f.as_slice()).collect();
+        let subgrade = [("corridor", "Corridor A2"), ("as", "A2"), ("oppervlak", "onderkant verhardingsconstructie (subgrade)")];
+        doc.add_entity(on(mesh(&lower, &faces, None), &nl("GW", "CUNET_BODEM", Element::G, Status::N), &subgrade)).unwrap();
+        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "corridor.dwg".into(), drawing: Some(drawing) };
+        let courses = |only: Option<Handle>| {
+            let opt = Options { only: only.map(|h| HashSet::from([h])), ..Options::default() };
+            let ifc = String::from_utf8(export(&src, &opt, Vec::new(), &mut Report::default()).unwrap()).unwrap();
+            let lines: Vec<&str> = ifc.lines().filter(|l| l.contains("=IFCCOURSE(")).collect();
+            let member = |r: &str, id: &str| [format!("({id},"), format!(",{id},"), format!(",{id})"), format!("({id})")].iter().any(|m| r.contains(m.as_str()));
+            for l in &lines {
+                // The pavement course through the pavement it makes up.
+                let course = l.split('=').next().unwrap();
+                let id = ifc.lines().find(|r| r.contains("=IFCRELAGGREGATES(") && member(r, course)).map(|r| r.split("$,$,$,").nth(1).unwrap().split(',').next().unwrap().to_string()).unwrap_or(course.to_string());
+                assert!(ifc.lines().any(|r| r.contains("=IFCRELCONTAINEDINSPATIALSTRUCTURE(") && member(r, &id)), "{l} is in no road part");
+            }
+            ids(&lines.join("\n"), &["IFCCOURSE"])
+        };
+        let whole = courses(None);
+        let surfaces: Vec<Handle> = doc.model_space_entities().filter(|e| matches!(e, EntityType::Mesh(_)) && crate::object_data::value(e, "corridor").is_some()).map(|e| e.common().handle).collect();
+        let alone: Vec<Vec<String>> = surfaces.iter().map(|h| courses(Some(*h))).collect();
+        // The ground in two halves: a body between the design surface and
+        // one half keeps its GlobalId whether the export holds one half or both.
+        let mut doc = corridor_sample();
+        let ground = doc.model_space_entities().find(|e| crate::object_data::value(e, "terrein").is_some()).map(|e| e.common().handle).unwrap();
+        doc.remove_entity(ground);
+        let mut halves = Vec::new();
+        for (name, y0, y1) in [("Terrein 1", -20.0, 0.0), ("Terrein 2", 0.0, 20.0)] {
+            let half = mesh(&[[-10.0, y0, 1.0], [110.0, y0, 1.0], [110.0, y1, 1.0], [-10.0, y1, 1.0]], &[&[0, 1, 2], &[0, 2, 3]], None);
+            halves.push(doc.add_entity(on(half, &nl("OG", "TRIANGULATIE", Element::G, Status::B), &[("terrein", name), ("bron", "AHN")])).unwrap());
+        }
+        let design = doc.model_space_entities().find(|e| matches!(e, EntityType::Mesh(_)) && crate::object_data::value(e, "corridor").is_some()).map(|e| e.common().handle).unwrap();
+        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "corridor.dwg".into(), drawing: Some(drawing) };
+        let fills = |only: Option<HashSet<Handle>>| {
+            let ifc = String::from_utf8(export(&src, &Options { only, ..Options::default() }, Vec::new(), &mut Report::default()).unwrap()).unwrap();
+            ids(&ifc, &["IFCEARTHWORKSFILL"])
+        };
+        let both = fills(None);
+        let one = fills(Some(HashSet::from([design, halves[0]])));
+        assert_eq!(both.len(), 2, "a fill on each half: {both:?}");
+        assert!(one.len() == 1 && both.contains(&one[0]), "{one:?} {both:?}");
+        assert_eq!(surfaces.len(), 2);
+        assert!(alone.iter().all(|c| !c.is_empty()), "each surface gives courses: {alone:?}");
+        let (mut a, mut b) = (whole.clone(), alone.concat());
+        a.sort();
+        b.sort();
+        assert_eq!(a, b, "each surface alone: {alone:?}");
     }
 
     fn check_excavation_without_exported_ground(terrain: EntityType, name: &str) {
@@ -2343,7 +2566,7 @@ pub mod tests {
             lw(&[[0.0, 10.0], [5.0, 10.0], [5.0, 15.0], [0.0, 15.0]], true, 0.0),
             &nl("GW", "ONTGRAVINGSVAK-WERK", Element::G, Status::N), &[("controle_id", "ontgraving-behoud-017")],
         )).unwrap();
-        let src = Source { doc: &doc, f: 1.0, site: None, name: format!("{name}.dwg") };
+        let src = Source { doc: &doc, f: 1.0, site: None, name: format!("{name}.dwg"), drawing: Default::default() };
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ifc-test");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("{name}.ifc"));
@@ -2393,7 +2616,7 @@ pub mod tests {
         doc.add_entity(on(lw(&[[100.0, -2.5], [100.0, 2.5]], false, 0.0), &nl("AM", "KILOMETRERING", Element::G, Status::N), &label)).unwrap();
         doc.add_entity(on(EntityType::Text(Text::with_value("0+100".to_string(), Vector3::new(100.0, 4.0, 0.0))), &nl("AM", "KILOMETRERING", Element::T, Status::N), &label)).unwrap();
         let site = sample_site();
-        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "bladen.dwg".into() };
+        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "bladen.dwg".into(), drawing: Default::default() };
         let run = |opt: &Options| {
             let mut r = Report::default();
             export(&src, opt, Vec::new(), &mut r).unwrap();
@@ -2459,7 +2682,7 @@ pub mod tests {
         let site = sample_site();
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ifc-test");
         std::fs::create_dir_all(&dir).unwrap();
-        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "corridor.dwg".into() };
+        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "corridor.dwg".into(), drawing: Default::default() };
         let r = write(&src, &Options::default(), &dir.join("corridor.ifc")).unwrap();
         let n = |k: &str| r.classes.get(k).copied().unwrap_or(0);
         assert_eq!(n("IfcRoad"), 1, "{:?}", r.classes);
@@ -2496,7 +2719,7 @@ pub mod tests {
         let site = sample_site();
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ifc-test");
         std::fs::create_dir_all(&dir).unwrap();
-        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "voorbeeld.dwg".into() };
+        let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "voorbeeld.dwg".into(), drawing: Default::default() };
         let r = write(&src, &Options::default(), &dir.join("voorbeeld.ifc")).unwrap();
         assert!(r.instances > 100);
     }

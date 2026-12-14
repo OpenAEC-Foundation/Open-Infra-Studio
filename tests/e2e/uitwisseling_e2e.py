@@ -846,10 +846,26 @@ def existing_ground(root, ahn=False):
             axis = result("reopened")["data"]["assen"][0]["handle"]
             assert cut(run, axis, "reopenedCut") == cuts[0]
 
-    @case("replacement: refused without overlap, names the area left without ground, restores in a chain R0 <- R1 <- R2")
+    @case("replacement: refused without overlap, names the area left without ground, restores in a chain R0 <- R1 <- R2, each keeps its id and GlobalId")
     def _():
         with drawing(root) as (send, run):
             axis = street_drawing(send, run, street(0))
+            # A delivery keeps its identity and its IFC GlobalId through a
+            # replacement, a restore and a change of order.
+            def ifc_id(name, key):
+                send("select", handles=[e["handle"] for e in meshes(send, name)])
+                out = work / f"{key}.ifc"
+                run(f"CIV_IFC BESTAND={out} SELECTIE", key)
+                send("select", handles=[])
+                terrain = [line for line in out.read_text().splitlines() if "IFCGEOGRAPHICELEMENT(" in line and f"'{name}'" in line]
+                assert len(terrain) == 1, terrain
+                return terrain[0].split("'")[1]
+
+            def identity(name):
+                return [fields(send, e["handle"], "OPENINFRA_ID") for e in meshes(send, name)]
+
+            r0 = (identity("Inmeting R0"), ifc_id("Inmeting R0", "r0Ifc"))
+            assert all(r0[0]), r0
             far = survey("far", grid("Elders", range(300, 341, 10), ys, lambda x, y: 5.0))
             before = send("query")["entities"]
             run(f'CIV_LANDXML {far} VERVANGT="Inmeting R0"', "apart", success=False)
@@ -863,8 +879,11 @@ def existing_ground(root, ahn=False):
             send("run", cmd="U")
             run(f'CIV_LANDXML {street(1)} VERVANGT="Inmeting R0"', "r1")
             assert cut(run, axis, "replaced") == cuts[1]
+            assert (identity("Inmeting R0"), ifc_id("Inmeting R0", "r0SupersededIfc")) == r0
+            r1 = identity("Inmeting R1")
             run(f'CIV_LANDXML {street(2)} VERVANGT="Inmeting R1"', "r2")
             run('CIV_TERRAIN_ORDER HERSTEL="Inmeting R1"', "restoreR1")
+            assert identity("Inmeting R1") == r1
             reply = result("restoreR1")
             assert reply["data"]["boven"] == ["Inmeting R2"] and reply["data"]["onder"] == [], reply
             print(f"[restore] {reply['message']}")
@@ -885,6 +904,8 @@ def existing_ground(root, ahn=False):
             run(f"CIV_IFC BESTAND={out}", "chainIfc")
             terrains = [line for line in out.read_text().splitlines() if "IFCGEOGRAPHICELEMENT(" in line and ".TERRAIN." in line]
             assert not any("'Inmeting R0'" in t for t in terrains) and any("'Inmeting R2'" in t for t in terrains), terrains
+            run('CIV_TERRAIN_ORDER TERREIN="Inmeting R1" BOVEN="Inmeting R2"', "reorderR1")
+            assert identity("Inmeting R1") == r1
 
     @case("CIV_PROFILES_UPDATE: an overlapping survey updates the profiles, a ground that cannot be read leaves them")
     def _():

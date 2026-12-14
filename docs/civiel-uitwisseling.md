@@ -374,6 +374,9 @@ and `oi.terrain.v1.replaced_by` (its ID). The new survey records `vervangt`
 and `oi.terrain.v1.replaces`. No tool reads a replaced survey as ground. Only
 the replaced delivery's own objects move: a copy of it stays. The layers are
 unlocked for the change, and only those that were locked are locked again.
+The objects themselves are changed in place, so a replacement, a restore and
+a change of order keep their handles and their identity (`oi.id`): a
+superseded survey exported selected keeps its GlobalId.
 
 `HERSTEL=` makes a replaced survey current again at its default place, and
 says what lies above and under it. Each of these is one undo step.
@@ -414,6 +417,34 @@ In a drawing too large to share with the plugin, the terrain is read by host
 query on the `*-OG-TRIANGULATIE-*` and `*-OG-GRENS-*` layers, so a copy, a
 city model relief and the outlines take part; without host queries, the
 drawing's object index.
+
+## Object identity in the IFC export
+
+Every object Open Infra draws carries its identity in the XDATA application `OPENINFRA_ID`, as plain strings. Each of its entities has `oi.id=<uuid>`. An object drawn as several entities numbers the later ones with `oi.part=<n>`. A terrain keeps its delivery id as its identity. The drawing itself gets a UUID in `OPENINFRA/DRAWING` at its first IFC export that succeeds.
+
+An IFC product's GlobalId is its object's UUID. A product made from a later part derives its GlobalId from that UUID and the part number. Property sets, relations and the layouts of an alignment derive theirs from the object's UUID and their role. The project, the site and their relations derive theirs from the drawing's UUID. The file name plays no part, so a drawing saved under another name keeps every GlobalId. Only a DWG exported straight from its file, without Open CAD Studio, that has no UUID yet takes one from its file name.
+
+A CAD copy duplicates `OPENINFRA_ID`. The entity with the lowest handle keeps the id. A copy gets an id derived from that id and its own first handle. A copy whose original is erased before the next export continues the original's identity: that is how a drafter moves an object by copying it, and to a receiver the object moved. Once an export has included the copy while its original was still in the drawing, the copy has its own identity. An object without an id derives its id from the drawing's UUID and its handle. This applies to an object drawn before identities existed and to a plain CAD entity. A library object from an older drawing uses its `infra_instance`, and an older terrain its `oi.terrain.v1.id`.
+
+An IFC export stores the identity of every exported object that still depends on a handle: copies, and objects from older drawings. Erasing the original of a copy then no longer changes what was issued. An object on a locked layer gets its identity too: the export opens the layer for it and locks it again, in the same undo step. The export reports how many objects got a persistent identity and asks to save the drawing: closing it without saving loses them, and the next export can give those objects other GlobalIds. If Open CAD Studio refuses to store an identity, the export says for how many objects and why: their GlobalId in that file still depends on the handle. Plain CAD entities that Open Infra did not draw are never changed. Their id stays derived from the drawing's UUID and their handle, which a rename does not change.
+
+A road spans the objects of its corridor, and a borehole its strata and the views drawn of it. Neither is one of those objects, so each takes its GlobalId from what names it in this drawing: a road from the drawing's UUID and the corridor's name, a borehole from the drawing's UUID and its BRO id. An export of a selection gives each the GlobalId an export of the whole drawing gives it, and drawing its objects again, erasing some of them or erasing a soil profile drawn of a borehole changes nothing. A corridor drawn again under another name is another road: its `IfcRoad`, road parts and their relations get new GlobalIds. A borehole without a BRO id takes the identity of its stratum.
+
+Each surface of a corridor (the design surface, the subgrade, the formation) gives its own courses and earthworks. They derive their GlobalIds from that surface's identity, and a fill or cut body also from the identity of the ground it lies against. Two surfaces never ask for the same GlobalId, a surface exported alone keeps the GlobalIds of its courses, and a body keeps its GlobalId however many grounds the export holds. Where both surfaces give a road part of one kind, the road has one road part of that kind holding the courses of both.
+
+An export that fails leaves the drawing as it was. It writes the IFC under a temporary name beside the destination. Only when that file is complete does the drawing keep its new UUID, and then the file replaces one already at the destination. The identities the export issued are stored after that. A full disk, a file that cannot be written or a drawing that cannot keep its UUID leaves an IFC already at the destination as it was, and removes the temporary file. Should replacing the file fail after all, the export takes the drawing's new UUID back. Every file Open Infra writes where it was asked, a report or another export, is replaced this way.
+
+A command that recomputes an object removes its entities and draws new ones: `CIV_SEWER_UPDATE`, a sewer length profile drawn again, code linework applied again, the design surface when a grading joins it. The object keeps its identity. Within one command, an object it removes and an object it draws are one object when their object data say so. The whole record may be the same. Otherwise the name must be the same: the record's first field (what it is and its name, such as `riool=…` or `terrein=…`), its role (`rol`, `deel`, `onderdeel`, `oppervlak`) and its own name there (`put`, `van` and `naar`, `lijnnummer`, `puntnummer`, `naam`). A name counts only when exactly one removed object and one drawn object carry it. This holds for an identity stamped when the object was drawn and for one an IFC export issued.
+
+For a sewer this means:
+
+- A moved manhole, an enlarged pipe and every pipe and manhole around them keep their GlobalIds.
+- A manhole inserted with `INVOEGEN=` is new. Both halves of the pipe it splits are new as well: no pipe runs between the old two manholes any more, so the old pipe is gone.
+- A manhole erased in the drawing is gone. The pipe that joins its two pipes is new.
+- A manhole renumbered in its object data before the update keeps its identity, because its entity already carries the new number when the update reads it. A pipe keeps its identity when its `van` and `naar` are renumbered with it.
+- Undo brings back the old entities with their identity. Redo brings back the new ones with the same identity.
+
+An object that carries a name shared by other objects, and whose record changed, gets a new identity: several lines of one survey code without a line number, for example.
 
 ## Corridors in the IFC 4.3 export
 

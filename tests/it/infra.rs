@@ -347,6 +347,7 @@ fn metadata_roundtrip_and_drawing_units_preserve_quantities() {
                 f: factor,
                 site: None,
                 name: "Utilities".into(),
+                drawing: Default::default(),
             };
             let mut report = ifc::Report::default();
             let file = ifc::export(
