@@ -667,7 +667,7 @@ def survey_sources(root, online=False):
         dwg = root / f"{crew}.dwg"
         plain = f'GIS_FILE_IMPORT "{source}" EPSG:28992'
         mapped = f'{plain} SURVEY="{profile}"'
-        with drawing(root) as (send, run):
+        with drawing(root, offline=True) as (send, run):
             run("GIS_SITE RD 155000 463000 100 100 Pier", "site")
             run(plain, "plain")
             assert [e["type"] for e in send("query")["entities"]] == ["Circle"] * 4
@@ -737,7 +737,7 @@ def survey_sources(root, online=False):
             assert not send("query")["entities"]
             send("run", cmd="REDO")
             assert not send("save", path=str(dwg)).get("dropped_on_save")
-        with drawing(root, dwg) as (send, run):
+        with drawing(root, dwg, offline=True) as (send, run):
             points = observations(send)
             assert set(points) == set("ABCD"), points
             assert points["A"]["z"] == "0.000" and "z" not in points["D"]
@@ -772,7 +772,7 @@ def survey_sources(root, online=False):
             assert doc.find("{*}CoordinateSystem").get("verticalDatum") == "Pier 7"
             assert len(doc.findall(".//{*}Faces/{*}F")) == 1
         for ext in ["geojson", "gpkg"]:
-            with drawing(root) as (send, run):
+            with drawing(root, offline=True) as (send, run):
                 run("GIS_SITE RD 155000 463000 100 100 Pier", "site")
                 run(f"GIS_FILE_IMPORT {root}/{crew}.{ext}", "restore")
                 recovered = observations(send)
@@ -975,6 +975,39 @@ def survey_frames(root, online=False):
             for name, point in points.items():
                 at(point, *drawn[name])
             at(points["P1"], *mercator(lon, lat, ellipsoid=False))
+    # An exact position that is gone from a point (its record edited by
+    # hand): its longitude and latitude place it, through the verified path.
+    partial = json.loads((root / "pier-export.geojson").read_text())
+    [p1] = [f for f in partial["features"] if f["properties"].get("puntnummer") == "P1"]
+    extra = json.loads(p1["properties"]["cad_extra"])
+    del extra["xy"]
+    p1["properties"]["cad_extra"] = json.dumps(extra)
+    (root / "pier-without-xy.geojson").write_text(json.dumps(partial))
+    with drawing(root, offline=True) as (send, run):
+        run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3857 Pier", "site")
+        run(f'GIS_FILE_IMPORT "{root}/pier-without-xy.geojson"', "piernoxy")
+        points = observations(send)
+        assert set(points) == {"P1", "P2"}, points
+        drawn = csv_points(run, "piernoxy")
+        x, y = mercator(lon, lat, ellipsoid=False)
+        # GeoJSON keeps 8 decimals of a degree: about a millimetre.
+        assert abs(drawn["P1"][0] - x) <= 0.002 and abs(drawn["P1"][1] - y) <= 0.002, (drawn["P1"], x, y)
+        at(points["P1"], *drawn["P1"])
+    # A spatial reference that keeps the EPSG number as its srs_id but is
+    # another organisation's (a local grid): no system the program can
+    # identify, so it cannot place survey points, not even unchanged.
+    local_grid = root / "pier-local-grid.gpkg"
+    shutil.copy(root / "pier-export.gpkg", local_grid)
+    with sqlite3.connect(local_grid) as db:
+        srs = db.execute("SELECT srs_id FROM gpkg_geometry_columns WHERE table_name = 'punten'").fetchone()[0]
+        assert srs == 32631, srs
+        db.execute("UPDATE gpkg_spatial_ref_sys SET srs_name = 'Pier grid', organization = 'LOCAL', organization_coordsys_id = 1, "
+                   "definition = ? WHERE srs_id = ?",
+                   ('LOCAL_CS["Pier grid",LOCAL_DATUM["Pier",0],UNIT["metre",1],AXIS["X",EAST],AXIS["Y",NORTH]]', srs))
+    db.close()
+    with drawing(root, offline=True) as (send, run):
+        run(f"GIS_SITE {lon} {lat} 200 200 EPSG:32631 Pier", "site")
+        refused(send, run, f'GIS_FILE_IMPORT "{local_grid}"', "pierlocalgrid", "punten")
     # A layer whose coordinate system the file no longer names (srs_id -1,
     # undefined Cartesian): the project's does not stand in for the system
     # survey points were measured in.
@@ -1010,6 +1043,18 @@ def survey_frames(root, online=False):
         e, n = csv_points(run, "pieredited")["R1"]
         assert abs(e - x) <= 0.002 and abs(n - y) <= 0.002, (e, n, x, y)
         at(observations(send)["R1"], e, n)
+    # The same edited point in a file that declares its system: the
+    # declaration holds, not the GeoJSON default. ETRS89 to WGS 84 has no
+    # verified transformation; a declaration that cannot be read is refused.
+    etrs89 = dict(edited, features=moved, crs=dict(type="name", properties=dict(name="urn:ogc:def:crs:EPSG::4258")))
+    (root / "pier-etrs89-edited.geojson").write_text(json.dumps(etrs89))
+    (root / "pier-local-edited.geojson").write_text(json.dumps(dict(etrs89, crs=dict(type="name", properties=dict(name="LOCAL:grid")))))
+    with drawing(root, offline=True) as (send, run):
+        run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3857 Pier", "site")
+        refused(send, run, f'GIS_FILE_IMPORT "{root}/pier-etrs89-edited.geojson"', "pieretrs89",
+                "European Terrestrial Reference System 1989", "World Geodetic System 1984")
+        refused(send, run, f'GIS_FILE_IMPORT "{root}/pier-local-edited.geojson"', "pierlocalcrs", "EPSG")
+        assert "4326" not in reply("pierlocalcrs")["message"], reply("pierlocalcrs")
     if online:
         # A geocentric system gives no position with two ordinates, also when
         # the export and the project name the same one.

@@ -191,17 +191,22 @@ file only as GIS features and says why. Other elements follow the map
 transformation.
 
 - A survey point comes back from the exact position the export kept. If
-  the point was moved in a GIS editor, its edited longitude and latitude
-  count instead, and the check uses their system.
-- A GeoPackage layer that does not name its coordinate system (`srs_id`
-  -1 or 0) cannot bring survey points back. The project coordinate system
-  is no proof of where they were measured.
+  the point was moved in a GIS editor, or its exact position is missing or
+  incomplete, its GeoJSON coordinates count instead, and the check uses
+  their system. That is the system the file declares, or longitude and
+  latitude in WGS 84 when it declares none. A declaration the program
+  cannot read stops the restore.
+- A GeoPackage layer that does not name its coordinate system by an EPSG
+  code (`srs_id` -1 or 0, or a system of another organisation, such as a
+  local grid) cannot bring survey points back. The project coordinate
+  system is no proof of where they were measured.
 - All survey points are checked before anything is drawn. A correction
   grid that one of them needs is downloaded first, so points and their
   symbols land with the same grid.
 - The object data of a restored point holds its new position.
 - If you change the project location while the dialog has the file open,
-  the dialog reads the file again before it imports anything.
+  the dialog checks the restore again before it imports anything. The
+  settings you entered for the file stay.
 
 ### Confirming or correcting a survey
 

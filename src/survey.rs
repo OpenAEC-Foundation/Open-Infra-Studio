@@ -230,24 +230,10 @@ impl Description {
             tr("Hoogte", "Height"), h.field, h.unit, h.datum)
     }
 
-    /// The CRS of the coordinates: the designer's explicit choice, else the
-    /// file's own declaration, else, when the file declares none, the
-    /// supplier's from this description or the format's default (longitude
-    /// and latitude for GeoJSON). A declaration that cannot be read is not
-    /// an absent one: then only the designer's choice counts.
+    /// The CRS of the coordinates ([`coordinate_crs`]), with the supplier's
+    /// from this description for a file that declares none.
     pub fn source_crs(&self, data: &FileData, chosen: Option<&str>) -> Result<String, String> {
-        // The GeoJSON reader gives its default only to a file that declares nothing.
-        let undeclared = data.source_crs.is_some();
-        let declared = chosen.or(data.crs.as_deref())
-            .or_else(|| self.default_crs.as_deref().or(data.source_crs.as_deref()).filter(|_| undeclared))
-            .filter(|c| !c.trim().is_empty())
-            .ok_or_else(|| if data.crs.is_none() && !undeclared {
-                tr("Het coördinatenstelsel in het bestand is onleesbaar. Geef de EPSG-code waarin de punten zijn gemeten.",
-                    "The file's coordinate system declaration cannot be read. Specify the EPSG code the points were measured in.")
-            } else {
-                tr("Onbekend bronstelsel. Geef de EPSG-code van het bestand.", "Unknown source CRS. Specify the file's EPSG code.")
-            }.to_owned())?;
-        epsg(declared).ok_or_else(|| format!("{} '{declared}' · EPSG:nnnn", tr("Onbekend bronstelsel", "Unknown source CRS")))
+        coordinate_crs(data, chosen, self.default_crs.as_deref())
     }
 
     /// Whether this description fits the file: one Point per observation,
@@ -480,6 +466,27 @@ impl Plan {
 }
 
 /// `EPSG:nnnn` (or CRS:84) in its normal form, else nothing.
+/// The CRS of a file's survey coordinates: the designer's explicit choice,
+/// else the file's own declaration, else, when the file declares none,
+/// `supplier`'s or the format's default (longitude and latitude for
+/// GeoJSON). A declaration that cannot be read is not an absent one: then
+/// only the designer's choice counts. An export put back reads its edited
+/// survey points by the same rule, without choice or supplier.
+pub(crate) fn coordinate_crs(data: &FileData, chosen: Option<&str>, supplier: Option<&str>) -> Result<String, String> {
+    // The GeoJSON reader gives its default only to a file that declares nothing.
+    let undeclared = data.source_crs.is_some();
+    let declared = chosen.or(data.crs.as_deref())
+        .or_else(|| supplier.or(data.source_crs.as_deref()).filter(|_| undeclared))
+        .filter(|c| !c.trim().is_empty())
+        .ok_or_else(|| if data.crs.is_none() && !undeclared {
+            tr("Het coördinatenstelsel in het bestand is onleesbaar. Geef de EPSG-code waarin de punten zijn gemeten.",
+                "The file's coordinate system declaration cannot be read. Specify the EPSG code the points were measured in.")
+        } else {
+            tr("Onbekend bronstelsel. Geef de EPSG-code van het bestand.", "Unknown source CRS. Specify the file's EPSG code.")
+        }.to_owned())?;
+    epsg(declared).ok_or_else(|| format!("{} '{declared}' · EPSG:nnnn", tr("Onbekend bronstelsel", "Unknown source CRS")))
+}
+
 fn epsg(code: &str) -> Option<String> {
     let upper = code.trim().to_ascii_uppercase();
     let number = upper.strip_prefix("EPSG:").unwrap_or(&upper);

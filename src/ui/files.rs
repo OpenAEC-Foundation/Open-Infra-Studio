@@ -1,7 +1,7 @@
 //! Workbench page: a local GIS file (GeoJSON, Shapefile, GeoPackage,
 //! KML/KMZ, GPX, CSV) into the drawing.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{self, Color32, RichText, Vec2};
@@ -28,11 +28,27 @@ struct Read {
     data: FileData,
     bounds: Option<[f64; 4]>,
     fields: Vec<String>,
+    restore: Restore,
+}
+
+/// The file as an Open Infra export, read in one project CRS.
+struct Restore {
     export: Option<Export>,
     /// Why the file cannot be put back as a drawing, when it could not.
     unrestorable: Option<String>,
     /// The project CRS the export was read in (and its restore checked for).
     crs: String,
+}
+
+impl Restore {
+    /// Not recognisable as an export: still a plain GIS file. Say why an
+    /// export cannot be restored (its survey points, say).
+    fn check(path: &Path, crs: String) -> Restore {
+        match geoimport::read(path, &crs) {
+            Ok(export) => Restore { export, unrestorable: None, crs },
+            Err(e) => Restore { export: None, unrestorable: Some(e), crs },
+        }
+    }
 }
 
 type SurveyCheck = (Description, Result<survey::Plan, String>);
@@ -59,6 +75,8 @@ pub struct FilesPage {
     /// The project CRS the export, or the refusal to restore it, holds
     /// for; `None` for a file that is no export.
     restore_crs: Option<String>,
+    /// The restore checked again in a changed project CRS.
+    recheck: Option<Job<Restore>>,
     /// Put an Open Infra export back as a drawing (else a plain GIS import).
     restore: bool,
     /// The read under way is the same file again (another GeoPackage
@@ -111,19 +129,15 @@ impl FilesPage {
         self.crs_edited = false;
         self.export = None;
         self.restore_crs = None;
+        self.recheck = None;
         self.opt = None;
         self.message = None;
         self.loaded = Some((p.clone(), layer.clone()));
         let fallback = bridge::site().unwrap_or_default().crs;
         self.read = Some(Job::spawn(tr("Bestand lezen…", "Reading the file…"), move |_| {
             let data = files::read_in(&p, layer.as_deref(), files::Source { chosen: chosen.as_deref(), fallback: Some(&fallback) })?;
-            // Not recognisable as an export: still a plain GIS file. Say
-            // why an export cannot be restored (its survey points, say).
-            let (export, unrestorable) = match geoimport::read(&p, &crs) {
-                Ok(x) => (x, None),
-                Err(e) => (None, Some(e)),
-            };
-            Ok(Read { bounds: data.bounds(), fields: data.fields(), data, export, unrestorable, crs })
+            let restore = Restore::check(&p, crs);
+            Ok(Read { bounds: data.bounds(), fields: data.fields(), data, restore })
         }));
     }
 
@@ -239,43 +253,59 @@ impl FilesPage {
         }
     }
 
+    /// The export, or the refusal to restore it, of the file read; the
+    /// mode chosen stays with `keep_mode`, else it is the recommended one.
+    fn take_restore(&mut self, r: Restore, keep_mode: bool) {
+        let Some(d) = &self.data else { return };
+        let mut report = d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")));
+        if let Some(e) = &r.unrestorable {
+            report.push_str(&format!("\n{} {e}", tr("Niet terug te zetten als tekening:", "Cannot be restored as a drawing:")));
+        }
+        self.message = Some((true, report));
+        self.restore_crs = (r.export.is_some() || r.unrestorable.is_some()).then_some(r.crs);
+        if !keep_mode {
+            self.restore = r.export.is_some();
+        }
+        if r.export.is_some() {
+            // A survey description is offered only for a file that cannot
+            // be put back (see `survey_choice`).
+            self.selected = None;
+            self.survey = None;
+            self.inspecting = None;
+        }
+        self.export = r.export;
+    }
+
     pub fn page(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.read) {
             match r {
-                Ok(Read { data: d, bounds, fields, export, unrestorable, crs }) => {
+                Ok(Read { data: d, bounds, fields, restore }) => {
                     let site = bridge::site().unwrap_or_default();
                     let path = self.loaded.as_ref().map(|(p, _)| p.clone()).unwrap_or_default();
                     self.opt = Some(FileOptions::for_file(&path, &d, &site));
-                    let mut report = d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")));
-                    self.restore_crs = (export.is_some() || unrestorable.is_some()).then_some(crs);
-                    if let Some(e) = unrestorable {
-                        report.push_str(&format!("\n{} {e}", tr("Niet terug te zetten als tekening:", "Cannot be restored as a drawing:")));
-                    }
-                    self.message = Some((true, report));
                     self.data = Some(Arc::new(d));
                     self.fields = fields;
                     self.bounds = bounds;
-                    if !self.keep_mode {
-                        self.restore = export.is_some();
-                    }
-                    self.export = export;
+                    self.take_restore(restore, self.keep_mode);
                 }
                 Err(e) => self.message = Some((false, e)),
             }
         }
         // An export was read, and its restore checked, in the project CRS of
-        // that moment. When that has changed since, it is read again before
-        // anything is imported: a refusal may no longer hold, a restore may
-        // no longer be possible. It is the file the page shows; the mode
-        // chosen for an export stays, a refused one opens in the recommended
-        // mode.
-        if self.read.is_none() && self.run.is_none() && self.restore_crs.as_ref().is_some_and(|c| *c != project_crs()) {
-            if let Some((path, layer)) = self.loaded.clone() {
-                self.keep_mode = self.export.is_some();
-                self.path = path.to_string_lossy().into_owned();
-                self.gpkg_layer = layer;
-                self.read_as(None);
-                return;
+        // that moment. When that has changed since, its restore is checked
+        // again before anything is imported: a refusal may no longer hold, a
+        // restore may no longer be possible. The file read, and what was
+        // chosen for it (the plain GIS import's settings, the source system
+        // it was read in), stay; the mode chosen for an export stays, a
+        // refused one opens in the recommended mode.
+        if let Some(r) = poll(&mut self.recheck) {
+            let r = r.unwrap_or_else(|e| Restore { export: None, unrestorable: Some(e), crs: project_crs() });
+            self.take_restore(r, self.export.is_some());
+        }
+        if self.read.is_none() && self.run.is_none() && self.recheck.is_none() && self.restore_crs.as_ref().is_some_and(|c| *c != project_crs()) {
+            if let Some((path, _)) = self.loaded.clone() {
+                let crs = project_crs();
+                self.recheck = Some(Job::spawn(tr("Export opnieuw controleren…", "Checking the export again…"), move |_| Ok(Restore::check(&path, crs))));
             }
         }
         if let Some(r) = poll(&mut self.run) {
@@ -303,10 +333,10 @@ impl FilesPage {
                 self.load(false);
             }
         });
-        if let Some(j) = &self.read {
+        if let Some(status) = self.read.as_ref().map(Job::status).or_else(|| self.recheck.as_ref().map(Job::status)) {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(j.status());
+                ui.label(status);
             });
         }
         let Some(data) = self.data.clone() else {
@@ -457,7 +487,7 @@ impl FilesPage {
             return;
         }
         ui.add_space(8.0);
-        let can = self.run.is_none() && self.inspecting.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));
+        let can = self.run.is_none() && self.recheck.is_none() && self.inspecting.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));
         let action = if self.selected.is_some() || self.survey.is_some() { tr("Meetpunten importeren", "Import survey points") } else { tr("OK en importeren", "OK and import") };
         let b = egui::Button::new(RichText::new(action).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
         if ui.add_enabled(can, b).clicked() {
@@ -475,7 +505,7 @@ impl FilesPage {
                         }));
                     }
                 }
-                // Read in this project CRS: the page reads it again on a change.
+                // Read in this project CRS: the page checks it again on a change.
                 Some(x) => {
                     self.run = Some(Job::spawn(tr("Terugzetten…", "Restoring…"), move |p| {
                         bestand::place_export(&site, &x, &o.layer, o.text_m, &name, p)
@@ -551,11 +581,12 @@ mod tests {
     /// Draws the page until its read is done.
     fn wait(page: &mut FilesPage) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while page.read.is_some() && std::time::Instant::now() < deadline {
+        let busy = |page: &FilesPage| page.read.is_some() || page.recheck.is_some();
+        while busy(page) && std::time::Instant::now() < deadline {
             draw(page);
-            if page.read.is_some() { std::thread::sleep(std::time::Duration::from_millis(2)); }
+            if busy(page) { std::thread::sleep(std::time::Duration::from_millis(2)); }
         }
-        assert!(page.read.is_none(), "bestandslezing niet binnen vijf seconden afgerond");
+        assert!(!busy(page), "bestandslezing niet binnen vijf seconden afgerond");
     }
 
     /// A marked export with two tables opens in restore mode; after the
@@ -649,13 +680,36 @@ mod tests {
             wait(&mut page);
         });
         assert!(page.export.is_none() && page.message.as_ref().is_some_and(|(_, m)| m.contains("Amersfoort")), "{:?}", page.message);
+        // A survey description tried on the refused file does not outlast it.
+        page.selected = Some(survey::catalogue().unwrap()[0].clone());
+        page.survey = Some(Err("past niet".into()));
         // The designer corrects the project location and returns to the file.
         bridge::with_workbench_document(None, Some(utm), || {
             draw(&mut page);
             wait(&mut page);
         });
-        std::fs::remove_file(path).unwrap();
         assert!(page.export.is_some() && page.restore, "{:?}", page.message);
+        assert!(page.selected.is_none() && page.survey.is_none(), "a restore is not held back by a description");
+        // The designer chooses the plain GIS import with a layer and clipping
+        // of their own, then changes the project CRS once more: the restore
+        // is checked again, the file and the settings for it stay.
+        page.restore = false;
+        let opt = page.opt.as_mut().unwrap();
+        opt.layer = "Pier_eigen".into();
+        opt.typed_layer = true;
+        opt.clip = true;
+        let data = page.data.clone().unwrap();
+        bridge::with_workbench_document(None, Some(Site { crs: "EPSG:3857".into(), ..Site::default() }), || {
+            draw(&mut page);
+            wait(&mut page);
+            draw(&mut page);
+        });
+        std::fs::remove_file(path).unwrap();
+        assert!(page.export.is_some() && page.restore_crs.as_deref() == Some("EPSG:3857"), "{:?}", page.message);
+        assert!(!page.restore, "the chosen plain GIS import stays");
+        let opt = page.opt.as_ref().unwrap();
+        assert_eq!((opt.layer.as_str(), opt.typed_layer, opt.clip), ("Pier_eigen", true, true));
+        assert!(page.data.as_ref().is_some_and(|d| Arc::ptr_eq(d, &data)), "the file is not read again");
     }
 
     #[test]

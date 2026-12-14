@@ -211,14 +211,20 @@ pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
 
 // ── GeoJSON ─────────────────────────────────────────────────────────────────
 
-pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
-    let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("GeoJSON: {e}"))?;
-    // RFC 7946 uses longitude, latitude. A legacy declaration that we
-    // cannot understand is different from a file without one.
-    let (crs, source_crs) = match v.get("crs") {
+/// The CRS a GeoJSON document declares, and the one it is read in when it
+/// declares none ([`FileData::crs`] and [`FileData::source_crs`]). RFC 7946
+/// uses longitude, latitude. A legacy declaration that we cannot understand
+/// is different from a file without one: both are then `None`.
+pub(crate) fn geojson_crs(v: &Value) -> (Option<String>, Option<String>) {
+    match v.get("crs") {
         None => (None, Some("EPSG:4326".into())),
         Some(c) => (c["properties"]["name"].as_str().and_then(epsg_from_name), None),
-    };
+    }
+}
+
+pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
+    let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("GeoJSON: {e}"))?;
+    let (crs, source_crs) = geojson_crs(&v);
     let v = if v["type"] == "Feature" { serde_json::json!({"type": "FeatureCollection", "features": [v]}) } else { v };
     let mut features = vector::parse_geojson(&v);
     if v["openinfra"]["formaat"] == crate::geoexport::FORMAT {
@@ -490,12 +496,19 @@ pub fn gpkg_tables(db: &rusqlite::Connection) -> Result<Vec<(String, String, i64
     Ok(tables)
 }
 
-/// `EPSG:xxxx` of a GeoPackage srs id.
+/// `EPSG:xxxx` of a GeoPackage srs id: the one its spatial reference names
+/// ([`gpkg_epsg`]), else the srs id itself when it is positive, as many
+/// writers number them. Good enough to put map geometry in place.
 pub fn gpkg_crs(db: &rusqlite::Connection, srs: i64) -> Option<String> {
+    gpkg_epsg(db, srs).or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")))
+}
+
+/// `EPSG:xxxx` when the spatial reference of a GeoPackage srs id is EPSG's
+/// (its `organization`); a database-local id is no evidence of a system.
+pub fn gpkg_epsg(db: &rusqlite::Connection, srs: i64) -> Option<String> {
     db.query_row("SELECT organization, organization_coordsys_id FROM gpkg_spatial_ref_sys WHERE srs_id = ?1", [srs], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
         .ok()
         .and_then(|(org, id)| org.eq_ignore_ascii_case("EPSG").then(|| format!("EPSG:{id}")))
-        .or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")))
 }
 
 /// Quote an SQLite identifier.
