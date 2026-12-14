@@ -879,18 +879,29 @@ pub fn partial_document(handles: &[Handle], per_request: usize) -> Result<ocs_pl
 
 /// The entities matching a host query (the JSON of the control API's
 /// `query` operation, API v14), all pages, for drawings of any size.
-pub fn query(mut query: serde_json::Value) -> Result<Vec<EntityType>, String> {
+pub fn query(query: serde_json::Value) -> Result<Vec<EntityType>, String> {
     let mut out = Vec::new();
+    visit_query(query, |e| {
+        out.push(e);
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// Read a page at a time when only a few fields of each entity are needed.
+pub(crate) fn visit_query(mut query: serde_json::Value, mut visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
     let mut offset = 0u64;
     loop {
         // Pages well under the 1 GiB limit of one host message.
         query["offset"] = offset.into();
         query["limit"] = 500.into();
         let page = query_page(&query)?;
-        out.extend(page.entities);
+        for e in page.entities {
+            visit(e)?;
+        }
         match page.next_offset {
             Some(next) if next > offset => offset = next,
-            _ => return Ok(out),
+            _ => return Ok(()),
         }
     }
 }
@@ -1232,7 +1243,11 @@ pub fn note_source(source: &str) {
 
 pub fn sources() -> Vec<String> {
     let Some(tab) = target().map(|t| t.tab_id) else { return Vec::new() };
-    shared().lock().unwrap().sources.iter().filter(|(t, _)| *t == tab).map(|(_, v)| v.clone()).collect()
+    let mut credits = shared().lock().unwrap().sources.iter().filter(|(t, _)| *t == tab).map(|(_, v)| v.clone()).collect();
+    if let Err(e) = crate::survey::append_credits(&mut credits) {
+        push_info(&format!("{} · {e}", crate::lang::tr("Controleer de bronvermelding van de meetpunten", "Check the survey credits")));
+    }
+    credits
 }
 
 /// An XDATA record with `key=value` strings (each at most 255 characters).
@@ -1254,6 +1269,20 @@ pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Ex
         r.add_value(XDataValue::String(s));
     }
     r
+}
+
+/// A DWG frames one application's XDATA on an entity with a signed 16-bit
+/// size. Open CAD Studio refuses to save a DWG with a larger record.
+pub(crate) const OBJECT_DATA_MAX_BYTES: usize = i16::MAX as usize;
+
+/// The bytes a record of [`object_data`] takes in a DWG (2007 and later:
+/// UTF-16 strings), counted as Open CAD Studio counts them.
+pub(crate) fn object_data_bytes(record: &ExtendedDataRecord) -> usize {
+    record.values.iter().map(|v| match v {
+        XDataValue::String(s) => 4 + 2 * s.encode_utf16().count(),
+        // Not made by `object_data`; at most a 3D point.
+        _ => 25,
+    }).sum()
 }
 
 /// The host registers an XDATA application name only through WriteRecord:

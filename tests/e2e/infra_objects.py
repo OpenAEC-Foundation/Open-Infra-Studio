@@ -16,7 +16,7 @@ from pathlib import Path
 
 
 @contextmanager
-def drawing(root, path=None):
+def drawing(root, path=None, offline=False):
     scratch = root / "temp"
     scratch.mkdir(exist_ok=True)
     env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root), APPDATA=str(root),
@@ -24,6 +24,11 @@ def drawing(root, path=None):
                XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
                OCS_PLUGINS_DIR=str(root / "empty"),
                OCS_BUNDLED_PLUGINS_DIR=str(Path(os.environ["OCS_BUNDLED_PLUGINS_DIR"]).resolve()))
+    if offline:
+        # Every download fails at once, as on a machine without internet.
+        env.update({k: "http://127.0.0.1:9" for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")})
+        env.pop("NO_PROXY", None)
+        env.pop("no_proxy", None)
     with subprocess.Popen([os.environ["OCS_BIN"], "--serve"], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env) as process:
         def send(op, allow_error=False, **args):
@@ -32,7 +37,8 @@ def drawing(root, path=None):
             assert allow_error or reply.get("ok"), reply
             return reply
 
-        def command(line, name, success=True):
+        def command(line, name, success=True, warned=False):
+            # `warned`: the command succeeds and also pushes an error.
             result = root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")
             result.unlink(missing_ok=True)
             # In --serve the host handles plugin worker requests during
@@ -44,7 +50,7 @@ def drawing(root, path=None):
                     raise TimeoutError(line)
                 # The worker may push an expected error just before it
                 # writes its own reply. That reply determines success.
-                send("run", cmd=current, allow_error=not success)
+                send("run", cmd=current, allow_error=warned or not success)
                 current = "GIS_INFRA_CATALOG QUERY=persleiding"
             reply = json.loads(result.read_text(encoding="utf-8"))
             assert reply["ok"] == success, reply

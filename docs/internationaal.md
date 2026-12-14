@@ -55,7 +55,7 @@ Options:
 - text height and colour;
 - clipping to the import area.
 
-Commands: `GIS_FILE [path]` (window) and `GIS_FILE_IMPORT <path> [EPSG:code]` (straight in).
+Commands: `GIS_FILE [path]` (window) and `GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description]` (straight in).
 
 ## GWSW sewers (issue #6)
 

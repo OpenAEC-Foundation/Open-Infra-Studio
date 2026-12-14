@@ -47,7 +47,9 @@ impl FileOptions {
         FileOptions {
             // The system the geometry was read in, when that mattered;
             // otherwise the file's own, or the project's.
-            crs: data.source_crs.clone().or_else(|| data.crs.clone()).unwrap_or_else(|| site.crs.clone()),
+            crs: data.source_crs.clone().or_else(|| data.crs.clone()).unwrap_or_else(|| {
+                if data.format == "GeoJSON" { "EPSG:4326".into() } else { site.crs.clone() }
+            }),
             layer: emit::layer_name("GIS", stem),
             typed_layer: false,
             split_by: None,
@@ -65,9 +67,18 @@ impl FileOptions {
 /// file's own: the file is then read as GIS features in that CRS, also an
 /// export, whose exact shapes are in the CRS the file states.
 pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+    import_described(site, path, crs, None, progress)
+}
+
+/// Import with an optional survey description (catalogue ID or JSON path).
+/// Only an explicit choice may turn a delivery into terrain observations.
+pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(format!("{} {}…", tr("Lezen", "Reading"), path.display()));
-    if crs.is_none() {
+    if survey.is_some() || crs.is_none() {
         if let Some(export) = geoimport::read(path, &site.crs)? {
+            if survey.is_some() {
+                return Err(tr("Open deze Open Infra-export zonder meetpuntbeschrijving.", "Open this Open Infra export without a survey description.").into());
+            }
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
             return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &path.display().to_string(), progress);
         }
@@ -77,18 +88,32 @@ pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn F
     if let Some(c) = crs {
         opt.crs = crate::gis::crs::normalize(c);
     }
-    place(site, &data, &opt, &path.display().to_string(), progress)
+    if let Some(description) = survey {
+        return crate::survey::Description::load(description)?.place_file(site, path, &data, crs);
+    }
+    let message = place(site, &data, &opt, &path.display().to_string(), progress)?;
+    // Name the descriptions that would make these points survey points.
+    let fitting = if data.format == "GeoJSON" { crate::survey::fitting(&data, crs) } else { Vec::new() };
+    Ok(match fitting.as_slice() {
+        [] => message,
+        ids => format!("{message} · {} SURVEY={}", tr("Als meetpunten:", "As survey points:"), ids.join(" | SURVEY=")),
+    })
 }
 
 /// `data` as read in the system `crs` it will be placed from: a GML file
 /// read in another one (edited in the dialog) is read again in `crs`, since
 /// its arcs given by a radius depend on it.
 pub fn in_source_crs(path: &Path, layer: Option<&str>, data: FileData, crs: &str) -> Result<FileData, String> {
+    Ok(reread_in(path, layer, &data, crs)?.unwrap_or(data))
+}
+
+/// Keep the preview shared with the UI unless the arcs need to be read again.
+pub(crate) fn reread_in(path: &Path, layer: Option<&str>, data: &FileData, crs: &str) -> Result<Option<FileData>, String> {
     let crs = crate::gis::crs::normalize(crs);
     if !matches!(data.format, "GML" | "IMRO") || data.source_crs.as_deref() == Some(crs.as_str()) {
-        return Ok(data);
+        return Ok(None);
     }
-    files::read_in(path, layer, files::Source { chosen: Some(&crs), fallback: None })
+    files::read_in(path, layer, files::Source { chosen: Some(&crs), fallback: None }).map(Some)
 }
 
 /// Draw file features: polylines and rings, points as small circles, labels,

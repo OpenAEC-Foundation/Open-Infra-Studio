@@ -1,0 +1,31 @@
+[
+  {
+    "version": 1,
+    "id": "bro-gmw-ground",
+    "name": "BRO GMW · Maaiveld bij grondwatermonitoringputten",
+    "attribution": "Basisregistratie Ondergrond (BRO) · PDOK, gm_gmw",
+    "identifier": "bro_id",
+    "default_crs": "EPSG:4258",
+    "height": {
+      "field": "ground_level_position",
+      "unit": "meter",
+      "datum": "NAP",
+      "range_m": [-10, 325],
+      "datum_field": "local_vertical_reference_point"
+    }
+  },
+  {
+    "version": 1,
+    "id": "ri-ninigret-2018",
+    "name": "Rhode Island · Ninigret marsh elevations, May 2018",
+    "attribution": "RI CRMC, Save the Bay, and URI Environmental Data Center",
+    "identifier": "ID",
+    "height": {
+      "field": "Elevation_m",
+      "unit": "meter",
+      "datum": "NAVD88",
+      "range_m": [-1, 2],
+      "system": "NAVD88 (GEOID 12B)"
+    }
+  }
+]
