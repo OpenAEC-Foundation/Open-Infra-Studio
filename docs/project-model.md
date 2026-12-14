@@ -111,6 +111,15 @@ drawings. Missing evidence stays unknown, including for a drawing with
 a known horizontal CRS. See [height references](civiel-uitwisseling.md#height-references)
 for the selection and exchange rules.
 
+Sewer networks keep the calculated reference on each manhole and pipe.
+When GWSW supplies a fixed ground or invert level, its original declaration
+also travels on the corresponding object in `oi.height.v1.fixed.datum` and
+`oi.height.v1.fixed.system`. A redesign uses the current samples and any
+remaining fixed values. An override has no declared reference, so removing
+it can restore a fully declared result without relabelling an old drawing.
+The [sewer checks](civiel-riolering.md#civ_sewer_check) compare a saved
+network against the terrain and the pipes it actually crosses.
+
 **Library objects.** [The library reader](../src/library/infra/host.rs)
 checks the version, item, instance, part and shape. A primary also needs a
 valid placement, unit and quantity. Quantities use the current geometry

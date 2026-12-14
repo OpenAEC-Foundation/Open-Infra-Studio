@@ -14,6 +14,10 @@ const SYSTEM: &str = "oi.height.v1.system";
 // a datum to the whole resulting surface.
 const INPUT_DATUM: &str = "oi.height.v1.input.datum";
 const INPUT_SYSTEM: &str = "oi.height.v1.input.system";
+// A measured pipe invert or fixed manhole level can feed the next design.
+// The last result may also contain estimates and manual overrides.
+const FIXED_DATUM: &str = "oi.height.v1.fixed.datum";
+const FIXED_SYSTEM: &str = "oi.height.v1.fixed.system";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct HeightReference {
@@ -42,24 +46,43 @@ impl HeightReference {
         !self.datum.is_empty() || !self.system.is_empty()
     }
 
-    fn from_object(e: &EntityType) -> Self {
+    fn read(e: &EntityType, datum: &str, system: &str) -> Self {
         let read = |key| crate::object_data::value(e, key).unwrap_or_default().trim().to_owned();
-        let mut r = Self { datum: read(DATUM), system: read(SYSTEM), partial: false };
+        Self { datum: read(datum), system: read(system), partial: false }
+    }
+
+    fn from_object(e: &EntityType) -> Self {
+        let mut r = Self::read(e, DATUM, SYSTEM);
         if !r.known() {
-            r.datum = read(INPUT_DATUM);
-            r.system = read(INPUT_SYSTEM);
+            r = Self::read(e, INPUT_DATUM, INPUT_SYSTEM);
             r.partial = r.known();
         }
         r
     }
 
-    pub(super) fn write(&self, pairs: &mut Vec<(&'static str, String)>) {
+    pub(super) fn fixed(e: &EntityType) -> Self {
+        Self::read(e, FIXED_DATUM, FIXED_SYSTEM)
+    }
+
+    fn write_as(&self, pairs: &mut Vec<(&'static str, String)>, datum: &'static str, system: &'static str) {
         if !self.datum.is_empty() {
-            pairs.push((if self.partial { INPUT_DATUM } else { DATUM }, self.datum.clone()));
+            pairs.push((datum, self.datum.clone()));
         }
         if !self.system.is_empty() {
-            pairs.push((if self.partial { INPUT_SYSTEM } else { SYSTEM }, self.system.clone()));
+            pairs.push((system, self.system.clone()));
         }
+    }
+
+    pub(super) fn write(&self, pairs: &mut Vec<(&'static str, String)>) {
+        if self.partial {
+            self.write_as(pairs, INPUT_DATUM, INPUT_SYSTEM);
+        } else {
+            self.write_as(pairs, DATUM, SYSTEM);
+        }
+    }
+
+    pub(super) fn write_fixed(&self, pairs: &mut Vec<(&'static str, String)>) {
+        self.write_as(pairs, FIXED_DATUM, FIXED_SYSTEM);
     }
 
     pub(super) fn label(&self) -> String {
@@ -115,6 +138,10 @@ impl HeightReferences {
 
     pub(crate) fn add(&mut self, reference: HeightReference) {
         self.0.insert(reference);
+    }
+
+    pub(super) fn extend(&mut self, other: &Self) {
+        self.0.extend(other.0.iter().cloned());
     }
 
     pub(crate) fn unspecified(&mut self) {

@@ -191,7 +191,77 @@ def height_references(root):
             put = next(p for p in reply["data"]["putten"] if p["naam"] == "P102")
             assert math.isclose(put["maaiveld"], 11.6) and math.isclose(put["maaiveld_schatting_m"], 34), reply
             assert any("P102" in msg for msg in reply["data"]["waarschuwingen"]), reply
+
+        def replace_ground(path, key):
+            mesh, = [e for e in send("query")["entities"] if e["type"] == "Mesh"]
+            send("run", cmd=f"-LAYER UNLOCK {mesh['layer']} ")
+            send("select", handles=[mesh["handle"]])
+            assert send("run", cmd="ERASE")["added"] == -1
+            run(f"CIV_LANDXML {path}", key)
+
+        def refuse(command, key):
+            before = send("query")["entities"]
+            run(command, key, success=False)
+            assert all(name in result(key)["message"] for name in ("Yard", "Pier")), result(key)
+            assert send("query")["entities"] == before
+
+        check = "CIV_SEWER_CHECK RIOOL=gap Q=10"
+        profile = "CIV_SEWER_PROFILE RIOOL=gap PLAATS=100,100"
+        run(check, "gapCheck")
+        findings = result("gapCheck")["data"]["bevindingen"]
+        assert any(b["object"] == "P102" and "34" in b["tekst"] for b in findings), findings
+        assert any(b["soort"] == "dekking" and b["ernst"] == "waarschuwing" for b in findings), findings
+        run(profile, "initialProfile")
+        report = Path(result("gapCheck")["data"]["csv"])
+        original = report.read_bytes()
+
+        # A check or profile uses the saved inverts. Only an explicit
+        # redesign can replace them from a different survey.
+        yard = surface("yard", 15, "Yard", 17)
+        replace_ground(yard, "yardGround")
+        refuse(check, "foreignGround")
+        refuse(profile, "foreignProfile")
+        run("CIV_SEWER PUNTEN=5,0.5;5,6 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=across", "across")
+        replace_ground(root / "slope.xml", "pierAgain")
+        refuse(check, "foreignCrossing")
+        assert report.read_bytes() == original
+        replace_ground(yard, "yardAgain")
+        run("CIV_SEWER_UPDATE RIOOL=gap", "redesign")
+        redesigned = {p["naam"]: p for p in result("redesign")["data"]["putten"]}
+        assert math.isclose(redesigned["P101"]["maaiveld"], 15.1), redesigned
+        assert math.isclose(redesigned["P102"]["maaiveld"], 16.6), redesigned
+        assert math.isclose(redesigned["P102"]["maaiveld_schatting_m"], 34), redesigned
+        run(check, "sameReference")
+        assert len(result("sameReference")["data"]["kruisingen"]) == 1
     print("Estimated ground and the local reference are visible after DWG reopen and CSV export.")
+
+    # A temporary manual ground level must not erase the supplied pipe
+    # levels' reference or leave the next fully derived result uncertain.
+    nap = surface("nap", 10, "NAP", 12)
+    orox = root / "measured.orox.ttl"
+    with drawing(root) as (send, run):
+        run("GIS_SITE RD 25 3 100 100 Survey", "site")
+        run(f"CIV_LANDXML {nap}", "survey")
+        run("CIV_SEWER PUNTEN=1,2;8,2 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=survey", "build")
+        run(f"CIV_SEWER_EXPORT RIOOL=survey FORMAAT=GWSW PAD={orox}", "deliver")
+    with drawing(root) as (send, run):
+        run("GIS_SITE RD 25 3 100 100 Existing", "site")
+        run(f"CIV_LANDXML {nap}", "terrain")
+        run(f"CIV_SEWER_IMPORT {orox}", "import")
+        run("CIV_SEWER_GWSW NAAM=existing", "adopt")
+        run("CIV_SEWER_UPDATE RIOOL=existing PUTNR=P101 MAAIVELD=10.4", "override")
+        run(f"CIV_SEWER_EXPORT RIOOL=existing FORMAAT=CSV PAD={root / 'override.csv'}", "partial")
+        assert "NAP" not in (root / "override_putten.csv").read_text()
+        assert not send("save", path=str(root / "fixed.dwg")).get("dropped_on_save")
+    with drawing(root, root / "fixed.dwg") as (send, run):
+        run("CIV_SEWER_UPDATE RIOOL=existing PUTNR=P101 MAAIVELD=AUTO", "restore")
+        run(f"CIV_SEWER_EXPORT RIOOL=existing FORMAAT=CSV PAD={root / 'restored.csv'}", "restored")
+        for suffix in ("putten", "leidingen"):
+            table = (root / f"restored_{suffix}.csv").read_text()
+            assert "NAP" in table, table
+        rows = (root / "restored_putten.csv").read_text().splitlines()
+        assert any("P101" in row.split(";") and "10,100" in row.split(";") for row in rows), rows
+    print("GWSW, manual override and return to sampled ground survived DWG reopen.")
 
 
 def main():
