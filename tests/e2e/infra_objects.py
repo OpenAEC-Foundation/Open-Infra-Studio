@@ -519,10 +519,20 @@ def drawing_from_before_ids(root):
     assert line_record == [], line_record
 
 
+def saved_drawing_id(send, path):
+    """Whether the drawing, saved as DXF at `path`, holds its UUID
+    (`OPENINFRA/DRAWING`)."""
+    send("save", path=str(path))
+    lines = path.read_text(encoding="latin-1").splitlines()
+    return any(code.strip() == "3" and value == "DRAWING" for code, value in zip(lines[::2], lines[1::2]))
+
+
 def failed_export_changes_nothing(root):
     # A drawing saved before it had an identity. An export that fails after
     # it opened its file (a full disk) leaves the drawing as it was, keeps
-    # an IFC already at the destination, and leaves nothing beside it.
+    # an IFC already at the destination, and leaves nothing beside it. So
+    # does an export over an IFC the designer made read-only; once it may
+    # be written, the export replaces it.
     old = root / "oud.dwg"
     shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg", old)
     with drawing(root, old) as (send, command):
@@ -535,7 +545,12 @@ def failed_export_changes_nothing(root):
     assert len(existing.encode()) < size * 1024 - 4096 and len(whole.encode()) > size * 1024, (len(existing), len(whole), size)
     out = root / "uit" / "model.ifc"
     out.parent.mkdir()
-    for name, target, disk in [("unwritable", "/dev/full", None), ("full_disk", out, (out.parent, size))]:
+    protected = root / "vast" / "model.ifc"
+    protected.parent.mkdir()
+    protected.write_text(existing, encoding="utf-8")
+    protected.chmod(0o444)
+    cases = [("unwritable", "/dev/full", None), ("full_disk", out, (out.parent, size)), ("read_only", protected, None)]
+    for name, target, disk in cases:
         with drawing(root, old, disk=disk) as (send, command):
             if disk:
                 command.inside(out).write_text(existing, encoding="utf-8")
@@ -546,17 +561,32 @@ def failed_export_changes_nothing(root):
             send("run", cmd="LINE 200,200 210,220 ")
             line, = new_handles(send, before)
             command(f"GIS_IFC BESTAND={target}", name, success=False, part=None)
+            message = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")).read_text(encoding="utf-8"))["message"]
             stamped = [h for h in before if fields(send, h, "OPENINFRA_ID")]
             if disk:
                 kept = command.inside(out).read_text(encoding="utf-8") == existing
                 beside = sorted(p.name for p in command.inside(out.parent).iterdir())
+            if target == protected:
+                untouched = (protected.read_text(encoding="utf-8") == existing, oct(protected.stat().st_mode & 0o777))
+                left = sorted(p.name for p in protected.parent.iterdir())
             # Undo takes back the line, not a step of the export.
             assert send("run", cmd="U")["status"] == "completed"
             after = sorted(e["handle"] for e in send("query")["entities"])
+            if target == protected:
+                unkept = saved_drawing_id(send, root / "na_fout.dxf")
+                protected.chmod(0o644)
+                replaced, issued = export_ifc(command, protected, "writable")
+                restamped = [h for h in before if fields(send, h, "OPENINFRA_ID")]
+                now_kept = saved_drawing_id(send, root / "na_export.dxf")
         assert not stamped, (name, stamped)
         assert after == before, (name, line, after)
     assert kept, "the IFC at the destination changed"
     assert beside == ["model.ifc"], beside
+    assert str(protected) in message, message
+    assert untouched == (True, "0o444"), untouched
+    assert left == ["model.ifc"], left
+    assert not unkept, "the failed export kept the drawing's UUID"
+    assert replaced != existing and issued.get("identiteiten", 0) > 0 and restamped and now_kept, (issued, restamped, now_kept)
 
 
 def locked_drawing_from_before_ids(root):
