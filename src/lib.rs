@@ -914,7 +914,7 @@ fn server_args(cmd: &str) -> Option<(String, Option<String>, Option<f64>)> {
         Some(y) => format!("topotijdreis-{y}"),
         None => words.iter().find(|w| !w.contains('='))?.clone(),
     };
-    Some((id, kv("LAAG"), kv("RES").and_then(|r| r.replace(',', ".").parse::<f64>().ok())))
+    Some((id, kv("LAAG").or_else(|| kv("LAYER")), kv("RES").and_then(|r| r.replace(',', ".").parse::<f64>().ok())))
 }
 
 /// `GIS_Q_SERVER <id> [LAAG=] [RES=m/px]` (or `JAAR=` for Topotijdreis):

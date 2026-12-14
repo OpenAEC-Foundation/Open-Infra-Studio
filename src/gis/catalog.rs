@@ -294,6 +294,7 @@ impl Service {
             url: self.url.clone(),
             attribution: self.attribution.clone(),
             default_layer: self.default_layer.clone(),
+            exact_layer: self.kind == ServerKind::Wfs && !self.default_layer.is_empty(),
             max_zoom: (self.kind == ServerKind::Xyz).then_some(19),
             min_zoom: None,
             builtin: self.source != Source::User,
@@ -537,20 +538,21 @@ pub struct CrsPlan {
 /// The CRS the existing import paths will request for `offered` (as the
 /// service or layer lists them) in a project in `site_crs`.
 pub fn crs_plan(kind: ServerKind, offered: &[String], site_crs: &str) -> CrsPlan {
-    let offered: Vec<String> = offered.iter().map(|c| crs::normalize(c)).collect();
-    let request = match kind {
-        ServerKind::Xyz => "EPSG:3857".to_string(),
+    let (request, transform) = match kind {
+        ServerKind::Xyz => ("EPSG:3857".to_string(), "EPSG:3857".to_string()),
         ServerKind::Wms => {
-            let l = super::caps::WmsLayer { name: String::new(), title: String::new(), crs: offered, bbox: None };
-            super::raster::request_crs(&l, site_crs)
+            let (identifier, transform) = super::raster::wms_crs(offered, site_crs);
+            (identifier.to_owned(), transform)
         }
         ServerKind::Wfs => {
+            let offered = offered.iter().map(|c| crs::normalize(c)).collect();
             let t = super::caps::WfsType { name: String::new(), title: String::new(), crs: offered, bbox: None };
-            super::wfs::request_crs(&t, site_crs)
+            let request = super::wfs::request_crs(&t, site_crs);
+            (request.clone(), request)
         }
     };
-    let native = request == site_crs;
-    let support = if native { Support::Builtin } else { crs::support(&request) };
+    let native = transform == site_crs;
+    let support = if native { Support::Builtin } else { crs::support(&transform) };
     CrsPlan { request, native, support }
 }
 

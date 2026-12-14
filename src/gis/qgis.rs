@@ -86,6 +86,7 @@ pub fn parse(xml: &str) -> Result<Vec<Connection>, String> {
             default_layer: String::new(),
             max_zoom: None,
             min_zoom: None,
+            exact_layer: false,
             builtin: false,
         };
         if kind == ServerKind::Xyz {

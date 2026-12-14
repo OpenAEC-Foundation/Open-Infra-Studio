@@ -9,6 +9,8 @@ use super::http;
 pub struct WmsLayer {
     pub name: String,
     pub title: String,
+    /// Advertised identifiers for GetMap. CRS:84 and EPSG:4326 differ
+    /// in axis order even though they use the same transformation.
     pub crs: Vec<String>,
     /// Extent in WGS 84 [west, south, east, north], inherited from the parent
     /// layer when the layer has none.
@@ -30,7 +32,53 @@ pub struct WmsCaps {
     scales: Vec<(String, [f64; 2])>,
 }
 
+fn requested<'a>(choice: Option<&'a str>, preset: &'a str) -> &'a str {
+    choice.map(str::trim).filter(|s| !s.is_empty()).unwrap_or_else(|| preset.trim())
+}
+
 impl WmsCaps {
+    /// Resolve a WMS LAYERS parameter in drawing order. The first advertised
+    /// layer is a default only for a connection without a preset or a choice.
+    pub fn resolve_layer(&self, choice: Option<&str>, preset: &str) -> Result<WmsLayer, String> {
+        let names = requested(choice, preset);
+        if names.is_empty() {
+            return self.layers.first().cloned().ok_or_else(|| crate::lang::tr("Deze dienst heeft geen lagen.", "This service has no layers.").into());
+        }
+        let find = |name: &str| {
+            if name.is_empty() {
+                return Err(crate::lang::tr_format!("Lege laagnaam in WMS-keuze '{names}'.", "Empty layer name in WMS selection '{names}'."));
+            }
+            self.layers.iter().find(|l| l.name == name)
+                .ok_or_else(|| crate::lang::tr_format!("WMS-laag '{name}' ontbreekt bij deze dienst.", "This service has no WMS layer named '{name}'."))
+        };
+        let mut parts = names.split(',').map(str::trim);
+        let mut layer = find(parts.next().unwrap())?.clone();
+        for name in parts {
+            let next = find(name)?;
+            // An unadvertised CRS list leaves the choice open. Two known
+            // lists with no common CRS cannot form one GetMap request.
+            if layer.crs.is_empty() {
+                layer.crs.clone_from(&next.crs);
+            } else if !next.crs.is_empty() {
+                layer.crs.retain(|c| next.crs.iter().any(|id| same_wms_crs(id, c)));
+                if layer.crs.is_empty() {
+                    return Err(crate::lang::tr_format!(
+                        "De WMS-lagen '{names}' hebben geen gemeenschappelijk coördinatenstelsel.",
+                        "The WMS layers '{names}' have no coordinate system in common."
+                    ));
+                }
+            }
+            layer.bbox = layer.bbox.zip(next.bbox).map(|(a, b)| [
+                a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3]),
+            ]);
+            layer.name.push(',');
+            layer.name.push_str(&next.name);
+            layer.title.push_str(" + ");
+            layer.title.push_str(&next.title);
+        }
+        Ok(layer)
+    }
+
     /// The scale denominators `[min, max]` between which `layer` draws
     /// anything (`[0, ∞]` without limits). A list of layers (`a,b`) takes the
     /// range they share.
@@ -60,6 +108,54 @@ pub struct WfsCaps {
     pub get_feature_url: String,
     pub output_formats: Vec<String>,
     pub types: Vec<WfsType>,
+}
+
+impl WfsCaps {
+    /// A menu choice already has the provider's spelling. Only an inherited
+    /// preset is eligible for the legacy match used by the commands.
+    pub fn menu_type(&self, choice: Option<&str>, server: &super::servers::MapServer) -> Result<&WfsType, String> {
+        match choice {
+            Some(name) => self.selected_type(Some(name), ""),
+            None => self.resolve_type(None, server),
+        }
+    }
+
+    /// Only typed arguments and legacy defaults may abbreviate the
+    /// capitalization, and only when there is one possible match.
+    pub fn resolve_type(&self, choice: Option<&str>, server: &super::servers::MapServer) -> Result<&WfsType, String> {
+        let preset = &server.default_layer;
+        if choice.is_none_or(|s| s.trim().is_empty()) && (server.builtin || server.exact_layer) {
+            return self.selected_type(None, preset);
+        }
+        let name = requested(choice, preset);
+        self.selected_type(choice, preset).or_else(|error| {
+            let mut matches = self.types.iter().filter(|t| t.name.eq_ignore_ascii_case(name));
+            match (matches.next(), matches.next()) {
+                (Some(t), None) => Ok(t),
+                _ => Err(error),
+            }
+        })
+    }
+
+    /// A choice made in the UI is the provider's exact name. On refresh
+    /// a similar name can refer to an entirely different data set.
+    pub(crate) fn selected_type(&self, choice: Option<&str>, preset: &str) -> Result<&WfsType, String> {
+        let name = requested(choice, preset);
+        if name.is_empty() {
+            return self.types.first().ok_or_else(|| crate::lang::tr("Deze dienst heeft geen objecttypen.", "This service has no feature types.").into());
+        }
+        self.types.iter().find(|t| t.name == name)
+            .ok_or_else(|| crate::lang::tr_format!("WFS-objecttype '{name}' ontbreekt bij deze dienst.", "This service has no WFS feature type named '{name}'."))
+    }
+}
+
+/// Compare advertised identifiers on the wire. URI paths can be case
+/// sensitive even when their final numbers give the same projection.
+fn same_wms_crs(a: &str, b: &str) -> bool {
+    a == b || a.split_once(':').is_some_and(|(key, code)| {
+        (key.eq_ignore_ascii_case("EPSG") || key.eq_ignore_ascii_case("CRS"))
+            && !code.is_empty() && code.bytes().all(|c| c.is_ascii_digit()) && a.eq_ignore_ascii_case(b)
+    })
 }
 
 fn children<'a, 'i>(n: Node<'a, 'i>, local: &'a str) -> impl Iterator<Item = Node<'a, 'i>> + 'a {
@@ -170,9 +266,8 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
         let scale = [denominator("MinScaleDenominator").unwrap_or(parent_scale[0]), denominator("MaxScaleDenominator").unwrap_or(parent_scale[1])];
         for c in children(n, "CRS").chain(children(n, "SRS")) {
             for t in c.text().unwrap_or("").split_whitespace() {
-                let code = normalize(t);
-                if !crs.contains(&code) {
-                    crs.push(code);
+                if !crs.iter().any(|code| same_wms_crs(code, t)) {
+                    crs.push(t.to_owned());
                 }
             }
         }
@@ -300,9 +395,9 @@ mod tests {
         assert_eq!((c.max_width, c.max_height), (Some(2500), Some(1200)));
         assert_eq!(c.layers.len(), 2);
         assert_eq!(c.layers[0].bbox, Some([5.8, 47.2, 15.1, 55.1]));
-        assert_eq!(c.layers[0].crs, vec!["EPSG:25832", "EPSG:4326"]);
+        assert_eq!(c.layers[0].crs, vec!["EPSG:25832", "CRS:84"]);
         assert_eq!(c.layers[1].bbox, Some([11.2, 51.3, 14.8, 53.6]));
-        assert_eq!(c.layers[1].crs, vec!["EPSG:25832", "EPSG:4326", "EPSG:25833"]);
+        assert_eq!(c.layers[1].crs, vec!["EPSG:25832", "CRS:84", "EPSG:25833"]);
         // https kept although the server advertises http.
         assert_eq!(c.get_map_url, "https://example.org/wms?");
     }

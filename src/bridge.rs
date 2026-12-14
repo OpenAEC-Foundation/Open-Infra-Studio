@@ -15,6 +15,7 @@ use ocs_plugin_api::host::{
     CommandRequest, CommandStep, ExtendedDataRecord, HostApi, HostNotification, InteractiveCommand, LayerConfig, PluginRequestError, PluginRequestSender, PreviewWire, TableOperation, XDataValue, XRecordEntry, XRecordValue,
 };
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
+use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
 use crate::civiel::api::Reply;
@@ -733,14 +734,10 @@ pub(crate) fn ensure_linetype(name: &str) -> Option<String> {
 /// host's messages may not exceed 64 MB.
 const SNAPSHOT_SAFE: usize = 40 * 1024 * 1024;
 
-/// The host's shared-memory view of the drawing: the entities and the size
-/// of their encoding, or `None` when the view is unavailable. OCS sizes the
-/// view to the drawing. A failure can be temporary, even on a small drawing.
-/// Decode entities and layer names only when the caller needs them.
-fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>, Vec<String>, usize)> {
-    use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
+/// The host's shared-memory view, including the actual DWG layer handles.
+fn document_reader() -> Option<SharedDocumentReader<DocumentViewDataV4>> {
     let t = target()?;
-    let reader = {
+    {
         // A close removes the file for every reader of this tab. Serialize
         // open, private copy and close. Never wait while holding shared().
         let tab = shared().lock().unwrap().tab_views.entry(t.tab_id).or_default().clone();
@@ -754,8 +751,14 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
         // Also close a store that failed to publish. Otherwise the host
         // keeps trying on every change. The reader owns a private copy.
         let _ = request_on(&t, PluginRequest::CloseDocumentViewV4 { tab_id: t.tab_id });
-        view?
-    };
+        view
+    }
+}
+
+/// OCS sizes the view to the drawing. A failure can be temporary, even
+/// on a small drawing. Decode entities only when the caller needs them.
+fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>, Vec<String>, usize)> {
+    let reader = document_reader()?;
     let p = reader.payload()?;
     let size: usize = p.entities.iter().map(|e| e.data.len()).sum();
     if !decode(size) {
@@ -2285,6 +2288,43 @@ pub(crate) fn import_layer(name: &str, old: &str) -> String {
 /// `dicht_asfalt` both give `…-DICHT_ASFALT`), the value's layer from before
 /// #143 (`…-DICHT ASFALT`) that draws on it (#143).
 const VALUE_LAYERS_RECORD: &str = "WAARDELAGEN";
+
+/// A selection follows the DWG layer through a rename. A deleted layer
+/// frees its name, while any new layer with that name belongs to someone
+/// else. The preview and the locked import read the same layer table.
+pub(crate) fn combination_layer(suggestion: &str, owner: &str, reserve: bool) -> Result<String, String> {
+    const RECORD: &str = "WMS_LAYER_HANDLES_V1";
+    let mut layers: BTreeMap<String, u64> = match json_record_read(RECORD) {
+        Some(data) => serde_json::from_str(&data).map_err(|e| e.to_string())?,
+        None => BTreeMap::new(),
+    };
+    let occupied = {
+        let reader = document_reader();
+        let view = reader.as_ref().and_then(|r| r.payload())
+            .ok_or_else(|| crate::lang::tr("Kan de lagen van de tekening niet lezen.", "Cannot read the drawing layers."))?;
+        if let Some(&handle) = layers.get(owner) {
+            if let Some(layer) = view.layers.iter().find(|l| l.handle == handle) {
+                return Ok(layer.name.as_str().to_owned());
+            }
+        }
+        view.layers.iter().map(|l| normalize_name(l.name.as_str())).collect::<HashSet<_>>()
+    };
+    let name = std::iter::once(suggestion.to_owned())
+        .chain((1..=occupied.len() + 32).map(|i| coded(suggestion, &format!("{owner}/{i}"), 60)))
+        .find(|name| !occupied.contains(&normalize_name(name)))
+        .ok_or_else(|| crate::lang::tr("Geen vrije laagnaam voor de kaart.", "No free layer name for the map."))?;
+    if reserve {
+        let operation = TableOperation::LayerCreate { config: LayerConfig {
+            name: name.clone(), color: Some(Color::from_index(8)), ..Default::default()
+        } };
+        let PluginResponse::TableResult(created) = request(PluginRequest::TableOperation { operation })? else {
+            return Err(crate::lang::tr("Kan de kaartlaag niet maken.", "Could not create the map layer.").into());
+        };
+        layers.insert(owner.into(), created?.value());
+        json_record_write(RECORD, &serde_json::to_string(&layers).map_err(|e| e.to_string())?)?;
+    }
+    Ok(name)
+}
 
 /// The layer without spaces of each value whose name two values can share:
 /// `(name, old, spaced)` per value, its layer without spaces, its layer from

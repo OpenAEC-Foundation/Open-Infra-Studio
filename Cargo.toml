@@ -32,6 +32,8 @@ ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = 
 # GIS engine
 proj4rs = "0.2"
 ureq = "3"
+# Store a service fingerprint in a drawing without copying private URLs.
+ring = "0.17"
 roxmltree = "0.21"
 nlcspp = { path = "nlcspp" }
 quick-xml = "0.41"

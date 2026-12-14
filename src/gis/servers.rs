@@ -42,6 +42,10 @@ pub struct MapServer {
     /// Layer / feature type preselected in the workbench.
     #[serde(default)]
     pub default_layer: String,
+    /// A WFS type saved from Services is an exact provider identifier.
+    /// Older user files can contain hand-typed, case-insensitive defaults.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exact_layer: bool,
     /// XYZ only: highest zoom level the server provides.
     #[serde(default)]
     pub max_zoom: Option<u32>,
@@ -63,6 +67,7 @@ fn preset(id: &str, kind: ServerKind, region: &str, name: &str, url: &str, layer
         default_layer: layer.into(),
         max_zoom: if kind == ServerKind::Xyz { Some(19) } else { None },
         min_zoom: None,
+        exact_layer: false,
         builtin: true,
     }
 }
@@ -126,6 +131,7 @@ pub fn presets() -> Vec<MapServer> {
         default_layer: w.default_layer.clone(),
         max_zoom: if w.kind == Xyz { Some(19) } else { None },
         min_zoom: None,
+        exact_layer: false,
         builtin: true,
     }));
     v
@@ -193,17 +199,41 @@ fn user_file() -> PathBuf {
 }
 
 pub fn load_user() -> Vec<MapServer> {
-    std::fs::read_to_string(user_file())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    read_user(&user_file()).unwrap_or_default()
+}
+
+/// Older profiles can contain several layers of one service under the same
+/// ID. Keep the first (the one scripts already found) and every existing
+/// suffix. Give later choices their own IDs, also for case-insensitive
+/// command lookup. Loading a profile never writes it back.
+fn distinguish_presets(servers: &mut [MapServer]) {
+    let mut reserved: std::collections::HashSet<_> = servers.iter().map(|s| s.id.to_ascii_lowercase()).collect();
+    if reserved.len() == servers.len() {
+        return;
+    }
+    let mut counters = std::collections::HashMap::new();
+    for server in servers {
+        let key = server.id.to_ascii_lowercase();
+        let n = counters.entry(key.clone()).or_insert(0);
+        *n += 1;
+        if *n > 1 {
+            while !reserved.insert(format!("{key}-{n}")) {
+                *n += 1;
+            }
+            server.id.push_str(&format!("-{n}"));
+        }
+    }
 }
 
 /// The user's servers, or an error when the file exists but cannot be read:
 /// callers that write the list back must not replace a file they could not parse.
 fn read_user(path: &Path) -> Result<Vec<MapServer>, String> {
     match std::fs::read_to_string(path) {
-        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("{}: {e}", path.display())),
+        Ok(s) => {
+            let mut servers: Vec<MapServer> = serde_json::from_str(&s).map_err(|e| format!("{}: {e}", path.display()))?;
+            distinguish_presets(&mut servers);
+            Ok(servers)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
@@ -220,6 +250,7 @@ pub fn update_user<T>(change: impl FnOnce(&mut Vec<MapServer>) -> T) -> Result<T
     lock.lock().map_err(|e| e.to_string())?;
     let mut servers = read_user(&path)?;
     let result = change(&mut servers);
+    distinguish_presets(&mut servers);
     write_user(&path, &servers)?;
     // Closing the lock file releases the lock, including on error paths.
     Ok(result)

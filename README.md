@@ -151,6 +151,7 @@ What it offers:
 - **Op deze locatie / At this location** keeps the services whose coverage contains the centre of the workbench map, or the project location. Pan and zoom the map to a place, or click it, to see what is available there. Local services come first, then national ones, then worldwide ones. Open CAD Studio does not share its view with plugins, so the workbench map stands in for it.
 - **Results** are grouped by country. Each shows the name, provider, type, category, coordinate systems (the request CRS first) and licence.
 - **A chosen service** fetches its GetCapabilities in the background. The page then lists the layers or feature types, each with its WGS 84 extent and its coordinate systems, and says whether the location lies inside. The map shows the service's coverage (orange) and the layer's extent (green).
+- **Combination** in a WMS list draws the preset layers together in one image. Pick an individual layer to inspect it, then choose the combination again to restore the preset. If a layer disappears or the layers share no coordinate system, you can still choose an available layer. A connection without a preset starts on the first layer.
 - **Coordinate systems side by side:** the project CRS next to the service's. Each service CRS is marked *built in*, *via epsg.io* or *cannot transform*, and a line says how the data will reach the project CRS. When none of the service's systems can be transformed, the page warns.
 - **Load into the drawing** for the project area, through the same code as the WMS and WFS pages. WMS and tiles become image underlays, reprojected when the server lacks the project CRS. Select an imported WFS object and open **Properties → Extended Data** to see its source attributes, such as `bouwjaar` and `identificatie` for BAG buildings. As with local GIS files, the import stores up to 40 non-empty attributes per feature as `OPENINFRA` XDATA. **Add to my servers** keeps a copy among your own servers. **Open on the WMS/WFS page** gives all the import options.
 - **Other service (URL):** open any WMS, WFS or tile URL in the same view.
@@ -168,6 +169,14 @@ GIS_SERVICES ZOEK="cadastral parcels" HIER ID=s1          → data.services: id,
 GIS_SERVICES ZOEK=luchtfoto CATEGORIE=aerial TYPE=WMS LON=16.37 LAT=48.21 LIMIET=10
 GIS_SERVICE_LOAD DIENST=w-de-by-ldbv-alkis-parzellarkarte-25832 [LAAG=<layer>] [RESOLUTIE=<m/px>] [LIMIET=5000]
 ```
+
+Use `LAAG` or `LAYER` with `GIS_SERVICE_LOAD` and `GIS_Q_SERVER` to specify one WFS feature type or a list of WMS layers in drawing order. For example, `GIS_SERVICE_LOAD DIENST=w-de-nw-geobasisnrw-alkis-25832 LAAG=adv_alkis_flurstuecke,adv_alkis_gebaeude` draws parcels first, then buildings. Omitting the option uses the catalogue selection. If the service no longer offers the requested layer or feature type, the command names it and leaves the drawing unchanged.
+
+You can save a connection even when the service is temporarily unavailable. Loading waits for a valid selection. A WFS type saved in Services keeps its exact spelling. For a typed command argument or an older handwritten default, a case-insensitive match works only if it identifies a single type.
+
+Combined WMS maps have a short code at the end of their drawing layer and group names so you can switch them off separately from a map with the same title. The drawing links a fingerprint of the endpoint and ordered layer names to the DWG layer's identifier. Rename that layer, save and reopen the drawing, and the next import follows the new name. You can safely use the old name for your own linework.
+
+You can save several choices from the same service. Use `GIS_SERVICES` to find their IDs. If an older profile gave them the same ID, the first keeps it and the others get unused numeric suffixes. Opening the list leaves the file untouched. The next edit to your server list saves the separate IDs.
 
 ## The Civiel tab (civil design)
 
@@ -620,6 +629,7 @@ cargo test --lib -p open-infra   # engine tests (CRS, clipping, NLCS, TIN, align
 cargo test --test it locaties::                          # location test set, offline
 cargo test --test it -- --ignored --nocapture locaties:: # fetch real data at 16 locations, report in target/locatietest
 python3 tests/e2e/ocs_e2e.py                        # end-to-end in Open CAD Studio: import, edit, save, reopen
+python3 tests/e2e/service_layers.py                 # offline WMS and WFS import and DWG reopen using OCS_BIN and OCS_BUNDLED_PLUGINS_DIR
 ```
 
 For repeated clean builds, `./scripts/build.sh --locked -p open-infra` uses `sccache` when it is available on `PATH`. This also applies to `--release`; opt out with `RUSTC_WRAPPER= ./scripts/build.sh --release`. An explicit `RUSTC_WRAPPER` value, including an empty value, takes precedence. See the [local compiler-cache measurements](docs/lokale-compiler-cache.md) for the measured benefit, first-fill cost and scope.
