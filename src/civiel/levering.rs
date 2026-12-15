@@ -196,16 +196,6 @@ pub struct Key {
 }
 
 impl Key {
-    /// A delivery about to arrive.
-    pub(crate) fn arriving(origin: Origin, dates: Dates) -> Key {
-        Key { origin, dates, first: u64::MAX }
-    }
-
-    /// Whether `self` lies above `other` by default.
-    pub(crate) fn above(&self, other: &Key) -> bool {
-        self.over(other).0
-    }
-
     /// Whether `self` lies above `other` by default, and why. A survey date
     /// decides between two that state one, and lies above a delivery that
     /// states only the date its file was written: a file can be written long
@@ -1114,6 +1104,16 @@ enum Slot<'a> {
     New(usize),
 }
 
+/// Where new surfaces of existing ground lie by default: `stack` (bottom
+/// first) with them arrived, each by its own dates, the later in the file
+/// as the later arrival. The import places them so, and its message and
+/// the import dialog say what this gives.
+fn arrival<'a>(stack: &[&'a Delivery], origin: Origin, dates: &[Dates]) -> Vec<Slot<'a>> {
+    let n = dates.len();
+    let keys: Vec<Key> = dates.iter().enumerate().map(|(i, d)| Key { origin, dates: d.clone(), first: u64::MAX - (n - 1 - i) as u64 }).collect();
+    arrive(stack, &keys)
+}
+
 /// `stack` (bottom first) with deliveries arriving at their default place,
 /// in the order they arrive: each directly under the lowest that lies
 /// above it by default, else on top.
@@ -1246,6 +1246,8 @@ pub(crate) struct Placement {
     renumbered: Vec<(Handle, f64)>,
     replacement: Option<Replacement>,
     chosen: bool,
+    /// Per new surface, its place among the existing ground (higher lies on top).
+    place: Vec<usize>,
 }
 
 impl Placement {
@@ -1261,6 +1263,7 @@ impl Placement {
             renumbered: Vec::new(),
             replacement: None,
             chosen: matches!(choice, Choice::Above(_) | Choice::Below(_)),
+            place: (0..new.len()).collect(),
         };
         if status != crate::nlcs::Status::B || new.is_empty() {
             if *choice != Choice::Default {
@@ -1276,8 +1279,7 @@ impl Placement {
         let deliveries = Deliveries::read(&doc)?;
         let stack = deliveries.stack('B');
         let n = new.len();
-        // Later in the file is the later arrival.
-        let keys: Vec<Key> = new.iter().enumerate().map(|(i, (_, d))| Key { origin, dates: d.clone(), first: u64::MAX - (n - 1 - i) as u64 }).collect();
+        let dates: Vec<Dates> = new.iter().map(|(_, d)| d.clone()).collect();
         let list = match choice {
             Choice::Above(x) | Choice::Below(x) => {
                 let d = deliveries.find(&doc, x)?;
@@ -1293,12 +1295,22 @@ impl Placement {
             Choice::Replaces(what) => {
                 let tins: Vec<&Tin> = new.iter().map(|(t, _)| *t).collect();
                 placement.replacement = Some(Replacement::plan(&doc, &deliveries, what, &tins)?);
-                arrive(&stack, &keys)
+                arrival(&stack, origin, &dates)
             }
-            Choice::Default => arrive(&stack, &keys),
+            Choice::Default => arrival(&stack, origin, &dates),
         };
+        for (at, slot) in list.iter().enumerate() {
+            if let Slot::New(i) = slot {
+                placement.place[*i] = at;
+            }
+        }
         (placement.ranks, placement.renumbered) = number(&list, n);
         Ok(placement)
+    }
+
+    /// Whether new surface `i` lies above new surface `j` where they overlap.
+    pub(crate) fn above(&self, i: usize, j: usize) -> bool {
+        self.place.get(i) > self.place.get(j)
     }
 
     /// The object data that puts new surface `i` (of existing ground) in
@@ -1505,11 +1517,11 @@ impl Replacement {
         super::api::note("zonder_maaiveld_m2", left);
         if left > 0.5 {
             text.push_str(&t!(
-                " Van {} ligt {:.0} m² nu zonder maaiveld. Om dat te houden: lees het nieuwe terrein in met BOVEN= in plaats van VERVANGT=, of zet de oude terug (CIV_TERRAIN_ORDER HERSTEL={}).",
-                " {1:.0} m² of {0} now has no ground. To keep it: read the new terrain with BOVEN= instead of VERVANGT=, or restore the old one (CIV_TERRAIN_ORDER HERSTEL={2}).",
+                " Van {} ligt {:.0} m² nu zonder maaiveld. Om dat te houden: lees het nieuwe terrein in met BOVEN= in plaats van VERVANGT=, of zet de oude terug ({}).",
+                " {1:.0} m² of {0} now has no ground. To keep it: read the new terrain with BOVEN= instead of VERVANGT=, or restore the old one ({2}).",
                 old_labels,
                 left,
-                olds.iter().map(|d| handle_text(d.first)).collect::<Vec<_>>().join(";")
+                olds.iter().map(|d| format!("CIV_TERRAIN_ORDER HERSTEL={}", handle_text(d.first))).collect::<Vec<_>>().join(", ")
             ));
         }
         // What was drawn on the old ground: the profiles in the graph that
@@ -1684,22 +1696,28 @@ pub(crate) fn overlap_text(overlaps: &[serde_json::Value]) -> String {
 
 /// For an import dialog: the current deliveries of status B that the
 /// new surfaces overlap, with whether name and extent match (a likely
-/// revision) and whether the new one would lie above it by default.
+/// revision), and for each new surface that overlaps it whether it would
+/// lie above it by default ([`arrival`], as the import places it).
 /// Surfaces in drawing coordinates.
-pub(crate) fn candidates(doc: &CadDocument, new: &[(String, Tin)], key: &Key) -> Vec<(Handle, String, bool, bool)> {
+pub(crate) fn candidates(doc: &CadDocument, new: &[(String, Tin, Dates)], origin: Origin) -> Vec<(Handle, String, bool, Vec<(String, bool)>)> {
     let Ok(deliveries) = Deliveries::read(doc) else { return Vec::new() };
     let stack = deliveries.stack('B');
-    let list = arrive(&stack, std::slice::from_ref(key));
-    let at = list.iter().position(|s| matches!(s, Slot::New(_))).unwrap_or(0);
+    let list = arrival(&stack, origin, &new.iter().map(|(_, _, d)| d.clone()).collect::<Vec<_>>());
+    let at = |slot: &dyn Fn(&Slot) -> bool| list.iter().position(slot).unwrap_or(0);
     let mut out = Vec::new();
     for d in stack.iter().rev() {
-        let hits: Vec<&(String, Tin)> = new.iter().filter(|(_, t)| surfaces_overlap(t, &d.tin)).collect();
+        let old = at(&|s| matches!(s, Slot::Old(o) if o.first == d.first));
+        let hits: Vec<(String, bool)> = new
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, t, _))| surfaces_overlap(t, &d.tin))
+            .map(|(i, (name, _, _))| (name.clone(), at(&|s| matches!(s, Slot::New(k) if *k == i)) > old))
+            .collect();
         if hits.is_empty() {
             continue;
         }
-        let alike = hits.iter().any(|(name, t)| same_name(name, &d.name) && same_extent(t.extent(), d.tin.extent()));
-        let below = list.iter().position(|s| matches!(s, Slot::Old(o) if o.first == d.first)).is_some_and(|i| i < at);
-        out.push((d.first, d.label(), alike, below));
+        let alike = new.iter().any(|(name, t, _)| surfaces_overlap(t, &d.tin) && same_name(name, &d.name) && same_extent(t.extent(), d.tin.extent()));
+        out.push((d.first, d.label(), alike, hits));
     }
     out
 }

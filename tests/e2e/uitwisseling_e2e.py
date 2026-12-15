@@ -1009,6 +1009,20 @@ def existing_ground(root, ahn=False):
                 current = f"terrein={names[3]}" in fields(send, e["handle"], "OPENINFRA")
                 assert e["layer"].startswith("B-" if current else "V-"), e
 
+    @case("a LandXML file with two dated surveys that overlap: the message says the one on top that the order has")
+    def _():
+        dated = lambda surface, date: surface.replace("</Surface>", f'<Feature name="OpenInfra"><Property label="surveyDate" value="{date}"/></Feature></Surface>')
+        both = survey("twoDates", dated(grid("New", xs, ys, lambda x, y: 2.5), "2025-02-01"), dated(grid("Old", xs, ys, lambda x, y: 2.0), "2024-02-01"))
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {both}", "twoDates")
+            message = result("twoDates")["message"]
+            run("CIV_TERRAIN_ORDER", "twoDatesOrder")
+            names = [d["naam"] for d in result("twoDatesOrder")["data"]["volgorde"]]
+            assert names == ["New", "Old"], names
+            assert "New ligt boven" in message and "Old ligt boven" not in message, message
+            print(f"[two dates] {message}")
+
     @case("a LandXML file with existing and design ground: it says they overlap, and ONTWERP= reads one as design")
     def _():
         both = survey("civil3d", grid("EG", xs, ys, lambda x, y: 2.0), grid("FG", range(20, 101, 10), ys, lambda x, y: 2.5))
@@ -1096,6 +1110,12 @@ def existing_ground(root, ahn=False):
             left = survey("halfR", grid("R", range(0, 6, 5), range(0, 11, 10), lambda x, y: 1.2))
             run(f"CIV_LANDXML {left} VERVANGT=A;B", "r")
             assert math.isclose(result("r")["data"]["zonder_maaiveld_m2"], 50, rel_tol=1e-6), result("r")
+            # The commands it gives to restore them work as given.
+            commands = re.findall(r"CIV_TERRAIN_ORDER HERSTEL=[^\s,;)]+", result("r")["message"])
+            assert len(commands) == 2, result("r")["message"]
+            for i, command in enumerate(commands):
+                run(command, f"restoreGiven{i}")
+            assert {d["naam"]: d["status"] for d in run_info(run)} == {"A": "actueel", "B": "actueel", "R": "actueel"}
 
     # ── A strict order (decision B) ──────────────────────────────────────────
 

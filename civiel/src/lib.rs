@@ -643,10 +643,16 @@ impl ImportDialog {
     /// The answers, in the order shown, with the first preselected one.
     fn answers(&self) -> (Vec<(String, civiel::levering::Choice)>, usize) {
         use civiel::levering::Choice;
+        // Per terrain it overlaps, where the file's surfaces that overlap
+        // it will lie: by name only when they do not all lie alike.
+        let side = |above: bool| if above { tr("boven", "above") } else { tr("onder", "under") };
         let default = self
             .candidates
             .iter()
-            .map(|c| format!("{} {}", if c.above { tr("boven", "above") } else { tr("onder", "under") }, c.label))
+            .map(|c| match c.incoming.as_slice() {
+                [(_, above), rest @ ..] if rest.iter().all(|(_, a)| a == above) => format!("{} {}", side(*above), c.label),
+                all => all.iter().map(|(name, above)| format!("{name} {} {}", side(*above), c.label)).collect::<Vec<_>>().join(", "),
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let mut out = vec![(format!("{} ({default})", tr("Standaardvolgorde", "Default order")), Choice::Default)];

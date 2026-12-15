@@ -361,15 +361,16 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let ground: Vec<(&Tin, super::levering::Dates)> = surfaces_new.iter().filter(|s| !s.2 || design_ctx.is_none()).map(|s| (&s.1, s.3.clone())).collect();
     // Checked before anything is drawn.
     let placement = super::levering::Placement::plan(choice, existing_status, super::levering::Origin::Survey, &ground)?;
-    // Existing ground of one file that overlaps itself: say so, and how
-    // to read one of them as a design.
-    let own: Vec<(&str, &str)> = {
+    // Existing ground of one file that overlaps itself: say so, which lies
+    // on top as placed, and how to read one of them as a design.
+    let own: Vec<(&str, &str, &str)> = {
         let b: Vec<_> = surfaces_new.iter().filter(|s| !s.2 || design_ctx.is_none()).collect();
         let mut pairs = Vec::new();
         for (i, a) in b.iter().enumerate() {
-            for c in &b[i + 1..] {
+            for (j, c) in b.iter().enumerate().skip(i + 1) {
                 if super::terrein::surfaces_overlap(&a.1, &c.1) {
-                    pairs.push((a.0.as_str(), c.0.as_str()));
+                    let top = if placement.above(i, j) { a } else { c };
+                    pairs.push((a.0.as_str(), c.0.as_str(), top.0.as_str()));
                 }
             }
         }
@@ -467,11 +468,11 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     // Where the new ground lies in the existing ground, and what it replaced.
     let mut after = placement.report(replaced, &new_ground);
     if !own.is_empty() {
-        super::api::note("eigen_overlap", own.iter().map(|(a, b)| vec![a.to_string(), b.to_string()]).collect::<Vec<_>>());
+        super::api::note("eigen_overlap", own.iter().map(|(a, b, _)| vec![a.to_string(), b.to_string()]).collect::<Vec<_>>());
         after.push_str(&trf!(
-            " In dit bestand overlappen {}; het laatste ligt boven. Is een ervan het ontwerp, lees het dan in met ONTWERP=<naam>.",
-            " In this file {} overlap; the later one lies on top. Is one of them the design, read it with ONTWERP=<name>.",
-            own.iter().map(|(a, b)| format!("{a} {} {b}", trf!("en", "and"))).collect::<Vec<_>>().join(", ")
+            " In dit bestand overlappen {}. Is een ervan het ontwerp, lees het dan in met ONTWERP=<naam>.",
+            " In this file {} overlap. Is one of them the design, read it with ONTWERP=<name>.",
+            own.iter().map(|(a, b, top)| trf!("{} en {} ({} ligt boven)", "{} and {} ({} lies on top)", a, b, top)).collect::<Vec<_>>().join(", ")
         ));
     }
     Ok(format!("{file}: {} — {n} elementen.{hint}{after}", parts.join(", ")))
@@ -486,8 +487,9 @@ pub struct Candidate {
     pub label: String,
     /// Name and extent match: likely the predecessor of this file.
     pub alike: bool,
-    /// The file would lie above it by default.
-    pub above: bool,
+    /// The file's surfaces that overlap it, and whether each would lie
+    /// above it by default.
+    pub incoming: Vec<(String, bool)>,
 }
 
 /// For the import dialog: the current deliveries of the existing ground
@@ -499,19 +501,14 @@ pub fn revision_candidates(path: &std::path::Path, opt: &super::CivielOptions) -
         return Vec::new();
     }
     let Some(x) = std::fs::read_to_string(path).ok().and_then(|t| parse(&t).ok()) else { return Vec::new() };
-    let found = surfaces_of(&ctx, &x, &[]);
-    // The file's place in the order: that of its latest surface.
-    let key_of = |d: &super::levering::Dates| super::levering::Key::arriving(super::levering::Origin::Survey, d.clone());
-    let Some(dates) = found.iter().filter(|s| !s.2).map(|s| s.3.clone()).reduce(|a, b| if key_of(&b).above(&key_of(&a)) { b } else { a }) else { return Vec::new() };
-    let new: Vec<(String, Tin)> = found.into_iter().filter(|s| !s.2).map(|(n, t, _, _)| (n, t)).collect();
+    let new: Vec<(String, Tin, super::levering::Dates)> = surfaces_of(&ctx, &x, &[]).into_iter().filter(|s| !s.2).map(|(n, t, _, d)| (n, t, d)).collect();
     if new.is_empty() {
         return Vec::new();
     }
     let Ok(doc) = super::document(&["tin"], &[]) else { return Vec::new() };
-    let key = super::levering::Key::arriving(super::levering::Origin::Survey, dates);
-    super::levering::candidates(&doc, &new, &key)
+    super::levering::candidates(&doc, &new, super::levering::Origin::Survey)
         .into_iter()
-        .map(|(h, label, alike, above)| Candidate { handle: super::api::handle_text(h), label, alike, above })
+        .map(|(h, label, alike, incoming)| Candidate { handle: super::api::handle_text(h), label, alike, incoming })
         .collect()
 }
 
