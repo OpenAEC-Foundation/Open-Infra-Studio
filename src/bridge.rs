@@ -1518,17 +1518,6 @@ fn release_step_lock() {
     }
 }
 
-/// Switch layouts outside any undo step, under the write lock: a switch
-/// with the block editor open closes an open undo group. A command that
-/// is one step ([`as_one_step`]) ends the part it wrote so far; its next
-/// write opens the next step.
-pub(crate) fn switching_layout<R>(f: impl FnOnce() -> R) -> R {
-    if STEP_LOCK.with(|l| l.borrow().is_some()) && IMPORT_UNDO_OPEN.get() {
-        let _ = finish_step();
-    }
-    with_writes_held(f)
-}
-
 /// Hold the write lock that serialises plug-in writes, without an undo
 /// step: for what must happen together with a write but outside its undo
 /// group, such as switching to the layout it writes in (a switch with the

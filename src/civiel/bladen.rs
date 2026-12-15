@@ -480,9 +480,7 @@ struct BackToModel;
 
 impl Drop for BackToModel {
     fn drop(&mut self) {
-        // Under the write lock, as every layout switch of a set (see
-        // `write_sheet`), and without an undo step.
-        let _ = bridge::switching_layout(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }));
+        let _ = bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }));
     }
 }
 
@@ -569,12 +567,7 @@ fn indexed(set: &str) -> Vec<Handle> {
 /// same write lock, so two starts at once replace it one after the other.
 fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<Vec<Handle>, String> {
     let space = bridge::owner(axis)?;
-    // OCS adds to the current layout; the set deletes its sheets' layouts
-    // when it is replaced. Switched under the write lock, as every layout
-    // switch of a set, so no other set switches between this one and its
-    // write; and before the undo step, as a switch with the block editor
-    // open closes an open undo group.
-    bridge::switching_layout(|| {
+    bridge::with_writes_held(|| {
         table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
         bridge::with_import_undo(label, || {
             let mut originals = Vec::new();
@@ -598,13 +591,13 @@ fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<
     })
 }
 
-/// Write the sheet of one layout, in that layout: switched to under the
-/// same write lock, so no other set switches in between, and before the
-/// write's undo step (see [`replace_model`]). A user may have locked a
-/// sheet layer (the legend layer, say): the write opens it and locks it
-/// again, so a set that replaces an older one is never left half made.
+/// Write the sheet of one layout, in that layout, switched to under the
+/// same write lock, so no other set switches in between. A user may have
+/// locked a sheet layer (the legend layer, say): the write opens it and
+/// locks it again, so a set that replaces an older one is never left half
+/// made.
 fn write_sheet(paper: Sheets, label: &str, layout: &str) -> Result<(), String> {
-    bridge::switching_layout(|| {
+    bridge::with_writes_held(|| {
         table(TableOperation::LayoutSetCurrent { name: layout.into() }).map_err(|e| format!("layout {layout}: {e}"))?;
         paper.out.append(label).map(drop)
     })
@@ -650,6 +643,7 @@ struct View {
 
 /// `CIV_SHEETS`: the sheet set of an alignment.
 pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
+    bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }))?;
     let mut opt = opt.clone();
     opt.nlcs.scale = req.scale;
     let ctx = Ctx::new(&opt)?;

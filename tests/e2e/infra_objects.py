@@ -1239,6 +1239,14 @@ def axis_drawn_again(root):
         design_side = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("N-")}
         command(f"CIV_ALIGNMENT AS={existing}", "existing_again", part=None)
         design_side_after = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("N-")}
+        sheet_axis = command("CIV_ALIGNMENT PI=5,10;55,10 NAAM=Blad", "sheet_axis", part=None)["as"]
+        layouts = lambda: [l["name"] for l in send("layouts")["layouts"]]
+        ahead, layouts_ahead = entities(), layouts()
+        sheets = command(f"CIV_SHEETS AS={sheet_axis} FORMAAT=A3 SCHAAL=1:100", "sheets", part=None)
+        sheets_drawn = entities() - ahead
+        send("run", cmd="U")
+        sheets_undone = (entities() == ahead, layouts() == layouts_ahead)
+    assert len(sheets["layouts"]) > 1 and sheets_drawn and sheets_undone == (True, True), ("one undo takes back the whole sheet set", sheets["layouts"], len(sheets_drawn), sheets_undone)
     print("axis_drawn_again (refused, given, moved):", {"refusals": refusals, "lane": lane_again.get("herzien"), "lanes": lanes})
     assert all(same and abs(at - placed) < 0.01 for _, same, at in refusals), ("a refused revision changes nothing", placed, refusals)
     assert design_side_after == design_side and axis in design_side, ("the existing axis by handle leaves the design axis of its name", len(design_side), len(design_side_after))
