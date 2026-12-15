@@ -986,6 +986,34 @@ def existing_ground(root, ahn=False):
             # triangles on either side: 0.5 x 40 x 60 + 2 x 0.25 x 10 x 60.
             assert signs[0] == signs[1] == (1500, 0), signs
 
+    @case("A coarse survey under a fine grid: the grid gives the ground where it lies, the coarse one the rest, and replacing it leaves exactly the rest without ground")
+    def _():
+        # Two triangles of 100 x 100 m at +1, under a grid of 0.5 m (28,800
+        # triangles) over x and y 20-80 at +2. To +3: 2 m over 6,400 m² and
+        # 1 m over 3,600 m², 16,400 m³. A design at +3 over x and y 10-30
+        # lies 1 m over the grid on 100 m² and 2 m over the coarse one on
+        # 300 m²: 700 m³. Replacing the coarse one leaves its 6,400 m²
+        # outside the grid without ground.
+        coarse = survey("grof", triangles("Grof", ((0, 0, 1), (100, 0, 1), (0, 100, 1)), ((100, 0, 1), (100, 100, 1), (0, 100, 1))))
+        steps = [20 + 0.5 * i for i in range(121)]
+        fine = survey("fijn", grid("Fijn", steps, steps, lambda x, y: 2.0))
+        design = survey("ontwerp-grof", grid("Ontwerp", (10, 30), (10, 30), lambda x, y: 3.0, state="proposed"))
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {coarse}", "coarse")
+            run(f"CIV_LANDXML {fine}", "fine")
+            run("CIV_VOLUME PEIL=3", "toLevel")
+            level = result("toLevel")["data"]
+            assert math.isclose(level["ophogen_m3"], 16400, rel_tol=1e-6) and math.isclose(level["afgraven_m3"], 0, abs_tol=1e-6), level
+            run(f"CIV_LANDXML {design}", "design")
+            run("CIV_VOLUME_TIN KAART=nee", "underDesign")
+            under = result("underDesign")["data"]
+            assert math.isclose(under["ophogen_m3"], 700, rel_tol=1e-6) and math.isclose(under["afgraven_m3"], 0, abs_tol=1e-6), under
+            run("CIV_TERRAIN_ORDER TERREIN=Fijn VERVANGT=Grof", "replaceCoarse")
+            reply = result("replaceCoarse")
+            assert math.isclose(reply["data"]["zonder_maaiveld_m2"], 6400, rel_tol=1e-6), reply
+            print(f"[coarse under grid] {level['ophogen_m3']:.1f} m³ to +3, {under['ophogen_m3']:.1f} m³ under the design, {reply['data']['zonder_maaiveld_m2']:.1f} m² without ground")
+
     @case("CIV_TIN ... VERVANGT= end to end, with a ; list, keeps the next CIV_TIN drawing")
     def _():
         points = work / "points.csv"

@@ -1358,6 +1358,11 @@ impl Tin {
         tin_bbox(self)
     }
 
+    /// The side of a cell of its index: about one triangle's size.
+    pub(crate) fn cell(&self) -> f64 {
+        self.index.cell
+    }
+
     /// Triangles whose index cells touch the box `lo`–`hi`.
     pub fn triangles_near(&self, lo: XY, hi: XY) -> Vec<usize> {
         let ix = &self.index;

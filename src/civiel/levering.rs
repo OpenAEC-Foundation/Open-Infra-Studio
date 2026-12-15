@@ -43,7 +43,7 @@ use uuid::Uuid;
 
 use super::api::handle_text;
 use super::heights::{HeightReference, HeightReferences};
-use super::terrein::{area_centroid, clip_to_triangle, minus_triangle, surfaces_overlap, terrain_status, Plane, TerrainGroups, Tin, P3};
+use super::terrein::{area_centroid, clip_half, clip_to_triangle, minus_triangle, surfaces_overlap, terrain_status, Plane, TerrainGroups, Tin, P3};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::identity::{self, Identities, Identity, State};
@@ -607,7 +607,7 @@ impl Ground {
         let (_, set) = self.sets.first()?;
         let under: Vec<usize> = (0..set.len()).filter(|&i| surfaces_overlap(footprint, &set[i].tin)).collect();
         let chosen: Vec<&Delivery> = under.iter().map(|&i| &set[i]).collect();
-        let composite = Composite::of(&chosen)?;
+        let composite = Composite::of(&chosen, Some(footprint.extent()))?;
         for (k, used) in composite.within(&[footprint]).into_iter().enumerate() {
             let i = under[composite.parts[k].at];
             if used && self.used.insert((0, i)) {
@@ -624,15 +624,23 @@ impl Ground {
 
 /// Several deliveries, top first, as one surface: each one clipped by the
 /// plan cover of those above it, exactly. The faces, and for each the
-/// delivery (index in `top_first`) it comes from.
-fn layered(top_first: &[&Delivery]) -> (Vec<[P3; 3]>, Vec<usize>) {
+/// delivery (index in `top_first`) it comes from. With an `area` (plan box
+/// `[xmin, ymin, xmax, ymax]`), only the surface within it, for a tool that
+/// reads the ground there alone.
+fn layered(top_first: &[&Delivery], area: Option<[f64; 4]>) -> (Vec<[P3; 3]>, Vec<usize>) {
     let mut faces = Vec::new();
     let mut from = Vec::new();
+    let area = area.map(|b| ([b[0], b[1]], [b[2], b[3]]));
+    let all: Vec<Above> = top_first.iter().map(|d| Above::new(&d.tin)).collect();
     for (i, d) in top_first.iter().enumerate() {
-        let e = d.tin.extent();
-        let above: Vec<&Tin> = top_first[..i].iter().map(|a| &a.tin).filter(|a| boxes_meet(a.extent(), e)).collect();
-        for t in 0..d.tin.triangles.len() {
-            uncovered(d.tin.corners(t), &above, &mut faces);
+        let e = all[i].extent;
+        let above: Vec<&Above> = all[..i].iter().filter(|a| boxes_meet(a.extent, e)).collect();
+        let triangles: Vec<usize> = match area {
+            Some((lo, hi)) => d.tin.triangles_near(lo, hi).into_iter().filter(|&t| !apart(&d.tin.corners(t).map(|p| [p[0], p[1]]), lo, hi)).collect(),
+            None => (0..d.tin.triangles.len()).collect(),
+        };
+        for t in triangles {
+            uncovered(d.tin.corners(t), &above, area, &mut |f| faces.push(f));
         }
         from.resize(faces.len(), i);
     }
@@ -644,57 +652,285 @@ fn boxes_meet(a: [f64; 4], b: [f64; 4]) -> bool {
 }
 
 /// The part of triangle `t` that none of `above` covers, as triangles at
-/// the heights of `t`.
-fn uncovered(t: [P3; 3], above: &[&Tin], out: &mut Vec<[P3; 3]>) {
+/// the heights of `t`, each given to `out`; with an `area` (lowest and
+/// highest corner), only the part within it.
+///
+/// Close to linear in the triangles above: a region that is large next to
+/// the triangles of a surface above is halved until the outline of that
+/// surface misses it, so that it lies wholly under or beside it ([`cover`]);
+/// near an outline, the triangles above are cut out of it ([`rest`]). A
+/// triangle nothing above takes area from is given whole.
+fn uncovered(t: [P3; 3], above: &[&Above], area: Option<(XY, XY)>, out: &mut impl FnMut([P3; 3])) {
     let xy = t.map(|p| [p[0], p[1]]);
-    let lo = [xy.iter().map(|p| p[0]).fold(f64::MAX, f64::min), xy.iter().map(|p| p[1]).fold(f64::MAX, f64::min)];
-    let hi = [xy.iter().map(|p| p[0]).fold(f64::MIN, f64::max), xy.iter().map(|p| p[1]).fold(f64::MIN, f64::max)];
+    let (lo, hi) = plan_box(&xy);
     let size = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-9);
-    let (eps, min_area) = (size * 1e-9, size * size * 1e-12);
+    let tol = Tolerance { eps: size * 1e-9, min_area: size * size * 1e-12 };
     let ccw = (xy[1][0] - xy[0][0]) * (xy[2][1] - xy[0][1]) - (xy[2][0] - xy[0][0]) * (xy[1][1] - xy[0][1]) >= 0.0;
-    let mut pieces = vec![if ccw { xy.to_vec() } else { vec![xy[0], xy[2], xy[1]] }];
-    let mut touched = false;
-    for a in above {
-        for u in a.triangles_near(lo, hi) {
-            let c = a.corners(u).map(|p| [p[0], p[1]]);
-            if c.iter().all(|p| p[0] <= lo[0]) || c.iter().all(|p| p[0] >= hi[0]) || c.iter().all(|p| p[1] <= lo[1]) || c.iter().all(|p| p[1] >= hi[1]) {
-                continue;
-            }
-            let mut next = Vec::with_capacity(pieces.len());
-            for p in pieces {
-                let common = clip_to_triangle(&p, c, eps);
-                if common.len() >= 3 && area_centroid(&common).0 > min_area {
-                    touched = true;
-                    next.extend(minus_triangle(&p, c, eps, min_area));
-                } else {
-                    next.push(p);
-                }
-            }
-            pieces = next;
-            if pieces.is_empty() {
-                return;
-            }
+    let mut poly = if ccw { xy.to_vec() } else { vec![xy[0], xy[2], xy[1]] };
+    // Reaching out of the area: only its part within.
+    let clipped = area.filter(|(alo, ahi)| lo[0] < alo[0] || lo[1] < alo[1] || hi[0] > ahi[0] || hi[1] > ahi[1]);
+    if let Some((alo, ahi)) = clipped {
+        for (axis, at, side) in [(0, alo[0], 1.0), (0, ahi[0], -1.0), (1, alo[1], 1.0), (1, ahi[1], -1.0)] {
+            poly = clip_half(&poly, 0.0, |p: XY| side * (p[axis] - at));
+        }
+        if poly.len() < 3 || area_centroid(&poly).0 <= tol.min_area {
+            return;
         }
     }
-    if !touched {
-        out.push(t);
-        return;
+    let mut pieces = Vec::new();
+    if !cover(poly.clone(), above, tol, 0, &mut pieces) {
+        if clipped.is_none() {
+            out(t);
+            return;
+        }
+        pieces = vec![poly];
     }
     let plane = Plane::of(t);
     for p in pieces {
         for k in 1..p.len().saturating_sub(1) {
             let tri = [p[0], p[k], p[k + 1]];
-            if area_centroid(&tri).0.abs() > min_area {
-                out.push(tri.map(|q| [q[0], q[1], plane.z(q)]));
+            if area_centroid(&tri).0.abs() > tol.min_area {
+                out(tri.map(|q| [q[0], q[1], plane.z(q)]));
             }
         }
     }
 }
 
+/// A surface above, for [`uncovered`]: its plan box, and its outline when
+/// a region needs it.
+struct Above<'a> {
+    tin: &'a Tin,
+    extent: [f64; 4],
+    outline: std::cell::OnceCell<Option<Outline>>,
+}
+
+impl<'a> Above<'a> {
+    fn new(tin: &'a Tin) -> Above<'a> {
+        Above { tin, extent: tin.extent(), outline: std::cell::OnceCell::new() }
+    }
+
+    fn outline(&self) -> Option<&Outline> {
+        self.outline.get_or_init(|| Outline::of(self.tin)).as_ref()
+    }
+}
+
+/// The edges of a surface that only one of its triangles has, in a grid
+/// of cells. Where the surface covers the plan, a region none of these
+/// edges reaches into lies wholly under it or wholly beside it.
+struct Outline {
+    edges: Vec<[XY; 2]>,
+    origin: XY,
+    cell: f64,
+    cols: usize,
+    rows: usize,
+    cells: Vec<Vec<u32>>,
+}
+
+impl Outline {
+    /// `None` for a surface whose edges do not tell where it covers: a
+    /// triangle without area, or an edge that two triangles on the same
+    /// side share (they overlap) or more than two share.
+    fn of(tin: &Tin) -> Option<Outline> {
+        let mut uses: HashMap<(usize, usize), (u32, i32)> = HashMap::with_capacity(tin.triangles.len() * 2);
+        for (t, tri) in tin.triangles.iter().enumerate() {
+            if area_centroid(&tin.corners(t).map(|p| [p[0], p[1]])).0 <= 0.0 {
+                return None;
+            }
+            for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+                let u = uses.entry((a.min(b), a.max(b))).or_default();
+                u.0 += 1;
+                u.1 += if a < b { 1 } else { -1 };
+            }
+        }
+        let mut edges = Vec::new();
+        for ((a, b), (n, way)) in uses {
+            match (n, way) {
+                (1, _) => edges.push([a, b].map(|i| [tin.points[i][0], tin.points[i][1]])),
+                (2, 0) => {}
+                _ => return None,
+            }
+        }
+        let (lo, hi) = plan_box(&edges.iter().flatten().copied().collect::<Vec<XY>>());
+        let n = (edges.len() as f64).sqrt().ceil().max(1.0);
+        let cell = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / n).max(1e-9);
+        let cols = ((hi[0] - lo[0]) / cell) as usize + 1;
+        let rows = ((hi[1] - lo[1]) / cell) as usize + 1;
+        let mut cells = vec![Vec::new(); cols * rows];
+        for (k, e) in edges.iter().enumerate() {
+            let (elo, ehi) = plan_box(e);
+            let (c0, c1, r0, r1) = Self::span(lo, cell, cols, rows, elo, ehi);
+            for r in r0..=r1 {
+                for c in c0..=c1 {
+                    cells[r * cols + c].push(k as u32);
+                }
+            }
+        }
+        Some(Outline { edges, origin: lo, cell, cols, rows, cells })
+    }
+
+    /// The cells (first and last column, first and last row) the box
+    /// `lo`–`hi` lies in, held to the grid.
+    fn span(origin: XY, cell: f64, cols: usize, rows: usize, lo: XY, hi: XY) -> (usize, usize, usize, usize) {
+        let at = |v: f64, o: f64, n: usize| (((v - o) / cell).floor().max(0.0) as usize).min(n - 1);
+        (at(lo[0], origin[0], cols), at(hi[0], origin[0], cols), at(lo[1], origin[1], rows), at(hi[1], origin[1], rows))
+    }
+
+    /// Whether an edge reaches into the box `lo`–`hi` (or touches it).
+    fn reaches(&self, lo: XY, hi: XY) -> bool {
+        let o = self.origin;
+        let end = [o[0] + self.cols as f64 * self.cell, o[1] + self.rows as f64 * self.cell];
+        if hi[0] < o[0] || hi[1] < o[1] || lo[0] > end[0] || lo[1] > end[1] {
+            return false;
+        }
+        let (c0, c1, r0, r1) = Self::span(o, self.cell, self.cols, self.rows, lo, hi);
+        (r0..=r1).any(|r| {
+            (c0..=c1).any(|c| {
+                self.cells[r * self.cols + c].iter().any(|&k| {
+                    let (elo, ehi) = plan_box(&self.edges[k as usize]);
+                    elo[0] <= hi[0] && lo[0] <= ehi[0] && elo[1] <= hi[1] && lo[1] <= ehi[1]
+                })
+            })
+        })
+    }
+}
+
+/// The convex region `poly` (counter-clockwise) minus the surfaces
+/// `above`, as convex pieces added to `pieces`; whether any of them took
+/// area from it. A region much larger than the triangles of a surface that
+/// reaches into it is halved, unless the surface's outline misses it: then
+/// it lies wholly under that surface (nothing is left) or wholly beside it.
+fn cover(poly: Vec<XY>, above: &[&Above], tol: Tolerance, depth: u32, pieces: &mut Vec<Vec<XY>>) -> bool {
+    let (lo, hi) = plan_box(&poly);
+    let side = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    let mut near: Vec<&Above> = Vec::new();
+    let mut large = false;
+    for a in above.iter().copied() {
+        if !boxes_meet(a.extent, [lo[0], lo[1], hi[0], hi[1]]) {
+            continue;
+        }
+        if side > 4.0 * a.tin.cell() {
+            if a.outline().is_some_and(|o| !o.reaches(lo, hi)) {
+                if a.tin.height(area_centroid(&poly).1).is_some() {
+                    return true;
+                }
+                continue;
+            }
+            large = true;
+        }
+        near.push(a);
+    }
+    if near.is_empty() {
+        pieces.push(poly);
+        return false;
+    }
+    if large && depth < 48 {
+        let mut touched = false;
+        for half in halves(&poly, lo, hi, tol) {
+            touched |= cover(half, &near, tol, depth + 1, pieces);
+        }
+        return touched;
+    }
+    let mut triangles: Vec<[XY; 3]> = Vec::new();
+    for a in near {
+        for u in a.tin.triangles_near(lo, hi) {
+            let c = a.tin.corners(u).map(|p| [p[0], p[1]]);
+            if !apart(&c, lo, hi) {
+                triangles.push(c);
+            }
+        }
+    }
+    if triangles.is_empty() {
+        pieces.push(poly);
+        return false;
+    }
+    rest(poly, &triangles, tol, 0, pieces)
+}
+
+/// A convex region cut in two across the longer side of its box `lo`–`hi`,
+/// without halves too small to count.
+fn halves(poly: &[XY], lo: XY, hi: XY, tol: Tolerance) -> Vec<Vec<XY>> {
+    let axis = usize::from(hi[1] - lo[1] > hi[0] - lo[0]);
+    let mid = (lo[axis] + hi[axis]) / 2.0;
+    [1.0, -1.0]
+        .into_iter()
+        .map(|side| clip_half(poly, 0.0, |p| side * (mid - p[axis])))
+        .filter(|half| half.len() >= 3 && area_centroid(half).0 > tol.min_area)
+        .collect()
+}
+
+/// Lengths and areas below these are nothing, for the cuts of one triangle.
+#[derive(Clone, Copy)]
+struct Tolerance {
+    eps: f64,
+    min_area: f64,
+}
+
+/// At most this many triangles above are cut out of a region one by one.
+const CUT_ONE_BY_ONE: usize = 12;
+
+/// The convex region `poly` (counter-clockwise) minus the plan triangles
+/// `near`, as convex pieces added to `pieces`; whether any of `near` took
+/// area from it.
+fn rest(poly: Vec<XY>, near: &[[XY; 3]], tol: Tolerance, depth: u32, pieces: &mut Vec<Vec<XY>>) -> bool {
+    if near.len() > CUT_ONE_BY_ONE && depth < 48 {
+        let (lo, hi) = plan_box(&poly);
+        // Covered by one triangle above: nothing is left.
+        let covers = |c: &[XY; 3]| {
+            let (clo, chi) = plan_box(c);
+            clo[0] <= lo[0] + tol.eps && clo[1] <= lo[1] + tol.eps && chi[0] >= hi[0] - tol.eps && chi[1] >= hi[1] - tol.eps && minus_triangle(&poly, *c, tol.eps, tol.min_area).is_empty()
+        };
+        if near.iter().any(covers) {
+            return true;
+        }
+        let mut touched = false;
+        for half in halves(&poly, lo, hi, tol) {
+            let (hlo, hhi) = plan_box(&half);
+            let mine: Vec<[XY; 3]> = near.iter().filter(|c| !apart(c, hlo, hhi)).copied().collect();
+            if mine.is_empty() {
+                pieces.push(half);
+            } else {
+                touched |= rest(half, &mine, tol, depth + 1, pieces);
+            }
+        }
+        return touched;
+    }
+    let mut mine = vec![poly];
+    let mut touched = false;
+    for c in near {
+        let mut next = Vec::with_capacity(mine.len());
+        for p in mine {
+            let common = clip_to_triangle(&p, *c, tol.eps);
+            if common.len() >= 3 && area_centroid(&common).0 > tol.min_area {
+                touched = true;
+                next.extend(minus_triangle(&p, *c, tol.eps, tol.min_area));
+            } else {
+                next.push(p);
+            }
+        }
+        mine = next;
+        if mine.is_empty() {
+            return true;
+        }
+    }
+    pieces.extend(mine);
+    touched
+}
+
+/// The plan box of `points`: lowest and highest corner.
+fn plan_box(points: &[XY]) -> (XY, XY) {
+    let lo = [points.iter().map(|p| p[0]).fold(f64::MAX, f64::min), points.iter().map(|p| p[1]).fold(f64::MAX, f64::min)];
+    let hi = [points.iter().map(|p| p[0]).fold(f64::MIN, f64::max), points.iter().map(|p| p[1]).fold(f64::MIN, f64::max)];
+    (lo, hi)
+}
+
+/// Whether plan triangle `c` lies wholly beside the box `lo`–`hi`.
+fn apart(c: &[XY; 3], lo: XY, hi: XY) -> bool {
+    c.iter().all(|p| p[0] <= lo[0]) || c.iter().all(|p| p[0] >= hi[0]) || c.iter().all(|p| p[1] <= lo[1]) || c.iter().all(|p| p[1] >= hi[1])
+}
+
 /// Whether plan triangle `t` and a triangle of `footprint` share area.
 fn meets(t: [XY; 3], footprint: &Tin) -> bool {
-    let lo = [t.iter().map(|p| p[0]).fold(f64::MAX, f64::min), t.iter().map(|p| p[1]).fold(f64::MAX, f64::min)];
-    let hi = [t.iter().map(|p| p[0]).fold(f64::MIN, f64::max), t.iter().map(|p| p[1]).fold(f64::MIN, f64::max)];
+    let (lo, hi) = plan_box(&t);
     let size = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-9);
     let (eps, min_area) = (size * 1e-9, size * size * 1e-12);
     let ccw = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1]) >= 0.0;
@@ -728,8 +964,8 @@ pub struct Composite {
 
 impl Composite {
     /// Deliveries, top first, as one surface; `None` when nothing shows.
-    fn of(top_first: &[&Delivery]) -> Option<Composite> {
-        let (faces, from_delivery) = layered(top_first);
+    fn of(top_first: &[&Delivery], area: Option<[f64; 4]>) -> Option<Composite> {
+        let (faces, from_delivery) = layered(top_first, area);
         let (tin, kept) = Tin::from_faces_kept(&faces)?;
         let mut part_of: HashMap<usize, usize> = HashMap::new();
         let mut parts: Vec<Part> = Vec::new();
@@ -890,7 +1126,7 @@ pub fn surface(doc: &CadDocument, status: char, scope: Scope) -> Result<Option<C
     }
     chosen.sort_by(|a, b| bottom_up(b, a));
     let refs: Vec<&Delivery> = chosen.iter().collect();
-    Ok(Composite::of(&refs))
+    Ok(Composite::of(&refs, None))
 }
 
 /// Of two selected deliveries of the existing ground, whether `a` is the
@@ -916,7 +1152,11 @@ pub(crate) fn ground_side(mut chosen: Vec<Delivery>, opposite: &[&Tin]) -> Resul
     }
     chosen.sort_by(|a, b| bottom_up(b, a));
     let refs: Vec<&Delivery> = chosen.iter().collect();
-    let Some(mut composite) = Composite::of(&refs) else { return Ok(None) };
+    // Only the ground under the opposite side counts.
+    let area = opposite.iter().map(|o| o.extent()).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+    let Some(mut composite) = Composite::of(&refs, area) else {
+        return if refs.is_empty() || area.is_none() { Ok(None) } else { Err(tr("Het ontwerp overlapt het terrein nergens.", "The design does not overlap the ground.").into()) };
+    };
     let used = if opposite.is_empty() { vec![true; composite.parts.len()] } else { composite.within(opposite) };
     let references = composite.references(&used);
     composite.used = used;
@@ -1498,16 +1738,18 @@ impl Replacement {
         );
         // The ground the old surveys gave that nothing current gives now,
         // counted once where they overlapped each other.
-        let covers: Vec<&Tin> = deliveries.current('B').filter(|d| !olds.iter().any(|o| o.first == d.first)).map(|d| &d.tin).collect();
-        let mut bare = Vec::new();
+        let covers: Vec<Above> = deliveries.current('B').filter(|d| !olds.iter().any(|o| o.first == d.first)).map(|d| Above::new(&d.tin)).collect();
+        let earlier: Vec<Above> = olds.iter().map(|o| Above::new(&o.tin)).collect();
+        let mut bare = 0.0;
         for (i, d) in olds.iter().enumerate() {
-            let near: Vec<&Tin> = covers.iter().copied().chain(olds[..i].iter().map(|o| &o.tin)).filter(|t| boxes_meet(t.extent(), d.tin.extent())).collect();
+            let e = earlier[i].extent;
+            let near: Vec<&Above> = covers.iter().chain(&earlier[..i]).filter(|a| boxes_meet(a.extent, e)).collect();
             for t in 0..d.tin.triangles.len() {
-                uncovered(d.tin.corners(t), &near, &mut bare);
+                uncovered(d.tin.corners(t), &near, None, &mut |f| bare += area_centroid(&f.map(|p| [p[0], p[1]])).0.abs());
             }
         }
         let f = unit_factor();
-        let left: f64 = bare.iter().map(|t| area_centroid(&t.map(|p| [p[0], p[1]])).0.abs()).sum::<f64>() / (f * f);
+        let left = bare / (f * f);
         super::api::note("zonder_maaiveld_m2", left);
         if left > 0.5 {
             text.push_str(&t!(

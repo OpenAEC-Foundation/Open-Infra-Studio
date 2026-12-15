@@ -492,6 +492,11 @@ reads:
 | Sight lines, settlement map | the area around the axis or load | all of it |
 | Volume, grading volume | the deliveries the design overlaps; two selected surveys, of which one may be superseded: the superseded or lower one is the ground | the deliveries that show under the design |
 
+The volume and the grading volume take the composite only within the box
+around the design. Where a delivery above covers a lower one, that part of
+the lower one is left out whole, not cut away triangle by triangle: a coarse
+survey under a fine one adds next to nothing to the time a tool takes.
+
 A water drop runs on where one survey ends on another: down the step to the
 lower one, along the edge when the other lies higher, and it stops only at a
 pit, flat ground or the outer edge of the ground. A drop let go on such an
