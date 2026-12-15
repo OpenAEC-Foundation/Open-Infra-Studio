@@ -1250,8 +1250,10 @@ def axis_drawn_again(root):
         file_axes = axes_named(send)[("Imp", "N")]
         file_data = fields(send, from_file, "OPENINFRA")
         imported.write_text(imported.read_text(encoding="utf-8").replace("<End>20 55</End>", "<End>20 50</End>"), encoding="utf-8")
+        marks_ahead = annotations(send)
         reread = command(f"CIV_LANDXML {imported} STATUS=N", "reimported", part=None)
         reread_axes = axes_named(send)[("Imp", "N")]
+        marks_after = annotations(send)
         command("CIV_ALIGNMENT PI=5,21;55,21 NAAM=Imp STATUS=N", "file_again2", part=None)
         command(f"CIV_LONG_PROFILE AS={from_file}", "file_length", part=None)
         command(f"CIV_DESIGN_PROFILE AS={from_file} PVI=0:10.5;50:10.5", "file_design", part=None)
@@ -1275,11 +1277,13 @@ def axis_drawn_again(root):
         sheet_axis = command("CIV_ALIGNMENT PI=5,10;55,10 NAAM=Blad", "sheet_axis", part=None)["as"]
         layouts = lambda: [l["name"] for l in send("layouts")["layouts"]]
         ahead, layouts_ahead = entities(), layouts()
-        sheets = command(f"CIV_SHEETS AS={sheet_axis} FORMAAT=A3 SCHAAL=1:100", "sheets", part=None)
+        send("select", handles=[sheet_axis])
+        sheets = command("CIV_SHEETS FORMAAT=A3 SCHAAL=1:100", "sheets", part=None)
         sheets_drawn = entities() - ahead
         send("run", cmd="U")
         sheets_undone = (entities() == ahead, layouts() == layouts_ahead)
     assert reread_axes == [from_file], ("a file read again revises its axis", reread_axes)
+    assert marks_ahead - marks_after and marks_after - marks_ahead and from_file in marks_after, ("the marks of an axis read again follow it", len(marks_ahead), len(marks_after))
     assert update_refused, "a refused profile update leaves every profile as it was"
     assert len(sheets["layouts"]) > 1 and sheets_drawn and sheets_undone == (True, True), ("one undo takes back the whole sheet set", sheets["layouts"], len(sheets_drawn), sheets_undone)
     print("axis_drawn_again (refused, given, moved):", {"refusals": refusals, "lane": lane_again.get("herzien"), "lanes": lanes})

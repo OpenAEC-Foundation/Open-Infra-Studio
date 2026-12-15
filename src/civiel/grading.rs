@@ -1182,6 +1182,7 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
     };
     let old_labels: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, key, _)| k == "kantlijnlabel" && *key == api::handle_text(h)).flat_map(|(_, _, hs)| hs).collect();
     let _ = bridge::remove_entities(tr("Kantlijnlabels", "Feature line labels"), &old_labels);
+    let kept: Vec<Handle> = if old_labels.is_empty() { Vec::new() } else { bridge::entities(&old_labels)?.into_iter().flatten().map(|e| e.common().handle).collect() };
     let spec_t = ctx.layer("OG", "BREUKLIJN", Element::T)?;
     let layer = old.common.layer.clone();
     let spec_t = if layer.starts_with(|c: char| "BNTV".contains(c)) {
@@ -1192,8 +1193,9 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
     let mut out = Out::default();
     out.put(&spec_t, feature_labels(&ctx, &pts, line.closed, &spec_t));
     let labels = if out.is_empty() { Vec::new() } else { out.write_handles(tr("Kantlijnlabels", "Feature line labels"))? };
-    bridge::index_add("kantlijnlabel", &api::handle_text(new_handle), &labels, true);
-    super::rerun::edited(h, &[old_labels.as_slice(), &[h]].concat(), &[&[new_handle][..], labels.as_slice()].concat());
+    bridge::index_add("kantlijnlabel", &api::handle_text(new_handle), &[labels.as_slice(), kept.as_slice()].concat(), true);
+    let gone: Vec<Handle> = old_labels.iter().copied().filter(|l| !kept.contains(l)).chain([h]).collect();
+    super::rerun::edited(h, &gone, &[&[new_handle][..], labels.as_slice()].concat());
     let (lo, hi) = zs_m(&pts, f);
     api::note("kantlijn", api::handle_text(new_handle));
     api::note("punten", pts.len());

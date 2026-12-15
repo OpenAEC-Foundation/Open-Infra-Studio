@@ -532,7 +532,6 @@ struct View {
 }
 
 pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
-    bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }))?;
     let mut opt = opt.clone();
     opt.nlcs.scale = req.scale;
     let ctx = Ctx::new(&opt)?;
@@ -576,6 +575,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let lay = lay.with_profile_height(bands_mm + span * vert.v * 1000.0 / req.scale + 4.0);
 
     let source = tekenblad::legend_source();
+    bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }))?;
 
     let set = format!("{name} {}", req.paper.name);
     let mut out = Sheets::new(&set);
