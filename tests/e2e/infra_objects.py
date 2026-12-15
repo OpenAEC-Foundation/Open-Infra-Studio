@@ -907,6 +907,12 @@ g:N1o a gwsw:Leidingorientatie ; gwsw:hasPart g:N1b , g:N1e ;
     gwsw:hasAspect [ a gwsw:Lijn ; gwsw:hasValue "<gml:LineString xmlns:gml='http://www.opengis.net/gml/3.2'><gml:posList>155005 463025 155015 463025</gml:posList></gml:LineString>"^^geo:gmlLiteral ] .
 g:N1b a gwsw:BeginpuntLeiding ; gwsw:hasConnection g:M1o ; gwsw:hasAspect [ a gwsw:BobBeginpuntLeiding ; gwsw:hasValue -0.5 ] .
 g:N1e a gwsw:EindpuntLeiding ; gwsw:hasConnection g:M2o ; gwsw:hasAspect [ a gwsw:BobEindpuntLeiding ; gwsw:hasValue -0.55 ] .
+g:N2 a gwsw:Vuilwaterriool ; rdfs:label "K2-K4" ; gwsw:isPartOf g:S2 ;
+    gwsw:hasAspect g:N2o , [ a gwsw:BreedteLeiding ; gwsw:hasValue 300 ] , [ a gwsw:MateriaalLeiding ; gwsw:hasReference gwsw:Beton ] , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ] .
+g:N2o a gwsw:Leidingorientatie ; gwsw:hasPart g:N2b , g:N2e ;
+    gwsw:hasAspect [ a gwsw:Lijn ; gwsw:hasValue "<gml:LineString xmlns:gml='http://www.opengis.net/gml/3.2'><gml:posList>155015 463025 155035 463010</gml:posList></gml:LineString>"^^geo:gmlLiteral ] .
+g:N2b a gwsw:BeginpuntLeiding ; gwsw:hasConnection g:M2o ; gwsw:hasAspect [ a gwsw:BobBeginpuntLeiding ; gwsw:hasValue -0.6 ] .
+g:N2e a gwsw:EindpuntLeiding ; gwsw:hasConnection g:K4o ; gwsw:hasAspect [ a gwsw:BobEindpuntLeiding ; gwsw:hasValue -0.8 ] .
 """
 
 
@@ -929,25 +935,29 @@ def foreign_gwsw_keeps_its_iris(root):
     with drawing(root) as (send, command):
         on_nap_ground(root, command)
         read = command(f"CIV_SEWER_IMPORT {path}", "in", part=None)
-        assert read.get("status_onbekend") == 2, read
-        status = {}
-        for e in send("query")["entities"]:
-            name = next((v[5:] for v in fields(send, e["handle"], "OPENINFRA") if v.startswith("naam=")), None)
-            if name and "-RI-" in e["layer"]:
-                status.setdefault(name, set()).add(e["layer"][0])
-        assert status == {"K1": {"B"}, "K2": {"B"}, "K3": {"N"}, "K4": {"B"}, "K1-K2": {"B"}, "K2-K3": {"N"}, "K3-K4": {"B"}}, status
+        assert read.get("status_onbekend") == 1, read
+        def by_subject(taken):
+            out = {}
+            for e in send("query")["entities"]:
+                data = dict(v.split("=", 1) for v in fields(send, e["handle"], "OPENINFRA") if "=" in v)
+                source = next((v[7:] for v in fields(send, e["handle"], "OPENINFRA_ID") if v.startswith("oi.src=")), None)
+                if source and (data.get("rol") in ("put", "leiding") if taken else "-RI-" in e["layer"]):
+                    status, _ = out.setdefault(source.rsplit("#", 1)[-1], (set(), data))
+                    status.add(e["layer"][0])
+            return out
+        existing = {"K1", "K2", "K4", "L1", "L3", "M1", "M2", "N1", "N2"}
+        expected = {n: {"B" if n in existing else "N"} for n in existing | {"K3", "L2"}}
+        assert {n: s for n, (s, _) in by_subject(False).items()} == expected, by_subject(False)
         command("CIV_SEWER_GWSW NAAM=gemeente", "take", part=None)
-        taken = sewer_objects(send)
-        layers = {e["handle"]: e["layer"] for e in send("query")["entities"]}
-        records = {n: dict(v.split("=", 1) for v in fields(send, h, "OPENINFRA") if "=" in v) for n, (_, h) in taken.items()}
-        assert {n: layers[h][0] for n, (_, h) in taken.items()} == {n: s.pop() for n, s in status.items()}, layers
-        assert {n: r.get("bestaand", "") for n, r in records.items()} == {"K1": "ja", "K2": "ja", "K3": "", "K4": "ja", "K1-K2": "ja", "K2-K3": "", "K3-K4": "ja"}, records
-        assert (float(records["K2-K3"]["bob_van"]), float(records["K2-K3"]["bob_naar"])) == (-0.6, -0.68), records["K2-K3"]
+        taken = by_subject(True)
+        assert {n: s for n, (s, _) in taken.items()} == expected, taken
+        assert {n for n, (_, r) in taken.items() if r.get("bestaand") == "ja"} == existing, taken
+        assert (float(taken["L2"][1]["bob_van"]), float(taken["L2"][1]["bob_naar"])) == (-0.6, -0.68), taken["L2"]
         back = sewer_export(command, root / "terug.orox.ttl", "back")
     assert gwsw_objects(back) == given, (given, gwsw_objects(back))
     assert networks_and_ends(back) == networks_and_ends(file), (networks_and_ends(file), networks_and_ends(back))
     stated = {n: {status_of(back, s) for s in subjects} for n, subjects in gwsw_objects(back).items()}
-    assert stated == {"K1": {"InGebruik"}, "K2": {"InGebruik"}, "K3": {"InOntwerp"}, "K4": {"InGebruik"}, "K1-K2": {"InGebruik"}, "K2-K3": {"InOntwerp"}, "K3-K4": {"InGebruik"}}, stated
+    assert stated == {"K1": {"InGebruik"}, "K2": {"InGebruik"}, "K3": {"InOntwerp"}, "K4": {"InGebruik"}, "K1-K2": {"InGebruik"}, "K2-K3": {"InOntwerp"}, "K3-K4": {"InGebruik"}, "K2-K4": {"InGebruik"}}, stated
 
 
 def design_surface_keeps_its_ids(root):

@@ -245,11 +245,12 @@ pub struct Put {
     pub stelsel: Stelsel,
     pub bestaand: bool,
     pub stelsel_iri: Option<String>,
+    pub bron_naam: Option<String>,
 }
 
 impl Put {
     pub fn new(naam: String, xy: XY, stelsel: Stelsel, maat: [f64; 2]) -> Put {
-        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false, stelsel_iri: None }
+        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false, stelsel_iri: None, bron_naam: None }
     }
 
     fn ground_label(&self, z: f64) -> String {
@@ -259,6 +260,13 @@ impl Put {
 
     pub(super) fn direct_ground(&self) -> Option<f64> {
         self.maaiveld.filter(|_| self.maaiveld_schatting_m.is_none())
+    }
+
+    pub fn gwsw_naam(&self) -> &str {
+        match &self.bron_naam {
+            Some(b) if self.naam.strip_prefix(b.as_str()).and_then(|r| r.strip_prefix('_')).is_some_and(|k| k.parse::<u32>().is_ok()) => b,
+            _ => &self.naam,
+        }
     }
 
     pub fn straal(&self) -> f64 {
@@ -949,6 +957,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         p.bob_vast = num(e, "bob_vast");
         p.bestaand = yes(e, "bestaand");
         p.stelsel_iri = data_value(e, "stelsel_uri");
+        p.bron_naam = data_value(e, "bron_naam");
         let is_moved = rec.is_some_and(|r| dist(r, cur) > 1e-3);
         if is_moved {
             changes.push(t!("put {} verplaatst ({} m)", "manhole {} moved ({} m)", p.naam, dec(dist(rec.unwrap(), cur), 2)));
@@ -1136,6 +1145,9 @@ fn put_record(net: &Net, i: usize, referentie: Referentie, reference: &HeightRef
     ];
     if let Some(iri) = &p.stelsel_iri {
         data.push(("stelsel_uri", iri.clone()));
+    }
+    if let Some(naam) = &p.bron_naam {
+        data.push(("bron_naam", naam.clone()));
     }
     if p.maaiveld_vast {
         p.maaiveld_referentie.write_fixed(&mut data);
@@ -2640,7 +2652,7 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(XY) -> Result<XY,
             let depth = p.direct_ground().zip(net.bob_laagst(i)).map(|(g, b)| ((g - b) * 1000.0).round()).filter(|h| (500.0..=4000.0).contains(h));
             o.putten.push(gwsw::OroxPut {
                 subject: subjects.putten[n][i].clone(),
-                naam: p.naam.clone(),
+                naam: p.gwsw_naam().into(),
                 klasse: "Inspectieput".into(),
                 stelsel: st,
                 xy: rd(p.xy)?,
@@ -2658,7 +2670,7 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(XY) -> Result<XY,
             let (a, b) = (rd(net.putten[l.van].xy)?, rd(net.putten[l.naar].xy)?);
             o.leidingen.push(gwsw::OroxLeiding {
                 subject: subjects.leidingen[n][i].clone(),
-                naam: net.naam_leiding(i),
+                naam: format!("{}-{}", net.putten[l.van].gwsw_naam(), net.putten[l.naar].gwsw_naam()),
                 klasse: l.stelsel.gwsw_leiding().into(),
                 stelsel: st,
                 van: base + l.van,
@@ -2918,38 +2930,74 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         });
     }
     struct Taken {
+        group: usize,
         stelsel: Stelsel,
-        network: String,
-        label: Option<String>,
+        labels: Vec<String>,
         net: Net,
         raw: Vec<Option<usize>>,
+        homes: Vec<String>,
         puts: Vec<Option<Who>>,
         pipes: Vec<Option<Who>>,
         given: Vec<usize>,
         estimated: Vec<usize>,
     }
+    let locate = |name: Option<&str>, id: Option<uuid::Uuid>, at: XY, network: &str| -> Option<usize> {
+        id.and_then(|id| raw_puts.iter().position(|p| p.who.0 == id))
+            .or_else(|| name.and_then(|n| raw_puts.iter().position(|p| p.naam == n && p.network == network)))
+            .or_else(|| raw_puts.iter().enumerate().filter(|(_, p)| dist(p.xy, at) < 1.0).min_by(|(_, p), (_, q)| dist(p.xy, at).total_cmp(&dist(q.xy, at))).map(|(i, _)| i))
+    };
+    let stelsel_of = |e: &EntityType| Stelsel::from_gwsw(&data_value(e, "type").unwrap_or_default(), &data_value(e, "stelseltype").unwrap_or_default());
+    let end_id = |e: &EntityType, key: &str| data_value(e, key).and_then(|v| uuid::Uuid::parse_str(&v).ok());
+    let mut groups: Vec<(Stelsel, String)> = Vec::new();
+    let mut joined: Vec<usize> = Vec::new();
+    fn root(joined: &mut [usize], mut i: usize) -> usize {
+        while joined[i] != i {
+            joined[i] = joined[joined[i]];
+            i = joined[i];
+        }
+        i
+    }
+    let mut first_at: HashMap<usize, usize> = HashMap::new();
+    let mut pipe_ends: Vec<(usize, [Option<usize>; 2])> = Vec::new();
+    for e in &pipe_ents {
+        let v = vertices(e);
+        let key = (stelsel_of(e), network(e));
+        let group = groups.iter().position(|g| *g == key).unwrap_or_else(|| {
+            groups.push(key.clone());
+            joined.push(joined.len());
+            groups.len() - 1
+        });
+        let ends = [("beginpunt", "beginpunt_id", v[0].0), ("eindpunt", "eindpunt_id", v[v.len() - 1].0)].map(|(name, id, at)| locate(data_value(e, name).as_deref(), end_id(e, id), ctx.from_drawing(at), &key.1));
+        for r in ends.iter().flatten() {
+            let other = *first_at.entry(*r).or_insert(group);
+            let (a, b) = (root(&mut joined, group), root(&mut joined, other));
+            joined[a.max(b)] = a.min(b);
+        }
+        pipe_ends.push((group, ends));
+    }
     let mut nets: Vec<Taken> = Vec::new();
     let mut used: HashSet<Handle> = HashSet::new();
     let mut no_bob = 0;
-    for e in &pipe_ents {
+    let mut suffixed = 0;
+    for (e, (group, ends)) in pipe_ents.iter().zip(pipe_ends) {
         let v = vertices(e);
         let (a, b) = (ctx.from_drawing(v[0].0), ctx.from_drawing(v[v.len() - 1].0));
-        let stelsel = Stelsel::from_gwsw(&data_value(e, "type").unwrap_or_default(), &data_value(e, "stelseltype").unwrap_or_default());
+        let stelsel = stelsel_of(e);
         let design = designed(e);
         let key = network(e);
-        let at = match nets.iter().position(|t| t.stelsel == stelsel && t.network == key) {
+        let together = root(&mut joined, group);
+        let at = match nets.iter().position(|t| t.group == together) {
             Some(i) => i,
             None => {
-                nets.push(Taken { stelsel, network: key.clone(), label: data_value(e, "stelsel"), net: Net::default(), raw: Vec::new(), puts: Vec::new(), pipes: Vec::new(), given: Vec::new(), estimated: Vec::new() });
+                nets.push(Taken { group: together, stelsel, labels: Vec::new(), net: Net::default(), raw: Vec::new(), homes: Vec::new(), puts: Vec::new(), pipes: Vec::new(), given: Vec::new(), estimated: Vec::new() });
                 nets.len() - 1
             }
         };
         let taken = &mut nets[at];
-        let mut find = |name: Option<String>, id: Option<uuid::Uuid>, at: XY, t: &mut Taken| -> usize {
-            let raw = id
-                .and_then(|id| raw_puts.iter().position(|p| p.who.0 == id))
-                .or_else(|| name.as_ref().and_then(|n| raw_puts.iter().position(|p| p.naam == *n && p.network == t.network)))
-                .or_else(|| raw_puts.iter().enumerate().filter(|(_, p)| dist(p.xy, at) < 1.0).min_by(|(_, p), (_, q)| dist(p.xy, at).total_cmp(&dist(q.xy, at))).map(|(i, _)| i));
+        if let Some(label) = data_value(e, "stelsel").filter(|l| !l.is_empty() && !taken.labels.contains(l)) {
+            taken.labels.push(label);
+        }
+        let mut find = |name: Option<String>, raw: Option<usize>, at: XY, t: &mut Taken| -> usize {
             if let Some(i) = t.raw.iter().position(|r| r.is_some() && *r == raw) {
                 return i;
             }
@@ -2960,7 +3008,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
                 }
                 None => {
                     let naam = name.unwrap_or_else(|| format!("K{}", t.net.putten.len() + 1));
-                    if let Some(i) = t.net.putten.iter().zip(&t.raw).position(|(p, r)| r.is_none() && p.naam == naam) {
+                    if let Some(i) = (0..t.net.putten.len()).position(|i| t.raw[i].is_none() && t.homes[i] == key && t.net.putten[i].naam == naam) {
                         return i;
                     }
                     (naam, at, None, [1000.0, 0.0], design, None, None)
@@ -2972,7 +3020,10 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
                 unique = format!("{naam}_{k}");
                 k += 1;
             }
+            let renamed = unique != naam;
+            suffixed += usize::from(renamed);
             let mut p = Put::new(unique, xy, stelsel, maat);
+            p.bron_naam = renamed.then_some(naam);
             p.maaiveld = mv;
             p.bestaand = !put_design;
             p.maaiveld_vast = mv.is_some() && p.bestaand;
@@ -2982,12 +3033,12 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             p.stelsel_iri = iri;
             t.net.putten.push(p);
             t.raw.push(raw);
+            t.homes.push(key.clone());
             t.puts.push(put_who);
             t.net.putten.len() - 1
         };
-        let end = |key: &str| data_value(e, key).and_then(|v| uuid::Uuid::parse_str(&v).ok());
-        let mut van = find(data_value(e, "beginpunt"), end("beginpunt_id"), a, taken);
-        let mut naar = find(data_value(e, "eindpunt"), end("eindpunt_id"), b, taken);
+        let mut van = find(data_value(e, "beginpunt"), ends[0], a, taken);
+        let mut naar = find(data_value(e, "eindpunt"), ends[1], b, taken);
         if van == naar {
             continue;
         }
@@ -3049,7 +3100,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
     let mut prepared = Vec::new();
     let mut sources = BTreeSet::new();
     let mut names: Vec<String> = existing.iter().map(|g| g.net.naam.clone()).collect();
-    for Taken { stelsel: s, label: network_label, mut net, puts, pipes, given, estimated, .. } in nets {
+    for Taken { stelsel: s, labels, mut net, puts, pipes, given, estimated, .. } in nets {
         let base = match &naam {
             Some(n) if several => format!("{n} {}", s.code()),
             Some(n) => n.clone(),
@@ -3113,12 +3164,28 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
     api::note("elementen", handles_all.len());
     api::note("vervangen", removed);
     api::note("zonder_bob", no_bob);
+    api::note("achtervoegsel", suffixed);
+    let mut notes = String::new();
+    if suffixed > 0 {
+        notes.push_str(&t!(
+            "; {} put(ten) kregen een achtervoegsel (_2 …) omdat hun nummer in hetzelfde riool al bestond, de GWSW-export geeft ze hun eigen nummer",
+            "; {} manhole(s) got a suffix (_2 …) because their number was in the same sewer already, the GWSW export gives them their own number",
+            suffixed
+        ));
+    }
+    if no_bob > 0 {
+        notes.push_str(&t!(
+            "; {} leiding(en) zonder BOB kregen er een volgens de ontwerpregels (een bestaande blijft bestaand, met bob_van_geschat en bob_naar_geschat=ja)",
+            "; {} pipe(s) without an invert got one by the design rules (an existing one stays existing, with bob_van_geschat and bob_naar_geschat=ja)",
+            no_bob
+        ));
+    }
     Ok(t!(
         "GWSW overgenomen als bewerkbaar riool: {}. {} GWSW-elementen vervangen{}. Sluit een nieuw riool aan door CIV_SEWER in een van deze putten te laten eindigen.",
         "GWSW taken over as an editable sewer: {}. {} GWSW entities replaced{}. Join a new sewer by ending CIV_SEWER in one of these manholes.",
         msgs.join(" | "),
         removed,
-        if no_bob > 0 { t!("; {} leiding(en) zonder BOB kregen er een volgens de ontwerpregels (een bestaande blijft bestaand, met bob_geschat=ja)", "; {} pipe(s) without an invert got one by the design rules (an existing one stays existing, with bob_geschat=ja)", no_bob) } else { String::new() }
+        notes
     ))
 }
 
