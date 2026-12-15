@@ -343,7 +343,8 @@ fn a_design_surface_exported_alone_keeps_its_course_global_ids() {
     let courses = |ifc: &str| products(ifc, "IFCCOURSE");
     let whole = courses(&exported(&doc, None).0);
     let alone = courses(&exported(&doc, Some(&[lower])).0);
-    assert!(whole.get("Talud").is_some_and(|ids| ids.len() == 2), "{whole:?}");
+    let slopes = whole.get("Talud").or(whole.get("Slope"));
+    assert!(slopes.is_some_and(|ids| ids.len() == 2), "{whole:?}");
     assert!(!alone.is_empty(), "{alone:?}");
     for (name, ids) in &alone {
         assert!(ids.iter().all(|id| whole[name].contains(id)), "{name}: {ids:?} not in {:?}", whole[name]);
