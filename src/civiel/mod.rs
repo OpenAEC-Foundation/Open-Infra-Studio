@@ -227,7 +227,7 @@ fn read_document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], 
         if let Ok(found) = terrain_objects() {
             for e in found {
                 if seen.insert(e.common().handle) {
-                    put(&mut doc, e);
+                    bridge::adopt(&mut doc, e);
                 }
             }
         }
@@ -236,7 +236,7 @@ fn read_document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], 
     // Terrain meshes are large: a few at a time.
     for chunk in meshes.chunks(4) {
         for e in bridge::entities(chunk)?.into_iter().flatten() {
-            put(&mut doc, e);
+            bridge::adopt(&mut doc, e);
         }
     }
     Ok(doc)
@@ -265,20 +265,11 @@ pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4])
         let query = serde_json::json!({"type": kind, "xdata_app": bridge::XDATA_APP, "bounds": area});
         for e in bridge::query(query)? {
             if doc.get_entity(e.common().handle).is_none() {
-                put(&mut out, e);
+                bridge::adopt(&mut out, e);
             }
         }
     }
     Ok(out)
-}
-
-/// An entity fetched from the host, into a partial document's model space.
-fn put(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: EntityType) {
-    e.common_mut().owner_handle = ocs_plugin_api::host::codec::Handle::NULL;
-    if !doc.layers.iter().any(|l| l.name == e.common().layer) {
-        let _ = doc.layers.add(ocs_plugin_api::host::codec::tables::Layer::new(e.common().layer.as_str()));
-    }
-    let _ = doc.add_entity(e);
 }
 
 /// Entities per NLCS layer, written as one undo step.

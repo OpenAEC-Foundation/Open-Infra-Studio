@@ -1124,6 +1124,22 @@ def existing_ground(root, ahn=False):
             herkomst = {d["naam"]: d["herkomst"] for d in run_info(run)}
             assert herkomst == {"Wolk": "meting", "Stad": "meting", "Eerder": "meting"}, herkomst
 
+    @case("a drawing AutoCAD saved: the order, a replacement and a restore change its terrains")
+    def _():
+        # Its model space is block record 1F, not 15 as in a new drawing.
+        fixture = work / "autocad.dwg"
+        shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "autocad-2025-lines.dwg", fixture)
+        with drawing(root, fixture) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {square('A', 0, 0, 20, 1.0, file='acadA')}", "a")
+            run(f"CIV_LANDXML {square('B', 10, 0, 20, 1.2, file='acadB')}", "b")
+            owner = send("query", handles=[meshes(send, "A")[0]["handle"]], detail="full")["entities"][0]["owner"]
+            assert owner == "1F", owner
+            run("CIV_TERRAIN_ORDER TERREIN=A BOVEN=B", "acadOrder")
+            run("CIV_TERRAIN_ORDER TERREIN=B VERVANGT=A", "acadReplace")
+            run("CIV_TERRAIN_ORDER HERSTEL=A", "acadRestore")
+            assert {d["naam"]: d["status"] for d in run_info(run)} == {"A": "actueel", "B": "actueel"}
+
     @case("a 2024 survey exported today lies under a 2025 survey: the survey date travels with it, the export date does not count")
     def _():
         old = survey("s2024", grid("Meting 2024", range(0, 41, 10), range(0, 21, 10), lambda x, y: 1.0), date="2024-03-02", measured="2024-03-01")

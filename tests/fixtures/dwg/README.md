@@ -31,3 +31,12 @@ and they record no origin. `tests/e2e/uitwisseling_e2e.py
 --height-references` reopens it to check that all three stay surveys, the
 last read on top. Source: OpenAEC Foundation, Open Infra Studio, 2026.
 Licence: GPL-3.0-only, like [LICENSE](../../../LICENSE).
+
+`autocad-2025-lines.dwg` is `tests/fixtures/associative/dimassoc-perpendicular.dwg`
+of acadrust (commit `5dc5c6c`), written by AutoCAD 2025 as AutoCAD 2013: two
+lines and a linear dimension, no data copied from a user or third-party
+drawing. Its model space is block record `1F`, where a drawing Open CAD Studio
+makes has `15`. `tests/e2e/uitwisseling_e2e.py --height-references` reads two
+terrains into it and changes their order, replaces one and restores it:
+Open CAD Studio refuses a change that gives an object another owner. Source:
+[acadrust](https://github.com/hakanaktt/acadrust). Licence: MPL-2.0.

@@ -777,14 +777,26 @@ fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::
     for l in layers {
         let _ = doc.layers.add(Layer::new(l.as_str()));
     }
-    for mut e in entities {
-        e.common_mut().owner_handle = Handle::NULL;
-        if !doc.layers.iter().any(|l| l.name == e.common().layer) {
-            let _ = doc.layers.add(Layer::new(e.common().layer.as_str()));
-        }
-        let _ = doc.add_entity(e);
+    for e in entities {
+        adopt(&mut doc, e);
     }
     doc
+}
+
+/// An entity of the host into a document of the plugin's own: in its model
+/// space, on a layer of that name, and still with the owner it has in the
+/// host. A change sent back must keep that owner, or the host refuses it;
+/// a drawing AutoCAD saved has another model space than a new one.
+pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: EntityType) {
+    let owner = std::mem::replace(&mut e.common_mut().owner_handle, Handle::NULL);
+    if !doc.layers.iter().any(|l| l.name == e.common().layer) {
+        let _ = doc.layers.add(ocs_plugin_api::host::codec::tables::Layer::new(e.common().layer.as_str()));
+    }
+    if let Ok(handle) = doc.add_entity(e) {
+        if let Some(e) = doc.get_entity_mut(handle).filter(|_| !owner.is_null()) {
+            e.common_mut().owner_handle = owner;
+        }
+    }
 }
 
 /// The whole drawing, if the host can share it (any size up to its view
