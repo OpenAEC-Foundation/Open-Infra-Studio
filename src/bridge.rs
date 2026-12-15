@@ -524,9 +524,10 @@ fn traced<R>(what: Option<String>, f: impl FnOnce() -> R) -> R {
     let th = std::thread::current();
     let name = th.name().unwrap_or("?").to_string();
     let t0 = std::time::Instant::now();
-    trace_line(&format!("{:?} {name} → {what}", std::time::SystemTime::now()));
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.);
+    trace_line(&format!("{:.4} {name} → {what}", now()));
     let r = f();
-    trace_line(&format!("{:?} {name} ← {what} ({} ms)", std::time::SystemTime::now(), t0.elapsed().as_millis()));
+    trace_line(&format!("{:.4} {name} ← {what} ({} ms)", now(), t0.elapsed().as_millis()));
     r
 }
 

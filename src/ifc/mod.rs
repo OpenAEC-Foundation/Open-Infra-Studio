@@ -447,9 +447,16 @@ fn get<'a>(d: &'a Data, key: &str) -> Option<&'a str> {
     d.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty())
 }
 
-/// The road (IfcRoad) an object belongs to: its corridor, junction or roundabout.
-fn road_of(d: &Data) -> Option<&str> {
-    get(d, "corridor").or_else(|| get(d, "kruispunt")).or_else(|| get(d, "rotonde"))
+/// The road (IfcRoad) an object belongs to: its corridor, junction or
+/// roundabout. A corridor that keeps its axis is that axis's road
+/// (`Corridor <name> #<axis handle>`): two axes of one name, such as an
+/// existing road on B and its design on N, are two roads.
+fn road_of(d: &Data) -> Option<String> {
+    match (get(d, "corridor"), get(d, "as_handle")) {
+        (Some(c), Some(axis)) => Some(format!("{c} #{}", axis.to_ascii_uppercase())),
+        (Some(c), None) => Some(c.to_string()),
+        (None, _) => get(d, "kruispunt").or_else(|| get(d, "rotonde")).map(str::to_string),
+    }
 }
 
 /// The sewer values of a pipe or manhole (CIV_SEWER, GWSW), under English
@@ -1247,7 +1254,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 Role::Terrain if cl.predefined == Some("TERRAIN") && road_of(&data).is_none() => {
                     format!("terrain:{layer}:{}", terrains.counted(e))
                 }
-                Role::Terrain => format!("terrain:{layer}:{}:{}", get(&data, "bron").unwrap_or(""), road_of(&data).unwrap_or("")),
+                Role::Terrain => format!("terrain:{layer}:{}:{}", get(&data, "bron").unwrap_or(""), road_of(&data).unwrap_or_default()),
                 Role::Building => format!("building:{}", id.clone().unwrap_or_else(|| format!("{h:?}"))),
                 // A point cloud mesh (CIV_MESH) can span several MESH entities: one object.
                 _ if cl.ifc != "IfcAnnotation" && get(&data, "mesh").is_some() => format!("mesh:{layer}:{}", get(&data, "mesh").unwrap_or("")),
@@ -1291,7 +1298,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                             })
                             .unwrap_or_else(|| cl.object_type.clone().unwrap_or_else(|| layer.clone())),
                     };
-                    let road = road_of(&data).map(str::to_string);
+                    let road = road_of(&data);
                     groups.push(Group {
                         object,
                         class: cl.clone(),
@@ -1355,6 +1362,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 }
                 alignments.push(id);
                 alignment_ids.insert(al.name.clone(), id);
+                alignment_ids.insert(handle_text(e.common().handle), id);
             }
         }
         report.alignments = alignments.len();
@@ -1544,11 +1552,12 @@ impl<'a, W: Write> Exporter<'a, W> {
         names.sort();
         names.dedup();
         for name in names {
-            // A road is its name in this drawing, whichever of its surfaces,
-            // bodies and lines are drawn or exported.
+            // A road is its name (and axis) in this drawing, whichever of
+            // its surfaces, bodies and lines are drawn or exported.
             let lead = identity::derive(self.ids.drawing(), &format!("road:{name}"));
             let g = self.guid(lead, "road");
-            let road = self.step.add("IFCROAD", &format!("{g},$,{},$,$,{},$,$,.ELEMENT.,$", text(name), self.c.placement))?;
+            let shown = crate::civiel::corridor::from_index_key(name).0;
+            let road = self.step.add("IFCROAD", &format!("{g},$,{},$,$,{},$,$,.ELEMENT.,$", text(shown), self.c.placement))?;
             let mut members = roads.get(name).cloned().unwrap_or_default();
             if let Some(rp) = road_parts.get(name) {
                 members.extend(&rp.members);
@@ -1858,16 +1867,23 @@ impl<W: Write> Exporter<'_, W> {
         let tr = crate::lang::tr;
         let (doc, fr) = (self.src.doc, self.fr);
         let Some(axis_name) = get(&gr.data, "as").map(str::to_string) else { return Ok(None) };
-        let road = gr.road.clone().unwrap_or_default();
+        // The road's name, without the axis that tells it apart.
+        let road = gr.road.as_deref().map(|r| crate::civiel::corridor::from_index_key(r).0.to_string()).unwrap_or_default();
+        // The axis it was laid along; before it kept that, the axis of its name.
+        let axis_handle = get(&gr.data, "as_handle").map(str::to_ascii_uppercase);
         let al = doc
             .model_space_entities()
             .filter(|e| matches!(e, EntityType::LwPolyline(_)) && e.common().layer.contains("-AM-AS-"))
-            .filter(|e| {
-                let d = attributes(crate::object_data::data(e));
-                get(&d, "as") == Some(axis_name.as_str()) && ["verschuiving_m", "corridor", "ontwerpprofiel", "lengteprofiel"].iter().all(|k| get(&d, k).is_none())
+            .filter(|e| match &axis_handle {
+                Some(h) => handle_text(e.common().handle) == *h,
+                None => {
+                    let d = attributes(crate::object_data::data(e));
+                    get(&d, "as") == Some(axis_name.as_str()) && ["verschuiving_m", "corridor", "ontwerpprofiel", "lengteprofiel"].iter().all(|k| get(&d, k).is_none())
+                }
             })
             .find_map(Alignment::from_entity);
         let Some(al) = al else { return Ok(None) };
+        let axis_name = axis_handle.unwrap_or(axis_name);
         let to_drawing = |p: &[f64; 3]| [(p[0] - fr.dx) * fr.f, (p[1] - fr.dy) * fr.f];
         // The parts' edges: the feature lines that run through this surface.
         let mut edges = Edges::default();

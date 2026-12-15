@@ -343,6 +343,8 @@ pub fn gather_from(
     }
     let mut taken = HashSet::new();
     let mut surface_handles: Vec<Vec<Handle>> = Vec::new();
+    // The axis a corridor's surface was laid along, when it keeps it.
+    let mut surface_axes: Vec<Option<Handle>> = Vec::new();
     let mut unnamed = 0;
     for (status, _, handles, first) in &groups {
         // Here we only transfer geometry. Include a group's reference
@@ -368,12 +370,15 @@ pub fn gather_from(
             },
         });
         surface_handles.push(handles.clone());
+        surface_axes.push(data_value(first, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()));
     }
 
     // Axes: polylines on AM-AS with an axis name; not offset lines,
     // design profiles, profile frames or corridor lines.
     let mut taken = HashSet::new();
     let mut axes_drawing: HashMap<String, Alignment> = HashMap::new();
+    // By handle, with the name it is exported under.
+    let mut axes_by_handle: HashMap<Handle, (Alignment, Option<String>)> = HashMap::new();
     let has_b_tin = model.surfaces.iter().any(|s| s.status == 'B');
     for e in doc.model_space_entities() {
         if !matches!(e, EntityType::LwPolyline(_)) || !e.common().layer.contains("-AM-AS-") {
@@ -384,11 +389,13 @@ pub fn gather_from(
         }
         let Some(al) = Alignment::from_entity(e) else { continue };
         axes_drawing.entry(al.name.clone()).or_insert_with(|| al.clone());
+        axes_by_handle.insert(e.common().handle, (al.clone(), None));
         if !scope.wants([&e.common().handle]) {
             continue;
         }
         let raw = if al.name.is_empty() { "As".to_string() } else { al.name.clone() };
         let name = unique(&raw, &mut taken);
+        axes_by_handle.insert(e.common().handle, (al.clone(), Some(name.clone())));
         // The ground line: wherever the drawing has a ground TIN, or the
         // axis has a length profile (then from AHN when there is no TIN).
         let framed = doc.model_space_entities().any(|x| data_value(x, "lengteprofiel").is_some() && super::as_profiel::made_for(x, e.common().handle, &al.name));
@@ -433,18 +440,26 @@ pub fn gather_from(
         });
     }
 
-    // Corridors: the feature lines of the index, the design surface by its
-    // object data.
-    let mut names: Vec<(String, Vec<Handle>)> = index.iter().filter(|(k, _, _)| k == "corridor").map(|(_, n, hs)| (n.clone(), hs.clone())).collect();
-    for s in &model.surfaces {
+    // Corridors: the feature lines of the index, under the corridor's name
+    // and its axis, the design surface by its object data. Two axes of one
+    // name (an existing road on B, its design on N) each have their own.
+    let mut corridors: Vec<(String, Option<Handle>, Vec<Handle>)> = Vec::new();
+    let mut add = |name: &str, axis: Option<Handle>, hs: &[Handle]| match corridors.iter_mut().find(|(n, a, _)| n == name && *a == axis) {
+        Some((_, _, v)) => v.extend_from_slice(hs),
+        None => corridors.push((name.to_string(), axis, hs.to_vec())),
+    };
+    for (_, key, hs) in index.iter().filter(|(k, _, _)| k == "corridor") {
+        let (name, axis) = super::corridor::from_index_key(key);
+        add(name, axis, hs);
+    }
+    for (s, axis) in model.surfaces.iter().zip(&surface_axes) {
         if let Some(c) = &s.corridor {
-            if !names.iter().any(|(n, _)| n == c) {
-                names.push((c.clone(), Vec::new()));
-            }
+            add(c, *axis, &[]);
         }
     }
-    for (name, handles) in names {
-        let surface = model.surfaces.iter().position(|s| s.corridor.as_deref() == Some(name.as_str()));
+    let mut taken = HashSet::new();
+    for (name, axis, handles) in corridors {
+        let surface = model.surfaces.iter().zip(&surface_axes).position(|(s, a)| s.corridor.as_deref() == Some(name.as_str()) && *a == axis);
         let mut mine: Vec<&Handle> = handles.iter().collect();
         if let Some(i) = surface {
             mine.extend(surface_handles[i].iter());
@@ -456,9 +471,12 @@ pub fn gather_from(
         let axis_line = lines.iter().find(|e| data_value(e, "corridor").is_some());
         let mesh = surface.and_then(|i| surface_handles[i].first()).and_then(|h| doc.get_entity(*h));
         let info = |k: &str| axis_line.and_then(|e| data_value(e, k)).or_else(|| mesh.and_then(|e| data_value(e, k))).unwrap_or_default();
-        let axis_name = info("as");
-        let al = axes_drawing.get(&axis_name);
-        let mut c = Corridor { name: name.clone(), axis: axis_name.clone(), template: info("sjabloon"), surface, ..Default::default() };
+        let (al, axis_name) = match axis.and_then(|h| axes_by_handle.get(&h)) {
+            Some((al, exported)) => (Some(al), exported.clone().unwrap_or_else(|| al.name.clone())),
+            None => (axes_drawing.get(&info("as")), info("as")),
+        };
+        let name = unique(&name, &mut taken);
+        let mut c = Corridor { name: name.clone(), axis: axis_name, template: info("sjabloon"), surface, ..Default::default() };
         let mut count: HashMap<(LineKind, i8), usize> = HashMap::new();
         for e in &lines {
             let EntityType::Polyline3D(p) = e else { continue };

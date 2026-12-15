@@ -7,9 +7,10 @@
 //! and its overhaul. Drawn as a profile-style graph; the numbers also come
 //! back as JSON (`ID=`) and as a CSV beside the drawing.
 //!
-//! The section volumes come from the list the corridor writes beside the
-//! drawing (`<drawing>_corridor_<axis>.csv`), or are measured again from the
-//! design surface (N) against the existing ground along the axis.
+//! The section volumes come from the corridor on the axis, as it keeps them
+//! in the drawing by that axis, or are measured again from the design
+//! surface (N) against the existing ground along the axis, or are read from
+//! a list the designer names.
 
 use std::path::{Path, PathBuf};
 
@@ -220,29 +221,6 @@ pub fn read_corridor_csv(path: &Path) -> Result<Vec<Row>, String> {
     Ok(rows)
 }
 
-/// Where the corridor of an axis wrote its section list.
-pub fn corridor_csv(axis_name: &str) -> PathBuf {
-    let name = if axis_name.is_empty() { "as" } else { axis_name };
-    bridge::beside_drawing(&format!("corridor_{}.csv", name.replace(' ', "_").to_lowercase()))
-}
-
-/// Numbered lists beside an axis's corridor list (`…corridor_<axis>-2.csv`
-/// …): a job in managed mode publishes its list so when the name is taken,
-/// as it never replaces a file. One may also be the list of an axis named
-/// `<axis>-2`; the files do not say.
-fn numbered_corridor_csvs(base: &Path) -> Vec<PathBuf> {
-    let (Some(dir), Some(stem)) = (base.parent(), base.file_stem().and_then(|s| s.to_str())) else {
-        return Vec::new();
-    };
-    let numbered = |p: &Path| {
-        p.extension().is_some_and(|e| e == "csv")
-            && p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix(stem)).and_then(|r| r.strip_prefix('-')).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    };
-    let mut lists: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| numbered(p)).collect();
-    lists.sort();
-    lists
-}
-
 /// Cut and fill areas (m²) across the axis at one station between the
 /// design surface and the ground: the run of design next to the axis,
 /// sampled every 0.1 m, at most `reach` m to each side.
@@ -296,7 +274,7 @@ fn rows_from_tin(ctx: &Ctx, al: &Alignment, design: &Tin, ground: &mut Maaiveld,
 /// Where the section volumes come from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum VolumeSource {
-    /// The corridor's list when there is one, else measured on the TINs.
+    /// The corridor on the axis when there is one, else measured on the TINs.
     Auto,
     Corridor,
     Tin,
@@ -341,35 +319,23 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["tin", "as"], &req.axis.into_iter().collect::<Vec<_>>())?;
-    let (al, _, _) = as_profiel::axis(&doc, req.axis)?;
+    let (al, axis_h, _) = as_profiel::axis(&doc, req.axis)?;
     let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
-    // The axis's corridor list. Beside it a job in managed mode may have
-    // published a newer one under a numbered name: a job then asks which
-    // (`csv`). Typed commands and scripts read the list by its name, as before.
-    let csv = corridor_csv(&al.name);
-    let corridor = || -> Result<PathBuf, String> {
-        let numbered = if crate::output::replaces() || !csv.exists() { Vec::new() } else { numbered_corridor_csvs(&csv) };
-        if numbered.is_empty() {
-            return Ok(csv.clone());
-        }
-        let lists: Vec<String> = std::iter::once(&csv).chain(&numbered).map(|p| p.display().to_string()).collect();
-        Err(tf!(
-            "naast de corridorlijst van as {name} staan genummerde lijsten; kies er een met csv: {}",
-            "beside the corridor list of axis {name} are numbered lists; choose one with csv: {}",
-            lists.join(", ")
-        ))
+    // The corridor on this axis, as it keeps its sections in the drawing:
+    // not another axis's of the same name, nor an earlier run's.
+    let corridor = match &req.from {
+        VolumeSource::Auto | VolumeSource::Corridor => super::corridor::sections_of(axis_h)?,
+        VolumeSource::Tin | VolumeSource::Csv(_) => None,
     };
-    let use_csv = match &req.from {
-        VolumeSource::Auto if csv.exists() => Some(corridor()?),
-        VolumeSource::Auto | VolumeSource::Tin => None,
-        VolumeSource::Corridor => Some(corridor()?),
-        VolumeSource::Csv(p) => Some(p.clone()),
-    };
-    let (rows, source) = match use_csv {
-        Some(p) => (read_corridor_csv(&p)?, tf!("dwarsprofielen van de corridor ({})", "corridor sections ({})", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
-        None => {
+    if req.from == VolumeSource::Corridor && corridor.is_none() {
+        return Err(tf!("as {name} heeft geen corridor: maak er een (CIV_CORRIDOR) of kies BRON=TIN", "axis {name} has no corridor: make one (CIV_CORRIDOR) or choose BRON=TIN"));
+    }
+    let (rows, source) = match (corridor, &req.from) {
+        (Some((c, rows)), _) => (rows.into_iter().map(|[s, cut, fill]| Row { s, cut, fill }).collect(), tf!("dwarsprofielen van {c}", "sections of {c}")),
+        (None, VolumeSource::Csv(p)) => (read_corridor_csv(p)?, tf!("dwarsprofielen uit {}", "sections from {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
+        (None, _) => {
             progress(tr("Dwarsprofielen meten op het ontwerpoppervlak…", "Measuring sections on the design surface…").into());
-            let design = Tin::design(&doc)?.ok_or(tr("geen corridorlijst en geen ontwerpoppervlak (N): maak eerst een corridor", "no corridor list and no design surface (N): make a corridor first"))?;
+            let design = Tin::design(&doc)?.ok_or(tr("geen corridor en geen ontwerpoppervlak (N) op de as: maak eerst een corridor", "no corridor and no design surface (N) on the axis: make a corridor first"))?;
             let mut ground = Maaiveld::find(&ctx, &doc)?;
             let rows = rows_from_tin(&ctx, &al, &design, &mut ground, req.every, req.reach)?;
             ground.confirm()?;
@@ -544,7 +510,12 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     for (i, r) in rows.iter().enumerate() {
         text.push_str(&format!("{};{};{};{};{};{};{}\n", station(al.start + r.s), dcm(r.s, 2), dcm(r.cut, 1), dcm(r.fill, 1), dcm(h.reused[i], 1), dcm(h.waste[i], 1), dcm(h.mass[i], 1)));
     }
-    let csv_out = bridge::beside_drawing(&format!("grondbalans_{}.csv", name.replace(' ', "_").to_lowercase()));
+    // Named after the axis; beside a namesake's, also after its handle.
+    let mut file = name.replace(' ', "_").to_lowercase();
+    if as_profiel::axes_named(&doc, &al.name).len() > 1 {
+        file = format!("{file}_{}", api::handle_text(axis_h).to_lowercase());
+    }
+    let csv_out = bridge::beside_drawing(&format!("grondbalans_{file}.csv"));
     // Only a list that was written is named.
     let csv_out = match crate::output::write(&csv_out, text) {
         Ok(path) => {
@@ -650,20 +621,6 @@ mod tests {
         std::fs::write(&p, "Station;Afstand (m);Ontwerphoogte (m);Afgraven (m2);Ophogen (m2);Afgraven (m3);Ophogen (m3);Balans (m3)\n0+000;0,00;1,500;0,00;2,00;0,0;0,0;0,0\n0+010;10,00;1,600;1,00;1,00;5,0;15,0;10,0\n").unwrap();
         let r = read_corridor_csv(&p).unwrap();
         assert_eq!(r, rows(&[(0.0, 0.0, 0.0), (10.0, 5.0, 15.0)]));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn numbered_corridor_lists_beside_an_axis_list() {
-        let dir = std::env::temp_dir().join(format!("oi-corridor-lists-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let base = dir.join("t_corridor_as.csv");
-        for name in ["t_corridor_as.csv", "t_corridor_as_materialen.csv", "t_corridor_asfalt.csv", "t_corridor_as-x.csv"] {
-            std::fs::write(dir.join(name), "").unwrap();
-        }
-        assert!(numbered_corridor_csvs(&base).is_empty());
-        std::fs::write(dir.join("t_corridor_as-2.csv"), "").unwrap();
-        assert_eq!(numbered_corridor_csvs(&base), vec![dir.join("t_corridor_as-2.csv")]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

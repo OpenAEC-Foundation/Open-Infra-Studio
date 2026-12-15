@@ -93,7 +93,7 @@ An `opbouw.json` beside your assemblies (`{"opbouw": {"naam": {"omschrijving": "
 - **Earthwork** per section, by average end areas:
   - cut and fill against the top (as before; this matches a TIN-to-TIN volume of the design surface);
   - cut and fill against the subgrade: the earthwork for the build-up (`afgraven_onderkant_m3`, `ophogen_onderkant_m3`).
-  The list `corridor_<axis>.csv` beside the drawing has both.
+  The list `corridor_<axis>.csv` beside the drawing has both (`corridor_<axis>_<axis handle>.csv` when another axis has the same name). The drawing keeps the section volumes too, by the axis (NOD XRecord `OPENINFRA/SECTIONS`), in the corridor's undo step: `CIV_MASS_HAUL` reads them there.
 - **Material quantities** in `corridor_<axis>_materialen.csv` and in the JSON result:
   - per layer material its volume (m³);
   - per surface its area (m²);

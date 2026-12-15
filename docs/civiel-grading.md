@@ -154,7 +154,7 @@ Open Infra computes the haul by sweeping the levels of the mass line: at every l
 | Argument | Meaning |
 |---|---|
 | `AS=<handle>` / selection | The axis. |
-| `BRON=AUTO` (default) / `CORRIDOR` / `TIN`, `CSV=<path>` | The corridor's section list beside the drawing (`<drawing>_corridor_<axis>.csv`, what the corridor stores); or measured again on the TINs: design (N) against the ground every `FREQUENTIE` m, across the run of design next to the axis (at most `BREEDTE` m, default 100), average end areas. `AUTO` uses the list when it exists. |
+| `BRON=AUTO` (default) / `CORRIDOR` / `TIN`, `CSV=<path>` | The section volumes of the corridor on this axis, as the corridor keeps them in the drawing (NOD XRecord `OPENINFRA/SECTIONS`, per run, by the axis's handle): the latest run over the whole axis, else its runs over station ranges in order. Another axis of the same name, a corridor drawn again or one erased does not count. Or measured again on the TINs: design (N) against the ground every `FREQUENTIE` m, across the run of design next to the axis (at most `BREEDTE` m, default 100), average end areas. `AUTO` uses the corridor when the axis has one. `CSV=<path>` reads a section list instead (the `corridor_<axis>.csv` a corridor writes, or your own in its columns). |
 | `FACTOR=` | m³ of compacted fill from one m³ of reused cut (shrinkage < 1, swell > 1); default 1. |
 | `HERGEBRUIK=<%>` | Share of the cut that is suitable as fill (default 100 %); the rest counts as surplus. |
 | `VRIJ=<m>` | Free haul distance (default 0: no free haul analysis). |
@@ -162,7 +162,7 @@ Open Infra computes the haul by sweeping the levels of the mass line: at every l
 
 The graph is drawn like a length profile: horizontally at the drawing scale with stations, vertically in m³ with a grid, a band with stations and the mass at them, the mass line on `OI-GRONDBALANS-MASSALIJN`, the balance line and points on `OI-GRONDBALANS-BALANS`, free haul chords on `OI-GRONDBALANS-VRIJ`, and the haul shaded on `OI-GRONDBALANS-VOORUIT` / `-TERUG`. The title and three lines of totals sit above it.
 
-JSON (`ID=`): `stations` (per station: cut, fill, reused, waste, mass), `balanspunten`, `lussen` (per loop: direction, volume, free haul chord), `verplaatst_m3`, `transport_m3km`, `gemiddelde_afstand_m`, `binnen_vrij_m3`, `bovenmatig_m3`, `bovenmatig_m3km`, `overschot_m3`, `tekort_m3`, `eindmassa_m3`, `csv`. The same list goes beside the drawing as `<drawing>_grondbalans_<axis>.csv`.
+JSON (`ID=`): `stations` (per station: cut, fill, reused, waste, mass), `balanspunten`, `lussen` (per loop: direction, volume, free haul chord), `verplaatst_m3`, `transport_m3km`, `gemiddelde_afstand_m`, `binnen_vrij_m3`, `bovenmatig_m3`, `bovenmatig_m3km`, `overschot_m3`, `tekort_m3`, `eindmassa_m3`, `csv`. The same list goes beside the drawing as `<drawing>_grondbalans_<axis>.csv` (`…_<axis>_<axis handle>.csv` when another axis has the same name).
 
 ## Values and their sources
 
@@ -177,7 +177,7 @@ JSON (`ID=`): `stations` (per station: cut, fill, reused, waste, mass), `balansp
 
 ## Checks
 
-- Unit tests (`cargo test --lib`): exact TIN volumes of a box, a pyramid (a²h/3 on RD-sized coordinates) and tilted planes, also triangulated differently; feature line heights and edits; draping with grade breaks; a square plateau whose volume matches plateau + prisms + corner cone exactly; an L-shaped plateau against a fine numerical integral of the distance field (within 0.2 %); slopes to a width and a level; two plateaus joined without overlaps or T-junctions; mass haul of a triangular loop with free haul and overhaul in closed form; balance points, reuse and factor; reading the corridor list.
+- Unit tests (`cargo test --lib`): exact TIN volumes of a box, a pyramid (a²h/3 on RD-sized coordinates) and tilted planes, also triangulated differently; feature line heights and edits; draping with grade breaks; a square plateau whose volume matches plateau + prisms + corner cone exactly; an L-shaped plateau against a fine numerical integral of the distance field (within 0.2 %); slopes to a width and a level; two plateaus joined without overlaps or T-junctions; mass haul of a triangular loop with free haul and overhaul in closed form; balance points, reuse and factor; reading a section list.
 - End to end in Open CAD Studio: `tests/e2e/grading_e2e.py` (a polder in the Dordtse Biesbosch with AHN).
 
 ## Limits
