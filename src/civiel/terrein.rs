@@ -887,35 +887,29 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
         .filter(|e| face(e) && chosen(e))
         .partition(|e| terrain_status(e) == Some('B') || super::levering::superseded_by(e).is_some());
     let existing = || doc.model_space_entities().filter(|e| terrain_status(e) == Some('B'));
+    // Two selected surveys of the same ground, and nothing else selected: a
+    // volume between them, whatever design lies elsewhere. The ground: the
+    // superseded one, else the lower in the order.
+    let pair = match groups.deliveries(base.iter().copied())?.as_slice() {
+        [a, b] if named.is_none() && design.is_empty() && surfaces_overlap(&a.tin, &b.tin) => {
+            Some(if super::levering::lies_under(a, b) { a.key.clone() } else { b.key.clone() })
+        }
+        _ => None,
+    };
     let mut order = None;
     let ground = if named.is_some() {
         design.append(&mut base);
         groups.deliveries(doc.model_space_entities().filter(|e| is_ground(e)))?
+    } else if let Some(under) = pair {
+        let (lower, upper): (Vec<_>, Vec<_>) = base.iter().copied().partition(|e| groups.delivery(e) == under);
+        order = lower.iter().map(|e| u64::from(e.common().handle)).min().map(|h| format!("{h:X}"));
+        design = upper;
+        groups.deliveries(lower.into_iter())?
     } else if design.is_empty() && !base.is_empty()
         && !doc.model_space_entities().any(|e| terrain_status(e) == Some('N'))
     {
-        let both = groups.deliveries(base.iter().copied())?;
-        let pair = match both.as_slice() {
-            [a, b] if surfaces_overlap(&a.tin, &b.tin) => {
-                // The ground: the superseded one, else the lower in the order.
-                let under = if super::levering::lies_under(a, b) { a.key.clone() } else { b.key.clone() };
-                Some(under)
-            }
-            _ => None,
-        };
-        match pair {
-            // Two surveys of the same ground: a volume between them.
-            Some(under) => {
-                let (lower, upper): (Vec<_>, Vec<_>) = base.iter().copied().partition(|e| groups.delivery(e) == under);
-                order = lower.iter().map(|e| u64::from(e.common().handle)).min().map(|h| format!("{h:X}"));
-                design = upper;
-                groups.deliveries(lower.into_iter())?
-            }
-            None => {
-                design = base;
-                groups.deliveries(existing().filter(|e| !chosen(e)))?
-            }
-        }
+        design = base;
+        groups.deliveries(existing().filter(|e| !chosen(e)))?
     } else if base.is_empty() {
         groups.deliveries(existing())?
     } else {

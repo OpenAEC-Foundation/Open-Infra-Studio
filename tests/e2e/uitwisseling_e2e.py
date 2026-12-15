@@ -940,13 +940,17 @@ def existing_ground(root, ahn=False):
             run("CIV_PROFILES_UPDATE CONTROLE", "afterRefusal")
             assert result("afterRefusal")["data"]["producten"] == 2, result("afterRefusal")
 
-    @case("CIV_VOLUME on R0 and R1 has the same sign before and after the replacement")
+    @case("CIV_VOLUME on R0 and R1 has the same sign before and after the replacement, with a design elsewhere")
     def _():
         with drawing(root) as (send, run):
             run(site, "site")
             run(f"CIV_LANDXML {street(0)}", "r0")
             run(f"CIV_LANDXML {street(1)}", "r1")
             both = [m["handle"] for m in meshes(send)]
+            # A design on another site: the two selected surveys are still
+            # compared with each other.
+            far = survey("farDesign", grid("Elders", range(300, 341, 10), ys, lambda x, y: 5.0, state="proposed"))
+            run(f"CIV_LANDXML {far}", "farDesign")
             signs = []
             for key in ("before", "after"):
                 if key == "after":
