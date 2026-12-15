@@ -2028,70 +2028,104 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     let text_l = ctx.layer("GW", "ONTGRAVINGSVAK-WERK", Element::T)?;
     let ext = design.extent();
     let mut band_rows = Vec::new();
+    let mut open = 0;
     if req.bands >= 2 {
         progress(tr("Kaart in kleurbanden…", "Map in colour bands…").into());
+        // The difference (design − ground) as a surface in plan: linear over
+        // each overlay piece, so its triangles carry it exactly.
+        let mut faces: Vec<[P3; 3]> = Vec::new();
         let mut biggest = 0.0f64;
         terrein::overlay_difference(&ground, &design, |poly, d| {
-            for p in poly {
-                biggest = biggest.max(d(*p).abs());
+            let z: Vec<f64> = poly.iter().map(|p| d(*p)).collect();
+            biggest = z.iter().fold(biggest, |b, v| b.max(v.abs()));
+            for j in 1..poly.len() - 1 {
+                faces.push([0, j, j + 1].map(|i| [poly[i][0], poly[i][1], z[i]]));
             }
         });
         let half = (req.bands / 2).clamp(1, 5);
         let step = super::nice_step((biggest / f / half as f64).max(0.01));
         let flat = 0.001 * f;
-        // (from, to) in drawing units, layer, area and volume per band.
-        let mut bands: Vec<(f64, f64, LayerSpec, f64, f64, super::model3d::MeshBuilder)> = Vec::new();
-        for i in 0..half {
-            let (a, b) = (i as f64 * step * f, (i + 1) as f64 * step * f);
-            let last = i + 1 == half;
-            bands.push((-b - if last { 1e30 } else { 0.0 }, -a.max(flat), tool_layer(&format!("OI-GRONDVERZET-AF-{:02}", i + 1), band_colour(&CUT_ACI, i, half)), 0.0, 0.0, Default::default()));
-            bands.push((a.max(flat), b + if last { 1e30 } else { 0.0 }, tool_layer(&format!("OI-GRONDVERZET-OP-{:02}", i + 1), band_colour(&FILL_ACI, i, half)), 0.0, 0.0, Default::default()));
+        // Band heights from deep cut to high fill: the band between −flat
+        // and +flat is no earthwork and stays empty. Band `half − 1 − i` is
+        // cut band i, band `half + 1 + i` fill band i (i = 0 nearest zero).
+        let mut levels: Vec<f64> = (1..half).rev().map(|i| -(i as f64) * step * f).collect();
+        levels.extend([-flat, flat]);
+        levels.extend((1..half).map(|i| i as f64 * step * f));
+        let mut bands: Vec<(LayerSpec, bool, usize)> = Vec::with_capacity(2 * half + 1);
+        for j in 0..2 * half + 1 {
+            let (cut, i) = if j < half { (true, half - 1 - j) } else { (false, j.saturating_sub(half + 1)) };
+            let spec = if j == half {
+                tool_layer("OI-GRONDVERZET-LEGENDA", 7)
+            } else if cut {
+                tool_layer(&format!("OI-GRONDVERZET-AF-{:02}", i + 1), band_colour(&CUT_ACI, i, half))
+            } else {
+                tool_layer(&format!("OI-GRONDVERZET-OP-{:02}", i + 1), band_colour(&FILL_ACI, i, half))
+            };
+            bands.push((spec, cut, i));
         }
+        // Area and volume per band: the difference is linear over a face.
+        let band_of = |z: f64| levels.partition_point(|l| *l <= z);
         let eps = 1e-9 * f;
-        terrein::overlay_difference(&ground, &design, |poly, d| {
-            for (lo, hi, _, area, vol, mesh) in bands.iter_mut() {
-                let part = clip_half(&clip_half(poly, eps, |p| d(p) - *lo), eps, |p| *hi - d(p));
-                let (a, c) = area_centroid(&part);
-                if a <= 0.0 {
-                    continue;
+        let mut sums = vec![(0.0f64, 0.0f64); bands.len()];
+        for face in &faces {
+            let poly: Vec<XY> = face.iter().map(|p| [p[0], p[1]]).collect();
+            let plane = Plane::of(*face);
+            let (lo, hi) = (face.iter().map(|p| p[2]).fold(f64::MAX, f64::min), face.iter().map(|p| p[2]).fold(f64::MIN, f64::max));
+            for j in band_of(lo)..=band_of(hi) {
+                let mut part = poly.clone();
+                if j > 0 {
+                    part = clip_half(&part, eps, |p| plane.z(p) - levels[j - 1]);
                 }
-                *area += a;
-                *vol += a * d(c).abs();
-                for j in 1..part.len() - 1 {
-                    mesh.tri([part[0][0], part[0][1], 0.0], [part[j][0], part[j][1], 0.0], [part[j + 1][0], part[j + 1][1], 0.0]);
+                if j < levels.len() {
+                    part = clip_half(&part, eps, |p| levels[j] - plane.z(p));
+                }
+                let (a, c) = area_centroid(&part);
+                if a > 0.0 {
+                    sums[j].0 += a;
+                    sums[j].1 += a * plane.z(c).abs();
                 }
             }
-        });
-        // Legend to the right: fill bands on top, cut below.
+        }
+        // Each region of a band one solid-fill hatch, bounded exactly where
+        // the difference is a band height.
+        let diff = Tin::from_faces(&faces).ok_or(tr("het ontwerp ligt nergens boven het bestaande terrein", "the design lies nowhere over the existing ground"))?;
+        let found = super::hoogteanalyse::regions(&diff, &levels, super::hoogteanalyse::WELD_M * f);
+        open = found.open;
+        let mut count = vec![0usize; bands.len()];
+        for (j, rings) in &found.regions {
+            if *j == half {
+                continue;
+            }
+            let spec = &bands[*j].0;
+            let mut h = EntityType::Hatch(Box::new(crate::plannen::hatch(rings, false, 1.0)));
+            let c = h.common_mut();
+            c.layer = spec.name.clone();
+            c.color = ocs_plugin_api::host::codec::Color::ByLayer;
+            out.put(spec, [h]);
+            count[*j] += 1;
+        }
+        // Legend to the right on its own layer, so a band's layer holds its
+        // regions only: fill bands on top, from high to low, then cut.
+        let legend_l = &bands[half].0;
         let (lx, top) = (ext[2] + 10.0 * k, ext[3]);
         let box_h = 5.0 * k;
-        let mut order: Vec<usize> = (0..bands.len()).filter(|i| i % 2 == 1).rev().collect();
-        order.extend((0..bands.len()).filter(|i| i % 2 == 0));
-        for (row, &i) in order.iter().enumerate() {
-            let (lo, hi, spec, area, vol, _) = &bands[i];
+        for (row, j) in (0..bands.len()).rev().filter(|j| *j != half).enumerate() {
+            let (spec, cut, i) = &bands[j];
+            let (area, vol) = sums[j];
             let y = top - (row + 1) as f64 * (box_h + 1.5 * k);
-            let pts = [[lx, y], [lx + 8.0 * k, y], [lx + 8.0 * k, y + box_h], [lx, y + box_h]];
-            let mut sq = super::model3d::MeshBuilder::default();
-            sq.quad([pts[0][0], pts[0][1], 0.0], [pts[1][0], pts[1][1], 0.0], [pts[2][0], pts[2][1], 0.0], [pts[3][0], pts[3][1], 0.0]);
-            out.put(spec, sq.finish(&spec.name, None, None));
-            let open = (hi / f).abs() > 1e20 || (lo / f).abs() > 1e20;
-            let lim = half as f64 * step;
-            let (a, b) = ((lo / f).clamp(-lim, lim), (hi / f).clamp(-lim, lim));
-            let (from, to) = (a.abs().min(b.abs()), a.abs().max(b.abs()));
-            let kind = if i % 2 == 0 { tr("afgraven", "cut") } else { tr("ophogen", "fill") };
-            let range = if open { format!("> {}", pct(from)) } else { tf!("{} tot {}", "{} to {}", pct(from), pct(to)) };
+            let mut swatch = terrein::solid([[lx, y], [lx + 8.0 * k, y], [lx + 8.0 * k, y + box_h], [lx, y + box_h]], &legend_l.name);
+            swatch.common_mut().color = ocs_plugin_api::host::codec::Color::Index(spec.color);
+            let (from, to) = (*i as f64 * step, (*i as f64 + 1.0) * step);
+            let open_end = i + 1 == half;
+            let kind = if *cut { tr("afgraven", "cut") } else { tr("ophogen", "fill") };
+            let range = if open_end { format!("> {}", pct(from)) } else { tf!("{} tot {}", "{} to {}", pct(from), pct(to)) };
             let label = format!("{kind} {range} m · {} m² · {} m³", m3(area / (f * f)), m3(vol / (f * f * f)));
-            let t = ctx.text([lx + 10.0 * k, y + box_h / 2.0], &label, 1.8, 0.0, spec, None);
-            out.put(spec, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-            band_rows.push(serde_json::json!({"soort": if i % 2 == 0 { "afgraven" } else { "ophogen" }, "van_m": from, "tot_m": if open { serde_json::Value::Null } else { to.into() }, "oppervlak_m2": area / (f * f), "volume_m3": vol / (f * f * f), "laag": spec.name}));
+            let t = ctx.text([lx + 10.0 * k, y + box_h / 2.0], &label, 1.8, 0.0, legend_l, None);
+            out.put(legend_l, [swatch, aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
+            band_rows.push(serde_json::json!({"soort": if *cut { "afgraven" } else { "ophogen" }, "van_m": from, "tot_m": if open_end { serde_json::Value::Null } else { to.into() }, "oppervlak_m2": area / (f * f), "volume_m3": vol / (f * f * f), "laag": spec.name, "gebieden": count[j]}));
         }
-        let t = ctx.text([lx, top + 3.0 * k], tr("Ontgraven en ophogen (ontwerp t.o.v. bestaand)", "Cut and fill (design against existing)"), 2.5, 0.0, &text_l, None);
-        out.put(&text_l, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-        for (_, _, spec, _, _, mesh) in bands {
-            if !mesh.is_empty() {
-                out.put(&spec, mesh.finish(&spec.name, None, None));
-            }
-        }
+        let t = ctx.text([lx, top + 3.0 * k], tr("Ontgraven en ophogen (ontwerp t.o.v. bestaand)", "Cut and fill (design against existing)"), 2.5, 0.0, legend_l, None);
+        out.put(legend_l, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
     let grid = req.compare.then(|| {
         let cell = opt.volume_cell.max(0.1) * f;
@@ -2110,7 +2144,14 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         let t = ctx.text([ext[0], ext[3] + (6.0 + (lines.len() - 1 - i) as f64 * 4.0) * k], l, if i == 0 { 2.5 } else { 1.8 }, 0.0, &text_l, None);
         out.put(&text_l, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
-    let n = out.write(tr("Grondverzet TIN-TIN", "Earthwork TIN to TIN"))?;
+    // Run again, the result replaces the one before it.
+    let label = tr("Grondverzet TIN-TIN", "Earthwork TIN to TIN");
+    let run = super::rerun::key("grondverzet-tin", "");
+    let mut earlier = super::rerun::drawn(&run);
+    if earlier.is_empty() {
+        earlier = volume_drawn_before(&text_l.name, k)?;
+    }
+    let n = super::rerun::replace(label, Some(&run), earlier, || out.write_handles(label))?.1.len();
     api::note("methode", "TIN-TIN (overlay, prismoïde)");
     api::note("vergelijking", what.clone());
     api::note("afgraven_m3", v.cut);
@@ -2125,6 +2166,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     api::note("ophogen_nodig_m3", fill_need);
     api::note("balans_m3", balance);
     api::note("banden", band_rows);
+    api::note("open_randen", open);
     if let Some(w) = grid {
         api::note("raster_cel_m", opt.volume_cell);
         api::note("raster_afgraven_m3", w.cut);
@@ -2138,7 +2180,47 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         m3(v.fill),
         if balance >= 0.0 { tr("overschot", "surplus") } else { tr("tekort", "shortage") },
         m3(balance.abs())
-    ))
+    ) + &if open > 0 {
+        tf!(
+            " Let op: {open} rand(en) van de kaart sloten niet; controleer de vlakken met de hoogtelijnen.",
+            " Note: {open} outline(s) of the map did not close; check the areas against the contours.",
+        )
+    } else {
+        String::new()
+    })
+}
+
+/// What a TIN-to-TIN volume drew before its runs were kept: whatever lies
+/// on the layers of its map (`OI-GRONDVERZET-*`), and on `text_layer` the
+/// title of its map and its summary: a line that starts as its first line
+/// does, and the lines right under it at the same place.
+fn volume_drawn_before(text_layer: &str, k: f64) -> Result<Vec<Handle>, String> {
+    let mut found = Vec::new();
+    bridge::visit_query_pages(serde_json::json!({"layer": "OI-GRONDVERZET-*"}), 5000, |e| {
+        found.push(e.common().handle);
+        Ok(())
+    })?;
+    let mut texts = Vec::new();
+    bridge::visit_query_pages(serde_json::json!({"layer": text_layer}), 5000, |e| {
+        if let EntityType::Text(t) = &e {
+            let at = t.alignment_point.unwrap_or(t.insertion_point);
+            texts.push((e.common().handle, [at.x, at.y], t.value.clone()));
+        }
+        Ok(())
+    })?;
+    let first = |v: &str| v.starts_with("Grondverzet TIN-TIN — ") || v.starts_with("Earthwork TIN to TIN — ");
+    let next = ["Afgraven ", "Cut ", "Losfactor ", "Bulking factor ", "Balans ", "Balance: ", "Ter vergelijking raster ", "For comparison, grid "];
+    let title = |v: &str| v == "Ontgraven en ophogen (ontwerp t.o.v. bestaand)" || v == "Cut and fill (design against existing)";
+    found.extend(texts.iter().filter(|(_, _, v)| title(v)).map(|(h, _, _)| *h));
+    for (_, top, _) in texts.iter().filter(|(_, _, v)| first(v)) {
+        for (h, at, v) in &texts {
+            let under = (at[0] - top[0]).abs() < 1e-6 * k.max(1.0) && at[1] <= top[1] && at[1] > top[1] - 17.0 * k;
+            if under && (first(v) || next.iter().any(|n| v.starts_with(n))) {
+                found.push(*h);
+            }
+        }
+    }
+    Ok(found)
 }
 
 #[cfg(test)]

@@ -31,7 +31,7 @@ use crate::nlcs::LayerSpec;
 const RAMP: [u8; 9] = [170, 150, 130, 110, 90, 70, 50, 30, 10];
 
 /// Ends of edges along an outline closer than this (metres) are one point.
-const WELD_M: f64 = 0.001;
+pub(crate) const WELD_M: f64 = 0.001;
 
 /// A point of a piece: a terrain vertex, or where edge (i, j), i < j,
 /// crosses band height `level`.

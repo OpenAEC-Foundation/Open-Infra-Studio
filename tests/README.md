@@ -85,7 +85,7 @@ zonder meetdatum, met `CIV_TERRAIN_ORDER`, `U` en opslaan en heropenen;
 vervangen (geweigerd zonder overlap, het deel zonder maaiveld, terugzetten
 in een keten); `CIV_PROFILES_UPDATE` bij een onleesbaar maaiveld; het
 teken van `CIV_VOLUME` voor en na vervangen; `CIV_TIN VERVANGT=` met een
-`;`-lijst; en een LandXML-bestand met bestaand en ontwerp. Daarna de
+`;`-lijst; de kaart van `CIV_VOLUME_TIN` als één gevuld vlak per gebied, met grenzen en oppervlakken die met de hand bekend zijn, na opslaan en heropenen, en vervangen bij opnieuw draaien, ook in een tekening van vóór de vlakken (`tests/fixtures/dwg/volume-map-3e01768.dwg`); en een LandXML-bestand met bestaand en ontwerp. Daarna de
 gevallen van review-ronde 1 van #235: één terrein dat er twee na elkaar
 vervangt en een kopie met een eigen opvolger, elk apart terug te zetten;
 acht tegelijk vervangen; het deel zonder maaiveld bij twee vervangen

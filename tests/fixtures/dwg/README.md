@@ -55,3 +55,14 @@ triangle with a legend on the band layers and no record of its run.
 `tests/e2e/uitwisseling_e2e.py --height-references` reopens it to check that
 the analysis run again replaces it. Source: OpenAEC Foundation, Open Infra
 Studio, 2026. Licence: GPL-3.0-only, like [LICENSE](../../../LICENSE).
+
+`volume-map-3e01768.dwg` was saved by Open Infra at commit `3e01768` in Open
+CAD Studio 2026.51: `GIS_SITE RD 155060 463030 300 200 Proef`, the synthetic
+LandXML surveys `Grof` (two triangles at +1) and `Ontwerp` (a design rising
+from +2 to +4 over x and y 10-30) of the coarse-survey case in
+`tests/e2e/uitwisseling_e2e.py`, then `CIV_VOLUME_TIN BANDEN=6`, which that
+version drew as a MESH per band, with its legend and title on the band
+layers and no record of its run. `tests/e2e/uitwisseling_e2e.py
+--height-references` reopens it to check that the volume run again replaces
+the map and its summary. Source: OpenAEC Foundation, Open Infra Studio, 2026.
+Licence: GPL-3.0-only, like [LICENSE](../../../LICENSE).
