@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import ast
 import io
+import os
 import re
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PYTHON_DIRECTIVE = re.compile(r'#\s*(noqa\b|type:|pragma\b|fmt:|-\*-\s*coding)')
 IDENT = re.compile(r'[A-Za-z0-9_]')
+HEREDOC = re.compile(r'<<(-?)\s*([\'"]?)([A-Za-z_][A-Za-z0-9_]*)\2')
 
 
 def rust_comments(text):
@@ -85,9 +87,75 @@ def skip_ident(text, i):
     return i
 
 
+def shell_comments(text):
+    found, heredocs, n = [], [], len(text)
+
+    def skip_heredocs(i):
+        while heredocs and i < n:
+            end = text.find('\n', i)
+            end = n if end < 0 else end
+            word, strip_tabs = heredocs[0]
+            if (text[i:end].lstrip('\t') if strip_tabs else text[i:end]) == word:
+                heredocs.pop(0)
+            i = end + 1
+        return i
+
+    def double_quoted(i):
+        while text[i] != '"':
+            if text[i] == '\\':
+                i += 2
+            elif text.startswith('$(', i):
+                i = code(i + 2, nested=True)
+            else:
+                i += 1
+        return i + 1
+
+    def code(i, nested=False):
+        depth = 0
+        while i < n:
+            c = text[i]
+            if c == '\n':
+                i = skip_heredocs(i + 1)
+            elif c == '\\':
+                i += 2
+            elif c == "'":
+                i = text.index("'", i + 1) + 1
+            elif c == '"':
+                i = double_quoted(i + 1)
+            elif text.startswith('$(', i):
+                i = code(i + 2, nested=True)
+            elif nested and c == '(':
+                depth += 1
+                i += 1
+            elif nested and c == ')':
+                if depth == 0:
+                    return i + 1
+                depth -= 1
+                i += 1
+            elif text.startswith('<<', i) and not text.startswith('<<<', i):
+                match = HEREDOC.match(text, i)
+                if match:
+                    heredocs.append((match.group(3), bool(match.group(1))))
+                    i = match.end()
+                else:
+                    i += 2
+            elif c == '#' and (i == 0 or text[i - 1] in ' \t\n;|&()') and not (i == 0 and text.startswith('#!')):
+                end = text.find('\n', i)
+                end = n if end < 0 else end
+                found.append((i, end))
+                i = end
+            else:
+                i += 1
+        return i
+
+    code(0)
+    return found
+
+
 def python_comments(text):
     found = []
-    lines = text.splitlines(keepends=True)
+    lines = [part + '\n' for part in text.split('\n')]
+    lines[-1] = lines[-1][:-1]
     offsets = [0]
     for line in lines:
         offsets.append(offsets[-1] + len(line))
@@ -104,10 +172,14 @@ def python_comments(text):
         return offsets[line - 1] + len(lines[line - 1].encode()[:byte_col].decode())
 
     tree = ast.parse(text)
-    for node in docstring_nodes(tree, '__doc__' in text):
+    for node in docstring_nodes(tree, uses_module_doc(tree)):
         doc = node.body[0]
         found.append((offset(doc.lineno, doc.col_offset), offset(doc.end_lineno, doc.end_col_offset)))
     return sorted(found)
+
+
+def uses_module_doc(tree):
+    return any(isinstance(node, ast.Name) and node.id == '__doc__' for node in ast.walk(tree))
 
 
 def docstring_nodes(tree, module_doc_used):
@@ -123,23 +195,30 @@ def docstring_nodes(tree, module_doc_used):
         yield node
 
 
-def comments(path, text):
-    if path.suffix == '.rs':
-        return rust_comments(text)
+LANGUAGES = {'.rs': rust_comments, '.py': python_comments, '.sh': shell_comments}
+
+
+def read(path):
     if path.suffix == '.py':
-        return python_comments(text)
-    return []
+        with tokenize.open(path) as source:
+            return source.read()
+    return path.read_text()
+
+
+def comments(path, text):
+    return LANGUAGES[path.suffix](text) if path.suffix in LANGUAGES else []
 
 
 def tracked():
-    out = subprocess.run(['git', 'ls-files', '*.rs', '*.py'], cwd=ROOT, capture_output=True, text=True, check=True).stdout
-    return [ROOT / p for p in out.splitlines()]
+    patterns = [f'*{suffix}' for suffix in LANGUAGES]
+    out = subprocess.run(['git', 'ls-files', '-z', *patterns], cwd=ROOT, capture_output=True, check=True).stdout
+    return [ROOT / os.fsdecode(p) for p in out.split(b'\0') if p]
 
 
 def main(paths):
     failed = 0
     for path in paths or tracked():
-        text = path.read_text()
+        text = read(path)
         for start, _ in comments(path, text):
             line = text.count('\n', 0, start) + 1
             print(f'{path.relative_to(ROOT)}:{line}: comment')

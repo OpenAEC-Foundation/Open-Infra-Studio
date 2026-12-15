@@ -27,6 +27,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mapfile -t labels < <(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}" --jq '.labels[].name')
+          if ! found=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}" --jq '.labels[].name'); then
+            echo "XX  text lock: could not read the labels of this pull request; re-run this job."
+            exit 1
+          fi
+          mapfile -t labels <<< "$found"
           python3 scripts/text_lock.py HEAD^1 "${labels[@]}"
 

@@ -1,21 +1,37 @@
 #!/usr/bin/env python3
+import os
 import re
 import subprocess
 import sys
 
 APPROVAL_LABEL = 'tekst-akkoord'
-AGENT_TEXT = re.compile(r'^(AGENTS\.md|CLAUDE\.md|\.claude/|\.agents/)')
+AGENT_DIRS = {'.claude', '.agents'}
+AGENT_FILE = re.compile(r'(AGENTS|CLAUDE)(\.[^/]+)?\.md')
 USER_TEXT = re.compile(r'^(docs/[^/]+\.md|examples/.+\.md)$')
 SHOWN = 5
 VERB = {'A': 'added', 'D': 'deleted', 'R': 'moved', 'C': 'copied'}
 
 
-def locked_changes(name_status):
+def is_agent_text(path):
+    parts = path.split('/')
+    return any(part in AGENT_DIRS for part in parts[:-1]) or bool(AGENT_FILE.fullmatch(parts[-1]))
+
+
+def records(raw):
+    fields = [os.fsdecode(field) for field in raw.split(b'\0')]
+    i = 0
+    while i < len(fields) and fields[i]:
+        status = fields[i]
+        count = 2 if status[0] in 'RC' else 1
+        yield status, fields[i + 1:i + 1 + count]
+        i += 1 + count
+
+
+def locked_changes(raw):
     changed = []
-    for line in filter(None, name_status.splitlines()):
-        status, *paths = line.split('\t')
+    for status, paths in records(raw):
         for path in paths:
-            if AGENT_TEXT.match(path):
+            if is_agent_text(path):
                 changed.append(f'{path} {VERB.get(status[0], "changed")}')
         added = paths[-1] if status[0] in 'ARC' else None
         if added and added.endswith('.md') and not USER_TEXT.match(added):
@@ -24,8 +40,8 @@ def locked_changes(name_status):
 
 
 def main(base, labels):
-    diff = subprocess.run(['git', 'diff', '--name-status', '-M', base, 'HEAD'],
-                          capture_output=True, text=True, check=True).stdout
+    diff = subprocess.run(['git', 'diff', '-z', '--name-status', '-M', base, 'HEAD'],
+                          capture_output=True, check=True).stdout
     changes = locked_changes(diff)
     if not changes:
         print('OK  text lock: no agent text changed or added')
