@@ -1582,6 +1582,20 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
     })
 }
 
+/// Change entities a tool drew before, as one undo step, also on a layer
+/// an import locked, which is locked again after it ([`Locks::Imported`]).
+/// On a layer the designer locked nothing changes: the change is refused
+/// and names the layer.
+pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.unlock(entities.iter().map(|e| e.common().layer.clone()))?;
+        if !layers.kept_locked.is_empty() {
+            return Err(layers.locked_by_hand());
+        }
+        update_entities(label, entities)
+    })
+}
+
 /// Remove `entities` (handle, layer) that a tool drew before, as one undo
 /// step, also from a layer an import locked, which is locked again after
 /// it ([`Locks::Imported`]). Returns the handles OCS removed; one on a

@@ -969,9 +969,11 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
 }
 
 /// `CIV_ALIGNMENT`: an axis on AM-AS with stationing (AM-KILOMETRERING), tangent
-/// points (AM-TANGENTPUNT), radii and clothoids.
-pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>, start: Option<f64>) -> Result<String, String> {
-    let ctx = Ctx::new(opt)?;
+/// points (AM-TANGENTPUNT), radii and clothoids. `status` is the one asked
+/// for (`STATUS=`); without it an axis of this name is revised in the status
+/// it has, and a new axis is design (N).
+pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>, start: Option<f64>, status: Option<crate::nlcs::Status>) -> Result<String, String> {
+    use crate::lang::tr;
     let extra: Vec<Handle> = match &input {
         AxisInput::Line(Some(h)) => vec![*h],
         _ => Vec::new(),
@@ -998,35 +1000,36 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     if let Some(s) = start {
         al.start = s;
     }
+    // The axis itself, unless the line already is one.
+    let drawn = !layer.contains("-AM-AS");
+    // Run again under its name, the axis is revised: the same entity, so
+    // its handle, identity and everything that refers to it stay; its
+    // stationing, main points and labels are drawn again in place of the
+    // earlier ones (`rerun`). A line that is an axis is that axis.
+    let (revised, status, others): (Option<(Handle, Alignment)>, crate::nlcs::Status, Vec<crate::nlcs::Status>) = if drawn {
+        axis_to_revise(&doc, &al.name, status)?
+    } else {
+        let own = axis_status(&layer).or(status).unwrap_or(crate::nlcs::Status::N);
+        if status.is_some_and(|s| s != own) {
+            return Err(crate::lang::tr_format!(
+                "De as {} heeft status {}: STATUS= kan die niet veranderen. Laat STATUS= weg.",
+                "The alignment {} has status {}: STATUS= cannot change it. Leave STATUS= out.",
+                super::api::handle_text(input_handle.unwrap_or_default()),
+                own.code()
+            ));
+        }
+        (input_axis.clone(), own, Vec::new())
+    };
+    let mut opt = opt.clone();
+    opt.nlcs.status = status;
+    let ctx = Ctx::new(&opt)?;
     let f = ctx.f;
     let len = al.length();
     let axis = ctx.layer("AM", "AS", Element::G)?;
     let axis_t = ctx.layer("AM", "AS", Element::T)?;
     let mut out = Out::default();
-    // The axis itself, unless the line already is one.
-    let drawn = !layer.contains("-AM-AS");
     let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, &[], &mut out)?;
-    // Run again under its name and status, the axis is revised: the same
-    // entity, so its handle, identity and everything that refers to it
-    // stay; its stationing, main points and labels are drawn again in
-    // place of the earlier ones (`rerun`). An axis of another status (an
-    // existing road and its new design) is another axis.
-    let status = axis.name.chars().next().unwrap_or('N');
-    let run = super::rerun::key("as", &format!("{status} {}", al.name));
-    let revised: Option<(Handle, Alignment)> = if drawn { same_axis(&doc, &axis, &al.name)? } else { input_axis.clone() };
-    let mut earlier = super::rerun::drawn(&run);
-    let mut unmatched = 0;
-    if earlier.is_empty() {
-        // Drawn before its runs were kept: what this tool draws beside
-        // that axis, found where it lies.
-        if let Some((h, old)) = &revised {
-            let (found, missing) = drawn_beside(&ctx, *h, old, &axis, &axis_t)?;
-            earlier = found;
-            unmatched = missing;
-        }
-    }
     let revised_h = revised.as_ref().map(|r| r.0);
-    earlier.retain(|h| Some(*h) != revised_h);
     // The axis as it is, also when the index does not list it.
     let old: Option<EntityType> = match revised_h {
         Some(h) => match doc.get_entity(h) {
@@ -1037,7 +1040,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     };
     let update = match (&old, drawn) {
         (Some(old), true) => {
-            let new = out.layers.iter_mut().find(|(spec, _)| spec.name == axis.name).map(|(_, v)| v.remove(0)).ok_or(crate::lang::tr("de as is niet getekend", "the alignment was not drawn"))?;
+            let new = out.layers.iter_mut().find(|(spec, _)| spec.name == axis.name).map(|(_, v)| v.remove(0)).ok_or(tr("de as is niet getekend", "the alignment was not drawn"))?;
             Some(revise_axis(old, new))
         }
         _ => None,
@@ -1048,17 +1051,34 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         _ => false,
     };
     let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
-    let ((handles, axis_h), _) = super::rerun::replace(&al.name, Some(&run), |_| Ok(earlier), || {
-        if let Some(e) = update {
-            // An imported axis lies on a locked layer: opened for this
-            // change, and locked again after it.
-            let layer = e.common().layer.clone();
-            crate::bridge::with_import_layers(&al.name, None, |layers| {
-                layers.unlock([layer])?;
-                crate::bridge::update_entities(&al.name, vec![e])
-            })?;
+    // What this tool draws beside an axis is kept by the axis, its handle,
+    // whatever its name, status or layer: never the axis itself, nor
+    // another axis.
+    let run = |h: Handle| super::rerun::key("as", &super::api::handle_text(h));
+    let unmatched = std::cell::Cell::new(0);
+    let earlier = |mut earlier: Vec<Handle>| {
+        if earlier.is_empty() {
+            // Drawn before its runs were kept: what this tool draws beside
+            // that axis, found where it lies.
+            if let Some((h, old)) = &revised {
+                let (found, missing) = drawn_beside(&ctx, *h, old, &axis, &axis_t)?;
+                earlier = found;
+                unmatched.set(missing);
+            }
         }
+        earlier.retain(|h| Some(*h) != revised_h);
+        Ok(earlier)
+    };
+    let updated = std::cell::Cell::new(false);
+    let replaced = super::rerun::replace(&al.name, revised_h.map(run).as_deref(), earlier, || {
         let handles = out.write_handles(&al.name)?;
+        // The axis itself last: a run that fails before this leaves it as
+        // it was. On a layer an import locked it is opened for this change
+        // and locked again; on one locked otherwise it is refused.
+        if let Some(e) = &update {
+            crate::bridge::update_drawn(&al.name, vec![e.clone()])?;
+            updated.set(true);
+        }
         let axis_h = match (revised_h, drawn) {
             (Some(h), _) => Some(h),
             (None, true) => handles.first().copied(),
@@ -1066,9 +1086,20 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         };
         if let Some(h) = axis_h {
             crate::bridge::index_add("as", &al.name, &[h], false);
+            // A new axis: its key is known now it is drawn.
+            if revised_h.is_none() {
+                super::rerun::keep(&run(h), &handles.iter().copied().filter(|d| *d != h).collect::<Vec<_>>());
+            }
         }
         Ok((handles, axis_h))
-    })?;
+    });
+    // All or nothing: a run that failed after the axis changed puts it back.
+    if let (Err(e), true, Some(old)) = (&replaced, updated.get(), &old) {
+        if let Err(more) = crate::bridge::update_drawn(&al.name, vec![old.clone()]) {
+            return Err(format!("{e}\n{more}"));
+        }
+    }
+    let ((handles, axis_h), _) = replaced?;
     let written = handles.len() + usize::from(revised_h.is_some() && drawn);
     if drawn {
         if let Some(h) = axis_h {
@@ -1077,8 +1108,19 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     }
     let mut after = String::new();
     if let (Some(h), true) = (revised_h, drawn) {
-        after = revised_note(h, &al.name, changed, from_file.as_deref(), unmatched);
+        after = revised_note(h, &al.name, changed, from_file.as_deref(), unmatched.get());
     }
+    if !others.is_empty() {
+        let list = others.iter().map(|s| s.code()).collect::<Vec<_>>().join(", ");
+        super::api::note("andere_status", others.iter().map(|s| s.code()).collect::<Vec<_>>());
+        after.push(' ');
+        after.push_str(&crate::lang::tr_format!(
+            "Er is ook een as '{}' met status {list}; die blijft zoals hij is (STATUS= kiest welke).",
+            "There is also an alignment '{}' with status {list}; it stays as it is (STATUS= chooses which).",
+            al.name
+        ));
+    }
+    super::api::note("status", status.code());
     let curves = drawing.curves;
     super::api::note("naam", al.name.clone());
     super::api::note("lengte_m", len / f);
@@ -1098,22 +1140,45 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     ))
 }
 
-/// The axis of this name on layer `spec` (its status): what `CIV_ALIGNMENT`
-/// under that name revises. More than one: which was meant cannot be known.
-fn same_axis(doc: &CadDocument, spec: &LayerSpec, name: &str) -> Result<Option<(Handle, Alignment)>, String> {
-    let wanted = axis_status(&spec.name);
-    let mut axes: Vec<(Handle, Alignment)> = axes_named(doc, name).into_iter().filter(|(_, layer, _)| wanted.is_some() && axis_status(layer) == wanted).map(|(h, _, a)| (h, a)).collect();
-    match axes.len() {
-        0 | 1 => Ok(axes.pop()),
-        n => {
-            let list = axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ");
-            Err(crate::lang::tr(
-                &format!("Er zijn al {n} assen '{name}' met deze status ({list}): welke herzien moet, is niet te weten. Wis de assen die niet meer gelden, of geef een andere NAAM=."),
-                &format!("There are already {n} alignments '{name}' with this status ({list}): which one to revise cannot be known. Erase those that no longer hold, or give another NAAM=."),
-            )
-            .to_string())
+/// The axis `CIV_ALIGNMENT` under `name` revises, the status it is drawn
+/// in, and the statuses of other axes of that name it leaves as they are.
+/// With `asked` (`STATUS=`) an axis of that status; without, the axis of
+/// that name in the status it has, the design (N) of several; a new axis is
+/// design (N). Two of one status: which was meant cannot be known.
+fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate::nlcs::Status>) -> Result<(Option<(Handle, Alignment)>, crate::nlcs::Status, Vec<crate::nlcs::Status>), String> {
+    use crate::nlcs::Status;
+    let named: Vec<(Handle, Status, Alignment)> = axes_named(doc, name).into_iter().filter_map(|(h, layer, a)| axis_status(&layer).map(|s| (h, s, a))).collect();
+    let mut statuses: Vec<Status> = Vec::new();
+    for (_, s, _) in &named {
+        if !statuses.contains(s) {
+            statuses.push(*s);
         }
     }
+    let status = match asked {
+        Some(s) => s,
+        None if statuses.is_empty() || statuses.contains(&Status::N) => Status::N,
+        None if statuses.len() == 1 => statuses[0],
+        None => {
+            let list = statuses.iter().map(|s| s.code()).collect::<Vec<_>>().join(", ");
+            return Err(crate::lang::tr_format!(
+                "Er zijn assen '{}' met status {list}: geef met STATUS= aan welke herzien moet.",
+                "There are alignments '{}' with status {list}: say with STATUS= which one to revise.",
+                name
+            ));
+        }
+    };
+    let mut axes: Vec<(Handle, Alignment)> = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
+    if axes.len() > 1 {
+        let n = axes.len();
+        let list = axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ");
+        return Err(crate::lang::tr(
+            &format!("Er zijn al {n} assen '{name}' met deze status ({list}): welke herzien moet, is niet te weten. Wis de assen die niet meer gelden, of geef een andere NAAM=."),
+            &format!("There are already {n} alignments '{name}' with this status ({list}): which one to revise cannot be known. Erase those that no longer hold, or give another NAAM=."),
+        )
+        .to_string());
+    }
+    let others = if asked.is_none() { statuses.into_iter().filter(|s| *s != status).collect() } else { Vec::new() };
+    Ok((axes.pop(), status, others))
 }
 
 /// The status of an axis layer (`N-…-AM-AS-G`).

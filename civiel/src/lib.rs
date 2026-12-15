@@ -1625,12 +1625,13 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, "Grondverzet", id, move |p| terrein::volume(&o, design, ground, p));
         }
         "CIV_ALIGNMENT" => {
-            // A road axis is design (N), as the corridor on it, unless
-            // STATUS= says otherwise.
-            let o = grading::design_options(&opt(&["AS", "PI", "R", "NAAM", "BEGIN", "LS", "A"])?, args.str("STATUS").is_some());
+            // Without STATUS= an axis of the name is revised in the status
+            // it has; a new road axis is design (N), as the corridor on it.
+            let o = opt(&["AS", "PI", "R", "NAAM", "BEGIN", "LS", "A"])?;
+            let status = args.str("STATUS").is_some().then_some(o.nlcs.status);
             let input = layout_input(args, unit)?;
             let (name, start) = (args.str("NAAM").map(str::to_string), args.f64("BEGIN")?);
-            job(host, "As maken", id, move |_| as_profiel::create(&o, input, name, start));
+            job(host, "As maken", id, move |_| as_profiel::create(&o, input, name, start, status));
         }
         "CIV_ALIGNMENT_OFFSET" => {
             let o = opt(&["AS"])?;

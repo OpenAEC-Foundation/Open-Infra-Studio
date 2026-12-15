@@ -947,7 +947,8 @@ def corridor_drawn_again(root):
         (old_axis,) = axes_named(send)[("Weg", "B")]
         old_corridor = tagged(send, "corridor=Corridor Weg")
         old_all = {e["handle"] for e in send("query")["entities"]}
-        old_axis_again = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg STATUS=B", "old_axis", part=None)
+        # Without STATUS=: the axis of the name, in the status it has.
+        old_axis_again = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "old_axis", part=None)
         old_corridor_again = command(f"CIV_CORRIDOR AS={old_axis} SJABLOON=weg FREQUENTIE=10", "old_corridor", part=None)
         old_now = {e["handle"] for e in send("query")["entities"]}
         old_axes = axes_named(send)
@@ -1105,12 +1106,14 @@ def alignment_ids(ifc):
 
 
 def axis_drawn_again(root):
-    # CIV_ALIGNMENT run again under the same name and status revises the
-    # axis: one axis, the same handle, oi.id and IFC GlobalId, in one undo
-    # step. What refers to it by handle still does and is out of date: the
-    # profiles in the graph follow it with CIV_PROFILES_UPDATE, the labels
-    # with CIV_LABELS_UPDATE. An axis of another name, or of another status
-    # (an existing road under the same name), is another axis.
+    # CIV_ALIGNMENT run again under the same name revises the axis: one
+    # axis, the same handle, oi.id and IFC GlobalId, in one undo step. What
+    # refers to it by handle still does and is out of date: the profiles in
+    # the graph follow it with CIV_PROFILES_UPDATE, the labels with
+    # CIV_LABELS_UPDATE. An axis of another name, or of another status (an
+    # existing road under the same name), is another axis: without STATUS=
+    # the design one of the two is revised, and the result says so. A
+    # revision that cannot be drawn whole changes nothing.
     def annotations(send):
         return {e["handle"] for e in send("query")["entities"] if re.search(r"-AM-(KILOMETRERING|TANGENTPUNT|AS)-", e["layer"])}
 
@@ -1144,6 +1147,18 @@ def axis_drawn_again(root):
         first_ifc = alignment_ids(export_ifc(command, root / "first.ifc", "first_ifc")[0])
         start = annotations(send)
         placed = command(f"CIV_STATION AS={axis} 30,12", "placed", part=None)["punten"][0]["offset_m"]
+        # Its stationing on a layer locked by hand, then the axis itself:
+        # the revision is refused and leaves the axis where it was.
+        entities = lambda: {e["handle"] for e in send("query")["entities"]}
+        layer_of = lambda h: next(e["layer"] for e in send("query")["entities"] if e["handle"] == h)
+        stationing = next(l for l in {e["layer"] for e in send("query")["entities"]} if l.startswith("N-") and l.endswith("-AM-KILOMETRERING-G"))
+        refusals = []
+        for n, locked in enumerate((stationing, layer_of(axis))):
+            ahead = entities()
+            send("run", cmd=f"-LAYER LO {locked} ")
+            command("CIV_ALIGNMENT PI=5,17;30,14;55,17 R=40 NAAM=Weg", f"refused_axis{n}", success=False, part=None)
+            refusals.append((locked, entities() == ahead, command(f"CIV_STATION AS={axis} 30,12", f"refused_at{n}", part=None)["punten"][0]["offset_m"]))
+            send("run", cmd=f"-LAYER U {locked} ")
         before = {e["handle"] for e in send("query")["entities"]}
         again = command("CIV_ALIGNMENT PI=5,17;30,14;55,17 R=40 NAAM=Weg", "again", part=None)
         now = {e["handle"] for e in send("query")["entities"]}
@@ -1161,6 +1176,14 @@ def axis_drawn_again(root):
         updated = command("CIV_PROFILES_UPDATE", "update", part=None)
         relabelled = command("CIV_LABELS_UPDATE", "relabel", part=None)
         fresh = command("CIV_PROFILES_UPDATE CONTROLE", "check_after", part=None)
+        # An axis moved to B by hand is revised where it is, under its
+        # name, not drawn a second time on N.
+        lane = command("CIV_ALIGNMENT PI=5,35;55,35 NAAM=Laan", "lane", part=None)["as"]
+        b_layer = "B" + layer_of(lane)[1:]
+        send("run", cmd=f"-LAYER M {b_layer} ")
+        send("entities_set", protocol=1, document_id=send("query")["document_id"], request_id="to-b", handles=[lane], layer=b_layer)
+        lane_again = command("CIV_ALIGNMENT PI=5,37;55,37 NAAM=Laan", "lane_again", part=None)
+        lanes = {k: v for k, v in axes_named(send).items() if k[0] == "Laan"}
         # An axis from a file with the same name and status is that axis:
         # revised too, on its locked layer, and from then on it comes from
         # the drawing.
@@ -1194,6 +1217,16 @@ def axis_drawn_again(root):
         shared_corridor = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "shared_corridor", part=None)
         weg_again = tagged(send, "corridor=Corridor Weg")
         locked_at_end = {l["name"] for l in send("layers")["layers"] if l["locked"]}
+        # The existing road's axis given by handle: its own stationing is
+        # drawn again; the design axis of its name and all on it stay.
+        design_side = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("N-")}
+        command(f"CIV_ALIGNMENT AS={existing}", "existing_again", part=None)
+        design_side_after = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("N-")}
+    print("axis_drawn_again (refused, given, moved):", {"refusals": refusals, "lane": lane_again.get("herzien"), "lanes": lanes})
+    assert all(same and abs(at - placed) < 0.01 for _, same, at in refusals), ("a refused revision changes nothing", placed, refusals)
+    assert design_side_after == design_side and axis in design_side, ("the existing axis by handle leaves the design axis of its name", len(design_side), len(design_side_after))
+    assert lane_again.get("herzien") == lane and lanes == {("Laan", "B"): [lane]}, (lane_again, lanes)
+    assert again.get("andere_status") == ["B"] and again.get("status") == "N", again
     assert designs == ["0.000:10.500;50.000:10.500", "0.000:9.600;50.000:9.600"], ("each axis of one name has its own design profile", designs)
     print("axis_drawn_again (imported axis):", {"layer": axis_layer, "file_corridor": file_corridor.get("vervangen"), "shared_corridor": shared_corridor.get("vervangen"), "by_hand": by_hand, "refused": refused_message})
     # An axis read from a file on N is one to build on: its corridor, and
