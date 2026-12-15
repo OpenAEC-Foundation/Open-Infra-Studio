@@ -186,8 +186,14 @@ impl Identities {
         matches!(id.state, State::Stored | State::Legacy).then(|| self.sources.get(&id.object).map(String::as_str)).flatten()
     }
 
-    pub fn objects(&self) -> std::collections::HashSet<Uuid> {
-        self.of.values().filter(|(id, _)| matches!(id.state, State::Stored | State::Legacy)).map(|(id, _)| id.object).collect()
+    pub fn holders(&self) -> HashMap<Uuid, Vec<Handle>> {
+        let mut out: HashMap<Uuid, Vec<Handle>> = HashMap::new();
+        for (h, (id, _)) in &self.of {
+            if matches!(id.state, State::Stored | State::Legacy) {
+                out.entry(id.object).or_default().push(*h);
+            }
+        }
+        out
     }
 
     pub fn get(&self, h: Handle) -> Identity {

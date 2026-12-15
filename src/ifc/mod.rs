@@ -1964,6 +1964,11 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
             "objecten kregen een vaste identiteit: sla de tekening op om die te bewaren",
             "objects got a persistent identity: save the drawing to keep them",
         )));
+    } else if kept {
+        summary.push_str(&format!("; {}", crate::lang::tr(
+            "de tekening kreeg een vaste identiteit, waar de GlobalIds van het project en van objecten zonder eigen identiteit aan ontlenen: sla de tekening op om die te bewaren",
+            "the drawing got a persistent identity, from which the GlobalIds of the project and of objects without an identity of their own follow: save the drawing to keep it",
+        )));
     }
     if stored.refused > 0 {
         summary.push_str(&format!("; {} {} ({}). {}", stored.refused, crate::lang::tr(
