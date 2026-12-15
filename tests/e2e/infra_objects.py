@@ -880,11 +880,11 @@ FOREIGN = """@prefix gwsw: <http://data.gwsw.nl/1.7/totaal/> .
 @prefix g: <https://example.org/gemeente/riool#> .
 g:S1 a gwsw:Vuilwaterstelsel ; rdfs:label "Stelsel 1" .
 """ + "".join(f"""
-g:{k} a gwsw:Inspectieput ; rdfs:label "{k}" ; gwsw:isPartOf g:S1 ;
+g:{k} a gwsw:Inspectieput ; rdfs:label "{k}" ; gwsw:isPartOf g:{net} ;
     gwsw:hasAspect g:{k}o , [ a gwsw:BreedtePut ; gwsw:hasValue 1000 ]{status} .
 g:{k}o a gwsw:Putorientatie ; gwsw:hasAspect [ a gwsw:Punt ; gwsw:hasValue "<gml:Point xmlns:gml='http://www.opengis.net/gml/3.2'><gml:pos>{x} 463010</gml:pos></gml:Point>"^^geo:gmlLiteral ] .
-""" for k, x, status in [("K1", 155005, " , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ]"), ("K2", 155015, ""),
-                         ("K3", 155025, " , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InOntwerp ]"), ("K4", 155035, "")]) + "".join(f"""
+""" for k, x, status, net in [("K1", 155005, " , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ]", "S1"), ("K2", 155015, "", "S1"),
+                              ("K3", 155025, " , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InOntwerp ]", "S1"), ("K4", 155035, "", "S2")]) + "".join(f"""
 g:{n} a gwsw:Vuilwaterriool ; rdfs:label "{a}-{b}" ; gwsw:isPartOf g:S1 ;
     gwsw:hasAspect g:{n}o , [ a gwsw:BreedteLeiding ; gwsw:hasValue 300 ] , [ a gwsw:MateriaalLeiding ; gwsw:hasReference gwsw:Beton ]{status} .
 g:{n}o a gwsw:Leidingorientatie ; gwsw:hasPart g:{n}b , g:{n}e ;
@@ -895,19 +895,19 @@ g:{n}e a gwsw:EindpuntLeiding ; gwsw:hasConnection g:{b}o ; gwsw:hasAspect [ a g
     ("L1", "K1", "K2", 155005, 155015, -0.5, -0.55, " , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ]", ""),
     ("L2", "K2", "K3", 155015, 155025, -0.6, -0.68, "", " ; gwsw:hasAspect [ a gwsw:Inwinning ; gwsw:hasAspect [ a gwsw:WijzeVanInwinning ; gwsw:hasReference gwsw:Plan_Ontwerp ] ]"),
     ("L3", "K3", "K4", 155025, 155035, -0.7, -0.75, "", "")]) + """
-g:S2 a gwsw:Vuilwaterstelsel ; rdfs:label "Stelsel 2" .
+g:S2 a gwsw:Hemelwaterstelsel ; rdfs:label "Stelsel 2" .
 """ + "".join(f"""
 g:{n} a gwsw:Inspectieput ; rdfs:label "{k}" ; gwsw:isPartOf g:S2 ;
     gwsw:hasAspect g:{n}o , [ a gwsw:BreedtePut ; gwsw:hasValue 1000 ] , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ] .
 g:{n}o a gwsw:Putorientatie ; gwsw:hasAspect [ a gwsw:Punt ; gwsw:hasValue "<gml:Point xmlns:gml='http://www.opengis.net/gml/3.2'><gml:pos>{x} 463025</gml:pos></gml:Point>"^^geo:gmlLiteral ] .
 """ for n, k, x in [("M1", "K1", 155005), ("M2", "K2", 155015)]) + """
-g:N1 a gwsw:Vuilwaterriool ; rdfs:label "K1-K2" ; gwsw:isPartOf g:S2 ;
+g:N1 a gwsw:Hemelwaterriool ; rdfs:label "K1-K2" ; gwsw:isPartOf g:S2 ;
     gwsw:hasAspect g:N1o , [ a gwsw:BreedteLeiding ; gwsw:hasValue 300 ] , [ a gwsw:MateriaalLeiding ; gwsw:hasReference gwsw:Beton ] , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ] .
 g:N1o a gwsw:Leidingorientatie ; gwsw:hasPart g:N1b , g:N1e ;
     gwsw:hasAspect [ a gwsw:Lijn ; gwsw:hasValue "<gml:LineString xmlns:gml='http://www.opengis.net/gml/3.2'><gml:posList>155005 463025 155015 463025</gml:posList></gml:LineString>"^^geo:gmlLiteral ] .
 g:N1b a gwsw:BeginpuntLeiding ; gwsw:hasConnection g:M1o ; gwsw:hasAspect [ a gwsw:BobBeginpuntLeiding ; gwsw:hasValue -0.5 ] .
 g:N1e a gwsw:EindpuntLeiding ; gwsw:hasConnection g:M2o ; gwsw:hasAspect [ a gwsw:BobEindpuntLeiding ; gwsw:hasValue -0.55 ] .
-g:N2 a gwsw:Vuilwaterriool ; rdfs:label "K2-K4" ; gwsw:isPartOf g:S2 ;
+g:N2 a gwsw:Hemelwaterriool ; rdfs:label "K2-K4" ; gwsw:isPartOf g:S2 ;
     gwsw:hasAspect g:N2o , [ a gwsw:BreedteLeiding ; gwsw:hasValue 300 ] , [ a gwsw:MateriaalLeiding ; gwsw:hasReference gwsw:Beton ] , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ] .
 g:N2o a gwsw:Leidingorientatie ; gwsw:hasPart g:N2b , g:N2e ;
     gwsw:hasAspect [ a gwsw:Lijn ; gwsw:hasValue "<gml:LineString xmlns:gml='http://www.opengis.net/gml/3.2'><gml:posList>155015 463025 155035 463010</gml:posList></gml:LineString>"^^geo:gmlLiteral ] .
@@ -917,6 +917,7 @@ g:N2e a gwsw:EindpuntLeiding ; gwsw:hasConnection g:K4o ; gwsw:hasAspect [ a gws
 
 
 def networks_and_ends(triples):
+    import rdflib
     owner = {o: s for s, p, o in triples if p == gwsw_term("hasAspect")}
     joined = {s: o for s, p, o in triples if p == gwsw_term("hasConnection")}
     begins = of_type(triples, "BeginpuntLeiding")
@@ -924,7 +925,9 @@ def networks_and_ends(triples):
     for s, p, o in triples:
         if p == gwsw_term("hasPart") and o in joined:
             ends.setdefault(owner[s], {})[o in begins] = owner[joined[o]]
-    return {(s, o) for s, p, o in triples if p == gwsw_term("isPartOf")}, {pipe: (e[True], e[False]) for pipe, e in ends.items()}
+    networks = {o for s, p, o in triples if p == gwsw_term("isPartOf")}
+    kinds = {(s, o) for s, p, o in triples if s in networks and p == rdflib.RDF.type}
+    return {(s, o) for s, p, o in triples if p == gwsw_term("isPartOf")}, {pipe: (e[True], e[False]) for pipe, e in ends.items()}, kinds
 
 
 def foreign_gwsw_keeps_its_iris(root):
@@ -943,10 +946,11 @@ def foreign_gwsw_keeps_its_iris(root):
                 source = next((v[7:] for v in fields(send, e["handle"], "OPENINFRA_ID") if v.startswith("oi.src=")), None)
                 if source and (data.get("rol") in ("put", "leiding") if taken else "-RI-" in e["layer"]):
                     status, _ = out.setdefault(source.rsplit("#", 1)[-1], (set(), data))
-                    status.add(e["layer"][0])
+                    status.add((e["layer"][0], e["layer"].split("-RI-")[1].split("_")[0]))
             return out
         existing = {"K1", "K2", "K4", "L1", "L3", "M1", "M2", "N1", "N2"}
-        expected = {n: {"B" if n in existing else "N"} for n in existing | {"K3", "L2"}}
+        storm = {"K4", "M1", "M2", "N1", "N2"}
+        expected = {n: {("B" if n in existing else "N", "HWA" if n in storm else "DWA")} for n in existing | {"K3", "L2"}}
         assert {n: s for n, (s, _) in by_subject(False).items()} == expected, by_subject(False)
         command("CIV_SEWER_GWSW NAAM=gemeente", "take", part=None)
         taken = by_subject(True)

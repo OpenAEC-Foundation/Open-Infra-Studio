@@ -2638,16 +2638,32 @@ impl Subjects {
 
 pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(XY) -> Result<XY, String>) -> Result<gwsw::Orox, String> {
     let mut o = gwsw::Orox { app: format!("Open Infra {}", env!("CARGO_PKG_VERSION")), datum: chrono::Local::now().format("%Y-%m-%d").to_string(), stelsels: Vec::new(), putten: Vec::new(), leidingen: Vec::new() };
+    let mut kinds: HashMap<&str, Stelsel> = HashMap::new();
+    let pipes = nets.iter().flat_map(|net| net.leidingen.iter().map(|l| (&l.stelsel_iri, l.stelsel)));
+    let manholes = nets.iter().flat_map(|net| net.putten.iter().map(|p| (&p.stelsel_iri, p.stelsel)));
+    for (key, s) in pipes.chain(manholes) {
+        if let Some(key) = key {
+            kinds.entry(key.as_str()).or_insert(s);
+        }
+    }
     let stelsel_of = |net: &Net, s: Stelsel, own: &Option<String>, list: &mut Vec<gwsw::OroxStelsel>| -> usize {
-        let label = format!("{} {}", net.naam, s.code());
-        let iri = own.clone().unwrap_or_else(|| {
-            let given = net.putten.iter().filter(|p| p.stelsel == s).map(|p| &p.stelsel_iri).chain(net.leidingen.iter().filter(|l| l.stelsel == s).map(|l| &l.stelsel_iri)).find_map(Clone::clone);
-            given.unwrap_or_else(|| format!("urn:uuid:{}", crate::identity::derive(subjects.ns, &format!("gwsw:stelsel:{label}"))))
-        });
+        let key = own.clone().or_else(|| net.putten.iter().filter(|p| p.stelsel == s).map(|p| &p.stelsel_iri).chain(net.leidingen.iter().filter(|l| l.stelsel == s).map(|l| &l.stelsel_iri)).find_map(Clone::clone));
+        let kind = key.as_deref().and_then(|k| kinds.get(k)).copied().unwrap_or(s);
+        let (iri, label) = match key {
+            Some(k) if gwsw::absolute(&k) => (k, format!("{} {}", net.naam, kind.code())),
+            Some(k) => {
+                let label = k.split_once("] ").map(|(_, l)| l.to_string()).filter(|l| !l.is_empty()).unwrap_or_else(|| format!("{} {}", net.naam, kind.code()));
+                (format!("urn:uuid:{}", crate::identity::derive(subjects.ns, &format!("gwsw:stelsel:{k}"))), label)
+            }
+            None => {
+                let label = format!("{} {}", net.naam, kind.code());
+                (format!("urn:uuid:{}", crate::identity::derive(subjects.ns, &format!("gwsw:stelsel:{label}"))), label)
+            }
+        };
         match list.iter().position(|x| x.iri == iri) {
             Some(i) => i,
             None => {
-                list.push(gwsw::OroxStelsel { iri, klasse: s.gwsw_stelsel().into(), label });
+                list.push(gwsw::OroxStelsel { iri, klasse: kind.gwsw_stelsel().into(), label });
                 list.len() - 1
             }
         }
@@ -2897,9 +2913,19 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         (ids.get(h).object, ids.source(h).map(str::to_string))
     };
     let designed = |e: &EntityType| data_value(e, "ontwerp").as_deref() == Some("ja");
-    let network = |e: &EntityType| match data_value(e, "stelsel_uri") {
-        Some(iri) => iri,
-        None => format!("{}\n{}", data_value(e, "dataset").unwrap_or_default(), data_value(e, "stelsel").unwrap_or_default()),
+    let network = |e: &EntityType| -> Option<String> {
+        data_value(e, "stelsel_uri").or_else(|| {
+            let (dataset, label) = (data_value(e, "dataset").unwrap_or_default(), data_value(e, "stelsel").unwrap_or_default());
+            (!dataset.is_empty() || !label.is_empty()).then(|| format!("[{dataset}] {label}"))
+        })
+    };
+    let own_system = |e: &EntityType| -> Option<Stelsel> {
+        let (kind, stelseltype) = (data_value(e, "type").unwrap_or_default(), data_value(e, "stelseltype").unwrap_or_default());
+        match gwsw::system(&kind, &stelseltype) {
+            "DWA" | "HWA" | "ITR" => Some(Stelsel::from_gwsw(&kind, &stelseltype)),
+            _ if format!("{kind} {stelseltype}").to_ascii_lowercase().contains("gemengd") => Some(Stelsel::Gwa),
+            _ => None,
+        }
     };
     let put_ents: Vec<&EntityType> = doc.model_space_entities().filter(|e| gwsw_entity(e) && matches!(e, EntityType::Circle(_)) && e.common().layer.contains("RIOOLPUT")).collect();
     struct Raw {
@@ -2910,8 +2936,8 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         handle: Handle,
         design: bool,
         who: Who,
-        network: String,
-        stelsel_iri: Option<String>,
+        network: Option<String>,
+        system: Option<Stelsel>,
     }
     let mut raw_puts: Vec<Raw> = Vec::new();
     for e in &put_ents {
@@ -2933,7 +2959,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             design: designed(e),
             who: who(e),
             network: network(e),
-            stelsel_iri: data_value(e, "stelsel_uri"),
+            system: own_system(e),
         });
     }
     struct Taken {
@@ -2942,20 +2968,21 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         labels: Vec<String>,
         net: Net,
         raw: Vec<Option<usize>>,
-        homes: Vec<String>,
+        homes: Vec<Option<String>>,
+        ends: Vec<(Option<uuid::Uuid>, Option<String>)>,
         puts: Vec<Option<Who>>,
         pipes: Vec<Option<Who>>,
         given: Vec<usize>,
         estimated: Vec<usize>,
     }
-    let locate = |name: Option<&str>, id: Option<uuid::Uuid>, at: XY, network: &str| -> Option<usize> {
+    let locate = |name: Option<&str>, id: Option<uuid::Uuid>, at: XY, network: &Option<String>| -> Option<usize> {
         id.and_then(|id| raw_puts.iter().position(|p| p.who.0 == id))
-            .or_else(|| name.and_then(|n| raw_puts.iter().position(|p| p.naam == n && p.network == network)))
+            .or_else(|| name.and_then(|n| raw_puts.iter().position(|p| p.naam == n && p.network == *network)))
             .or_else(|| raw_puts.iter().enumerate().filter(|(_, p)| dist(p.xy, at) < 1.0).min_by(|(_, p), (_, q)| dist(p.xy, at).total_cmp(&dist(q.xy, at))).map(|(i, _)| i))
     };
     let stelsel_of = |e: &EntityType| Stelsel::from_gwsw(&data_value(e, "type").unwrap_or_default(), &data_value(e, "stelseltype").unwrap_or_default());
     let end_id = |e: &EntityType, key: &str| data_value(e, key).and_then(|v| uuid::Uuid::parse_str(&v).ok());
-    let mut groups: Vec<(Stelsel, String)> = Vec::new();
+    let mut groups: Vec<(Stelsel, Option<String>)> = Vec::new();
     let mut joined: Vec<usize> = Vec::new();
     fn root(joined: &mut [usize], mut i: usize) -> usize {
         while joined[i] != i {
@@ -2964,8 +2991,8 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         }
         i
     }
-    let mut first_at: HashMap<usize, usize> = HashMap::new();
-    let mut pipe_ends: Vec<(usize, [Option<usize>; 2])> = Vec::new();
+    let mut first_at: HashMap<(Option<usize>, Option<uuid::Uuid>), usize> = HashMap::new();
+    let mut pipe_ends: Vec<(usize, [Option<usize>; 2], [Option<uuid::Uuid>; 2])> = Vec::new();
     for e in &pipe_ents {
         let v = vertices(e);
         let key = (stelsel_of(e), network(e));
@@ -2974,19 +3001,24 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             joined.push(joined.len());
             groups.len() - 1
         });
-        let ends = [("beginpunt", "beginpunt_id", v[0].0), ("eindpunt", "eindpunt_id", v[v.len() - 1].0)].map(|(name, id, at)| locate(data_value(e, name).as_deref(), end_id(e, id), ctx.from_drawing(at), &key.1));
-        for r in ends.iter().flatten() {
-            let other = *first_at.entry(*r).or_insert(group);
+        let ids = [end_id(e, "beginpunt_id"), end_id(e, "eindpunt_id")];
+        let ends = [("beginpunt", ids[0], v[0].0), ("eindpunt", ids[1], v[v.len() - 1].0)].map(|(name, id, at)| locate(data_value(e, name).as_deref(), id, ctx.from_drawing(at), &key.1));
+        for node in ends.iter().zip(ids).filter_map(|(r, id)| match (r, id) {
+            (Some(r), _) => Some((Some(*r), None)),
+            (None, Some(id)) => Some((None, Some(id))),
+            _ => None,
+        }) {
+            let other = *first_at.entry(node).or_insert(group);
             let (a, b) = (root(&mut joined, group), root(&mut joined, other));
             joined[a.max(b)] = a.min(b);
         }
-        pipe_ends.push((group, ends));
+        pipe_ends.push((group, ends, ids));
     }
     let mut nets: Vec<Taken> = Vec::new();
     let mut used: HashSet<Handle> = HashSet::new();
     let mut no_bob = 0;
     let mut suffixed = 0;
-    for (e, (group, ends)) in pipe_ents.iter().zip(pipe_ends) {
+    for (e, (group, ends, ids)) in pipe_ents.iter().zip(pipe_ends) {
         let v = vertices(e);
         let (a, b) = (ctx.from_drawing(v[0].0), ctx.from_drawing(v[v.len() - 1].0));
         let stelsel = stelsel_of(e);
@@ -2996,7 +3028,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         let at = match nets.iter().position(|t| t.group == together) {
             Some(i) => i,
             None => {
-                nets.push(Taken { group: together, stelsel, labels: Vec::new(), net: Net::default(), raw: Vec::new(), homes: Vec::new(), puts: Vec::new(), pipes: Vec::new(), given: Vec::new(), estimated: Vec::new() });
+                nets.push(Taken { group: together, stelsel, labels: Vec::new(), net: Net::default(), raw: Vec::new(), homes: Vec::new(), ends: Vec::new(), puts: Vec::new(), pipes: Vec::new(), given: Vec::new(), estimated: Vec::new() });
                 nets.len() - 1
             }
         };
@@ -3004,22 +3036,31 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         if let Some(label) = data_value(e, "stelsel").filter(|l| !l.is_empty() && !taken.labels.contains(l)) {
             taken.labels.push(label);
         }
-        let mut find = |name: Option<String>, raw: Option<usize>, at: XY, t: &mut Taken| -> usize {
+        let mut find = |name: Option<String>, id: Option<uuid::Uuid>, raw: Option<usize>, at: XY, t: &mut Taken| -> usize {
             if let Some(i) = t.raw.iter().position(|r| r.is_some() && *r == raw) {
                 return i;
             }
-            let (naam, xy, mv, maat, put_design, put_who, iri) = match raw.map(|i| &raw_puts[i]) {
+            let rebuilt = |i: usize| match (id, t.ends[i].0) {
+                (Some(a), Some(b)) => a == b,
+                _ => {
+                    t.homes[i] == key
+                        && match (&name, &t.ends[i].1) {
+                            (Some(a), Some(b)) => a == b,
+                            _ => dist(t.net.putten[i].xy, at) < 0.01,
+                        }
+                }
+            };
+            if raw.is_none() {
+                if let Some(i) = (0..t.net.putten.len()).find(|&i| t.raw[i].is_none() && rebuilt(i)) {
+                    return i;
+                }
+            }
+            let (naam, xy, mv, maat, put_design, put_who, home, system) = match raw.map(|i| &raw_puts[i]) {
                 Some(r) => {
                     used.insert(r.handle);
-                    (r.naam.clone(), r.xy, r.maaiveld, r.maat, r.design, Some(r.who.clone()), r.stelsel_iri.clone())
+                    (r.naam.clone(), r.xy, r.maaiveld, r.maat, r.design, Some(r.who.clone()), r.network.clone(), r.system.unwrap_or(stelsel))
                 }
-                None => {
-                    let naam = name.unwrap_or_else(|| format!("K{}", t.net.putten.len() + 1));
-                    if let Some(i) = (0..t.net.putten.len()).position(|i| t.raw[i].is_none() && t.homes[i] == key && t.net.putten[i].naam == naam) {
-                        return i;
-                    }
-                    (naam, at, None, [1000.0, 0.0], design, None, None)
-                }
+                None => (name.clone().unwrap_or_else(|| format!("K{}", t.net.putten.len() + 1)), at, None, [1000.0, 0.0], design, None, key.clone(), stelsel),
             };
             let mut unique = naam.clone();
             let mut k = 2;
@@ -3029,7 +3070,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             }
             let renamed = unique != naam;
             suffixed += usize::from(renamed);
-            let mut p = Put::new(unique, xy, stelsel, maat);
+            let mut p = Put::new(unique, xy, system, maat);
             p.bron_naam = renamed.then_some(naam);
             p.maaiveld = mv;
             p.bestaand = !put_design;
@@ -3037,22 +3078,23 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             if p.maaiveld_vast {
                 p.maaiveld_referentie = HeightReference::nap();
             }
-            p.stelsel_iri = iri;
+            p.stelsel_iri = home.clone();
             t.net.putten.push(p);
             t.raw.push(raw);
-            t.homes.push(key.clone());
+            t.homes.push(home);
+            t.ends.push((id, name));
             t.puts.push(put_who);
             t.net.putten.len() - 1
         };
-        let mut van = find(data_value(e, "beginpunt"), ends[0], a, taken);
-        let mut naar = find(data_value(e, "eindpunt"), ends[1], b, taken);
+        let mut van = find(data_value(e, "beginpunt"), ids[0], ends[0], a, taken);
+        let mut naar = find(data_value(e, "eindpunt"), ids[1], ends[1], b, taken);
         if van == naar {
             continue;
         }
         let dn = num(e, "breedte_leiding").filter(|d| *d >= 50.0).unwrap_or(300.0);
         let mat = data_value(e, "materiaal_leiding").and_then(|m| Materiaal::parse(&m)).unwrap_or(Materiaal::Beton);
         let mut l = Leiding::new(van, naar, dn, mat, stelsel);
-        l.stelsel_iri = data_value(e, "stelsel_uri");
+        l.stelsel_iri = key.clone();
         l.bestaand = !design;
         match (num(e, "bob_beginpunt_leiding"), num(e, "bob_eindpunt_leiding")) {
             (Some(b0), Some(b1)) => {
