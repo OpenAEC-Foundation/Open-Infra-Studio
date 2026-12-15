@@ -29,6 +29,7 @@ pub mod raster;
 pub mod rdnap;
 pub mod rasterbestand;
 pub mod servers;
+pub mod shiftgrid;
 pub mod site;
 pub mod terrain;
 pub mod vector;
