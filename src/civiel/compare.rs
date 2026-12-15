@@ -137,6 +137,7 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
         crate::emit::polylines(&rings, &layer.name, ctx.k, None)
     };
     let mut plain = 0;
+    let mut placed: Vec<[f64; 4]> = Vec::new();
     for r in &report.rows {
         if r.change == Change::Unchanged || r.role == Role::Derived {
             continue;
@@ -176,10 +177,25 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
             Change::Unchanged => {}
         }
         if r.role == Role::Design {
-            let Some(c) = after.or(before).and_then(State::centre) else { continue };
+            let Some((min, max)) = after.or(before).and_then(State::extent) else { continue };
             let first = r.words.iter().find(|w| !w.followed).or(r.words.first()).map(|w| format!(": {}", w.text)).unwrap_or_default();
             let label = format!("{} {}{first}", compare::kind_label(&r.kind), r.name);
-            out.put(&text, [ctx.text([c[0] * f + 1.5 * ctx.k, c[1] * f + 1.5 * ctx.k], &label, 2.0, 0.0, &text, None)]);
+            // Centred above the object, clear of its own name and level
+            // labels, and higher still while it would cover another
+            // comparison label; a leader then points back to the object.
+            let h = 2.0 * ctx.k;
+            let (cx, top) = ((min[0] + max[0]) / 2.0 * f, max[1] * f);
+            let half = 0.31 * h * label.chars().count() as f64;
+            let first_y = top + 2.5 * h;
+            let mut y = first_y;
+            while placed.iter().any(|b: &[f64; 4]| cx - half < b[2] && b[0] < cx + half && y - 0.7 * h < b[3] && b[1] < y + 0.7 * h) {
+                y += 1.5 * h;
+            }
+            placed.push([cx - half, y - 0.7 * h, cx + half, y + 0.7 * h]);
+            if y > first_y {
+                out.put(&text, crate::emit::polylines(&[(vec![[cx, y - 0.7 * h], [cx, top + 0.5 * h]], false)], &text.name, 1.0, None));
+            }
+            out.put(&text, [ctx.text([cx, y], &label, 2.0, 0.0, &text, None)]);
         }
     }
     let key = overlay_key();

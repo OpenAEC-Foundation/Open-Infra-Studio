@@ -153,8 +153,7 @@ impl ComparePage {
                                     clicked = Some(row);
                                 }
                                 for w in &row.words {
-                                    let text = RichText::new(&w.text).small();
-                                    ui.label(if w.followed { text.weak().italics() } else { text });
+                                    word(ui, &w.text, w.followed);
                                 }
                             });
                         }
@@ -188,6 +187,23 @@ impl ComparePage {
             job_status(ui, &self.clearing);
         });
     }
+}
+
+/// One difference: what followed in italics. The arrow comes from the
+/// monospace font: the proportional one has none.
+fn word(ui: &mut egui::Ui, text: &str, followed: bool) {
+    use egui::text::{LayoutJob, TextFormat};
+    let size = ui.style().text_styles.get(&egui::TextStyle::Small).map(|f| f.size).unwrap_or(10.0) + 1.0;
+    let color = if followed { Color32::from_gray(150) } else { ui.visuals().strong_text_color() };
+    let format = |font: egui::FontId| TextFormat { font_id: font, color, italics: followed, ..Default::default() };
+    let mut job = LayoutJob::default();
+    for (i, part) in text.split('→').enumerate() {
+        if i > 0 {
+            job.append("→", 0.0, format(egui::FontId::monospace(size)));
+        }
+        job.append(part, 0.0, format(egui::FontId::proportional(size)));
+    }
+    ui.label(job);
 }
 
 /// Select a row's object in the drawing and zoom to its place in both

@@ -969,6 +969,8 @@ fn differ(before: &State, after: &State) -> (Change, Vec<Word>, Option<Move>) {
             return (Change::Unchanged, Vec::new(), None);
         }
     }
+    // The designer's own changes first, then what followed.
+    words.sort_by_key(|w| w.followed);
     let change = if after.role == Role::Derived || words.iter().all(|w| w.followed) { Change::Followed } else { Change::Changed };
     (change, words, moved)
 }
