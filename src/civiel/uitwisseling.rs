@@ -51,6 +51,8 @@ pub struct Surface {
     pub triangles: Vec<[usize; 3]>,
     /// The corridor whose design surface this is.
     pub corridor: Option<String>,
+    /// The dates its delivery stated when it came in.
+    pub dates: super::levering::Dates,
 }
 
 impl Surface {
@@ -171,6 +173,8 @@ pub struct Model {
     pub height_references: super::heights::HeightReferences,
     /// Survey geometry and alignments can travel without an unsafe ground profile.
     pub ground_warning: Option<String>,
+    /// Superseded surveys left out because they were not selected.
+    pub left_out: Vec<String>,
     pub points: Vec<SurveyPoint>,
     pub surfaces: Vec<Surface>,
     pub axes: Vec<Axis>,
@@ -262,7 +266,7 @@ pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, 
     }));
     let mut model = gather_from(ctx, &doc, &scope, &index, &mut ground, progress)?;
     drop(ground);
-    model.ground_warning = ground_warning;
+    model.ground_warning = [ground_warning, model.ground_warning.take()].into_iter().flatten().reduce(|a, b| format!("{a}. {b}"));
     model.name = ctx.site.as_ref().map(|s| s.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(crate::bridge::drawing_name);
     Ok(model)
 }
@@ -331,7 +335,9 @@ pub fn gather_from(
             continue;
         }
         let status = layer.chars().next().unwrap_or('B').to_ascii_uppercase();
-        let key = terrains.key(e);
+        // Faces without object data of their own: as the terrain reader
+        // groups them, per layer and, once superseded, per identity.
+        let key = if super::levering::placed_only(e) { terrains.delivery(e) } else { terrains.key(e) };
         match groups.iter_mut().find(|g| g.0 == status && g.1 == key) {
             Some(g) => g.2.push(e.common().handle),
             None => groups.push((status, key, vec![e.common().handle], e)),
@@ -358,6 +364,10 @@ pub fn gather_from(
             points: tin.points.iter().map(|p| to_project(*p)).collect(),
             triangles: tin.triangles.clone(),
             corridor,
+            dates: super::levering::Dates {
+                survey: data_value(first, super::levering::DATE),
+                delivered: data_value(first, super::levering::DELIVERED),
+            },
         });
         surface_handles.push(handles.clone());
     }
@@ -389,6 +399,9 @@ pub fn gather_from(
             if let Some(g) = ground.get() {
                 progress(format!("{} {name}…", tr("Maaiveld langs", "Ground along")));
                 let step = ctx.opt.step.max(0.5) * f;
+                if let Maaiveld::Tin(t) = g {
+                    t.reset();
+                }
                 let mut pts = Vec::new();
                 for s in al.stations(step, true) {
                     if let Some(z) = g.height(al.at(s).0, f) {
@@ -396,10 +409,17 @@ pub fn gather_from(
                     }
                 }
                 let label = match g {
-                    Maaiveld::Tin(_) => model.surfaces.iter().find(|s| s.status == 'B').map(|s| s.name.clone()).unwrap_or_else(|| tr("Maaiveld", "Ground").into()),
+                    Maaiveld::Tin(t) => t.names(),
                     Maaiveld::Bron(b) => b.label(),
                     Maaiveld::Puntenwolk(p) => p.label(),
                 };
+                // Surveys on different height references along the axis: no
+                // ground line rather than one mixed from two zeroes.
+                if let Some(why) = match g { Maaiveld::Tin(t) => t.check().err(), _ => None } {
+                    pts.clear();
+                    let warning = format!("{} {name}: {why}", tr("Maaiveldprofiel weggelaten bij", "Ground profile omitted for"));
+                    model.ground_warning = Some(match model.ground_warning.take() { Some(w) => format!("{w}. {warning}"), None => warning });
+                }
                 if pts.len() >= 2 {
                     model.height_references.add(g.reference());
                     profile = Some((label, pts));
@@ -470,8 +490,21 @@ pub fn gather_from(
         model.corridors.push(c);
     }
     // A corridor brings its design surface, even when only its lines were selected.
+    // A superseded survey only when it is selected: an export carries the
+    // current ground.
+    let selected = |hs: &[Handle]| !scope.all && hs.iter().any(|h| scope.selection.contains(h));
     let wanted: Vec<bool> = (0..model.surfaces.len())
-        .map(|i| scope.wants(&surface_handles[i]) || model.corridors.iter().any(|c| c.surface == Some(i)))
+        .map(|i| {
+            let old = surface_handles[i].first().and_then(|h| doc.get_entity(*h)).is_some_and(|e| super::levering::superseded_by(e).is_some());
+            if old && !selected(&surface_handles[i]) {
+                // Said only when this export would otherwise have taken it.
+                if scope.wants(&surface_handles[i]) {
+                    model.left_out.push(model.surfaces[i].name.clone());
+                }
+                return false;
+            }
+            scope.wants(&surface_handles[i]) || model.corridors.iter().any(|c| c.surface == Some(i))
+        })
         .collect();
     let mut keep = Vec::new();
     let mut new_index = vec![None; model.surfaces.len()];
@@ -511,6 +544,7 @@ pub(crate) fn sample_model() -> Model {
         crs: Some(Crs { code: "EPSG:28992".into(), epsg: Some(28992), name: "Amersfoort / RD New".into(), base: o }),
         height_references: super::heights::HeightReference::nap().into(),
         ground_warning: None,
+        left_out: Vec::new(),
         points: vec![
             SurveyPoint { name: "101".into(), e: o[0] + 1.25, n: o[1] - 3.5, z: Some(1.2345), code: "PUT".into() },
             SurveyPoint { name: "101".into(), e: o[0] + 2.0, n: o[1] + 4.0, z: None, code: String::new() },
@@ -522,6 +556,7 @@ pub(crate) fn sample_model() -> Model {
             points: vec![at(-100.0, -50.0, 0.5), at(100.0, -50.0, 1.0), at(100.0, 50.0, 1.5), at(-100.0, 50.0, 0.75)],
             triangles: vec![[0, 1, 2], [0, 2, 3]],
             corridor: None,
+            dates: Default::default(),
         }],
         axes: vec![Axis {
             name: "As 1".into(),
@@ -590,8 +625,9 @@ mod tests {
         let line = Polyline3D::from_points(vec![Vector3::new(10_000.0, 50_000.0, 1600.0), Vector3::new(90_000.0, 50_000.0, 1600.0)]);
         let axis3 = put(&mut doc, EntityType::Polyline3D(line), "N-GR-AM-AS-G", &[("corridor", "Corridor As 1"), ("as", "As 1"), ("sjabloon", "weg")]);
         let index = vec![("tin".to_string(), "B".to_string(), vec![tin]), ("corridor".to_string(), "Corridor As 1".to_string(), vec![edge, axis3])];
-        let tin_b = Tin::from_document(&doc).unwrap().unwrap();
-        let mut ground = Ground::new(Box::new(move || Some(Maaiveld::Tin(Tin::from_faces(&tin_b.triangles.iter().map(|t| t.map(|i| tin_b.points[i])).collect::<Vec<_>>()).unwrap()))));
+        let existing = super::super::levering::Ground::read(&doc, &['B']).unwrap();
+        let mut existing = Some(existing);
+        let mut ground = Ground::new(Box::new(move || existing.take().map(Maaiveld::Tin)));
         let m = gather_from(&ctx, &doc, &Scope::everything(), &index, &mut ground, &|_| {}).unwrap();
         assert_eq!(m.surfaces.len(), 1);
         let s = &m.surfaces[0];

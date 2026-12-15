@@ -371,6 +371,29 @@ pub fn entity_fingerprint(e: &EntityType) -> String {
     fingerprint(&v, &texts)
 }
 
+/// The surface labels are taken from: the design (N), or the current
+/// existing ground (B) as one surface. Labels at given spots take the
+/// deliveries that give the height there (only their height references
+/// must agree), labels on a grid the whole ground.
+fn surface_of(doc: &CadDocument, status: char, spots: &[XY]) -> Result<Option<super::terrein::Tin>, String> {
+    if status == 'N' {
+        return super::terrein::Tin::design(doc);
+    }
+    let scope = if spots.is_empty() {
+        super::levering::Scope::All
+    } else {
+        let b = spots.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+        super::levering::Scope::Area(b)
+    };
+    let Some(mut c) = super::levering::surface(doc, status, scope)? else { return Ok(None) };
+    if spots.is_empty() {
+        c.check_all()?;
+    } else {
+        c.check_at(spots)?;
+    }
+    Ok(Some(c.tin))
+}
+
 pub(crate) fn tin_fingerprint(t: &super::terrein::Tin) -> String {
     let mut v = Vec::with_capacity(t.points.len() * 3 + 1);
     v.push(t.triangles.len() as f64);
@@ -870,8 +893,13 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         }
     }
     let status = if req.surface == 'N' { 'N' } else { 'B' };
-    let tin = if kinds.iter().any(|k| matches!(k, Kind::Hoogtes | Kind::Afschot)) {
-        Some(super::terrein::Tin::of_status(&doc, status)?.ok_or_else(|| t2(format!("geen terrein (TIN) met status {status} in de tekening: maak er eerst een (CIV_TIN)"), format!("no terrain (TIN) with status {status} in the drawing: make one first (CIV_TIN)")))?)
+    // Spot heights at given points take the ground there, a grid the
+    // whole ground: the scope `CIV_LABELS_UPDATE` reads them by again.
+    let tin_for = |spots: &[XY]| -> Result<super::terrein::Tin, String> {
+        surface_of(&doc, status, spots)?.ok_or_else(|| t2(format!("geen terrein (TIN) met status {status} in de tekening: maak er eerst een (CIV_TIN)"), format!("no terrain (TIN) with status {status} in the drawing: make one first (CIV_TIN)")))
+    };
+    let tin = if kinds.iter().any(|k| matches!(k, Kind::Afschot) || (matches!(k, Kind::Hoogtes) && req.points.is_empty())) {
+        Some(tin_for(&[])?)
     } else {
         None
     };
@@ -896,13 +924,20 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
                 }
             }
             Kind::Hoogtes | Kind::Afschot => {
-                let tin = tin.as_ref().expect("tin");
                 let (params, variant) = if *kind == Kind::Hoogtes && !req.points.is_empty() {
                     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
                     (TinParams { spots: req.points.clone(), raster: None }, format!("p{stamp:x}"))
                 } else {
                     let r = req.grid.unwrap_or(if *kind == Kind::Hoogtes { style.hoogtes.raster_m } else { style.afschot.raster_m }).max(0.1);
                     (TinParams { spots: Vec::new(), raster: Some(r) }, "raster".to_string())
+                };
+                let at_spots;
+                let tin = match &tin {
+                    Some(t) if params.spots.is_empty() => t,
+                    _ => {
+                        at_spots = tin_for(&params.spots)?;
+                        &at_spots
+                    }
                 };
                 groups.push(tin_groups(&painter, *kind, status, tin, &params, &variant)?);
             }
@@ -967,7 +1002,21 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         let live: Vec<Handle> = labels.iter().map(|e| e.common().handle).collect();
         let stored = labels.iter().find_map(|e| data_value(e, "vingerafdruk")).unwrap_or_default();
         if let Some(status) = bron.strip_prefix("tin:").and_then(|s| s.chars().next()) {
-            let tin = tin_cache.entry(status).or_insert_with(|| super::terrein::Tin::of_status(&doc, status));
+            let raster = labels.iter().find_map(|e| data_value(e, "raster")).and_then(|v| v.parse::<f64>().ok());
+            let mut spots: Vec<XY> = labels
+                .iter()
+                .filter_map(|e| data_value(e, "plek"))
+                .filter_map(|v| {
+                    let (x, y) = v.split_once(',')?;
+                    Some([x.parse().ok()?, y.parse().ok()?])
+                })
+                .collect();
+            spots.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+            spots.dedup();
+            // The scope they were made with: their spots, or the whole ground.
+            let scope: Vec<XY> = if raster.is_some() { Vec::new() } else { spots.clone() };
+            let cache_key = (status, scope.iter().map(|p| format!("{:?}", p)).collect::<Vec<_>>().join(";"));
+            let tin = tin_cache.entry(cache_key).or_insert_with(|| surface_of(&doc, status, &scope));
             let tin = tin.as_ref().map_err(Clone::clone)?;
             let Some(tin) = tin.as_ref() else {
                 removed.extend(live);
@@ -980,17 +1029,6 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
                 changes.push((key, live));
                 continue;
             }
-            let raster = labels.iter().find_map(|e| data_value(e, "raster")).and_then(|v| v.parse::<f64>().ok());
-            let mut spots: Vec<XY> = labels
-                .iter()
-                .filter_map(|e| data_value(e, "plek"))
-                .filter_map(|v| {
-                    let (x, y) = v.split_once(',')?;
-                    Some([x.parse().ok()?, y.parse().ok()?])
-                })
-                .collect();
-            spots.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-            spots.dedup();
             removed.extend(live);
             redraw.push(tin_groups(&painter, kind, status, tin, &TinParams { spots, raster }, &variant)?);
             continue;

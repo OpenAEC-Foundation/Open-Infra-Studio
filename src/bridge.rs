@@ -777,14 +777,26 @@ fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::
     for l in layers {
         let _ = doc.layers.add(Layer::new(l.as_str()));
     }
-    for mut e in entities {
-        e.common_mut().owner_handle = Handle::NULL;
-        if !doc.layers.iter().any(|l| l.name == e.common().layer) {
-            let _ = doc.layers.add(Layer::new(e.common().layer.as_str()));
-        }
-        let _ = doc.add_entity(e);
+    for e in entities {
+        adopt(&mut doc, e);
     }
     doc
+}
+
+/// An entity of the host into a document of the plugin's own: in its model
+/// space, on a layer of that name, and still with the owner it has in the
+/// host. A change sent back must keep that owner, or the host refuses it;
+/// a drawing AutoCAD saved has another model space than a new one.
+pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: EntityType) {
+    let owner = std::mem::replace(&mut e.common_mut().owner_handle, Handle::NULL);
+    if !doc.layers.iter().any(|l| l.name == e.common().layer) {
+        let _ = doc.layers.add(ocs_plugin_api::host::codec::tables::Layer::new(e.common().layer.as_str()));
+    }
+    if let Ok(handle) = doc.add_entity(e) {
+        if let Some(e) = doc.get_entity_mut(handle).filter(|_| !owner.is_null()) {
+            e.common_mut().owner_handle = owner;
+        }
+    }
 }
 
 /// The whole drawing, if the host can share it (any size up to its view
@@ -890,12 +902,18 @@ pub fn query(query: serde_json::Value) -> Result<Vec<EntityType>, String> {
 }
 
 /// Read a page at a time when only a few fields of each entity are needed.
-pub(crate) fn visit_query(mut query: serde_json::Value, mut visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
+pub(crate) fn visit_query(query: serde_json::Value, visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
+    visit_query_pages(query, 500, visit)
+}
+
+/// [`visit_query`] `page` entities at a time: a few for large entities
+/// such as terrain meshes.
+pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
     let mut offset = 0u64;
     loop {
         // Pages well under the 1 GiB limit of one host message.
         query["offset"] = offset.into();
-        query["limit"] = 500.into();
+        query["limit"] = page.max(1).into();
         let page = query_page(&query)?;
         for e in page.entities {
             visit(e)?;
@@ -1374,6 +1392,30 @@ pub(crate) fn with_writes_held<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// The write lock, held until this is dropped: [`with_writes_held`] for the
+/// rest of a scope.
+pub(crate) struct WritesHeld(Option<std::sync::MutexGuard<'static, ()>>);
+
+impl Drop for WritesHeld {
+    fn drop(&mut self) {
+        if self.0.take().is_some() {
+            WRITES_HELD.set(false);
+        }
+    }
+}
+
+/// Hold the write lock from here until the value is dropped, so what is
+/// decided from the drawing before a write still holds when it is written:
+/// two imports at once each see the other.
+pub(crate) fn hold_writes() -> WritesHeld {
+    if WRITES_HELD.get() {
+        return WritesHeld(None);
+    }
+    let held = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    WRITES_HELD.set(true);
+    WritesHeld(Some(held))
+}
+
 /// A generous guess of an entity's size on the wire.
 fn estimated_size(e: &EntityType) -> usize {
     match e {
@@ -1490,6 +1532,17 @@ impl ImportLayers {
             self.writable.insert(key);
         }
         Ok(())
+    }
+
+    /// Whether [`unlock`](Self::unlock) found `layer` locked: it is
+    /// locked again when the write ends.
+    pub(crate) fn was_locked(&self, layer: &str) -> bool {
+        self.relock.contains_key(&normalize_name(layer))
+    }
+
+    /// Lock `layer` again when the write ends, whatever it was before.
+    pub(crate) fn relock(&mut self, layer: &str) {
+        self.relock.insert(normalize_name(layer), layer.to_owned());
     }
 
     pub(crate) fn mark_written(&mut self, layer: &str) {

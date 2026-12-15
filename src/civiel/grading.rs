@@ -1131,14 +1131,14 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
             progress(tr("Hoogtes van het oppervlak…", "Heights from the surface…").into());
             let doc = super::document(&["tin"], &[])?;
             if *c == 'N' {
-                let tin = Tin::of_status(&doc, 'N')?.ok_or(tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE) in de tekening", "no design surface (N-…-OG-TRIANGULATIE) in the drawing"))?;
+                let tin = Tin::design(&doc)?.ok_or(tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE) in de tekening", "no design surface (N-…-OG-TRIANGULATIE) in the drawing"))?;
                 let pts = drape(&line.pts, line.closed, req.step * f, 0.005 * f, &mut |p| tin.height(p))?;
                 (pts, tr("ontwerpoppervlak (N)", "design surface (N)").into())
             } else {
                 let mut ground = Maaiveld::find(&ctx, &doc)?;
                 let label = ground.label();
                 let pts = drape(&line.pts, line.closed, req.step * f, 0.005 * f, &mut |p| ground.height(p, f).map(|z| z * f)).map_err(|e| ground.error().unwrap_or(e))?;
-                ground.note_source();
+                ground.confirm()?;
                 (pts, label)
             }
         }
@@ -1517,17 +1517,16 @@ fn draw_grading(ctx: &Ctx, g: &Grading, edge: Option<(&[P3], bool)>, data: &ocs_
 fn grading_volume(ctx: &Ctx, ground: &mut Maaiveld, tris: &[Tri]) -> Option<(f64, f64, bool)> {
     let tin = tin_of(tris)?;
     let f = ctx.f;
-    match ground {
-        Maaiveld::Tin(t) => {
-            let v = terrein::volume_between(t, &tin, f);
-            Some((v.cut, v.fill, true))
-        }
-        // AHN or a point-cloud strip: sampled on a 0.5 m grid.
-        Maaiveld::Bron(_) | Maaiveld::Puntenwolk(_) => {
-            let w = terrein::earthwork(tin.extent(), 0.5 * f, f, |p| ground.height(p, f).map(|z| z * f), |p| tin.height(p));
-            Some((w.cut, w.fill, false))
+    if let Maaiveld::Tin(g) = ground {
+        if let Some(t) = g.surface_under(&tin) {
+            let v = terrein::volume_between(&t, &tin, f);
+            return Some((v.cut, v.fill, true));
         }
     }
+    // AHN, a point-cloud strip or overlapping surveys of equal height:
+    // sampled on a 0.5 m grid.
+    let w = terrein::earthwork(tin.extent(), 0.5 * f, f, |p| ground.height(p, f).map(|z| z * f), |p| tin.height(p));
+    Some((w.cut, w.fill, false))
 }
 
 fn bearing_name(b: f64) -> String {
@@ -1668,11 +1667,11 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         let t = ctx.text(mid, &format!("{} %", pct(gr)), 1.8, crate::emit::readable(u[1].atan2(u[0])), &spec_t, None);
         out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Center, TextVerticalAlignment::Bottom)]);
     }
+    let vol = grading_volume(&ctx, &mut ground, &g.tris);
+    ground.confirm()?;
     let handles = out.write_handles(&name)?;
     bridge::index_add("grading", &name, &handles, true);
-    let vol = grading_volume(&ctx, &mut ground, &g.tris);
     let (tris, gradings) = add_to_design(&ctx, &name, &g.tris, req.join, progress)?;
-    ground.note_source();
     let core_area: f64 = g.tris.iter().filter(|t| t.1 == Part::Core).map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     let slope_area: f64 = g.tris.iter().filter(|t| t.1 != Part::Core).map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     api::note("plateau", name.clone());
@@ -1782,11 +1781,11 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
     ]);
     let mut out = Out::default();
     let length = draw_grading(&ctx, &g, from_feature.is_none().then_some((&edge[..], line.closed)), &data, &mut out)?;
+    let vol = grading_volume(&ctx, &mut ground, &g.tris);
+    ground.confirm()?;
     let handles = out.write_handles(&name)?;
     bridge::index_add("grading", &name, &handles, true);
-    let vol = grading_volume(&ctx, &mut ground, &g.tris);
     let (tris, gradings) = add_to_design(&ctx, &name, &g.tris, req.join, progress)?;
-    ground.note_source();
     let slope_area: f64 = g.tris.iter().map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     let missing = g.rays.iter().filter(|r| matches!(r.end, End::Reach | End::NoGround)).count();
     api::note("talud", name.clone());
@@ -1866,11 +1865,11 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
             (terrein::Against::Surface(design), Some(tf!("bouwrijp ontwerp ({})", "site grading design ({})", names.join(", "))))
         }
     };
-    let terrein::Comparison { ground, design, selected, order } = terrein::volume_surfaces(&doc, against, req.ground)?;
+    let terrein::Comparison { ground, design, selected, order, said } = terrein::volume_surfaces(&doc, against, req.ground)?;
     let (design, what) = match (design, bouwrijp) {
         (Some(t), Some(what)) => (t, what),
         (Some(t), None) => (t, match &order {
-            Some(h) => terrein::pair_label(h),
+            Some(pair) => terrein::pair_label(pair),
             None if selected => tr("ontwerp (selectie)", "design (selection)").to_string(),
             None => tr("ontwerpoppervlak (N)", "design surface (N)").to_string(),
         }),
@@ -1879,6 +1878,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
             (level, tf!("peil {}", "level {}", level_text(opt.level)))
         }
     };
+    let what = what + &said;
     progress(tf!("TIN tegen TIN: {} × {} driehoeken…", "TIN against TIN: {} × {} triangles…", design.triangles.len(), ground.triangles.len()));
     let v = terrein::volume_between(&ground, &design, f);
     if v.area <= 0.0 {

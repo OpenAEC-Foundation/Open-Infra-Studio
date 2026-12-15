@@ -150,6 +150,9 @@ pub struct Sight<'a> {
     /// The driver's line: offset (m) to the right of the driving direction.
     pub lane: f64,
     pub tin: Option<&'a Tin>,
+    /// The triangles of `tin` whose height a sight line was held against:
+    /// the ground the result read.
+    pub read: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     /// Half the road platform (m): the terrain does not count there.
     pub clear: f64,
     pub obstacles: &'a EdgeGrid,
@@ -235,7 +238,9 @@ pub fn available(sg: &Sight, s: f64, forward: bool) -> Available {
                         continue;
                     }
                     let line = z_eye + (z_obj - z_eye) * w;
-                    if tin.height(p).is_some_and(|z| z / sg.f > line + 1e-6) {
+                    let Some((t, z)) = tin.at(p) else { continue };
+                    sg.read.borrow_mut().insert(t);
+                    if z / sg.f > line + 1e-6 {
                         terrain = Some(d - step);
                         break;
                     }
@@ -424,7 +429,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             }
             ground_heights = raw.iter().enumerate().map(|(i, z)| z.unwrap_or_else(|| known.iter().min_by_key(|(j, _)| j.abs_diff(i)).unwrap().1)).collect();
             surface_label = ground.label();
-            ground.note_source();
+            ground.confirm()?;
             let zs = ground_heights.clone();
             Box::new(move |s| {
                 let x = s.clamp(0.0, (zs.len() - 1) as f64);
@@ -436,13 +441,18 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             })
         }
     };
-    let tin = Tin::of_status(&doc, 'B')?;
     let edges = obstacle_edges(&doc, &req.layers);
     let n_edges = edges.len();
     let grid = EdgeGrid::new(edges, 10.0 * f);
     let max = req.max.unwrap_or((need * 1.5).max(100.0)).clamp(10.0, 1500.0);
+    // The ground that can block a sight line: the surveys within reach.
+    let b = al.bbox();
+    let reach = max * f;
+    // Checked on the triangles the sight lines read, once they have run.
+    let mut ground = super::levering::surface(&doc, 'B', super::levering::Scope::Area([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]))?;
+    let tin = ground.as_ref().map(|c| &c.tin);
     let step = (max / 250.0).clamp(0.5, 2.0);
-    let sg = Sight { al: &al, f, road: &*road, eye, object, lane: req.lane, tin: tin.as_ref(), clear: req.clear, obstacles: &grid, max, step };
+    let sg = Sight { al: &al, f, road: &*road, eye, object, lane: req.lane, tin, read: Default::default(), clear: req.clear, obstacles: &grid, max, step };
     let every = req.every.max(1.0);
     let mut stations: Vec<f64> = Vec::new();
     let mut s = 0.0;
@@ -464,6 +474,10 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     for (wi, fw) in ways.iter().enumerate() {
         progress(format!("{} {}/{} …", crate::lang::tr("Zichtafstanden", "Sight distances"), wi + 1, ways.len()));
         rows.push(stations.iter().map(|s| available(&sg, *s, *fw)).collect());
+    }
+    let read: Vec<usize> = sg.read.take().into_iter().collect();
+    if let Some(c) = ground.as_mut() {
+        c.check_on(&read)?;
     }
     // Drawing: one graph per direction, below the project.
     let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
@@ -601,7 +615,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     super::api::note("objecthoogte_m", object);
     super::api::note("objecthoogte_bron", object_src);
     super::api::note("weg", surface_label.clone());
-    super::api::note("terrein", tin.is_some());
+    super::api::note("terrein", ground.is_some());
     super::api::note("obstakelranden", n_edges);
     super::api::note(
         "stations",
@@ -646,7 +660,7 @@ mod tests {
         let pvis = as_profiel::fit_curves(&[(0.0, 0.0), (150.0, 3.0), (300.0, 0.0)], 100.0);
         let road = move |s: f64| as_profiel::design_z(&pvis, s);
         let grid = EdgeGrid::new(Vec::new(), 10.0);
-        let sg = Sight { al: &al, f: 1.0, road: &road, eye: 1.1, object: 0.5, lane: 0.0, tin: None, clear: 5.0, obstacles: &grid, max: 250.0, step: 0.5 };
+        let sg = Sight { al: &al, f: 1.0, road: &road, eye: 1.1, object: 0.5, lane: 0.0, tin: None, read: Default::default(), clear: 5.0, obstacles: &grid, max: 250.0, step: 0.5 };
         let r = available(&sg, 50.0, true);
         // Over a crest of R = 100 / 0,04 = 2500 m: S = √(2R)(√h1 + √h2) ≈ 133 m when
         // the line of sight lies within the curve.
@@ -668,7 +682,7 @@ mod tests {
         let pvis = as_profiel::fit_curves(&[(0.0, 0.0), (1000.0, 40.0), (2000.0, 0.0)], 0.08 * r);
         let road = move |s: f64| as_profiel::design_z(&pvis, s);
         let grid = EdgeGrid::new(Vec::new(), 10.0);
-        let sg = Sight { al: &al, f: 1.0, road: &road, eye: 1.1, object: 0.5, lane: 0.0, tin: None, clear: 5.0, obstacles: &grid, max: 600.0, step: 0.5 };
+        let sg = Sight { al: &al, f: 1.0, road: &road, eye: 1.1, object: 0.5, lane: 0.0, tin: None, read: Default::default(), clear: 5.0, obstacles: &grid, max: 600.0, step: 0.5 };
         let got = available(&sg, 860.0, true).profile;
         let want = (2.0f64 * r).sqrt() * (1.1f64.sqrt() + 0.5f64.sqrt());
         assert!((got - want).abs() < 2.0, "{got} vs {want}");
@@ -680,7 +694,7 @@ mod tests {
         let al = Alignment::from_pis(&[[0.0, 0.0], [200.0, 0.0], [200.0, 200.0]], &[100.0]).unwrap();
         let block = vec![([130.0, 20.0], [170.0, 20.0]), ([170.0, 20.0], [170.0, 60.0]), ([170.0, 60.0], [130.0, 60.0]), ([130.0, 60.0], [130.0, 20.0])];
         let grid = EdgeGrid::new(block, 10.0);
-        let sg = Sight { al: &al, f: 1.0, road: &flat, eye: 1.1, object: 0.5, lane: 0.0, tin: None, clear: 5.0, obstacles: &grid, max: 200.0, step: 0.5 };
+        let sg = Sight { al: &al, f: 1.0, road: &flat, eye: 1.1, object: 0.5, lane: 0.0, tin: None, read: Default::default(), clear: 5.0, obstacles: &grid, max: 200.0, step: 0.5 };
         let r = available(&sg, 60.0, true);
         let p = r.plan.unwrap();
         assert!(p > 100.0 && p < 140.0, "{r:?}");

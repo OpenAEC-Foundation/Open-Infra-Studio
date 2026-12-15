@@ -467,15 +467,16 @@ impl Placer {
     /// same command has no ground to sample.
     pub fn prepare(&mut self) -> Result<(), String> {
         let doc = super::document(&["tin", "punten"], &[])?;
-        self.maaiveld = Some(Maaiveld::find(&self.ctx, &doc)?);
+        let ground = Maaiveld::find(&self.ctx, &doc)?;
+        self.maaiveld = Some(ground);
         self.next.get_or_insert_with(|| next_number(&doc));
         Ok(())
     }
 
     /// A point at a drawing position; without a height, the ground's.
     pub fn place_with(&mut self, at: XY, z: Option<f64>, name: Option<String>, code: String) -> Result<String, String> {
-        // A typed Z needs no ground (even when there are conflicting
-        // terrains). Read the drawing once for a run of clicked points.
+        // A typed Z needs no ground. Read the drawing once for a run of
+        // clicked points.
         let next = match self.next {
             Some(n) if z.is_some() || self.maaiveld.is_some() => n,
             _ => {
@@ -488,9 +489,16 @@ impl Placer {
             }
         };
         let mut ground = self.maaiveld.as_mut().filter(|_| z.is_none());
+        // Each point takes the reference of the survey under it alone.
+        if let Some(Maaiveld::Tin(g)) = ground.as_deref_mut() {
+            g.reset();
+        }
         let (height, source, reference) = match ground.as_deref_mut() {
             Some(g) => match g.height(at, self.ctx.f) {
-                Some(h) => (Some(h), g.label(), g.reference()),
+                Some(h) => {
+                    g.confirm()?;
+                    (Some(h), g.label(), g.reference())
+                }
                 None => (None, g.error().unwrap_or_else(|| g.label()), HeightReference::default()),
             },
             None => (z, crate::lang::tr("handmatig", "manual").to_owned(), HeightReference::default()),
@@ -504,9 +512,6 @@ impl Placer {
         draw_referenced(&self.ctx, std::slice::from_ref(&p), origin, &reference, &mut out)?;
         let handles = out.append(&format!("Punt {}", p.name))?;
         index_points(&handles, 1);
-        if let Some(g) = ground.filter(|_| height.is_some()) {
-            g.note_source();
-        }
         self.next = Some(next + 1);
         Ok(match height {
             Some(h) => format!("Punt {}: {} m ({source}).", p.name, nap(h, 2)),

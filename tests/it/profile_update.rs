@@ -152,9 +152,10 @@ fn drawing(length: f64, kinds: &[&str], fail_add: bool) -> Arc<Drawing> {
                 soort: (*kind).into(),
                 as_handle: format!("{:X}", u64::from(axis)),
                 plaats: Some([200.0, -200.0 - i as f64 * 100.0]),
-                bronnen: graaf::fingerprints(&doc, axis).unwrap(),
+                bronnen: graaf::fingerprints(&doc, axis, kind, &CivielOptions::default(), &mut graaf::Ground::read(&doc)).unwrap(),
                 gemaakt: vec![format!("{:X}", u64::from(old))],
                 snijlijnen: None,
+                tekenwijze: None,
             }
         })
         .collect();
@@ -203,6 +204,7 @@ fn update(drawing: &Arc<Drawing>, tab_id: u64, every: f64) -> Result<String, Str
                 section_every: every,
                 ..Default::default()
             },
+            &["OM".to_string()],
             false,
             &|_| {},
         )

@@ -437,7 +437,8 @@ pub fn ground_points(
 
 /// `CIV_TIN BRON=PUNTENWOLK`: a TIN from the ground points of a point cloud,
 /// on OG-TRIANGULATIE like every terrain (status from the settings).
-pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) -> Result<String, String> {
+/// `choice` places it in the existing ground, as for every `CIV_TIN`.
+pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
     let bron = Bron::open(&ctx, &v.invoer)?;
@@ -474,8 +475,12 @@ pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) 
     let name = terrein::next_name();
     let how = if g.filtered { tr("grondfilter (SMRF)", "ground filter (SMRF)").to_string() } else { v.klassen.label() };
     let source = trf!("{}, {}, cel {} m, tol {} m", "{}, {}, cell {} m, tol {} m", bron.label(), how, fmt(g.cell), fmt(v.tol));
+    // AHN is a model of the area; a point cloud file a survey of it.
+    use super::levering::{Origin, Placement};
+    let origin = if matches!(v.invoer, Invoer::Ahn(_)) { Origin::Model } else { Origin::Survey };
+    let placement = Placement::plan(choice, opt.nlcs.status, origin, &[(&tin, Default::default())])?;
     let mut out = Out::default();
-    let (faces_l, meshes) = terrein::draw(&ctx, &tin, &name, &source, 0.0, &mut out)?;
+    let (faces_l, meshes) = terrein::draw(&ctx, &tin, &name, &source, 0.0, &placement.stamp(0), &mut out)?;
     let (zmin, zmax) = tin.range();
     api::note("terrein", name.clone());
     api::note("driehoeken", tin.triangles.len());
@@ -502,9 +507,12 @@ pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) 
     let status = faces_l.name.chars().next().unwrap_or('B').to_string();
     let handles = bridge::with_import_undo(&name, || {
         let handles = out.write_from(&name, &bron.invoer.group())?;
-        bridge::index_add("tin", &status, &handles[..meshes.min(handles.len())], false);
-        Ok(handles)
+        let new = &handles[..meshes.min(handles.len())];
+        bridge::index_add("tin", &status, new, false);
+        let replaced = placement.apply(&name, new)?;
+        Ok((handles, replaced))
     })?;
+    let (handles, replaced) = handles;
     let written = handles.len();
     if let Some(a) = bron.attribution() {
         bridge::note_source(&a);
@@ -531,7 +539,7 @@ pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) 
         capped,
         written,
         faces_l.name
-    ))
+    ) + &placement.report(replaced, &handles[..meshes.min(handles.len())]))
 }
 
 

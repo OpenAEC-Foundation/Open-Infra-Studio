@@ -682,7 +682,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     if samples.z.iter().all(Option::is_none) {
         return Err(ground.error().unwrap_or_else(|| t2(format!("geen hoogtes langs de as ({})", ground.label()), format!("no heights along the alignment ({})", ground.label()))));
     }
-    ground.note_source();
+    ground.confirm()?;
     let heights: Vec<Option<(f64, f64)>> = spans.iter().map(|sp| height_range(&samples, design.as_deref(), sp.s0, sp.s1, f)).collect();
     let avail = lay.profile.h() - bands_mm - 6.0;
     let mut vert = fit_vertical(&heights, avail, req.scale, req.exaggeration);
