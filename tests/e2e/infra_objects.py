@@ -687,6 +687,18 @@ def local_ground(root):
     return path
 
 
+def flat_survey(root, name, x0, y0, x1, y1, z):
+    """A flat survey `name` over the rectangle (x0, y0)-(x1, y1) at `z`, in the datum of `local_ground`."""
+    path = root / f"{name}.xml"
+    points = "".join(f'<P id="{i}">{y} {x} {z}</P>' for i, (x, y) in enumerate(((x0, y0), (x1, y0), (x1, y1), (x0, y1)), 1))
+    path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+      <Units><Metric linearUnit="meter"/></Units><CoordinateSystem verticalDatum="Pier"/>
+      <Surfaces><Surface name="{name}" state="existing"><Definition surfType="TIN">
+      <Pnts>{points}</Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces></LandXML>""",
+                    encoding="utf-8")
+    return path
+
+
 def on_local_ground(root, command):
     command("GIS_SITE RD 155000 463000 100 100 Pier", "site", part=None)
     command(f"CIV_LANDXML {local_ground(root)}", "ground", part=None)
@@ -1017,6 +1029,36 @@ def grading_drawn_again(root):
     assert again["gradings_in_ontwerp"] == 3, again
     assert math.isclose(again["ophogen_m3"], fresh_a["ophogen_m3"]), (again, fresh_a)
     assert undone == before, ("one undo per command", len(before), len(undone))
+    # A grading drawn as existing ground (STATUS=B) is a delivery in the
+    # stack of existing ground. Drawn again it is the same delivery: it
+    # keeps its place in the order and its links, the one that names it
+    # and its own; also after saving and reopening.
+    plateau = "PEIL={} TALUD=1:2 STATUS=B SAMENVOEGEN=nee NAAM={}"
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(f"CIV_LANDXML {flat_survey(root, 'Oud', 8, 6, 22, 20, 10.1)}", "oud", part=None)
+        command("CIV_PLATEAU PUNTEN=10,8;20,8;20,18;10,18 " + plateau.format(11, "P"), "p", part=None)
+        command("CIV_TERRAIN_ORDER TERREIN=P VERVANGT=Oud", "p_replaces", part=None)
+        command("CIV_TERRAIN_ORDER TERREIN=P ONDER=Ground", "p_under", part=None)
+        command("CIV_PLATEAU PUNTEN=40,8;50,8;50,18;40,18 " + plateau.format(11, "Q"), "q", part=None)
+        command(f"CIV_LANDXML {flat_survey(root, 'Nieuw', 38, 6, 52, 20, 10.3)} VERVANGT=Q", "nieuw", part=None)
+        stack_before = command("CIV_TERRAIN_ORDER", "order_before", part=None)
+        p_again = command("CIV_PLATEAU PUNTEN=11,8;21,8;21,18;11,18 " + plateau.format(11.4, "P"), "p_again", part=None)
+        q_again = command("CIV_PLATEAU PUNTEN=41,8;51,8;51,18;41,18 " + plateau.format(11.4, "Q"), "q_again", part=None)
+        stack_after = command("CIV_TERRAIN_ORDER", "order_after", part=None)
+        send("save", path=str(root / "stack.dwg"))
+    with drawing(root, root / "stack.dwg") as (send, command):
+        stack_reopened = command("CIV_TERRAIN_ORDER", "order_reopened", part=None)
+
+    def standing(listing):
+        names = lambda label: re.findall(r"'([^']*)'", label or "")[:1]
+        return ([d["naam"] for d in listing["volgorde"]],
+                sorted((d["naam"], names(d.get("vervangen_door"))[0] if d.get("vervangen_door") else None) for d in listing["vervangen"]),
+                sorted((d["naam"], tuple(sorted(n for v in d.get("vervangt", []) for n in names(v)))) for d in listing["volgorde"]))
+    print("grading_drawn_again (existing ground):", {"before": standing(stack_before), "after": standing(stack_after), "reopened": standing(stack_reopened), "p_again": p_again.get("vervangen"), "q_again": q_again.get("vervangen")})
+    assert standing(stack_before) == (["Nieuw", "Ground", "P"], [("Oud", "P"), ("Q", "Nieuw")], [("Ground", ()), ("Nieuw", ("Q",)), ("P", ("Oud",))]), standing(stack_before)
+    assert standing(stack_after) == standing(stack_before), ("a grading drawn again keeps its place and its links", standing(stack_before), standing(stack_after))
+    assert standing(stack_reopened) == standing(stack_before), ("and after reopening", standing(stack_reopened))
 
 
 def axes_named(send):

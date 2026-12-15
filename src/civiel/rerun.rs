@@ -51,7 +51,10 @@ pub fn replace<R>(label: &str, key: Option<&str>, earlier: Vec<Handle>, draw: im
         let new: std::collections::HashSet<Handle> = drawn.iter().copied().collect();
         let mut seen = std::collections::HashSet::new();
         let old: Vec<Handle> = earlier.into_iter().filter(|h| !new.contains(h) && seen.insert(*h)).collect();
-        let present: Vec<(Handle, String)> = if old.is_empty() { Vec::new() } else { bridge::entities(&old)?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect() };
+        let old: Vec<ocs_plugin_api::host::codec::EntityType> = if old.is_empty() { Vec::new() } else { bridge::entities(&old)?.into_iter().flatten().collect() };
+        // A terrain delivery drawn again keeps its place and its links.
+        super::levering::carry(label, &old, &drawn)?;
+        let present: Vec<(Handle, String)> = old.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect();
         // Also from a layer an import locked; not from one the designer did.
         let removed = bridge::remove_drawn(label, &present)?;
         let removed_set: std::collections::HashSet<Handle> = removed.iter().copied().collect();

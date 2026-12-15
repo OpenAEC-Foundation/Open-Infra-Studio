@@ -1372,9 +1372,6 @@ pub fn read_bouwrijp() -> Result<Bouwrijp, String> {
 /// Draw the combined design surface (one mesh per part, status N) in place
 /// of the old one, and keep the object index up to date.
 fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], label: &str) -> Result<usize, String> {
-    if !old.is_empty() {
-        bridge::remove_entities(label, old)?;
-    }
     let spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let mut out = Out::default();
     for part in [Part::Core, Part::Fill, Part::Cut] {
@@ -1390,7 +1387,8 @@ fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], lab
         let d = record(&[("terrein", BOUWRIJP.to_string()), ("grading", "bouwrijp".into()), ("deel", part.code().into()), ("gradingen", names.join(";")), ("driehoeken", tris.len().to_string())]);
         out.put(&spec, mb.finish(&spec.name, None, Some(&d)));
     }
-    let handles = out.write_handles(label)?;
+    // In place of the old one, as one delivery when it is existing ground.
+    let (handles, _) = super::rerun::replace(label, None, old.to_vec(), || out.write_handles(label))?;
     bridge::index_add("bouwrijp", "N", &handles, true);
     let mut status_n: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, key, _)| k == "tin" && key == "N").flat_map(|(_, _, h)| h).filter(|h| !old.contains(h)).collect();
     status_n.extend(&handles);

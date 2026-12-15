@@ -419,6 +419,12 @@ The objects themselves are changed in place, so a replacement, a restore and
 a change of order keep their handles and their identity (`oi.id`): a
 superseded survey exported selected keeps its GlobalId.
 
+A terrain a tool draws again under its name is the same delivery: a
+grading drawn with `STATUS=B` (`CIV_PLATEAU … STATUS=B SAMENVOEGEN=nee`)
+and drawn again keeps its place in the order, the successor it records
+(and so stays replaced, on status V), and its identity, so the surveys it
+replaced still name it. Drawn on another status it is another delivery.
+
 `HERSTEL=` makes a replaced survey current again at its default place, and
 says what lies above and under it. It removes that survey's link only:
 whatever else its successor replaced stays replaced. Each of these is one

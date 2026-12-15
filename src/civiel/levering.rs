@@ -1075,6 +1075,54 @@ fn update(label: &str, changed: Vec<EntityType>, from: &[String], identity: Opti
     })
 }
 
+/// A delivery drawn again in place of its earlier self (a grading drawn
+/// again under its name, [`super::rerun::replace`]) is the same delivery:
+/// it keeps its place in the order and the successor it records, and so
+/// stays superseded (status V) when it was. A link that names it names its
+/// identity, which the redraw hands on ([`crate::identity`]). `earlier`:
+/// the entities it replaces, read before they go; `drawn`: what the run
+/// drew. A delivery is the same by its name; one drawn on another status
+/// than B is another delivery.
+pub(crate) fn carry(label: &str, earlier: &[EntityType], drawn: &[Handle]) -> Result<(), String> {
+    let name = |e: &EntityType| ["terrein", "corridor", "grading"].iter().find_map(|k| crate::object_data::value(e, k)).map(|v| v.trim().to_owned());
+    // Per delivery name: what it recorded, and whether it was superseded.
+    let mut standing: HashMap<String, (Vec<(&str, String)>, bool)> = HashMap::new();
+    for e in earlier {
+        let (Some(status @ ('B' | 'V')), Some(n)) = (terrain_status(e), name(e)) else { continue };
+        let (kept, superseded) = standing.entry(n).or_default();
+        for k in [ORDER, REPLACED_BY, REPLACED_BY_ID] {
+            if let Some(v) = crate::object_data::value(e, k).map(str::trim).filter(|v| !v.is_empty()) {
+                if !kept.iter().any(|(key, _)| *key == k) {
+                    kept.push((k, v.to_owned()));
+                }
+            }
+        }
+        *superseded |= status == 'V' && kept.iter().any(|(k, _)| *k != ORDER);
+    }
+    standing.retain(|_, (kept, _)| !kept.is_empty());
+    if standing.is_empty() || drawn.is_empty() {
+        return Ok(());
+    }
+    let (mut changed, mut from) = (Vec::new(), Vec::new());
+    for mut e in bridge::entities(drawn)?.into_iter().flatten() {
+        if terrain_status(&e) != Some('B') {
+            continue;
+        }
+        let Some((kept, superseded)) = name(&e).and_then(|n| standing.get(&n)) else { continue };
+        from.push(e.common().layer.clone());
+        edit(&mut e, &[ORDER, REPLACED_BY, REPLACED_BY_ID], kept);
+        if *superseded {
+            let layer = with_status(&e.common().layer, 'V');
+            e.common_mut().layer = layer;
+        }
+        changed.push(e);
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    update(label, changed, &from, None).map(drop)
+}
+
 /// A place in the order: a delivery in the drawing, or the `i`-th that
 /// arrives (or moves).
 #[derive(Clone, Copy)]
