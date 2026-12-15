@@ -4,6 +4,7 @@ use ocs_plugin_api::host::codec::entities::{Face3D, Polyline3D};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use super::heights::{HeightReference, HeightReferences};
+use super::levering::Delivery;
 use super::{record, v3, Ctx, Out};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
@@ -11,6 +12,7 @@ use crate::nlcs::Element;
 
 pub type P3 = [f64; 3];
 
+#[derive(Clone)]
 pub struct Tin {
     pub points: Vec<P3>,
     pub triangles: Vec<[usize; 3]>,
@@ -18,6 +20,7 @@ pub struct Tin {
     index: Index,
 }
 
+#[derive(Clone)]
 struct Index {
     origin: XY,
     cell: f64,
@@ -110,10 +113,15 @@ impl Tin {
     }
 
     pub fn from_faces(faces: &[[P3; 3]]) -> Option<Tin> {
+        Self::from_faces_kept(faces).map(|(tin, _)| tin)
+    }
+
+    pub(crate) fn from_faces_kept(faces: &[[P3; 3]]) -> Option<(Tin, Vec<usize>)> {
         let mut points = Vec::new();
         let mut ids: HashMap<(i64, i64, i64), usize> = HashMap::new();
         let mut triangles = Vec::with_capacity(faces.len());
-        for f in faces {
+        let mut kept = Vec::with_capacity(faces.len());
+        for (i, f) in faces.iter().enumerate() {
             let t = f.map(|p| {
                 let key = ((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64, (p[2] * 1000.0).round() as i64);
                 *ids.entry(key).or_insert_with(|| {
@@ -123,9 +131,10 @@ impl Tin {
             });
             if t[0] != t[1] && t[1] != t[2] && t[0] != t[2] {
                 triangles.push(t);
+                kept.push(i);
             }
         }
-        (!triangles.is_empty()).then(|| Tin::assemble(points, triangles))
+        (!triangles.is_empty()).then(|| (Tin::assemble(points, triangles), kept))
     }
 
     pub(crate) fn read<'a>(entities: impl Iterator<Item = &'a EntityType>) -> Result<Option<Tin>, String> {
@@ -146,31 +155,22 @@ impl Tin {
     }
 
     pub fn from_document_with(doc: &CadDocument, only: &HashSet<Handle>) -> Result<Option<Tin>, String> {
-        Self::read(doc.model_space_entities().filter(|e| {
-            if only.is_empty() { e.common().layer.contains("-OG-TRIANGULATIE-") } else { only.contains(&e.common().handle) }
-        }))
-    }
-
-    pub fn from_document(doc: &CadDocument) -> Result<Option<Tin>, String> {
-        Tin::of_status(doc, 'B')
-    }
-
-    pub(super) fn existing_or_any(doc: &CadDocument) -> Result<Option<Tin>, String> {
-        match Self::from_document(doc)? {
-            Some(tin) => Ok(Some(tin)),
-            None => Self::from_document_with(doc, &HashSet::new()),
-        }
+        Self::read(doc.model_space_entities().filter(|e| only.contains(&e.common().handle)))
     }
 
     pub(super) fn check_against(&self, other: &Tin) -> Result<(), String> {
         self.reference.check_against(&other.reference)
     }
 
-    pub fn of_status(doc: &CadDocument, status: char) -> Result<Option<Tin>, String> {
-        Self::read(doc.model_space_entities().filter(|e| terrain_status(e) == Some(status)))
+    pub fn design(doc: &CadDocument) -> Result<Option<Tin>, String> {
+        Self::read(doc.model_space_entities().filter(|e| terrain_status(e) == Some('N')))
     }
 
     pub fn height(&self, p: XY) -> Option<f64> {
+        self.at(p).map(|(_, z)| z)
+    }
+
+    pub(crate) fn at(&self, p: XY) -> Option<(usize, f64)> {
         for &t in self.index.candidates(p) {
             let [a, b, c] = self.triangles[t as usize].map(|i| self.points[i]);
             let d = area2(a, b, c);
@@ -178,7 +178,7 @@ impl Tin {
             let (u, v, w) = (area2(q, b, c) / d, area2(a, q, c) / d, area2(a, b, q) / d);
             let eps = -1e-9;
             if u >= eps && v >= eps && w >= eps {
-                return Some(u * a[2] + v * b[2] + w * c[2]);
+                return Some((t as usize, u * a[2] + v * b[2] + w * c[2]));
             }
         }
         None
@@ -372,16 +372,18 @@ pub(crate) fn next_name() -> String {
     format!("Terrein {}", TERRAINS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)
 }
 
-pub fn draw(ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, out: &mut Out) -> Result<(crate::nlcs::LayerSpec, usize), String> {
-    draw_referenced(ctx, tin, name, source, max_edge_m, &tin.reference, out)
+pub fn draw(ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, place: &[(&'static str, String)], out: &mut Out) -> Result<(crate::nlcs::LayerSpec, usize), String> {
+    draw_referenced(ctx, tin, name, source, max_edge_m, &tin.reference, place, out).map(|(spec, meshes, _)| (spec, meshes))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_referenced(
-    ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, reference: &HeightReference, out: &mut Out,
-) -> Result<(crate::nlcs::LayerSpec, usize), String> {
+    ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, reference: &HeightReference, place: &[(&'static str, String)], out: &mut Out,
+) -> Result<(crate::nlcs::LayerSpec, usize, String), String> {
+    let id = uuid::Uuid::new_v4().to_string();
     let mut pairs = vec![
         ("terrein", name.to_string()),
-        (TERRAIN_ID, uuid::Uuid::new_v4().to_string()),
+        (TERRAIN_ID, id.clone()),
         ("bron", source.to_string()),
         ("punten", tin.points.len().to_string()),
         ("driehoeken", tin.triangles.len().to_string()),
@@ -389,6 +391,7 @@ pub(super) fn draw_referenced(
     if max_edge_m > 0.0 {
         pairs.push(("max_ribbe_m", format!("{max_edge_m:.1}")));
     }
+    pairs.extend(place.iter().cloned());
     reference.write(&mut pairs);
     let d = record(&pairs);
     let faces = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
@@ -411,7 +414,7 @@ pub(super) fn draw_referenced(
         cm.extended_data.add_record(d.clone());
         out.put(&border, [e]);
     }
-    Ok((faces, meshes))
+    Ok((faces, meshes, id))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -424,9 +427,9 @@ pub enum TinSource {
     Puntenwolk(super::puntenwolk::TinVraag),
 }
 
-pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     if let TinSource::Puntenwolk(v) = &source {
-        return super::puntenwolk::create_tin(opt, v, progress);
+        return super::puntenwolk::create_tin(opt, v, choice, progress);
     }
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
@@ -473,9 +476,12 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
     if tin.triangles.len() > MAX_TRIANGLES {
         return Err(format!("{} driehoeken is te veel voor de tekening; kies een grotere puntafstand of een kleiner gebied", tin.triangles.len()));
     }
+    use super::levering::{Origin, Placement};
+    let origin = if provider.is_some() { Origin::Model } else { Origin::Survey };
+    let placement = Placement::plan(choice, opt.nlcs.status, origin, &[(&tin, Default::default())])?;
     let name = next_name();
     let mut out = Out::default();
-    let (faces, meshes) = draw_referenced(&ctx, &tin, &name, &source, max_edge / ctx.f, &vertical, &mut out)?;
+    let (faces, meshes, _) = draw_referenced(&ctx, &tin, &name, &source, max_edge / ctx.f, &vertical, &placement.stamp(0), &mut out)?;
     let (zmin, zmax) = tin.range();
     super::api::note("terrein", name.clone());
     super::api::note("driehoeken", tin.triangles.len());
@@ -490,20 +496,24 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(S
             Some((group, _)) => out.write_from(&name, group)?,
             None => out.write_handles(&name)?,
         };
-        crate::bridge::index_add("tin", &status, &handles[..meshes.min(handles.len())], false);
-        Ok(handles)
+        let new = &handles[..meshes.min(handles.len())];
+        crate::bridge::index_add("tin", &status, new, false);
+        let replaced = placement.apply(&name, new)?;
+        Ok((handles, replaced))
     })?;
+    let (handles, replaced) = handles;
     let written = handles.len();
     if let Some((_, attribution)) = provider {
         crate::bridge::note_source(attribution);
     }
     Ok(format!(
-        "{name}: {} punten, {} driehoeken, {} tot {} m ({source}) — {written} elementen op {}.",
+        "{name}: {} punten, {} driehoeken, {} tot {} m ({source}) — {written} elementen op {}.{}",
         tin.points.len(),
         tin.triangles.len(),
         nap(zmin / ctx.f, 2),
         nap(zmax / ctx.f, 2),
-        faces.name
+        faces.name,
+        placement.report(replaced, &handles[..meshes.min(handles.len())]),
     ))
 }
 
@@ -513,7 +523,7 @@ pub enum Surface {
     Status(char),
 }
 
-fn terrain_status(e: &EntityType) -> Option<char> {
+pub(crate) fn terrain_status(e: &EntityType) -> Option<char> {
     let layer = &e.common().layer;
     let (prefix, _) = layer.split_once('-')?;
     if prefix.len() == 1 && layer.contains("-OG-TRIANGULATIE-") { prefix.chars().next() } else { None }
@@ -527,12 +537,32 @@ fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
         .collect()
 }
 
-fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<Tin>, String> {
+fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(Tin, String)>, String> {
+    use super::levering::{surface, Composite, Scope};
+    let checked = |c: Option<Composite>| -> Result<Option<(Tin, String)>, String> {
+        let Some(mut c) = c else { return Ok(None) };
+        c.check_all()?;
+        let said = c.said();
+        Ok(Some((c.tin, said)))
+    };
+    let faces = selected_faces(doc);
     match which {
-        Surface::Status(c) => Tin::of_status(doc, c),
+        Surface::Status('N') => Ok(Tin::design(doc)?.map(|t| (t, String::new()))),
+        Surface::Status(c) => {
+            let mine: HashSet<Handle> = faces.into_iter().filter(|h| doc.get_entity(*h).and_then(terrain_status) == Some(c)).collect();
+            checked(if mine.is_empty() { surface(doc, c, Scope::All)? } else { surface(doc, c, Scope::Faces(&mine))? })
+        }
         Surface::Auto => {
-            let faces = selected_faces(doc);
-            if faces.is_empty() { Tin::existing_or_any(doc) } else { Tin::from_document_with(doc, &faces) }
+            if !faces.is_empty() {
+                return checked(surface(doc, 'B', Scope::Faces(&faces))?);
+            }
+            match surface(doc, 'B', Scope::All)? {
+                Some(c) => checked(Some(c)),
+                None => {
+                    let other = doc.model_space_entities().filter(|e| terrain_status(e).is_some() && super::levering::superseded_by(e).is_none());
+                    Ok(Tin::read(other)?.map(|t| (t, String::new())))
+                }
+            }
         }
     }
 }
@@ -541,7 +571,7 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
-    let tin = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken")?;
+    let (tin, said) = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken")?;
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / ctx.f, hi / ctx.f);
     let interval = opt.interval.max(0.01);
@@ -593,10 +623,10 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
         return Err(format!("geen hoogtelijnen met interval {interval} m (hoogteverschil {:.2} m)", hi - lo));
     }
     let written = out.write("Hoogtelijnen terrein")?;
-    Ok(format!("{count} hoogtelijnen van het terrein ({} driehoeken), {} tot {} m om de {} m — {written} elementen.", tin.triangles.len(), nap(lo, 2), nap(hi, 2), interval))
+    Ok(format!("{count} hoogtelijnen van het terrein ({} driehoeken){said}, {} tot {} m om de {} m — {written} elementen.", tin.triangles.len(), nap(lo, 2), nap(hi, 2), interval))
 }
 
-const TERRAIN_ID: &str = "oi.terrain.v1.id";
+pub(crate) const TERRAIN_ID: &str = "oi.terrain.v1.id";
 
 pub(crate) struct TerrainGroups {
     copies: HashMap<Handle, String>,
@@ -644,31 +674,34 @@ impl TerrainGroups {
         self.copies.get(&e.common().handle).cloned().unwrap_or_else(|| super::uitwisseling::record_key(e))
     }
 
-    fn delivery(&self, e: &EntityType) -> String {
+    pub(crate) fn delivery(&self, e: &EntityType) -> String {
         if matches!(e, EntityType::Mesh(_)) && crate::object_data::value(e, "driehoeken").is_none() {
-            format!("mesh:{:?}", e.common().handle)
-        } else {
-            self.key(e)
+            return format!("mesh:{:?}", e.common().handle);
         }
+        if super::levering::placed_only(e) {
+            return match crate::identity::stored_id(e).filter(|_| super::levering::superseded_by(e).is_some()) {
+                Some(id) => format!("plain:{}:{id}", e.common().layer),
+                None => format!("plain:{}", e.common().layer),
+            };
+        }
+        self.key(e)
     }
 
-    fn deliveries<'a>(&self, entities: impl Iterator<Item = &'a EntityType>) -> Result<Vec<Tin>, String> {
+    pub(super) fn deliveries<'a>(&self, entities: impl Iterator<Item = &'a EntityType>) -> Result<Vec<Delivery>, String> {
         let mut groups = std::collections::BTreeMap::<String, Vec<&EntityType>>::new();
         for e in entities.filter(|e| matches!(e, EntityType::Mesh(_) | EntityType::Face3D(_))) {
             groups.entry(self.delivery(e)).or_default().push(e);
         }
-        groups.into_values().filter_map(|parts| Tin::read(parts.into_iter()).transpose()).collect()
-    }
-
-    pub(super) fn by_status(&self, doc: &CadDocument, status: char) -> Result<Vec<Tin>, String> {
-        self.deliveries(doc.model_space_entities().filter(|e| terrain_status(e) == Some(status)))
+        let mut out: Vec<Delivery> = groups.into_iter().filter_map(|(key, parts)| Delivery::read(key, parts).transpose()).collect::<Result<_, _>>()?;
+        out.sort_by_key(|d| u64::from(d.first));
+        Ok(out)
     }
 }
 
-fn comparison_side(mut surfaces: Vec<Tin>, opposite: &[Tin]) -> Result<Option<(Tin, HeightReferences)>, String> {
+fn comparison_side(mut surfaces: Vec<Delivery>, opposite: &[&Tin]) -> Result<Option<(Tin, HeightReferences)>, String> {
     use crate::lang::tr;
     if !opposite.is_empty() && surfaces.len() > 1 {
-        surfaces.retain(|t| opposite.iter().any(|other| surfaces_overlap(other, t)));
+        surfaces.retain(|d| opposite.iter().any(|other| surfaces_overlap(other, &d.tin)));
         if surfaces.is_empty() {
             return Err(tr("Het ontwerp overlapt het terrein nergens.", "The design does not overlap the ground.").into());
         }
@@ -676,28 +709,29 @@ fn comparison_side(mut surfaces: Vec<Tin>, opposite: &[Tin]) -> Result<Option<(T
     for (i, a) in surfaces.iter().enumerate() {
         for b in &surfaces[..i] {
             let conflict = if opposite.is_empty() {
-                surfaces_overlap(a, b)
+                surfaces_overlap(&a.tin, &b.tin)
             } else {
-                opposite.iter().any(|region| overlap_within(region, a, b))
+                opposite.iter().any(|region| overlap_within(region, &a.tin, &b.tin))
             };
             if conflict {
-                return Err(tr(
-                    "Terreinen overlappen elkaar. Selecteer één bestaand terrein (B) en één ontwerp (N), of wijs de ondergrond aan met GROND=<handle>.",
-                    "Surfaces overlap. Select one existing surface (B) and one design (N), or name the ground with GROND=<handle>.",
-                ).into());
+                return Err(format!("{} {} {} {}", crate::lang::tr("Ontwerpen overlappen elkaar:", "Designs overlap:"), b.label(), crate::lang::tr("en", "and"), a.label())
+                    + crate::lang::tr(
+                    ". Selecteer één bestaand terrein (B) en één ontwerp (N), of wijs de ondergrond aan met GROND=<handle>.",
+                    ". Select one existing surface (B) and one design (N), or name the ground with GROND=<handle>.",
+                ));
             }
         }
     }
     let mut refs = HeightReferences::default();
     if surfaces.len() < 2 {
-        return Ok(surfaces.pop().map(|tin| {
-            refs.add(tin.reference.clone());
-            (tin, refs)
+        return Ok(surfaces.pop().map(|d| {
+            refs.add(d.tin.reference.clone());
+            (d.tin, refs)
         }));
     }
     let mut points = Vec::new();
     let mut triangles = Vec::new();
-    for tin in surfaces {
+    for tin in surfaces.into_iter().map(|d| d.tin) {
         refs.add(tin.reference);
         let offset = points.len();
         points.extend(tin.points);
@@ -706,11 +740,25 @@ fn comparison_side(mut surfaces: Vec<Tin>, opposite: &[Tin]) -> Result<Option<(T
     Ok(Some((Tin::assemble(points, triangles), refs)))
 }
 
-pub(super) fn pair_label(ground: &str) -> String {
+pub(super) struct Pair {
+    pub ground: String,
+    pub ground_name: String,
+    pub superseded: bool,
+    pub design_name: String,
+}
+
+pub(super) fn pair_label(pair: &Pair) -> String {
+    let Pair { ground, ground_name, superseded, design_name } = pair;
     super::api::note("ondergrond", ground.to_owned());
-    format!("{} {ground}; {} GROND=<handle>", crate::lang::tr(
-        "laatst ingelezen selectie t.o.v. het eerst ingelezen terrein", "last imported selection against the first imported surface",
-    ), crate::lang::tr("omkeren met", "swap with"))
+    let why = match superseded {
+        true => crate::lang::tr("de vervangen meting", "the superseded survey"),
+        false => crate::lang::tr("de onderste in de volgorde", "the lower in the order"),
+    };
+    crate::lang::tr_format!(
+        "{} t.o.v. {} ({}, {}, als grond); omkeren met GROND=<handle>",
+        "{} against {} ({}, {}, as the ground); swap with GROND=<handle>",
+        design_name, ground_name, why, ground
+    )
 }
 
 pub(super) enum Against {
@@ -723,7 +771,8 @@ pub(super) struct Comparison {
     pub ground: Tin,
     pub design: Option<Tin>,
     pub selected: bool,
-    pub order: Option<String>,
+    pub order: Option<Pair>,
+    pub said: String,
 }
 
 pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Option<Handle>) -> Result<Comparison, String> {
@@ -752,36 +801,30 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
         || (!ids.is_empty() && delivery(e).is_some_and(|id| ids.contains(&id))));
     let (mut base, mut design): (Vec<_>, Vec<_>) = doc.model_space_entities()
         .filter(|e| face(e) && chosen(e))
-        .partition(|e| terrain_status(e) == Some('B'));
+        .partition(|e| terrain_status(e) == Some('B') || super::levering::superseded_by(e).is_some());
     let existing = || doc.model_space_entities().filter(|e| terrain_status(e) == Some('B'));
+    let pair = match groups.deliveries(base.iter().copied())?.as_slice() {
+        [a, b] if named.is_none() && design.is_empty() && surfaces_overlap(&a.tin, &b.tin) => {
+            Some(if super::levering::lies_under(a, b) { (a, b) } else { (b, a) })
+                .map(|(g, d)| (g.key.clone(), g.name.clone(), g.superseded(), d.name.clone()))
+        }
+        _ => None,
+    };
     let mut order = None;
     let ground = if named.is_some() {
         design.append(&mut base);
         groups.deliveries(doc.model_space_entities().filter(|e| is_ground(e)))?
+    } else if let Some((under, ground_name, superseded, design_name)) = pair {
+        let (lower, upper): (Vec<_>, Vec<_>) = base.iter().copied().partition(|e| groups.delivery(e) == under);
+        order = lower.iter().map(|e| u64::from(e.common().handle)).min()
+            .map(|h| Pair { ground: format!("{h:X}"), ground_name, superseded, design_name });
+        design = upper;
+        groups.deliveries(lower.into_iter())?
     } else if design.is_empty() && !base.is_empty()
         && !doc.model_space_entities().any(|e| terrain_status(e) == Some('N'))
     {
-        let first = |key: &String| base.iter().filter(|e| &groups.delivery(e) == key).map(|e| u64::from(e.common().handle)).min();
-        let mut keys: Vec<String> = base.iter().map(|e| groups.delivery(e)).collect::<HashSet<_>>().into_iter().collect();
-        keys.sort_by_key(first);
-        let (older, newer): (Vec<_>, Vec<_>) = base.iter().copied().partition(|e| groups.delivery(e) == keys[0]);
-        let pair = if keys.len() == 2 {
-            let (a, b) = (groups.deliveries(older.iter().copied())?, groups.deliveries(newer.iter().copied())?);
-            (a.len() == 1 && b.len() == 1 && surfaces_overlap(&a[0], &b[0])).then_some(a)
-        } else {
-            None
-        };
-        match pair {
-            Some(first) => {
-                order = older.iter().map(|e| u64::from(e.common().handle)).min().map(|h| format!("{h:X}"));
-                design = newer;
-                first
-            }
-            None => {
-                design = base;
-                groups.deliveries(existing().filter(|e| !chosen(e)))?
-            }
-        }
+        design = base;
+        groups.deliveries(existing().filter(|e| !chosen(e)))?
     } else if base.is_empty() {
         groups.deliveries(existing())?
     } else {
@@ -795,16 +838,16 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
         }
         Against::Level => None,
         Against::Selection if selected => {
-            let t = comparison_side(groups.deliveries(design.into_iter())?, &ground)?;
+            let t = comparison_side(groups.deliveries(design.into_iter())?, &ground.iter().map(|d| &d.tin).collect::<Vec<_>>())?;
             Some(t.ok_or(tr("geen bruikbare driehoeken in de selectie", "no usable triangles in the selection"))?)
         }
         Against::Selection => comparison_side(
             groups.deliveries(doc.model_space_entities().filter(|e| terrain_status(e) == Some('N') && !is_ground(e)))?,
-            &ground,
+            &ground.iter().map(|d| &d.tin).collect::<Vec<_>>(),
         )?,
     };
     let (mut design, design_refs) = design.unzip();
-    let (mut ground, mut references) = comparison_side(ground, design.as_slice())?
+    let (mut ground, mut references, said) = super::levering::ground_side(ground, &design.iter().collect::<Vec<_>>())?
         .ok_or("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN")?;
     references.extend(&design_refs.unwrap_or_default());
     let reference = references.for_calculation()?;
@@ -812,7 +855,7 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
     if let Some(d) = design.as_mut() {
         d.reference = reference;
     }
-    Ok(Comparison { ground, design, selected, order })
+    Ok(Comparison { ground, design, selected, order, said })
 }
 
 const RAMP: [u8; 9] = [170, 150, 130, 110, 90, 70, 50, 30, 10];
@@ -842,7 +885,10 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
-    let tin = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN of selecteer 3D-vlakken")?;
+    let (tin, said) = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN of selecteer 3D-vlakken")?;
+    if !said.is_empty() {
+        super::api::note("bestaand_maaiveld", said.trim().to_owned());
+    }
     let f = ctx.f;
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / f, hi / f);
@@ -951,17 +997,17 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], ground.as_slice())?;
     let against = if design == Design::Auto { Against::Selection } else { Against::Level };
-    let Comparison { ground, design: picked, selected, order } = volume_surfaces(&doc, against, ground)?;
+    let Comparison { ground, design: picked, selected, order, said } = volume_surfaces(&doc, against, ground)?;
     let f = ctx.f;
     let level = opt.level * f;
     let what = if picked.is_some() {
         match &order {
-            Some(h) => pair_label(h),
+            Some(pair) => pair_label(pair),
             None => if selected { "ontwerp (selectie) t.o.v. terrein" } else { "ontwerpoppervlak (N) t.o.v. bestaand terrein (B)" }.to_string(),
         }
     } else {
         format!("terrein t.o.v. peil {} m", nap(opt.level, 2))
-    };
+    } + &said;
     let bbox = match &picked {
         Some(d) => tin_bbox(d),
         None => tin_bbox(&ground),

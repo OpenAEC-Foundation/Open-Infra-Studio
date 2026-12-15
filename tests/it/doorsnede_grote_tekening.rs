@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use ocs_plugin_api::host::{
     codec::{
-        entities::{Face3D, LwPolyline, Point},
+        entities::{Face3D, LwPolyline, Point, Polyline3D},
         EntityType, Handle, Vector2, Vector3,
     },
     EntityPage, PluginRequestError, PluginRequestSender, XRecordEntry,
@@ -18,6 +18,7 @@ struct Drawing {
     queries: bool,
     added: Mutex<Vec<EntityType>>,
     records: Mutex<HashMap<String, Vec<XRecordEntry>>>,
+    updated: Mutex<Vec<EntityType>>,
 }
 
 fn bbox(e: &EntityType) -> Option<[f64; 4]> {
@@ -35,10 +36,26 @@ fn matches(e: &EntityType, q: &serde_json::Value) -> bool {
         EntityType::LwPolyline(_) => "LWPOLYLINE",
         EntityType::Point(_) => "POINT",
         EntityType::Face3D(_) => "3DFACE",
+        EntityType::Mesh(_) => "MESH",
+        EntityType::Polyline3D(_) => "POLYLINE3D",
         _ => "",
     };
     if q["type"].as_str().is_some_and(|t| !t.eq_ignore_ascii_case(kind)) {
         return false;
+    }
+    if let Some(pattern) = q["layer"].as_str() {
+        let (pattern, layer) = (pattern.to_ascii_uppercase(), e.common().layer.to_ascii_uppercase());
+        let parts: Vec<&str> = pattern.split('*').collect();
+        let mut rest = layer.as_str();
+        for (i, part) in parts.iter().enumerate() {
+            match rest.find(part) {
+                Some(at) if i > 0 || at == 0 => rest = &rest[at + part.len()..],
+                _ => return false,
+            }
+        }
+        if !pattern.ends_with('*') && !rest.is_empty() {
+            return false;
+        }
     }
     if q["xdata_app"].as_str().is_some_and(|a| e.common().extended_data.get_record(a).is_none()) {
         return false;
@@ -57,7 +74,7 @@ impl PluginRequestSender for Drawing {
         Ok(match request {
             PluginRequest::OpenDocumentViewV4 { .. } => PluginResponse::Error("de tekening is te groot voor de gedeelde weergave".into()),
             PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
-            PluginRequest::ReadXRecord { name, .. } if name == "INDEX" => PluginResponse::XRecordEntries(Ok(vec![
+            PluginRequest::ReadXRecord { name, .. } if name == "INDEX" && !self.records.lock().unwrap().contains_key("INDEX") => PluginResponse::XRecordEntries(Ok(vec![
                 XRecordEntry::string(1, "tin\tB\t20 21"),
                 XRecordEntry::string(1, "punten\t\t40"),
             ])),
@@ -93,6 +110,12 @@ impl PluginRequestSender for Drawing {
                 self.records.lock().unwrap().insert(name, entries);
                 PluginResponse::XRecordCreateResult(Ok(Handle::from(1002u64)))
             }
+            PluginRequest::UpdateEntitiesTransaction { entities, .. } => {
+                self.updated.lock().unwrap().extend(entities);
+                PluginResponse::EntityTransactionResult(Ok(()))
+            }
+            PluginRequest::AddEntity(_) => PluginResponse::Handle(Handle::from(0x2000u64)),
+            PluginRequest::RemoveEntity { .. } | PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
             PluginRequest::BeginUndoGroup { .. }
             | PluginRequest::EndUndoGroup
             | PluginRequest::WriteRecord { .. }
@@ -144,12 +167,13 @@ fn drawing(queries: bool) -> Drawing {
         queries,
         added: Mutex::new(Vec::new()),
         records: Mutex::new(HashMap::new()),
+        updated: Mutex::new(Vec::new()),
     }
 }
 
 fn check(d: Arc<Drawing>, tab: u64) -> Result<String, String> {
     let target = bridge::Target { sender: d, tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
-    bridge::with_command_context(target, None, None, || civiel::graaf::update(&civiel::CivielOptions::default(), true, &|_| {}))
+    bridge::with_command_context(target, None, None, || civiel::graaf::update(&civiel::CivielOptions::default(), &[], true, &|_| {}))
 }
 
 fn run(d: Arc<Drawing>, tab: u64) -> Result<String, String> {
@@ -251,4 +275,58 @@ fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
     let length = |object: &str| q.rows.iter().filter(|r| r.layer.contains(object)).map(|r| r.length).sum::<f64>();
     assert!((length("AM-AS") - 100.0).abs() < 1e-6, "axis length {}", length("AM-AS"));
     assert!((length("MAAIVELD") - 2.0).abs() < 1e-6, "ground length {}", length("MAAIVELD"));
+}
+
+fn surveys() -> Drawing {
+    let mesh = |handle: u64, name: &str, id: &str, x0: f64, z: f64, extra: &[(&str, &str)]| -> Vec<EntityType> {
+        let mut pairs: Vec<(&str, String)> = vec![("terrein", name.into()), ("oi.terrain.v1.id", id.into()), ("bron", format!("{name}.xml")), ("punten", "4".into()), ("driehoeken", "2".into())];
+        pairs.extend(extra.iter().map(|(k, v)| (*k, v.to_string())));
+        let record = bridge::object_data(pairs.iter().map(|(k, v)| (*k, v.clone())));
+        let mut m = civiel::model3d::MeshBuilder::default();
+        let p = |x: f64, y: f64| [x0 + x, y, z];
+        m.tri(p(0.0, 0.0), p(100.0, 0.0), p(100.0, 50.0));
+        m.tri(p(0.0, 0.0), p(100.0, 50.0), p(0.0, 50.0));
+        let mut out = m.finish("B-XX-OG-TRIANGULATIE-G", None, Some(&record));
+        out[0].common_mut().handle = Handle::from(handle);
+        let mut outline = Polyline3D::from_points(vec![Vector3::new(x0, 0.0, z), Vector3::new(x0 + 100.0, 0.0, z), Vector3::new(x0 + 100.0, 50.0, z), Vector3::new(x0, 50.0, z)]);
+        outline.flags.closed = true;
+        outline.common.handle = Handle::from(handle + 1);
+        outline.common.layer = "B-XX-OG-GRENS-G".into();
+        outline.common.extended_data.add_record(record);
+        out.push(EntityType::Polyline3D(outline));
+        out
+    };
+    let mut entities = Vec::new();
+    entities.extend(mesh(0x50, "Inmeting R0", "r0", 0.0, 2.0, &[]));
+    entities.extend(mesh(0x52, "Inmeting R1", "r1", 0.0, 2.5, &[]));
+    let copy = mesh(0x70, "Inmeting R0", "r0", 200.0, 2.0, &[]);
+    entities.extend(copy);
+    let mut relief = civiel::model3d::MeshBuilder::default();
+    relief.tri([300.0, 0.0, 1.0], [400.0, 0.0, 1.0], [400.0, 50.0, 1.0]);
+    let record = bridge::object_data([("bron", "CityGML".to_string()), ("objecttype", "ReliefFeature".to_string())]);
+    let mut relief = relief.finish("B-XX-OG-TRIANGULATIE-G", None, Some(&record));
+    relief[0].common_mut().handle = Handle::from(0x60u64);
+    entities.extend(relief);
+    let records = HashMap::from([("INDEX".to_string(), vec![XRecordEntry::string(1, "tin\tB\t50 52")])]);
+    Drawing { entities, queries: true, added: Mutex::new(Vec::new()), records: Mutex::new(records), updated: Mutex::new(Vec::new()) }
+}
+
+#[test]
+fn large_drawing_reads_and_moves_every_part_of_the_existing_ground() {
+    let d = Arc::new(surveys());
+    let target = bridge::Target { sender: d.clone(), tab_id: 61_620, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    bridge::with_command_context(target, None, None, || {
+        let doc = civiel::document(&["tin"], &[]).unwrap();
+        let mut ground = civiel::levering::Ground::read(&doc, &['B']).unwrap();
+        assert_eq!(ground.sample([350.0, 10.0]).map(|h| h.1), Some(1.0), "the CityGML relief is not read");
+        assert_eq!(ground.sample([250.0, 10.0]).map(|h| h.1), Some(2.0), "the copied survey is not read");
+        let by_name = civiel::levering::revise("Inmeting R1", "Inmeting R0").unwrap_err();
+        assert!(by_name.contains("50") && by_name.contains("70"), "{by_name}");
+        civiel::levering::revise("Inmeting R1", "50").unwrap();
+    });
+    let updated = d.updated.lock().unwrap();
+    let layer = |h: u64| updated.iter().find(|e| e.common().handle == Handle::from(h)).map(|e| e.common().layer.clone());
+    assert_eq!(layer(0x50).as_deref(), Some("V-XX-OG-TRIANGULATIE-G"));
+    assert_eq!(layer(0x51).as_deref(), Some("V-XX-OG-GRENS-G"), "the outline of the replaced survey stays current");
+    assert_eq!((layer(0x70), layer(0x71)), (None, None), "the copy of R0 was replaced with it");
 }

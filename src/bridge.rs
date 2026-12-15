@@ -653,14 +653,22 @@ fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::
     for l in layers {
         let _ = doc.layers.add(Layer::new(l.as_str()));
     }
-    for mut e in entities {
-        e.common_mut().owner_handle = Handle::NULL;
-        if !doc.layers.iter().any(|l| l.name == e.common().layer) {
-            let _ = doc.layers.add(Layer::new(e.common().layer.as_str()));
-        }
-        let _ = doc.add_entity(e);
+    for e in entities {
+        adopt(&mut doc, e);
     }
     doc
+}
+
+pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: EntityType) {
+    let owner = std::mem::replace(&mut e.common_mut().owner_handle, Handle::NULL);
+    if !doc.layers.iter().any(|l| l.name == e.common().layer) {
+        let _ = doc.layers.add(ocs_plugin_api::host::codec::tables::Layer::new(e.common().layer.as_str()));
+    }
+    if let Ok(handle) = doc.add_entity(e) {
+        if let Some(e) = doc.get_entity_mut(handle).filter(|_| !owner.is_null()) {
+            e.common_mut().owner_handle = owner;
+        }
+    }
 }
 
 pub fn view() -> Option<ocs_plugin_api::host::codec::CadDocument> {
@@ -737,11 +745,15 @@ pub fn query(query: serde_json::Value) -> Result<Vec<EntityType>, String> {
     Ok(out)
 }
 
-pub(crate) fn visit_query(mut query: serde_json::Value, mut visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
+pub(crate) fn visit_query(query: serde_json::Value, visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
+    visit_query_pages(query, 500, visit)
+}
+
+pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
     let mut offset = 0u64;
     loop {
         query["offset"] = offset.into();
-        query["limit"] = 500.into();
+        query["limit"] = page.max(1).into();
         let page = query_page(&query)?;
         for e in page.entities {
             visit(e)?;
@@ -1158,6 +1170,25 @@ pub(crate) fn with_writes_held<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+pub(crate) struct WritesHeld(Option<std::sync::MutexGuard<'static, ()>>);
+
+impl Drop for WritesHeld {
+    fn drop(&mut self) {
+        if self.0.take().is_some() {
+            WRITES_HELD.set(false);
+        }
+    }
+}
+
+pub(crate) fn hold_writes() -> WritesHeld {
+    if WRITES_HELD.get() {
+        return WritesHeld(None);
+    }
+    let held = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    WRITES_HELD.set(true);
+    WritesHeld(Some(held))
+}
+
 fn estimated_size(e: &EntityType) -> usize {
     match e {
         EntityType::Mesh(m) => 40 * m.vertices.len() + 48 * m.faces.len() + 2000,
@@ -1261,6 +1292,14 @@ impl ImportLayers {
             self.writable.insert(key);
         }
         Ok(())
+    }
+
+    pub(crate) fn was_locked(&self, layer: &str) -> bool {
+        self.relock.contains_key(&normalize_name(layer))
+    }
+
+    pub(crate) fn relock(&mut self, layer: &str) {
+        self.relock.insert(normalize_name(layer), layer.to_owned());
     }
 
     pub(crate) fn mark_written(&mut self, layer: &str) {

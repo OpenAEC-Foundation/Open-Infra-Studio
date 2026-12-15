@@ -8,6 +8,7 @@ pub mod heights;
 pub mod massa;
 pub mod landmeten;
 pub mod landxml;
+pub mod levering;
 pub mod model3d;
 pub mod ondergrond;
 pub mod riool;
@@ -153,11 +154,21 @@ impl Ctx {
 }
 
 pub fn document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+    read_document(needs, extra, true)
+}
+
+pub(crate) fn document_without_selection(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+    read_document(needs, extra, false)
+}
+
+fn read_document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], selection: bool) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
     if let Some(doc) = bridge::view() {
         return Ok(doc);
     }
     let mut small: Vec<ocs_plugin_api::host::codec::Handle> = extra.to_vec();
-    small.extend(bridge::selection().unwrap_or_default());
+    if selection {
+        small.extend(bridge::selection().unwrap_or_default());
+    }
     let mut meshes = Vec::new();
     for (kind, _, hs) in bridge::index_read() {
         if needs.contains(&kind.as_str()) {
@@ -168,12 +179,33 @@ pub fn document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -
     small.retain(|h| seen.insert(*h));
     meshes.retain(|h| seen.insert(*h));
     let mut doc = bridge::partial_document(&small, 500)?;
+    if needs.contains(&"tin") {
+        if let Ok(found) = terrain_objects() {
+            for e in found {
+                if seen.insert(e.common().handle) {
+                    bridge::adopt(&mut doc, e);
+                }
+            }
+        }
+    }
+    meshes.retain(|h| doc.get_entity(*h).is_none());
     for chunk in meshes.chunks(4) {
         for e in bridge::entities(chunk)?.into_iter().flatten() {
-            put(&mut doc, e);
+            bridge::adopt(&mut doc, e);
         }
     }
     Ok(doc)
+}
+
+fn terrain_objects() -> Result<Vec<EntityType>, String> {
+    let mut out = Vec::new();
+    for (kind, layer, page) in [("MESH", "*-OG-TRIANGULATIE-*", 4), ("3DFACE", "*-OG-TRIANGULATIE-*", 500), ("POLYLINE3D", "*-OG-GRENS-*", 500)] {
+        bridge::visit_query_pages(serde_json::json!({"type": kind, "layer": layer}), page, |e| {
+            out.push(e);
+            Ok(())
+        })?;
+    }
+    Ok(out)
 }
 
 pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
@@ -182,19 +214,11 @@ pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4])
         let query = serde_json::json!({"type": kind, "xdata_app": bridge::XDATA_APP, "bounds": area});
         for e in bridge::query(query)? {
             if doc.get_entity(e.common().handle).is_none() {
-                put(&mut out, e);
+                bridge::adopt(&mut out, e);
             }
         }
     }
     Ok(out)
-}
-
-fn put(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: EntityType) {
-    e.common_mut().owner_handle = ocs_plugin_api::host::codec::Handle::NULL;
-    if !doc.layers.iter().any(|l| l.name == e.common().layer) {
-        let _ = doc.layers.add(ocs_plugin_api::host::codec::tables::Layer::new(e.common().layer.as_str()));
-    }
-    let _ = doc.add_entity(e);
 }
 
 #[derive(Default)]
@@ -218,6 +242,16 @@ impl Out {
 
     pub fn is_empty(&self) -> bool {
         self.layers.iter().all(|(_, e)| e.is_empty())
+    }
+
+    pub(crate) fn entities_mut(&mut self) -> impl Iterator<Item = &mut EntityType> {
+        self.layers.iter_mut().flat_map(|(_, e)| e.iter_mut())
+    }
+
+    pub(crate) fn take(&mut self, other: Out) {
+        for (spec, e) in other.layers {
+            self.put(&spec, e);
+        }
     }
 
     pub fn write(self, label: &str) -> Result<usize, String> {
@@ -382,7 +416,26 @@ impl Hoogtebron {
     }
 
     pub fn label(&self) -> String {
-        if self.src.is_ahn() { "AHN4 maaiveld (DTM)".into() } else { self.src.label() }
+        Self::label_of(&self.src)
+    }
+
+    fn label_of(src: &crate::gis::terrain::Source) -> String {
+        if src.is_ahn() { "AHN4 maaiveld (DTM)".into() } else { src.label() }
+    }
+
+    pub(crate) fn fetched(bron: &str) -> bool {
+        use crate::gis::terrain::{Kind, Source};
+        let number = |s: &str| s.parse::<f64>().is_ok() || s.replace(',', ".").parse::<f64>().is_ok();
+        let grid = [Kind::Ahn, Kind::Terrarium].into_iter().any(|kind| {
+            let label = Self::label_of(&Source { kind, crs: String::new(), model: Model::Dtm });
+            bron.strip_prefix(label.as_str()).and_then(|r| r.strip_prefix(" om de ")).and_then(|r| r.strip_suffix(" m")).is_some_and(number)
+        });
+        let cloud = crate::gis::pointcloud::Edition::ALL.into_iter().any(|e| {
+            [(format!("{}-puntenwolk, ", e.short()), ", cel "), (format!("{} point cloud, ", e.short()), ", cell ")].into_iter().any(|(head, cell)| {
+                bron.strip_prefix(head.as_str()).and_then(|r| r.rsplit_once(cell)).and_then(|(_, r)| r.split_once(" m, tol ")).is_some_and(|(c, t)| number(c) && t.strip_suffix(" m").is_some_and(number))
+            })
+        });
+        grid || cloud || bron == "CityGML"
     }
 
     pub fn attribution(&self) -> &'static str {
@@ -395,15 +448,15 @@ impl Hoogtebron {
 }
 
 pub enum Maaiveld {
-    Tin(terrein::Tin),
+    Tin(levering::Ground),
     Bron(Hoogtebron),
     Puntenwolk(puntenwolk::Strook),
 }
 
 impl Maaiveld {
-    fn reference(&self) -> heights::HeightReference {
+    pub(crate) fn reference(&self) -> heights::HeightReference {
         match self {
-            Self::Tin(t) => t.reference.clone(),
+            Self::Tin(g) => g.references().for_calculation().unwrap_or_default(),
             Self::Bron(b) => b.reference(),
             Self::Puntenwolk(_) => heights::HeightReference::default(),
         }
@@ -413,15 +466,13 @@ impl Maaiveld {
         if let Some(g) = &ctx.opt.puntenwolk {
             return Ok(Maaiveld::Puntenwolk(puntenwolk::Strook::new(ctx, g)?));
         }
-        match terrein::Tin::from_document(doc)? {
-            Some(t) => Ok(Maaiveld::Tin(t)),
-            None => Ok(Maaiveld::Bron(hoogtebron(ctx)?)),
-        }
+        let ground = levering::Ground::read(doc, &['B'])?;
+        if ground.is_empty() { Ok(Maaiveld::Bron(hoogtebron(ctx)?)) } else { Ok(Maaiveld::Tin(ground)) }
     }
 
     pub fn height(&mut self, p: XY, f: f64) -> Option<f64> {
         match self {
-            Maaiveld::Tin(t) => t.height(p).map(|z| z / f),
+            Maaiveld::Tin(g) => g.sample(p).map(|(_, z)| z / f),
             Maaiveld::Bron(b) => b.height(p),
             Maaiveld::Puntenwolk(s) => s.height(p),
         }
@@ -429,19 +480,24 @@ impl Maaiveld {
 
     pub fn label(&self) -> String {
         match self {
-            Maaiveld::Tin(t) => format!("terrein (TIN, {} driehoeken)", t.triangles.len()),
+            Maaiveld::Tin(g) => g.label(),
             Maaiveld::Bron(b) => b.label().to_string(),
             Maaiveld::Puntenwolk(s) => s.label(),
         }
     }
 
-    pub fn note_source(&self) {
-        if let Maaiveld::Bron(b) = self {
-            bridge::note_source(b.attribution());
-        }
-        if let Maaiveld::Puntenwolk(s) = self {
-            if let Some(a) = s.attribution() {
-                bridge::note_source(&a);
+    pub fn confirm(&self) -> Result<(), String> {
+        match self {
+            Maaiveld::Tin(g) => g.check().map(drop),
+            Maaiveld::Bron(b) => {
+                bridge::note_source(b.attribution());
+                Ok(())
+            }
+            Maaiveld::Puntenwolk(s) => {
+                if let Some(a) = s.attribution() {
+                    bridge::note_source(&a);
+                }
+                Ok(())
             }
         }
     }
@@ -481,7 +537,10 @@ pub fn info() -> Result<String, String> {
     }
     let mut conflicts = Vec::new();
     let mut surface = |c: char| {
-        match terrein::Tin::of_status(&doc, c) {
+        let read = if c == 'N' { terrein::Tin::design(&doc) } else { levering::surface(&doc, c, levering::Scope::All).and_then(|s| {
+                s.map(|mut s| s.check_all().map(|_| s.tin)).transpose()
+            }) };
+        match read {
             Ok(Some(t)) => {
                 let (lo, hi) = t.range();
                 let mut summary = json!({"driehoeken": t.triangles.len(), "punten": t.points.len(), "hoogte_min": lo / f, "hoogte_max": hi / f});
@@ -502,6 +561,8 @@ pub fn info() -> Result<String, String> {
     if !conflicts.is_empty() {
         api::note("hoogtereferentie_melding", conflicts.join(". "));
     }
+    let (deliveries, overlaps) = levering::info(&doc);
+    let superseded = deliveries.iter().filter(|d| d["status"] == "vervangen").count();
     let points = doc.model_space_entities().filter(|e| crate::object_data::DrawingPoint::is_survey(e)).count();
     api::note("projectlocatie", ctx.site.as_ref().map(|s| json!({"naam": s.label, "crs": s.crs, "x": s.origin_e, "y": s.origin_n, "breedte": s.width, "hoogte": s.height, "absoluut": s.absolute})).unwrap_or(serde_json::Value::Null));
     api::note("eenheid_per_m", f);
@@ -512,8 +573,26 @@ pub fn info() -> Result<String, String> {
     api::note("terrein_bestaand", existing.clone());
     api::note("terrein_ontwerp", design.clone());
     api::note("meetpunten", points);
+    let surveys = if deliveries.is_empty() {
+        String::new()
+    } else {
+        let label = |d: &serde_json::Value| d["label"].as_str().unwrap_or_default().to_owned();
+        let current: Vec<String> = deliveries.iter().filter(|d| d["status"] == "actueel").map(label).collect();
+        let mut text = format!(" {}: {}.", crate::lang::tr("Bestaand maaiveld van boven naar onder", "Existing ground from top to bottom"), current.join(", "));
+        if superseded > 0 {
+            let old: Vec<String> = deliveries.iter().filter(|d| d["status"] == "vervangen").map(label).collect();
+            text.push_str(&format!(" {}: {}.", crate::lang::tr("Vervangen", "Superseded"), old.join(", ")));
+        }
+        let plain: Vec<String> = deliveries.iter().filter(|d| d["zonder_leveringsgegevens"] == true).map(label).collect();
+        if !plain.is_empty() {
+            text.push_str(&format!(" {}: {}.", crate::lang::tr("Zonder leveringsgegevens (3D-vlakken uit andere CAD, één terrein, op tekenvolgorde)", "Without delivery data (3D faces from other CAD, one terrain, in drawing order)"), plain.join(", ")));
+        }
+        text + &levering::overlap_text(&overlaps)
+    };
+    api::note("leveringen", deliveries);
+    api::note("overlappingen", overlaps);
     Ok(format!(
-        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.",
+        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{surveys}",
         axes.len(),
         frames.len(),
         designs.len(),

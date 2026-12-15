@@ -5,6 +5,7 @@ use open_infra::{
 };
 use std::path::Path;
 use std::sync::Arc;
+use open_infra::civiel::levering::Choice;
 
 use crate::import_drawing::Drawing;
 
@@ -31,7 +32,7 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
     };
     let progress = std::cell::RefCell::new(Vec::new());
     let result = bridge::with_command_context(target, None, None, || {
-        landxml::import(&path, &options, &|message| progress.borrow_mut().push(message))
+        landxml::import(&path, &options, &Choice::Default, &[], &|message| progress.borrow_mut().push(message))
     });
 
     assert!(drawing.unexpected.lock().unwrap().is_empty(), "{:?}", drawing.unexpected.lock().unwrap());
@@ -97,7 +98,7 @@ fn an_unnumbered_xy_observation_does_not_make_a_hole_in_the_terrain_after_reopen
 #[test]
 fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/landxml/survey-feet.xml");
-    check_survey(|options| { landxml::import(&path, options, &|_| {}).unwrap(); });
+    check_survey(|options| { landxml::import(&path, options, &Choice::Default, &[], &|_| {}).unwrap(); });
 
     for (profile, number, field) in [
         ("ri-ninigret-2018", "ID", "Elevation_m"),
@@ -252,12 +253,12 @@ fn terrain_from_observations(doc: CadDocument, tab_id: u64, unit_factor: f64, op
         doc_path: None,
         writes: Default::default(),
     };
-    bridge::with_command_context(target, None, None, || terrein::create(options, terrein::TinSource::Points, &|_| {})).unwrap();
+    bridge::with_command_context(target, None, None, || terrein::create(options, terrein::TinSource::Points, &Choice::Default, &|_| {})).unwrap();
     let mut output = CadDocument::new();
     for e in reopened.entities.lock().unwrap().drain(..) {
         output.add_entity(e).unwrap();
     }
-    terrein::Tin::from_document(&output).unwrap().unwrap()
+    open_infra::civiel::levering::surface(&output, 'B', open_infra::civiel::levering::Scope::All).unwrap().unwrap().tin
 }
 
 #[test]
@@ -281,7 +282,7 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
             sender: drawing.clone(), tab_id: 73008 + i as u64, unit_factor: 1000.,
             doc_path: None, writes: Default::default(),
         };
-        bridge::with_command_context(target, None, None, || landxml::import(&path, &options, &|_| {})).unwrap();
+        bridge::with_command_context(target, None, None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
         std::fs::remove_file(path).unwrap();
         for e in drawing.entities.lock().unwrap().drain(..) {
             let handle = doc.add_entity(e).unwrap();
@@ -323,8 +324,10 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
     assert!(selected.contains(",'Yard & quay',"), "{selected}");
     let mixed = ifc(None);
     assert!(mixed.contains("'EPSG:28992'") && !mixed.contains("EPSG:5709") && !mixed.contains("Yard") && !mixed.contains("Pier"), "{mixed}");
-    let Err(conflict) = open_infra::civiel::Maaiveld::find(&ctx, &doc) else { panic!("used incompatible terrain heights") };
-    assert!(conflict.contains("Yard & quay") && conflict.contains("Pier"), "{conflict}");
+    let mut ground = open_infra::civiel::Maaiveld::find(&ctx, &doc).unwrap();
+    let height = ground.height([500.0, 500.0], ctx.f).unwrap();
+    assert!(height > 1.0, "the Pier survey (10 ft) lies on top of the Yard survey (0): {height}");
+    ground.confirm().unwrap();
     ctx.site = None;
     assert!(export(&ctx, &first).contains(r#"verticalDatum="Yard &amp; quay""#));
 
@@ -334,8 +337,54 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
         doc_path: None, writes: Default::default(),
     };
     let error = bridge::with_command_context(target, None, None, || {
-        terrein::create(&options, terrein::TinSource::Points, &|_| {})
+        terrein::create(&options, terrein::TinSource::Points, &Choice::Default, &|_| {})
     }).unwrap_err();
     assert!(error.contains("Yard & quay") && error.contains("Pier"), "{error}");
     assert!(output.entities.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_import_dialog_says_where_each_overlapping_surface_will_lie() {
+    let dir = std::env::temp_dir().join(format!("ois-dialog-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let surface = |name: &str, x0: f64, z: f64, date: &str| format!(
+        r#"<Surface name="{name}"><Definition surfType="TIN"><Pnts><P id="1">0 {x0} {z}</P><P id="2">0 {x1} {z}</P><P id="3">20 {x0} {z}</P></Pnts>
+        <Faces><F>1 2 3</F></Faces></Definition><Feature name="OpenInfra"><Property label="surveyDate" value="{date}"/></Feature></Surface>"#,
+        x1 = x0 + 20.0
+    );
+    let file = |name: &str, surfaces: &[String]| {
+        let path = dir.join(name);
+        std::fs::write(&path, format!(
+            r#"<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2"><Units><Metric linearUnit="meter"/></Units>
+            <CoordinateSystem verticalDatum="NAP"/><Surfaces>{}</Surfaces></LandXML>"#,
+            surfaces.join("")
+        )).unwrap();
+        path
+    };
+    let first = file("first.xml", &[surface("Meting 2024", 0.0, 1.0, "2024-01-01")]);
+    let second = file("second.xml", &[surface("Oud 2023", 0.0, 2.0, "2023-01-01"), surface("Elders 2025", 100.0, 3.0, "2025-01-01")]);
+    let drawing = Arc::new(Drawing::default());
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 73011, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let options = CivielOptions::default();
+    let candidates = bridge::with_command_context(target.clone(), None, None, || {
+        landxml::import(&first, &options, &Choice::Default, &[], &|_| {}).unwrap();
+        landxml::revision_candidates(&second, &options)
+    });
+    let [c] = candidates.as_slice() else { panic!("{candidates:?}") };
+    assert!(c.label.contains("Meting 2024"), "{c:?}");
+    assert_eq!(c.incoming, vec![("Oud 2023".to_owned(), false)], "{c:?}");
+    bridge::with_command_context(target, None, None, || landxml::import(&second, &options, &Choice::Default, &[], &|_| {})).unwrap();
+    let order = |name: &str| -> f64 {
+        let entities = drawing.entities.lock().unwrap();
+        let data = |e: &EntityType| -> Vec<String> {
+            e.common().extended_data.get_record(bridge::XDATA_APP).map(|r| r.values.iter().filter_map(|v| match v {
+                ocs_plugin_api::host::XDataValue::String(s) => Some(s.clone()),
+                _ => None,
+            }).collect()).unwrap_or_default()
+        };
+        let values = entities.iter().filter(|e| matches!(e, EntityType::Mesh(_))).map(data).find(|d| d.iter().any(|v| *v == format!("terrein={name}"))).unwrap();
+        values.iter().find_map(|v| v.strip_prefix("oi.terrain.v1.order=")).unwrap().parse().unwrap()
+    };
+    assert!(order("Oud 2023") < order("Meting 2024"));
+    std::fs::remove_dir_all(dir).unwrap();
 }

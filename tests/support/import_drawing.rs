@@ -127,6 +127,26 @@ impl PluginRequestSender for Drawing {
             PluginRequest::QueryEntities { .. } if self.entities.lock().unwrap().is_empty() && self.tables.lock().unwrap().is_none() => {
                 PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: vec![], count: 0, next_offset: None }))
             }
+            PluginRequest::QueryEntities { query } if query.contains("-OG-") => {
+                let q: serde_json::Value = serde_json::from_str(&query).unwrap();
+                let layer = q["layer"].as_str().unwrap_or_default().trim_matches('*').to_ascii_uppercase();
+                let kind = |e: &EntityType| match e {
+                    EntityType::Mesh(_) => "MESH",
+                    EntityType::Face3D(_) => "3DFACE",
+                    EntityType::Polyline3D(_) => "POLYLINE3D",
+                    _ => "",
+                };
+                let found: Vec<EntityType> = self.entities.lock().unwrap().iter().enumerate()
+                    .filter(|(_, e)| kind(e) == q["type"].as_str().unwrap_or_default() && e.common().layer.to_ascii_uppercase().contains(&layer))
+                    .map(|(i, e)| {
+                        let mut e = e.clone();
+                        e.common_mut().handle = Handle::from(i as u64 + 1);
+                        e
+                    })
+                    .collect();
+                let count = found.len() as u64;
+                PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: found, count, next_offset: None }))
+            }
             PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
             PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::from(1002u64))),
             PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use ocs_plugin_api::host::codec::entities::{Mesh, MeshFace, Polyline3D};
-use ocs_plugin_api::host::codec::{Color, EntityType, Vector3};
+use ocs_plugin_api::host::codec::{Color, EntityType, Handle, Vector3};
 
 use super::{record, v3, Ctx, Out};
 use crate::gis::bag3d::{self, Kind, Lod};
@@ -1136,13 +1136,13 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| [q[0], q[1], p[2] * f]);
     let roofs = spec(&ctx, "OG", "BEBOUWING")?;
     let walls = spec(&ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
-    let relief = spec(&ctx, "OG", "TRIANGULATIE")?;
     let natural = style != BagStyle::Nlcs;
     let rgb = |c: (u8, u8, u8)| natural.then_some(Color::Rgb { r: c.0, g: c.1, b: c.2 });
     let mut bron: Option<super::Hoogtebron> = None;
     let mut out = Out::default();
     let (mut faces, mut skipped) = (0usize, 0usize);
     let mut per_theme: std::collections::BTreeMap<&str, usize> = Default::default();
+    let mut relief_faces: Vec<[P3; 3]> = Vec::new();
     let total = model.seen;
     for (i, o) in model.objects.iter().enumerate() {
         if i % 500 == 0 {
@@ -1225,21 +1225,32 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
                 out.put(&roofs, rm.finish(&roofs.name, roof_c, Some(&d)));
                 out.put(&walls, wm.finish(&walls.name, wall_c, Some(&d)));
             }
+            Theme::Relief => {
+                let before = relief_faces.len();
+                for (_, rings) in &o.surfaces {
+                    for t in bag3d::triangulate(rings) {
+                        if let (Some(a), Some(b), Some(c)) = (p3(&t[0]), p3(&t[1]), p3(&t[2])) {
+                            relief_faces.push([a, b, c]);
+                        }
+                    }
+                }
+                if relief_faces.len() == before {
+                    skipped += 1;
+                    continue;
+                }
+                faces += relief_faces.len() - before;
+            }
             _ => {
-                let (layer, colour, smooth) = if o.theme == Theme::Relief {
-                    (relief.clone(), rgb((128, 140, 104)), true)
-                } else {
+                let (layer, colour) = {
                     let Some(layer) = layer else {
                         skipped += 1;
                         continue;
                     };
-                    (layer, rgb(natural_colour(collection, &props)), false)
+                    (layer, rgb(natural_colour(collection, &props)))
                 };
                 let mut m = MeshBuilder::default();
                 for (_, rings) in &o.surfaces {
-                    if !smooth {
-                        m.new_group();
-                    }
+                    m.new_group();
                     for t in bag3d::triangulate(rings) {
                         if let (Some(a), Some(b), Some(c)) = (p3(&t[0]), p3(&t[1]), p3(&t[2])) {
                             m.tri(a, b, c);
@@ -1266,7 +1277,41 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     progress("CityGML tekenen…".into());
     let json = path.to_string_lossy().to_ascii_lowercase().contains(".json");
     let kind = if json { "CityJSON" } else { "CityGML" };
-    let n = out.write_import(kind, &crate::bridge::file_source(path))?.len();
+    let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let relief = match super::terrein::Tin::from_faces(&relief_faces) {
+        Some(tin) => {
+            use super::levering::{Origin, Placement};
+            let placement = Placement::plan(&super::levering::Choice::Default, opt.nlcs.status, Origin::Model, &[(&tin, Default::default())])?;
+            let name = format!("{} {file}", crate::lang::tr("Reliëf", "Relief"));
+            let mut own = Out::default();
+            let (spec, _, id) = super::terrein::draw_referenced(&ctx, &tin, &name, &format!("{kind} {file}"), 0.0, &tin.reference, &placement.stamp(0), &mut own)?;
+            if let Some(c) = rgb((128, 140, 104)) {
+                for e in own.entities_mut().filter(|e| matches!(e, EntityType::Mesh(_))) {
+                    e.common_mut().color = c;
+                }
+            }
+            out.take(own);
+            Some((placement, spec.name.chars().next().unwrap_or('B').to_string(), id))
+        }
+        None => None,
+    };
+    let (n, placed) = crate::bridge::with_import_undo(kind, || {
+        let handles = out.write_import(kind, &crate::bridge::file_source(path))?;
+        let mut placed = None;
+        if let Some((placement, status, id)) = &relief {
+            let found = crate::bridge::entities(&handles).unwrap_or_default();
+            let mine: Vec<Handle> = handles
+                .iter()
+                .zip(&found)
+                .filter(|(_, e)| matches!(e, Some(e @ EntityType::Mesh(_)) if crate::object_data::value(e, super::terrein::TERRAIN_ID) == Some(id.as_str())))
+                .map(|(h, _)| *h)
+                .collect();
+            crate::bridge::index_add("tin", status, &mine, false);
+            let replaced = placement.apply(kind, &mine)?;
+            placed = Some(placement.report(replaced, &mine));
+        }
+        Ok((handles.len(), placed))
+    })?;
     if let Some(b) = &bron {
         crate::bridge::note_source(b.attribution());
     }
@@ -1276,11 +1321,12 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     super::api::note("crs", crs.clone());
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
     Ok(format!(
-        "{} ({crs}): {done} objecten ({}) met {faces} driehoeken{}{} — {n} elementen.",
+        "{} ({crs}): {done} objecten ({}) met {faces} driehoeken{}{} — {n} elementen.{}",
         if json { "CityJSON" } else { "CityGML" },
         themes.join(", "),
         if outside > 0 { format!("; {outside} buiten het projectgebied") } else { String::new() },
         if skipped > 0 { format!("; {skipped} overgeslagen") } else { String::new() },
+        placed.unwrap_or_default(),
     ))
 }
 

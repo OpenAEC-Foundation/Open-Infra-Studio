@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::entities::{Polyline3D, TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{Circle, Color, EntityType, Vector3};
@@ -61,6 +61,13 @@ impl Stop {
 pub struct DropPath {
     pub points: Vec<P3>,
     pub stop: Stop,
+    pub over: Vec<usize>,
+}
+
+enum Seam {
+    Into(usize, Option<f64>),
+    Along(usize),
+    Stop(Stop),
 }
 
 impl DropPath {
@@ -160,22 +167,52 @@ impl Flow {
     }
 
     pub fn locate(&self, p: XY) -> Option<usize> {
+        self.holding(p).next()
+    }
+
+    fn holding(&self, p: XY) -> impl Iterator<Item = usize> + '_ {
         let c = ((p[0] - self.origin[0]) / self.cell).floor();
         let r = ((p[1] - self.origin[1]) / self.cell).floor();
-        if c < 0.0 || r < 0.0 || c as usize >= self.cols || r as usize >= self.rows {
-            return None;
-        }
-        self.cells[r as usize * self.cols + c as usize].iter().map(|t| *t as usize).find(|&t| {
+        let inside = c >= 0.0 && r >= 0.0 && (c as usize) < self.cols && (r as usize) < self.rows;
+        let cell: &[u32] = if inside { &self.cells[r as usize * self.cols + c as usize] } else { &[] };
+        cell.iter().map(|t| *t as usize).filter(move |&t| {
             let [a, b, c] = self.tin.triangles[t].map(|i| self.xy(i));
             let s = 1e-9 * len(sub(b, a)).max(len(sub(c, a)));
             cross(sub(b, a), sub(p, a)) >= -s && cross(sub(c, b), sub(p, b)) >= -s && cross(sub(a, c), sub(p, c)) >= -s
         })
     }
 
+    fn beyond(&self, t: usize, p: XY) -> Option<usize> {
+        self.holding(p).find(|&u| u != t)
+    }
+
     fn plane_z(&self, t: usize, p: XY) -> f64 {
         let a = self.tin.points[self.tin.triangles[t][0]];
         let g = self.grad[t];
         a[2] + g[0] * (p[0] - a[0]) + g[1] * (p[1] - a[1])
+    }
+
+    fn seam(&self, t: usize, q: XY, here: f64, d: XY, size: f64, (iu, iw): (usize, usize), over: &mut BTreeSet<usize>) -> Seam {
+        let past = [q[0] + d[0] * size * 1e-6, q[1] + d[1] * size * 1e-6];
+        let Some(t2) = self.beyond(t, past) else { return Seam::Stop(Stop::Edge) };
+        over.insert(t2);
+        let there = self.plane_z(t2, q);
+        let step = 1e-9 * (1.0 + here.abs());
+        if there <= here + step {
+            return Seam::Into(t2, (there < here - step).then_some(there));
+        }
+        let (zu, zw) = (self.tin.points[iu][2], self.tin.points[iw][2]);
+        if zu < zw {
+            Seam::Along(iu)
+        } else if zw < zu {
+            Seam::Along(iw)
+        } else {
+            Seam::Stop(Stop::Pit)
+        }
+    }
+
+    fn on_edge(&self, a: usize, b: usize) -> impl Iterator<Item = usize> + '_ {
+        self.around[a].iter().copied().filter(move |&t| self.tin.triangles[t].contains(&b))
     }
 
     fn across_level(&self, v: usize) -> Option<Vec<usize>> {
@@ -227,6 +264,7 @@ impl Flow {
         }
         let t0 = self.locate(p)?;
         let mut pts = vec![[p[0], p[1], self.plane_z(t0, p)]];
+        let mut over: BTreeSet<usize> = BTreeSet::new();
         let mut state = At::Tri(t0);
         let mut cur = p;
         let mut seen: HashSet<usize> = HashSet::new();
@@ -234,13 +272,14 @@ impl Flow {
         for _ in 0..500_000 {
             match state {
                 At::Tri(t) => {
+                    over.insert(t);
                     let g = self.grad[t];
                     let gl = len(g);
                     let tri = self.tin.triangles[t];
                     if gl < 1e-12 {
                         let v = *tri.iter().min_by(|a, b| len(sub(self.xy(**a), cur)).total_cmp(&len(sub(self.xy(**b), cur)))).unwrap();
                         if seen.contains(&v) {
-                            return Some(DropPath { points: pts, stop: Stop::Flat });
+                            return Some(DropPath { points: pts, stop: Stop::Flat, over: over.into_iter().collect() });
                         }
                         pts.push(self.tin.points[v]);
                         cur = self.xy(v);
@@ -267,7 +306,7 @@ impl Flow {
                     let Some((lam, k, mu)) = best else {
                         if let Some(&v) = tri.iter().find(|&&v| len(sub(self.xy(v), cur)) <= tol) {
                             if seen.contains(&v) {
-                                return Some(DropPath { points: pts, stop: Stop::Pit });
+                                return Some(DropPath { points: pts, stop: Stop::Pit, over: over.into_iter().collect() });
                             }
                             cur = self.xy(v);
                             hop_from = None;
@@ -282,23 +321,43 @@ impl Flow {
                             (cross(e, sub(cur, u)) / l).abs() <= 1e-6 * l.max(1.0) && along > -1e-9 && along < l + 1e-9
                         });
                         let Some(k) = on else {
-                            return Some(DropPath { points: pts, stop: Stop::Flat });
+                            return Some(DropPath { points: pts, stop: Stop::Flat, over: over.into_iter().collect() });
                         };
                         let (iu, iw) = (tri[k], tri[(k + 1) % 3]);
-                        match self.nb[t][k] {
-                            Some(t2) if hop_from != Some(t2) => {
+                        let next = match self.nb[t][k] {
+                            Some(t2) if hop_from != Some(t2) => Some(Seam::Into(t2, None)),
+                            Some(_) => None,
+                            None => match self.seam(t, cur, self.plane_z(t, cur), d, size, (iu, iw), &mut over) {
+                                Seam::Into(t2, _) if hop_from == Some(t2) => None,
+                                s => Some(s),
+                            },
+                        };
+                        match next {
+                            Some(Seam::Into(t2, down)) => {
+                                if let Some(z) = down {
+                                    pts.push([cur[0], cur[1], z]);
+                                }
                                 hop_from = Some(t);
                                 state = At::Tri(t2);
                             }
-                            _ => {
+                            Some(Seam::Along(v)) => {
+                                over.extend(self.on_edge(iu, iw));
+                                pts.push(self.tin.points[v]);
+                                cur = self.xy(v);
+                                hop_from = None;
+                                state = At::Vert(v);
+                            }
+                            Some(Seam::Stop(stop)) => return Some(DropPath { points: pts, stop, over: over.into_iter().collect() }),
+                            None => {
                                 let (zu, zw) = (self.tin.points[iu][2], self.tin.points[iw][2]);
                                 let v = if zu < zw {
                                     iu
                                 } else if zw < zu {
                                     iw
                                 } else {
-                                    return Some(DropPath { points: pts, stop: Stop::Flat });
+                                    return Some(DropPath { points: pts, stop: Stop::Flat, over: over.into_iter().collect() });
                                 };
+                                over.extend(self.on_edge(iu, iw));
                                 pts.push(self.tin.points[v]);
                                 cur = self.xy(v);
                                 hop_from = None;
@@ -320,7 +379,24 @@ impl Flow {
                     let (zu, zw) = (self.tin.points[iu][2], self.tin.points[iw][2]);
                     pts.push([q[0], q[1], zu + mu * (zw - zu)]);
                     let Some(t2) = self.nb[t][k] else {
-                        return Some(DropPath { points: pts, stop: Stop::Edge });
+                        match self.seam(t, q, zu + mu * (zw - zu), d, size, (iu, iw), &mut over) {
+                            Seam::Into(t2, down) => {
+                                if let Some(z) = down {
+                                    pts.push([q[0], q[1], z]);
+                                }
+                                cur = q;
+                                hop_from = Some(t);
+                                state = At::Tri(t2);
+                            }
+                            Seam::Along(v) => {
+                                over.extend(self.on_edge(iu, iw));
+                                pts.push(self.tin.points[v]);
+                                cur = self.xy(v);
+                                state = At::Vert(v);
+                            }
+                            Seam::Stop(stop) => return Some(DropPath { points: pts, stop, over: over.into_iter().collect() }),
+                        }
+                        continue;
                     };
                     let e = sub(self.xy(iw), self.xy(iu));
                     let inward = [e[1], -e[0]];
@@ -334,7 +410,7 @@ impl Flow {
                         } else if zw < zu {
                             iw
                         } else {
-                            return Some(DropPath { points: pts, stop: Stop::Flat });
+                            return Some(DropPath { points: pts, stop: Stop::Flat, over: over.into_iter().collect() });
                         };
                         pts.push(self.tin.points[v]);
                         cur = self.xy(v);
@@ -343,7 +419,7 @@ impl Flow {
                 }
                 At::Vert(v) => {
                     if !seen.insert(v) {
-                        return Some(DropPath { points: pts, stop: Stop::Pit });
+                        return Some(DropPath { points: pts, stop: Stop::Pit, over: over.into_iter().collect() });
                     }
                     let zv = self.tin.points[v][2];
                     let pv = self.xy(v);
@@ -376,7 +452,10 @@ impl Flow {
                     }
                     if best.is_none() && !self.border[v] {
                         if let Some(route) = self.across_level(v) {
+                            let mut from = v;
                             for w in &route {
+                                over.extend(self.on_edge(from, *w));
+                                from = *w;
                                 seen.insert(*w);
                                 pts.push(self.tin.points[*w]);
                             }
@@ -387,11 +466,26 @@ impl Flow {
                             continue;
                         }
                     }
+                    if best.is_none() && self.border[v] {
+                        let beside: Vec<(usize, f64)> = self.holding(pv).filter(|u| !self.around[v].contains(u)).map(|u| (u, self.plane_z(u, pv))).collect();
+                        over.extend(beside.iter().map(|(u, _)| *u));
+                        let step = 1e-9 * (1.0 + zv.abs());
+                        if let Some(&(u, z)) = beside.iter().filter(|(_, z)| *z < zv - step).min_by(|a, b| a.1.total_cmp(&b.1)) {
+                            pts.push([pv[0], pv[1], z]);
+                            hop_from = None;
+                            state = At::Tri(u);
+                            continue;
+                        }
+                        if !beside.is_empty() {
+                            return Some(DropPath { points: pts, stop: Stop::Pit, over: over.into_iter().collect() });
+                        }
+                    }
                     match best {
-                        None if self.border[v] => return Some(DropPath { points: pts, stop: Stop::Edge }),
-                        None => return Some(DropPath { points: pts, stop: Stop::Pit }),
+                        None if self.border[v] => return Some(DropPath { points: pts, stop: Stop::Edge, over: over.into_iter().collect() }),
+                        None => return Some(DropPath { points: pts, stop: Stop::Pit, over: over.into_iter().collect() }),
                         Some((_, true, t)) => state = At::Tri(t),
                         Some((_, false, w)) => {
+                            over.extend(self.on_edge(v, w));
                             pts.push(self.tin.points[w]);
                             cur = self.xy(w);
                             state = At::Vert(w);
@@ -400,7 +494,7 @@ impl Flow {
                 }
             }
         }
-        Some(DropPath { points: pts, stop: Stop::Limit })
+        Some(DropPath { points: pts, stop: Stop::Limit, over: over.into_iter().collect() })
     }
 }
 
@@ -741,43 +835,89 @@ fn tool_layer(name: &str, aci: u8) -> LayerSpec {
     LayerSpec { name: name.into(), color: aci, rgb: crate::nlcs::color_rgb(aci), true_color: None, lineweight: None, linetype: "CONTINUOUS".into(), object_id: 0 }
 }
 
-fn surface(ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<(Tin, String), String> {
-    let doc = super::document(&["tin"], &[])?;
-    if let Some(t) = Tin::existing_or_any(&doc)? {
-        let label = t!("TIN in de tekening ({} driehoeken)", "TIN in the drawing ({} triangles)", t.triangles.len());
-        return Ok((t, label));
+enum Terrain {
+    Ground(super::levering::Composite),
+    Design(Tin),
+}
+
+impl Terrain {
+    fn tin(&self) -> &Tin {
+        match self {
+            Terrain::Ground(c) => &c.tin,
+            Terrain::Design(t) => t,
+        }
     }
-    let bron = super::hoogtebron(ctx)?;
-    progress(t!("{} ophalen…", "Fetching {}…", bron.label()));
-    let pts = bron.grid_points(ctx, spacing, progress)?;
-    crate::bridge::note_source(bron.attribution());
-    let tin = Tin::build(&pts, spacing * 3.0 * ctx.f)?;
-    Ok((tin, t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.label())))
+
+    fn checked(&mut self, over: Option<&[usize]>) -> Result<String, String> {
+        match self {
+            Terrain::Ground(c) => {
+                match over {
+                    Some(triangles) => c.check_on(triangles)?,
+                    None => c.check_all()?,
+                };
+                Ok(t!("TIN in de tekening ({} driehoeken){}", "TIN in the drawing ({} triangles){}", c.tin.triangles.len(), c.said()))
+            }
+            Terrain::Design(t) => Ok(t!("TIN in de tekening ({} driehoeken)", "TIN in the drawing ({} triangles)", t.triangles.len())),
+        }
+    }
+}
+
+fn existing_or_design(doc: &ocs_plugin_api::host::codec::CadDocument, from: &[XY]) -> Result<Option<Terrain>, String> {
+    match super::levering::surface(doc, 'B', super::levering::Scope::Connected(from.to_vec()))? {
+        Some(c) => Ok(Some(Terrain::Ground(c))),
+        None => Ok(Tin::design(doc)?.map(Terrain::Design)),
+    }
+}
+
+enum DropGround {
+    Drawing(ocs_plugin_api::host::codec::CadDocument),
+    Fetched(Flow, String),
 }
 
 pub struct DropSession {
     ctx: Ctx,
-    flow: Flow,
-    source: String,
+    ground: DropGround,
     count: usize,
 }
 
 impl DropSession {
     pub fn new(opt: &super::CivielOptions, spacing: f64, progress: &dyn Fn(String)) -> Result<DropSession, String> {
         let ctx = Ctx::new(opt)?;
-        let (tin, source) = surface(&ctx, spacing, progress)?;
-        Ok(DropSession { ctx, flow: Flow::new(tin), source, count: 0 })
+        let doc = super::document(&["tin"], &[])?;
+        let own = doc.model_space_entities().any(|e| matches!(super::terrein::terrain_status(e), Some('B' | 'N')));
+        let ground = if own {
+            DropGround::Drawing(doc)
+        } else {
+            let bron = super::hoogtebron(&ctx)?;
+            progress(t!("{} ophalen…", "Fetching {}…", bron.label()));
+            let pts = bron.grid_points(&ctx, spacing, progress)?;
+            crate::bridge::note_source(bron.attribution());
+            let tin = Tin::build(&pts, spacing * 3.0 * ctx.f)?;
+            DropGround::Fetched(Flow::new(tin), t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.label()))
+        };
+        Ok(DropSession { ctx, ground, count: 0 })
     }
 
     pub fn run(&mut self, starts: &[XY]) -> Result<String, String> {
+        let (paths, source) = match &self.ground {
+            DropGround::Fetched(flow, source) => (starts.iter().map(|p| flow.drop_path(*p)).collect::<Vec<_>>(), source.clone()),
+            DropGround::Drawing(doc) => {
+                let mut terrain = existing_or_design(doc, starts)?.ok_or(tr("geen terrein in de tekening", "no terrain in the drawing"))?;
+                let flow = Flow::new(terrain.tin().clone());
+                let paths: Vec<Option<DropPath>> = starts.iter().map(|p| flow.drop_path(*p)).collect();
+                let over: Vec<usize> = paths.iter().flatten().flat_map(|p| p.over.iter().copied()).collect();
+                let source = terrain.checked(Some(&over))?;
+                (paths, source)
+            }
+        };
         let f = self.ctx.f;
         let k = self.ctx.k;
         let line_l = tool_layer("OI-WATERDRUPPEL", 5);
         let mut out = Out::default();
         let mut rows = Vec::new();
         let mut texts = Vec::new();
-        for p in starts {
-            let Some(path) = self.flow.drop_path(*p) else {
+        for (p, path) in starts.iter().zip(paths) {
+            let Some(path) = path else {
                 texts.push(t!("{:.1}, {:.1}: buiten het terrein", "{:.1}, {:.1}: outside the surface", p[0], p[1]));
                 continue;
             };
@@ -790,7 +930,7 @@ impl DropSession {
                 ("lengte_m", format!("{length:.2}")),
                 ("verval_m", format!("{drop:.3}")),
                 ("einde", path.stop.label().to_string()),
-                ("bron", self.source.clone()),
+                ("bron", source.clone()),
             ]);
             let mut pl = Polyline3D::from_points(path.points.iter().map(|q| v3([q[0], q[1]], q[2])).collect());
             pl.flags.closed = false;
@@ -833,8 +973,8 @@ impl DropSession {
         }
         out.write(crate::lang::tr("Waterdruppel", "Water drop"))?;
         super::api::note("druppels", rows);
-        super::api::note("bron", self.source.clone());
-        Ok(t!("Waterdruppel over {} — {}.", "Water drop over {} — {}.", self.source, texts.join("; ")))
+        super::api::note("bron", source.clone());
+        Ok(t!("Waterdruppel over {} — {}.", "Water drop over {} — {}.", source, texts.join("; ")))
     }
 }
 
@@ -889,14 +1029,15 @@ struct Model {
     source: String,
 }
 
-fn model(ctx: &Ctx, req: &CatchmentRequest, progress: &dyn Fn(String)) -> Result<Model, String> {
+fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(String)) -> Result<Model, String> {
     let want = req.source.as_deref().map(|s| s.to_ascii_uppercase());
     if want.as_deref() != Some("AHN") {
         let doc = super::document(&["tin"], &[])?;
-        if let Some(t) = Tin::existing_or_any(&doc)? {
+        if let Some(mut terrain) = existing_or_design(&doc, outlets)? {
+            let label = terrain.checked(None)?;
             progress(tr("Raster van de TIN…", "Grid from the TIN…"));
-            let grid = grid_from_tin(&t, req.cell, ctx.f)?;
-            return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), source: t!("TIN in de tekening, cel {} m", "TIN in the drawing, cell {} m", req.cell) });
+            let grid = grid_from_tin(terrain.tin(), req.cell, ctx.f)?;
+            return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), source: t!("{label}, cel {} m", "{label}, cell {} m", req.cell) });
         }
         if want.as_deref() == Some("TIN") {
             return Err(tr("geen TIN in de tekening: maak er een (CIV_TIN) of kies BRON=AHN", "no TIN in the drawing: make one (CIV_TIN) or choose BRON=AHN"));
@@ -964,7 +1105,8 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
     if !req.outlets.layers.is_empty() && wanted.len() == req.outlets.points.len() {
         return Err(t!("niets gevonden op laag {} (punten, blokken of cirkels)", "nothing found on layer {} (points, blocks or circles)", req.outlets.layers.join(";")));
     }
-    let m = model(&ctx, &req, progress)?;
+    let at: Vec<XY> = wanted.iter().map(|(_, p)| *p).collect();
+    let m = model(&ctx, &req, &at, progress)?;
     let g = &m.grid;
     progress(tr("Afvoerrichtingen (Priority-Flood, D8)…", "Flow directions (Priority-Flood, D8)…"));
     let d = drainage(g);

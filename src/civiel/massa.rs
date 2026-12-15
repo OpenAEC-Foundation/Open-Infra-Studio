@@ -307,11 +307,11 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         Some(p) => (read_corridor_csv(&p)?, tf!("dwarsprofielen van de corridor ({})", "corridor sections ({})", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
         None => {
             progress(tr("Dwarsprofielen meten op het ontwerpoppervlak…", "Measuring sections on the design surface…").into());
-            let design = Tin::of_status(&doc, 'N')?.ok_or(tr("geen corridorlijst en geen ontwerpoppervlak (N): maak eerst een corridor", "no corridor list and no design surface (N): make a corridor first"))?;
+            let design = Tin::design(&doc)?.ok_or(tr("geen corridorlijst en geen ontwerpoppervlak (N): maak eerst een corridor", "no corridor list and no design surface (N): make a corridor first"))?;
             let mut ground = Maaiveld::find(&ctx, &doc)?;
-            ground.reference().check_against(&design.reference)?;
             let rows = rows_from_tin(&ctx, &al, &design, &mut ground, req.every, req.reach)?;
-            ground.note_source();
+            ground.confirm()?;
+            ground.reference().check_against(&design.reference)?;
             (rows, tf!("ontwerp (N) t.o.v. {} om de {} m", "design (N) against {} every {} m", ground.label(), fmt_n(req.every)))
         }
     };

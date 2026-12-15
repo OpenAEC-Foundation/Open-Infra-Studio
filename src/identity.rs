@@ -149,6 +149,10 @@ fn handle_text(h: Handle) -> String {
     format!("{:X}", h.value())
 }
 
+pub(crate) fn stored_id(e: &EntityType) -> Option<Uuid> {
+    stored(e).map(|(id, _)| id)
+}
+
 fn stored(e: &EntityType) -> Option<(Uuid, u32)> {
     stored_in(e.common().extended_data.get_record(APP)?)
 }

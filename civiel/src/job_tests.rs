@@ -220,7 +220,7 @@ fn saved_ribbon_buttons_keep_their_ids_and_run_english_commands() {
             ModuleEvent::Command(cmd) | ModuleEvent::PluginFileDialog { command: cmd, .. } => cmd,
             _ => panic!("{id}: expected a command or file dialog"),
         };
-        assert_eq!(cmd, open_infra::commands::canonical(id), "{id}: ribbon must run its English command");
+        assert_eq!(cmd.split_whitespace().next(), Some(open_infra::commands::canonical(id)), "{id}: ribbon must run its English command");
     }
 }
 

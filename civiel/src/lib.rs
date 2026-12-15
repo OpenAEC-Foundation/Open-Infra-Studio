@@ -118,6 +118,15 @@ fn file_tool(id: &'static str, label: &'static str, icon: IconKind, title: &str,
     if big { RibbonItem::LargeTool(t) } else { RibbonItem::LabeledTool(t) }
 }
 
+fn asking(mut item: RibbonItem) -> RibbonItem {
+    if let RibbonItem::LargeTool(t) | RibbonItem::LabeledTool(t) = &mut item {
+        if let ModuleEvent::PluginFileDialog { command, .. } = &mut t.event {
+            command.push_str(" VRAAG=JA");
+        }
+    }
+    item
+}
+
 fn terrain_tools() -> Vec<RibbonItem> {
     use open_infra::lang::{dutch, tr};
     let cloud = tr("Puntenwolk (LAS, LAZ, E57, PLY, PTS, XYZ)", "Point cloud (LAS, LAZ, E57, PLY, PTS, XYZ)");
@@ -187,7 +196,7 @@ impl CadModule for CivielModule {
                     title: tr("Punten", "Points"),
                     tools: vec![
                         file_tool("CIV_PUNTEN_IMPORT", tr("Punten importeren", "Import points"), I_POINTS, tr("Puntenbestand openen", "Open a point file"), tr("Puntenbestand (PNEZD, PENZD, CSV)", "Point file (PNEZD, PENZD, CSV)"), &["csv", "txt", "xyz", "pnt", "asc"], true),
-                        file_tool("CIV_LANDXML", "LandXML", I_LANDXML, tr("LandXML openen", "Open LandXML"), "LandXML", &["xml", "landxml"], false),
+                        asking(file_tool("CIV_LANDXML", "LandXML", I_LANDXML, tr("LandXML openen", "Open LandXML"), "LandXML", &["xml", "landxml"], false)),
                         menu("CIV_MENU_PUNTEN", tr("Punten", "Points"), I_PLACE, vec![
                             ("CIV_POINT", tr("Punt plaatsen", "Place point"), I_PLACE),
                             ("CIV_HEIGHT_REFERENCE", tr("Hoogtereferentie", "Height reference"), I_ANALYSIS),
@@ -558,6 +567,82 @@ impl InteractiveCommand for ReferenceDialog {
                 *SUBMITTED_REFERENCE.lock().unwrap() = Some((self.tab, edit));
                 return CommandStep::Dispatch("CIV_HEIGHT_REFERENCE APPLY".into());
             }
+        }
+        CommandStep::Done
+    }
+}
+
+struct ImportDialog {
+    tab: u64,
+    file: String,
+    opt: civiel::CivielOptions,
+    design: Vec<String>,
+    candidates: Vec<landxml::Candidate>,
+}
+
+type Submitted = (u64, String, civiel::CivielOptions, civiel::levering::Choice, Vec<String>);
+static SUBMITTED_IMPORT: Mutex<Option<Submitted>> = Mutex::new(None);
+
+impl ImportDialog {
+    fn answers(&self) -> (Vec<(String, civiel::levering::Choice)>, usize) {
+        use civiel::levering::Choice;
+        let side = |above: bool| if above { tr("boven", "above") } else { tr("onder", "under") };
+        let default = self
+            .candidates
+            .iter()
+            .map(|c| match c.incoming.as_slice() {
+                [(_, above), rest @ ..] if rest.iter().all(|(_, a)| a == above) => format!("{} {}", side(*above), c.label),
+                all => all.iter().map(|(name, above)| format!("{name} {} {}", side(*above), c.label)).collect::<Vec<_>>().join(", "),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut out = vec![(format!("{} ({default})", tr("Standaardvolgorde", "Default order")), Choice::Default)];
+        let mut preselect = 0;
+        for c in &self.candidates {
+            if c.alike && preselect == 0 {
+                preselect = out.len();
+            }
+            out.push((format!("{} {}", tr("Vervangt", "Replaces"), c.label), Choice::Replaces(c.handle.clone())));
+            out.push((format!("{} {}", tr("Ligt boven", "Lies above"), c.label), Choice::Above(c.handle.clone())));
+            out.push((format!("{} {}", tr("Ligt onder", "Lies under"), c.label), Choice::Below(c.handle.clone())));
+        }
+        (out, preselect)
+    }
+}
+
+impl InteractiveCommand for ImportDialog {
+    fn prompt(&self) -> String {
+        tr("LandXML inlezen", "Import LandXML").into()
+    }
+
+    fn on_point(&mut self, _: [f64; 3]) -> CommandStep { CommandStep::Done }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        let (answers, default_index) = self.answers();
+        let options = answers.into_iter().map(|(label, _)| label).collect();
+        let name = std::path::Path::new(&self.file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Some(DialogDef::new(self.prompt()).width(560.0)
+            .with_control(DialogControl::InfoText {
+                text: format!("{name}: {}", tr(
+                    "dit terrein overlapt bestaand maaiveld in de tekening. Waar het overlapt geeft het bovenste terrein de hoogte. Een revisie vervangt de oude meting: die blijft in de tekening, op de V-lagen, en telt niet meer mee.",
+                    "this terrain overlaps existing ground in the drawing. Where they overlap, the terrain on top gives the height. A revision replaces the old survey: it stays in the drawing, on the V layers, and no longer counts.",
+                )),
+                align_h: None,
+            })
+            .with_control(DialogControl::Choice { id: "plaats".into(), label: tr("Plaats", "Place").into(), options, default_index })
+            .submit_label(tr("Inlezen", "Import")).cancel_label(tr("Annuleren", "Cancel")))
+    }
+
+    fn on_dialog_response(&mut self, response: DialogResponse) -> CommandStep {
+        if let DialogResponse::Submitted(values) = response {
+            let (answers, preselect) = self.answers();
+            let index = match values.get("plaats") {
+                Some(DialogValue::Choice { index, .. }) => *index,
+                _ => preselect,
+            };
+            let Some((_, choice)) = answers.into_iter().nth(index) else { return CommandStep::Done };
+            *SUBMITTED_IMPORT.lock().unwrap() = Some((self.tab, std::mem::take(&mut self.file), self.opt.clone(), choice, std::mem::take(&mut self.design)));
+            return CommandStep::Dispatch("CIV_LANDXML APPLY".into());
         }
         CommandStep::Done
     }
@@ -1275,6 +1360,23 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         return Ok(());
     }
     match verb {
+        "CIV_TERRAIN_ORDER" => {
+            let label = tr("Terreinvolgorde", "Terrain order");
+            let get = |k: &str| args.str(k).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+            let usage = tr(
+                "CIV_TERRAIN_ORDER [TERREIN=<terrein> BOVEN=<terrein> | ONDER=<terrein> | VERVANGT=<terrein>[;…]] | HERSTEL=<terrein> (een terrein: naam of handle)",
+                "CIV_TERRAIN_ORDER [TERREIN=<terrain> BOVEN=<terrain> (above) | ONDER=<terrain> (under) | VERVANGT=<terrain>[;…] (replaces)] | HERSTEL=<terrain> (restore; a terrain: name or handle)",
+            );
+            opt(&["TERREIN", "BOVEN", "ONDER", "VERVANGT", "HERSTEL"])?;
+            match (get("TERREIN"), get("BOVEN"), get("ONDER"), get("VERVANGT"), get("HERSTEL")) {
+                (None, None, None, None, None) => job(host, label, id, move |_| civiel::levering::listing()),
+                (None, None, None, None, Some(old)) => job(host, label, id, move |_| civiel::levering::restore(&old)),
+                (Some(t), Some(o), None, None, None) => job(host, label, id, move |_| civiel::levering::reorder(&t, &o, true)),
+                (Some(t), None, Some(o), None, None) => job(host, label, id, move |_| civiel::levering::reorder(&t, &o, false)),
+                (Some(t), None, None, Some(old), None) => job(host, label, id, move |_| civiel::levering::revise(&t, &old)),
+                _ => return Err(usage.into()),
+            }
+        }
         "CIV_HEIGHT_REFERENCE" => {
             if !scripted {
                 let handles = host.selection();
@@ -1301,13 +1403,31 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 HeightSelection::update(&edit.handles, edit.previous.as_deref(), &edit.datum, edit.unlock)
             });
         }
+        "CIV_LANDXML" if args.words == ["APPLY"] && id.is_none() => {
+            let (file, o, choice, design) = SUBMITTED_IMPORT.lock().unwrap().take().filter(|(tab, ..)| *tab == host.tab_id())
+                .map(|(_, file, o, choice, design)| (file, o, choice, design))
+                .ok_or(tr("kies het bestand opnieuw", "choose the file again"))?;
+            job(host, "LandXML", id, move |p| landxml::import(std::path::Path::new(&file), &o, &choice, &design, p));
+        }
         "CIV_POINTS_IMPORT" | "CIV_LANDXML" => {
             let Some(file) = path() else {
                 return Err("geef een bestand: CIV_POINTS_IMPORT <pad> (of kies via de knop in het lint)".into());
             };
             if verb == "CIV_LANDXML" {
-                let o = opt(&["CODES", "CODETABEL"])?;
-                job(host, "LandXML", id, move |p| landxml::import(std::path::Path::new(&file), &o, p));
+                let o = opt(&["CODES", "CODETABEL", "VERVANGT", "BOVEN", "ONDER", "ONTWERP", "VRAAG"])?;
+                let choice = civiel::levering::Choice::from_args(args.str("VERVANGT"), args.str("BOVEN"), args.str("ONDER"))?;
+                let design: Vec<String> = args.str("ONTWERP").map(|v| v.split(';').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+                let ribbon = args.str("VRAAG").is_some_and(|v| v.eq_ignore_ascii_case("JA")) && id.is_none();
+                let said = ["VERVANGT", "BOVEN", "ONDER"].iter().any(|k| args.str(k).is_some());
+                if ribbon && !said {
+                    let candidates = landxml::revision_candidates(std::path::Path::new(&file), &o);
+                    if !candidates.is_empty() {
+                        let tab = host.tab_id();
+                        bridge::start_interactive(host, Box::new(ImportDialog { tab, file, opt: o, design, candidates }));
+                        return Ok(());
+                    }
+                }
+                job(host, "LandXML", id, move |p| landxml::import(std::path::Path::new(&file), &o, &choice, &design, p));
             } else {
                 let o = opt(&["CODES", "CODETABEL", "DATUM", "DATUM_HEX"])?;
                 let reference = args.datum_name("DATUM")?.as_deref().map(civiel::heights::HeightReference::declared).transpose()?.unwrap_or_default();
@@ -1349,9 +1469,10 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             });
         }
         "CIV_TIN" => {
-            let mut own = vec!["BRON", "LAAG"];
+            let mut own = vec!["BRON", "LAAG", "VERVANGT", "BOVEN", "ONDER"];
             own.extend(civiel::puntenwolk::TinVraag::ARGS);
             let o = opt(&own)?;
+            let choice = civiel::levering::Choice::from_args(args.str("VERVANGT"), args.str("BOVEN"), args.str("ONDER"))?;
             let source = match args.str("BRON").map(|s| s.to_ascii_uppercase()) {
                 None | Some(_) if args.str("LAAG").is_some() => terrein::TinSource::Layer(args.str("LAAG").unwrap().to_string()),
                 None if args.str("BESTAND").is_some() => terrein::TinSource::Puntenwolk(civiel::puntenwolk::TinVraag::from_args(args)?),
@@ -1365,7 +1486,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                     _ => return Err("BRON: AHN, SELECTIE, PUNTEN, PUNTENWOLK of AUTO (of LAAG=<laagnaam>)".into()),
                 },
             };
-            job(host, "TIN maken", id, move |p| terrein::create(&o, source, p));
+            job(host, "TIN maken", id, move |p| terrein::create(&o, source, &choice, p));
         }
         "CIV_CONTOURS" | "CIV_ELEVATION_ANALYSIS" => {
             let o = opt(&["OPPERVLAK"])?;
@@ -1744,7 +1865,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             } else if verb == "CIV_POINT_CLOUD_FILE" && args.str("BESTAND").is_none() {
                 return Err(open_infra::lang::tr("geef een puntenwolkbestand: CIV_POINT_CLOUD_FILE <pad> (of kies via de knop in het lint)", "give a point cloud file: CIV_POINT_CLOUD_FILE <path> (or pick one with the ribbon button)").into());
             }
-            job(host, open_infra::lang::tr("TIN uit puntenwolk", "TIN from point cloud"), id, move |p| terrein::create(&o, terrein::TinSource::Puntenwolk(v), p));
+            job(host, open_infra::lang::tr("TIN uit puntenwolk", "TIN from point cloud"), id, move |p| terrein::create(&o, terrein::TinSource::Puntenwolk(v), &civiel::levering::Choice::Default, p));
         }
         "CIV_MESH" => {
             let o = opt(civiel::mesh::MeshVraag::ARGS)?;
@@ -1846,7 +1967,8 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         "CIV_PROFILES_UPDATE" => {
             let o = opt(&["CONTROLE"])?;
             let only = args.words.iter().any(|w| w.eq_ignore_ascii_case("CONTROLE") || w.eq_ignore_ascii_case("CHECK"));
-            job(host, "Bijwerken", id, move |p| civiel::graaf::update(&o, only, p));
+            let given: Vec<String> = args.keys().map(str::to_owned).collect();
+            job(host, "Bijwerken", id, move |p| civiel::graaf::update(&o, &given, only, p));
         }
         "CIV_LABELS_UPDATE" => {
             let o = opt(&[])?;
@@ -2010,8 +2132,8 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             ));
             host.push_info(
             "[Open Infra — Civiel] Lint: selectie en klikken; scripts: argumenten SLEUTEL=waarde, coördinaten x,y in het projectstelsel, ID=<naam> schrijft <config>/api/<naam>.json. \
-             CIV_POINTS_IMPORT <pad> [FORMAAT=] [DATUM=], CIV_HEIGHT_REFERENCE DATUM= [VAN=] [ONTGRENDEL=ja], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad>; \
-             CIV_TIN [BRON=AHN|PUNTEN|SELECTIE] [LAAG=] [STATUS=B|N] [AFSTAND=] [MAXRIBBE=]; CIV_CONTOURS / CIV_ELEVATION_ANALYSIS [OPPERVLAK=B|N]; CIV_VOLUME [ONTWERP=PEIL] [PEIL=] [CEL=]; \
+             CIV_POINTS_IMPORT <pad> [FORMAAT=] [DATUM=], CIV_HEIGHT_REFERENCE DATUM= [VAN=] [ONTGRENDEL=ja], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad> [VERVANGT=<terrein>[;…]|GEEN | BOVEN=<terrein> | ONDER=<terrein>] [ONTWERP=<oppervlak>[;…]]; \
+             CIV_TIN [BRON=AHN|PUNTEN|SELECTIE] [LAAG=] [STATUS=B|N] [AFSTAND=] [MAXRIBBE=] [VERVANGT=<terrein>[;…]|GEEN | BOVEN=<terrein> | ONDER=<terrein>]; CIV_TERRAIN_ORDER [TERREIN=<terrein> BOVEN=|ONDER=|VERVANGT=<terrein>] | HERSTEL=<terrein>; CIV_CONTOURS / CIV_ELEVATION_ANALYSIS [OPPERVLAK=B|N]; CIV_VOLUME [ONTWERP=PEIL] [PEIL=] [CEL=]; \
              CIV_ALIGNMENT AS=<handle> | PI=x,y;x,y;… R=r;… [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
              CIV_LONG_PROFILE AS= [PLAATS=x,y]; CIV_DESIGN_PROFILE AS= PVI=station:hoogte;… [BOOG=]; CIV_CROSS_SECTIONS AS= [PLAATS=] [OM=] [LINKS=] [RECHTS=]; \
              3D: CIV_BAG3D [LOD=1.2|1.3|2.2] [MAX=] [STIJL=mooi|maquette|realistisch|nlcs] [RAMEN=nee], CIV_AERIAL_TERRAIN [CEL=2|10] [FOTO=auto|pdok|usgs|sentinel2|sentinel2-<jaar>] (wereldwijd: AHN of Terrain Tiles met luchtfoto), CIV_BGT3D [GROEPEN=wegen;terrein;water;gebouwen;kunstwerken;scheidingen;spoor;inrichting;vegetatie] [PANDEN=nee], CIV_3DMODEL (alles), CIV_WATER_LEVEL PEIL=<m NAP>, CIV_CITYGML <pad> [STIJL=], CIV_KLIC3D [<levering>] [VERGROOT=], CIV_SEE_THROUGH [PCT=70] [ALLES] [UIT], CIV_CPT3D [BRON=sonderingen|boringen|alles] [MAX=100] [STRAAL=0.4] [MINLAAG=0.2] [QC=nee] [LABELS=nee] (BRO: kolommen met grondsoorten); \

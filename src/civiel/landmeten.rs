@@ -417,7 +417,8 @@ impl Placer {
 
     pub fn prepare(&mut self) -> Result<(), String> {
         let doc = super::document(&["tin", "punten"], &[])?;
-        self.maaiveld = Some(Maaiveld::find(&self.ctx, &doc)?);
+        let ground = Maaiveld::find(&self.ctx, &doc)?;
+        self.maaiveld = Some(ground);
         self.next.get_or_insert_with(|| next_number(&doc));
         Ok(())
     }
@@ -435,9 +436,15 @@ impl Placer {
             }
         };
         let mut ground = self.maaiveld.as_mut().filter(|_| z.is_none());
+        if let Some(Maaiveld::Tin(g)) = ground.as_deref_mut() {
+            g.reset();
+        }
         let (height, source, reference) = match ground.as_deref_mut() {
             Some(g) => match g.height(at, self.ctx.f) {
-                Some(h) => (Some(h), g.label(), g.reference()),
+                Some(h) => {
+                    g.confirm()?;
+                    (Some(h), g.label(), g.reference())
+                }
                 None => (None, g.error().unwrap_or_else(|| g.label()), HeightReference::default()),
             },
             None => (z, crate::lang::tr("handmatig", "manual").to_owned(), HeightReference::default()),
@@ -449,9 +456,6 @@ impl Placer {
         draw_referenced(&self.ctx, std::slice::from_ref(&p), origin, &reference, &mut out)?;
         let handles = out.append(&format!("Punt {}", p.name))?;
         index_points(&handles, 1);
-        if let Some(g) = ground.filter(|_| height.is_some()) {
-            g.note_source();
-        }
         self.next = Some(next + 1);
         Ok(match height {
             Some(h) => format!("Punt {}: {} m ({source}).", p.name, nap(h, 2)),

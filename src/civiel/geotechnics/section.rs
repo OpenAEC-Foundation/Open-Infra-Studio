@@ -80,17 +80,13 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     };
     let doc = crate::civiel::document(&["tin", "as"], &extra)?;
     let (plan, where_) = plan_points(&ctx, &doc, &req.place, 0.25)?;
-    let design = if req.surface == Surface::Existing { None } else { Tin::of_status(&doc, 'N')? };
+    let design = if req.surface == Surface::Existing { None } else { Tin::design(&doc)? };
     if req.surface == Surface::Design && design.is_none() {
         return Err(tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE) in de tekening", "no design surface (N-…-OG-TRIANGULATIE) in the drawing").into());
     }
     let mut ground = Maaiveld::find(&ctx, &doc)?;
     let allow_fill = match (&design, &ground) {
         (Some(t), Maaiveld::Bron(b)) => b.check_fill(t).is_ok(),
-        (Some(t), Maaiveld::Tin(g)) => {
-            t.check_against(g)?;
-            true
-        }
         _ => true,
     };
     let mut surface = Vec::with_capacity(plan.len());
@@ -103,6 +99,10 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         if let Some(z) = d.or_else(|| if allow_fill { ground.height(*p, f) } else { None }) {
             surface.push([*x, z]);
         }
+    }
+    ground.confirm()?;
+    if let (Some(t), Maaiveld::Tin(_)) = (&design, &ground) {
+        t.reference.check_against(&ground.reference())?;
     }
     if surface.len() < plan.len() / 2 || surface.len() < 4 {
         return Err(ground.error().unwrap_or_else(|| tr("geen hoogtes langs de doorsnede", "no heights along the section").into()));
@@ -280,7 +280,6 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         out.put(&frame_t, [side_text(&ctx, [fx0, fy1 + (14.0 - 4.5 * i as f64) * k], n, 1.8, &frame_t, false)]);
     }
     let handles = out.write_handles(&name)?;
-    ground.note_source();
     let mut codes = vec![String::new(); units.len()];
     for (c, i) in &index {
         codes[*i] = c.clone();
