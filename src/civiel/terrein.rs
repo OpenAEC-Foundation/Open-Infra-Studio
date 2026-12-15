@@ -628,7 +628,8 @@ impl Subject {
 }
 
 /// The whole terrain a tool works on: the selected faces (on any layer),
-/// else the current existing ground, else the design; with `OPPERVLAK=`,
+/// else the current existing ground, else the other terrains (a design,
+/// status T) but never a superseded one; with `OPPERVLAK=`,
 /// the selected faces of that status, else all of it. As one surface, the
 /// delivery on top counting where they overlap. With it, what it says
 /// about the deliveries when several show, and which subject it is.
@@ -665,7 +666,16 @@ pub(super) fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(T
             }
             match surface(doc, 'B', Scope::All)? {
                 Some(c) => checked(Some(c), Subject::of('B', [])),
-                None => design(),
+                None => {
+                    let other: Vec<&EntityType> = doc.model_space_entities().filter(|e| terrain_status(e).is_some() && super::levering::superseded_by(e).is_none()).collect();
+                    // The status they share (a design, N); else read as a design.
+                    let statuses: HashSet<char> = other.iter().filter_map(|e| terrain_status(e)).collect();
+                    let status = match statuses.into_iter().collect::<Vec<_>>().as_slice() {
+                        [c] => *c,
+                        _ => 'N',
+                    };
+                    Ok(Tin::read(other.into_iter())?.map(|t| (t, String::new(), Subject::of(status, []))))
+                }
             }
         }
     }
@@ -809,12 +819,17 @@ impl TerrainGroups {
     /// Faces without object data are one delivery per layer: faces of
     /// another status, or on another layer, are another terrain. What the
     /// order writes on them (their place, their successor) keeps them so.
-    pub(super) fn delivery(&self, e: &EntityType) -> String {
+    /// A superseded one has the identity it got when it was replaced: two
+    /// replaced from one layer stay two on the V layer.
+    pub(crate) fn delivery(&self, e: &EntityType) -> String {
         if matches!(e, EntityType::Mesh(_)) && crate::object_data::value(e, "driehoeken").is_none() {
             return format!("mesh:{:?}", e.common().handle);
         }
         if super::levering::placed_only(e) {
-            return format!("plain:{}", e.common().layer);
+            return match crate::identity::stored_id(e).filter(|_| super::levering::superseded_by(e).is_some()) {
+                Some(id) => format!("plain:{}:{id}", e.common().layer),
+                None => format!("plain:{}", e.common().layer),
+            };
         }
         self.key(e)
     }
@@ -879,12 +894,30 @@ fn comparison_side(mut surfaces: Vec<Delivery>, opposite: &[&Tin]) -> Result<Opt
     Ok(Some((Tin::assemble(points, triangles), refs)))
 }
 
-/// Two selected surveys: say which one is the ground and how to swap.
-pub(super) fn pair_label(ground: &str) -> String {
+/// Two selected surveys compared with each other.
+pub(super) struct Pair {
+    /// The ground's first face (hex), and its name.
+    pub ground: String,
+    pub ground_name: String,
+    /// The ground is the superseded one, not the lower in the order.
+    pub superseded: bool,
+    pub design_name: String,
+}
+
+/// Two selected surveys: say which one is the ground, which the design,
+/// why, and how to swap.
+pub(super) fn pair_label(pair: &Pair) -> String {
+    let Pair { ground, ground_name, superseded, design_name } = pair;
     super::api::note("ondergrond", ground.to_owned());
-    format!("{} {ground}; {} GROND=<handle>", crate::lang::tr(
-        "de bovenste meting t.o.v. de vervangen of onderste meting", "the upper survey against the superseded or lower survey",
-    ), crate::lang::tr("omkeren met", "swap with"))
+    let why = match superseded {
+        true => crate::lang::tr("de vervangen meting", "the superseded survey"),
+        false => crate::lang::tr("de onderste in de volgorde", "the lower in the order"),
+    };
+    crate::lang::tr_format!(
+        "{} t.o.v. {} ({}, {}, als grond); omkeren met GROND=<handle>",
+        "{} against {} ({}, {}, as the ground); swap with GROND=<handle>",
+        design_name, ground_name, why, ground
+    )
 }
 
 /// What the existing ground is compared with.
@@ -902,7 +935,7 @@ pub(super) struct Comparison {
     pub design: Option<Tin>,
     pub selected: bool,
     /// Two existing surveys: which one served as the ground.
-    pub order: Option<String>,
+    pub order: Option<Pair>,
     /// The deliveries of the existing ground in order, when several show:
     /// ` (bestaand maaiveld: A boven B)`.
     pub said: String,
@@ -950,35 +983,31 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
         .filter(|e| face(e) && chosen(e))
         .partition(|e| terrain_status(e) == Some('B') || super::levering::superseded_by(e).is_some());
     let existing = || doc.model_space_entities().filter(|e| terrain_status(e) == Some('B'));
+    // Two selected surveys of the same ground, and nothing else selected: a
+    // volume between them, whatever design lies elsewhere. The ground: the
+    // superseded one, else the lower in the order.
+    let pair = match groups.deliveries(base.iter().copied())?.as_slice() {
+        [a, b] if named.is_none() && design.is_empty() && surfaces_overlap(&a.tin, &b.tin) => {
+            Some(if super::levering::lies_under(a, b) { (a, b) } else { (b, a) })
+                .map(|(g, d)| (g.key.clone(), g.name.clone(), g.superseded(), d.name.clone()))
+        }
+        _ => None,
+    };
     let mut order = None;
     let ground = if named.is_some() {
         design.append(&mut base);
         groups.deliveries(doc.model_space_entities().filter(|e| is_ground(e)))?
+    } else if let Some((under, ground_name, superseded, design_name)) = pair {
+        let (lower, upper): (Vec<_>, Vec<_>) = base.iter().copied().partition(|e| groups.delivery(e) == under);
+        order = lower.iter().map(|e| u64::from(e.common().handle)).min()
+            .map(|h| Pair { ground: format!("{h:X}"), ground_name, superseded, design_name });
+        design = upper;
+        groups.deliveries(lower.into_iter())?
     } else if design.is_empty() && !base.is_empty()
         && !doc.model_space_entities().any(|e| terrain_status(e) == Some('N'))
     {
-        let both = groups.deliveries(base.iter().copied())?;
-        let pair = match both.as_slice() {
-            [a, b] if surfaces_overlap(&a.tin, &b.tin) => {
-                // The ground: the superseded one, else the lower in the order.
-                let under = if super::levering::lies_under(a, b) { a.key.clone() } else { b.key.clone() };
-                Some(under)
-            }
-            _ => None,
-        };
-        match pair {
-            // Two surveys of the same ground: a volume between them.
-            Some(under) => {
-                let (lower, upper): (Vec<_>, Vec<_>) = base.iter().copied().partition(|e| groups.delivery(e) == under);
-                order = lower.iter().map(|e| u64::from(e.common().handle)).min().map(|h| format!("{h:X}"));
-                design = upper;
-                groups.deliveries(lower.into_iter())?
-            }
-            None => {
-                design = base;
-                groups.deliveries(existing().filter(|e| !chosen(e)))?
-            }
-        }
+        design = base;
+        groups.deliveries(existing().filter(|e| !chosen(e)))?
     } else if base.is_empty() {
         groups.deliveries(existing())?
     } else {
@@ -1099,7 +1128,7 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let level = opt.level * f;
     let what = if picked.is_some() {
         match &order {
-            Some(h) => pair_label(h),
+            Some(pair) => pair_label(pair),
             None => if selected { "ontwerp (selectie) t.o.v. terrein" } else { "ontwerpoppervlak (N) t.o.v. bestaand terrein (B)" }.to_string(),
         }
     } else {
