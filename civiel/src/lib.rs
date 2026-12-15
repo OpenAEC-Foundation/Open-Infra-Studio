@@ -362,22 +362,7 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
     host.push_info(&format!("[Open Infra] {label} …"));
     let label = label.to_string();
     std::thread::spawn(move || bridge::with_command_context(target, site, None, || {
-        let _ = api::take();
-        // Everything the command writes is one undo step, closed before
-        // its answer goes out.
-        let r = bridge::as_one_step(&label, || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&|_| {})))).unwrap_or_else(|p| {
-            Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
-        });
-        let data = api::take();
-        let r = r.map(|mut message| {
-            if let Some(note) = data.get("hoogtereferentie_melding").and_then(|v| v.as_str()) {
-                if !message.contains(note) {
-                    message.push(' ');
-                    message.push_str(note);
-                }
-            }
-            message
-        });
+        let (r, data) = api::run(&label, || f(&|_| {}));
         match &r {
             Ok(m) => bridge::info(m),
             Err(e) => bridge::error(&format!("{label}: {e}")),

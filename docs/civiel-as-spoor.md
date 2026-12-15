@@ -25,7 +25,7 @@ and against the series x = l·Σ(−1)ⁿ l⁴ⁿ/((4n+1)(2n)! 2²ⁿ), y = l·�
 
 ### `CIV_ALIGNMENT` with clothoids
 
-A new axis is new work: it goes on `N-…-AM-AS-G` unless `STATUS=` says otherwise, like the corridor that follows it. The *Create alignment* button in the Civiel window does the same.
+A new axis is new work: it goes on `N-…-AM-AS-G` unless `STATUS=` says otherwise, like the corridor that follows it. The *Create alignment* button in the Civiel window does the same, as one undo step like the command.
 
 **Running it again.** `CIV_ALIGNMENT` with the `NAAM=` of an existing axis revises that axis, in the status it has: the polyline is changed in place, so it keeps its handle, its identity (`oi.id`, and so its IFC GlobalId) and everything that refers to it. Its stationing, main points and labels are drawn again in place of the earlier ones, on the layers of its status. All of it is one undo step. The result says what was drawn on the axis and is now out of date, with the command that makes it again: the length profile and cross sections (`CIV_PROFILES_UPDATE`, which also lists them as out of date), the labels (`CIV_LABELS_UPDATE`), the design profile (`CIV_DESIGN_PROFILE`) and the corridor (`CIV_CORRIDOR`).
 

@@ -3976,7 +3976,8 @@ impl App {
         });
         if let Some((label, f)) = start {
             let settings = civiel::settings();
-            self.civiel_run = Some(Job::spawn(&format!("{label}…"), move |p| f(&settings, p)));
+            // As its command runs: one undo step.
+            self.civiel_run = Some(Job::spawn(&format!("{label}…"), move |p| civiel::api::run(label, || f(&settings, p)).0));
         }
     }
 
