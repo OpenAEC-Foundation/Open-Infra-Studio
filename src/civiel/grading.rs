@@ -1409,12 +1409,27 @@ fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], lab
 /// they were kept) lays the new triangles over the surface, as a new
 /// grading. A grading drawn again apart (`SAMENVOEGEN=nee`) leaves the
 /// surface the same way.
-fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn Fn(String)) -> Result<(usize, usize), String> {
+fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn Fn(String)) -> Result<(usize, usize, Option<String>), String> {
     let tol = 1e-5 * ctx.f;
     let (old, handles, names) = read_bouwrijp()?;
     let mut kept = own_triangles();
     let again = names.iter().any(|n| n == name);
     let layers: Option<Vec<String>> = (again && names.iter().all(|n| n == name || kept.contains_key(n))).then(|| names.iter().filter(|n| join || *n != name).cloned().collect());
+    // In the design surface already, but its own triangles are not known:
+    // where the earlier one lay outside the new one, it stays in the surface.
+    let unknown = (again && layers.is_none()).then(|| {
+        let missing: Vec<&str> = names.iter().filter(|n| *n != name && !kept.contains_key(*n)).map(String::as_str).collect();
+        api::note("ontwerp_niet_vervangen", name.to_string());
+        tf!(
+            " Het ontwerpoppervlak is van vóór deze versie en houdt de driehoeken van {} niet apart van die van {}: waar de oude {} buiten de nieuwe lag, blijft die in het ontwerpoppervlak. Om dat te herstellen: wis het ontwerpoppervlak (terrein {}) en teken {} opnieuw.",
+            " The design surface is from before this version and does not keep the triangles of {} apart from those of {}: where the old {} lay outside the new one, it stays in the design surface. To put that right: erase the design surface (terrain {}) and draw {} again.",
+            name,
+            missing.join(", "),
+            name,
+            BOUWRIJP,
+            names.join(", ")
+        )
+    });
     if join {
         kept.insert(name.to_string(), tris.to_vec());
     } else {
@@ -1437,7 +1452,7 @@ fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn
             write_bouwrijp(ctx, &all, &rest, &handles, BOUWRIJP)?;
         }
         keep_own_triangles(&kept)?;
-        return Ok((all.len(), 1));
+        return Ok((all.len(), 1, unknown));
     }
     let (all, names) = match layers {
         Some(order) => {
@@ -1454,7 +1469,7 @@ fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn
     };
     write_bouwrijp(ctx, &all, &names, &handles, BOUWRIJP)?;
     keep_own_triangles(&kept)?;
-    Ok((all.len(), names.len()))
+    Ok((all.len(), names.len(), unknown))
 }
 
 /// The gradings `order` laid over each other, each from its own triangles.
@@ -1766,7 +1781,7 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
     }
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let ((handles, (tris, gradings)), _) = drawn_again(&name, || {
+    let ((handles, (tris, gradings, unknown)), _) = drawn_again(&name, || {
         let handles = out.write_handles(&name)?;
         bridge::index_add("grading", &name, &handles, true);
         Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))
@@ -1790,8 +1805,8 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         api::note("volume_exact", exact);
     }
     Ok(tf!(
-        "{name}: {how}; plateau {} m², taluds {} m² (1:{} af, 1:{} op), aansluiting {} m{}{} — ontwerpoppervlak {} driehoeken ({} grading(s)).",
-        "{name}: {how}; plateau {} m², slopes {} m² (cut 1:{}, fill 1:{}), daylight {} m{}{} — design surface {} triangles ({} grading(s)).",
+        "{name}: {how}; plateau {} m², taluds {} m² (1:{} af, 1:{} op), aansluiting {} m{}{} — ontwerpoppervlak {} driehoeken ({} grading(s)).{}",
+        "{name}: {how}; plateau {} m², slopes {} m² (cut 1:{}, fill 1:{}), daylight {} m{}{} — design surface {} triangles ({} grading(s)).{}",
         m3(core_area),
         m3(slope_area),
         fmt_n(req.cut),
@@ -1800,7 +1815,8 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         vol.map(|(c, fl, _)| tf!("; afgraven {} m³, ophogen {} m³", "; cut {} m³, fill {} m³", m3(c), m3(fl))).unwrap_or_default(),
         if missing > 0 { tf!(" ({missing} taludlijnen zonder aansluiting op het maaiveld)", " ({missing} slope lines do not reach the ground)") } else { String::new() },
         tris,
-        gradings
+        gradings,
+        unknown.unwrap_or_default()
     ))
 }
 
@@ -1823,6 +1839,10 @@ fn drawn_again<R>(name: &str, draw: impl FnOnce() -> Result<R, String>) -> Resul
             earlier.extend(bridge::entities(chunk)?.into_iter().flatten().filter(|e| super::data_value(e, "grading").as_deref() == Some(name) && super::data_value(e, "terrein").as_deref() == Some(name)).map(|e| e.common().handle));
         }
     }
+    // The design surface is every grading's: what replaces it is
+    // `add_to_design`, never the record of one grading's run.
+    let shared: std::collections::HashSet<Handle> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "bouwrijp").flat_map(|(_, _, h)| h).collect();
+    earlier.retain(|h| !shared.contains(h));
     super::rerun::replace(name, Some(&run), earlier, draw)
 }
 
@@ -1900,7 +1920,7 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
     let length = draw_grading(&ctx, &g, from_feature.is_none().then_some((&edge[..], line.closed)), &data, &mut out)?;
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let ((handles, (tris, gradings)), _) = drawn_again(&name, || {
+    let ((handles, (tris, gradings, unknown)), _) = drawn_again(&name, || {
         let handles = out.write_handles(&name)?;
         bridge::index_add("grading", &name, &handles, true);
         Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))
@@ -1920,13 +1940,14 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
         api::note("volume_exact", exact);
     }
     Ok(tf!(
-        "{name}: {how}, {what}, {}; {} m², teen/kruin {} m{}{} — ontwerpoppervlak {tris} driehoeken ({gradings} grading(s)).",
-        "{name}: {how}, {what}, {}; {} m², toe/crest {} m{}{} — design surface {tris} triangles ({gradings} grading(s)).",
+        "{name}: {how}, {what}, {}; {} m², teen/kruin {} m{}{} — ontwerpoppervlak {tris} driehoeken ({gradings} grading(s)).{}",
+        "{name}: {how}, {what}, {}; {} m², toe/crest {} m{}{} — design surface {tris} triangles ({gradings} grading(s)).{}",
         if req.side > 0.0 { tr("rechts", "right") } else { tr("links", "left") },
         m3(slope_area),
         dec(length / f, 1),
         vol.map(|(c, fl, _)| tf!("; afgraven {} m³, ophogen {} m³", "; cut {} m³, fill {} m³", m3(c), m3(fl))).unwrap_or_default(),
         if missing > 0 { tf!(" ({missing} taludlijnen zonder aansluiting)", " ({missing} slope lines without daylight)") } else { String::new() },
+        unknown.unwrap_or_default(),
     ))
 }
 

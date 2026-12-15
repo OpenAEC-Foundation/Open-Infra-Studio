@@ -81,6 +81,9 @@ def drawing(root, path=None, offline=False, disk=None):
             process.wait(timeout=10)
 
 
+FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "dwg"
+
+
 def fields(send, handle, app):
     record = send("xdata_get", protocol=1, handles=[handle], app=app)["items"][0]
     return record["xdata"].get(app, [])
@@ -902,6 +905,28 @@ def corridor_drawn_again(root):
         reopened = tagged(send, "corridor=Corridor Weg")
         reopened_ids = sorted(oi_ids(send, reopened).values())
         total = len(send("query")["entities"])
+    # A drawing saved before runs were kept (origin/main, 7e3d794): the
+    # axis drawn again under its name and status is revised, with its
+    # stationing found where it lies; the corridor computed again replaces
+    # what carries its name.
+    old = root / "before-runs.dwg"
+    shutil.copy(FIXTURES / "redraw-before-runs-7e3d794.dwg", old)
+    with drawing(root, old) as (send, command):
+        # Before c27a9ad a new axis was drawn on B.
+        (old_axis,) = axes_named(send)[("Weg", "B")]
+        old_corridor = tagged(send, "corridor=Corridor Weg")
+        old_all = {e["handle"] for e in send("query")["entities"]}
+        old_axis_again = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg STATUS=B", "old_axis", part=None)
+        old_corridor_again = command(f"CIV_CORRIDOR AS={old_axis} SJABLOON=weg FREQUENTIE=10", "old_corridor", part=None)
+        old_now = {e["handle"] for e in send("query")["entities"]}
+        old_axes = axes_named(send)
+        new_corridor = tagged(send, "corridor=Corridor Weg")
+    print("corridor_drawn_again (before runs):", {"axis": old_axis_again, "corridor": {k: v for k, v in old_corridor_again.items() if k in ("vervangen", "niet_vervangen", "dwarsprofielen_niet_herkend")}})
+    assert old_axes == {("Weg", "B"): [old_axis]} and old_axis_again.get("herzien") == old_axis and "niet_gevonden" not in old_axis_again, old_axis_again
+    assert old_axis_again["verouderd"] == [], ("the same axis drawn again leaves nothing out of date", old_axis_again)
+    assert old_corridor and not old_corridor & old_now and len(new_corridor) == len(old_corridor), (len(old_corridor), len(new_corridor))
+    # Its section views, which carry no name, stay; the designer is told.
+    assert len(old_now) == len(old_all) and old_corridor_again.get("dwarsprofielen_niet_herkend"), ("drawn again from before runs adds or leaves entities", len(old_all), len(old_now))
     assert layer.startswith("N-"), ("a new axis is new work", layer)
     # Everything the first run drew (views and table included) is gone;
     # nothing else is.
@@ -931,14 +956,21 @@ def grading_drawn_again(root):
         k = tagged(send, "kantlijn=K")
         command("CIV_SLOPE PUNTEN=5,26;30,26 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "s", part=None)
         slope = tagged(send, "grading=S")
+        command("CIV_PLATEAU PUNTEN=40,22;50,22;50,28;40,28 PEIL=11 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "c", part=None)
+        c = tagged(send, "grading=C")
         before = {e["handle"] for e in send("query")["entities"]}
         again = command("CIV_PLATEAU PUNTEN=12,8;23,8;23,18;12,18 PEIL=11.5 TALUD=1:2 NAAM=A", "a_again", part=None)
         k_again = command("CIV_FEATURE_LINE PUNTEN=40,6;50,6;50,26 HOOGTE=MAAIVELD NAAM=K", "k_again", part=None)
         s_again = command("CIV_SLOPE PUNTEN=5,27;30,27 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "s_again", part=None)
+        # Drawn apart again: its own surface is replaced, the design
+        # surface stays as it was.
+        design = tagged(send, "grading=bouwrijp")
+        c_again = command("CIV_PLATEAU PUNTEN=41,22;51,22;51,28;41,28 PEIL=11.2 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "c_again", part=None)
         now = {e["handle"] for e in send("query")["entities"]}
-        a2, b2, k2, s2 = tagged(send, "grading=A"), tagged(send, "grading=B"), tagged(send, "kantlijn=K"), tagged(send, "grading=S")
+        a2, b2, k2, s2, c2 = tagged(send, "grading=A"), tagged(send, "grading=B"), tagged(send, "kantlijn=K"), tagged(send, "grading=S"), tagged(send, "grading=C")
         a2_ids = sorted(oi_ids(send, a2).values())
-        for _ in range(3):
+        assert tagged(send, "grading=bouwrijp") == design, "a grading drawn apart changed the design surface"
+        for _ in range(4):
             assert send("run", cmd="U")["status"] == "completed"
         undone = {e["handle"] for e in send("query")["entities"]}
     with drawing(root) as (send, command):
@@ -947,8 +979,31 @@ def grading_drawn_again(root):
         command("CIV_PLATEAU PUNTEN=24,8;34,8;34,18;24,18 PEIL=11 TALUD=1:2 NAAM=B", "fresh_b", part=None)
         command("CIV_FEATURE_LINE PUNTEN=40,6;50,6;50,26 HOOGTE=MAAIVELD NAAM=K", "fresh_k", part=None)
         fresh_s = command("CIV_SLOPE PUNTEN=5,27;30,27 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "fresh_s", part=None)
+        fresh_c = command("CIV_PLATEAU PUNTEN=41,22;51,22;51,28;41,28 PEIL=11.2 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "fresh_c", part=None)
         drawn = len(send("query")["entities"])
-    assert len(now) == drawn and not (a | k | slope) & now, ("drawn again adds or leaves entities", drawn, len(now))
+    # A drawing saved before runs were kept (origin/main, 7e3d794): each
+    # grading and feature line drawn again replaces the earlier one, the
+    # other plateau stays; the design surface, which does not keep each
+    # grading's triangles there, is said to keep the old ones.
+    old = root / "before-runs.dwg"
+    shutil.copy(FIXTURES / "redraw-before-runs-7e3d794.dwg", old)
+    with drawing(root, old) as (send, command):
+        old_a, old_b, old_c, old_k = (tagged(send, f"{kind}={n}") for kind, n in (("grading", "A"), ("grading", "B"), ("grading", "C"), ("kantlijn", "K")))
+        old_design = tagged(send, "grading=bouwrijp")
+        # What carries object data of something else, B among them.
+        unrelated = {e["handle"] for e in send("query")["entities"] if fields(send, e["handle"], "OPENINFRA")} - old_a - old_c - old_k - old_design
+        old_again = command("CIV_PLATEAU PUNTEN=10,2;20,2;20,8;10,8 PEIL=11.3 TALUD=1:2 NAAM=A", "old_a", part=None)
+        old_c_again = command("CIV_PLATEAU PUNTEN=40,22;50,22;50,28;40,28 PEIL=11.3 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "old_c", part=None)
+        old_k_again = command("CIV_FEATURE_LINE PUNTEN=5,26;30,26;30,29 HOOGTE=MAAIVELD NAAM=K", "old_k", part=None)
+        old_now = {e["handle"] for e in send("query")["entities"]}
+        new_a, new_b, new_c, new_k = (tagged(send, f"{kind}={n}") for kind, n in (("grading", "A"), ("grading", "B"), ("grading", "C"), ("kantlijn", "K")))
+    print("grading_drawn_again (before runs):", {"a": old_again, "c": old_c_again, "k": old_k_again})
+    assert old_a and old_c and old_k and not (old_a | old_c | old_k) & old_now, ("drawn again from before runs leaves the earlier one", old_a & old_now, old_c & old_now, old_k & old_now)
+    assert new_b == old_b and len(new_a) == len(old_a) and len(new_c) == len(old_c) and len(new_k) == len(old_k), (len(old_a), len(new_a), len(old_c), len(new_c), len(old_k), len(new_k))
+    assert unrelated <= old_now and len(unrelated) > 100, ("drawn again from before runs removed more", sorted(unrelated - old_now))
+    assert old_again.get("ontwerp_niet_vervangen") == "A" and "ontwerp_niet_vervangen" not in old_c_again, (old_again, old_c_again)
+    assert len(now) == drawn and not (a | k | slope | c) & now, ("drawn again adds or leaves entities", drawn, len(now))
+    assert len(c2) == len(c) and c_again["vervangen"] >= len(c) and c_again["ontwerp_driehoeken"] == fresh_c["ontwerp_driehoeken"], (c_again, fresh_c)
     assert again["vervangen"] >= len(a) and k_again["vervangen"] >= 1 and s_again["vervangen"] >= len(slope), (again, k_again, s_again)
     assert len(s2) == len(slope) and s_again["ontwerp_driehoeken"] == fresh_s["ontwerp_driehoeken"], (s_again, fresh_s)
     assert b2 == b, "the other plateau changed"

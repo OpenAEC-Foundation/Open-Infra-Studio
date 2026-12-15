@@ -97,7 +97,9 @@ All gradings join one design surface: meshes on `N-…-OG-TRIANGULATIE-G` with o
 
 So a fill slope only raises what it runs over and a cut slope only lowers it: the fill slope of a higher plot runs onto a lower neighbour until it is below that plot's level. The result has no T-junctions, so its contours (`CIV_CONTOURS OPPERVLAK=N`), height analysis (`CIV_ELEVATION_ANALYSIS OPPERVLAK=N`) and volumes work as on any TIN. The object index keeps the surface under `bouwrijp` and `tin`/`N`. With `SAMENVOEGEN=nee` a grading becomes a surface of its own.
 
-A plateau or slope drawn again with the same `NAAM=` replaces the earlier one, in one undo step: its lines, hatching, texts and triangles. It keeps its identity. In the design surface it takes the earlier one's place in the order. The drawing keeps each grading's own triangles (XRecord `OPENINFRA/GRADINGS`), and the surface is laid again from them. The result is the same as when the gradings had been drawn so from the start.
+A plateau or slope drawn again with the same `NAAM=` replaces the earlier one, in one undo step: its lines, hatching, texts and triangles. It keeps its identity. In the design surface it takes the earlier one's place in the order. The drawing keeps each grading's own triangles (XRecord `OPENINFRA/GRADINGS`), and the surface is laid again from them. The result is the same as when the gradings had been drawn so from the start. Drawn again with `SAMENVOEGEN=nee`, its own surface is replaced and the design surface stays as it was; one that was in the design surface leaves it.
+
+A grading or feature line drawn before this version is found by its name and replaced the same way. Its triangles in a design surface from before this version are not kept apart from the others: where the earlier one lay outside the new one, they stay in the design surface. The result says so (`ontwerp_niet_vervangen`) and how to put it right: erase the design surface (terrain `Bouwrijp`) and draw its gradings again.
 
 ## Exact earthwork between two TINs (`CIV_VOLUME BASIS=TIN`, `CIV_VOLUME_TIN`)
 

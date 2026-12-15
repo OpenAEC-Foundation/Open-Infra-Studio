@@ -1195,7 +1195,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let ctx = Ctx::new(&opt)?;
     let extra: Vec<Handle> = req.axis.into_iter().chain(req.targets.iter().map(|t| t.1)).collect();
     let doc = super::document(&["tin", "ontwerpprofiel", "corridor"], &extra)?;
-    let (al, _, _) = as_profiel::axis(&doc, req.axis)?;
+    let (al, axis_h, _) = as_profiel::axis(&doc, req.axis)?;
     let (f, k) = (ctx.f, ctx.k);
     let len_m = al.length() / f;
     let asm = req.assembly;
@@ -1474,11 +1474,26 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     // replaces (`rerun`).
     let whole = req.from.is_none() && req.to.is_none();
     let corridor = format!("Corridor {name}");
-    let run = super::rerun::key("corridor", &if whole { corridor.clone() } else { format!("{corridor} {}-{}", station(al.start + lo), station(al.start + hi)) });
+    // The axis by its handle: a revised axis keeps it, and an axis of
+    // another status under the same name has its own corridor.
+    let range = if whole { String::new() } else { format!(" {}-{}", station(al.start + lo), station(al.start + hi)) };
+    let run = super::rerun::key("corridor", &format!("{corridor} {}{range}", super::api::handle_text(axis_h)));
     let mut earlier = super::rerun::drawn(&run);
+    let mut unknown = None;
+    let mut before_runs = false;
     if earlier.is_empty() && whole {
-        // A corridor drawn before its runs were kept: what carries its name.
-        earlier = doc.model_space_entities().filter(|e| super::data_value(e, "corridor").as_deref() == Some(corridor.as_str())).map(|e| e.common().handle).collect();
+        // A corridor drawn before its runs were kept: what carries its
+        // name and its lines in the index, when only this axis has that
+        // name. Its section views carry no name of their own.
+        let mut named = doc.model_space_entities().filter(|e| super::data_value(e, "corridor").as_deref() == Some(corridor.as_str())).map(|e| e.common().handle).collect::<Vec<_>>();
+        named.extend(crate::bridge::index_read().into_iter().filter(|(k, n, _)| k == "corridor" && *n == corridor).flat_map(|(_, _, h)| h));
+        let axes = as_profiel::axes_named(&doc, &al.name);
+        if axes.len() > 1 && !named.is_empty() {
+            unknown = Some(axes.len());
+        } else {
+            before_runs = !named.is_empty();
+            earlier = named;
+        }
     }
     // Section views with the design and its layers, when asked: without a
     // place, where the earlier run drew its views.
@@ -1648,9 +1663,31 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     if let Maaiveld::Tin(g) = &ground {
         super::api::note("maaiveld_leveringen", g.name_list());
     }
+    // An earlier corridor of that name that cannot be told apart: left.
+    let unknown_t = match unknown {
+        Some(n) => {
+            super::api::note("niet_vervangen", corridor.clone());
+            trf!(
+                " {} van vóór deze versie is niet vervangen: {} assen heten '{}', en welke hij volgde staat niet in de tekening. Wis hem zelf als hij niet meer geldt.",
+                " {} from before this version has not been replaced: {} alignments are called '{}', and which one it followed is not in the drawing. Erase it yourself if it no longer holds.",
+                corridor,
+                n,
+                al.name
+            )
+        }
+        None if before_runs => {
+            super::api::note("dwarsprofielen_niet_herkend", true);
+            trf!(
+                " {} was getekend vóór deze versie: de oppervlakken, lijnen en lichamen zijn vervangen, maar zijn dwarsprofielaanzichten dragen zijn naam niet en blijven staan, als hij die had. Wis ze zelf.",
+                " {} was drawn before this version: its surfaces, lines and bodies have been replaced, but its section views do not carry its name and remain, if it had any. Erase them yourself.",
+                corridor
+            )
+        }
+        None => String::new(),
+    };
     Ok(trf!(
-        "Corridor {} ({}, {:.0} m) op {}: {} dwarsprofielen{}, ontwerp {} tot {} m; afgraven {} m³, ophogen {} m³ (balans {} m³){}; {} driehoeken, {} kantlijnen{} — {} elementen. Lijst: {}",
-        "Corridor {} ({}, {:.0} m) on {}: {} cross sections{}, design {} to {} m; cut {} m³, fill {} m³ (balance {} m³){}; {} triangles, {} feature lines{} — {} entities. List: {}",
+        "Corridor {} ({}, {:.0} m) op {}: {} dwarsprofielen{}, ontwerp {} tot {} m; afgraven {} m³, ophogen {} m³ (balans {} m³){}; {} driehoeken, {} kantlijnen{} — {} elementen. Lijst: {}{}",
+        "Corridor {} ({}, {:.0} m) on {}: {} cross sections{}, design {} to {} m; cut {} m³, fill {} m³ (balance {} m³){}; {} triangles, {} feature lines{} — {} entities. List: {}{}",
         name,
         asm.name,
         sections[sections.len() - 1].s - sections[0].s,
@@ -1670,7 +1707,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         match &csv_path {
             Ok(p) => p.display().to_string(),
             Err(e) => trf!("niet geschreven ({})", "not written ({})", e),
-        }
+        },
+        unknown_t
     ))
 }
 
