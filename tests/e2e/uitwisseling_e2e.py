@@ -1246,6 +1246,24 @@ def existing_ground(root, ahn=False):
             # lower survey (10 m), on to its east edge (0 m).
             assert row["eindpunt"][0] > 155019.9 and math.isclose(row["eindpunt"][2], 0.0, abs_tol=1e-6), row
             assert math.isclose(row["verval_m"], 16, abs_tol=1e-6) and row["einde"] == "rand van het terrein", row
+            # Let go on the seam itself: from the upper survey (15 m) down
+            # the same step and on to the east edge, as from inside it.
+            run("CIV_WATER_DROP PUNTEN=155010,463002", "drop14seam")
+            row, = result("drop14seam")["data"]["druppels"]
+            assert row["eindpunt"][0] > 155019.9 and math.isclose(row["eindpunt"][2], 0.0, abs_tol=1e-6), row
+            assert math.isclose(row["verval_m"], 15, abs_tol=1e-6) and row["einde"] == "rand van het terrein", row
+
+    @case("L10: a drop that falls down a step onto a survey of another datum is refused, and names it")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('stepYard', grid('Werf', range(10, 21, 10), range(0, 11, 10), lambda x, y: 10 + x), datum='Yard')}", "yard")
+            run(f"CIV_LANDXML {survey('stepNap', grid('Helling', range(0, 11, 10), range(0, 11, 10), lambda x, y: 35 - x))}", "nap")
+            # Down the NAP survey to the seam (25 m), down the step onto the
+            # Yard survey (20 m), which slopes back up: it stays there.
+            before = send("query")["entities"]
+            run("CIV_WATER_DROP PUNTEN=155009,463002", "drop10", success=False)
+            assert "Yard" in result("drop10")["message"] and send("query")["entities"] == before, result("drop10")
 
     @case("D15: a catchment does not take a ground of another datum that only its box touches")
     def _():

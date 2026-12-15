@@ -777,6 +777,12 @@ impl Composite {
         self.check(vec![true; self.parts.len()])
     }
 
+    /// For a tool that reads it on these triangles of its `tin`.
+    pub fn check_on(&mut self, triangles: &[usize]) -> Result<HeightReference, String> {
+        let used = self.parts_of(triangles.iter().copied().filter(|t| *t < self.from.len()));
+        self.check(used)
+    }
+
     /// For a tool that reads it at `points` (drawing units).
     pub fn check_at(&mut self, points: &[XY]) -> Result<HeightReference, String> {
         let used = self.parts_of(points.iter().filter_map(|p| self.tin.at(*p).map(|(t, _)| t)));

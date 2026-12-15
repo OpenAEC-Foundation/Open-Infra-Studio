@@ -445,7 +445,7 @@ reads:
 | Contours, height analysis, `OPPERVLAK=B` (or another status) | the selected faces of that status, else all current deliveries of it | all of it |
 | Spot heights at given points | the deliveries that reach those points | the deliveries that give the height at a point |
 | Spot heights and slope arrows on a grid | all current deliveries | all of it |
-| Water drop | the deliveries under the start points and those water can run onto, on and on (they overlap, or the outline of one lies on the other) | where the drops ran |
+| Water drop | the deliveries under the start points and those water can run onto, on and on (they overlap, or the outline of one lies on the other) | the triangles the drops ran over, both sides of a step included |
 | Catchment | the same, from the outlets | all of it |
 | Sight lines, settlement map | the area around the axis or load | all of it |
 | Dependency graph of profiles | along the axis (length profile) or the section lines (cross sections) | the same: a change there makes the profile out of date, elsewhere not |
@@ -453,7 +453,8 @@ reads:
 
 A water drop runs on where one survey ends on another: down the step to the
 lower one, along the edge when the other lies higher, and it stops only at a
-pit, flat ground or the outer edge of the ground.
+pit, flat ground or the outer edge of the ground. A drop let go on such an
+edge follows the same rule as one that reaches it.
 
 Contours, the height analysis, the water tools, the volume and the corridor
 say which deliveries showed, in order. A design (status N) has no order: two designs

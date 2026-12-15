@@ -22,7 +22,7 @@
 //! the height analysis (OI-ANALYSE-HOOGTE-nn).
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::entities::{Polyline3D, TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{Circle, Color, EntityType, Vector3};
@@ -94,6 +94,20 @@ pub struct DropPath {
     /// Positions and heights in the TIN's units.
     pub points: Vec<P3>,
     pub stop: Stop,
+    /// The triangles it ran over, both sides of a step down a seam
+    /// included: the ground it read.
+    pub over: Vec<usize>,
+}
+
+/// Where a drop meets an edge without a neighbour across it: a seam of the
+/// composite (two deliveries side by side, or one over the other) or the
+/// outline.
+enum Seam {
+    /// On, onto the ground beyond: at this height when that is lower.
+    Into(usize, Option<f64>),
+    /// Against higher ground: along the edge down to this vertex.
+    Along(usize),
+    Stop(Stop),
 }
 
 impl DropPath {
@@ -228,6 +242,33 @@ impl Flow {
         a[2] + g[0] * (p[0] - a[0]) + g[1] * (p[1] - a[1])
     }
 
+    /// The one seam rule, for a drop at `q` (height `here`) on edge `iu`–`iw`
+    /// of `t` that has no neighbour across it, heading `d`: across a seam
+    /// the drop goes on, down a step; against higher ground it runs along
+    /// the edge, down; past the outline it runs off.
+    fn seam(&self, t: usize, q: XY, here: f64, d: XY, size: f64, (iu, iw): (usize, usize)) -> Seam {
+        let past = [q[0] + d[0] * size * 1e-6, q[1] + d[1] * size * 1e-6];
+        let Some(t2) = self.beyond(t, past) else { return Seam::Stop(Stop::Edge) };
+        let there = self.plane_z(t2, q);
+        let step = 1e-9 * (1.0 + here.abs());
+        if there <= here + step {
+            return Seam::Into(t2, (there < here - step).then_some(there));
+        }
+        let (zu, zw) = (self.tin.points[iu][2], self.tin.points[iw][2]);
+        if zu < zw {
+            Seam::Along(iu)
+        } else if zw < zu {
+            Seam::Along(iw)
+        } else {
+            Seam::Stop(Stop::Pit)
+        }
+    }
+
+    /// The triangles that hold the edge `a`–`b`: a drop along it reads them.
+    fn on_edge(&self, a: usize, b: usize) -> impl Iterator<Item = usize> + '_ {
+        self.around[a].iter().copied().filter(move |&t| self.tin.triangles[t].contains(&b))
+    }
+
     /// From a vertex without a way down, across the vertices of the same
     /// height (breadth first, a few thousand at most) to the nearest one with
     /// a lower neighbour or on the outline: the route there, `v` left out.
@@ -281,6 +322,7 @@ impl Flow {
         }
         let t0 = self.locate(p)?;
         let mut pts = vec![[p[0], p[1], self.plane_z(t0, p)]];
+        let mut over: BTreeSet<usize> = BTreeSet::new();
         let mut state = At::Tri(t0);
         let mut cur = p;
         let mut seen: HashSet<usize> = HashSet::new();
@@ -290,6 +332,7 @@ impl Flow {
         for _ in 0..500_000 {
             match state {
                 At::Tri(t) => {
+                    over.insert(t);
                     let g = self.grad[t];
                     let gl = len(g);
                     let tri = self.tin.triangles[t];
@@ -298,7 +341,7 @@ impl Flow {
                         // from there across the level ground.
                         let v = *tri.iter().min_by(|a, b| len(sub(self.xy(**a), cur)).total_cmp(&len(sub(self.xy(**b), cur)))).unwrap();
                         if seen.contains(&v) {
-                            return Some(DropPath { points: pts, stop: Stop::Flat });
+                            return Some(DropPath { points: pts, stop: Stop::Flat, over: over.into_iter().collect() });
                         }
                         pts.push(self.tin.points[v]);
                         cur = self.xy(v);
@@ -326,7 +369,7 @@ impl Flow {
                         // No way out forward. On a corner: on from that vertex.
                         if let Some(&v) = tri.iter().find(|&&v| len(sub(self.xy(v), cur)) <= tol) {
                             if seen.contains(&v) {
-                                return Some(DropPath { points: pts, stop: Stop::Pit });
+                                return Some(DropPath { points: pts, stop: Stop::Pit, over: over.into_iter().collect() });
                             }
                             cur = self.xy(v);
                             hop_from = None;
@@ -344,23 +387,46 @@ impl Flow {
                             (cross(e, sub(cur, u)) / l).abs() <= 1e-6 * l.max(1.0) && along > -1e-9 && along < l + 1e-9
                         });
                         let Some(k) = on else {
-                            return Some(DropPath { points: pts, stop: Stop::Flat });
+                            return Some(DropPath { points: pts, stop: Stop::Flat, over: over.into_iter().collect() });
                         };
                         let (iu, iw) = (tri[k], tri[(k + 1) % 3]);
-                        match self.nb[t][k] {
-                            Some(t2) if hop_from != Some(t2) => {
+                        // Across the edge as when the drop reaches it from
+                        // inside; back to where it came from, it follows
+                        // the edge down (a channel).
+                        let next = match self.nb[t][k] {
+                            Some(t2) if hop_from != Some(t2) => Some(Seam::Into(t2, None)),
+                            Some(_) => None,
+                            None => match self.seam(t, cur, self.plane_z(t, cur), d, size, (iu, iw)) {
+                                Seam::Into(t2, _) if hop_from == Some(t2) => None,
+                                s => Some(s),
+                            },
+                        };
+                        match next {
+                            Some(Seam::Into(t2, down)) => {
+                                if let Some(z) = down {
+                                    pts.push([cur[0], cur[1], z]);
+                                }
                                 hop_from = Some(t);
                                 state = At::Tri(t2);
                             }
-                            _ => {
+                            Some(Seam::Along(v)) => {
+                                over.extend(self.on_edge(iu, iw));
+                                pts.push(self.tin.points[v]);
+                                cur = self.xy(v);
+                                hop_from = None;
+                                state = At::Vert(v);
+                            }
+                            Some(Seam::Stop(stop)) => return Some(DropPath { points: pts, stop, over: over.into_iter().collect() }),
+                            None => {
                                 let (zu, zw) = (self.tin.points[iu][2], self.tin.points[iw][2]);
                                 let v = if zu < zw {
                                     iu
                                 } else if zw < zu {
                                     iw
                                 } else {
-                                    return Some(DropPath { points: pts, stop: Stop::Flat });
+                                    return Some(DropPath { points: pts, stop: Stop::Flat, over: over.into_iter().collect() });
                                 };
+                                over.extend(self.on_edge(iu, iw));
                                 pts.push(self.tin.points[v]);
                                 cur = self.xy(v);
                                 hop_from = None;
@@ -383,33 +449,24 @@ impl Flow {
                     pts.push([q[0], q[1], zu + mu * (zw - zu)]);
                     let Some(t2) = self.nb[t][k] else {
                         // No neighbour along the edge: the outline, or a
-                        // seam of the composite. Across a seam the drop
-                        // goes on, down a step; against a higher one it
-                        // runs along it, down.
-                        let past = [q[0] + d[0] * size * 1e-6, q[1] + d[1] * size * 1e-6];
-                        let Some(t2) = self.beyond(t, past) else {
-                            return Some(DropPath { points: pts, stop: Stop::Edge });
-                        };
-                        let (here, there) = (zu + mu * (zw - zu), self.plane_z(t2, q));
-                        let step = 1e-9 * (1.0 + here.abs());
-                        if there <= here + step {
-                            if there < here - step {
-                                pts.push([q[0], q[1], there]);
+                        // seam of the composite.
+                        match self.seam(t, q, zu + mu * (zw - zu), d, size, (iu, iw)) {
+                            Seam::Into(t2, down) => {
+                                if let Some(z) = down {
+                                    pts.push([q[0], q[1], z]);
+                                }
+                                cur = q;
+                                hop_from = Some(t);
+                                state = At::Tri(t2);
                             }
-                            cur = q;
-                            state = At::Tri(t2);
-                            continue;
+                            Seam::Along(v) => {
+                                over.extend(self.on_edge(iu, iw));
+                                pts.push(self.tin.points[v]);
+                                cur = self.xy(v);
+                                state = At::Vert(v);
+                            }
+                            Seam::Stop(stop) => return Some(DropPath { points: pts, stop, over: over.into_iter().collect() }),
                         }
-                        let v = if zu < zw {
-                            iu
-                        } else if zw < zu {
-                            iw
-                        } else {
-                            return Some(DropPath { points: pts, stop: Stop::Pit });
-                        };
-                        pts.push(self.tin.points[v]);
-                        cur = self.xy(v);
-                        state = At::Vert(v);
                         continue;
                     };
                     // Does the drop go on into the next triangle, or do both
@@ -426,7 +483,7 @@ impl Flow {
                         } else if zw < zu {
                             iw
                         } else {
-                            return Some(DropPath { points: pts, stop: Stop::Flat });
+                            return Some(DropPath { points: pts, stop: Stop::Flat, over: over.into_iter().collect() });
                         };
                         pts.push(self.tin.points[v]);
                         cur = self.xy(v);
@@ -435,7 +492,7 @@ impl Flow {
                 }
                 At::Vert(v) => {
                     if !seen.insert(v) {
-                        return Some(DropPath { points: pts, stop: Stop::Pit });
+                        return Some(DropPath { points: pts, stop: Stop::Pit, over: over.into_iter().collect() });
                     }
                     let zv = self.tin.points[v][2];
                     let pv = self.xy(v);
@@ -470,7 +527,10 @@ impl Flow {
                         // Level ground: across it to the nearest vertex that
                         // has a way down (or lies on the outline).
                         if let Some(route) = self.across_level(v) {
+                            let mut from = v;
                             for w in &route {
+                                over.extend(self.on_edge(from, *w));
+                                from = *w;
                                 seen.insert(*w);
                                 pts.push(self.tin.points[*w]);
                             }
@@ -493,15 +553,16 @@ impl Flow {
                             continue;
                         }
                         if !beside.is_empty() {
-                            return Some(DropPath { points: pts, stop: Stop::Pit });
+                            return Some(DropPath { points: pts, stop: Stop::Pit, over: over.into_iter().collect() });
                         }
                     }
                     match best {
                         // The lowest point of the outline: the water runs off.
-                        None if self.border[v] => return Some(DropPath { points: pts, stop: Stop::Edge }),
-                        None => return Some(DropPath { points: pts, stop: Stop::Pit }),
+                        None if self.border[v] => return Some(DropPath { points: pts, stop: Stop::Edge, over: over.into_iter().collect() }),
+                        None => return Some(DropPath { points: pts, stop: Stop::Pit, over: over.into_iter().collect() }),
                         Some((_, true, t)) => state = At::Tri(t),
                         Some((_, false, w)) => {
+                            over.extend(self.on_edge(v, w));
                             pts.push(self.tin.points[w]);
                             cur = self.xy(w);
                             state = At::Vert(w);
@@ -510,7 +571,7 @@ impl Flow {
                 }
             }
         }
-        Some(DropPath { points: pts, stop: Stop::Limit })
+        Some(DropPath { points: pts, stop: Stop::Limit, over: over.into_iter().collect() })
     }
 }
 
@@ -900,13 +961,13 @@ impl Terrain {
         }
     }
 
-    /// Checks the height references where the water ran (`at`), or of all
-    /// of it, and says what it ran over.
-    fn checked(&mut self, at: Option<&[XY]>) -> Result<String, String> {
+    /// Checks the height references of the triangles the water ran over
+    /// (`over`), or of all of it, and says what it ran over.
+    fn checked(&mut self, over: Option<&[usize]>) -> Result<String, String> {
         match self {
             Terrain::Ground(c) => {
-                match at {
-                    Some(points) => c.check_at(points)?,
+                match over {
+                    Some(triangles) => c.check_on(triangles)?,
                     None => c.check_all()?,
                 };
                 Ok(t!("TIN in de tekening ({} driehoeken){}", "TIN in the drawing ({} triangles){}", c.tin.triangles.len(), c.said()))
@@ -969,14 +1030,10 @@ impl DropSession {
                 let mut terrain = existing_or_design(doc, starts)?.ok_or(tr("geen terrein in de tekening", "no terrain in the drawing"))?;
                 let flow = Flow::new(terrain.tin().clone());
                 let paths: Vec<Option<DropPath>> = starts.iter().map(|p| flow.drop_path(*p)).collect();
-                // The ground the drops ran over: its points and halfway
-                // along each piece (a step down a seam has both sides).
-                let mut at: Vec<XY> = Vec::new();
-                for path in paths.iter().flatten() {
-                    at.extend(path.points.iter().map(|q| [q[0], q[1]]));
-                    at.extend(path.points.windows(2).map(|w| [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0]));
-                }
-                let source = terrain.checked(Some(&at))?;
+                // The ground the drops ran over: the triangles of the flow
+                // are those of the composite.
+                let over: Vec<usize> = paths.iter().flatten().flat_map(|p| p.over.iter().copied()).collect();
+                let source = terrain.checked(Some(&over))?;
                 (paths, source)
             }
         };
