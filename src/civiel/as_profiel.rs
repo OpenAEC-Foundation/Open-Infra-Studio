@@ -700,12 +700,12 @@ pub fn made_for(e: &EntityType, axis: Handle, name: &str) -> bool {
 }
 
 fn next_name(doc: &CadDocument) -> String {
-    let n = doc
-        .model_space_entities()
-        .filter_map(|e| super::data_value(e, "as"))
-        .filter_map(|s| s.strip_prefix("As ").and_then(|n| n.trim().parse::<usize>().ok()))
-        .max()
-        .unwrap_or(0);
+    let number = |e: &EntityType| super::data_value(e, "as").and_then(|s| s.strip_prefix("As ").and_then(|n| n.trim().parse::<usize>().ok()));
+    let mut n = doc.model_space_entities().filter_map(number).max().unwrap_or(0);
+    let _ = crate::bridge::visit_query_pages(serde_json::json!({"layer": "*-AM-AS-G"}), 500, |e| {
+        n = n.max(number(&e).unwrap_or(0));
+        Ok(())
+    });
     format!("As {}", n + 1)
 }
 
@@ -860,6 +860,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     if let Some(n) = name {
         al.name = n;
     }
+    let _held = crate::bridge::hold_writes();
     if al.name.is_empty() {
         al.name = next_name(&doc);
     }
@@ -910,45 +911,24 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         _ => false,
     };
     let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
-    let run = |h: Handle| super::rerun::key("as", &super::api::handle_text(h));
-    let unmatched = std::cell::Cell::new(0);
-    let earlier = |mut earlier: Vec<Handle>| {
-        if earlier.is_empty() {
-            if let Some((h, old)) = &revised {
-                let (found, missing) = drawn_beside(&ctx, *h, old, &axis, &axis_t)?;
-                earlier = found;
-                unmatched.set(missing);
-            }
+    let ((handles, axis_h), unmatched) = match &revised {
+        Some(r) => {
+            let (marks, unmatched) = revise_in_place(&ctx, &al.name, r, old.as_ref(), update, out, false)?;
+            ((marks, Some(r.0)), unmatched)
         }
-        earlier.retain(|h| Some(*h) != revised_h);
-        Ok(earlier)
+        None => {
+            let (made, _, _) = super::rerun::replace(&al.name, None, |_| Ok(Vec::new()), || {
+                let handles = out.write_handles(&al.name)?;
+                let axis_h = if drawn { handles.first().copied() } else { input_handle };
+                if let Some(h) = axis_h {
+                    crate::bridge::index_add("as", &al.name, &[h], false);
+                    super::rerun::keep(&axis_run(h), &handles.iter().copied().filter(|d| *d != h).collect::<Vec<_>>());
+                }
+                Ok((handles, axis_h))
+            })?;
+            (made, 0)
+        }
     };
-    let updated = std::cell::Cell::new(false);
-    let replaced = super::rerun::replace(&al.name, revised_h.map(run).as_deref(), earlier, || {
-        let handles = out.write_handles(&al.name)?;
-        if let Some(e) = &update {
-            crate::bridge::update_drawn(&al.name, vec![e.clone()])?;
-            updated.set(true);
-        }
-        let axis_h = match (revised_h, drawn) {
-            (Some(h), _) => Some(h),
-            (None, true) => handles.first().copied(),
-            (None, false) => input_handle,
-        };
-        if let Some(h) = axis_h {
-            crate::bridge::index_add("as", &al.name, &[h], false);
-            if revised_h.is_none() {
-                super::rerun::keep(&run(h), &handles.iter().copied().filter(|d| *d != h).collect::<Vec<_>>());
-            }
-        }
-        Ok((handles, axis_h))
-    });
-    if let (Err(e), true, Some(old)) = (&replaced, updated.get(), &old) {
-        if let Err(more) = crate::bridge::update_drawn(&al.name, vec![old.clone()]) {
-            return Err(format!("{e}\n{more}"));
-        }
-    }
-    let ((handles, axis_h), _, _) = replaced?;
     let written = handles.len() + usize::from(revised_h.is_some() && drawn);
     if drawn {
         if let Some(h) = axis_h {
@@ -957,7 +937,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     }
     let mut after = String::new();
     if let (Some(h), true) = (revised_h, drawn) {
-        after = revised_note(h, &al.name, changed, from_file.as_deref(), unmatched.get());
+        after = revised_note(h, &al.name, changed, from_file.as_deref(), unmatched);
     }
     if !others.is_empty() {
         let list = others.iter().map(|s| s.code()).collect::<Vec<_>>().join(", ");
@@ -987,6 +967,58 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         station(al.start),
         station(al.start + len / f)
     ))
+}
+
+fn axis_run(h: Handle) -> String {
+    super::rerun::key("as", &super::api::handle_text(h))
+}
+
+pub(super) fn revise_in_place(ctx: &Ctx, name: &str, (h, old_al): &(Handle, Alignment), old: Option<&EntityType>, update: Option<EntityType>, marks: Out, only_where_marked: bool) -> Result<(Vec<Handle>, usize), String> {
+    let axis = ctx.layer("AM", "AS", Element::G)?;
+    let axis_t = ctx.layer("AM", "AS", Element::T)?;
+    let unmatched = std::cell::Cell::new(0);
+    let marked = std::cell::Cell::new(!only_where_marked);
+    let earlier = |mut earlier: Vec<Handle>| {
+        if earlier.is_empty() {
+            let (found, missing) = drawn_beside(ctx, *h, old_al, &axis, &axis_t)?;
+            earlier = found;
+            unmatched.set(missing);
+        }
+        earlier.retain(|e| e != h);
+        if !marked.get() && crate::bridge::entities(&earlier)?.iter().any(Option::is_some) {
+            marked.set(true);
+        }
+        Ok(earlier)
+    };
+    let updated = std::cell::Cell::new(false);
+    let replaced = super::rerun::replace(name, Some(&axis_run(*h)), earlier, || {
+        let handles = if marked.get() { marks.write_handles(name)? } else { Vec::new() };
+        if let Some(e) = &update {
+            crate::bridge::update_drawn(name, vec![e.clone()])?;
+            updated.set(true);
+        }
+        crate::bridge::index_add("as", name, &[*h], false);
+        Ok(handles)
+    });
+    if let (Err(e), true, Some(old)) = (&replaced, updated.get(), old) {
+        if let Err(more) = crate::bridge::update_drawn(name, vec![old.clone()]) {
+            return Err(format!("{e}\n{more}"));
+        }
+    }
+    replaced.map(|(handles, _, _)| (handles, unmatched.get()))
+}
+
+pub(super) fn axis_marks(ctx: &Ctx, al: &Alignment) -> Result<Out, String> {
+    let axis = ctx.layer("AM", "AS", Element::G)?;
+    let axis_t = ctx.layer("AM", "AS", Element::T)?;
+    let mut out = Out::default();
+    draw_axis(ctx, al, &axis, &axis_t, true, &[], &mut out)?;
+    if let Some((_, v)) = out.layers.iter_mut().find(|(spec, _)| spec.name == axis.name) {
+        if !v.is_empty() {
+            v.remove(0);
+        }
+    }
+    Ok(out)
 }
 
 pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate::nlcs::Status>) -> Result<(Option<(Handle, Alignment)>, crate::nlcs::Status, Vec<crate::nlcs::Status>), String> {

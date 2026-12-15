@@ -440,44 +440,90 @@ fn left(mut t: EntityType) -> EntityType {
     t
 }
 
-fn drawn_before(extent: [f64; 4], tol: f64) -> Result<(Vec<Handle>, usize), String> {
+fn drawn_before(tin: &Tin, weld: f64) -> Result<(Vec<Handle>, usize), String> {
+    let extent = tin.extent();
     let mut found = super::rerun::drawn(&super::rerun::key(TOOL, ""));
     let mut covered: Option<[f64; 4]> = None;
+    let mut covered_area = 0.0;
     crate::bridge::visit_query_pages(serde_json::json!({"layer": "OI-ANALYSE-HOOGTE-*"}), 5000, |e| {
         let rest = e.common().layer.trim_start_matches("OI-ANALYSE-HOOGTE-").to_owned();
         let band = rest.len() == 2 && rest.chars().all(|c| c.is_ascii_digit());
         if rest == "LEGENDA" || band {
             found.push(e.common().handle);
         }
-        if let (true, Some(b)) = (band, band_extent(&e)) {
+        if let (true, Some((b, area))) = (band, band_shape(&e)) {
             covered = Some(covered.map_or(b, |c| [c[0].min(b[0]), c[1].min(b[1]), c[2].max(b[2]), c[3].max(b[3])]));
+            covered_area += area;
         }
         Ok(())
     })?;
     let mut seen = std::collections::HashSet::new();
     found.retain(|h| seen.insert(*h));
+    let (area, outline) = plan_area_and_outline(tin);
     match covered {
-        Some(c) if (0..4).all(|i| (c[i] - extent[i]).abs() <= tol) => Ok((found, 0)),
+        Some(c) if (0..4).all(|i| (c[i] - extent[i]).abs() <= weld) && (covered_area - area).abs() <= weld * outline => Ok((found, 0)),
         _ => Ok((Vec::new(), found.len())),
     }
 }
 
-fn band_extent(e: &EntityType) -> Option<[f64; 4]> {
-    let corners: Vec<[f64; 2]> = match e {
-        EntityType::Solid(s) if s.third_corner == s.fourth_corner => [s.first_corner, s.second_corner, s.third_corner].iter().map(|p| [p.x, p.y]).collect(),
+fn plan_area_and_outline(tin: &Tin) -> (f64, f64) {
+    let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut area = 0.0;
+    for t in &tin.triangles {
+        let [a, b, c] = t.map(|i| [tin.points[i][0], tin.points[i][1]]);
+        area += ring_area(&[a, b, c]).abs();
+        for (p, q) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *edges.entry((p.min(q), p.max(q))).or_default() += 1;
+        }
+    }
+    let outline = edges.iter().filter(|(_, n)| **n == 1).map(|((p, q), _)| (tin.points[*p][0] - tin.points[*q][0]).hypot(tin.points[*p][1] - tin.points[*q][1])).sum();
+    (area, outline)
+}
+
+fn ring_area(ring: &[[f64; 2]]) -> f64 {
+    ring.iter().zip(ring.iter().cycle().skip(1)).map(|(p, q)| p[0] * q[1] - q[0] * p[1]).sum::<f64>() / 2.0
+}
+
+fn inside(ring: &[[f64; 2]], p: [f64; 2]) -> bool {
+    let mut odd = false;
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            odd = !odd;
+        }
+    }
+    odd
+}
+
+fn band_shape(e: &EntityType) -> Option<([f64; 4], f64)> {
+    let rings: Vec<Vec<[f64; 2]>> = match e {
+        EntityType::Solid(s) if s.third_corner == s.fourth_corner => vec![[s.first_corner, s.second_corner, s.third_corner].iter().map(|p| [p.x, p.y]).collect()],
         EntityType::Hatch(h) => h
             .paths
             .iter()
-            .flat_map(|p| &p.edges)
-            .flat_map(|edge| match edge {
-                BoundaryEdge::Polyline(pl) => pl.vertices.iter().map(|v| [v.x, v.y]).collect(),
-                BoundaryEdge::Line(l) => vec![[l.start.x, l.start.y], [l.end.x, l.end.y]],
-                _ => Vec::new(),
+            .map(|p| {
+                p.edges
+                    .iter()
+                    .flat_map(|edge| match edge {
+                        BoundaryEdge::Polyline(pl) => pl.vertices.iter().map(|v| [v.x, v.y]).collect(),
+                        BoundaryEdge::Line(l) => vec![[l.start.x, l.start.y]],
+                        _ => Vec::new(),
+                    })
+                    .collect::<Vec<_>>()
             })
+            .filter(|r| r.len() > 2)
             .collect(),
         _ => return None,
     };
-    (!corners.is_empty()).then(|| corners.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]))
+    let bounds = rings.iter().flatten().fold(None, |b: Option<[f64; 4]>, p| Some(b.map_or([p[0], p[1], p[0], p[1]], |b| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])))?;
+    let area = rings
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let depth = rings.iter().enumerate().filter(|(j, o)| *j != i && inside(o, r[0])).count();
+            if depth % 2 == 0 { ring_area(r).abs() } else { -ring_area(r).abs() }
+        })
+        .sum();
+    Some((bounds, area))
 }
 
 const TOOL: &str = "hoogteanalyse";
@@ -562,7 +608,7 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
         if !earlier.is_empty() {
             return Ok(earlier);
         }
-        let (before, left) = drawn_before(tin.extent(), 1e-3 * f)?;
+        let (before, left) = drawn_before(&tin, WELD_M * f)?;
         left_before.set(left);
         Ok(before)
     };

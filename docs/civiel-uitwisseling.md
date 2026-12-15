@@ -525,9 +525,10 @@ same subject, the analysis replaces the one before it. On another subject
 both stay, each on its own layers in its own colours, and the new legend is
 placed clear of the other's. An analysis an earlier version drew (as a
 SOLID per triangle, or on layers without a subject) does not say what it
-was of: an analysis of a terrain whose plan extent its bands cover exactly
-replaces it; any other leaves it and says so (`eerdere_niet_herkend`, the
-number of its entities).
+was of: an analysis of a terrain whose plan extent and plan area its bands
+both match, to within the 1 mm the bands are welded at, replaces it; any
+other leaves it and says so (`eerdere_niet_herkend`, the number of its
+entities).
 
 Contours, the height analysis, the water tools, the volume and the corridor
 say which deliveries showed, in order. A design (status N) has no order: two designs
