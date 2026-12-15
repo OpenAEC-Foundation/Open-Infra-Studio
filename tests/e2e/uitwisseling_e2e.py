@@ -1471,6 +1471,13 @@ def existing_ground(root, ahn=False):
             f1 = face(send, "B-XX-OG-TRIANGULATIE-G", 0, 1.0)
             f2 = face(send, "B-GR-OG-TRIANGULATIE-G", 40, 1.2)
             run(f"CIV_TERRAIN_ORDER TERREIN=R VERVANGT={f1};{f2}", "replacePlain")
+            # Selected alone, one superseded face is exported alone.
+            out = work / "plain-f1.xml"
+            send("select", handles=[f1])
+            run(f"CIV_LANDXML_EXPORT PAD={out} ALLES=nee", "exportF1")
+            send("select", handles=[])
+            exported = [len(list(s.iterfind(".//{*}F"))) for s in ET.parse(out).iterfind(".//{*}Surface")]
+            assert exported == [2], exported
             assert not send("save", path=str(plots)).get("dropped_on_save")
         with drawing(root, plots) as (send, run):
             run(f"CIV_TERRAIN_ORDER HERSTEL={f1}", "restoreF1")
@@ -1485,6 +1492,20 @@ def existing_ground(root, ahn=False):
             assert f1 in handles and f2 in handles and handles.index(f1) < handles.index(f2), handles
             layers = {e["handle"]: e["layer"] for e in send("query")["entities"]}
             assert layers[f1] == "B-XX-OG-TRIANGULATIE-G" and layers[f2] == "B-GR-OG-TRIANGULATIE-G", layers
+
+    @case("J3: two plain faces on one layer, each replaced by its own survey, restore on their own")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            f1 = face(send, "B-XX-OG-TRIANGULATIE-G", 0, 1.0)
+            run(f"CIV_LANDXML {survey('plainP', grid('P', range(0, 21, 10), range(0, 21, 10), lambda x, y: 1.5))} VERVANGT={f1}", "p")
+            f2 = face(send, "B-XX-OG-TRIANGULATIE-G", 40, 1.2)
+            run(f"CIV_LANDXML {survey('plainQ', grid('Q', range(40, 61, 10), range(0, 21, 10), lambda x, y: 1.6))} VERVANGT={f2}", "q")
+            run(f"CIV_TERRAIN_ORDER HERSTEL={f2}", "restoreF2")
+            layers = {e["handle"]: e["layer"] for e in send("query")["entities"]}
+            assert layers[f2].startswith("B-") and layers[f1].startswith("V-"), layers
+            info = info_by(run, "handle")
+            assert "'P'" in info[f1]["vervangen_door"], info
 
     @case("J2: a revision with its first tile erased, and a copy that replaced another survey, keep their links through save and reopen")
     def _():

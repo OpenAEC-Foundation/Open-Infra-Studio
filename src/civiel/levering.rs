@@ -1448,6 +1448,13 @@ impl Replacement {
                     id
                 }
             };
+            // Plain faces are one delivery per layer: on the V layer, an
+            // identity of its own keeps this one apart from others replaced
+            // from that layer.
+            if o.plain {
+                let (_, records) = own_identity(doc, deliveries, &ids, o);
+                edits.stamp(doc, deliveries, o, &records);
+            }
             let (name, id) = (s.name.clone(), id.to_string());
             edits.on(doc, deliveries, o, |e| {
                 let layer = with_status(&e.common().layer, 'V');

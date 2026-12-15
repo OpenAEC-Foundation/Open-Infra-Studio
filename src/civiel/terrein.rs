@@ -752,12 +752,17 @@ impl TerrainGroups {
     /// Faces without object data are one delivery per layer: faces of
     /// another status, or on another layer, are another terrain. What the
     /// order writes on them (their place, their successor) keeps them so.
-    pub(super) fn delivery(&self, e: &EntityType) -> String {
+    /// A superseded one has the identity it got when it was replaced: two
+    /// replaced from one layer stay two on the V layer.
+    pub(crate) fn delivery(&self, e: &EntityType) -> String {
         if matches!(e, EntityType::Mesh(_)) && crate::object_data::value(e, "driehoeken").is_none() {
             return format!("mesh:{:?}", e.common().handle);
         }
         if super::levering::placed_only(e) {
-            return format!("plain:{}", e.common().layer);
+            return match crate::identity::stored_id(e).filter(|_| super::levering::superseded_by(e).is_some()) {
+                Some(id) => format!("plain:{}:{id}", e.common().layer),
+                None => format!("plain:{}", e.common().layer),
+            };
         }
         self.key(e)
     }
