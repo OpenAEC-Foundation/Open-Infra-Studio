@@ -515,19 +515,26 @@ impl Hoogtebron {
         if src.is_ahn() { "AHN4 maaiveld (DTM)".into() } else { src.label() }
     }
 
-    /// Whether the `bron` of a terrain names what Open Infra fetched from
-    /// a height source of the catalogue (`CIV_TIN` from a source, a TIN
-    /// from a point cloud of the catalogue) or read from a city model: such
-    /// a terrain describes an area, not the work. For terrains drawn before
-    /// their origin was recorded.
+    /// Whether the `bron` of a terrain is what the importers of models
+    /// wrote before the origin was recorded: `CIV_TIN` from a source of the
+    /// catalogue (`AHN4 maaiveld (DTM) om de 5 m`), a TIN from a point cloud
+    /// of the catalogue (`AHN4-puntenwolk, klassen 2, cel 0,5 m, tol 0,1 m`)
+    /// or a CityGML relief (`CityGML`, for CityJSON too). Such a terrain
+    /// describes an area, not the work. A LandXML survey wrote its file
+    /// name, which never takes these forms: it ends in its extension.
     pub(crate) fn fetched(bron: &str) -> bool {
         use crate::gis::terrain::{Kind, Source};
-        let mut names: Vec<String> = [Kind::Ahn, Kind::Terrarium].into_iter().map(|kind| Self::label_of(&Source { kind, crs: String::new(), model: Model::Dtm })).collect();
-        for e in crate::gis::pointcloud::Edition::ALL {
-            names.extend([format!("{}-puntenwolk", e.short()), format!("{} point cloud", e.short())]);
-        }
-        names.push("CityGML".into());
-        names.iter().any(|n| bron.starts_with(n.as_str()))
+        let number = |s: &str| s.parse::<f64>().is_ok() || s.replace(',', ".").parse::<f64>().is_ok();
+        let grid = [Kind::Ahn, Kind::Terrarium].into_iter().any(|kind| {
+            let label = Self::label_of(&Source { kind, crs: String::new(), model: Model::Dtm });
+            bron.strip_prefix(label.as_str()).and_then(|r| r.strip_prefix(" om de ")).and_then(|r| r.strip_suffix(" m")).is_some_and(number)
+        });
+        let cloud = crate::gis::pointcloud::Edition::ALL.into_iter().any(|e| {
+            [(format!("{}-puntenwolk, ", e.short()), ", cel "), (format!("{} point cloud, ", e.short()), ", cell ")].into_iter().any(|(head, cell)| {
+                bron.strip_prefix(head.as_str()).and_then(|r| r.rsplit_once(cell)).and_then(|(_, r)| r.split_once(" m, tol ")).is_some_and(|(c, t)| number(c) && t.strip_suffix(" m").is_some_and(number))
+            })
+        });
+        grid || cloud || bron == "CityGML"
     }
 
     pub fn attribution(&self) -> &'static str {

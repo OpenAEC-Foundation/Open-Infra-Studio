@@ -34,7 +34,7 @@ pub struct LandXml {
     pub dates: super::levering::Dates,
     /// Per surface (as `surfaces`), the dates it states itself: a `Feature`
     /// with a `Property` `surveyDate` or `deliveryDate` (as our export
-    /// writes them), else the file's.
+    /// writes them; empty: none), else the file's.
     pub surface_dates: Vec<super::levering::Dates>,
     /// The surfaces the file itself calls a design (`state="proposed"`).
     pub proposed: Vec<String>,
@@ -113,16 +113,18 @@ fn file_dates(root: roxmltree::Node) -> super::levering::Dates {
     super::levering::Dates { survey, delivered: submitted.or_else(|| root.attribute("date").and_then(super::levering::survey_date)) }
 }
 
-/// The dates one `Surface` states in a `Feature`, else the file's.
+/// The dates one `Surface` states in a `Feature`, else the file's. A
+/// property it states without a date (our export of a surface that came
+/// without one) says it has none: the file's date is not its date.
 fn surface_dates(surf: roxmltree::Node, file: &super::levering::Dates) -> super::levering::Dates {
-    let property = |label: &str| {
-        children(surf, "Feature")
-            .flat_map(|f| children(f, "Property"))
-            .find(|p| p.attribute("label").is_some_and(|l| l.eq_ignore_ascii_case(label)))
-            .and_then(|p| p.attribute("value"))
-            .and_then(super::levering::survey_date)
+    let property = |label: &str, file: &Option<String>| {
+        let stated = children(surf, "Feature").flat_map(|f| children(f, "Property")).find(|p| p.attribute("label").is_some_and(|l| l.eq_ignore_ascii_case(label)));
+        match stated {
+            Some(p) => p.attribute("value").and_then(super::levering::survey_date),
+            None => file.clone(),
+        }
     };
-    super::levering::Dates { survey: property("surveyDate").or_else(|| file.survey.clone()), delivered: property("deliveryDate").or_else(|| file.delivered.clone()) }
+    super::levering::Dates { survey: property("surveyDate", &file.survey), delivered: property("deliveryDate", &file.delivered) }
 }
 
 pub fn parse(text: &str) -> Result<LandXml, String> {
@@ -730,15 +732,13 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
             }
             x.push_str("        </Faces>\n      </Definition>\n");
             // The dates it came in with: the survey date, and the date of
-            // the file it came in. The file date of this export is not one.
-            let dated: Vec<(&str, &String)> = [("surveyDate", &s.dates.survey), ("deliveryDate", &s.dates.delivered)].into_iter().filter_map(|(k, v)| v.as_ref().map(|v| (k, v))).collect();
-            if !dated.is_empty() {
-                x.push_str("      <Feature name=\"OpenInfra\">\n");
-                for (k, v) in dated {
-                    x.push_str(&format!("        <Property label=\"{k}\" value=\"{}\"/>\n", esc(v)));
-                }
-                x.push_str("      </Feature>\n");
+            // the file it came in; empty when it came without one. The file
+            // date of this export is not one.
+            x.push_str("      <Feature name=\"OpenInfra\">\n");
+            for (k, v) in [("surveyDate", &s.dates.survey), ("deliveryDate", &s.dates.delivered)] {
+                x.push_str(&format!("        <Property label=\"{k}\" value=\"{}\"/>\n", esc(v.as_deref().unwrap_or_default())));
             }
+            x.push_str("      </Feature>\n");
             x.push_str("    </Surface>\n");
         }
         x.push_str("  </Surfaces>\n");

@@ -2095,7 +2095,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         "CIV_PROFILES_UPDATE" => {
             let o = opt(&["CONTROLE"])?;
             let only = args.words.iter().any(|w| w.eq_ignore_ascii_case("CONTROLE") || w.eq_ignore_ascii_case("CHECK"));
-            job(host, "Bijwerken", id, move |p| civiel::graaf::update(&o, only, p));
+            // What is given here wins over how each product was drawn.
+            let given: Vec<String> = args.keys().map(str::to_owned).collect();
+            job(host, "Bijwerken", id, move |p| civiel::graaf::update(&o, &given, only, p));
         }
         "CIV_LABELS_UPDATE" => {
             let o = opt(&[])?;

@@ -1137,6 +1137,18 @@ def existing_ground(root, ahn=False):
             assert names == ["Inmeting", "Terrein 1"], names
             herkomst = {d["naam"]: d["herkomst"] for d in run_info(run)}
             assert herkomst == {"Inmeting": "meting", "Terrein 1": "model"}, herkomst
+        # Three LandXML surveys of that version, read in this order, from
+        # files whose names begin like what a model importer wrote:
+        # `earlier.xml`, `CityGML-site-survey.xml`, `AHN4-puntenwolk-meting.xml`.
+        # They are all surveys: the last read lies on top.
+        fixture = work / "survey-names.dwg"
+        shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "survey-names-7e3d794.dwg", fixture)
+        with drawing(root, fixture) as (send, run):
+            run("CIV_TERRAIN_ORDER", "legacyNames")
+            names = [d["naam"] for d in result("legacyNames")["data"]["volgorde"]]
+            assert names == ["Wolk", "Stad", "Eerder"], names
+            herkomst = {d["naam"]: d["herkomst"] for d in run_info(run)}
+            assert herkomst == {"Wolk": "meting", "Stad": "meting", "Eerder": "meting"}, herkomst
 
     @case("a 2024 survey exported today lies under a 2025 survey: the survey date travels with it, the export date does not count")
     def _():
@@ -1164,6 +1176,26 @@ def existing_ground(root, ahn=False):
             run(f"CIV_LANDXML {undated}", "undated")
             order, = result("undated")["data"]["volgorde"]
             assert not order["boven"] and order["reden"] == "meetdatum", order
+        # A survey that states no date at all is exported saying so: the
+        # date of the export never becomes its date. Read back first, it
+        # lies under a survey read after it whose file is older than the
+        # export, as the original file does.
+        nodate = survey("nodate", grid("Zonder datum", range(0, 41, 10), range(0, 21, 10), lambda x, y: 1.0))
+        older = survey("older", grid("Later ingelezen", range(0, 41, 10), range(0, 21, 10), lambda x, y: 1.2), date="2020-01-01")
+        out = work / "nodate-export.xml"
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {nodate}", "nodate")
+            run(f"CIV_LANDXML_EXPORT PAD={out}", "nodateExport")
+        dates = {p.get("label"): p.get("value") for p in ET.parse(out).iterfind(".//{*}Surface/{*}Feature/{*}Property")}
+        assert dates == {"surveyDate": "", "deliveryDate": ""}, dates
+        for first in (nodate, out):
+            with drawing(root) as (send, run):
+                run(site, "site")
+                run(f"CIV_LANDXML {first}", "first")
+                run(f"CIV_LANDXML {older}", "older")
+                order, = result("older")["data"]["volgorde"]
+                assert order["boven"] and order["reden"] == "later", (first.name, order)
 
     if ahn:
         @case("a CityGML relief read after AHN lies above it and under the survey, and the import says where")
@@ -1240,6 +1272,24 @@ def existing_ground(root, ahn=False):
             # lower survey (10 m), on to its east edge (0 m).
             assert row["eindpunt"][0] > 155019.9 and math.isclose(row["eindpunt"][2], 0.0, abs_tol=1e-6), row
             assert math.isclose(row["verval_m"], 16, abs_tol=1e-6) and row["einde"] == "rand van het terrein", row
+            # Let go on the seam itself: from the upper survey (15 m) down
+            # the same step and on to the east edge, as from inside it.
+            run("CIV_WATER_DROP PUNTEN=155010,463002", "drop14seam")
+            row, = result("drop14seam")["data"]["druppels"]
+            assert row["eindpunt"][0] > 155019.9 and math.isclose(row["eindpunt"][2], 0.0, abs_tol=1e-6), row
+            assert math.isclose(row["verval_m"], 15, abs_tol=1e-6) and row["einde"] == "rand van het terrein", row
+
+    @case("L10: a drop that falls down a step onto a survey of another datum is refused, and names it")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('stepYard', grid('Werf', range(10, 21, 10), range(0, 11, 10), lambda x, y: 10 + x), datum='Yard')}", "yard")
+            run(f"CIV_LANDXML {survey('stepNap', grid('Helling', range(0, 11, 10), range(0, 11, 10), lambda x, y: 35 - x))}", "nap")
+            # Down the NAP survey to the seam (25 m), down the step onto the
+            # Yard survey (20 m), which slopes back up: it stays there.
+            before = send("query")["entities"]
+            run("CIV_WATER_DROP PUNTEN=155009,463002", "drop10", success=False)
+            assert "Yard" in result("drop10")["message"] and send("query")["entities"] == before, result("drop10")
 
     @case("D15: a catchment does not take a ground of another datum that only its box touches")
     def _():
@@ -1257,13 +1307,38 @@ def existing_ground(root, ahn=False):
             run(site, "site")
             run(f"CIV_LANDXML {survey('along', grid('Langs', range(-10, 51, 10), range(0, 21, 10), lambda x, y: 1.0))}", "along")
             run("CIV_ALIGNMENT PI=155000,463010;155040,463010 NAAM=Kort STATUS=N", "short")
-            run(f"CIV_LONG_PROFILE AS={result('short')['data']['as']} PLAATS=155000,462800", "profile17")
+            run(f"CIV_LONG_PROFILE AS={result('short')['data']['as']} STAP=5 PLAATS=155000,462800", "profile17")
             run(f"CIV_LANDXML {square('Werf', 0, 60, 20, 3.0, datum='Yard', file='beside')}", "beside")
             run("CIV_PROFILES_UPDATE", "update17")
             run("CIV_PROFILES_UPDATE CONTROLE", "check17")
             assert result("check17")["data"]["verouderd"] == 0, result("check17")
+            # Across the axis between the stations the profile reads (every
+            # 5 m), on top: the profile does not read it, so it stays as it is.
+            run(f"CIV_LANDXML {survey('between', grid('Strook', [2, 3], range(0, 21, 10), lambda x, y: 3.0), datum='Yard')}", "between")
+            run("CIV_PROFILES_UPDATE STAP=5", "update17between")
+            run("CIV_PROFILES_UPDATE CONTROLE", "check17between")
+            assert result("check17between")["data"]["verouderd"] == 0, result("check17between")
 
-    @case("D18: wide cross sections are out of date when a survey they cut is replaced")
+    @case("K7: swapping two surveys that meet along a length profile makes it out of date; the update keeps how it was drawn")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('seamLow', grid('Laag', range(0, 21, 10), range(0, 11, 10), lambda x, y: 1.0))}", "low")
+            run(f"CIV_LANDXML {survey('seamHigh', grid('Hoog', range(0, 21, 10), range(10, 21, 10), lambda x, y: 3.0))}", "high")
+            run("CIV_ALIGNMENT PI=155000,463010;155020,463010 NAAM=Naad STATUS=N", "seam")
+            run(f"CIV_LONG_PROFILE AS={result('seam')['data']['as']} STAP=5 OVERHOGING=20 PLAATS=155000,462800", "seamProfile")
+            assert result("seamProfile")["data"]["maaiveld_max"] == 3.0, result("seamProfile")
+            run("CIV_TERRAIN_ORDER TERREIN=Laag BOVEN=Hoog", "swap")
+            run("CIV_PROFILES_UPDATE CONTROLE", "seamStale")
+            assert result("seamStale")["data"]["verouderd"] == 1, result("seamStale")
+            run("CIV_PROFILES_UPDATE", "seamUpdate")
+            assert result("seamUpdate")["data"]["maaiveld_max"] == 1.0, result("seamUpdate")
+            run("CIV_PROFILES_UPDATE CONTROLE", "seamCurrent")
+            assert result("seamCurrent")["data"]["verouderd"] == 0, result("seamCurrent")
+            frame, = [f for f in (fields(send, e["handle"], "OPENINFRA") for e in send("query")["entities"]) if "lengteprofiel=Lengteprofiel Naad" in f]
+            assert "overhoging=20" in frame, frame
+
+    @case("D18: wide cross sections are out of date when a survey they cut is replaced, and are drawn again as wide")
     def _():
         with drawing(root) as (send, run):
             run(site, "site")
@@ -1277,6 +1352,13 @@ def existing_ground(root, ahn=False):
             run(f'CIV_LANDXML {higher} VERVANGT=Strook', "replaced")
             run("CIV_PROFILES_UPDATE CONTROLE", "after18")
             assert result("after18")["data"]["verouderd"] == 1, result("after18")
+            # Drawn again with its own widths, whatever the settings say.
+            run("CIV_PROFILES_UPDATE", "update18")
+            run("CIV_PROFILES_UPDATE CONTROLE", "current18")
+            assert result("current18")["data"]["verouderd"] == 0, result("current18")
+            lines = [e for e in send("query")["entities"] if "dwarsprofiel=" in " ".join(fields(send, e["handle"], "OPENINFRA"))]
+            widths = {round(math.dist(*e["vertices"]), 6) for e in lines}
+            assert len(lines) == 3 and widths == {320.0}, (len(lines), widths)
 
     # ── Matching what was written (decision F) ───────────────────────────────
 
@@ -1351,6 +1433,70 @@ def existing_ground(root, ahn=False):
             message = result("statusB")["message"]
             assert "+2,50" in message and "+4,00" not in message, message
             send("select", handles=[])
+
+    @case("J1: plain faces on two layers replaced together stay two terrains through save and reopen, restore and reorder")
+    def _():
+        plots = work / "plots.dwg"
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('plots', grid('R', range(0, 61, 10), range(0, 21, 10), lambda x, y: 1.5))}", "plots")
+            f1 = face(send, "B-XX-OG-TRIANGULATIE-G", 0, 1.0)
+            f2 = face(send, "B-GR-OG-TRIANGULATIE-G", 40, 1.2)
+            run(f"CIV_TERRAIN_ORDER TERREIN=R VERVANGT={f1};{f2}", "replacePlain")
+            assert not send("save", path=str(plots)).get("dropped_on_save")
+        with drawing(root, plots) as (send, run):
+            run(f"CIV_TERRAIN_ORDER HERSTEL={f1}", "restoreF1")
+            layers = {e["handle"]: e["layer"] for e in send("query")["entities"]}
+            assert layers[f1] == "B-XX-OG-TRIANGULATIE-G" and layers[f2] == "V-GR-OG-TRIANGULATIE-G", layers
+            run(f"CIV_TERRAIN_ORDER HERSTEL={f2}", "restoreF2")
+            run(f"CIV_TERRAIN_ORDER TERREIN={f2} ONDER={f1}", "reorderPlain")
+            assert not send("save", path=str(plots)).get("dropped_on_save")
+        with drawing(root, plots) as (send, run):
+            run("CIV_TERRAIN_ORDER", "plainOrder")
+            handles = [d["handle"] for d in result("plainOrder")["data"]["volgorde"]]
+            assert f1 in handles and f2 in handles and handles.index(f1) < handles.index(f2), handles
+            layers = {e["handle"]: e["layer"] for e in send("query")["entities"]}
+            assert layers[f1] == "B-XX-OG-TRIANGULATIE-G" and layers[f2] == "B-GR-OG-TRIANGULATIE-G", layers
+
+    @case("J2: a revision with its first tile erased, and a copy that replaced another survey, keep their links through save and reopen")
+    def _():
+        n = 320  # 102,400 points: two meshes
+        tiled = survey("tiledR", grid("R", [c / 10 for c in range(n)], [r / 10 for r in range(n)], lambda x, y: 1.5))
+        links = work / "links.dwg"
+        with drawing(root) as (send, run):
+            run(site, "site")
+            # A only at R's corner: what R leaves of it is quick to find.
+            run(f"CIV_LANDXML {square('A', 30, 30, 10, 1.0, file='linkA')}", "a")
+            run(f"CIV_LANDXML {square('B', 0, 300, 40, 1.0, file='linkB')}", "b")
+            run(f"CIV_LANDXML {square('S', 0, 200, 20, 1.6, file='linkS')}", "s")
+            run(f"CIV_LANDXML {tiled} VERVANGT=A", "r")
+            r = sorted((e["handle"] for e in meshes(send, "R")), key=lambda h: int(h, 16))
+            assert len(r) == 2, r
+            s, = [e for e in meshes(send, "S")]
+            send("run", cmd=f"-LAYER UNLOCK {s['layer']} ")
+            before = {e["handle"] for e in send("query")["entities"]}
+            send("select", handles=[s["handle"]])
+            assert send("run", cmd="COPY 0,0 0,100  ")["added"] == 1
+            copy, = [e["handle"] for e in meshes(send, "S") if e["handle"] not in before]
+            run(f"CIV_TERRAIN_ORDER TERREIN={copy} VERVANGT=B", "copyB")
+            send("select", handles=[r[0]])
+            send("run", cmd="ERASE")
+            send("select", handles=[])
+            a, b = meshes(send, "A")[0]["handle"], meshes(send, "B")[0]["handle"]
+
+            def linked(run, key):
+                info = info_by(run, "handle")
+                assert [v.split("'")[1] for v in info[r[1]].get("vervangt", [])] == ["A"], (key, info[r[1]])
+                assert [v.split("'")[1] for v in info[copy].get("vervangt", [])] == ["B"], (key, info[copy])
+                assert "vervangt" not in info[s["handle"]], (key, info[s["handle"]])
+                assert r[1] in info[a]["vervangen_door"] and copy in info[b]["vervangen_door"], (key, info[a], info[b])
+            linked(run, "erased")
+            assert not send("save", path=str(links)).get("dropped_on_save")
+        with drawing(root, links) as (send, run):
+            linked(run, "reopened")
+            run(f"CIV_TERRAIN_ORDER HERSTEL={b}", "restoreB")
+            info = info_by(run, "handle")
+            assert info[b]["status"] == "actueel" and info[a]["status"] == "vervangen" and "vervangt" not in info[copy], info
 
     # ── What a result says (decision H) ──────────────────────────────────────
 

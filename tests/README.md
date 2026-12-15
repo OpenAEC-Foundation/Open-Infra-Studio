@@ -98,7 +98,15 @@ leveringen controleren waar ze het maaiveld lezen; een druppel die over
 een naad doorloopt; een LandXML-bestand met bestaand, ontwerp en revisie;
 ontwerp naar N bij `STATUS=T`; losse 3D-vlakken per status, hoogtelijnen
 van een vlak op laag 0 en `OPPERVLAK=B` bij een geselecteerd ontwerp; en
-de corridor die zijn leveringen noemt. Met `--ahn` komt AHN na een meting
+de corridor die zijn leveringen noemt. Daarna de gevallen van ronde 2: een
+revisie die naar de identiteit van zijn opvolger wijst, ook bij losse
+vlakken, een kopie als opvolger en na opslaan en heropenen; een export
+zonder meetdatum die dat zegt; een meting waarvan de bestandsnaam begint
+als de bron van een model (`tests/fixtures/dwg/survey-names-7e3d794.dwg`);
+een druppel die op een naad begint en een trede af valt op een meting met
+een ander hoogtestelsel; en profielen die verouderd zijn als het maaiveld
+verandert op de plekken waar ze het lazen, en opnieuw getekend worden
+zoals ze getekend waren. Met `--ahn` komt AHN na een meting
 eronder te liggen, en een CityGML-reliëf erboven en onder de meting.
 
 Het lintvenster dat bij het inlezen van een overlappend LandXML-bestand

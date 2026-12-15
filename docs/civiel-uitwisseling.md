@@ -279,8 +279,8 @@ gives the height there, exactly; the ones under it give the height where it
 does not lie. Nothing is blended, and an overlap never stops a tool.
 
 - Only the deliveries that show where the work reads the ground take part:
-  a profile along its axis, cross sections along their section lines, a
-  corridor, sewer, plateau, spot label or survey point where it samples, a
+  a profile, cross sections, a corridor, sewer, plateau, spot label or
+  survey point where it samples, a
   volume under its design, a water drop where it runs. A survey on another
   height reference beside the work does not stop it.
 - The deliveries that give the heights a tool uses must have the same height
@@ -320,10 +320,14 @@ between two numbers, or a copy still carries its original's number, all of
 them are numbered again, in the order they lie. A delivery without an order
 number (from before this rule, or drawn by other CAD) takes its place by the
 same rules, with the handle order as its arrival; a terrain from before
-origins were recorded is a model when its `bron` names what was downloaded
-(AHN, Terrain Tiles, an AHN point cloud) or a city model. 3D faces without
-any delivery data form one terrain per layer, read in handle order;
-`CIV_INFO` says they carry no delivery data.
+origins were recorded is a model when its `bron` is what the importers of
+models wrote: `AHN4 maaiveld (DTM) om de 5 m` (or Terrain Tiles),
+`AHN4-puntenwolk, klassen 2, cel 0,5 m, tol 0,1 m` (or AHN5, or in English)
+or exactly `CityGML`. A survey's `bron` is its file name with its extension,
+so a file named `CityGML-survey.xml` stays a survey. 3D faces without
+any delivery data form one terrain per layer, read in handle order, also
+once their order or a replacement is written on them; `CIV_INFO` says they
+carry no delivery data.
 
 LandXML states its dates in three places. The survey date is a surface's
 own `Feature` with a `Property` `surveyDate` (as the export writes it), else
@@ -331,8 +335,10 @@ the latest `date`, `startTime` or `endTime` of the file's `Survey` and its
 `SurveyHeader`. The date the file was written is a surface's `Property`
 `deliveryDate`, else the `SurveyHeader`'s `submissionDate`, else the
 `date` of the `LandXML` element. The export writes each surface's dates in
-a `Feature name="OpenInfra"`; its own `LandXML date` is the day of the
-export and says nothing about the survey.
+a `Feature name="OpenInfra"`, empty (`value=""`) when it came without one;
+read back, an empty property means the surface states no such date, and
+the file's dates are not taken for it. The export's own `LandXML date` is
+the day of the export and says nothing about the survey.
 
 The import result lists, for every current delivery the new one overlaps,
 which lies on top and why (`volgorde`: `terrein`, `overlapt`, `boven`,
@@ -388,8 +394,8 @@ existing ground it lies over: without overlap it is refused, because it
 would only take ground away. The result says how much of the old survey's
 area is now without any ground (`zonder_maaiveld_m2`, counted once where
 the old surveys overlapped each other), that `BOVEN=` keeps it, which
-profiles in the dependency graph read it along their axis or section lines
-(`opnieuw`), and which other products to make again. When one file brings
+profiles in the dependency graph sample it (`opnieuw`), and which other
+products to make again. When one file brings
 several surfaces, each old survey's successor is the highest new one that
 lies over it (`opvolger` names them); a design in the same file is never a
 successor.
@@ -397,8 +403,13 @@ successor.
 The old survey stays in the drawing. Its meshes and outlines move to the
 status V layers (`V-…-OG-TRIANGULATIE-G`, `V-…-OG-GRENS-G`), NLCS
 "vervallen". Its object data records `vervangen_door` (the new survey's name)
-and `oi.terrain.v1.replaced_by` (the handle of the new survey's first mesh:
-a copy has handles of its own, and the DWG keeps them). Only the old survey
+and `oi.terrain.v1.replaced_by`: the new survey's identity (`oi.id`, see
+[Object identity](#object-identity-in-the-ifc-export)), which every one of
+its meshes carries, so the link holds when a mesh of it is erased. A
+successor that does not carry an identity of its own yet gets it when the
+link is written: a copy (it carries its original's) the one an export
+would give it, a terrain from before `oi.id` its delivery id, plain 3D
+faces a new one. Only the old survey
 records the link; what a survey replaced is read from the surveys that
 point at it (`CIV_INFO`: `vervangt`, a list), so it can replace any number
 of surveys, one by one or at once. No tool reads a replaced survey as ground.
@@ -426,6 +437,36 @@ import has; the other surfaces take that status. Name others with
 ground overlap, the import says so (`eigen_overlap`) and how to read one as
 a design; the later one in the file lies on top.
 
+### Profiles on the existing ground
+
+A length profile and cross sections go into the drawing's dependency graph
+with how they were drawn: the step, the exaggeration, the scale, the
+sections per row, the drawing status and discipline, and for cross
+sections their spacing and widths. Their ground is recorded as the heights
+the drawing took, at exactly the places it sampled (every step along the
+axis and at each tangent point; every step across each section and on the
+axis), with the height reference of what gave them. A revision, a change of
+the order or a survey that gives another height at one of those places
+makes the profile out of date (`CIV_PROFILES_UPDATE CONTROLE`); a survey
+that gives none of them does not, and neither does one of another height
+reference beside it.
+
+`CIV_PROFILES_UPDATE` draws each out-of-date profile again the same way, at
+the same place. An option given to the update (`STAP=`, `OVERHOGING=`,
+`DOVERHOGING=`, `OM=`, `LINKS=`, `RECHTS=`, `PERRIJ=`, `SCHAAL=`,
+`STATUS=`) applies instead, to everything it draws again. A profile
+recorded by an earlier version keeps what that recorded (the layout of
+cross sections, the exaggeration in a length profile's frame) and takes the
+rest from the current settings. Its ground was recorded another way, so in
+a drawing made with an earlier version every profile on a terrain in the
+drawing reads as out of date once; after the update it reads as up to date.
+
+`CIV_LONG_PROFILE` or `CIV_CROSS_SECTIONS` given again for an axis is the
+designer's own choice of how to draw: it draws with the options given and
+the current settings, not with the recorded ones, in place of the earlier
+profile and at its place unless another is picked, and records how it drew
+this time. Only the update keeps how a profile was drawn.
+
 ### Whole terrains
 
 A tool that takes a whole terrain gets the composite as one surface: each
@@ -440,15 +481,15 @@ reads:
 | Contours, height analysis, `OPPERVLAK=B` (or another status) | the selected faces of that status, else all current deliveries of it | all of it |
 | Spot heights at given points | the deliveries that reach those points | the deliveries that give the height at a point |
 | Spot heights and slope arrows on a grid | all current deliveries | all of it |
-| Water drop | the deliveries under the start points and those water can run onto, on and on (they overlap, or the outline of one lies on the other) | where the drops ran |
+| Water drop | the deliveries under the start points and those water can run onto, on and on (they overlap, or the outline of one lies on the other) | the triangles the drops ran over, both sides of a step included |
 | Catchment | the same, from the outlets | all of it |
 | Sight lines, settlement map | the area around the axis or load | all of it |
-| Dependency graph of profiles | along the axis (length profile) or the section lines (cross sections) | the same: a change there makes the profile out of date, elsewhere not |
 | Volume, grading volume | the deliveries the design overlaps; two selected surveys, of which one may be superseded: the superseded or lower one is the ground | the deliveries that show under the design |
 
 A water drop runs on where one survey ends on another: down the step to the
 lower one, along the edge when the other lies higher, and it stops only at a
-pit, flat ground or the outer edge of the ground.
+pit, flat ground or the outer edge of the ground. A drop let go on such an
+edge follows the same rule as one that reaches it.
 
 Contours, the height analysis, the water tools, the volume and the corridor
 say which deliveries showed, in order. A design (status N) has no order: two designs
