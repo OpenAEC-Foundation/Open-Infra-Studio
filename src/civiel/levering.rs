@@ -1234,7 +1234,10 @@ impl Choice {
 
 /// The places of an import's new deliveries, decided before anything is
 /// drawn: their order numbers go into their object data as they are drawn.
+/// It holds the write lock until it is dropped, after the import's write:
+/// another import decides its place after this one is in the drawing.
 pub(crate) struct Placement {
+    _held: bridge::WritesHeld,
     origin: Origin,
     /// Per new surface of existing ground, in the order they are drawn.
     dates: Vec<Dates>,
@@ -1251,6 +1254,7 @@ impl Placement {
     /// states. A design (status N) has no place in the order.
     pub(crate) fn plan(choice: &Choice, status: crate::nlcs::Status, origin: Origin, new: &[(&Tin, Dates)]) -> Result<Placement, String> {
         let mut placement = Placement {
+            _held: bridge::hold_writes(),
             origin,
             dates: new.iter().map(|(_, d)| d.clone()).collect(),
             ranks: Vec::new(),

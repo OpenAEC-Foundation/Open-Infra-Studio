@@ -1392,6 +1392,30 @@ pub(crate) fn with_writes_held<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// The write lock, held until this is dropped: [`with_writes_held`] for the
+/// rest of a scope.
+pub(crate) struct WritesHeld(Option<std::sync::MutexGuard<'static, ()>>);
+
+impl Drop for WritesHeld {
+    fn drop(&mut self) {
+        if self.0.take().is_some() {
+            WRITES_HELD.set(false);
+        }
+    }
+}
+
+/// Hold the write lock from here until the value is dropped, so what is
+/// decided from the drawing before a write still holds when it is written:
+/// two imports at once each see the other.
+pub(crate) fn hold_writes() -> WritesHeld {
+    if WRITES_HELD.get() {
+        return WritesHeld(None);
+    }
+    let held = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    WRITES_HELD.set(true);
+    WritesHeld(Some(held))
+}
+
 /// A generous guess of an entity's size on the wire.
 fn estimated_size(e: &EntityType) -> usize {
     match e {

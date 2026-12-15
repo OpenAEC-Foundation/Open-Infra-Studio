@@ -827,6 +827,32 @@ def existing_ground(root, ahn=False):
                 found[first.stem] = cut(run, axis, "dated")
         assert found["r0d"] == found["r1d"] == cuts[1], (found, cuts)
 
+    @case("two imports at once: the later survey date lies on top, whichever is written last")
+    def _():
+        # Both read the drawing before either writes: in --serve the host
+        # answers a plug-in only during a command, so neither gets an answer
+        # until both wait for one. The small 2025 survey is then written
+        # first, the large 2024 one after it.
+        n = 320
+        older = survey("big2024", grid("Meting 2024", [c / 10 for c in range(n)], [r / 10 for r in range(n)], lambda x, y: 1.0), measured="2024-01-01")
+        newer = survey("small2025", grid("Meting 2025", range(0, 21, 10), range(0, 21, 10), lambda x, y: 2.0), measured="2025-01-01")
+        with drawing(root) as (send, run):
+            run(site, "site")
+            api = root / "OpenCADStudio" / "open-infra" / "api"
+            for key in ("big", "small"):
+                (api / f"{key}.json").unlink(missing_ok=True)
+            send("run", cmd=f"CIV_LANDXML {older} ID=big")
+            send("run", cmd=f"CIV_LANDXML {newer} ID=small")
+            time.sleep(10)
+            stop = time.monotonic() + 300
+            while not all((api / f"{key}.json").exists() for key in ("big", "small")):
+                assert time.monotonic() < stop, "the two imports did not finish"
+                send("run", cmd="GIS_INFRA_CATALOG QUERY=persleiding")
+            assert result("big")["ok"] and result("small")["ok"], (result("big"), result("small"))
+            run("CIV_TERRAIN_ORDER", "together")
+            names = [d["naam"] for d in result("together")["data"]["volgorde"]]
+            assert names == ["Meting 2025", "Meting 2024"], names
+
     # Without dates the later arrival lies on top, and the message says so.
     # The command changes the order, one U takes it back, and the order
     # survives DWG save and reopen.
