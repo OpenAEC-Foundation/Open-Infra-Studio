@@ -11,6 +11,10 @@ somebody fills in one form. No code per source, country or supplier. A
 technique no source used before gets code once, and every later source uses
 it. Around it comes one GIS tab, the same in every country.
 
+"Every function" means every function that can use that kind of thing: a tree
+counts in quantities and stands in a section, it has no place in a sewer
+calculation. A function never asks which source a thing came from.
+
 ## Decisions
 
 1. **The thing is the truth.** The project knows the tree, the pipe, the
@@ -21,9 +25,10 @@ it. Around it comes one GIS tab, the same in every country.
 2. **One project, everyone their own part.** A colleague hears what changed
    and chooses when to take it over. It works offline over a shared folder.
    Live editing must be possible later without rebuilding.
-3. **A source is a form, and a new kind of thing is a form too.** Only trade
-   calculations are code. The project team fills in sources and kinds; a user
-   keeps own connections and files.
+3. **A source is a form, and a new kind of thing is a form too.** Code is for
+   what many sources or kinds share: a technique, a way to draw a shape, a
+   trade calculation. Each is written once. The project team fills in sources
+   and kinds; a user keeps own connections and files.
 4. **One DWG is enough by itself.** A project folder appears only with more
    drawings or people.
 5. **Agents fill in and check the forms.** A field has a meaning only with the
@@ -44,12 +49,12 @@ the first two steps.
 
 | Step | Done when |
 |---|---|
-| 1. Foundation, with trees in Lyon, buildings in New York and sewers in Perth, each entered through the form | The three are right in plan, section, quantities and IFC after saving and reopening; things survive a round trip through AutoCAD; 100,000 things stay fast |
-| 2. Every source, and the new GIS tab | Somebody outside the team adds ten sources of their own choice, from at least five countries, on a build that does not change; BGT, BRK, AHN and GWSW are forms |
+| 1. Foundation, with trees in Lyon, buildings in New York and sewers in Perth, each entered through the form | The three are right in plan, section, quantities and IFC after saving and reopening; things survive a round trip through AutoCAD; with 100,000 things on an office PC the drawing opens within 10 seconds and a change shows within half a second |
+| 2. Every source, and the new GIS tab | Somebody outside the team adds ten sources of their own choice, from at least five countries, on a build that does not change, and what they bring is right in every function that can use it: drawing, terrain, section, quantities, export; BGT, BRK, AHN and GWSW are forms |
 | 3. One street, completely done: survey, road, sewer, cables, trees, earthworks, quantities, drawings | A designer who knows both prefers making a real street here over Civil 3D, measured on the same street |
 | 4. Everything Civil 3D does, worldwide | An office can move over without missing a function |
 | 5. Everyone in one project: alternatives, specialists down to the reinforcement, what was really built | A whole team works in one project and nothing is entered twice |
-| 6. What nobody can do yet | – |
+| 6. What nobody can do yet | Never: a direction, not a step to finish |
 
 From step 1 on, always: real designers try it, calculations are checked
 against standards and known results, speed is measured on one fixed large
