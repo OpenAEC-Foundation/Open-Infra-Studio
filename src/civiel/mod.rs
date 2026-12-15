@@ -408,6 +408,56 @@ pub fn station(m: f64) -> String {
     format!("{}{}+{}", if neg { "-" } else { "" }, km, rest_s)
 }
 
+/// The plan extent of a legend's or summary's text or filled box; a
+/// text's width estimated from its characters.
+fn annotation_extent(e: &EntityType) -> Option<[f64; 4]> {
+    match e {
+        EntityType::Text(t) => {
+            let at = t.alignment_point.unwrap_or(t.insertion_point);
+            let w = t.value.chars().count() as f64 * t.height * 0.8;
+            Some([at.x, at.y - t.height, at.x + w, at.y + t.height])
+        }
+        EntityType::Solid(s) => {
+            let c = [s.first_corner, s.second_corner, s.third_corner, s.fourth_corner];
+            Some(c.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]))
+        }
+        _ => None,
+    }
+}
+
+/// How far a block of annotation (a legend, a summary) wanted at `want`
+/// ([x0, y0, x1, y1]) moves, to the right or up, to lie clear of the texts
+/// and boxes on `layers` (layer queries, `*` allowed) that are not `own`:
+/// the legend of one subject never lies on that of another. `own` is what
+/// the run drew before, which this one replaces.
+pub(super) fn clear_of(layers: &[&str], own: &[ocs_plugin_api::host::codec::Handle], want: [f64; 4], up: bool, gap: f64) -> XY {
+    let own: std::collections::HashSet<_> = own.iter().copied().collect();
+    let mut taken: Vec<[f64; 4]> = Vec::new();
+    for layer in layers {
+        let _ = bridge::visit_query_pages(serde_json::json!({"layer": layer}), 2000, |e| {
+            if !own.contains(&e.common().handle) {
+                taken.extend(annotation_extent(&e));
+            }
+            Ok(())
+        });
+    }
+    let (mut dx, mut dy) = (0.0, 0.0);
+    // Past each block it would lie on, until it lies on none.
+    for _ in 0..=taken.len() {
+        let at = [want[0] + dx, want[1] + dy, want[2] + dx, want[3] + dy];
+        let on: Vec<&[f64; 4]> = taken.iter().filter(|b| b[0] < at[2] && at[0] < b[2] && b[1] < at[3] && at[1] < b[3]).collect();
+        if on.is_empty() {
+            break;
+        }
+        if up {
+            dy += on.iter().map(|b| b[3]).fold(f64::MIN, f64::max) + gap - at[1];
+        } else {
+            dx += on.iter().map(|b| b[2]).fold(f64::MIN, f64::max) + gap - at[0];
+        }
+    }
+    [dx, dy]
+}
+
 /// 1, 2 or 5 × 10ⁿ at or above `v`.
 pub fn nice_step(v: f64) -> f64 {
     let v = v.max(1e-3);

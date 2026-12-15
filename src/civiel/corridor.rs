@@ -596,6 +596,18 @@ pub fn sections_of(axis: Handle) -> Result<Option<(String, Vec<[f64; 3]>)>, Stri
     Ok(Some((name, rows)))
 }
 
+/// A corridor on `axis` (named `axis_name`) that keeps no section volumes
+/// in the drawing: drawn by a version before it kept them. Its name.
+pub fn without_sections(axis: Handle, axis_name: &str) -> Result<Option<String>, String> {
+    let lines: Vec<Handle> = crate::bridge::index_read().into_iter().filter(|(k, key, _)| k == "corridor" && from_index_key(key).1.is_none_or(|a| a == axis)).flat_map(|(_, _, hs)| hs).collect();
+    for part in lines.chunks(500) {
+        if let Some(e) = crate::bridge::entities(part)?.into_iter().flatten().find(|e| as_profiel::made_for(e, axis, axis_name)) {
+            return Ok(super::data_value(&e, "corridor"));
+        }
+    }
+    Ok(None)
+}
+
 /// The assembly the newest corridor on an axis was built with.
 pub fn assembly_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<String> {
     doc.model_space_entities()
@@ -1566,6 +1578,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     // another status under the same name has its own corridor.
     let range = if whole { String::new() } else { format!(" {}-{}", station(al.start + lo), station(al.start + hi)) };
     let run = super::rerun::key("corridor", &format!("{corridor} {axis_hex}{range}"));
+    // Where the earlier run lies, to place the views; what replaces it is
+    // read again in the step (`rerun::replace`).
     let mut earlier = super::rerun::drawn(&run);
     let mut unknown = None;
     let mut before_runs = false;
@@ -1642,7 +1656,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     // Drawn in place of the corridor's earlier run on this axis and range:
     // its surfaces, lines, bodies and views, in one undo step. Each object
     // keeps its identity, and so its IFC GlobalId.
-    let ((handles, body_count, view_count), _) = super::rerun::replace(&corridor, Some(&run), earlier, || {
+    let ((handles, body_count, view_count), _) = super::rerun::replace(&corridor, Some(&run), |last| Ok(if last.is_empty() { earlier } else { last }), || {
         let handles = out.write_handles(&corridor)?;
         let body_count = if bout.is_empty() { 0 } else { bout.write(&trf!("Corridor {} in 3D", "Corridor {} in 3D", name))? };
         let view_count = if vout.is_empty() { 0 } else { vout.write(&trf!("Dwarsprofielen corridor {}", "Cross sections corridor {}", name))? };

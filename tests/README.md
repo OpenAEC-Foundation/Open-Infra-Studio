@@ -85,7 +85,7 @@ zonder meetdatum, met `CIV_TERRAIN_ORDER`, `U` en opslaan en heropenen;
 vervangen (geweigerd zonder overlap, het deel zonder maaiveld, terugzetten
 in een keten); `CIV_PROFILES_UPDATE` bij een onleesbaar maaiveld; het
 teken van `CIV_VOLUME` voor en na vervangen; `CIV_TIN VERVANGT=` met een
-`;`-lijst; de kaart van `CIV_VOLUME_TIN` als één gevuld vlak per gebied, met grenzen en oppervlakken die met de hand bekend zijn, na opslaan en heropenen, en vervangen bij opnieuw draaien, ook in een tekening van vóór de vlakken (`tests/fixtures/dwg/volume-map-3e01768.dwg`); en een LandXML-bestand met bestaand en ontwerp. Daarna de
+`;`-lijst; de kaart van `CIV_VOLUME_TIN` als één gevuld vlak per gebied, met grenzen en oppervlakken die met de hand bekend zijn, na opslaan en heropenen, en vervangen bij opnieuw draaien, ook in een tekening van vóór de vlakken (`tests/fixtures/dwg/volume-map-3e01768.dwg`), terwijl een kaart tegen een peil ernaast blijft zonder dat legenda of samenvatting op die van het ontwerp ligt; en een LandXML-bestand met bestaand en ontwerp. Daarna de
 gevallen van review-ronde 1 van #235: één terrein dat er twee na elkaar
 vervangt en een kopie met een eigen opvolger, elk apart terug te zetten;
 acht tegelijk vervangen; het deel zonder maaiveld bij twee vervangen
@@ -106,7 +106,11 @@ als de bron van een model (`tests/fixtures/dwg/survey-names-7e3d794.dwg`);
 een druppel die op een naad begint en een trede af valt op een meting met
 een ander hoogtestelsel; en profielen die verouderd zijn als het maaiveld
 verandert op de plekken waar ze het lazen, en opnieuw getekend worden
-zoals ze getekend waren. Met `--ahn` komt AHN na een meting
+zoals ze getekend waren. De hoogteanalyse heeft een eigen geval: vlakken
+per gebied met oppervlakken die met de hand bekend zijn, na opslaan en heropenen,
+in een tekening van een eerdere versie, een analyse van één meting die
+naast die van het hele maaiveld blijft met een legenda die er niet op ligt,
+en twee analyses die tegelijk starten en er één laten. Met `--ahn` komt AHN na een meting
 eronder te liggen, en een CityGML-reliëf erboven en onder de meting.
 
 Het lintvenster dat bij het inlezen van een overlappend LandXML-bestand

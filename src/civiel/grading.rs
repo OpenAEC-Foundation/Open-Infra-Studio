@@ -1169,14 +1169,17 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
     // A feature line drawn again under its name takes the place of the
     // earlier one with that name, and of its labels.
     let run = super::rerun::key("kantlijn", &name);
-    let mut earlier = super::rerun::drawn(&run);
-    if earlier.is_empty() {
-        let index = bridge::index_read();
-        let lines: Vec<Handle> = index.iter().filter(|(k, n, _)| k == "kantlijn" && *n == name).flat_map(|(_, _, hs)| hs.clone()).collect();
-        let keys: Vec<String> = lines.iter().map(|h| api::handle_text(*h)).collect();
-        earlier.extend(index.into_iter().filter(|(k, n, _)| k == "kantlijnlabel" && keys.contains(n)).flat_map(|(_, _, hs)| hs));
-        earlier.extend(lines);
-    }
+    let earlier = |mut earlier: Vec<Handle>| {
+        if earlier.is_empty() {
+            // Drawn before its runs were kept: its index entries.
+            let index = bridge::index_read();
+            let lines: Vec<Handle> = index.iter().filter(|(k, n, _)| k == "kantlijn" && *n == name).flat_map(|(_, _, hs)| hs.clone()).collect();
+            let keys: Vec<String> = lines.iter().map(|h| api::handle_text(*h)).collect();
+            earlier.extend(index.into_iter().filter(|(k, n, _)| k == "kantlijnlabel" && keys.contains(n)).flat_map(|(_, _, hs)| hs));
+            earlier.extend(lines);
+        }
+        Ok(earlier)
+    };
     let (h, _) = super::rerun::replace(&name, Some(&run), earlier, || {
         let handles = out.write_handles(&name)?;
         let h = *handles.first().ok_or(tr("de kantlijn is niet getekend", "the feature line was not drawn"))?;
@@ -1388,7 +1391,7 @@ fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], lab
         out.put(&spec, mb.finish(&spec.name, None, Some(&d)));
     }
     // In place of the old one, as one delivery when it is existing ground.
-    let (handles, _) = super::rerun::replace(label, None, old.to_vec(), || out.write_handles(label))?;
+    let (handles, _) = super::rerun::replace(label, None, |_| Ok(old.to_vec()), || out.write_handles(label))?;
     bridge::index_add("bouwrijp", "N", &handles, true);
     let mut status_n: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, key, _)| k == "tin" && key == "N").flat_map(|(_, _, h)| h).filter(|h| !old.contains(h)).collect();
     status_n.extend(&handles);
@@ -1827,20 +1830,22 @@ fn m3(v: f64) -> String {
 /// in [`add_to_design`].
 fn drawn_again<R>(name: &str, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>), String> {
     let run = super::rerun::key("grading", name);
-    let mut earlier = super::rerun::drawn(&run);
-    if earlier.is_empty() {
-        // Drawn before its runs were kept: the grading's index entry, and
-        // its own surface (`SAMENVOEGEN=nee`).
-        earlier = bridge::index_read().into_iter().filter(|(k, n, _)| k == "grading" && n == name).flat_map(|(_, _, h)| h).collect();
-        let tins: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, n, _)| k == "tin" && n == "N").flat_map(|(_, _, h)| h).collect();
-        for chunk in tins.chunks(4) {
-            earlier.extend(bridge::entities(chunk)?.into_iter().flatten().filter(|e| super::data_value(e, "grading").as_deref() == Some(name) && super::data_value(e, "terrein").as_deref() == Some(name)).map(|e| e.common().handle));
+    let earlier = |mut earlier: Vec<Handle>| {
+        if earlier.is_empty() {
+            // Drawn before its runs were kept: the grading's index entry, and
+            // its own surface (`SAMENVOEGEN=nee`).
+            earlier = bridge::index_read().into_iter().filter(|(k, n, _)| k == "grading" && n == name).flat_map(|(_, _, h)| h).collect();
+            let tins: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, n, _)| k == "tin" && n == "N").flat_map(|(_, _, h)| h).collect();
+            for chunk in tins.chunks(4) {
+                earlier.extend(bridge::entities(chunk)?.into_iter().flatten().filter(|e| super::data_value(e, "grading").as_deref() == Some(name) && super::data_value(e, "terrein").as_deref() == Some(name)).map(|e| e.common().handle));
+            }
         }
-    }
-    // The design surface is every grading's: what replaces it is
-    // `add_to_design`, never the record of one grading's run.
-    let shared: std::collections::HashSet<Handle> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "bouwrijp").flat_map(|(_, _, h)| h).collect();
-    earlier.retain(|h| !shared.contains(h));
+        // The design surface is every grading's: what replaces it is
+        // `add_to_design`, never the record of one grading's run.
+        let shared: std::collections::HashSet<Handle> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "bouwrijp").flat_map(|(_, _, h)| h).collect();
+        earlier.retain(|h| !shared.contains(h));
+        Ok(earlier)
+    };
     super::rerun::replace(name, Some(&run), earlier, draw)
 }
 
@@ -2003,7 +2008,22 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
             (terrein::Against::Surface(design), Some(tf!("bouwrijp ontwerp ({})", "site grading design ({})", names.join(", "))))
         }
     };
-    let terrein::Comparison { ground, design, selected, order, said } = terrein::volume_surfaces(&doc, against, req.ground)?;
+    let terrein::Comparison { ground, design, selected, order, said, picked } = terrein::volume_surfaces(&doc, against, req.ground)?;
+    // The subject: which design against which ground. Run again on it, the
+    // map replaces its own; on another (the design, a level, a selection, a
+    // ground named with GROND=), both stay.
+    let mut tag = match (&design, req.design) {
+        (_, DesignPick::Bouwrijp) => "BOUWRIJP".to_string(),
+        (None, _) => "PEIL".to_string(),
+        (Some(_), _) if selected && !picked.is_empty() => terrein::Subject::of(if order.is_some() { 'B' } else { 'N' }, picked.iter().copied()).tag(),
+        (Some(_), _) => "N".to_string(),
+    };
+    if let Some(h) = req.ground {
+        tag.push_str(&format!("-G{}", api::handle_text(h)));
+    }
+    let label = tr("Grondverzet TIN-TIN", "Earthwork TIN to TIN");
+    let run = super::rerun::key(VOLUME_TOOL, &tag);
+    let own = super::rerun::drawn(&run);
     let (design, what) = match (design, bouwrijp) {
         (Some(t), Some(what)) => (t, what),
         (Some(t), None) => (t, match &order {
@@ -2055,11 +2075,11 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         for j in 0..2 * half + 1 {
             let (cut, i) = if j < half { (true, half - 1 - j) } else { (false, j.saturating_sub(half + 1)) };
             let spec = if j == half {
-                tool_layer("OI-GRONDVERZET-LEGENDA", 7)
+                tool_layer(&format!("OI-GRONDVERZET-{tag}-LEGENDA"), 7)
             } else if cut {
-                tool_layer(&format!("OI-GRONDVERZET-AF-{:02}", i + 1), band_colour(&CUT_ACI, i, half))
+                tool_layer(&format!("OI-GRONDVERZET-{tag}-AF-{:02}", i + 1), band_colour(&CUT_ACI, i, half))
             } else {
-                tool_layer(&format!("OI-GRONDVERZET-OP-{:02}", i + 1), band_colour(&FILL_ACI, i, half))
+                tool_layer(&format!("OI-GRONDVERZET-{tag}-OP-{:02}", i + 1), band_colour(&FILL_ACI, i, half))
             };
             bands.push((spec, cut, i));
         }
@@ -2105,24 +2125,38 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
             count[*j] += 1;
         }
         // Legend to the right on its own layer, so a band's layer holds its
-        // regions only: fill bands on top, from high to low, then cut.
+        // regions only: fill bands on top, from high to low, then cut. Clear
+        // of the legends and summaries of other subjects.
         let legend_l = &bands[half].0;
-        let (lx, top) = (ext[2] + 10.0 * k, ext[3]);
+        let top = ext[3];
         let box_h = 5.0 * k;
-        for (row, j) in (0..bands.len()).rev().filter(|j| *j != half).enumerate() {
-            let (spec, cut, i) = &bands[j];
-            let (area, vol) = sums[j];
+        let rows: Vec<(usize, String)> = (0..bands.len())
+            .rev()
+            .filter(|j| *j != half)
+            .map(|j| {
+                let (_, cut, i) = &bands[j];
+                let (area, vol) = sums[j];
+                let (from, to) = (*i as f64 * step, (*i as f64 + 1.0) * step);
+                let kind = if *cut { tr("afgraven", "cut") } else { tr("ophogen", "fill") };
+                let range = if i + 1 == half { format!("> {}", pct(from)) } else { tf!("{} tot {}", "{} to {}", pct(from), pct(to)) };
+                (j, format!("{kind} {range} m · {} m² · {} m³", m3(area / (f * f)), m3(vol / (f * f * f))))
+            })
+            .collect();
+        let wide = rows.iter().map(|(_, l)| l.chars().count() as f64 * 1.8 * 0.8 + 10.0).fold(0.0, f64::max) * k;
+        let want = [ext[2] + 10.0 * k, top - rows.len() as f64 * (box_h + 1.5 * k), ext[2] + 10.0 * k + wide, top + 3.0 * k + 2.5 * k];
+        let [dx, _] = super::clear_of(&["OI-GRONDVERZET-*-LEGENDA", &text_l.name], &own, want, false, 5.0 * k);
+        let lx = want[0] + dx;
+        for (row, (j, label)) in rows.iter().enumerate() {
+            let (spec, cut, i) = &bands[*j];
+            let (area, vol) = sums[*j];
             let y = top - (row + 1) as f64 * (box_h + 1.5 * k);
             let mut swatch = terrein::solid([[lx, y], [lx + 8.0 * k, y], [lx + 8.0 * k, y + box_h], [lx, y + box_h]], &legend_l.name);
             swatch.common_mut().color = ocs_plugin_api::host::codec::Color::Index(spec.color);
             let (from, to) = (*i as f64 * step, (*i as f64 + 1.0) * step);
             let open_end = i + 1 == half;
-            let kind = if *cut { tr("afgraven", "cut") } else { tr("ophogen", "fill") };
-            let range = if open_end { format!("> {}", pct(from)) } else { tf!("{} tot {}", "{} to {}", pct(from), pct(to)) };
-            let label = format!("{kind} {range} m · {} m² · {} m³", m3(area / (f * f)), m3(vol / (f * f * f)));
-            let t = ctx.text([lx + 10.0 * k, y + box_h / 2.0], &label, 1.8, 0.0, legend_l, None);
+            let t = ctx.text([lx + 10.0 * k, y + box_h / 2.0], label, 1.8, 0.0, legend_l, None);
             out.put(legend_l, [swatch, aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-            band_rows.push(serde_json::json!({"soort": if *cut { "afgraven" } else { "ophogen" }, "van_m": from, "tot_m": if open_end { serde_json::Value::Null } else { to.into() }, "oppervlak_m2": area / (f * f), "volume_m3": vol / (f * f * f), "laag": spec.name, "gebieden": count[j]}));
+            band_rows.push(serde_json::json!({"soort": if *cut { "afgraven" } else { "ophogen" }, "van_m": from, "tot_m": if open_end { serde_json::Value::Null } else { to.into() }, "oppervlak_m2": area / (f * f), "volume_m3": vol / (f * f * f), "laag": spec.name, "gebieden": count[*j]}));
         }
         let t = ctx.text([lx, top + 3.0 * k], tr("Ontgraven en ophogen (ontwerp t.o.v. bestaand)", "Cut and fill (design against existing)"), 2.5, 0.0, legend_l, None);
         out.put(legend_l, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
@@ -2140,18 +2174,17 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     if let Some(w) = grid {
         lines.push(tf!("Ter vergelijking raster {} m: afgraven {} m³, ophogen {} m³", "For comparison, grid of {} m: cut {} m³, fill {} m³", fmt_n(opt.volume_cell), m3(w.cut), m3(w.fill)));
     }
+    // The summary above the design, clear of the summaries and legends of
+    // other subjects.
+    let wide = lines.iter().map(|l| l.chars().count() as f64 * 2.5 * 0.8).fold(0.0, f64::max) * k;
+    let want = [ext[0], ext[3] + 4.0 * k, ext[0] + wide, ext[3] + (6.0 + lines.len() as f64 * 4.0) * k];
+    let [_, dy] = super::clear_of(&[&text_l.name, "OI-GRONDVERZET-*-LEGENDA"], &own, want, true, 4.0 * k);
     for (i, l) in lines.iter().enumerate() {
-        let t = ctx.text([ext[0], ext[3] + (6.0 + (lines.len() - 1 - i) as f64 * 4.0) * k], l, if i == 0 { 2.5 } else { 1.8 }, 0.0, &text_l, None);
+        let t = ctx.text([ext[0], ext[3] + dy + (6.0 + (lines.len() - 1 - i) as f64 * 4.0) * k], l, if i == 0 { 2.5 } else { 1.8 }, 0.0, &text_l, None);
         out.put(&text_l, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
-    // Run again, the result replaces the one before it.
-    let label = tr("Grondverzet TIN-TIN", "Earthwork TIN to TIN");
-    let run = super::rerun::key("grondverzet-tin", "");
-    let mut earlier = super::rerun::drawn(&run);
-    if earlier.is_empty() {
-        earlier = volume_drawn_before(&text_l.name, k)?;
-    }
-    let n = super::rerun::replace(label, Some(&run), earlier, || out.write_handles(label))?.1.len();
+    api::note("onderwerp", tag.clone());
+    let n = super::rerun::replace(label, Some(&run), |earlier| if earlier.is_empty() { volume_drawn_before(&text_l.name, k) } else { Ok(earlier) }, || out.write_handles(label))?.1.len();
     api::note("methode", "TIN-TIN (overlay, prismoïde)");
     api::note("vergelijking", what.clone());
     api::note("afgraven_m3", v.cut);
@@ -2190,14 +2223,23 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     })
 }
 
-/// What a TIN-to-TIN volume drew before its runs were kept: whatever lies
-/// on the layers of its map (`OI-GRONDVERZET-*`), and on `text_layer` the
-/// title of its map and its summary: a line that starts as its first line
-/// does, and the lines right under it at the same place.
+/// The key of the TIN-to-TIN volume's runs, one per subject.
+const VOLUME_TOOL: &str = "grondverzet-tin";
+
+/// What a TIN-to-TIN volume drew before it was kept by its subject: its run
+/// under the one key of that version, whatever lies on the layers of its
+/// map without a subject, and on `text_layer` the title of its map and its
+/// summary: a line that starts as its first line does, and the lines right
+/// under it at the same place. Never what a run on a subject drew.
 fn volume_drawn_before(text_layer: &str, k: f64) -> Result<Vec<Handle>, String> {
-    let mut found = Vec::new();
+    let mut found = super::rerun::drawn(&super::rerun::key(VOLUME_TOOL, ""));
+    // Its layers without a subject: OI-GRONDVERZET-AF-nn, -OP-nn, -LEGENDA.
     bridge::visit_query_pages(serde_json::json!({"layer": "OI-GRONDVERZET-*"}), 5000, |e| {
-        found.push(e.common().handle);
+        let rest = e.common().layer.trim_start_matches("OI-GRONDVERZET-").to_owned();
+        let band = |p: &str| rest.strip_prefix(p).is_some_and(|n| n.len() == 2 && n.chars().all(|c| c.is_ascii_digit()));
+        if rest == "LEGENDA" || band("AF-") || band("OP-") {
+            found.push(e.common().handle);
+        }
         Ok(())
     })?;
     let mut texts = Vec::new();
@@ -2220,6 +2262,8 @@ fn volume_drawn_before(text_layer: &str, k: f64) -> Result<Vec<Handle>, String> 
             }
         }
     }
+    let kept: std::collections::HashSet<Handle> = super::rerun::runs(VOLUME_TOOL).into_iter().filter(|(key, _)| *key != super::rerun::key(VOLUME_TOOL, "")).flat_map(|(_, hs)| hs).collect();
+    found.retain(|h| !kept.contains(h));
     Ok(found)
 }
 
