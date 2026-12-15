@@ -165,6 +165,8 @@ Takes the GWSW pipes and manholes in the drawing (the selected ones, else all), 
 - every manhole and pipe keeps its identity (`oi.id`, with the IRI its file gave it) and so its IFC GlobalId, and the IRI of its network (`stelsel_uri`): a design exported as GWSW, read into another drawing and taken over, gives the same GlobalIds in `CIV_IFC` and the same subjects in the next GWSW export;
 - the GWSW entities and their manhole labels are replaced.
 
+To see what a GWSW file that came back changed before taking it over, compare it with the drawing: `CIV_COMPARE MET=<file>.ttl` ([civiel-uitwisseling.md](civiel-uitwisseling.md#comparing-with-another-version)).
+
 A new run that ends in one of these manholes joins the network. It is computed from its own ground and rules, and warned when it arrives below the invert of the existing outgoing pipe. A design taken over is a design like any other: joining it, or `CIV_SEWER_UPDATE`, computes its pipes again by the design rules, which can move the levels the file gave.
 
 ## How the invert levels are computed
