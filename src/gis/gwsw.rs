@@ -345,6 +345,7 @@ struct Ttl<'a> {
     s: &'a [u8],
     i: usize,
     prefixes: std::collections::HashMap<String, String>,
+    base: Option<String>,
     blank: usize,
     triples: Vec<(Term, String, Term)>,
 }
@@ -407,7 +408,10 @@ impl<'a> Ttl<'a> {
         }
         let v = String::from_utf8_lossy(&self.s[start..self.i]).into_owned();
         self.eat(b'>')?;
-        Ok(v)
+        Ok(match &self.base {
+            Some(base) => resolve(base, &v),
+            None => v,
+        })
     }
 
     fn pname(&self, w: &str) -> Result<String, String> {
@@ -538,7 +542,7 @@ impl<'a> Ttl<'a> {
                     let ns = self.iri_ref()?;
                     self.prefixes.insert(p.trim_end_matches(':').to_string(), ns);
                 } else {
-                    self.iri_ref()?;
+                    self.base = Some(self.iri_ref()?).filter(|b| absolute(b));
                 }
                 if self.peek() == Some(b'.') {
                     self.i += 1;
@@ -559,7 +563,68 @@ const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const RDFS_LABEL: &str = "http://www.w3.org/2000/01/rdf-schema#label";
 
 fn parse_ttl(text: &str) -> Result<Vec<(Term, String, Term)>, String> {
-    Ttl { s: text.as_bytes(), i: 0, prefixes: Default::default(), blank: 0, triples: Vec::new() }.parse()
+    Ttl { s: text.as_bytes(), i: 0, prefixes: Default::default(), base: None, blank: 0, triples: Vec::new() }.parse()
+}
+
+pub fn absolute(iri: &str) -> bool {
+    iri.split_once(':').is_some_and(|(scheme, _)| scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+}
+
+pub fn resolve(base: &str, reference: &str) -> String {
+    if absolute(reference) || !absolute(base) {
+        return reference.to_string();
+    }
+    let base = base.split('#').next().unwrap_or(base);
+    if reference.is_empty() || reference.starts_with('#') {
+        return format!("{base}{reference}");
+    }
+    let (scheme, rest) = base.split_once(':').unwrap_or((base, ""));
+    if reference.starts_with("//") {
+        return format!("{scheme}:{reference}");
+    }
+    let (authority, path) = match rest.strip_prefix("//") {
+        Some(a) => {
+            let end = a.find(['/', '?']).unwrap_or(a.len());
+            (&rest[..end + 2], &a[end..])
+        }
+        None => ("", rest),
+    };
+    let path = path.split('?').next().unwrap_or(path);
+    if reference.starts_with('?') {
+        return format!("{scheme}:{authority}{path}{reference}");
+    }
+    let merged = if reference.starts_with('/') {
+        reference.to_string()
+    } else {
+        match path.rfind('/') {
+            Some(i) => format!("{}{reference}", &path[..=i]),
+            None if authority.is_empty() => reference.to_string(),
+            None => format!("/{reference}"),
+        }
+    };
+    format!("{scheme}:{authority}{}", without_dots(&merged))
+}
+
+fn without_dots(path: &str) -> String {
+    let (path, tail) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
+    let segments: Vec<&str> = path.split('/').collect();
+    let mut out: Vec<&str> = Vec::new();
+    for (i, segment) in segments.iter().enumerate() {
+        let last = i + 1 == segments.len();
+        match *segment {
+            "." => {}
+            ".." => {
+                if out.len() > 1 {
+                    out.pop();
+                }
+            }
+            s => out.push(s),
+        }
+        if last && matches!(*segment, "." | "..") {
+            out.push("");
+        }
+    }
+    format!("{}{tail}", out.join("/"))
 }
 
 fn gml_points(gml: &str) -> Vec<[f64; 2]> {
@@ -650,7 +715,7 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
     }
     puts.sort();
     pipes.sort();
-    let subject = |n: &str| n.strip_prefix('<').and_then(|v| v.strip_suffix('>')).map(str::to_string);
+    let subject = |n: &str| n.strip_prefix('<').and_then(|v| v.strip_suffix('>')).filter(|v| absolute(v)).map(str::to_string);
     let status = |n: &str| refer(aspect(n, "StatusFunctioneren")).map(|r| local(&r));
     let obtained = |level: &str| -> Option<String> {
         objs(level, "hasAspect").into_iter().filter(|a| is(a, "Inwinning")).find_map(|a| refer(aspect(&a, "WijzeVanInwinning"))).map(|r| local(&r))
@@ -737,6 +802,9 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
             if let Some(put) = objs(&part, "hasConnection").into_iter().find_map(|c| put_of_ori.get(&c).cloned()) {
                 if let Some(name) = label(&put) {
                     props.insert(end.into(), json!(name));
+                }
+                if let Some(uri) = subject(&put) {
+                    props.insert(if end == "beginpunt" { "uri_b" } else { "uri_e" }.into(), json!(uri));
                 }
                 manholes.push(put);
             }
