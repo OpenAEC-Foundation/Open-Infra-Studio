@@ -1,4 +1,3 @@
-"""Controleer de buildaanroep zonder een compiler te starten."""
 import json
 import os
 from pathlib import Path

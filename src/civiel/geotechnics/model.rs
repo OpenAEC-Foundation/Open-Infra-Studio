@@ -1,25 +1,3 @@
-//! The soil model: soil columns (CPTs, boreholes, or layers given by hand)
-//! along a line, and the soil at any station between them.
-//!
-//! **Interpolation.** Each column is a sequence of soil units from its
-//! surface level down to the model base (its last unit continues below the
-//! end of the test). Between two neighbouring columns A and B:
-//!
-//! 1. The unit sequences are matched in order (a dynamic-programming
-//!    alignment, as in sequence correlation): two units may match when they
-//!    have the same main soil (gravel, sand, loam, clay, peat); a match
-//!    weighs the smaller thickness, divided by 1 + the difference of their
-//!    mid levels / 2 m, and counts 0.6 when the rows differ in admixture or
-//!    consistency. The alignment with the largest total weight wins.
-//! 2. Matched units are one layer between A and B. A unit without a match
-//!    is a wedge: it has its thickness at its own column and none at the
-//!    other, at the place the other column's sequence puts it.
-//! 3. Every layer boundary is interpolated linearly in elevation between A
-//!    and B. Boundaries never cross, and the model is exact at the columns.
-//! 4. A matched pair of different rows (e.g. soft and firm clay) changes
-//!    row halfway between the columns. Before the first and after the last
-//!    column the nearest column holds.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -27,16 +5,13 @@ use serde::{Deserialize, Serialize};
 use super::soil::{self, Main, Params};
 use crate::gis::crs::XY;
 
-/// One layer of a column: top and bottom (m NAP), the soil unit code.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub top: f64,
     pub bottom: f64,
     pub code: String,
-    /// Mean cone resistance of a CPT layer (MPa).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qc: Option<f64>,
-    /// The description it came from (SBT zone or borehole soil name).
     #[serde(default)]
     pub description: String,
 }
@@ -47,44 +22,30 @@ impl Layer {
     }
 }
 
-/// A soil column at a station of the model line.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Column {
-    /// BRO id, or a name.
     pub id: String,
-    /// "cpt", "borehole" or "input".
     pub kind: String,
-    /// Station along the model line (m from its start) and offset (m, right > 0).
     pub station: f64,
     pub offset: f64,
-    /// Position in project coordinates (m).
     pub xy: XY,
-    /// Surface level and the end of the investigation (m NAP).
     pub surface: f64,
     pub end: f64,
-    /// From the surface down, contiguous.
     pub layers: Vec<Layer>,
 }
 
-/// A soil model along a line.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Model {
     pub name: String,
-    /// The line in project coordinates (m) and its start station.
     pub line: Vec<XY>,
     pub start_station: f64,
-    /// Sorted by station.
     pub columns: Vec<Column>,
-    /// Model base (m NAP): the deepest end of investigation.
     pub base: f64,
-    /// Parameters of every unit in the model (table values and overrides).
     pub units: BTreeMap<String, Params>,
-    /// Where the columns come from, for the report.
     #[serde(default)]
     pub source: String,
 }
 
-/// A layer of the soil at one place: top, bottom (m NAP) and unit code.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Band {
     pub top: f64,
@@ -98,8 +59,6 @@ impl Band {
     }
 }
 
-/// The units of a column down to `base`: consecutive layers of the same
-/// code joined, the last one continued to the base.
 fn units(c: &Column, base: f64) -> Vec<Band> {
     let mut out: Vec<Band> = Vec::new();
     for l in &c.layers {
@@ -118,8 +77,6 @@ fn main_of(code: &str) -> Option<Main> {
     soil::row(code).map(|r| r.main)
 }
 
-/// The alignment of two unit sequences: pairs (index in a, index in b),
-/// either side `None` for a wedge; in order from the top.
 pub fn align(a: &[Band], b: &[Band]) -> Vec<(Option<usize>, Option<usize>)> {
     let (n, m) = (a.len(), b.len());
     let score = |i: usize, j: usize| -> Option<f64> {
@@ -142,7 +99,6 @@ pub fn align(a: &[Band], b: &[Band]) -> Vec<(Option<usize>, Option<usize>)> {
             s[i + 1][j + 1] = best;
         }
     }
-    // Back from the end: matches, then the unmatched runs between them.
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     let (mut i, mut j) = (n, m);
     while i > 0 && j > 0 {
@@ -165,11 +121,9 @@ pub fn align(a: &[Band], b: &[Band]) -> Vec<(Option<usize>, Option<usize>)> {
     let (mut ai, mut bj) = (0, 0);
     let mid = |x: &Band| (x.top + x.bottom) / 2.0;
     let flush = |ai: &mut usize, bj: &mut usize, to_a: usize, to_b: usize, out: &mut Vec<(Option<usize>, Option<usize>)>| {
-        // The unmatched units of both sides, higher mid level first.
         let mut run: Vec<(f64, Option<usize>, Option<usize>)> = (*ai..to_a).map(|k| (mid(&a[k]), Some(k), None)).collect();
         run.extend((*bj..to_b).map(|k| (mid(&b[k]), None, Some(k))));
         run.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.2.is_some().cmp(&y.2.is_some())));
-        // Keep each side's own order (the sort is by level, which agrees).
         out.extend(run.into_iter().map(|(_, p, q)| (p, q)));
         *ai = to_a;
         *bj = to_b;
@@ -184,7 +138,6 @@ pub fn align(a: &[Band], b: &[Band]) -> Vec<(Option<usize>, Option<usize>)> {
     out
 }
 
-/// The interpolated soil between two columns at weight `w` (0 at a, 1 at b).
 pub fn between(a: &[Band], b: &[Band], pairs: &[(Option<usize>, Option<usize>)], w: f64) -> Vec<Band> {
     let w = w.clamp(0.0, 1.0);
     let (mut za, mut zb) = (a.first().map(|x| x.top).unwrap_or(0.0), b.first().map(|x| x.top).unwrap_or(0.0));
@@ -212,8 +165,6 @@ pub fn between(a: &[Band], b: &[Band], pairs: &[(Option<usize>, Option<usize>)],
     out
 }
 
-/// Station (m from the start, clamped to the line) and offset (m, right of
-/// the line > 0) of a point on a polyline.
 pub fn station_offset(line: &[XY], p: XY) -> (f64, f64) {
     let mut best = (f64::MAX, 0.0, 0.0);
     let mut run = 0.0;
@@ -241,14 +192,10 @@ impl Model {
         self.line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
     }
 
-    /// Station (m from the line's start, clamped) and offset (m, right > 0)
-    /// of a point in project coordinates.
     pub fn station_offset(&self, p: XY) -> (f64, f64) {
         station_offset(&self.line, p)
     }
 
-    /// The soil at a station (m from the start), from the top of the model
-    /// (the interpolated surface levels of the columns) to its base.
     pub fn at_station(&self, s: f64) -> Vec<Band> {
         let cols = &self.columns;
         if cols.is_empty() {
@@ -266,31 +213,23 @@ impl Model {
         between(&a, &b, &align(&a, &b), (s - cols[k].station) / span)
     }
 
-    /// The soil under a point (project coordinates): the model at the point's
-    /// station.
     pub fn at_point(&self, p: XY) -> Vec<Band> {
         self.at_station(self.station_offset(p).0)
     }
 
-    /// The parameters of a unit (table values when the model lacks it).
     pub fn params(&self, code: &str) -> Params {
         self.units.get(code).cloned().or_else(|| soil::row(code).map(|r| r.params())).unwrap_or_else(|| soil::row("zand_schoon_los").unwrap().params())
     }
 }
 
-/// Where the soil comes from in a calculation.
 #[derive(Clone, Debug)]
 pub enum Subsoil {
-    /// A soil model along a line.
     Model(Model),
-    /// Horizontal layers by their top level (m NAP), down to `base`.
     Layers { tops: Vec<(f64, String)>, base: f64, units: BTreeMap<String, Params> },
-    /// Scattered columns: under a point the nearest one holds.
     Nearest { columns: Vec<Column>, base: f64, units: BTreeMap<String, Params> },
 }
 
 impl Subsoil {
-    /// The bands under a point (project coordinates), top down.
     pub fn at(&self, p: XY) -> Vec<Band> {
         match self {
             Subsoil::Model(m) => m.at_point(p),
@@ -337,7 +276,6 @@ impl Subsoil {
         self.units().get(code).cloned().or_else(|| soil::row(code).map(|r| r.params())).unwrap_or_else(|| soil::row("zand_schoon_los").unwrap().params())
     }
 
-    /// Text for the report.
     pub fn describe(&self) -> String {
         match self {
             Subsoil::Model(m) => format!("{} '{}' ({} {})", crate::lang::tr("grondmodel", "soil model"), m.name, m.columns.len(), crate::lang::tr("kolommen", "columns")),
@@ -347,9 +285,6 @@ impl Subsoil {
     }
 }
 
-/// The bands under a point clipped to the ground surface `z_ground`: cut
-/// where the ground is lower than the model top, the top unit continued up
-/// where it is higher.
 pub fn clip_to_surface(bands: &[Band], z_ground: f64) -> Vec<Band> {
     let mut out: Vec<Band> = bands.iter().filter(|b| b.bottom < z_ground).cloned().collect();
     if let Some(first) = out.first_mut() {
@@ -358,8 +293,6 @@ pub fn clip_to_surface(bands: &[Band], z_ground: f64) -> Vec<Band> {
     out
 }
 
-/// Bands thinner than `min` (m) join their thicker neighbour: the thin
-/// wedges near a pinch-out, which would only add noise to a calculation.
 pub fn merge_thin(mut bands: Vec<Band>, min: f64) -> Vec<Band> {
     while bands.len() > 1 {
         let Some((i, _)) = bands.iter().enumerate().filter(|(_, b)| b.thickness() < min).min_by(|a, b| a.1.thickness().total_cmp(&b.1.thickness())) else { break };
@@ -387,7 +320,6 @@ pub fn merge_thin(mut bands: Vec<Band>, min: f64) -> Vec<Band> {
     bands
 }
 
-/// `LAGEN=top:code;top:code;…` (tops in m NAP, from high to low).
 pub fn parse_layers(text: &str) -> Result<Vec<(f64, String)>, String> {
     let mut out: Vec<(f64, String)> = Vec::new();
     for part in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
@@ -405,15 +337,9 @@ pub fn parse_layers(text: &str) -> Result<Vec<(f64, String)>, String> {
     Ok(out)
 }
 
-/// A layer as read from a test: top, bottom (m NAP), unit code (if any),
-/// mean qc, description.
 pub type RawLayer = (f64, f64, Option<&'static str>, Option<f64>, String);
 
-/// Join consecutive layers of the same unit and absorb layers thinner than
-/// `min` (m) into the thicker neighbour; layers without a unit (`None`)
-/// take the unit below them (or above, at the bottom).
 pub fn simplify(layers: Vec<RawLayer>, min: f64) -> Vec<Layer> {
-    // Unknown units take a neighbour's.
     let n = layers.len();
     let codes: Vec<Option<&'static str>> = (0..n).map(|i| layers[i].2.or_else(|| layers[i + 1..].iter().find_map(|l| l.2)).or_else(|| layers[..i].iter().rev().find_map(|l| l.2))).collect();
     let mut out: Vec<Layer> = Vec::new();
@@ -431,7 +357,6 @@ pub fn simplify(layers: Vec<RawLayer>, min: f64) -> Vec<Layer> {
             _ => out.push(Layer { top: l.0, bottom: l.1, code: code.to_string(), qc: l.3, description: l.4 }),
         }
     }
-    // Thin layers into the thicker neighbour, thinnest first.
     while out.len() > 1 {
         let Some((i, _)) = out.iter().enumerate().filter(|(_, l)| l.thickness() < min).min_by(|a, b| a.1.thickness().total_cmp(&b.1.thickness())) else { break };
         let into = if i == 0 {
@@ -459,7 +384,6 @@ pub fn simplify(layers: Vec<RawLayer>, min: f64) -> Vec<Layer> {
     out
 }
 
-/// The stored soil models of the drawing (XRecord `OPENINFRA/GRONDMODEL`).
 pub const RECORD: &str = "GRONDMODEL";
 
 pub fn load_all() -> BTreeMap<String, Model> {
@@ -504,7 +428,6 @@ mod tests {
         let codes: Vec<&str> = mid.iter().map(|b| b.code.as_str()).collect();
         assert_eq!(codes, ["klei_schoon_slap", "veen_slap", "zand_schoon_vast"]);
         assert!((mid[0].top + 0.5).abs() < 1e-9 && (mid[0].bottom + 3.0).abs() < 1e-9 && (mid[1].bottom + 6.0).abs() < 1e-9);
-        // Exact at the columns, the first column's sand continued to the base.
         let at_a = m.at_station(0.0);
         assert_eq!(at_a.last().unwrap().bottom, -14.0);
         assert_eq!(m.at_station(-5.0), at_a);
@@ -519,7 +442,6 @@ mod tests {
         let peat = quarter.iter().find(|b| b.code == "veen_slap").unwrap();
         assert!(((peat.top - peat.bottom) - 1.5).abs() < 1e-9, "{quarter:?}");
         assert!(m.at_station(10.0).iter().all(|b| b.code != "veen_slap"));
-        // Totals stay from the top to the base.
         for s in [0.0, 3.0, 7.0, 10.0] {
             let bands = m.at_station(s);
             assert!((bands[0].top - 0.0).abs() < 1e-9 && (bands.last().unwrap().bottom + 10.0).abs() < 1e-9);

@@ -1,4 +1,3 @@
-//! Letterlijke reproducties van de drie fouten uit de review van PR #57.
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -276,8 +275,6 @@ fn pr58_absolute_attachment_path_cannot_return_an_existing_local_file() {
 #[test]
 fn pr58_windows_attachment_prefixes_are_rejected_before_file_access() {
     let dir = TempDir::new("windows-paths");
-    // Ook op Unix moeten leveringen met Windows-padnotaties worden geweigerd.
-    // Een ontbrekende bron voorkomt toegang tot echte drives of UNC-shares.
     for rel in [
         r"C:\bronnen\voorwaarden.pdf",
         "C:/bronnen/voorwaarden.pdf",

@@ -1,12 +1,3 @@
-//! Line work for a vehicle in plan (top) and side view.
-//!
-//! Coordinates are metres in the block: X is the driving direction with the
-//! front of the vehicle at X = 0 (the block's base point) and the rear at
-//! negative X; in plan Y is to the left of the centre line, in side view Y is
-//! up from the road surface. The drawings are schematic, like the vehicle
-//! blocks of swept-path software: true outline, axles, wheels and coupling
-//! points, with a few details (cab, windscreen, mirrors) to read the vehicle.
-
 use super::{Axle, Unit, Vehicle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,12 +17,10 @@ impl View {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
-    /// A polyline; `bulges[i]` curves the segment from point i to i + 1.
     Poly { pts: Vec<[f64; 2]>, bulges: Vec<f64>, closed: bool },
     Circle { c: [f64; 2], r: f64 },
 }
 
-/// Bulge of a quarter circle.
 const QUARTER: f64 = 0.414_213_562_373_095;
 
 fn poly(pts: Vec<[f64; 2]>, closed: bool) -> Shape {
@@ -47,7 +36,6 @@ fn rect(x0: f64, x1: f64, y0: f64, y1: f64) -> Shape {
     poly(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true)
 }
 
-/// A rectangle with rounded corners: `rf` at the front (`x1`), `rr` at the rear.
 fn rrect(x0: f64, x1: f64, y0: f64, y1: f64, rr: f64, rf: f64) -> Shape {
     let (rr, rf) = (rr.min((y1 - y0) / 2.0).min((x1 - x0) / 2.0).max(0.0), rf.min((y1 - y0) / 2.0).min((x1 - x0) / 2.0).max(0.0));
     let mut pts = Vec::new();
@@ -70,8 +58,6 @@ fn rrect(x0: f64, x1: f64, y0: f64, y1: f64, rr: f64, rf: f64) -> Shape {
     Shape::Poly { pts, bulges, closed: true }
 }
 
-/// Where each unit's front sits behind the vehicle's front (m), with the
-/// units coupled in a straight line.
 pub fn unit_fronts(v: &Vehicle) -> Vec<f64> {
     let mut out: Vec<f64> = Vec::with_capacity(v.units.len());
     for (i, u) in v.units.iter().enumerate() {
@@ -95,12 +81,10 @@ fn rear_group_centre(u: &Unit) -> Option<f64> {
     }
 }
 
-/// The coupling for the next unit, from this unit's front (m).
 pub fn hitch_x(u: &Unit) -> f64 {
     hitch_of(u)
 }
 
-/// Where this unit hangs on the previous one, from its front (m).
 pub fn kingpin_x(u: &Unit) -> f64 {
     kingpin_of(u)
 }
@@ -110,11 +94,8 @@ fn hitch_of(u: &Unit) -> f64 {
         return h;
     }
     match u.kind.as_str() {
-        // Fifth wheel a little ahead of the drive axle(s).
         "tractor" => rear_group_centre(u).map(|x| x - 0.3).unwrap_or(u.length * 0.75),
-        // A joint just behind the rear section's front wall.
         "bus" | "rail_car" | "car" => u.length,
-        // Drawbar hitch behind the rear.
         _ => u.length + 0.3,
     }
 }
@@ -131,7 +112,6 @@ fn kingpin_of(u: &Unit) -> f64 {
     }
 }
 
-/// Tyre diameter and width (m).
 fn tyre(v: &Vehicle, u: &Unit, axle: &Axle) -> (f64, f64) {
     let id = v.id.to_ascii_lowercase();
     let has = |k: &str| id.contains(k) || v.name_en.to_ascii_lowercase().contains(k);
@@ -177,7 +157,6 @@ fn has_word(v: &Vehicle, words: &[&str]) -> bool {
     words.iter().any(|w| id.contains(w))
 }
 
-/// Overall height, or a typical one for the category.
 pub fn height(v: &Vehicle) -> f64 {
     if let Some(h) = v.height.filter(|h| *h > 0.2) {
         return h;
@@ -197,8 +176,6 @@ pub fn height(v: &Vehicle) -> f64 {
         _ => 3.90,
     }
 }
-
-// ── Plan ────────────────────────────────────────────────────────────────
 
 fn wheels_top(v: &Vehicle, u: &Unit, front: f64, out: &mut Vec<Shape>) {
     for a in &u.axles {
@@ -240,7 +217,6 @@ fn car_top(v: &Vehicle, u: &Unit, front: f64, out: &mut Vec<Shape>) {
     out.push(rrect(front - l, front, -w / 2.0, w / 2.0, (w * 0.16).min(0.32), (w * 0.2).min(0.38)));
     let inset = w * 0.1;
     let (hood, glass, rear) = if van { (0.10, 0.07, 0.03) } else if pickup { (0.24, 0.07, 0.0) } else { (0.27, 0.10, 0.10) };
-    // Windscreen and roof.
     let ws0 = x(hood);
     let ws1 = x(hood + glass);
     out.push(poly(vec![[ws0, -w / 2.0 + inset * 0.8], [ws0, w / 2.0 - inset * 0.8], [ws1, w / 2.0 - inset], [ws1, -w / 2.0 + inset]], true));
@@ -249,7 +225,6 @@ fn car_top(v: &Vehicle, u: &Unit, front: f64, out: &mut Vec<Shape>) {
     if pickup {
         out.push(rect(x(0.97), x(0.64), -w / 2.0 + inset * 0.7, w / 2.0 - inset * 0.7));
     } else if !van {
-        // Rear window.
         out.push(poly(vec![[roof_end, -w / 2.0 + inset], [roof_end, w / 2.0 - inset], [x(0.93), w / 2.0 - inset * 1.3], [x(0.93), -w / 2.0 + inset * 1.3]], true));
     }
     mirrors(ws0 - 0.05, w, 0.18, out);
@@ -276,7 +251,6 @@ fn truck_top(v: &Vehicle, u: &Unit, front: f64, idx: usize, out: &mut Vec<Shape>
         "tractor" => {
             let cab_len = if conventional { 4.0_f64.min(l * 0.6) } else { 2.3_f64.min(l * 0.45) };
             let c1 = cab(front, cab_len, w, conventional, out);
-            // Chassis rails and the fifth wheel.
             let rear = front - l;
             for s in [-1.0, 1.0] {
                 out.push(line([c1, s * 0.45], [rear, s * 0.45]));
@@ -296,7 +270,6 @@ fn truck_top(v: &Vehicle, u: &Unit, front: f64, idx: usize, out: &mut Vec<Shape>
             let k = kingpin_of(u);
             if u.kind == "semitrailer" {
                 out.push(Shape::Circle { c: [front - k, 0.0], r: 0.12 });
-                // Landing legs.
                 for s in [-1.0, 1.0] {
                     out.push(rect(front - k - 1.4, front - k - 1.2, s * (w / 2.0 - 0.35) - 0.1, s * (w / 2.0 - 0.35) + 0.1));
                 }
@@ -307,7 +280,6 @@ fn truck_top(v: &Vehicle, u: &Unit, front: f64, idx: usize, out: &mut Vec<Shape>
             }
         }
         _ => {
-            // Rigid truck: cab and body.
             let cab_len = if conventional { 3.6_f64.min(l * 0.45) } else { 2.25_f64.min(l * 0.4) };
             let c1 = cab(front, cab_len, w, conventional, out);
             let body_w = w;
@@ -339,11 +311,9 @@ fn bus_top(v: &Vehicle, u: &Unit, front: f64, idx: usize, n: usize, out: &mut Ve
         out.push(line([front - 0.45, -w / 2.0 + 0.1], [front - 0.45, w / 2.0 - 0.1]));
         mirrors(front - 0.15, w, 0.3, out);
     }
-    // Roof hatches.
     let mid = front - l * 0.5;
     out.push(rect(mid - 0.45, mid + 0.45, -0.4, 0.4));
     if joint_rear {
-        // Bellows over the joint.
         let j = front - hitch_of(u);
         let bw = w * 0.92;
         out.push(rect(j - 0.6, j + 0.6, -bw / 2.0, bw / 2.0));
@@ -385,7 +355,6 @@ fn rail_top(v: &Vehicle, u: &Unit, front: f64, idx: usize, out: &mut Vec<Shape>)
     if idx == 0 {
         out.push(line([front - 0.6, -w / 2.0 + 0.1], [front - 0.6, w / 2.0 - 0.1]));
     }
-    // Bogies around axle pairs.
     let xs: Vec<f64> = u.axles.iter().map(|a| a.x).collect();
     let mut i = 0;
     while i < xs.len() {
@@ -399,7 +368,6 @@ fn rail_top(v: &Vehicle, u: &Unit, front: f64, idx: usize, out: &mut Vec<Shape>)
 fn machine_top(v: &Vehicle, u: &Unit, front: f64, out: &mut Vec<Shape>) -> bool {
     let (l, w) = (u.length, u.width);
     if has_word(v, &["excavator", "graafmachine", "bagger"]) && u.axles.len() < 2 {
-        // Tracks, superstructure, boom forward.
         let tl = (l * 0.5).min(4.6);
         let t0 = front - l;
         for s in [-1.0, 1.0] {
@@ -444,7 +412,6 @@ fn unit_top(v: &Vehicle, i: usize, front: f64, out: &mut Vec<Shape>) {
     }
 }
 
-/// Plan view of the whole vehicle.
 pub fn top(v: &Vehicle) -> Vec<Shape> {
     let mut out = Vec::new();
     for (i, d) in unit_fronts(v).into_iter().enumerate() {
@@ -453,15 +420,11 @@ pub fn top(v: &Vehicle) -> Vec<Shape> {
     out
 }
 
-/// Plan view of one unit with its own front at X = 0 (for swept paths,
-/// where the units turn apart).
 pub fn top_unit(v: &Vehicle, i: usize) -> Vec<Shape> {
     let mut out = Vec::new();
     unit_top(v, i, 0.0, &mut out);
     out
 }
-
-// ── Side ────────────────────────────────────────────────────────────────
 
 fn wheels_side(v: &Vehicle, u: &Unit, front: f64, out: &mut Vec<Shape>) {
     for a in &u.axles {
@@ -476,7 +439,6 @@ fn profile(front: f64, l: f64, pts: &[(f64, f64)], h: f64) -> Shape {
     poly(pts.iter().map(|(fx, fz)| [front - fx * l, fz * h]).collect(), true)
 }
 
-/// Side view of the whole vehicle (driving to the right, ground at 0).
 pub fn side(v: &Vehicle) -> Vec<Shape> {
     let mut out = Vec::new();
     let fronts = unit_fronts(v);
@@ -591,7 +553,6 @@ pub fn shapes(v: &Vehicle, view: View) -> Vec<Shape> {
     }
 }
 
-/// Bounding box `[x0, y0, x1, y1]` of shapes (bulges ignored).
 pub fn bounds(shapes: &[Shape]) -> [f64; 4] {
     let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     let mut add = |p: [f64; 2]| {
@@ -616,7 +577,6 @@ pub fn bounds(shapes: &[Shape]) -> [f64; 4] {
     }
 }
 
-/// Points along a shape for previews and the window (arcs flattened).
 pub fn flatten(s: &Shape) -> Vec<[f64; 2]> {
     match s {
         Shape::Circle { c, r } => (0..=24).map(|i| {
@@ -634,7 +594,6 @@ pub fn flatten(s: &Shape) -> Vec<[f64; 2]> {
                 let (a, b) = (pts[i], pts[(i + 1) % n]);
                 let bulge = bulges.get(i).copied().unwrap_or(0.0);
                 if bulge.abs() > 1e-9 {
-                    // Arc through the bulge: sagitta-based centre.
                     let theta = 4.0 * bulge.atan();
                     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                     let chord = dx.hypot(dy);

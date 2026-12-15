@@ -1,19 +1,3 @@
-//! Labels: stationing along an axis, curve data,
-//! the PVIs and grades of a design profile, spot heights and slope arrows
-//! on a TIN, survey point labels. The style comes from
-//! `<config>/labels.json` (text height in paper mm, decimals, prefixes, NLCS
-//! layers; written with the defaults on first use), sized for the plot
-//! scale of the settings (`CivielOptions`).
-//!
-//! Open CAD Studio has no reactors, so a label cannot follow its source by
-//! itself. Every label carries object data instead: its kind (`label`), its
-//! source (`bron`: a handle, or `tin:B` for a terrain) and a fingerprint of
-//! the source's geometry and data (`vingerafdruk`); spot heights also keep
-//! where they sit (`plek`). The labels are indexed per source in the
-//! drawing (OPENINFRA/INDEX, kind "labels"). `CIV_LABELS_UPDATE` compares
-//! the fingerprints with the sources as they are now: the labels of a
-//! changed or moved source are drawn again, those of a deleted source go.
-
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::FRAC_PI_2;
 
@@ -30,18 +14,13 @@ use crate::gis::crs::XY;
 use crate::lang::tr;
 use crate::nlcs::{Element, LayerSpec};
 
-/// A message in the interface language, from its Dutch and English text.
 fn t2(nl: String, en: String) -> String {
     tr(&nl, &en).to_string()
 }
 
-// ── Style ───────────────────────────────────────────────────────────────────
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Style {
-    /// Text height on paper (mm) of the labels; NLCS text classes are 1.8,
-    /// 2.5, 3.5, 5 and 7 mm.
     pub tekst_mm: f64,
     pub decimalen: Decimals,
     pub stationering: StationStyle,
@@ -66,13 +45,10 @@ pub struct Decimals {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StationStyle {
-    /// Ticks every `klein_m`, a long tick with its label every `groot_m`.
     pub klein_m: f64,
     pub groot_m: f64,
-    /// "station" (0+100) or "hectometer" (0,1).
     pub formaat: String,
     pub voorvoegsel: String,
-    /// NLCS layer as "GROUP OBJECT".
     pub laag: String,
 }
 
@@ -81,9 +57,7 @@ pub struct StationStyle {
 pub struct CurveStyle {
     pub voorvoegsel_straal: String,
     pub voorvoegsel_lengte: String,
-    /// Radius and length texts.
     pub laag: String,
-    /// Tangent points BB, EB, HP.
     pub laag_punten: String,
 }
 
@@ -104,7 +78,6 @@ pub struct LayerOnly {
 #[serde(default)]
 pub struct SpotStyle {
     pub voorvoegsel: String,
-    /// Grid spacing when no points are given (m).
     pub raster_m: f64,
     pub laag: String,
 }
@@ -113,9 +86,7 @@ pub struct SpotStyle {
 #[serde(default)]
 pub struct SlopeStyle {
     pub raster_m: f64,
-    /// Arrow length on paper (mm).
     pub pijl_mm: f64,
-    /// Flatter than this (%) gets no arrow.
     pub min_procent: f64,
     pub laag: String,
 }
@@ -197,8 +168,6 @@ pub fn style_path() -> std::path::PathBuf {
     crate::gis::servers::config_dir().join("labels.json")
 }
 
-/// The label style: `<config>/labels.json`, written with the defaults when
-/// it is missing so it can be edited.
 pub fn style() -> Result<Style, String> {
     let path = style_path();
     match std::fs::read_to_string(&path) {
@@ -214,23 +183,19 @@ pub fn style() -> Result<Style, String> {
     }
 }
 
-/// "AM KILOMETRERING" → the NLCS layer of that object.
 fn layer(ctx: &Ctx, spec: &str, el: Element) -> Result<LayerSpec, String> {
     let (g, o) = spec.trim().split_once([' ', '-', '/']).ok_or_else(|| t2(format!("labels.json: laag '{spec}' moet 'GROEP OBJECT' zijn, bijv. 'AM KILOMETRERING'"), format!("labels.json: layer '{spec}' must be 'GROUP OBJECT', e.g. 'AM KILOMETRERING'")))?;
     ctx.layer(g.trim(), o.trim(), el)
 }
 
-/// A number the Dutch way: decimal comma.
 pub fn num(v: f64, decimals: usize) -> String {
     format!("{v:.decimals$}").replace('.', ",")
 }
 
-/// A height: "+2,43".
 pub fn height(v: f64, decimals: usize) -> String {
     format!("{v:+.decimals$}").replace('.', ",")
 }
 
-/// A station in the style's format.
 pub fn station_text(m: f64, s: &StationStyle, decimals: usize) -> String {
     let body = if s.formaat.eq_ignore_ascii_case("hectometer") {
         num(m / 1000.0, 1)
@@ -241,8 +206,6 @@ pub fn station_text(m: f64, s: &StationStyle, decimals: usize) -> String {
     };
     format!("{}{body}", s.voorvoegsel)
 }
-
-// ── Kinds and sources ───────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -284,7 +247,6 @@ impl Kind {
         })
     }
 
-    /// "stationering;bogen" or "alles".
     pub fn list(s: &str) -> Result<Vec<Kind>, String> {
         if s.trim().eq_ignore_ascii_case("alles") {
             return Ok(Kind::ALL.to_vec());
@@ -297,7 +259,6 @@ impl Kind {
     }
 }
 
-/// An index key: "<kind> <source>[ <variant>]".
 fn key(kind: Kind, bron: &str, variant: &str) -> String {
     if variant.is_empty() {
         format!("{} {bron}", kind.code())
@@ -313,7 +274,6 @@ fn parse_key(k: &str) -> Option<(Kind, String, String)> {
     Some((kind, bron, p.next().unwrap_or("").to_string()))
 }
 
-/// FNV-1a over rounded numbers and texts: stable between runs and builds.
 pub fn fingerprint(values: &[f64], texts: &[String]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut eat = |b: &[u8]| {
@@ -332,7 +292,6 @@ pub fn fingerprint(values: &[f64], texts: &[String]) -> String {
     format!("{h:016x}")
 }
 
-/// Fingerprint of a source entity: its geometry and its object data.
 pub fn entity_fingerprint(e: &EntityType) -> String {
     let mut v: Vec<f64> = Vec::new();
     match e {
@@ -371,10 +330,6 @@ pub fn entity_fingerprint(e: &EntityType) -> String {
     fingerprint(&v, &texts)
 }
 
-/// The surface labels are taken from: the design (N), or the current
-/// existing ground (B) as one surface. Labels at given spots take the
-/// deliveries that give the height there (only their height references
-/// must agree), labels on a grid the whole ground.
 fn surface_of(doc: &CadDocument, status: char, spots: &[XY]) -> Result<Option<super::terrein::Tin>, String> {
     if status == 'N' {
         return super::terrein::Tin::design(doc);
@@ -412,13 +367,10 @@ fn hex(h: Handle) -> String {
     api::handle_text(h)
 }
 
-/// The labels of one source, ready to write.
 struct Group {
     key: String,
     ents: Vec<(LayerSpec, EntityType)>,
 }
-
-// ── Drawing the labels ──────────────────────────────────────────────────────
 
 struct Painter<'a> {
     ctx: &'a Ctx,
@@ -438,7 +390,6 @@ impl Painter<'_> {
         aligned(self.ctx.text(at, value, self.mm(), rot, spec, Some(d)), h, TextVerticalAlignment::Middle)
     }
 
-    /// Text going out along `rot` from `at`, never upside down.
     fn outward(&self, at: XY, value: &str, rot: f64, spec: &LayerSpec, d: &ExtendedDataRecord) -> EntityType {
         let r = crate::emit::readable(rot);
         let flipped = (r - rot.rem_euclid(std::f64::consts::TAU)).abs() > 1e-6;
@@ -446,7 +397,6 @@ impl Painter<'_> {
         self.text(at, value, r, spec, d, h)
     }
 
-    /// Ticks every `klein_m`, long ones with the station every `groot_m`.
     fn stationing(&self, al: &Alignment, d: &ExtendedDataRecord) -> Result<Vec<(LayerSpec, EntityType)>, String> {
         let (f, k) = (self.ctx.f, self.ctx.k);
         let st = &self.style.stationering;
@@ -474,7 +424,6 @@ impl Painter<'_> {
         Ok(out)
     }
 
-    /// Tangent points with their station; radius and length in each curve.
     fn curves(&self, al: &Alignment, d: &ExtendedDataRecord) -> Result<Vec<(LayerSpec, EntityType)>, String> {
         let (f, k) = (self.ctx.f, self.ctx.k);
         let cs = &self.style.bogen;
@@ -500,7 +449,6 @@ impl Painter<'_> {
             let l = seg.length();
             match seg {
                 Seg::Line { .. } => {}
-                // A clothoid: its parameter A and length, on the turning side.
                 Seg::Spiral { k0, k1, .. } => {
                     let (p, dir) = al.at(run + l / 2.0);
                     let nrm = [-dir.sin(), dir.cos()];
@@ -528,8 +476,6 @@ impl Painter<'_> {
         Ok(out)
     }
 
-    /// The PVIs of a design profile: a mark at the point of intersection,
-    /// station and height, and the vertical curve with its radius and length.
     fn pvis(&self, map: &ProfileMap, d: &ExtendedDataRecord) -> Result<Vec<(LayerSpec, EntityType)>, String> {
         let k = self.ctx.k;
         let ps = &self.style.pvi;
@@ -559,7 +505,6 @@ impl Painter<'_> {
         Ok(out)
     }
 
-    /// Grades along the straights of a design profile, above the line.
     fn grades(&self, map: &ProfileMap, d: &ExtendedDataRecord) -> Result<Vec<(LayerSpec, EntityType)>, String> {
         let k = self.ctx.k;
         let t = layer(self.ctx, &self.style.hellingen.laag, Element::T)?;
@@ -577,7 +522,6 @@ impl Painter<'_> {
         Ok(out)
     }
 
-    /// A spot height: a small cross and the height beside it.
     fn spot(&self, at: XY, z: f64, base: &[(&str, String)]) -> Result<Vec<(LayerSpec, EntityType)>, String> {
         let k = self.ctx.k;
         let sp = &self.style.hoogtes;
@@ -594,7 +538,6 @@ impl Painter<'_> {
         ])
     }
 
-    /// A slope arrow pointing down the TIN, with the slope in %.
     fn slope(&self, at: XY, gx: f64, gy: f64, d: &ExtendedDataRecord) -> Result<Vec<(LayerSpec, EntityType)>, String> {
         let k = self.ctx.k;
         let sl = &self.style.afschot;
@@ -615,7 +558,6 @@ impl Painter<'_> {
         Ok(out)
     }
 
-    /// A survey point's number, height and code beside it.
     fn point(&self, e: &EntityType, d: &ExtendedDataRecord) -> Result<Vec<(LayerSpec, EntityType)>, String> {
         let k = self.ctx.k;
         let ps = &self.style.punten;
@@ -644,9 +586,6 @@ fn grade(a: &Pvi, b: &Pvi) -> f64 {
     (b.z - a.z) / (b.s - a.s).max(1e-9)
 }
 
-/// Where a design profile is drawn: the length profile frame of its axis,
-/// shifted to where the design line itself lies now (labels follow the line
-/// when it is moved).
 struct ProfileMap {
     pvis: Vec<Pvi>,
     x_nul: f64,
@@ -654,7 +593,6 @@ struct ProfileMap {
     basis: f64,
     v: f64,
     f: f64,
-    /// Station at the start of the axis (m).
     start: f64,
     shift: XY,
 }
@@ -665,7 +603,6 @@ impl ProfileMap {
     }
 }
 
-/// The PVIs of a design line (its object data).
 fn pvis_of(e: &EntityType) -> Option<Vec<Pvi>> {
     let pts: Vec<(f64, f64)> = data_value(e, "pvi")?
         .split(';')
@@ -698,12 +635,10 @@ fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, Str
     Ok(map)
 }
 
-/// The design line of an axis: the newest entity with `ontwerpprofiel` data.
 fn design_line<'a>(doc: &'a CadDocument, axis: &str) -> Option<&'a EntityType> {
     doc.model_space_entities().filter(|e| data_value(e, "ontwerpprofiel").is_some() && data_value(e, "as").unwrap_or_default() == axis).last()
 }
 
-/// Grid points every `step` (drawing units) over a TIN.
 fn grid(t: &super::terrein::Tin, step: f64) -> Vec<XY> {
     let b = t.points.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
     let mut out = Vec::new();
@@ -719,14 +654,12 @@ fn grid(t: &super::terrein::Tin, step: f64) -> Vec<XY> {
     out
 }
 
-/// Slope of the TIN at a point (dz/dx, dz/dy), by central differences.
 fn gradient(t: &super::terrein::Tin, p: XY, h: f64) -> Option<(f64, f64)> {
     let (e, w) = (t.height([p[0] + h, p[1]])?, t.height([p[0] - h, p[1]])?);
     let (n, s) = (t.height([p[0], p[1] + h])?, t.height([p[0], p[1] - h])?);
     Some(((e - w) / (2.0 * h), (n - s) / (2.0 * h)))
 }
 
-/// What the labels of a terrain need again: the spots, or the grid.
 #[derive(Clone, Debug, Default)]
 struct TinParams {
     spots: Vec<XY>,
@@ -780,7 +713,6 @@ fn tin_groups(p: &Painter, kind: Kind, status: char, tin: &super::terrein::Tin, 
     Ok(Group { key: key(kind, &bron, variant), ents })
 }
 
-/// The labels of an entity source (axis, design line, survey point).
 fn entity_group(p: &Painter, doc: &CadDocument, kind: Kind, e: &EntityType) -> Result<Group, String> {
     let bron = hex(e.common().handle);
     let d = record(&[("label", kind.code().to_string()), ("bron", bron.clone()), ("vingerafdruk", entity_fingerprint(e))]);
@@ -807,7 +739,6 @@ fn entity_group(p: &Painter, doc: &CadDocument, kind: Kind, e: &EntityType) -> R
     Ok(Group { key: key(kind, &bron, ""), ents })
 }
 
-/// Write the groups as one undo step; their new handles per key.
 fn write(label: &str, groups: Vec<Group>) -> Result<Vec<(String, Vec<Handle>)>, String> {
     let mut made: HashSet<String> = HashSet::new();
     let mut flat = Vec::new();
@@ -839,20 +770,12 @@ fn write(label: &str, groups: Vec<Group>) -> Result<Vec<(String, Vec<Handle>)>, 
     Ok(keys.into_iter().zip(per).collect())
 }
 
-// ── Commands ────────────────────────────────────────────────────────────────
-
-/// `CIV_LABELS`: what to label.
 #[derive(Clone, Debug, Default)]
 pub struct Request {
-    /// Empty: from the selection (an axis: stationing and curves, with PVIs
-    /// and grades when it has a design profile; survey points: their labels).
     pub kinds: Vec<Kind>,
     pub axis: Option<Handle>,
-    /// Spot heights at these drawing points.
     pub points: Vec<XY>,
-    /// Spot heights or slope arrows on a grid (m).
     pub grid: Option<f64>,
-    /// The terrain: 'B' (existing) or 'N' (design).
     pub surface: char,
 }
 
@@ -863,13 +786,11 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let doc = super::document(&["as", "lengteprofiel", "ontwerpprofiel", "tin", "punten"], &req.axis.into_iter().collect::<Vec<_>>())?;
     let sel: HashSet<Handle> = bridge::selection().unwrap_or_default().into_iter().collect();
     let selected: Vec<&EntityType> = doc.model_space_entities().filter(|e| sel.contains(&e.common().handle)).collect();
-    // The axis: by handle, or the one selected line that is an axis.
     let axis: Option<&EntityType> = match req.axis {
         Some(h) => Some(doc.get_entity(h).ok_or_else(|| t2(format!("geen element met handle {}", hex(h)), format!("no entity with handle {}", hex(h))))?),
         None => selected.iter().copied().find(|e| Alignment::from_entity(e).is_some() && data_value(e, "ontwerpprofiel").is_none() && data_value(e, "lengteprofiel").is_none() && !matches!(e, EntityType::Point(_))),
     };
     let axis_name = axis.and_then(|e| data_value(e, "as")).unwrap_or_default();
-    // The design line: the selected one, or the newest of the axis.
     let design: Option<&EntityType> = selected.iter().copied().find(|e| data_value(e, "ontwerpprofiel").is_some()).or_else(|| axis.and_then(|_| design_line(&doc, &axis_name)));
     let points: Vec<&EntityType> = {
         let all: Vec<&EntityType> = doc.model_space_entities().filter(|e| crate::object_data::DrawingPoint::is_survey(e)).collect();
@@ -893,8 +814,6 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         }
     }
     let status = if req.surface == 'N' { 'N' } else { 'B' };
-    // Spot heights at given points take the ground there, a grid the
-    // whole ground: the scope `CIV_LABELS_UPDATE` reads them by again.
     let tin_for = |spots: &[XY]| -> Result<super::terrein::Tin, String> {
         surface_of(&doc, status, spots)?.ok_or_else(|| t2(format!("geen terrein (TIN) met status {status} in de tekening: maak er eerst een (CIV_TIN)"), format!("no terrain (TIN) with status {status} in the drawing: make one first (CIV_TIN)")))
     };
@@ -943,7 +862,6 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
             }
         }
     }
-    // Labels of these sources made before are replaced.
     let wanted: HashSet<&str> = groups.iter().map(|g| g.key.as_str()).collect();
     let old: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, key, _)| k == "labels" && wanted.contains(key.as_str())).flat_map(|(_, _, h)| h).collect();
     if !old.is_empty() {
@@ -969,7 +887,6 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     Ok(t2(format!("Labels: {total} elementen ({list}), stijl {path}."), format!("Labels: {total} entities ({list}), style {path}.")))
 }
 
-/// `CIV_LABELS_UPDATE`: labels follow their source.
 pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let style = style()?;
     let ctx = Ctx::new(opt)?;
@@ -995,7 +912,6 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
             labels.extend(bridge::entities(chunk)?.into_iter().flatten());
         }
         if labels.is_empty() {
-            // The labels were deleted by hand: forget them.
             changes.push((key, Vec::new()));
             continue;
         }
@@ -1013,7 +929,6 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
                 .collect();
             spots.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
             spots.dedup();
-            // The scope they were made with: their spots, or the whole ground.
             let scope: Vec<XY> = if raster.is_some() { Vec::new() } else { spots.clone() };
             let cache_key = (status, scope.iter().map(|p| format!("{:?}", p)).collect::<Vec<_>>().join(";"));
             let tin = tin_cache.entry(cache_key).or_insert_with(|| surface_of(&doc, status, &scope));
@@ -1035,7 +950,6 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         }
         let src = api::parse_handle(&bron).ok().and_then(|h| doc.get_entity(h));
         let Some(src) = src else {
-            // The source is gone: its labels go too.
             removed.extend(live);
             changes.push((key, Vec::new()));
             gone += 1;
@@ -1049,7 +963,6 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         removed.extend(live);
         match entity_group(&painter, &doc, kind, src) {
             Ok(g) => redraw.push(g),
-            // A source that cannot be labelled any more (no profile frame): leave it unlabelled.
             Err(e) => {
                 bridge::info(&format!("Labels {key}: {e}"));
                 changes.push((key, Vec::new()));
@@ -1122,7 +1035,6 @@ mod tests {
         let b = EntityType::LwPolyline(moved);
         assert_eq!(entity_fingerprint(&a), entity_fingerprint(&EntityType::LwPolyline(lw)));
         assert_ne!(entity_fingerprint(&a), entity_fingerprint(&b));
-        // Object data counts too (a new start station).
         let mut c = a.clone();
         c.common_mut().extended_data.add_record(record(&[("beginstation", "100".into())]));
         assert_ne!(entity_fingerprint(&a), entity_fingerprint(&c));
@@ -1131,7 +1043,6 @@ mod tests {
 
     #[test]
     fn a_grid_and_the_slope_of_a_plane() {
-        // A plane falling 2 % to the east over 100 × 100.
         let pts = vec![[0.0, 0.0, 2.0], [100.0, 0.0, 0.0], [100.0, 100.0, 0.0], [0.0, 100.0, 2.0]];
         let tin = super::super::terrein::Tin::build(&pts, 1000.0).unwrap();
         let g = grid(&tin, 25.0);

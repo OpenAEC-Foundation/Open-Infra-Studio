@@ -1,9 +1,3 @@
-"""Managed mode (OPENAEC_BEHEERD=1): every file route of the MCP server stays
-inside the work folder (OPENAEC_MAP), also through symlinks, hard links, the
-old tool names, files the plugins name themselves and free command lines.
-
-The tests drive the real automation path (`Ocs.request`) against a stand-in
-window that records what it is asked to open, save, capture or run."""
 import importlib.util
 import os
 import re
@@ -19,7 +13,6 @@ spec.loader.exec_module(mcp)
 
 
 class Window:
-    """An Open CAD Studio window: records every request and answers like one."""
 
     def __init__(self, results, drawing):
         self.sent = []
@@ -51,7 +44,6 @@ class WorkFolderTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
-        # Two levels deep, so Sol's `../../outside/…` reaches the folder beside it.
         self.work = base / 'container' / 'openaec'
         self.work.mkdir(parents=True)
         self.real = os.path.realpath(self.work)
@@ -115,7 +107,6 @@ class WorkFolderTest(unittest.TestCase):
         def exchange(desc, request, timeout=120):
             if request['op'] == 'state':
                 return {'version': '2026.46', 'document_id': 1, 'documents': [{'id': 1, 'path': original}]}
-            # Native Save As completed after both checks; the tab ID stays 1.
             current = str(self.outside / 'native-save-as.dwg')
             written.append(request.get('path') if request['op'] == 'save' else current)
             return {'ok': True}
@@ -125,8 +116,6 @@ class WorkFolderTest(unittest.TestCase):
         self.assertEqual(written, [original], 'save must carry the checked path to the host')
 
     def test_save_needs_a_host_that_keeps_its_file_checks(self):
-        # Before OCS #2768 (v2026.46) a save with a path dropped the host's
-        # check for a changed file on disk and its edit lock.
         for version in (None, '', '2026.45', '2026.45.3', '2025.52', 'dev', '2026'):
             with self.subTest(version=version):
                 self.window.version = version
@@ -189,8 +178,6 @@ class WorkFolderTest(unittest.TestCase):
                 self.assertTrue(checking.wait(3), 'save did not reach guard')
                 selecting.start()
                 self.assertTrue(choosing.wait(3))
-                # Before the fix the real pick finishes here and changes the
-                # guarded request's session. With the lock it waits for save.
                 selected.wait(0.1)
             finally:
                 release.set()
@@ -223,7 +210,6 @@ class WorkFolderTest(unittest.TestCase):
         def exchange(desc, request, timeout=120):
             sent.append((desc['session_id'], request.copy()))
             if request['op'] == 'state':
-                # Both windows are allowed and both use document number 1.
                 path = self.work / ('tekening.dwg' if desc['session_id'] == first['session_id'] else 'ander.dwg')
                 return {'version': '2026.46', 'document_id': 1, 'documents': [{'id': 1, 'path': str(path)}]}
             return {'ok': True}
@@ -278,7 +264,6 @@ class WorkFolderTest(unittest.TestCase):
             nonlocal states
             if request['op'] == 'state':
                 states += 1
-                # host() read document 2, then the user activated document 1.
                 return {'document_id': 2 if states == 1 else 1,
                         'documents': [{'id': 1, 'path': self.window.drawing},
                                       {'id': 2, 'path': str(self.outside / 'private.dwg')}]}
@@ -329,7 +314,6 @@ class WorkFolderTest(unittest.TestCase):
                 self.refused('infra_open', {'path': name})
                 self.refused('infra_opslaan', {'path': 'nieuw.dwg'})
                 self.refused('infra_opslaan', {})
-                # The plugin names <drawing>_punten.csv itself.
                 self.refused('infra_civ_points_export', {})
                 self.refused('infra_quantities', {})
             os.remove(self.work / name)
@@ -377,7 +361,6 @@ class WorkFolderTest(unittest.TestCase):
         sent = self.allowed('civ_points_import', {'path': 'PRIVATE'})
         self.assertIn(f'CIV_POINTS_IMPORT {self.real}/PRIVATE ', sent[0]['cmd'])
         self.refused('civ_klic3d', {})
-        # A missing path with a comma made the plugin take the delivery imported last (review round 2).
         self.refused('civ_klic3d', {'path': 'bestaat,niet.zip'})
         self.refused('civ_klic3d', {'path': 'bestaat-niet.zip'})
         self.assertEqual(os.listdir(self.outside), ['private.dwg'])
@@ -393,9 +376,7 @@ class WorkFolderTest(unittest.TestCase):
                 self.refused('infra_civ_points_export', {})
                 self.refused('infra_quantities', {})
                 self.refused('infra_opslaan', {})
-                # A view needs no file.
                 self.allowed('infra_oi_view', {'preset': 'top'})
-        # Saving it in the work folder makes the drawing usable again.
         self.allowed('infra_opslaan', {'path': 'nieuw.dwg'})
         sent = self.allowed('infra_civ_points_export', {})
         self.assertEqual(sent[0]['cmd'].split()[0], 'CIV_POINTS_EXPORT')
@@ -427,7 +408,6 @@ class WorkFolderTest(unittest.TestCase):
         self.assertIn('FORMAAT="AUTO CODETABEL=../../outside/c.csv"', sent[0]['cmd'])
 
     def test_other_whitespace_cannot_split_an_argument(self):
-        # The plugins split on every Unicode space; only a plain space is quoted (review round 2).
         for space in ('\u00a0', '\u2003', '\u202f', '\u3000', '\t'):
             with self.subTest(space=repr(space)):
                 self.refused('infra_civ_points_export', {'format': f'PNEZD{space}PAD={self.outside}/overwrite.csv'})
@@ -451,7 +431,6 @@ class WorkFolderTest(unittest.TestCase):
         self.assertIn('PROFIELTYPE=stadsstraat', sent[0]['cmd'])
 
     def test_lists_and_objects_are_not_text(self):
-        # A list became its Python text, quotes and all (review round 3).
         inject = f'" FORMAAT=PNEZD PAD={self.outside}/overwrite.csv "'
         for value in ([inject], {'a': inject}):
             with self.subTest(value=value):
@@ -462,8 +441,6 @@ class WorkFolderTest(unittest.TestCase):
                 self.refused('infra_civ_corridor_range', {'assembly': value})
 
     def test_no_argument_of_any_tool_reaches_outside(self):
-        """Every tool, every argument: a list, an object or text carrying a file
-        argument outside the work folder never reaches the window."""
         def sample(schema):
             if 'enum' in schema:
                 return schema['enum'][0]
@@ -480,13 +457,12 @@ class WorkFolderTest(unittest.TestCase):
         for t in mcp.TOOLS:
             props = t['inputSchema']['properties']
             for prop in props:
-                # A plain path outside only where the argument is a file; elsewhere it is text (a search).
                 for value in attempts + ([marker] if prop in ('path', 'template') else []):
                     args = {k: sample(props[k]) for k in t['inputSchema']['required']}
                     args[prop] = value
                     try:
                         mcp.call_tool(t['name'], args)
-                    except Exception:  # a crash on a wrong type is not a file route
+                    except Exception:
                         pass
                     self.assertNotIn(str(self.outside), repr(self.window.actions()), f"{t['name']} {prop}={value!r}")
                     self.window.sent.clear()

@@ -1,4 +1,3 @@
-"""Render the Rust-generated geometry as a catalogue overview; no CAD parser is needed."""
 import html
 import json
 import math
@@ -62,7 +61,6 @@ def render(folder):
             draw.text((x+100,y+80),label,font=font(25),fill='#24495e')
             svg.append(f'<text x="{x+100}" y="{y+100}" font-size="25">{html.escape(label)}</text>')
         for offset,text,size,color in [(164,item['name'],16,'#142b40'),(188,item['id'],13,'#486176'),(208,item['category'],12,'#708695')]:
-            # Keep long captions inside their cells.
             shown=text if len(text)<39 else text[:36]+'…'
             draw.text((x+20,y+offset),shown,font=font(size),fill=color)
             svg.append(f'<text x="{x+20}" y="{y+offset+size}" font-size="{size}" fill="{color}">{html.escape(shown)}</text>')

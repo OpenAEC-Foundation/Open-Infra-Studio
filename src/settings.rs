@@ -1,5 +1,3 @@
-//! Application preferences shared by the GIS and Civiel workbenches.
-
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -43,7 +41,6 @@ pub(crate) fn update(path: &Path, edit: impl FnOnce(&mut Map<String, Value>)) ->
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    // Import workers can read the file while the UI saves a preference.
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
     let json = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
     let result = std::fs::write(&temporary, json).and_then(|()| std::fs::rename(&temporary, path));

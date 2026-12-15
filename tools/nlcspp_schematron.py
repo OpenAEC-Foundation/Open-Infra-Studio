@@ -41,7 +41,6 @@ def ensure_repo(repo: Path) -> Path:
 
 
 def schemas(repo: Path, operator: str):
-    """The XSDs some rules read, where the repository's install script puts them."""
     src = ROOT / "tests" / "fixtures" / "nlcspp" / "xsd"
     dst = repo / "schemas" / "12.1"
     dst.mkdir(parents=True, exist_ok=True)

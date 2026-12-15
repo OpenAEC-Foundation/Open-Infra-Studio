@@ -40,14 +40,12 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 HOST = gate.HOST
 REPO = os.environ.get('GITHUB_REPOSITORY', 'OpenAEC-Foundation/Open-Infra-Studio')
-PATCH_BUDGET = 50000  # characters of host diff in the PR body; GitHub allows 65536 in all
-# Host crate files that define what a plugin sees, shown first in the PR body.
+PATCH_BUDGET = 50000
 CONTRACT = ('src/manifest.rs', 'src/host.rs', 'src/version_info.rs', 'src/lib.rs', 'src/ipc/protocol.rs')
-# The only files a pin may change, and so the only ones the publishing job accepts.
 ALLOWED = ('Cargo.toml', 'civiel/Cargo.toml', 'Cargo.lock', 'plugin.toml', 'civiel/plugin.toml',
            'README.md', 'RELEASE_NOTES.md', 'src/lib.rs', 'mcp/open_infra_mcp.py')
-MAX_FILE = 1_000_000  # bytes; Cargo.lock, the largest, is about 130 kB
-FIELDS = {  # result.json: field -> check
+MAX_FILE = 1_000_000
+FIELDS = {
     'release': lambda v: isinstance(v, str) and re.fullmatch(r'v\d{4}\.\d{1,2}(\.\d{1,3})?', v),
     'api': lambda v: type(v) is int and 0 < v < 10000,
     'version': lambda v: isinstance(v, str) and re.fullmatch(r'\d{4}\.[1-9]\d?\.\d{1,3}', v),
@@ -60,17 +58,13 @@ FIELDS = {  # result.json: field -> check
 
 
 def sub1(pattern, repl, text, name):
-    """re.sub that must hit exactly once, so a moved line fails loudly instead of silently."""
     out, n = re.subn(pattern, repl, text, flags=re.M)
     if n != 1:
         raise ValueError(f'{name}: expected one match for {pattern!r}, found {n}')
     return out
 
 
-# ---------- edits, as pure functions of the file text ----------
-
 def old_pin(cargo_toml):
-    """(release, api) the root manifest's pin comment names, or (None, None)."""
     m = re.search(r'Open CAD Studio (v[\d.]+) release tag \(API (\d+)\)', cargo_toml)
     return (m[1], int(m[2])) if m else (None, None)
 
@@ -116,18 +110,12 @@ def set_schema(text, digest):
     return sub1(r'(wire_schema\(\), ")[0-9a-f]+("\);)', rf'\g<1>{digest}\g<2>', text, 'src/lib.rs schema')
 
 
-def set_schema_comment(text, release, revision):
-    return sub1(r'^(// OCS )v[\d.]+, revision [0-9a-f]+;', rf'\g<1>{release}, revision {revision[:12]};', text, 'src/lib.rs comment')
-
-
 def reported_schema(output):
-    """The hash the build reports, from a failing released_host_wire_schema test."""
     m = re.search(r'^\s*left: "([0-9a-f]{16})"', output, re.M)
     return m[1] if m else None
 
 
 def merged_changes(log):
-    """(number, title) of the pull requests in `git log --first-parent --format=%s%x1f%b%x1e`."""
     out = []
     for entry in filter(str.strip, log.split('\x1e')):
         subject, _, body = entry.strip('\n').partition('\x1f')
@@ -135,12 +123,11 @@ def merged_changes(log):
             out.append((int(m[1]), (body.strip().splitlines() or [subject])[0]))
         elif m := re.match(r'(.+) \(#(\d+)\)$', subject):
             out.append((int(m[2]), m[1]))
-    return out[::-1]  # oldest first
+    return out[::-1]
 
 
 def codec_updates(ours, host):
-    """`cargo update` arguments that move each codec package in our lockfile to the host's."""
-    def kind(p):  # registry, or the git repository without rev
+    def kind(p):
         return re.split(r'[?#]', p.get('source', ''))[0]
     out = []
     for name in gate.CODEC:
@@ -160,7 +147,6 @@ def codec_updates(ours, host):
 
 
 def crate_diff(texts, old, new, old_api, api):
-    """Markdown for the PR body from path -> (old text, new text) of the changed host crate files."""
     out = ['## Host API changes', '',
            f'`crates/ocs_plugin_api` between `{old[:12]}` and `{new[:12]}` '
            f'([compare](https://github.com/{HOST}/compare/{old}...{new})), plugin API {old_api} → {api}.', '']
@@ -174,8 +160,6 @@ def crate_diff(texts, old, new, old_api, api):
         minus = sum(1 for l in diff if l.startswith('-') and not l.startswith('---'))
         rows.append(f'| `{path}` | {status} | {plus} | {minus} |')
         diffs[path] = '\n'.join(diff)
-    # The plugin-facing contract first, then the smallest, so the budget shows the most that
-    # matters; the compare link has the rest.
     patches, used, left_out = [], 0, []
     for path, patch in sorted(diffs.items(), key=lambda d: (d[0] not in CONTRACT, len(d[1]))):
         if used + len(patch) > PATCH_BUDGET:
@@ -192,15 +176,12 @@ def crate_diff(texts, old, new, old_api, api):
 
 
 def failure_summary(log, limit=60, width=6000):
-    """The compiler errors, failed tests and panics of a cargo log, then its last lines, as Markdown."""
     keep = [l for l in log.splitlines()
             if re.match(r'(error(\[E\d+\])?:|test \S+ \.\.\. FAILED|---- |thread .* panicked|test result:)', l.strip())]
     tail = log.splitlines()[-25:]
     text = '\n'.join((keep[:limit] + ['…'] + tail) if keep else tail)
     return '```text\n' + text[-width:].replace('```', "'''") + '\n```\n'
 
-
-# ---------- the world: GitHub, git, cargo ----------
 
 def run(*cmd):
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
@@ -210,7 +191,6 @@ def run(*cmd):
 
 
 def crate_blobs(revision):
-    """path -> blob sha of every file in the host's crates/ocs_plugin_api at one revision."""
     crate = next(e['sha'] for e in gate.gh(f'contents/crates?ref={revision}') if e['name'] == 'ocs_plugin_api')
     tree = gate.gh(f'git/trees/{crate}?recursive=1')
     if tree.get('truncated'):
@@ -223,7 +203,6 @@ def blob_text(sha):
 
 
 def api_changes(old, new, old_api, api):
-    """Markdown summary of crates/ocs_plugin_api between two host revisions, for the reviewer."""
     before, after = crate_blobs(old), crate_blobs(new)
     changed = [p for p in before.keys() | after.keys() if before.get(p) != after.get(p)]
     texts = {p: (blob_text(before[p]) if p in before else '', blob_text(after[p]) if p in after else '') for p in changed}
@@ -258,8 +237,6 @@ def pin(out):
     for args in codec_updates(ours, host['host_lock']['package']):
         run('cargo', 'update', *args)
     gate.check(ROOT, revision, host['host_lock'], api)
-    lib = ROOT / 'src/lib.rs'
-    lib.write_text(set_schema_comment(lib.read_text(), release, revision))
 
     version = run('bash', 'scripts/version.sh').strip()
     previous = json.loads(run('gh', 'api', f'repos/{REPO}/releases/latest'))['tag_name']
@@ -305,7 +282,6 @@ def schema():
 
 
 def package(out, log, build, tests):
-    """Hand the pin over: the changed files, which must all be in ALLOWED, and the outcomes."""
     out = Path(out)
     changed = run('git', 'diff', '--name-only').split()
     if stray := sorted(set(changed) - set(ALLOWED)):
@@ -323,7 +299,6 @@ def package(out, log, build, tests):
 
 
 def validate(out):
-    """result.json and the files in OUT, checked as untrusted input. Returns (result, files)."""
     out = Path(out)
     found = sorted(p for p in out.rglob('*') if p.is_file() or p.is_symlink())
     allowed = {out / 'result.json'} | {out / 'files' / n for n in ALLOWED}
@@ -343,7 +318,6 @@ def validate(out):
 
 
 def pr_text(result, run_url):
-    """(title, body, draft) of the pull request for a validated result."""
     title = (f"Pin both plugins to Open CAD Studio {result['release']} (API {result['api']}), "
              f"version {result['version']}")
     ok = result['build'] and result['tests']

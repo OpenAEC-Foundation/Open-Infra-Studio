@@ -1,12 +1,3 @@
-"""Security of the MCP server's streamable HTTP transport.
-
-The MCP specification (2025-06-18, basic/transports, "Security Warning"):
-servers MUST validate the Origin header, SHOULD bind only to localhost when
-running locally, and SHOULD authenticate every connection. These tests
-pin that down: a token is required off loopback, Host and Origin are checked
-on every request (DNS rebinding), the token is compared in constant time, and
-only application/json is accepted for JSON-RPC.
-"""
 import http.client
 import importlib.util
 import io
@@ -28,7 +19,6 @@ CALL = {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'o
 
 
 class Server:
-    """The handler on 127.0.0.1 with a free port, as `--http <port>` starts it."""
 
     def __enter__(self):
         self.server = mcp.http.server.ThreadingHTTPServer(('127.0.0.1', 0), mcp.HttpHandler)
@@ -62,7 +52,6 @@ class Server:
 
 
 class BindingTest(unittest.TestCase):
-    """Starting: a token is required unless the server listens on loopback only."""
 
     def start(self, where, **env):
         err = io.StringIO()
@@ -99,7 +88,6 @@ class BindingTest(unittest.TestCase):
         cls.return_value.serve_forever.assert_called_once()
 
     def test_loopback_without_token_starts(self):
-        # localhost is bound as 127.0.0.1, not looked up again by bind().
         for where in ('8765', '127.0.0.1:8765', 'localhost:8765'):
             with self.subTest(where=where):
                 refused, cls, _ = self.start(where)
@@ -107,8 +95,6 @@ class BindingTest(unittest.TestCase):
                 self.assertEqual(cls.call_args.args[0], ('127.0.0.1', 8765))
 
     def test_host_name_needs_a_token_whatever_dns_says(self):
-        # A name that resolves to 127.0.0.1 now may resolve to 0.0.0.0 when
-        # bind() looks it up again: the exemption may not depend on DNS.
         loop = [(mcp.socket.AF_INET, mcp.socket.SOCK_STREAM, 6, '', ('127.0.0.1', 0))]
         with patch.object(mcp.socket, 'getaddrinfo', return_value=loop) as dns:
             self.assertFalse(mcp.is_loopback('rebind.invalid'))
@@ -129,7 +115,6 @@ class BindingTest(unittest.TestCase):
 
 
 class RequestTest(unittest.TestCase):
-    """Every request: Host and Origin, the token and the Content-Type."""
 
     def setUp(self):
         env = patch.dict(os.environ, CLEAN)
@@ -151,7 +136,6 @@ class RequestTest(unittest.TestCase):
             self.tool.assert_called_once()
 
     def test_sol_probe_is_refused_before_the_tool(self):
-        # The probe from the review: no token, a foreign Origin and Host and text/plain.
         with Server() as s:
             status, _ = s.send(CALL, host='attacker.example:8765', Origin='http://attacker.example', Content_Type='text/plain')
             self.assertEqual(status, 403)
@@ -166,7 +150,6 @@ class RequestTest(unittest.TestCase):
         self.tool.assert_not_called()
 
     def test_foreign_host_is_refused(self):
-        # DNS rebinding: attacker.example now resolves to 127.0.0.1.
         with Server() as s:
             for host in (f'attacker.example:{s.port}', 'attacker.example', 'localhost.attacker.example', '',
                          f'[::1].attacker.example:{s.port}', '[127.0.0.1].attacker.example', '[::1]x', '[::1', f'localhost:{s.port}x'):

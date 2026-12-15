@@ -1,12 +1,3 @@
-//! Base data brought up to date instead of imported again (issue #11).
-//!
-//! Every BGT entity carries its source attributes as object data, among them
-//! `lokaal_id`. Updating fetches the current BGT for the collections that
-//! are in the drawing and compares object by object: a new object is drawn,
-//! a changed one (other geometry) is redrawn, an object that left the BGT is
-//! moved to a separate layer and never silently deleted. Drawing work without
-//! Open Infra object data is not touched.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
@@ -18,12 +9,10 @@ use crate::gis::site::Site;
 use crate::gis::vector::{self, Feature};
 use crate::lang::tr;
 
-/// Layer for objects that are no longer in the BGT.
 pub fn vanished_layer() -> &'static str {
     tr("OI-BGT-VERVALLEN", "OI-BGT-REMOVED")
 }
 
-/// `key=value` pairs of an entity's Open Infra object data.
 fn object_data(e: &EntityType) -> HashMap<String, String> {
     let mut out = HashMap::new();
     if let Some(r) = e.common().extended_data.get_record(bridge::XDATA_APP) {
@@ -38,8 +27,6 @@ fn object_data(e: &EntityType) -> HashMap<String, String> {
     out
 }
 
-/// A geometry fingerprint in metres, to the millimetre: polyline vertices
-/// and point positions, sorted (texts left out: labels follow their object).
 fn fingerprint(points: impl IntoIterator<Item = [f64; 2]>, f: f64) -> Vec<(i64, i64)> {
     let mut v: Vec<(i64, i64)> = points.into_iter().map(|p| ((p[0] / f * 1000.0).round() as i64, (p[1] / f * 1000.0).round() as i64)).collect();
     v.sort_unstable();
@@ -61,7 +48,6 @@ struct Drawn {
     collection: String,
 }
 
-/// Bring the BGT in the drawing up to date.
 pub fn bgt_update(site: &Site, opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = bridge::target().ok_or_else(|| tr("geen tekening actief", "no drawing active").to_string())?;
     let f = t.unit_factor;
@@ -121,8 +107,6 @@ fn update_drawing(
                 Some(d) => {
                     let old_fp = fingerprint(d.points.iter().copied(), f);
                     let fp = |lines: &[(Vec<[f64; 2]>, bool)]| fingerprint(lines.iter().flat_map(|(l, _)| l.iter().copied()).chain(points.iter().copied()), f);
-                    // Drawn by this version, or by one that clipped every ring
-                    // on its own (a polygon's holes apart from its exterior).
                     let unchanged = || fp(&lines) == old_fp || fp(&vector::feature_to_drawing_by_ring(site, feat, &*to_site, f, opt.clip).0) == old_fp;
                     if bgt::is_label(collection) || unchanged() {
                         same += 1;
@@ -137,7 +121,6 @@ fn update_drawing(
             redraw.push((collection.clone(), todo));
         }
     }
-    // Objects of the fetched collections that the BGT no longer has.
     let vanished: Vec<Handle> = drawn.iter().filter(|(id, d)| !seen.contains(*id) && collections.contains(&d.collection)).flat_map(|(_, d)| d.handles.iter().copied()).collect();
     let n_vanished = drawn.iter().filter(|(id, d)| !seen.contains(*id) && collections.contains(&d.collection)).count();
     let (changed, placed) = bridge::with_import_undo(tr("BGT bijwerken", "Update BGT"), || {
@@ -166,8 +149,6 @@ fn update_drawing(
                 })
                 .collect();
             let label = tr("BGT bijwerken: vervallen objecten", "BGT update: removed objects");
-            // The retired objects stay BGT's, and the imports they came
-            // from: their layer joins group BGT (#143).
             bridge::with_import_layers(label, Some("BGT"), |layers| {
                 layers.unlock(vanished.iter().map(|h| entities[h].common().layer.clone())
                     .chain(std::iter::once(vanished_layer().to_owned())))?;
@@ -249,9 +230,6 @@ mod tests {
         }
     }
 
-    /// An object the BGT no longer has moves to the layer of retired
-    /// objects, which joins group BGT: turning the group off hides it too
-    /// (review round 2 of #149, remark 2).
     #[test]
     fn retired_objects_stay_in_layer_group_bgt() {
         crate::settings::with_test_file(|| {
@@ -276,16 +254,12 @@ mod tests {
 
     #[test]
     fn an_unchanged_polygon_clipped_by_an_older_version_keeps_its_edits() {
-        // A 10 × 10 m site inside a BGT polygon whose hole covers its
-        // south-west corner up to [4, 4].
         let (e, n) = (100_000.0, 400_000.0);
         let site = Site { origin_e: e + 5.0, origin_n: n + 5.0, width: 10.0, height: 10.0, absolute: true, ..Site::default() };
         let opt = NlcsOptions { object_data: false, clip: true, ..NlcsOptions::default() };
         let layer = nlcs::layer(nlcs::object(nlcs::bgt_default("wegdeel").unwrap()).unwrap(), opt.status, &opt.discipline, nlcs::Element::G).name;
         let square = |x0: f64, y0: f64, x1: f64, y1: f64| vec![[e + x0, n + y0], [e + x1, n + y0], [e + x1, n + y1], [e + x0, n + y1]];
         let rings = [square(-5.0, -5.0, 15.0, 15.0), square(-2.0, -2.0, 4.0, 4.0)];
-        // As versions up to 2026.49 drew it: each ring clipped on its own,
-        // both with a vertex at the site's corner; the user recoloured one.
         let mut doc = CadDocument::new();
         let record = bridge::object_data([("bron", "BGT".into()), ("objecttype", "wegdeel".into()), ("lokaal_id", "plein".into())]);
         let drawn: Vec<(Vec<[f64; 2]>, bool)> = rings.iter().map(|r| (vector::clip_ring(r, site.drawing_rect(1.0)), true)).collect();
@@ -300,7 +274,6 @@ mod tests {
         props.insert("lokaal_id".into(), "plein".into());
         let mut feat = Feature { props, ..Feature::default() };
         feat.push_area(rings.iter().cloned());
-        // This version clips the polygon as one outline, without that corner.
         let (now, _) = vector::feature_to_drawing(&site, &feat, &|p: [f64; 2]| Some(p), 1.0, true);
         assert!(now.iter().flat_map(|(l, _)| l).all(|p| *p != [e, n]), "{now:?}");
         let data = vec![("wegdeel".to_string(), vec![feat])];
@@ -322,7 +295,6 @@ mod tests {
         let b = fingerprint([[3.0001, 4.0], [1.0, 2.0002]], 1.0);
         assert_eq!(a, b);
         assert_ne!(a, fingerprint([[1.0, 2.0], [3.0, 4.01]], 1.0));
-        // A drawing in mm: 1000 units per metre.
         assert_eq!(fingerprint([[1000.0, 2000.0]], 1000.0), fingerprint([[1.0, 2.0]], 1.0));
     }
 }

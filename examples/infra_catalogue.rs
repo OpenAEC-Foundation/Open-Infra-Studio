@@ -1,4 +1,3 @@
-//! Reproducible CAD catalogue and connection demonstration, using production geometry.
 use ocs_plugin_api::host::codec::{
     tables::{AppId, Layer, LineType, LineTypeElement},
     CadDocument, Color, DwgReader, DwgWriter, DxfReader, DxfWriter, LineWeight,

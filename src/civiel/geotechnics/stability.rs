@@ -1,29 +1,3 @@
-//! Slope stability with circular slip surfaces: Bishop's simplified method
-//! and the ordinary method of slices (Fellenius), in effective stresses,
-//! with pore pressures from a phreatic line, free water, a surcharge strip
-//! and a search for the critical circle.
-//!
-//! - **Ordinary method of slices** (Fellenius 1936):
-//!   F = Σ [c'·b/cos α + max(0, W cos α − u·b/cos α)·tan φ'] / Σ W sin α.
-//! - **Bishop simplified** (Bishop 1955, Géotechnique 5(1), 7–17):
-//!   F = Σ [c'·b + (W − u·b)·tan φ'] / m_α / Σ W sin α, with
-//!   m_α = cos α + sin α·tan φ' / F, solved by iteration from the
-//!   Fellenius value. A circle with m_α < 0.2 in any slice is rejected
-//!   (Whitman & Bailey 1967, J. Soil Mech. Found. Div. ASCE 93(SM4)).
-//!
-//! W is the slice weight (γ above the phreatic level, γsat below, plus free
-//! water standing on the surface and the surcharge), b the slice width, α
-//! the base inclination, u = γw·(phreatic level − base level) at the base
-//! (hydrostatic below the phreatic line, the usual simplification).
-//!
-//! **Search.** A grid of centres above the slope, each with a range of
-//! radii: circles tangent to levels from just below the lowest ground down
-//! to the model base, to six levels within the slope height, and to every
-//! layer boundary in that range.
-//! The best circle is then refined by a compass (pattern) search on centre
-//! and tangent level until the steps are below 2 cm. Circles must enter and
-//! leave the ground inside the section and reach at least `min_depth`.
-
 use serde::Serialize;
 
 use super::soil::{Params, GAMMA_W};
@@ -51,7 +25,6 @@ impl Method {
     }
 }
 
-/// A soil band in a section column: top and bottom (m), unit index.
 #[derive(Clone, Debug)]
 pub struct SBand {
     pub top: f64,
@@ -59,7 +32,6 @@ pub struct SBand {
     pub unit: usize,
 }
 
-/// A surcharge q (kPa) on the surface from x `from` to `to` (m).
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Load {
     pub q: f64,
@@ -67,18 +39,13 @@ pub struct Load {
     pub to: f64,
 }
 
-/// A cross section: x along the section (m), z level (m).
 #[derive(Clone, Debug)]
 pub struct Section {
-    /// Ground or design surface, x increasing.
     pub surface: Vec<[f64; 2]>,
-    /// Soil columns at increasing x; a slice takes the nearest one.
     pub columns: Vec<(f64, Vec<SBand>)>,
     pub units: Vec<Params>,
-    /// The phreatic line, x increasing (constant beyond its ends).
     pub phreatic: Vec<[f64; 2]>,
     pub load: Option<Load>,
-    /// No slip surface below this level.
     pub base: f64,
 }
 
@@ -92,7 +59,6 @@ fn interp(line: &[[f64; 2]], x: f64) -> Option<f64> {
     if x >= line[line.len() - 1][0] {
         return Some(line[line.len() - 1][1]);
     }
-    // The segment by binary search (x increasing).
     let i = line.partition_point(|p| p[0] < x).clamp(1, line.len() - 1);
     let (a, b) = (line[i - 1], line[i]);
     let d = b[0] - a[0];
@@ -118,15 +84,11 @@ impl Section {
         self.columns.get(pick).map(|c| c.1.as_slice()).unwrap_or(&[])
     }
 
-    /// The unit at level z under x (the top unit above the column, the
-    /// bottom one below it).
     pub fn unit_at(&self, x: f64, z: f64) -> usize {
         let c = self.column(x);
         c.iter().find(|b| z <= b.top + 1e-9 && z >= b.bottom - 1e-9).or_else(|| if c.first().is_some_and(|b| z > b.top) { c.first() } else { c.last() }).map(|b| b.unit).unwrap_or(0)
     }
 
-    /// Weight per m² of plan of the soil between `z_base` and `z_top` at x
-    /// (kN/m²): γ above the phreatic level, γsat below.
     fn column_weight(&self, x: f64, z_base: f64, z_top: f64) -> f64 {
         let zw = self.water(x);
         let c = self.column(x);
@@ -147,7 +109,6 @@ impl Section {
             covered_top = covered_top.max(b.top);
             covered_bottom = covered_bottom.min(b.bottom);
         }
-        // Above or below the column: its top or bottom unit.
         if let (Some(first), Some(last)) = (c.first(), c.last()) {
             if z_top > covered_top {
                 total += part(covered_top.max(z_base), z_top, &self.units[first.unit]);
@@ -169,25 +130,18 @@ pub struct Circle {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Slice {
-    /// Middle and width (m).
     pub x: f64,
     pub b: f64,
     pub z_top: f64,
     pub z_base: f64,
-    /// Base inclination (degrees), positive where the base rises in the
-    /// direction the soil slides from.
     pub alpha: f64,
-    /// Weight including free water and surcharge (kN/m).
     pub w: f64,
-    /// Pore pressure at the base (kPa).
     pub u: f64,
     pub c: f64,
     pub phi: f64,
     pub unit: usize,
 }
 
-/// A circle cut into slices: where it enters and leaves the ground and the
-/// greatest depth of the slip surface below the ground.
 #[derive(Clone, Debug)]
 pub struct Cut {
     pub slices: Vec<Slice>,
@@ -196,7 +150,6 @@ pub struct Cut {
     pub depth: f64,
 }
 
-/// The slices of a circle; `None` when it is not a valid slip surface.
 pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
     let (x0, x1) = (sec.surface.first()?[0], sec.surface.last()?[0]);
     let lo = (c.xc - c.r).max(x0);
@@ -206,7 +159,6 @@ pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
     }
     let arc = |x: f64| c.zc - (c.r * c.r - (x - c.xc).powi(2)).max(0.0).sqrt();
     let f = |x: f64| sec.ground(x) - arc(x);
-    // Sign changes on a fine sampling (and at the surface vertices).
     let steps = 240;
     let mut xs: Vec<f64> = (0..=steps).map(|i| lo + (hi - lo) * i as f64 / steps as f64).collect();
     xs.extend(sec.surface.iter().map(|p| p[0]).filter(|x| *x > lo && *x < hi));
@@ -239,7 +191,6 @@ pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
         runs.push((s, hi, open, true));
     }
     let (xa, xb, open_a, open_b) = runs.into_iter().max_by(|p, q| (p.1 - p.0).total_cmp(&(q.1 - q.0)))?;
-    // Out of the section, or the circle's ends under ground.
     if open_a || open_b || xb - xa < 0.5 {
         return None;
     }
@@ -273,8 +224,6 @@ pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
     Some(Cut { slices: out, entry: xa, exit: xb, depth })
 }
 
-/// Factor of safety of a set of slices; also the sliding direction (+1 when
-/// the soil moves towards smaller x).
 pub fn factor(slices: &[Slice], method: Method) -> Option<(f64, f64)> {
     let drive: f64 = slices.iter().map(|s| s.w * s.alpha.to_radians().sin()).sum();
     if drive.abs() < 1e-9 {
@@ -320,18 +269,15 @@ pub fn factor(slices: &[Slice], method: Method) -> Option<(f64, f64)> {
     }
 }
 
-/// One evaluated circle.
 #[derive(Clone, Debug, Serialize)]
 pub struct Trial {
     pub circle: Circle,
     pub f: f64,
-    /// +1: the soil slides towards smaller x; −1 towards larger x.
     pub direction: f64,
     pub entry: f64,
     pub exit: f64,
 }
 
-/// Search settings.
 #[derive(Clone, Copy, Debug)]
 pub struct Search {
     pub method: Method,
@@ -360,8 +306,6 @@ pub fn evaluate(sec: &Section, c: &Circle, s: &Search, method: Method) -> Option
     (f.is_finite() && f > 0.0).then_some(Trial { circle: *c, f, direction: dir, entry: cut.entry, exit: cut.exit })
 }
 
-/// The outcome of a search: the critical circle, the grid of centres (each
-/// with its lowest F) and how many circles were tried.
 #[derive(Clone, Debug, Serialize)]
 pub struct Outcome {
     pub critical: Trial,
@@ -370,7 +314,6 @@ pub struct Outcome {
     pub tried: usize,
 }
 
-/// The critical circle of a section.
 pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
     let (x0, x1) = (sec.surface.first()?[0], sec.surface.last()?[0]);
     let (zmin, zmax) = sec.surface.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[1]), a.1.max(p[1])));
@@ -379,8 +322,6 @@ pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
     let (gx0, gx1) = (x0 + 0.05 * width, x1 - 0.05 * width);
     let (gz0, gz1) = (zmax + 0.2 * h, zmax + 2.5 * h + 2.0);
     let deepest = (zmin - 2.0 * h - 5.0).max(sec.base + 0.05);
-    // Tangent levels below the lowest ground, and some within the slope
-    // height (slips in the slope face).
     let mut levels: Vec<f64> = (0..s.tangents.max(2)).map(|i| zmin - 0.1 - (zmin - 0.1 - deepest) * i as f64 / (s.tangents.max(2) - 1) as f64).collect();
     let face_top = zmax - s.min_depth;
     if face_top > zmin {
@@ -421,7 +362,6 @@ pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
         }
     }
     let mut cur = best?;
-    // Compass search on (xc, zc, tangent level).
     let mut steps = [(gx1 - gx0) / (s.nx - 1).max(1) as f64, (gz1 - gz0) / (s.nz - 1).max(1) as f64, (zmin - deepest) / s.tangents.max(2) as f64];
     while steps.iter().any(|d| *d > 0.02) {
         let mut moved = false;
@@ -467,15 +407,6 @@ mod tests {
         Section { surface, columns: vec![(0.0, vec![SBand { top: 1000.0, bottom: base, unit: 0 }])], units: vec![p], phreatic: vec![[0.0, base - 100.0]], load: None, base }
     }
 
-    /// ACADS test problem 1(a), the simple homogeneous slope of Giam &
-    /// Donald (1989), "Example problems for testing soil slope stability
-    /// programs", Civil Engineering Research Report No. 8/1989, Monash
-    /// University: slope 2:1 from (30, 25) to (50, 35), base at 20 m,
-    /// c' = 3 kPa, φ' = 19.6°, γ = 20 kN/m³, no water. The referee factor
-    /// of safety is 1.00 (also in Donald 1994, Proc. XIII ICSMFE New Delhi,
-    /// "The extended CRISS method", Example 1, where a Bishop circular
-    /// analysis gives 1.004). Published runs of the problem give about 0.99
-    /// for Bishop and about 0.95 for the ordinary method of slices.
     #[test]
     fn acads_simple_slope() {
         let sec = homogeneous(vec![[20.0, 25.0], [30.0, 25.0], [50.0, 35.0], [70.0, 35.0]], 20.0, 3.0, 19.6, 20.0);
@@ -486,15 +417,10 @@ mod tests {
         assert!((0.97..=1.01).contains(&fb), "Bishop {fb:.3} at {:?}", b.critical.circle);
         assert!((0.92..=0.97).contains(&ff), "Fellenius {ff:.3}");
         assert!(ff < fb);
-        // The soil slides down to the toe (towards smaller x).
         assert_eq!(b.critical.direction, 1.0);
         assert!(b.critical.entry < 31.0 && b.critical.exit > 48.0, "{:?}", b.critical);
     }
 
-    /// φ = 0: both methods give the exact circular solution, which for a
-    /// 60° slope is a toe circle with Taylor's stability number
-    /// Ns = c/(F γ H) = 0.191 (Taylor 1937, "Stability of earth slopes",
-    /// J. Boston Soc. Civil Eng. 24(3), 197–246, chart for φ = 0).
     #[test]
     fn taylor_undrained_toe_circle() {
         let h = 10.0;
@@ -508,8 +434,6 @@ mod tests {
         }
     }
 
-    /// A dry cohesionless slope fails in a shallow slip parallel to its face:
-    /// F → tan φ' / tan β (the infinite slope, e.g. Craig's Soil Mechanics).
     #[test]
     fn cohesionless_slope_tends_to_the_infinite_slope() {
         let sec = homogeneous(vec![[0.0, 0.0], [20.0, 0.0], [40.0, 10.0], [60.0, 10.0]], -10.0, 0.0, 30.0, 18.0);
@@ -529,7 +453,6 @@ mod tests {
         sec.load = Some(Load { q: 20.0, from: 16.0, to: 22.0 });
         let loaded = search(&sec, &Search::default()).unwrap().critical.f;
         assert!(wet < dry && loaded < wet, "{dry} {wet} {loaded}");
-        // A slope the other way round slides the other way.
         let mirror = homogeneous(vec![[0.0, 3.0], [24.0, 3.0], [30.0, 0.0], [40.0, 0.0]], -10.0, 5.0, 25.0, 18.0);
         let o = search(&mirror, &Search::default()).unwrap();
         assert_eq!(o.critical.direction, -1.0);

@@ -1,11 +1,3 @@
-//! Commands with arguments, for scripts and agents (REST, MCP). Every CIV_
-//! command takes `KEY=value` arguments next to its ribbon behaviour; with
-//! `ID=<token>` the outcome is written as JSON to `<config>/api/<token>.json`
-//! (written whole, then renamed, so a reader never sees half a file).
-//!
-//! Coordinates in arguments are project coordinates: metres in the project
-//! CRS (RD in the Netherlands), "x,y" or "x,y,z"; lists are separated by ";".
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,13 +10,10 @@ use super::CivielOptions;
 use crate::gis::crs::XY;
 
 pub struct Args {
-    /// Words without "=": file paths, coordinates.
     pub words: Vec<String>,
     kv: HashMap<String, String>,
 }
 
-/// Split on whitespace, keeping "quoted parts" together. A doubled quote
-/// inside a quoted part is a literal quote, as in VAN="Pier ""7""".
 pub fn split(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -50,8 +39,6 @@ pub fn split(s: &str) -> Vec<String> {
 
 fn num(t: &str) -> Result<f64, String> {
     let t = t.trim();
-    // "1.234,5" is not expected here: a comma is a decimal comma only
-    // where it cannot separate coordinates (single numbers).
     t.parse::<f64>().or_else(|_| t.replace(',', ".").parse::<f64>()).map_err(|_| format!("geen getal: '{t}'"))
 }
 
@@ -63,7 +50,6 @@ fn point(t: &str) -> Result<Vec<f64>, String> {
     parts.iter().map(|p| p.trim().parse::<f64>().map_err(|_| format!("geen punt x,y: '{t}'"))).collect()
 }
 
-/// Settings that arguments may change, with the field they set.
 pub const SETTINGS: &[(&str, &str)] = &[
     ("SCHAAL", "tekenschaal, 500 voor 1:500"),
     ("STATUS", "tekenstatus B, N, T of V"),
@@ -111,9 +97,6 @@ impl Args {
         self.words.is_empty() && self.kv.is_empty()
     }
 
-    /// The arguments without these keys: for a command whose own key shares
-    /// a name with a setting (`FORMAAT=A1` of the sheets is not the point
-    /// file format).
     pub fn without(&self, keys: &[&str]) -> Args {
         Args { words: self.words.clone(), kv: self.kv.iter().filter(|(k, _)| !keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect() }
     }
@@ -122,8 +105,6 @@ impl Args {
         self.kv.get(k).map(String::as_str)
     }
 
-    /// MCP carries names with quotes or non-ASCII spaces as a single hex
-    /// token. Decode only after argument parsing, only for a datum name.
     pub fn datum_name(&self, key: &str) -> Result<Option<String>, String> {
         let Some(encoded) = self.str(&format!("{key}_HEX")) else {
             return Ok(self.str(key).map(str::to_owned));
@@ -144,7 +125,6 @@ impl Args {
         self.str(k).map(|v| v.split(';').filter(|t| !t.trim().is_empty()).map(num).collect()).transpose().map_err(|e| format!("{k}: {e}"))
     }
 
-    /// "x,y;x,y;…" (project coordinates).
     pub fn points(&self, k: &str) -> Result<Option<Vec<XY>>, String> {
         self.str(k)
             .map(|v| v.split(';').filter(|t| !t.trim().is_empty()).map(|t| point(t).map(|p| [p[0], p[1]])).collect())
@@ -152,7 +132,6 @@ impl Args {
             .map_err(|e| format!("{k}: {e}"))
     }
 
-    /// "s:z;s:z;…".
     pub fn pairs(&self, k: &str) -> Result<Option<Vec<(f64, f64)>>, String> {
         self.str(k)
             .map(|v| {
@@ -168,23 +147,18 @@ impl Args {
             .map_err(|e: String| format!("{k}: {e}"))
     }
 
-    /// A handle as the REST API writes it: hexadecimal, "E9E".
     pub fn handle(&self, k: &str) -> Result<Option<Handle>, String> {
         self.str(k).map(parse_handle).transpose().map_err(|e| format!("{k}: {e}"))
     }
 
-    /// Coordinates given as loose words: "x,y" or "x,y,z".
     pub fn coords(&self) -> Result<Vec<Vec<f64>>, String> {
         self.words.iter().filter(|w| w.contains(',')).map(|w| point(w)).collect()
     }
 
-    /// A safe result name.
     pub fn id(&self) -> Option<String> {
         self.str("ID").filter(|v| !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).map(str::to_string)
     }
 
-    /// The settings with this command's overrides; unknown keys are an
-    /// error that lists the keys this command knows.
     pub fn apply(&self, base: &CivielOptions, own: &[&str]) -> Result<CivielOptions, String> {
         let mut o = base.clone();
         for (k, v) in &self.kv {
@@ -250,7 +224,6 @@ thread_local! {
     static DATA: RefCell<Map<String, Value>> = RefCell::new(Map::new());
 }
 
-/// Structured outcome of the running command (one per worker thread).
 pub fn note(key: &str, value: impl Into<Value>) {
     DATA.with(|d| {
         d.borrow_mut().insert(key.to_string(), value.into());
@@ -265,18 +238,12 @@ pub fn result_dir() -> PathBuf {
     crate::gis::servers::config_dir().join("api")
 }
 
-/// Where a command's answer goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
-    /// A script's command line carried `ID=<name>`: the answer is written to
-    /// `<config>/api/<name>.json`.
     Script(String),
-    /// A job of the AI tools' run tool: the answer stays in memory for the
-    /// status tool (see `agent::jobs`).
     Job(String),
 }
 
-/// Answer a command: {"ok", "message", "data"}.
 pub fn write(reply: &Reply, ok: bool, message: &str, data: Map<String, Value>) {
     let body = serde_json::json!({ "ok": ok, "message": message, "data": Value::Object(data) });
     let id = match reply {

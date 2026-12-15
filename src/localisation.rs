@@ -1,4 +1,3 @@
-//! Regional capabilities are independent of the interface language and drawing units.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::OnceLock;

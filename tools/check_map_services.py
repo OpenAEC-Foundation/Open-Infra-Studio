@@ -25,7 +25,7 @@ USER_AGENT = "OpenInfraStudio-CatalogueHealth/1.0 (+https://github.com/OpenAEC-F
 
 
 class ServiceError(Exception):
-    """Een verwacht probleem bij een openbare dienst of proefaanvraag."""
+    pass
 
 
 @dataclass
@@ -38,11 +38,6 @@ class Response:
 
 
 def builtin_services(path):
-    """Lees uitsluitend de ondersteunde declaraties; stop bij gewijzigde syntax.
-
-    Zo is geen Rust-build of tweede, handmatig bijgehouden catalogus nodig.
-    Dit is bewust geen algemene Rust-parser.
-    """
     source = path.read_text(encoding="utf-8")
     match = re.search(r"pub\(crate\) fn builtin\(\).*?vec!\[(.*?)\n    \]", source, re.DOTALL)
     if not match:
@@ -134,7 +129,6 @@ def request_for(service):
 
 
 def fetch_url(url, timeout):
-    """curl begrenst ook DNS, redirects en het volledig lezen van het antwoord."""
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="infra-health-") as tmp:
         body = Path(tmp) / "body"
@@ -147,7 +141,6 @@ def fetch_url(url, timeout):
             run = subprocess.run(command, check=False, capture_output=True, text=True, timeout=timeout + 2)
         except subprocess.TimeoutExpired:
             return Response(elapsed=time.monotonic() - start, error="time-out (proceslimiet)")
-        # Lokale configuratie-, schrijf- en uitvoeringsfouten moeten de job laten falen.
         if run.returncode in {2, 4, 23, 26, 27, 43, 48, 77}:
             raise RuntimeError("Lokale curl-fout: " + run.stderr.strip())
         code, redirects = run.stdout.strip().splitlines()
@@ -193,7 +186,7 @@ def capability_layers(body, kind):
                 continue
             layers.update(n.text.strip() for n in layer
                           if local_name(n.tag) == field and n.text and n.text.strip())
-            if kind == "wms":  # Alleen WMS kent geneste lagen binnen een Layer.
+            if kind == "wms":
                 pending.append(layer)
     if not layers:
         raise ServiceError("Capabilities bevat geen benoemde lagen of objecttypen")
@@ -201,7 +194,6 @@ def capability_layers(body, kind):
 
 
 def validate_tile(body):
-    # Controleer de inhoud, niet alleen HTTP-status of het MIME-type.
     if len(body) >= 45 and body.startswith(b"\x89PNG\r\n\x1a\n") and body[12:16] == b"IHDR" and body[-8:-4] == b"IEND":
         return "PNG"
     if len(body) >= 32 and body.startswith(b"\xff\xd8\xff") and body.rstrip().endswith(b"\xff\xd9"):
@@ -283,7 +275,7 @@ def check_services(services, *, fetch=None, timeout=8, slow=3, workers=6):
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(check_group, key, entries) for key, entries in groups.items()]
         for future in as_completed(futures):
-            output, requests = future.result()  # Programmeerfouten blijven fouten.
+            output, requests = future.result()
             results.update(output)
             request_count += requests
     ordered = [results[i] for i in range(len(services))]
@@ -345,7 +337,7 @@ def main(argv=None):
         return 1
     print(json.dumps(report["counts"], ensure_ascii=False), flush=True)
     print("Rapport: " + str(args.output / "rapport.md"), flush=True)
-    return 0  # Uitgevallen diensten zijn rapportgegevens, geen scriptfout.
+    return 0
 
 
 if __name__ == "__main__":

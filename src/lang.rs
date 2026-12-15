@@ -1,12 +1,3 @@
-//! Interface language: Dutch or English.
-//!
-//! Open Infra started as a Dutch tool; it is used worldwide, so new parts of
-//! the interface come in both languages. The choice is `language` in
-//! `<config>/OpenCADStudio/open-infra/settings.json` ("nl" or "en"); without
-//! it the system locale decides (`nl*` → Dutch, anything else → English).
-//! In the OpenAEC SuperCloud the user's language there (`OPENAEC_TAAL`)
-//! comes first.
-
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,18 +31,14 @@ fn from_locale() -> Lang {
             }
         }
     }
-    // Windows has no LANG; its user locale name sits in the registry, which a
-    // plugin should not read. English is the safe default there.
     Lang::En
 }
 
-/// The SuperCloud's language (nl, en, de, fr, es, tr): Dutch or else English.
 fn from_supercloud() -> Option<Lang> {
     let v = std::env::var("OPENAEC_TAAL").ok().filter(|v| !v.trim().is_empty())?;
     Some(parse(&v).unwrap_or(Lang::En))
 }
 
-/// Open CAD Studio's interface language; `None` for "system" or unknown.
 fn from_host() -> Option<Option<Lang>> {
     let path = crate::gis::servers::config_dir().parent()?.join("settings.json");
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
@@ -59,14 +46,11 @@ fn from_host() -> Option<Option<Lang>> {
     Some(if code.eq_ignore_ascii_case("system") { None } else { Some(if code.to_ascii_lowercase().starts_with("nl") { Lang::Nl } else { Lang::En }) })
 }
 
-/// The interface language, decided once per session.
 pub fn current() -> Lang {
     static L: OnceLock<Lang> = OnceLock::new();
     *L.get_or_init(resolve)
 }
 
-/// The language the next session starts in: [`current`] read afresh, so it
-/// shows a choice saved during this session.
 pub fn next() -> Lang {
     resolve()
 }
@@ -75,25 +59,20 @@ fn resolve() -> Lang {
     from_supercloud().or_else(from_settings).or_else(|| from_host().flatten()).unwrap_or_else(from_locale)
 }
 
-/// Store the language for the next session (the ribbon is built at load).
 pub fn save(lang: Lang) -> Result<(), String> {
     crate::settings::update(&crate::settings::path(), |settings| {
         settings.insert("language".into(), if lang == Lang::Nl { "nl" } else { "en" }.into());
     })
 }
 
-/// Compatibility check for the application's regional ribbon profile.
-/// The drawing's project region is selected separately in the workbench.
 pub fn dutch() -> bool {
     crate::localisation::current() == crate::localisation::Region::Netherlands
 }
 
-/// Compatibility entry point; new interfaces select an explicit regional profile.
 pub fn save_dutch(on: bool) -> Result<(), String> {
     crate::localisation::save(if on {crate::localisation::Region::Netherlands} else {crate::localisation::Region::International})
 }
 
-/// Pick the text for the current language.
 pub fn tr<'a>(nl: &'a str, en: &'a str) -> &'a str {
     match current() {
         Lang::Nl => nl,
@@ -101,7 +80,6 @@ pub fn tr<'a>(nl: &'a str, en: &'a str) -> &'a str {
     }
 }
 
-/// Format a message using the same language choice as `tr`.
 macro_rules! tr_format {
     ($nl:literal, $en:literal $(, $args:expr)* $(,)?) => {
         match $crate::lang::current() {

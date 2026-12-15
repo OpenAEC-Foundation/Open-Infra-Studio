@@ -1,4 +1,3 @@
-"""Exercise the publication gate with the actual manifests and lockfile."""
 import importlib.util
 from pathlib import Path
 import shutil
@@ -10,12 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('host_api', ROOT / 'scripts/check_host_api.py')
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
-# The pin as committed, so moving it (scripts/pin_host.py) needs no edit here.
 REV = tomllib.loads((ROOT / 'Cargo.toml').read_text())['dependencies']['ocs_plugin_api']['rev']
 API = tomllib.loads((ROOT / 'plugin.toml').read_text())['opencad']['api_version']
 LOCK = tomllib.loads((ROOT / 'Cargo.lock').read_text())['package']
-# The acadrust the host's codec uses; Cargo.lock names its version only when
-# another acadrust (the registry one Infra uses itself) sits next to it.
 CODEC_ACADRUST = next(d for p in LOCK if p['name'] == 'opencaddocument'
                       for d in p['dependencies'] if d.split()[0] == 'acadrust')
 

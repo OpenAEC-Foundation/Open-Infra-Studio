@@ -1,7 +1,3 @@
-//! Coordinate reference systems: built-in proj definitions for NL/BE/DE/UK/…,
-//! automatic UTM anywhere in the world, and any other EPSG code fetched once
-//! from epsg.io.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -19,15 +15,10 @@ pub struct CrsInfo {
     pub proj4: String,
 }
 
-/// EPSG names of the two reference frames the program meets most. The name
-/// is the identity of a frame: a Proj string cannot tell ETRS89 from WGS 84.
 const WGS84_FRAME: &str = "World Geodetic System 1984 ensemble";
 const ETRS89_FRAME: &str = "European Terrestrial Reference System 1989 ensemble";
 
-/// Code, name, region, geodetic reference frame (EPSG datum name), Proj.
 const BUILTIN: &[(&str, &str, &str, &str, &str)] = &[
-    // Position-vector 7-parameter set (proj4 convention); ~0.2 m from
-    // RDNAPTRANS, which needs the correction grid for better.
     ("EPSG:28992", "Amersfoort / RD New", "Nederland", "Amersfoort",
      "+proj=sterea +lat_0=52.15616055555555 +lon_0=5.38763888888889 +k=0.9999079 +x_0=155000 +y_0=463000 +ellps=bessel +towgs84=565.417,50.3319,465.552,-0.398957,0.343988,-1.8774,4.0725 +units=m +no_defs"),
     ("EPSG:4326", "WGS 84 (lat/lon)", "Wereld", WGS84_FRAME, "+proj=longlat +datum=WGS84 +no_defs"),
@@ -65,7 +56,6 @@ pub fn builtin_list() -> Vec<CrsInfo> {
     BUILTIN.iter().filter_map(|(c, ..)| reg.get(*c).cloned()).collect()
 }
 
-/// `28992`, `epsg:28992`, `urn:ogc:def:crs:EPSG::28992` → `EPSG:28992`.
 pub fn normalize(code: &str) -> String {
     let t = code.trim();
     if t.eq_ignore_ascii_case("CRS:84") {
@@ -75,7 +65,6 @@ pub fn normalize(code: &str) -> String {
     if digits.len() >= 4 { format!("EPSG:{digits}") } else { t.to_ascii_uppercase() }
 }
 
-/// UTM zone (WGS 84) for a lon/lat, including the Norway/Svalbard exceptions.
 pub fn utm_code_for(lon: f64, lat: f64) -> String {
     let mut zone = ((lon + 180.0) / 6.0).floor() as i32 + 1;
     if (56.0..64.0).contains(&lat) && (3.0..12.0).contains(&lon) {
@@ -109,7 +98,6 @@ fn define_utm(code: &str) -> Option<CrsInfo> {
     })
 }
 
-/// National grid for a country (ISO code from the geocoder), else by position.
 pub fn suggest_for(country: &str, lon: f64, lat: f64) -> String {
     match country {
         "nl" => "EPSG:28992".into(),
@@ -123,8 +111,6 @@ pub fn suggest_for(country: &str, lon: f64, lat: f64) -> String {
     }
 }
 
-/// The Netherlands (land and Wadden islands), coarsely: a few km from the
-/// real border, enough to tell Hulst from Antwerp and Kerkrade from Aachen.
 const NL: &[[f64; 2]] = &[
     [3.36, 51.37], [3.40, 51.56], [3.70, 51.70], [3.85, 51.85], [4.05, 52.00], [4.45, 52.40], [4.62, 52.80], [4.68, 53.05],
     [4.80, 53.25], [5.10, 53.42], [5.60, 53.50], [6.10, 53.55], [6.70, 53.58], [7.00, 53.45], [7.23, 53.25], [7.20, 53.00],
@@ -135,7 +121,6 @@ const NL: &[[f64; 2]] = &[
     [3.60, 51.29], [3.38, 51.27],
 ];
 
-/// Belgium, coarsely, sharing the Dutch border above.
 const BE: &[[f64; 2]] = &[
     [2.54, 51.09], [3.10, 51.30], [3.36, 51.38], [3.38, 51.27], [3.60, 51.29], [3.90, 51.21], [4.10, 51.27], [4.25, 51.37],
     [4.40, 51.37], [4.55, 51.43], [4.80, 51.42], [5.05, 51.42], [5.22, 51.26], [5.55, 51.27], [5.85, 51.15], [5.77, 51.03],
@@ -156,20 +141,16 @@ pub fn in_polygon(lon: f64, lat: f64, poly: &[[f64; 2]]) -> bool {
     inside
 }
 
-/// Inside the Netherlands (coarse outline), for choices that depend on it.
 pub fn in_netherlands(lon: f64, lat: f64) -> bool {
     in_polygon(lon, lat, NL)
 }
 
-/// National grid where we know one, otherwise UTM. The Netherlands and
-/// Belgium by their (coarse) outline, the others by bounding box.
 pub fn suggest(lon: f64, lat: f64) -> String {
     let inside = |w: f64, s: f64, e: f64, n: f64| lon > w && lon < e && lat > s && lat < n;
     if in_polygon(lon, lat, NL) { return "EPSG:28992".into(); }
     if in_polygon(lon, lat, BE) { return "EPSG:31370".into(); }
     if inside(-8.7, 49.8, 1.8, 60.9) { return "EPSG:27700".into(); }
     if inside(5.9, 45.8, 10.5, 47.9) { return "EPSG:2056".into(); }
-    // Germany and Denmark: ETRS89 / UTM (official grids).
     if inside(5.8, 47.2, 15.1, 57.8) && !inside(-5.2, 41.3, 7.9, 49.6) {
         return if lon < 12.0 { "EPSG:25832".into() } else { "EPSG:25833".into() };
     }
@@ -177,7 +158,6 @@ pub fn suggest(lon: f64, lat: f64) -> String {
     utm_code_for(lon, lat)
 }
 
-/// Info for a known CRS without network access (built-in, UTM, or cached).
 pub fn known(code: &str) -> Option<CrsInfo> {
     let code = normalize(code);
     if let Some(i) = registry().lock().unwrap().get(&code) {
@@ -188,7 +168,6 @@ pub fn known(code: &str) -> Option<CrsInfo> {
     Some(utm)
 }
 
-/// Make sure the CRS is usable; unknown EPSG codes are fetched from epsg.io.
 pub fn ensure(code: &str) -> Result<CrsInfo, String> {
     let code = normalize(code);
     if let Some(i) = known(&code) {
@@ -206,21 +185,17 @@ pub fn ensure(code: &str) -> Result<CrsInfo, String> {
     Ok(info)
 }
 
-/// The reference frame of each system whose definition was read, by code.
 fn frames() -> &'static Mutex<HashMap<String, String>> {
     static FRAMES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     FRAMES.get_or_init(|| Mutex::new(BUILTIN.iter().map(|(code, _, _, frame, _)| (code.to_string(), frame.to_string())).collect()))
 }
 
-/// The name of EPSG:`num`, and the geodetic reference frame of its
-/// horizontal part, from the authority's definition at epsg.io.
 fn definition(num: &str) -> Result<(Option<String>, Option<String>), String> {
     let json = http::get_json(&format!("https://epsg.io/{num}.json"))?;
     let mut crs = &json;
     if crs["type"] == "BoundCRS" {
         crs = &crs["source_crs"];
     }
-    // epsg.io may answer for a successor code: its frame is not this one's.
     let id = &crs["id"];
     if id["authority"] != "EPSG" || id["code"].as_u64().map(|c| c.to_string()).as_deref() != Some(num) {
         return Ok((None, None));
@@ -238,9 +213,6 @@ fn definition(num: &str) -> Result<(Option<String>, Option<String>), String> {
     Ok((name, frame))
 }
 
-/// The geodetic reference frame of `code` (its EPSG datum or datum
-/// ensemble): built in, WGS 84 for automatic UTM, else read once from the
-/// definition at epsg.io. Two systems share a frame only by this name.
 pub fn frame(code: &str) -> Result<String, String> {
     let code = normalize(code);
     if let Some(f) = known_frame(&code) {
@@ -251,8 +223,6 @@ pub fn frame(code: &str) -> Result<String, String> {
     definition(num)?.1.ok_or_else(|| format!("{code}: epsg.io noemt geen datum / epsg.io names no datum"))
 }
 
-/// The reference frame of `code` when it is known without the network:
-/// built in, automatic UTM, read before or stored with the drawing.
 pub fn known_frame(code: &str) -> Option<String> {
     let code = normalize(code);
     if let Some(f) = frames().lock().unwrap().get(&code) {
@@ -261,33 +231,25 @@ pub fn known_frame(code: &str) -> Option<String> {
     define_utm(&code).map(|_| WGS84_FRAME.into())
 }
 
-/// Register the frame of a system that was stored with a drawing.
 pub fn register_frame(code: &str, frame: &str) {
     frames().lock().unwrap().entry(normalize(code)).or_insert_with(|| frame.to_owned());
 }
 
-/// Register a definition that was stored with a drawing (no network needed).
 pub fn register(info: CrsInfo) {
     registry().lock().unwrap().entry(info.code.clone()).or_insert(info);
 }
 
-/// How a coordinate system offered by a service can be used here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Support {
-    /// Built in, automatic UTM or already loaded: transforms offline.
     Builtin,
-    /// Another EPSG code: its definition is fetched once from epsg.io.
     Online,
-    /// Not an EPSG code (a vendor or local code): no transformation.
     Unsupported,
 }
 
-/// Web Mercator under its older and vendor codes.
 pub fn is_web_mercator(code: &str) -> bool {
     matches!(normalize(code).as_str(), "EPSG:3857" | "EPSG:900913" | "EPSG:3785" | "EPSG:102100" | "EPSG:102113")
 }
 
-/// Whether Open Infra can transform from `code`, and how.
 pub fn support(code: &str) -> Support {
     let c = normalize(code);
     if known(&c).is_some() || is_web_mercator(&c) {
@@ -299,16 +261,10 @@ pub fn support(code: &str) -> Support {
     }
 }
 
-/// Whether coordinates in `code` are metres, once its definition is loaded
-/// ([`ensure`]: built in, or fetched once from epsg.io and kept for
-/// placement). `Err` when the definition is unavailable: that is not known
-/// to be anything.
 pub fn in_metres(code: &str) -> Result<bool, String> {
     Ok(proj4_in_metres(&ensure(code)?.proj4))
 }
 
-/// A Proj definition in metres: projected, in `+units=m` or without a unit
-/// (Proj's default), and without a `+to_meter` factor.
 fn proj4_in_metres(proj4: &str) -> bool {
     let mut units = None;
     for t in proj4.split_whitespace() {
@@ -324,11 +280,6 @@ pub fn is_geographic(code: &str) -> bool {
     known(code).is_some_and(|i| i.proj4.contains("+proj=longlat") || i.proj4.contains("+proj=latlong"))
 }
 
-/// The length of one coordinate unit of `code` in metres: from `+to_meter`
-/// or `+units` of its definition (US survey feet, for instance), a degree
-/// counted as 1/360 of the equator (as WMS 1.3 does) for a geographic
-/// system, else metres. `None` while the system is not loaded or names a
-/// unit this does not know.
 pub fn metres_per_unit(code: &str) -> Option<f64> {
     let info = known(code)?;
     if info.proj4.contains("+proj=longlat") || info.proj4.contains("+proj=latlong") {
@@ -336,7 +287,6 @@ pub fn metres_per_unit(code: &str) -> Option<f64> {
     }
     let param = |key: &str| info.proj4.split_whitespace().find_map(|p| p.strip_prefix(key));
     if let Some(factor) = param("+to_meter=") {
-        // `+to_meter` may be a fraction, as in `1200/3937`.
         let factor = match factor.split_once('/') {
             Some((a, b)) => a.parse::<f64>().ok()? / b.parse::<f64>().ok()?,
             None => factor.parse().ok()?,
@@ -371,35 +321,23 @@ fn proj(code: &str) -> Result<Proj, String> {
     Proj::from_proj_string(&info.proj4).map_err(|e| format!("{code}: {e}"))
 }
 
-/// RD New: transformed with NSGI's 2018 procedure ([`super::rdnap`]) instead
-/// of a seven-parameter Proj definition.
 const RD: &str = "EPSG:28992";
-/// ETRS89 and WGS 84 longitude/latitude, the other side of the RD step.
 const LL: &str = "EPSG:4326";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Rd {
     None,
-    /// The source is RD: RD → ETRS89 first, then Proj from lon/lat.
     From,
-    /// The target is RD: Proj to lon/lat, then ETRS89 → RD.
     To,
 }
 
-/// How a transformation treats the reference frames of its two systems.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Frames {
-    /// Maps: Proj's datum shift from the definitions, and RD through NSGI's
-    /// procedure, without its correction grid until that is downloaded.
     Map,
-    /// One reference frame: latitude and longitude carry over unchanged,
-    /// only the two projections apply.
     Same,
-    /// ETRS89 and RD New through NSGI's procedure with its correction grid.
     Rdnap,
 }
 
-/// A reusable transformation between two systems (degrees for geographic CRS).
 pub struct Transformer {
     src: Proj,
     dst: Proj,
@@ -407,12 +345,9 @@ pub struct Transformer {
     dst_geo: bool,
     identity: bool,
     rd: Rd,
-    /// The geographic systems of `src` and `dst` (same ellipsoid and datum
-    /// parameters), when no datum shift may happen between them.
     frame: Option<(Proj, Proj)>,
 }
 
-/// Latitude and longitude on the ellipsoid and datum parameters of `code`.
 fn geographic_of(code: &str) -> Result<Proj, String> {
     let info = known(code).ok_or_else(|| format!("coördinatenstelsel {code} niet geladen"))?;
     let datum: Vec<&str> = info.proj4.split_whitespace().filter(|t| {
@@ -427,20 +362,11 @@ impl Transformer {
         Self::build(from, to, Frames::Map)
     }
 
-    /// For observations that become design coordinates: only a
-    /// transformation the program can vouch for. Within one reference frame
-    /// that is the projections alone. Between frames it is an official
-    /// transformation that is implemented in full and available here; today
-    /// that is NSGI's RDNAPTRANS 2018 between ETRS89 and RD New, with its
-    /// correction grid. Anything else is refused: a map's approximate datum
-    /// shift can place a point decimetres to a metre away without notice.
     pub fn verified(from: &str, to: &str) -> Result<Self, String> {
         use crate::lang::tr;
         let (a, b) = (normalize(from), normalize(to));
         for code in [&a, &b] {
             let info = ensure(code).map_err(|e| format!("{code} · {} · {e}", tr("Kan het stelsel niet laden", "Cannot load the CRS")))?;
-            // A point carries two ordinates. In a geocentric system those
-            // two do not fix a position on the ground: the third is needed.
             if info.proj4.split_whitespace().any(|t| t == "+proj=geocent" || t == "+proj=cart") {
                 return Err(format!("{code} · {}", tr(
                     "Een geocentrisch stelsel (X, Y, Z vanaf het middelpunt van de aarde) geeft geen ligging met twee coördinaten. Vraag de punten aan in lengte- en breedtegraad of in het projectstelsel.",
@@ -479,8 +405,6 @@ impl Transformer {
             Rd::None
         };
         if rd != Rd::None && frames == Frames::Map {
-            // The correction grid comes from NSGI once; until it is there the
-            // correction is 0 (the procedure's rule outside the grid).
             super::rdnap::prefetch();
         }
         let (pf, pt) = match rd {
@@ -511,8 +435,6 @@ impl Transformer {
         match &self.frame {
             None => proj4rs::transform::transform(&self.src, &self.dst, &mut pt).map_err(|e| e.to_string())?,
             Some((src_ll, dst_ll)) => {
-                // Each leg stays on one set of datum parameters, so Proj
-                // applies no datum shift: the frame is the same on both sides.
                 if !self.src_geo {
                     proj4rs::transform::transform(&self.src, src_ll, &mut pt).map_err(|e| e.to_string())?;
                 }
@@ -552,9 +474,7 @@ mod tests {
 
     #[test]
     fn rd_roundtrip_amersfoort() {
-        // Onze Lieve Vrouwetoren Amersfoort ≈ RD (155000, 463000).
         let ll = transform("EPSG:28992", "EPSG:4326", [155000.0, 463000.0]).unwrap();
-        // RDNAPTRANS reference 52.15517440 N, 5.38720621 E; allow ~1 m.
         assert!((ll[0] - 5.38720621).abs() < 1.5e-5, "lon {}", ll[0]);
         assert!((ll[1] - 52.15517440).abs() < 1e-5, "lat {}", ll[1]);
         let rd = transform("EPSG:4326", "EPSG:28992", ll).unwrap();
@@ -609,8 +529,6 @@ mod tests {
         assert!(proj4_in_metres("+proj=tmerc +lat_0=0 +ellps=GRS80 +no_defs"));
         assert!(!proj4_in_metres("+proj=lcc +lat_1=33 +units=us-ft +no_defs"));
         assert!(!proj4_in_metres("+proj=tmerc +to_meter=0.3048 +no_defs"));
-        // A definition loaded once (fetched, or stored with a drawing) answers
-        // the next question without the network.
         register(CrsInfo { code: "EPSG:990025".into(), name: "test".into(), region: "test".into(), proj4: "+proj=utm +zone=30 +ellps=GRS80 +units=m +no_defs".into() });
         assert_eq!(in_metres("EPSG:990025"), Ok(true));
     }

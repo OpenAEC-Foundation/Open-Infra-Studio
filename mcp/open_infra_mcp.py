@@ -1,29 +1,4 @@
 #!/usr/bin/env python3
-"""Open Infra MCP server: civil, GIS and 3D modelling in Open CAD Studio.
-
-A Model Context Protocol server (stdio, JSON-RPC 2.0, Python standard
-library only). It drives the Open Infra plugins (GIS tab: GIS_ commands,
-Civiel tab: CIV_ commands) in a running Open CAD Studio through its REST
-API, and reads each command's outcome back: the plugins write it to
-<config>/OpenCADStudio/open-infra/api/<id>.json when a command carries ID=<id>.
-
-Every Open CAD Studio window is found through its automation descriptor
-(<config>/OpenCADStudio/automation/*.json: port, token, pid); no setup is
-needed. On Linux <config> is also that of the flatpak
-(~/.var/app/io.github.HakanSeven12.OpenCadStudio/config). OI_SESSION picks a window (session id, pid or drawing name);
-OI_REST_PORT with OCS_API_TOKEN uses a window's REST API (--http) instead.
-
-Coordinates are project coordinates: metres in the project CRS (RD,
-EPSG:28992, in the Netherlands), set with oi_site.
-
-Transports: stdio (default) or streamable HTTP (`--http [host:]port`, POST
-/mcp; a bearer token from OI_MCP_TOKEN, required off loopback; Host, Origin
-and Content-Type checked, see serve_http). In the OpenAEC SuperCloud
-(`OPENAEC_BEHEERD=1`, or `--prefix infra`) every tool carries the prefix
-`infra_` and `infra_stand`, `infra_open` and `infra_opslaan` are added; the
-old names keep working. `--tools-json` prints the definitions
-(mcp-tools.json).
-"""
 
 import base64
 import glob
@@ -55,25 +30,20 @@ def config_dir():
     return os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 
 
-# The flatpak keeps its own <config>; a window there also writes its
-# results there (#157).
 FLATPAK_CONFIG = os.path.expanduser("~/.var/app/io.github.HakanSeven12.OpenCadStudio/config")
 AUTOMATION = os.path.join(config_dir(), "OpenCADStudio", "automation")
 RESULTS = os.path.join(config_dir(), "OpenCADStudio", "open-infra", "api")
 
 
 def automation_dirs():
-    """(automation folder, results folder, whether its pids are the host's)."""
     dirs = [(AUTOMATION, RESULTS, True)]
     if sys.platform not in ("win32", "darwin"):
-        # A flatpak window writes its pid inside the sandbox (2, say).
         dirs.append((os.path.join(FLATPAK_CONFIG, "OpenCADStudio", "automation"),
                      os.path.join(FLATPAK_CONFIG, "OpenCADStudio", "open-infra", "api"), False))
     return dirs
 
 
 def results_dir(session):
-    """Where the window's Open Infra plugins write their answers."""
     return (session or {}).get("results") or RESULTS
 
 
@@ -81,27 +51,11 @@ class OcsError(Exception):
     pass
 
 
-# ── Work folder (managed mode) ───────────────────────────────────────────────
-#
-# In the SuperCloud (OPENAEC_BEHEERD=1) the agent reaches only the files in the
-# work folder OPENAEC_MAP, where Docs puts them:
-# - a path becomes its real path inside the work folder (a relative path is
-#   relative to the work folder), or is refused;
-# - the work folder may hold no symlink and no file with more than one hard
-#   link, so the files the plugins name themselves (beside the drawing, in a
-#   delivery folder) stay in it too;
-# - Open Infra commands and plain save use a drawing saved in the work folder;
-# - no free command lines (oi_command) and no quotes or control characters in
-#   text arguments, so no tool can add an argument to a command.
-# Outside managed mode nothing changes. The checks run here, before Open CAD
-# Studio opens or writes a file.
-
 def managed():
     return os.environ.get("OPENAEC_BEHEERD") == "1"
 
 
 def work_folder():
-    """OPENAEC_MAP as a real path, else OcsError."""
     m = os.environ.get("OPENAEC_MAP") or ""
     if not (os.path.isabs(m) and os.path.isdir(m)):
         raise OcsError("beheerde modus zonder werkmap: OPENAEC_MAP is geen bestaande absolute map")
@@ -111,7 +65,7 @@ def work_folder():
 def _inside(path, folder):
     try:
         return os.path.normcase(os.path.commonpath([folder, path])) == os.path.normcase(folder)
-    except ValueError:  # another drive
+    except ValueError:
         return False
 
 
@@ -120,12 +74,10 @@ def _control(text):
 
 
 def _odd_space(text):
-    """Whitespace other than a plain space: the plugins split on it, but only a plain space is quoted."""
     return any(c.isspace() and c != " " for c in text)
 
 
 def _no_links(root):
-    """OcsError when the work folder holds a symlink or a file with more than one hard link."""
     todo = [root]
     while todo:
         with os.scandir(todo.pop()) as entries:
@@ -138,7 +90,6 @@ def _no_links(root):
 
 
 def confine(path):
-    """In managed mode: `path` as a real path inside the work folder, else OcsError."""
     if not managed():
         return path
     root = work_folder()
@@ -148,7 +99,6 @@ def confine(path):
     if not p.strip() or '"' in p or _control(p) or _odd_space(p) or (os.sep == "/" and "\\" in p):
         raise OcsError(f"pad {p!r}: leeg, of met een aanhalingsteken, backslash, stuurteken of andere witruimte dan een spatie")
     real = os.path.realpath(os.path.join(root, p))
-    # A symlink loop leaves the rest of the path unresolved, '..' included.
     if not _inside(real, root) or os.pardir in real.split(os.sep):
         raise OcsError(f"pad {p!r} ligt buiten de werkmap {root}")
     return real
@@ -159,16 +109,12 @@ def _file(a, key="path"):
 
 
 def _text(v):
-    """A text argument: in managed mode only text (not a list or object), without
-    quotes, control characters or whitespace other than a plain space, so it
-    stays one argument."""
     if managed() and (not isinstance(v, str) or '"' in v or _control(v) or _odd_space(v)):
         raise OcsError(f"{v!r}: in beheerde modus alleen tekst, zonder aanhalingsteken, stuurteken of andere witruimte dan een spatie")
     return v
 
 
 def _assembly(v):
-    """An assembly (profieltype): in managed mode only by name, never a .json file."""
     if managed() and v and ("/" in _text(v) or "\\" in v or v.strip().lower().endswith(".json")):
         raise OcsError(f"profieltype {v!r}: in beheerde modus alleen op naam (civ_assemblies geeft de namen)")
     return v
@@ -177,9 +123,6 @@ def _assembly(v):
 VIEW_COMMANDS = {"ZOOM", "-VIEW", "VSCURRENT"}
 
 
-# Open CAD Studio #2768 (released in v2026.46) keeps the open file's disk
-# check and edit lock when a save names its path. Older hosts treat that save
-# as Save As and can overwrite a file changed outside Open CAD Studio.
 SAFE_SAVE_HOST = (2026, 46)
 
 
@@ -189,7 +132,6 @@ def _host_saves_safely(version):
 
 
 def _guard(ocs, op, body):
-    """An automation request in managed mode (see above); OcsError when it may reach a file outside the work folder."""
     if not managed() or op == "state":
         return body
     root = work_folder()
@@ -214,8 +156,6 @@ def _guard(ocs, op, body):
         docs = st.get("documents") if isinstance(st.get("documents"), list) else []
         document = body.get("document_id", st.get("document_id"))
         drawing = next((d.get("path") for d in docs if isinstance(d, dict) and d.get("id") == document), None)
-        # Derived files use the host's original document directory. A file
-        # alias outside the work folder must not choose that output directory.
         if not drawing or not _inside(os.path.realpath(drawing), root) or not _inside(os.path.realpath(os.path.dirname(drawing)), root):
             raise OcsError("de tekening staat niet in de werkmap: open er een met infra_open, of sla deze op met infra_opslaan en een pad")
     for key in ("path", "template"):
@@ -225,14 +165,6 @@ def _guard(ocs, op, body):
             body[key] = confine(v)
     return body
 
-
-# ── Sessions ─────────────────────────────────────────────────────────────────
-#
-# Every Open CAD Studio window runs an automation endpoint and describes it
-# in <config>/OpenCADStudio/automation/<session>.json (port, token, pid): one
-# JSON line in, one reply out, over TCP on 127.0.0.1. With OI_REST_PORT and
-# OCS_API_TOKEN set, the REST API of a window started with --http is used
-# instead.
 
 def _alive(pid):
     if not pid or sys.platform == "win32":
@@ -280,7 +212,6 @@ def _rest(port, token, path, body=None, timeout=120):
 
 
 def sessions():
-    """Live windows, newest first: their session id, document, file and version."""
     out = []
     if os.environ.get("OI_REST_PORT") and os.environ.get("OCS_API_TOKEN"):
         port, token = os.environ["OI_REST_PORT"], os.environ["OCS_API_TOKEN"]
@@ -298,7 +229,6 @@ def sessions():
                 d = json.load(f)
         except (OSError, ValueError):
             continue
-        # A sandbox pid says nothing here; the state request below tells.
         if not d.get("port") or not d.get("token") or (host_pid and not _alive(d.get("pid"))):
             continue
         try:
@@ -315,16 +245,12 @@ def sessions():
 
 
 def _document(st):
-    """The path or name of a window's current drawing, from its state."""
     docs = st.get("documents") or []
     cur = next((x for x in docs if x.get("id") == st.get("document_id")), {}) if isinstance(docs, list) else {}
     return cur.get("path") or cur.get("name") or cur.get("title")
 
 
 def _choose(live, want):
-    """The window `want` names (session id, pid, port or drawing name), else
-    the newest. A name that matches no window is an error, never another
-    window. Chooses only: the caller decides whether it sticks."""
     if want:
         match = [s for s in live if want in (s["session_id"], str(s["pid"]), str(s["port"])) or (s.get("document") and want.lower() in str(s["document"]).lower())]
         if not match:
@@ -338,18 +264,14 @@ def _choose(live, want):
 class Ocs:
     def __init__(self):
         self.session = None
-        # Guard, session selection and send share this lock. The guard reads
-        # state through request(), so re-entry on the same thread is needed.
         self.lock = threading.RLock()
 
     def pick(self, select=None, live=None):
-        """Choose the window for the next commands (see `_choose`)."""
         with self.lock:
             self.session = _choose(sessions() if live is None else live, select or os.environ.get("OI_SESSION"))
             return self.session
 
     def request(self, op, body=None, timeout=120):
-        """One automation operation (state, run, capture, save, open, …)."""
         with self.lock:
             selected = self.session
             body = _guard(self, op, dict(body or {}))
@@ -364,15 +286,12 @@ class Ocs:
                 return _exchange(s, dict(body, op=op), timeout)
             except (OSError, ValueError) as e:
                 self.session = None
-                # A lost reply does not tell us whether the write ran. In managed
-                # mode another window can also have a drawing outside the work folder.
                 if managed() and op != "state":
                     raise OcsError("verbinding met Open CAD Studio verbroken; de opdracht kan al zijn uitgevoerd en wordt niet opnieuw verstuurd") from e
                 s = self.pick()
                 return _exchange(s, dict(body, op=op), timeout)
 
     def document_id(self):
-        # While a drawing loads the window may not answer at once.
         for _ in range(60):
             d = self.request("state").get("document_id")
             if d is not None:
@@ -381,7 +300,6 @@ class Ocs:
         raise OcsError("Open CAD Studio geeft geen actieve tekening")
 
     def request_active(self, op, body=None, timeout=120):
-        """Keep the document lookup and its operation on the same window."""
         with self.lock:
             selected = self.session or self.pick()
             body = dict(body or {})
@@ -391,10 +309,7 @@ class Ocs:
             return self.request(op, body, timeout)
 
     def host(self, cmd):
-        """A host command (no Open Infra answer to wait for)."""
         if managed() and cmd.upper() == "QSAVE":
-            # Carry the checked path to the host: native Save As can rename
-            # the same tab between the state reply and the save operation.
             with self.lock:
                 selected = self.session or self.pick()
                 document = self.document_id()
@@ -413,14 +328,10 @@ class Ocs:
         return r
 
     def run(self, cmd, timeout=900):
-        """An Open Infra command; waits for its JSON answer."""
         rid = "mcp" + uuid.uuid4().hex[:12]
         with self.lock:
             r = self.request_active("run", {"cmd": f"{cmd} ID={rid}"})
-            # The window that took the command (a lost connection can resend it).
             path = os.path.join(results_dir(self.session), rid + ".json")
-        # A busy window answers "still running"; the command goes on and
-        # its result file comes when it is done.
         busy = "may continue" in str(r.get("error") or "") or r.get("status") in ("pending", "running", "accepted")
         if r.get("ok") is False and not busy:
             raise OcsError(f"{cmd.split()[0]}: {r.get('error')}")
@@ -441,8 +352,6 @@ class Ocs:
 
 OCS = Ocs()
 
-
-# ── Argument helpers ─────────────────────────────────────────────────────────
 
 def _num(v):
     return ("%.6f" % float(v)).rstrip("0").rstrip(".")
@@ -470,7 +379,6 @@ def _kv(**kw):
         elif isinstance(v, (int, float)):
             v = _num(v)
         else:
-            # In managed mode the text as it goes into the command line.
             v = _text(v) if managed() else str(v)
             if " " in v and not v.startswith('"'):
                 v = f'"{v}"'
@@ -481,8 +389,6 @@ def _kv(**kw):
 def _quote(path):
     return f'"{path}"' if " " in path else path
 
-
-# ── Tools ────────────────────────────────────────────────────────────────────
 
 NUM = {"type": "number"}
 STR = {"type": "string"}
@@ -556,10 +462,6 @@ def t_sessions(a):
     live = sessions()
     if a.get("select"):
         OCS.pick(a["select"], live)
-    # The window the next command goes to: the chosen one (its current
-    # drawing may have changed; none once it is closed, as the next command
-    # then refuses), else what pick() would choose. Only `select` makes a
-    # choice stick; listing changes nothing.
     if OCS.session:
         cur = next((s for s in live if s["session_id"] == OCS.session["session_id"]), None)
     else:
@@ -690,7 +592,6 @@ def t_quantities(a):
 
 
 def _datum(key, name):
-    """Keep unusual survey names out of the command syntax, including in managed mode."""
     if not isinstance(name, str) or not name.strip() or _control(name):
         raise OcsError("Geef de naam van de hoogtereferentie zonder stuurtekens.")
     name = name.strip()
@@ -828,7 +729,6 @@ def t_corridor(a):
         REIKWIJDTE=a.get("reach"), FREQUENTIE=a.get("frequency"), DWARSPROFIELEN=views))
 
 
-# Grading: feature lines, plateaus, slopes, exact TIN volumes and mass haul.
 LINE = {"type": "string", "description": "Handle of a line, polyline or feature line (hex); empty = the selection or points"}
 
 
@@ -890,7 +790,6 @@ def t_mass_haul(a):
                                            VRIJ=a.get("free_haul"), PLAATS=a.get("at") and _pt(a["at"])))
 
 
-# Corridor stream: assemblies (JSON), junctions and roundabouts.
 @tool("civ_assemblies", "The corridor assemblies (profieltypen): presets and the user's JSON files in <config>/OpenCADStudio/open-infra/assemblies/, "
       "with their parts per side (lanes, gutters, kerbs, footways, cycle paths, parking, verges, central reserve, ditches), pavement layers, "
       "conditions (cut/fill) and targets. With name: one in detail; copy_to copies it as a start for your own; at draws it as a template section.",
@@ -965,7 +864,6 @@ def t_server(a):
       "in IMKL colours. Without path: the delivery imported last. scale thickens the tubes for overview pictures.",
       {"path": STR, "scale": NUM})
 def t_klic3d(a):
-    # Without an existing path the plugin falls back to the delivery imported last, which may lie outside.
     if managed() and not (a.get("path") and os.path.exists(confine(a["path"]))):
         raise OcsError("civ_klic3d: geef in beheerde modus het pad van een bestaande levering in de werkmap")
     return OCS.run(f"CIV_KLIC3D {_quote(_file(a) or '')} {_kv(VERGROOT=a.get('scale'))}", 1800)
@@ -1010,7 +908,6 @@ def t_subsurface(a):
     return OCS.run(f"CIV_CPT3D {_kv(BRON=a.get('source'), MAX=a.get('max'), STRAAL=a.get('radius'), MINLAAG=a.get('min_layer'), QC=a.get('graphs'), LABELS=a.get('labels'))}", 1800)
 
 
-# Geotechnics (#78): soil profile, slope stability, settlement. A calculation aid, not a stamped design.
 SOIL = {
     "layers": {"type": "array", "items": {"type": "array", "items": [NUM, STR], "minItems": 2, "maxItems": 2},
                "description": "Horizontal layers [[top m NAP, unit code], …] from high to low (see civ_soil_units); empty = soil model or BRO"},
@@ -1081,7 +978,6 @@ def t_settlement(a):
                                        BANDEN=a.get("bands")) + " " + _soil(a), 1800)
 
 
-# Exchange: LandXML 1.2 export (stream uitwisseling).
 EXPORT = {"path": {"type": "string", "description": "Output file; empty = beside the drawing"},
           "all": {"type": "boolean", "description": "Everything (default); false = only the objects in the selection"}}
 
@@ -1111,7 +1007,6 @@ def t_view(a):
 @tool("oi_capture", "Capture the drawing viewport as PNG (returned as an image). region = [xmin, ymin, xmax, ymax] in drawing coordinates.",
       {"region": {"type": "array", "items": NUM, "minItems": 4, "maxItems": 4}, "max_dimension": NUM, "path": STR})
 def t_capture(a):
-    # The image path and the request go to one window.
     with OCS.lock:
         path = _file(a) or os.path.join(results_dir(OCS.session or OCS.pick()), "capture-" + uuid.uuid4().hex[:8] + ".png")
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1123,7 +1018,6 @@ def t_capture(a):
         r = OCS.request_active("capture", body, timeout=180)
     if r.get("ok") is False:
         raise OcsError(f"capture: {r.get('error')}")
-    # The window writes the image after answering.
     t0 = time.time()
     while not (os.path.exists(path) and os.path.getsize(path) > 0) and time.time() - t0 < 60:
         time.sleep(0.25)
@@ -1158,14 +1052,10 @@ def t_open(a):
     return {"ok": True, "message": json.dumps(r)[:300]}
 
 
-# ── SuperCloud: the tool's own prefix and its open/save contract ─────────────
-
 PREFIX = os.environ.get("OI_TOOL_PREFIX") or ("infra" if os.environ.get("OPENAEC_BEHEERD") == "1" else "")
 
 
 def public_name(name):
-    """The name a client sees: with PREFIX, `infra_` before every tool
-    (those of the library already have it)."""
     if not PREFIX or name.startswith(PREFIX + "_"):
         return name
     return f"{PREFIX}_{name}"
@@ -1195,11 +1085,8 @@ def listed_tools():
 
 
 def find_tool(name):
-    """By its public or its own name, so old clients keep working."""
     return next((t for t in TOOLS if name in (t["name"], public_name(t["name"]))), None)
 
-
-# ── MCP protocol (JSON-RPC over stdio or streamable HTTP) ────────────────────
 
 INSTRUCTIONS = (
     "Open Infra: infra and civil modelling in Open CAD Studio (Netherlands: PDOK, AHN, BGT, 3D BAG, NLCS). "
@@ -1236,7 +1123,7 @@ def call_tool(name, args):
 def handle(msg):
     method, mid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
     if mid is None:
-        return None  # a notification
+        return None
     if method == "initialize":
         result = {
             "protocolVersion": params.get("protocolVersion") or PROTOCOL,
@@ -1255,22 +1142,6 @@ def handle(msg):
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
-# Streamable HTTP is for the SuperCloud, where the MCP client is another
-# process in or beside the container. The MCP specification asks a server to
-# validate Origin, to bind only to localhost when it runs locally and to
-# authenticate its connections (2025-06-18, basic/transports, "Security
-# Warning"). So:
-# - Off loopback a token is required (OI_MCP_TOKEN, at least MIN_TOKEN
-#   characters); without one the server does not start. When the token is
-#   set it is required on every address, and compared in constant time.
-# - Host must name this server: localhost, 127.0.0.1, ::1, the address it
-#   listens on, or a name in OI_MCP_HOSTS. That stops DNS rebinding, where a
-#   web page points its own host name at 127.0.0.1.
-# - A request with an Origin header (from a browser) is refused unless that
-#   origin is in OI_MCP_ORIGINS. MCP clients that are not browsers send none.
-# - JSON-RPC is only accepted as application/json, which a cross-site form
-#   or "simple" request cannot send without a CORS preflight.
-
 MIN_TOKEN = 32
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1"}
 
@@ -1284,8 +1155,6 @@ def _token():
 
 
 def _hostname(value):
-    """The host of a Host header or a `host[:port]` entry: lower case,
-    without port or brackets; "" when there is none."""
     v = (value or "").strip().lower()
     if v.startswith("["):
         addr, sep, rest = v[1:].partition("]")
@@ -1299,10 +1168,6 @@ def _origin(value):
 
 
 def is_loopback(host):
-    """True when a --http address only reaches this machine: "" or
-    localhost (both bound as 127.0.0.1) or a numeric loopback address.
-    No DNS lookup: bind() would look the name up again, and a second answer
-    can differ from the first."""
     if host in ("", "localhost"):
         return True
     try:
@@ -1312,11 +1177,8 @@ def is_loopback(host):
 
 
 class HttpHandler(http.server.BaseHTTPRequestHandler):
-    """Streamable HTTP (MCP 2025-06-18) without server-sent events: every
-    POST is answered with one JSON body."""
 
     def _hosts(self):
-        """The host names a request may use (see the notes above)."""
         hosts = set(LOOPBACK_NAMES) | {_hostname(h) for h in _env_list("OI_MCP_HOSTS")}
         for bound in (getattr(self.server, "mcp_host", ""), self.server.server_address[0]):
             try:
@@ -1329,7 +1191,6 @@ class HttpHandler(http.server.BaseHTTPRequestHandler):
         return hosts
 
     def _refusal(self):
-        """(status, reason) when this request may not go on, else None."""
         given = self.headers.get_all("Host") or []
         if len(given) != 1 or _hostname(given[0]) not in self._hosts():
             return 403, "Host not allowed (add the host name to OI_MCP_HOSTS)"
@@ -1390,8 +1251,6 @@ class _Http6Server(http.server.ThreadingHTTPServer):
 
 
 def serve_http(where):
-    """`--http [host:]port`: port alone listens on 127.0.0.1; off loopback
-    OI_MCP_TOKEN must be set, or the server does not start."""
     host, _, port = (where or "").rpartition(":")
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]

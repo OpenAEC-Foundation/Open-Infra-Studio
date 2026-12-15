@@ -1,4 +1,3 @@
-//! Projectlocatie uit de opgeslagen DWG, gedeeld door de IFC-exporttests.
 use ocs_plugin_api::host::codec::{
     objects::{ObjectType, XRecordValue},
     CadDocument,

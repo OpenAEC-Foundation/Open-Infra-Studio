@@ -1,36 +1,4 @@
 #!/usr/bin/env python3
-"""End-to-end test of clothoids, design criteria, rail and sight distance in
-Open CAD Studio (Dordrecht).
-
-Runs its own Open CAD Studio with an isolated configuration folder
-(``XDG_CONFIG_HOME`` under ``target/e2e-as-spoor``), so the plugin installed
-for daily use is left alone. A window appears, as with ``ocs_e2e.py``.
-
-Steps
-  site + BGT     ``GIS_SITE RD 106000 423300 …`` (Dordrecht), the BGT
-                 (buildings for the sight check in plan).
-  road           ``CIV_ALIGNMENT PI=… R=150 A=100``: a clothoid–arc–clothoid; the
-                 main points BO/BC/EC/EO, the clothoid records in XDATA.
-  offset         ``CIV_ALIGNMENT_OFFSET`` beside the clothoids; ``CIV_STATION``.
-  terrain        ``CIV_TIN BRON=AHN``: the existing ground for the sight check.
-  profile        length and design profile of the road.
-  criteria       ``CIV_DESIGN_CRITERIA`` ROA 2017 niet-hoofdbaan 70 km/h on
-                 the axis; ``CIV_ALIGNMENT_CHECK``: exactly one violation, the
-                 deliberate R 150 < 160 m, with its station and a marker.
-  sight          ``CIV_SIGHT_DISTANCE`` (NOA 80 km/h: 103 m) both ways: a deficit where
-                 the building on the inside of the bend blocks the view.
-  rail           ``CIV_TRACK`` two tracks, V 80, R 600, clothoids of 80 m:
-                 cant per curve, ramps and the cant diagram.
-  turnout        ``CIV_TURNOUT`` 1:9 to the right: the diverging track.
-  IFC            ``CIV_IFC``: clothoids and cant in IFC 4.3, checked with
-                 tests/ifc_validate.py when IfcOpenShell is in target/venv.
-  captures       PNGs of the plan, the diagrams and the turnout.
-
-Usage
-  python3 tests/e2e/as_spoor_e2e.py [--ocs PATH] [--port 18815]
-
-The report goes to target/e2e-as-spoor/rapport.md.
-"""
 
 import argparse
 import json
@@ -46,13 +14,9 @@ import ocs_e2e  # noqa: E402
 REPO = ocs_e2e.REPO
 OUT = REPO / "target" / "e2e-as-spoor"
 
-# Project location: Dordrecht (Sterrenburg), open ground between buildings.
 SITE = (106000, 423300, 650, 450)
-# Road: north-north-east, then a 92° right bend (R 150, A 100) with a
-# building on the inside of the bend.
 ROAD = "105830,423203;105925,423397;106229,423231"
 BEND = (105930, 423340)
-# Rail: south of the road, a gentle bend (R 600, clothoids of 80 m).
 RAIL = "105720,423120;105980,423150;106250,423100"
 
 
@@ -72,7 +36,6 @@ def main():
     if not args.no_install:
         install(xdg)
     os.environ["XDG_CONFIG_HOME"] = str(xdg)
-    # Dutch interface: the drawing texts and codes as Dutch engineers read them.
     (xdg / "OpenCADStudio" / "open-infra").mkdir(parents=True, exist_ok=True)
     (xdg / "OpenCADStudio" / "open-infra" / "settings.json").write_text(json.dumps({"language": "nl"}))
     api_dir = xdg / "OpenCADStudio" / "open-infra" / "api"
@@ -92,7 +55,6 @@ def main():
         return ok
 
     def result(rid, cmd, timeout=240):
-        """Run a command with ID=rid and wait for api/<rid>.json."""
         f = api_dir / f"{rid}.json"
         if f.exists():
             f.unlink()
@@ -149,7 +111,6 @@ def main():
     def offset_and_station():
         r = result("off1", f"CIV_ALIGNMENT_OFFSET AS={state['as']} VERSCHUIVING=-3.5;3.5")
         lines = r.get("data", {}).get("lijnen", [])
-        # A point 2 m right of the axis in the middle of the bend.
         s = result("st1", f"CIV_STATION AS={state['as']} 105950,423350")
         pts = s.get("data", {}).get("punten", [])
         return r["ok"] and len(lines) == 2 and s["ok"] and len(pts) == 1, f"{r['message']} | {s['message']}"
@@ -177,7 +138,6 @@ def main():
         return ok, f"{c['message']} | {t['message']} | markers {n_marks}"
 
     def sight():
-        # NOA 80 km/h: 103 m stopping sight; the building inside the bend blocks it.
         r = result("zicht1", f"CIV_SIGHT_DISTANCE AS={state['as']} RICHTLIJN=noa CATEGORIE=autosnelweg V=80 OM=10 RICHTING=beide", timeout=400)
         d = r.get("data", {})
         st = d.get("stations", [])
@@ -224,7 +184,6 @@ def main():
         return v.returncode == 0 and all(found.values()), f"{found} | {tail}"
 
     def captures():
-        # The terrain mesh clutters the plan: freeze its layer.
         for l in layer_like("-OG-TRIANGULATIE-"):
             ocs.run(f"LAYER FREEZE {l}")
         try:
@@ -237,21 +196,17 @@ def main():
         x, y, w, h = SITE
         rect = state.get("rect") or [x - w / 2, y - h / 2, x + w / 2, y + h / 2]
         shots.append(capture("plan", rect))
-        # Drawing = RD + offset (zero for an absolute project location).
         ox, oy = (rect[0] + rect[2]) / 2 - x, (rect[1] + rect[3]) / 2 - y
-        # The road, and the bend with its main points, clothoid labels and the violation.
         shots.append(capture("as", focus=[state["as"]]))
         cx, cy = BEND[0] + ox, BEND[1] + oy
         shots.append(capture("bocht", [cx - 110, cy - 85, cx + 110, cy + 85]))
         marks = [h for l in layer_like("-AL-AANKLEDING-G") for h in ocs.handles(l)]
         if marks:
             shots.append(capture("toetsing", focus=marks[:3]))
-        # The turnout on the track.
         if state.get("wissel", {}).get("wisselbegin"):
             wx, wy = state["wissel"]["wisselbegin"]
             wx, wy = wx + ox, wy + oy
             shots.append(capture("wissel", [wx - 25, wy - 30, wx + 85, wy + 30]))
-        # The diagrams: one view each.
         for name, rid in [("lengteprofiel", "lp1"), ("zichtafstand", "zicht1"), ("verkanting", "sp1")]:
             f = api_dir / f"{rid}.json"
             if f.exists():

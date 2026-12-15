@@ -1,12 +1,3 @@
-//! Vehicle library: design vehicles from published standards (AASHTO, FGSV,
-//! Austroads, EU maximum dimensions, ...) and common vehicles for drawings,
-//! drawn as DWG blocks in plan and side view.
-//!
-//! The data is `assets/library/vehicles.json`: per vehicle its units (a
-//! tractor and a semitrailer, a bus and its rear section, ...) with length,
-//! width, axle positions and the coupling points. [`draw`] turns that into
-//! line work; [`place`] makes the blocks and inserts them.
-
 pub mod draw;
 pub mod parking;
 pub mod place;
@@ -21,10 +12,7 @@ use crate::lang::{self, Lang};
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Axle {
-    /// From the front of the unit (m).
     pub x: f64,
-    /// Track: distance between the wheel centres, or between the centres of
-    /// the twin pairs (m).
     pub track: f64,
     #[serde(default)]
     pub dual: bool,
@@ -41,12 +29,8 @@ pub struct Unit {
     pub front_overhang: Option<f64>,
     #[serde(default)]
     pub axles: Vec<Axle>,
-    /// Coupling on this unit for the next one (fifth wheel, hitch), from
-    /// the front of this unit.
     #[serde(default)]
     pub hitch_x: Option<f64>,
-    /// Where this unit hangs on the previous one (kingpin, drawbar eye), from
-    /// the front of this unit; negative when the drawbar sticks out in front.
     #[serde(default)]
     pub kingpin_x: Option<f64>,
 }
@@ -82,8 +66,6 @@ impl Vehicle {
         }
     }
 
-    /// Overall length with the units coupled, front of the first unit to
-    /// the rear of the last (m).
     pub fn length(&self) -> f64 {
         let fronts = draw::unit_fronts(self);
         let rear = self.units.iter().zip(&fronts).map(|(u, d)| d + u.length).fold(0.0, f64::max);
@@ -95,7 +77,6 @@ impl Vehicle {
         self.units.iter().map(|u| u.width).fold(0.0, f64::max)
     }
 
-    /// A short line with the main dimensions, for lists and object data.
     pub fn dimensions(&self) -> String {
         let mut s = format!("{:.2} × {:.2} m", self.length(), self.width());
         if let Some(h) = self.height {
@@ -107,14 +88,12 @@ impl Vehicle {
         s
     }
 
-    /// Block name in the drawing: `OI_<ID>_TOP` or `OI_<ID>_SIDE`.
     pub fn block_name(&self, view: draw::View) -> String {
         let id: String = self.id.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
         format!("OI_{id}_{}", view.suffix())
     }
 }
 
-/// Categories in display order, with their names.
 pub const CATEGORIES: &[(&str, &str, &str)] = &[
     ("car", "Personenauto's", "Cars"),
     ("van", "Bestelauto's", "Vans"),
@@ -142,7 +121,6 @@ pub fn category_name(code: &str) -> String {
         .unwrap_or_else(|| code.to_string())
 }
 
-/// All vehicles, in category order.
 pub fn vehicles() -> &'static [Vehicle] {
     static V: OnceLock<Vec<Vehicle>> = OnceLock::new();
     V.get_or_init(|| {

@@ -1,11 +1,3 @@
-"""Exercise catalogue defaults in Open CAD Studio, without internet.
-
-Replay a small WMS on loopback in an isolated profile. Its first layer is
-land use, while the NRW catalogue entry promises parcels then buildings.
-The advertised order is deliberately different from the drawing order.
-The WFS offers roads first and has retired a former building type.
-Set OCS_BIN and OCS_BUNDLED_PLUGINS_DIR as in infra_objects.py.
-"""
 import json
 import os
 import struct
@@ -42,7 +34,6 @@ WFS = b"""<WFS_Capabilities version="2.0.0"><FeatureTypeList>
 
 
 def tile(width, height):
-    """Tiny grayscale PNG. Reprojection changes the requested dimensions."""
     assert 0 < width <= 16 and 0 < height <= 16
 
     def chunk(tag, data):
@@ -93,8 +84,6 @@ def check(root, server):
     saved = dict(vector, id="saved", default_layer="TEST:BUILDING")
     exact = dict(vector, id="chosen", default_layer="test:Building", exact_layer=True)
     city = dict(local, id="city", url=local["url"].replace("/maps", "/city"))
-    # Older versions gave two choices from the same service the same ID.
-    # A third preset already owns the first available-looking suffix.
     second = dict(local, default_layer="land")
     reserved = dict(local, id="fixture-nrw-2", default_layer="other")
     profile = json.dumps([local, second, reserved, bare, stale, vector, saved, exact, city])
@@ -113,7 +102,6 @@ def check(root, server):
             run(cmd, f"combined{idx}")
             request, = server.maps
             assert request["LAYERS"] == ["adv_alkis_flurstuecke,adv_alkis_gebaeude"], request
-            # Only the parcels support the project CRS. Both support 3857.
             assert request["CRS"] == ["EPSG:3857"], request
             run(cmd + " LAAG=land", f"single{idx}")
             assert server.maps[-1]["LAYERS"] == ["land"], server.maps
@@ -136,8 +124,6 @@ def check(root, server):
         before = send("query")["entities"]
         run("GIS_SERVICE_LOAD DIENST=buildings", "retired", success=False)
         run("GIS_Q_SERVER buildings LAAG=test:removed", "missing", success=False)
-        # A saved choice vanished, but a different type remains whose
-        # name differs only in case. A scripted load must not substitute it.
         run("GIS_Q_SERVER chosen", "quick_case", success=False)
         run("GIS_SERVICE_LOAD DIENST=chosen", "service_case", success=False)
         assert not server.types and send("query")["entities"] == before
@@ -148,7 +134,6 @@ def check(root, server):
         assert not send("save", path=str(path)).get("dropped_on_save")
     with drawing(root, path) as (send, run):
         run("GIS_Q_SERVER city RES=1", "city")
-        # The same transformation does not guarantee a common WMS identifier.
         server.maps.clear()
         run("GIS_Q_SERVER bare LAAG=lonlat,latlon RES=1", "no_common", success=False)
         assert not server.maps
@@ -156,7 +141,6 @@ def check(root, server):
                              ("lonlat", "CRS:84"), ("latlon", "EPSG:4326")):
             run(f"GIS_Q_SERVER bare LAAG={choice} RES=1", code.replace(":", "_"))
             assert server.maps[-1]["CRS"] == [code], server.maps[-1]
-        # WMS 1.3.0 requests the same site in opposite axis orders.
         for request, (x, y) in zip(server.maps[-2:], [(6.95697, 50.94130), (50.94130, 6.95697)]):
             x0, y0, x1, y1 = map(float, request["BBOX"][0].split(","))
             assert x0 < x < x1 and y0 < y < y1, request
@@ -165,18 +149,13 @@ def check(root, server):
         layers = [e["layer"] for e in send("query")["entities"]]
         assert layers.count("GIS-BUILDING") == 2, layers
         assert len(layers) == 16 and len(set(layers)) == 10, layers
-        # Standalone map, two imports of the same combination and a
-        # separate service with the same advertised names and titles.
         same_title = [l for l in layers if "PARCELS" in l and "BUILDINGS" in l]
         assert same_title.count("GIS-WMS-PARCELS_+_BUILDINGS") == 1, layers
         assert len(same_title) == 4 and len(set(same_title)) == 3, layers
-        # A saved DWG must recognise its own combination the next time.
         original = next(l for l in same_title if same_title.count(l) == 2)
         run("GIS_Q_SERVER fixture-nrw RES=1", "reload")
         repeated = [e["layer"] for e in send("query")["entities"]]
         assert repeated.count(original) == 3 and set(repeated) == set(layers), repeated
-        # A drafter renames the map and reuses the old name for linework.
-        # Reloading should follow the original layer through a DWG save.
         send("run", cmd=f"RENAME LAYER {original} NRW-BASEMAP")
         send("run", cmd=f"-LAYER M {original} ")
         send("run", cmd="LINE 1,1 2,2 ")
@@ -192,7 +171,6 @@ def check(root, server):
         verify_layers(3)
         run("GIS_Q_SERVER fixture-nrw RES=1", "renamed")
         verify_layers(4)
-        # After deletion, even the suggested name is already in use.
         send("run", cmd="-LAYER UNLOCK NRW-BASEMAP ")
         send("run", cmd="LAYDEL NRW-BASEMAP")
         verify_layers(0)
@@ -202,7 +180,6 @@ def check(root, server):
         replacement, = {e["layer"] for e in send("query")["entities"]} - before
         run("GIS_Q_SERVER fixture-nrw RES=1", "after_deletion")
         assert sum(e["layer"] == replacement for e in send("query")["entities"]) == 2
-        # An EPSG authority is case-insensitive. A URI path is not.
         run("GIS_SITE 6.95697 50.94130 1 1 EPSG:3857", "mercatorSite")
         run("GIS_Q_SERVER bare LAAG=north,south RES=1", "uri")
         assert server.maps[-1]["CRS"] == ["EPSG:25832"], server.maps[-1]

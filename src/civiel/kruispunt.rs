@@ -1,25 +1,3 @@
-//! Junctions and roundabouts between corridors.
-//!
-//! A junction (`CIV_JUNCTION`) joins a main road and a side road, each an
-//! axis with a design profile and an assembly. It finds where the axes
-//! cross, makes a T or X junction, rounds each corner with a radius between
-//! the carriageway edges (kerb returns), and builds the junction surface:
-//! the main road keeps its cross section, the side road's profile is tied
-//! in to the main road's edge (its grade and cross slope warp between the
-//! main road and the mouth of the arm), and the corners follow their kerb
-//! returns. The surface is a TIN patch on OG-TRIANGULATIE (status N) whose
-//! edges at the arm mouths are the corridors' own sections, so corridors
-//! built from the mouth stations on (`CIV_CORRIDOR VAN=` / `TOT=`) fit.
-//!
-//! A roundabout (`CIV_ROUNDABOUT`) is a single-lane roundabout with the
-//! dimensions of CROW publication 126 ("Eenheid in rotondes"): outer and
-//! inner radius, an overrunnable strip around the central island, and three
-//! or more arms on given axes, each with an entry and an exit lane, entry
-//! and exit radii and a splitter island. Its carriageway falls outward; the
-//! arms tie in to their road at the mouth.
-//!
-//! Both draw 2D plan lines on NLCS layers and the 3D surface.
-
 use std::f64::consts::{PI, TAU};
 
 use ocs_plugin_api::host::codec::entities::Polyline3D;
@@ -47,27 +25,21 @@ fn ang(a: XY) -> f64 {
     a[1].atan2(a[0])
 }
 
-/// An angle difference in (−π, π].
 fn wrap(a: f64) -> f64 {
     let a = (a + PI).rem_euclid(TAU) - PI;
     if a <= -PI { a + TAU } else { a }
 }
 
-/// The point at distance `s` along the axis and offset `o` (right > 0),
-/// both in drawing units.
 pub fn offset_point(al: &Alignment, s: f64, o: f64) -> XY {
     let (p, d) = al.at(s);
     [p[0] + d.sin() * o, p[1] - d.cos() * o]
 }
 
-/// The axis at offset `o` between distances `s0` and `s1`, every `step`
-/// (in the order given): (distance, point).
 fn trace(al: &Alignment, o: f64, s0: f64, s1: f64, step: f64) -> Vec<(f64, XY)> {
     let n = ((s1 - s0).abs() / step).ceil().max(1.0) as usize;
     (0..=n).map(|i| s0 + (s1 - s0) * i as f64 / n as f64).map(|s| (s, offset_point(al, s, o))).collect()
 }
 
-/// The axis as points every `step`, extended straight by `ext` at both ends.
 fn axis_points(al: &Alignment, step: f64, ext: f64) -> Vec<(f64, XY)> {
     let l = al.length();
     let mut v = Vec::new();
@@ -83,7 +55,6 @@ fn axis_points(al: &Alignment, step: f64, ext: f64) -> Vec<(f64, XY)> {
     v
 }
 
-/// Where segments a and b cross: the fractions along each.
 fn seg_cross(a0: XY, a1: XY, b0: XY, b1: XY) -> Option<(f64, f64)> {
     let (r, s) = (sub(a1, a0), sub(b1, b0));
     let den = r[0] * s[1] - r[1] * s[0];
@@ -96,7 +67,6 @@ fn seg_cross(a0: XY, a1: XY, b0: XY, b1: XY) -> Option<(f64, f64)> {
     ((-1e-9..=1.0 + 1e-9).contains(&t) && (-1e-9..=1.0 + 1e-9).contains(&u)).then_some((t, u))
 }
 
-/// Where two traced lines cross: the distances along each and the point.
 fn crossings(a: &[(f64, XY)], b: &[(f64, XY)]) -> Vec<(f64, f64, XY)> {
     let bb = |v: &[(f64, XY)]| v.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.1[0]), b[1].min(p.1[1]), b[2].max(p.1[0]), b[3].max(p.1[1])]);
     let mut out = Vec::new();
@@ -116,7 +86,6 @@ fn crossings(a: &[(f64, XY)], b: &[(f64, XY)]) -> Vec<(f64, f64, XY)> {
     out
 }
 
-/// Whether `p` lies inside the rings (even-odd: holes are rings too).
 pub fn inside(rings: &[Vec<XY>], p: XY) -> bool {
     let mut c = false;
     for r in rings {
@@ -131,15 +100,11 @@ pub fn inside(rings: &[Vec<XY>], p: XY) -> bool {
     c
 }
 
-/// Points on an arc around `c` from angle `a0` over the signed `sweep`,
-/// at most `step` apart, both ends included.
 fn arc_points(c: XY, r: f64, a0: f64, sweep: f64, step: f64) -> Vec<XY> {
     let n = ((r * sweep.abs()) / step).ceil().max(1.0) as usize;
     (0..=n).map(|i| a0 + sweep * i as f64 / n as f64).map(|a| [c[0] + r * a.cos(), c[1] + r * a.sin()]).collect()
 }
 
-/// A TIN patch: Delaunay over the points, the triangles whose centre lies
-/// inside the rings. Points in drawing units, heights in drawing units.
 pub fn patch(points: &[P3], rings: &[Vec<XY>]) -> Result<Vec<[P3; 3]>, String> {
     let tin = Tin::build(points, 0.0)?;
     Ok(tin
@@ -153,8 +118,6 @@ pub fn patch(points: &[P3], rings: &[Vec<XY>]) -> Result<Vec<[P3; 3]>, String> {
         .collect())
 }
 
-/// The carriageway's cross profile of an assembly: (offset m, height m
-/// relative to the axis), from the left edge to the right one.
 pub fn carriageway_profile(asm: &Assembly) -> Vec<(f64, f64)> {
     let (l, r) = (asm.edge(0).0, asm.edge(1).0);
     let mut none = |_: f64| None;
@@ -164,7 +127,6 @@ pub fn carriageway_profile(asm: &Assembly) -> Vec<(f64, f64)> {
     v
 }
 
-/// Height in a profile at an offset, flat beyond its ends.
 fn profile_z(p: &[(f64, f64)], o: f64) -> f64 {
     if p.is_empty() {
         return 0.0;
@@ -181,16 +143,13 @@ fn profile_z(p: &[(f64, f64)], o: f64) -> f64 {
     p[p.len() - 1].1
 }
 
-/// One road at a junction or roundabout.
 pub struct Road {
     pub al: Alignment,
     pub asm: Assembly,
-    /// The design profile; None: level with the junction.
     pub pvis: Option<Vec<Pvi>>,
 }
 
 impl Road {
-    /// Carriageway edge on the alignment's left (sign < 0) or right side (drawing units).
     fn edge(&self, sign: f64, f: f64) -> f64 {
         self.asm.edge(if sign < 0.0 { 0 } else { 1 }).0 * f
     }
@@ -207,49 +166,33 @@ impl Road {
     }
 }
 
-// ── Junction ────────────────────────────────────────────────────────────────
-
-/// An arm: a road leaving the junction in one direction.
 #[derive(Clone, Debug)]
 pub struct Arm {
-    /// 0 main road, 1 side road.
     pub road: usize,
-    /// +1 towards increasing stations, −1 back.
     pub dir: f64,
     pub angle: f64,
-    /// Length available from the junction (drawing units).
     pub avail: f64,
-    /// Distance from the junction to the arm's mouth (drawing units).
     pub mouth: f64,
 }
 
-/// A rounded corner between an arm's left edge and the next arm's right edge.
 #[derive(Clone, Debug)]
 pub struct Fillet {
     pub r: f64,
     pub c: XY,
-    /// Tangent points on the first and the second arm's edge.
     pub t: [XY; 2],
-    /// Their distances from the junction along each arm.
     pub d: [f64; 2],
 }
 
 #[derive(Clone, Debug)]
 pub struct JunctionPlan {
     pub x: XY,
-    /// Distances of the junction along the main and the side axis.
     pub s: [f64; 2],
-    /// Counter-clockwise, the main road's forward arm first.
     pub arms: Vec<Arm>,
-    /// Corner i lies between arm i and arm i+1; None where one road runs on.
     pub corners: Vec<Option<Fillet>>,
-    /// The paved area, counter-clockwise.
     pub boundary: Vec<XY>,
     pub kind: &'static str,
 }
 
-/// The junction's layout. `radii`: corner radii in drawing units, in the
-/// order of the rounded corners (the last repeats).
 pub fn plan_junction(roads: &[Road; 2], radii: &[f64], f: f64) -> Result<JunctionPlan, String> {
     let step = 0.5 * f;
     let main = axis_points(&roads[0].al, step, 0.0);
@@ -258,7 +201,6 @@ pub fn plan_junction(roads: &[Road; 2], radii: &[f64], f: f64) -> Result<Junctio
     let (sm, ss, x) = *xs
         .iter()
         .min_by(|a, b| {
-            // Nearest the side road's end that is closest to the main road.
             let l = roads[1].al.length();
             let key = |c: &(f64, f64, XY)| c.1.min((l - c.1).abs()).abs();
             key(a).total_cmp(&key(b))
@@ -286,7 +228,6 @@ pub fn plan_junction(roads: &[Road; 2], radii: &[f64], f: f64) -> Result<Junctio
         return Err(tr("de zijweg sluit niet aan: hij is te kort naast de hoofdweg", "the side road does not connect: it is too short beside the main road").into());
     }
     arms.sort_by(|a, b| a.angle.total_cmp(&b.angle));
-    // The main road's forward arm first.
     let first = arms.iter().position(|a| a.road == 0 && a.dir > 0.0).unwrap_or(0);
     arms.rotate_left(first);
     let n = arms.len();
@@ -302,7 +243,6 @@ pub fn plan_junction(roads: &[Road; 2], radii: &[f64], f: f64) -> Result<Junctio
         let r = radii.get(k).or(radii.last()).copied().unwrap_or(8.0 * f).max(0.5 * f);
         k += 1;
         let (ra, rb) = (&roads[a.road], &roads[b.road]);
-        // Arm a's left side, arm b's right side (looking outward).
         let (sa, sb) = (-a.dir, b.dir);
         let (ea, eb) = (ra.edge(sa, f), rb.edge(sb, f));
         let (xa, xb) = (s[a.road].clamp(0.0, ra.al.length()), s[b.road].clamp(0.0, rb.al.length()));
@@ -315,7 +255,6 @@ pub fn plan_junction(roads: &[Road; 2], radii: &[f64], f: f64) -> Result<Junctio
         let t = [offset_point(&ra.al, c.0, sa * ea), offset_point(&rb.al, c.1, sb * eb)];
         corners.push(Some(Fillet { r, c: c.2, t, d: [(c.0 - xa).abs(), (c.1 - xb).abs()] }));
     }
-    // Mouths: past the farthest tangent point of the arm.
     let margin = 2.0 * f;
     for i in 0..n {
         let mut d: f64 = edge_max(&roads[1 - arms[i].road]) + margin;
@@ -330,8 +269,6 @@ pub fn plan_junction(roads: &[Road; 2], radii: &[f64], f: f64) -> Result<Junctio
         }
         arms[i].mouth = d;
     }
-    // The paved area: out along each arm's right edge, across its mouth,
-    // back along its left edge, round the corner to the next arm.
     let mut boundary = Vec::new();
     for i in 0..n {
         let a = &arms[i];
@@ -352,15 +289,11 @@ pub fn plan_junction(roads: &[Road; 2], radii: &[f64], f: f64) -> Result<Junctio
     Ok(JunctionPlan { x, s, arms, corners, boundary, kind })
 }
 
-/// Heights in a junction: the main road's surface on its carriageway, the
-/// side road warped from the main road's edge to its own section at the
-/// mouth.
 struct JunctionSurface<'a> {
     roads: &'a [Road; 2],
     plan: &'a JunctionPlan,
     profiles: [Vec<(f64, f64)>; 2],
     f: f64,
-    /// Level for roads without a design profile (m).
     level: f64,
 }
 
@@ -370,7 +303,6 @@ impl JunctionSurface<'_> {
         self.roads[0].design(s, self.f, self.level) + profile_z(&self.profiles[0], o / self.f)
     }
 
-    /// On the main road's carriageway between its mouths.
     fn on_main(&self, p: XY) -> bool {
         let f = self.f;
         let (s, o) = self.roads[0].al.station_offset(p);
@@ -380,14 +312,11 @@ impl JunctionSurface<'_> {
         o.abs() <= e + 1e-6 * f && s >= lo - 1e-6 && s <= hi + 1e-6
     }
 
-    /// The side arm a point belongs to: the nearest in angle.
     fn side_arm(&self, p: XY) -> Option<&Arm> {
         let a = ang(sub(p, self.plan.x));
         self.plan.arms.iter().filter(|r| r.road == 1).min_by(|x, y| wrap(x.angle - a).abs().total_cmp(&wrap(y.angle - a).abs()))
     }
 
-    /// Where the side road at offset `o` (drawing units) meets the main
-    /// road's edge on the arm's side: the distance along the arm.
     fn tie_distance(&self, arm: &Arm, o: f64) -> f64 {
         let (main, side) = (&self.roads[0], &self.roads[1]);
         let f = self.f;
@@ -426,7 +355,6 @@ impl JunctionSurface<'_> {
     }
 }
 
-/// The natural colour of a VH surface, or None (by layer).
 fn natural(on: bool, vh: &str) -> Option<Color> {
     on.then(|| {
         let (r, g, b) = corridor::surface_colour(nlcs_id("VH", vh));
@@ -434,7 +362,6 @@ fn natural(on: bool, vh: &str) -> Option<Color> {
     })
 }
 
-/// A lightweight polyline with bulges (arcs) on a layer.
 fn lw(pts: &[(XY, f64)], closed: bool, spec: &LayerSpec, k: f64, data: Option<&ExtendedDataRecord>) -> EntityType {
     let mut l = LwPolyline::new();
     for (p, b) in pts {
@@ -461,8 +388,6 @@ fn poly3(pts: &[P3], spec: &LayerSpec, k: f64) -> EntityType {
     e
 }
 
-/// Give-way triangles ("haaientanden") along a line from `a` to `b`,
-/// pointing towards `toward` (a unit vector), sizes in drawing units.
 fn shark_teeth(a: XY, b: XY, toward: XY, base: f64, height: f64, gap: f64) -> Vec<Vec<XY>> {
     let l = dist(a, b);
     let u = [(b[0] - a[0]) / l.max(1e-9), (b[1] - a[1]) / l.max(1e-9)];
@@ -479,7 +404,6 @@ fn shark_teeth(a: XY, b: XY, toward: XY, base: f64, height: f64, gap: f64) -> Ve
         .collect()
 }
 
-/// The axes a junction or roundabout uses, read from the drawing.
 fn road_of(doc: &CadDocument, h: Handle, asm: Option<&str>) -> Result<Road, String> {
     let (al, _, _) = as_profiel::axis(doc, Some(h))?;
     let name = asm.map(str::to_string).or_else(|| corridor::assembly_of(doc, &al.name)).unwrap_or_else(|| "weg".into());
@@ -497,23 +421,15 @@ pub struct JunctionRequest {
     pub side: Handle,
     pub main_asm: Option<String>,
     pub side_asm: Option<String>,
-    /// Corner radii (m); empty: the default.
     pub radii: Vec<f64>,
-    /// Level for roads without a design profile (m).
     pub level: Option<f64>,
     pub name: Option<String>,
-    /// From a selection: the side road is the axis that ends nearest the
-    /// crossing (the main road runs through).
     pub auto_order: bool,
-    /// The surface in natural colours (asphalt), else by layer.
     pub natural: bool,
 }
 
-/// The default corner radius (m): an estimate for a junction of two
-/// distributor roads in a built-up area; see docs/civiel-corridor.md.
 pub const CORNER_RADIUS: f64 = 8.0;
 
-/// `CIV_JUNCTION`.
 pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let mut opt = opt.clone();
     opt.nlcs.status = Status::N;
@@ -544,8 +460,6 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     let plan = plan_junction(&roads, &radii, f)?;
     let level0 = req.level.unwrap_or_else(|| roads[0].design(plan.s[0], f, 0.0));
     let surf = JunctionSurface { roads: &roads, plan: &plan, profiles: [carriageway_profile(&roads[0].asm), carriageway_profile(&roads[1].asm)], f, level: level0 };
-    // Points: the boundary (corners interpolated along their arcs), and a
-    // grid over the main road and each side arm.
     progress(tr("Kruispunt: oppervlak…", "Junction: surface…").into());
     let n = plan.arms.len();
     let mut pts: Vec<P3> = Vec::new();
@@ -597,7 +511,6 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     if tris.is_empty() {
         return Err(tr("het kruispuntvlak is leeg", "the junction surface is empty").into());
     }
-    // Drawing.
     let name = req.name.unwrap_or_else(|| format!("{} {} / {}", tr("Kruispunt", "Junction"), axis_label(&roads[0].al), axis_label(&roads[1].al)));
     let data = record(&[("kruispunt", name.clone()), ("hoofdweg", roads[0].al.name.clone()), ("zijweg", roads[1].al.name.clone()), ("type", plan.kind.into())]);
     let mut out = Out::default();
@@ -610,7 +523,6 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     let meshes = mesh.finish(&faces.name, natural(req.natural, "GESLOTENVERHARDING_ASFALT"), Some(&data));
     let mesh_count = meshes.len();
     out.put(&faces, meshes);
-    // Kerb returns and the arms' edges, in plan.
     let edge_layer = |road: &Road, sign: f64| -> Result<LayerSpec, String> {
         match road.kerb(sign) {
             Some(kb) => nlcs_layer(&ctx, kb.surface, Element::G),
@@ -637,7 +549,6 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
             let p1 = [c.c[0] + r2 * a1.cos(), c.c[1] + r2 * a1.sin()];
             out.put(&spec, [lw(&[(p0, (sweep / 4.0).tan()), (p1, 0.0)], false, &spec, k, Some(&data))]);
         }
-        // In 3D: the kerb return's foot and top.
         if let Some((line, up)) = returns.get(rc) {
             out.put(&spec, [poly3(line, &spec, k)]);
             if *up > 0.0 {
@@ -649,7 +560,6 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
         let cp = ctx.from_drawing(c.c);
         corner_data.push(serde_json::json!({"hoek": rc, "straal_m": c.r / f, "middelpunt": [cp[0], cp[1]], "armen": [i + 1, (i + 1) % n + 1]}));
     }
-    // The arms' edges from the corner to the mouth; the straight edge of a T.
     for (i, a) in plan.arms.iter().enumerate() {
         let road = &roads[a.road];
         let sx = plan.s[a.road].clamp(0.0, road.al.length());
@@ -663,14 +573,12 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
             }
         }
     }
-    // Give way on the side road: shark teeth across its approach lane.
     let teeth_l = ctx.layer("VW", "MARKERING_DWARS_DRIEHOEK", Element::G)?;
     let mut teeth = 0;
     for a in plan.arms.iter().filter(|a| a.road == 1) {
         let side = &roads[1];
         let de = surf.tie_distance(a, 0.0) + 0.3 * f;
         let s = plan.s[1] + a.dir * de;
-        // The approach lane: the arm's left side looking outward.
         let el = side.edge(-a.dir, f);
         let (p0, p1) = (offset_point(&side.al, s, -a.dir * 0.1 * f), offset_point(&side.al, s, -a.dir * (el - 0.3 * f).max(0.5 * f)));
         let (_, dir) = side.al.at(s);
@@ -724,16 +632,10 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     ))
 }
 
-// ── Roundabout ──────────────────────────────────────────────────────────────
-
-/// Dimensions of a single-lane roundabout (m, the slope a fraction).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoundDims {
-    /// Outer radius of the carriageway.
     pub r_out: f64,
-    /// Inner radius: the central island with its overrunnable strip.
     pub r_in: f64,
-    /// Width of the overrunnable strip.
     pub apron: f64,
     pub entry_w: f64,
     pub exit_w: f64,
@@ -741,21 +643,13 @@ pub struct RoundDims {
     pub r_exit: f64,
     pub split_w: f64,
     pub split_l: f64,
-    /// From the splitter's end to the arm's mouth, where the lanes narrow
-    /// to the road.
     pub taper: f64,
-    /// Outward cross slope of the carriageway.
     pub slope: f64,
-    /// Upstand of the overrunnable strip and of the island's kerb.
     pub apron_up: f64,
     pub island_up: f64,
 }
 
 impl RoundDims {
-    /// CROW publication 126 ("Eenheid in rotondes"), with splitter islands:
-    /// within (true) or outside built-up areas. The overrunnable strip is
-    /// CROW's 3,00 m for a 22 m design vehicle; cross slope, upstands and
-    /// the taper are estimates (docs/civiel-corridor.md).
     pub fn crow(built_up: bool) -> RoundDims {
         let (r_out, r_in, split_w) = if built_up { (16.0, 10.5, 2.5) } else { (18.0, 12.75, 3.0) };
         RoundDims {
@@ -776,13 +670,10 @@ impl RoundDims {
     }
 }
 
-/// A rounding between the circle and a straight edge.
 #[derive(Clone, Debug)]
 pub struct Rounding {
     pub c: XY,
     pub r: f64,
-    /// Tangent point on the lane edge, its distance along the arm, and the
-    /// tangent point on the circle.
     pub t_edge: XY,
     pub d_edge: f64,
     pub t_circle: XY,
@@ -792,12 +683,9 @@ pub struct Rounding {
 pub struct RArm {
     pub road: usize,
     pub dir: f64,
-    /// Distance of the centre along the road's axis (drawing units).
     pub s_c: f64,
     pub angle: f64,
-    /// Distance from the centre to the mouth.
     pub d_m: f64,
-    /// The road's edges at the mouth, right and left looking outward.
     pub e_r: f64,
     pub e_l: f64,
     pub exit: Rounding,
@@ -809,20 +697,15 @@ pub struct RoundPlan {
     pub c: XY,
     pub dims: RoundDims,
     pub arms: Vec<RArm>,
-    /// The paved area's outline (counter-clockwise), and the holes: the
-    /// central island with its strip, the splitter islands.
     pub outline: Vec<XY>,
     pub splitters: Vec<Vec<XY>>,
 }
 
 impl RArm {
-    /// A point at distance `d` along the arm and offset `o` (right > 0
-    /// looking outward), drawing units.
     pub fn point(&self, roads: &[Road], d: f64, o: f64) -> XY {
         offset_point(&roads[self.road].al, self.s_c + self.dir * d, self.dir * o)
     }
 
-    /// The outer edges (right > 0, left < 0) at distance `d`.
     fn edges(&self, dims: &RoundDims, f: f64, d: f64) -> (f64, f64) {
         let (o_r, o_l) = ((dims.split_w / 2.0 + dims.exit_w) * f, -(dims.split_w / 2.0 + dims.entry_w) * f);
         let d1 = (dims.r_out + dims.split_l) * f;
@@ -834,9 +717,6 @@ impl RArm {
     }
 }
 
-/// The rounding between the circle and an edge at offset `o` (drawing units,
-/// signed looking outward) with radius `r`: its centre lies at `o ± r`, at
-/// `r_out + r` from the roundabout's centre.
 fn rounding(arm: &RArm, roads: &[Road], c: XY, r_out: f64, o: f64, r: f64, d_max: f64) -> Option<Rounding> {
     let oc = o + o.signum() * r;
     let g = |d: f64| dist(arm.point(roads, d, oc), c) - (r_out + r);
@@ -854,7 +734,6 @@ fn rounding(arm: &RArm, roads: &[Road], c: XY, r_out: f64, o: f64, r: f64, d_max
     Some(Rounding { c: p, r, t_edge: arm.point(roads, d, o), d_edge: d, t_circle: [c[0] + (p[0] - c[0]) * k, c[1] + (p[1] - c[1]) * k] })
 }
 
-/// The roundabout's layout.
 pub fn plan_roundabout(c: XY, roads: &[Road], dims: &RoundDims, f: f64) -> Result<RoundPlan, String> {
     let need = (dims.r_out + dims.split_l + 2.0) * f;
     let mut arms = Vec::new();
@@ -891,7 +770,6 @@ pub fn plan_roundabout(c: XY, roads: &[Road], dims: &RoundDims, f: f64) -> Resul
         arm.exit = rounding(&a, roads, c, dims.r_out * f, o_r, dims.r_exit * f, d1).ok_or_else(|| fail(tr("uitgangs", "exit ")))?;
         arm.entry = rounding(&a, roads, c, dims.r_out * f, o_l, dims.r_entry * f, d1).ok_or_else(|| fail(tr("ingangs", "entry ")))?;
     }
-    // Neighbouring arms must leave a piece of circle between them.
     let n = arms.len();
     for i in 0..n {
         let (a, b) = (&arms[i], &arms[(i + 1) % n]);
@@ -929,8 +807,6 @@ pub fn plan_roundabout(c: XY, roads: &[Road], dims: &RoundDims, f: f64) -> Resul
         outline.extend(pts[1..pts.len() - 1].iter().copied());
     }
     outline.dedup_by(|a, b| dist(*a, *b) < 1e-6);
-    // Splitter islands: a round nose at the circle, straight sides, a point
-    // at the far end.
     let w = dims.split_w * f / 2.0;
     let nose = dims.r_out * f + 1.0 * f + w;
     let mut splitters = Vec::new();
@@ -950,7 +826,6 @@ pub fn plan_roundabout(c: XY, roads: &[Road], dims: &RoundDims, f: f64) -> Resul
             s.push(a.point(roads, d, -w));
             d -= step;
         }
-        // The nose: a half circle round (nose, 0).
         for j in 0..=12 {
             let t = -PI / 2.0 - PI * j as f64 / 12.0;
             s.push(a.point(roads, nose + w * t.cos(), w * t.sin()));
@@ -960,14 +835,11 @@ pub fn plan_roundabout(c: XY, roads: &[Road], dims: &RoundDims, f: f64) -> Resul
     Ok(RoundPlan { c, dims: dims.clone(), arms, outline, splitters })
 }
 
-/// Heights on a roundabout: a cone falling outward over the carriageway,
-/// the arms warped from its edge to their road at the mouth.
 struct RoundSurface<'a> {
     roads: &'a [Road],
     plan: &'a RoundPlan,
     profiles: Vec<Vec<(f64, f64)>>,
     f: f64,
-    /// Height of the carriageway's inner edge (m).
     z0: f64,
 }
 
@@ -1001,18 +873,14 @@ impl RoundSurface<'_> {
 
 pub struct RoundaboutRequest {
     pub axes: Vec<Handle>,
-    /// The centre (drawing); None: where the first two axes cross.
     pub centre: Option<XY>,
     pub dims: RoundDims,
     pub asm: Option<String>,
-    /// Height of the carriageway's inner edge (m); None: from the arms.
     pub level: Option<f64>,
     pub name: Option<String>,
-    /// The surfaces in natural colours, else by layer.
     pub natural: bool,
 }
 
-/// `CIV_ROUNDABOUT`.
 pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let mut opt = opt.clone();
     opt.nlcs.status = Status::N;
@@ -1048,7 +916,6 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     };
     let surf = RoundSurface { roads: &roads, plan: &plan, profiles: roads.iter().map(|r| carriageway_profile(&r.asm)).collect(), f, z0 };
     progress(tr("Rotonde: oppervlak…", "Roundabout: surface…").into());
-    // Points: the outlines, a polar grid on the carriageway, a grid on each arm.
     let mut pts: Vec<P3> = Vec::new();
     let add = |p: XY, pts: &mut Vec<P3>| pts.push([p[0], p[1], surf.z(p) * f]);
     for p in plan.outline.iter().chain(plan.splitters.iter().flatten()) {
@@ -1079,7 +946,6 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     let mut rings_poly = vec![plan.outline.clone(), inner[..inner.len() - 1].to_vec()];
     rings_poly.extend(plan.splitters.iter().cloned());
     let tris = patch(&pts, &rings_poly)?;
-    // The overrunnable strip and the island, as rings.
     let name = req.name.unwrap_or_else(|| format!("{} {}", tr("Rotonde", "Roundabout"), roads.iter().map(|r| axis_label(&r.al)).collect::<Vec<_>>().join(" / ")));
     let data = record(&[("rotonde", name.clone()), ("diameter_m", format!("{:.2}", dims.r_out * 2.0)), ("assen", roads.iter().map(|r| r.al.name.clone()).collect::<Vec<_>>().join(";"))]);
     let faces = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
@@ -1120,7 +986,6 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
         island.tri(last[i], last[(i + 1) % last.len()], centre);
     }
     out.put(&grass, island.finish(&grass.name, None, Some(&data)));
-    // Plan: the outer kerb line between the mouths, the circles, splitters.
     let kerb_l = ctx.layer("VH", "KANTOPSLUITING_TROTTOIRBAND", Element::G)?;
     let apron_l = ctx.layer("VH", "KANTOPSLUITING_ROTONDEBLOK", Element::G)?;
     let teeth_l = ctx.layer("VW", "MARKERING_DWARS_DRIEHOEK", Element::G)?;
@@ -1157,7 +1022,6 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     for s in &plan.splitters {
         out.put(&kerb_l, [lw(&s.iter().map(|p| (*p, 0.0)).collect::<Vec<_>>(), true, &kerb_l, k, Some(&data))]);
     }
-    // Give way at every entry, along the circle across the entry lane.
     let mut teeth = 0;
     for a in &plan.arms {
         let w = dims.split_w / 2.0 * f;
@@ -1237,28 +1101,23 @@ mod tests {
 
     #[test]
     fn a_t_junction_with_kerb_returns() {
-        // Main road west–east, side road from the south up to the main axis.
         let roads = [road(&[[-100.0, 0.0], [100.0, 0.0]], 1.0), road(&[[0.0, -80.0], [0.0, 0.0]], 0.6)];
         let plan = plan_junction(&roads, &[8.0], 1.0).unwrap();
         assert_eq!(plan.kind, "T");
         assert_eq!(plan.arms.len(), 3);
         assert!(dist(plan.x, [0.0, 0.0]) < 1e-6);
-        // Two rounded corners, centres 3,3 + 8 from both axes.
         let fillets: Vec<&Fillet> = plan.corners.iter().flatten().collect();
         assert_eq!(fillets.len(), 2);
         for c in &fillets {
             assert!((c.c[0].abs() - 11.3).abs() < 0.02 && (c.c[1] + 11.3).abs() < 0.02, "{:?}", c.c);
-            // The tangent points lie on the edges, R from the centre.
             for t in c.t {
                 assert!((dist(t, c.c) - 8.0).abs() < 0.02);
             }
         }
-        // The paved area holds the junction and the side arm, not the corner block.
         let rings = [plan.boundary.clone()];
         assert!(inside(&rings, [0.0, 0.0]) && inside(&rings, [0.0, -10.0]) && inside(&rings, [12.0, 2.0]));
         assert!(!inside(&rings, [20.0, 2.0]), "past the mouth");
         assert!(!inside(&rings, [8.0, -8.0]) && !inside(&rings, [0.0, 5.0]));
-        // Arm mouths past the tangent points (3,3 + 8 = 11,3 from the junction).
         for a in &plan.arms {
             assert!(a.mouth >= 11.3 + 2.0 - 1e-6, "{a:?}");
         }
@@ -1269,24 +1128,19 @@ mod tests {
         let roads = [road(&[[-100.0, 0.0], [100.0, 0.0]], 1.0), road(&[[0.0, -80.0], [0.0, 0.0]], 0.6)];
         let plan = plan_junction(&roads, &[8.0], 1.0).unwrap();
         let surf = JunctionSurface { roads: &roads, plan: &plan, profiles: [carriageway_profile(&roads[0].asm), carriageway_profile(&roads[1].asm)], f: 1.0, level: 1.0 };
-        // On the main road: its own crowned section.
         assert!((surf.z([5.0, 0.0]) - 1.0).abs() < 1e-9);
         assert!((surf.z([5.0, -3.0]) - (1.0 - 0.075)).abs() < 1e-9);
-        // The side road at the main road's edge takes its height, at the
-        // mouth its own section; between them a straight grade.
         let arm = plan.arms.iter().find(|a| a.road == 1).unwrap();
         let edge_z = 1.0 - 0.025 * 3.3;
         assert!((surf.z([0.0, -3.31]) - edge_z).abs() < 0.01, "{}", surf.z([0.0, -3.31]));
         assert!((surf.z([0.0, -arm.mouth]) - 0.6).abs() < 1e-6);
         let mid = surf.z([0.0, -(3.3 + arm.mouth) / 2.0]);
         assert!((mid - (edge_z + 0.6) / 2.0).abs() < 0.01, "{mid}");
-        // A crossing side road makes an X with four rounded corners.
         let roads = [road(&[[-100.0, 0.0], [100.0, 0.0]], 1.0), road(&[[0.0, -80.0], [0.0, 80.0]], 1.0)];
         let plan = plan_junction(&roads, &[6.0, 10.0], 1.0).unwrap();
         assert_eq!(plan.kind, "X");
         let r: Vec<f64> = plan.corners.iter().flatten().map(|c| c.r).collect();
         assert_eq!(r, [6.0, 10.0, 10.0, 10.0]);
-        // A patch over a T: every triangle in the paved area.
         let pts: Vec<P3> = plan.boundary.iter().map(|p| [p[0], p[1], 0.0]).collect();
         let tris = patch(&pts, std::slice::from_ref(&plan.boundary)).unwrap();
         assert!(!tris.is_empty());
@@ -1299,32 +1153,25 @@ mod tests {
         let plan = plan_roundabout([0.0, 0.0], &roads, &dims, 1.0).unwrap();
         assert_eq!(plan.arms.len(), 4);
         for a in &plan.arms {
-            // The roundings touch the circle and their edge.
             assert!((dist(a.exit.t_circle, [0.0, 0.0]) - 16.0).abs() < 1e-6);
             assert!((dist(a.exit.c, [0.0, 0.0]) - 31.0).abs() < 1e-6);
             assert!((dist(a.exit.t_edge, a.exit.c) - 15.0).abs() < 1e-6);
             assert!((dist(a.entry.c, [0.0, 0.0]) - 28.0).abs() < 1e-6);
-            // Exit 5,75 m right of the axis, entry 5,25 m left; tangents before the splitter's end.
             assert!((a.exit.d_edge - (31.0f64.powi(2) - 20.75f64.powi(2)).sqrt()).abs() < 1e-6);
             assert!(a.entry.d_edge < 30.0 && a.exit.d_edge < 30.0);
         }
         let mut rings = vec![plan.outline.clone(), arc_points([0.0, 0.0], 10.5, 0.0, TAU, 0.5)];
         rings.extend(plan.splitters.iter().cloned());
-        // The carriageway is paved; the island and the splitters are not.
         assert!(inside(&rings, [0.0, -13.0]) && inside(&rings, [13.0, 0.0]));
         assert!(!inside(&rings, [0.0, 0.0]) && !inside(&rings, [0.0, 22.0]));
-        // Entry lane of the east arm (left looking outward = north side) is paved.
         assert!(inside(&rings, [25.0, 3.0]) && inside(&rings, [25.0, -3.0]));
-        // The surface falls outward and ties in at the mouths.
         let surf = RoundSurface { roads: &roads, plan: &plan, profiles: roads.iter().map(|r| carriageway_profile(&r.asm)).collect(), f: 1.0, z0: 1.2 };
         assert!((surf.z([0.0, 10.5]) - 1.2).abs() < 1e-9);
         assert!((surf.z([0.0, 16.0]) - (1.2 - 0.025 * 5.5)).abs() < 1e-9);
         let a = &plan.arms[0];
         assert!((surf.z(a.point(&roads, a.d_m, 0.0)) - 1.0).abs() < 1e-6);
-        // Three arms from a road that ends at the centre.
         let roads = vec![road(&[[-120.0, 0.0], [120.0, 0.0]], 1.0), road(&[[0.0, -120.0], [0.0, 0.0]], 1.0)];
         assert_eq!(plan_roundabout([0.0, 0.0], &roads, &dims, 1.0).unwrap().arms.len(), 3);
-        // Two arms is no roundabout.
         let roads = vec![road(&[[-120.0, 0.0], [120.0, 0.0]], 1.0)];
         assert!(plan_roundabout([0.0, 0.0], &roads, &dims, 1.0).is_err());
     }

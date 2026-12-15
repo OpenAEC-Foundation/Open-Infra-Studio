@@ -1,7 +1,3 @@
-//! GWSW sewer networks drawn conform NLCS (main group RI): pipes on their
-//! system and material layer, manholes as small circles with their name,
-//! every object with its GWSW attributes as object data.
-
 use ocs_plugin_api::host::codec::EntityType;
 use ocs_plugin_api::host::ExtendedDataRecord;
 
@@ -31,7 +27,6 @@ fn record(f: &Feature) -> ExtendedDataRecord {
     bridge::object_data(f.props.iter().filter(|(k, _)| !matches!(k.as_str(), "dataset" | "uri")).filter_map(|(k, v)| text(v).map(|s| (k.as_str(), s))).take(40))
 }
 
-/// Fetch the GWSW collections and draw them.
 pub fn import(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let data = gwsw::fetch(site, collections, progress)?;
     progress(tr("Riolering tekenen…", "Drawing the sewers…").into());
@@ -72,7 +67,6 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
                     entities.extend(emit::markers(&points, &s.name, 0.6 * k, d.as_ref()));
                 }
             }
-            // Manhole names on the PUTNUMMER object of the system.
             if opt.labels && collection == "beheerput" {
                 let sys = gwsw::system(&gwsw::term(feat.props.get("type")), &gwsw::term(feat.props.get("stelseltype")));
                 if let (Some(label), Some(at)) = (feat.props.get("naam").and_then(text), points.first()) {

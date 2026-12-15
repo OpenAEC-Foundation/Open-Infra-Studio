@@ -1,4 +1,3 @@
-//! Grondlichamen via dezelfde IFC-export als GIS_IFC en CIV_IFC.
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::{
@@ -86,8 +85,6 @@ fn check_earthworks(name: &str, centre: f64, level: f64, expected: &[f64]) {
             let mut doc = CadDocument::new();
             add_road(&mut doc, &design);
             if name == "snijding" {
-                // This other survey's bounding box reaches the road but
-                // its triangle is beyond the NE corner (x + y >= 21).
                 add(
                     &mut doc,
                     mesh(&[p(9., 12., 3.), p(12., 9., 3.), p(12., 12., 3.)], &[[0, 1, 2]]),
@@ -128,8 +125,6 @@ fn check_earthworks(name: &str, centre: f64, level: f64, expected: &[f64]) {
             let output = std::fs::read_to_string(directory.join(format!("{file}.ifc"))).unwrap();
             let volumes = volumes(&output);
             println!("{file}: {volumes:?} m³; verwacht {expected:?}");
-            // De bestaande eigenschap bewaart drie decimalen; de Python-test
-            // controleert de geschreven driehoeken zelf tot op 0,000001 m³.
             if volumes.len() != expected.len()
                 || volumes
                     .iter()
@@ -139,9 +134,7 @@ fn check_earthworks(name: &str, centre: f64, level: f64, expected: &[f64]) {
                 errors.push(format!("{file}: {volumes:?}, verwacht {expected:?}"));
             }
             if name == "snijding" {
-                // A cut must void the ground it actually intersects.
                 check_cut_host(&output, "Road survey");
-                // A second survey of the same patch makes that choice ambiguous.
                 add(
                     &mut doc,
                     mesh(&[p(2., 2., 3.), p(4., 2., 3.), p(2., 4., 3.)], &[[0, 1, 2]]),
@@ -174,8 +167,6 @@ fn earthworks_preserve_ground_valley() {
 fn earthworks_split_crossing_surfaces() {
     check_earthworks("snijding", 1.0, 0.5, &[125.0 / 6.0, 25.0 / 6.0]);
 
-    // Two adjacent surveys each cover half the road. Each 50 m² patch
-    // needs a 1 m cut, linked to its own host. Neither may be counted twice.
     let mut doc = CadDocument::new();
     let road = [[0., 0., 0.], [10., 0., 0.], [10., 10., 0.], [0., 10., 0.]];
     add_road(&mut doc, &road);

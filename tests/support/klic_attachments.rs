@@ -1,5 +1,3 @@
-//! Kleine compilatie van de productiecode. Alleen taalkeuze en XY zijn hier
-//! vervangen; uitpakken, padcontrole en openen komen uit het echte bestand.
 #![allow(dead_code)]
 
 mod lang {

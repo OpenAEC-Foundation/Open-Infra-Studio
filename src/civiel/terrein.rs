@@ -1,7 +1,3 @@
-//! Terrain (Road "Terrain"): a TIN from survey points, 3D lines or AHN,
-//! drawn as 3D faces on OG-TRIANGULATIE; contours and the boundary from it.
-//! Coordinates and heights of a `Tin` are drawing units.
-
 use std::collections::{HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::entities::{Face3D, Polyline3D};
@@ -19,13 +15,11 @@ pub type P3 = [f64; 3];
 #[derive(Clone)]
 pub struct Tin {
     pub points: Vec<P3>,
-    /// Counter-clockwise vertex indices.
     pub triangles: Vec<[usize; 3]>,
     pub(crate) reference: HeightReference,
     index: Index,
 }
 
-/// Triangles per cell of a uniform grid, for height lookups.
 #[derive(Clone)]
 struct Index {
     origin: XY,
@@ -89,17 +83,12 @@ impl Tin {
         Tin { points, triangles, reference: HeightReference::default(), index }
     }
 
-    /// Delaunay triangulation of the points; triangles with an edge longer
-    /// than `max_edge` (drawing units, 0 = no limit) are left out, like
-    /// Road's MaxLength, so a concave site keeps its shape.
     pub fn build(points: &[P3], max_edge: f64) -> Result<Tin, String> {
-        // Equal positions: keep the first.
         let mut seen = HashSet::new();
         let pts: Vec<P3> = points.iter().copied().filter(|p| seen.insert(((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64))).collect();
         if pts.len() < 3 {
             return Err(format!("een terrein heeft minstens drie punten met een hoogte nodig ({} gevonden)", pts.len()));
         }
-        // Around the centre: Delaunay on large RD numbers loses precision.
         let c = [pts.iter().map(|p| p[0]).sum::<f64>() / pts.len() as f64, pts.iter().map(|p| p[1]).sum::<f64>() / pts.len() as f64];
         let d: Vec<delaunator::Point> = pts.iter().map(|p| delaunator::Point { x: p[0] - c[0], y: p[1] - c[1] }).collect();
         let tri = delaunator::triangulate(&d);
@@ -123,12 +112,10 @@ impl Tin {
         Ok(Tin::assemble(pts, triangles))
     }
 
-    /// A TIN from 3D faces: shared corners become shared vertices again.
     pub fn from_faces(faces: &[[P3; 3]]) -> Option<Tin> {
         Self::from_faces_kept(faces).map(|(tin, _)| tin)
     }
 
-    /// [`Tin::from_faces`], and for each triangle the face it came from.
     pub(crate) fn from_faces_kept(faces: &[[P3; 3]]) -> Option<(Tin, Vec<usize>)> {
         let mut points = Vec::new();
         let mut ids: HashMap<(i64, i64, i64), usize> = HashMap::new();
@@ -150,8 +137,6 @@ impl Tin {
         (!triangles.is_empty()).then(|| (Tin::assemble(points, triangles), kept))
     }
 
-    /// Keep a missing terrain distinct from a conflict. Only the former
-    /// permits a caller to fall back to another source of ground heights.
     pub(crate) fn read<'a>(entities: impl Iterator<Item = &'a EntityType>) -> Result<Option<Tin>, String> {
         let mut references = HeightReferences::default();
         let mut faces = Vec::new();
@@ -169,32 +154,22 @@ impl Tin {
         }))
     }
 
-    /// The selected faces as one surface, unchecked: for a design the
-    /// designer picks.
     pub fn from_document_with(doc: &CadDocument, only: &HashSet<Handle>) -> Result<Option<Tin>, String> {
         Self::read(doc.model_space_entities().filter(|e| only.contains(&e.common().handle)))
     }
 
-    /// Two independently referenced surfaces must agree before one is
-    /// subtracted from the other. A design level has no separate datum.
     pub(super) fn check_against(&self, other: &Tin) -> Result<(), String> {
         self.reference.check_against(&other.reference)
     }
 
-    /// The design surface: the faces on the OG-TRIANGULATIE layers of
-    /// status N, joined. Designs may overlap (a corridor through a
-    /// grading); the existing ground is read through [`super::levering`].
     pub fn design(doc: &CadDocument) -> Result<Option<Tin>, String> {
         Self::read(doc.model_space_entities().filter(|e| terrain_status(e) == Some('N')))
     }
 
-    /// Height (drawing units) at a point, linear in its triangle.
     pub fn height(&self, p: XY) -> Option<f64> {
         self.at(p).map(|(_, z)| z)
     }
 
-    /// The triangle that gives the height at a point (the first one on an
-    /// edge they share), and that height.
     pub(crate) fn at(&self, p: XY) -> Option<(usize, f64)> {
         for &t in self.index.candidates(p) {
             let [a, b, c] = self.triangles[t as usize].map(|i| self.points[i]);
@@ -213,9 +188,6 @@ impl Tin {
         self.points.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p[2]), hi.max(p[2])))
     }
 
-    /// Contours at `level` (drawing units): every triangle that the level
-    /// crosses gives a segment between two of its edges; segments sharing an
-    /// edge are chained. Closed rings come back closed.
     pub fn contour(&self, level: f64) -> Vec<(Vec<XY>, bool)> {
         type Edge = (usize, usize);
         let key = |a: usize, b: usize| -> Edge { if a < b { (a, b) } else { (b, a) } };
@@ -240,7 +212,6 @@ impl Tin {
         }
         let mut used = vec![false; segments.len()];
         let mut out = Vec::new();
-        // Walk from `start` over edge `from` through unused segments.
         let walk = |start: usize, from: Edge, used: &mut Vec<bool>| -> (Vec<Edge>, bool) {
             let mut chain = vec![from];
             let (mut seg, mut edge) = (start, from);
@@ -258,7 +229,6 @@ impl Tin {
                 }
             }
         };
-        // Open lines start at an edge on the TIN border (one segment).
         for i in 0..segments.len() {
             if used[i] {
                 continue;
@@ -268,7 +238,6 @@ impl Tin {
                 out.push((chain.into_iter().map(at).collect(), false));
             }
         }
-        // What is left are rings.
         for i in 0..segments.len() {
             if !used[i] {
                 let (mut chain, closed) = walk(i, segments[i][0], &mut used);
@@ -281,8 +250,6 @@ impl Tin {
         out
     }
 
-    /// The outline: edges of one triangle only, chained into rings (the
-    /// outer border and holes).
     pub fn boundary(&self) -> Vec<Vec<P3>> {
         let mut count: HashMap<(usize, usize), usize> = HashMap::new();
         for t in &self.triangles {
@@ -323,7 +290,6 @@ impl Tin {
     }
 }
 
-/// Triangles of a mesh (MESH entity): every face fanned from its first corner.
 fn mesh_triangles(m: &ocs_plugin_api::host::codec::entities::Mesh) -> Vec<[P3; 3]> {
     let p = |i: usize| m.vertices.get(i).map(|v| [v.x, v.y, v.z]);
     let mut out = Vec::new();
@@ -337,7 +303,6 @@ fn mesh_triangles(m: &ocs_plugin_api::host::codec::entities::Mesh) -> Vec<[P3; 3
     out
 }
 
-/// The triangles of a terrain entity: 3D faces and meshes.
 pub(super) fn triangles_of(e: &EntityType) -> Vec<[P3; 3]> {
     match e {
         EntityType::Face3D(f) => face_triangles(f),
@@ -356,8 +321,6 @@ fn face_triangles(f: &Face3D) -> Vec<[P3; 3]> {
     out
 }
 
-/// Points with a height from the selected entities: points, 3D polylines,
-/// lines and polylines at an elevation (contour lines), 3D faces.
 pub fn points_from(doc: &CadDocument, selection: &HashSet<Handle>) -> Vec<P3> {
     let f = crate::gis::site::unit_factor_for_insunits(doc.header.insertion_units as i64);
     points_from_in(doc, selection, f, &mut HeightReferences::default())
@@ -401,7 +364,6 @@ fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, refere
     out
 }
 
-/// More than this many triangles makes the drawing slow: ask for a coarser grid.
 const MAX_TRIANGLES: usize = 120_000;
 
 static TERRAINS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -410,21 +372,14 @@ pub(crate) fn next_name() -> String {
     format!("Terrein {}", TERRAINS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)
 }
 
-/// A TIN as 3D faces on OG-TRIANGULATIE and its outline on OG-GRENS; the
-/// object data sits on the first face and the outline. Returns the face layer.
 pub fn draw(ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, place: &[(&'static str, String)], out: &mut Out) -> Result<(crate::nlcs::LayerSpec, usize), String> {
     draw_referenced(ctx, tin, name, source, max_edge_m, &tin.reference, place, out).map(|(spec, meshes, _)| (spec, meshes))
 }
 
-/// `place`: its place in the existing ground and its origin
-/// ([`super::levering::Placement::stamp`]). Also returns the terrain ID it
-/// wrote: its meshes are known by it once written.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_referenced(
     ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, reference: &HeightReference, place: &[(&'static str, String)], out: &mut Out,
 ) -> Result<(crate::nlcs::LayerSpec, usize, String), String> {
-    // A basename, a surface name and equal vertex counts do not identify a
-    // delivery. Every tile and boundary gets this same ID.
     let id = uuid::Uuid::new_v4().to_string();
     let mut pairs = vec![
         ("terrein", name.to_string()),
@@ -441,7 +396,6 @@ pub(super) fn draw_referenced(
     let d = record(&pairs);
     let faces = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let border = ctx.layer("OG", "GRENS", Element::G)?;
-    // One mesh (a few for big terrains), not a face per triangle.
     let mut m = super::model3d::MeshBuilder::default();
     for t in &tin.triangles {
         let [a, b, c] = t.map(|i| tin.points[i]);
@@ -463,25 +417,16 @@ pub(super) fn draw_referenced(
     Ok((faces, meshes, id))
 }
 
-/// What a TIN is made of.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TinSource {
-    /// The selection, or AHN when nothing is selected.
     Auto,
     Ahn,
     Selection,
-    /// The survey points (OG-HOOGTEPUNT) and breaklines (OG-BREUKLIJN) of the drawing.
     Points,
-    /// Everything with a height on one layer.
     Layer(String),
-    /// The ground points of a point cloud: AHN or a file (BRON=PUNTENWOLK).
     Puntenwolk(super::puntenwolk::TinVraag),
 }
 
-/// `CIV_TIN`: a terrain on OG-TRIANGULATIE (status from the settings: B for
-/// the existing ground, N for a design).
-/// `choice` places it in the existing ground: by default, above or under
-/// a delivery, or as the revision that replaces one, in the same undo step.
 pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     if let TinSource::Puntenwolk(v) = &source {
         return super::puntenwolk::create_tin(opt, v, choice, progress);
@@ -531,7 +476,6 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     if tin.triangles.len() > MAX_TRIANGLES {
         return Err(format!("{} driehoeken is te veel voor de tekening; kies een grotere puntafstand of een kleiner gebied", tin.triangles.len()));
     }
-    // Fetched from a source of the catalogue: a model; else measured.
     use super::levering::{Origin, Placement};
     let origin = if provider.is_some() { Origin::Model } else { Origin::Survey };
     let placement = Placement::plan(choice, opt.nlcs.status, origin, &[(&tin, Default::default())])?;
@@ -546,8 +490,6 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     super::api::note("hoogte_min", zmin / ctx.f);
     super::api::note("hoogte_max", zmax / ctx.f);
     progress("Terrein tekenen…".into());
-    // From AHN (or Terrain Tiles) in that source's layer group (#143). One
-    // undo step with the drawing's index and the group.
     let status = faces.name.chars().next().unwrap_or('B').to_string();
     let handles = crate::bridge::with_import_undo(&name, || {
         let handles = match provider {
@@ -575,10 +517,6 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     ))
 }
 
-/// `CIV_CONTOURS`: contours of the selected faces, or of the TIN on
-/// the triangulation layers.
-/// Which surface a command works on: the selected faces (else the existing
-/// ground), or the faces of one drawing status (B bestaand, N nieuw).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Surface {
     Auto,
@@ -599,13 +537,6 @@ fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
         .collect()
 }
 
-/// The whole terrain a tool works on: the selected faces (on any layer),
-/// else the current existing ground, else the other terrains (a design,
-/// status T) but never a superseded one; with `OPPERVLAK=`,
-/// the selected faces of that status, else all of it. As one surface, the
-/// delivery on top counting where they overlap. With it, what it says
-/// about the deliveries when several show. Different height references
-/// among them stop the tool.
 fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(Tin, String)>, String> {
     use super::levering::{surface, Composite, Scope};
     let checked = |c: Option<Composite>| -> Result<Option<(Tin, String)>, String> {
@@ -697,11 +628,6 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
 
 pub(crate) const TERRAIN_ID: &str = "oi.terrain.v1.id";
 
-/// A large TIN can span several meshes. COPY duplicates their entire
-/// record, including the delivery ID. Handles only grow, so the first
-/// tiles that add up to the recorded total are the delivery itself. A
-/// later complete set is one copy. Anything else stays a separate mesh.
-/// No drawing metadata is rewritten.
 pub(crate) struct TerrainGroups {
     copies: HashMap<Handle, String>,
 }
@@ -748,12 +674,6 @@ impl TerrainGroups {
         self.copies.get(&e.common().handle).cloned().unwrap_or_else(|| super::uitwisseling::record_key(e))
     }
 
-    /// The delivery of a triangulated mesh or face, as `deliveries` groups it.
-    /// Faces without object data are one delivery per layer: faces of
-    /// another status, or on another layer, are another terrain. What the
-    /// order writes on them (their place, their successor) keeps them so.
-    /// A superseded one has the identity it got when it was replaced: two
-    /// replaced from one layer stay two on the V layer.
     pub(crate) fn delivery(&self, e: &EntityType) -> String {
         if matches!(e, EntityType::Mesh(_)) && crate::object_data::value(e, "driehoeken").is_none() {
             return format!("mesh:{:?}", e.common().handle);
@@ -773,16 +693,11 @@ impl TerrainGroups {
             groups.entry(self.delivery(e)).or_default().push(e);
         }
         let mut out: Vec<Delivery> = groups.into_iter().filter_map(|(key, parts)| Delivery::read(key, parts).transpose()).collect::<Result<_, _>>()?;
-        // In the order they were read: the oldest first.
         out.sort_by_key(|d| u64::from(d.first));
         Ok(out)
     }
 }
 
-/// Only neighbouring tiles can be joined without making an implicit
-/// choice between surveys. Shared edges and corners have no plan area.
-/// The declarations of every joined survey are returned, unchecked: a
-/// system named on one side can be linked to its datum by the other.
 fn comparison_side(mut surfaces: Vec<Delivery>, opposite: &[&Tin]) -> Result<Option<(Tin, HeightReferences)>, String> {
     use crate::lang::tr;
     if !opposite.is_empty() && surfaces.len() > 1 {
@@ -798,8 +713,6 @@ fn comparison_side(mut surfaces: Vec<Delivery>, opposite: &[&Tin]) -> Result<Opt
             } else {
                 opposite.iter().any(|region| overlap_within(region, &a.tin, &b.tin))
             };
-            // A volume cannot count the same area twice, even at equal
-            // heights; designs have no order to decide which counts.
             if conflict {
                 return Err(format!("{} {} {} {}", crate::lang::tr("Ontwerpen overlappen elkaar:", "Designs overlap:"), b.label(), crate::lang::tr("en", "and"), a.label())
                     + crate::lang::tr(
@@ -827,18 +740,13 @@ fn comparison_side(mut surfaces: Vec<Delivery>, opposite: &[&Tin]) -> Result<Opt
     Ok(Some((Tin::assemble(points, triangles), refs)))
 }
 
-/// Two selected surveys compared with each other.
 pub(super) struct Pair {
-    /// The ground's first face (hex), and its name.
     pub ground: String,
     pub ground_name: String,
-    /// The ground is the superseded one, not the lower in the order.
     pub superseded: bool,
     pub design_name: String,
 }
 
-/// Two selected surveys: say which one is the ground, which the design,
-/// why, and how to swap.
 pub(super) fn pair_label(pair: &Pair) -> String {
     let Pair { ground, ground_name, superseded, design_name } = pair;
     super::api::note("ondergrond", ground.to_owned());
@@ -853,13 +761,9 @@ pub(super) fn pair_label(pair: &Pair) -> String {
     )
 }
 
-/// What the existing ground is compared with.
 pub(super) enum Against {
-    /// The selection, else the design surface (N), else nothing.
     Selection,
-    /// A surface made by the command itself, e.g. the combined gradings.
     Surface(Tin),
-    /// No surface: a level.
     Level,
 }
 
@@ -867,29 +771,16 @@ pub(super) struct Comparison {
     pub ground: Tin,
     pub design: Option<Tin>,
     pub selected: bool,
-    /// Two existing surveys: which one served as the ground.
     pub order: Option<Pair>,
-    /// The deliveries of the existing ground in order, when several show:
-    /// ` (bestaand maaiveld: A boven B)`.
     pub said: String,
 }
 
-/// A selection can narrow either side of B against N. Two imported
-/// deliveries can both be on B, or one replaced the other. `GROND=` names
-/// the ground then. Without it the superseded one of two selected
-/// deliveries is the ground, else the lower in the order, and a single
-/// selected delivery is compared against the ones left unselected. The
-/// ground side is the existing ground as one surface: where deliveries
-/// overlap, the one on top counts.
-/// Agreement of the height references is checked here, over the
-/// declarations of every contributing survey.
 pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Option<Handle>) -> Result<Comparison, String> {
     use crate::lang::tr;
     let auto = matches!(against, Against::Selection);
     let picked = if auto { selected_faces(doc) } else { HashSet::new() };
     let groups = TerrainGroups::new(doc);
     let face = |e: &&EntityType| matches!(e, EntityType::Mesh(_) | EntityType::Face3D(_));
-    // Older terrains have no delivery ID: only their selected faces count.
     let delivery = |e: &EntityType| crate::object_data::value(e, TERRAIN_ID).map(|_| groups.key(e));
     let named = match ground {
         Some(h) => {
@@ -908,15 +799,10 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
         .collect();
     let chosen = |e: &EntityType| !is_ground(e) && (picked.contains(&e.common().handle)
         || (!ids.is_empty() && delivery(e).is_some_and(|id| ids.contains(&id))));
-    // A superseded survey is existing ground that was replaced: selected,
-    // it takes part in a pair like a current one.
     let (mut base, mut design): (Vec<_>, Vec<_>) = doc.model_space_entities()
         .filter(|e| face(e) && chosen(e))
         .partition(|e| terrain_status(e) == Some('B') || super::levering::superseded_by(e).is_some());
     let existing = || doc.model_space_entities().filter(|e| terrain_status(e) == Some('B'));
-    // Two selected surveys of the same ground, and nothing else selected: a
-    // volume between them, whatever design lies elsewhere. The ground: the
-    // superseded one, else the lower in the order.
     let pair = match groups.deliveries(base.iter().copied())?.as_slice() {
         [a, b] if named.is_none() && design.is_empty() && surfaces_overlap(&a.tin, &b.tin) => {
             Some(if super::levering::lies_under(a, b) { (a, b) } else { (b, a) })
@@ -963,7 +849,6 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
     let (mut design, design_refs) = design.unzip();
     let (mut ground, mut references, said) = super::levering::ground_side(ground, &design.iter().collect::<Vec<_>>())?
         .ok_or("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN")?;
-    // Both sides agree, so the common reference describes either.
     references.extend(&design_refs.unwrap_or_default());
     let reference = references.for_calculation()?;
     ground.reference = reference.clone();
@@ -973,10 +858,8 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
     Ok(Comparison { ground, design, selected, order, said })
 }
 
-/// Colours from low (blue) to high (red), as ACI colour indices.
 const RAMP: [u8; 9] = [170, 150, 130, 110, 90, 70, 50, 30, 10];
 
-/// A plain tool layer (no NLCS object) in a colour index.
 fn tool_layer(name: &str, aci: u8) -> crate::nlcs::LayerSpec {
     crate::nlcs::LayerSpec {
         name: name.to_string(),
@@ -991,7 +874,6 @@ fn tool_layer(name: &str, aci: u8) -> crate::nlcs::LayerSpec {
 
 fn solid(pts: [XY; 4], layer: &str) -> EntityType {
     use ocs_plugin_api::host::codec::entities::Solid;
-    // SOLID corners run 1-2-4-3: the third is opposite the second.
     let mut e = EntityType::Solid(Solid::new(v3(pts[0], 0.0), v3(pts[1], 0.0), v3(pts[3], 0.0), v3(pts[2], 0.0)));
     let c = e.common_mut();
     c.layer = layer.to_string();
@@ -999,8 +881,6 @@ fn solid(pts: [XY; 4], layer: &str) -> EntityType {
     e
 }
 
-/// `CIV_ELEVATION_ANALYSIS`: the terrain coloured in height bands (elevation
-/// analysis), with a legend beside it. Tool layers OI-ANALYSE-HOOGTE-nn.
 pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
@@ -1027,7 +907,6 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
         counts[i] += 1;
         out.put(&layers[i], [solid([[a[0], a[1]], [b[0], b[1]], [c[0], c[1]], [c[0], c[1]]], &layers[i].name)]);
     }
-    // Legend to the right of the terrain.
     let (mut x1, mut y1) = (f64::MIN, f64::MIN);
     for p in &tin.points {
         x1 = x1.max(p[0]);
@@ -1058,7 +937,6 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
     Ok(format!("Hoogteanalyse: {n} banden van {} m, {} tot {} m — {written} elementen (lagen OI-ANALYSE-HOOGTE-..).", format!("{step}").replace('.', ","), nap(base, 2), nap(base + n as f64 * step, 2)))
 }
 
-/// Cut and fill on a grid: volumes (m³) and areas (m²).
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Earthwork {
     pub cut: f64,
@@ -1067,8 +945,6 @@ pub struct Earthwork {
     pub fill_area: f64,
 }
 
-/// Earthwork between a design and the existing ground on a grid of `cell`
-/// (drawing units); heights in drawing units, results in metres.
 pub fn earthwork(bbox: [f64; 4], cell: f64, f: f64, mut ground: impl FnMut(XY) -> Option<f64>, mut design: impl FnMut(XY) -> Option<f64>) -> Earthwork {
     let mut w = Earthwork::default();
     let area = (cell / f) * (cell / f);
@@ -1110,13 +986,8 @@ pub fn m3(v: f64) -> String {
     out
 }
 
-/// `CIV_VOLUME`: cut and fill between the selected 3D faces (design) and the
-/// TIN on the triangulation layers, or between that TIN and the level of the
-/// settings when nothing is selected. Drawn as cut (GW-ONTGRAVINGSVAK-WERK)
-/// and fill (GW-OPHOGING-WERK) areas.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Design {
-    /// The selected faces, else the design surface (status N), else the level.
     Auto,
     Level,
 }
@@ -1124,7 +995,6 @@ pub enum Design {
 pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>, progress: &dyn Fn(String)) -> Result<String, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
-    // A named ground need not be indexed or selected.
     let doc = super::document(&["tin"], ground.as_slice())?;
     let against = if design == Design::Auto { Against::Selection } else { Against::Level };
     let Comparison { ground, design: picked, selected, order, said } = volume_surfaces(&doc, against, ground)?;
@@ -1153,7 +1023,6 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
         None => Some(level),
     };
     let w = earthwork(bbox, cell, f, |p| ground.height(p), design_at);
-    // The map: runs of cut or fill per row on a coarser grid.
     let extent = (bbox[2] - bbox[0]).max(bbox[3] - bbox[1]);
     let dcell = cell.max(extent / 150.0);
     let cut_l = ctx.layer("GW", "ONTGRAVINGSVAK-WERK", Element::A)?;
@@ -1210,16 +1079,6 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     Ok(format!("{}: afgraven {} m³, ophogen {} m³ — {n} elementen.", lines[0], m3(w.cut), m3(w.fill)))
 }
 
-// ── TIN to TIN: exact volumes from the overlay of two triangulations ────────
-//
-// Inside one triangle of each TIN both surfaces are planes, so their
-// difference is linear over every convex piece where two triangles overlap.
-// Splitting a piece where the difference changes sign and integrating a
-// linear function (area × value at the centroid) gives the prismoidal
-// volume exactly, whatever the two triangulations look like.
-
-/// A triangle's plane: z = z0 + gx·(x − x0) + gy·(y − y0), with its own
-/// corner as origin so large project coordinates keep their precision.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {
     o: P3,
@@ -1239,7 +1098,6 @@ impl Plane {
         Plane { o: a, gx: (uz * vy - uy * vz) / d, gy: (ux * vz - uz * vx) / d }
     }
 
-    /// A level plane.
     pub fn level(z: f64) -> Plane {
         Plane { o: [0.0, 0.0, z], gx: 0.0, gy: 0.0 }
     }
@@ -1248,13 +1106,11 @@ impl Plane {
         self.o[2] + self.gx * (p[0] - self.o[0]) + self.gy * (p[1] - self.o[1])
     }
 
-    /// Slope (rise per unit run) and the direction it rises to (radians).
     pub fn gradient(&self) -> (f64, f64) {
         (self.gx.hypot(self.gy), self.gy.atan2(self.gx))
     }
 }
 
-/// Signed area of a polygon (counter-clockwise > 0) and its centroid.
 pub fn area_centroid(poly: &[XY]) -> (f64, XY) {
     if poly.len() < 3 {
         return (0.0, poly.first().copied().unwrap_or([0.0, 0.0]));
@@ -1274,8 +1130,6 @@ pub fn area_centroid(poly: &[XY]) -> (f64, XY) {
     (a / 2.0, [o[0] + cx / (3.0 * a), o[1] + cy / (3.0 * a)])
 }
 
-/// The part of a convex polygon where the linear function `g` is ≥ 0.
-/// Values within `eps` of zero count as on the line (no slivers).
 pub fn clip_half(poly: &[XY], eps: f64, g: impl Fn(XY) -> f64) -> Vec<XY> {
     let n = poly.len();
     if n < 3 {
@@ -1300,21 +1154,18 @@ pub fn clip_half(poly: &[XY], eps: f64, g: impl Fn(XY) -> f64) -> Vec<XY> {
     out
 }
 
-/// Signed distance to the line through `a`–`b`, positive on its left.
 fn left_of(a: XY, b: XY) -> impl Fn(XY) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let len = dx.hypot(dy).max(1e-300);
     move |p: XY| (dx * (p[1] - a[1]) - dy * (p[0] - a[0])) / len
 }
 
-/// The edges of a triangle, oriented so its inside is on their left.
 fn ccw_edges(t: [XY; 3]) -> [(XY, XY); 3] {
     let [a, b, c] = t;
     let ccw = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]) >= 0.0;
     if ccw { [(a, b), (b, c), (c, a)] } else { [(a, c), (c, b), (b, a)] }
 }
 
-/// A convex polygon cut to a triangle.
 pub fn clip_to_triangle(poly: &[XY], t: [XY; 3], eps: f64) -> Vec<XY> {
     let mut out = poly.to_vec();
     for (a, b) in ccw_edges(t) {
@@ -1326,7 +1177,6 @@ pub fn clip_to_triangle(poly: &[XY], t: [XY; 3], eps: f64) -> Vec<XY> {
     out
 }
 
-/// A convex polygon minus a triangle: at most three convex pieces.
 pub fn minus_triangle(poly: &[XY], t: [XY; 3], eps: f64, min_area: f64) -> Vec<Vec<XY>> {
     let mut rest = poly.to_vec();
     let mut out = Vec::new();
@@ -1349,17 +1199,14 @@ fn xy3(t: [P3; 3]) -> [XY; 3] {
 }
 
 impl Tin {
-    /// The corners of triangle `t`.
     pub fn corners(&self, t: usize) -> [P3; 3] {
         self.triangles[t].map(|i| self.points[i])
     }
 
-    /// Plan extent [xmin, ymin, xmax, ymax].
     pub fn extent(&self) -> [f64; 4] {
         tin_bbox(self)
     }
 
-    /// Triangles whose index cells touch the box `lo`–`hi`.
     pub fn triangles_near(&self, lo: XY, hi: XY) -> Vec<usize> {
         let ix = &self.index;
         let cell = |v: f64, o: f64, n: usize| (((v - o) / ix.cell).floor().max(0.0) as usize).min(n.saturating_sub(1));
@@ -1380,7 +1227,6 @@ impl Tin {
     }
 }
 
-/// Tolerances for clipping in drawing units: a length and an area.
 fn overlay_eps(a: &Tin, b: &Tin) -> (f64, f64) {
     let e = tin_bbox(a);
     let g = tin_bbox(b);
@@ -1388,8 +1234,6 @@ fn overlay_eps(a: &Tin, b: &Tin) -> (f64, f64) {
     (size * 1e-11, size * size * 1e-16)
 }
 
-/// Every convex piece where a triangle of `a` and a triangle of `b` overlap:
-/// the piece (plan, counter-clockwise) and both triangle indices.
 pub fn overlay(a: &Tin, b: &Tin, mut each: impl FnMut(&[XY], usize, usize)) {
     any_overlay(a, b, |piece, ta, tb| {
         each(piece, ta, tb);
@@ -1397,8 +1241,6 @@ pub fn overlay(a: &Tin, b: &Tin, mut each: impl FnMut(&[XY], usize, usize)) {
     });
 }
 
-/// Check for duplicate ground only where the design covers it. The
-/// triangle index excludes empty areas between patches of a surface.
 pub(crate) fn overlap_within(footprint: &Tin, a: &Tin, b: &Tin) -> bool {
     let (eps, min_area) = overlay_eps(footprint, b);
     any_overlay(footprint, a, |piece, _, _| {
@@ -1441,17 +1283,13 @@ fn any_overlay(a: &Tin, b: &Tin, mut accept: impl FnMut(&[XY], usize, usize) -> 
     false
 }
 
-/// Cut and fill between two TINs, exact: volumes in m³, areas in m².
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct TinVolume {
     pub cut: f64,
     pub fill: f64,
-    /// Plan area where the design lies below (cut) or above (fill) the ground.
     pub cut_area: f64,
     pub fill_area: f64,
-    /// Plan area where both surfaces exist.
     pub area: f64,
-    /// Plan area of the design surface (part of it may lie off the ground).
     pub design_area: f64,
 }
 
@@ -1461,8 +1299,6 @@ impl TinVolume {
     }
 }
 
-/// Every overlay piece of design over ground, with the height difference
-/// (design − ground), which is linear over the piece.
 pub fn overlay_difference(ground: &Tin, design: &Tin, mut each: impl FnMut(&[XY], &dyn Fn(XY) -> f64)) {
     overlay(design, ground, |poly, td, tg| {
         let (pd, pg) = (Plane::of(design.corners(td)), Plane::of(ground.corners(tg)));
@@ -1471,12 +1307,9 @@ pub fn overlay_difference(ground: &Tin, design: &Tin, mut each: impl FnMut(&[XY]
     });
 }
 
-/// `design` against `ground` (heights and coordinates in drawing units,
-/// `f` drawing units per metre).
 pub fn volume_between(ground: &Tin, design: &Tin, f: f64) -> TinVolume {
     let mut v = TinVolume::default();
     let (eps, _) = overlay_eps(ground, design);
-    // Height differences under 0.1 mm count as equal.
     let flat = 1e-4 * f;
     overlay_difference(ground, design, |poly, d| {
         let (a, _) = area_centroid(poly);
@@ -1509,7 +1342,6 @@ pub fn volume_between(ground: &Tin, design: &Tin, f: f64) -> TinVolume {
     TinVolume { cut: v.cut / f3, fill: v.fill / f3, cut_area: v.cut_area / f2, fill_area: v.fill_area / f2, area: v.area / f2, design_area: v.design_area / f2 }
 }
 
-/// A level surface (two triangles) over a box, for volumes against a level.
 pub fn level_tin(bbox: [f64; 4], z: f64) -> Option<Tin> {
     let pts = [[bbox[0], bbox[1], z], [bbox[2], bbox[1], z], [bbox[2], bbox[3], z], [bbox[0], bbox[3], z]];
     Tin::from_faces(&[[pts[0], pts[1], pts[2]], [pts[0], pts[2], pts[3]]])
@@ -1519,7 +1351,6 @@ pub fn level_tin(bbox: [f64; 4], z: f64) -> Option<Tin> {
 mod tests {
     use super::*;
 
-    /// A cone-free test field: z = x / 10 on a 5 × 5 grid of 10 m.
     fn ramp() -> Tin {
         let mut pts = Vec::new();
         for i in 0..5 {
@@ -1537,14 +1368,12 @@ mod tests {
         assert_eq!(t.triangles.len(), 32);
         assert!((t.height([12.5, 31.0]).unwrap() - 1.25).abs() < 1e-9);
         assert_eq!(t.height([-1.0, 5.0]), None);
-        // One straight contour across the field at x = 25.
         let c = t.contour(2.5);
         assert_eq!(c.len(), 1);
         assert!(!c[0].1);
         assert!(c[0].0.iter().all(|p| (p[0] - 25.0).abs() < 1e-9));
         let ys: Vec<f64> = c[0].0.iter().map(|p| p[1]).collect();
         assert!(ys.iter().cloned().fold(f64::MAX, f64::min) < 1e-9 && ys.iter().cloned().fold(f64::MIN, f64::max) > 40.0 - 1e-9);
-        // The outline is one ring around the square.
         let b = t.boundary();
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].len(), 16);
@@ -1563,7 +1392,6 @@ mod tests {
         let rings = t.contour(8.0);
         assert_eq!(rings.len(), 1);
         assert!(rings[0].1, "a contour around a hill top is closed");
-        // Back from faces: the same triangles and heights.
         let faces: Vec<[P3; 3]> = t.triangles.iter().map(|tr| tr.map(|i| t.points[i])).collect();
         let again = Tin::from_faces(&faces).unwrap();
         assert_eq!(again.triangles.len(), t.triangles.len());
@@ -1573,8 +1401,6 @@ mod tests {
 
     #[test]
     fn earthwork_on_a_ramp() {
-        // Ground z = x / 10 over 40 × 40 m; level 2: cut where x > 20, fill
-        // where x < 20, each a wedge of 20 m × 2 m / 2 × 40 m = 800 m³.
         let t = ramp();
         let w = earthwork([0.0, 0.0, 40.0, 40.0], 0.5, 1.0, |p| t.height(p), |_| Some(2.0));
         assert!((w.cut - 800.0).abs() < 1.0 && (w.fill - 800.0).abs() < 1.0, "{w:?}");
@@ -1584,7 +1410,6 @@ mod tests {
 
     #[test]
     fn long_edges_are_dropped() {
-        // An L-shape: the triangles across the inner corner are long.
         let mut pts = Vec::new();
         for i in 0..6 {
             pts.push([i as f64 * 10.0, 0.0, 0.0]);
@@ -1598,7 +1423,6 @@ mod tests {
         assert_eq!(cut.height([40.0, 40.0]), None);
     }
 
-    /// A surface on a grid of n × n cells of `step`, heights from `h`.
     fn grid_tin(x0: f64, y0: f64, n: usize, step: f64, h: impl Fn(f64, f64) -> f64) -> Tin {
         let mut pts = Vec::new();
         for i in 0..=n {
@@ -1612,23 +1436,18 @@ mod tests {
 
     #[test]
     fn tin_volume_of_a_box() {
-        // Ground at 0 over 20 × 20 m (7 × 7 cells), a plateau 2 m high over
-        // 10 × 10 m (3 × 3 cells): 200 m³ of fill, whatever the triangles.
         let ground = grid_tin(0.0, 0.0, 7, 20.0 / 7.0, |_, _| 0.0);
         let design = grid_tin(5.0, 5.0, 3, 10.0 / 3.0, |_, _| 2.0);
         let v = volume_between(&ground, &design, 1.0);
         assert!((v.fill - 200.0).abs() < 1e-6 && v.cut.abs() < 1e-9, "{v:?}");
         assert!((v.fill_area - 100.0).abs() < 1e-6 && (v.area - 100.0).abs() < 1e-6 && v.cut_area == 0.0);
-        // Below the ground: all cut.
         let pit = grid_tin(5.0, 5.0, 3, 10.0 / 3.0, |_, _| -1.5);
         let v = volume_between(&ground, &pit, 1.0);
         assert!((v.cut - 150.0).abs() < 1e-6 && v.fill.abs() < 1e-9, "{v:?}");
-        // A millimetre drawing: the same m³ and m².
         let g = grid_tin(0.0, 0.0, 7, 20_000.0 / 7.0, |_, _| 0.0);
         let d = grid_tin(5000.0, 5000.0, 3, 10_000.0 / 3.0, |_, _| 2000.0);
         let v = volume_between(&g, &d, 1000.0);
         assert!((v.fill - 200.0).abs() < 1e-6 && (v.fill_area - 100.0).abs() < 1e-6, "{v:?}");
-        // Half off the ground: only the overlap counts.
         let off = grid_tin(15.0, 5.0, 3, 10.0 / 3.0, |_, _| 2.0);
         let v = volume_between(&ground, &off, 1.0);
         assert!((v.fill - 100.0).abs() < 1e-6 && (v.area - 50.0).abs() < 1e-6 && (v.design_area - 100.0).abs() < 1e-6, "{v:?}");
@@ -1636,7 +1455,6 @@ mod tests {
 
     #[test]
     fn tin_volume_of_a_pyramid() {
-        // Base 12 × 12 m, apex 3 m: V = a²h/3 = 144 m³, on RD-sized coordinates.
         let (x0, y0) = (104_000.0, 425_000.0);
         let c = [[x0, y0, 0.0], [x0 + 12.0, y0, 0.0], [x0 + 12.0, y0 + 12.0, 0.0], [x0, y0 + 12.0, 0.0]];
         let apex = [x0 + 6.0, y0 + 6.0, 3.0];
@@ -1645,21 +1463,17 @@ mod tests {
         let ground = grid_tin(x0 - 1.0, y0 - 1.0, 5, 14.0 / 5.0, |_, _| 0.0);
         let v = volume_between(&ground, &pyramid, 1.0);
         assert!((v.fill - 144.0).abs() < 1e-6 && v.cut.abs() < 1e-9, "{v:?}");
-        // The grid method only gets close.
         let w = earthwork(pyramid.extent(), 0.5, 1.0, |p| ground.height(p), |p| pyramid.height(p));
         assert!((w.fill - 144.0).abs() < 2.0 && (w.fill - 144.0).abs() > 1e-6, "{w:?}");
     }
 
     #[test]
     fn tin_volume_of_a_tilted_plane() {
-        // Ground z = x / 10 over 40 × 40 m against level 2: a wedge of 800 m³
-        // cut and one of 800 m³ fill, each over 800 m².
         let ground = ramp();
         let level = level_tin(ground.extent(), 2.0).unwrap();
         let v = volume_between(&ground, &level, 1.0);
         assert!((v.cut - 800.0).abs() < 1e-6 && (v.fill - 800.0).abs() < 1e-6, "{v:?}");
         assert!((v.cut_area - 800.0).abs() < 1e-6 && (v.fill_area - 800.0).abs() < 1e-6, "{v:?}");
-        // The same plane triangulated twice, differently: no volume at all.
         let plane = |x: f64, y: f64| 0.3 * x - 0.2 * y + 5.0;
         let a = grid_tin(0.0, 0.0, 6, 10.0 / 6.0, plane);
         let mut pts = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
@@ -1670,8 +1484,6 @@ mod tests {
         let b = Tin::build(&pts.iter().map(|p| [p[0], p[1], plane(p[0], p[1])]).collect::<Vec<_>>(), 0.0).unwrap();
         let v = volume_between(&a, &b, 1.0);
         assert!(v.cut < 1e-9 && v.fill < 1e-9 && (v.area - 100.0).abs() < 1e-6, "{v:?}");
-        // A tilted design over tilted ground: the difference is the plane
-        // z = 0.1·x over 10 × 10 → 50 m³ fill.
         let c = grid_tin(0.0, 0.0, 3, 10.0 / 3.0, |x, y| plane(x, y) + 0.1 * x);
         let v = volume_between(&b, &c, 1.0);
         assert!((v.fill - 50.0).abs() < 1e-6 && v.cut < 1e-9, "{v:?}");
@@ -1684,7 +1496,6 @@ mod tests {
         assert!((area_centroid(&clip_to_triangle(&square, tri, 1e-12)).0 - 2.0).abs() < 1e-12);
         let rest = minus_triangle(&square, tri, 1e-12, 1e-12);
         assert!((rest.iter().map(|p| area_centroid(p).0).sum::<f64>() - 2.0).abs() < 1e-12);
-        // A triangle sharing an edge with the square takes nothing away.
         let beside = [[2.0, 0.0], [4.0, 0.0], [2.0, 2.0]];
         let rest = minus_triangle(&square, beside, 1e-12, 1e-12);
         assert_eq!(rest.len(), 1);

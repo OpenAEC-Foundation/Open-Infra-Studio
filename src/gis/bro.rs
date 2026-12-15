@@ -1,14 +1,3 @@
-//! BRO (Basisregistratie Ondergrond, the successor of DINOloket): cone
-//! penetration tests (CPT) and geotechnical borehole descriptions (BHR-GT)
-//! from the public REST services at publiek.broservices.nl (open data, CC0).
-//!
-//! A search (`POST …/characteristics/searches` with a WGS 84 box) lists the
-//! objects of an area with their location, surface level and end depth; the
-//! object (`GET …/objects/{broId}`) is IMBRO XML with the measurements. For
-//! CPTs the soil type per depth follows from cone resistance and friction
-//! ratio ([`classify`], Robertson 2010); boreholes carry their described
-//! soil names (NEN-EN-ISO 14688 or NEN 5104), mapped by [`soil_of_name`].
-
 use roxmltree::{Document, Node};
 use crate::lang::tr;
 
@@ -16,16 +5,12 @@ use super::crs::XY;
 
 pub const CPT_API: &str = "https://publiek.broservices.nl/sr/cpt/v1";
 pub const BHR_API: &str = "https://publiek.broservices.nl/sr/bhrgt/v2";
-/// The services refuse a search with more objects than this.
 pub const SEARCH_LIMIT: usize = 2000;
-/// Missing value in the CPT result block.
 const VOID: f64 = -999_999.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// Sondering (cone penetration test).
     Cpt,
-    /// Geotechnisch booronderzoek (borehole with soil description).
     Bhr,
 }
 
@@ -45,26 +30,17 @@ impl Kind {
     }
 }
 
-/// One BRO object as the search lists it (and the head of the object itself).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Point {
     pub id: String,
     pub cpt: bool,
-    /// Delivered location in RD (EPSG:28992), when delivered in RD.
     pub rd: Option<XY>,
-    /// Standardized location (ETRS89 ≈ WGS 84): lon, lat.
     pub lonlat: Option<XY>,
-    /// Height of the reference point (normally the ground level) in `datum`.
     pub surface: Option<f64>,
-    /// Vertical datum, normally NAP.
     pub datum: String,
-    /// Reference point: maaiveld, waterbodem, …
     pub reference: String,
-    /// End depth below the reference point (m).
     pub end_depth: Option<f64>,
-    /// Date of the test or boring (yyyy-mm-dd).
     pub date: String,
-    /// IMBRO or IMBRO/A (migrated archive data).
     pub regime: String,
     pub deregistered: bool,
 }
@@ -74,8 +50,6 @@ impl Point {
         if self.cpt { Kind::Cpt } else { Kind::Bhr }
     }
 }
-
-// ── XML helpers (local names: the BRO mixes several namespaces) ─────────────
 
 fn first<'a, 'i>(n: Node<'a, 'i>, local: &str) -> Option<Node<'a, 'i>> {
     n.descendants().find(|d| d.is_element() && d.tag_name().name() == local)
@@ -89,8 +63,6 @@ fn num_of(n: Node, local: &str) -> Option<f64> {
     text_of(n, local).and_then(|t| t.parse().ok())
 }
 
-/// Validate fields used by the geometry before optional-value extraction.
-/// Absent optional metadata and explicitly voidable nil values are allowed.
 fn validate_numbers(root: Node) -> Result<(), String> {
     for n in root.descendants().filter(|n| n.is_element()) {
         let name = n.tag_name().name();
@@ -126,13 +98,11 @@ fn pos(n: Node) -> Option<(XY, String)> {
     (v.len() >= 2).then(|| ([v[0], v[1]], srs))
 }
 
-/// The rejection of a request (`brocom:responseType` "rejection").
 fn rejection(doc: &Document) -> Option<String> {
     let root = doc.root_element();
     (text_of(root, "responseType").as_deref() == Some("rejection")).then(|| text_of(root, "rejectionReason").unwrap_or_else(|| "verzoek geweigerd".into()))
 }
 
-/// The head of a search document or object: location, surface, depth, date.
 fn point_of(n: Node, cpt: bool) -> Point {
     let mut p = Point { cpt, id: text_of(n, "broId").unwrap_or_default(), ..Default::default() };
     p.deregistered = text_of(n, "deregistered").as_deref() == Some("ja");
@@ -141,7 +111,6 @@ fn point_of(n: Node, cpt: bool) -> Point {
             p.rd = Some(xy);
         }
     }
-    // EPSG:4258 lists latitude first.
     p.lonlat = first(n, "standardizedLocation").and_then(pos).map(|(xy, _)| [xy[1], xy[0]]);
     p.surface = num_of(n, "offset");
     p.datum = text_of(n, "verticalDatum").unwrap_or_default();
@@ -160,12 +129,9 @@ fn point_of(n: Node, cpt: bool) -> Point {
 #[derive(Debug, Default, PartialEq)]
 pub struct SearchResult {
     pub points: Vec<Point>,
-    /// Skipped search objects, retained for callers; not displayed in the UI.
     pub warnings: Vec<String>,
 }
 
-/// The objects of a characteristics search (deregistered ones left out).
-/// A damaged object is reported without hiding the other search hits.
 pub fn parse_characteristics(xml: &str) -> Result<SearchResult, String> {
     let doc = crate::xmldoc::parse(xml, false).map_err(|e| format!("BRO: onleesbaar antwoord ({e})"))?;
     if let Some(r) = rejection(&doc) {
@@ -188,10 +154,6 @@ pub fn parse_characteristics(xml: &str) -> Result<SearchResult, String> {
     Ok(result)
 }
 
-// ── Search ──────────────────────────────────────────────────────────────────
-
-/// All objects of `kind` in a WGS 84 box [w, s, e, n]. A box with more than
-/// the services' limit is split in four, up to four levels deep.
 pub fn search(kind: Kind, lonlat: [f64; 4]) -> Result<SearchResult, String> {
     let mut out = search_box(kind, lonlat, 0)?;
     let mut seen = std::collections::HashSet::new();
@@ -222,10 +184,6 @@ fn object_xml(kind: Kind, id: &str) -> Result<String, String> {
     super::http::get_text(&format!("{}/objects/{}", kind.api(), super::http::encode(id))).map_err(|e| format!("BRO {id}: {e}"))
 }
 
-// ── CPT ─────────────────────────────────────────────────────────────────────
-
-/// The columns of the CPT result block (`cptcommon:values`), in the order of
-/// `cptcommon:parameters` and of the IMBRO catalogue (25 columns).
 pub const CPT_COLUMNS: [&str; 25] = [
     "penetrationLength",
     "depth",
@@ -254,24 +212,17 @@ pub const CPT_COLUMNS: [&str; 25] = [
     "frictionRatio",
 ];
 
-/// One CPT measurement.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
-    /// Depth below the reference point (m): the inclination-corrected depth
-    /// when measured, else the penetration length.
     pub depth: f64,
-    /// Cone resistance qc (MPa).
     pub qc: f64,
-    /// Local friction fs (MPa).
     pub fs: Option<f64>,
-    /// Friction ratio Rf = fs / qc (%).
     pub rf: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Cpt {
     pub point: Point,
-    /// By depth, without repeated depths (rod changes) and missing qc.
     pub samples: Vec<Sample>,
     pub predrilled: f64,
 }
@@ -319,7 +270,6 @@ pub fn parse_cpt(xml: &str) -> Result<Cpt, String> {
         if ratio.is_some_and(|r| !r.is_finite()) { return Err(invalid.to_string()); }
         rows.push((length, Sample { depth: get(dp).unwrap_or(length), qc: q, fs: f, rf: ratio }));
     }
-    // The block may hold the rod changes twice and be out of order.
     rows.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut samples: Vec<Sample> = Vec::with_capacity(rows.len());
     for (_, s) in rows {
@@ -335,21 +285,15 @@ pub fn fetch_cpt(id: &str) -> Result<Cpt, String> {
     parse_cpt(&object_xml(Kind::Cpt, id)?)
 }
 
-// ── Soil types ──────────────────────────────────────────────────────────────
-
-/// Soil classes for the columns, in conventional colours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Grond {
     Grind,
     Zand,
     SiltigZand,
-    /// Silt and leem (loam).
     Silt,
     Klei,
     Veen,
-    /// Made ground and other material (puin, verharding, beton…).
     Antropogeen,
-    /// No measurement or description.
     Onbekend,
 }
 
@@ -369,8 +313,6 @@ impl Grond {
         }
     }
 
-    /// Conventional colours of Dutch borehole logs: sand yellow, clay green,
-    /// peat brown, silt/loam grey-green, gravel orange.
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
             Grond::Grind => (230, 146, 52),
@@ -385,21 +327,12 @@ impl Grond {
     }
 }
 
-/// Robertson's (2010) soil behaviour type index from the non-normalised
-/// chart: Isbt = √((3.47 − log₁₀(qc/pa))² + (log₁₀ Rf + 1.22)²), with qc in
-/// MPa, pa = 0.1 MPa (atmospheric pressure) and Rf in %. (P.K. Robertson,
-/// "Soil behaviour type from the CPT: an update", CPT'10, Huntington Beach.)
 pub fn isbt(qc: f64, rf: f64) -> f64 {
     let q = (qc.max(0.01) / 0.1).log10();
     let r = rf.max(0.05).log10();
     ((3.47 - q).powi(2) + (r + 1.22).powi(2)).sqrt()
 }
 
-/// The soil behaviour type zone of Robertson (2010) from [`isbt`]:
-/// 2 organic soil/peat (> 3.60), 3 clay (2.95–3.60), 4 silt mixtures
-/// (2.60–2.95), 5 sand mixtures (2.05–2.60), 6 sand (1.31–2.05),
-/// 7 gravelly to dense sand (< 1.31). Zones 1, 8 and 9 (sensitive and very
-/// stiff soils) need the normalised chart and are not used.
 pub fn sbt_zone(qc: f64, rf: f64) -> u8 {
     match isbt(qc, rf) {
         i if i > 3.60 => 2,
@@ -411,7 +344,6 @@ pub fn sbt_zone(qc: f64, rf: f64) -> u8 {
     }
 }
 
-/// A CPT sample's soil class (Robertson 2010 SBT zone) and the zone's name.
 pub fn classify(qc: f64, rf: f64) -> (Grond, &'static str) {
     match sbt_zone(qc, rf) {
         2 => (Grond::Veen, "veen/organische grond (SBT 2)"),
@@ -423,15 +355,12 @@ pub fn classify(qc: f64, rf: f64) -> (Grond, &'static str) {
     }
 }
 
-/// A soil layer: depths below the reference point (m).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Interval {
     pub top: f64,
     pub bottom: f64,
     pub soil: Grond,
-    /// The description: the SBT zone name, or the borehole's soil name.
     pub name: String,
-    /// Mean cone resistance (MPa) and friction ratio (%) of a CPT layer.
     pub qc: Option<f64>,
     pub rf: Option<f64>,
 }
@@ -442,15 +371,8 @@ impl Interval {
     }
 }
 
-/// A gap between samples larger than this is a layer without measurement.
 const GAP: f64 = 0.5;
 
-/// Soil layers of a CPT: each sample classified, consecutive samples of the
-/// same class merged, then layers thinner than `min` (m) merged into their
-/// thicker neighbour until none is left. Each sample stands for the depths
-/// halfway to its neighbours; gaps over 0.5 m (and a predrilled top) become
-/// layers "onbekend" that are never merged. Samples without a friction
-/// ratio count as missing.
 pub fn cpt_intervals(samples: &[Sample], min: f64) -> Vec<Interval> {
     let samples: Vec<Sample> = samples.iter().filter(|s| s.rf.is_some()).copied().collect();
     let mut out: Vec<Interval> = Vec::new();
@@ -474,9 +396,7 @@ pub fn cpt_intervals(samples: &[Sample], min: f64) -> Vec<Interval> {
     out
 }
 
-/// One continuous run of samples → layers.
 fn run_intervals(run: &[Sample], min: f64) -> Vec<Interval> {
-    // (top, bottom, class, name, Σqc·h, Σrf·h, Σh of rf)
     struct L {
         top: f64,
         bottom: f64,
@@ -507,7 +427,6 @@ fn run_intervals(run: &[Sample], min: f64) -> Vec<Interval> {
             _ => ls.push(L { top, bottom, soil, name, qh: s.qc * h, rh, rw }),
         }
     }
-    // A single sample has no thickness: keep it as a thin layer.
     while ls.len() > 1 {
         let Some((i, _)) = ls.iter().enumerate().filter(|(_, l)| l.bottom - l.top < min).min_by(|a, b| (a.1.bottom - a.1.top).total_cmp(&(b.1.bottom - b.1.top))) else { break };
         let th = |l: &L| l.bottom - l.top;
@@ -526,7 +445,6 @@ fn run_intervals(run: &[Sample], min: f64) -> Vec<Interval> {
         t.qh += l.qh;
         t.rh += l.rh;
         t.rw += l.rw;
-        // Neighbours of the same class join.
         let mut k = 1;
         while k < ls.len() {
             if ls[k].soil == ls[k - 1].soil {
@@ -556,7 +474,6 @@ fn run_intervals(run: &[Sample], min: f64) -> Vec<Interval> {
         .collect()
 }
 
-/// "zwakSiltigZand" → "zwak siltig zand".
 pub fn humanize(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 4);
     for (i, c) in name.chars().enumerate() {
@@ -568,11 +485,6 @@ pub fn humanize(name: &str) -> String {
     out
 }
 
-/// The class of a described soil name, NEN-EN-ISO 14688 (geotechnicalSoilName,
-/// e.g. "kleiigZand", "zwakZandigeKleiMetGrind") or NEN 5104 (soilNameNEN5104,
-/// e.g. "matigSiltigeKlei", "mineraalarmVeen"): the main noun decides; sand
-/// with a strong or moderate (or ISO's ungraded) silt or clay admixture is
-/// silty sand; "…MetGrind" is an admixture, not the main soil.
 pub fn soil_of_name(name: &str) -> Grond {
     let main = match name.find("Met").filter(|i| *i > 0) {
         Some(i) => &name[..i],
@@ -595,14 +507,10 @@ pub fn soil_of_name(name: &str) -> Grond {
     }
 }
 
-// ── BHR-GT ──────────────────────────────────────────────────────────────────
-
 #[derive(Clone, Debug, Default)]
 pub struct Bhr {
     pub point: Point,
-    /// The described layers, from the log that covers most depth.
     pub layers: Vec<Interval>,
-    /// The log's description procedure (ISO14688…, NEN5104…).
     pub procedure: String,
 }
 
@@ -631,7 +539,6 @@ pub fn parse_bhr(xml: &str) -> Result<Bhr, String> {
     let obj = first(doc.root_element(), "BHR_GT_O").ok_or(invalid)?;
     let point = point_of(obj, false);
     let desc = first(obj, "boreholeSampleDescription");
-    // A field log covers the whole boring; a lab log only its samples.
     let layers = desc
         .into_iter()
         .flat_map(|d| d.descendants().filter(|n| n.is_element() && n.tag_name().name() == "descriptiveBoreholeLog"))
@@ -646,7 +553,6 @@ pub fn fetch_bhr(id: &str) -> Result<Bhr, String> {
     parse_bhr(&object_xml(Kind::Bhr, id)?)
 }
 
-/// Fetch objects on a few threads at once; failures are returned per id.
 pub fn fetch_many<T: Send>(ids: &[String], f: fn(&str) -> Result<T, String>, progress: &dyn Fn(String)) -> Vec<Result<T, String>> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done = std::sync::atomic::AtomicUsize::new(0);
@@ -660,7 +566,6 @@ pub fn fetch_many<T: Send>(ids: &[String], f: fn(&str) -> Result<T, String>, pro
                 done.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             });
         }
-        // Progress from this thread only (the callback need not be Sync).
         loop {
             let d = done.load(std::sync::atomic::Ordering::SeqCst);
             progress(format!("BRO: {d}/{} objecten…", ids.len()));
@@ -913,7 +818,6 @@ mod tests {
         assert_eq!(b.len(), 2);
         assert_eq!((b[0].id.as_str(), b[0].cpt, b[0].rd, b[0].surface, b[0].end_depth), ("BHR000000360509", false, Some([104080.16, 424379.25]), Some(0.27), Some(11.6)));
         assert_eq!(b[0].date, "2020-11-05");
-        // More than 2000 objects: the service's reason, for a split search.
         let e = parse_characteristics(&fixture("cpt-rejection.xml")).unwrap_err();
         assert!(e.contains("groter dan 2000"), "{e}");
         assert!(super::super::http::service_error(&fixture("cpt-rejection.xml")).unwrap().contains("2000"));
@@ -925,8 +829,6 @@ mod tests {
         assert_eq!(c.point.id, "CPT000000091945");
         assert_eq!(c.point.rd, Some([104695.84, 425221.2]));
         assert_eq!((c.point.surface, c.point.end_depth, c.point.date.as_str()), (Some(2.47), Some(25.225), "2018-10-02"));
-        // The block: 0.00 (no qc), 0.02 … 2.38 and 6.72 … 7.30 with a rod
-        // change written twice; sorted, without repeats.
         let s = &c.samples;
         assert!(s.windows(2).all(|w| w[1].depth > w[0].depth));
         assert_eq!(s[0], Sample { depth: 0.02, qc: 1.414, fs: Some(0.005), rf: Some(0.1) });
@@ -935,7 +837,6 @@ mod tests {
         assert!(s.iter().any(|x| x.depth > 7.0));
         let n = s.len();
         assert!((140..=152).contains(&n), "{n}");
-        // Layers: sand on top, a gap without measurement, then deeper layers.
         let iv = cpt_intervals(s, 0.2);
         assert_eq!(iv[0].top, 0.02);
         assert!(iv.iter().any(|i| i.soil == Grond::Onbekend && i.thickness() > 3.0), "{iv:#?}");
@@ -946,8 +847,6 @@ mod tests {
 
     #[test]
     fn robertson_zones() {
-        // Typical Dutch soils: Holocene peat, soft clay, silty sand, sand,
-        // dense Pleistocene sand.
         assert_eq!(classify(0.3, 8.0).0, Grond::Veen);
         assert_eq!(classify(0.5, 4.0).0, Grond::Klei);
         assert_eq!(classify(1.5, 2.0).0, Grond::Silt);
@@ -960,7 +859,6 @@ mod tests {
     #[test]
     fn layers_merge_and_thin_ones_go() {
         let s = |d: f64, qc: f64, rf: f64| Sample { depth: d, qc, fs: None, rf: Some(rf) };
-        // 1 m sand, one clay sample (0.1 m), 1 m sand, 1 m peat.
         let mut v = Vec::new();
         for i in 0..=10 {
             v.push(s(i as f64 * 0.1, 10.0, 0.6));
@@ -976,7 +874,6 @@ mod tests {
         assert_eq!(iv.iter().map(|i| i.soil).collect::<Vec<_>>(), vec![Grond::Zand, Grond::Veen], "{iv:#?}");
         assert!((iv[0].bottom - 2.15).abs() < 1e-9 && (iv[1].bottom - 3.1).abs() < 1e-9, "{iv:#?}");
         assert!((iv[1].qc.unwrap() - 0.3).abs() < 1e-9 && (iv[1].rf.unwrap() - 8.0).abs() < 1e-9);
-        // A gap of a metre is a layer without measurement.
         let g = cpt_intervals(&[s(0.0, 10.0, 0.6), s(0.2, 10.0, 0.6), s(1.5, 10.0, 0.6), s(1.7, 10.0, 0.6)], 0.2);
         assert_eq!(g.iter().map(|i| i.soil).collect::<Vec<_>>(), vec![Grond::Zand, Grond::Onbekend, Grond::Zand]);
     }
@@ -998,7 +895,6 @@ mod tests {
 
     #[test]
     fn a_borehole_object() {
-        // NEN-EN-ISO 14688 names; the field log, not the lab log of samples.
         let b = parse_bhr(&fixture("bhrgt-BHR000000431162.xml")).unwrap();
         assert_eq!(b.point.id, "BHR000000431162");
         assert_eq!((b.point.rd, b.point.surface), (Some([104900.855, 425016.05]), Some(0.564)));
@@ -1006,14 +902,12 @@ mod tests {
         assert_eq!(b.layers[0], Interval { top: 0.0, bottom: 0.3, soil: Grond::Zand, name: "zand".into(), qc: None, rf: None });
         assert!(b.layers.iter().any(|l| l.soil == Grond::SiltigZand && l.name == "kleiig zand"));
         assert!(b.layers.len() >= 8, "{:#?}", b.layers);
-        // NEN 5104 names (IMBRO/A archive).
         let b = parse_bhr(&fixture("bhrgt-BHR000000449010.xml")).unwrap();
         let soils: std::collections::HashSet<Grond> = b.layers.iter().map(|l| l.soil).collect();
         assert!(soils.contains(&Grond::Veen) && soils.contains(&Grond::Klei), "{:#?}", b.layers);
         assert!(b.layers.windows(2).all(|w| w[1].top >= w[0].top));
     }
 
-    /// Live: the BRO around the Grote Kerk in Dordrecht.
     #[test]
     #[ignore]
     fn live_dordrecht() {
