@@ -434,10 +434,10 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
 
 /// Where the findings go in a length profile of the axis, when there is one:
 /// the frame's origin, base height, exaggeration and units.
-fn profile_frame(doc: &CadDocument, axis_name: &str) -> Option<(f64, f64, f64, f64, f64)> {
+fn profile_frame(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<(f64, f64, f64, f64, f64)> {
     let e = doc
         .model_space_entities()
-        .filter(|e| super::data_value(e, "lengteprofiel").is_some() && super::data_value(e, "as").as_deref() == Some(axis_name))
+        .filter(|e| super::data_value(e, "lengteprofiel").is_some() && as_profiel::made_for(e, axis, axis_name))
         .last()?;
     let g = |k: &str| super::data_value(e, k).and_then(|v| v.parse::<f64>().ok());
     Some((g("x_nul")?, g("y_basis")?, g("basis")?, g("overhoging")?, g("eenheid")?))
@@ -456,7 +456,7 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
     let f = ctx.f;
     let len_m = al.length() / f;
     let mut found = check_plan(&al, f, &g, &l);
-    let pvis = super::corridor::profile_of(&doc, &al.name);
+    let pvis = super::corridor::profile_of(&doc, h, &al.name);
     if let Some(p) = &pvis {
         found.extend(check_profile(p, &g, &l));
     }
@@ -470,7 +470,7 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
     let spec = ctx.layer("AL", "AANKLEDING", Element::G)?;
     let spec_t = ctx.layer("AL", "AANKLEDING", Element::T)?;
     let mut out = Out::default();
-    let frame = profile_frame(&doc, &al.name);
+    let frame = profile_frame(&doc, h, &al.name);
     for (i, fd) in found.iter().enumerate() {
         let data = record(&[("toets", name.clone()), ("controle", fd.check.to_string()), ("station", format!("{:.3}", al.start + fd.s0)), ("bron", fd.source.clone())]);
         let (a, b) = (fd.s0.clamp(0.0, len_m) * f, fd.s1.clamp(0.0, len_m) * f);

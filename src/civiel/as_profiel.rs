@@ -801,6 +801,17 @@ pub fn axis(doc: &CadDocument, handle: Option<Handle>) -> Result<(Alignment, Han
     }
 }
 
+/// Whether `e`, a length profile's frame or a design profile, was made for
+/// the axis `axis` named `name`: by the axis it records (`as_handle`), or,
+/// made before it recorded one, by its name. Two axes of one name, such as
+/// an existing road on B and its design on N, each have their own.
+pub fn made_for(e: &EntityType, axis: Handle, name: &str) -> bool {
+    match super::data_value(e, "as_handle") {
+        Some(h) => super::api::parse_handle(&h).ok() == Some(axis),
+        None => super::data_value(e, "as").as_deref() == Some(name),
+    }
+}
+
 /// The next free "As n" in the drawing.
 fn next_name(doc: &CadDocument) -> String {
     let n = doc
@@ -1244,7 +1255,8 @@ fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
     if index.iter().any(|(k, key, _)| k == "labels" && key.split(' ').nth(1).is_some_and(|b| b.eq_ignore_ascii_case(hex))) {
         stale.push("labels (CIV_LABELS_UPDATE)".to_string());
     }
-    if index.iter().any(|(k, key, _)| k == "ontwerpprofiel" && key == name) {
+    // Kept under the axis's handle; before that, under its name.
+    if index.iter().any(|(k, key, hs)| k == "ontwerpprofiel" && !hs.is_empty() && (key.eq_ignore_ascii_case(hex) || key == name)) {
         stale.push(format!("{} (CIV_DESIGN_PROFILE)", crate::lang::tr("ontwerpprofiel", "design profile")));
     }
     let corridors: Vec<&str> = index.iter().filter(|(k, key, _)| k == "corridor" && key.strip_prefix("Corridor ") == Some(name)).map(|(_, key, _)| key.as_str()).collect();
@@ -1416,6 +1428,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let frame_data = record(&[
         ("lengteprofiel", title.clone()),
         ("as", al.name.clone()),
+        ("as_handle", super::api::handle_text(axis_h)),
         ("x_nul", format!("{:.6}", gx(0.0))),
         ("y_basis", format!("{:.6}", gy(base))),
         ("basis", format!("{base:.4}")),
@@ -1902,11 +1915,11 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let (frame, pvi_mode, drawn): (&EntityType, bool, Vec<(f64, f64)>) = match pvi {
         // PVIs as station:height, in the newest length profile of the axis.
         Some(list) => {
-            let (al, _, _) = axis(&doc, axis_h)?;
+            let (al, h, _) = axis(&doc, axis_h)?;
             let (frame, _) = frames
                 .iter()
                 .rev()
-                .find(|(e, _)| super::data_value(e, "as").as_deref() == Some(al.name.as_str()))
+                .find(|(e, _)| made_for(e, h, &al.name))
                 .ok_or_else(|| format!("maak eerst een lengteprofiel van {} (CIV_LONG_PROFILE)", if al.name.is_empty() { "deze as" } else { &al.name }))?;
             (*frame, true, list)
         }
@@ -1935,6 +1948,9 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let get = |k: &str| data_f64(frame, k).ok_or_else(|| format!("het lengteprofiel mist '{k}'"));
     let (x_nul, y_basis, basis, v, f, start, length) = (get("x_nul")?, get("y_basis")?, get("basis")?, get("overhoging")?, get("eenheid")?, get("beginstation")?, get("lengte_m")?);
     let as_name = super::data_value(frame, "as").unwrap_or_default();
+    // The axis the frame was drawn for; a frame from before it recorded
+    // one knows only the name.
+    let as_handle = super::data_value(frame, "as_handle");
     let mut pts: Vec<(f64, f64)> = if pvi_mode {
         drawn.iter().map(|(st, z)| ((st - start).clamp(0.0, length), *z)).collect()
     } else {
@@ -1968,7 +1984,10 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     ss.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
     let curve: Vec<XY> = ss.iter().map(|s| to(*s, design_z(&pvis, *s))).collect();
     let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
-    let data = record(&[("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone()), ("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
+    let mut pairs = vec![("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone())];
+    pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
+    pairs.extend([("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
+    let data = record(&pairs);
     // Grades and PVI marks are graphics of the profile, not objects in plan.
     let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
@@ -2002,15 +2021,28 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     }
     // In place of the axis's earlier design profile, with its grades and
     // PVI marks: the curve keeps its identity.
-    let run = super::rerun::key("ontwerpprofiel", &as_name);
+    // Kept under the axis (its handle), so that two axes of one name have
+    // a design profile each. Before that it was kept under the axis name:
+    // that run is the earlier one when its design profile is of this axis.
+    let key = as_handle.clone().unwrap_or_else(|| as_name.clone());
+    let run = super::rerun::key("ontwerpprofiel", &key);
+    let axis = as_handle.as_deref().and_then(|h| super::api::parse_handle(h).ok());
+    let ours = |e: &EntityType| super::data_value(e, "ontwerpprofiel").is_some() && axis.map_or(super::data_value(e, "as").as_deref() == Some(as_name.as_str()), |h| made_for(e, h, &as_name));
     let mut earlier = super::rerun::drawn(&run);
+    if earlier.is_empty() && as_handle.is_some() {
+        let by_name = super::rerun::drawn(&super::rerun::key("ontwerpprofiel", &as_name));
+        let named: Vec<EntityType> = crate::bridge::entities(&by_name).unwrap_or_default().into_iter().flatten().filter(|e| super::data_value(e, "ontwerpprofiel").is_some()).collect();
+        if !named.is_empty() && named.iter().all(ours) {
+            earlier = by_name;
+        }
+    }
     if earlier.is_empty() {
-        earlier = doc.model_space_entities().filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && super::data_value(e, "as").as_deref() == Some(as_name.as_str())).map(|e| e.common().handle).collect();
+        earlier = doc.model_space_entities().filter(|e| ours(e)).map(|e| e.common().handle).collect();
     }
     let (handles, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
         let handles = out.write_handles("Ontwerpprofiel")?;
         if let Some(h) = handles.first() {
-            crate::bridge::index_add("ontwerpprofiel", &as_name, &[*h], true);
+            crate::bridge::index_add("ontwerpprofiel", &key, &[*h], true);
         }
         Ok(handles)
     })?;

@@ -657,7 +657,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let doc = super::document(&["tin", "as", "ontwerpprofiel"], &req.axis.into_iter().collect::<Vec<_>>())?;
     let (al, axis, _) = as_profiel::axis(&doc, req.axis)?;
     let name = if al.name.is_empty() { "As".to_string() } else { al.name.clone() };
-    let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, &al.name);
+    let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, axis, &al.name);
     let lay = sheet_layout(&req.paper);
     let rows = rows(design.is_some());
     let bands_mm: f64 = rows.iter().map(|r| r.mm()).sum();

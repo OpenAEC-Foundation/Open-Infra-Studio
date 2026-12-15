@@ -494,11 +494,12 @@ pub enum Grade {
     AboveGround(f64),
 }
 
-/// The design profile drawn for an axis: PVIs from its object data.
-pub fn profile_of(doc: &CadDocument, axis_name: &str) -> Option<Vec<Pvi>> {
+/// The design profile drawn for the axis `axis` named `axis_name`
+/// ([`as_profiel::made_for`]): PVIs from its object data.
+pub fn profile_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<Vec<Pvi>> {
     let e = doc
         .model_space_entities()
-        .filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && super::data_value(e, "as").as_deref() == Some(axis_name))
+        .filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && as_profiel::made_for(e, axis, axis_name))
         .last()?;
     let pts: Vec<(f64, f64)> = super::data_value(e, "pvi")?
         .split(';')
@@ -1202,7 +1203,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let lines: Vec<(String, TargetLine)> = req.targets.iter().map(|(n, h)| Ok((n.clone(), target_line(&doc, *h, f)?))).collect::<Result<_, String>>()?;
     let grade = match req.grade {
         Some(g) => g,
-        None => Grade::Profile(profile_of(&doc, &al.name).ok_or_else(|| {
+        None => Grade::Profile(profile_of(&doc, axis_h, &al.name).ok_or_else(|| {
             trf!(
                 "{} heeft geen ontwerpprofiel: maak er een (CIV_DESIGN_PROFILE) of geef NIVEAU=… of BOVEN=…",
                 "{} has no design profile: make one (CIV_DESIGN_PROFILE) or give NIVEAU=… or BOVEN=…",

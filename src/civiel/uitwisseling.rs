@@ -391,7 +391,7 @@ pub fn gather_from(
         let name = unique(&raw, &mut taken);
         // The ground line: wherever the drawing has a ground TIN, or the
         // axis has a length profile (then from AHN when there is no TIN).
-        let framed = doc.model_space_entities().any(|x| data_value(x, "lengteprofiel").is_some() && data_value(x, "as").as_deref() == Some(al.name.as_str()));
+        let framed = doc.model_space_entities().any(|x| data_value(x, "lengteprofiel").is_some() && super::as_profiel::made_for(x, e.common().handle, &al.name));
         let mut profile = None;
         if has_b_tin || framed {
             if let Some(g) = ground.get() {
@@ -429,7 +429,7 @@ pub fn gather_from(
             start: al.start,
             segs: al.segs.iter().map(|s| seg_to_project(ctx, s)).collect(),
             ground: profile,
-            design: super::corridor::profile_of(doc, &al.name),
+            design: super::corridor::profile_of(doc, e.common().handle, &al.name),
         });
     }
 

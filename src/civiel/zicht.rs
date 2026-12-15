@@ -404,7 +404,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
         _ => String::new(),
     };
     // The road: the design profile, else the ground along the axis.
-    let pvis = super::corridor::profile_of(&doc, &al.name);
+    let pvis = super::corridor::profile_of(&doc, h, &al.name);
     let ground_heights: Vec<f64>;
     let surface_label: String;
     let road: Box<dyn Fn(f64) -> f64> = match &pvis {

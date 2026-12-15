@@ -921,7 +921,13 @@ def corridor_drawn_again(root):
         old_now = {e["handle"] for e in send("query")["entities"]}
         old_axes = axes_named(send)
         new_corridor = tagged(send, "corridor=Corridor Weg")
+        # Its design profile, which knows its axis only by name, is that
+        # axis's: drawn again, it is replaced.
+        old_design = tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg")
+        old_design_again = command(f"CIV_DESIGN_PROFILE AS={old_axis} PVI=0:10.6;50:10.6", "old_design", part=None)
+        new_design = tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg")
     print("corridor_drawn_again (before runs):", {"axis": old_axis_again, "corridor": {k: v for k, v in old_corridor_again.items() if k in ("vervangen", "niet_vervangen", "dwarsprofielen_niet_herkend")}})
+    assert len(old_design) == 1 and len(new_design) == 1 and old_design != new_design and old_design_again.get("vervangen"), (old_design, new_design, old_design_again)
     assert old_axes == {("Weg", "B"): [old_axis]} and old_axis_again.get("herzien") == old_axis and "niet_gevonden" not in old_axis_again, old_axis_again
     assert old_axis_again["verouderd"] == [], ("the same axis drawn again leaves nothing out of date", old_axis_again)
     assert old_corridor and not old_corridor & old_now and len(new_corridor) == len(old_corridor), (len(old_corridor), len(new_corridor))
@@ -1056,6 +1062,12 @@ def axis_drawn_again(root):
         redrawn = {e["handle"] for e in send("query")["entities"]} - profiles
         redrawn_ids = sorted(oi_ids(send, redrawn).values())
         command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.5;50:10.5", "design", part=None)
+        # The existing road of the same name has a design profile of its
+        # own: drawing it leaves the design axis's one as it is.
+        command(f"CIV_LONG_PROFILE AS={existing}", "existing_length", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={existing} PVI=0:9.5;50:9.5", "existing_design", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={existing} PVI=0:9.6;50:9.6", "existing_design_again", part=None)
+        designs = sorted(next(v[4:] for v in fields(send, h, "OPENINFRA") if v.startswith("pvi=")) for h in tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg"))
         command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "corridor", part=None)
         command(f"CIV_LABELS AS={axis} SOORT=stationering", "labels", part=None)
         first = axes_named(send)
@@ -1113,6 +1125,7 @@ def axis_drawn_again(root):
         shared_corridor = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "shared_corridor", part=None)
         weg_again = tagged(send, "corridor=Corridor Weg")
         locked_at_end = {l["name"] for l in send("layers")["layers"] if l["locked"]}
+    assert designs == ["0.000:10.500;50.000:10.500", "0.000:9.600;50.000:9.600"], ("each axis of one name has its own design profile", designs)
     print("axis_drawn_again (imported axis):", {"layer": axis_layer, "file_corridor": file_corridor.get("vervangen"), "shared_corridor": shared_corridor.get("vervangen"), "by_hand": by_hand, "refused": refused_message})
     # An axis read from a file on N is one to build on: its corridor, and
     # the corridor of the axis drawn on the layer it shares, are drawn there,
