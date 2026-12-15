@@ -700,12 +700,12 @@ pub fn made_for(e: &EntityType, axis: Handle, name: &str) -> bool {
 }
 
 fn next_name(doc: &CadDocument) -> String {
-    let n = doc
-        .model_space_entities()
-        .filter_map(|e| super::data_value(e, "as"))
-        .filter_map(|s| s.strip_prefix("As ").and_then(|n| n.trim().parse::<usize>().ok()))
-        .max()
-        .unwrap_or(0);
+    let number = |e: &EntityType| super::data_value(e, "as").and_then(|s| s.strip_prefix("As ").and_then(|n| n.trim().parse::<usize>().ok()));
+    let mut n = doc.model_space_entities().filter_map(number).max().unwrap_or(0);
+    let _ = crate::bridge::visit_query_pages(serde_json::json!({"layer": "*-AM-AS-G"}), 500, |e| {
+        n = n.max(number(&e).unwrap_or(0));
+        Ok(())
+    });
     format!("As {}", n + 1)
 }
 
@@ -860,6 +860,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     if let Some(n) = name {
         al.name = n;
     }
+    let _held = crate::bridge::hold_writes();
     if al.name.is_empty() {
         al.name = next_name(&doc);
     }
