@@ -1281,13 +1281,38 @@ def existing_ground(root, ahn=False):
             run(site, "site")
             run(f"CIV_LANDXML {survey('along', grid('Langs', range(-10, 51, 10), range(0, 21, 10), lambda x, y: 1.0))}", "along")
             run("CIV_ALIGNMENT PI=155000,463010;155040,463010 NAAM=Kort STATUS=N", "short")
-            run(f"CIV_LONG_PROFILE AS={result('short')['data']['as']} PLAATS=155000,462800", "profile17")
+            run(f"CIV_LONG_PROFILE AS={result('short')['data']['as']} STAP=5 PLAATS=155000,462800", "profile17")
             run(f"CIV_LANDXML {square('Werf', 0, 60, 20, 3.0, datum='Yard', file='beside')}", "beside")
             run("CIV_PROFILES_UPDATE", "update17")
             run("CIV_PROFILES_UPDATE CONTROLE", "check17")
             assert result("check17")["data"]["verouderd"] == 0, result("check17")
+            # Across the axis between the stations the profile reads (every
+            # 5 m), on top: the profile does not read it, so it stays as it is.
+            run(f"CIV_LANDXML {survey('between', grid('Strook', [2, 3], range(0, 21, 10), lambda x, y: 3.0), datum='Yard')}", "between")
+            run("CIV_PROFILES_UPDATE STAP=5", "update17between")
+            run("CIV_PROFILES_UPDATE CONTROLE", "check17between")
+            assert result("check17between")["data"]["verouderd"] == 0, result("check17between")
 
-    @case("D18: wide cross sections are out of date when a survey they cut is replaced")
+    @case("K7: swapping two surveys that meet along a length profile makes it out of date; the update keeps how it was drawn")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('seamLow', grid('Laag', range(0, 21, 10), range(0, 11, 10), lambda x, y: 1.0))}", "low")
+            run(f"CIV_LANDXML {survey('seamHigh', grid('Hoog', range(0, 21, 10), range(10, 21, 10), lambda x, y: 3.0))}", "high")
+            run("CIV_ALIGNMENT PI=155000,463010;155020,463010 NAAM=Naad STATUS=N", "seam")
+            run(f"CIV_LONG_PROFILE AS={result('seam')['data']['as']} STAP=5 OVERHOGING=20 PLAATS=155000,462800", "seamProfile")
+            assert result("seamProfile")["data"]["maaiveld_max"] == 3.0, result("seamProfile")
+            run("CIV_TERRAIN_ORDER TERREIN=Laag BOVEN=Hoog", "swap")
+            run("CIV_PROFILES_UPDATE CONTROLE", "seamStale")
+            assert result("seamStale")["data"]["verouderd"] == 1, result("seamStale")
+            run("CIV_PROFILES_UPDATE", "seamUpdate")
+            assert result("seamUpdate")["data"]["maaiveld_max"] == 1.0, result("seamUpdate")
+            run("CIV_PROFILES_UPDATE CONTROLE", "seamCurrent")
+            assert result("seamCurrent")["data"]["verouderd"] == 0, result("seamCurrent")
+            frame, = [f for f in (fields(send, e["handle"], "OPENINFRA") for e in send("query")["entities"]) if "lengteprofiel=Lengteprofiel Naad" in f]
+            assert "overhoging=20" in frame, frame
+
+    @case("D18: wide cross sections are out of date when a survey they cut is replaced, and are drawn again as wide")
     def _():
         with drawing(root) as (send, run):
             run(site, "site")
@@ -1301,6 +1326,13 @@ def existing_ground(root, ahn=False):
             run(f'CIV_LANDXML {higher} VERVANGT=Strook', "replaced")
             run("CIV_PROFILES_UPDATE CONTROLE", "after18")
             assert result("after18")["data"]["verouderd"] == 1, result("after18")
+            # Drawn again with its own widths, whatever the settings say.
+            run("CIV_PROFILES_UPDATE", "update18")
+            run("CIV_PROFILES_UPDATE CONTROLE", "current18")
+            assert result("current18")["data"]["verouderd"] == 0, result("current18")
+            lines = [e for e in send("query")["entities"] if "dwarsprofiel=" in " ".join(fields(send, e["handle"], "OPENINFRA"))]
+            widths = {round(math.dist(*e["vertices"]), 6) for e in lines}
+            assert len(lines) == 3 and widths == {320.0}, (len(lines), widths)
 
     # ── Matching what was written (decision F) ───────────────────────────────
 

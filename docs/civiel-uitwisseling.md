@@ -279,8 +279,8 @@ gives the height there, exactly; the ones under it give the height where it
 does not lie. Nothing is blended, and an overlap never stops a tool.
 
 - Only the deliveries that show where the work reads the ground take part:
-  a profile along its axis, cross sections along their section lines, a
-  corridor, sewer, plateau, spot label or survey point where it samples, a
+  a profile, cross sections, a corridor, sewer, plateau, spot label or
+  survey point where it samples, a
   volume under its design, a water drop where it runs. A survey on another
   height reference beside the work does not stop it.
 - The deliveries that give the heights a tool uses must have the same height
@@ -394,8 +394,8 @@ existing ground it lies over: without overlap it is refused, because it
 would only take ground away. The result says how much of the old survey's
 area is now without any ground (`zonder_maaiveld_m2`, counted once where
 the old surveys overlapped each other), that `BOVEN=` keeps it, which
-profiles in the dependency graph read it along their axis or section lines
-(`opnieuw`), and which other products to make again. When one file brings
+profiles in the dependency graph sample it (`opnieuw`), and which other
+products to make again. When one file brings
 several surfaces, each old survey's successor is the highest new one that
 lies over it (`opvolger` names them); a design in the same file is never a
 successor.
@@ -437,6 +437,30 @@ import has; the other surfaces take that status. Name others with
 ground overlap, the import says so (`eigen_overlap`) and how to read one as
 a design; the later one in the file lies on top.
 
+### Profiles on the existing ground
+
+A length profile and cross sections go into the drawing's dependency graph
+with how they were drawn: the step, the exaggeration, the scale, the
+sections per row, the drawing status and discipline, and for cross
+sections their spacing and widths. Their ground is recorded as the heights
+the drawing took, at exactly the places it sampled (every step along the
+axis and at each tangent point; every step across each section and on the
+axis), with the height reference of what gave them. A revision, a change of
+the order or a survey that gives another height at one of those places
+makes the profile out of date (`CIV_PROFILES_UPDATE CONTROLE`); a survey
+that gives none of them does not, and neither does one of another height
+reference beside it.
+
+`CIV_PROFILES_UPDATE` draws each out-of-date profile again the same way, at
+the same place. An option given to the update (`STAP=`, `OVERHOGING=`,
+`DOVERHOGING=`, `OM=`, `LINKS=`, `RECHTS=`, `PERRIJ=`, `SCHAAL=`,
+`STATUS=`) applies instead, to everything it draws again. A profile
+recorded by an earlier version keeps what that recorded (the layout of
+cross sections, the exaggeration in a length profile's frame) and takes the
+rest from the current settings. Its ground was recorded another way, so in
+a drawing made with an earlier version every profile on a terrain in the
+drawing reads as out of date once; after the update it reads as up to date.
+
 ### Whole terrains
 
 A tool that takes a whole terrain gets the composite as one surface: each
@@ -454,7 +478,6 @@ reads:
 | Water drop | the deliveries under the start points and those water can run onto, on and on (they overlap, or the outline of one lies on the other) | the triangles the drops ran over, both sides of a step included |
 | Catchment | the same, from the outlets | all of it |
 | Sight lines, settlement map | the area around the axis or load | all of it |
-| Dependency graph of profiles | along the axis (length profile) or the section lines (cross sections) | the same: a change there makes the profile out of date, elsewhere not |
 | Volume, grading volume | the deliveries the design overlaps; two selected surveys, of which one may be superseded: the superseded or lower one is the ground | the deliveries that show under the design |
 
 A water drop runs on where one survey ends on another: down the step to the

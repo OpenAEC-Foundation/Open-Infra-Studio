@@ -13,8 +13,8 @@
 //!   one surface ([`Composite`]): each lower delivery clipped by the plan
 //!   cover of the ones above it, exactly, triangle by triangle. Every
 //!   triangle knows the delivery it comes from, so the tool checks the
-//!   height references of what shows where it works: at its points, along
-//!   its lines, under its design, or all of it.
+//!   height references of what shows where it works: at its points, on
+//!   the triangles it ran over, under its design, or all of it.
 //! - The order is a number on each delivery (`oi.terrain.v1.order`, higher
 //!   lies on top), written when it arrives and changed with
 //!   `CIV_TERRAIN_ORDER`; after every change the current deliveries have
@@ -705,53 +705,6 @@ fn meets(t: [XY; 3], footprint: &Tin) -> bool {
     })
 }
 
-/// Whether a line segment runs through plan triangle `t` over a length.
-fn crosses(t: [XY; 3], a: XY, b: XY) -> bool {
-    let d = [b[0] - a[0], b[1] - a[1]];
-    let ccw = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1]) >= 0.0;
-    let t = if ccw { t } else { [t[0], t[2], t[1]] };
-    let (mut lo, mut hi) = (0.0f64, 1.0f64);
-    for k in 0..3 {
-        let (p, q) = (t[k], t[(k + 1) % 3]);
-        let e = [q[0] - p[0], q[1] - p[1]];
-        // Inside is left of each edge: cross(e, x - p) >= 0.
-        let at_a = e[0] * (a[1] - p[1]) - e[1] * (a[0] - p[0]);
-        let rate = e[0] * d[1] - e[1] * d[0];
-        if rate.abs() < 1e-300 {
-            if at_a < 0.0 {
-                return false;
-            }
-            continue;
-        }
-        let s = -at_a / rate;
-        if rate > 0.0 {
-            lo = lo.max(s);
-        } else {
-            hi = hi.min(s);
-        }
-        if lo > hi {
-            return false;
-        }
-    }
-    let length = d[0].hypot(d[1]);
-    (hi - lo) * length > 1e-9 * length.max(1.0) || (length < 1e-12 && lo <= hi)
-}
-
-/// The triangles of `tin` that a line of `segments` runs through.
-pub(crate) fn along(tin: &Tin, segments: &[(XY, XY)]) -> Vec<usize> {
-    let mut out = BTreeSet::new();
-    for &(a, b) in segments {
-        let lo = [a[0].min(b[0]), a[1].min(b[1])];
-        let hi = [a[0].max(b[0]), a[1].max(b[1])];
-        for t in tin.triangles_near(lo, hi) {
-            if !out.contains(&t) && crosses(tin.corners(t).map(|p| [p[0], p[1]]), a, b) {
-                out.insert(t);
-            }
-        }
-    }
-    out.into_iter().collect()
-}
-
 /// One delivery that shows in a composite.
 struct Part {
     name: String,
@@ -858,12 +811,6 @@ impl Composite {
     /// For a tool that reads it under a surface of its own (a design).
     pub fn check_within(&mut self, footprints: &[&Tin]) -> Result<HeightReference, String> {
         let used = self.within(footprints);
-        self.check(used)
-    }
-
-    /// For a tool that reads it along lines (sections, an axis).
-    pub fn check_along(&mut self, segments: &[(XY, XY)]) -> Result<HeightReference, String> {
-        let used = self.parts_of(along(&self.tin, segments));
         self.check(used)
     }
 
@@ -1524,13 +1471,13 @@ impl Replacement {
             ));
         }
         // What was drawn on the old ground: the profiles in the graph that
-        // read it (along their axis, or along their section lines), and the
-        // commands for the rest.
+        // read it (where they sample the ground), and the commands for the
+        // rest.
         let products: Vec<String> = super::graaf::read()
             .into_iter()
             .filter(|p| {
-                let lines = super::graaf::footprint(doc, p);
-                olds.iter().any(|d| !along(&d.tin, &lines).is_empty())
+                let points = super::graaf::footprint(doc, p);
+                olds.iter().any(|d| points.iter().any(|q| d.tin.height(*q).is_some()))
             })
             .map(|p| format!("{} {}", p.soort, p.as_handle))
             .collect();
