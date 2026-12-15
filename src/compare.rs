@@ -1,0 +1,1332 @@
+//! Compare two versions of a drawing, object by object.
+//!
+//! Every object is read into one [`State`]: what kind of thing it is, its
+//! name and group (network, road), its fields, its shape per part and one
+//! fingerprint over all of that, made in one place ([`Side::read`]) from a
+//! `CadDocument`. A file format that does not come as a drawing (a GWSW
+//! file) gives the same states (`civiel::riool::gwsw_side`). [`compare`]
+//! takes two sets of states and says, per object (`oi.id`), whether it is
+//! unchanged, changed, new or removed, in the designer's words; each row
+//! names the entities on both sides.
+//!
+//! Objects have three roles. A design object is what a designer sets out
+//! (a manhole, a pipe, an axis, a corridor, a terrain, a library object).
+//! A derived object only shows others (labels, profile drawings, analysis
+//! maps): it is counted, and a change to it is one that follows. A plain CAD
+//! entity has no identity: it is matched by handle when both drawings are
+//! the same drawing (they share its UUID), else by identical geometry, and
+//! only counted.
+//!
+//! Within a design object, a change to a computed field (a level that
+//! follows from a larger pipe upstream, a length that follows from a moved
+//! manhole) is told apart from one the designer made: an object whose every
+//! change follows from others is "followed", not "changed".
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
+use uuid::Uuid;
+
+use crate::identity::{Identities, State as IdState};
+use crate::lang::tr;
+
+/// Positions, levels and lengths closer than this (in metres) are the same:
+/// GWSW writes them to the millimetre.
+pub const TOLERANCE_M: f64 = 0.001;
+
+/// The tool layers of the comparison overlay start with one of these (the
+/// Dutch and the English name, whichever language drew them).
+const OVERLAY_PREFIXES: [&str; 2] = ["OI-VERGELIJKING", "OI-COMPARE"];
+
+/// Whether an entity belongs to the comparison overlay: never part of an
+/// export, a quantity or a later comparison.
+pub fn is_overlay(e: &EntityType) -> bool {
+    is_overlay_layer(&e.common().layer)
+}
+
+pub fn is_overlay_layer(layer: &str) -> bool {
+    let upper = layer.to_ascii_uppercase();
+    OVERLAY_PREFIXES.iter().any(|p| upper.starts_with(p))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Role {
+    Design,
+    Derived,
+    Plain,
+}
+
+/// One part of an object's shape, in metres.
+#[derive(Clone, Debug, Default)]
+pub struct Shape {
+    /// The entity type (empty where a format has none).
+    pub entity: String,
+    pub layer: String,
+    /// Colour, linetype and lineweight, as one text.
+    pub style: String,
+    /// The points that fix the shape: vertices, centres, insertion points.
+    /// A z that is NaN is unknown (a format without heights).
+    pub points: Vec<[f64; 3]>,
+    pub texts: Vec<String>,
+    /// Counts that points do not show (a mesh's faces).
+    pub counts: Vec<usize>,
+    pub length: f64,
+    pub area: f64,
+    /// Lines to draw the part with in an overlay.
+    pub outline: Vec<Vec<[f64; 3]>>,
+}
+
+/// One object of one side.
+#[derive(Clone, Debug)]
+pub struct State {
+    pub id: Uuid,
+    pub role: Role,
+    /// The kind, as a key: `riool/put`, `as`, `cad/Line`.
+    pub kind: String,
+    pub name: String,
+    /// The network, road or layer the object belongs to.
+    pub group: String,
+    pub fields: BTreeMap<String, String>,
+    /// The shape per part.
+    pub shapes: BTreeMap<u32, Shape>,
+    pub handles: Vec<Handle>,
+    /// The id the object has in a file that is not a drawing (a GWSW IRI).
+    pub source: Option<String>,
+    pub fingerprint: u64,
+}
+
+impl State {
+    /// A state from its parts; the fingerprint is made here.
+    pub fn new(id: Uuid, kind: String, name: String, group: String, fields: BTreeMap<String, String>, shapes: BTreeMap<u32, Shape>) -> State {
+        let role = role_of(&kind, shapes.values().next().map(|s| s.layer.as_str()).unwrap_or(""));
+        let mut s = State { id, role, kind, name, group, fields, shapes, handles: Vec::new(), source: None, fingerprint: 0 };
+        s.fingerprint = s.make_fingerprint();
+        s
+    }
+
+    fn make_fingerprint(&self) -> u64 {
+        let mut h = Fnv::new();
+        h.text(&self.kind);
+        for (k, v) in &self.fields {
+            if compared_field(k) {
+                h.text(k);
+                h.text(&v.trim().to_lowercase());
+            }
+        }
+        for (part, s) in &self.shapes {
+            h.u64(u64::from(*part));
+            h.text(&s.entity);
+            h.text(&s.layer.to_lowercase());
+            h.text(&s.style);
+            for p in &s.points {
+                for c in p {
+                    h.u64(if c.is_nan() { u64::MAX } else { (c / TOLERANCE_M).round() as i64 as u64 });
+                }
+            }
+            for t in &s.texts {
+                h.text(t);
+            }
+            for c in &s.counts {
+                h.u64(*c as u64);
+            }
+        }
+        h.0
+    }
+
+    /// The object's place: the middle of its points.
+    pub fn centre(&self) -> Option<[f64; 2]> {
+        let (min, max) = self.extent()?;
+        Some([(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0])
+    }
+
+    /// The extent of its points, in metres.
+    pub fn extent(&self) -> Option<([f64; 2], [f64; 2])> {
+        let mut it = self.shapes.values().flat_map(|s| s.points.iter().chain(s.outline.iter().flatten()));
+        let first = it.next()?;
+        let mut min = [first[0], first[1]];
+        let mut max = min;
+        for p in it {
+            min = [min[0].min(p[0]), min[1].min(p[1])];
+            max = [max[0].max(p[0]), max[1].max(p[1])];
+        }
+        Some((min, max))
+    }
+
+    pub fn label(&self) -> String {
+        kind_label(&self.kind)
+    }
+}
+
+/// The states of one side and what it can carry.
+pub struct Side {
+    /// The file or drawing name, for people.
+    pub name: String,
+    /// The drawing's UUID, when it keeps one.
+    pub drawing: Option<Uuid>,
+    pub states: Vec<State>,
+    /// The kinds of design object this side can carry, `None` for all of
+    /// them (a drawing). A GWSW file carries manholes and pipes, nothing
+    /// else: the rest is outside it, not removed.
+    pub carries: Option<Vec<&'static str>>,
+}
+
+impl Side {
+    /// The objects of a drawing. `f` is its drawing units per metre;
+    /// `drawing` its UUID if it keeps one. The comparison overlay is left out.
+    pub fn read(name: &str, doc: &CadDocument, f: f64, drawing: Option<Uuid>) -> Side {
+        let f = if f > 0.0 && f.is_finite() { f } else { 1.0 };
+        let ids = Identities::read(doc, drawing.unwrap_or_else(|| crate::identity::file_drawing(name)));
+        // Per object, in drawing order: (part, entity).
+        let mut objects: Vec<(Uuid, Vec<(u32, &EntityType)>)> = Vec::new();
+        let mut at: HashMap<Uuid, usize> = HashMap::new();
+        let mut states = Vec::new();
+        for e in doc.model_space_entities() {
+            if is_overlay(e) || matches!(e, EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) | EntityType::Viewport(_)) {
+                continue;
+            }
+            let h = e.common().handle;
+            let id = ids.get(h);
+            if id.state == IdState::Derived {
+                states.push(plain_state(e, f));
+                continue;
+            }
+            match at.get(&id.object) {
+                Some(&i) => objects[i].1.push((id.part, e)),
+                None => {
+                    at.insert(id.object, objects.len());
+                    objects.push((id.object, vec![(id.part, e)]));
+                }
+            }
+        }
+        for (id, mut parts) in objects {
+            parts.sort_by_key(|(part, e)| (*part, e.common().handle.value()));
+            let mut fields = BTreeMap::new();
+            for (_, e) in &parts {
+                for (k, v) in crate::object_data::fields(e) {
+                    fields.entry(k.to_string()).or_insert_with(|| v.to_string());
+                }
+            }
+            expand_library(&mut fields);
+            let mut shapes = BTreeMap::new();
+            for (part, e) in &parts {
+                let mut part = *part;
+                // Two entities with one part number (a copy made by hand
+                // inside the object) keep both shapes.
+                while shapes.contains_key(&part) {
+                    part += 1 << 20;
+                }
+                shapes.insert(part, shape_of(e, f));
+            }
+            let first = parts[0].1;
+            let key = crate::object_data::fields(first).map(|(k, _)| k).find(|k| !k.starts_with("oi.")).unwrap_or("").to_string();
+            let (kind, name, group) = describe(&fields, &key, &first.common().layer);
+            let mut s = State::new(id, kind, name, group, fields, shapes);
+            s.handles = parts.iter().map(|(_, e)| e.common().handle).collect();
+            s.source = parts.iter().find_map(|(_, e)| ids.source(e.common().handle).map(str::to_string));
+            states.push(s);
+        }
+        // Objects of one kind with one name (the courses of a corridor) are
+        // told apart by what their layer says they are.
+        let mut seen: HashMap<(String, String), usize> = HashMap::new();
+        for st in states.iter().filter(|s| s.role != Role::Plain) {
+            *seen.entry((st.kind.clone(), st.name.clone())).or_default() += 1;
+        }
+        for st in states.iter_mut().filter(|s| s.role != Role::Plain) {
+            if seen.get(&(st.kind.clone(), st.name.clone())).is_some_and(|n| *n > 1) {
+                if let Some(object) = st.shapes.values().next().and_then(|sh| crate::nlcs::parse_layer(&sh.layer).ok()).map(|l| crate::nlcs::humanize(&l.object)) {
+                    st.name = format!("{} ({object})", st.name);
+                }
+            }
+        }
+        Side { name: name.to_string(), drawing, states, carries: None }
+    }
+}
+
+fn plain_state(e: &EntityType, f: f64) -> State {
+    let layer = e.common().layer.clone();
+    let shape = shape_of(e, f);
+    let kind = format!("cad/{}", shape.entity);
+    let mut s = State::new(Uuid::nil(), kind, shape.entity.clone(), layer, BTreeMap::new(), BTreeMap::from([(0, shape)]));
+    s.role = Role::Plain;
+    s.handles = vec![e.common().handle];
+    s
+}
+
+/// A library object keeps its placement as JSON in `infra_p_*`: its
+/// parameters become fields of their own (`p.<name>`), its turn and scale too.
+fn expand_library(fields: &mut BTreeMap<String, String>) {
+    if !fields.contains_key("infra_item") {
+        return;
+    }
+    let json: String = fields.iter().filter(|(k, _)| k.starts_with("infra_p_")).map(|(_, v)| v.as_str()).collect();
+    fields.retain(|k, _| !k.starts_with("infra_p_"));
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) else { return };
+    if let Some(values) = v.get("values").and_then(|v| v.as_object()) {
+        for (k, v) in values {
+            fields.insert(format!("p.{k}"), v.to_string());
+        }
+    }
+    for key in ["rotation", "scale", "status"] {
+        if let Some(v) = v.get(key) {
+            fields.insert(format!("p.{key}"), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()));
+        }
+    }
+}
+
+/// The kind, name and group of an object, from its fields, the first key
+/// of its record (what the record is about) and its first layer.
+fn describe(fields: &BTreeMap<String, String>, first: &str, layer: &str) -> (String, String, String) {
+    let get = |k: &str| fields.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
+    if let Some(net) = get("riool") {
+        let rol = get("rol").unwrap_or("riool");
+        let name = get(rol).or_else(|| get("naam")).unwrap_or(rol);
+        return (format!("riool/{rol}"), name.to_string(), net.to_string());
+    }
+    if let Some(item) = get("infra_item") {
+        return ("bibliotheek".into(), item.to_string(), tr("bibliotheek", "library").into());
+    }
+    let value = get(first).unwrap_or("");
+    match first {
+        // A view of another object (a profile drawing, a frame).
+        "rol" => {
+            let name = get("as").or_else(|| get("naam")).unwrap_or(value);
+            (format!("rol/{value}"), name.to_string(), get("as").unwrap_or(value).to_string())
+        }
+        // Imported data (BGT, KLIC): its kind of object.
+        "bron" => {
+            let name = get("objecttype").or_else(|| get("naam")).or_else(|| get("lokaal_id")).unwrap_or(value);
+            (format!("bron/{value}"), name.to_string(), value.to_string())
+        }
+        _ => {
+            let name = get("naam").or_else(|| get("name")).unwrap_or(if value.is_empty() { first } else { value });
+            let group = get("as").or(get("corridor")).map(str::to_string).unwrap_or_else(|| if value.is_empty() { layer_group(layer) } else { value.to_string() });
+            (if first.is_empty() { "object".into() } else { first.to_string() }, name.to_string(), group)
+        }
+    }
+}
+
+/// A group for an object without a network or road: its NLCS main group,
+/// else its layer.
+fn layer_group(layer: &str) -> String {
+    match crate::nlcs::parse_layer(layer) {
+        Ok(l) => {
+            let name = crate::nlcs::group_name(&l.group);
+            if name.is_empty() { l.group } else { name.to_string() }
+        }
+        Err(_) => layer.to_string(),
+    }
+}
+
+/// Kinds that only show other objects.
+const DERIVED: [&str; 16] = [
+    "riool/label",
+    "rol/profiel",
+    "rol/kader",
+    "lengteprofiel",
+    "dwarsprofiel",
+    "bladprofiel",
+    "rioolprofiel",
+    "grondprofiel",
+    "verkantingsdiagram",
+    "zichtafstand",
+    "zichttekort",
+    "bladen",
+    "label",
+    "toets",
+    "riooltoets",
+    "stroomgebied",
+];
+
+fn role_of(kind: &str, layer: &str) -> Role {
+    if kind.starts_with("cad/") {
+        return Role::Plain;
+    }
+    if DERIVED.contains(&kind) || kind == "zetting" || layer.to_ascii_uppercase().starts_with("OI-") || crate::nlcs::is_sheet_layer(layer) {
+        return Role::Derived;
+    }
+    Role::Design
+}
+
+/// Whether a design object's field follows from other objects or from its
+/// own shape: a change to it alone is one that followed.
+fn computed(kind: &str, field: &str, fields: &BTreeMap<String, String>) -> bool {
+    let yes = |k: &str| fields.get(k).is_some_and(|v| v.trim() == "ja");
+    match kind {
+        "riool/put" => match field {
+            "maaiveld" | "referentie" => !yes("maaiveld_vast"),
+            "maaiveld_schatting_m" | "bob_laagst" | "diepte" => true,
+            _ => false,
+        },
+        "riool/leiding" => match field {
+            // A design pipe's levels follow from its manholes and the cover;
+            // its least slope from its diameter unless the designer set it.
+            "bob_van" | "bob_naar" | "verhang" => !yes("bestaand"),
+            "verhang_min" => fields.get("verhang_auto").is_none_or(|v| v.trim() != "nee"),
+            "lengte" | "dekking_van" | "dekking_naar" | "dekking_berekend" | "wanddikte" | "binnendiameter" | "type" => true,
+            _ => false,
+        },
+        "as" => field == "lengte_m",
+        "corridor" => !matches!(field, "corridor" | "sjabloon" | "as"),
+        "terrein" => matches!(field, "punten" | "driehoeken"),
+        "bibliotheek" => field == "infra_quantity",
+        _ => false,
+    }
+}
+
+/// Whether a kind's shape follows from other objects: a pipe runs between
+/// its manholes, a corridor is computed from its axis and profile.
+fn shape_follows(kind: &str) -> bool {
+    matches!(kind, "riool/leiding" | "corridor")
+}
+
+/// Fields that are not compared: handles and ids differ per drawing, and a
+/// position is compared by the shape.
+fn compared_field(k: &str) -> bool {
+    !(k.contains("handle")
+        || matches!(k, "x" | "y" | "x_nul" | "y_basis" | "basis" | "infra_instance" | "infra_part" | "infra_primary" | "infra_version" | "punt_handles")
+        || (k.starts_with("oi.") && !k.starts_with("oi.height.v1.datum") && !k.starts_with("oi.height.v1.system")))
+}
+
+/// The shape of one entity, in metres.
+pub fn shape_of(e: &EntityType, f: f64) -> Shape {
+    let c = e.common();
+    let m = |v: &ocs_plugin_api::host::codec::Vector3| [v.x / f, v.y / f, v.z / f];
+    let mut s = Shape {
+        entity: entity_name(e).to_string(),
+        layer: c.layer.clone(),
+        style: format!("{:?}|{}|{:?}", c.color, c.linetype.to_ascii_lowercase(), c.line_weight),
+        ..Default::default()
+    };
+    let ring = |pts: &[[f64; 3]], closed: bool| {
+        let mut v = pts.to_vec();
+        if closed && v.len() > 2 {
+            v.push(v[0]);
+        }
+        v
+    };
+    match e {
+        EntityType::Point(p) => {
+            s.points = vec![m(&p.location)];
+            s.outline = cross(s.points[0], 0.25);
+        }
+        EntityType::Line(l) => {
+            s.points = vec![m(&l.start), m(&l.end)];
+            s.outline = vec![s.points.clone()];
+        }
+        EntityType::LwPolyline(l) => {
+            s.points = l.vertices.iter().map(|v| [v.location.x / f, v.location.y / f, l.elevation / f]).collect();
+            s.outline = vec![ring(&s.points, l.is_closed)];
+            s.counts = vec![l.vertices.iter().filter(|v| v.bulge != 0.0).count()];
+        }
+        EntityType::Polyline2D(l) => {
+            s.points = l.vertices.iter().map(|v| m(&v.location)).collect();
+            s.outline = vec![ring(&s.points, l.flags.is_closed())];
+        }
+        EntityType::Polyline3D(l) => {
+            s.points = l.vertices.iter().map(|v| m(&v.position)).collect();
+            s.outline = vec![ring(&s.points, l.flags.closed)];
+        }
+        EntityType::Polyline(l) => {
+            s.points = l.vertices.iter().map(|v| m(&v.location)).collect();
+            s.outline = vec![s.points.clone()];
+        }
+        EntityType::Circle(ci) => {
+            s.points = vec![m(&ci.center)];
+            s.counts = vec![(ci.radius / f * 1000.0).round() as usize];
+            s.outline = vec![arc(m(&ci.center), ci.radius / f, 0.0, std::f64::consts::TAU)];
+        }
+        EntityType::Arc(a) => {
+            let (r, c0) = (a.radius / f, m(&a.center));
+            let at = |t: f64| [c0[0] + r * t.cos(), c0[1] + r * t.sin(), c0[2]];
+            let mut sweep = a.end_angle - a.start_angle;
+            if sweep <= 0.0 {
+                sweep += std::f64::consts::TAU;
+            }
+            s.points = vec![c0, at(a.start_angle), at(a.end_angle)];
+            s.outline = vec![arc(c0, r, a.start_angle, sweep)];
+        }
+        EntityType::Ellipse(el) => {
+            let c0 = m(&el.center);
+            s.points = vec![c0, [c0[0] + el.major_axis.x / f, c0[1] + el.major_axis.y / f, c0[2]]];
+            s.counts = vec![(el.minor_axis_ratio * 1e6).round() as usize];
+            s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
+        }
+        EntityType::Text(t) => {
+            let p = m(&t.insertion_point);
+            s.points = vec![p, [p[0] + t.rotation.cos() * t.height / f, p[1] + t.rotation.sin() * t.height / f, p[2]]];
+            s.texts = vec![t.value.trim().to_string()];
+            s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
+        }
+        EntityType::MText(t) => {
+            let p = m(&t.insertion_point);
+            s.points = vec![p, [p[0] + t.rotation.cos() * t.height / f, p[1] + t.rotation.sin() * t.height / f, p[2]]];
+            s.texts = vec![t.value.trim().to_string()];
+            s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
+        }
+        EntityType::Insert(i) => {
+            let p = m(&i.insert_point);
+            let (sx, sy) = (i.x_scale(), i.y_scale());
+            let (cos, sin) = (i.rotation.cos(), i.rotation.sin());
+            s.points = vec![p, [p[0] + sx * cos / f, p[1] + sx * sin / f, p[2]], [p[0] - sy * sin / f, p[1] + sy * cos / f, p[2]]];
+            s.texts = vec![i.block_name.clone()];
+            s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
+        }
+        EntityType::Mesh(me) => {
+            s.points = me.vertices.iter().map(m).collect();
+            s.counts = vec![me.faces.len()];
+            s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
+        }
+        EntityType::Face3D(fc) => {
+            s.points = vec![m(&fc.first_corner), m(&fc.second_corner), m(&fc.third_corner), m(&fc.fourth_corner)];
+            s.outline = vec![ring(&s.points, true)];
+        }
+        EntityType::Solid(so) => {
+            s.points = vec![m(&so.first_corner), m(&so.second_corner), m(&so.fourth_corner), m(&so.third_corner)];
+            s.outline = vec![ring(&s.points, true)];
+        }
+        EntityType::Spline(sp) => {
+            let pts = if sp.fit_points.len() >= 2 { &sp.fit_points } else { &sp.control_points };
+            s.points = pts.iter().map(m).collect();
+            s.outline = vec![s.points.clone()];
+        }
+        _ => {
+            let b = e.as_entity().bounding_box();
+            s.points = vec![m(&b.min), m(&b.max)];
+            s.outline = vec![box_of(&b, f)];
+        }
+    }
+    let (length, area, _) = crate::hoeveelheden::measure(e);
+    s.length = length / f;
+    s.area = area / f / f;
+    s
+}
+
+fn entity_name(e: &EntityType) -> &'static str {
+    match e {
+        EntityType::Point(_) => "Point",
+        EntityType::Line(_) => "Line",
+        EntityType::Circle(_) => "Circle",
+        EntityType::Arc(_) => "Arc",
+        EntityType::Ellipse(_) => "Ellipse",
+        EntityType::Polyline(_) => "Polyline",
+        EntityType::Polyline2D(_) => "Polyline2D",
+        EntityType::Polyline3D(_) => "Polyline3D",
+        EntityType::LwPolyline(_) => "LwPolyline",
+        EntityType::Text(_) => "Text",
+        EntityType::MText(_) => "MText",
+        EntityType::Spline(_) => "Spline",
+        EntityType::Dimension(_) => "Dimension",
+        EntityType::Hatch(_) => "Hatch",
+        EntityType::Solid(_) => "Solid",
+        EntityType::Face3D(_) => "Face3D",
+        EntityType::Insert(_) => "Insert",
+        EntityType::Leader(_) => "Leader",
+        EntityType::MultiLeader(_) => "MultiLeader",
+        EntityType::Mesh(_) => "Mesh",
+        EntityType::PolyfaceMesh(_) => "PolyfaceMesh",
+        EntityType::PolygonMesh(_) => "PolygonMesh",
+        EntityType::RasterImage(_) => "RasterImage",
+        EntityType::Solid3D(_) => "Solid3D",
+        EntityType::Region(_) => "Region",
+        EntityType::Body(_) => "Body",
+        EntityType::Wipeout(_) => "Wipeout",
+        EntityType::Table(_) => "Table",
+        _ => "Entity",
+    }
+}
+
+fn box_of(b: &ocs_plugin_api::host::codec::BoundingBox3D, f: f64) -> Vec<[f64; 3]> {
+    let (x0, y0, x1, y1, z) = (b.min.x / f, b.min.y / f, b.max.x / f, b.max.y / f, b.min.z / f);
+    vec![[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [x0, y0, z]]
+}
+
+fn arc(c: [f64; 3], r: f64, start: f64, sweep: f64) -> Vec<[f64; 3]> {
+    let n = ((sweep / std::f64::consts::TAU) * 32.0).ceil().max(4.0) as usize;
+    (0..=n).map(|i| {
+        let t = start + sweep * i as f64 / n as f64;
+        [c[0] + r * t.cos(), c[1] + r * t.sin(), c[2]]
+    }).collect()
+}
+
+fn cross(p: [f64; 3], r: f64) -> Vec<Vec<[f64; 3]>> {
+    vec![vec![[p[0] - r, p[1], p[2]], [p[0] + r, p[1], p[2]]], vec![[p[0], p[1] - r, p[2]], [p[0], p[1] + r, p[2]]]]
+}
+
+/// What happened to an object between the other version and this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Change {
+    /// In the other version, not in the open drawing.
+    New,
+    /// Changed by the designer.
+    Changed,
+    /// Changed only because others did: computed levels and lengths, a pipe
+    /// that runs to a moved manhole, a label.
+    Followed,
+    /// In the open drawing, not in the other version.
+    Removed,
+    Unchanged,
+}
+
+impl Change {
+    pub const ALL: [Change; 5] = [Change::New, Change::Changed, Change::Followed, Change::Removed, Change::Unchanged];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Change::New => "nieuw",
+            Change::Changed => "gewijzigd",
+            Change::Followed => "gevolgd",
+            Change::Removed => "vervallen",
+            Change::Unchanged => "ongewijzigd",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Change::New => tr("nieuw", "new"),
+            Change::Changed => tr("gewijzigd", "changed"),
+            Change::Followed => tr("gevolgd", "followed"),
+            Change::Removed => tr("vervallen", "removed"),
+            Change::Unchanged => tr("ongewijzigd", "unchanged"),
+        }
+    }
+}
+
+/// One difference, in words.
+#[derive(Clone, Debug)]
+pub struct Word {
+    pub text: String,
+    /// It follows from another object or from the object's own shape.
+    pub followed: bool,
+}
+
+/// How an object moved as a whole, in metres.
+#[derive(Clone, Copy, Debug)]
+pub struct Move {
+    pub dx: f64,
+    pub dy: f64,
+    pub dz: f64,
+}
+
+/// One object in the comparison.
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub change: Change,
+    pub role: Role,
+    pub kind: String,
+    pub name: String,
+    pub group: String,
+    pub id: Uuid,
+    pub words: Vec<Word>,
+    pub moved: Option<Move>,
+    /// The state in the open drawing and in the other version.
+    pub before: Option<usize>,
+    pub after: Option<usize>,
+}
+
+/// What is different in another version (`after`) from the open drawing
+/// (`before`).
+pub struct Report {
+    pub before: Side,
+    pub after: Side,
+    /// Every object of both sides, sorted by change, group, kind and name.
+    pub rows: Vec<Row>,
+    /// How plain CAD entities were matched.
+    pub plain_rule: PlainRule,
+    /// Objects one side has that the other cannot carry (a GWSW file
+    /// carries no road): not compared.
+    pub outside: usize,
+    /// No object of one side has its identity in the other.
+    pub unrelated: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlainRule {
+    /// Both are the same drawing: by handle, then by geometry.
+    Handle,
+    /// By identical geometry.
+    Geometry,
+    /// The other version has no plain CAD entities to match.
+    None,
+}
+
+impl Report {
+    pub fn count(&self, role: Role, change: Change) -> usize {
+        self.rows.iter().filter(|r| r.role == role && r.change == change).count()
+    }
+
+    /// The rows a designer reads: design objects that differ. None when
+    /// the drawings share no object: then every object would be one.
+    pub fn listed(&self) -> impl Iterator<Item = &Row> {
+        self.rows.iter().filter(|r| !self.unrelated && r.role == Role::Design && r.change != Change::Unchanged)
+    }
+
+    pub fn after_state(&self, r: &Row) -> Option<&State> {
+        r.after.map(|i| &self.after.states[i])
+    }
+
+    pub fn before_state(&self, r: &Row) -> Option<&State> {
+        r.before.map(|i| &self.before.states[i])
+    }
+
+    /// How plain entities were matched, in words.
+    pub fn plain_text(&self) -> String {
+        match self.plain_rule {
+            PlainRule::Handle => tr(
+                "Losse CAD-elementen zijn op handle vergeleken: beide zijn dezelfde tekening (dezelfde tekening-ID).",
+                "Plain CAD entities were matched by handle: both are the same drawing (the same drawing ID).",
+            )
+            .into(),
+            PlainRule::Geometry => tr(
+                "Losse CAD-elementen zijn op gelijke geometrie vergeleken: de tekeningen delen geen tekening-ID, dus een verschoven element telt als vervallen en nieuw.",
+                "Plain CAD entities were matched by identical geometry: the drawings share no drawing ID, so a moved entity counts as removed and new.",
+            )
+            .into(),
+            PlainRule::None => tr("De andere versie heeft geen losse CAD-elementen.", "The other version has no plain CAD entities.").into(),
+        }
+    }
+
+    /// The tolerances, once, with their reason.
+    pub fn tolerance_text(&self) -> String {
+        tr(
+            "Toleranties: plaats, hoogte en lengte 1 mm (GWSW schrijft millimeters), diameter op hele millimeters, tekst zonder hoofdletterverschil. Kleinere verschillen zijn afronding van het bestandsformaat, geen wijziging.",
+            "Tolerances: position, level and length 1 mm (GWSW writes millimetres), diameter to the whole millimetre, text regardless of case. Smaller differences are rounding by the file format, not changes.",
+        )
+        .into()
+    }
+
+    /// The counts in one line per role.
+    pub fn summary(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.unrelated {
+            out.push(
+                tr(
+                    "Deze tekeningen delen geen enkel object: geen object van de ene heeft zijn identiteit in de andere. Het is geen andere versie van dezelfde tekening.",
+                    "These drawings share no object: no object of the one has its identity in the other. It is not another version of the same drawing.",
+                )
+                .into(),
+            );
+        }
+        for (role, label) in [(Role::Design, tr("Objecten", "Objects")), (Role::Derived, tr("Afgeleid (labels, profielen, analyses)", "Derived (labels, profiles, analyses)")), (Role::Plain, tr("Losse CAD-elementen", "Plain CAD entities"))] {
+            let parts: Vec<String> = Change::ALL.iter().filter_map(|c| {
+                let n = self.count(role, *c);
+                (n > 0).then(|| format!("{n} {}", c.label()))
+            }).collect();
+            if !parts.is_empty() {
+                out.push(format!("{label}: {}", parts.join(", ")));
+            }
+        }
+        if self.outside > 0 {
+            out.push(format!(
+                "{}: {}",
+                tr("Buiten de andere versie (dit formaat draagt ze niet)", "Outside the other version (this format does not carry them)"),
+                self.outside
+            ));
+        }
+        out
+    }
+
+    /// The listed rows as CSV (`;`-separated), for a spreadsheet.
+    pub fn csv(&self) -> String {
+        let mut out = String::new();
+        let head = [tr("wijziging", "change"), tr("groep", "group"), tr("soort", "kind"), tr("naam", "name"), tr("wijzigingen", "changes"), tr("gevolgd", "followed"), "oi.id", tr("handles hier", "handles here"), tr("handles daar", "handles there")];
+        out.push_str(&head.join(";"));
+        out.push('\n');
+        let cell = |s: &str| {
+            if s.contains(';') || s.contains('"') || s.contains('\n') { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
+        };
+        for r in self.listed() {
+            let own: Vec<&str> = r.words.iter().filter(|w| !w.followed).map(|w| w.text.as_str()).collect();
+            let followed: Vec<&str> = r.words.iter().filter(|w| w.followed).map(|w| w.text.as_str()).collect();
+            let row = [
+                r.change.label().to_string(),
+                r.group.clone(),
+                kind_label(&r.kind),
+                r.name.clone(),
+                own.join(", "),
+                followed.join(", "),
+                r.id.to_string(),
+                self.before_state(r).map(|s| handles_text(&s.handles)).unwrap_or_default(),
+                self.after_state(r).map(|s| s.source.clone().unwrap_or_else(|| handles_text(&s.handles))).unwrap_or_default(),
+            ];
+            out.push_str(&row.iter().map(|c| cell(c)).collect::<Vec<_>>().join(";"));
+            out.push('\n');
+        }
+        out
+    }
+
+    /// The comparison as the command's JSON result.
+    pub fn json(&self) -> serde_json::Value {
+        use serde_json::json;
+        let mut counts = serde_json::Map::new();
+        for (role, key) in [(Role::Design, "objecten"), (Role::Derived, "afgeleid"), (Role::Plain, "los")] {
+            let m: serde_json::Map<String, serde_json::Value> = Change::ALL.iter().map(|c| (c.key().to_string(), json!(self.count(role, *c)))).collect();
+            counts.insert(key.into(), m.into());
+        }
+        let rows: Vec<serde_json::Value> = self.listed().map(|r| {
+            json!({
+                "wijziging": r.change.key(),
+                "soort": r.kind,
+                "groep": r.group,
+                "naam": r.name,
+                "id": r.id.to_string(),
+                "wijzigingen": r.words.iter().filter(|w| !w.followed).map(|w| w.text.clone()).collect::<Vec<_>>(),
+                "gevolgd": r.words.iter().filter(|w| w.followed).map(|w| w.text.clone()).collect::<Vec<_>>(),
+                "verplaatst_m": r.moved.map(|m| m.dx.hypot(m.dy)),
+                "handles": self.before_state(r).map(|s| s.handles.iter().map(|h| format!("{:X}", h.value())).collect::<Vec<_>>()).unwrap_or_default(),
+                "handles_andere": self.after_state(r).map(|s| s.handles.iter().map(|h| format!("{:X}", h.value())).collect::<Vec<_>>()).unwrap_or_default(),
+                "bron_andere": self.after_state(r).and_then(|s| s.source.clone()),
+            })
+        }).collect();
+        json!({
+            "met": self.after.name,
+            "telling": counts,
+            "buiten": self.outside,
+            "geen_gedeelde_identiteit": self.unrelated,
+            "losse_elementen": match self.plain_rule { PlainRule::Handle => "handle", PlainRule::Geometry => "geometrie", PlainRule::None => "geen" },
+            "rijen": rows,
+        })
+    }
+}
+
+fn handles_text(hs: &[Handle]) -> String {
+    hs.iter().map(|h| format!("{:X}", h.value())).collect::<Vec<_>>().join(" ")
+}
+
+/// Compare two versions of a drawing: what is different in `after` (the
+/// other version) from `before` (the open drawing). A side that carries
+/// only some kinds (a GWSW file) says nothing about the rest: those are
+/// outside it, not new or removed.
+pub fn compare(before: Side, after: Side) -> Report {
+    let mut rows = Vec::new();
+    let mut outside = 0;
+    // Objects with an identity, by it. A plain entity has none.
+    let by_id = |side: &Side| -> HashMap<Uuid, usize> { side.states.iter().enumerate().filter(|(_, s)| s.role != Role::Plain).map(|(i, s)| (s.id, i)).collect() };
+    let (before_by_id, after_by_id) = (by_id(&before), by_id(&after));
+    let shared = before_by_id.keys().filter(|id| after_by_id.contains_key(id)).count();
+    let same_drawing = before.drawing.is_some() && before.drawing == after.drawing;
+    let unrelated = shared == 0 && !same_drawing && !(before_by_id.is_empty() && after_by_id.is_empty());
+    // A row is grouped by the open drawing's network or road: the other
+    // side's group of a shared object (a GWSW system label) maps to it.
+    let mut group_of: HashMap<String, String> = HashMap::new();
+    for (id, &i) in &before_by_id {
+        if let Some(&j) = after_by_id.get(id) {
+            group_of.entry(after.states[j].group.clone()).or_insert_with(|| before.states[i].group.clone());
+        }
+    }
+    // Whether `side` could have carried a state of the other side.
+    let carries = |side: &Side, s: &State, other_group: &str| match &side.carries {
+        None => true,
+        Some(kinds) => kinds.contains(&s.kind.as_str()) && (side.states.iter().any(|t| t.group == other_group) || group_of.values().any(|g| g == other_group)),
+    };
+    for (i, s) in before.states.iter().enumerate() {
+        if s.role == Role::Plain {
+            continue;
+        }
+        match after_by_id.get(&s.id) {
+            Some(&j) => {
+                let (change, words, moved) = differ(s, &after.states[j]);
+                rows.push(Row { change, role: s.role, kind: s.kind.clone(), name: s.name.clone(), group: s.group.clone(), id: s.id, words, moved, before: Some(i), after: Some(j) });
+            }
+            None if !carries(&after, s, &s.group) => outside += 1,
+            None => rows.push(Row { change: Change::Removed, role: s.role, kind: s.kind.clone(), name: s.name.clone(), group: s.group.clone(), id: s.id, words: Vec::new(), moved: None, before: Some(i), after: None }),
+        }
+    }
+    for (j, s) in after.states.iter().enumerate() {
+        if s.role == Role::Plain || before_by_id.contains_key(&s.id) {
+            continue;
+        }
+        let group = group_of.get(&s.group).cloned().unwrap_or_else(|| s.group.clone());
+        if !carries(&before, s, &group) {
+            outside += 1;
+            continue;
+        }
+        rows.push(Row { change: Change::New, role: s.role, kind: s.kind.clone(), name: s.name.clone(), group, id: s.id, words: Vec::new(), moved: None, before: None, after: Some(j) });
+    }
+    let plain_rule = if before.carries.is_some() || after.carries.is_some() {
+        outside += before.states.iter().chain(&after.states).filter(|s| s.role == Role::Plain).count();
+        PlainRule::None
+    } else {
+        plain(&before, &after, same_drawing, &mut rows)
+    };
+    rows.sort_by(|a, b| {
+        (a.change, a.role, &a.group, kind_order(&a.kind), &a.kind, natural(&a.name)).cmp(&(b.change, b.role, &b.group, kind_order(&b.kind), &b.kind, natural(&b.name)))
+    });
+    Report { before, after, rows, plain_rule, outside, unrelated }
+}
+
+/// Plain entities: by handle within the same drawing, the rest by
+/// identical geometry.
+fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -> PlainRule {
+    let b: Vec<usize> = (0..before.states.len()).filter(|&i| before.states[i].role == Role::Plain).collect();
+    let a: Vec<usize> = (0..after.states.len()).filter(|&j| after.states[j].role == Role::Plain).collect();
+    let mut left: Vec<usize> = Vec::new();
+    let mut taken: HashSet<usize> = HashSet::new();
+    let row = |change, s: &State, before: Option<usize>, after: Option<usize>| Row { change, role: Role::Plain, kind: s.kind.clone(), name: s.name.clone(), group: s.group.clone(), id: s.id, words: Vec::new(), moved: None, before, after };
+    if same_drawing {
+        let by_handle: HashMap<u64, usize> = a.iter().map(|&j| (after.states[j].handles[0].value(), j)).collect();
+        for &i in &b {
+            let s = &before.states[i];
+            match by_handle.get(&s.handles[0].value()) {
+                Some(&j) if after.states[j].kind == s.kind => {
+                    taken.insert(j);
+                    let (change, words, moved) = differ(s, &after.states[j]);
+                    let mut r = row(change, s, Some(i), Some(j));
+                    r.words = words;
+                    r.moved = moved;
+                    rows.push(r);
+                }
+                _ => left.push(i),
+            }
+        }
+    } else {
+        left = b.clone();
+    }
+    let mut by_print: HashMap<u64, Vec<usize>> = HashMap::new();
+    for &j in a.iter().rev() {
+        if !taken.contains(&j) {
+            by_print.entry(after.states[j].fingerprint).or_default().push(j);
+        }
+    }
+    for i in left {
+        let s = &before.states[i];
+        match by_print.get_mut(&s.fingerprint).and_then(|v| v.pop()) {
+            Some(j) => {
+                taken.insert(j);
+                rows.push(row(Change::Unchanged, s, Some(i), Some(j)));
+            }
+            None => rows.push(row(Change::Removed, s, Some(i), None)),
+        }
+    }
+    for &j in &a {
+        if !taken.contains(&j) {
+            rows.push(row(Change::New, &after.states[j], None, Some(j)));
+        }
+    }
+    if a.is_empty() && b.is_empty() {
+        PlainRule::None
+    } else if same_drawing {
+        PlainRule::Handle
+    } else {
+        PlainRule::Geometry
+    }
+}
+
+/// How `after` differs from `before`, the same object in the other version.
+fn differ(before: &State, after: &State) -> (Change, Vec<Word>, Option<Move>) {
+    if after.fingerprint == before.fingerprint {
+        return (Change::Unchanged, Vec::new(), None);
+    }
+    let mut words = Vec::new();
+    let kind = after.kind.as_str();
+    // Fields both carry, in the order a designer reads them.
+    let mut keys: Vec<&String> = after.fields.keys().collect();
+    keys.sort_by_key(|k| (FIELD_ORDER.iter().position(|f| f == k).unwrap_or(FIELD_ORDER.len()), k.as_str()));
+    for k in keys {
+        let new = &after.fields[k];
+        if !compared_field(k) {
+            continue;
+        }
+        let Some(old) = before.fields.get(k) else { continue };
+        let info = field_info(k);
+        if same_value(info.unit, old, new) {
+            continue;
+        }
+        let followed = computed(kind, k, &after.fields) || computed(kind, k, &before.fields);
+        words.push(Word { text: format!("{} {} → {}", info.label(k), show(info.unit, old), show_unit(info.unit, new)), followed });
+    }
+    // The status a layer name gives, where both have layers.
+    let status = |s: &State| s.shapes.values().next().and_then(|sh| crate::nlcs::parse_layer(&sh.layer).ok()).map(|l| l.status);
+    let (so, st) = (status(after), status(before));
+    if let (Some(a), Some(b)) = (so, st) {
+        if a != b {
+            words.push(Word { text: format!("status {} → {}", status_label(b), status_label(a)), followed: false });
+        }
+    }
+    // The shape.
+    let follows = shape_follows(kind) || after.role == Role::Derived;
+    let (shape_words, moved) = shape_words(after, before);
+    let has_length_field = [before, after].iter().any(|s| s.fields.contains_key("lengte") || s.fields.contains_key("lengte_m"));
+    for w in shape_words {
+        if has_length_field && w.1 {
+            continue;
+        }
+        words.push(Word { text: w.0, followed: follows });
+    }
+    // A layer alone (a colour or a name the designer changed); a layer that
+    // changed with the status, the material or the size says nothing new.
+    let layers = |s: &State| s.shapes.values().map(|sh| sh.layer.to_ascii_uppercase()).filter(|l| !l.is_empty()).collect::<std::collections::BTreeSet<_>>();
+    let (lo, lt) = (layers(after), layers(before));
+    if words.is_empty() && !lo.is_empty() && !lt.is_empty() && lo != lt {
+        let only = |a: &std::collections::BTreeSet<String>, b: &std::collections::BTreeSet<String>| a.difference(b).cloned().collect::<Vec<_>>().join(", ");
+        words.push(Word { text: format!("{} {} → {}", tr("laag", "layer"), only(&lt, &lo), only(&lo, &lt)), followed: after.role == Role::Derived });
+    }
+    if words.is_empty() {
+        // Different within the tolerances, or in what is not compared.
+        let style = |s: &State| s.shapes.values().map(|sh| sh.style.clone()).collect::<Vec<_>>();
+        if style(after) != style(before) && ![before, after].iter().any(|s| style(s).iter().all(String::is_empty)) {
+            words.push(Word { text: tr("kleur, lijntype of lijndikte gewijzigd", "colour, linetype or lineweight changed").into(), followed: false });
+        } else {
+            return (Change::Unchanged, Vec::new(), None);
+        }
+    }
+    let change = if after.role == Role::Derived || words.iter().all(|w| w.followed) { Change::Followed } else { Change::Changed };
+    (change, words, moved)
+}
+
+/// The shape differences in words (each with whether it is a length), and
+/// the move when the object moved as a whole.
+fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Move>) {
+    let mut out = Vec::new();
+    let o: Vec<&Shape> = after.shapes.values().collect();
+    let t: Vec<&Shape> = before.shapes.values().collect();
+    // Texts.
+    let texts = |v: &[&Shape]| v.iter().flat_map(|s| s.texts.iter().map(|t| t.to_lowercase())).collect::<Vec<_>>();
+    let (to, tt) = (texts(&o), texts(&t));
+    let texts_differ = !to.is_empty() && !tt.is_empty() && to != tt;
+    // Points, part by part, where both have the same parts and counts.
+    let same_layout = o.len() == t.len() && o.iter().zip(&t).all(|(a, b)| a.points.len() == b.points.len());
+    let mut moved = None;
+    if same_layout {
+        let pairs: Vec<([f64; 3], [f64; 3])> = o.iter().zip(&t).flat_map(|(a, b)| a.points.iter().copied().zip(b.points.iter().copied())).collect();
+        if !pairs.is_empty() {
+            let mean = |c: usize| {
+                let known: Vec<f64> = pairs.iter().map(|(a, b)| a[c] - b[c]).filter(|d| d.is_finite()).collect();
+                if known.is_empty() { 0.0 } else { known.iter().sum::<f64>() / known.len() as f64 }
+            };
+            let d = [mean(0), mean(1), mean(2)];
+            let far = |a: f64, b: f64| a.is_finite() && b.is_finite() && (a - b).abs() > TOLERANCE_M;
+            let uniform = pairs.iter().all(|(a, b)| (0..3).all(|c| !far(a[c] - b[c], d[c])));
+            let biggest = pairs.iter().map(|(a, b)| {
+                let dz = if (a[2] - b[2]).is_finite() { a[2] - b[2] } else { 0.0 };
+                (a[0] - b[0]).hypot(a[1] - b[1]).hypot(dz)
+            }).fold(0.0, f64::max);
+            if biggest > TOLERANCE_M {
+                if uniform {
+                    let m = Move { dx: d[0], dy: d[1], dz: d[2] };
+                    out.push((move_words(&m), false));
+                    moved = Some(m);
+                } else {
+                    out.push((format!("{} {} m {})", tr("vorm gewijzigd (punten tot", "shape changed (points up to"), num(biggest, 2), tr("verplaatst", "moved")), false));
+                }
+            }
+            let counts_differ = o.iter().zip(&t).any(|(a, b)| !a.counts.is_empty() && !b.counts.is_empty() && a.counts != b.counts);
+            if biggest <= TOLERANCE_M && counts_differ {
+                out.push((tr("vorm gewijzigd", "shape changed").into(), false));
+            }
+        }
+    } else if !t.is_empty() && !o.is_empty() {
+        let n = |v: &[&Shape]| v.iter().map(|s| s.points.len()).sum::<usize>();
+        if o.len() != t.len() {
+            out.push((format!("{} {} → {}", tr("onderdelen", "parts"), t.len(), o.len()), false));
+        } else {
+            out.push((format!("{} ({} → {} {})", tr("vorm gewijzigd", "shape changed"), n(&t), n(&o), tr("punten", "points")), false));
+        }
+    }
+    // Length and area, when the object did not just move.
+    if moved.is_none() {
+        let total = |v: &[&Shape], f: fn(&Shape) -> f64| v.iter().map(|s| f(s)).sum::<f64>();
+        let (lo, lt) = (total(&o, |s| s.length), total(&t, |s| s.length));
+        if lo > 0.0 && lt > 0.0 && (lo - lt).abs() > TOLERANCE_M {
+            out.push((format!("{} {} → {} m", tr("lengte", "length"), num(lt, 2), num(lo, 2)), true));
+        }
+        let (ao, at) = (total(&o, |s| s.area), total(&t, |s| s.area));
+        if ao > 0.0 && at > 0.0 && (ao - at).abs() > 0.01 {
+            out.push((format!("{} {} → {} m²", tr("oppervlak", "area"), num(at, 1), num(ao, 1)), false));
+        }
+    }
+    if texts_differ {
+        let changed: Vec<String> = tt.iter().zip(&to).filter(|(a, b)| a != b).take(3).map(|(a, b)| format!("'{a}' → '{b}'")).collect();
+        let text = if to.len() == tt.len() && !changed.is_empty() { format!("{} {}", tr("tekst", "text"), changed.join(", ")) } else { tr("tekst gewijzigd", "text changed").into() };
+        out.push((text, false));
+    }
+    (out, moved)
+}
+
+fn move_words(m: &Move) -> String {
+    let flat = m.dx.hypot(m.dy);
+    let mut s = String::new();
+    if flat > TOLERANCE_M {
+        s = format!("{} {} m ({})", tr("verplaatst", "moved"), num(flat, 2), compass(m.dx, m.dy));
+    }
+    if m.dz.is_finite() && m.dz.abs() > TOLERANCE_M {
+        let up = if m.dz > 0.0 { tr("omhoog", "up") } else { tr("omlaag", "down") };
+        if s.is_empty() {
+            s = format!("{} {} m {up}", tr("verplaatst", "moved"), num(m.dz.abs(), 2));
+        } else {
+            s = format!("{s} {} {} m {up}", tr("en", "and"), num(m.dz.abs(), 2));
+        }
+    }
+    s
+}
+
+fn compass(dx: f64, dy: f64) -> &'static str {
+    let a = dy.atan2(dx).to_degrees();
+    let sector = (((90.0 - a).rem_euclid(360.0) + 22.5) / 45.0).floor() as usize % 8;
+    const NL: [&str; 8] = ["noord", "noordoost", "oost", "zuidoost", "zuid", "zuidwest", "west", "noordwest"];
+    const EN: [&str; 8] = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
+    tr(NL[sector], EN[sector])
+}
+
+fn status_label(s: crate::nlcs::Status) -> &'static str {
+    use crate::nlcs::Status;
+    match s {
+        Status::B => tr("bestaand", "existing"),
+        Status::N => tr("nieuw", "new"),
+        Status::T => tr("tijdelijk", "temporary"),
+        Status::V => tr("te verwijderen", "to be removed"),
+    }
+}
+
+/// A number with `decimals`, with a decimal comma in Dutch.
+pub fn num(v: f64, decimals: usize) -> String {
+    let s = format!("{v:.decimals$}");
+    if crate::lang::current() == crate::lang::Lang::Nl { s.replace('.', ",") } else { s }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Unit {
+    Text,
+    /// Metres, compared to the millimetre.
+    Metre,
+    /// A level in metres.
+    Level,
+    /// Whole millimetres.
+    Mm,
+    /// Millimetres with one decimal.
+    Mm1,
+    /// A slope as a fraction, shown in ‰.
+    Slope,
+    Material,
+    System,
+    YesNo,
+    /// A number without a known unit.
+    Number,
+}
+
+struct FieldInfo {
+    nl: &'static str,
+    en: &'static str,
+    unit: Unit,
+}
+
+impl FieldInfo {
+    fn label(&self, key: &str) -> String {
+        if self.nl.is_empty() {
+            return key.strip_prefix("p.").unwrap_or(key).replace('_', " ");
+        }
+        tr(self.nl, self.en).to_string()
+    }
+}
+
+/// The order fields are told in: what a designer sets first, then what
+/// follows from it.
+const FIELD_ORDER: [&str; 30] = [
+    "riool", "put", "leiding", "as", "van", "naar", "stelsel", "diameter", "materiaal", "afmeting", "vorm", "bestaand", "bob_vast", "maaiveld_vast", "maaiveld", "dekking_min",
+    "verhang_min", "verhang_auto", "bob_van", "bob_naar", "verhang", "bob_laagst", "diepte", "lengte", "lengte_m", "dekking_van", "dekking_naar", "dekking_berekend", "binnendiameter", "wanddikte",
+];
+
+fn field_info(key: &str) -> FieldInfo {
+    let i = |nl, en, unit| FieldInfo { nl, en, unit };
+    match key {
+        "diameter" => i("diameter", "diameter", Unit::Mm),
+        "binnendiameter" => i("binnendiameter", "inner diameter", Unit::Mm1),
+        "wanddikte" => i("wanddikte", "wall thickness", Unit::Mm1),
+        "materiaal" => i("materiaal", "material", Unit::Material),
+        "stelsel" => i("stelsel", "system", Unit::System),
+        "type" => i("type", "type", Unit::Text),
+        "riool" => i("riool", "sewer", Unit::Text),
+        "put" => i("putnummer", "manhole number", Unit::Text),
+        "leiding" => i("leidingnaam", "pipe name", Unit::Text),
+        "as" => i("as", "alignment", Unit::Text),
+        "bob_van" => i("BOB begin", "invert start", Unit::Level),
+        "bob_naar" => i("BOB eind", "invert end", Unit::Level),
+        "bob_vast" => i("vaste BOB", "fixed invert", Unit::Level),
+        "bob_laagst" => i("laagste BOB", "lowest invert", Unit::Level),
+        "maaiveld" => i("maaiveld", "ground level", Unit::Level),
+        "maaiveld_schatting_m" => i("onzekerheid maaiveld", "ground level uncertainty", Unit::Metre),
+        "maaiveld_vast" => i("maaiveld vast", "ground level fixed", Unit::YesNo),
+        "diepte" => i("diepte", "depth", Unit::Metre),
+        "afmeting" => i("afmeting", "size", Unit::Text),
+        "vorm" => i("vorm", "shape", Unit::Text),
+        "lengte" | "lengte_m" => i("lengte", "length", Unit::Metre),
+        "beginstation" => i("beginstation", "start station", Unit::Metre),
+        "verhang" => i("verhang", "slope", Unit::Slope),
+        "verhang_min" => i("minimaal verhang", "minimum slope", Unit::Slope),
+        "verhang_auto" => i("verhang automatisch", "automatic slope", Unit::YesNo),
+        "dekking_van" => i("dekking begin", "cover start", Unit::Metre),
+        "dekking_naar" => i("dekking eind", "cover end", Unit::Metre),
+        "dekking_berekend" => i("kleinste dekking", "least cover", Unit::Metre),
+        "dekking_min" => i("minimale dekking", "minimum cover", Unit::Metre),
+        "van" => i("van put", "from manhole", Unit::Text),
+        "naar" => i("naar put", "to manhole", Unit::Text),
+        "bestaand" => i("bestaand", "existing", Unit::YesNo),
+        "referentie" => i("maaiveldbron", "ground level source", Unit::Text),
+        "sjabloon" => i("dwarsprofiel", "cross-section template", Unit::Text),
+        "oi.height.v1.datum" => i("hoogtereferentie", "height datum", Unit::Text),
+        "oi.height.v1.system" => i("hoogtesysteem", "height system", Unit::Text),
+        "p.rotation" => i("draaiing", "rotation", Unit::Number),
+        "p.scale" => i("schaal", "scale", Unit::Number),
+        "p.status" => i("status", "status", Unit::Text),
+        _ => i("", "", Unit::Number),
+    }
+}
+
+fn same_value(unit: Unit, a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    let n = |s: &str| s.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite());
+    match unit {
+        Unit::Metre | Unit::Level => match (n(a), n(b)) {
+            (Some(x), Some(y)) => (x - y).abs() <= TOLERANCE_M + 1e-9,
+            _ => a.eq_ignore_ascii_case(b),
+        },
+        Unit::Mm => match (n(a), n(b)) {
+            (Some(x), Some(y)) => x.round() == y.round(),
+            _ => a.eq_ignore_ascii_case(b),
+        },
+        Unit::Mm1 => match (n(a), n(b)) {
+            (Some(x), Some(y)) => (x - y).abs() <= 0.05 + 1e-9,
+            _ => a.eq_ignore_ascii_case(b),
+        },
+        Unit::Slope => match (n(a), n(b)) {
+            (Some(x), Some(y)) => (x - y).abs() <= 1e-6,
+            _ => a.eq_ignore_ascii_case(b),
+        },
+        Unit::Material => {
+            let m = |s: &str| crate::civiel::riool::Materiaal::parse(s).map(|m| m.code().to_string()).unwrap_or_else(|| s.to_ascii_uppercase());
+            m(a) == m(b)
+        }
+        Unit::System => {
+            let m = |s: &str| crate::civiel::riool::Stelsel::parse(s).map(|m| m.code().to_string()).unwrap_or_else(|| s.to_ascii_uppercase());
+            m(a) == m(b)
+        }
+        Unit::YesNo => yes(a) == yes(b),
+        Unit::Number => match (n(a), n(b)) {
+            (Some(x), Some(y)) => (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0),
+            _ => a.to_lowercase() == b.to_lowercase(),
+        },
+        Unit::Text => a.to_lowercase() == b.to_lowercase(),
+    }
+}
+
+fn yes(s: &str) -> bool {
+    matches!(s.trim().to_ascii_lowercase().as_str(), "ja" | "yes" | "true" | "1")
+}
+
+/// A value for people, without its unit.
+fn show(unit: Unit, v: &str) -> String {
+    let v = v.trim();
+    let n = v.replace(',', ".").parse::<f64>().ok().filter(|x| x.is_finite());
+    let empty = || tr("leeg", "empty").to_string();
+    match (unit, n) {
+        (_, _) if v.is_empty() && unit != Unit::YesNo => empty(),
+        (Unit::Level, Some(x)) => match crate::lang::current() {
+            crate::lang::Lang::Nl => crate::hoogte::nap(x, 2),
+            crate::lang::Lang::En => format!("{x:+.2}"),
+        },
+        (Unit::Metre, Some(x)) => num(x, 2),
+        (Unit::Mm, Some(x)) => format!("{x:.0}"),
+        (Unit::Mm1, Some(x)) => num(x, 1),
+        (Unit::Slope, Some(x)) => num(x * 1000.0, 1),
+        (Unit::Material, _) => crate::civiel::riool::Materiaal::parse(v).map(|m| m.label().to_string()).unwrap_or_else(|| v.to_string()),
+        (Unit::System, _) => crate::civiel::riool::Stelsel::parse(v).map(|m| m.label().to_string()).unwrap_or_else(|| v.to_string()),
+        (Unit::YesNo, _) => if yes(v) { tr("ja", "yes") } else { tr("nee", "no") }.to_string(),
+        _ => v.to_string(),
+    }
+}
+
+/// A value for people, with its unit.
+fn show_unit(unit: Unit, v: &str) -> String {
+    let s = show(unit, v);
+    if v.trim().is_empty() {
+        return s;
+    }
+    match unit {
+        Unit::Level | Unit::Metre => format!("{s} m"),
+        Unit::Mm | Unit::Mm1 => format!("{s} mm"),
+        Unit::Slope => format!("{s} ‰"),
+        _ => s,
+    }
+}
+
+/// The kind for people.
+pub fn kind_label(kind: &str) -> String {
+    let fixed = match kind {
+        "riool/put" => Some(tr("put", "manhole")),
+        "riool/leiding" => Some(tr("leiding", "pipe")),
+        "riool/label" => Some(tr("rioollabels", "sewer labels")),
+        "as" => Some(tr("as", "alignment")),
+        "ontwerpprofiel" => Some(tr("ontwerpprofiel", "design profile")),
+        "lengteprofiel" => Some(tr("lengteprofiel", "long profile")),
+        "corridor" => Some("corridor"),
+        "terrein" => Some(tr("terrein", "terrain")),
+        "bibliotheek" => Some(tr("bibliotheekobject", "library object")),
+        "rol/profiel" => Some(tr("profieltekening", "profile drawing")),
+        _ => None,
+    };
+    if let Some(f) = fixed {
+        return f.to_string();
+    }
+    if let Some(e) = kind.strip_prefix("cad/") {
+        return e.to_string();
+    }
+    kind.rsplit('/').next().unwrap_or(kind).replace('_', " ")
+}
+
+/// Kinds a designer reads first.
+fn kind_order(kind: &str) -> u8 {
+    match kind {
+        "riool/put" => 0,
+        "riool/leiding" => 1,
+        "as" => 2,
+        "ontwerpprofiel" => 3,
+        "corridor" => 4,
+        "terrein" => 5,
+        "bibliotheek" => 6,
+        _ => 9,
+    }
+}
+
+/// A name sorted the way people count: P9 before P10.
+fn natural(s: &str) -> Vec<(String, u64)> {
+    let mut out = Vec::new();
+    let mut text = String::new();
+    let mut digits = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            digits.push(c);
+        } else {
+            if !digits.is_empty() {
+                out.push((std::mem::take(&mut text), digits.parse().unwrap_or(u64::MAX)));
+                digits.clear();
+            }
+            text.push(c.to_ascii_lowercase());
+        }
+    }
+    out.push((text, digits.parse().unwrap_or(0)));
+    out
+}
+
+/// FNV-1a, 64 bits: the fingerprint of a state.
+struct Fnv(u64);
+
+impl Fnv {
+    fn new() -> Fnv {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn bytes(&mut self, b: &[u8]) {
+        for x in b {
+            self.0 ^= u64::from(*x);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+
+    fn u64(&mut self, v: u64) {
+        self.bytes(&v.to_le_bytes());
+    }
+
+    fn text(&mut self, s: &str) {
+        self.u64(s.len() as u64);
+        self.bytes(s.as_bytes());
+    }
+}

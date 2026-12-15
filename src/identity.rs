@@ -751,6 +751,11 @@ impl DrawingId {
         }
     }
 
+    /// The UUID, when the drawing keeps it.
+    pub fn stored(&self) -> Option<Uuid> {
+        self.kept.then_some(self.id)
+    }
+
     /// Store a new UUID in the drawing. Returns whether this call stored it,
     /// for [`DrawingId::forget`].
     pub fn keep(&self) -> Result<bool, String> {
