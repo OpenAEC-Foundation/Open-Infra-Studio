@@ -452,7 +452,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         }
         // The axes were put last, on their own layer: their handles end the list.
         for (a, h) in x.alignments.iter().zip(&handles[handles.len().saturating_sub(x.alignments.len())..]) {
-            crate::bridge::index_add("as", &a.name, &[*h], true);
+            crate::bridge::index_add("as", &a.name, &[*h], false);
         }
         Ok(handles)
     })?;

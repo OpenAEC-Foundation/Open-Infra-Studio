@@ -970,13 +970,13 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         AxisInput::Pis(..) | AxisInput::Layout(..) => None,
     };
     let doc = super::document(&["as"], &extra)?;
-    let (mut al, layer) = match input {
+    let (mut al, layer, input_axis) = match input {
         AxisInput::Line(h) => {
-            let (al, _, layer) = axis(&doc, h)?;
-            (al, layer)
+            let (al, h, layer) = axis(&doc, h)?;
+            (al.clone(), layer, Some((h, al)))
         }
-        AxisInput::Pis(pis, radii) => (Alignment::from_pis(&pis, &radii)?, String::new()),
-        AxisInput::Layout(pis, radii, tr) => (Alignment::from_layout(&pis, &radii, &tr)?, String::new()),
+        AxisInput::Pis(pis, radii) => (Alignment::from_pis(&pis, &radii)?, String::new(), None),
+        AxisInput::Layout(pis, radii, tr) => (Alignment::from_layout(&pis, &radii, &tr)?, String::new(), None),
     };
     if let Some(n) = name {
         al.name = n;
@@ -995,15 +995,78 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     // The axis itself, unless the line already is one.
     let drawn = !layer.contains("-AM-AS");
     let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, &[], &mut out)?;
-    let handles = out.write_handles(&al.name)?;
-    let written = handles.len();
-    if drawn {
-        if let Some(h) = handles.first() {
-            super::api::note("as", super::api::handle_text(*h));
-            crate::bridge::index_add("as", &al.name, &[*h], true);
+    // Run again under its name and status, the axis is revised: the same
+    // entity, so its handle, identity and everything that refers to it
+    // stay; its stationing, main points and labels are drawn again in
+    // place of the earlier ones (`rerun`). An axis of another status (an
+    // existing road and its new design) is another axis.
+    let status = axis.name.chars().next().unwrap_or('N');
+    let run = super::rerun::key("as", &format!("{status} {}", al.name));
+    let revised: Option<(Handle, Alignment)> = if drawn { same_axis(&doc, &axis, &al.name)? } else { input_axis.clone() };
+    let mut earlier = super::rerun::drawn(&run);
+    let mut unmatched = 0;
+    if earlier.is_empty() {
+        // Drawn before its runs were kept: what this tool draws beside
+        // that axis, found where it lies.
+        if let Some((h, old)) = &revised {
+            let (found, missing) = drawn_beside(&ctx, *h, old, &axis, &axis_t)?;
+            earlier = found;
+            unmatched = missing;
         }
-    } else if let Some(h) = input_handle {
-        crate::bridge::index_add("as", &al.name, &[h], true);
+    }
+    let revised_h = revised.as_ref().map(|r| r.0);
+    earlier.retain(|h| Some(*h) != revised_h);
+    // The axis as it is, also when the index does not list it.
+    let old: Option<EntityType> = match revised_h {
+        Some(h) => match doc.get_entity(h) {
+            Some(e) => Some(e.clone()),
+            None => crate::bridge::entities(&[h])?.into_iter().flatten().next(),
+        },
+        None => None,
+    };
+    let update = match (&old, drawn) {
+        (Some(old), true) => {
+            let new = out.layers.iter_mut().find(|(spec, _)| spec.name == axis.name).map(|(_, v)| v.remove(0)).ok_or(crate::lang::tr("de as is niet getekend", "the alignment was not drawn"))?;
+            Some(revise_axis(old, new))
+        }
+        _ => None,
+    };
+    // Whether what was drawn on it is out of date now.
+    let changed = match (&update, &old) {
+        (Some(new), Some(old)) => super::labels::entity_fingerprint(new) != super::labels::entity_fingerprint(old),
+        _ => false,
+    };
+    let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
+    let ((handles, axis_h), _) = super::rerun::replace(&al.name, Some(&run), earlier, || {
+        if let Some(e) = update {
+            // An imported axis lies on a locked layer: opened for this
+            // change, and locked again after it.
+            let layer = e.common().layer.clone();
+            crate::bridge::with_import_layers(&al.name, None, |layers| {
+                layers.unlock([layer])?;
+                crate::bridge::update_entities(&al.name, vec![e])
+            })?;
+        }
+        let handles = out.write_handles(&al.name)?;
+        let axis_h = match (revised_h, drawn) {
+            (Some(h), _) => Some(h),
+            (None, true) => handles.first().copied(),
+            (None, false) => input_handle,
+        };
+        if let Some(h) = axis_h {
+            crate::bridge::index_add("as", &al.name, &[h], false);
+        }
+        Ok((handles, axis_h))
+    })?;
+    let written = handles.len() + usize::from(revised_h.is_some() && drawn);
+    if drawn {
+        if let Some(h) = axis_h {
+            super::api::note("as", super::api::handle_text(h));
+        }
+    }
+    let mut after = String::new();
+    if let (Some(h), true) = (revised_h, drawn) {
+        after = revised_note(h, &al.name, changed, from_file.as_deref(), unmatched);
     }
     let curves = drawing.curves;
     super::api::note("naam", al.name.clone());
@@ -1015,13 +1078,180 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     super::api::note("raakpunten", al.marks().iter().map(|m| serde_json::json!({"code": m.code, "station": al.start + m.s / f})).collect::<Vec<_>>());
     let spirals = if drawing.spirals.is_empty() { String::new() } else { format!(", {} {}", drawing.spirals.len(), crate::lang::tr("overgangsbogen", "transition curves")) };
     Ok(format!(
-        "{}: {} m, {} bocht(en){spirals}, stationering {} tot {} — {written} elementen.",
+        "{}: {} m, {} bocht(en){spirals}, stationering {} tot {} — {written} elementen.{after}",
         al.name,
         format!("{:.2}", len / f).replace('.', ","),
         curves,
         station(al.start),
         station(al.start + len / f)
     ))
+}
+
+/// The axis of this name on layer `spec` (its status): what `CIV_ALIGNMENT`
+/// under that name revises. More than one: which was meant cannot be known.
+fn same_axis(doc: &CadDocument, spec: &LayerSpec, name: &str) -> Result<Option<(Handle, Alignment)>, String> {
+    let wanted = axis_status(&spec.name);
+    let mut axes: Vec<(Handle, Alignment)> = axes_named(doc, name).into_iter().filter(|(_, layer, _)| wanted.is_some() && axis_status(layer) == wanted).map(|(h, _, a)| (h, a)).collect();
+    match axes.len() {
+        0 | 1 => Ok(axes.pop()),
+        n => {
+            let list = axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ");
+            Err(crate::lang::tr(
+                &format!("Er zijn al {n} assen '{name}' met deze status ({list}): welke herzien moet, is niet te weten. Wis de assen die niet meer gelden, of geef een andere NAAM=."),
+                &format!("There are already {n} alignments '{name}' with this status ({list}): which one to revise cannot be known. Erase those that no longer hold, or give another NAAM=."),
+            )
+            .to_string())
+        }
+    }
+}
+
+/// The status of an axis layer (`N-…-AM-AS-G`).
+fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
+    crate::nlcs::parse_layer(layer).ok().filter(|l| l.group == "AM" && l.object == "AS" && l.element == "G").map(|l| l.status)
+}
+
+/// Every axis called `name`, of any status, in handle order, with its
+/// layer: a line on an axis layer whose object data start with its name
+/// (`as=`). An offset of an axis carries `verschuiving_m` and is not one.
+/// Also those the drawing's index does not list, when the host can query.
+pub(super) fn axes_named(doc: &CadDocument, name: &str) -> Vec<(Handle, String, Alignment)> {
+    let is_axis = |e: &EntityType| -> bool {
+        let Some(r) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) else { return false };
+        let first = r.values.first().and_then(|v| match v {
+            ocs_plugin_api::host::XDataValue::String(s) => Some(s.as_str()),
+            _ => None,
+        });
+        first == Some(format!("as={name}").as_str()) && super::data_value(e, "verschuiving_m").is_none() && axis_status(&e.common().layer).is_some()
+    };
+    let mut found: Vec<EntityType> = Vec::new();
+    let queried = crate::bridge::visit_query_pages(serde_json::json!({"layer": "*-AM-AS-G"}), 500, |e| {
+        if is_axis(&e) {
+            found.push(e);
+        }
+        Ok(())
+    });
+    if queried.is_err() {
+        found = doc.model_space_entities().filter(|e| is_axis(e)).cloned().collect();
+    }
+    let mut axes: Vec<(Handle, String, Alignment)> = found.iter().filter_map(|e| Alignment::from_entity(e).map(|a| (e.common().handle, e.common().layer.clone(), a))).collect();
+    axes.sort_by_key(|a| u64::from(a.0));
+    axes.dedup_by_key(|a| a.0);
+    axes
+}
+
+/// What `CIV_ALIGNMENT` drew beside the axis `h` (`old`) in a drawing from
+/// before its runs were kept: the stationing, main points and labels
+/// [`draw_axis`] draws for that axis now, found where and as they lie.
+/// Those of another axis, or changed by hand, are not. Also how many it
+/// would draw that are not there (drawn with other settings, or erased).
+fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec) -> Result<(Vec<Handle>, usize), String> {
+    let mut expected = Out::default();
+    draw_axis(ctx, old, axis, axis_t, false, &[], &mut expected)?;
+    let b = old.bbox();
+    let m = 20.0 * ctx.k;
+    let area = [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
+    let tol = 1e-4 * ctx.f;
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) <= tol;
+    let same = |a: &EntityType, b: &EntityType| match (a, b) {
+        (EntityType::LwPolyline(a), EntityType::LwPolyline(b)) => {
+            a.vertices.len() == b.vertices.len() && a.vertices.iter().zip(&b.vertices).all(|(p, q)| near([p.location.x, p.location.y], [q.location.x, q.location.y]))
+        }
+        (EntityType::Text(a), EntityType::Text(b)) => {
+            let at = |t: &ocs_plugin_api::host::codec::entities::Text| t.alignment_point.map(|p| [p.x, p.y]).unwrap_or([t.insertion_point.x, t.insertion_point.y]);
+            a.value == b.value && near(at(a), at(b))
+        }
+        _ => false,
+    };
+    let mut found = Vec::new();
+    let mut missing = 0;
+    for (spec, wanted) in &expected.layers {
+        let mut there: Vec<EntityType> = Vec::new();
+        // A host without queries: they cannot be found.
+        if crate::bridge::visit_query_pages(serde_json::json!({"layer": spec.name, "bounds": area}), 500, |e| {
+            there.push(e);
+            Ok(())
+        })
+        .is_err()
+        {
+            missing += wanted.len();
+            continue;
+        }
+        let mut used = vec![false; there.len()];
+        for w in wanted {
+            match (0..there.len()).find(|&i| !used[i] && there[i].common().handle != h && same(w, &there[i])) {
+                Some(i) => {
+                    used[i] = true;
+                    found.push(there[i].common().handle);
+                }
+                None => missing += 1,
+            }
+        }
+    }
+    Ok((found, missing))
+}
+
+/// The axis `old` with the geometry and object data of `new`: the same
+/// entity, so it keeps its handle, its identity (`OPENINFRA_ID`) and its
+/// other records, its layer and its look.
+fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
+    let data = new.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned();
+    let mut e = new;
+    *e.common_mut() = old.common().clone();
+    if let Some(d) = data {
+        e.common_mut().extended_data.upsert_record(d);
+    }
+    e
+}
+
+/// What a revised axis says: where it came from, what it leaves out of
+/// date, and what of the earlier one it did not find.
+fn revised_note(h: Handle, name: &str, changed: bool, from_file: Option<&str>, unmatched: usize) -> String {
+    let hex = super::api::handle_text(h);
+    // The same axis drawn again leaves nothing out of date.
+    let stale = if changed { drawn_on(h, &hex, name) } else { Vec::new() };
+    super::api::note("herzien", hex.clone());
+    super::api::note("verouderd", stale.clone());
+    let mut text = match from_file {
+        Some(file) => format!(" {}", crate::lang::tr(&format!("De as '{name}' uit {file} is herzien ({hex}); hij komt nu uit deze tekening."), &format!("The alignment '{name}' from {file} has been revised ({hex}); it now comes from this drawing."))),
+        None => format!(" {}", crate::lang::tr(&format!("De as '{name}' is herzien ({hex})."), &format!("The alignment '{name}' has been revised ({hex})."))),
+    };
+    if !stale.is_empty() {
+        text.push_str(&format!(" {} {}.", crate::lang::tr("Op de as getekend, nu verouderd:", "Drawn on the alignment, now out of date:"), stale.join(", ")));
+    }
+    if unmatched > 0 {
+        super::api::note("niet_gevonden", unmatched);
+        text.push_str(&format!(
+            " {}",
+            crate::lang::tr(
+                &format!("{unmatched} stationering- of tekstelementen van de oude as zijn niet gevonden zoals deze opdracht ze tekent (andere instellingen, of met de hand gewijzigd); ze blijven staan op de lagen AM-KILOMETRERING, AM-TANGENTPUNT en AM-AS."),
+                &format!("{unmatched} stationing or text elements of the old alignment were not found as this command draws them (other settings, or changed by hand); they remain on the layers AM-KILOMETRERING, AM-TANGENTPUNT and AM-AS."),
+            )
+        ));
+    }
+    text
+}
+
+/// What was drawn on axis `h` (`name`), with the command that makes each
+/// again: by its handle (the profiles in the graph, labels) or its name
+/// (design profile, corridor).
+fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
+    let mut stale = Vec::new();
+    let products: Vec<String> = super::graaf::read().into_iter().filter(|p| super::api::parse_handle(&p.as_handle).ok() == Some(h)).map(|p| p.soort).collect();
+    if !products.is_empty() {
+        stale.push(format!("{} (CIV_PROFILES_UPDATE)", products.join(", ")));
+    }
+    let index = crate::bridge::index_read();
+    if index.iter().any(|(k, key, _)| k == "labels" && key.split(' ').nth(1).is_some_and(|b| b.eq_ignore_ascii_case(hex))) {
+        stale.push("labels (CIV_LABELS_UPDATE)".to_string());
+    }
+    if index.iter().any(|(k, key, _)| k == "ontwerpprofiel" && key == name) {
+        stale.push(format!("{} (CIV_DESIGN_PROFILE)", crate::lang::tr("ontwerpprofiel", "design profile")));
+    }
+    let corridors: Vec<&str> = index.iter().filter(|(k, key, _)| k == "corridor" && key.strip_prefix("Corridor ") == Some(name)).map(|(_, key, _)| key.as_str()).collect();
+    if !corridors.is_empty() {
+        stale.push(format!("{} (CIV_CORRIDOR)", corridors.join(", ")));
+    }
+    stale
 }
 
 /// Heights along a list of plan points; `None` where there is no ground.

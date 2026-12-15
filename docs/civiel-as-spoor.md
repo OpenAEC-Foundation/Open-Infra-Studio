@@ -27,6 +27,13 @@ and against the series x = l·Σ(−1)ⁿ l⁴ⁿ/((4n+1)(2n)! 2²ⁿ), y = l·�
 
 The axis is new work: it goes on `N-…-AM-AS-G` unless `STATUS=` says otherwise, like the corridor that follows it.
 
+**Running it again.** `CIV_ALIGNMENT` with the `NAAM=` of an axis that has the same status revises that axis: the polyline is changed in place, so it keeps its handle, its identity (`oi.id`, and so its IFC GlobalId) and everything that refers to it. Its stationing, main points and labels are drawn again in place of the earlier ones. All of it is one undo step. The result says what was drawn on the axis and is now out of date, with the command that makes it again: the length profile and cross sections (`CIV_PROFILES_UPDATE`, which also lists them as out of date), the labels (`CIV_LABELS_UPDATE`), the design profile (`CIV_DESIGN_PROFILE`) and the corridor (`CIV_CORRIDOR`).
+
+- An axis with another name is not touched. An axis with the same name and another status is another axis: an existing road on `B` and its new design on `N` stay two axes.
+- An axis imported from LandXML with the same name and status is revised too: in a drawing one name and status is one axis, and every tool that finds an axis by name would otherwise find two. Its geometry then comes from the drawing, so its object data no longer name the file (`bron=`); the result says from which file it came.
+- When more than one axis already has that name and status, which one is meant cannot be known: the command refuses, lists their handles and asks to erase the ones that no longer hold, or to give another name.
+- In a drawing from before this version the command does not know what it drew beside the axis. It looks for the stationing and labels it would draw for the earlier axis now, where and as they lie, and replaces those. What it does not find (drawn with other settings, or changed by hand) stays; the result says how many and on which layers (`niet_gevonden`).
+
 ```
 CIV_ALIGNMENT PI=x,y;x,y;… R=r;… LS=l;…   (clothoid length per PI)
 CIV_ALIGNMENT PI=x,y;x,y;… R=r;… A=a;…    (clothoid parameter per PI)

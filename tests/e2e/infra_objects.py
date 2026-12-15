@@ -958,9 +958,105 @@ def grading_drawn_again(root):
     assert undone == before, ("one undo per command", len(before), len(undone))
 
 
+def axes_named(send):
+    """The handles of the axes, by name and status."""
+    out = {}
+    for e in send("query")["entities"]:
+        if "-AM-AS-G" in e["layer"]:
+            data = fields(send, e["handle"], "OPENINFRA")
+            if data and data[0].startswith("as=") and not any(v.startswith("verschuiving_m=") for v in data):
+                out.setdefault((data[0][3:], e["layer"][0]), []).append(e["handle"])
+    return out
+
+
+def alignment_ids(ifc):
+    """The GlobalId of each alignment, by its name."""
+    return dict((m[2], m[1]) for m in re.finditer(r"IFCALIGNMENT\('([0-9A-Za-z_$]{22})',\$,'([^']*)'", ifc))
+
+
+def axis_drawn_again(root):
+    # CIV_ALIGNMENT run again under the same name and status revises the
+    # axis: one axis, the same handle, oi.id and IFC GlobalId, in one undo
+    # step. What refers to it by handle still does and is out of date: the
+    # profiles in the graph follow it with CIV_PROFILES_UPDATE, the labels
+    # with CIV_LABELS_UPDATE. An axis of another name, or of another status
+    # (an existing road under the same name), is another axis.
+    def annotations(send):
+        return {e["handle"] for e in send("query")["entities"] if re.search(r"-AM-(KILOMETRERING|TANGENTPUNT|AS)-", e["layer"])}
+
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        axis = command("CIV_ALIGNMENT PI=5,15;30,12;55,15 R=40 NAAM=Weg", "axis", part=None)["as"]
+        command("CIV_ALIGNMENT PI=5,25;55,25 NAAM=Pad", "pad", part=None)
+        existing = command("CIV_ALIGNMENT PI=5,5;55,5 NAAM=Weg STATUS=B", "existing", part=None)["as"]
+        # The profiles drawn twice, directly: the second replaces the first
+        # where it lay, keeping its identities.
+        profiles = {e["handle"] for e in send("query")["entities"]}
+        length = command(f"CIV_LONG_PROFILE AS={axis}", "length", part=None)
+        sections = command(f"CIV_CROSS_SECTIONS AS={axis} OM=10 LINKS=8 RECHTS=8", "sections", part=None)
+        drawn = {e["handle"] for e in send("query")["entities"]} - profiles
+        drawn_ids = sorted(oi_ids(send, drawn).values())
+        length2 = command(f"CIV_LONG_PROFILE AS={axis}", "length2", part=None)
+        sections2 = command(f"CIV_CROSS_SECTIONS AS={axis} OM=10 LINKS=8 RECHTS=8", "sections2", part=None)
+        redrawn = {e["handle"] for e in send("query")["entities"]} - profiles
+        redrawn_ids = sorted(oi_ids(send, redrawn).values())
+        command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.5;50:10.5", "design", part=None)
+        command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "corridor", part=None)
+        command(f"CIV_LABELS AS={axis} SOORT=stationering", "labels", part=None)
+        first = axes_named(send)
+        first_id = oi_ids(send, [axis])
+        first_ifc = alignment_ids(export_ifc(command, root / "first.ifc", "first_ifc")[0])
+        start = annotations(send)
+        placed = command(f"CIV_STATION AS={axis} 30,12", "placed", part=None)["punten"][0]["offset_m"]
+        before = {e["handle"] for e in send("query")["entities"]}
+        again = command("CIV_ALIGNMENT PI=5,17;30,14;55,17 R=40 NAAM=Weg", "again", part=None)
+        now = {e["handle"] for e in send("query")["entities"]}
+        assert send("run", cmd="U")["status"] == "completed"
+        undone = {e["handle"] for e in send("query")["entities"]}
+        back = axes_named(send)
+        restored = command(f"CIV_STATION AS={axis} 30,12", "restored", part=None)["punten"][0]["offset_m"]
+        assert send("run", cmd="REDO")["status"] == "completed"
+        second = axes_named(send)
+        second_id = oi_ids(send, [axis])
+        moved = command(f"CIV_STATION AS={axis} 30,12", "moved", part=None)["punten"][0]["offset_m"]
+        check = command("CIV_PROFILES_UPDATE CONTROLE", "check", part=None)
+        second_ifc = alignment_ids(export_ifc(command, root / "second.ifc", "second_ifc")[0])
+        after = annotations(send)
+        updated = command("CIV_PROFILES_UPDATE", "update", part=None)
+        relabelled = command("CIV_LABELS_UPDATE", "relabel", part=None)
+        fresh = command("CIV_PROFILES_UPDATE CONTROLE", "check_after", part=None)
+        # An axis from a file with the same name and status is that axis:
+        # revised too, on its locked layer, and from then on it comes from
+        # the drawing.
+        imported = root / "imported.xml"
+        imported.write_text("""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+          <Units><Metric linearUnit="meter"/></Units><Alignments><Alignment name="Imp" staStart="0"><CoordGeom>
+          <Line><Start>20 5</Start><End>20 55</End></Line></CoordGeom></Alignment></Alignments></LandXML>""", encoding="utf-8")
+        command(f"CIV_LANDXML {imported} STATUS=N", "imported", part=None)
+        (from_file,) = axes_named(send)[("Imp", "N")]
+        file_again = command("CIV_ALIGNMENT PI=5,21;55,21 NAAM=Imp", "file_again", part=None)
+        file_axes = axes_named(send)[("Imp", "N")]
+        file_data = fields(send, from_file, "OPENINFRA")
+    assert len(redrawn) == len(drawn) and not drawn & redrawn, ("a profile drawn again replaces the earlier one", len(drawn), len(redrawn))
+    assert length2.get("vervangen") and sections2.get("vervangen") and length2.get("vervangen") + sections2["vervangen"] == len(drawn), (length2, sections2, len(drawn))
+    assert redrawn_ids == drawn_ids and drawn_ids, "the profiles changed identity"
+    assert length2.get("plaats") == length.get("plaats") and sections2.get("plaats") == sections.get("plaats"), (length, length2, sections, sections2)
+    print("axis_drawn_again:", {"first": first, "second": second, "again": again, "check": check, "updated": updated, "relabelled": relabelled, "fresh": fresh, "placed": placed, "moved": moved, "restored": restored, "undo": (sorted(before - undone), sorted(undone - before))})
+    assert second == first and second[("Weg", "N")] == [axis], ("one axis per name and status", first, second)
+    assert existing in second[("Weg", "B")], ("the existing road's axis is another axis", second)
+    assert file_axes == [from_file] and file_again.get("herzien") == from_file and not any(v.startswith("bron=") for v in file_data), (file_again, file_axes, file_data)
+    assert second_id == first_id and first_id, (first_id, second_id)
+    assert abs(abs(moved - placed) - 2) < 0.05, ("the axis follows the new points", placed, moved)
+    assert second_ifc.get("Weg") == first_ifc.get("Weg") and first_ifc.get("Weg"), (first_ifc, second_ifc)
+    assert again.get("vervangen", 0) > 0 and len(after) == len(start) and axis in after, (again, len(start), len(after))
+    assert check["verouderd"] == 2 and len(again["verouderd"]) == 4, (check, again)
+    assert updated["verouderd"] == 2 and relabelled["bijgewerkt"] == 1 and fresh["verouderd"] == 0, (updated, relabelled, fresh)
+    assert undone == before and back == first and abs(restored - placed) < 0.01, ("one undo brings back the earlier axis", len(before), len(undone), restored)
+
+
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
             failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
-            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again)
+            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 
 
