@@ -152,6 +152,20 @@ houdt zijn IRI's.
 python3 tests/e2e/infra_objects.py gwsw_keeps_its_subjects gwsw_return_keeps_identity foreign_gwsw_keeps_its_iris
 ```
 
+`compared_versions` is de proef van `CIV_COMPARE`: een riool en een weg
+gaan de deur uit, de rioolspecialist verplaatst een put 3 m, maakt een
+leiding 400 beton en sluit een nieuwe streng aan. De vergelijking met de
+teruggekomen DWG en met de teruggekomen GWSW noemt per object wat er
+veranderde (`diameter 315 → 400 mm`, `verplaatst 3,00 m`) en houdt dat
+apart van de hoogtes die alleen volgen. De overlay wordt bij de volgende
+vergelijking vervangen en staat in geen IFC en geen hoeveelheid. Dezelfde
+tekening na opslaan en heropenen, of na alles weg en terug schuiven,
+geeft geen wijziging, en een andere tekening deelt geen object.
+
+```bash
+python3 tests/e2e/infra_objects.py compared_versions
+```
+
 De online proef hieronder opent een venster en haalt gegevens op.
 
 ```bash
