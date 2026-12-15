@@ -759,6 +759,33 @@ def existing_ground(root, ahn=False):
         run("CIV_INFO", "info")
         return result("info")["data"]["leveringen"]
 
+    def annotation_blocks(send, subjects):
+        """Per subject, the plan extent of its legend (its layer) and of
+        its summary (texts from the first line that starts so, and those
+        under it at the same x), from the bounds the host gives."""
+        entities = send("query", detail="full")["entities"]
+        value = lambda e: (e.get("properties") or {}).get("value", "")
+        titles = [e for e in entities if e["type"] == "Text" and any(value(e).startswith(f) for _, f in subjects.values())]
+        out = {}
+        for name, (layer, first) in subjects.items():
+            boxes = [e["bounds"] for e in entities if e["layer"] == layer]
+            for t in (t for t in titles if value(t).startswith(first)):
+                x, y = t["bounds"]["min"][0], t["bounds"]["max"][1]
+                # Its lines: down to the next summary's first line at that x.
+                below = [o["bounds"]["max"][1] for o in titles if abs(o["bounds"]["min"][0] - x) < 1e-6 and o["bounds"]["max"][1] < y]
+                floor = max(below, default=y - 20)
+                boxes += [e["bounds"] for e in entities if e["type"] == "Text" and e["layer"] == t["layer"]
+                          and abs(e["bounds"]["min"][0] - x) < 1e-6 and floor < e["bounds"]["max"][1] <= y]
+            assert boxes, (name, layer, first)
+            out[name] = (min(b["min"][0] for b in boxes), min(b["min"][1] for b in boxes), max(b["max"][0] for b in boxes), max(b["max"][1] for b in boxes))
+        return out
+
+    def overlapping(blocks):
+        """The pairs of blocks of `annotation_blocks` that overlap."""
+        names = sorted(blocks)
+        return [(a, b) for i, a in enumerate(names) for b in names[i + 1:]
+                if blocks[a][0] < blocks[b][2] and blocks[b][0] < blocks[a][2] and blocks[a][1] < blocks[b][3] and blocks[b][1] < blocks[a][3]]
+
     def map_of(send, prefix):
         """Per layer of a map (layers starting with `prefix`): its hatches
         as (area, rings), the texts of its legend, and the other elements
@@ -1034,15 +1061,15 @@ def existing_ground(root, ahn=False):
         """The cut/fill map of the sloping design over x and y 10-30: one
         hatch per region, borders and areas known by hand, its legend in
         Dutch and nothing else on its layers."""
-        hatches, texts, other = map_of(send, "OI-GRONDVERZET")
+        hatches, texts, other = map_of(send, "OI-GRONDVERZET-N-")
         at = lambda ring: {(round(x - 155000, 6), round(y - 463000, 6)) for x, y in ring}
         found = {layer: [(a, [at(r) for r in rings]) for a, rings in hs] for layer, hs in hatches.items()}
         # 1 to 2 m: west of the contour of 2 m at x = 20, and on the grid,
         # one region across the step of 1 m where the grid begins.
         # Over 2 m: the coarse survey east of x = 20, south of the step.
         assert found == {
-            "OI-GRONDVERZET-OP-02": [(300, [{(10, 10), (20, 10), (20, 20), (30, 20), (30, 30), (10, 30)}])],
-            "OI-GRONDVERZET-OP-03": [(100, [{(20, 10), (30, 10), (30, 20), (20, 20)}])],
+            "OI-GRONDVERZET-N-OP-02": [(300, [{(10, 10), (20, 10), (20, 20), (30, 20), (30, 30), (10, 30)}])],
+            "OI-GRONDVERZET-N-OP-03": [(100, [{(20, 10), (30, 10), (30, 20), (20, 20)}])],
         }, found
         assert sorted(texts) == sorted([
             "Ontgraven en ophogen (ontwerp t.o.v. bestaand)",
@@ -1050,7 +1077,7 @@ def existing_ground(root, ahn=False):
             "afgraven 0,00 tot 1,00 m · 0 m² · 0 m³", "afgraven 1,00 tot 2,00 m · 0 m² · 0 m³", "afgraven > 2,00 m · 0 m² · 0 m³",
         ]), texts
         # A swatch per band on the legend layer: no mesh anywhere.
-        assert other == [("OI-GRONDVERZET-LEGENDA", "Solid")] * 6, other
+        assert other == [("OI-GRONDVERZET-N-LEGENDA", "Solid")] * 6, other
         summaries = [e for e in send("query", detail="full")["entities"]
                      if e["type"] == "Text" and (e.get("properties") or {}).get("value", "").startswith("Grondverzet TIN-TIN")]
         assert len(summaries) == 1, summaries
@@ -1087,8 +1114,17 @@ def existing_ground(root, ahn=False):
         with language("nl"), drawing(root, work / "map.dwg") as (send, run):
             volume_map_as_known(send)
             bands = {b["laag"]: (round(b["oppervlak_m2"], 6), round(b["volume_m3"], 6), b["gebieden"]) for b in result("mapAgain")["data"]["banden"]}
-            assert {k: v for k, v in bands.items() if v != (0, 0, 0)} == {"OI-GRONDVERZET-OP-02": (300, 450, 1), "OI-GRONDVERZET-OP-03": (100, 250, 1)}, bands
+            assert {k: v for k, v in bands.items() if v != (0, 0, 0)} == {"OI-GRONDVERZET-N-OP-02": (300, 450, 1), "OI-GRONDVERZET-N-OP-03": (100, 250, 1)}, bands
             assert result("mapAgain")["data"]["open_randen"] == 0, result("mapAgain")["data"]
+            # Against a level, another subject: its map stays beside the
+            # design's, which is left as it was, and neither its summary
+            # nor its legend lies on the design's.
+            design_map = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("OI-GRONDVERZET-N-")}
+            run("CIV_VOLUME_TIN BANDEN=6 PEIL=3", "mapLevel")
+            assert {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("OI-GRONDVERZET-N-")} == design_map
+            assert result("mapLevel")["data"]["onderwerp"] == "PEIL" and map_of(send, "OI-GRONDVERZET-PEIL-")[0], result("mapLevel")["data"]
+            blocks = annotation_blocks(send, {"N": ("OI-GRONDVERZET-N-LEGENDA", "Grondverzet TIN-TIN — ontwerp"), "PEIL": ("OI-GRONDVERZET-PEIL-LEGENDA", "Grondverzet TIN-TIN — peil")})
+            assert not overlapping(blocks), blocks
             run("CIV_TERRAIN_ORDER TERREIN=Fijn VERVANGT=Grof", "replaceCoarse")
             reply = result("replaceCoarse")
             assert math.isclose(reply["data"]["zonder_maaiveld_m2"], 6400, rel_tol=1e-6), reply
@@ -1105,10 +1141,10 @@ def existing_ground(root, ahn=False):
             hatches, texts, other = map_of(send, "OI-GRONDVERZET")
             found = {layer: [(a, [{(round(x - 155000, 6), round(y - 463000, 6)) for x, y in r} for r in rings]) for a, rings in hs] for layer, hs in hatches.items()}
             assert found == {
-                "OI-GRONDVERZET-OP-02": [(200, [{(10, 10), (20, 10), (20, 30), (10, 30)}])],
-                "OI-GRONDVERZET-OP-03": [(200, [{(20, 10), (30, 10), (30, 30), (20, 30)}])],
+                "OI-GRONDVERZET-N-OP-02": [(200, [{(10, 10), (20, 10), (20, 30), (10, 30)}])],
+                "OI-GRONDVERZET-N-OP-03": [(200, [{(20, 10), (30, 10), (30, 30), (20, 30)}])],
             }, found
-            assert other == [("OI-GRONDVERZET-LEGENDA", "Solid")] * 6 and len(texts) == 7, (texts, other)
+            assert other == [("OI-GRONDVERZET-N-LEGENDA", "Solid")] * 6 and len(texts) == 7, (texts, other)
             # The summary once, its title once: on the legend layer.
             values = [(e.get("properties") or {}).get("value", "") for e in send("query", detail="full")["entities"] if e["type"] == "Text"]
             assert [v for v in values if v.startswith("Grondverzet TIN-TIN")] != [] and len(values) == 7 + 4, values
@@ -1649,27 +1685,27 @@ def existing_ground(root, ahn=False):
         # The pit is an island: its outline is the ring around the pit at
         # exactly 4 m, a hole in band 4, which runs on across the seam with
         # the T-junction and the step of 1 m and under the survey on top.
-        (_, rings), = hatches["OI-ANALYSE-HOOGTE-04"]
+        (_, rings), = hatches["OI-ANALYSE-HOOGTE-B-04"]
         assert len(rings) == 2, [len(r) for r in rings]
         pit = {(155060, 463010), (155070, 463020), (155070, 463030), (155060, 463030), (155050, 463020), (155050, 463010)}
-        island = next(r for a, r in hatches["OI-ANALYSE-HOOGTE-03"] if a == 300)
+        island = next(r for a, r in hatches["OI-ANALYSE-HOOGTE-B-03"] if a == 300)
         for ring in (rings[1], island[0]):
             assert {(round(x, 6), round(y, 6)) for x, y in ring} == pit, ring
         # Band borders on the slope are its contours of 2, 3 and 4 m.
         for band, (x0, x1) in (("01", (0, 10)), ("02", (10, 20)), ("03", (20, 30))):
-            (_, (ring,)), = [h for h in hatches[f"OI-ANALYSE-HOOGTE-{band}"] if h[0] == 200]
+            (_, (ring,)), = [h for h in hatches[f"OI-ANALYSE-HOOGTE-B-{band}"] if h[0] == 200]
             xs = [x - 155000 for x, _ in ring]
             assert math.isclose(min(xs), x0, abs_tol=1e-6) and math.isclose(max(xs), x1, abs_tol=1e-6), (band, xs)
 
     # In Dutch and in English: each band's plan area and its share of 3200 m².
     legend = {
-        "nl": ["Hoogteanalyse", "+1,00 tot +2,00 m · 200,00 m² · 6,3 %", "+2,00 tot +3,00 m · 200,00 m² · 6,3 %",
+        "nl": ["Hoogteanalyse bestaand terrein", "+1,00 tot +2,00 m · 200,00 m² · 6,3 %", "+2,00 tot +3,00 m · 200,00 m² · 6,3 %",
                "+3,00 tot +4,00 m · 500,00 m² · 15,6 %", "+4,00 tot +5,00 m · 2.300,00 m² · 71,9 %"],
-        "en": ["Elevation analysis", "+1.00 to +2.00 m · 200.00 m² · 6.3 %", "+2.00 to +3.00 m · 200.00 m² · 6.3 %",
+        "en": ["Elevation analysis existing ground", "+1.00 to +2.00 m · 200.00 m² · 6.3 %", "+2.00 to +3.00 m · 200.00 m² · 6.3 %",
                "+3.00 to +4.00 m · 500.00 m² · 15.6 %", "+4.00 to +5.00 m · 2,300.00 m² · 71.9 %"],
     }
 
-    @case("the elevation analysis: a filled area per region, bounded by the contours, its plan area in the legend, one analysis after a second run")
+    @case("the elevation analysis: a filled area per region, bounded by the contours, its plan area in the legend, one analysis after a second run, another beside it on another subject")
     def _():
         # A slope of 1 m in 10 m whose triangles are dense in its first
         # 10 m and one large cell after; east of it, across a seam with a
@@ -1700,6 +1736,32 @@ def existing_ground(root, ahn=False):
                 assert sorted(texts) == sorted(legend["nl"]), texts
                 # A swatch per band beside the legend: nothing else.
                 assert len(other) == 4, other
+                # Of the pit's survey alone, another subject: its analysis
+                # stays beside that of the whole ground, which is left as
+                # it was, and its legend does not lie on the other's.
+                analysed = lambda: {e["handle"]: e["layer"] for e in send("query")["entities"] if e["layer"].startswith("OI-ANALYSE-HOOGTE-")}
+                whole = analysed()
+                send("select", handles=[m["handle"] for m in meshes(send, "Put")])
+                run("CIV_ELEVATION_ANALYSIS BANDEN=4", "pitAnalysis")
+                send("select", handles=[])
+                pit = "OI-ANALYSE-HOOGTE-" + result("pitAnalysis")["data"]["onderwerp"] + "-"
+                beside = analysed()
+                assert pit.startswith("OI-ANALYSE-HOOGTE-B-") and {h: l for h, l in beside.items() if not l.startswith(pit)} == whole and len(beside) > len(whole), (pit, len(whole), len(beside))
+                blocks = annotation_blocks(send, {"whole": ("OI-ANALYSE-HOOGTE-B-LEGENDA", "\0"), "pit": (pit + "LEGENDA", "\0")})
+                assert not overlapping(blocks), blocks
+                # Two analyses of the whole ground started at once: the
+                # second replaces the first, as one after the other would.
+                api = root / "OpenCADStudio" / "open-infra" / "api"
+                for key in ("atOnce1", "atOnce2"):
+                    (api / (key + ".json")).unlink(missing_ok=True)
+                    send("run", cmd=f"CIV_ELEVATION_ANALYSIS BANDEN=4 ID={key}")
+                stop = time.monotonic() + 120
+                while not all((api / (key + ".json")).exists() for key in ("atOnce1", "atOnce2")):
+                    assert time.monotonic() < stop, "two analyses at once did not answer"
+                    send("run", cmd="GIS_INFRA_CATALOG QUERY=persleiding")
+                at_once = analysed()
+                assert {h: l for h, l in at_once.items() if l.startswith(pit)} == {h: l for h, l in beside.items() if l.startswith(pit)}, "the pit's analysis changed"
+                assert len([l for l in at_once.values() if not l.startswith(pit)]) == len(whole), ("two at once leave two analyses", len(whole), len(at_once))
         # A drawing of the version before, whose analysis was a SOLID
         # per triangle: run again in English, it is replaced.
         with language("en"):

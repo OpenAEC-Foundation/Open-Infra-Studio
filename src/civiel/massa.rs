@@ -327,6 +327,17 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         VolumeSource::Auto | VolumeSource::Corridor => super::corridor::sections_of(axis_h)?,
         VolumeSource::Tin | VolumeSource::Csv(_) => None,
     };
+    // A corridor drawn by an earlier version keeps no section volumes: the
+    // designer draws it again, or chooses the surfaces; never silently.
+    if corridor.is_none() && matches!(req.from, VolumeSource::Auto | VolumeSource::Corridor) {
+        if let Some(c) = super::corridor::without_sections(axis_h, &al.name)? {
+            let hex = api::handle_text(axis_h);
+            return Err(tf!(
+                "{c} op as {name} is getekend door een eerdere versie, die de volumes per dwarsprofiel nog niet in de tekening bewaarde. Teken de corridor opnieuw (CIV_CORRIDOR AS={hex}), of meet op de oppervlakken met BRON=TIN.",
+                "{c} on axis {name} was drawn by an earlier version, which did not yet keep the volumes per section in the drawing. Draw the corridor again (CIV_CORRIDOR AS={hex}), or measure on the surfaces with BRON=TIN."
+            ));
+        }
+    }
     if req.from == VolumeSource::Corridor && corridor.is_none() {
         return Err(tf!("as {name} heeft geen corridor: maak er een (CIV_CORRIDOR) of kies BRON=TIN", "axis {name} has no corridor: make one (CIV_CORRIDOR) or choose BRON=TIN"));
     }

@@ -109,9 +109,11 @@ fn read_file(path: &Path, ext: &str) -> Result<CadDocument, String> {
 /// Remove the overlay of the last comparison.
 pub fn clear() -> Result<usize, String> {
     let key = overlay_key();
-    let earlier = rerun::drawn(&key);
-    let n = earlier.len();
-    rerun::replace(tr("Vergelijking wissen", "Clear comparison"), Some(&key), earlier, || Ok(()))?;
+    let mut n = 0;
+    rerun::replace(tr("Vergelijking wissen", "Clear comparison"), Some(&key), |last| {
+        n = last.len();
+        Ok(last)
+    }, || Ok(()))?;
     Ok(n)
 }
 
@@ -200,7 +202,7 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
     }
     let key = overlay_key();
     let label = tr("Vergelijking", "Comparison");
-    let (_, drawn) = rerun::replace(label, Some(&key), rerun::drawn(&key), || if out.is_empty() { Ok(Vec::new()) } else { out.write_handles(label) })?;
+    let (_, drawn) = rerun::replace(label, Some(&key), Ok, || if out.is_empty() { Ok(Vec::new()) } else { out.write_handles(label) })?;
     Ok(drawn.len())
 }
 

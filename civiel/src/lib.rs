@@ -364,22 +364,7 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
     host.push_info(&format!("[Open Infra] {label} …"));
     let label = label.to_string();
     std::thread::spawn(move || bridge::with_command_context(target, site, None, || {
-        let _ = api::take();
-        // Everything the command writes is one undo step, closed before
-        // its answer goes out.
-        let r = bridge::as_one_step(&label, || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&|_| {})))).unwrap_or_else(|p| {
-            Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
-        });
-        let data = api::take();
-        let r = r.map(|mut message| {
-            if let Some(note) = data.get("hoogtereferentie_melding").and_then(|v| v.as_str()) {
-                if !message.contains(note) {
-                    message.push(' ');
-                    message.push_str(note);
-                }
-            }
-            message
-        });
+        let (r, data) = api::run(&label, || f(&|_| {}));
         match &r {
             Ok(m) => bridge::info(m),
             Err(e) => bridge::error(&format!("{label}: {e}")),
@@ -1627,12 +1612,13 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, "Grondverzet", id, move |p| terrein::volume(&o, design, ground, p));
         }
         "CIV_ALIGNMENT" => {
-            // A road axis is design (N), as the corridor on it, unless
-            // STATUS= says otherwise.
-            let o = grading::design_options(&opt(&["AS", "PI", "R", "NAAM", "BEGIN", "LS", "A"])?, args.str("STATUS").is_some());
+            // Without STATUS= an axis of the name is revised in the status
+            // it has; a new road axis is design (N), as the corridor on it.
+            let o = opt(&["AS", "PI", "R", "NAAM", "BEGIN", "LS", "A"])?;
+            let status = args.str("STATUS").is_some().then_some(o.nlcs.status);
             let input = layout_input(args, unit)?;
             let (name, start) = (args.str("NAAM").map(str::to_string), args.f64("BEGIN")?);
-            job(host, "As maken", id, move |_| as_profiel::create(&o, input, name, start));
+            job(host, "As maken", id, move |_| as_profiel::create(&o, input, name, start, status));
         }
         "CIV_ALIGNMENT_OFFSET" => {
             let o = opt(&["AS"])?;

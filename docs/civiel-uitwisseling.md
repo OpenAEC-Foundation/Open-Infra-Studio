@@ -504,15 +504,20 @@ edge follows the same rule as one that reaches it.
 
 The height analysis (`CIV_ELEVATION_ANALYSIS`) cuts the composite at the
 band heights and draws each band as solid-fill hatches on
-`OI-ANALYSE-HOOGTE-nn`, one per region with its holes, so it is filled in
-plan in AutoCAD and Civil 3D as in Open CAD Studio. A border between two
-bands is the contour of that height; a flat triangle exactly at a band
-height lies in the band above it. Where a band runs on across the seam of
-two deliveries, also across a step in height, it is one region: the step
-has no plan area and draws nothing. The legend, on
-`OI-ANALYSE-HOOGTE-LEGENDA`, gives each band's plan area in m² and its share
-of the whole. Run again, the analysis replaces the one before it, also one
-an earlier version drew as a SOLID per triangle.
+`OI-ANALYSE-HOOGTE-<subject>-nn`, one per region with its holes, so it is
+filled in plan in AutoCAD and Civil 3D as in Open CAD Studio. A border
+between two bands is the contour of that height; a flat triangle exactly at
+a band height lies in the band above it. Where a band runs on across the
+seam of two deliveries, also across a step in height, it is one region: the
+step has no plan area and draws nothing. The legend, on
+`OI-ANALYSE-HOOGTE-<subject>-LEGENDA`, names the subject and gives each
+band's plan area in m² and its share of the whole. The subject is what was
+analysed: `B` (the existing ground), `N` (the design), or a selection of
+faces (`B-3F09A2`, the status and a hash of the faces; JSON `onderwerp`).
+Run again on the same subject, the analysis replaces the one before it,
+also one an earlier version drew (as a SOLID per triangle, or on layers
+without a subject). On another subject both stay, each on its own layers
+in its own colours, and the new legend is placed clear of the other's.
 
 Contours, the height analysis, the water tools, the volume and the corridor
 say which deliveries showed, in order. A design (status N) has no order: two designs

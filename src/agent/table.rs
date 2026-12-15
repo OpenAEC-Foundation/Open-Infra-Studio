@@ -587,7 +587,7 @@ pub static COMMANDS: &[Cmd] = &[
     // Alignments and profiles.
     Cmd {
         name: "CIV_ALIGNMENT",
-        doc: "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection with curve radii, or from a line by handle.",
+        doc: "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection with curve radii, or from a line by handle. Under the name of an existing axis it revises that axis in the status it has (the design one, N, when both B and N have the name; STATUS= chooses); a new axis is N.",
         args: &[k("pis", "PI", Ty::Points, "Points of intersection"), k("radii", "R", Ty::Nums, "Curve radius per inner PI (m)"), k("line", "AS", Ty::Handle, "A line or polyline to make an axis of"), NAME, k("start_station", "BEGIN", Ty::Num, "Station at the start (m)")],
     },
     Cmd { name: "CIV_ALIGNMENT_OFFSET", doc: "Offset lines beside an axis (m; left < 0).", args: &[AXIS, req(k("offsets", "VERSCHUIVING", Ty::Nums, "Offsets (m), left < 0"))] },
