@@ -1,5 +1,8 @@
 # AGENTS.md
 
+What we are building, in what order, and when a step is done: [`docs/decisions.md`](docs/decisions.md).
+Read it before you plan, choose or report work. Only the owner changes it.
+
 ## Tests
 
 - **A test has to earn its place before you write it** (owner decision 2026-12-05). Write a test only when
