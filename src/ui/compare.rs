@@ -1,7 +1,3 @@
-//! The comparison page (CIV_COMPARE): pick the other version, compare, and
-//! read what is different per object, grouped by kind of change and by
-//! network or road. A row selects its object and zooms to it.
-
 use eframe::egui::{self, Color32, RichText};
 
 use super::app::{badge, button_bar, group, job_status, list_frame, page_header, primary_button, ACCENT, ERR_RED, OK_GREEN, WARN};
@@ -39,7 +35,6 @@ fn colour(c: Change) -> Color32 {
 }
 
 impl ComparePage {
-    /// Compare with `path` (from the command line).
     pub fn start_with(&mut self, path: std::path::PathBuf, draw: bool) {
         self.path = path.to_string_lossy().into_owned();
         self.draw = draw;
@@ -189,8 +184,6 @@ impl ComparePage {
     }
 }
 
-/// One difference: what followed in italics. The arrow comes from the
-/// monospace font: the proportional one has none.
 fn word(ui: &mut egui::Ui, text: &str, followed: bool) {
     use egui::text::{LayoutJob, TextFormat};
     let size = ui.style().text_styles.get(&egui::TextStyle::Small).map(|f| f.size).unwrap_or(10.0) + 1.0;
@@ -206,8 +199,6 @@ fn word(ui: &mut egui::Ui, text: &str, followed: bool) {
     ui.label(job);
 }
 
-/// Select a row's object in the drawing and zoom to its place in both
-/// versions.
 fn zoom_to(r: &crate::compare::Report, row: &Row, f: f64) {
     let handles = r.before_state(row).map(|s| s.handles.clone()).unwrap_or_default();
     let extents: Vec<([f64; 2], [f64; 2])> = [r.before_state(row), r.after_state(row)].into_iter().flatten().filter_map(|s| s.extent()).collect();

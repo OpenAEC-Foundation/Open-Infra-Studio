@@ -1,4 +1,3 @@
-"""The BGT mutation end-to-end test installs both plugins as scripts/install.sh does (#182)."""
 import os
 import platform
 import sys
@@ -22,7 +21,6 @@ class BgtMutatieInstallTest(unittest.TestCase):
         self.assertEqual(len(git), 1)
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            # Both libraries already built; the build itself is not under test.
             bin_dir = tmp / 'bin'
             bin_dir.mkdir()
             (bin_dir / 'cargo').write_text('#!/bin/sh\nexit 0\n')

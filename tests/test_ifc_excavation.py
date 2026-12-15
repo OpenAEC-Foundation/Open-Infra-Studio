@@ -1,5 +1,3 @@
-"""Behoud van ontgravingsgeometrie en eigenschappen bij weggevallen terrein."""
-
 import unittest
 from pathlib import Path
 
@@ -48,7 +46,6 @@ class ExcavationExportTest(unittest.TestCase):
         )
 
     def check_file(self, name):
-        # De Rust-regressies schrijven deze bestanden ook in de offline CI.
         path = Path(__file__).resolve().parent.parent / "target/ifc-test" / name
         self.assertTrue(path.is_file(), f"Voer eerst de Rust-ontgravingstests uit: {path}")
         self.check_excavation(ifcopenshell.open(str(path)))

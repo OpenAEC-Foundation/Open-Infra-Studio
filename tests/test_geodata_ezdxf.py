@@ -1,10 +1,3 @@
-"""The GEODATA object Open Infra writes (GIS_GEODATA), read by ezdxf: the
-coordinate system, the axis order and the drawing → CRS transformation.
-
-The DXF comes from `cargo test --test it geodata_export::` (target/geodata);
-without it or without ezdxf the test is skipped.
-"""
-
 import unittest
 from pathlib import Path
 

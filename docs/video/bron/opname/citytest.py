@@ -1,5 +1,3 @@
-"""CityGML/CityJSON import in my own Open CAD Studio: Cologne (NRW LoD2
-CityGML 1.0, UTM32) and Dordrecht (3D BAG CityJSON + CityJSONSeq)."""
 import json, os, subprocess, sys, time
 import rec
 from shots import box

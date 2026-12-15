@@ -1,4 +1,3 @@
-//! Application defaults and drawing jurisdiction are deliberately separate.
 use super::*;
 use crate::{
     lang::tr,

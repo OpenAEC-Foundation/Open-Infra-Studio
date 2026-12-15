@@ -1,6 +1,3 @@
-//! Workbench page: a local GIS file (GeoJSON, Shapefile, GeoPackage,
-//! KML/KMZ, GPX, CSV) into the drawing.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,13 +14,10 @@ use crate::survey::{self, Description};
 
 const ACCENT: Color32 = Color32::from_rgb(33, 150, 220);
 
-/// The CRS an export is read in: the project's.
 fn project_crs() -> String {
     bridge::site().map(|s| s.crs).unwrap_or_else(|| "EPSG:4326".into())
 }
 
-/// What the reading found: the GIS features, and the drawing when the
-/// file is an Open Infra export.
 struct Read {
     data: FileData,
     bounds: Option<[f64; 4]>,
@@ -31,18 +25,13 @@ struct Read {
     restore: Restore,
 }
 
-/// The file as an Open Infra export, read in one project CRS.
 struct Restore {
     export: Option<Export>,
-    /// Why the file cannot be put back as a drawing, when it could not.
     unrestorable: Option<String>,
-    /// The project CRS the export was read in (and its restore checked for).
     crs: String,
 }
 
 impl Restore {
-    /// Not recognisable as an export: still a plain GIS file. Say why an
-    /// export cannot be restored (its survey points, say).
     fn check(path: &Path, crs: String) -> Restore {
         match geoimport::read(path, &crs) {
             Ok(export) => Restore { export, unrestorable: None, crs },
@@ -57,11 +46,9 @@ type SurveyCheck = (Description, Result<survey::Plan, String>);
 pub struct FilesPage {
     pub path: String,
     browse: Browse,
-    /// The survey description chosen for this file, and its check.
     selected: Option<Description>,
     survey: Option<Result<survey::Plan, String>>,
     inspecting: Option<Job<SurveyCheck>>,
-    /// The descriptions that fit the file in the source CRS of `checked_crs`.
     fitting: Option<Result<Vec<Description>, String>>,
     checked_crs: Option<String>,
     survey_browse: Browse,
@@ -72,39 +59,25 @@ pub struct FilesPage {
     bounds: Option<[f64; 4]>,
     fields: Vec<String>,
     export: Option<Export>,
-    /// The project CRS the export, or the refusal to restore it, holds
-    /// for; `None` for a file that is no export.
     restore_crs: Option<String>,
-    /// The restore checked again in a changed project CRS.
     recheck: Option<Job<Restore>>,
-    /// Put an Open Infra export back as a drawing (else a plain GIS import).
     restore: bool,
-    /// The read under way is the same file again (another GeoPackage
-    /// table): it keeps the mode the user chose.
     keep_mode: bool,
     opt: Option<FileOptions>,
     read: Option<Job<Read>>,
     run: Option<Job<String>>,
     message: Option<(bool, String)>,
-    /// The file (and GeoPackage layer) the preview was read from. An import
-    /// uses this one, whatever the path field says by then.
     loaded: Option<(PathBuf, Option<String>)>,
-    /// The source system to read the file in after a failed read, when its
-    /// own `srsName` is wrong or missing.
     source: String,
 }
 
 impl FilesPage {
-    /// Load `path` (from the ribbon's file dialog).
     pub fn open(&mut self, path: PathBuf) {
         self.path = path.to_string_lossy().into_owned();
         self.gpkg_layer = None;
         self.load(false);
     }
 
-    /// Read the file; `keep_mode` for the same file again, else a new file
-    /// opens in the recommended mode. A table chosen in the file read last
-    /// is not asked of another path.
     fn load(&mut self, keep_mode: bool) {
         self.keep_mode = keep_mode;
         let path = PathBuf::from(self.path.trim().trim_matches('"'));
@@ -114,8 +87,6 @@ impl FilesPage {
         self.read_as(None);
     }
 
-    /// Read the file in the path field: in `chosen` when given, else in its
-    /// own system or, when it declares none, the project's.
     fn read_as(&mut self, chosen: Option<String>) {
         let (p, layer) = (PathBuf::from(self.path.trim().trim_matches('"')), self.gpkg_layer.clone());
         let crs = project_crs();
@@ -141,10 +112,6 @@ impl FilesPage {
         }));
     }
 
-    /// Survey interpretation is opt-in and belongs only to the file just
-    /// read. Only descriptions that fit the file are offered. A failed check
-    /// keeps import disabled until corrected; the check runs again when the
-    /// designer changes the source CRS.
     fn survey_choice(&mut self, ui: &mut egui::Ui, data: &Arc<FileData>, chosen: Option<String>) {
         if !data.features.first().is_some_and(|f| f.point_geometry) {
             return;
@@ -170,7 +137,6 @@ impl FilesPage {
                 Ok((description, outcome))
             })
         };
-        // Check the source CRS the designer settled on, not each keystroke.
         if self.checked_crs != chosen && !self.crs_typing {
             self.checked_crs = chosen.clone();
             self.fitting = None;
@@ -253,8 +219,6 @@ impl FilesPage {
         }
     }
 
-    /// The export, or the refusal to restore it, of the file read; the
-    /// mode chosen stays with `keep_mode`, else it is the recommended one.
     fn take_restore(&mut self, r: Restore, keep_mode: bool) {
         let Some(d) = &self.data else { return };
         let mut report = d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")));
@@ -267,8 +231,6 @@ impl FilesPage {
             self.restore = r.export.is_some();
         }
         if r.export.is_some() {
-            // A survey description is offered only for a file that cannot
-            // be put back (see `survey_choice`).
             self.selected = None;
             self.survey = None;
             self.inspecting = None;
@@ -291,13 +253,6 @@ impl FilesPage {
                 Err(e) => self.message = Some((false, e)),
             }
         }
-        // An export was read, and its restore checked, in the project CRS of
-        // that moment. When that has changed since, its restore is checked
-        // again before anything is imported: a refusal may no longer hold, a
-        // restore may no longer be possible. The file read, and what was
-        // chosen for it (the plain GIS import's settings, the source system
-        // it was read in), stay; the mode chosen for an export stays, a
-        // refused one opens in the recommended mode.
         if let Some(r) = poll(&mut self.recheck) {
             let r = r.unwrap_or_else(|e| Restore { export: None, unrestorable: Some(e), crs: project_crs() });
             self.take_restore(r, self.export.is_some());
@@ -341,8 +296,6 @@ impl FilesPage {
         }
         let Some(data) = self.data.clone() else {
             if self.read.is_none() && matches!(self.message, Some((false, _))) && self.loaded.is_some() {
-                // A wrong or missing srsName can leave nothing to draw: read
-                // the file again in the system it really uses.
                 ui.add_space(6.0);
                 let mut again = false;
                 ui.horizontal(|ui| {
@@ -435,8 +388,6 @@ impl FilesPage {
                     }
                 }
                 ui.label(RichText::new(tr("Laag", "Layer")).weak());
-                // Drawn on as typed; a layer group cannot name a layer with a
-                // space, so such a layer stays out of this file's group (#143).
                 ui.horizontal(|ui| {
                     if ui.add(egui::TextEdit::singleline(&mut opt.layer).desired_width(260.0)).changed() {
                         opt.typed_layer = true;
@@ -492,7 +443,6 @@ impl FilesPage {
         let b = egui::Button::new(RichText::new(action).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
         if ui.add_enabled(can, b).clicked() {
             let (site, d, o) = (bridge::site().unwrap_or_default(), data.clone(), opt.clone());
-            // The file the preview came from, whatever the path field says by now.
             let (path, layer) = self.loaded.clone().unwrap_or_default();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
             match self.export.clone().filter(|_| restore) {
@@ -505,14 +455,11 @@ impl FilesPage {
                         }));
                     }
                 }
-                // Read in this project CRS: the page checks it again on a change.
                 Some(x) => {
                     self.run = Some(Job::spawn(tr("Terugzetten…", "Restoring…"), move |p| {
                         bestand::place_export(&site, &x, &o.layer, o.text_m, &name, p)
                     }));
                 }
-                // The system may have been edited here: GML arcs are read in
-                // it, from the file the preview came from.
                 None => {
                     self.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
                         let reread = bestand::reread_in(&path, layer.as_deref(), &d, &o.crs)?;
@@ -567,18 +514,14 @@ mod tests {
         page
     }
 
-    /// Draws the page once.
     fn draw(page: &mut FilesPage) {
         let ctx = egui::Context::default();
         let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| page.page(ui));
         });
-        // This headless test has no renderer. Explicitly consume its
-        // texture updates before dropping the completed frame.
         frame.textures_delta.clear();
     }
 
-    /// Draws the page until its read is done.
     fn wait(page: &mut FilesPage) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let busy = |page: &FilesPage| page.read.is_some() || page.recheck.is_some();
@@ -589,8 +532,6 @@ mod tests {
         assert!(!busy(page), "bestandslezing niet binnen vijf seconden afgerond");
     }
 
-    /// A marked export with two tables opens in restore mode; after the
-    /// user chose the plain GIS import, picking one table keeps that mode.
     #[test]
     fn choosing_a_table_keeps_the_plain_gis_import() {
         use crate::geoexport::{self, GeoFeature, Geom};
@@ -618,8 +559,6 @@ mod tests {
         assert_eq!(page.data.as_ref().unwrap().features.len(), 1, "only the chosen table");
     }
 
-    /// A table chosen in one GeoPackage is not asked of another file whose
-    /// path is typed after it: that file opens with all its tables.
     #[test]
     fn another_path_starts_without_the_chosen_table() {
         use crate::geoexport::{self, GeoFeature, Geom};
@@ -640,13 +579,11 @@ mod tests {
         page.load(true);
         wait(&mut page);
         assert_eq!(page.data.as_ref().unwrap().features.len(), 1, "the chosen table");
-        // Typed: the other file, which has no table `lijnen`.
         page.path = second.to_string_lossy().into_owned();
         page.load(false);
         wait(&mut page);
         assert_eq!(page.gpkg_layer, None);
         assert!(page.data.is_some(), "{:?}", page.message);
-        // The same file again keeps a chosen table.
         page.gpkg_layer = Some("punten".into());
         page.load(true);
         assert_eq!(page.gpkg_layer.as_deref(), Some("punten"));
@@ -656,10 +593,6 @@ mod tests {
         assert!(page.data.is_some(), "{:?}", page.message);
     }
 
-    /// A survey export refused for the project CRS of the moment is checked
-    /// again when the project CRS changes, before anything is imported: in
-    /// the system it was measured in it is restored as survey points, not
-    /// imported as plain GIS circles.
     #[test]
     fn a_refused_restore_is_checked_again_in_a_new_project_crs() {
         use crate::geoexport::{self, GeoFeature, Geom};
@@ -674,25 +607,19 @@ mod tests {
         let path = std::env::temp_dir().join(format!("oi-gpkg-refused-{}.gpkg", std::process::id()));
         geoexport::geopackage(&[point], &utm, &path, &geoexport::Styles::default()).unwrap();
         let mut page = FilesPage::default();
-        // WGS 84 into RD: no verified transformation for survey points.
         bridge::with_workbench_document(None, Some(Site::default()), || {
             page.open(path.clone());
             wait(&mut page);
         });
         assert!(page.export.is_none() && page.message.as_ref().is_some_and(|(_, m)| m.contains("Amersfoort")), "{:?}", page.message);
-        // A survey description tried on the refused file does not outlast it.
         page.selected = Some(survey::catalogue().unwrap()[0].clone());
         page.survey = Some(Err("past niet".into()));
-        // The designer corrects the project location and returns to the file.
         bridge::with_workbench_document(None, Some(utm), || {
             draw(&mut page);
             wait(&mut page);
         });
         assert!(page.export.is_some() && page.restore, "{:?}", page.message);
         assert!(page.selected.is_none() && page.survey.is_none(), "a restore is not held back by a description");
-        // The designer chooses the plain GIS import with a layer and clipping
-        // of their own, then changes the project CRS once more: the restore
-        // is checked again, the file and the settings for it stay.
         page.restore = false;
         let opt = page.opt.as_mut().unwrap();
         opt.layer = "Pier_eigen".into();
@@ -749,7 +676,6 @@ mod tests {
         assert_eq!(page.message, Some((true, format!("GML: 1 {}\n{}", tr("objecten gelezen", "features read"), data.warnings[0]))));
     }
 
-    /// An RD file with an arc by centre and radius, `srs` on its curve.
     fn rd_arc_file(srs: &str) -> String {
         format!(r#"<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:t="urn:t"><wfs:member><t:rand gml:id="rand"><t:geometry><gml:Curve{srs}><gml:segments><gml:ArcByCenterPoint><gml:pos>155000 463000</gml:pos><gml:radius uom="m">5</gml:radius><gml:startAngle uom="deg">0</gml:startAngle><gml:endAngle uom="deg">90</gml:endAngle></gml:ArcByCenterPoint></gml:segments></gml:Curve></t:geometry></t:rand></wfs:member></wfs:FeatureCollection>"#)
     }
@@ -760,7 +686,6 @@ mod tests {
         path
     }
 
-    /// The dialog reads arcs again in the system it places the file from.
     #[test]
     fn gml_arcs_are_read_in_the_system_chosen_for_placement() {
         let unnamed = temp_gml(&rd_arc_file(""), "unnamed");
@@ -769,25 +694,20 @@ mod tests {
         let data = bestand::in_source_crs(&unnamed, None, data, "EPSG:28992").unwrap();
         assert!(data.warnings.is_empty(), "{:?}", data.warnings);
         assert!(data.features[0].lines[0].0.iter().all(|p| ((p[0] - 155000.0).hypot(p[1] - 463000.0) - 5.0).abs() < 1e-6));
-        // A metre file corrected to degrees loses the radius it cannot place.
         let rd = temp_gml(&rd_arc_file(" srsName=\"EPSG:28992\""), "rd");
         let data = files::read(&rd, None).unwrap();
         assert_eq!(data.features[0].lines.len(), 1);
         let data = bestand::in_source_crs(&rd, None, data, "EPSG:4326").unwrap();
         assert_eq!((data.features.len(), data.skipped), (0, 1));
-        // The same system needs no second read.
         let data = files::read(&rd, None).unwrap();
         std::fs::remove_file(&rd).unwrap();
         std::fs::remove_file(&unnamed).unwrap();
         assert_eq!(bestand::in_source_crs(&rd, None, data, "urn:ogc:def:crs:EPSG::28992").unwrap().features.len(), 1);
     }
 
-    /// `GIS_FILE_IMPORT <path> [EPSG:28992]` draws the arcs of a file without
-    /// a system.
     #[test]
     fn gml_command_override_draws_arcs_of_a_file_without_a_system() {
         let path = temp_gml(&rd_arc_file(""), "command");
-        // With the system given, and without: then the project's (RD) applies.
         for crs in [Some("EPSG:28992"), None] {
             let drawing = std::sync::Arc::new(import_drawing::Drawing::default());
             let target = bridge::Target { sender: drawing.clone(), tab_id: 74119, unit_factor: 1.0, doc_path: None, writes: Default::default() };
@@ -800,14 +720,10 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
-    /// An IMRO plan whose only object is a circle by centre point, in RD
-    /// coordinates; `srs` is the `srsName` it declares, if any.
     fn imro_circle(srs: &str) -> String {
         format!(r#"<imro:FeatureCollectionIMRO xmlns:imro="http://www.geonovum.nl/imro/2012/1.1" xmlns:gml="http://www.opengis.net/gml/3.2"><gml:featureMember><imro:Bouwvlak gml:id="rond"><imro:geometrie><gml:Polygon{srs}><gml:exterior><gml:Ring><gml:curveMember><gml:Curve><gml:segments><gml:CircleByCenterPoint numArc="1"><gml:pos>155000 463000</gml:pos><gml:radius uom="m">5</gml:radius></gml:CircleByCenterPoint></gml:segments></gml:Curve></gml:curveMember></gml:Ring></gml:exterior></gml:Polygon></imro:geometrie></imro:Bouwvlak></gml:featureMember></imro:FeatureCollectionIMRO>"#)
     }
 
-    /// RD wrongly declared as degrees leaves nothing to draw; the page still
-    /// offers to read it again in the system it really uses.
     #[test]
     fn a_failed_read_can_be_repeated_in_another_source_system() {
         let path = temp_gml(&imro_circle(" srsName=\"EPSG:4326\""), "imro-degrees");
@@ -824,8 +740,6 @@ mod tests {
         assert_eq!(page.opt.as_ref().unwrap().crs, "EPSG:28992", "placed in the system it was read in");
     }
 
-    /// The command reads the file in its system from the start, also when the
-    /// file's own would leave nothing to draw, or when it names none.
     #[test]
     fn gml_command_reads_imro_in_the_given_system_at_once() {
         for (name, srs) in [("imro-wrong", " srsName=\"EPSG:4326\""), ("imro-none", "")] {
@@ -840,8 +754,6 @@ mod tests {
         }
     }
 
-    /// Changing the path field after a read does not change what is imported:
-    /// a second read for an edited system opens the previewed file.
     #[test]
     fn an_import_uses_the_file_that_was_previewed() {
         let a = temp_gml(&rd_arc_file(""), "previewed");
@@ -854,7 +766,6 @@ mod tests {
         assert_eq!(data.source_crs.as_deref(), Some("EPSG:28992"), "no srsName: the project's system");
         let (path, layer) = page.loaded.clone().unwrap();
         assert_eq!(path, a);
-        // Edited to another metre system: read again, from file A.
         let again = bestand::in_source_crs(&path, layer.as_deref(), data, "EPSG:2056").unwrap();
         std::fs::remove_file(&a).unwrap();
         std::fs::remove_file(&b).unwrap();
@@ -872,7 +783,6 @@ mod tests {
         drop(db);
         let page = load_page_path(path);
         let data = page.data.as_ref().unwrap();
-        // Both tables by default: two good rows of a_mix and the one of b_good.
         assert_eq!(data.features.len(), 3);
         assert_eq!(data.layers, vec!["a_mix", "b_good"]);
         assert_eq!((data.skipped, data.warnings.len()), (1, 1));
@@ -882,8 +792,6 @@ mod tests {
         assert_eq!(page.message, Some((true, format!("GeoPackage: 3 {}\n{}", tr("objecten gelezen", "features read"), data.warnings[0]))));
     }
 
-    // The language is cached once per app session. Each probe therefore runs
-    // in its own process instead of changing the parallel test process.
     fn imro_language_probes(cases: &[&str]) {
         let mut failures = Vec::new();
         for case in cases {

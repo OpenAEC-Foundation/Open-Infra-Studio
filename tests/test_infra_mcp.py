@@ -1,4 +1,3 @@
-"""MCP requests use the same public command contract as the desktop UI."""
 import importlib.util
 import json
 import os
@@ -68,8 +67,6 @@ if __name__=='__main__':
 
 @unittest.skipIf(sys.platform in ('win32', 'darwin'), 'the flatpak is Linux only')
 class FlatpakTest(unittest.TestCase):
-    """#157: a flatpak window describes itself in its own <config>, with the
-    pid inside the sandbox, and writes its results there."""
 
     def test_a_flatpak_window_is_found_and_answers_in_its_own_folder(self):
         tmp = tempfile.TemporaryDirectory()
@@ -104,9 +101,6 @@ class FlatpakTest(unittest.TestCase):
 
 
 class SessionChoiceTest(unittest.TestCase):
-    """Sol, round 1 of #164: with a native and a flatpak window, OI_SESSION
-    that matches neither is an error, and oi_sessions names the window the
-    next command goes to."""
 
     def setUp(self):
         native = {'kind': 'automation', 'session_id': 'n', 'port': 1, 'token': 't', 'pid': 41, 'document': '/p/Brug.dwg'}
@@ -131,8 +125,6 @@ class SessionChoiceTest(unittest.TestCase):
 
 
 class TabSwitchTest(unittest.TestCase):
-    """Sol, round 2 of #164: a chosen window stays chosen when its current
-    drawing changes, in the list and for the next save."""
 
     def test_the_chosen_window_survives_a_tab_switch(self):
         docs = {'old': '/p/Weg.dwg', 'new': '/p/Brug.dwg'}
@@ -163,8 +155,6 @@ class TabSwitchTest(unittest.TestCase):
 
 
     def test_listing_alone_chooses_nothing(self):
-        """Sol, round 3: a list without `select` does not fix the window; a
-        window opened after it gets the first command, as on main."""
         windows = [{'kind': 'automation', 'session_id': 'weg', 'port': 1, 'token': 't', 'pid': None, 'document_id': 1, 'document': '/p/Weg.dwg'}]
         sent = []
 
@@ -186,8 +176,6 @@ class TabSwitchTest(unittest.TestCase):
         self.assertEqual(sent, ['brug'])
 
     def test_a_closed_chosen_window_is_not_shown_as_selected(self):
-        """Sol, round 4: after the chosen window closes, the list names no
-        window, and the next save refuses instead of going elsewhere."""
         windows = [{'kind': 'automation', 'session_id': sid, 'port': port, 'token': 't', 'pid': None, 'document_id': 1, 'document': f'/p/{doc}'}
                    for sid, port, doc in (('brug', 2, 'Brug.dwg'), ('weg', 1, 'Weg.dwg'))]
         sent = []
@@ -214,7 +202,6 @@ class TabSwitchTest(unittest.TestCase):
 
 class RestSessionTest(unittest.TestCase):
     def test_a_rest_window_carries_its_drawing_name(self):
-        """OI_SESSION=<drawing> picks a REST window too (Sol, round 4)."""
         state = {'version': '2026.47', 'document_id': 3, 'documents': [{'id': 3, 'path': '/p/Weg.dwg'}]}
         with patch.dict(os.environ, {'OI_REST_PORT': '7000', 'OCS_API_TOKEN': 't', 'OI_SESSION': 'Weg.dwg'}), \
                 patch.object(mcp, '_rest', return_value=state), patch.object(mcp.OCS, 'session', None):
@@ -222,7 +209,6 @@ class RestSessionTest(unittest.TestCase):
 
 
 class SuperCloudTest(unittest.TestCase):
-    """Route B of the SuperCloud contract (OpenAEC-Blueprint docs/supercloud-koppeling.md, #75)."""
 
     def tearDown(self):
         mcp.PREFIX = ''

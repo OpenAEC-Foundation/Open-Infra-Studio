@@ -1,5 +1,3 @@
-//! IMRO planning data and the public Ruimtelijke Plannen API v4 contract.
-//! This is a map-data client, not a determination of legal applicability.
 pub mod gml;
 use super::{crs::XY, files::FileData, vector};
 use serde::{Deserialize, Serialize};
@@ -74,7 +72,6 @@ pub struct Data {
     pub objects: Vec<Object>,
     pub crs: String,
     pub warnings: Vec<String>,
-    /// Source objects left out with a warning.
     pub skipped: usize,
 }
 impl Data {

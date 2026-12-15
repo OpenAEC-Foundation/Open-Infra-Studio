@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Validate vehicles.json: schema, geometry and source cross-checks."""
 import json, re, sys, collections
 
 P = str(__import__("pathlib").Path(__file__).resolve().parents[1] / "assets" / "library" / "vehicles.json")
@@ -14,7 +13,6 @@ STANDARDS = {"AASHTO 2018 Green Book", "FGSV RASt 06 / Bemessungsfahrzeuge", "Au
 KINDS = set("body cab_over conventional_cab tractor semitrailer trailer dolly bus bus_rear car bike rail_car".split())
 TOL = 0.025
 
-# expected (unit index, rear overhang in m) taken directly from the sources
 REAR = {
     "aashto_p": (0, ft(5.0)), "aashto_su30": (0, ft(6.0)), "aashto_city_bus": (0, ft(8.0)),
     "aashto_sbus36": (0, ft(12.0)), "aashto_sbus40": (0, ft(13.0)), "aashto_mh": (0, ft(6.0)),
@@ -32,7 +30,6 @@ REAR = {
     "van_mercedes_vito_long": (0, 1.045), "van_mercedes_esprinter_standard": (0, 1.152),
     "van_renault_master_l3h2": (0, 1.024), "van_iveco_daily_l4h3": (0, 2.126),
 }
-# expected overall assembled length (m) from the sources
 OVERALL = {
     "aashto_abus": ft(60.0), "aashto_wb40": ft(45.5), "aashto_wb62": ft(69.0), "aashto_wb67": ft(73.5),
     "aashto_wb67d": ft(72.3), "aashto_wb92d": ft(97.3), "aashto_wb100t": ft(104.8), "aashto_wb109d": ft(114.0),
@@ -81,7 +78,6 @@ for v in V:
             errors.append(f"{tag}: hitch_x outside unit")
         if ui > 0 and u["kingpin_x"] is None: errors.append(f"{tag}: towed unit without kingpin_x")
         if ui < len(v["units"]) - 1 and u["hitch_x"] is None: errors.append(f"{tag}: towing unit without hitch_x")
-    # source rear overhang check
     if vid in REAR:
         ui, ro = REAR[vid]
         u = v["units"][ui]
@@ -90,11 +86,10 @@ for v in V:
         for x in reversed(xs[:-1]):
             if grp[-1] - x <= 1.5: grp.append(x)
             else: break
-        ref = xs[-1] if vid == "aashto_bus45" else sum(grp) / len(grp)  # BUS-45: RO from back axle (footnote a)
+        ref = xs[-1] if vid == "aashto_bus45" else sum(grp) / len(grp)
         got = u["length"] - ref
         if abs(got - ro) > TOL:
             warnings.append(f"{vid}: rear overhang {got:.3f} vs source {ro:.3f}")
-    # assembled overall length
     pos, end = 0.0, 0.0
     for ui, u in enumerate(v["units"]):
         if ui > 0:

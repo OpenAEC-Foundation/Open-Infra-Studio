@@ -1,27 +1,3 @@
-//! Compare two versions of a drawing, object by object.
-//!
-//! Every object is read into one [`State`]: what kind of thing it is, its
-//! name and group (network, road), its fields, its shape per part and one
-//! fingerprint over all of that, made in one place ([`Side::read`]) from a
-//! `CadDocument`. A file format that does not come as a drawing (a GWSW
-//! file) gives the same states (`civiel::riool::gwsw_side`). [`compare`]
-//! takes two sets of states and says, per object (`oi.id`), whether it is
-//! unchanged, changed, new or removed, in the designer's words; each row
-//! names the entities on both sides.
-//!
-//! Objects have three roles. A design object is what a designer sets out
-//! (a manhole, a pipe, an axis, a corridor, a terrain, a library object).
-//! A derived object only shows others (labels, profile drawings, analysis
-//! maps): it is counted, and a change to it is one that follows. A plain CAD
-//! entity has no identity: it is matched by handle when both drawings are
-//! the same drawing (they share its UUID), else by identical geometry, and
-//! only counted.
-//!
-//! Within a design object, a change to a computed field (a level that
-//! follows from a larger pipe upstream, a length that follows from a moved
-//! manhole) is told apart from one the designer made: an object whose every
-//! change follows from others is "followed", not "changed".
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
@@ -30,16 +6,10 @@ use uuid::Uuid;
 use crate::identity::{Identities, State as IdState};
 use crate::lang::tr;
 
-/// Positions, levels and lengths closer than this (in metres) are the same:
-/// GWSW writes them to the millimetre.
 pub const TOLERANCE_M: f64 = 0.001;
 
-/// The tool layers of the comparison overlay start with one of these (the
-/// Dutch and the English name, whichever language drew them).
 const OVERLAY_PREFIXES: [&str; 2] = ["OI-VERGELIJKING", "OI-COMPARE"];
 
-/// Whether an entity belongs to the comparison overlay: never part of an
-/// export, a quantity or a later comparison.
 pub fn is_overlay(e: &EntityType) -> bool {
     is_overlay_layer(&e.common().layer)
 }
@@ -56,47 +26,34 @@ pub enum Role {
     Plain,
 }
 
-/// One part of an object's shape, in metres.
 #[derive(Clone, Debug, Default)]
 pub struct Shape {
-    /// The entity type (empty where a format has none).
     pub entity: String,
     pub layer: String,
-    /// Colour, linetype and lineweight, as one text.
     pub style: String,
-    /// The points that fix the shape: vertices, centres, insertion points.
-    /// A z that is NaN is unknown (a format without heights).
     pub points: Vec<[f64; 3]>,
     pub texts: Vec<String>,
-    /// Counts that points do not show (a mesh's faces).
     pub counts: Vec<usize>,
     pub length: f64,
     pub area: f64,
-    /// Lines to draw the part with in an overlay.
     pub outline: Vec<Vec<[f64; 3]>>,
 }
 
-/// One object of one side.
 #[derive(Clone, Debug)]
 pub struct State {
     pub id: Uuid,
     pub role: Role,
-    /// The kind, as a key: `riool/put`, `as`, `cad/Line`.
     pub kind: String,
     pub name: String,
-    /// The network, road or layer the object belongs to.
     pub group: String,
     pub fields: BTreeMap<String, String>,
-    /// The shape per part.
     pub shapes: BTreeMap<u32, Shape>,
     pub handles: Vec<Handle>,
-    /// The id the object has in a file that is not a drawing (a GWSW IRI).
     pub source: Option<String>,
     pub fingerprint: u64,
 }
 
 impl State {
-    /// A state from its parts; the fingerprint is made here.
     pub fn new(id: Uuid, kind: String, name: String, group: String, fields: BTreeMap<String, String>, shapes: BTreeMap<u32, Shape>) -> State {
         let role = role_of(&kind, shapes.values().next().map(|s| s.layer.as_str()).unwrap_or(""));
         let mut s = State { id, role, kind, name, group, fields, shapes, handles: Vec::new(), source: None, fingerprint: 0 };
@@ -133,13 +90,11 @@ impl State {
         h.0
     }
 
-    /// The object's place: the middle of its points.
     pub fn centre(&self) -> Option<[f64; 2]> {
         let (min, max) = self.extent()?;
         Some([(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0])
     }
 
-    /// The extent of its points, in metres.
     pub fn extent(&self) -> Option<([f64; 2], [f64; 2])> {
         let mut it = self.shapes.values().flat_map(|s| s.points.iter().chain(s.outline.iter().flatten()));
         let first = it.next()?;
@@ -157,26 +112,17 @@ impl State {
     }
 }
 
-/// The states of one side and what it can carry.
 pub struct Side {
-    /// The file or drawing name, for people.
     pub name: String,
-    /// The drawing's UUID, when it keeps one.
     pub drawing: Option<Uuid>,
     pub states: Vec<State>,
-    /// The kinds of design object this side can carry, `None` for all of
-    /// them (a drawing). A GWSW file carries manholes and pipes, nothing
-    /// else: the rest is outside it, not removed.
     pub carries: Option<Vec<&'static str>>,
 }
 
 impl Side {
-    /// The objects of a drawing. `f` is its drawing units per metre;
-    /// `drawing` its UUID if it keeps one. The comparison overlay is left out.
     pub fn read(name: &str, doc: &CadDocument, f: f64, drawing: Option<Uuid>) -> Side {
         let f = if f > 0.0 && f.is_finite() { f } else { 1.0 };
         let ids = Identities::read(doc, drawing.unwrap_or_else(|| crate::identity::file_drawing(name)));
-        // Per object, in drawing order: (part, entity).
         let mut objects: Vec<(Uuid, Vec<(u32, &EntityType)>)> = Vec::new();
         let mut at: HashMap<Uuid, usize> = HashMap::new();
         let mut states = Vec::new();
@@ -210,8 +156,6 @@ impl Side {
             let mut shapes = BTreeMap::new();
             for (part, e) in &parts {
                 let mut part = *part;
-                // Two entities with one part number (a copy made by hand
-                // inside the object) keep both shapes.
                 while shapes.contains_key(&part) {
                     part += 1 << 20;
                 }
@@ -225,8 +169,6 @@ impl Side {
             s.source = parts.iter().find_map(|(_, e)| ids.source(e.common().handle).map(str::to_string));
             states.push(s);
         }
-        // Objects of one kind with one name (the courses of a corridor) are
-        // told apart by what their layer says they are.
         let mut seen: HashMap<(String, String), usize> = HashMap::new();
         for st in states.iter().filter(|s| s.role != Role::Plain) {
             *seen.entry((st.kind.clone(), st.name.clone())).or_default() += 1;
@@ -252,8 +194,6 @@ fn plain_state(e: &EntityType, f: f64) -> State {
     s
 }
 
-/// A library object keeps its placement as JSON in `infra_p_*`: its
-/// parameters become fields of their own (`p.<name>`), its turn and scale too.
 fn expand_library(fields: &mut BTreeMap<String, String>) {
     if !fields.contains_key("infra_item") {
         return;
@@ -273,8 +213,6 @@ fn expand_library(fields: &mut BTreeMap<String, String>) {
     }
 }
 
-/// The kind, name and group of an object, from its fields, the first key
-/// of its record (what the record is about) and its first layer.
 fn describe(fields: &BTreeMap<String, String>, first: &str, layer: &str) -> (String, String, String) {
     let get = |k: &str| fields.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
     if let Some(net) = get("riool") {
@@ -287,12 +225,10 @@ fn describe(fields: &BTreeMap<String, String>, first: &str, layer: &str) -> (Str
     }
     let value = get(first).unwrap_or("");
     match first {
-        // A view of another object (a profile drawing, a frame).
         "rol" => {
             let name = get("as").or_else(|| get("naam")).unwrap_or(value);
             (format!("rol/{value}"), name.to_string(), get("as").unwrap_or(value).to_string())
         }
-        // Imported data (BGT, KLIC): its kind of object.
         "bron" => {
             let name = get("objecttype").or_else(|| get("naam")).or_else(|| get("lokaal_id")).unwrap_or(value);
             (format!("bron/{value}"), name.to_string(), value.to_string())
@@ -305,8 +241,6 @@ fn describe(fields: &BTreeMap<String, String>, first: &str, layer: &str) -> (Str
     }
 }
 
-/// A group for an object without a network or road: its NLCS main group,
-/// else its layer.
 fn layer_group(layer: &str) -> String {
     match crate::nlcs::parse_layer(layer) {
         Ok(l) => {
@@ -317,7 +251,6 @@ fn layer_group(layer: &str) -> String {
     }
 }
 
-/// Kinds that only show other objects.
 const DERIVED: [&str; 16] = [
     "riool/label",
     "rol/profiel",
@@ -347,8 +280,6 @@ fn role_of(kind: &str, layer: &str) -> Role {
     Role::Design
 }
 
-/// Whether a design object's field follows from other objects or from its
-/// own shape: a change to it alone is one that followed.
 fn computed(kind: &str, field: &str, fields: &BTreeMap<String, String>) -> bool {
     let yes = |k: &str| fields.get(k).is_some_and(|v| v.trim() == "ja");
     match kind {
@@ -358,8 +289,6 @@ fn computed(kind: &str, field: &str, fields: &BTreeMap<String, String>) -> bool 
             _ => false,
         },
         "riool/leiding" => match field {
-            // A design pipe's levels follow from its manholes and the cover;
-            // its least slope from its diameter unless the designer set it.
             "bob_van" | "bob_naar" | "verhang" => !yes("bestaand"),
             "verhang_min" => fields.get("verhang_auto").is_none_or(|v| v.trim() != "nee"),
             "lengte" | "dekking_van" | "dekking_naar" | "dekking_berekend" | "wanddikte" | "binnendiameter" | "type" => true,
@@ -373,21 +302,16 @@ fn computed(kind: &str, field: &str, fields: &BTreeMap<String, String>) -> bool 
     }
 }
 
-/// Whether a kind's shape follows from other objects: a pipe runs between
-/// its manholes, a corridor is computed from its axis and profile.
 fn shape_follows(kind: &str) -> bool {
     matches!(kind, "riool/leiding" | "corridor")
 }
 
-/// Fields that are not compared: handles and ids differ per drawing, and a
-/// position is compared by the shape.
 fn compared_field(k: &str) -> bool {
     !(k.contains("handle")
         || matches!(k, "x" | "y" | "x_nul" | "y_basis" | "basis" | "infra_instance" | "infra_part" | "infra_primary" | "infra_version" | "punt_handles")
         || (k.starts_with("oi.") && !k.starts_with("oi.height.v1.datum") && !k.starts_with("oi.height.v1.system")))
 }
 
-/// The shape of one entity, in metres.
 pub fn shape_of(e: &EntityType, f: f64) -> Shape {
     let c = e.common();
     let m = |v: &ocs_plugin_api::host::codec::Vector3| [v.x / f, v.y / f, v.z / f];
@@ -552,17 +476,11 @@ fn cross(p: [f64; 3], r: f64) -> Vec<Vec<[f64; 3]>> {
     vec![vec![[p[0] - r, p[1], p[2]], [p[0] + r, p[1], p[2]]], vec![[p[0], p[1] - r, p[2]], [p[0], p[1] + r, p[2]]]]
 }
 
-/// What happened to an object between the other version and this one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Change {
-    /// In the other version, not in the open drawing.
     New,
-    /// Changed by the designer.
     Changed,
-    /// Changed only because others did: computed levels and lengths, a pipe
-    /// that runs to a moved manhole, a label.
     Followed,
-    /// In the open drawing, not in the other version.
     Removed,
     Unchanged,
 }
@@ -591,15 +509,12 @@ impl Change {
     }
 }
 
-/// One difference, in words.
 #[derive(Clone, Debug)]
 pub struct Word {
     pub text: String,
-    /// It follows from another object or from the object's own shape.
     pub followed: bool,
 }
 
-/// How an object moved as a whole, in metres.
 #[derive(Clone, Copy, Debug)]
 pub struct Move {
     pub dx: f64,
@@ -607,7 +522,6 @@ pub struct Move {
     pub dz: f64,
 }
 
-/// One object in the comparison.
 #[derive(Clone, Debug)]
 pub struct Row {
     pub change: Change,
@@ -618,34 +532,23 @@ pub struct Row {
     pub id: Uuid,
     pub words: Vec<Word>,
     pub moved: Option<Move>,
-    /// The state in the open drawing and in the other version.
     pub before: Option<usize>,
     pub after: Option<usize>,
 }
 
-/// What is different in another version (`after`) from the open drawing
-/// (`before`).
 pub struct Report {
     pub before: Side,
     pub after: Side,
-    /// Every object of both sides, sorted by change, group, kind and name.
     pub rows: Vec<Row>,
-    /// How plain CAD entities were matched.
     pub plain_rule: PlainRule,
-    /// Objects one side has that the other cannot carry (a GWSW file
-    /// carries no road): not compared.
     pub outside: usize,
-    /// No object of one side has its identity in the other.
     pub unrelated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlainRule {
-    /// Both are the same drawing: by handle, then by geometry.
     Handle,
-    /// By identical geometry.
     Geometry,
-    /// The other version has no plain CAD entities to match.
     None,
 }
 
@@ -654,8 +557,6 @@ impl Report {
         self.rows.iter().filter(|r| r.role == role && r.change == change).count()
     }
 
-    /// The rows a designer reads: design objects that differ. None when
-    /// the drawings share no object: then every object would be one.
     pub fn listed(&self) -> impl Iterator<Item = &Row> {
         self.rows.iter().filter(|r| !self.unrelated && r.role == Role::Design && r.change != Change::Unchanged)
     }
@@ -668,7 +569,6 @@ impl Report {
         r.before.map(|i| &self.before.states[i])
     }
 
-    /// How plain entities were matched, in words.
     pub fn plain_text(&self) -> String {
         match self.plain_rule {
             PlainRule::Handle => tr(
@@ -685,7 +585,6 @@ impl Report {
         }
     }
 
-    /// The tolerances, once, with their reason.
     pub fn tolerance_text(&self) -> String {
         tr(
             "Toleranties: plaats, hoogte en lengte 1 mm (GWSW schrijft millimeters), diameter op hele millimeters, tekst zonder hoofdletterverschil. Kleinere verschillen zijn afronding van het bestandsformaat, geen wijziging.",
@@ -694,7 +593,6 @@ impl Report {
         .into()
     }
 
-    /// The counts in one line per role.
     pub fn summary(&self) -> Vec<String> {
         let mut out = Vec::new();
         if self.unrelated {
@@ -725,7 +623,6 @@ impl Report {
         out
     }
 
-    /// The listed rows as CSV (`;`-separated), for a spreadsheet.
     pub fn csv(&self) -> String {
         let mut out = String::new();
         let head = [tr("wijziging", "change"), tr("groep", "group"), tr("soort", "kind"), tr("naam", "name"), tr("wijzigingen", "changes"), tr("gevolgd", "followed"), "oi.id", tr("handles hier", "handles here"), tr("handles daar", "handles there")];
@@ -754,7 +651,6 @@ impl Report {
         out
     }
 
-    /// The comparison as the command's JSON result.
     pub fn json(&self) -> serde_json::Value {
         use serde_json::json;
         let mut counts = serde_json::Map::new();
@@ -792,28 +688,20 @@ fn handles_text(hs: &[Handle]) -> String {
     hs.iter().map(|h| format!("{:X}", h.value())).collect::<Vec<_>>().join(" ")
 }
 
-/// Compare two versions of a drawing: what is different in `after` (the
-/// other version) from `before` (the open drawing). A side that carries
-/// only some kinds (a GWSW file) says nothing about the rest: those are
-/// outside it, not new or removed.
 pub fn compare(before: Side, after: Side) -> Report {
     let mut rows = Vec::new();
     let mut outside = 0;
-    // Objects with an identity, by it. A plain entity has none.
     let by_id = |side: &Side| -> HashMap<Uuid, usize> { side.states.iter().enumerate().filter(|(_, s)| s.role != Role::Plain).map(|(i, s)| (s.id, i)).collect() };
     let (before_by_id, after_by_id) = (by_id(&before), by_id(&after));
     let shared = before_by_id.keys().filter(|id| after_by_id.contains_key(id)).count();
     let same_drawing = before.drawing.is_some() && before.drawing == after.drawing;
     let unrelated = shared == 0 && !same_drawing && !(before_by_id.is_empty() && after_by_id.is_empty());
-    // A row is grouped by the open drawing's network or road: the other
-    // side's group of a shared object (a GWSW system label) maps to it.
     let mut group_of: HashMap<String, String> = HashMap::new();
     for (id, &i) in &before_by_id {
         if let Some(&j) = after_by_id.get(id) {
             group_of.entry(after.states[j].group.clone()).or_insert_with(|| before.states[i].group.clone());
         }
     }
-    // Whether `side` could have carried a state of the other side.
     let carries = |side: &Side, s: &State, other_group: &str| match &side.carries {
         None => true,
         Some(kinds) => kinds.contains(&s.kind.as_str()) && (side.states.iter().any(|t| t.group == other_group) || group_of.values().any(|g| g == other_group)),
@@ -854,8 +742,6 @@ pub fn compare(before: Side, after: Side) -> Report {
     Report { before, after, rows, plain_rule, outside, unrelated }
 }
 
-/// Plain entities: by handle within the same drawing, the rest by
-/// identical geometry.
 fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -> PlainRule {
     let b: Vec<usize> = (0..before.states.len()).filter(|&i| before.states[i].role == Role::Plain).collect();
     let a: Vec<usize> = (0..after.states.len()).filter(|&j| after.states[j].role == Role::Plain).collect();
@@ -911,14 +797,12 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
     }
 }
 
-/// How `after` differs from `before`, the same object in the other version.
 fn differ(before: &State, after: &State) -> (Change, Vec<Word>, Option<Move>) {
     if after.fingerprint == before.fingerprint {
         return (Change::Unchanged, Vec::new(), None);
     }
     let mut words = Vec::new();
     let kind = after.kind.as_str();
-    // Fields both carry, in the order a designer reads them.
     let mut keys: Vec<&String> = after.fields.keys().collect();
     keys.sort_by_key(|k| (FIELD_ORDER.iter().position(|f| f == k).unwrap_or(FIELD_ORDER.len()), k.as_str()));
     for k in keys {
@@ -934,7 +818,6 @@ fn differ(before: &State, after: &State) -> (Change, Vec<Word>, Option<Move>) {
         let followed = computed(kind, k, &after.fields) || computed(kind, k, &before.fields);
         words.push(Word { text: format!("{} {} → {}", info.label(k), show(info.unit, old), show_unit(info.unit, new)), followed });
     }
-    // The status a layer name gives, where both have layers.
     let status = |s: &State| s.shapes.values().next().and_then(|sh| crate::nlcs::parse_layer(&sh.layer).ok()).map(|l| l.status);
     let (so, st) = (status(after), status(before));
     if let (Some(a), Some(b)) = (so, st) {
@@ -942,7 +825,6 @@ fn differ(before: &State, after: &State) -> (Change, Vec<Word>, Option<Move>) {
             words.push(Word { text: format!("status {} → {}", status_label(b), status_label(a)), followed: false });
         }
     }
-    // The shape.
     let follows = shape_follows(kind) || after.role == Role::Derived;
     let (shape_words, moved) = shape_words(after, before);
     let has_length_field = [before, after].iter().any(|s| s.fields.contains_key("lengte") || s.fields.contains_key("lengte_m"));
@@ -952,8 +834,6 @@ fn differ(before: &State, after: &State) -> (Change, Vec<Word>, Option<Move>) {
         }
         words.push(Word { text: w.0, followed: follows });
     }
-    // A layer alone (a colour or a name the designer changed); a layer that
-    // changed with the status, the material or the size says nothing new.
     let layers = |s: &State| s.shapes.values().map(|sh| sh.layer.to_ascii_uppercase()).filter(|l| !l.is_empty()).collect::<std::collections::BTreeSet<_>>();
     let (lo, lt) = (layers(after), layers(before));
     if words.is_empty() && !lo.is_empty() && !lt.is_empty() && lo != lt {
@@ -961,7 +841,6 @@ fn differ(before: &State, after: &State) -> (Change, Vec<Word>, Option<Move>) {
         words.push(Word { text: format!("{} {} → {}", tr("laag", "layer"), only(&lt, &lo), only(&lo, &lt)), followed: after.role == Role::Derived });
     }
     if words.is_empty() {
-        // Different within the tolerances, or in what is not compared.
         let style = |s: &State| s.shapes.values().map(|sh| sh.style.clone()).collect::<Vec<_>>();
         if style(after) != style(before) && ![before, after].iter().any(|s| style(s).iter().all(String::is_empty)) {
             words.push(Word { text: tr("kleur, lijntype of lijndikte gewijzigd", "colour, linetype or lineweight changed").into(), followed: false });
@@ -969,23 +848,18 @@ fn differ(before: &State, after: &State) -> (Change, Vec<Word>, Option<Move>) {
             return (Change::Unchanged, Vec::new(), None);
         }
     }
-    // The designer's own changes first, then what followed.
     words.sort_by_key(|w| w.followed);
     let change = if after.role == Role::Derived || words.iter().all(|w| w.followed) { Change::Followed } else { Change::Changed };
     (change, words, moved)
 }
 
-/// The shape differences in words (each with whether it is a length), and
-/// the move when the object moved as a whole.
 fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Move>) {
     let mut out = Vec::new();
     let o: Vec<&Shape> = after.shapes.values().collect();
     let t: Vec<&Shape> = before.shapes.values().collect();
-    // Texts.
     let texts = |v: &[&Shape]| v.iter().flat_map(|s| s.texts.iter().map(|t| t.to_lowercase())).collect::<Vec<_>>();
     let (to, tt) = (texts(&o), texts(&t));
     let texts_differ = !to.is_empty() && !tt.is_empty() && to != tt;
-    // Points, part by part, where both have the same parts and counts.
     let same_layout = o.len() == t.len() && o.iter().zip(&t).all(|(a, b)| a.points.len() == b.points.len());
     let mut moved = None;
     if same_layout {
@@ -1024,7 +898,6 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
             out.push((format!("{} ({} → {} {})", tr("vorm gewijzigd", "shape changed"), n(&t), n(&o), tr("punten", "points")), false));
         }
     }
-    // Length and area, when the object did not just move.
     if moved.is_none() {
         let total = |v: &[&Shape], f: fn(&Shape) -> f64| v.iter().map(|s| f(s)).sum::<f64>();
         let (lo, lt) = (total(&o, |s| s.length), total(&t, |s| s.length));
@@ -1079,7 +952,6 @@ fn status_label(s: crate::nlcs::Status) -> &'static str {
     }
 }
 
-/// A number with `decimals`, with a decimal comma in Dutch.
 pub fn num(v: f64, decimals: usize) -> String {
     let s = format!("{v:.decimals$}");
     if crate::lang::current() == crate::lang::Lang::Nl { s.replace('.', ",") } else { s }
@@ -1088,20 +960,14 @@ pub fn num(v: f64, decimals: usize) -> String {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Unit {
     Text,
-    /// Metres, compared to the millimetre.
     Metre,
-    /// A level in metres.
     Level,
-    /// Whole millimetres.
     Mm,
-    /// Millimetres with one decimal.
     Mm1,
-    /// A slope as a fraction, shown in ‰.
     Slope,
     Material,
     System,
     YesNo,
-    /// A number without a known unit.
     Number,
 }
 
@@ -1120,8 +986,6 @@ impl FieldInfo {
     }
 }
 
-/// The order fields are told in: what a designer sets first, then what
-/// follows from it.
 const FIELD_ORDER: [&str; 30] = [
     "riool", "put", "leiding", "as", "van", "naar", "stelsel", "diameter", "materiaal", "afmeting", "vorm", "bestaand", "bob_vast", "maaiveld_vast", "maaiveld", "dekking_min",
     "verhang_min", "verhang_auto", "bob_van", "bob_naar", "verhang", "bob_laagst", "diepte", "lengte", "lengte_m", "dekking_van", "dekking_naar", "dekking_berekend", "binnendiameter", "wanddikte",
@@ -1214,7 +1078,6 @@ fn yes(s: &str) -> bool {
     matches!(s.trim().to_ascii_lowercase().as_str(), "ja" | "yes" | "true" | "1")
 }
 
-/// A value for people, without its unit.
 fn show(unit: Unit, v: &str) -> String {
     let v = v.trim();
     let n = v.replace(',', ".").parse::<f64>().ok().filter(|x| x.is_finite());
@@ -1236,7 +1099,6 @@ fn show(unit: Unit, v: &str) -> String {
     }
 }
 
-/// A value for people, with its unit.
 fn show_unit(unit: Unit, v: &str) -> String {
     let s = show(unit, v);
     if v.trim().is_empty() {
@@ -1250,7 +1112,6 @@ fn show_unit(unit: Unit, v: &str) -> String {
     }
 }
 
-/// The kind for people.
 pub fn kind_label(kind: &str) -> String {
     let fixed = match kind {
         "riool/put" => Some(tr("put", "manhole")),
@@ -1274,7 +1135,6 @@ pub fn kind_label(kind: &str) -> String {
     kind.rsplit('/').next().unwrap_or(kind).replace('_', " ")
 }
 
-/// Kinds a designer reads first.
 fn kind_order(kind: &str) -> u8 {
     match kind {
         "riool/put" => 0,
@@ -1288,7 +1148,6 @@ fn kind_order(kind: &str) -> u8 {
     }
 }
 
-/// A name sorted the way people count: P9 before P10.
 fn natural(s: &str) -> Vec<(String, u64)> {
     let mut out = Vec::new();
     let mut text = String::new();
@@ -1308,7 +1167,6 @@ fn natural(s: &str) -> Vec<(String, u64)> {
     out
 }
 
-/// FNV-1a, 64 bits: the fingerprint of a state.
 struct Fnv(u64);
 
 impl Fnv {

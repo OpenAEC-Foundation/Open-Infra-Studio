@@ -1,4 +1,3 @@
-//! Onschuldig Windows-programma: leg uitsluitend vast hoe het is gestart.
 use std::{env, fs, path::PathBuf};
 
 fn main() {

@@ -1,13 +1,3 @@
-//! `CIV_COMPARE`: what is different in another version of the drawing (a
-//! DWG or DXF, or a GWSW file that came back) from the open drawing.
-//!
-//! The comparison itself ([`crate::compare`]) knows no file formats: each
-//! format gives states with an identity. This module reads the other
-//! version, writes the list (command result, JSON, CSV) and draws the
-//! overlay: new, changed (old and new place) and removed objects on tool
-//! layers of their own, replaced by the next comparison and cleared with
-//! `WISSEN=ja`. The open drawing itself is read only.
-
 use std::path::{Path, PathBuf};
 
 use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DxfReader, EntityType};
@@ -18,22 +8,15 @@ use crate::compare::{self, Change, Report, Role, Side, State};
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 
-/// What one comparison gave.
 pub struct Outcome {
     pub report: Report,
-    /// The CSV beside the drawing.
     pub csv: Option<PathBuf>,
-    /// Entities in the overlay.
     pub overlay: usize,
-    /// Drawing units per metre of the open drawing.
     pub f: f64,
-    /// Seconds spent reading and comparing.
     pub seconds: f64,
 }
 
-/// The rows the command line lists; the rest are in the CSV and the window.
 const LISTED: usize = 40;
-/// Plain entities drawn in the overlay at most: the rest only counted.
 const PLAIN_DRAWN: usize = 20_000;
 
 const RUN: &str = "vergelijking";
@@ -42,8 +25,6 @@ fn overlay_key() -> String {
     rerun::key(RUN, "overlay")
 }
 
-/// Compare the open drawing with the file at `path`; draw the overlay when
-/// `draw`.
 pub fn run(opt: &CivielOptions, path: &Path, draw: bool, progress: &dyn Fn(String)) -> Result<Outcome, String> {
     let started = std::time::Instant::now();
     let ctx = Ctx::new(opt)?;
@@ -90,7 +71,6 @@ pub fn run(opt: &CivielOptions, path: &Path, draw: bool, progress: &dyn Fn(Strin
     Ok(Outcome { report, csv, overlay, f: ctx.f, seconds })
 }
 
-/// The open drawing as states. It keeps its UUID once an IFC export gave it one.
 fn read_open(ctx: &Ctx) -> Result<Side, String> {
     let doc = bridge::snapshot()?;
     let name = bridge::target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| tr("deze tekening", "this drawing").into());
@@ -106,7 +86,6 @@ fn read_file(path: &Path, ext: &str) -> Result<CadDocument, String> {
     }
 }
 
-/// Remove the overlay of the last comparison.
 pub fn clear() -> Result<usize, String> {
     let key = overlay_key();
     let mut n = 0;
@@ -121,10 +100,6 @@ fn tool_layer(nl: &str, en: &str, aci: u8) -> LayerSpec {
     LayerSpec { name: tr(nl, en).to_string(), color: aci, rgb: crate::nlcs::color_rgb(aci), true_color: None, lineweight: None, linetype: "CONTINUOUS".into(), object_id: 0 }
 }
 
-/// Draw the overlay in place of the last one: the outline of each object
-/// that differs, on a layer per kind of change, the old place of a changed
-/// object beside its new one with an arrow for a move, and the name and
-/// first words of each listed object.
 fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
     let new = tool_layer("OI-VERGELIJKING-NIEUW", "OI-COMPARE-NEW", 3);
     let changed = tool_layer("OI-VERGELIJKING-GEWIJZIGD", "OI-COMPARE-CHANGED", 30);
@@ -182,9 +157,6 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
             let Some((min, max)) = after.or(before).and_then(State::extent) else { continue };
             let first = r.words.iter().find(|w| !w.followed).or(r.words.first()).map(|w| format!(": {}", w.text)).unwrap_or_default();
             let label = format!("{} {}{first}", compare::kind_label(&r.kind), r.name);
-            // Centred above the object, clear of its own name and level
-            // labels, and higher still while it would cover another
-            // comparison label; a leader then points back to the object.
             let h = 2.0 * ctx.k;
             let (cx, top) = ((min[0] + max[0]) / 2.0 * f, max[1] * f);
             let half = 0.31 * h * label.chars().count() as f64;
@@ -218,7 +190,6 @@ fn arrow(from: [f64; 2], to: [f64; 2], head: f64, layer: &str) -> Vec<EntityType
     crate::emit::polylines(&[(vec![from, to], false), (vec![side(1.0), to, side(-1.0)], false)], layer, 1.0, None)
 }
 
-/// The comparison for the command line.
 pub fn message(o: &Outcome) -> String {
     let r = &o.report;
     let mut lines = vec![format!("{} {} {} {}.", tr("Wat er in", "What is different in"), r.after.name, tr("anders is dan in", "from"), r.before.name)];
@@ -252,7 +223,6 @@ pub fn message(o: &Outcome) -> String {
     lines.join("\n")
 }
 
-/// A row's words: its own changes, then what followed.
 pub fn words(row: &compare::Row) -> String {
     let own: Vec<&str> = row.words.iter().filter(|w| !w.followed).map(|w| w.text.as_str()).collect();
     let followed: Vec<&str> = row.words.iter().filter(|w| w.followed).map(|w| w.text.as_str()).collect();
@@ -266,7 +236,6 @@ pub fn words(row: &compare::Row) -> String {
     s
 }
 
-/// The comparison in the command's JSON result.
 pub fn note(o: &Outcome) {
     if let serde_json::Value::Object(m) = o.report.json() {
         for (k, v) in m {

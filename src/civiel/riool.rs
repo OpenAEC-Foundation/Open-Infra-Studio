@@ -1,17 +1,3 @@
-//! Sewer design for Dutch practice (pipe networks): a run of
-//! manholes and free-flow pipes from a polyline or picked points, with its
-//! invert levels (BOB, binnenonderkant buis) computed downstream so that the
-//! minimum cover and the minimum slope both hold over the drawing's TIN or
-//! AHN. Everything goes on the NLCS RI layers the GWSW import uses, with
-//! labels, and the whole network is object data on its entities
-//! (`riool=<name>`), so it is read back, edited and recomputed
-//! (`CIV_SEWER_UPDATE`). Further: its length profile, checks (cover,
-//! slope, manhole spacing, Prandtl-Colebrook capacity, KLIC and sewer
-//! crossings), export to GWSW-OroX and CSV, and an existing GWSW network
-//! taken over as an editable network.
-//!
-//! The design values and their sources are in `docs/civiel-riolering.md`.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f64::consts::FRAC_PI_2;
 
@@ -31,8 +17,6 @@ use crate::hoogte::nap;
 use crate::lang::tr;
 use crate::nlcs::{self, Element, LayerSpec};
 
-/// A message in the interface language, with positional arguments:
-/// `t!("{} putten", "{} manholes", n)`.
 macro_rules! t {
     ($nl:literal, $en:literal $(, $a:expr)* $(,)?) => {
         match crate::lang::current() {
@@ -42,46 +26,27 @@ macro_rules! t {
     };
 }
 
-// ── Design values (sources: docs/civiel-riolering.md) ───────────────────────
-
-/// Minimum cover above the top of the pipe, outside of the wall (m):
-/// RIONED, Module Riolering voor het HBO §5.2.1 (frost and traffic).
 pub const DEKKING: f64 = 0.8;
-/// Rain intensity for a rational-method design flow (l/s/ha): RIONED HBO §5.2.2.
 pub const REGEN: f64 = 60.0;
-/// Peak dry weather flow per inhabitant (l/h): RIONED HBO §5.2.2.
 pub const DWA_PER_INWONER: f64 = 12.0;
-/// Kinematic viscosity of water at 10 °C (m²/s).
 pub const NU: f64 = 1.31e-6;
-/// Self-cleansing full-pipe velocity (m/s): RIONED HBO §5.2.1.
 pub const V_MIN: f64 = 0.6;
-/// Vertical clearance, outside to outside (m): between sewers RIONED HBO
-/// ch. 6 (0,10–0,15 m); to other pipes and cables 0,20 m (De Ronde Venen,
-/// art. 2.1.2).
 pub const VRIJ_RIOOL: f64 = 0.15;
 pub const VRIJ_KLIC: f64 = 0.20;
 const G: f64 = 9.81;
 
-/// Minimum slope (fraction) for a nominal size: i = 1/D with D in mm
-/// (RIONED HBO §5.2.1, about constant bed shear stress).
 pub fn min_verhang(dn: f64) -> f64 {
     1.0 / dn.max(100.0)
 }
 
-/// Maximum manhole spacing (m): about 70 m up to DN 800, up to 100 m for
-/// larger pipes (RIONED HBO ch. 6; Rotterdam and Veenendaal use 75 m).
 pub fn max_putafstand(dn: f64) -> f64 {
     if dn <= 800.0 { 70.0 } else { 100.0 }
 }
 
-/// Maximum full-pipe velocity (m/s): 4 m/s (RIONED HBO §5.2.1), 3 m/s for
-/// concrete carrying sand.
 pub fn v_max(mat: Materiaal) -> f64 {
     if matches!(mat, Materiaal::Beton) { 3.0 } else { 4.0 }
 }
 
-/// Default nominal size per system (mm): DWA 250, HWA and GWA 300 inside
-/// (concrete) or 315 outside (plastic) — RIONED HBO §5.2.1, Veenendaal 556–559.
 pub fn standaard_diameter(s: Stelsel) -> f64 {
     match s {
         Stelsel::Dwa => 250.0,
@@ -89,14 +54,10 @@ pub fn standaard_diameter(s: Stelsel) -> f64 {
     }
 }
 
-/// Default inner manhole size (mm, round) for the largest pipe: Rotterdam,
-/// PvE Vrijverval riolering, tabel 2 (800 up to 400, 1000 up to 600, …).
 pub fn standaard_put(dn: f64) -> [f64; 2] {
     let size = [(400.0, 800.0), (600.0, 1000.0), (800.0, 1250.0), (1000.0, 1500.0), (1250.0, 1750.0)].iter().find(|(d, _)| dn <= *d + 1e-9).map(|(_, s)| *s).unwrap_or(2000.0);
     [size, 0.0]
 }
-
-// ── Systems and materials ───────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Stelsel {
@@ -119,7 +80,6 @@ impl Stelsel {
         })
     }
 
-    /// The NLCS prefix in main group RI.
     pub fn code(self) -> &'static str {
         match self {
             Stelsel::Dwa => "DWA",
@@ -138,7 +98,6 @@ impl Stelsel {
         }
     }
 
-    /// The GWSW class of a free-flow pipe of this system.
     pub fn gwsw_leiding(self) -> &'static str {
         match self {
             Stelsel::Dwa => "Vuilwaterriool",
@@ -148,7 +107,6 @@ impl Stelsel {
         }
     }
 
-    /// The GWSW class of the system (stelsel).
     pub fn gwsw_stelsel(self) -> &'static str {
         match self {
             Stelsel::Dwa => "Vuilwaterstelsel",
@@ -158,7 +116,6 @@ impl Stelsel {
         }
     }
 
-    /// From a GWSW pipe type or system type (as the GWSW import reads them).
     pub fn from_gwsw(kind: &str, stelseltype: &str) -> Stelsel {
         match gwsw::system(kind, stelseltype) {
             "DWA" => Stelsel::Dwa,
@@ -191,7 +148,6 @@ impl Materiaal {
         })
     }
 
-    /// The NLCS material name.
     pub fn code(self) -> &'static str {
         match self {
             Materiaal::Beton => "BETON",
@@ -212,7 +168,6 @@ impl Materiaal {
         }
     }
 
-    /// The GWSW material individual (`MateriaalLeiding`).
     pub fn gwsw(self) -> &'static str {
         match self {
             Materiaal::Beton => "Beton",
@@ -223,22 +178,15 @@ impl Materiaal {
         }
     }
 
-    /// Plastic pipes are named by their outside diameter (PVC 315), concrete
-    /// and vitrified clay by the inside (beton 300).
     pub fn nominal_outside(self) -> bool {
         matches!(self, Materiaal::Pvc | Materiaal::Pp | Materiaal::Pe)
     }
 
-    /// Wall thickness (mm) at a nominal size.
     pub fn wand(self, dn: f64) -> f64 {
         match self {
-            // NEN-EN 1401 SN 8 (Wavin BENOR sheet); other sizes OD / 34 (SDR 34, estimate).
             Materiaal::Pvc => table(&[(160.0, 4.7), (200.0, 5.9), (250.0, 7.3), (315.0, 9.2), (400.0, 11.7), (500.0, 14.6)], dn).unwrap_or((dn / 34.0 * 10.0).round() / 10.0),
-            // Solid-wall PP and PE: SDR 33 (estimate, not verified).
             Materiaal::Pp | Materiaal::Pe => (dn / 33.0 * 10.0).round() / 10.0,
-            // Concrete (NEN-EN 1916): Martens "Maru betonbuizen", interpolated.
             Materiaal::Beton => interpolate(&[(250.0, 50.0), (300.0, 55.0), (400.0, 55.0), (500.0, 70.0), (600.0, 85.0), (700.0, 95.0), (800.0, 105.0), (900.0, 110.0), (1000.0, 125.0), (1250.0, 154.0), (1500.0, 187.0)], dn),
-            // Vitrified clay (NEN-EN 295): about DN/12 + 10 mm (estimate, not verified).
             Materiaal::Gres => (dn / 12.0 + 10.0).round(),
         }
     }
@@ -251,8 +199,6 @@ impl Materiaal {
         if self.nominal_outside() { dn } else { dn + 2.0 * self.wand(dn) }
     }
 
-    /// Wall roughness k (mm) for Prandtl-Colebrook: RIONED HBO tabel 5.5
-    /// (first indication; PP as PE, an estimate).
     pub fn ruwheid(self) -> f64 {
         match self {
             Materiaal::Pvc | Materiaal::Pp | Materiaal::Pe => 0.4,
@@ -262,12 +208,10 @@ impl Materiaal {
     }
 }
 
-/// A value from a table at an exact size.
 fn table(t: &[(f64, f64)], x: f64) -> Option<f64> {
     t.iter().find(|(k, _)| (k - x).abs() < 0.5).map(|(_, v)| *v)
 }
 
-/// Linear in a sorted table, constant ratio beyond its ends.
 fn interpolate(t: &[(f64, f64)], x: f64) -> f64 {
     let (first, last) = (t[0], t[t.len() - 1]);
     if x <= first.0 {
@@ -284,32 +228,22 @@ fn interpolate(t: &[(f64, f64)], x: f64) -> f64 {
     last.1
 }
 
-/// Default material: plastic up to 630, concrete above.
 pub fn standaard_materiaal(dn: f64) -> Materiaal {
     if dn <= 630.0 { Materiaal::Pvc } else { Materiaal::Beton }
 }
 
-// ── The network ─────────────────────────────────────────────────────────────
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Put {
     pub naam: String,
-    /// Project coordinates (m).
     pub xy: XY,
-    /// Ground level in metres and the sampling distance if estimated.
     pub maaiveld: Option<f64>,
     pub maaiveld_schatting_m: Option<f64>,
-    /// Surveyed or manually fixed. Only a delivered value has a declaration.
     pub maaiveld_vast: bool,
     pub maaiveld_referentie: HeightReference,
-    /// Fixed outgoing invert level (m), e.g. the start BOB.
     pub bob_vast: Option<f64>,
-    /// Inner size (mm): [diameter, 0] round, [width, length] rectangular.
     pub maat: [f64; 2],
     pub stelsel: Stelsel,
-    /// Existing (taken over from GWSW): its pipes are not recomputed.
     pub bestaand: bool,
-    /// The IRI the GWSW file it came from gave its network.
     pub stelsel_iri: Option<String>,
 }
 
@@ -323,13 +257,10 @@ impl Put {
         if self.maaiveld_schatting_m.is_some() { format!("≈{value}") } else { value }
     }
 
-    /// Formats without a way to distinguish a nearby estimate must leave
-    /// that ground level and its derived depth blank.
     pub(super) fn direct_ground(&self) -> Option<f64> {
         self.maaiveld.filter(|_| self.maaiveld_schatting_m.is_none())
     }
 
-    /// Half the outer extent in plan (m), for drawing and labels.
     pub fn straal(&self) -> f64 {
         self.maat[0].max(self.maat[1]) / 2000.0
     }
@@ -343,22 +274,17 @@ impl Put {
 pub struct Leiding {
     pub van: usize,
     pub naar: usize,
-    /// Nominal size (mm).
     pub dn: f64,
     pub materiaal: Materiaal,
     pub stelsel: Stelsel,
     pub bob_van: f64,
     pub bob_naar: f64,
-    /// Design rules of this pipe: minimum cover (m) and slope (fraction).
     pub dekking_min: f64,
     pub verhang_min: f64,
     pub bestaand: bool,
     pub bob_referentie: HeightReference,
-    /// Actual stations only (including fixed end levels): (m from `van`, height in m).
     pub grond: Vec<(f64, f64)>,
-    /// Achieved cover in the saved design. For export only, never a constraint.
     pub opgeslagen_dekking: Option<f64>,
-    /// The IRI the GWSW file it came from gave its network.
     pub stelsel_iri: Option<String>,
 }
 
@@ -367,22 +293,18 @@ impl Leiding {
         Leiding { van, naar, dn, materiaal, stelsel, bob_van: 0.0, bob_naar: 0.0, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), opgeslagen_dekking: None, stelsel_iri: None }
     }
 
-    /// Inner diameter (m).
     pub fn d(&self) -> f64 {
         self.materiaal.binnen(self.dn) / 1000.0
     }
 
-    /// Wall thickness (m).
     pub fn t(&self) -> f64 {
         self.materiaal.wand(self.dn) / 1000.0
     }
 
-    /// From the invert to the outside top of the pipe (m).
     pub fn hoogte(&self) -> f64 {
         self.d() + self.t()
     }
 
-    /// Invert level at `x` m from the start.
     pub fn bob_at(&self, x: f64, len: f64) -> f64 {
         if len <= 0.0 { self.bob_van } else { self.bob_van + (self.bob_naar - self.bob_van) * (x / len).clamp(0.0, 1.0) }
     }
@@ -397,12 +319,9 @@ pub struct Net {
     pub naam: String,
     pub putten: Vec<Put>,
     pub leidingen: Vec<Leiding>,
-    /// Invert levels propagate through the whole connected network.
     pub references: HeightReferences,
 }
 
-/// Samples on the first ring with ground (0.5 to 3 m). Retain the locations
-/// so another manhole can measure its distance to the actual observations.
 fn near(ground: &mut dyn FnMut(XY) -> Option<f64>, p: XY) -> Vec<(XY, f64)> {
     for r in [0.5, 1.0, 2.0, 3.0] {
         let found: Vec<_> = (0..8).filter_map(|i| {
@@ -437,7 +356,6 @@ impl Net {
         format!("{}-{}", self.putten[l.van].naam, self.putten[l.naar].naam)
     }
 
-    /// The main system: that of most pipes.
     pub fn stelsel(&self) -> Stelsel {
         let mut n: HashMap<Stelsel, usize> = HashMap::new();
         for l in &self.leidingen {
@@ -454,13 +372,10 @@ impl Net {
         self.leidingen.iter().enumerate().filter(move |(_, l)| l.van == put).map(|(i, _)| i)
     }
 
-    /// The lowest invert at a manhole (its bottom), from its pipes.
     pub fn bob_laagst(&self, put: usize) -> Option<f64> {
         self.leidingen.iter().filter(|l| l.van == put || l.naar == put).map(|l| if l.van == put { l.bob_van } else { l.bob_naar }).reduce(f64::min)
     }
 
-    /// The design pipes in flow order: every pipe after the pipes that flow
-    /// into its upstream manhole. Existing pipes are fixed and need no order.
     pub fn volgorde(&self) -> Result<Vec<usize>, String> {
         let design: Vec<usize> = (0..self.leidingen.len()).filter(|i| !self.leidingen[*i].bestaand).collect();
         let mut waiting: HashMap<usize, usize> = HashMap::new();
@@ -490,18 +405,12 @@ impl Net {
         Ok(out)
     }
 
-    /// Ground levels at the manholes and along the pipes from `ground`
-    /// (project coordinates → height in m), every `step` m. A manhole where the
-    /// source has no height (AHN under a tree or a car) takes the ground
-    /// close by, else that of its pipes' nearest samples; returns notes on
-    /// those estimates and the parts of a pipe without coverage.
     pub fn sample_ground(&mut self, ground: &mut dyn FnMut(XY) -> Option<f64>, step: f64) -> Vec<Bevinding> {
         let mut findings = Vec::new();
         let mut rings = vec![Vec::new(); self.putten.len()];
         for (p, samples) in self.putten.iter_mut().zip(&mut rings) {
             p.maaiveld_schatting_m = None;
             if !p.maaiveld_vast {
-                // A moved manhole cannot use a sample from its old position.
                 p.maaiveld = ground(p.xy).or_else(|| {
                     *samples = near(ground, p.xy);
                     p.maaiveld_schatting_m = Some(dist(p.xy, samples.first()?.0));
@@ -549,8 +458,6 @@ impl Net {
             self.leidingen[i].grond = g;
             self.leidingen[i].opgeslagen_dekking = None;
         }
-        // Still none: the nearest actual station or ring sample on a
-        // connected pipe. An estimate is never itself a sample.
         for k in 0..self.putten.len() {
             if self.putten[k].maaiveld.is_some() || self.putten[k].maaiveld_vast {
                 continue;
@@ -582,12 +489,6 @@ impl Net {
         findings
     }
 
-    /// The invert levels of the design pipes, downstream: each pipe starts
-    /// as high as its upstream manhole allows (the minimum cover over its
-    /// whole length, the pipes flowing in with their crowns matched, a fixed
-    /// BOB) and falls at the minimum slope, or steeper where the ground falls
-    /// faster, so the cover holds everywhere (a cover-and-slope rule).
-    /// Returns warnings.
     pub fn bereken(&mut self) -> Result<Vec<String>, String> {
         let mut warn = Vec::new();
         for i in self.volgorde()? {
@@ -600,8 +501,6 @@ impl Net {
             }
             let h = l.hoogte();
             let lim: Vec<(f64, f64)> = l.grond.iter().map(|(x, g)| (*x, g - l.dekking_min - h)).collect();
-            // From the pipes flowing in: never higher, crowns matched when
-            // this pipe is larger.
             let from_in = self
                 .incoming(van)
                 .map(|j| {
@@ -610,8 +509,6 @@ impl Net {
                 })
                 .reduce(f64::min);
             let lim0 = lim.iter().find(|(x, _)| *x < 1e-6).map(|(_, v)| *v).or_else(|| lim.iter().map(|(_, v)| *v).reduce(f64::min));
-            // With no station on the pipe an estimate can still guide a
-            // preliminary design. It cannot prove or disprove cover.
             let start = lim0.or_else(|| [van, naar].iter().filter_map(|&p| self.putten[p].maaiveld)
                 .reduce(f64::min).map(|z| z - l.dekking_min - h));
             let mut b = match (start, from_in) {
@@ -646,7 +543,6 @@ impl Net {
             l.bob_van = b;
             l.bob_naar = b - s * len;
             let arrive = l.bob_naar;
-            // Joining an existing manhole: arrive above its outgoing pipe.
             for k in self.outgoing(naar).collect::<Vec<_>>() {
                 let o = &self.leidingen[k];
                 if o.bestaand && arrive < o.bob_van - 1e-3 {
@@ -664,14 +560,12 @@ impl Net {
         Ok(warn)
     }
 
-    /// Cover (m) along pipe `i`: (x, cover) at its ground samples.
     pub fn dekking(&self, i: usize) -> Vec<(f64, f64)> {
         let len = self.lengte(i);
         let l = &self.leidingen[i];
         l.grond.iter().map(|(x, g)| (*x, g - (l.bob_at(*x, len) + l.hoogte()))).collect()
     }
 
-    /// Upstream pipe length draining through each pipe, itself included (m).
     pub fn bovenstrooms(&self) -> Vec<f64> {
         let n = self.leidingen.len();
         let mut up = vec![f64::NAN; n];
@@ -697,13 +591,10 @@ impl Net {
         up
     }
 
-    /// The pipes in a path from manhole `from` downstream to `to` (or the
-    /// longest path through the network when not given).
     pub fn pad(&self, from: Option<usize>, to: Option<usize>) -> Result<Vec<usize>, String> {
         if self.leidingen.is_empty() {
             return Err(tr("het riool heeft geen leidingen", "the sewer has no pipes").into());
         }
-        // Longest path ending at each pipe (by length), following the flow.
         let mut best: Vec<(f64, Option<usize>)> = vec![(f64::NAN, None); self.leidingen.len()];
         fn longest(net: &Net, i: usize, from: Option<usize>, best: &mut Vec<(f64, Option<usize>)>, depth: usize) -> f64 {
             if !best[i].0.is_nan() {
@@ -753,11 +644,6 @@ impl Net {
     }
 }
 
-// ── Hydraulics ──────────────────────────────────────────────────────────────
-
-/// Full-pipe velocity (m/s) after Prandtl-Colebrook (Colebrook-White):
-/// v = −2 log₁₀(k / 3,71 D + 2,51 ν / (D √(2gDI))) · √(2gDI), with D the
-/// inner diameter (m), I the slope, k the wall roughness (m).
 pub fn snelheid_vol(d: f64, slope: f64, k: f64) -> f64 {
     if d <= 0.0 || slope <= 0.0 {
         return 0.0;
@@ -766,14 +652,10 @@ pub fn snelheid_vol(d: f64, slope: f64, k: f64) -> f64 {
     -2.0 * (k / (3.71 * d) + 2.51 * NU / (d * r)).log10() * r
 }
 
-/// Full-pipe capacity (m³/s).
 pub fn capaciteit_vol(d: f64, slope: f64, k: f64) -> f64 {
     snelheid_vol(d, slope, k) * std::f64::consts::PI * d * d / 4.0
 }
 
-// ── Argument parsing ────────────────────────────────────────────────────────
-
-/// A slope: "1:250", in per mille (4 = 4 ‰) or as a fraction (0,004).
 pub fn parse_verhang(s: &str) -> Result<f64, String> {
     let t = s.trim().replace(',', ".").replace('‰', "");
     if let Some((a, b)) = t.split_once(':') {
@@ -791,7 +673,6 @@ pub fn parse_verhang(s: &str) -> Result<f64, String> {
     Ok(if v < 0.1 { v } else { v / 1000.0 })
 }
 
-/// "1:250" for a slope (fraction).
 pub fn verhang_text(s: f64) -> String {
     if s <= 1e-9 {
         return if s < -1e-9 { tr("tegenverhang", "adverse slope").into() } else { "0".into() };
@@ -800,7 +681,6 @@ pub fn verhang_text(s: f64) -> String {
     if n >= 100.0 { format!("1:{:.0}", (n / 5.0).round() * 5.0) } else { format!("1:{:.0}", n) }
 }
 
-/// Manhole size: "1000" (round) or "800x1000" (mm).
 pub fn parse_maat(s: &str) -> Result<[f64; 2], String> {
     let t = s.trim().to_ascii_lowercase().replace(',', ".");
     let num = |v: &str| v.trim().parse::<f64>().ok().filter(|v| *v >= 300.0 && *v <= 5000.0);
@@ -813,7 +693,6 @@ pub fn parse_maat(s: &str) -> Result<[f64; 2], String> {
     }
 }
 
-/// A connected area: m², or hectares with "ha".
 pub fn parse_oppervlak(s: &str) -> Result<f64, String> {
     let t = s.trim().to_ascii_lowercase().replace(',', ".");
     let (v, ha) = match t.strip_suffix("ha") {
@@ -824,8 +703,6 @@ pub fn parse_oppervlak(s: &str) -> Result<f64, String> {
     Ok(if ha { v * 10_000.0 } else { v })
 }
 
-/// Manhole names from a prefix with a start number ("P101" → P101, P102 …;
-/// "DWA-001" keeps the zeros).
 pub fn putnummers(start: &str, n: usize) -> Vec<String> {
     let digits = start.chars().rev().take_while(|c| c.is_ascii_digit()).count();
     let (prefix, num) = start.split_at(start.len() - digits);
@@ -841,17 +718,10 @@ fn m(v: f64) -> String {
     format!("{v:.3}")
 }
 
-// ── Ground ──────────────────────────────────────────────────────────────────
-
-/// Where ground levels come from: the TINs in the drawing (design N first
-/// when asked, then existing B), else AHN (or the worldwide terrain).
 pub struct Grond {
-    /// The deliveries in the drawing, read per place like every tool.
     tins: super::levering::Ground,
     bron: Option<Hoogtebron>,
     bron_err: Option<String>,
-    /// Whether the remote source may fill gaps for the stations being
-    /// sampled, as `decide` found. Undecided: it does not.
     fill: Option<bool>,
     used: BTreeSet<String>,
     references: HeightReferences,
@@ -861,9 +731,7 @@ pub struct Grond {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Referentie {
-    /// The existing TIN (B), else AHN: like the other civil tools.
     Auto,
-    /// The design TIN (N) first, then B, then AHN.
     Ontwerp,
     Ahn,
 }
@@ -895,8 +763,6 @@ impl Grond {
             Referentie::Ahn => &[],
         };
         let tins = super::levering::Ground::read(doc, order)?;
-        // A terrain elsewhere in the drawing says nothing about this
-        // network. `decide` judges the fallback by the terrains used.
         let (bron, bron_err) = match hoogtebron(ctx) {
             Ok(b) => (Some(b), None),
             Err(e) => (None, Some(e)),
@@ -910,9 +776,6 @@ impl Grond {
         self.used.clear();
     }
 
-    /// Whether the remote source may fill the gaps between the terrains
-    /// that `stations` hit, beside the `given` levels. `stations` samples
-    /// the terrains alone; the samples that count follow.
     fn decide(&mut self, given: &HeightReferences, stations: impl FnOnce(&mut dyn FnMut(XY) -> Option<f64>)) {
         self.reset();
         self.fill = Some(false);
@@ -926,7 +789,6 @@ impl Grond {
         }
     }
 
-    /// Ground levels for one network.
     fn sample(&mut self, net: &mut Net, step: f64) -> Vec<Bevinding> {
         self.decide(&HeightReferences::default(), |height| {
             net.sample_ground(height, step);
@@ -934,14 +796,11 @@ impl Grond {
         net.sample_ground(&mut |p| self.height(p), step)
     }
 
-    /// Ground level (m) at a point in project coordinates.
     pub fn height(&mut self, p: XY) -> Option<f64> {
         let d = match &self.site {
             Some(s) => s.to_drawing(p, self.f),
             None => [p[0] * self.f, p[1] * self.f],
         };
-        // The highest delivery of the first status covering this station.
-        // A fallback status that never contributes imposes no constraint.
         if let Some((c, z)) = self.tins.sample(d) {
             self.used.insert(format!("TIN {c}"));
             self.references.extend(self.tins.references());
@@ -964,10 +823,7 @@ impl Grond {
         inputs.for_calculation()
     }
 
-    /// Only actual samples establish a datum. Previous computed levels are
-    /// replaced. Imported fixed levels still constrain the new calculation.
     fn recalculate(&mut self, net: &mut Net, step: f64) -> Result<Vec<String>, String> {
-        // Several networks can share the loaded terrain, never its samples.
         let findings = self.sample(net, step);
         let mut inputs = HeightReferences::default();
         for l in net.leidingen.iter().filter(|l| l.bestaand) {
@@ -1006,8 +862,6 @@ impl Grond {
     }
 }
 
-// ── The network in the drawing (object data) ────────────────────────────────
-
 fn num(e: &EntityType, key: &str) -> Option<f64> {
     data_value(e, key).and_then(|s| s.trim().replace(',', ".").parse().ok()).filter(|v: &f64| v.is_finite())
 }
@@ -1016,7 +870,6 @@ fn yes(e: &EntityType, key: &str) -> bool {
     matches!(data_value(e, key).as_deref(), Some("ja" | "1" | "true"))
 }
 
-/// The centre of a manhole outline: a circle, or a closed polyline.
 fn centre(e: &EntityType) -> Option<XY> {
     match e {
         EntityType::Circle(c) => Some([c.center.x, c.center.y]),
@@ -1028,8 +881,6 @@ fn centre(e: &EntityType) -> Option<XY> {
     }
 }
 
-/// Plan vertices of a line-like entity (drawing coordinates) with their z,
-/// when the entity carries one.
 fn vertices(e: &EntityType) -> Vec<(XY, Option<f64>)> {
     match e {
         EntityType::Line(l) => vec![([l.start.x, l.start.y], Some(l.start.z)), ([l.end.x, l.end.y], Some(l.end.z))],
@@ -1046,22 +897,16 @@ fn vertices(e: &EntityType) -> Vec<(XY, Option<f64>)> {
     }
 }
 
-/// A network read back from its entities.
 pub struct Gelezen {
     pub net: Net,
-    /// Every entity of the network (to replace it).
     pub handles: Vec<Handle>,
-    /// Handles of the manholes and pipes, by index.
     pub put_handles: Vec<Option<Handle>>,
     pub leiding_handles: Vec<Option<Handle>>,
-    /// Changes in the drawing since the last computation.
     pub changes: Vec<String>,
     pub referentie: Referentie,
-    /// The minimum slope follows the nominal size (no VERHANG= given).
     pub verhang_auto: Vec<bool>,
 }
 
-/// Every CIV_SEWER network in the drawing, by its object data.
 pub fn lees(doc: &CadDocument, ctx: &Ctx) -> Vec<Gelezen> {
     let mut groups: std::collections::BTreeMap<String, Vec<&EntityType>> = Default::default();
     for e in doc.model_space_entities() {
@@ -1116,7 +961,6 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     let mut verhang_auto = Vec::new();
     let index = |net: &Net, n: &str| net.putten.iter().position(|p| p.naam == n);
     let mut missing: Vec<String> = Vec::new();
-    // (from, to, pipe, its drawn ends, handle, minimum slope by size)
     type RawPipe = (String, String, Leiding, Option<(XY, XY)>, Handle, bool);
     let mut raw: Vec<RawPipe> = Vec::new();
     for e in es.iter().filter(|e| rol(e) == "leiding") {
@@ -1143,8 +987,6 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         }
         raw.push((van, naar, l, ends, e.common().handle, data_value(e, "verhang_auto").is_none_or(|v| v == "ja")));
     }
-    // A manhole deleted in the drawing: with one pipe in and one out the two
-    // pipes become one; otherwise it comes back where its pipes end.
     for name in &missing {
         let ins: Vec<usize> = raw.iter().enumerate().filter(|(_, r)| &r.1 == name).map(|(i, _)| i).collect();
         let outs: Vec<usize> = raw.iter().enumerate().filter(|(_, r)| &r.0 == name).map(|(i, _)| i).collect();
@@ -1179,7 +1021,6 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         let (Some(a), Some(b)) = (index(&net, &van), index(&net, &naar)) else { continue };
         l.van = a;
         l.naar = b;
-        // A pipe end dragged away from a manhole that stayed: the manhole follows.
         if let Some((e0, e1)) = ends {
             for (p, e) in [(a, e0), (b, e1)] {
                 if !moved[p] {
@@ -1200,8 +1041,6 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     Gelezen { net, handles, put_handles, leiding_handles, changes, referentie, verhang_auto }
 }
 
-/// The NLCS object of a pipe: system, material and size, as the GWSW import
-/// chooses it.
 pub fn leiding_object(s: Stelsel, mat: Materiaal, dn: f64) -> String {
     let mut f = Feature::default();
     f.props.insert("type".into(), Value::String(s.gwsw_leiding().into()));
@@ -1210,7 +1049,6 @@ pub fn leiding_object(s: Stelsel, mat: Materiaal, dn: f64) -> String {
     gwsw::nlcs_candidates("beheerleiding", &f).into_iter().find(|c| nlcs::object_by_name("RI", c).is_some()).unwrap_or_else(|| format!("{}_RIOOLLEIDING", s.code()))
 }
 
-/// The NLCS object of an inspection manhole of a system.
 pub fn put_object(s: Stelsel) -> String {
     let mut f = Feature::default();
     f.props.insert("type".into(), Value::String("Inspectieput".into()));
@@ -1225,10 +1063,8 @@ enum Tag {
     Overig,
 }
 
-/// All new handles, and the handle per tag.
 type Written = (Vec<Handle>, Vec<(Tag, Handle)>);
 
-/// [`Out`] that remembers which handle belongs to which manhole and pipe.
 #[derive(Default)]
 struct Uit {
     out: Out,
@@ -1244,7 +1080,6 @@ impl Uit {
     }
 
     fn tags_in_order(&self) -> Vec<Tag> {
-        // Out writes layer by layer, in the order the layers were first used.
         let mut order: Vec<&str> = Vec::new();
         for (l, _) in &self.tags {
             if !order.contains(&l.as_str()) {
@@ -1256,8 +1091,6 @@ impl Uit {
         tagged.into_iter().map(|(_, tag)| tag).collect()
     }
 
-    /// Give the entities of each manhole and pipe the record `record` has
-    /// for it (the identity it keeps).
     fn mark(&mut self, record: impl Fn(Tag) -> Option<ExtendedDataRecord>) {
         for (tag, e) in self.tags_in_order().into_iter().zip(self.out.entities_mut()) {
             if let Some(r) = record(tag) {
@@ -1266,7 +1099,6 @@ impl Uit {
         }
     }
 
-    /// Write as one undo step: all handles, and the handle per tag.
     fn write(self, label: &str, originals: Option<&[(Handle, String)]>) -> Result<Written, String> {
         let tags = self.tags_in_order();
         let handles = match originals {
@@ -1372,12 +1204,6 @@ fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignme
     t
 }
 
-/// The network in plan: pipes from manhole centre to centre, manholes at
-/// their true size, labels (manhole number, ground level, BOB at both pipe
-/// ends, size, material, length and slope per pipe) and flow arrows.
-///
-/// An existing manhole or pipe is drawn at status B with its labels, the
-/// others at the drawing status of the command (N for a design).
 fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> Result<(), String> {
     let reference = net.references.for_calculation()?;
     let (f, k) = (ctx.f, ctx.k);
@@ -1404,17 +1230,14 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
         let rot = crate::emit::readable(ang);
         let left = [-dir[1], dir[0]];
         let at = |s: f64, side: f64| [a[0] + dir[0] * s + left[0] * side, a[1] + dir[1] * s + left[1] * side];
-        // Flow arrow in the middle of the pipe.
         let arrow = layer(&format!("{}_STROMINGSRICHTING", l.stelsel.code()), Element::G)?;
         let tip = at(len / 2.0 + 1.5 * k, 0.0);
         let back = at(len / 2.0 - 1.5 * k, 0.0);
         let w = 1.0 * k;
         out.put(&arrow, vec![pline(vec![[back[0] + left[0] * w, back[1] + left[1] * w], tip, [back[0] - left[0] * w, back[1] - left[1] * w]], false, &arrow, k, tag)], Tag::Overig);
-        // Size, material, length and slope beside the middle, right of the flow.
         let pipe_t = layer(&leiding_object(l.stelsel, l.materiaal, l.dn), Element::T)?;
         let text = format!("{}  L={} m  i={}", l.label(), dec(net.lengte(i), 2), verhang_text(net.verhang(i)));
         out.put(&pipe_t, vec![ctx.text(at(len / 2.0, -2.2 * k), &text, 1.8, rot, &pipe_t, tag)], Tag::Overig);
-        // BOB at both ends, left of the flow.
         let bob_t = label_layer(l.stelsel, "BOB")?;
         let ra = pa.straal() * f + 8.0 * k;
         let rb = pb.straal() * f + 8.0 * k;
@@ -1428,7 +1251,6 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
         let spec = ctx.layer_in(status(p.bestaand), "RI", &put_object(p.stelsel), Element::G)?;
         let c = ctx.to_drawing(p.xy);
         let data = put_record(net, i, g.referentie, &reference);
-        // The direction of its pipes, for a rectangular manhole and the labels.
         let dir = net
             .outgoing(i)
             .chain(net.incoming(i))
@@ -1451,8 +1273,6 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
         if !labels {
             continue;
         }
-        // Number on the left of the pipes, ground level on the right, both
-        // horizontal and clear of the manhole.
         let n = [-dir.sin(), dir.cos()];
         let r = p.straal() * f;
         let place = |side: f64, half_w: f64, half_h: f64| {
@@ -1472,11 +1292,8 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
     Ok(())
 }
 
-/// All handles of a network, and those of its manholes and pipes by index.
 type NetHandles = (Vec<Handle>, Vec<Option<Handle>>, Vec<Option<Handle>>);
 
-/// Draw a network (replacing `old` entities) and index it. Returns the
-/// handles of its manholes and pipes.
 fn write_net(ctx: &Ctx, g: &Gelezen, labels: bool, originals: Option<&[(Handle, String)]>, label: &str) -> Result<NetHandles, String> {
     let mut out = Uit::default();
     draw_plan(ctx, &g.net, g, labels, &mut out)?;
@@ -1509,7 +1326,6 @@ fn original_layers(doc: &CadDocument, handles: impl IntoIterator<Item = Handle>)
     }).collect()
 }
 
-/// The outcome of a network for scripts (ID=).
 fn note_net(net: &Net, puts: &[Option<Handle>], pipes: &[Option<Handle>], warnings: &[String], source: &str) {
     let h = |x: &Option<Handle>| x.map(handle_text).unwrap_or_default();
     let putten: Vec<Value> = net
@@ -1548,7 +1364,6 @@ fn note_net(net: &Net, puts: &[Option<Handle>], pipes: &[Option<Handle>], warnin
     api::note("maaiveld", source);
 }
 
-/// A short summary of a computed network.
 fn summary(net: &Net) -> String {
     let len: f64 = (0..net.leidingen.len()).map(|i| net.lengte(i)).sum();
     let bobs: Vec<f64> = net.leidingen.iter().flat_map(|l| [l.bob_van, l.bob_naar]).collect();
@@ -1566,12 +1381,10 @@ fn summary(net: &Net) -> String {
     )
 }
 
-/// The number of a network named "Riool n" (or "Sewer n").
 fn net_number(name: &str) -> Option<usize> {
     name.strip_prefix("Riool ").or_else(|| name.strip_prefix("Sewer ")).and_then(|v| v.trim().parse::<usize>().ok())
 }
 
-/// The next free "Riool n" ("Sewer n").
 fn next_name(nets: &[Gelezen]) -> String {
     let mut n = 0;
     for name in nets.iter().map(|g| g.net.naam.clone()).chain(bridge::index_read().into_iter().filter(|(k, _, _)| k == "riool").map(|(_, n, _)| n)) {
@@ -1582,19 +1395,12 @@ fn next_name(nets: &[Gelezen]) -> String {
     format!("{} {}", tr("Riool", "Sewer"), n + 1)
 }
 
-// ── CIV_SEWER: design a run ─────────────────────────────────────────────────
-
-/// Where the run comes from.
 pub enum Invoer {
-    /// A polyline or line: by handle, or the selected one.
     Lijn(Option<Handle>),
-    /// Picked points (drawing coordinates).
     Punten(Vec<XY>),
-    /// Points in project coordinates (scripts).
     Project(Vec<XY>),
 }
 
-/// The design choices of `CIV_SEWER` (arguments; defaults where `None`).
 #[derive(Clone, Debug)]
 pub struct Ontwerp {
     pub stelsel: Stelsel,
@@ -1661,7 +1467,6 @@ impl Default for Ontwerp {
     }
 }
 
-/// The plan vertices of the input (project coordinates).
 fn input_points(ctx: &Ctx, doc: &CadDocument, input: Invoer) -> Result<Vec<XY>, String> {
     let pts: Vec<XY> = match input {
         Invoer::Project(p) => p,
@@ -1697,7 +1502,6 @@ fn input_points(ctx: &Ctx, doc: &CadDocument, input: Invoer) -> Result<Vec<XY>, 
     Ok(out)
 }
 
-/// A manhole of another network at this point (within its outline, at least 0.5 m).
 fn put_near(nets: &[Gelezen], p: XY) -> Option<(usize, usize)> {
     let mut best: Option<(f64, usize, usize)> = None;
     for (n, g) in nets.iter().enumerate() {
@@ -1711,7 +1515,6 @@ fn put_near(nets: &[Gelezen], p: XY) -> Option<(usize, usize)> {
     best.map(|b| (b.1, b.2))
 }
 
-/// Start number for new manholes in a network: after the highest "P<n>".
 fn next_putnr(net: &Net, netnr: usize) -> String {
     let max = net.putten.iter().filter_map(|p| p.naam.strip_prefix('P').and_then(|n| n.parse::<u64>().ok())).max();
     match max {
@@ -1720,9 +1523,6 @@ fn next_putnr(net: &Net, netnr: usize) -> String {
     }
 }
 
-/// `CIV_SEWER`: a run of manholes and pipes along a polyline or points, its
-/// BOB computed downstream, drawn on NLCS RI layers with labels. A run that
-/// ends (or starts) in a manhole of another network joins that network.
 pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let extra: Vec<Handle> = match &input {
@@ -1735,7 +1535,6 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
         pts.reverse();
     }
     let mut nets = lees(&doc, &ctx);
-    // Joining an existing network at the last point (or the first).
     let join_end = put_near(&nets, *pts.last().unwrap());
     let join_start = put_near(&nets, pts[0]);
     let joined = join_end.or(join_start).map(|j| j.0);
@@ -1761,7 +1560,6 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     let dn = o.dn.unwrap_or_else(|| standaard_diameter(o.stelsel));
     let mat = o.materiaal.unwrap_or_else(|| standaard_materiaal(dn));
     let maat = o.put.unwrap_or_else(|| standaard_put(dn));
-    // Manholes: the joined ones are reused, the others are new.
     let first_new = g.net.putten.len();
     let start = o.putnr.clone().unwrap_or_else(|| next_putnr(&g.net, netnr));
     let existing = |p: XY, g: &Gelezen| g.net.putten.iter().position(|q| dist(q.xy, p) <= q.straal().max(0.5));
@@ -1832,10 +1630,6 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     Ok(msg)
 }
 
-// ── CIV_SEWER_UPDATE: edit and recompute ─────────────────────────────────
-
-/// Edits by argument: one manhole (`PUTNR=`), one pipe (`LEIDING=`) or, for
-/// the pipe properties, the whole network.
 #[derive(Clone, Debug, Default)]
 pub struct Wijziging {
     pub put: Option<String>,
@@ -1845,12 +1639,10 @@ pub struct Wijziging {
     pub stelsel: Option<Stelsel>,
     pub dekking: Option<f64>,
     pub verhang: Option<f64>,
-    /// `Some(None)`: back to automatic.
     pub bob: Option<Option<f64>>,
     pub maaiveld: Option<Option<f64>>,
     pub maat: Option<[f64; 2]>,
     pub referentie: Option<Referentie>,
-    /// A new manhole on the nearest pipe (project coordinates).
     pub invoegen: Option<XY>,
 }
 
@@ -1886,12 +1678,10 @@ impl Wijziging {
     }
 }
 
-/// Apply argument edits to a network; returns what changed.
 fn apply(g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, String> {
     let mut done = Vec::new();
     let net = &mut g.net;
     if let Some(at) = w.invoegen {
-        // Split the nearest design pipe at the foot of the point.
         let mut best: Option<(f64, usize, f64)> = None;
         for (i, l) in net.leidingen.iter().enumerate() {
             let (a, b) = (net.putten[l.van].xy, net.putten[l.naar].xy);
@@ -1978,7 +1768,6 @@ fn apply(g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, String> {
             }
         }
         if w.dn.is_some() || w.materiaal.is_some() || w.stelsel.is_some() || w.dekking.is_some() || w.verhang.is_some() {
-            // An edited existing pipe becomes a design pipe.
             l.bestaand = false;
         }
     }
@@ -2032,8 +1821,6 @@ fn apply(g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, String> {
     Ok(done)
 }
 
-/// Which networks a command works on: by name, else those with a selected
-/// entity, else the only one (or all, when `all` is true).
 fn choose(nets: Vec<Gelezen>, naam: Option<&str>, all: bool) -> Result<Vec<Gelezen>, String> {
     if nets.is_empty() {
         return Err(tr("geen riool in de tekening: ontwerp er een met CIV_SEWER", "no sewer in the drawing: design one with CIV_SEWER").into());
@@ -2059,10 +1846,6 @@ fn choose(nets: Vec<Gelezen>, naam: Option<&str>, all: bool) -> Result<Vec<Gelez
     Err(t!("er zijn {} riolen ({}): selecteer er een of geef RIOOL=<naam>", "there are {} sewers ({}): select one or give RIOOL=<name>", names.len(), names.join(", ")))
 }
 
-/// `CIV_SEWER_UPDATE`: read the network back from the drawing (moved
-/// manholes, dragged pipe ends, deleted manholes, edited object data),
-/// apply argument edits, recompute the BOB and draw it again; its length
-/// profile follows.
 pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
@@ -2080,7 +1863,6 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         let mut ground = Grond::new(&ctx, &doc, g.referentie)?;
         let mut warnings = ground.recalculate(&mut g.net, opt.step.max(0.5))?;
         warnings.extend(g.net.bereken()?);
-        // Old check markers no longer fit.
         let stale = doc.model_space_entities().filter(|e| data_value(e, "riooltoets").as_deref() == Some(g.net.naam.as_str())).map(|e| e.common().handle);
         let mut plan = Uit::default();
         draw_plan(&ctx, &g.net, &g, opt.point_labels, &mut plan)?;
@@ -2123,18 +1905,9 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     Ok(msg)
 }
 
-// ── CIV_SEWER_PROFILE: the length profile of a run ──────────────────────────
-
-/// The length profile of `path` (pipes in flow order), in the style of the
-/// alignment's length profile: ground line, pipes as double lines (invert
-/// and inner crown), manholes from their bottom to the ground, a height grid
-/// and a band with manhole numbers, ground level, BOB in and out, distance,
-/// length and slope, size and material. `at` is the lower-left corner of the
-/// graph (station 0 on the band's bottom line).
 fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &super::CivielOptions, at: Option<XY>, out: &mut Out) -> Result<(XY, f64, f64), String> {
     let (f, k) = (ctx.f, ctx.k);
     let naam = net.naam.clone();
-    // Stations of the manholes along the path.
     let mut puts = vec![net.leidingen[path[0]].van];
     let mut st = vec![0.0];
     for &i in path {
@@ -2142,7 +1915,6 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
         st.push(st.last().unwrap() + net.lengte(i));
     }
     let len = *st.last().unwrap();
-    // Ground every step along the pipes.
     let step = opt.step.max(0.25);
     let mut stations: Vec<(f64, XY)> = Vec::new();
     for (j, &i) in path.iter().enumerate() {
@@ -2158,15 +1930,12 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
             stations.push((st[j] + pl * t, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]));
         }
     }
-    // The saved levels count as much as the terrain under this run.
     ground.decide(&net.references, |height| {
         for &(_, p) in &stations {
             height(p);
         }
     });
     let samples: Vec<(f64, Option<f64>)> = stations.iter().map(|&(s, p)| (s, ground.height(p))).collect();
-    // A profile overlays the saved inverts on the current terrain. A
-    // replacement survey must not silently change the reference underneath.
     ground.validate(net.references.clone())?;
     let mut lo = f64::MAX;
     let mut hi = f64::MIN;
@@ -2231,7 +2000,6 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
         ("lengte_m", format!("{len:.4}")),
     ]);
     out.put(&frame, [pline(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, &frame, k, Some(&frame_data))]);
-    // Band rows, top row first under the graph.
     let mut row_y = Vec::new();
     let mut y = y0 + band;
     for (title_r, h) in rows {
@@ -2243,7 +2011,6 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
         y -= h;
     }
     out.put(&frame, [pl(vec![[x0, y0 + band], [x1, y0 + band]], false, &frame), pl(vec![[at[0], y0], [at[0], y1]], false, &frame)]);
-    // Height grid.
     let mut z = base;
     while z <= top + 1e-9 {
         let yy = gy(z);
@@ -2258,11 +2025,9 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
     }
     let mid = |r: usize| (row_y[r].0 + row_y[r].1) / 2.0;
     let rot = FRAC_PI_2;
-    // Manholes: band values and their shaft in the graph.
     for (j, &p) in puts.iter().enumerate() {
         let put = &net.putten[p];
         let x = gx(st[j]);
-        // The manhole line through the band, under its number.
         out.put(&frame, [pl(vec![[x, y0], [x, row_y[0].0]], false, &frame)]);
         out.put(&frame_t, [ctx.text([x, mid(0)], &put.naam, 1.8, 0.0, &frame_t, tag)]);
         if let Some(g) = put.maaiveld {
@@ -2279,7 +2044,6 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
             _ => {}
         }
         out.put(&frame_t, [ctx.text([x - 1.0 * k, mid(3)], &dec(st[j], 2), 1.8, rot, &frame_t, tag)]);
-        // The shaft, at true width, from its bottom to the ground.
         let low = [bob_in, bob_out].into_iter().flatten().reduce(f64::min).or(net.bob_laagst(p));
         if let (Some(low), Some(g)) = (low, put.maaiveld) {
             let spec = ctx.layer("RI", &put_object(put.stelsel), Element::G)?;
@@ -2287,7 +2051,6 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
             out.put(&spec, [pl(vec![[x - r, gy(low) - 0.15 * v * f], [x + r, gy(low) - 0.15 * v * f], [x + r, gy(g)], [x - r, gy(g)]], true, &spec)]);
         }
     }
-    // Pipes: invert and inner crown between the shafts; length, slope, size.
     for (j, &i) in path.iter().enumerate() {
         let l = &net.leidingen[i];
         let pl_len = net.lengte(i);
@@ -2302,7 +2065,6 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
         out.put(&frame_t, [ctx.text([xm, mid(4)], &format!("L={}  i={}", dec(pl_len, 2), verhang_text(s)), 1.8, 0.0, &frame_t, tag)]);
         out.put(&frame_t, [ctx.text([xm, mid(5)], &l.label(), 1.8, 0.0, &frame_t, tag)]);
     }
-    // The ground line, broken where there is no height.
     let mut run: Vec<XY> = Vec::new();
     for (s, z) in &samples {
         match z {
@@ -2342,7 +2104,6 @@ fn put_index(net: &Net, name: Option<&str>) -> Result<Option<usize>, String> {
     }
 }
 
-/// The profile entities of a network, and where its graph sits.
 fn old_profile(doc: &CadDocument, naam: &str) -> (Vec<Handle>, Option<(XY, String, String)>) {
     let mut hs = Vec::new();
     let mut place = None;
@@ -2359,7 +2120,6 @@ fn old_profile(doc: &CadDocument, naam: &str) -> (Vec<Handle>, Option<(XY, Strin
     (hs, place)
 }
 
-/// Prepare the existing profile at its original position before writing the update.
 fn prepare_profile(ctx: &Ctx, doc: &CadDocument, g: &Gelezen, opt: &super::CivielOptions, ground: &mut Grond) -> Result<(Vec<Handle>, Out), String> {
     let (old, place) = old_profile(doc, &g.net.naam);
     let mut out = Out::default();
@@ -2371,9 +2131,6 @@ fn prepare_profile(ctx: &Ctx, doc: &CadDocument, g: &Gelezen, opt: &super::Civie
     Ok((old, out))
 }
 
-/// `CIV_SEWER_PROFILE`: the length profile of a network, from manhole `van`
-/// downstream to `naar` (default: its longest run). A profile drawn before
-/// is replaced, in its place unless `at` is given.
 pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<String>, naar: Option<String>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["riool", "rioolprofiel", "tin"], &[])?;
@@ -2414,21 +2171,14 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
     ))
 }
 
-// ── CIV_SEWER_CHECK: checks ─────────────────────────────────────────────────
-
-/// What `CIV_SEWER_CHECK` checks against (arguments; defaults where `None`).
 #[derive(Clone, Debug, Default)]
 pub struct Toets {
-    /// Design flow at the outlet (l/s).
     pub q: Option<f64>,
-    /// Connected paved area (m²) × `regen` (l/s/ha).
     pub oppervlak: Option<f64>,
     pub regen: Option<f64>,
-    /// Inhabitants × the peak dry weather flow.
     pub inwoners: Option<f64>,
     pub putafstand: Option<f64>,
     pub vrij: Option<f64>,
-    /// Wall roughness (mm) for every pipe.
     pub ruwheid: Option<f64>,
 }
 
@@ -2447,7 +2197,6 @@ impl Toets {
         })
     }
 
-    /// The design flow at the outlet (l/s) and how it was found.
     pub fn debiet(&self) -> Option<(f64, String)> {
         if let Some(q) = self.q {
             return Some((q, format!("Q = {} l/s", dec(q, 1))));
@@ -2470,28 +2219,21 @@ impl Toets {
 #[derive(Clone, Debug)]
 pub struct Bevinding {
     pub soort: &'static str,
-    /// "fout" or "waarschuwing".
     pub ernst: &'static str,
     pub object: String,
-    /// Project coordinates.
     pub xy: XY,
     pub tekst: String,
     pub kort: String,
 }
 
-/// A pipe or cable of a KLIC delivery in the drawing.
 struct Kabel {
     label: String,
-    /// Project coordinates with a level in metres where known.
     pts: Vec<(XY, Option<f64>)>,
     references: HeightReferences,
-    /// Depth below ground of the top (m) from the object data.
     diepte: Option<f64>,
-    /// Outside diameter (m).
     d: f64,
 }
 
-/// A number at the start of a text ("160 mm", "160").
 fn leading_number(s: &str) -> Option<f64> {
     let t: String = s.trim().chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect();
     t.replace(',', ".").parse().ok()
@@ -2513,7 +2255,6 @@ fn klic_cables(doc: &CadDocument, ctx: &Ctx) -> Vec<Kabel> {
         if v.len() < 2 {
             continue;
         }
-        // Heights: only from a real 3D line (some vertex off zero).
         let three_d = matches!(e, EntityType::Polyline3D(_) | EntityType::Line(_) | EntityType::Polyline2D(_)) && v.iter().any(|(_, z)| z.is_some_and(|z| z.abs() > 1e-9));
         let abs = ["diepte_nap", "hoogte_nap", "z_nap", "bovenkant_nap"].iter().find_map(|k| num(e, k));
         let pts = v.iter().map(|(p, z)| (ctx.from_drawing(*p), if three_d { z.map(|z| z / f) } else { abs })).collect();
@@ -2540,7 +2281,6 @@ fn klic_cables(doc: &CadDocument, ctx: &Ctx) -> Vec<Kabel> {
     out
 }
 
-/// Segment intersection: the parameters along both segments.
 fn cross(a: XY, b: XY, c: XY, d: XY) -> Option<(f64, f64)> {
     let r = [b[0] - a[0], b[1] - a[1]];
     let s = [d[0] - c[0], d[1] - c[1]];
@@ -2554,8 +2294,6 @@ fn cross(a: XY, b: XY, c: XY, d: XY) -> Option<(f64, f64)> {
     ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((t, u))
 }
 
-/// Another sewer pipe: a CIV_SEWER pipe of another network, or an imported
-/// GWSW pipe with its BOB.
 struct AnderRiool<'a> {
     label: String,
     references: &'a HeightReferences,
@@ -2563,7 +2301,6 @@ struct AnderRiool<'a> {
     b: XY,
     bob_a: f64,
     bob_b: f64,
-    /// Inner diameter and wall (m).
     d: f64,
     t: f64,
 }
@@ -2575,7 +2312,6 @@ fn other_sewers<'a>(doc: &CadDocument, ctx: &Ctx, nets: &'a [Gelezen], skip: &st
             out.push(AnderRiool { references: &g.net.references, label: format!("{} {}", g.net.naam, g.net.naam_leiding(i)), a: g.net.putten[l.van].xy, b: g.net.putten[l.naar].xy, bob_a: l.bob_van, bob_b: l.bob_naar, d: l.d(), t: l.t() });
         }
     }
-    // GWSW pipes (GIS_Q_GWSW, CIV_SEWER_IMPORT) not taken over.
     for e in doc.model_space_entities() {
         if data_value(e, "riool").is_some() {
             continue;
@@ -2600,10 +2336,6 @@ fn other_sewers<'a>(doc: &CadDocument, ctx: &Ctx, nets: &'a [Gelezen], skip: &st
     out
 }
 
-/// `CIV_SEWER_CHECK`: cover, slope, manhole spacing, full-pipe capacity and
-/// velocity (Prandtl-Colebrook), crossings with KLIC cables and pipes and
-/// with other sewers. Markers in the drawing (OI-RIOOLTOETS), a CSV beside
-/// it, the findings as JSON (ID=).
 pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
@@ -2640,7 +2372,6 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
             let len = net.lengte(i);
             let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
             let along = |x: f64| [a[0] + (b[0] - a[0]) * x / len.max(1e-9), a[1] + (b[1] - a[1]) * x / len.max(1e-9)];
-            // Cover over the whole pipe.
             let cover = net.dekking(i);
             if let Some((x, c)) = cover.iter().copied().min_by(|p, q| p.1.total_cmp(&q.1)) {
                 if c < l.dekking_min - 0.005 {
@@ -2657,7 +2388,6 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
             if len > max_len + 1e-6 {
                 add(Bevinding { soort: "putafstand", ernst: "fout", object: name.clone(), xy: middle, tekst: t!("leiding {}: putafstand {} m, meer dan {} m", "pipe {}: manhole spacing {} m, more than {} m", name, dec(len, 1), dec(max_len, 0)), kort: t!("putafstand {} > {} m", "spacing {} > {} m", dec(len, 0), dec(max_len, 0)) });
             }
-            // Full-pipe capacity and velocity.
             let kr = t.ruwheid.unwrap_or_else(|| l.materiaal.ruwheid()) / 1000.0;
             let v = snelheid_vol(l.d(), s.max(0.0), kr);
             let qv = capaciteit_vol(l.d(), s.max(0.0), kr) * 1000.0;
@@ -2678,11 +2408,8 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
                 "ruwheid_mm": kr * 1000.0, "verhang": s, "lengte": len, "snelheid_vol": v, "capaciteit_vol": qv, "debiet": q,
                 "vullingsgraad": q.map(|q| q / qv.max(1e-9)), "dekking_min": cover.iter().map(|c| c.1).reduce(f64::min),
             }));
-            // KLIC crossings in plan.
             let pipe_top = |x: f64| l.bob_at(x, len) + l.d() + l.t();
             let pipe_bottom = |x: f64| l.bob_at(x, len) - l.t();
-            // Clearance is local to this pair. Do not mix the other
-            // utility's datum into the network or into later crossings.
             let incompatible = |soort, label: &str, x: f64, other: &HeightReferences, ground: &Grond| {
                 let mut pair = net.references.clone();
                 pair.extend(&ground.references);
@@ -2740,11 +2467,9 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
                     crossings.push(row);
                 }
             }
-            // Other sewers: vertical clearance at the crossing.
             let vrij_r = t.vrij.unwrap_or(VRIJ_RIOOL);
             for o in &others {
                 let Some((tt, u)) = cross(a, b, o.a, o.b) else { continue };
-                // Pipes that meet in a manhole do not cross.
                 if (tt < 1e-6 || tt > 1.0 - 1e-6) && (u < 1e-6 || u > 1.0 - 1e-6) {
                     continue;
                 }
@@ -2764,13 +2489,10 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
                 }
             }
         }
-        // A conflict between the saved network and the ground invalidates
-        // the check itself. Leave the existing markers and report intact.
         ground.validate(net.references.clone()).map_err(|why| format!("{} — {why}", net.naam))?;
         ground.note_source();
         checked.push(net.naam.clone());
     }
-    // Markers: the old ones of these networks go.
     let old: Vec<Handle> = doc.model_space_entities().filter(|e| data_value(e, "riooltoets").is_some_and(|n| checked.contains(&n))).map(|e| e.common().handle).collect();
     if !old.is_empty() {
         bridge::remove_entities(tr("Riooltoets (oud)", "Sewer check (old)"), &old)?;
@@ -2791,7 +2513,6 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     for n in &checked {
         bridge::index_add("riooltoets", n, &handles, true);
     }
-    // The report.
     let mut csv = String::from(tr("Riool;Soort;Ernst;Object;X;Y;Bevinding\n", "Sewer;Kind;Severity;Object;X;Y;Finding\n"));
     for (net, b) in &findings {
         csv.push_str(&format!("{net};{};{};{};{};{};{}\n", b.soort, b.ernst, b.object, dec(b.xy[0], 3), dec(b.xy[1], 3), b.tekst.replace(';', ",")));
@@ -2833,13 +2554,10 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     ))
 }
 
-// ── CIV_SEWER_EXPORT: GWSW-OroX and CSV ─────────────────────────────────────
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Formaat {
     Gwsw,
     Csv,
-    /// GWSW-HydX: the CSV set for hydraulic models.
     Hydx,
 }
 
@@ -2856,7 +2574,6 @@ impl Formaat {
 
 type ToRd = Box<dyn Fn(XY) -> Result<XY, String>>;
 
-/// Project coordinates → RD (GWSW works in RD with NAP).
 fn to_rd(ctx: &Ctx) -> Result<ToRd, String> {
     match &ctx.site {
         Some(s) if s.crs != "EPSG:28992" => {
@@ -2867,18 +2584,13 @@ fn to_rd(ctx: &Ctx) -> Result<ToRd, String> {
     }
 }
 
-/// Who the manholes and pipes of an export are: per network, by index.
 pub struct Subjects {
     pub putten: Vec<Vec<gwsw::Subject>>,
     pub leidingen: Vec<Vec<gwsw::Subject>>,
-    /// What a network without an IRI from its file takes its IRI from:
-    /// the drawing's UUID.
     pub ns: uuid::Uuid,
 }
 
 impl Subjects {
-    /// From the identities in the drawing: an object keeps the IRI its file
-    /// gave it, any other (a copy included) is `urn:uuid:` and its own id.
     fn of(chosen: &[&Gelezen], ids: &crate::identity::Identities) -> Subjects {
         let ns = ids.drawing();
         let one = |h: Option<Handle>, net: &str, what: &str| match h {
@@ -2896,9 +2608,6 @@ impl Subjects {
     }
 }
 
-/// The OroX dataset of networks (RD). A network is one system of one
-/// network: it keeps the IRI its file gave it, else gets one from the
-/// drawing and its name.
 pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(XY) -> Result<XY, String>) -> Result<gwsw::Orox, String> {
     let mut o = gwsw::Orox { app: format!("Open Infra {}", env!("CARGO_PKG_VERSION")), datum: chrono::Local::now().format("%Y-%m-%d").to_string(), stelsels: Vec::new(), putten: Vec::new(), leidingen: Vec::new() };
     let stelsel_of = |net: &Net, s: Stelsel, list: &mut Vec<gwsw::OroxStelsel>| -> usize {
@@ -2956,7 +2665,6 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(XY) -> Result<XY,
     Ok(o)
 }
 
-/// Quote text that would split a column, including user-supplied datum names.
 fn csv_field(s: &str) -> String {
     if s.contains([';', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
@@ -2965,8 +2673,6 @@ fn csv_field(s: &str) -> String {
     }
 }
 
-/// The manhole and pipe tables (`;`, decimal comma). A delivery may contain
-/// several networks with different references, so each row carries its own.
 pub fn csv_of(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>) -> Result<(String, String), String> {
     let mut puts = String::from(tr(
         "Riool;Putnummer;Stelsel;X (RD);Y (RD);Maaiveld (m);Afmeting (mm);BOB laagst (m);Diepte (m);Bestaand;Hoogtereferentie;Afstand bij geschat maaiveld (m)\n",
@@ -3027,9 +2733,6 @@ pub fn csv_of(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>) -> Result<(S
     Ok((puts, pipes))
 }
 
-/// `CIV_SEWER_EXPORT`: networks to GWSW-OroX (`FORMAAT=GWSW`, the default),
-/// to two CSV tables (`FORMAAT=CSV`) or to a GWSW-HydX folder for hydraulic
-/// models (`FORMAAT=HYDX`), beside the drawing or at `PAD=`.
 pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat, pad: Option<std::path::PathBuf>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["riool"], &[])?;
@@ -3072,9 +2775,6 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat
     let mut msg = match formaat {
         Formaat::Gwsw => {
             let path = pad.unwrap_or_else(|| bridge::beside_drawing(&format!("{slug}.orox.ttl")));
-            // The subjects come from the identities, as in an IFC export:
-            // what has none stored yet gets it now, so the next export
-            // names it alike whatever its handle or the file name.
             let drawing = crate::identity::DrawingId::read();
             let ids = crate::identity::Identities::read(&doc, drawing.id);
             let refs: Vec<&Gelezen> = chosen.iter().collect();
@@ -3131,9 +2831,6 @@ fn orox_slug(name: &str) -> String {
     gwsw::orox_local(&name.to_lowercase())
 }
 
-/// `CIV_SEWER_IMPORT <file.orox.ttl>`: a GWSW-OroX file drawn by the GWSW
-/// import's route (NLCS RI layers, GWSW attributes as object data), like
-/// `GIS_Q_GWSW` draws the PDOK service.
 pub fn import(opt: &super::CivielOptions, path: &std::path::Path) -> Result<String, String> {
     let site = bridge::site().ok_or(tr("stel eerst de projectlocatie in (GIS → Locatie): GWSW ligt in RD", "set the project location first (GIS → Location): GWSW data is in RD"))?;
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -3145,11 +2842,6 @@ pub fn import(opt: &super::CivielOptions, path: &std::path::Path) -> Result<Stri
     Ok(format!("{} ({})", msg, path.file_name().and_then(|n| n.to_str()).unwrap_or("")))
 }
 
-/// The manholes and pipes of a GWSW file as states to compare with the
-/// drawing ([`crate::compare`]): each by the identity its IRI gives, with
-/// the fields the drawing's records use, in metres in drawing coordinates.
-/// A GWSW file carries manholes and pipes of the networks in it, nothing
-/// else; it has no layers and no heights in its geometry.
 pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Side, String> {
     use std::collections::BTreeMap;
     let site = ctx.site.as_ref().ok_or(tr("stel eerst de projectlocatie in (GIS → Locatie): GWSW ligt in RD", "set the project location first (GIS → Location): GWSW data is in RD"))?;
@@ -3175,7 +2867,6 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
             let Some(uri) = prop(f, "uri") else { continue };
             let name = prop(f, "naam").unwrap_or_default();
             let mut fields = BTreeMap::new();
-            // The network: the system's label is "<network> <system code>".
             let label = prop(f, "stelsel").unwrap_or_default();
             let net = match label.rsplit_once(' ') {
                 Some((n, code)) if Stelsel::parse(code).is_some() => n.to_string(),
@@ -3199,7 +2890,6 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
                 if let Some(v) = number(f, "breedte_leiding") {
                     fields.insert("diameter".into(), format!("{v:.0}"));
                 }
-                // An individual of the GWSW: its local name.
                 if let Some(m) = prop(f, "materiaal_leiding").and_then(|m| Materiaal::parse(m.rsplit(['/', '#', ':']).next().unwrap_or(&m))) {
                     fields.insert("materiaal".into(), m.code().into());
                 }
@@ -3247,20 +2937,8 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
     Ok(crate::compare::Side { name, drawing: None, states, carries: Some(vec!["riool/put", "riool/leiding"]) })
 }
 
-// ── CIV_SEWER_GWSW: a GWSW network made editable ────────────────────────────
-
-/// Who a manhole or pipe taken over is: its UUID and the id its file gave it.
 type Who = (uuid::Uuid, Option<String>);
 
-/// `CIV_SEWER_GWSW`: the GWSW pipes and manholes in the drawing (from
-/// `GIS_Q_GWSW` or `CIV_SEWER_IMPORT`; the selected ones, else all) become
-/// CIV_SEWER networks, one per system. Each object stays what its data say
-/// (`ontwerp`, from [`gwsw::read_orox`]): an existing one keeps its measured
-/// BOB and ground level ("bestaand", status B), a design one keeps its BOB
-/// as design (status N), and one that says nothing is existing. Every
-/// manhole and pipe keeps its identity (`oi.id`, with the IRI its file gave
-/// it) and the IRI of its network. New runs that end in one of their
-/// manholes join them; only the new pipes are computed.
 pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["riool", "tin"], &[])?;
@@ -3282,7 +2960,6 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
     };
     let designed = |e: &EntityType| data_value(e, "ontwerp").as_deref() == Some("ja");
     let put_ents: Vec<&EntityType> = doc.model_space_entities().filter(|e| gwsw_entity(e) && matches!(e, EntityType::Circle(_)) && e.common().layer.contains("RIOOLPUT")).collect();
-    // Manholes by name.
     struct Raw {
         naam: String,
         xy: XY,
@@ -3310,8 +2987,6 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         };
         raw_puts.push(Raw { naam, xy: ctx.from_drawing(c), maaiveld: num(e, "maaiveldhoogte"), maat, handle: e.common().handle, design: designed(e), who: who(e), stelsel_iri: data_value(e, "stelsel_uri") });
     }
-    // Pipes, per system; who each manhole and pipe is; the design pipes
-    // whose levels the data give.
     struct Taken {
         stelsel: Stelsel,
         net: Net,
@@ -3331,8 +3006,6 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             nets.push(Taken { stelsel, net: Net::default(), puts: Vec::new(), pipes: Vec::new(), given: Vec::new() });
         }
         let taken = nets.iter_mut().find(|t| t.stelsel == stelsel).unwrap();
-        // A manhole by name, else the nearest within a metre, else a node
-        // that is what its pipe is.
         let mut find = |name: Option<String>, at: XY, t: &mut Taken| -> usize {
             let raw = name.as_ref().and_then(|n| raw_puts.iter().find(|p| p.naam == *n)).or_else(|| raw_puts.iter().filter(|p| dist(p.xy, at) < 1.0).min_by(|p, q| dist(p.xy, at).total_cmp(&dist(q.xy, at))));
             let (naam, xy, mv, maat, put_design, put_who, iri) = match raw {
@@ -3348,7 +3021,6 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             let mut p = Put::new(naam, xy, stelsel, maat);
             p.maaiveld = mv;
             p.bestaand = !put_design;
-            // A design manhole lies on the ground of this drawing.
             p.maaiveld_vast = mv.is_some() && p.bestaand;
             if p.maaiveld_vast {
                 p.maaiveld_referentie = HeightReference::nap();
@@ -3369,7 +3041,6 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         l.stelsel_iri = data_value(e, "stelsel_uri");
         match (num(e, "bob_beginpunt_leiding"), num(e, "bob_eindpunt_leiding")) {
             (Some(b0), Some(b1)) => {
-                // Our pipes point downstream.
                 let (mut b0, mut b1) = (b0, b1);
                 if b1 > b0 + 1e-3 {
                     std::mem::swap(&mut van, &mut naar);
@@ -3391,7 +3062,6 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         taken.pipes.push(Some(who(e)));
         used.insert(e.common().handle);
     }
-    // Their manhole labels go with them.
     let old_labels: Vec<Handle> = doc
         .model_space_entities()
         .filter(|e| matches!(e, EntityType::Text(_)) && gwsw_entity(e) && data_value(e, "naam").is_some_and(|n| raw_puts.iter().any(|p| p.naam == n && used.contains(&p.handle))))
@@ -3399,7 +3069,6 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         .collect();
     let existing = lees(&doc, &ctx);
     let mut msgs = Vec::new();
-    // Design is new work (N) whatever STATUS= says; existing objects go to B.
     let mut opt_n = opt.clone();
     opt_n.nlcs.status = nlcs::Status::N;
     let ctx_n = Ctx::new(&opt_n)?;
@@ -3420,14 +3089,11 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             k += 1;
         }
         net.naam = name;
-        // The design levels the data give are kept, as the existing ones
-        // are: only pipes without levels are computed.
         for &i in &given {
             net.leidingen[i].bestaand = true;
         }
         let mut warnings = ground.recalculate(&mut net, opt.step.max(0.5))?;
         sources.append(&mut ground.used);
-        // Pipes without a BOB get one by the design rules.
         warnings.extend(net.bereken()?);
         for &i in &given {
             net.leidingen[i].bestaand = false;
@@ -3439,14 +3105,11 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         msgs.push(format!("{} ({}{}): {}{}", g.net.naam, s.label(), state, summary(&g.net), if warnings.is_empty() { String::new() } else { t!(" — let op: {}", " — note: {}", warnings.join("; ")) }));
         prepared.push((g, puts, pipes));
     }
-    // Validate every system before placing the first. A conflict in the
-    // second network must leave the GWSW drawing as it was.
     let originals = original_layers(&doc, used.into_iter().chain(old_labels))?;
     let mut handles_all = Vec::new();
     for (g, puts, pipes) in &prepared {
         let mut plan = Uit::default();
         draw_plan(&ctx_n, &g.net, g, opt.point_labels, &mut plan)?;
-        // Each manhole and pipe stays the object it was.
         plan.mark(|tag| {
             let who = match tag {
                 Tag::Put(i) => puts.get(i),
@@ -3479,7 +3142,6 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
 mod tests {
     use super::*;
 
-    /// A straight run along x with manholes every `step` m, ground `g(x)`.
     fn run(n: usize, step: f64, dn: f64, mat: Materiaal, g: impl Fn(f64) -> f64) -> Net {
         let putten: Vec<Put> = (0..n).map(|i| Put::new(format!("P{}", 101 + i), [i as f64 * step, 0.0], Stelsel::Dwa, standaard_put(dn))).collect();
         let leidingen = (1..n).map(|i| Leiding::new(i - 1, i, dn, mat, Stelsel::Dwa)).collect();
@@ -3603,14 +3265,12 @@ mod tests {
     fn flat_ground_gives_minimum_cover_and_slope() {
         let mut net = run(4, 50.0, 250.0, Materiaal::Pvc, |_| 0.0);
         assert!(net.bereken().unwrap().is_empty());
-        // PVC 250 SN8: wall 7.3, inner 235.4 mm; 0.80 m cover to the outside top.
         let first = -0.8 - (0.2354 + 0.0073);
         assert!((net.leidingen[0].bob_van - first).abs() < 1e-9, "{}", net.leidingen[0].bob_van);
         for i in 0..3 {
             assert!((net.verhang(i) - 1.0 / 250.0).abs() < 1e-12);
             assert!((net.leidingen[i].bob_van - (first - 0.2 * i as f64)).abs() < 1e-9);
         }
-        // The cover is 0.80 at the start and grows downstream.
         let c = net.dekking(0);
         assert!((c[0].1 - 0.8).abs() < 1e-9 && c.last().unwrap().1 > 0.99);
         assert_eq!(net.bob_laagst(3), Some(net.leidingen[2].bob_naar));
@@ -3618,7 +3278,6 @@ mod tests {
 
     #[test]
     fn the_pipe_follows_ground_that_falls_faster_than_the_minimum_slope() {
-        // Ground falls 1:50; the pipe keeps the minimum cover.
         let mut net = run(3, 40.0, 315.0, Materiaal::Pvc, |x| 2.0 - x / 50.0);
         net.bereken().unwrap();
         assert!((net.verhang(0) - 0.02).abs() < 1e-9 && (net.verhang(1) - 0.02).abs() < 1e-9);
@@ -3627,7 +3286,6 @@ mod tests {
                 assert!((c - 0.8).abs() < 1e-6, "{c}");
             }
         }
-        // A bump in the middle of a pipe lowers its start.
         let mut net = run(2, 40.0, 315.0, Materiaal::Pvc, |x| if (x - 20.0).abs() < 1.0 { -1.0 } else { 0.0 });
         net.bereken().unwrap();
         let min = net.dekking(0).iter().map(|c| c.1).fold(f64::MAX, f64::min);
@@ -3642,16 +3300,13 @@ mod tests {
         net.leidingen[1].verhang_min = min_verhang(400.0);
         net.bereken().unwrap();
         let drop = (Materiaal::Pvc.binnen(400.0) - Materiaal::Pvc.binnen(250.0)) / 1000.0;
-        // The cover rule asks the larger pipe to start lower still.
         let by_cover = -0.8 - (Materiaal::Pvc.binnen(400.0) + Materiaal::Pvc.wand(400.0)) / 1000.0;
         let expect = (net.leidingen[0].bob_naar - drop).min(by_cover);
         assert!((net.leidingen[1].bob_van - expect).abs() < 1e-9);
-        // BOB= at the start, deeper than needed: kept, no warning.
         let mut net = run(2, 50.0, 250.0, Materiaal::Pvc, |_| 0.0);
         net.putten[0].bob_vast = Some(-1.5);
         assert!(net.bereken().unwrap().is_empty());
         assert_eq!(net.leidingen[0].bob_van, -1.5);
-        // Too shallow: kept, with a warning about the cover.
         net.putten[0].bob_vast = Some(-0.5);
         let w = net.bereken().unwrap();
         assert_eq!(w.len(), 1, "{w:?}");
@@ -3660,7 +3315,6 @@ mod tests {
 
     #[test]
     fn a_branch_joins_and_an_existing_pipe_stays() {
-        // P1 → P2 → P3 existing; a new branch P4 → P2.
         let mut net = run(3, 50.0, 315.0, Materiaal::Pvc, |_| 0.0);
         for l in &mut net.leidingen {
             l.bestaand = true;
@@ -3675,17 +3329,13 @@ mod tests {
         let w = net.bereken().unwrap();
         assert_eq!(net.volgorde().unwrap(), vec![2]);
         assert_eq!((net.leidingen[0].bob_van, net.leidingen[1].bob_naar), (-1.2, -1.4));
-        // −1.0427 − 60/250 = −1.2827: above the outgoing −1.30, no warning.
         assert!(w.is_empty(), "{w:?}");
-        // A deep branch arrives below the existing pipe: a warning.
         net.leidingen[2].dekking_min = 1.2;
         let w = net.bereken().unwrap();
         assert_eq!(w.len(), 1, "{w:?}");
-        // The longest path comes from the 60 m branch; from P101 it runs over the existing pipes.
         assert_eq!(net.pad(None, None).unwrap(), vec![2, 1]);
         assert_eq!(net.pad(Some(0), None).unwrap(), vec![0, 1]);
         assert!(net.pad(Some(2), Some(0)).is_err());
-        // Upstream lengths: the outlet pipe drains everything.
         let up = net.bovenstrooms();
         assert!((up[1] - (50.0 + 50.0 + 60.0)).abs() < 1e-9);
     }
@@ -3699,12 +3349,10 @@ mod tests {
 
     #[test]
     fn prandtl_colebrook_full_pipe() {
-        // D 300 mm, 1:250, k 1 mm: v = -2 log(k/3.71D + 2.51ν/(D√(2gDI)))·√(2gDI) ≈ 0.925 m/s.
         let v = snelheid_vol(0.3, 0.004, 0.001);
         assert!((v - 0.9247).abs() < 0.001, "{v}");
         let q = capaciteit_vol(0.3, 0.004, 0.001);
         assert!((q - v * std::f64::consts::PI * 0.09 / 4.0).abs() < 1e-12);
-        // Smoother and steeper pipes carry more.
         assert!(snelheid_vol(0.3, 0.004, 0.0004) > v && snelheid_vol(0.3, 0.008, 0.001) > v);
         assert_eq!(snelheid_vol(0.3, 0.0, 0.001), 0.0);
     }

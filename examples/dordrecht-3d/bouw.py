@@ -1,20 +1,3 @@
-"""Build the Dordrecht example: plan (BGT, cadastre, KLIC on NLCS layers)
-and 3D model (BGT in 3D, 3D BAG, KLIC in 3D, BRO CPTs and boreholes, a
-street design with axis, profiles and corridor) in one drawing. Saves it as
-DWG, exports it as IFC 4.3 and captures the plan and 3D views.
-
-    python examples/dordrecht-3d/bouw.py --klic <Levering_21O072584_1.zip> [--config <map>] [--ocs <OpenCADStudio>]
-    python examples/dordrecht-3d/bouw.py --beelden [--backend vulkan]      # only the views of the saved drawing
-
-The drawing is saved and exported before the views are captured: a large
-3D model can bring the GPU renderer down while capturing, and the model
-must not be lost with it.
-
-It starts its own Open CAD Studio window (--new-instance, REST API on
---port), so other windows stay untouched. The Open Infra plugins come from
-<config>/OpenCADStudio/plugins (scripts/install.sh). Needs the internet:
-PDOK, 3D BAG, BRO and AHN.
-"""
 import argparse
 import json
 import os
@@ -29,14 +12,11 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 NAME = "dordrecht-3d"
 SITE = "GIS_SITE RD 104980 425430 700 560 Dordrecht binnenstad"
-# The street of the design: the NWB road section between these points (RD).
 STREET = ((104909, 425541), (105110, 425705))
-# The detail view: around the Grote Kerk (RD).
 KERK = (104780.0, 425240.0, 105000.0, 425420.0)
 
 
 class Session:
-    """My own Open CAD Studio window, driven over REST."""
 
     def __init__(self, a, dwg):
         self.port = a.port
@@ -47,7 +27,6 @@ class Session:
 
         self.mcp = mcp
         self.ocs = mcp.OCS
-        # A large drawing: let the plugin read it whole (IFC export).
         env = dict(os.environ, OCS_V4_SNAPSHOT_SEGMENT_SIZE="268435456")
         args = [a.ocs, "--new-instance", str(dwg), "--http", str(a.port)] + (["--backend", a.backend] if a.backend else [])
         self.proc = subprocess.Popen(args, env=env, stdout=open(HERE / "ocs.log", "w"), stderr=subprocess.STDOUT)
@@ -60,7 +39,6 @@ class Session:
                 pass
         else:
             raise SystemExit("Open CAD Studio start niet (zie ocs.log)")
-        # Startup questions (file association, donation) block commands.
         for _ in range(3):
             self.ocs.request("cancel", {"document_id": self.ocs.document_id()})
 
@@ -110,7 +88,6 @@ class Session:
         print(f"{dwg.name}: {dwg.stat().st_size / 1e6:.1f} MB", flush=True)
 
     def street(self):
-        """The handle of the NWB road section of the design."""
         d = self.ocs.document_id()
         found = self.ocs.request("query", {"document_id": d, "layer": "GIS-WEGVAKKEN", "detail": "full", "limit": 5000}).get("entities")
         if found is None:
@@ -128,16 +105,13 @@ class Session:
 
 def build(s, klic, dwg):
     s.run(SITE)
-    # Plan: base data on NLCS layers.
     s.run("GIS_Q_BGT")
     s.run("GIS_Q_BRK")
     s.run(f'GIS_KLIC_IMPORT "{klic}"')
-    # 3D model.
     s.run("CIV_BGT3D PANDEN=nee")
     s.run("CIV_BAG3D RAMEN=nee")
     s.run(f'CIV_KLIC3D "{klic}" VERGROOT=2')
     s.run("CIV_CPT3D MAX=40")
-    # Street design: axis on an NWB road section, terrain, profiles, corridor.
     s.run("GIS_Q_NWB")
     street = s.street()
     s.run("CIV_TIN BRON=AHN AFSTAND=5")
@@ -153,7 +127,6 @@ def build(s, klic, dwg):
     data = s.run(f'CIV_IFC BESTAND="{ifc}"').get("data", {})
     data["bestand"] = ifc.name
     (HERE / "ifc-rapport.json").write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    # The IFC in the repository: zipped (ifcZIP), a fifth of the size.
     import zipfile
 
     with zipfile.ZipFile(HERE / (NAME + ".ifczip"), "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -161,7 +134,6 @@ def build(s, klic, dwg):
 
 
 def crop(path):
-    """Cut the viewport's toolbar (top) and command line (bottom) off."""
     try:
         from PIL import Image
     except ImportError:
@@ -172,9 +144,6 @@ def crop(path):
 
 
 def views(s):
-    """The plan from above, the 3D model, and beneath a see-through ground:
-    without screen furniture and cursor, and without the TIN, which is a
-    work surface for the design."""
     s.host("CLEANSCREEN")
     s.host("UCSICON OFF")
     s.host("-LAYER F B-XX-OG-TRIANGULATIE-G")

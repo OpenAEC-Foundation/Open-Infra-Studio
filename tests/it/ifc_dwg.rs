@@ -1,13 +1,3 @@
-//! IFC 4.3 export of a real drawing, read straight from the DWG (no Open
-//! CAD Studio needed): the project location from the drawing's OPENINFRA
-//! dictionary, the units from its header.
-//!
-//!     cargo test --test it -- --ignored --nocapture ifc_dwg::
-//!     OI_IFC_DWG=docs/video/bron/data/dordrecht-showcase.dwg cargo test --test it -- --ignored --nocapture ifc_dwg::
-//!
-//! `export_a_real_drawing` writes target/ifc-test/<drawing>.ifc; check it with
-//! `python tests/ifc_validate.py target/ifc-test/<drawing>.ifc`.
-
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -31,8 +21,6 @@ fn export_a_real_drawing() {
     assert!(r.objects() > 0);
 }
 
-/// Two unrelated drawings from before drawings had an identity, exported
-/// straight from their files: two projects, not one.
 #[test]
 fn unrelated_drawings_are_other_projects() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -49,7 +37,6 @@ fn unrelated_drawings_are_other_projects() {
     assert!(a.iter().all(|g| !b.contains(g)), "{a:?} {b:?}");
 }
 
-/// Export `dwg` as GIS_IFC would, read straight from the file, with `write`.
 fn export<R>(dwg: &Path, write: impl FnOnce(&ifc::Source) -> R) -> R {
     let t = Instant::now();
     let doc = DwgReader::from_file(dwg).expect("open").read().expect("read");

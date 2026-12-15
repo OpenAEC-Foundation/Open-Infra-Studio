@@ -1,4 +1,3 @@
-//! Command-line and interactive entry points for the infrastructure library.
 use super::{host, Link, Placement};
 use crate::{
     bridge,
@@ -166,7 +165,6 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
         _ => match parse(text) {
             Ok(p) => {
                 let item = super::find(&p.item).expect("validated item");
-                // Conflicts must be acknowledged through an explicit command argument.
                 if !item.conflicts.is_empty() && !a.str("CONFIRM").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "ja" | "yes" | "1")) {
                     let e=format!("{}: bronconflict; controleer catalogus en geef CONFIRM=true met expliciete parameters",item.name());
                     host_api.push_error(&e);

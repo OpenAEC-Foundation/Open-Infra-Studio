@@ -1,8 +1,3 @@
-//! Workbench window, laid out like the dialogs of the FreeCAD GIS(2BIM)
-//! workbench: a map with the location and bounding box on top, then
-//! "Locatie / Begrenzing", "Webserver / Verzoek" and "Import-instellingen"
-//! groups, and OK / Test / Annuleren at the bottom.
-
 use std::sync::Arc;
 
 #[path = "services.rs"]
@@ -53,8 +48,6 @@ pub(super) const ACCENT: Color32 = Color32::from_rgb(33, 150, 220);
 pub(super) const OK_GREEN: Color32 = Color32::from_rgb(152, 195, 121);
 pub(super) const ERR_RED: Color32 = Color32::from_rgb(224, 108, 117);
 pub(super) const WARN: Color32 = Color32::from_rgb(229, 192, 123);
-/// Map height on the import pages; the location page gets most of the window,
-/// like the map pane of FreeCAD's "Set Geographic Location" dialog.
 const MAP_H: f32 = 360.0;
 
 fn aci_color(aci: i16) -> Color32 {
@@ -71,7 +64,6 @@ fn aci_color(aci: i16) -> Color32 {
     }
 }
 
-/// Toolbar-style icons from the plugin's SVGs, recoloured for the dark theme.
 fn icon(name: &str) -> egui::Image<'static> {
     let svg: &str = match name {
         "location" => include_str!("../../assets/location.svg"),
@@ -97,8 +89,6 @@ fn icon(name: &str) -> egui::Image<'static> {
     egui::Image::from_bytes(format!("bytes://open-infra/{name}.svg"), bytes).fit_to_exact_size(Vec2::splat(18.0))
 }
 
-/// The import area as a lon/lat ring (edges sampled, so it follows the
-/// projection's curvature on the web map).
 fn site_ring(site: &Site) -> Option<Vec<LonLat>> {
     let t = Transformer::new(&site.crs, "EPSG:4326").ok()?;
     let b = site.bbox();
@@ -114,22 +104,16 @@ fn site_ring(site: &Site) -> Option<Vec<LonLat>> {
     Some(ring)
 }
 
-// ── Page states ─────────────────────────────────────────────────────────────
-
 #[derive(Default)]
 struct LocationPage {
     query: String,
-    /// Suggestions (while typing) or full search results, for `hits_for`.
     hits: Vec<Hit>,
     hits_for: String,
-    /// The hits come from the full search (PDOK and OpenStreetMap).
     hits_full: bool,
     search: Option<Job<Vec<Hit>>>,
     suggest: Option<Job<(String, Vec<Hit>)>>,
-    /// When the query last changed: suggestions wait for a pause in typing.
     typed_at: Option<std::time::Instant>,
     popup: bool,
-    /// Highlighted row, moved with the arrow keys.
     highlight: Option<usize>,
     custom_epsg: String,
     crs_job: Option<Job<CrsInfo>>,
@@ -138,8 +122,6 @@ struct LocationPage {
     apply: Option<Job<String>>,
 }
 
-/// The service's list stays intact. A multi-layer preset is an extra choice
-/// on both pages, so it remains available after inspecting a single layer.
 #[derive(Clone)]
 struct WmsMenu {
     caps: WmsCaps,
@@ -189,11 +171,7 @@ struct RasterPage {
     preview: Option<Preview>,
     preview_texture: Option<(TextureHandle, [LonLat; 4])>,
     preview_job: Option<Job<Preview>>,
-    /// The import, started on the click and bound to its drawing
-    /// ([`run_raster`]).
     run: Option<Job<RasterRun>>,
-    /// The import whose very large image waits for the user's answer
-    /// ([`limit_popup`]), with its sizes.
     question: Option<(RasterImport, RasterLimit)>,
 }
 
@@ -205,9 +183,6 @@ impl RasterPage {
     }
 }
 
-/// Everything that decides which image an import fetches: the whole project
-/// location (CRS, origin, size), resolution, format, server and layer. A
-/// confirmation for a very large image holds for exactly one of these.
 #[derive(Clone, Debug, PartialEq)]
 struct RasterRequest {
     site: Site,
@@ -227,17 +202,10 @@ fn raster_request(page: &RasterPage, site: &Site) -> RasterRequest {
     }
 }
 
-/// A question over a soft limit (a very large raster, a point cloud over
-/// its point limit) holds for exactly the request it asks about: it lapses
-/// as soon as the request differs in anything, and a return to the old
-/// values does not bring it back. Checked every frame.
 fn keep_confirmed<T: PartialEq>(confirmed: Option<T>, now: Option<&T>) -> Option<T> {
     confirmed.filter(|ok| Some(ok) == now)
 }
 
-/// A WMS import over the soft limit, sized as the importer sizes it
-/// ([`raster::wms_size`]): the grids at the chosen resolution, and the
-/// coarser choice with its grids.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RasterLimit {
     size: raster::WmsSize,
@@ -245,10 +213,6 @@ struct RasterLimit {
     fit_size: raster::WmsSize,
 }
 
-/// Whether a WMS import first asks, and what: `None` within the soft limit,
-/// for a tile server (capped at 4096 px), without a layer, or while the
-/// layer's CRS is not loaded. Offline, for the page's warning; the import
-/// sizes with [`raster_sizing`] in its worker ([`run_raster`]).
 fn raster_limit(r: &RasterRequest) -> Option<RasterLimit> {
     if !r.server.as_ref().is_some_and(|s| s.kind != ServerKind::Xyz) {
         return None;
@@ -263,10 +227,6 @@ fn raster_limit(r: &RasterRequest) -> Option<RasterLimit> {
     Some(RasterLimit { size, fit, fit_size })
 }
 
-/// Whether a WMS import first asks, as [`raster_limit`], after loading the
-/// CRS the import requests from the layer (`ensure`, online for an EPSG
-/// code not built in). An Err only when that CRS cannot be loaded, so a
-/// request with an unloaded CRS is never taken for one that fits.
 fn raster_sizing(r: &RasterRequest, ensure: impl Fn(&str) -> Result<(), String>) -> Result<Option<RasterLimit>, String> {
     if let (Some(server), Some(layer)) = (&r.server, &r.layer) {
         if server.kind != ServerKind::Xyz {
@@ -276,9 +236,6 @@ fn raster_sizing(r: &RasterRequest, ensure: impl Fn(&str) -> Result<(), String>)
     Ok(raster_limit(r))
 }
 
-/// A raster import as captured on the click: what it fetches, the
-/// layer's capabilities and the fade. A question over the soft limit keeps
-/// it, so the answer starts exactly this import.
 #[derive(Clone, Debug)]
 struct RasterImport {
     request: RasterRequest,
@@ -287,7 +244,6 @@ struct RasterImport {
 }
 
 impl RasterImport {
-    /// Import into the drawing the worker is bound to, at `resolution`.
     fn import(&self, resolution: f64, confirmed_large: bool, p: &dyn Fn(String)) -> Result<String, String> {
         let r = &self.request;
         let server = r.server.as_ref().ok_or(tr("geen server", "no server"))?;
@@ -299,19 +255,12 @@ impl RasterImport {
     }
 }
 
-/// How a raster import's worker ends: imported, or handed back to the
-/// workbench because the WMS image is over the soft limit.
 #[derive(Debug)]
 enum RasterRun {
     Done(String),
     Ask(RasterImport, RasterLimit),
 }
 
-/// The worker of a raster import, started on the click and bound to the
-/// drawing it was clicked in, so it never waits for the workbench: a tile
-/// server imports at once; a WMS import is sized first (loading the layer's
-/// CRS with `ensure`) and goes on into `import` when it fits. Only a WMS
-/// image over the soft limit is handed back, for the popup.
 fn run_raster(job: RasterImport, ensure: impl Fn(&str) -> Result<(), String>, import: impl FnOnce(&RasterImport) -> Result<String, String>) -> Result<RasterRun, String> {
     match raster_sizing(&job.request, ensure) {
         Err(e) => Err(tr_format!("Coördinatenstelsel van de laag laden mislukt: {e}", "Loading the layer's coordinate system failed: {e}")),
@@ -320,18 +269,13 @@ fn run_raster(job: RasterImport, ensure: impl Fn(&str) -> Result<(), String>, im
     }
 }
 
-/// The answer to an import over its soft limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LimitAnswer {
-    /// The whole area, coarser so it fits (the default).
     Coarser,
-    /// Everything at the chosen value, over the limit.
     All,
     Cancel,
 }
 
-/// What the popup over a soft limit says: the question, and for each way
-/// on a button with a line about what it brings.
 struct LimitPopup {
     title: &'static str,
     text: String,
@@ -340,10 +284,6 @@ struct LimitPopup {
     all: String,
 }
 
-/// The modal question before an import over its soft limit, shared by the
-/// point cloud and the WMS image. Enter takes the default (coarser) from
-/// the popup's second frame on, so the Enter that pressed the import button
-/// does not answer it too; Escape or a click beside it cancels.
 fn limit_popup(ctx: &egui::Context, id: &str, p: &LimitPopup) -> Option<LimitAnswer> {
     let id = egui::Id::new(("open-infra-limit", id));
     let (shown_at, pass) = (id.with("shown"), ctx.cumulative_pass_nr());
@@ -381,7 +321,6 @@ fn limit_popup(ctx: &egui::Context, id: &str, p: &LimitPopup) -> Option<LimitAns
     shown.inner.or(shown.should_close().then_some(LimitAnswer::Cancel))
 }
 
-/// The popup for a very large WMS image.
 fn raster_popup(r: &RasterRequest, l: &RasterLimit) -> LimitPopup {
     let [w, h] = l.size.image;
     let [fw, fh] = l.fit_size.image;
@@ -408,10 +347,6 @@ fn raster_popup(r: &RasterRequest, l: &RasterLimit) -> LimitPopup {
     }
 }
 
-/// The image size the import makes. A tile server is capped at 4096 px on
-/// the long side, so it never needs a confirmation, and at the zoom level the
-/// import will fetch (an ArcGIS tile cache: the cap, its levels are unknown
-/// before the import).
 fn raster_page_px(site: &Site, resolution: f64, server: Option<&MapServer>) -> [f64; 2] {
     match server.filter(|s| s.kind == ServerKind::Xyz) {
         Some(s) if !crate::gis::arcgis::is_tile_cache(&s.url) => {
@@ -440,8 +375,6 @@ struct WfsPage {
 }
 
 impl WfsPage {
-    // Import reuses the result shown on the map. A response to an earlier
-    // choice must never become the geometry for a newly selected type.
     fn clear_features(&mut self) {
         self.fetch = None;
         self.result = None;
@@ -450,11 +383,8 @@ impl WfsPage {
     }
 }
 
-/// The themes, site and clip choice a test fetched for.
 type OsmKey = (Vec<&'static str>, Site, bool);
 
-/// What a test fetched: for which [`OsmKey`] (the map shows it and an import
-/// reuses it only for the same one), the features and their preview.
 type OsmFetched = (OsmKey, crate::gis::osm::Fetched, Vec<(Vec<LonLat>, Color32)>);
 
 struct OsmPage {
@@ -483,10 +413,8 @@ struct PdokPage {
 }
 
 type Preview2 = Vec<(Vec<LonLat>, Color32)>;
-/// Fetched BGT/BRK for the chosen groups, with its map preview.
 type NlcsFetched = (Vec<&'static str>, bool, Arc<Vec<(String, Vec<Feature>)>>, Option<Arc<Cadastre>>, Preview2);
 
-/// Contours for the map preview, with the height range.
 type AhnPreview = (Preview2, (f64, f64), f64);
 
 struct AhnPage {
@@ -496,12 +424,8 @@ struct AhnPage {
     preview: Option<AhnPreview>,
     test: Option<Job<AhnPreview>>,
     run: Option<Job<AhnOutcome>>,
-    /// The AHN octree index being read, and the last one read, for the
-    /// point count before an import.
     index: Option<(CloudArea, Job<pointcloud::AhnIndex>)>,
     counted: Option<CloudCount>,
-    /// The point cloud import over the limit that waits for the user's
-    /// answer ([`limit_popup`]).
     question: Option<CloudQuestion>,
 }
 
@@ -511,7 +435,6 @@ impl Default for AhnPage {
     }
 }
 
-/// One part of the combined AHN import, in the order the import places them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AhnPart {
     Contours,
@@ -528,7 +451,6 @@ impl AhnPart {
         }
     }
 
-    /// As the object of "importeren".
     fn object(self) -> &'static str {
         match self {
             AhnPart::Contours => tr("de hoogtelijnen", "the contours"),
@@ -538,25 +460,16 @@ impl AhnPart {
     }
 }
 
-/// What each part of one AHN import did.
 type AhnOutcome = Vec<(AhnPart, Result<String, ImportError>)>;
 
-/// The ticked parts of the AHN page.
 fn ahn_parts(page: &AhnPage) -> Vec<AhnPart> {
     [(page.contours, AhnPart::Contours), (page.spots, AhnPart::Spots), (page.cloud, AhnPart::Cloud)].into_iter().filter(|(on, _)| *on).map(|(_, p)| p).collect()
 }
 
-/// Run every part on its own: one failing does not keep the others back.
 fn run_ahn_parts(parts: &[AhnPart], run: &mut dyn FnMut(AhnPart) -> Result<String, ImportError>) -> AhnOutcome {
     parts.iter().map(|&p| (p, run(p))).collect()
 }
 
-/// The message for an AHN import, and whether all of it was placed. When
-/// something failed, every part that put anything in the drawing is
-/// unticked (placed, or failed but left part of itself behind), so that
-/// clicking again never places a part twice. Only failed parts that left
-/// nothing are offered for clicking again; for the others the message
-/// asks to clean up first.
 fn settle_ahn(page: &mut AhnPage, outcome: &AhnOutcome) -> (bool, String) {
     if outcome.iter().all(|o| o.1.is_ok()) {
         return (true, outcome.iter().filter_map(|o| o.1.as_ref().ok().cloned()).collect::<Vec<_>>().join(" "));
@@ -595,8 +508,6 @@ fn settle_ahn(page: &mut AhnPage, outcome: &AhnOutcome) -> (bool, String) {
             }
         }
     }
-    // With nothing in the drawing, the selection stays and the user simply
-    // tries again; otherwise name what clicking again will import.
     if in_drawing && !again.is_empty() {
         let what = again.iter().map(|p| p.object()).collect::<Vec<_>>().join(tr(" en ", " and "));
         lines.push(tr_format!("Klik opnieuw op OK en importeren om alleen {} te importeren.", "Click OK and import again to import only {}.", what));
@@ -604,9 +515,6 @@ fn settle_ahn(page: &mut AhnPage, outcome: &AhnOutcome) -> (bool, String) {
     (false, lines.join(" "))
 }
 
-/// Everything that decides an AHN point cloud import: the whole project
-/// location (CRS, origin, size) and the point cloud options. A confirmation
-/// of all points holds for exactly one of these.
 #[derive(Clone, Debug, PartialEq)]
 struct CloudRequest {
     site: Site,
@@ -614,37 +522,26 @@ struct CloudRequest {
 }
 
 fn cloud_request(site: &Site, opt: &pointcloud::Options) -> CloudRequest {
-    // The confirmation is the answer, not part of the question.
     CloudRequest { site: site.clone(), cloud: pointcloud::Options { all_points: false, ..opt.clone() } }
 }
 
-/// Who waits for the answer about a point cloud over the limit: the page's
-/// import, with the parts it runs, or the ribbon command GIS_POINT_CLOUD.
 #[derive(Clone, Debug, PartialEq)]
 enum CloudFrom {
     Page(Vec<AhnPart>),
     Ribbon,
 }
 
-/// An import whose point cloud is over the limit at the chosen spacing,
-/// waiting for the user's answer.
 #[derive(Clone, Debug, PartialEq)]
 struct CloudQuestion {
     request: CloudRequest,
-    /// The count at the chosen spacing, and the coarser spacing that fits.
     plan: pointcloud::Plan,
     from: CloudFrom,
 }
 
-/// The question holds for exactly the request it asks about, as
-/// [`keep_confirmed`].
 fn keep_question(question: Option<CloudQuestion>, now: Option<&CloudRequest>) -> Option<CloudQuestion> {
     question.filter(|q| Some(&q.request) == now)
 }
 
-/// Whether the page's import first asks about the point cloud: with the
-/// cloud ticked and its count read and over the limit. A failed count is
-/// the cloud's own outcome ([`cloud_part`]), not a question.
 fn page_cloud_question(parts: &[AhnPart], count: Option<&Result<pointcloud::AhnIndex, String>>, spacing: f64) -> Option<pointcloud::Plan> {
     match count {
         Some(Ok(index)) if parts.contains(&AhnPart::Cloud) => pointcloud::ask_first(true, spacing, || Ok(index.clone())),
@@ -652,7 +549,6 @@ fn page_cloud_question(parts: &[AhnPart], count: Option<&Result<pointcloud::AhnI
     }
 }
 
-/// The cloud's `all_points` for an answer; `None` when the import stops.
 fn answer_all_points(answer: LimitAnswer) -> Option<bool> {
     match answer {
         LimitAnswer::Coarser => Some(false),
@@ -661,7 +557,6 @@ fn answer_all_points(answer: LimitAnswer) -> Option<bool> {
     }
 }
 
-/// The popup for a point cloud over the limit.
 fn cloud_popup(q: &CloudQuestion) -> LimitPopup {
     let (site, p) = (&q.request.site, &q.plan);
     let limit = pointcloud::POINT_LIMIT / 1_000_000;
@@ -692,24 +587,17 @@ fn cloud_popup(q: &CloudQuestion) -> LimitPopup {
     }
 }
 
-/// What an AHN index count depends on: the location and the edition.
 type CloudArea = (Site, Edition);
-/// An index count, or why it failed, for one area.
 type CloudCount = (CloudArea, Result<pointcloud::AhnIndex, String>);
 
 fn cloud_area(r: &CloudRequest) -> CloudArea {
     (r.site.clone(), r.cloud.edition)
 }
 
-/// The count read for this area; `None` while it is not (yet) read.
 fn cloud_count<'a>(counted: Option<&'a CloudCount>, now: &CloudArea) -> Option<&'a Result<pointcloud::AhnIndex, String>> {
     counted.filter(|c| &c.0 == now).map(|c| &c.1)
 }
 
-/// Why a point cloud import cannot start yet: the user first sees the count
-/// and, above the limit, the choice. `None` when it can.
-/// A failed count holds back only the point cloud: other parts still run,
-/// and the cloud reports the count error as its outcome ([`cloud_part`]).
 fn ahn_import_wait(parts: &[AhnPart], count: Option<&Result<pointcloud::AhnIndex, String>>) -> Option<&'static str> {
     if !parts.contains(&AhnPart::Cloud) {
         return None;
@@ -721,8 +609,6 @@ fn ahn_import_wait(parts: &[AhnPart], count: Option<&Result<pointcloud::AhnIndex
     }
 }
 
-/// The point cloud part of an import: after a failed count, that error and
-/// nothing placed; else `run`.
 fn cloud_part(count: Option<&Result<pointcloud::AhnIndex, String>>, run: impl FnOnce() -> Result<String, ImportError>) -> Result<String, ImportError> {
     match count {
         Some(Err(e)) => Err(tr_format!("de AHN-index kon niet worden gelezen: {}", "the AHN index could not be read: {}", e).into()),
@@ -749,7 +635,6 @@ mod ahn_parts_tests {
         let (ok, msg) = settle_ahn(&mut page, &first);
         assert!(!ok);
         assert!(msg.contains("Contours klaar") && msg.contains("pad geblokkeerd"), "{msg}");
-        // The placed part is unticked, the failed one stays.
         assert!(!page.contours && page.cloud);
         let second = run_ahn_parts(&ahn_parts(&page), &mut |part| {
             runs.push(part);
@@ -763,18 +648,15 @@ mod ahn_parts_tests {
     #[test]
     fn every_part_runs_on_its_own_and_a_full_success_keeps_the_ticks() {
         let mut page = AhnPage { contours: true, spots: true, cloud: true, ..AhnPage::default() };
-        // The first part failing does not keep the others from running.
         let out = run_ahn_parts(&ahn_parts(&page), &mut |part| if part == AhnPart::Contours { Err(ImportError::from("geen hoogtes".to_string())) } else { Ok("klaar".into()) });
         assert_eq!(out.iter().map(|o| o.0).collect::<Vec<_>>(), [AhnPart::Contours, AhnPart::Spots, AhnPart::Cloud]);
         let (ok, _) = settle_ahn(&mut page, &out);
         assert!(!ok);
         assert!(page.contours && !page.spots && !page.cloud);
-        // All placed: the selection stays as it was.
         let mut page = AhnPage { contours: true, spots: true, cloud: false, ..AhnPage::default() };
         let out = run_ahn_parts(&ahn_parts(&page), &mut |_| Ok("klaar".into()));
         assert!(settle_ahn(&mut page, &out).0);
         assert!(page.contours && page.spots);
-        // All failed: nothing to untick.
         let mut page = AhnPage { contours: true, spots: false, cloud: true, ..AhnPage::default() };
         let out = run_ahn_parts(&ahn_parts(&page), &mut |_| Err(ImportError::from("netwerk".to_string())));
         assert!(!settle_ahn(&mut page, &out).0);
@@ -783,9 +665,6 @@ mod ahn_parts_tests {
 
     #[test]
     fn a_failed_part_that_left_output_is_not_offered_for_a_retry() {
-        // Contours placed; the cloud failed after it was attached (locked,
-        // could not be corrected or removed): clicking again would attach a
-        // second cloud.
         let mut page = AhnPage { contours: true, spots: false, cloud: true, ..AhnPage::default() };
         let out = vec![
             (AhnPart::Contours, Ok("45 hoogtelijnen".to_string())),
@@ -797,7 +676,6 @@ mod ahn_parts_tests {
         assert!(msg.contains("vergrendeld"), "{msg}");
         assert!(!msg.contains(&tr_format!("Klik opnieuw op OK en importeren om alleen {} te importeren.", "Click OK and import again to import only {}.", AhnPart::Cloud.object())), "{msg}");
         assert!(msg.contains(tr("ruim dat eerst op", "clean that up first")), "{msg}");
-        // Next to it, a part that failed without output is still offered.
         let mut page = AhnPage { contours: true, spots: true, cloud: true, ..AhnPage::default() };
         let out = vec![
             (AhnPart::Contours, Ok("45 hoogtelijnen".to_string())),
@@ -812,16 +690,10 @@ mod ahn_parts_tests {
     #[test]
     fn a_failed_cloud_count_does_not_block_the_elevation_parts() {
         let failed: Result<pointcloud::AhnIndex, String> = Err("het gebied raakt 25 AHN-tegels".into());
-        // Contours and cloud: the import runs; the cloud reports the count.
         assert_eq!(ahn_import_wait(&[AhnPart::Contours, AhnPart::Cloud], Some(&failed)), None);
-        // The cloud alone has nothing to run.
         assert!(ahn_import_wait(&[AhnPart::Cloud], Some(&failed)).is_some());
-        // While counting, the import waits (the warning is not known yet).
         assert!(ahn_import_wait(&[AhnPart::Contours, AhnPart::Cloud], None).is_some());
-        // Without the cloud the count does not matter.
         assert_eq!(ahn_import_wait(&[AhnPart::Contours], None), None);
-        // The cloud part reports the count error as its own outcome and
-        // does not start the import.
         let mut started = false;
         let r = cloud_part(Some(&failed), || {
             started = true;
@@ -850,7 +722,6 @@ mod cloud_choice_tests {
     }
 
     fn index(tiles: usize) -> pointcloud::AhnIndex {
-        // 1.37 million points per tile at 0.25 m: six tiles are over the limit.
         let tile = pointcloud::TileLevels { copc_spacing: 8.0, per_level: vec![1_000, 4_000, 16_000, 64_000, 256_000, 1_024_000] };
         pointcloud::AhnIndex { tiles: vec![tile; tiles], missing: 0 }
     }
@@ -864,18 +735,12 @@ mod cloud_choice_tests {
     fn the_page_asks_only_for_a_counted_cloud_over_the_limit() {
         let cloud = [AhnPart::Contours, AhnPart::Cloud];
         let over = Ok(index(6));
-        // Within the limit: import at once.
         assert_eq!(page_cloud_question(&cloud, Some(&Ok(index(5))), 0.25), None);
-        // Over it: ask, naming the coarser spacing that fits.
         let p = page_cloud_question(&cloud, Some(&over), 0.25).unwrap();
         assert_eq!((p.requested_points, p.spacing), (6 * 1_365_000, 0.5));
         assert!(p.points <= pointcloud::POINT_LIMIT);
-        // A coarser choice on the page fits: nothing to ask.
         assert_eq!(page_cloud_question(&cloud, Some(&over), 0.5), None);
-        // Without the cloud ticked the count does not matter.
         assert_eq!(page_cloud_question(&[AhnPart::Contours], Some(&over), 0.25), None);
-        // A failed count is the cloud's own outcome, not a question; no
-        // count yet keeps the button disabled ([`ahn_import_wait`]).
         assert_eq!(page_cloud_question(&cloud, Some(&Err("netwerk".into())), 0.25), None);
         assert_eq!(page_cloud_question(&cloud, None, 0.25), None);
     }
@@ -905,9 +770,7 @@ mod cloud_choice_tests {
     fn a_cloud_question_lapses_and_does_not_come_back() {
         let s = site();
         let key = request(&s, |_| {});
-        // The answer is not part of the request.
         assert_eq!(request(&s, |o| o.all_points = true), key);
-        // The ribbon's question is the same question.
         let ribbon = CloudQuestion { from: CloudFrom::Ribbon, ..question(&key) };
         let others = [
             request(&s, |o| o.spacing = 0.5),
@@ -915,7 +778,6 @@ mod cloud_choice_tests {
             request(&s, |o| o.classes = Some(vec![2])),
             request(&Site { width: 640.0, ..s.clone() }, |_| {}),
             request(&Site { origin_e: s.origin_e + 700.0, ..s.clone() }, |_| {}),
-            // Same numbers in another CRS: another place.
             request(&Site { crs: "EPSG:25831".into(), ..s.clone() }, |_| {}),
         ];
         for other in others {
@@ -925,11 +787,9 @@ mod cloud_choice_tests {
                 assert_eq!(q.as_ref(), Some(&asked));
                 q = keep_question(q, Some(&other));
                 assert_eq!(q, None, "{other:?}");
-                // Going back does not bring it back.
                 assert_eq!(keep_question(q, Some(&key)), None, "{other:?}");
             }
         }
-        // Without a project location there is nothing to import.
         assert_eq!(keep_question(Some(question(&key)), None), None);
     }
 
@@ -937,26 +797,20 @@ mod cloud_choice_tests {
     fn point_cloud_import_waits_for_the_count_of_this_selection() {
         let s = site();
         let area = cloud_area(&request(&s, |_| {}));
-        // Spacing and classes do not change the count, edition and place do.
         assert_eq!(cloud_area(&request(&s, |o| o.spacing = 0.5)), area);
         assert_ne!(cloud_area(&request(&s, |o| o.edition = Edition::Ahn4)), area);
         let tiles = pointcloud::AhnIndex { tiles: vec![pointcloud::TileLevels { copc_spacing: 8.0, per_level: vec![10] }], missing: 0 };
         let cloud = [AhnPart::Cloud];
-        // Still counting: wait.
         assert!(ahn_import_wait(&cloud, cloud_count(None, &area)).is_some());
-        // A count of another place: wait for this one.
         let elsewhere = (cloud_area(&request(&Site { width: 640.0, ..s.clone() }, |_| {})), Ok(tiles.clone()));
         assert!(ahn_import_wait(&cloud, cloud_count(Some(&elsewhere), &area)).is_some());
-        // A failed count holds a cloud-only import until it is read again.
         let failed = (area.clone(), Err("netwerk".to_string()));
         assert!(ahn_import_wait(&cloud, cloud_count(Some(&failed), &area)).is_some());
-        // The count of this selection: go.
         let read = (area.clone(), Ok(tiles));
         assert_eq!(ahn_import_wait(&cloud, cloud_count(Some(&read), &area)), None);
     }
 }
 
-/// Blue (low) to red (high).
 fn height_colour(t: f64) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let (r, g, b) = if t < 0.5 { (40.0 + 60.0 * t * 2.0, 120.0 + 100.0 * t * 2.0, 220.0 - 140.0 * t * 2.0) } else { (100.0 + 130.0 * (t - 0.5) * 2.0, 220.0 - 160.0 * (t - 0.5) * 2.0, 80.0 - 40.0 * (t - 0.5) * 2.0) };
@@ -971,7 +825,6 @@ struct ControlePage {
     report: Option<Report>,
     open: Option<Rule>,
     repair: Option<Job<String>>,
-    /// BGT mutation of the design (IMGeo-GML).
     bronhouder: String,
     as_built: bool,
     mutation: Option<Job<String>>,
@@ -1069,7 +922,6 @@ fn severity_colour(s: Severity) -> Color32 {
     }
 }
 
-/// A small coloured label.
 pub(super) fn badge(ui: &mut egui::Ui, text: &str, colour: Color32) {
     let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(10.5), Color32::BLACK);
     let (rect, _) = ui.allocate_exact_size(Vec2::new((galley.size().x + 12.0).max(84.0), 18.0), egui::Sense::hover());
@@ -1079,7 +931,6 @@ pub(super) fn badge(ui: &mut egui::Ui, text: &str, colour: Color32) {
 
 fn nl(v: f64, decimals: usize) -> String {
     let s = format!("{v:.decimals$}");
-    // Thousands with a dot, decimals with a comma.
     let (int, frac) = s.split_once('.').map(|(a, b)| (a.to_string(), Some(b.to_string()))).unwrap_or((s.clone(), None));
     let neg = int.starts_with('-');
     let digits: Vec<char> = int.trim_start_matches('-').chars().collect();
@@ -1162,7 +1013,6 @@ impl NlcsPage {
 }
 
 fn preview_color(rgb: (u8, u8, u8)) -> Color32 {
-    // NLCS colour 7 is white on a dark CAD background: dark on the map.
     if rgb == (255, 255, 255) { Color32::from_gray(40) } else { Color32::from_rgb(rgb.0, rgb.1, rgb.2) }
 }
 
@@ -1210,7 +1060,6 @@ fn klic_preview(site: &Site, lev: &klic::Levering) -> Result<Preview2, String> {
     Ok(out)
 }
 
-/// The RD extent of a delivery.
 fn klic_extent(lev: &klic::Levering) -> Option<[f64; 4]> {
     let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     for f in &lev.features {
@@ -1228,7 +1077,6 @@ struct ServersPage {
     name: String,
     region: String,
     test: Option<Job<String>>,
-    /// QGIS connections export: path and the connections read from it, with their checkbox.
     qgis_path: String,
     qgis_browse: super::browse::Browse,
     qgis: Vec<(crate::gis::qgis::Connection, bool)>,
@@ -1244,7 +1092,6 @@ struct CoordsPage {
 pub struct App {
     pub(super) widget_scope: u64,
     tab: Tab,
-    /// Location page edits a draft; the other pages use the saved site.
     draft: Site,
     saved_draft_base: Option<Site>,
     has_site: bool,
@@ -1424,8 +1271,6 @@ mod raster_size_tests {
 
     #[test]
     fn the_popup_asks_and_recommends_as_the_import_checks() {
-        // 800 × 800 m in Web Mercator from a layer that only offers lon/lat:
-        // at 0.10 m/px the image is 8000 × 8000 px but its source is larger.
         let site = Site { crs: "EPSG:3857".into(), origin_e: 500_000.0, origin_n: 6_800_000.0, width: 800.0, height: 800.0, ..Site::default() };
         let mut at_10 = wms_request(&site, 0.10);
         layer_in(&mut at_10, "EPSG:4326");
@@ -1437,12 +1282,9 @@ mod raster_size_tests {
         let limit = raster_limit(&at_8).unwrap();
         assert_eq!(limit.fit, 0.11, "not 0.10: its source does not fit");
         assert!(limit.fit_size.within_limit());
-        // The whole pixel grid counts, not the area: 2000.1 × 2000 m fits
-        // at 0.25 m/px (8000 × 8000 px).
         let wide = Site { width: 2000.1, height: 2000.0, ..Site::default() };
         assert_eq!(raster_limit(&wms_request(&wide, 0.24)).map(|l| l.fit), Some(0.25));
         assert_eq!(raster_limit(&wms_request(&wide, 0.25)), None);
-        // A tile server stays below the limit by itself.
         let mut xyz = wms_request(&wide, 0.01);
         xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
         assert_eq!(raster_limit(&xyz), None);
@@ -1456,23 +1298,19 @@ mod raster_size_tests {
             imported.set(imported.get() + 1);
             Ok("geïmporteerd".to_string())
         };
-        // 2000.1 × 2000 m fits at 0.25 m/px: sized, then imported at once.
         let wide = Site { width: 2000.1, height: 2000.0, ..Site::default() };
         let done = run_raster(job(wms_request(&wide, 0.25)), |_| Ok(()), import);
         assert!(matches!(done, Ok(RasterRun::Done(_))), "{done:?}");
         assert_eq!(imported.get(), 1);
-        // Over the limit: handed back with its sizes, nothing imported.
         let asked = run_raster(job(wms_request(&wide, 0.24)), |_| Ok(()), import);
         match asked {
             Ok(RasterRun::Ask(job, limit)) => assert_eq!((job.request, limit.fit), (wms_request(&wide, 0.24), 0.25)),
             other => panic!("{other:?}"),
         }
         assert_eq!(imported.get(), 1);
-        // A CRS that cannot load stops it before the import.
         let failed = run_raster(job(wms_request(&wide, 0.25)), |code| Err(format!("{code}: geen netwerk")), import);
         assert!(failed.is_err(), "{failed:?}");
         assert_eq!(imported.get(), 1);
-        // A tile server loads nothing and imports at once.
         let mut xyz = wms_request(&wide, 0.01);
         xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
         let done = run_raster(job(xyz), |_| unreachable!(), import);
@@ -1491,7 +1329,6 @@ mod raster_size_tests {
         }
     }
 
-    /// Wait for a worker's outcome without drawing a frame.
     fn finished<T: Send + 'static>(job: &Job<T>) -> Result<T, String> {
         let start = std::time::Instant::now();
         loop {
@@ -1505,9 +1342,6 @@ mod raster_size_tests {
 
     #[test]
     fn an_import_within_the_limit_does_not_wait_for_the_workbench() {
-        // The click in drawing A binds the worker to A. The workbench then
-        // closes, or shows drawing B: no frame of A follows, and the import
-        // still runs to its end, into A.
         let a = bridge::Target { sender: Arc::new(NoRequests), tab_id: 193_001, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let site = Site { width: 2000.1, height: 2000.0, ..Site::default() };
         let spawn = |resolution| {
@@ -1520,7 +1354,6 @@ mod raster_size_tests {
         };
         let done = finished(&spawn(0.25));
         assert!(matches!(&done, Ok(RasterRun::Done(into)) if into == "Some(193001)"), "{done:?}");
-        // Over the limit the question waits with A until A's page shows it.
         let mut app = App::new();
         app.raster.run = Some(spawn(0.24));
         let now = wms_request(&site, 0.24);
@@ -1534,13 +1367,10 @@ mod raster_size_tests {
 
     #[test]
     fn a_first_import_loads_the_layer_crs_before_it_decides_to_ask() {
-        // 800 × 800 m in Web Mercator at 0.08 m/px is 10000 × 10000 px,
-        // from a layer that only offers Estonian L-EST97, not yet loaded.
         let site = Site { crs: "EPSG:3857".into(), origin_e: 2_700_000.0, origin_n: 8_000_000.0, width: 800.0, height: 800.0, ..Site::default() };
         let mut r = wms_request(&site, 0.08);
         layer_in(&mut r, "EPSG:3301");
         assert_eq!(raster_limit(&r), None, "offline, the unloaded CRS cannot size it");
-        // A CRS that cannot load is an error, not a request that fits.
         let offline = raster_sizing(&r, |code| Err(format!("{code}: geen netwerk")));
         assert_eq!(offline, Err("EPSG:3301: geen netwerk".into()));
         let asked = std::cell::RefCell::new(Vec::new());
@@ -1558,7 +1388,6 @@ mod raster_size_tests {
         let limit = limit.unwrap().expect("over the limit once the CRS is loaded: ask");
         assert_eq!(limit.size.image, [10000, 10000]);
         assert!(!limit.size.within_limit() && limit.fit_size.within_limit());
-        // A tile server loads nothing and never asks.
         let mut xyz = r.clone();
         xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
         assert_eq!(raster_sizing(&xyz, |_| unreachable!()), Ok(None));
@@ -1574,7 +1403,6 @@ mod raster_size_tests {
         assert!(!p.text.contains(tr("bronbeeld", "source image")), "{}", p.text);
         assert!(p.coarser.contains(&hoogte::decimal(0.09)), "{}", p.coarser);
         assert!(p.all.contains(&hoogte::decimal(0.08)) && p.all.contains(tr("werkgeheugen", "memory")), "{}", p.all);
-        // A reprojected import names the source image it needs.
         let mercator = Site { crs: "EPSG:3857".into(), origin_e: 500_000.0, origin_n: 6_800_000.0, width: 800.0, height: 800.0, ..Site::default() };
         let mut r = wms_request(&mercator, 0.10);
         layer_in(&mut r, "EPSG:4326");
@@ -1589,7 +1417,6 @@ mod raster_size_tests {
         let key = wms_request(&site, 0.08);
         let wider = Site { width: 640.0, ..site.clone() };
         let moved = Site { origin_e: site.origin_e + 700.0, ..site.clone() };
-        // A UTM-zone correction: same numbers, another place.
         let other_zone = Site { crs: "EPSG:25832".into(), ..site.clone() };
         let mut page = wms_page(0.08);
         page.layer.as_mut().unwrap().name = "Actueel_ortho25".into();
@@ -1616,12 +1443,10 @@ mod raster_size_tests {
     #[test]
     fn tile_server_page_shows_the_size_the_import_makes() {
         let site = Site { width: 637.0, height: 677.0, ..Site::default() };
-        // OpenStreetMap: no finer than its tiles (zoom 19 is about 18.5 cm).
         let osm = crate::gis::servers::find("osm-tiles").unwrap();
         let [w, h] = raster_page_px(&site, 0.08, Some(&osm));
         assert_eq!([w, h], raster::xyz_plan(&site, &osm, 0.08).unwrap().size.map(f64::from));
         assert!(w <= 637.0 / 0.18 && h <= 677.0 / 0.18, "{w} × {h}");
-        // An ArcGIS tile cache: at most the cap.
         let topo = crate::gis::servers::tijdreis(1900);
         assert_eq!(raster_page_px(&site, 0.08, Some(&topo)), [3854.0, 4096.0]);
         let [w, h] = raster_page_px(&site, 0.08, None);
@@ -1646,7 +1471,6 @@ mod osm_preview_tests {
 
     const PREVIEW: Color32 = Color32::from_rgb(0x12, 0x34, 0x56);
 
-    /// Lines in the preview colour on the OSM page of the drawing at `site`.
     fn preview_lines_drawn(workbench: &mut super::super::Workbench, target: &bridge::Target, site: &Site) -> usize {
         fn count(shape: &egui::Shape) -> usize {
             match shape {
@@ -1671,7 +1495,6 @@ mod osm_preview_tests {
         let mut workbench = super::super::Workbench::default();
         let a = Site::default();
         let b = Site { lon: a.lon + 0.01, label: "Next door".into(), ..a.clone() };
-        // A Test of site A with the default themes has finished.
         workbench.with_document(Some(target.clone()), Some(a.clone()), |app, _| {
             let ids = app.osm.themes();
             let ring = vec![[a.lon - 0.001, a.lat], [a.lon + 0.001, a.lat]];
@@ -1679,10 +1502,7 @@ mod osm_preview_tests {
             app.osm.fetched = Some(((ids, a.clone(), app.osm.clip), fetched, vec![(ring, PREVIEW)]));
         });
         assert_eq!(preview_lines_drawn(&mut workbench, &target, &a), 1);
-        // The drawing moved to the site next door: Import would fetch again,
-        // so the map must not show A's features as the preview of B.
         assert_eq!(preview_lines_drawn(&mut workbench, &target, &b), 0);
-        // Back on A, but with another theme chosen: not what Import places either.
         workbench.with_document(Some(target.clone()), Some(a.clone()), |app, _| app.osm.on[0] = !app.osm.on[0]);
         assert_eq!(preview_lines_drawn(&mut workbench, &target, &a), 0);
         bridge::drawing_closed(204_001);
@@ -1787,8 +1607,6 @@ impl App {
     pub(super) fn new() -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
 
-        // A replacement drawing can reuse a tab ID while its old widgets
-        // still have state in the native window's egui context.
         static NEXT_WIDGET_SCOPE: AtomicU64 = AtomicU64::new(0);
         let site = bridge::site();
         let draft = site.clone().unwrap_or_else(||Site::for_region(crate::localisation::current()));
@@ -1908,7 +1726,6 @@ impl App {
         }
     }
 
-    /// The site for import pages (saved in the drawing), or a hint to set one.
     fn saved_site(&mut self, ui: &mut egui::Ui) -> Option<Site> {
         let s = bridge::site();
         if s.is_none() {
@@ -1922,7 +1739,6 @@ impl App {
         s
     }
 
-    /// Map toolbar + map. `site` gives the bounding box drawn on the map.
     fn map_section(&mut self, ui: &mut egui::Ui, site: Option<&Site>, marker: Option<LonLat>, image: Option<&(TextureHandle, [LonLat; 4])>, lines: &[(Vec<LonLat>, Color32)]) -> Option<MapEvent> {
         let ring = site.and_then(site_ring);
         let map_h = if self.tab == Tab::Location { (ui.ctx().content_rect().height() * 0.62).max(460.0) } else { MAP_H };
@@ -1961,7 +1777,6 @@ impl App {
         event
     }
 
-    // ── Geografische locatie ──────────────────────────────────────────────
     fn location(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if let Some(r) = poll(&mut self.loc.search) {
@@ -1978,7 +1793,6 @@ impl App {
         }
         if let Some(r) = poll(&mut self.loc.suggest) {
             if let Ok((q, h)) = r {
-                // Only for what is in the field now, and never over a full search.
                 if q == self.loc.query.trim() && !(self.loc.hits_full && self.loc.hits_for == q) {
                     self.loc.hits = h;
                     self.loc.hits_for = q;
@@ -1987,8 +1801,6 @@ impl App {
                 }
             }
         }
-        // Suggestions after a short pause in typing (PDOK only: Nominatim
-        // does not allow type-ahead).
         let q = self.loc.query.trim().to_string();
         if let Some(t) = self.loc.typed_at {
             let wait = std::time::Duration::from_millis(300);
@@ -2079,7 +1891,6 @@ impl App {
                             self.loc.popup = false;
                         }
                         if enter && edit.lost_focus() {
-                            // A row picked with the arrow keys; otherwise search everywhere.
                             match self.loc.highlight.filter(|h| self.loc.popup && *h < n) {
                                 Some(h) => pick = Some(h),
                                 None => search_all = true,
@@ -2205,7 +2016,6 @@ impl App {
 
     }
 
-    /// The suggestion list under the search field. Returns a clicked row.
     fn search_popup(&mut self, ui: &mut egui::Ui, field: egui::Rect) -> Option<usize> {
         let busy = self.loc.search.is_some() || self.loc.suggest.is_some();
         let q = self.loc.query.trim().to_string();
@@ -2216,7 +2026,6 @@ impl App {
         }
         let mut picked = None;
         let width = field.width() + 90.0;
-        // Below the field when it fits, else above it: never over the field.
         let rows = if current { self.loc.hits.len() } else { 1 };
         let needed = rows as f32 * 40.0 + 70.0;
         let screen = ui.ctx().content_rect();
@@ -2237,7 +2046,6 @@ impl App {
                     ui.set_width(width);
                     egui::ScrollArea::vertical().max_height((room - 60.0).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
                     if current {
-                        // Grouped by source, the group of the best hit first.
                         let first = self.loc.hits[0].source;
                         let mut order: Vec<usize> = (0..self.loc.hits.len()).filter(|i| self.loc.hits[*i].source == first).collect();
                         order.extend((0..self.loc.hits.len()).filter(|i| self.loc.hits[*i].source != first));
@@ -2276,7 +2084,6 @@ impl App {
                     });
                 });
             });
-        // A click elsewhere closes the list.
         let clicked_outside = ui.ctx().input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p) && !field.expand2(Vec2::new(90.0, 0.0)).contains(p)));
         if clicked_outside {
             self.loc.popup = false;
@@ -2307,7 +2114,6 @@ impl App {
         self.message = Some((true, tr_format!("Locatie: {} — stelsel {code}. Klik op OK om op te slaan.", "Location: {} · CRS {code}. Click OK to save.", h.label)));
     }
 
-    // ── Rasterdata (WMS / TMS) ──────────────────────────────────────────────
     fn select_raster_service(&mut self, server: MapServer, menu: Option<WmsMenu>, choice: Option<&str>) {
         self.raster.clear_preview();
         self.raster.filter.clear();
@@ -2438,7 +2244,6 @@ impl App {
                     ui.end_row();
                     ui.label("Pixels");
                     let [w, h] = raster_page_px(&site, self.raster.resolution, self.raster.server.as_ref());
-                    // A tile cache's levels are known only once it is read.
                     let at_most = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz && crate::gis::arcgis::is_tile_cache(&s.url));
                     let bound = if at_most { tr("ten hoogste ", "at most ") } else { "" };
                     ui.label(RichText::new(tr_format!("{bound}{w:.0} × {h:.0} px voor {} × {} m", "{bound}{w:.0} × {h:.0} px for {} × {} m", site.width, site.height)).weak());
@@ -2477,7 +2282,6 @@ impl App {
 
     }
 
-    // ── Vectordata (WFS) ────────────────────────────────────────────────────
     fn select_wfs_service(&mut self, server: MapServer, caps: Option<WfsCaps>, choice: Option<&str>) {
         self.wfs.clear_features();
         self.wfs.filter.clear();
@@ -2621,7 +2425,6 @@ impl App {
 
     }
 
-    // ── OpenStreetMap ───────────────────────────────────────────────────────
     fn osm(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.osm.fetch) {
             match r {
@@ -2642,8 +2445,6 @@ impl App {
 
         page_header(ui, "globe", tr("OpenStreetMap importeren", "Import OpenStreetMap"), tr("Wereldwijd: gebouwen, wegen, spoor, water, kunstwerken, leidingen en meer — elk thema op een eigen laag.", "Worldwide buildings, roads, railways, water, structures, utilities and more, with each theme on its own layer."));
         let Some(site) = self.saved_site(ui) else { return };
-        // Only a test of what Import would place now, also when it finished
-        // after the site, themes or clipping changed.
         let key = self.osm.key(&site);
         let fetched = self.osm.fetched.take();
         self.map_section(ui, Some(&site), None, None, fetched.as_ref().filter(|f| f.0 == key).map(|f| f.2.as_slice()).unwrap_or(&[]));
@@ -2671,7 +2472,6 @@ impl App {
 
     }
 
-    // ── PDOK (NL) ───────────────────────────────────────────────────────────
     fn pdok(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.pdok.run) {
             match r {
@@ -2703,7 +2503,6 @@ impl App {
         });
     }
 
-    // ── Coördinaten ─────────────────────────────────────────────────────────
     fn coords(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.coords.job) {
             match r {
@@ -2814,7 +2613,6 @@ impl App {
                 }
             }
             if ui.button(tr("Annuleren", "Cancel")).on_hover_text(tr("Wijzigingen terugdraaien en het venster sluiten", "Discard changes and close the window")).clicked() {
-                // As in the FreeCAD dialogs: drop the changes and close.
                 self.reload_site();
                 self.loc.query.clear();
                 self.loc.hits.clear();
@@ -2834,8 +2632,6 @@ impl App {
         let ready = self.raster.server.is_some() && (is_xyz || self.raster.layer.is_some());
         button_bar(ui, |ui| {
             if ui.add_enabled(ready && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
-                // Captured now and bound to this drawing; over the soft
-                // limit the worker hands the popup back ([`Self::raster_polled`]).
                 let job = RasterImport { request: raster_request(&self.raster, &site), caps: self.raster.menu.as_ref().map(|m| m.caps.clone()), fade: self.raster.fade };
                 self.raster.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
                     run_raster(job, |code| crs::ensure(code).map(drop), |job| job.import(job.request.resolution, false, p))
@@ -2857,9 +2653,6 @@ impl App {
         });
     }
 
-    /// The finished raster import, polled every frame of its drawing
-    /// whichever page shows: its outcome, or the question it hands back.
-    /// That question lapses as any other when the request changed since.
     fn raster_polled(&mut self, now: Option<&RasterRequest>) {
         let Some(r) = poll(&mut self.raster.run) else { return };
         match r {
@@ -2913,7 +2706,6 @@ impl App {
 
     fn osm_actions(&mut self, ui: &mut egui::Ui) {
         let Some(site) = bridge::site() else { return };
-        // One request for both buttons: what Test stores is what Import checks.
         let key = self.osm.key(&site);
         let busy = self.osm.fetch.is_some() || self.osm.run.is_some();
         button_bar(ui, |ui| {
@@ -2981,7 +2773,6 @@ impl App {
         });
     }
 
-    // ── BGT · Kadaster · KLIC (NLCS) ────────────────────────────────────────
     fn load_klic(&mut self) {
         let path = std::path::PathBuf::from(self.nlcs.klic_path.trim().trim_matches('"'));
         let Some(site) = bridge::site().or_else(|| Some(self.draft.clone())) else { return };
@@ -3022,7 +2813,6 @@ impl App {
                 Err(e) => self.err(e),
             }
         }
-        // A delivery dropped on the window.
         let dropped: Vec<std::path::PathBuf> = ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if let Some(p) = dropped.into_iter().next() {
             self.nlcs.klic_path = p.to_string_lossy().into_owned();
@@ -3153,7 +2943,6 @@ impl App {
                         }
                     }
                 });
-                // The letters, conditions and sketches of the operators, folded away.
                 if !lev.extras.attachments.is_empty() {
                     egui::CollapsingHeader::new(tr_format!("Bijlagen ({})", "Attachments ({})", lev.extras.attachments.len())).id_salt("klic_bijlagen").show(ui, |ui| {
                         egui::Grid::new("klic_attachments").num_columns(3).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
@@ -3201,8 +2990,6 @@ impl App {
                             (b, c)
                         }
                     };
-                    // The drawing for the legend before the import's undo step: no
-                    // write waits for that read.
                     let source = if sheet { tekenblad::legend_source() } else { None };
                     let done = bridge::with_import_undo(tr("Basisdata importeren", "Import reference data"), || {
                         let mut done = Vec::new();
@@ -3242,7 +3029,6 @@ impl App {
         });
     }
 
-    // ── AHN · Profiel · Puntenwolk ──────────────────────────────────────────
     fn ahn_page(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.ahn.test) {
             match r {
@@ -3254,7 +3040,6 @@ impl App {
             }
         }
         if let Some(r) = poll(&mut self.ahn.run) {
-            // Count again after every import: the tiles may have changed.
             self.ahn.counted = None;
             match r {
                 Ok(outcome) => match settle_ahn(&mut self.ahn, &outcome) {
@@ -3391,15 +3176,12 @@ impl App {
                 self.cloud_estimate(ui, &site, &o.cloud);
             });
         });
-        // Keep the shared settings in step: the ribbon buttons use them too.
         o.cloud.classes = (!class_on.iter().all(|selected| *selected)).then(|| {
             pointcloud::CLASSES.iter().zip(class_on).filter(|(_, on)| *on).map(|(c, _)| c.0).collect()
         });
         hoogte::set_settings(o);
     }
 
-    /// The point count of the import, from the AHN octree index (read in
-    /// the background, no points), with the choice above the limit.
     fn cloud_estimate(&mut self, ui: &mut egui::Ui, site: &Site, opt: &pointcloud::Options) {
         let request = cloud_request(site, opt);
         let area = cloud_area(&request);
@@ -3459,7 +3241,6 @@ impl App {
             }
             if import.clicked() {
                 let parts = ahn_parts(&self.ahn);
-                // Over the point limit the popup asks first ([`Self::limit_questions`]).
                 match page_cloud_question(&parts, count.as_ref(), settings.cloud.spacing) {
                     Some(plan) => self.ahn.question = Some(CloudQuestion { request: request.clone(), plan, from: CloudFrom::Page(parts) }),
                     None => self.start_ahn(site.clone(), settings.clone(), parts, false),
@@ -3497,8 +3278,6 @@ impl App {
         });
     }
 
-    /// Run the ticked parts of the AHN page; `all_points` is the answer to
-    /// a point cloud over the limit (else the import makes it coarser).
     fn start_ahn(&mut self, s: Site, mut opt: hoogte::AhnOptions, parts: Vec<AhnPart>, all_points: bool) {
         let count = cloud_count(self.ahn.counted.as_ref(), &cloud_area(&cloud_request(&s, &opt.cloud))).cloned();
         opt.cloud.all_points = all_points;
@@ -3519,7 +3298,6 @@ impl App {
             }
             return;
         };
-        // The question lapses on any change, so these are the settings asked about.
         let mut opt = hoogte::settings();
         opt.cloud = q.request.cloud;
         match q.from {
@@ -3533,7 +3311,6 @@ impl App {
         }
     }
 
-    /// The open question over a soft limit, as a popup over the window.
     fn limit_questions(&mut self, ctx: &egui::Context) {
         if let Some(q) = &self.ahn.question {
             if let Some(answer) = limit_popup(ctx, "ahn-cloud", &cloud_popup(q)) {
@@ -3548,7 +3325,6 @@ impl App {
         }
     }
 
-    // ── NLCS-controle ───────────────────────────────────────────────────────
     fn start_check(&mut self) {
         if self.controle.job.is_some() {
             return;
@@ -3719,7 +3495,6 @@ impl App {
         });
     }
 
-    // ── Hoeveelheden ────────────────────────────────────────────────────────
     fn start_quantities(&mut self) {
         if self.hoev.job.is_some() {
             return;
@@ -3839,7 +3614,6 @@ impl App {
         });
     }
 
-    // ── Civiel ──────────────────────────────────────────────────────────────
     fn civiel_page(&mut self, ui: &mut egui::Ui, offsets: &mut Option<String>) {
         if let Some(r) = poll(&mut self.civiel_run) {
             match r {
@@ -3983,12 +3757,10 @@ impl App {
         });
         if let Some((label, f)) = start {
             let settings = civiel::settings();
-            // As its command runs: one undo step.
             self.civiel_run = Some(Job::spawn(&format!("{label}…"), move |p| civiel::api::run(label, || f(&settings, p)).0));
         }
     }
 
-    // ── Servers ─────────────────────────────────────────────────────────────
     fn servers_page(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.srv.test) {
             match r {
@@ -4095,8 +3867,6 @@ impl App {
 }
 
 impl App {
-    /// Connections exported from QGIS: read the XML, show what can be added,
-    /// add the chosen ones in one save.
     fn qgis_import(&mut self, ui: &mut egui::Ui) {
         use crate::gis::qgis;
         let mut read = ui.ctx().input(|i| {
@@ -4183,9 +3953,6 @@ impl App {
     }
 }
 
-// ── Layout helpers ──────────────────────────────────────────────────────────
-
-/// Badge colour per kind of search hit.
 fn kind_colour(kind: &str) -> Color32 {
     match kind {
         "adres" => Color32::from_rgb(38, 150, 140),
@@ -4217,11 +3984,8 @@ fn hit_kind_label(kind: &str) -> &str {
     }
 }
 
-/// One search hit: a coloured kind badge, the name and below it the place,
-/// the source on the right. Long texts end in "…".
 fn hit_row(ui: &mut egui::Ui, h: &Hit, highlighted: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), egui::Sense::click());
-    // Painted by hand: give screen readers (and the UI test) its text.
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{} — {} ({})", h.name, h.place, hit_kind_label(&h.kind))));
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
@@ -4261,7 +4025,6 @@ pub(super) fn page_header(ui: &mut egui::Ui, icon_name: &str, title: &str, subti
     ui.add_space(6.0);
 }
 
-/// A titled group box, like the QGroupBox sections of the FreeCAD dialogs.
 pub(super) fn group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(10)).corner_radius(4.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -4313,11 +4076,9 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
     egui::ComboBox::from_id_salt(id)
         .width(ui.available_width().min(520.0))
         .height(480.0)
-        // The list holds a filter field: a click in it must not close the list.
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .selected_text(current.map(server_label).unwrap_or_else(|| crate::lang::tr("— kies een server —", "— choose a server —").into()))
         .show_ui(ui, |ui| {
-            // Hundreds of presets worldwide: a filter on name, country and URL.
             let fid = ui.make_persistent_id((id, "filter"));
             let mut filter: String = ui.data_mut(|d| d.get_temp(fid).unwrap_or_default());
             ui.horizontal(|ui| {
@@ -4346,7 +4107,6 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
     picked
 }
 
-/// Returns true when the colour changed.
 fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
     let before = *aci;
     let name = ACI_CHOICES.iter().find(|(a, _, _)| a == aci).map(|(_, nl, en)| tr(nl, en)).unwrap_or("?");
@@ -4463,7 +4223,6 @@ impl App {
             });
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            // OK / Test / Annuleren stay visible at the bottom, as in the FreeCAD dialogs.
             let has_actions = matches!(self.tab, Tab::Location | Tab::Raster | Tab::Wfs | Tab::Osm | Tab::Pdok | Tab::Nlcs | Tab::Ahn | Tab::Controle | Tab::Hoeveelheden | Tab::Civiel | Tab::Services | Tab::Compare);
             if has_actions {
                 egui::Panel::bottom("actions").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 8))).show(ui, |ui| match self.tab {
@@ -4537,7 +4296,6 @@ mod limit_popup_tests {
         egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }
     }
 
-    /// The popup's buttons, top to bottom: coarser, all, cancel.
     fn buttons(ctx: &egui::Context) -> Vec<egui::Pos2> {
         let layer = egui::Id::new(("open-infra-limit", "test"));
         let mut w: Vec<_> = ctx.viewport(|vp| vp.prev_pass.widgets.layers().filter(|(l, _)| l.id == layer).flat_map(|(_, w)| w.to_vec()).collect());
@@ -4562,14 +4320,11 @@ mod limit_popup_tests {
         assert_eq!(click(&ctx, at[0]), Some(LimitAnswer::Coarser));
         assert_eq!(click(&ctx, at[1]), Some(LimitAnswer::All));
         assert_eq!(click(&ctx, at[2]), Some(LimitAnswer::Cancel));
-        // With no button focused, Enter takes the default and Escape cancels.
         for (k, answer) in [(egui::Key::Enter, LimitAnswer::Coarser), (egui::Key::Escape, LimitAnswer::Cancel)] {
             let ctx = egui::Context::default();
             assert_eq!(frame(&ctx, vec![]), None);
             assert_eq!(frame(&ctx, vec![key(k)]), Some(answer), "{k:?}");
         }
-        // The Enter that opens the popup (on the import button) does not
-        // answer it as well, also not after an earlier popup lapsed.
         let ctx = egui::Context::default();
         assert_eq!(frame(&ctx, vec![key(egui::Key::Enter)]), None);
         assert_eq!(frame(&ctx, vec![key(egui::Key::Enter)]), Some(LimitAnswer::Coarser));
@@ -4598,7 +4353,6 @@ mod server_combo_tests {
         }
     }
 
-    /// One frame of `server_combo`; returns the pick and the combo button id.
     fn frame(ctx: &egui::Context, servers: &[MapServer], events: Vec<egui::Event>) -> (Option<MapServer>, egui::Id) {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1024.0, 768.0))),
@@ -4607,7 +4361,7 @@ mod server_combo_tests {
         };
         let mut out = None;
         ctx.run_ui(input, |ui| {
-            let button = ui.make_persistent_id(egui::IdSalt::new("wms_srv")); // as ComboBox::from_id_salt
+            let button = ui.make_persistent_id(egui::IdSalt::new("wms_srv"));
             out = Some((server_combo(ui, "wms_srv", servers, &[ServerKind::Wms], None), button));
         }).drop_without_applying_deltas();
         out.unwrap()
@@ -4619,7 +4373,6 @@ mod server_combo_tests {
         frame(ctx, servers, vec![button(false)]).0
     }
 
-    /// Focusable widgets inside the open popup, top to bottom (labels select text, but take no focus).
     fn popup_widgets(ctx: &egui::Context, popup: egui::Id) -> Vec<egui::WidgetRect> {
         let mut w: Vec<_> = ctx.viewport(|vp| {
             vp.prev_pass.widgets.layers().filter(|(l, _)| l.id == popup).flat_map(|(_, w)| w.to_vec()).collect()
@@ -4641,7 +4394,6 @@ mod server_combo_tests {
         frame(&ctx, &servers, vec![]);
         assert!(egui::Popup::is_id_open(&ctx, popup), "the list opens on a click on the button");
 
-        // The filter field is the focusable widget that also senses drag (text selection).
         let filter = popup_widgets(&ctx, popup).into_iter().find(|w| w.sense.senses_drag()).expect("filter field");
         click(&ctx, &servers, filter.rect.center());
         frame(&ctx, &servers, vec![]);

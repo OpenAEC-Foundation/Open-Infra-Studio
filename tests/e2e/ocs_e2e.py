@@ -44,17 +44,12 @@ OUT = REPO / "target" / "e2e"
 
 
 class Ocs:
-    """Een Open CAD Studio zonder venster, via REST."""
 
     def __init__(self, binary, port):
         self.port = port
         self.token = secrets.token_hex(16)
         env = dict(os.environ, OCS_API_TOKEN=self.token)
         self.log = open(OUT / "ocs.log", "w")
-        # With a drawing on the command line Open CAD Studio opens its window
-        # and keeps handling the plugin's background requests (imports run
-        # on worker threads). Without a window (`--http` alone) it only does
-        # so while it executes a plugin command, so imports would stall.
         start = OUT / "start.dwg"
         shutil.copy(DATA / "leeg-m.dwg", start)
         self.proc = subprocess.Popen([binary, str(start), "--http", str(port)], env=env, stdout=self.log, stderr=subprocess.STDOUT)
@@ -62,7 +57,6 @@ class Ocs:
             time.sleep(0.5)
             try:
                 if self.get("/ready").get("ready"):
-                    # Startup questions (file association, donation) block commands.
                     for _ in range(3):
                         self.call("/cancel", {"document_id": self.doc()})
                     return
@@ -103,9 +97,6 @@ class Ocs:
         return self.count()["entities"]
 
     def settle(self, minimum_seconds=2.0, timeout=600, first_change=300):
-        """Wacht tot een import klaar is: eerst tot er iets verandert (een
-        trage dienst als Overpass kan minuten nodig hebben), daarna tot het
-        aantal elementen stilstaat."""
         start = time.time()
         begin = self.count()
         while time.time() - start < first_change:
@@ -178,7 +169,7 @@ class Rapport:
         try:
             ok, detail = fn()
             status = "ok" if ok else "fout"
-        except Exception as e:  # het rapport wil alles zien
+        except Exception as e:
             status, detail = "fout", f"{type(e).__name__}: {e}"
         sec = time.time() - t
         teken = {"ok": "✔", "fout": "✘", "let op": "⚠"}.get(status, "?")
@@ -215,8 +206,6 @@ def nieuwe_tekening(ocs, naam, leeg="leeg-m.dwg"):
 
 
 def site_rect(ocs, factor=1.0):
-    """Het importgebied in tekeningcoördinaten, uit de projectlocatie die de
-    plugin in de DWG bewaart (XRecord OPENINFRA/SITE)."""
     rec = ocs.get("/records?collection=objects&limit=500")
     for r in rec.get("records", []):
         if r.get("type") == "XRecord" and r.get("properties", {}).get("name") == "SITE":
@@ -264,7 +253,6 @@ def scenario_importeren(ocs, rap, l, nl):
         h = ocs.first(next((n for n in nlcs if n.endswith("-G") and "-AL-" not in n), "0"))
         xd = ocs.xdata(h) if h else []
         bron = next((v for v in xd if v.startswith("bron=")), "geen XDATA")
-        # Het tekenblad ligt deels buiten het importgebied; de data niet.
         ok = len(nlcs) >= (10 if nl else 5) and binnen >= totaal * 0.5 and (not nl or bron != "geen XDATA")
         return ok, f"{len(nlcs)} NLCS-lagen, {binnen}/{totaal} elementen binnen het importgebied, voorbeeld {bron}"
 
@@ -326,8 +314,6 @@ def scenario_bewerken(ocs, rap, l):
         terug = ocs.entities()
         if terug == voor:
             return True, f"tekenblad +{na - voor}, na ongedaan maken {terug - voor:+d}"
-        # Bekend: Open CAD Studio v2026.42 legt elementen die een plugin op de
-        # achtergrond toevoegt niet vast in de ongedaan-maakstap.
         return na > voor, f"LET OP: import niet ongedaan te maken (Open CAD Studio-host) — tekenblad +{na - voor}, na U {terug - voor:+d}"
 
     rap.stap("bewerken", l["id"], "import in één stap ongedaan", import_ongedaan)
@@ -412,9 +398,6 @@ def scenario_verhuizen(ocs, rap, van, naar):
 
 
 def default_ocs():
-    """The Open CAD Studio this plugin is built for (the release Cargo.toml
-    pins, kept by scripts/pin_host.py): the AppImage of the OpenAEC
-    installer, else one on the PATH."""
     import glob
     import re
     release = re.search(r"Open CAD Studio (v[\d.]+) release tag", (REPO / "Cargo.toml").read_text(encoding="utf-8"))[1]
@@ -437,7 +420,6 @@ def main():
     ids = ["dordrecht"] if args.snel else args.locaties.split(",")
     ocs = Ocs(args.ocs, args.poort)
     rap = Rapport()
-    # The edit, save and unit scenarios use BGT: on the first Dutch location.
     eerste_nl = next((i for i in ids if alle[i].get("verwacht", {}).get("ahn") is not None), None)
     try:
         for i in ids:

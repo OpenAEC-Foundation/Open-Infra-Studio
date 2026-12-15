@@ -1,5 +1,3 @@
-//! Golden files: the official NLCS++ example deliveries (tests/fixtures/nlcspp).
-
 use std::collections::HashMap;
 
 use ocs_plugin_api::host::codec::DwgReader;
@@ -61,18 +59,12 @@ fn the_grammar_gives_the_layers_of_the_examples() {
         for (k, n) in &kinds {
             println!("  {n:4} × {k}");
         }
-        // The rest are objects whose layer in the example drawing disagrees
-        // with their own attributes in the example XML (153 Enexis LS cables
-        // say AANSLUITNET and 230 V but lie on a DISTRIBUTIE_400 V layer);
-        // the grammar follows the attributes.
         let floor = if name == "enexis-voorbeeld" { 0.75 } else { 0.70 };
         assert!(none == 0, "{name}: {none} objects without a layer");
         assert!(same as f64 >= floor * total as f64, "{name}: {same}/{total}");
     }
 }
 
-/// The examples as Open Infra writes them (V12.1 with a project reference),
-/// for tests/test_nlcspp_xsd.py to validate against the operators' XSDs.
 #[test]
 fn the_examples_written_as_v12_1() {
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/nlcspp");
@@ -101,15 +93,12 @@ fn the_examples_written_as_v12_1() {
         let back = nlcspp::xml::read(&x).unwrap();
         assert_eq!(back.objects.len(), d.objects.iter().filter(|o| nlcspp::model::model().object(&o.kind).is_some()).count());
         std::fs::write(out.join(format!("{name}-v12.1.xml")), x).unwrap();
-        // Our check's code-list errors, for the XSD test to compare with.
         let findings = nlcspp::check::check(&d, Some(op));
         let list_errors: Vec<String> = findings.iter().filter(|f| f.level == nlcspp::Level::Fout && f.message.contains("keuzelijst")).map(|f| format!("{}/{}", f.object, f.field)).collect();
         std::fs::write(out.join(format!("{name}-keuzelijstfouten.json")), serde_json::to_string(&list_errors).unwrap()).unwrap();
     }
 }
 
-/// A drawing in memory for the host requests of an import: the entities it
-/// adds and the XRecords it keeps.
 #[derive(Default)]
 struct Drawing {
     entities: std::sync::Mutex<Vec<ocs_plugin_api::host::codec::EntityType>>,
@@ -153,11 +142,6 @@ impl ocs_plugin_api::host::PluginRequestSender for Drawing {
     }
 }
 
-/// A V12.1 delivery with a cable and two attachments linked to it, one with
-/// a location and one without (the schema allows a relation object without
-/// geometry), and a sleeve with its content and a note on that content
-/// (both without geometry). Every delivery uses the same IDs; `tag` and `dx`
-/// tell them apart.
 fn linked(tag: &str, dx: f64) -> String {
     let x = |v: f64| v + dx;
     format!(
@@ -183,11 +167,6 @@ fn linked(tag: &str, dx: f64) -> String {
     )
 }
 
-/// Two deliveries with the same IDs imported into one drawing, the sleeves
-/// deleted, and the drawing exported: every relation object comes back
-/// linked to the object of its own delivery, every reference (IDREF) names
-/// an ID of the new delivery, and the relations of the deleted sleeves are
-/// left out.
 #[test]
 fn import_then_export_keeps_relations_and_their_references() {
     use open_infra::{bridge, gis::site::Site, nlcspp_host};
@@ -204,14 +183,12 @@ fn import_then_export_keeps_relations_and_their_references() {
     let _ = std::fs::remove_dir_all(&dir);
     let mut doc = ocs_plugin_api::host::codec::CadDocument::new();
     for e in drawing.entities.lock().unwrap().iter() {
-        // The user deleted the sleeves.
         if open_infra::library::infra::host::data(e).get("nlcspp_object").map(String::as_str) != Some("Amantelbuis") {
             doc.add_entity(e.clone()).unwrap();
         }
     }
     let project = nlcspp_host::Project { nummer: "P-61".into(), aannemer: "Test".into(), tekeningtype: "EINDREVISIE".into(), ..Default::default() };
     let (x, findings, _) = bridge::with_command_context(target(), None, None, || nlcspp_host::delivery(&doc, &site, 1.0, "Enexis", &project)).unwrap();
-    // For tests/test_nlcspp_xsd.py, which validates it against the Enexis XSD.
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/nlcspp");
     std::fs::create_dir_all(&out).unwrap();
     std::fs::write(out.join("relaties-v12.1.xml"), &x).unwrap();

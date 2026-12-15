@@ -1,6 +1,3 @@
-//! Spatial planning page: explicit plan choice, followed by download and placement.
-//! The API key is held only in this page's memory and never written to settings.
-
 use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, RichText};

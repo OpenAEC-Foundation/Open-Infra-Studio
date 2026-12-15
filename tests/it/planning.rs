@@ -96,9 +96,6 @@ fn imro_rejects_external_missing_cyclic_references_and_ambiguous_crs() {
     assert!(files::gml(&cycle).is_err());
 }
 
-/// Real plans draw rounded corners and circles as three-point arcs
-/// (NL.IMRO.0226.BPBuitengebied-VS02 holds 946): the building plane becomes
-/// a ring of arcs and lines, and an object with a spline is left out alone.
 #[test]
 fn imro_reads_arcs_and_skips_only_the_object_it_cannot_draw() {
     let original = include_str!("../fixtures/planning/synthetic-imro.gml");
@@ -127,9 +124,6 @@ fn imro_reads_arcs_and_skips_only_the_object_it_cannot_draw() {
     assert_eq!(data.skipped, 1);
 }
 
-/// The arc structure of a real IMRO2008 plan: a circle of two arcs, an arc
-/// closed by its chord, and a hole whose edge holds an arc. Every ring
-/// closes on its first point and the hole stays with its plane.
 #[test]
 fn imro_fixture_with_real_arc_structure_reads_closed_rings_and_holes() {
     let data = files::gml(include_str!("../fixtures/planning/arcs-imro.gml")).unwrap();
@@ -154,8 +148,6 @@ fn imro_fixture_with_real_arc_structure_reads_closed_rings_and_holes() {
     assert!(east > 100023.0 - 0.01 && east <= 100023.0 + 1e-6, "{east}");
 }
 
-/// A ring that ends on an arc by centre point closes on its exact first
-/// point, though the computed end (6.1e-16, 10) misses it by rounding.
 #[test]
 fn imro_ring_closing_on_an_arc_by_centre_point_is_exact() {
     let original = include_str!("../fixtures/planning/synthetic-imro.gml");
@@ -170,8 +162,6 @@ fn imro_ring_closing_on_an_arc_by_centre_point_is_exact() {
     assert_eq!((ring[0], *ring.last().unwrap()), ([0.0, 10.0], [0.0, 10.0]));
 }
 
-/// A broken reference refuses the file wherever it sits next to a part the
-/// reader cannot draw.
 #[test]
 fn imro_unsupported_member_does_not_hide_a_dangling_reference() {
     let original = include_str!("../fixtures/planning/synthetic-imro.gml");
@@ -183,7 +173,6 @@ fn imro_unsupported_member_does_not_hide_a_dangling_reference() {
         </gml:segments></gml:Curve></gml:curveMember></gml:Ring></gml:exterior></gml:Polygon></gml:surfaceMember>";
     let dangling = "<gml:surfaceMember xlink:href=\"#missing\"/>";
     let multi = |members: String| original.replace(polygon, &format!("<gml:MultiSurface srsName=\"EPSG:28992\">{members}</gml:MultiSurface>"));
-    // The spline alone leaves out only its object.
     let data = files::gml(&multi(spline.to_string())).unwrap();
     assert!(data.features.iter().all(|f| f.props["id"] != "bouw"));
     assert!(data.warnings.iter().any(|w| w.starts_with("bouw")), "{:?}", data.warnings);
@@ -193,7 +182,6 @@ fn imro_unsupported_member_does_not_hide_a_dangling_reference() {
     }
 }
 
-/// A ring whose own ends are known must close, even with a spline between.
 #[test]
 fn imro_open_ring_around_a_spline_refuses_the_file() {
     let original = include_str!("../fixtures/planning/synthetic-imro.gml");
@@ -208,8 +196,6 @@ fn imro_open_ring_around_a_spline_refuses_the_file() {
     assert!(files::gml(&original.replace(square, &ring("100002 400008"))).is_err());
 }
 
-/// The plan's metadata reaches its objects even when its boundary cannot
-/// be drawn.
 #[test]
 fn imro_plan_metadata_survives_an_undrawable_plan_boundary() {
     let original = include_str!("../fixtures/planning/synthetic-imro.gml");
@@ -223,8 +209,6 @@ fn imro_plan_metadata_survives_an_undrawable_plan_boundary() {
     assert_eq!(zone.props["planstatus"], "vastgesteld");
 }
 
-/// A system chosen for the import stands in for a missing `srsName`; the
-/// project's does not.
 #[test]
 fn imro_without_srs_name_reads_in_a_chosen_system_only() {
     use open_infra::gis::planning::gml::parse_in;

@@ -1,22 +1,3 @@
-//! Elevation analysis (`CIV_ELEVATION_ANALYSIS`): the terrain in plan,
-//! filled in height bands, with a legend of each band's plan area.
-//!
-//! Each triangle is cut at the band heights. The edge of a piece along a
-//! triangle edge that another triangle shares lies inside its band and is
-//! left out; what is left are the contour segments between bands and the
-//! edges along the outline of the terrain. Those along an outline meet the
-//! outline of another survey across a seam: they are joined where their
-//! ends coincide in plan, and split where the end of one lies on the other
-//! (a T-junction), so that a band on both sides of a seam is one region,
-//! also across a step in height. The edges of a band then chain into
-//! rings, counter-clockwise outlines and clockwise holes, and each region
-//! (an outline with its holes) is drawn as one solid-fill HATCH: filled in
-//! plan in AutoCAD, Civil 3D and Open CAD Studio alike.
-//!
-//! A band runs from its lower height up to, not including, the next: a
-//! flat triangle exactly at a band height lies in the band above it. The
-//! first band has no lower bound, the last no upper one.
-
 use std::collections::HashMap;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
@@ -27,35 +8,22 @@ use super::{Ctx, Out};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
 
-/// Colours from low (blue) to high (red), as ACI colour indices.
 const RAMP: [u8; 9] = [170, 150, 130, 110, 90, 70, 50, 30, 10];
 
-/// Ends of edges along an outline closer than this (metres) are one point.
 pub(crate) const WELD_M: f64 = 0.001;
 
-/// A point of a piece: a terrain vertex, or where edge (i, j), i < j,
-/// crosses band height `level`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
     Vertex(u32),
     Cut(u32, u32, u32),
 }
 
-/// The regions of a terrain between band heights.
 pub(crate) struct Regions {
-    /// Per region its band and rings: the outline first, then its holes,
-    /// in drawing units.
     pub regions: Vec<(usize, Vec<Vec<XY>>)>,
-    /// Plan area per band, drawing units².
     pub areas: Vec<f64>,
-    /// Outlines that did not close and holes without an outline around
-    /// them: 0 on any sound terrain.
     pub open: usize,
 }
 
-/// Cut `tin` at the interior band heights `levels` (drawing units,
-/// ascending): `levels.len() + 1` bands. `tol`: ends of edges along an
-/// outline closer than this coincide (drawing units).
 pub(crate) fn regions(tin: &Tin, levels: &[f64], tol: f64) -> Regions {
     let n = levels.len() + 1;
     let pts = &tin.points;
@@ -64,10 +32,7 @@ pub(crate) fn regions(tin: &Tin, levels: &[f64], tol: f64) -> Regions {
         let [a, b, c] = t.map(|i| pts[i]);
         (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
     };
-    // A vertical triangle has no plan area: it draws nothing, and the
-    // triangles beside it meet across it as across a seam.
     let flat: Vec<&[usize; 3]> = tin.triangles.iter().filter(|t| plan(t) > 0.0).collect();
-    // How each edge is used: (count, sum of directions).
     let mut uses: HashMap<(u32, u32), (u8, i8)> = HashMap::with_capacity(flat.len() * 3 / 2 + 8);
     for t in &flat {
         for m in 0..3 {
@@ -78,9 +43,6 @@ pub(crate) fn regions(tin: &Tin, levels: &[f64], tol: f64) -> Regions {
         }
     }
     let at_level = |z: f64| levels.binary_search_by(|l| l.total_cmp(&z)).is_ok();
-    // An edge two triangles share, on opposite sides, lies inside the band
-    // of both; unless it lies wholly at a band height, where the triangle
-    // under it is the band below.
     let inner = |i: usize, j: usize| {
         let (a, b) = (i.min(j) as u32, i.max(j) as u32);
         uses.get(&(a, b)) == Some(&(2, 0)) && !(pts[i][2] == pts[j][2] && at_level(pts[i][2]))
@@ -95,8 +57,6 @@ pub(crate) fn regions(tin: &Tin, levels: &[f64], tol: f64) -> Regions {
             }
         }
     };
-    // Where edge p→q crosses level `l`: the vertex itself when it lies at
-    // that height, so that both triangles of the edge name the same point.
     let crossing = |p: usize, q: usize, l: usize| -> Key {
         let level = levels[l];
         if pts[p][2] == level {
@@ -109,8 +69,6 @@ pub(crate) fn regions(tin: &Tin, levels: &[f64], tol: f64) -> Regions {
     };
 
     let mut areas = vec![0.0; n];
-    // (band, from, to): contour segments inside triangles, and edges along
-    // an outline.
     let mut contour: Vec<(u32, Key, Key)> = Vec::new();
     let mut outline: Vec<(u32, Key, Key)> = Vec::new();
     let mut piece: Vec<(Key, u8)> = Vec::with_capacity(8);
@@ -128,7 +86,6 @@ pub(crate) fn regions(tin: &Tin, levels: &[f64], tol: f64) -> Regions {
                     if inside(z[m]) {
                         piece.push((Key::Vertex(p as u32), (1 << m) | (1 << ((m + 2) % 3))));
                     }
-                    // The band's heights crossed along the edge, in order.
                     let mut cross = |l: usize| {
                         if (z[m] >= levels[l]) != (z[(m + 1) % 3] >= levels[l]) {
                             let key = crossing(p, q, l);
@@ -172,7 +129,6 @@ pub(crate) fn regions(tin: &Tin, levels: &[f64], tol: f64) -> Regions {
         }
     }
 
-    // Points by key; those along an outline welded in plan.
     let mut ids: HashMap<Key, u32> = HashMap::new();
     let mut at: Vec<XY> = Vec::new();
     let mut weld: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
@@ -223,8 +179,6 @@ pub(crate) fn regions(tin: &Tin, levels: &[f64], tol: f64) -> Regions {
     Regions { regions, areas, open }
 }
 
-/// The signed area of a ring (positive counter-clockwise), measured from
-/// its first point: precise far from the origin.
 fn shoelace(ring: &[XY]) -> f64 {
     let o = ring[0];
     let mut s = 0.0;
@@ -235,7 +189,6 @@ fn shoelace(ring: &[XY]) -> f64 {
     s / 2.0
 }
 
-/// Split each edge where the end of another lies on it (a T-junction).
 fn split_at_t_junctions(edges: Vec<(u32, u32, u32)>, at: &[XY], tol: f64) -> Vec<(u32, u32, u32)> {
     if edges.is_empty() {
         return edges;
@@ -243,7 +196,6 @@ fn split_at_t_junctions(edges: Vec<(u32, u32, u32)>, at: &[XY], tol: f64) -> Vec
     let mean = edges.iter().map(|&(_, a, b)| dist(at[a as usize], at[b as usize])).sum::<f64>() / edges.len() as f64;
     let size = mean.max(tol * 4.0);
     let cell = |p: XY| ((p[0] / size).floor() as i64, (p[1] / size).floor() as i64);
-    // Each edge in the cells it passes through.
     let mut grid: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
     for (e, &(_, a, b)) in edges.iter().enumerate() {
         let (p, q) = (at[a as usize], at[b as usize]);
@@ -308,8 +260,6 @@ fn split_at_t_junctions(edges: Vec<(u32, u32, u32)>, at: &[XY], tol: f64) -> Vec
     out
 }
 
-/// Take out each pair of opposite edges of one band: the same band on
-/// both sides.
 fn cancel(edges: Vec<(u32, u32, u32)>) -> Vec<(u32, u32, u32)> {
     let mut net: HashMap<(u32, u32, u32), i32> = HashMap::new();
     for &(k, a, b) in &edges {
@@ -319,7 +269,6 @@ fn cancel(edges: Vec<(u32, u32, u32)>) -> Vec<(u32, u32, u32)> {
     for &(k, a, b) in &edges {
         let key = (k, a.min(b), a.max(b));
         let left = net[&key];
-        // One edge for each that has no opposite, in its own direction.
         if left != 0 && (left > 0) == (a < b) {
             out.push((k, a, b));
             *net.get_mut(&key).unwrap() -= left.signum();
@@ -332,9 +281,6 @@ fn dist(a: XY, b: XY) -> f64 {
     (b[0] - a[0]).hypot(b[1] - a[1])
 }
 
-/// Chain the edges of each band (its region on their left) into rings, and
-/// give each hole to the smallest outline around it. Where a band touches
-/// itself in a point, the turn furthest to the right keeps the rings apart.
 fn rings(mut edges: Vec<(u32, u32, u32)>, at: &[XY], n: usize, tol: f64) -> (Vec<(usize, Vec<Vec<XY>>)>, usize) {
     edges.sort_unstable();
     let mut out = Vec::new();
@@ -348,7 +294,6 @@ fn rings(mut edges: Vec<(u32, u32, u32)>, at: &[XY], n: usize, tol: f64) -> (Vec
         if band.is_empty() {
             continue;
         }
-        // Edges sorted by their start: the edges from a point are a run.
         let from = |v: u32| {
             let i = band.partition_point(|e| e.1 < v);
             i..i + band[i..].partition_point(|e| e.1 == v)
@@ -394,13 +339,10 @@ fn rings(mut edges: Vec<(u32, u32, u32)>, at: &[XY], n: usize, tol: f64) -> (Vec
                 holes.push(ring);
             }
         }
-        // Smallest outline first: a hole belongs to the first around it.
         outer.sort_by(|x, y| x.0.total_cmp(&y.0));
         let boxes: Vec<[f64; 4]> = outer.iter().map(|(_, r)| extent(r)).collect();
         let mut regions: Vec<Vec<Vec<XY>>> = outer.into_iter().map(|(_, r)| vec![r]).collect();
         for hole in holes {
-            // The middle of its longest edge lies inside the band, next
-            // to the hole, and on no other ring of the band.
             let i = (0..hole.len()).max_by(|&x, &y| dist(hole[x], hole[(x + 1) % hole.len()]).total_cmp(&dist(hole[y], hole[(y + 1) % hole.len()]))).unwrap_or(0);
             let (p, q) = (hole[i], hole[(i + 1) % hole.len()]);
             let mid = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
@@ -418,8 +360,6 @@ fn rings(mut edges: Vec<(u32, u32, u32)>, at: &[XY], n: usize, tol: f64) -> (Vec
     (out, open)
 }
 
-/// The angle from `back` (the way an edge came in, reversed) clockwise to
-/// the way out from `p` to `q`; straight back is the full turn.
 fn clockwise(back: XY, p: XY, q: XY) -> f64 {
     let d = [q[0] - p[0], q[1] - p[1]];
     let ccw = (back[0] * d[1] - back[1] * d[0]).atan2(back[0] * d[0] + back[1] * d[1]);
@@ -427,8 +367,6 @@ fn clockwise(back: XY, p: XY, q: XY) -> f64 {
     if cw <= 0.0 { cw + std::f64::consts::TAU } else { cw }
 }
 
-/// A ring without the points that lie on the straight line between their
-/// neighbours, as along the outline of a regular grid.
 fn straight(ring: Vec<XY>, tol: f64) -> Vec<XY> {
     let eps = tol * 1e-3;
     let mut out: Vec<XY> = Vec::with_capacity(ring.len());
@@ -443,7 +381,6 @@ fn straight(ring: Vec<XY>, tol: f64) -> Vec<XY> {
         }
         out.push(p);
     }
-    // Around the start.
     while out.len() >= 3 {
         let len = out.len();
         if on_segment(out[len - 2], out[len - 1], out[0], eps) {
@@ -457,7 +394,6 @@ fn straight(ring: Vec<XY>, tol: f64) -> Vec<XY> {
     out
 }
 
-/// Whether `b` lies on the segment from `a` to `c`, strictly between.
 fn on_segment(a: XY, b: XY, c: XY, eps: f64) -> bool {
     let len = dist(a, c);
     if len <= eps {
@@ -472,7 +408,6 @@ fn extent(ring: &[XY]) -> [f64; 4] {
     ring.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
 }
 
-/// Even-odd: whether `p` lies inside `ring`.
 fn contains(ring: &[XY], p: XY) -> bool {
     let mut inside = false;
     let mut j = ring.len() - 1;
@@ -486,12 +421,10 @@ fn contains(ring: &[XY], p: XY) -> bool {
     inside
 }
 
-/// A plain tool layer (no NLCS object) in a colour index.
 fn tool_layer(name: &str, aci: u8) -> LayerSpec {
     LayerSpec { name: name.to_string(), color: aci, rgb: crate::nlcs::color_rgb(aci), true_color: None, lineweight: None, linetype: "CONTINUOUS".into(), object_id: 0 }
 }
 
-/// A height with two decimals, the Dutch way (`+2,43`) or the English one.
 fn height(z: f64) -> String {
     match crate::lang::current() {
         crate::lang::Lang::Nl => crate::hoogte::nap(z, 2),
@@ -507,9 +440,6 @@ fn left(mut t: EntityType) -> EntityType {
     t
 }
 
-/// What an analysis drew before it was kept by its subject: its runs under
-/// the one key of that version, and what lies on its layers without a
-/// subject (`OI-ANALYSE-HOOGTE-nn`, `OI-ANALYSE-HOOGTE-LEGENDA`).
 fn drawn_before() -> Result<Vec<Handle>, String> {
     let mut found = super::rerun::drawn(&super::rerun::key(TOOL, ""));
     crate::bridge::visit_query_pages(serde_json::json!({"layer": "OI-ANALYSE-HOOGTE-*"}), 5000, |e| {
@@ -524,12 +454,6 @@ fn drawn_before() -> Result<Vec<Handle>, String> {
 
 const TOOL: &str = "hoogteanalyse";
 
-/// `CIV_ELEVATION_ANALYSIS`: the terrain filled in height bands, with a
-/// legend beside it. Run again on the same subject (the existing ground,
-/// the design, a selection of faces) it replaces the analysis before it; on
-/// another, both stay, each on its own layers OI-ANALYSE-HOOGTE-<subject>-nn
-/// with its legend on OI-ANALYSE-HOOGTE-<subject>-LEGENDA, clear of the
-/// other's.
 pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, String> {
     use crate::lang::{tr, tr_format};
     let opt = opt.clone();
@@ -570,8 +494,6 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
         out.put(&layers[*band], [h]);
         count[*band] += 1;
     }
-    // Legend to the right of the terrain: per band its plan area and its
-    // share of the whole. Clear of the legends of other subjects.
     let total: f64 = areas.iter().sum::<f64>().max(f64::MIN_POSITIVE);
     let (x1, y1) = tin.points.iter().fold((f64::MIN, f64::MIN), |(x, y), p| (x.max(p[0]), y.max(p[1])));
     let box_h = 5.0 * k;
@@ -579,7 +501,6 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
         .map(|i| {
             let (from, to) = (base + i as f64 * step, base + (i + 1) as f64 * step);
             let share = areas[i] / total * 100.0;
-            // To one decimal, a half up: 6.25 % reads 6.3 %.
             let percent = format!("{:.1}", (share * 10.0).round() / 10.0);
             let percent = if crate::lang::current() == crate::lang::Lang::Nl { percent.replace('.', ",") } else { percent };
             tr_format!("{} tot {} m · {} m² · {} %", "{} to {} m · {} m² · {} %", height(from), height(to), super::percelen::m2(areas[i] / (f * f)), percent)

@@ -1,13 +1,3 @@
-//! Open Infra — GIS workbench for Open CAD Studio.
-//!
-//! A "GIS" ribbon tab modelled on the FreeCAD GIS(2BIM) workbench: set the
-//! project site and coordinate system, then pull WMS/tile map layers, WFS
-//! vector data and OpenStreetMap into the drawing — the Netherlands (PDOK)
-//! and worldwide. The workbench window runs in this plugin's own process.
-//!
-//! The same crate is the engine of the Civiel plugin (civiel/), which links
-//! it without the `plugin` feature: then the GIS tab's items are unused.
-
 #![cfg_attr(not(feature = "plugin"), allow(dead_code))]
 
 pub mod agent;
@@ -97,7 +87,6 @@ const I_MUTATION: IconKind = IconKind::Svg(include_bytes!("../assets/bgt-mutatie
 const I_CPT: IconKind = IconKind::Svg(include_bytes!("../assets/sonderingen.svg"));
 const I_SERVICES: IconKind = IconKind::Svg(include_bytes!("../assets/services.svg"));
 
-/// One-click imports from the ribbon (no window): command → what to fetch.
 enum Quick {
     Data(import::Dataset),
     Osm,
@@ -143,7 +132,6 @@ mod regional_quick_tests {
     }
 }
 
-/// A quick-import label in the interface language (`"nl|en"`).
 fn ql(label: &'static str) -> &'static str {
     let (nl, en) = label.split_once('|').unwrap_or((label, label));
     lang::tr(nl, en)
@@ -153,7 +141,6 @@ fn is_raster(q: &Quick) -> bool {
     matches!(q, Quick::Data(import::Dataset::Raster { .. }))
 }
 
-// Keep the old button ids: Open CAD Studio uses them to enable saved Quick Access Toolbar buttons.
 fn tool(id: &'static str, label: &'static str, icon: IconKind) -> RibbonItem {
     RibbonItem::LargeTool(ToolDef { id, label, icon, event: ModuleEvent::Command(commands::canonical(id).to_string()) })
 }
@@ -170,10 +157,6 @@ impl CadModule for GisModule {
     fn ribbon_groups(&self) -> &[RibbonGroup] {
         static GROUPS: OnceLock<Vec<RibbonGroup>> = OnceLock::new();
         GROUPS.get_or_init(|| {
-            // Worldwide tools first and large; the Dutch registers (PDOK, BGT,
-            // BRK, KLIC, AHN, BRO, NLCS) in one compact group of menus, at most
-            // a fifth of the ribbon, and off altogether with `netherlands:
-            // false` in the settings.
             use lang::tr;
             let world = |c: &str| matches!(c, "GIS_Q_OSM_MAP" | "GIS_Q_SATELLITE" | "GIS_Q_OSM");
             let quick_nl = |raster: bool| -> Vec<(&'static str, &'static str, IconKind)> {
@@ -192,7 +175,6 @@ impl CadModule for GisModule {
                         small("GIS_COORD", tr("Coördinaten", "Coordinates"), I_POINT),
                     ],
                 },
-                // Like the FreeCAD GIS workbench toolbars: any server, worldwide.
                 RibbonGroup {
                     title: tr("Kaarten & data", "Maps & data"),
                     tools: vec![
@@ -201,7 +183,6 @@ impl CadModule for GisModule {
                         tool("GIS_WFS", "WFS", I_VECTOR),
                         tool("GIS_OSM", "OpenStreetMap", I_GLOBE),
                         RibbonItem::LargeDropdown { id: "GIS_Q_WERELD", label: tr("Snel (wereld)", "Quick (world)"), icon: I_LAYERS, items: quick_world, default: "GIS_Q_OSM_MAP" },
-                        // One file dialog for vector files, rasters and point clouds.
                         RibbonItem::LargeTool(ToolDef {
                             id: "GIS_BESTAND",
                             label: tr("Bestand openen", "Open file"),
@@ -215,7 +196,6 @@ impl CadModule for GisModule {
                         }),
                     ],
                 },
-                // Heights: the AHN in the Netherlands, Terrain Tiles elsewhere.
                 RibbonGroup {
                     title: tr("Hoogte", "Elevation"),
                     tools: vec![
@@ -238,8 +218,6 @@ impl CadModule for GisModule {
                         small("GIS_IMPORT_REMOVE", tr("Import verwijderen", "Remove import"), I_LAYERS),
                     ],
                 },
-                // Block libraries (vehicles), like the vehicle sets of
-                // swept-path software.
                 RibbonGroup {
                     title: tr("Bibliotheek", "Library"),
                     tools: vec![
@@ -252,7 +230,6 @@ impl CadModule for GisModule {
                 },
             ];
             if lang::dutch() {
-                // The Netherlands: PDOK, BGT/BRK/KLIC/BRO to NLCS, AHN, NLCS checks.
                 groups.insert(
                     3,
                     RibbonGroup {
@@ -309,7 +286,6 @@ impl CadModule for GisModule {
     }
 }
 
-/// `GIS_AREA`: pick two opposite corners of the import area in the drawing.
 struct AreaCmd {
     first: Option<[f64; 2]>,
     site: Site,
@@ -336,8 +312,6 @@ impl InteractiveCommand for AreaCmd {
         site.set_origin((pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0);
         site.width = (w * 10.0).round() / 10.0;
         site.height = (h * 10.0).round() / 10.0;
-        // Write from a worker: this callback runs inside the host's input
-        // handling and must not wait on another host round-trip.
         bridge::spawn_command(move || match bridge::save_site(&site) {
             Ok(()) => {
                 bridge::info(&format!("Importgebied {} × {} m rond X {:.2} Y {:.2} ({}).", site.width, site.height, site.origin_e, site.origin_n, site.crs));
@@ -357,7 +331,6 @@ impl InteractiveCommand for AreaCmd {
     }
 }
 
-/// `GIS_POINT_INFO`: report a picked point in the project CRS, WGS 84 and RD/UTM.
 struct PointCmd {
     site: Site,
     unit_factor: f64,
@@ -399,8 +372,6 @@ impl InteractiveCommand for PointCmd {
     }
 }
 
-/// `GIS_PROFILE`: the route (picked, or a selected polyline), then the
-/// lower-left corner of the profile drawing.
 struct ProfileCmd {
     route: Vec<[f64; 2]>,
     picking_route: bool,
@@ -422,7 +393,6 @@ impl InteractiveCommand for ProfileCmd {
             return CommandStep::NeedPoint;
         }
         let (site, route, at) = (self.site.clone(), self.route.clone(), [pt[0], pt[1]]);
-        // A worker: this callback runs inside the host's input handling.
         bridge::spawn_command(move || {
             let opt = hoogte::settings();
             match hoogte::profile(&site, &route, at, &opt, &|_| {}) {
@@ -449,7 +419,6 @@ impl InteractiveCommand for ProfileCmd {
             pts.push(pt);
             return vec![PreviewWire::with_color(pts, [0.95, 0.6, 0.15, 1.0])];
         }
-        // The profile's foot: as long as the route, at the cursor.
         let length: f64 = self.route.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
         let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
         let foot = vec![[pt[0], pt[1], 0.0], [pt[0] + length * unit, pt[1], 0.0]];
@@ -457,7 +426,6 @@ impl InteractiveCommand for ProfileCmd {
     }
 }
 
-/// The route of a selected polyline or line, in drawing coordinates.
 fn selected_route(host: &mut dyn HostApi) -> Option<Vec<[f64; 2]>> {
     use ocs_plugin_api::host::codec::EntityType;
     let sel = host.selection();
@@ -477,7 +445,6 @@ fn selected_route(host: &mut dyn HostApi) -> Option<Vec<[f64; 2]>> {
     }
 }
 
-/// AHN outputs from a ribbon button or the command line.
 fn ahn_command(host: &mut dyn HostApi, verb: &str) {
     let Some(site) = require_site(host) else { return };
     let verb = verb.to_string();
@@ -498,23 +465,14 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str) {
     });
 }
 
-/// GIS_POINT_CLOUD over the point limit: count first and ask in the GIS
-/// window, with the same popup as the AHN page; its answer starts the
-/// import. True when the question was put. A script (`ID=`) cannot answer
-/// and a workbench that cannot open its window cannot ask: then nothing is
-/// asked, and the import comes in coarser and says so in its reply. The
-/// same holds when the window fails to open after the question was put.
 fn ask_point_cloud(site: &gis::site::Site, opt: &hoogte::AhnOptions) -> bool {
     let cloud = &opt.cloud;
-    // Without a class there is nothing to ask about: the import itself
-    // reports that at once, without reading the index.
     let can_ask = cloud.has_selected_classes() && !bridge::scripted() && ui::available();
     let count = || gis::pointcloud::tile_levels(basisdata::rd_bbox(site)?, cloud.edition, &|_| {});
     let Some(plan) = gis::pointcloud::ask_first(can_ask, cloud.spacing, count) else { return false };
     let Some(target) = bridge::target() else { return false };
     let (s, o) = (site.clone(), opt.clone());
     let coarser: ui::Fallback = Box::new(move || {
-        // On the workbench thread: import on a worker for the same drawing.
         std::thread::spawn(move || {
             bridge::with_command_context(target, Some(s.clone()), None, || {
                 report_ahn("GIS_POINT_CLOUD", hoogte::point_cloud(&s, &o, &|_| {}));
@@ -524,7 +482,6 @@ fn ask_point_cloud(site: &gis::site::Site, opt: &hoogte::AhnOptions) -> bool {
     ui::ask(ui::UiMsg::AskPointCloud { site: site.clone(), cloud: cloud.clone(), plan }, coarser).is_ok()
 }
 
-/// The outcome of an AHN command on the command line (and to a waiting script).
 pub(crate) fn report_ahn(verb: &str, result: Result<String, bridge::ImportError>) {
     match result.map_err(String::from) {
         Ok(m) => bridge::info(&m),
@@ -532,8 +489,6 @@ pub(crate) fn report_ahn(verb: &str, result: Result<String, bridge::ImportError>
     }
 }
 
-/// `GIS_QUANTITIES_TABLE`: pick the top-left corner of the bill of
-/// quantities.
 struct TableCmd;
 
 impl InteractiveCommand for TableCmd {
@@ -550,7 +505,6 @@ impl InteractiveCommand for TableCmd {
     }
 }
 
-/// The bill of quantities of the selection (or the whole drawing) at `at`.
 fn quantities_table(at: [f64; 2]) -> Result<String, String> {
     let t = bridge::target().ok_or("geen tekening actief")?;
     let doc = bridge::snapshot()?;
@@ -571,8 +525,6 @@ fn quantities_table(at: [f64; 2]) -> Result<String, String> {
     Ok(format!("Hoeveelhedenstaat: {} regels ({} elementen{}).", rows.len(), n, if sel.is_empty() { "" } else { ", van de selectie" }))
 }
 
-/// Validation, repair and quantities without the window: summary on the
-/// command line, report or CSV beside the drawing.
 fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
     let verb = verb.to_string();
     host.push_info(&format!("[Open Infra] {verb} …"));
@@ -613,7 +565,6 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 }
             }
         };
-        // A panic in a worker thread would leave the command without an answer.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(result)).unwrap_or_else(|p| Err(panic_text(p.as_ref())));
         match result {
             Ok(m) => bridge::info(&m),
@@ -622,7 +573,6 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
     });
 }
 
-/// The message of a caught panic, for the command line.
 pub(crate) fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     let msg = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
     format!("{} {msg}", lang::tr("interne fout:", "internal error:"))
@@ -630,8 +580,6 @@ pub(crate) fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 
 struct OpenInfra;
 
-/// `GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTIE]`: the NLCS
-/// design as a BGT mutation (IMGeo-GML 2.1.1) with a report, beside the drawing.
 fn mutation_command(host: &mut dyn HostApi, cmd: &str) {
     if require_site(host).is_none() {
         return;
@@ -659,8 +607,6 @@ fn mutation_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-/// `GIS_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]`: the drawing as IFC 4.3
-/// (IFC4X3_ADD2), beside it as `<tekening>_IFC4X3.ifc`.
 fn ifc_command(host: &mut dyn HostApi, cmd: &str) {
     let args = civiel::api::Args::parse(cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or(""));
     let (path, selection, texts) = ifc::args(&args);
@@ -674,11 +620,6 @@ fn ifc_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-/// `GIS_GEODATA [<pad.dwg|pad.dxf>]`: a copy of the drawing with a GEODATA
-/// object for the project location (as AutoCAD's GEOGRAPHICLOCATION writes
-/// it), for AutoCAD, Civil 3D and BricsCAD. The open drawing itself gets its
-/// GEODATA whenever the site is stored (`bridge::save_site`); the copy is
-/// for a drawing that should stay unchanged, or for DXF.
 fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
     let Some(site) = require_site(host) else { return };
     let arg = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim().trim_matches('"').to_string()).unwrap_or_default();
@@ -721,11 +662,6 @@ fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-/// `GIS_KLIC_REQUEST [SOORT=orientatie|graaf|calamiteit] [REFERENTIE=]
-/// [START=jjjj-mm-dd] [EIND=] [WERK=proefsleuvenGraven,…] [OMSCHRIJVING=]
-/// [LOCATIE=] [PAD=]`: a KLIC request for the selected closed polyline (else
-/// the project's import extent), checked against the Kadaster's rules and
-/// written as the GIA-POST message beside the drawing. Never sent.
 fn klic_aanvraag_command(host: &mut dyn HostApi, cmd: &str) {
     let Some(site) = require_site(host) else { return };
     let args = civiel::api::Args::parse(cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or(""));
@@ -764,10 +700,6 @@ fn klic_aanvraag_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-/// `GIS_NLCSPP_IMPORT <levering.xml>`; `GIS_NLCSPP_EXPORT` and
-/// `GIS_NLCSPP_CHECK` with `[NETBEHEERDER=Enexis|Liander|Stedin]
-/// [PROJECTNUMMER=] [AANNEMER=] [TEKENINGTYPE=] [VOLGNUMMER=] [PAD=]`:
-/// NLCS++ Netbeheer deliveries (see `nlcspp_host`).
 fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let Some(site) = require_site(host) else { return };
     let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim()).unwrap_or("");
@@ -818,7 +750,6 @@ fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     });
 }
 
-/// The hatches an export left out, for its message: by CAD handle, with why.
 fn hatches_left_out(left_out: &[(String, &str)]) -> String {
     if left_out.is_empty() {
         return String::new();
@@ -832,8 +763,6 @@ fn hatches_left_out(left_out: &[(String, &str)]) -> String {
     )
 }
 
-/// Exported elements in a profile frame without a profile mark, for the
-/// export's message: by CAD handle, for the user to check.
 fn unmarked_in_frames(handles: &[String]) -> String {
     if handles.is_empty() {
         return String::new();
@@ -853,9 +782,6 @@ fn unmarked_in_frames(handles: &[String]) -> String {
     )
 }
 
-/// `GIS_EXPORT [<pad.gpkg|pad.geojson>] [LAGEN=<tekst>] [SELECTIE] [ALLES]`
-/// (and `GIS_EXPORT_GPKG`, `GIS_EXPORT_GEOJSON` from the menu): the drawing's
-/// elements with their object data as geodata, beside the drawing by default.
 fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let Some(site) = require_site(host) else { return };
     let args = civiel::api::Args::parse(cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or(""));
@@ -878,8 +804,6 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             if feats.is_empty() {
                 return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").to_string() + &hatches_left_out(&left_out));
             }
-            // A large drawing's tables come without their styles: leave them
-            // out, and an import back takes the NLCS styles.
             let styles = if partial { geoexport::Styles::default() } else { geoexport::styles(&doc, &feats, t.unit_factor) };
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             if geojson {
@@ -908,8 +832,6 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     });
 }
 
-/// Server id, layer and resolution of a `GIS_Q_SERVER` line. Quoted values
-/// stay whole: a WMS layer name has spaces.
 fn server_args(cmd: &str) -> Option<(String, Option<String>, Option<f64>)> {
     let words: Vec<String> = civiel::api::split(cmd).into_iter().skip(1).collect();
     let kv = |k: &str| words.iter().find_map(|w| w.split_once('=').filter(|(a, _)| a.eq_ignore_ascii_case(k)).map(|(_, v)| v.to_string()));
@@ -920,8 +842,6 @@ fn server_args(cmd: &str) -> Option<(String, Option<String>, Option<f64>)> {
     Some((id, kv("LAAG").or_else(|| kv("LAYER")), kv("RES").and_then(|r| r.replace(',', ".").parse::<f64>().ok())))
 }
 
-/// `GIS_Q_SERVER <id> [LAAG=] [RES=m/px]` (or `JAAR=` for Topotijdreis):
-/// import any server of the catalogue by id, for scripts and agents.
 fn server_command(host: &mut dyn HostApi, cmd: &str) {
     let Some((id, layer, res)) = server_args(cmd) else {
         host.push_error("[Open Infra] GIS_Q_SERVER <id> [LAAG=] [RES=] of GIS_Q_SERVER JAAR=<1815–2014>");
@@ -971,15 +891,10 @@ fn quick(host: &mut dyn HostApi, q: &'static Quick, label: &'static str) {
     });
 }
 
-/// `GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] [RELATIEF] [naam]` or
-/// A word after the numbers of `GIS_SITE` that names the location: not a
-/// number, CRS or option.
 pub(crate) fn site_name_word(a: &str) -> bool {
     a.replace(',', ".").parse::<f64>().is_err() && !a.to_ascii_uppercase().starts_with("EPSG:") && !a.eq_ignore_ascii_case("RELATIEF") && !a.eq_ignore_ascii_case("ABSOLUUT")
 }
 
-/// `GIS_SITE RD <x> <y> [breedte] [hoogte] [RELATIEF] [naam]`: set the project
-/// location from a script, without the window.
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
@@ -1004,15 +919,12 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     }
     site.width = num(at + 2).unwrap_or(site.width);
     site.height = num(at + 3).unwrap_or(site.width);
-    // RELATIEF: the base point becomes 0,0 in the drawing; ABSOLUUT: CRS
-    // coordinates (the default).
     let keyword = |k: &str| args.iter().any(|a| a.eq_ignore_ascii_case(k));
     if keyword("RELATIEF") {
         site.absolute = false;
     } else if keyword("ABSOLUUT") {
         site.absolute = true;
     }
-    // Words after the numbers name the location (title block, window).
     let name: Vec<&str> = args
         .iter()
         .skip(at + 2)
@@ -1026,8 +938,6 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     } else {
         format!("{b:.5} N {a:.5} E")
     };
-    // A CRS that is not built in comes from epsg.io first (off the host's
-    // thread); without it the origin would keep the previous location.
     bridge::spawn_command(move || {
         if let Err(e) = gis::crs::ensure(&site.crs) {
             return bridge::error(&format!("GIS_SITE: {}: {e}", site.crs));
@@ -1055,7 +965,6 @@ fn save_site_reply(site: Site) {
     }
 }
 
-/// Base data from the command line or a ribbon button, without the window.
 fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
     let Some(site) = require_site(host) else { return };
     let verb = verb.to_string();
@@ -1086,7 +995,6 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
     });
 }
 
-/// Command words without the point answers a script may append (`10,20`).
 fn words(cmd: &str) -> Vec<&str> {
     cmd.split_whitespace()
         .skip(1)
@@ -1094,11 +1002,6 @@ fn words(cmd: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A drawing without an Open Infra site but with a GEODATA object (set in
-/// other CAD programs) gets its site from that object, once per
-/// tab. The drawing is read on a worker through the bridge, never with
-/// `host.document()` in dispatch (that stalls dispatch on large drawings); a
-/// drawing too large for a full snapshot is skipped.
 fn adopt_geodata(host: &mut dyn HostApi) {
     use ocs_plugin_api::host::codec::objects::ObjectType;
     if bridge::site().is_some() {
@@ -1111,7 +1014,6 @@ fn adopt_geodata(host: &mut dyn HostApi) {
     }
     TRIED.lock().unwrap().push(tab);
     let Some(target) = bridge::target() else { return };
-    // This automatic helper is not the requested command: keep its reply ID.
     std::thread::spawn(move || bridge::with_command_context(target, None, None, || {
         let Ok((doc, false)) = bridge::snapshot_with_partial() else { return };
         let found = doc.objects.values().find_map(|o| match o {
@@ -1138,7 +1040,6 @@ fn adopt_geodata(host: &mut dyn HostApi) {
     }));
 }
 
-/// `GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description]`.
 fn file_import(host: &mut dyn HostApi, path: &str, crs: Option<String>, survey: Option<String>) {
     let Some(site) = require_site(host) else { return };
     if path.is_empty() {
@@ -1153,7 +1054,6 @@ fn file_import(host: &mut dyn HostApi, path: &str, crs: Option<String>, survey: 
     });
 }
 
-/// The point `GIS_SERVICES` filters on: `LON=`/`LAT=`, or the site with `HIER`.
 fn services_location(args: &civiel::api::Args) -> Result<Option<[f64; 2]>, String> {
     let (lon, lat) = (args.f64("LON")?, args.f64("LAT")?);
     if let (Some(lon), Some(lat)) = (lon, lat) {
@@ -1166,9 +1066,6 @@ fn services_location(args: &civiel::api::Args) -> Result<Option<[f64; 2]>, Strin
     Ok(None)
 }
 
-/// `GIS_SERVICES [ZOEK=<tekst>] [CATEGORIE=<c>[;<c>]] [TYPE=WMS|WFS|XYZ] [HIER | LON= LAT=] [LIMIET=50]`:
-/// search the service catalogue; the matches come back as JSON (`ID=`).
-/// Without arguments it opens the service browser.
 fn services_command(host: &mut dyn HostApi, cmd: &str) {
     let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or("");
     let args = civiel::api::Args::parse(rest);
@@ -1224,9 +1121,6 @@ fn services_command(host: &mut dyn HostApi, cmd: &str) {
     }
 }
 
-/// `GIS_SERVICE_LOAD DIENST=<id> [LAAG=<laag>] [RESOLUTIE=m/px] [LIMIET=5000]`:
-/// one layer of a catalogue service (id from `GIS_SERVICES`) into the project
-/// area. A map without `RESOLUTIE=` picks its resolution from the area.
 fn service_load_command(host: &mut dyn HostApi, cmd: &str) {
     let Some(site) = require_site(host) else { return };
     let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or("");
@@ -1255,8 +1149,6 @@ fn service_load_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-/// The resolution (none: chosen from the area) and feature limit of
-/// `GIS_SERVICE_LOAD`.
 fn service_load_options(args: &civiel::api::Args) -> Result<(Option<f64>, usize), String> {
     let num = |nl: &str, en: &str| -> Result<Option<f64>, String> { Ok(args.f64(nl)?.or(args.f64(en)?)) };
     let res = num("RESOLUTIE", "RESOLUTION")?.map(|r| r.max(0.02));
@@ -1277,24 +1169,18 @@ mod service_load_tests {
             </Layer></Capability></WMS_Capabilities>"#;
         let caps = gis::caps::parse_wms("https://example.org/wms", xml).unwrap();
         let layer = caps.layers.iter().find(|l| l.name == "Kadastralekaart").unwrap();
-        // The 213 × 278 m site that came out at 25 cm.
         let site = Site { width: 213.0, height: 278.0, ..Site::default() };
         let resolution = |rest: &str| import::service_wms_resolution(&site, &caps, layer, options(rest).0);
 
         assert_eq!(options("DIENST=pdok-kadastralekaart-wms"), (None, 5000));
         assert_eq!(resolution("DIENST=pdok-kadastralekaart-wms"), Ok(0.10));
-        // An explicit resolution stays as given.
         assert_eq!(options("DIENST=pdok-kadastralekaart-wms RESOLUTIE=0.25 LIMIET=10"), (Some(0.25), 10));
         assert_eq!(resolution("DIENST=pdok-kadastralekaart-wms RESOLUTION=0,5"), Ok(0.5));
         assert_eq!(options("pdok-kadastralekaart-wms RESOLUTIE=0.001").0, Some(0.02));
         assert!(service_load_options(&civiel::api::Args::parse("RESOLUTIE=fijn")).is_err());
-        // An area the layer cannot draw is refused before any request.
         let large = Site { width: 10_000.0, height: 10_000.0, ..Site::default() };
         assert!(import::service_wms_resolution(&large, &caps, layer, None).is_err());
 
-        // The Services page loads at its own 0.25 m/px. A 3 × 3 km RD site is
-        // over the limit there; a layer that offers only Web Mercator is
-        // reprojected, so the importer also checks the source grid (#200).
         let xml = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"><Service><Title>S2</Title></Service><Capability>
             <Layer><Title>Root</Title><CRS>EPSG:3857</CRS>
               <Layer><Name>s2cloudless</Name><Title>Sentinel-2</Title></Layer>
@@ -1308,7 +1194,6 @@ mod service_load_tests {
     }
 }
 
-/// `GIS_VEHICLE <id> [ZIJ|SIDE]`: insert a vehicle block at a picked point.
 fn vehicle_command(host: &mut dyn HostApi, cmd: &str) {
     let args = words(cmd);
     let side = args.iter().any(|a| a.eq_ignore_ascii_case("ZIJ") || a.eq_ignore_ascii_case("SIDE"));
@@ -1326,11 +1211,6 @@ fn vehicle_command(host: &mut dyn HostApi, cmd: &str) {
     bridge::start_interactive(host, Box::new(library::place::InsertCmd::new(v, view, unit)));
 }
 
-/// `GIS_IMPORT_REMOVE [<id> | LIST]`: remove one import from the drawing,
-/// and only what it drew (#143): the elements its record names, then each
-/// of their layers that is empty after it, as one undo step. Work drawn by
-/// hand on the same layers and other imports stay. Without an argument,
-/// pick an element of the import; `LIST` (`LIJST`) lists the imports.
 fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
     match cmd.split_whitespace().nth(1).map(str::to_owned) {
         None => bridge::start_interactive(host, Box::new(ImportPickCmd)),
@@ -1348,7 +1228,6 @@ fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
     }
 }
 
-/// `GIS_IMPORT_REMOVE` without an argument: the import of a picked element.
 struct ImportPickCmd;
 
 impl InteractiveCommand for ImportPickCmd {
@@ -1362,7 +1241,6 @@ impl InteractiveCommand for ImportPickCmd {
         CommandStep::NeedPoint
     }
     fn on_object_pick(&mut self, handle: ocs_plugin_api::host::codec::Handle, _pt: [f64; 3]) -> CommandStep {
-        // A worker: this callback runs inside the host's input handling.
         bridge::spawn_command(move || {
             let import = bridge::ImportRecord::all().into_iter().find(|import| import.handles().contains(&handle));
             match import {
@@ -1377,7 +1255,6 @@ impl InteractiveCommand for ImportPickCmd {
     }
 }
 
-/// The imports recorded in the drawing, one per line.
 fn import_list() -> String {
     let all = bridge::ImportRecord::all();
     if all.is_empty() {
@@ -1398,8 +1275,6 @@ fn import_list() -> String {
     lines.join("\n")
 }
 
-/// Remove `import` ([`bridge::remove_import`]) and say what went, and
-/// what stayed and why.
 fn import_remove_report(import: &bridge::ImportRecord) {
     match bridge::remove_import(import) {
         Ok(removal) => {
@@ -1448,14 +1323,10 @@ fn import_remove_report(import: &bridge::ImportRecord) {
     }
 }
 
-/// `GIS_SWEPT_PATH <id> [interval] [ACHTERUIT] [KNIK=] [PAD=]`: drive a vehicle
-/// along a selected polyline (or picked points, or `PAD=`) and draw its
-/// swept path, forward or in reverse.
 fn swept_command(host: &mut dyn HostApi, cmd: &str) {
     library::place::swept_command(host, cmd);
 }
 
-/// `GIS_VEHICLE_CATALOG [categorie] [ZIJ|SIDE]`: lay out the library.
 fn catalogue_command(host: &mut dyn HostApi, cmd: &str) {
     let args = words(cmd);
     let side = args.iter().any(|a| a.eq_ignore_ascii_case("ZIJ") || a.eq_ignore_ascii_case("SIDE"));
@@ -1478,10 +1349,6 @@ impl BuiltinPlugin for OpenInfra {
         Box::new(GisModule)
     }
 
-    // Nothing from the drawing at load: since API 14 the host answers
-    // requests only after loading, so the site and units are read on the
-    // first command (dispatch attaches). Managed mode opens its work folder
-    // now, before any command checks or writes in it.
     fn on_load(&mut self, host: &mut dyn HostApi) {
         if let Err(e) = agent::Mode::from_env() {
             host.push_error(&format!("[Open Infra] {e}"));
@@ -1492,7 +1359,6 @@ impl BuiltinPlugin for OpenInfra {
         bridge::handle_document_notification(notification);
     }
 
-    /// The AI tools (API v25): `commands`, `run` and `status`; see `open_infra::agent`.
     fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {
         crate::agent::tools("GIS_")
     }
@@ -1509,18 +1375,13 @@ impl BuiltinPlugin for OpenInfra {
 }
 
 impl OpenInfra {
-    /// One command line: typed or from a script (`call` is `None`), or from the
-    /// AI tools, whose `call` says where the answer goes.
     fn dispatch_line(&self, host: &mut dyn HostApi, cmd: &str, call: Option<&agent::Call>) -> bool {
-        // The English name from here on, also for an older (Dutch) alias.
         let cmd = commands::normalise(cmd);
         let verb = cmd.split_whitespace().next().unwrap_or("").to_string();
         if !verb.starts_with("GIS_") {
             return false;
         }
         bridge::attach(host);
-        // Scripts: ID=<name> answers in <config>/api/<name>.json. The AI tools'
-        // line has no ID: its answer goes to its job.
         let (cmd_owned, reply) = match call {
             Some(c) => (cmd.to_string(), Some(civiel::api::Reply::Job(c.job.clone()))),
             None => {
@@ -1535,7 +1396,6 @@ impl OpenInfra {
             bridge::reply(false, &e);
             return true;
         }
-        // An explicit location must not race with automatic GEODATA adoption.
         if verb != "GIS_SITE" { adopt_geodata(host); }
         match verb.as_str() {
             "GIS_INFRA_LIBRARY" => { open(host, ui::Tab::Library); ui::send(ui::UiMsg::InfraLibrary); bridge::reply(true, "Infra-bibliotheek geopend"); }
@@ -1556,8 +1416,6 @@ impl OpenInfra {
             "GIS_BGT" => open(host, ui::Tab::Nlcs),
             "GIS_AHN" => open(host, ui::Tab::Ahn),
             "GIS_NLCS_CHECK" | "GIS_QUANTITIES" => {
-                // The window shows the result; without it, or for a script
-                // waiting for the answer (ID=), the command line.
                 let tab = if verb == "GIS_QUANTITIES" { ui::Tab::Hoeveelheden } else { ui::Tab::Controle };
                 if !bridge::scripted() && ui::open(tab).is_ok() {
                     ui::send(ui::UiMsg::Run(tab));
@@ -1594,7 +1452,6 @@ impl OpenInfra {
             "GIS_GEODATA" => geodata_command(host, cmd),
             "GIS_KLIC_REQUEST" => klic_aanvraag_command(host, cmd),
             "GIS_KLIC_FOLDER" | "GIS_KLIC_WATCH" => {
-                // `GIS_KLIC_FOLDER [MAP=<map>|<map>] [VOLGEN=ja|nee]`; the ribbon's GIS_KLIC_WATCH follows.
                 let Some(site) = require_site(host) else { return true };
                 let args = civiel::api::Args::parse(cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or(""));
                 let dir = args.str("MAP").map(str::to_string).or_else(|| (!args.words.is_empty()).then(|| args.words.join(" "))).map(|d| std::path::PathBuf::from(d.trim_matches('"')));
@@ -1611,9 +1468,7 @@ impl OpenInfra {
                 base_data(host, &verb, arg);
             }
             "GIS_KLIC" => {
-                // From the ribbon's file dialog: "GIS_KLIC <path>" (original case).
                 let arg = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim().trim_matches('"')).unwrap_or("");
-                // The same file button opens NLCS++ deliveries of the operators.
                 if !arg.is_empty() && nlcspp_host::is_delivery(std::path::Path::new(arg)) {
                     nlcspp_command(host, "GIS_NLCSPP_IMPORT", &format!("GIS_NLCSPP_IMPORT {arg}"));
                 } else if arg.is_empty() {
@@ -1625,7 +1480,6 @@ impl OpenInfra {
                 }
             }
             "GIS_RASTER_IMPORT" => {
-                // GeoTIFF, ASC, JPG/PNG with a world file, point clouds (LAS/LAZ, E57, PLY, PTS, XYZ).
                 let arg = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim().trim_matches('"').to_string()).unwrap_or_default();
                 let Some(site) = require_site(host) else { return true };
                 if arg.is_empty() {
@@ -1651,10 +1505,7 @@ impl OpenInfra {
             }
             "GIS_VEHICLES" | "GIS_LIBRARY" => open(host, ui::Tab::Library),
             "GIS_FILE" => {
-                // From the ribbon's file dialog: "GIS_FILE <path>" (original case).
                 let arg = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim().trim_matches('"')).unwrap_or("");
-                // One file dialog for all geodata: vector files go to the GIS
-                // file page, rasters and point clouds to their own readers.
                 let kind = gis::files::kind(std::path::Path::new(arg));
                 if !arg.is_empty() && matches!(kind, gis::files::Kind::Raster | gis::files::Kind::PointCloud) {
                     let Some(site) = require_site(host) else { return true };
@@ -1694,7 +1545,6 @@ impl OpenInfra {
                 });
             }
             "GIS_Q_CPT" => {
-                // The CPTs and boreholes of the BRO in plan; BRON=sonderingen|boringen.
                 if require_site(host).is_none() {
                     return true;
                 }
@@ -1715,8 +1565,6 @@ impl OpenInfra {
             }
             "GIS_FILE_IMPORT" => {
                 let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim()).unwrap_or("");
-                // Preserve spaces in old unquoted paths. A description can
-                // itself be a quoted path and must be the last argument.
                 let (rest, survey) = survey::split_option(rest);
                 let (path, crs) = match rest.rsplit_once(char::is_whitespace) {
                     Some((p, c)) if c.to_ascii_uppercase().starts_with("EPSG:") => (p.trim(), Some(c.to_string())),
@@ -1763,8 +1611,6 @@ impl OpenInfra {
 #[cfg(all(feature = "plugin", not(target_os = "macos")))]
 ocs_plugin_api::export_plugin!(OpenInfra);
 
-// The pinned OCS runner loads these symbols on the runner's main thread.
-// The GIS workbench uses that thread for AppKit on macOS.
 #[cfg(all(feature = "plugin", target_os = "macos"))]
 mod macos_plugin {
     #[no_mangle]
@@ -1777,7 +1623,6 @@ mod macos_plugin {
         if socket.is_null() {
             return 2;
         }
-        // SAFETY: OCS passes a live, NUL-terminated socket name.
         let socket = unsafe { std::ffi::CStr::from_ptr(socket) }.to_string_lossy().into_owned();
         match std::panic::catch_unwind(|| crate::ui::run_macos_plugin(socket)) {
             Ok(Ok(())) => 0,
@@ -1798,8 +1643,6 @@ mod macos_plugin {
 #[cfg(test)]
 mod gis_worker_tests;
 
-// OCS v2026.51, revision ea0f51e65c54; the released host schema (see #122).
-// Runs in the offline lane and in every release platform before publication.
 #[cfg(test)]
 #[test]
 fn released_host_wire_schema() {

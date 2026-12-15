@@ -1,5 +1,3 @@
-"""Sharp stills for a promo video: top views stitched from
-3 x 3 captures into 3840 x 2160 (2x), from my own Open CAD Studio."""
 import sys, time, subprocess
 from pathlib import Path
 from PIL import Image
@@ -8,13 +6,12 @@ from citytest import clear
 
 OUT = rec.V.parent / "stills"
 OUT.mkdir(exist_ok=True)
-CROP = (176, 30, 1744, 912)          # the viewport without the host's overlays
+CROP = (176, 30, 1744, 912)
 CW, CH = CROP[2] - CROP[0], CROP[3] - CROP[1]
 
 
 def stitch(name, cx, cy, wt, jpg=True):
-    """A 3840 x 2160 top view of a box `wt` wide around (cx, cy)."""
-    s = wt / (3 * CW)                          # world units per captured pixel
+    s = wt / (3 * CW)
     ht = 3 * CH * s
     canvas = Image.new("RGB", (3 * CW, 3 * CH))
     tmp = rec.V / "citytest" / "tile.png"
@@ -22,7 +19,6 @@ def stitch(name, cx, cy, wt, jpg=True):
         for i in range(3):
             xc = cx - wt / 2 + (i + 0.5) * CW * s
             yc = cy + ht / 2 - (j + 0.5) * CH * s
-            # The crop's centre lies (509 - 471) px above the viewport's centre.
             yv = yc - (509 - (CROP[1] + CROP[3]) / 2) * s
             b = (xc - 960 * s, yv - 509 * s, xc + 960 * s, yv + 509 * s)
             rec.capture(tmp, bounds=b)

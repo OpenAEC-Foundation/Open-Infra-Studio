@@ -1,47 +1,4 @@
 #!/usr/bin/env python3
-"""End-to-end test of the LandXML export (and the corridor in the IFC 4.3
-export) in Open CAD Studio.
-
-Runs its own Open CAD Studio (REST on --port, default 18813) with an
-isolated configuration folder (``XDG_CONFIG_HOME``), so the plugin
-installed for daily use is left alone. A window appears.
-
-Builds a small civil model in Dordrecht (``GIS_SITE RD 104885 425320 200
-150 Dordrecht``):
-
-  tin          CIV_TIN BRON=AHN: the existing ground (status B)
-  points       CIV_POINT: two survey points with code
-  axis         CIV_ALIGNMENT PI=… R=…: an alignment from PIs with a curve
-  profiles     CIV_LONG_PROFILE and CIV_DESIGN_PROFILE (PVIs, curves)
-  corridor     CIV_CORRIDOR SJABLOON=weg: design TIN (N), feature lines
-  landxml      CIV_LANDXML_EXPORT … ALLES, validated against the LandXML
-               1.2 XSD
-  round trip   the file read back with CIV_LANDXML into a new drawing
-  ifc          CIV_IFC BESTAND=… (main's IFC 4.3 export), opened and
-               validated with ifcopenshell (schema and EXPRESS rules),
-               alignment lengths, stations and georeferencing read back; the
-               corridor as IfcRoad with road parts, courses and earthwork
-               bodies, their volumes against the corridor's own
-  selection    only the selected axis is exported
-  millimetres  a drawing in mm with a relative site: the same lengths
-
-Validation needs a venv with lxml and ifcopenshell (PyPI) under
-target/e2e-uitwisseling/venv (see uitwisseling_check.py). Nothing is
-uploaded anywhere.
-
-Usage
-  python3 tests/e2e/uitwisseling_e2e.py [--ocs PATH] [--port 18813]
-  python3 tests/e2e/uitwisseling_e2e.py --height-references [--ahn]
-  python3 tests/e2e/uitwisseling_e2e.py --survey-sources [--online]
-
-The last two commands are offline. With --ahn the height checks also run
-the sewer checks that fetch AHN from PDOK. With --online the survey checks
-also download NSGI's RD correction grid and EPSG definitions. Set OCS_BIN and
-OCS_BUNDLED_PLUGINS_DIR to the host and a directory with both plugins.
-No GUI or venv is needed.
-
-The report goes to target/e2e-uitwisseling/rapport.md.
-"""
 
 import argparse
 import contextlib
@@ -84,8 +41,6 @@ def check(**files):
 
 
 def height_references(root, ahn=False):
-    """Follow survey heights through design, DWG reopen and exchange.
-    With `ahn` the sewer cases that fetch AHN from PDOK run as well."""
     from infra_objects import drawing, fields
 
     def landxml(name, body, datum, system=""):
@@ -114,8 +69,6 @@ def height_references(root, ahn=False):
         return json.loads(file.read_text(encoding="utf-8"))
 
     pier = surface("pier", 10, "Pier")
-    # Horizontal work has no vertical record. A name from an observation
-    # must be usable as the exact previous name, including literal quotes.
     with drawing(root) as (send, run):
         doc = (REPO / "tests/fixtures/landxml/site.xml").read_text()
         axis = landxml("axis", doc[doc.index("<Alignments>"):doc.index("</LandXML>")], "", "x" * 240)
@@ -123,8 +76,6 @@ def height_references(root, ahn=False):
         quoted = point("Ref", 2, 1, "Pier &quot;7&quot;")
         run(f"CIV_LANDXML {quoted}", "quoted")
         h, = handles("Point")
-        # The second point needs a ground that is not there. The first,
-        # with its own Z, must not stay behind from the refused command.
         run("CIV_POINT 4,3,2 3,2 NR=P", "halfPlaced", success=False)
         assert handles("Point") == [h]
         send("select", handles=[h])
@@ -138,8 +89,6 @@ def height_references(root, ahn=False):
         run("CIV_TIN BRON=PUNTEN", "sameZero")
         assert "oi.height.v1.datum=NAP" in fields(send, handles("Mesh")[0], "OPENINFRA")
 
-    # Two adjacent surveys spell the system of NAP differently. The design
-    # of 24 m² crosses their shared edge and names the system only.
     with drawing(root) as (send, run):
         run(f"CIV_LANDXML {surface('west', 10, 'NAP', system='NAP height')}", "west")
         east = surface("east", 10, "NAP", system="NAP height (EPSG:5709)", xy=((20, 0), (20, 10), (0, 10)))
@@ -150,8 +99,6 @@ def height_references(root, ahn=False):
             run(command, key)
             assert math.isclose(result(key)["data"]["ophogen_m3"], 24, rel_tol=0.02), result(key)
 
-    # The two surveys name only the system. A design 1 m higher on each
-    # links both spellings to NAP, so the 200 m² compare as one ground.
     with drawing(root) as (send, run):
         for name, height, datum, status in (("westGround", 10, "", ""), ("westDesign", 11, "NAP", " STATUS=N")):
             run(f"CIV_LANDXML {surface(name, height, datum, system='NAP height')}{status}", name)
@@ -174,7 +121,6 @@ def height_references(root, ahn=False):
         run("CIV_TIN BRON=SELECTIE STATUS=N", "sampleConflict", success=False)
         assert all(name in result("sampleConflict")["message"] for name in ("Yard", "Pier"))
 
-    # The code joins three observations. Only two have a measured Z.
     for z in ("", "0"):
         with drawing(root) as (send, run):
             codes = root / "codes.csv"
@@ -182,8 +128,6 @@ def height_references(root, ahn=False):
             run(f"CIV_POINTS_IMPORT {codes} FORMAAT=PENZD DATUM=Pier CODES=ja", "coded")
             assert handles("Polyline3D" if z else "Polyline")
             if z:
-                # The breakline stays on Pier while one of its observations
-                # is. It follows when the last one is corrected to Yard.
                 line, = handles("Polyline3D")
                 by_number = {n: h for h in handles("Point") for n in "ABC" if f"puntnummer={n}" in fields(send, h, "OPENINFRA")}
                 for key, numbers, datum in (("two", "AB", "Pier"), ("third", "C", "Yard")):
@@ -194,9 +138,6 @@ def height_references(root, ahn=False):
             run("CIV_TIN BRON=PUNTEN", "codedGround", success=bool(z))
             assert bool(handles("Mesh")) == bool(z)
 
-    # Confirming all points of an undeclared import also declares their
-    # breakline. A line from CIV_CODES_APPLY follows a correction as well,
-    # also after DWG reopen.
     codes.write_text("A,0,0,4,LBRK1 B\nB,10,0,4,LBRK1\nC,0,10,0,LBRK1\n")
     for key, imported, correction in (("confirmed", "CODES=ja", "DATUM=Yard"), ("applied", "DATUM=Pier", "VAN=Pier DATUM=Yard")):
         with drawing(root) as (send, run):
@@ -232,18 +173,12 @@ def height_references(root, ahn=False):
                     assert "Pier" in reply["message"] and "Yard" in reply["message"], reply
                     assert send("query")["entities"] == before
                 else:
-                    # The selected B mesh is the design. Its own triangles
-                    # cannot also contribute to the existing ground.
                     data = reply["data"]
                     assert math.isclose(data["ophogen_m3"], 100) and data["afgraven_m3"] == 0, reply
                     assert data["hoogtereferentie_melding"] in reply["message"], reply
             send("select", handles=[meshes[0]])
             run("CIV_ELEVATION_ANALYSIS", "one")
             send("select", handles=[])
-            # Two surveys of the same place, 1 m apart: the later one lies
-            # on top and covers the earlier one, so the whole ground is the
-            # later one alone, whatever the earlier one's reference.
-            # CIV_INFO shows the overlap and its step of 1 m.
             run("CIV_ELEVATION_ANALYSIS", "both")
             run("CIV_INFO", "diagnose")
             info = result("diagnose")
@@ -259,8 +194,6 @@ def height_references(root, ahn=False):
                 assert crs is not None and crs.get("verticalDatum") == ("Pier" if len(selection) == 1 else None)
                 assert bool(result(key)["data"].get("waarschuwing")) == (len(selection) > 1)
             if datum:
-                # The surveyor has confirmed a mislabel on Yard. Resolve
-                # that delivery, keeping the other one byte-for-byte intact.
                 records = {e["handle"]: fields(send, e["handle"], "OPENINFRA") for e in send("query")["entities"]}
                 yard_parts = [h for h, row in records.items() if "oi.height.v1.datum=Yard" in row]
                 assert len(yard_parts) == 2, records
@@ -282,8 +215,6 @@ def height_references(root, ahn=False):
                 run("CIV_VOLUME_TIN KAART=nee", "repaired")
                 assert math.isclose(result("repaired")["data"]["ophogen_m3"], 100)
 
-    # Three revisions have identical file names, metadata and footprints.
-    # The 100 m² triangle must never be measured twice against both bases.
     with drawing(root) as (send, run):
         run("GIS_SITE RD 155000 463000 400 400 Pier", "site")
         for i in range(3):
@@ -295,14 +226,10 @@ def height_references(root, ahn=False):
         assert sum("IFCGEOGRAPHICELEMENT(" in line and ".TERRAIN." in line for line in out.read_text().splitlines()) == 3
         meshes = handles("Mesh")
         for key, command in (("gridOverlap", "CIV_VOLUME"), ("exactOverlap", "CIV_VOLUME_TIN KAART=nee")):
-            # The latest revision against the rest: r1 lies on r0, so the
-            # triangle is measured once, against r1.
             send("select", handles=meshes[2:])
             run(command, key)
             data = result(key)["data"]
             assert math.isclose(data["ophogen_m3"], 100) and data["afgraven_m3"] == 0, data
-            # Two selected revisions are a pair: the first one read is the
-            # ground. GROND= names the ground and reverses the comparison.
             send("select", handles=[meshes[0], meshes[2]])
             run(command, key + "Pair")
             data = result(key + "Pair")["data"]
@@ -313,8 +240,6 @@ def height_references(root, ahn=False):
             data = result(key + "Reversed")["data"]
             assert math.isclose(data["afgraven_m3"], 200) and data["ophogen_m3"] == 0, data
         latest = meshes[2:] + handles("Polyline3D")[2:]
-        # A pad 100 m away lies on one survey. The overlapping revisions
-        # are not under it and take no part in its volume.
         send("select", handles=[])
         run(f"CIV_LANDXML {surface('plain', 10, 'Pier', xy=((100, 0), (200, 0), (100, 100)))}", "plain")
         run("CIV_PLATEAU PUNTEN=120,10;140,10;140,30;120,30 PEIL=11 TALUD=1:2 NAAM=Kavel", "pad")
@@ -323,11 +248,9 @@ def height_references(root, ahn=False):
         send("select", handles=latest)
         run("CIV_HEIGHT_REFERENCE DATUM=Yard VAN=Pier ONTGRENDEL=ja", "latest")
         assert ["oi.height.v1.datum=Yard" in fields(send, h, "OPENINFRA") for h in meshes] == [False, False, True]
-        # A survey on Yard 100 m away is not under a second pad on Pier.
         run("CIV_PLATEAU PUNTEN=120,40;130,40;130,50;120,50 PEIL=11 TALUD=1:2 NAAM=Buur", "beside")
         assert result("beside")["data"]["ophogen_m3"] > 0, result("beside")
 
-    # A selection of the existing ground itself must still find the design.
     with drawing(root) as (send, run):
         run("GIS_SITE RD 155000 463000 100 100 Pier", "site")
         run(f"CIV_LANDXML {pier} STATUS=B", "ground")
@@ -338,8 +261,6 @@ def height_references(root, ahn=False):
             run(command, key)
             data = result(key)["data"]
             assert math.isclose(data["ophogen_m3"], 100) and data["afgraven_m3"] == 0, data
-        # A plain 3D line also carries elevations. It cannot inherit the
-        # reference of the terrain by appearing beside it in the exchange.
         send("select", handles=[])
         send("run", cmd="3DPOLY 1,1,7 1,2,8 3,3,7  ")
         out = root / "line.ifc"
@@ -347,8 +268,6 @@ def height_references(root, ahn=False):
         crs = next(line for line in out.read_text().splitlines() if "IFCPROJECTEDCRS(" in line)
         assert "'Pier'" not in crs and result("line")["data"]["waarschuwing"], crs
 
-        # A second design elsewhere is irrelevant. COPY one metre east
-        # retains the original ID and overlaps 90.25 m² of the footprint.
         original = next(e for e in send("query")["entities"] if e["type"] == "Mesh" and e["handle"] not in meshes)
         remote = surface("otherDesign", 12, "Yard", xy=((101, 0), (120, 0), (101, 10)))
         run(f"CIV_LANDXML {remote} STATUS=N", "otherDesign")
@@ -365,13 +284,6 @@ def height_references(root, ahn=False):
         run("CIV_VOLUME_TIN KAART=nee", "chosenPair")
         assert math.isclose(result("chosenPair")["data"]["ophogen_m3"], 100)
 
-    # A design of 102,400 points is stored as two meshes. A copy of the
-    # second one is another terrain. Either original mesh still selects
-    # the whole design of 31.9 x 31.9 m, 1 m above the ground. A copy of the
-    # first one, made apart to another place, is a terrain of its own too:
-    # each copy alone gives its own part of the volume, not the whole. The
-    # whole design copied in one go and turned is one copy: either of its
-    # tiles selects all of it.
     n = 320
     nodes = "".join(f'<P id="{r * n + c + 1}">{r / 10} {c / 10} 11</P>' for r in range(n) for c in range(n))
     faces = "".join(f"<F>{a} {a + 1} {a + n}</F><F>{a + 1} {a + n + 1} {a + n}</F>"
@@ -413,8 +325,6 @@ def height_references(root, ahn=False):
             whole.append(result(f"turnedVolume{n}")["data"]["ophogen_m3"])
         assert all(math.isclose(v, 31.9 ** 2, rel_tol=1e-6) for v in whole), ("a terrain copied whole and turned is one copy", whole)
 
-    # A hand-drawn breakline contributes geometry, not a declaration.
-    # The result must still remember the survey when compared with Yard.
     survey = root / "observations.xml"
     fixture = REPO / "tests" / "fixtures" / "landxml" / "survey-feet.xml"
     survey.write_text(fixture.read_text().replace("<CgPoints>", '<CoordinateSystem verticalDatum="Pier"/><CgPoints>'))
@@ -432,8 +342,6 @@ def height_references(root, ahn=False):
         run(f"CIV_LANDXML_EXPORT PAD={out}", "partial")
         assert ET.parse(out).find(".//{*}Surface") is not None
         assert "verticalDatum" not in out.read_text() and result("partial")["data"]["waarschuwing"]
-        # Yard lies on top but leaves a strip of Pier at x < 1 m: the whole
-        # ground uses both and cannot have one reference.
         run(f"CIV_LANDXML {surface('other', 11, 'Yard', xy=((1, 0), (20, 0), (1, 10)))}", "other")
         send("select", handles=[])
         run("CIV_ELEVATION_ANALYSIS", "conflict", success=False)
@@ -442,15 +350,12 @@ def height_references(root, ahn=False):
 
     existing_ground(root, ahn)
 
-    # The design covers the entire network. An unused fallback terrain
-    # cannot change its datum or invalidate a saved cover calculation.
     with drawing(root) as (send, run):
         run(f"CIV_LANDXML {pier} STATUS=N", "primary")
         run("CIV_SEWER PUNTEN=1,2;8,2 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=cover MAAIVELD=ONTWERP BOB=6", "cover")
         far = surface("remote", 11, "Yard", xy=((101, 0), (120, 0), (101, 10)))
         run(f"CIV_LANDXML {far}", "remote")
         run("CIV_SEWER_UPDATE RIOOL=cover REFERENTIE=ONTWERP", "covered")
-        # PVC wall 7.3 mm, invert 6.00 m, outside diameter 250 mm.
         assert math.isclose(result("covered")["data"]["leidingen"][0]["dekking_min"], 10 - (6 + .250 - .0073))
         assert not send("save", path=str(root / "cover.dwg")).get("dropped_on_save")
     with drawing(root, root / "cover.dwg") as (send, run):
@@ -459,8 +364,6 @@ def height_references(root, ahn=False):
         assert row[14:16] == ["3,757", "0,80"], row
 
     if ahn:
-        # A design on NAP covers half of a street in Dordrecht. AHN gives the
-        # other half. A survey on Yard, 100 m away, is not under this sewer.
         with drawing(root) as (send, run):
             run("GIS_SITE RD 104885 425320 200 150 Dordrecht", "street")
             run(f"CIV_LANDXML {surface('yardSurvey', 11, 'Yard', xy=((104960, 425380), (104975, 425380), (104960, 425390)))}", "yardSurvey")
@@ -470,8 +373,6 @@ def height_references(root, ahn=False):
             ground = result("filled")["data"]["maaiveld"]
             assert "AHN" in ground and "TIN N" in ground, result("filled")
 
-        # The same half on Pier, with the sewer starting outside it. AHN
-        # cannot fill the gap, so the profile draws without it.
         with drawing(root) as (send, run):
             run("GIS_SITE RD 104885 425320 200 150 Dordrecht", "localStreet")
             half = surface("pierHalf", 2.5, "Pier", xy=((104880, 425270), (104920, 425270), (104880, 425300)))
@@ -481,8 +382,6 @@ def height_references(root, ahn=False):
             run("CIV_SEWER_PROFILE RIOOL=local", "localProfile")
             assert "AHN" not in result("localProfile")["message"], result("localProfile")
 
-    # The only sampled terrain is at x=7. A first estimate at x=10
-    # is not evidence for the next one at x=16 or for pipe cover.
     with drawing(root) as (send, run):
         patch = surface("patch", 10, "Pier", xy=((6.7, 9.7), (7.5, 9.7), (7, 10.6)))
         run(f"CIV_LANDXML {patch}", "patch")
@@ -491,9 +390,6 @@ def height_references(root, ahn=False):
         assert [p["maaiveld_schatting_m"] for p in data["putten"]] == [3, 9], data
         assert data["leidingen"][0]["dekking_min"] is None
 
-    # Ground at (x,2) rises by 0.1 m per metre and ends at x=16.
-    # Moving P102 from x=8 to x=50 replaces the old level of 10.80 m
-    # with an estimate of 11.60 m from the last sample, 34 m away.
     with drawing(root) as (send, run):
         run("GIS_SITE RD 155000 463000 100 100 Pier", "sewer_site")
         run(f"CIV_LANDXML {surface('slope', 10, 'Pier', 12)}", "sewer_ground")
@@ -549,8 +445,6 @@ def height_references(root, ahn=False):
         report = Path(result("gapCheck")["data"]["csv"])
         original = report.read_bytes()
 
-        # A check or profile uses the saved inverts. Only an explicit
-        # redesign can replace them from a different survey.
         yard = surface("yard", 15, "Yard", 17)
         replace_ground(yard, "yardGround")
         refuse(check, "foreignGround")
@@ -558,8 +452,6 @@ def height_references(root, ahn=False):
         assert report.read_bytes() == original
         run("CIV_SEWER PUNTEN=5,0.5;5,6 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=across", "across")
         replace_ground(root / "slope.xml", "pierAgain")
-        # A conflicting crossing invalidates one clearance, not the
-        # hydraulics of the pipe or the rest of the report.
         run(check, "foreignCrossing")
         data = result("foreignCrossing")["data"]
         crossing, = data["kruisingen"]
@@ -579,8 +471,6 @@ def height_references(root, ahn=False):
         assert isinstance(crossing["ok"], bool) and math.isfinite(crossing["vrije_ruimte"]), crossing
     print("Estimated ground and the local reference are visible after DWG reopen and CSV export.")
 
-    # A temporary manual ground level must not erase the supplied pipe
-    # levels' reference or leave the next fully derived result uncertain.
     nap = surface("nap", 10, "NAP", 12, "NAP height")
     orox = root / "measured.orox.ttl"
     with drawing(root) as (send, run):
@@ -588,8 +478,6 @@ def height_references(root, ahn=False):
         run(f"CIV_LANDXML {nap}", "survey")
         run("CIV_SEWER PUNTEN=1,2;8,2 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=survey", "build")
         run(f"CIV_SEWER_EXPORT RIOOL=survey FORMAAT=GWSW PAD={orox}", "deliver")
-    # Without the height of its shaft a chamber has no body in IFC. Its
-    # ground level is still on NAP and cannot be delivered as Pier.
     flat = root / "flat.orox.ttl"
     flat.write_text(re.sub(r"<[^>]+> a gwsw:HoogtePut ;\n *gwsw:hasValue \d+ \.\n", "", orox.read_text()))
     assert flat.read_text() != orox.read_text()
@@ -625,8 +513,6 @@ def height_references(root, ahn=False):
         assert any("P101" in row.split(";") and "10,100" in row.split(";") for row in rows), rows
     print("GWSW, manual override and return to sampled ground survived DWG reopen.")
 
-    # A CSV survey can use a local zero even at an RD site. Declaring
-    # the reference does not change elevations or fill a missing value.
     csv = root / "bank.csv"
     csv.write_text("A,0,0,0,K\nB,20,0,1,K\nC,0,10,2,K\nD,2,2,,K\n")
     with drawing(root) as (send, run):
@@ -640,8 +526,6 @@ def height_references(root, ahn=False):
         assert all("oi.height.v1.datum=Pier 7" in p for p in records), records
         assert any("puntnummer=A" in p and "z=0.000" in p for p in records)
         assert any("puntnummer=D" in p and not any(k.startswith("z=") for k in p) for p in records)
-        # A wrong declaration is corrected on a selection only. An
-        # ordinary window selection also includes symbols and labels.
         run("CIV_HEIGHT_REFERENCE DATUM=Yard", "empty", success=False)
         send("select", handles=[e["handle"] for e in send("query")["entities"]])
         run("CIV_HEIGHT_REFERENCE DATUM=Yard", "ambiguous", success=False)
@@ -674,10 +558,6 @@ def height_references(root, ahn=False):
 
 
 def existing_ground(root, ahn=False):
-    """The existing ground is an ordered composite of the current surveys:
-    where several lie, the one on top gives the height, the others fill the
-    rest. Every case runs in its own drawing; all are reported before the
-    first failure is raised."""
     import traceback
     from infra_objects import drawing, fields
 
@@ -703,7 +583,6 @@ def existing_ground(root, ahn=False):
                 f'<Faces>{"".join(faces)}</Faces></Definition></Surface>')
 
     def triangles(name, *tris, state=None):
-        """A surface of separate triangles of (x, y, z) corners."""
         pts, faces = [], []
         for t in tris:
             for x, y, z in t:
@@ -714,8 +593,6 @@ def existing_ground(root, ahn=False):
                 f'<Faces>{"".join(faces)}</Faces></Definition></Surface>')
 
     def survey(file, *surfaces, date=None, measured=None, datum="NAP"):
-        """`date`: when the file was written (the LandXML date);
-        `measured`: the survey date (Survey date)."""
         path = work / (file + ".xml")
         stamp = f' date="{date}" time="12:00:00"' if date else ""
         system = ' verticalCoordinateSystemName="NAP height"' if datum == "NAP" else ""
@@ -725,7 +602,6 @@ def existing_ground(root, ahn=False):
           <Surfaces>{"".join(surfaces)}</Surfaces></LandXML>""", encoding="utf-8")
         return path
 
-    # The street of F1: survey R1 raises x 40-80 by 0.5 m over R0.
     xs, ys = range(0, 121, 10), range(0, 61, 10)
 
     def street(r, date=None, file=None, xs=xs):
@@ -760,9 +636,6 @@ def existing_ground(root, ahn=False):
         return result("info")["data"]["leveringen"]
 
     def annotation_blocks(send, subjects):
-        """Per subject, the plan extent of its legend (its layer) and of
-        its summary (texts from the first line that starts so, and those
-        under it at the same x), from the bounds the host gives."""
         entities = send("query", detail="full")["entities"]
         value = lambda e: (e.get("properties") or {}).get("value", "")
         titles = [e for e in entities if e["type"] == "Text" and any(value(e).startswith(f) for _, f in subjects.values())]
@@ -771,7 +644,6 @@ def existing_ground(root, ahn=False):
             boxes = [e["bounds"] for e in entities if e["layer"] == layer]
             for t in (t for t in titles if value(t).startswith(first)):
                 x, y = t["bounds"]["min"][0], t["bounds"]["max"][1]
-                # Its lines: down to the next summary's first line at that x.
                 below = [o["bounds"]["max"][1] for o in titles if abs(o["bounds"]["min"][0] - x) < 1e-6 and o["bounds"]["max"][1] < y]
                 floor = max(below, default=y - 20)
                 boxes += [e["bounds"] for e in entities if e["type"] == "Text" and e["layer"] == t["layer"]
@@ -781,15 +653,11 @@ def existing_ground(root, ahn=False):
         return out
 
     def overlapping(blocks):
-        """The pairs of blocks of `annotation_blocks` that overlap."""
         names = sorted(blocks)
         return [(a, b) for i, a in enumerate(names) for b in names[i + 1:]
                 if blocks[a][0] < blocks[b][2] and blocks[b][0] < blocks[a][2] and blocks[a][1] < blocks[b][3] and blocks[b][1] < blocks[a][3]]
 
     def map_of(send, prefix):
-        """Per layer of a map (layers starting with `prefix`): its hatches
-        as (area, rings), the texts of its legend, and the other elements
-        it holds."""
         hatches, texts, other = {}, [], []
         for e in send("query", detail="full")["entities"]:
             if not e["layer"].startswith(prefix):
@@ -817,7 +685,6 @@ def existing_ground(root, ahn=False):
 
     @contextlib.contextmanager
     def language(code):
-        """The plugins started inside speak `code` (nl or en)."""
         before = os.environ.get("OPENAEC_TAAL")
         os.environ["OPENAEC_TAAL"] = code
         try:
@@ -836,13 +703,12 @@ def existing_ground(root, ahn=False):
                 fn()
                 report[name] = "green"
                 print(f"[green] {name}")
-            except Exception as error:  # every case is reported, then the first failure raised
+            except Exception as error:
                 report[name] = f"red: {type(error).__name__}: {str(error)[:400]}"
                 print(f"[red] {name}: {report[name]}")
                 traceback.print_exc(limit=3)
         return run_case
 
-    # The cut of the corridor on each survey alone.
     cuts = {}
     for r in (0, 1):
         with drawing(root) as (send, run):
@@ -897,7 +763,7 @@ def existing_ground(root, ahn=False):
             run(f"CIV_LANDXML {east}", "east")
             ranges = []
             for step in ("1", "0.5"):
-                key = "strip" + step.replace(".", "_")  # a reply ID is letters, digits, - and _
+                key = "strip" + step.replace(".", "_")
                 run(f"CIV_LONG_PROFILE AS={axis} STAP={step} PLAATS=155000,462800", key)
                 data = result(key)["data"]
                 ranges.append((round(data["maaiveld_min"], 6), round(data["maaiveld_max"], 6)))
@@ -909,8 +775,6 @@ def existing_ground(root, ahn=False):
             assert math.isclose(overlap["grootste_verschil_m"], 0.1, abs_tol=1e-6), overlap
             print(f"[strip] {result('strip')['message']}")
 
-    # F1 with dated files: the later survey date lies on top in either
-    # import order, and the cut is the same.
     @case("F1 with survey dates: the same order and the same cut in both import orders")
     def _():
         r0, r1 = street(0, "2024-03-01"), street(1, "2025-06-01")
@@ -926,10 +790,6 @@ def existing_ground(root, ahn=False):
 
     @case("two imports at once: the later survey date lies on top, whichever is written last")
     def _():
-        # Both read the drawing before either writes: in --serve the host
-        # answers a plug-in only during a command, so neither gets an answer
-        # until both wait for one. The small 2025 survey is then written
-        # first, the large 2024 one after it.
         n = 320
         older = survey("big2024", grid("Meting 2024", [c / 10 for c in range(n)], [r / 10 for r in range(n)], lambda x, y: 1.0), measured="2024-01-01")
         newer = survey("small2025", grid("Meting 2025", range(0, 21, 10), range(0, 21, 10), lambda x, y: 2.0), measured="2025-01-01")
@@ -950,9 +810,6 @@ def existing_ground(root, ahn=False):
             names = [d["naam"] for d in result("together")["data"]["volgorde"]]
             assert names == ["Meting 2025", "Meting 2024"], names
 
-    # Without dates the later arrival lies on top, and the message says so.
-    # The command changes the order, one U takes it back, and the order
-    # survives DWG save and reopen.
     @case("F1 without dates: the later arrival on top; CIV_TERRAIN_ORDER changes the cut, U takes it back, DWG keeps it")
     def _():
         r0, r1 = street(0), street(1)
@@ -987,8 +844,6 @@ def existing_ground(root, ahn=False):
     def _():
         with drawing(root) as (send, run):
             axis = street_drawing(send, run, street(0))
-            # A delivery keeps its identity and its IFC GlobalId through a
-            # replacement, a restore and a change of order.
             def ifc_id(name, key):
                 send("select", handles=[e["handle"] for e in meshes(send, name)])
                 out = work / f"{key}.ifc"
@@ -1026,8 +881,6 @@ def existing_ground(root, ahn=False):
             print(f"[restore] {reply['message']}")
             layers = {d["naam"]: d["status"] for d in run_info(run)}
             assert layers == {"Inmeting R0": "vervangen", "Inmeting R1": "actueel", "Inmeting R2": "actueel"}, layers
-            # Exports carry the current ground; the superseded survey only
-            # when it is selected, and they say so.
             out = work / "chain.xml"
             run(f"CIV_LANDXML_EXPORT PAD={out}", "chainExport")
             names = [s.get("name") for s in ET.parse(out).iterfind(".//{*}Surface")]
@@ -1070,8 +923,6 @@ def existing_ground(root, ahn=False):
             run(f"CIV_LANDXML {street(0)}", "r0")
             run(f"CIV_LANDXML {street(1)}", "r1")
             both = [m["handle"] for m in meshes(send)]
-            # A design on another site: the two selected surveys are still
-            # compared with each other.
             far = survey("farDesign", grid("Elders", range(300, 341, 10), ys, lambda x, y: 5.0, state="proposed"))
             run(f"CIV_LANDXML {far}", "farDesign")
             signs = []
@@ -1083,20 +934,12 @@ def existing_ground(root, ahn=False):
                 data = result(key)["data"]
                 signs.append((round(data["ophogen_m3"]), round(data["afgraven_m3"])))
                 send("select", handles=[])
-            # R1 lies 0.5 m higher at x 40-80 and ramps over the 10 m
-            # triangles on either side: 0.5 x 40 x 60 + 2 x 0.25 x 10 x 60.
             assert signs[0] == signs[1] == (1500, 0), signs
 
     def volume_map_as_known(send):
-        """The cut/fill map of the sloping design over x and y 10-30: one
-        hatch per region, borders and areas known by hand, its legend in
-        Dutch and nothing else on its layers."""
         hatches, texts, other = map_of(send, "OI-GRONDVERZET-N-")
         at = lambda ring: {(round(x - 155000, 6), round(y - 463000, 6)) for x, y in ring}
         found = {layer: [(a, [at(r) for r in rings]) for a, rings in hs] for layer, hs in hatches.items()}
-        # 1 to 2 m: west of the contour of 2 m at x = 20, and on the grid,
-        # one region across the step of 1 m where the grid begins.
-        # Over 2 m: the coarse survey east of x = 20, south of the step.
         assert found == {
             "OI-GRONDVERZET-N-OP-02": [(300, [{(10, 10), (20, 10), (20, 20), (30, 20), (30, 30), (10, 30)}])],
             "OI-GRONDVERZET-N-OP-03": [(100, [{(20, 10), (30, 10), (30, 20), (20, 20)}])],
@@ -1106,7 +949,6 @@ def existing_ground(root, ahn=False):
             "ophogen > 2,00 m · 100 m² · 250 m³", "ophogen 1,00 tot 2,00 m · 300 m² · 450 m³", "ophogen 0,00 tot 1,00 m · 0 m² · 0 m³",
             "afgraven 0,00 tot 1,00 m · 0 m² · 0 m³", "afgraven 1,00 tot 2,00 m · 0 m² · 0 m³", "afgraven > 2,00 m · 0 m² · 0 m³",
         ]), texts
-        # A swatch per band on the legend layer: no mesh anywhere.
         assert other == [("OI-GRONDVERZET-N-LEGENDA", "Solid")] * 6, other
         summaries = [e for e in send("query", detail="full")["entities"]
                      if e["type"] == "Text" and (e.get("properties") or {}).get("value", "").startswith("Grondverzet TIN-TIN")]
@@ -1114,14 +956,6 @@ def existing_ground(root, ahn=False):
 
     @case("A coarse survey under a fine grid: the grid gives the ground where it lies, the coarse one the rest, the cut/fill map is a filled area per region, and replacing it leaves exactly the rest without ground")
     def _():
-        # Two triangles of 100 x 100 m at +1, under a grid of 0.5 m (28,800
-        # triangles) over x and y 20-80 at +2. To +3: 2 m over 6,400 m² and
-        # 1 m over 3,600 m², 16,400 m³. A design over x and y 10-30 that
-        # rises from +2 at x = 10 to +4 at x = 30 lies 1 to 2 m over the
-        # coarse one west of x = 20 (200 m², 300 m³), 2 to 3 m over it east
-        # of x = 20 and south of the grid (100 m², 250 m³) and 1 to 2 m over
-        # the grid (100 m², 150 m³): 700 m³. Replacing the coarse one leaves
-        # its 6,400 m² outside the grid without ground.
         coarse = survey("grof", triangles("Grof", ((0, 0, 1), (100, 0, 1), (0, 100, 1)), ((100, 0, 1), (100, 100, 1), (0, 100, 1))))
         steps = [20 + 0.5 * i for i in range(121)]
         fine = survey("fijn", grid("Fijn", steps, steps, lambda x, y: 2.0))
@@ -1137,7 +971,6 @@ def existing_ground(root, ahn=False):
             run("CIV_VOLUME_TIN KAART=nee", "underDesign")
             under = result("underDesign")["data"]
             assert math.isclose(under["ophogen_m3"], 700, rel_tol=1e-6) and math.isclose(under["afgraven_m3"], 0, abs_tol=1e-6), under
-            # The map in bands of 1 m, twice: the second replaces the first.
             run("CIV_VOLUME_TIN BANDEN=6", "map")
             run("CIV_VOLUME_TIN BANDEN=6", "mapAgain")
             assert not send("save", path=str(work / "map.dwg")).get("dropped_on_save")
@@ -1146,9 +979,6 @@ def existing_ground(root, ahn=False):
             bands = {b["laag"]: (round(b["oppervlak_m2"], 6), round(b["volume_m3"], 6), b["gebieden"]) for b in result("mapAgain")["data"]["banden"]}
             assert {k: v for k, v in bands.items() if v != (0, 0, 0)} == {"OI-GRONDVERZET-N-OP-02": (300, 450, 1), "OI-GRONDVERZET-N-OP-03": (100, 250, 1)}, bands
             assert result("mapAgain")["data"]["open_randen"] == 0, result("mapAgain")["data"]
-            # Against a level, another subject: its map stays beside the
-            # design's, which is left as it was, and neither its summary
-            # nor its legend lies on the design's.
             design_map = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("OI-GRONDVERZET-N-")}
             run("CIV_VOLUME_TIN BANDEN=6 PEIL=3", "mapLevel")
             assert {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("OI-GRONDVERZET-N-")} == design_map
@@ -1159,10 +989,6 @@ def existing_ground(root, ahn=False):
             reply = result("replaceCoarse")
             assert math.isclose(reply["data"]["zonder_maaiveld_m2"], 6400, rel_tol=1e-6), reply
             print(f"[coarse under grid] {level['ophogen_m3']:.1f} m³ to +3, {under['ophogen_m3']:.1f} m³ under the design, {reply['data']['zonder_maaiveld_m2']:.1f} m² without ground")
-        # A drawing of the version before, whose map was a MESH per band
-        # with its legend and title on the band layers: the same design on
-        # the coarse survey alone. Run again, the map and the summary over
-        # it are replaced: 1 to 2 m west of x = 20, over 2 m east of it.
         fixture = work / "volume-map.dwg"
         shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "volume-map-3e01768.dwg", fixture)
         with language("nl"), drawing(root, fixture) as (send, run):
@@ -1175,7 +1001,6 @@ def existing_ground(root, ahn=False):
                 "OI-GRONDVERZET-N-OP-03": [(200, [{(20, 10), (30, 10), (30, 30), (20, 30)}])],
             }, found
             assert other == [("OI-GRONDVERZET-N-LEGENDA", "Solid")] * 6 and len(texts) == 7, (texts, other)
-            # The summary once, its title once: on the legend layer.
             values = [(e.get("properties") or {}).get("value", "") for e in send("query", detail="full")["entities"] if e["type"] == "Text"]
             assert [v for v in values if v.startswith("Grondverzet TIN-TIN")] != [] and len(values) == 7 + 4, values
             assert values.count("Ontgraven en ophogen (ontwerp t.o.v. bestaand)") == 1, values
@@ -1197,8 +1022,6 @@ def existing_ground(root, ahn=False):
                 design, ground = result(key)["message"].split(" t.o.v. ", 1)
                 said.append((round(result(key)["data"]["afgraven_m3"]), "Vlak R0" in design, "Vlak R1" in ground))
                 send("select", handles=[])
-            # R1, below in the order, is the ground: R0 is cut down onto it.
-            # Once R0 is superseded it is the ground, and R1 fills it up.
             assert said == [(100, True, True), (0, False, False)], said
             design, ground = result("replacedFirst")["message"].split(" t.o.v. ", 1)
             assert "Vlak R1" in design and "Vlak R0" in ground and "vervangen" in ground, result("replacedFirst")
@@ -1249,8 +1072,6 @@ def existing_ground(root, ahn=False):
             layers = {m["layer"][0] for m in meshes(send, "FG")} | {"EG:" + m["layer"][0] for m in meshes(send, "EG")}
             assert layers == {"N", "EG:B"}, layers
             assert not result("design")["data"].get("eigen_overlap"), result("design")
-
-    # ── Replacement links (review #235, decision A) ─────────────────────────
 
     def square(name, x0, y0, size, z, step=10, file=None, **kw):
         return survey(file or name.lower().replace(" ", ""), grid(name, range(x0, x0 + size + 1, step), range(y0, y0 + size + 1, step), lambda x, y: z), **kw)
@@ -1323,14 +1144,11 @@ def existing_ground(root, ahn=False):
             left = survey("halfR", grid("R", range(0, 6, 5), range(0, 11, 10), lambda x, y: 1.2))
             run(f"CIV_LANDXML {left} VERVANGT=A;B", "r")
             assert math.isclose(result("r")["data"]["zonder_maaiveld_m2"], 50, rel_tol=1e-6), result("r")
-            # The commands it gives to restore them work as given.
             commands = re.findall(r"CIV_TERRAIN_ORDER HERSTEL=[^\s,;)]+", result("r")["message"])
             assert len(commands) == 2, result("r")["message"]
             for i, command in enumerate(commands):
                 run(command, f"restoreGiven{i}")
             assert {d["naam"]: d["status"] for d in run_info(run)} == {"A": "actueel", "B": "actueel", "R": "actueel"}
-
-    # ── A strict order (decision B) ──────────────────────────────────────────
 
     @case("a terrain put under a copy lies under it, and moving terrains into the same gap again and again keeps the order")
     def _():
@@ -1351,8 +1169,6 @@ def existing_ground(root, ahn=False):
             run(f"CIV_TERRAIN_ORDER TERREIN={c['handle']} ONDER={copy['handle']}", "under")
             handles = [h for _, h in order(run, "afterUnder")]
             assert handles.index(copy["handle"]) < handles.index(c["handle"]), handles
-            # Into the gap above X, over and over: a number between two
-            # runs out after some fifty halvings.
             for name in ("X", "Y", "P", "Q"):
                 run(f"CIV_LANDXML {square(name, 0, 200, 20, 1.0, file='gap' + name)}", "gap" + name)
             for i in range(60):
@@ -1361,8 +1177,6 @@ def existing_ground(root, ahn=False):
                 if i % 10 == 9 or i == 59:
                     names = [n for n, _ in order(run, f"gapOrder{i}") if n in "XYPQ"]
                     assert names == ["Y", other, mover, "X"], (i, names)
-
-    # ── Origin and dates (decision C) ────────────────────────────────────────
 
     @case("a drawing saved before origins were recorded: its AHN terrain lies under its survey")
     def _():
@@ -1374,10 +1188,6 @@ def existing_ground(root, ahn=False):
             assert names == ["Inmeting", "Terrein 1"], names
             herkomst = {d["naam"]: d["herkomst"] for d in run_info(run)}
             assert herkomst == {"Inmeting": "meting", "Terrein 1": "model"}, herkomst
-        # Three LandXML surveys of that version, read in this order, from
-        # files whose names begin like what a model importer wrote:
-        # `earlier.xml`, `CityGML-site-survey.xml`, `AHN4-puntenwolk-meting.xml`.
-        # They are all surveys: the last read lies on top.
         fixture = work / "survey-names.dwg"
         shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "survey-names-7e3d794.dwg", fixture)
         with drawing(root, fixture) as (send, run):
@@ -1389,7 +1199,6 @@ def existing_ground(root, ahn=False):
 
     @case("a drawing AutoCAD saved: the order, a replacement and a restore change its terrains")
     def _():
-        # Its model space is block record 1F, not 15 as in a new drawing.
         fixture = work / "autocad.dwg"
         shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "autocad-2025-lines.dwg", fixture)
         with drawing(root, fixture) as (send, run):
@@ -1420,8 +1229,6 @@ def existing_ground(root, ahn=False):
             run(f"CIV_LANDXML {out}", "exported")
             order, = result("exported")["data"]["volgorde"]
             assert not order["boven"] and order["reden"] == "datum", order
-        # A file that states only when it was written lies under a survey
-        # that states when it was measured, whatever arrives last.
         undated = survey("undated", grid("Zonder meetdatum", range(0, 41, 10), range(0, 21, 10), lambda x, y: 1.4), date="2026-01-01")
         with drawing(root) as (send, run):
             run(site, "site")
@@ -1429,10 +1236,6 @@ def existing_ground(root, ahn=False):
             run(f"CIV_LANDXML {undated}", "undated")
             order, = result("undated")["data"]["volgorde"]
             assert not order["boven"] and order["reden"] == "meetdatum", order
-        # A survey that states no date at all is exported saying so: the
-        # date of the export never becomes its date. Read back first, it
-        # lies under a survey read after it whose file is older than the
-        # export, as the original file does.
         nodate = survey("nodate", grid("Zonder datum", range(0, 41, 10), range(0, 21, 10), lambda x, y: 1.0))
         older = survey("older", grid("Later ingelezen", range(0, 41, 10), range(0, 21, 10), lambda x, y: 1.2), date="2020-01-01")
         out = work / "nodate-export.xml"
@@ -1477,8 +1280,6 @@ def existing_ground(root, ahn=False):
                 run("CIV_TERRAIN_ORDER", "reliefOrder")
                 names = [d["naam"] for d in result("reliefOrder")["data"]["volgorde"]]
                 assert names == ["Inmeting", "Reliëf relief.gml", "Terrein 1"], names
-
-    # ── What a tool reads (decisions D and E) ────────────────────────────────
 
     yard_under_nap = lambda: (square("Werf", 0, 0, 30, 3.0, datum="Yard", file="yardUnder"),
                               survey("napOver", grid("NAP", range(0, 21, 10), range(0, 31, 10), lambda x, y: 1.0)))
@@ -1534,12 +1335,8 @@ def existing_ground(root, ahn=False):
             run(f"CIV_LANDXML {survey('dropUpper', grid('Bovenop', range(0, 11, 10), range(0, 11, 10), lambda x, y: 25 - x))}", "upper")
             run("CIV_WATER_DROP PUNTEN=155009,463002", "drop14")
             row, = result("drop14")["data"]["druppels"]
-            # From 16 m down to the seam at x=10 (15 m), down the step to the
-            # lower survey (10 m), on to its east edge (0 m).
             assert row["eindpunt"][0] > 155019.9 and math.isclose(row["eindpunt"][2], 0.0, abs_tol=1e-6), row
             assert math.isclose(row["verval_m"], 16, abs_tol=1e-6) and row["einde"] == "rand van het terrein", row
-            # Let go on the seam itself: from the upper survey (15 m) down
-            # the same step and on to the east edge, as from inside it.
             run("CIV_WATER_DROP PUNTEN=155010,463002", "drop14seam")
             row, = result("drop14seam")["data"]["druppels"]
             assert row["eindpunt"][0] > 155019.9 and math.isclose(row["eindpunt"][2], 0.0, abs_tol=1e-6), row
@@ -1551,8 +1348,6 @@ def existing_ground(root, ahn=False):
             run(site, "site")
             run(f"CIV_LANDXML {survey('stepYard', grid('Werf', range(10, 21, 10), range(0, 11, 10), lambda x, y: 10 + x), datum='Yard')}", "yard")
             run(f"CIV_LANDXML {survey('stepNap', grid('Helling', range(0, 11, 10), range(0, 11, 10), lambda x, y: 35 - x))}", "nap")
-            # Down the NAP survey to the seam (25 m), down the step onto the
-            # Yard survey (20 m), which slopes back up: it stays there.
             before = send("query")["entities"]
             run("CIV_WATER_DROP PUNTEN=155009,463002", "drop10", success=False)
             assert "Yard" in result("drop10")["message"] and send("query")["entities"] == before, result("drop10")
@@ -1563,8 +1358,6 @@ def existing_ground(root, ahn=False):
             run(site, "site")
             run(f"CIV_LANDXML {survey('wallNap', grid('Helling', range(0, 11, 10), range(0, 11, 10), lambda x, y: 20 - x))}", "nap")
             run(f"CIV_LANDXML {survey('wallYard', grid('Werf', range(10, 21, 10), range(0, 11, 10), lambda x, y: 30.0), datum='Yard')}", "yard")
-            # Down the NAP survey to the seam at 10 m; the Yard survey beyond
-            # is 30 m by its own numbers: whether that is a wall is not known.
             before = send("query")["entities"]
             run("CIV_WATER_DROP PUNTEN=155009,463005", "drop11", success=False)
             assert "Yard" in result("drop11")["message"] and send("query")["entities"] == before, result("drop11")
@@ -1587,7 +1380,6 @@ def existing_ground(root, ahn=False):
             run(f"CIV_LANDXML {survey('settleYard', grid('Werf', [1, 2], [1, 2], lambda x, y: 3.0), datum='Yard')}", "yard")
             run("CIV_SETTLEMENT GEBIED=155000,463000;155010,463000;155010,463010;155000,463010 HOOGTE=1 CEL=5 MARGE=0 "
                 "LAGEN=1:klei_schoon_slap;-3:zand_schoon_vast BASIS=-15", "settle13")
-            # Cells of 1 m put grid points on it: then its height counts, and is refused.
             run("CIV_SETTLEMENT GEBIED=155000,463000;155010,463000;155010,463010;155000,463010 HOOGTE=1 CEL=1 MARGE=0 "
                 "LAGEN=1:klei_schoon_slap;-3:zand_schoon_vast BASIS=-15", "settle13fine", success=False)
             assert "Yard" in result("settle13fine")["message"], result("settle13fine")
@@ -1613,8 +1405,6 @@ def existing_ground(root, ahn=False):
             run("CIV_PROFILES_UPDATE", "update17")
             run("CIV_PROFILES_UPDATE CONTROLE", "check17")
             assert result("check17")["data"]["verouderd"] == 0, result("check17")
-            # Across the axis between the stations the profile reads (every
-            # 5 m), on top: the profile does not read it, so it stays as it is.
             run(f"CIV_LANDXML {survey('between', grid('Strook', [2, 3], range(0, 21, 10), lambda x, y: 3.0), datum='Yard')}", "between")
             run("CIV_PROFILES_UPDATE STAP=5", "update17between")
             run("CIV_PROFILES_UPDATE CONTROLE", "check17between")
@@ -1668,15 +1458,12 @@ def existing_ground(root, ahn=False):
             run(f'CIV_LANDXML {higher} VERVANGT=Strook', "replaced")
             run("CIV_PROFILES_UPDATE CONTROLE", "after18")
             assert result("after18")["data"]["verouderd"] == 1, result("after18")
-            # Drawn again with its own widths, whatever the settings say.
             run("CIV_PROFILES_UPDATE", "update18")
             run("CIV_PROFILES_UPDATE CONTROLE", "current18")
             assert result("current18")["data"]["verouderd"] == 0, result("current18")
             lines = [e for e in send("query")["entities"] if "dwarsprofiel=" in " ".join(fields(send, e["handle"], "OPENINFRA"))]
             widths = {round(math.dist(*e["vertices"]), 6) for e in lines}
             assert len(lines) == 3 and widths == {320.0}, (len(lines), widths)
-
-    # ── Matching what was written (decision F) ───────────────────────────────
 
     @case("F1: a file with existing ground, a design and a revision replaces the old survey by the revision")
     def _():
@@ -1703,8 +1490,6 @@ def existing_ground(root, ahn=False):
                 run(line, key)
                 layers = {m["layer"][0] for m in meshes(send, "FG")} | {"EG:" + m["layer"][0] for m in meshes(send, "EG")}
                 assert layers == {"N", "EG:T"}, (key, layers)
-
-    # ── Plain faces (decision G) ─────────────────────────────────────────────
 
     def face(send, layer, x0, z0, slope=0.0):
         send("run", cmd=f"-LAYER M {layer} ")
@@ -1763,8 +1548,6 @@ def existing_ground(root, ahn=False):
             run(site, "site")
             run(f"CIV_LANDXML {revision()}", "existing")
             n = face(send, "N-XX-OG-TRIANGULATIE-G", 0, 2.0, slope=0.1)
-            # A design selected (2-4 m), OPPERVLAK=B: the existing ground
-            # (R, 1.5-2.5 m).
             send("select", handles=[n])
             run("CIV_CONTOURS OPPERVLAK=B INTERVAL=0.5", "statusB")
             message = result("statusB")["message"]
@@ -1780,7 +1563,6 @@ def existing_ground(root, ahn=False):
             f1 = face(send, "B-XX-OG-TRIANGULATIE-G", 0, 1.0)
             f2 = face(send, "B-GR-OG-TRIANGULATIE-G", 40, 1.2)
             run(f"CIV_TERRAIN_ORDER TERREIN=R VERVANGT={f1};{f2}", "replacePlain")
-            # Selected alone, one superseded face is exported alone.
             out = work / "plain-f1.xml"
             send("select", handles=[f1])
             run(f"CIV_LANDXML_EXPORT PAD={out} ALLES=nee", "exportF1")
@@ -1818,12 +1600,11 @@ def existing_ground(root, ahn=False):
 
     @case("J2: a revision with its first tile erased, and a copy that replaced another survey, keep their links through save and reopen")
     def _():
-        n = 320  # 102,400 points: two meshes
+        n = 320
         tiled = survey("tiledR", grid("R", [c / 10 for c in range(n)], [r / 10 for r in range(n)], lambda x, y: 1.5))
         links = work / "links.dwg"
         with drawing(root) as (send, run):
             run(site, "site")
-            # A only at R's corner: what R leaves of it is quick to find.
             run(f"CIV_LANDXML {square('A', 30, 30, 10, 1.0, file='linkA')}", "a")
             run(f"CIV_LANDXML {square('B', 0, 300, 40, 1.0, file='linkB')}", "b")
             run(f"CIV_LANDXML {square('S', 0, 200, 20, 1.6, file='linkS')}", "s")
@@ -1856,8 +1637,6 @@ def existing_ground(root, ahn=False):
             info = info_by(run, "handle")
             assert info[b]["status"] == "actueel" and info[a]["status"] == "vervangen" and "vervangt" not in info[copy], info
 
-    # ── What a result says (decision H) ──────────────────────────────────────
-
     @case("H21: the corridor names the deliveries its ground came from")
     def _():
         west = survey("west21", grid("West", range(0, 61, 10), ys, lambda x, y: 2.0 + 0.01 * x))
@@ -1870,28 +1649,20 @@ def existing_ground(root, ahn=False):
             assert sorted(reply["data"]["maaiveld_leveringen"]) == ["Oost", "West"], reply["data"]
             assert "Oost" in reply["message"] and "West" in reply["message"], reply["message"]
 
-    # ── The elevation analysis ───────────────────────────────────────────────
-
     def bands_as_known(hatches):
-        """Five regions in four bands; their areas known by hand."""
         areas = {layer[-2:]: sorted(a for a, _ in hs) for layer, hs in hatches.items()}
         assert areas == {"01": [200], "02": [200], "03": [200, 300], "04": [2300]}, areas
-        # The pit is an island: its outline is the ring around the pit at
-        # exactly 4 m, a hole in band 4, which runs on across the seam with
-        # the T-junction and the step of 1 m and under the survey on top.
         (_, rings), = hatches["OI-ANALYSE-HOOGTE-B-04"]
         assert len(rings) == 2, [len(r) for r in rings]
         pit = {(155060, 463010), (155070, 463020), (155070, 463030), (155060, 463030), (155050, 463020), (155050, 463010)}
         island = next(r for a, r in hatches["OI-ANALYSE-HOOGTE-B-03"] if a == 300)
         for ring in (rings[1], island[0]):
             assert {(round(x, 6), round(y, 6)) for x, y in ring} == pit, ring
-        # Band borders on the slope are its contours of 2, 3 and 4 m.
         for band, (x0, x1) in (("01", (0, 10)), ("02", (10, 20)), ("03", (20, 30))):
             (_, (ring,)), = [h for h in hatches[f"OI-ANALYSE-HOOGTE-B-{band}"] if h[0] == 200]
             xs = [x - 155000 for x, _ in ring]
             assert math.isclose(min(xs), x0, abs_tol=1e-6) and math.isclose(max(xs), x1, abs_tol=1e-6), (band, xs)
 
-    # In Dutch and in English: each band's plan area and its share of 3200 m².
     legend = {
         "nl": ["Hoogteanalyse bestaand terrein", "+1,00 tot +2,00 m · 200,00 m² · 6,3 %", "+2,00 tot +3,00 m · 200,00 m² · 6,3 %",
                "+3,00 tot +4,00 m · 500,00 m² · 15,6 %", "+4,00 tot +5,00 m · 2.300,00 m² · 71,9 %"],
@@ -1901,14 +1672,6 @@ def existing_ground(root, ahn=False):
 
     @case("the elevation analysis: a filled area per region, bounded by the contours, its plan area in the legend, one analysis after a second run, another beside it on another subject")
     def _():
-        # A slope of 1 m in 10 m whose triangles are dense in its first
-        # 10 m and one large cell after; east of it, across a seam with a
-        # T-junction and a step of 1 m, a flat survey exactly at a band
-        # height (4 m) with a pit of 1 m; on that, a survey at 4.5 m whose
-        # outline cuts its triangles. Bands of 1 m from 1 m: by hand
-        # 200, 200, 200 + 300 (the pit) and 200 + 2100 m². The drawing of
-        # `tests/fixtures/dwg/elevation-analysis-3ebb37b.dwg` is this one,
-        # with the analysis as that version drew it.
         files = [
             survey("bandSlope", grid("Helling", (0, 2, 4, 6, 8, 10, 40), (0, 20), lambda x, y: 1 + 0.1 * x)),
             survey("bandPit", grid("Put", range(40, 101, 10), range(0, 41, 10), lambda x, y: 3.0 if (x, y) == (60, 20) else 4.0)),
@@ -1928,11 +1691,7 @@ def existing_ground(root, ahn=False):
                 hatches, texts, other = map_of(send, "OI-ANALYSE-HOOGTE")
                 bands_as_known(hatches)
                 assert sorted(texts) == sorted(legend["nl"]), texts
-                # A swatch per band beside the legend: nothing else.
                 assert len(other) == 4, other
-                # Of the pit's survey alone, another subject: its analysis
-                # stays beside that of the whole ground, which is left as
-                # it was, and its legend does not lie on the other's.
                 analysed = lambda: {e["handle"]: e["layer"] for e in send("query")["entities"] if e["layer"].startswith("OI-ANALYSE-HOOGTE-")}
                 whole = analysed()
                 send("select", handles=[m["handle"] for m in meshes(send, "Put")])
@@ -1943,8 +1702,6 @@ def existing_ground(root, ahn=False):
                 assert pit.startswith("OI-ANALYSE-HOOGTE-B-") and {h: l for h, l in beside.items() if not l.startswith(pit)} == whole and len(beside) > len(whole), (pit, len(whole), len(beside))
                 blocks = annotation_blocks(send, {"whole": ("OI-ANALYSE-HOOGTE-B-LEGENDA", "\0"), "pit": (pit + "LEGENDA", "\0")})
                 assert not overlapping(blocks), blocks
-                # Two analyses of the whole ground started at once: the
-                # second replaces the first, as one after the other would.
                 api = root / "OpenCADStudio" / "open-infra" / "api"
                 for key in ("atOnce1", "atOnce2"):
                     (api / (key + ".json")).unlink(missing_ok=True)
@@ -1956,8 +1713,6 @@ def existing_ground(root, ahn=False):
                 at_once = analysed()
                 assert {h: l for h, l in at_once.items() if l.startswith(pit)} == {h: l for h, l in beside.items() if l.startswith(pit)}, "the pit's analysis changed"
                 assert len([l for l in at_once.values() if not l.startswith(pit)]) == len(whole), ("two at once leave two analyses", len(whole), len(at_once))
-        # A drawing of the version before, whose analysis was a SOLID
-        # per triangle: run again in English, it is replaced.
         with language("en"):
             fixture = work / "elevation-analysis.dwg"
             shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "elevation-analysis-3ebb37b.dwg", fixture)
@@ -1974,7 +1729,6 @@ def existing_ground(root, ahn=False):
 
 
 def survey_sources(root, online=False):
-    """Two field crews measured the same points with different units and column names."""
     from infra_objects import drawing, fields
 
     def observations(send):
@@ -2015,7 +1769,6 @@ def survey_sources(root, online=False):
             assert [e["type"] for e in send("query")["entities"]] == ["Circle"] * 4
             send("run", cmd="U")
             if crew == "bank":
-                # Changing the last row must never leave the first three in the drawing.
                 last = rows[-1]
                 for damaged in [
                     dict(last, properties={**last["properties"], identifier: "A"}),
@@ -2028,14 +1781,11 @@ def survey_sources(root, online=False):
                     source.write_text(json.dumps(dict(type="FeatureCollection", features=rows[:-1] + [damaged])))
                     run(mapped, "badrow", success=False)
                     assert not send("query")["entities"]
-                # Fields that each fit but together exceed what a DWG keeps for
-                # one object: the drawing could no longer be saved as DWG.
                 wide = dict(last, properties={**last["properties"], **{f"p{i:02d}": "x" * 220 for i in range(80)}})
                 source.write_text(json.dumps(dict(type="FeatureCollection", features=rows[:-1] + [wide])))
                 run(mapped, "wide", success=False)
                 assert "D · " in reply("wide")["message"], reply("wide")
                 assert not send("query")["entities"]
-                # Exclude an oversized optional comment without editing the original delivery.
                 profile.write_text(json.dumps(dict(definition, keep=["bron"])))
                 run(mapped, "nocomment")
                 kept = observations(send)["D"]
@@ -2051,8 +1801,6 @@ def survey_sources(root, online=False):
                 source.write_text(json.dumps(dict(type="FeatureCollection", features=rows[:-1] + [bottom])))
                 run(mapped, "undeclared", success=False)
                 assert not send("query")["entities"]
-                # A marker matches only its own JSON type: the text "0" as
-                # missing value leaves a measured number 0 alone.
                 profile.write_text(json.dumps(dict(definition, height=dict(definition["height"], missing=["0"]))))
                 text_zero = dict(last, properties={**last["properties"], column: "0"})
                 source.write_text(json.dumps(dict(type="FeatureCollection", features=rows[:-1] + [text_zero])))
@@ -2066,7 +1814,6 @@ def survey_sources(root, online=False):
                     source.write_text(json.dumps(dict(type="FeatureCollection", features=rows, **extra)))
                     run(mapped, "incomplete", success=False)
                     assert not send("query")["entities"]
-                # Projected coordinates without a usable declaration need an explicit choice.
                 source.write_text(json.dumps(dict(type="FeatureCollection", features=rows,
                                                   crs=dict(type="name", properties=dict(name="LOCAL:grid")))))
                 run(f'GIS_FILE_IMPORT "{source}" SURVEY="{profile}"', "unknown_crs", success=False)
@@ -2127,9 +1874,6 @@ def survey_sources(root, online=False):
 
 
 def survey_frames(root, online=False):
-    """A delivered point lands where it was measured, or nowhere. Offline the
-    program cannot fetch NSGI's grid or an EPSG definition; `online` runs the
-    cases that need them."""
     from infra_objects import drawing, fields
 
     def reply(name):
@@ -2159,13 +1903,9 @@ def survey_frames(root, online=False):
         assert not send("query")["entities"], "a refused delivery drew something"
 
     def at(record, x, y):
-        # The drawing keeps millimetres; the reference has a tenth of one.
         assert abs(float(record["x"]) - x) <= 0.0011 and abs(float(record["y"]) - y) <= 0.0011, (record["x"], record["y"], x, y)
 
     def mercator(lon, lat, ellipsoid=True):
-        # EPSG Guidance Note 7-2, Mercator variant A: World Mercator
-        # (EPSG:3395) on the WGS 84 ellipsoid, Pseudo-Mercator (EPSG:3857)
-        # on its sphere.
         a, f = 6378137.0, 1 / 298.257223563
         ecc = math.sqrt(f * (2 - f)) if ellipsoid else 0
         phi = math.radians(lat)
@@ -2173,13 +1913,10 @@ def survey_frames(root, online=False):
                 a * math.log(math.tan(math.pi / 4 + phi / 2) * ((1 - ecc * math.sin(phi)) / (1 + ecc * math.sin(phi))) ** (ecc / 2)))
 
     def csv_points(run, name):
-        # CIV_POINTS_EXPORT reads the positions from the drawn points.
         csv = root / f"{name}.csv"
         run(f"CIV_POINTS_EXPORT PAD={csv} FORMAAT=PENZD", name)
         return {r.split(",")[0]: (float(r.split(",")[1]), float(r.split(",")[2])) for r in csv.read_text().splitlines()}
 
-    # NSGI's self-validation set for RDNAPTRANS 2018 (Z001_ETRS89andRDNAP.txt,
-    # first row): ETRS89 51.728601274 N, 4.712120126 E is RD 108360.8790, 415757.2745.
     lon, lat, x, y = 4.712120126, 51.728601274, 108360.8790, 415757.2745
 
     def wells(first):
@@ -2193,26 +1930,20 @@ def survey_frames(root, online=False):
     site = f"GIS_SITE RD {x:.0f} {y:.0f} 100 100 Wells"
     with drawing(root, offline=True) as (send, run):
         run(site, "site")
-        # A plain import names the one description that fits these fields.
         run(f'GIS_FILE_IMPORT "{declared}"', "plainwells")
         message = reply("plainwells")["message"]
         assert "SURVEY=bro-gmw-ground" in message and "ri-ninigret-2018" not in message, message
         send("run", cmd="U")
         refused(send, run, f'GIS_FILE_IMPORT "{declared}" SURVEY=ri-ninigret-2018', "misfit", "'ID'")
-        # Without NSGI's correction grid ETRS89 lands centimetres off in RD.
         refused(send, run, f'GIS_FILE_IMPORT "{declared}" SURVEY=bro-gmw-ground', "nogrid", "NSGI")
-        # WGS 84 and ETRS89 drift apart by centimetres a year: no silent equation.
         refused(send, run, f'GIS_FILE_IMPORT "{wgs84}" SURVEY=bro-gmw-ground', "wgs84",
                 "World Geodetic System 1984", "Amersfoort")
-        # A declaration that cannot be read is no absent one: the supplier's
-        # ETRS89 does not stand in for it, the designer names the system.
         refused(send, run, f'GIS_FILE_IMPORT "{local}" SURVEY=bro-gmw-ground', "localgrid", "EPSG")
         assert "4258" not in reply("localgrid")["message"], reply("localgrid")
     if online:
         with drawing(root) as (send, run):
             run(site, "site")
             run(f'GIS_FILE_IMPORT "{declared}" SURVEY=bro-gmw-ground', "etrs89")
-            # The supplier's ETRS89 applies when the file declares nothing.
             run(f'GIS_FILE_IMPORT "{bare}" SURVEY=bro-gmw-ground', "bare")
             placed = observations(send)
             assert len(placed) == 4, placed
@@ -2224,8 +1955,6 @@ def survey_frames(root, online=False):
                 assert points[number]["z"] == "0.000" and points[number]["oi.height.v1.datum"] == "NAP", points[number]
             assert "z" not in points["GMW000000000002"] and "z" not in points["GMW000000000004"]
 
-    # PROJ 9.8.1, conversion only (cs2cs EPSG:4326 EPSG:32619):
-    # 71.66 W, 41.36 N is WGS 84 / UTM 19N E 277501.2884, N 4582135.9048.
     lon, lat, e, n = -71.66, 41.36, 277501.2884, 4582135.9048
     marsh = [([lon, lat], {"ID": "M1", "Elevation_m": 0}),
              ([lon + 0.0005, lat], {"ID": "M2", "Elevation_m": 0.5}),
@@ -2239,7 +1968,6 @@ def survey_frames(root, online=False):
         run(f"GIS_SITE {lon} {lat} 200 200 EPSG:32619 Marsh", "site")
         refused(send, run, f'GIS_FILE_IMPORT "{claimed}" SURVEY=ri-ninigret-2018', "claimed",
                 "European Terrestrial Reference System 1989", "World Geodetic System 1984")
-        # Valid degree ranges alone cannot detect swapped axes.
         refused(send, run, f'GIS_FILE_IMPORT "{swapped}" SURVEY=ri-ninigret-2018', "swapped", "EPSG:4326 → EPSG:32619")
         run(f'GIS_FILE_IMPORT "{plain}" SURVEY=ri-ninigret-2018', "marsh")
         assert not send("save", path=str(root / "marsh.dwg")).get("dropped_on_save")
@@ -2253,19 +1981,15 @@ def survey_frames(root, online=False):
         run(f"CIV_LANDXML_EXPORT PAD={xml}", "marshxml")
         assert ET.parse(xml).find("{*}CoordinateSystem").get("verticalDatum") == "NAVD88"
     if online:
-        # NAD83(2011) and WGS 84 differ by about a metre here.
         with drawing(root) as (send, run):
             run(f"GIS_SITE {lon} {lat} 200 200 EPSG:32619 Marsh", "site")
             refused(send, run, f'GIS_FILE_IMPORT "{nad83}" SURVEY=ri-ninigret-2018', "nad83",
                     "NAD83 (National Spatial Reference System 2011)", "World Geodetic System 1984")
-        # Two ordinates of a geocentric position fix no place on the ground.
         geocentric = delivery("marsh geocentric", [([6378136.999035, 0, 110.574276], {"ID": "G1", "Elevation_m": 0})],
                               "urn:ogc:def:crs:EPSG::4978")
         with drawing(root) as (send, run):
             run("GIS_SITE 0 0 100 100 EPSG:3857", "site")
             refused(send, run, f'GIS_FILE_IMPORT "{geocentric}" SURVEY=ri-ninigret-2018', "geocentric", "EPSG:4978", "X, Y, Z")
-        # A project system fetched once keeps its reference frame in the
-        # drawing: the next import is verified offline after reopening.
         with drawing(root) as (send, run):
             run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3395 Marsh", "site")
             assert not send("save", path=str(root / "mercator.dwg")).get("dropped_on_save")
@@ -2274,10 +1998,6 @@ def survey_frames(root, online=False):
             points = observations(send)
             assert len(points) == 4, points
             at(points["M1"], *mercator(lon, lat))
-    # A drawing saved before its SITE record kept the reference frame (the
-    # same World Mercator location, saved at eedbfcc): the frame of the
-    # default RD location must not stand in for its own. Offline the frame
-    # cannot be looked up; online the import goes through.
     before = root / "mercator before frame.dwg"
     shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "mercator-site-2026-12-14.dwg", before)
     with drawing(root, before, offline=True) as (send, run):
@@ -2289,9 +2009,6 @@ def survey_frames(root, online=False):
             points = observations(send)
             assert len(points) == 4, points
             at(points["M1"], *mercator(lon, lat))
-    # An export put back in another project follows the same rule as the
-    # delivery: its survey points need a transformation the program can
-    # vouch for. Dordrecht measured in WGS 84, designed in UTM 31N.
     profile = root / "pier.json"
     profile.write_text(json.dumps(dict(version=1, id="pier-7-survey", name="Pier 7 survey", attribution="Pier 7 field team",
                                        identifier="Station", height=dict(field="Level", unit="foot", datum="Pier 7"))))
@@ -2306,19 +2023,15 @@ def survey_frames(root, online=False):
         with drawing(root, offline=True) as (send, run):
             run("GIS_SITE RD 104885 425320 200 200 Pier", "site")
             refused(send, run, f'GIS_FILE_IMPORT "{root}/pier-export.{ext}"', "pierrd", "World Geodetic System 1984", "Amersfoort")
-        # The same frame: only the projections apply.
         with drawing(root, offline=True) as (send, run):
             run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3857 Pier", "site")
             run(f'GIS_FILE_IMPORT "{root}/pier-export.{ext}"', "piermercator")
             points = observations(send)
             assert set(points) == {"P1", "P2"}
-            # The object record says where the point is now, as the point does.
             drawn = csv_points(run, f"piermercator-{ext}")
             for name, point in points.items():
                 at(point, *drawn[name])
             at(points["P1"], *mercator(lon, lat, ellipsoid=False))
-    # An exact position that is gone from a point (its record edited by
-    # hand): its longitude and latitude place it, through the verified path.
     partial = json.loads((root / "pier-export.geojson").read_text())
     [p1] = [f for f in partial["features"] if f["properties"].get("puntnummer") == "P1"]
     extra = json.loads(p1["properties"]["cad_extra"])
@@ -2332,12 +2045,8 @@ def survey_frames(root, online=False):
         assert set(points) == {"P1", "P2"}, points
         drawn = csv_points(run, "piernoxy")
         x, y = mercator(lon, lat, ellipsoid=False)
-        # GeoJSON keeps 8 decimals of a degree: about a millimetre.
         assert abs(drawn["P1"][0] - x) <= 0.002 and abs(drawn["P1"][1] - y) <= 0.002, (drawn["P1"], x, y)
         at(points["P1"], *drawn["P1"])
-    # A spatial reference that keeps the EPSG number as its srs_id but is
-    # another organisation's (a local grid): no system the program can
-    # identify, so it cannot place survey points, not even unchanged.
     local_grid = root / "pier-local-grid.gpkg"
     shutil.copy(root / "pier-export.gpkg", local_grid)
     with sqlite3.connect(local_grid) as db:
@@ -2350,9 +2059,6 @@ def survey_frames(root, online=False):
     with drawing(root, offline=True) as (send, run):
         run(f"GIS_SITE {lon} {lat} 200 200 EPSG:32631 Pier", "site")
         refused(send, run, f'GIS_FILE_IMPORT "{local_grid}"', "pierlocalgrid", "punten")
-    # A layer whose coordinate system the file no longer names (srs_id -1,
-    # undefined Cartesian): the project's does not stand in for the system
-    # survey points were measured in.
     undefined = root / "pier-undefined.gpkg"
     shutil.copy(root / "pier-export.gpkg", undefined)
     with sqlite3.connect(undefined) as db:
@@ -2365,8 +2071,6 @@ def survey_frames(root, online=False):
     with drawing(root, offline=True) as (send, run):
         run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3857 Pier", "site")
         refused(send, run, f'GIS_FILE_IMPORT "{undefined}"', "pierundefined", "punten")
-    # A survey point moved in a GIS editor: its edited longitude and latitude
-    # hold, and they are verified, not the RD position the export also kept.
     rd = delivery("pier rd", [([104885.0, 425320.0], {"Station": "R1", "Level": 1})], "urn:ogc:def:crs:EPSG::28992")
     with drawing(root, offline=True) as (send, run):
         run("GIS_SITE RD 104885 425320 200 200 Pier", "site")
@@ -2381,13 +2085,9 @@ def survey_frames(root, online=False):
         run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3857 Pier", "site")
         run(f'GIS_FILE_IMPORT "{root}/pier-rd-edited.geojson"', "pieredited")
         x, y = mercator(lon, lat, ellipsoid=False)
-        # GeoJSON keeps 8 decimals of a degree: about a millimetre.
         e, n = csv_points(run, "pieredited")["R1"]
         assert abs(e - x) <= 0.002 and abs(n - y) <= 0.002, (e, n, x, y)
         at(observations(send)["R1"], e, n)
-    # The same edited point in a file that declares its system: the
-    # declaration holds, not the GeoJSON default. ETRS89 to WGS 84 has no
-    # verified transformation; a declaration that cannot be read is refused.
     etrs89 = dict(edited, features=moved, crs=dict(type="name", properties=dict(name="urn:ogc:def:crs:EPSG::4258")))
     (root / "pier-etrs89-edited.geojson").write_text(json.dumps(etrs89))
     (root / "pier-local-edited.geojson").write_text(json.dumps(dict(etrs89, crs=dict(type="name", properties=dict(name="LOCAL:grid")))))
@@ -2398,13 +2098,10 @@ def survey_frames(root, online=False):
         refused(send, run, f'GIS_FILE_IMPORT "{root}/pier-local-edited.geojson"', "pierlocalcrs", "EPSG")
         assert "4326" not in reply("pierlocalcrs")["message"], reply("pierlocalcrs")
     if online:
-        # A geocentric system gives no position with two ordinates, also when
-        # the export and the project name the same one.
         geocentric = json.loads((root / "pier-export.geojson").read_text())
         geocentric["openinfra"]["crs"] = "EPSG:4978"
         (root / "pier-geocentric.geojson").write_text(json.dumps(geocentric))
         with drawing(root) as (send, run):
-            # The location is kept; only GEODATA for other CAD programs is refused.
             run("GIS_SITE 0 0 100 100 EPSG:4978", "site", warned=True)
             assert reply("site")["data"]["projectlocatie"]["crs"] == "EPSG:4978", reply("site")
             refused(send, run, f'GIS_FILE_IMPORT "{root}/pier-geocentric.geojson"', "piergeocentric", "EPSG:4978", "X, Y, Z")
@@ -2455,7 +2152,6 @@ def main():
         return ok
 
     def run_id(cmd, rid, timeout=600):
-        """Run an Open Infra command with ID= and wait for its JSON result."""
         path = api_dir / f"{rid}.json"
         if path.exists():
             path.unlink()
@@ -2485,8 +2181,6 @@ def main():
         return path.exists()
 
     def save(path):
-        """Save the drawing as `path`: the automation save, else QSAVE of
-        the start drawing and a copy."""
         try:
             ocs.call("/save", {"path": str(path), "document_id": ocs.doc()})
         except Exception:  # noqa: BLE001
@@ -2586,7 +2280,6 @@ def main():
             and abs(mc.get("eastings", 0) - SITE[0]) < 1e-6
             and abs(mc.get("northings", 0) - SITE[1]) < 1e-6
             and mc.get("crs") == "EPSG:28992"
-            # The design has no declaration. AHN's NAP cannot label it.
             and mc.get("vertical") is None
             and r["data"].get("waarschuwing")
             and abs(al.get("horizontal_length", 0) - state["axis_len"]) < 1e-3

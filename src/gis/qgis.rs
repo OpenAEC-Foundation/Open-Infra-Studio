@@ -1,12 +1,3 @@
-//! Connections exported from QGIS (Data Source Manager ▸ Save connections):
-//! `qgsWMSConnections`, `qgsWFSConnections` and `qgsXYZTilesConnections`.
-//!
-//! The XML is read without QGIS and without network. Settings Open Infra
-//! cannot honour (authentication, own HTTP headers, a different axis order,
-//! placeholders the tile client does not know) make a connection
-//! non-importable instead of importing it as if it worked. Secrets are never
-//! copied, logged or shown: a message names the setting, not its value.
-
 use std::path::Path;
 
 use crate::lang::tr;
@@ -14,13 +5,10 @@ use crate::lang::tr;
 use super::http::clean_service_url;
 use super::servers::{MapServer, ServerKind};
 
-/// One connection from the export, with what stands in the way of importing it.
 #[derive(Clone, Debug)]
 pub struct Connection {
     pub server: MapServer,
-    /// Settings Open Infra cannot honour; any of them blocks the import.
     pub blocking: Vec<String>,
-    /// Already among the user's servers or the built-in presets, or earlier in this file.
     pub duplicate: bool,
 }
 
@@ -30,16 +18,12 @@ impl Connection {
     }
 }
 
-/// Reads a QGIS connections export from disk.
 pub fn read(path: &Path) -> Result<Vec<Connection>, String> {
     let xml = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     parse(&xml)
 }
 
-/// Parses a QGIS connections export (WMS, WFS or XYZ).
 pub fn parse(xml: &str) -> Result<Vec<Connection>, String> {
-    // QGIS writes headers as `http-header:<name>` attributes without declaring
-    // that prefix, which a namespace-aware parser rejects.
     let xml = [' ', '\n', '\r', '\t'].iter().fold(xml.to_string(), |x, c| x.replace(&format!("{c}http-header:"), &format!("{c}http-header_")));
     let doc = crate::xmldoc::parse(&xml, true)
         .map_err(|_| tr("Geen geldige XML", "Not valid XML").to_string())?;
@@ -119,8 +103,6 @@ pub fn parse(xml: &str) -> Result<Vec<Connection>, String> {
     Ok(out)
 }
 
-/// Credentials in userinfo or query parameters are not supported. Decode
-/// parameter names only: query values retain their original meaning.
 fn url_needs_auth(url: &str) -> bool {
     let raw_authority = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or("");
     let authority = decode_url_component(raw_authority).unwrap_or_default();
@@ -129,10 +111,7 @@ fn url_needs_auth(url: &str) -> bool {
     }
     let host = authority.split(':').next().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
     let in_domain = |domain: &str| host == domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.'));
-    // Treat `key` as authentication by default. Only this documented public
-    // Taginfo host uses it as an OSM tag selector rather than a credential.
     let key_auth = host != "taginfo.openstreetmap.org";
-    // OpenWeather calls its API key `appid`; HERE's app_id is an identifier.
     let appid_auth = in_domain("openweathermap.org");
     let Some((_, query)) = url.split_once('?') else { return false };
     query.split(['&', ';']).any(|parameter| {
@@ -147,7 +126,6 @@ fn url_needs_auth(url: &str) -> bool {
     })
 }
 
-/// Decode names/authority once; never decode or rewrite the query values.
 fn decode_url_component(value: &str) -> Option<String> {
     let mut bytes = value.bytes();
     let mut out = Vec::with_capacity(value.len());
@@ -162,7 +140,6 @@ fn decode_url_component(value: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Placeholders the tile client fills in; anything else in braces is not supported.
 fn xyz_problems(url: &str) -> Vec<String> {
     let mut out = Vec::new();
     let has_y = url.contains("{y}") || url.contains("{-y}");
@@ -187,8 +164,6 @@ fn host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_string())
 }
 
-/// The same service: kind and address, ignoring case of scheme and host,
-/// a trailing path slash and an empty query. Query values stay unchanged.
 fn same(a: &MapServer, b: &MapServer) -> bool {
     a.kind == b.kind && key(&a.url) == key(&b.url)
 }
@@ -210,7 +185,6 @@ fn key(url: &str) -> String {
     key
 }
 
-/// Marks connections already present among `existing` (user servers and presets).
 pub fn mark_duplicates(conns: &mut [Connection], existing: &[MapServer]) {
     for c in conns.iter_mut() {
         if c.blocking.is_empty() && existing.iter().any(|e| same(e, &c.server)) {
@@ -219,8 +193,6 @@ pub fn mark_duplicates(conns: &mut [Connection], existing: &[MapServer]) {
     }
 }
 
-/// The user's servers with the chosen connections added (non-importable and
-/// duplicate ones are skipped). Returns the new list and how many were added.
 pub fn merge(user: &[MapServer], chosen: &[&Connection], stamp: u64) -> (Vec<MapServer>, usize) {
     let mut out = user.to_vec();
     let mut added = 0;
@@ -259,7 +231,6 @@ mod tests {
         assert_eq!(c[0].server.name, "PDOK Luchtfoto");
         assert_eq!(c[0].server.url, "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0");
         assert!(c[0].importable());
-        // &amp; in the attribute is an ampersand; GetCapabilities parameters go.
         assert_eq!(c[1].server.url, "https://example.org/cgi-bin/mapserv?map=/data/a.map&lang=nl");
         assert!(c[1].importable());
         assert!(!c[2].importable());
@@ -325,7 +296,6 @@ mod tests {
         use crate::gis::raster::tile_url;
         assert_eq!(tile_url("https://t/{z}/{x}/{y}.png", 3, 4, 2), "https://t/3/4/2.png");
         assert_eq!(tile_url("https://t/{z}/{x}/{-y}.png", 3, 4, 2), "https://t/3/4/5.png");
-        // Bing's documentation example: tile 3,5 at level 3 is quadkey 213.
         assert_eq!(tile_url("https://t/{q}.jpeg", 3, 3, 5), "https://t/213.jpeg");
     }
 

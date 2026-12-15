@@ -1,19 +1,3 @@
-"""Check an IFC 4.3 export of Open Infra Studio with IfcOpenShell.
-
-    python tests/ifc_validate.py target/ifc-test/voorbeeld.ifc [--max-errors 20]
-
-1. The schema (IFC4X3_ADD2): entity attributes and types, and the EXPRESS
-   WHERE rules and functions.
-2. The alignments: IfcOpenShell's geometry kernel evaluates the horizontal
-   composite curve and the vertical gradient curve; the points must lie on
-   the layout segments (start points, start heights, and the parabola
-   between them).
-3. A summary of the classes, georeference and property sets.
-
-Exits 1 when anything fails. Needs `pip install ifcopenshell pytest` (IfcOpenShell
-0.8 or later; its EXPRESS rule checker uses pytest).
-"""
-
 import argparse
 import collections
 import json
@@ -28,12 +12,7 @@ import ifcopenshell.validate
 
 def schema_errors(path, max_errors, parser_messages=()):
     log = ifcopenshell.validate.json_logger()
-    # Passing a model discards parser diagnostics (unknown entities, excess
-    # attributes, unresolved references). Pass the path so validate also checks
-    # the initial parse and the lazily parsed attributes.
     ifcopenshell.validate.validate(path, log, express_rules=True)
-    # IfcOpenShell reports duplicate STEP ids as warnings, and its validation
-    # adapter does not forward these. A silently overwritten instance is loss.
     for message in parser_messages:
         if message.get("message", "").startswith("Overwriting instance with name #"):
             log.error(message["message"])
@@ -48,7 +27,6 @@ def schema_errors(path, max_errors, parser_messages=()):
 
 
 def evaluator(settings, curve):
-    # IfcOpenShell 0.8 maps the wrapped instance; later versions take the instance itself.
     fn = wrapper.map_shape(settings, getattr(curve, "wrapped_data", curve))
     return wrapper.function_item_evaluator(settings, fn)
 
@@ -61,7 +39,6 @@ def nested(obj, kind):
 
 
 def check_alignment(settings, al):
-    """Kernel points against the layout; returns the number of misfits."""
     bad = 0
     rep = {r.RepresentationIdentifier: r.Items[0] for r in al.Representation.Representations}
     horizontal = next(nested(al, "IfcAlignmentHorizontal"), None)

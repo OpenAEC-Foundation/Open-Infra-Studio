@@ -1,12 +1,3 @@
-//! Geotechnics: soil profiles from CPTs and boreholes (`CIV_SOIL_PROFILE`),
-//! slope stability of dikes, embankments and ditch banks
-//! (`CIV_SLOPE_STABILITY`) and the settlement of fills (`CIV_SETTLEMENT`).
-//!
-//! A calculation aid, not a stamped design: the defaults come from a cited
-//! table and are marked as estimates where no source holds; the engineer
-//! checks the soil parameters and the assumptions. See docs/geotechnics.md
-//! for every formula and source.
-
 pub mod map;
 pub mod model;
 pub mod profile;
@@ -30,7 +21,6 @@ use model::{Band, Column, Layer, Model, Subsoil};
 
 pub(crate) use super::grading::tf;
 
-/// The positioning line under every result.
 pub fn disclaimer() -> &'static str {
     tr(
         "Rekenhulpmiddel, geen gewaarmerkt ontwerp: controleer de grondparameters en uitgangspunten.",
@@ -38,7 +28,6 @@ pub fn disclaimer() -> &'static str {
     )
 }
 
-/// The parameters of these units from table 2.b with the overrides.
 pub fn units_of<'a>(codes: impl IntoIterator<Item = &'a str>, overrides: &BTreeMap<String, Vec<(String, f64)>>) -> Result<BTreeMap<String, soil::Params>, String> {
     let mut out = BTreeMap::new();
     for c in codes {
@@ -49,15 +38,10 @@ pub fn units_of<'a>(codes: impl IntoIterator<Item = &'a str>, overrides: &BTreeM
     Ok(out)
 }
 
-/// Columns shallower than this (m) are left out.
 pub const MIN_DEPTH: f64 = 2.0;
 
-/// Bands thinner than this (m) join a neighbour in the calculations.
 pub const THIN: f64 = 0.2;
 
-/// CPTs and boreholes from the BRO within `radius` m of a line (project
-/// coordinates), as soil columns with their station and offset along it;
-/// the second value lists what was skipped.
 pub fn collect_near(ctx: &Ctx, line: &[XY], kinds: &[Kind], radius: f64, max: usize, min_layer: f64, progress: &dyn Fn(String)) -> Result<(Vec<Column>, Vec<String>), String> {
     let site = ctx.site.clone().ok_or_else(|| tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)").to_string())?;
     if line.is_empty() {
@@ -75,7 +59,6 @@ pub fn collect_near(ctx: &Ctx, line: &[XY], kinds: &[Kind], radius: f64, max: us
         progress(format!("BRO: {}…", kind.label()));
         let found = bro::search(*kind, ll)?;
         skipped.extend(found.warnings);
-        // (point, project position, station, offset), nearest to the line first.
         let mut near: Vec<(bro::Point, XY, f64, f64)> = found
             .points
             .into_iter()
@@ -83,7 +66,6 @@ pub fn collect_near(ctx: &Ctx, line: &[XY], kinds: &[Kind], radius: f64, max: us
             .filter_map(|p| {
                 let at_rd = p.rd.or_else(|| p.lonlat.and_then(|l| crate::gis::crs::transform("EPSG:4326", "EPSG:28992", l).ok()))?;
                 let q = to(at_rd)?;
-                // Within `radius` of the line (beyond its ends: of its end points).
                 let (s, off) = model::station_offset(line, q);
                 (off.abs() <= radius).then_some((p, q, s, off))
             })
@@ -132,10 +114,8 @@ pub fn collect_near(ctx: &Ctx, line: &[XY], kinds: &[Kind], radius: f64, max: us
                 skipped.push(format!("{}: {}", head.id, tr("geen bruikbare lagen", "no usable layers")));
                 continue;
             }
-            // The first unit from the surface level (a predrilled or unmeasured top takes it).
             layers[0].top = layers[0].top.max(z0);
             let end = layers.last().map(|l| l.bottom).unwrap_or(z0);
-            // Too shallow: its last unit would stand for the whole depth.
             if z0 - end < MIN_DEPTH {
                 skipped.push(format!("{}: {} {} m", head.id, tr("te ondiep", "too shallow"), num(z0 - end, 2)));
                 continue;
@@ -147,7 +127,6 @@ pub fn collect_near(ctx: &Ctx, line: &[XY], kinds: &[Kind], radius: f64, max: us
         crate::bridge::note_source(b.attribution());
     }
     columns.sort_by(|a, b| a.station.total_cmp(&b.station));
-    // Two columns at (nearly) one station: keep the CPT, then the deeper one.
     let mut kept: Vec<Column> = Vec::new();
     for c in columns {
         match kept.last_mut() {
@@ -167,16 +146,12 @@ pub fn collect_near(ctx: &Ctx, line: &[XY], kinds: &[Kind], radius: f64, max: us
     Ok((kept, skipped))
 }
 
-/// Where a calculation takes its soil from (`LAGEN=`, `MODEL=`, or the BRO).
 #[derive(Clone, Debug)]
 pub enum SoilChoice {
-    /// Horizontal layers by top level (m NAP) and the base level.
     Layers(Vec<(f64, String)>, Option<f64>),
-    /// A stored soil model by name; `None`: the nearest stored one, or the BRO.
     Model(Option<String>),
 }
 
-/// The soil arguments shared by the commands.
 #[derive(Clone, Debug)]
 pub struct SoilArgs {
     pub choice: SoilChoice,
@@ -186,9 +161,6 @@ pub struct SoilArgs {
     pub min_layer: f64,
 }
 
-/// The soil for a calculation around `near` (project coordinates): given
-/// layers, a stored model, or else the BRO columns near it (along the line
-/// as a model when `as_line`, otherwise the nearest column per point).
 pub fn subsoil(ctx: &Ctx, args: &SoilArgs, near: &[XY], as_line: bool, progress: &dyn Fn(String)) -> Result<Subsoil, String> {
     let fresh = |codes: Vec<String>| units_of(codes.iter().map(String::as_str), &args.overrides);
     match &args.choice {
@@ -205,7 +177,6 @@ pub fn subsoil(ctx: &Ctx, args: &SoilArgs, near: &[XY], as_line: bool, progress:
             let pick = match name {
                 Some(n) => Some(all.get(n).cloned().ok_or_else(|| format!("{} '{n}' ({}: {})", tr("geen grondmodel", "no soil model"), tr("in de tekening", "in the drawing"), all.keys().cloned().collect::<Vec<_>>().join(", ")))?),
                 None => {
-                    // The stored model whose line passes nearest, within reach.
                     let c = centroid(near);
                     all.values()
                         .map(|m| (model::station_offset(&m.line, c).1.abs(), m))
@@ -223,7 +194,6 @@ pub fn subsoil(ctx: &Ctx, args: &SoilArgs, near: &[XY], as_line: bool, progress:
                 }
                 return Ok(Subsoil::Model(m));
             }
-            // No model: the BRO near the line or area.
             let (columns, skipped) = collect_near(ctx, near, &args.kinds, args.radius, 30, args.min_layer, progress)?;
             if columns.is_empty() {
                 let why = skipped.first().map(|s| format!(" ({s})")).unwrap_or_default();
@@ -252,9 +222,6 @@ fn centroid(pts: &[XY]) -> XY {
     [s[0] / n, s[1] / n]
 }
 
-/// Polygons of the soil along x: for samples (x, bands top down), one ring
-/// in (x, z) per run of samples with the same sequence of units; where the
-/// sequence changes the rings meet halfway between the samples.
 pub fn band_polygons(samples: &[(f64, Vec<Band>)]) -> Vec<(String, Vec<XY>)> {
     let mut out = Vec::new();
     let codes = |b: &[Band]| b.iter().map(|x| x.code.clone()).collect::<Vec<_>>();
@@ -265,7 +232,6 @@ pub fn band_polygons(samples: &[(f64, Vec<Band>)]) -> Vec<(String, Vec<XY>)> {
         while end < samples.len() && codes(&samples[end].1) == seq {
             end += 1;
         }
-        // Edges halfway to the neighbouring runs.
         let x_left = if start == 0 { samples[0].0 } else { 0.5 * (samples[start - 1].0 + samples[start].0) };
         let x_right = if end == samples.len() { samples[end - 1].0 } else { 0.5 * (samples[end - 1].0 + samples[end].0) };
         for (k, code) in seq.iter().enumerate() {
@@ -290,8 +256,6 @@ pub fn band_polygons(samples: &[(f64, Vec<Band>)]) -> Vec<(String, Vec<XY>)> {
     out
 }
 
-/// The boundaries between the units along x: per run of samples with the
-/// same sequence, the bottom of every unit but the last, as polylines.
 pub fn band_boundaries(samples: &[(f64, Vec<Band>)]) -> Vec<Vec<XY>> {
     let mut out = Vec::new();
     let codes = |b: &[Band]| b.iter().map(|x| x.code.clone()).collect::<Vec<_>>();
@@ -318,7 +282,6 @@ pub fn band_boundaries(samples: &[(f64, Vec<Band>)]) -> Vec<Vec<XY>> {
     out
 }
 
-/// A solid hatch in a true colour.
 pub fn hatch(ring: &[XY], spec: &LayerSpec, rgb: (u8, u8, u8), data: Option<&ExtendedDataRecord>) -> EntityType {
     let mut e = EntityType::Hatch(Box::new(crate::plannen::hatch(&[ring.to_vec()], false, 1.0)));
     let c = e.common_mut();
@@ -330,7 +293,6 @@ pub fn hatch(ring: &[XY], spec: &LayerSpec, rgb: (u8, u8, u8), data: Option<&Ext
     e
 }
 
-/// A polyline in a colour.
 pub fn coloured(pts: Vec<XY>, closed: bool, spec: &LayerSpec, k: f64, rgb: Option<(u8, u8, u8)>, data: Option<&ExtendedDataRecord>) -> EntityType {
     let mut e = crate::emit::polylines(&[(pts, closed)], &spec.name, k, data).remove(0);
     if let Some((r, g, b)) = rgb {
@@ -339,7 +301,6 @@ pub fn coloured(pts: Vec<XY>, closed: bool, spec: &LayerSpec, k: f64, rgb: Optio
     e
 }
 
-/// A text aligned left (or right) and in the middle.
 pub fn side_text(ctx: &Ctx, at: XY, value: &str, mm: f64, spec: &LayerSpec, right: bool) -> EntityType {
     let mut t = ctx.text(at, value, mm, 0.0, spec, None);
     if let EntityType::Text(tx) = &mut t {
@@ -349,20 +310,17 @@ pub fn side_text(ctx: &Ctx, at: XY, value: &str, mm: f64, spec: &LayerSpec, righ
     t
 }
 
-/// "1.234" → "1,23" in Dutch, "1.23" in English.
 pub fn num(v: f64, decimals: usize) -> String {
     let s = format!("{v:.decimals$}");
     if crate::lang::current() == crate::lang::Lang::Nl { s.replace('.', ",") } else { s }
 }
 
-/// The parameters of a unit as one line for a legend.
 pub fn unit_line(code: &str, p: &soil::Params) -> String {
     let name = soil::row(code).map(|r| r.label()).unwrap_or(code);
     let cs = p.cs.map(|c| format!(", C's {}", num(c, 0))).unwrap_or_default();
     format!("{name} — γ {}/{} kN/m³, φ' {}°, c' {} kPa, C'p {}{cs}", num(p.gamma, 1), num(p.gamma_sat, 1), num(p.phi, 1), num(p.c, 1), num(p.cp, 0))
 }
 
-/// The table of soil units for `CIV_SOIL_UNITS`.
 pub fn list_units() -> Result<String, String> {
     let rows: Vec<serde_json::Value> = soil::TABLE
         .iter()
@@ -396,7 +354,6 @@ mod tests {
         ];
         let p = band_polygons(&samples);
         assert_eq!(p.len(), 5);
-        // The first run ends halfway to the third sample.
         assert!(p[0].1.iter().any(|q| (q[0] - 1.5).abs() < 1e-9));
         assert_eq!(p[3].0, "veen_slap");
     }

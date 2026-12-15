@@ -1,8 +1,3 @@
-//! Local GIS files into the drawing (GeoJSON, Shapefile, GeoPackage,
-//! KML/KMZ, GPX, CSV), with each feature's attributes as object data
-//! (XDATA `OPENINFRA`), like the base data imports. A file Open Infra
-//! exported itself is put back as the drawing it came from ([`place_export`]).
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
@@ -22,22 +17,14 @@ use crate::nlcs::{self, LayerSpec};
 
 #[derive(Clone, Debug)]
 pub struct FileOptions {
-    /// The data's CRS (`EPSG:xxxx`).
     pub crs: String,
-    /// Base layer name; with `split_by`, one layer per value of that attribute.
     pub layer: String,
-    /// `layer` was typed, not the default named after the file: drawn on
-    /// as typed, also when it reads like the default (review round 5 of
-    /// #149, remark 3).
     pub typed_layer: bool,
     pub split_by: Option<String>,
-    /// One layer per GeoPackage table, when several were read.
     pub per_table: bool,
     pub label_field: Option<String>,
     pub aci: i16,
-    /// Text height in metres.
     pub text_m: f64,
-    /// Clip to the site's import area.
     pub clip: bool,
 }
 
@@ -45,8 +32,6 @@ impl FileOptions {
     pub fn for_file(path: &Path, data: &FileData, site: &Site) -> Self {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
         FileOptions {
-            // The system the geometry was read in, when that mattered;
-            // otherwise the file's own, or the project's.
             crs: data.source_crs.clone().or_else(|| data.crs.clone()).unwrap_or_else(|| {
                 if data.format == "GeoJSON" { "EPSG:4326".into() } else { site.crs.clone() }
             }),
@@ -62,16 +47,10 @@ impl FileOptions {
     }
 }
 
-/// Read a file and draw it: an Open Infra export as the drawing it came
-/// from, anything else as GIS features. An explicit `crs` overrides the
-/// file's own: the file is then read as GIS features in that CRS, also an
-/// export, whose exact shapes are in the CRS the file states.
 pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     import_described(site, path, crs, None, progress)
 }
 
-/// Import with an optional survey description (catalogue ID or JSON path).
-/// Only an explicit choice may turn a delivery into terrain observations.
 pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(format!("{} {}…", tr("Lezen", "Reading"), path.display()));
     if survey.is_some() || crs.is_none() {
@@ -92,7 +71,6 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
         return crate::survey::Description::load(description)?.place_file(site, path, &data, crs);
     }
     let message = place(site, &data, &opt, &path.display().to_string(), progress)?;
-    // Name the descriptions that would make these points survey points.
     let fitting = if data.format == "GeoJSON" { crate::survey::fitting(&data, crs) } else { Vec::new() };
     Ok(match fitting.as_slice() {
         [] => message,
@@ -100,14 +78,10 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
     })
 }
 
-/// `data` as read in the system `crs` it will be placed from: a GML file
-/// read in another one (edited in the dialog) is read again in `crs`, since
-/// its arcs given by a radius depend on it.
 pub fn in_source_crs(path: &Path, layer: Option<&str>, data: FileData, crs: &str) -> Result<FileData, String> {
     Ok(reread_in(path, layer, &data, crs)?.unwrap_or(data))
 }
 
-/// Keep the preview shared with the UI unless the arcs need to be read again.
 pub(crate) fn reread_in(path: &Path, layer: Option<&str>, data: &FileData, crs: &str) -> Result<Option<FileData>, String> {
     let crs = crate::gis::crs::normalize(crs);
     if !matches!(data.format, "GML" | "IMRO") || data.source_crs.as_deref() == Some(crs.as_str()) {
@@ -116,8 +90,6 @@ pub(crate) fn reread_in(path: &Path, layer: Option<&str>, data: &FileData, crs: 
     files::read_in(path, layer, files::Source { chosen: Some(&crs), fallback: None }).map(Some)
 }
 
-/// Draw file features: polylines and rings, points as small circles, labels,
-/// all with their attributes as object data.
 pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, progress: &dyn Fn(String)) -> Result<String, String> {
     if data.format == "IMRO" {
         if opt.clip { return Err("IMRO-vlakken worden met volledige binnenringen ingelezen; zet bijsnijden uit.".into()); }
@@ -131,27 +103,15 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     crate::gis::crs::ensure(&opt.crs)?;
     let to_site = vector::data_to_site(site, &opt.crs, &data.features)?;
     let stem = Path::new(source).file_stem().and_then(|s| s.to_str()).unwrap_or("file");
-    // The default layer, named after the file, has no spaces, so its layer
-    // group can name it (#143); a drawing from before #143 has it with the
-    // spaces of the file's name. A layer name the user typed is drawn on
-    // exactly as typed, as on main: cleaning it could land on someone's
-    // own layer (`Ontwerp wegen` on `Ontwerp_wegen`) and put that in the
-    // import's group. One with a space stays out of the group, with the
-    // layers per value after it. After a typed name without a space, the
-    // value's part has no spaces either, as after the default, so those
-    // layers are in the group too.
     let typed = opt.layer.trim();
     let generated = !opt.typed_layer && typed == emit::layer_name("GIS", stem);
     let old_base = if generated { emit::spaced_layer_name("GIS", stem) } else { typed.to_string() };
     let spaced_base = !generated && typed.contains(char::is_whitespace);
-    // A file is its own source, by its name with the extension: `wegen.csv`
-    // and `wegen.gpkg` are two sources, each with its own group (#143).
     let group = bridge::file_source(Path::new(source));
     let renamed = if spaced_base { Default::default() } else { distinct_value_layers(typed, &old_base, opt.split_by.as_deref(), data) };
     let text_h = opt.text_m * f;
     let table_layers = if opt.per_table { table_layers(&opt.layer, &data.layers) } else { HashMap::new() };
     let mut layers: Vec<String> = Vec::new();
-    // Each value's layer from before #143, with the layer drawn on.
     let mut chosen: Vec<(String, String)> = Vec::new();
     let mut out: Vec<EntityType> = Vec::new();
     let mut n_features = 0;
@@ -177,11 +137,6 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
                     }
                     None => {
                         let layer = match (renamed.get(&old), value.as_deref()) {
-                            // Chosen already, the layer from before #143 included
-                            // ([`bridge::value_layers`]). Not again: for a value
-                            // without a space (`dicht_asfalt`) that layer has the
-                            // name without spaces, so a layer another value drew
-                            // there would pass for it.
                             (Some(layer), _) => layer.clone(),
                             (None, Some(v)) => bridge::import_layer(&emit::value_layer_name(typed, v), &old),
                             (None, None) => bridge::import_layer(typed, &old),
@@ -238,9 +193,6 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     )))
 }
 
-/// The layer of `feat` with one layer per GeoPackage table: its table's
-/// (`table_layers`), and within that one per value of the attribute
-/// `split_by`, so the two choices hold together. `None` without one.
 fn table_layer(feat: &vector::Feature, split_by: Option<&str>, table_layers: &HashMap<String, String>) -> Option<String> {
     let base = table_layers.get(feat.table.as_ref()?)?;
     Some(match split_by.and_then(|k| feat.props.get(k)).and_then(emit::attribute_text) {
@@ -249,10 +201,6 @@ fn table_layer(feat: &vector::Feature, split_by: Option<&str>, table_layers: &Ha
     })
 }
 
-/// One drawing layer per GeoPackage table, each its own: where two tables
-/// would get the same name (a long file name cuts both to the same 60
-/// bytes, or names that differ only in case), the later one gets a suffix
-/// `~2`, `~3`, …, with room made for it.
 fn table_layers(base: &str, tables: &[String]) -> HashMap<String, String> {
     let mut taken: Vec<String> = Vec::new();
     let mut out = HashMap::new();
@@ -266,8 +214,6 @@ fn table_layers(base: &str, tables: &[String]) -> HashMap<String, String> {
     out
 }
 
-/// `name` cut to leave room for `suffix` within the 60 bytes of a layer
-/// name (never inside a character), then `suffix`.
 fn with_suffix(name: &str, suffix: &str) -> String {
     let mut end = name.len().min(60 - suffix.len());
     while !name.is_char_boundary(end) {
@@ -276,23 +222,9 @@ fn with_suffix(name: &str, suffix: &str) -> String {
     format!("{}{suffix}", &name[..end])
 }
 
-/// Put an Open Infra export back as the drawing it came from: every element
-/// on its own layer, with that layer's style (as exported, else the NLCS
-/// style of its name), rebuilt per kind, with its object data. The
-/// linetypes the export defines come with it, and symbols take their block
-/// when the drawing has it or Open Infra can make it, all in the one undo
-/// step of the restore. `fallback_layer` and `text_m` serve elements
-/// without a layer and texts without a height.
-///
-/// A layer the drawing already has keeps its style, and so do the elements
-/// already on it. Where that style differs from the exported one, the
-/// restored elements take the exported style as their own properties, and
-/// the message names the layer.
 pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: f64, source: &str, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = bridge::target().ok_or_else(|| tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no drawing active — click a button of the GIS tab in Open CAD Studio").to_string())?;
     progress(format!("{} {}…", tr("Terugzetten:", "Restoring:"), export.features.len()));
-    // What the drawing has, read before the undo group: its layers and
-    // linetypes (`None` for a drawing too large to read whole) and blocks.
     let tables = bridge::style_tables();
     let symbols: BTreeSet<String> = export
         .features
@@ -305,7 +237,6 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
     let present: HashSet<String> = symbols.iter().filter(|b| bridge::block_exists(b)).cloned().collect();
     let to_make: Vec<String> = symbols.iter().filter(|b| !present.contains(*b) && survey_block_shape(b).is_some()).cloned().collect();
     let rebuild = |made: &HashSet<String>| geoimport::entities(export, site, t.unit_factor, fallback_layer, text_m, &mut |name: &str| present.contains(name) || made.contains(name));
-    // As it comes out when every missing survey symbol can be made.
     let mut rebuilt = rebuild(&to_make.iter().cloned().collect::<HashSet<_>>())?;
     if rebuilt.entities.is_empty() {
         let mut warnings = export.warnings.clone();
@@ -316,8 +247,6 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
     let n = rebuilt.entities.len();
     let (handles, n_layers, notes) = bridge::with_import_undo(&label, || {
         let mut notes: Vec<String> = Vec::new();
-        // The survey symbols the drawing lacks, inside the step: one undo
-        // takes them away with the rest.
         let mut made = HashSet::new();
         for b in &to_make {
             match make_symbol(b) {
@@ -336,15 +265,9 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
                 layers.push(e.common().layer.clone());
             }
         }
-        // Linetypes before the layers and elements that use them. A name the
-        // drawing already has for another pattern keeps that pattern; the
-        // exported one comes under a free name, which the restored layers
-        // and elements then use.
         let mut linetypes: BTreeSet<String> = layers.iter().filter_map(|l| export.layers.get(l)).map(|s| s.linetype.clone()).collect();
         linetypes.extend(rebuilt.entities.iter().map(|e| e.common().linetype.clone()));
         let mut renamed: HashMap<String, String> = HashMap::new();
-        // The export's own names are no free names for another of its
-        // patterns, nor is a name this restore already defined.
         let mut taken: HashMap<String, Vec<f64>> = HashMap::new();
         let own: HashSet<String> = export.linetypes.keys().chain(linetypes.iter()).map(|n| n.to_ascii_uppercase()).collect();
         for name in linetypes.iter().filter(|n| !geoexport::builtin_linetype(n)) {
@@ -368,7 +291,6 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
                         renamed.insert(name.to_ascii_uppercase(), free.clone());
                     }
                     if table.get(&free).is_some() || taken.contains_key(&free.to_ascii_uppercase()) {
-                        // The drawing has this very pattern under that name.
                         continue;
                     }
                     taken.insert(free.to_ascii_uppercase(), pattern.clone());
@@ -406,9 +328,6 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
                 s
             })
         };
-        // Layers: a new one gets the exported style; an existing one keeps
-        // its own, and where that differs the restored elements carry the
-        // exported style themselves.
         let mut restyle: HashMap<String, Restyle> = HashMap::new();
         for l in &layers {
             let wanted = layer_style(l);
@@ -497,8 +416,6 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
     Ok(report(message, &warnings))
 }
 
-/// The exported style of a layer, where the drawing's layer of that name
-/// has another.
 #[derive(Debug, Default, PartialEq)]
 struct Restyle {
     color: Option<Color>,
@@ -524,7 +441,6 @@ impl Restyle {
         *self == Restyle::default()
     }
 
-    /// What differs, in words.
     fn what(&self) -> String {
         let mut parts = Vec::new();
         if self.color.is_some() {
@@ -539,7 +455,6 @@ impl Restyle {
         parts.join(", ")
     }
 
-    /// The exported style on an element where it follows its layer.
     fn apply(&self, e: &mut EntityType) {
         let c = e.common_mut();
         if let Some(color) = self.color.filter(|_| c.color == Color::ByLayer) {
@@ -554,7 +469,6 @@ impl Restyle {
     }
 }
 
-/// The message with the first warnings, one per line.
 fn report(message: String, warnings: &[String]) -> String {
     const SHOWN: usize = 20;
     let mut lines: Vec<String> = warnings.iter().take(SHOWN).cloned().collect();
@@ -564,7 +478,6 @@ fn report(message: String, warnings: &[String]) -> String {
     files::report(message, &lines)
 }
 
-/// Make the survey symbol block `name`, which the drawing lacks.
 fn make_symbol(name: &str) -> Result<(), String> {
     let shape = survey_block_shape(name).ok_or_else(|| name.to_string())?;
     let made = crate::civiel::landmeten::ensure_symbol(&shape)?;
@@ -575,12 +488,6 @@ fn make_symbol(name: &str) -> Result<(), String> {
     }
 }
 
-/// The name under which linetype `name` with `pattern` (drawing units)
-/// comes into a drawing with linetype table `table`, where this restore
-/// already defined `made` (by name in capitals): its own name when neither
-/// has it or one has it with this pattern, else the first of `name~2`,
-/// `name~3`, … that is free or has this pattern and that is none of `own`,
-/// the export's own names (in capitals), which its own patterns need.
 fn linetype_for(name: &str, pattern: &[f64], table: &Table<LineType>, own: &HashSet<String>, made: &HashMap<String, Vec<f64>>) -> String {
     (1..)
         .map(|i| if i == 1 { name.to_string() } else { format!("{name}~{i}") })
@@ -593,14 +500,11 @@ fn linetype_for(name: &str, pattern: &[f64], table: &Table<LineType>, own: &Hash
         .expect("a free linetype name")
 }
 
-/// Whether `have` and `pattern` are the same (both in drawing units).
 fn same_pattern(have: &[f64], pattern: &[f64]) -> bool {
     let scale = have.iter().chain(pattern).map(|v| v.abs()).fold(0.0, f64::max);
     have.len() == pattern.len() && have.iter().zip(pattern).all(|(e, p)| (e - p).abs() <= 1e-9 * scale.max(1e-9))
 }
 
-/// A layer of an export: the style it had, else the NLCS style of its
-/// name, else white. False when the drawing had a layer by that name.
 fn ensure_export_layer(name: &str, style: Option<&LayerStyle>) -> bool {
     let base = nlcs::layer_named(name);
     let Some(style) = style else {
@@ -638,14 +542,6 @@ fn ensure_export_layer(name: &str, style: Option<&LayerStyle>) -> bool {
     }
 }
 
-/// The layer per value of `split_by` without spaces, for each value whose
-/// name another value can share: one with a space or an underscore
-/// (`dicht asfalt`, `dicht_asfalt`). They had a layer each before #143 and
-/// keep one each, in every import: the name goes to the value that first
-/// drew on it, another ends in a code of its layer from before #143
-/// (`GIS-WEGEN-DICHT_ASFALT-1A2B3C`), see [`bridge::value_layers`]. Whatever
-/// else the file holds, and in whatever order (#143). By that layer from
-/// before #143.
 fn distinct_value_layers(base: &str, old_base: &str, split_by: Option<&str>, data: &FileData) -> std::collections::HashMap<String, String> {
     let Some(key) = split_by else { return Default::default() };
     let values: std::collections::BTreeSet<String> = data
@@ -670,14 +566,12 @@ mod tests {
     use super::*;
     use crate::bridge::replacement_test_host::Drawing;
 
-    /// One point at the site, with `props`.
     fn one_feature(props: &[(&str, &str)]) -> FileData {
         let props = props.iter().map(|(k, v)| (k.to_string(), serde_json::Value::String(v.to_string()))).collect();
         let feature = vector::Feature { points: vec![[2600005.0, 1200005.0]], props, ..Default::default() };
         FileData { format: "GeoJSON", crs: Some("EPSG:2056".into()), features: vec![feature], ..Default::default() }
     }
 
-    /// Import `file` with the dialog's options, as `change` sets them.
     fn import(drawing: &Arc<Drawing>, tab_id: u64, file: &str, data: &FileData, change: impl FnOnce(&mut FileOptions)) -> String {
         let site = Site { crs: "EPSG:2056".into(), origin_e: 2600000.0, origin_n: 1200000.0, ..Site::default() };
         let mut opt = FileOptions::for_file(Path::new(file), data, &site);
@@ -690,14 +584,12 @@ mod tests {
         message
     }
 
-    /// One point per value of `soort`.
     fn per_value(values: &[&str]) -> FileData {
         let mut data = one_feature(&[]);
         data.features = values.iter().flat_map(|v| one_feature(&[("soort", *v)]).features).collect();
         data
     }
 
-    /// A line someone drew on `layer`.
     fn by_hand(layer: &str) -> EntityType {
         let mut line = Line::default();
         line.common.layer = layer.into();
@@ -712,9 +604,6 @@ mod tests {
         (name.into(), layers.iter().map(|l| l.to_string()).collect())
     }
 
-    /// A file named like a fixed source keeps its own layer group, also when
-    /// imported again: OCS compares group names without case, and `bgt.csv`
-    /// is not BGT (#143).
     #[test]
     fn a_file_named_like_a_source_keeps_its_own_layer_group() {
         let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
@@ -725,10 +614,6 @@ mod tests {
         }
     }
 
-    /// A drawing from before #143 has a layer per value with the spaces of
-    /// the file's name: a re-import draws on it as it is, as on main, and a
-    /// layer group cannot hold it. A new value gets a layer without spaces,
-    /// in the group. No layer is renamed (#143).
     #[test]
     fn a_reimport_per_value_draws_on_the_layer_with_spaces_from_before() {
         let mut doc = CadDocument::new();
@@ -743,8 +628,6 @@ mod tests {
         assert!(!doc.layers.contains("GIS-WEGEN_WEST-DICHT_ASFALT"));
     }
 
-    /// A typed layer name that, cleaned, is the file's default: the import
-    /// draws on the name as typed (#143).
     #[test]
     fn a_typed_name_like_the_default_finds_its_layer_with_spaces() {
         let mut doc = CadDocument::new();
@@ -760,9 +643,6 @@ mod tests {
         assert!(!doc.layers.contains("GIS-WEGEN_WEST-DICHT_ASFALT"));
     }
 
-    /// A layer name typed with a space and a layer per value: a re-import
-    /// draws on the layer an import from before #143 made from that name,
-    /// spaces and all, also with someone's own drawing on it (#143).
     #[test]
     fn a_reimport_with_a_typed_base_draws_on_its_layers_with_spaces() {
         let mut doc = CadDocument::new();
@@ -781,9 +661,6 @@ mod tests {
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "ONTWERP WEGEN-DICHT ASFALT").count(), 2);
     }
 
-    /// A first import onto a typed layer name with a space (and one after
-    /// it) where someone drew by hand: the import draws on that layer, as on
-    /// main; it keeps its name and stays out of the layer group (#143).
     #[test]
     fn a_first_import_draws_on_a_layer_with_a_space_as_it_is() {
         let mut doc = CadDocument::new();
@@ -799,9 +676,6 @@ mod tests {
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "Ontwerp wegen").count(), 2);
     }
 
-    /// Two values that differ only in a space and an underscore: the one
-    /// whose layer from before #143 exists draws on it, the other on its own
-    /// layer without spaces, whichever comes first in the file (#143).
     #[test]
     fn values_that_differ_only_in_a_space_keep_their_own_layer() {
         for (tab, values) in [(143_207, ["dicht asfalt", "dicht_asfalt"]), (143_208, ["dicht_asfalt", "dicht asfalt"])] {
@@ -817,11 +691,6 @@ mod tests {
         }
     }
 
-    /// Review round 4 of #149, item 3: in a drawing without their layers
-    /// from before #143, `dicht asfalt` and `dicht_asfalt` keep a layer
-    /// each, as on main: `dicht_asfalt` the name without spaces, `dicht
-    /// asfalt` that name with a code. The same layers in either row order
-    /// and when imported again, without a layer for nothing.
     #[test]
     fn values_that_differ_only_in_a_space_keep_their_own_layer_in_a_new_drawing() {
         let coded = crate::bridge::coded("GIS-WEGEN-DICHT_ASFALT", "GIS-WEGEN-DICHT ASFALT", 60);
@@ -845,10 +714,6 @@ mod tests {
         }
     }
 
-    /// Review round 5 of #149, item 3: `dicht asfalt` and `dicht_asfalt`
-    /// imported apart keep a layer each, as on main, and a later import
-    /// with both keeps each on the layer it had: the first to draw on the
-    /// name without spaces keeps it, the other has it with a code.
     #[test]
     fn values_that_differ_only_in_a_space_keep_their_layer_across_imports() {
         for (tab, first, second) in [(143_213, "dicht asfalt", "dicht_asfalt"), (143_214, "dicht_asfalt", "dicht asfalt")] {
@@ -869,8 +734,6 @@ mod tests {
         }
     }
 
-    /// A drawing from before #143 with the layer of `dicht_asfalt`: a new
-    /// `dicht asfalt` gets a layer of its own, as on main, not that one.
     #[test]
     fn a_value_with_a_space_leaves_the_layer_of_its_twin_from_before() {
         let mut doc = CadDocument::new();
@@ -885,10 +748,6 @@ mod tests {
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == coded).count(), 1);
     }
 
-    /// A layer name typed with a space is drawn on as typed, as on main,
-    /// also when the drawing has someone's own work on the same name with an
-    /// underscore: that layer stays as it is and out of the import's layer
-    /// group (#143).
     #[test]
     fn a_typed_layer_name_with_a_space_is_drawn_as_typed() {
         let mut doc = CadDocument::new();
@@ -904,9 +763,6 @@ mod tests {
         assert_eq!(doc.get_entity(line).unwrap().common().layer, "Ontwerp_wegen");
     }
 
-    /// Review round 5 of #149, item 4: two local IMRO files are a source
-    /// each, by their name with the extension, like any other local file;
-    /// they do not share the planning service's layer group.
     #[test]
     fn local_imro_files_keep_a_layer_group_each() {
         let plan = crate::gis::planning::Data {
@@ -933,9 +789,6 @@ mod tests {
         assert_eq!(names, ["Bestand-plan_a.gml", "Bestand-plan_b.gml"]);
     }
 
-    /// Review round 5 of #149, remark 3: the default's name typed for
-    /// `wegen west.csv` in a drawing with `GIS-WEGEN WEST` is drawn on as
-    /// typed, in the file's layer group, not on the layer with a space.
     #[test]
     fn a_typed_name_that_reads_like_the_default_is_drawn_as_typed() {
         let mut doc = CadDocument::new();
@@ -951,10 +804,6 @@ mod tests {
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "GIS-WEGEN WEST").count(), 0);
     }
 
-    /// Review round 1 of #149 (new process), item 4: after a typed layer
-    /// name without a space, a value's layer has no spaces either, so it is
-    /// in the file's layer group; one from before #143 with the value's
-    /// spaces is drawn on as it is (#143).
     #[test]
     fn a_typed_base_without_spaces_puts_its_value_layers_in_the_group() {
         let mut doc = CadDocument::new();
@@ -973,8 +822,6 @@ mod tests {
         assert!(!doc.layers.contains("ADRESSEN-HOOFD STRAAT"));
     }
 
-    /// A typed layer name without spaces is the user's choice of layer: the
-    /// import draws on it and puts it in its layer group (#143).
     #[test]
     fn a_typed_layer_name_without_spaces_fills_the_group() {
         let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
@@ -983,8 +830,6 @@ mod tests {
         assert_eq!(groups(&drawing), [group("Bestand-wegen.gpkg", &["Ontwerp_wegen"])]);
     }
 
-    /// Two tables whose names a long file name cuts to the same 60 bytes
-    /// still get a layer each (#194).
     #[test]
     fn long_file_name_keeps_a_layer_per_table() {
         let base = emit::layer_name("GIS", "municipality-cycle-network-existing-conditions-survey-2026");
@@ -998,8 +843,6 @@ mod tests {
         assert_eq!(unique.len(), 3);
     }
 
-    /// One layer per table and per value together: a line and a point
-    /// with the same value keep a layer per table (#194).
     #[test]
     fn layer_per_value_stays_within_the_layer_per_table() {
         let layers = table_layers("GIS", &["lijnen".to_string(), "punten".to_string()]);

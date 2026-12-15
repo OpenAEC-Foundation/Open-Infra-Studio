@@ -1,4 +1,3 @@
-//! Planning commands. Credentials are read from the local process environment.
 use crate::{
     bridge,
     civiel::api,

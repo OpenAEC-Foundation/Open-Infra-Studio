@@ -1,4 +1,3 @@
-"""Recording helpers: my own Open CAD Studio for the promo video."""
 import os, subprocess, sys, time, json
 from pathlib import Path
 V = Path(__file__).resolve().parent
@@ -66,7 +65,6 @@ def capture(path, bounds=None, maxdim=1920, view=None):
 
 
 def grab_window(title_part, path):
-    """Screenshot of one of our windows (the whole window, ribbon included)."""
     from Xlib import X, display
     from PIL import Image
     out = subprocess.run(["wmctrl", "-lp"], capture_output=True, text=True).stdout
@@ -94,8 +92,6 @@ def action(name, value=None):
 
 
 def clean_setup():
-    """Fullscreen, no panels, no view cube, UCS icon or cursor; rasters of the
-    old import test out of this copy."""
     cancel()
     w = window()
     subprocess.run(["wmctrl", "-i", "-r", w, "-b", "add,fullscreen"])

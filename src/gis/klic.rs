@@ -1,6 +1,3 @@
-//! KLIC — gebiedsinformatielevering (WIBON, IMKL 2.0) from Kadaster, read
-//! with OpenAEC's `klic2geo` (crates-warehouse).
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -11,23 +8,15 @@ use super::vector::{parse_geojson, Feature};
 pub struct Levering {
     pub meldnummer: String,
     pub features: Vec<Feature>,
-    /// Elements per theme.
     pub themes: BTreeMap<String, usize>,
-    /// Network operators (netbeheerders) in the delivery.
     pub operators: Vec<String>,
-    /// Converted features omitted here because they have no drawable geometry.
-    /// Empty source elements already omitted by klic2geo are not included.
     pub skipped: usize,
-    /// Areas with an eis voorzorgsmaatregel, extra detailinfo and attachments.
     pub extras: super::klic_extra::Extras,
-    /// The file it was read from (to open its attachments).
     pub source: std::path::PathBuf,
 }
 
-/// Read a delivery: the Kadaster zip, or an extracted `GI_gebiedsinformatielevering_*.xml`.
 pub fn read(path: &Path) -> Result<Levering, String> {
     let unreadable = || crate::lang::tr("geen tekenbare objecten in het bestand", "no drawable features in the file").to_string();
-    // A panic in the shared converter must not take down the plugin process.
     let lev = std::panic::catch_unwind(|| match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
         Some("xml") | Some("gml") => {
             let xml = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -42,14 +31,10 @@ pub fn read(path: &Path) -> Result<Levering, String> {
     }).map_err(|_| unreadable())??;
     let fc = serde_json::json!({ "type": "FeatureCollection", "features": lev.features });
     let mut features = parse_geojson(&fc);
-    // Keep readable neighbours and remove only geometry that cannot be drawn.
-    // A valid point needs no line; empty geometry does not invalidate neighbours.
     for feature in &mut features { feature.drop_short_lines(); }
     let seen = features.len();
     features.retain(|feature| !feature.lines.is_empty() || !feature.points.is_empty());
     let skipped = seen - features.len();
-    // Preserve the converter's existing empty success result. Only reject
-    // converted objects whose geometry turns out to be wholly unreadable.
     if seen > 0 && features.is_empty() { return Err(unreadable()); }
     let mut themes = BTreeMap::new();
     let mut operators: Vec<String> = Vec::new();
@@ -62,8 +47,6 @@ pub fn read(path: &Path) -> Result<Levering, String> {
         }
     }
     operators.sort();
-    // The extras come from our own pass over the GI-xml: a delivery without
-    // them, or one they cannot be read from, still imports its networks.
     let extras = super::klic_extra::read(path).unwrap_or_default();
     for (theme, kind) in [(super::klic_extra::THEME_EV, "eis_voorzorgsmaatregel"), (super::klic_extra::THEME_DETAIL, "extra_detailinfo")] {
         let n = extras.count(kind);
@@ -82,7 +65,6 @@ pub fn kind(f: &Feature) -> &str {
     f.props.get("type").and_then(Value::as_str).unwrap_or("")
 }
 
-/// Short description for a label: operator, material, diameter.
 pub fn describe(f: &Feature) -> String {
     let mut parts = Vec::new();
     for key in ["netbeheerder", "materiaal", "diameter", "appurtenanceType"] {
@@ -93,12 +75,10 @@ pub fn describe(f: &Feature) -> String {
     parts.join(" · ")
 }
 
-/// An attribute on the feature itself or in its IMKL source block.
 pub fn attr<'a>(f: &'a Feature, key: &str) -> Option<&'a str> {
     f.props.get(key).and_then(Value::as_str).or_else(|| f.props.get("bron").and_then(|b| b.get(key)).and_then(Value::as_str))
 }
 
-/// Every string attribute as (key, value), for the object data.
 pub fn attributes(f: &Feature) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut add = |k: &str, v: &Value| {
@@ -126,8 +106,6 @@ pub fn attributes(f: &Feature) -> Vec<(String, String)> {
     out
 }
 
-/// A short label for a cable or pipe, as on a KLIC map: theme, operator,
-/// diameter and material ("W Evides 174 mm GIJ").
 pub fn label(f: &Feature) -> String {
     let abbr = match thema(f) {
         "laagspanning" => "LS",
@@ -164,7 +142,6 @@ fn short_operator(name: &str) -> String {
         .to_string()
 }
 
-/// IMKL material code → the usual Dutch abbreviation.
 fn material(code: &str) -> &str {
     match code {
         "castIron" | "grijsGietijzer" => "GIJ",
@@ -182,7 +159,6 @@ fn material(code: &str) -> &str {
     }
 }
 
-/// Human-readable theme names.
 pub fn theme_label(thema: &str) -> &str {
     match thema {
         "laagspanning" => "Laagspanning",
@@ -225,8 +201,6 @@ mod tests {
             assert_eq!(delivery.meldnummer, "1");
             assert!(delivery.features.is_empty() && delivery.themes.is_empty() && delivery.operators.is_empty());
             assert_eq!(delivery.skipped, 0);
-            // The app's success formatter is unchanged. Check the complete
-            // message produced by its inputs, including the zero counts.
             assert_eq!(format!("KLIC {}: {} objecten van {} netbeheerders.",
                 delivery.meldnummer, delivery.features.len(), delivery.operators.len()),
                 "KLIC 1: 0 objecten van 0 netbeheerders.");
@@ -241,8 +215,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oi-klic-skipped-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(XML_NAME);
-        // klic2geo omits empty/one-position source lines before returning GeoJSON.
-        // Nonfinite pairs reach the adapter as null coordinates and are counted here.
         for (coordinates, skipped) in [("NaN NaN NaN NaN", 1), ("100 200 NaN NaN", 1), ("100 200", 0), ("", 0)] {
             let broken = XML[member.range()].replace("nl.imkl-KL9999.synthetic", "nl.imkl-KL9999.broken").replace("100 200 110 210", coordinates);
             let text = XML.replace("</gml:FeatureCollection>", &format!("{broken}</gml:FeatureCollection>"));
@@ -391,7 +363,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The Dordrecht sample delivery from GIS2BIM (Lange Geldersekade 2).
     #[test]
     #[ignore]
     fn reads_gis2bim_sample() {

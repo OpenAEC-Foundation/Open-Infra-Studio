@@ -1,4 +1,3 @@
-"""Vaste controles; geen openbare diensten of internet nodig."""
 import io
 import json
 import subprocess

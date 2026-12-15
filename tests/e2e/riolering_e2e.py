@@ -1,36 +1,4 @@
 #!/usr/bin/env python3
-"""End-to-end test of the sewer design tools (CIV_SEWER*) in Open CAD Studio.
-
-Runs its own Open CAD Studio with an isolated configuration folder
-(``XDG_CONFIG_HOME``), so the plugin installed for daily use is left alone.
-A window appears, as with ``ocs_e2e.py``.
-
-The drawing is a copy of ``examples/dordrecht-nlcs`` (BGT, cadastre and a
-KLIC delivery around the Grote Kerk in Dordrecht), with the site set to
-``GIS_SITE RD 104885 425320 200 150 Dordrecht`` and AHN as ground level.
-
-Steps
-  ontwerp      CIV_SEWER: a DWA run of 6 manholes, PVC 250, cover 0,80 m,
-               1:250; BOB, cover and slope checked, NLCS RI layers and XDATA.
-  profiel      CIV_SEWER_PROFILE: the length profile, frame and pipes.
-  tweede riool CIV_SEWER STELSEL=HWA crossing the first run.
-  toets        CIV_SEWER_CHECK Q=…: KLIC crossings (depth unknown in the
-               KLIC sample → warnings; a 3D test line on a KLIC layer with a
-               known level → an error), the crossing with the HWA run,
-               capacity per pipe, markers and the CSV report.
-  bijwerken    a manhole moved in the drawing, then CIV_SEWER_UPDATE; a
-               pipe made larger by argument.
-  export       CIV_SEWER_EXPORT FORMAAT=GWSW and FORMAAT=CSV.
-  terug        a new drawing: CIV_SEWER_IMPORT reads the GWSW-OroX back by
-               the GWSW import's route, as design (N layers) since the file
-               says so; CIV_SEWER_GWSW takes it over as an editable design
-               network; a new run joins one of its manholes.
-
-Usage
-  python3 tests/e2e/riolering_e2e.py [--ocs PATH] [--port 18812] [--no-install]
-
-The report and captures go to target/e2e-riolering/.
-"""
 
 import argparse
 import json
@@ -47,9 +15,7 @@ import ocs_e2e  # noqa: E402
 REPO = ocs_e2e.REPO
 OUT = REPO / "target" / "e2e-riolering"
 SITE = "GIS_SITE RD 104885 425320 200 150 Dordrecht"
-# Along the eastern and southern streets of the KLIC sample, upstream first.
 RUN = [(104960.0, 425345.0), (104956.0, 425312.0), (104950.0, 425286.0), (104910.0, 425284.0), (104875.0, 425285.0), (104850.0, 425286.0)]
-# A storm water pipe across the street, crossing the run between P104 and P105.
 HWA = [(104880.0, 425292.0), (104900.0, 425279.0)]
 
 
@@ -75,7 +41,6 @@ def main():
     os.environ["XDG_CONFIG_HOME"] = str(xdg)
     cfg = xdg / "OpenCADStudio" / "open-infra"
     cfg.mkdir(parents=True, exist_ok=True)
-    # Dutch interface, the Dutch modules on.
     (cfg / "settings.json").write_text(json.dumps({"language": "nl", "netherlands": True}))
     api = cfg / "api"
     ocs_e2e.OUT = OUT
@@ -94,7 +59,6 @@ def main():
         return ok
 
     def run_id(cmd, rid, timeout=300):
-        """Run a command with ID= and wait for its result file."""
         f = api / f"{rid}.json"
         if f.exists():
             f.unlink()
@@ -171,8 +135,6 @@ def main():
     step("ontwerp DWA-riool (6 putten)", ontwerp)
 
     def profiel():
-        # Below the example drawing (300 × 250 m around the site), so the
-        # capture shows the profile alone.
         r = run_id("CIV_SEWER_PROFILE RIOOL=DWA1 PLAATS=104780,424950", "riool_profiel")
         state["profiel"] = r
         if not r["ok"]:
@@ -193,8 +155,6 @@ def main():
     step("tweede riool (HWA) dat het eerste kruist", tweede)
 
     def testlijn():
-        # A cable with a known level on a KLIC layer, across P102–P103, at
-        # the level of the pipe: a clash.
         l = state["ontwerp"]["data"]["leidingen"][1]
         z = (l["bob_van"] + l["bob_naar"]) / 2 + 0.1
         before = ocs.entities()
@@ -233,7 +193,6 @@ def main():
         return ok, f"{r['message'][:160]} | {kinds} | {markers} markeringen | {cap}"
 
     step("toets: dekking, verhang, capaciteit, KLIC en kruising", toets)
-    # The window's lower part holds the command line: the regions reach below the run.
     step("afbeelding plattegrond met toets", lambda: (capture("riolering-toets", [104835, 425240, 104975, 425352]), "riolering-toets.png"))
 
     def bijwerken():
@@ -283,7 +242,6 @@ def main():
 
     step("IFC-export: leidingen en putten met BOB", ifc)
 
-    # The pictures: plan and profile.
     xs = [x for x, _ in RUN] + [x for x, _ in HWA]
     ys = [y for _, y in RUN] + [y for _, y in HWA]
     step("afbeelding plattegrond", lambda: (capture("riolering-plan", [104835, 425240, 104975, 425352]), "riolering-plan.png"))
@@ -298,7 +256,6 @@ def main():
     except Exception:  # noqa: BLE001
         ocs.run("QSAVE")
 
-    # Reading the export back, and an existing network made editable.
     dwg2 = OUT / "riolering-gwsw.dwg"
     shutil.copy(REPO / "tests" / "data" / "leeg-m.dwg", dwg2)
     ocs.open(dwg2)
@@ -310,7 +267,6 @@ def main():
         r = run_id(f"CIV_SEWER_IMPORT {ttl}", "riool_import")
         if not r["ok"]:
             return False, r["message"]
-        # The file states a design: it comes back on the N layers.
         pipes = ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_315-G")
         bobs = {}
         for h in pipes:
@@ -330,7 +286,6 @@ def main():
         left = ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_315-G")
         data = [xd(h) for h in left]
         on_b = ocs.handles("B-XX-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("B-XX-RI-DWA_RIOOLLEIDING_PVC_315-G")
-        # A design keeps its levels when it is taken over.
         bobs = {x.get("leiding"): (float(x.get("bob_van", "nan")), float(x.get("bob_naar", "nan"))) for x in data}
         want = {l["naam"]: (l["bob_van"], l["bob_naar"]) for l in state["bijgewerkt"]["data"]["leidingen"]}
         kept = set(bobs) == set(want) and all(abs(bobs[n][0] - b[0]) < 0.002 and abs(bobs[n][1] - b[1]) < 0.002 for n, b in want.items())
@@ -341,9 +296,7 @@ def main():
 
     def uitbreiden():
         p103 = next(p for p in state["ontwerp"]["data"]["putten"] if p["naam"] == "P103")
-        # The moved P103 is where the export put it.
         x, y = p103["x"] + 3.0, p103["y"] + 2.0
-        # From the east along the street, into P103.
         r = run_id(f"CIV_SEWER PUNTEN={x + 40},{y - 3};{x},{y} STELSEL=DWA DIAMETER=250", "riool_uitbreiding")
         if not r["ok"]:
             return False, r["message"]

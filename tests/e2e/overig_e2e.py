@@ -1,32 +1,4 @@
 #!/usr/bin/env python3
-"""End-to-end test of survey codes, parcels, hydrology, reverse swept paths
-and parking bays in Open CAD Studio.
-
-Runs its own Open CAD Studio with an isolated configuration folder
-(``XDG_CONFIG_HOME`` under target/e2e-overig), so the plugin installed for
-daily use is left alone. A window appears, as with ``ocs_e2e.py``.
-
-Steps (Dordrecht, around the Grote Kerk)
-  codes        CIV_POINTS_IMPORT tests/data/landmeten/dordrecht-codes.csv CODES=JA:
-               kerbs with arcs, a closed building, a hedge as 3D polylines on
-               their NLCS layers; trees, manholes, gullies, lamp posts as
-               symbol blocks; an unknown code reported. CIV_CODES_APPLY
-               again replaces the linework instead of doubling it.
-  parcels      a 2100 m² plot split by area (400 m²) perpendicular to a street,
-               another into 4 equal parts parallel to 30°; CIV_PARCEL_INFO.
-  hydrology    a TIN from AHN, two water drops, catchments of two picked
-               outlets on AHN and of the coded gullies on the TIN, ponds.
-  swept path   a semitrailer reversing round a gentle arc (no jackknife) and
-               a tight one (jackknife warning).
-  parking      90° bays with a car checked in reverse, 45° bays, parallel
-               bays with a car checked along a reversing S.
-  captures     PNGs of each part in target/e2e-overig/.
-
-Usage
-  slot python3 tests/e2e/overig_e2e.py [--ocs PATH] [--port 18818]
-
-The report goes to target/e2e-overig/rapport.md.
-"""
 
 import argparse
 import json
@@ -65,8 +37,6 @@ def main():
     os.environ["XDG_CONFIG_HOME"] = str(xdg)
     cfg = xdg / "OpenCADStudio" / "open-infra"
     cfg.mkdir(parents=True, exist_ok=True)
-    # Dutch interface (the layer names below are the Dutch ones); a fresh
-    # code table from the plugin.
     (cfg / "settings.json").write_text(json.dumps({"language": "nl"}))
     shutil.rmtree(cfg / "landmeten", ignore_errors=True)
     api = cfg / "api"
@@ -129,7 +99,6 @@ def main():
         out = cmd("GIS_SITE RD 104885 425320 200 150 Dordrecht", "site", 60)
         return out["ok"], out["message"]
 
-    # ── 1. Survey codes ──────────────────────────────────────────────────
     csv = DATA / "landmeten" / "dordrecht-codes.csv"
 
     def codes():
@@ -164,7 +133,6 @@ def main():
         d = out["data"]
         return out["ok"] and before == after == 2 and trees == 2 and d.get("lijnen") == 5, f"kerbs {before} → {after}, trees {trees}: {out['message']}"
 
-    # ── 2. Parcels ───────────────────────────────────────────────────────
     handles = {}
 
     def parcels():
@@ -194,7 +162,6 @@ def main():
         rows = out["data"].get("percelen", [])
         return out["ok"] and len(rows) == 2 and all(abs(r["oppervlakte_m2"] - 400.0) <= 0.01 and r["front_m"] and r["front_m"] > 5 for r in rows), out["message"]
 
-    # ── 3. Hydrology ─────────────────────────────────────────────────────
     def tin():
         out = cmd("CIV_TIN BRON=AHN AFSTAND=2", "tin", 600)
         return out["ok"] and out["data"].get("driehoeken", 0) > 1000, out["message"]
@@ -210,8 +177,6 @@ def main():
     pond_points = []
 
     def catchments():
-        # Outlets: the bottoms of the two largest ponds, and a point on a
-        # street that may fall on a cell without a height (it snaps).
         pts = ";".join(f"{x},{y}" for x, y in pond_points[:2]) + ";104860,425300"
         out = cmd(f"CIV_CATCHMENT BRON=AHN CEL=1 SNAP=3 PLASSEN=nee PUNTEN={pts}", "sg", 600)
         d = out["data"]
@@ -234,7 +199,6 @@ def main():
         pond_points.extend((p["x"], p["y"]) for p in sorted(ponds, key=lambda p: -p["volume_m3"]))
         return out["ok"] and all(p["diepte_m"] >= 0.05 and p["volume_m3"] > 0 for p in ponds), f"{len(ponds)} ponds, {len(layer)} entities on OI-PLAS; {out['message']}"
 
-    # ── 4. Reverse swept paths ───────────────────────────────────────────
     def arc_path(x0, y0, r, sweep, lead):
         pts = [(x0 - lead, y0), (x0, y0)]
         for k in range(1, int(sweep) + 1):
@@ -257,7 +221,6 @@ def main():
         d = out["data"]
         return out["ok"] and d.get("scharen") is True, out["message"]
 
-    # ── 5. Parking bays ──────────────────────────────────────────────────
     def parking_90():
         out = cmd("GIS_PARKING HOEK=90 LIJN=104900,425260;104950,425260 MET_VEEGPAD=car_vw_golf", "pk1", 120)
         d = out["data"]

@@ -1,9 +1,3 @@
-//! Project site — the GIS location every import works from, comparable to the
-//! Site object of the FreeCAD GIS2BIM workbench. It is stored with the drawing.
-//!
-//! Drawing coordinates: X east, Y north. `unit_factor` is drawing units per
-//! metre (1 for a drawing in metres, 1000 in millimetres).
-
 use serde::{Deserialize, Serialize};
 
 use super::crs::{self, XY};
@@ -11,31 +5,21 @@ use super::crs::{self, XY};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Site {
-    /// Project jurisdiction, independent of interface language and coordinate system.
     pub region: crate::localisation::Region,
     pub label: String,
     pub lon: f64,
     pub lat: f64,
     pub crs: String,
-    // What describes `crs` comes only from the record itself: a record
-    // without it gets nothing, never the description of the default
-    // location's RD.
-    /// Proj definition of `crs`, kept so the drawing reopens without epsg.io.
     #[serde(default)]
     pub crs_proj4: String,
     #[serde(default)]
     pub crs_name: String,
-    /// The geodetic reference frame of `crs` (its EPSG datum), kept so a
-    /// survey import can be verified after reopening without epsg.io.
     #[serde(default)]
     pub crs_frame: String,
-    /// Base point in the project CRS (metres).
     pub origin_e: f64,
     pub origin_n: f64,
-    /// Import extent around the base point (metres).
     pub width: f64,
     pub height: f64,
-    /// true: CRS coordinates in the drawing (e.g. RD); false: base point = 0,0.
     pub absolute: bool,
 }
 
@@ -43,9 +27,6 @@ impl Default for Site {
     fn default() -> Self {
         let mut s = Site {
             region: crate::localisation::Region::Netherlands,
-            // Grote Kerk (Onze-Lieve-Vrouwekerk), Dordrecht — building centre in
-            // OSM; Lange Geldersekade is also the default
-            // of the FreeCAD GIS2BIM location dialog.
             label: "Grote Kerk, Dordrecht".into(),
             lon: 4.660_612,
             lat: 51.814_158,
@@ -65,7 +46,6 @@ impl Default for Site {
 }
 
 impl Site {
-    /// Defaults for a new drawing only; never changes an existing drawing.
     pub fn for_region(region:crate::localisation::Region)->Self {
         let mut site=Self::default();site.region=region;
         if region!=crate::localisation::Region::Netherlands {
@@ -75,7 +55,6 @@ impl Site {
         }
         site
     }
-    /// Recompute the base point from lon/lat in the current CRS.
     pub fn reproject_origin(&mut self) {
         if let Some(info) = crs::known(&self.crs) {
             self.crs_proj4 = info.proj4;
@@ -88,7 +67,6 @@ impl Site {
         }
     }
 
-    /// Set the base point in the project CRS and update lon/lat.
     pub fn set_origin(&mut self, e: f64, n: f64) {
         self.origin_e = e;
         self.origin_n = n;
@@ -98,7 +76,6 @@ impl Site {
         }
     }
 
-    /// Make the stored CRS definition known to the transformer again.
     pub fn register_crs(&self) {
         if !self.crs_proj4.is_empty() {
             crs::register(crs::CrsInfo {
@@ -113,7 +90,6 @@ impl Site {
         }
     }
 
-    /// Import extent in the project CRS: [min_e, min_n, max_e, max_n].
     pub fn bbox(&self) -> [f64; 4] {
         [
             self.origin_e - self.width / 2.0,
@@ -123,7 +99,6 @@ impl Site {
         ]
     }
 
-    /// Envelope of the import extent as lon/lat [w, s, e, n].
     pub fn bbox_lonlat(&self) -> Result<[f64; 4], String> {
         envelope(self.bbox(), &crs::Transformer::new(&self.crs, "EPSG:4326")?)
     }
@@ -132,19 +107,16 @@ impl Site {
         if self.absolute { [0.0, 0.0] } else { [self.origin_e, self.origin_n] }
     }
 
-    /// Project CRS (m) → drawing units.
     pub fn to_drawing(&self, p: XY, unit_factor: f64) -> XY {
         let o = self.offset();
         [(p[0] - o[0]) * unit_factor, (p[1] - o[1]) * unit_factor]
     }
 
-    /// Drawing units → project CRS (m).
     pub fn from_drawing(&self, p: XY, unit_factor: f64) -> XY {
         let o = self.offset();
         [p[0] / unit_factor + o[0], p[1] / unit_factor + o[1]]
     }
 
-    /// Import extent in drawing units [min_x, min_y, max_x, max_y].
     pub fn drawing_rect(&self, unit_factor: f64) -> [f64; 4] {
         let [a, b, c, d] = self.bbox();
         let p = self.to_drawing([a, b], unit_factor);
@@ -153,7 +125,6 @@ impl Site {
     }
 }
 
-/// Envelope of a bbox after transformation (edges sampled, so curvature is covered).
 pub fn envelope(b: [f64; 4], t: &crs::Transformer) -> Result<[f64; 4], String> {
     let (mut minx, mut miny, mut maxx, mut maxy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     const N: usize = 8;
@@ -175,17 +146,16 @@ pub fn envelope(b: [f64; 4], t: &crs::Transformer) -> Result<[f64; 4], String> {
     Ok([minx, miny, maxx, maxy])
 }
 
-/// Drawing units per metre for a DWG `INSUNITS` value (unitless → metres).
 pub fn unit_factor_for_insunits(insunits: i64) -> f64 {
     match insunits {
-        4 => 1000.0, // mm
-        5 => 100.0,  // cm
-        14 => 10.0,  // dm
-        7 => 0.001,  // km
+        4 => 1000.0,
+        5 => 100.0,
+        14 => 10.0,
+        7 => 0.001,
         1 => 1.0 / 0.0254,
         2 => 1.0 / 0.3048,
-        21 => 3937.0 / 1200.0, // historical U.S. survey foot
-        _ => 1.0,    // 6 = m, 0 = unitless (civil drawings are metres)
+        21 => 3937.0 / 1200.0,
+        _ => 1.0,
     }
 }
 

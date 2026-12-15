@@ -1,5 +1,3 @@
-"""host-pin.yml: failures stay failures, a failed build opens a draft, a failed pin
-reaches the issue job, and the write token never meets the build. Stubbed commands, no network."""
 import importlib.util
 import json
 import os
@@ -29,7 +27,6 @@ def step(name):
 
 
 def run_failing(script):
-    """The step script as GitHub runs `shell: bash`, with python3 and cargo that fail."""
     with tempfile.TemporaryDirectory() as folder:
         for tool in ('python3', 'cargo'):
             p = Path(folder) / tool

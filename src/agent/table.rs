@@ -1,66 +1,36 @@
-//! The commands an agent finds with the `commands` tool, with their
-//! arguments: the one place that says what a command takes. Each argument
-//! has an English name for agents and the command-line key it becomes
-//! (`axis` → `AS=`); [`super::command_line`] builds the command line from it.
-//!
-//! The `run` tool runs only the commands here; a command missing here still
-//! runs from the command line. Add a command here to make it available to
-//! agents, checked.
-
 use serde_json::{json, Value};
 
 use super::{check_text, number, Mode, Text};
 
-/// What a value is and how it is written on the command line.
 #[derive(Clone, Copy)]
 pub enum Ty {
     Text,
-    /// An exact name from a survey, including literal double quotes.
     Datum,
     Num,
     Int,
-    /// `ja` / `nee` after a key.
     Bool,
-    /// `[x, y]` or `[x, y, z]` → `x,y`.
     Point,
-    /// `[[x, y], …]` → `x,y;x,y`.
     Points,
-    /// `[[x, y], …]` → loose words `x,y x,y`.
     Coords,
-    /// `[a, b, …]` → `a;b`.
     Nums,
-    /// `[a, b, c]` → `a:b:c`.
     Colon(usize),
-    /// `[[a, b], …]` → `a:b;a:b` (numbers or text).
     Pairs,
-    /// An entity handle, hexadecimal (`2F1`).
     Handle,
-    /// `["2F1", "31A"]` → `2F1;31A`.
     Handles,
-    /// A file; in managed mode inside the work folder.
     Path,
-    /// A corridor assembly by name (in managed mode never a file).
     Assembly,
     Choice(&'static [&'static str]),
-    /// Several of the choices → `a;b`.
     Choices(&'static [&'static str]),
-    /// `{"name": "handle"}` → `name:handle;…`.
     Targets,
-    /// `{"unit": {"phi": 30}}` → `unit:phi=30,…;…`.
     Soil,
-    /// `{"width": 2.5}` → one `WIDTH=2.5` argument each.
     Params,
 }
 
 #[derive(Clone, Copy)]
 pub enum Emit {
-    /// `KEY=value`.
     Key(&'static str),
-    /// A loose word, in table order.
     Word,
-    /// This word when the value is true.
     Flag(&'static str),
-    /// One word for true, another for false: `RELATIEF` or `ABSOLUUT`.
     Switch(&'static str, &'static str),
 }
 
@@ -70,7 +40,6 @@ pub struct Arg {
     pub ty: Ty,
     pub doc: &'static str,
     pub required: bool,
-    /// Written when the argument is not given (`ALLES=ja`).
     pub default: Option<&'static str>,
 }
 
@@ -95,12 +64,10 @@ const fn sw(name: &'static str, on: &'static str, off: &'static str, doc: &'stat
 const fn req(a: Arg) -> Arg {
     Arg { required: true, ..a }
 }
-/// Without the argument, this token goes on the command line.
 const fn or(a: Arg, token: &'static str) -> Arg {
     Arg { default: Some(token), ..a }
 }
 
-/// Commands that need one of these arguments, and why.
 static ONE_OF: &[(&str, &[&str], &str)] = &[
     ("GIS_INFRA_PLACE", &["at", "path", "connect"], "without them the command waits for clicks in the drawing"),
     ("GIS_Q_SERVER", &["id", "year"], "a server, or a Topotijdreis year"),
@@ -179,7 +146,6 @@ impl Ty {
         }
     }
 
-    /// The value as command-line text.
     pub fn text(&self, v: &Value, mode: &Mode) -> Result<Text, String> {
         let num = |v: &Value| v.as_f64().ok_or_else(|| format!("{v}: not a number")).and_then(number);
         let arr = |v: &Value| v.as_array().cloned().ok_or_else(|| format!("{v}: not a list"));
@@ -324,8 +290,6 @@ pub fn of(prefix: &str) -> impl Iterator<Item = &'static Cmd> + '_ {
     COMMANDS.iter().filter(move |c| c.name.starts_with(prefix))
 }
 
-// ── Shared arguments ─────────────────────────────────────────────────────────
-
 const AXIS: Arg = k("axis", "AS", Ty::Handle, "Handle of the axis (alignment); empty: the selection");
 const GROUND: Arg = k("ground", "GROND", Ty::Handle, "Handle of a mesh of the existing ground when several surveys overlap; the selection is then the design");
 const REPLACES: Arg = k("replaces", "VERVANGT", Ty::Text, "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for the default order");
@@ -420,10 +384,7 @@ const FEATURE_LINE: Arg = k("line", "KANTLIJN", Ty::Handle, "Handle of the featu
 
 const EXPORT_FILE: Arg = k("path", "BESTAND", Ty::Path, "Output file; empty: beside the drawing");
 
-// ── The table ────────────────────────────────────────────────────────────────
-
 pub static COMMANDS: &[Cmd] = &[
-    // GIS: project location and data.
     Cmd {
         name: "GIS_SITE",
         doc: "Set the project location and import area: a centre in RD (rd=true, x and y in metres) or WGS84 (x = longitude, y = latitude), width and height in m. Every import works in this area.",
@@ -503,7 +464,6 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "The NLCS design as a BGT mutation (IMGeo-GML 2.1.1) with a report, beside the drawing. Layers N become plan topography (as_built: built), R built (changed when it carries a BGT lokaal_id), V ends the BGT object; ambiguous objects are listed in the report, not exported.",
         args: &[k("bronhouder", "BRONHOUDER", Ty::Text, "BGT source holder code"), f("as_built", "GEREALISEERD", "Layers N as built instead of plan"), f("selection", "SELECTIE", "Only the selection")],
     },
-    // GIS: infra library.
     Cmd {
         name: "GIS_INFRA_CATALOG",
         doc: "Search the NLCS 5.0.2 infrastructure library; returns items with parameters, connectors, material variants and source conflicts.",
@@ -534,7 +494,6 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "Regenerate a saved infrastructure instance and its connections at once; invalid or incompatible edits leave the drawing unchanged.",
         args: &[req(k("instance", "INSTANCE", Ty::Text, "Instance")), k("path", "PATH", Ty::Points, "New path"), k("parameters", "", Ty::Params, "Numeric parameters")],
     },
-    // Civiel: model.
     Cmd { name: "CIV_INFO", doc: "The civil model of the drawing: alignments, profiles, corridors and terrains with their handles.", args: &[] },
     Cmd {
         name: "CIV_HEIGHT_REFERENCE",
@@ -547,7 +506,6 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "Compare the open drawing with another version of it (a DWG or DXF, or a GWSW file that came back), object by object by identity (oi.id): new, changed (in words: field old → new, moved 3.00 m), followed (only computed levels, lengths or a shape that follows another object) and removed. Plain CAD entities are only counted. Draws an overlay on OI-COMPARE layers (replaced by the next run) and writes <drawing>_vergelijking.csv. Answers with the counts and the rows. The open drawing is not changed.",
         args: &[k("with", "MET", Ty::Path, "The other version: .dwg, .dxf or a GWSW .ttl (an .ifc must first be imported into a drawing)"), k("draw", "TEKENEN", Ty::Bool, "Draw the overlay (default true)"), k("clear", "WISSEN", Ty::Bool, "Only remove the overlay of the last comparison")],
     },
-    // Survey.
     Cmd {
         name: "CIV_POINTS_IMPORT",
         doc: "Import a survey point file (PNEZD/PENZD/CSV; separator and decimal comma detected).",
@@ -561,7 +519,6 @@ pub static COMMANDS: &[Cmd] = &[
         args: &[req(w("path", Ty::Path, "LandXML file")), REPLACES, ABOVE, BELOW, k("design", "ONTWERP", Ty::Text, "Surfaces of the file (names, several with ;) to read as a design (status N)")],
     },
     Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects, and with nothing selected everything"), "ALLES=ja")] },
-    // Terrain.
     Cmd {
         name: "CIV_TIN",
         doc: "Make a terrain (TIN, 3D faces on OG-TRIANGULATIE) from AHN in the project area, the survey points, the selection, a point cloud or a layer. status N makes a design surface.",
@@ -584,7 +541,6 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "Exact cut and fill (prismoidal, TIN against TIN) of the design against the existing ground, with bulking and compaction factors and a cut/fill map in colour bands. design: BOUWRIJP (gradings only), PEIL (a level) or empty (selection / design surface N).",
         args: &[k("design", "ONTWERP", Ty::Choice(&["BOUWRIJP", "PEIL"]), "What the design is"), GROUND, k("level", "PEIL", Ty::Num, "Level (m)"), k("bulking", "LOSFACTOR", Ty::Num, "Bulking factor"), k("compaction", "VERDICHTING", Ty::Num, "Compaction factor"), k("bands", "BANDEN", Ty::Int, "Colour bands"), k("map", "KAART", Ty::Bool, "Draw the cut/fill map"), k("compare", "VERGELIJK", Ty::Bool, "Also compare with a grid method"), k("cell", "CEL", Ty::Num, "Grid cell of the comparison (m)")],
     },
-    // Alignments and profiles.
     Cmd {
         name: "CIV_ALIGNMENT",
         doc: "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection with curve radii, or from a line by handle. Under the name of an existing axis it revises that axis in the status it has (the design one, N, when both B and N have the name; STATUS= chooses); a new axis is N.",
@@ -607,7 +563,6 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "Cross sections along an axis over the terrain, in a grid of views.",
         args: &[AXIS, AT, k("every", "OM", Ty::Num, "A section every … m"), k("left", "LINKS", Ty::Num, "Width left (m)"), k("right", "RECHTS", Ty::Num, "Width right (m)"), k("exaggeration", "DOVERHOGING", Ty::Num, "Vertical exaggeration"), k("per_row", "PERRIJ", Ty::Int, "Views per row")],
     },
-    // Corridor.
     Cmd { name: "CIV_CORRIDOR", doc: "Corridor: an assembly swept along an axis and its design profile (or a level / height above ground), daylight to the ground, design TIN (N), feature lines, cut/fill per section and volumes; optionally section views. Also over a station range with any assembly and targets.", args: CORRIDOR_ARGS },
     Cmd { name: "CIV_ASSEMBLIES", doc: "The corridor assemblies (profieltypen): presets and the user's JSON files, with their parts per side, pavement layers, conditions and targets.", args: &[] },
     Cmd {
@@ -625,7 +580,6 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "A single-lane roundabout after CROW publication 126 on 2+ axes (3–6 arms): outer diameter, carriageway, overrunnable strip, entry and exit radii and splitter islands; 2D layout and a 3D surface falling outward. The answer gives each arm's mouth station.",
         args: &[req(k("axes", "ASSEN", Ty::Handles, "The axes of the arms")), k("centre", "MIDDEN", Ty::Point, "Centre"), k("kind", "TYPE", Ty::Choice(&["binnen", "buiten"]), "Inside or outside the built-up area"), k("diameter", "D", Ty::Num, "Outer diameter (m)"), k("assembly", "PROFIELTYPE", Ty::Assembly, "Assembly"), k("level", "NIVEAU", Ty::Num, "Level (m)")],
     },
-    // Grading.
     Cmd {
         name: "CIV_FEATURE_LINE",
         doc: "3D feature line (object data) from a line or points: heights from the ground (with grade breaks), from a start level and grades per segment (%), or fixed levels at corners ('2.5;;3' or '1:2.5;4:3').",
@@ -637,7 +591,6 @@ pub static COMMANDS: &[Cmd] = &[
         args: &[FEATURE_LINE, k("corner", "PUNT", Ty::Int, "Corner number, from 1"), k("at", "BIJ", Ty::Point, "A point near the corner"), req(k("z", "Z", Ty::Num, "Level (m)"))],
     },
     Cmd { name: "CIV_FEATURE_LINE_RAISE", doc: "Raise or lower a whole feature line by dz.", args: &[FEATURE_LINE, req(k("dz", "DZ", Ty::Num, "Raise (+) or lower (−) all corners (m)"))] },
-    // Without at the command waits for clicks on the line.
     Cmd {
         name: "CIV_FEATURE_LINE_POINT",
         doc: "Insert a height point in a feature line at a point.",
@@ -663,7 +616,6 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "Mass haul diagram of an axis from its corridor's cut and fill per section (or measured on the TINs): balance points, haul (m³·km), free haul and overhaul, surplus/shortage; drawn as a graph, returned per station.",
         args: &[AXIS, k("source", "BRON", Ty::Choice(&["AUTO", "CORRIDOR", "TIN"]), "Where cut and fill come from"), k("csv", "CSV", Ty::Path, "A section list to read instead of the corridor on the axis (a csv CIV_CORRIDOR wrote, or your own)"), k("factor", "FACTOR", Ty::Num, "Bulking factor"), k("reuse_pct", "HERGEBRUIK", Ty::Num, "Reuse of cut (%)"), k("free_haul", "VRIJ", Ty::Num, "Free haul distance (m)"), AT],
     },
-    // 3D model.
     Cmd {
         name: "CIV_BAG3D",
         doc: "3D BAG buildings of the project area (LoD 1.2, 1.3 or 2.2): roof and wall meshes per building. style mooi (roof colours from the aerial photo, walls by building year, windows per storey), maquette (white model), realistisch (two plain colours) or nlcs (layer colours).",
@@ -696,7 +648,6 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "Import a CityGML (2.0/3.0, also IMGeo/BGT GML) or CityJSON (1.x/2.0, also .jsonl) file as 3D meshes in the project area, transformed to the project CRS.",
         args: &[req(w("path", Ty::Path, "CityGML or CityJSON file")), k("style", "STIJL", STYLE, "Look")],
     },
-    // Geotechnics. A calculation aid, not a stamped design.
     Cmd { name: "CIV_SOIL_UNITS", doc: "The soil units of NEN 9997-1 table 2.b with their codes and parameters (γ, γsat, c', φ', Koppejan C'p/C's, Cc/(1+e0), Csw/(1+e0), Cα; cv is an estimate). Use the codes in layers and overrides.", args: &[] },
     Cmd { name: "CIV_SOIL_PROFILE", doc: "Soil profile along a line or axis from the BRO CPTs and boreholes within radius m: NEN 9997-1 soil units, layer boundaries interpolated between columns, drawn as a profile view and kept as a soil model for CIV_SLOPE_STABILITY and CIV_SETTLEMENT. Netherlands only.", args: SOIL_PROFILE_ARGS },
     Cmd { name: "CIV_SLOPE_STABILITY", doc: "Slope stability of a cross section (a line across a dike, embankment or ditch bank, or square to an axis at a station): Bishop simplified or the ordinary method of slices, search for the critical circle, pore pressures from a phreatic level or line, a surcharge strip. Answers with the factor of safety, circle and slices. A calculation aid.", args: SLOPE_STABILITY_ARGS },

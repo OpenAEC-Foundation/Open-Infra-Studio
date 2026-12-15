@@ -1,10 +1,3 @@
-//! Workbench page "Services wereldwijd": search every known WMS, WFS and tile
-//! service in the world, see what covers the place on the map, inspect a
-//! service's layers and coordinate systems, and load a layer into the drawing
-//! through the same import code as the WMS and WFS pages.
-//!
-//! A child module of `app`, so it shares the window's map and helpers.
-
 use eframe::egui::{self, Color32, RichText, Vec2};
 
 use super::*;
@@ -12,14 +5,12 @@ use crate::gis::catalog::{self, CrsPlan, Query, Service, Source};
 use crate::gis::crs::Support;
 use crate::lang::tr;
 
-/// What a service's GetCapabilities brought.
 #[derive(Clone)]
 pub(super) enum Caps {
     Wms(WmsMenu),
     Wfs(WfsCaps),
 }
 
-/// One layer or feature type, for the list.
 struct LayerRow<'a> {
     name: &'a str,
     title: &'a str,
@@ -55,8 +46,6 @@ impl Caps {
         self.rows().find(|row| row.name == name)
     }
 
-    /// The enclosing rectangle is useful for zooming. A location in a
-    /// gap between the individual maps is outside their coverage.
     fn covers(&self, row: &LayerRow<'_>, point: LonLat) -> Option<bool> {
         let menu = match self {
             Caps::Wms(menu) if row.name.contains(',') => menu,
@@ -101,18 +90,13 @@ pub(super) struct ServicesPage {
     region: Option<crate::localisation::Region>,
     categories: Vec<String>,
     kinds: Vec<ServerKind>,
-    /// Only services whose coverage contains the location.
     here: bool,
-    /// The location is the project site instead of the map centre.
     use_site: bool,
     cache: Option<(Query, Vec<usize>)>,
     selected: Option<Service>,
     caps: Option<Caps>,
     caps_job: Option<Job<Caps>>,
-    /// Also keep the request when it disappears on refresh. Only a
-    /// matching row in the latest capabilities enables import.
     layer: Option<String>,
-    /// An automatic match of an older WFS profile is not a new choice.
     picked_layer: bool,
     layer_filter: String,
     url: String,
@@ -153,7 +137,6 @@ impl ServicesPage {
         self.region=Some(region);self.query.clear();self.categories.clear();self.kinds.clear();self.here=false;self.cache=None;
         self.selected=None;self.caps=None;self.caps_job=None;self.layer=None;self.layer_filter.clear();
     }
-    /// Read the catalogue again (the user's servers may have changed).
     pub(super) fn refresh(&mut self) {
         self.catalogue.clear();
         self.cache = None;
@@ -182,7 +165,6 @@ fn kind_label(k: ServerKind) -> &'static str {
     }
 }
 
-/// A coverage box as a closed lon/lat ring for the map.
 fn ring(b: [f64; 4]) -> Vec<LonLat> {
     let (s, n) = (b[1].max(-85.0), b[3].min(85.0));
     vec![[b[0], s], [b[2], s], [b[2], n], [b[0], n], [b[0], s]]
@@ -196,7 +178,6 @@ fn support_text(s: Support) -> (&'static str, Color32) {
     }
 }
 
-/// One line on how the service's data reaches the project CRS.
 fn plan_text(plan: &CrsPlan, site_crs: &str) -> (String, Color32) {
     if plan.native {
         return (format!("{} {site_crs}: {}", tr("Levert het projectstelsel", "Serves the project CRS"), tr("geen herprojectie nodig.", "no reprojection needed.")), OK_GREEN);
@@ -209,7 +190,6 @@ fn plan_text(plan: &CrsPlan, site_crs: &str) -> (String, Color32) {
 }
 
 impl App {
-    /// The point "at this location" means: the map centre, or the site.
     fn services_point(&self) -> LonLat {
         match (self.svc.use_site, bridge::site()) {
             (true, Some(s)) => [s.lon, s.lat],
@@ -236,7 +216,6 @@ impl App {
         };
     }
 
-    /// Keep a copy among the user's own servers (with the chosen layer).
     fn add_service_to_mine(&mut self) {
         let Some(s) = self.svc.selected.clone() else { return };
         let inherited = s.kind == ServerKind::Wfs && !s.default_layer.is_empty() && !self.svc.picked_layer;
@@ -275,7 +254,6 @@ impl App {
         }
     }
 
-    /// Hand the service and layer to the WMS or WFS page for all its options.
     fn open_on_import_page(&mut self) {
         let Some(s) = &self.svc.selected else { return };
         let ms = s.to_map_server();
@@ -335,7 +313,6 @@ impl App {
         let site = bridge::site();
         let site_crs = site.as_ref().map(|s| s.crs.clone()).unwrap_or_else(|| "EPSG:28992".into());
 
-        // Map: the selected service's coverage (orange) and layer extent (green).
         let mut lines: Vec<(Vec<LonLat>, Color32)> = Vec::new();
         if let Some(b) = self.svc.selected.as_ref().and_then(|s| s.bbox) {
             lines.push((ring(b), Color32::from_rgb(240, 140, 30)));
@@ -347,7 +324,6 @@ impl App {
         }
         let marker = self.svc.here.then(|| self.services_point());
         if let Some(MapEvent::Clicked(p)) = self.map_section(ui, site.as_ref(), marker, None, &lines) {
-            // A click moves the search point there.
             self.map.center = p;
             self.svc.use_site = false;
         }
@@ -409,7 +385,6 @@ impl App {
             });
         });
 
-        // The search runs again only when something changed.
         let q = Query { countries: self.svc.region.map(|r|r.countries()).unwrap_or_default(), text: self.svc.query.clone(), categories: self.svc.categories.clone(), kinds: self.svc.kinds.clone(), at: self.svc.here.then(|| self.services_point()) };
         let hits = match &self.svc.cache {
             Some((cq, h)) if *cq == q => h.clone(),
@@ -462,7 +437,6 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(tr("Andere dienst (URL)", "Other service (URL)")).weak());
                 for k in [ServerKind::Wms, ServerKind::Wfs, ServerKind::Xyz] {
-                    // Not just "WMS": the type filter above has those names.
                     ui.radio_value(&mut self.svc.url_kind, k, format!("{} {}", tr("als", "as"), kind_label(k)));
                 }
                 ui.add(egui::TextEdit::singleline(&mut self.svc.url).hint_text("https://…/wms  ·  https://…/wfs  ·  https://…/{z}/{x}/{y}.png").desired_width(ui.available_width() - 90.0));
@@ -527,7 +501,6 @@ impl App {
                 ui.end_row();
             });
 
-            // Project CRS and the service's CRS side by side.
             ui.add_space(4.0);
             ui.columns(2, |cols| {
                 cols[0].label(RichText::new(tr("PROJECTSTELSEL", "PROJECT CRS")).small().strong().color(ACCENT));
@@ -589,7 +562,6 @@ impl App {
             });
         });
 
-        // Layers / feature types with their extent and CRS.
         if let Some(c) = &self.svc.caps {
             let mut pick = None;
             let title = match c {
@@ -669,7 +641,6 @@ impl App {
                 ui.colored_label(WARN, tr("Stel eerst de projectlocatie in.", "Set the project location first."));
             }
             job_status(ui, &self.svc.run);
-            // The filter or scroll position may hide the highlighted row.
             if let Some(row) = selection {
                 ui.add(egui::Label::new(row.label(s.kind)).truncate());
             }
@@ -677,7 +648,6 @@ impl App {
     }
 }
 
-/// Load the chosen layer with the capabilities already fetched.
 fn load(site: &Site, server: &MapServer, caps: Option<&Caps>, layer: Option<&str>, resolution: f64, limit: usize, progress: &dyn Fn(String)) -> Result<String, String> {
     let (wms, wfs) = match caps {
         Some(Caps::Wms(menu)) => (Some(&menu.caps), None),
