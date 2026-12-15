@@ -1235,6 +1235,19 @@ def existing_ground(root, ahn=False):
             run("CIV_VOLUME_TIN KAART=nee", "volume")
             assert math.isclose(result("volume")["data"]["ophogen_m3"], 100, rel_tol=1e-6), result("volume")
 
+    @case("two designs over each other at other heights are no stack: the sewer refuses and names both")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            for name, z in (("Plan A", 2.0), ("Plan B", 5.0)):
+                plan = survey(name.replace(" ", ""), grid(name, range(0, 21, 10), range(0, 21, 10), lambda x, y: z, state="proposed"))
+                run(f"CIV_LANDXML {plan}", name[-1])
+            before = send("query")["entities"]
+            run("CIV_SEWER PUNTEN=155005,463005;155015,463005 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=twee MAAIVELD=ONTWERP", "twoDesigns", success=False)
+            message = result("twoDesigns")["message"]
+            assert "Plan A" in message and "Plan B" in message and send("query")["entities"] == before, message
+            print(f"[two designs] {message}")
+
     @case("D16: a spot label reads the ground that gives its height")
     def _():
         with drawing(root) as (send, run):

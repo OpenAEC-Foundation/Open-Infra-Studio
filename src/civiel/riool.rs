@@ -955,6 +955,7 @@ impl Grond {
     }
 
     fn validate(&self, mut inputs: HeightReferences) -> Result<HeightReference, String> {
+        self.tins.conflict()?;
         inputs.extend(&self.references);
         inputs.for_calculation()
     }

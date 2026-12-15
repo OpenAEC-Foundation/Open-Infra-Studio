@@ -510,11 +510,18 @@ fn stacked<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
 /// The ground for a tool that samples: per place, the highest current
 /// delivery of the first status (in the order asked) that covers it. Only
 /// what is sampled takes part. Call [`Ground::check`] before drawing.
+///
+/// Only the existing ground (B) is a stack. Two designs (N) that cover one
+/// place at other heights leave the height there open: the tool must
+/// refuse and name both ([`Ground::check`], [`Ground::conflict`]).
 pub struct Ground {
     /// Per status, its deliveries top first.
     sets: Vec<(char, Vec<Delivery>)>,
     used: BTreeSet<(usize, usize)>,
     references: HeightReferences,
+    /// The first place where two deliveries of a status without an order
+    /// give other heights: their labels and where.
+    conflict: Option<(char, String, String, XY)>,
 }
 
 impl Ground {
@@ -531,7 +538,7 @@ impl Ground {
                 (s, mine)
             })
             .collect();
-        Ok(Ground { sets, used: BTreeSet::new(), references: HeightReferences::default() })
+        Ok(Ground { sets, used: BTreeSet::new(), references: HeightReferences::default(), conflict: None })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -542,13 +549,18 @@ impl Ground {
     /// gave it: the highest delivery there, exactly.
     pub fn sample(&mut self, p: XY) -> Option<(char, f64)> {
         for (s, (status, deliveries)) in self.sets.iter().enumerate() {
-            for (i, d) in deliveries.iter().enumerate() {
-                let Some(z) = d.tin.height(p) else { continue };
-                if self.used.insert((s, i)) {
-                    self.references.add(d.tin.reference.clone());
-                }
-                return Some((*status, z));
+            let mut covering = deliveries.iter().enumerate().filter_map(|(i, d)| d.tin.height(p).map(|z| (i, z)));
+            let Some((i, z)) = covering.next() else { continue };
+            if self.used.insert((s, i)) {
+                self.references.add(deliveries[i].tin.reference.clone());
             }
+            if *status != 'B' && self.conflict.is_none() {
+                let same = SAME_HEIGHT_M * unit_factor();
+                if let Some((j, _)) = covering.find(|(_, w)| (w - z).abs() > same) {
+                    self.conflict = Some((*status, deliveries[i].label(), deliveries[j].label(), p));
+                }
+            }
+            return Some((*status, z));
         }
         None
     }
@@ -557,6 +569,23 @@ impl Ground {
     pub fn reset(&mut self) {
         self.used.clear();
         self.references = HeightReferences::default();
+        self.conflict = None;
+    }
+
+    /// Two deliveries without an order between them (designs) that gave
+    /// other heights at a place sampled.
+    pub fn conflict(&self) -> Result<(), String> {
+        match &self.conflict {
+            None => Ok(()),
+            Some((status, a, b, at)) => Err(t!(
+                "{} en {} (status {}) liggen over elkaar met andere hoogtes, bij {}: welke geldt is niet bepaald. Verwijder of verschuif er één.",
+                "{} and {} (status {}) lie over each other at other heights, at {}: which one counts is not decided. Remove or move one of them.",
+                a,
+                b,
+                status,
+                place(*at)
+            )),
+        }
     }
 
     /// The declarations of the deliveries sampled so far.
@@ -564,8 +593,10 @@ impl Ground {
         &self.references
     }
 
-    /// What was sampled may be used: one height reference.
+    /// What was sampled may be used: one height reference, and one height
+    /// at every place.
     pub fn check(&self) -> Result<HeightReference, String> {
+        self.conflict()?;
         self.references.for_calculation()
     }
 
