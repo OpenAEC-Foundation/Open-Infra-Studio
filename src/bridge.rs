@@ -216,7 +216,7 @@ pub fn attach(host: &mut dyn HostApi) {
         }
     }
     if require_work_folder().is_err() { return; }
-    let f = units(host, tab_id, false);
+    let f = units(host, tab_id);
     if let Some(t) = shared().lock().unwrap().target.as_mut() {
         t.unit_factor = f;
     }
@@ -266,14 +266,15 @@ pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSe
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
 
-pub fn units(host: &mut dyn HostApi, tab_id: u64, fresh: bool) -> f64 {
+pub fn units(host: &mut dyn HostApi, tab_id: u64) -> f64 {
     static CACHE: OnceLock<Mutex<std::collections::HashMap<u64, f64>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    let f = host.system_variable("INSUNITS").and_then(unit_factor_from_variable);
-    if f.is_none() && !fresh {
-        if let Some(f) = cache.lock().unwrap().get(&tab_id) {
-            return *f;
-        }
+    if let Some(f) = host.system_variable("INSUNITS").and_then(unit_factor_from_variable) {
+        cache.lock().unwrap().insert(tab_id, f);
+        return f;
+    }
+    if let Some(f) = cache.lock().unwrap().get(&tab_id) {
+        return *f;
     }
     let recorded = || -> Option<f64> {
         host.read_xrecord(SITE_DICT, UNITS_RECORD).ok()?.into_iter().find_map(|e| match e.value {
@@ -281,17 +282,11 @@ pub fn units(host: &mut dyn HostApi, tab_id: u64, fresh: bool) -> f64 {
             _ => None,
         })
     };
-    let f = match f.or_else(|| if fresh { None } else { recorded() }) {
-        Some(f) => f,
-        None => match view_entities(|_| false) {
-            Some((_, _, size)) if size < SNAPSHOT_SAFE => unit_factor_for_insunits(host.document().header.insertion_units as i64),
-            _ => recorded().unwrap_or(1.0),
-        },
+    let f = match view_entities(|_| false) {
+        Some((_, _, size)) if size < SNAPSHOT_SAFE => unit_factor_for_insunits(host.document().header.insertion_units as i64),
+        _ => recorded().unwrap_or(1.0),
     };
     cache.lock().unwrap().insert(tab_id, f);
-    if recorded().is_none_or(|r| (r - f).abs() > 1e-12) {
-        record_units(f);
-    }
     f
 }
 
@@ -305,15 +300,6 @@ fn unit_factor_from_variable(value: ocs_plugin_api::host::HostSettingValue) -> O
 }
 
 const UNITS_RECORD: &str = "UNITS";
-
-fn record_units(f: f64) {
-    let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-    let entries = vec![XRecordEntry::string(1, format!("{f}"))];
-    let update = PluginRequest::UpdateXRecord { dictionary_path: path.clone(), name: UNITS_RECORD.into(), entries: entries.clone() };
-    if !matches!(request(update), Ok(PluginResponse::XRecordUpdateResult(Ok(_)))) {
-        let _ = request(PluginRequest::CreateXRecord { dictionary_path: path, name: UNITS_RECORD.into(), entries });
-    }
-}
 
 pub fn target() -> Option<Target> {
     if let Some(t) = COMMAND_CONTEXT.with(|c| c.borrow().as_ref().map(|v| v.target.clone())) { return t; }
@@ -461,9 +447,10 @@ fn traced<R>(what: Option<String>, f: impl FnOnce() -> R) -> R {
     let th = std::thread::current();
     let name = th.name().unwrap_or("?").to_string();
     let t0 = std::time::Instant::now();
-    trace_line(&format!("{:?} {name} → {what}", std::time::SystemTime::now()));
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.);
+    trace_line(&format!("{:.4} {name} → {what}", now()));
     let r = f();
-    trace_line(&format!("{:?} {name} ← {what} ({} ms)", std::time::SystemTime::now(), t0.elapsed().as_millis()));
+    trace_line(&format!("{:.4} {name} ← {what} ({} ms)", now(), t0.elapsed().as_millis()));
     r
 }
 
@@ -811,6 +798,15 @@ pub fn layers_touching(filter: serde_json::Value, area: [f64; 4], layers_of: &dy
 }
 
 pub fn layout_spot(side: &str, size: [f64; 2], area: [f64; 4], gap: f64) -> [f64; 2] {
+    let mut spot = [area[2] + gap, area[3]];
+    let _ = in_step(|| {
+        spot = layout_spot_held(side, size, area, gap);
+        Ok(())
+    });
+    spot
+}
+
+fn layout_spot_held(side: &str, size: [f64; 2], area: [f64; 4], gap: f64) -> [f64; 2] {
     let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
     let mut cursors: Vec<(String, f64, f64)> = match request(PluginRequest::ReadXRecord { dictionary_path: path.clone(), name: "LAYOUT".into() }) {
@@ -866,6 +862,10 @@ pub fn json_record_read(name: &str) -> Option<String> {
 }
 
 pub fn json_record_write(name: &str, json: &str) -> Result<(), String> {
+    in_step(|| json_record_write_held(name, json))
+}
+
+fn json_record_write_held(name: &str, json: &str) -> Result<(), String> {
     let chars: Vec<char> = json.chars().collect();
     let entries: Vec<XRecordEntry> = chars.chunks(2000).map(|c| XRecordEntry::string(1, c.iter().collect::<String>())).collect();
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
@@ -881,6 +881,10 @@ pub fn json_record_write(name: &str, json: &str) -> Result<(), String> {
 }
 
 pub fn json_record_delete(name: &str) -> Result<(), String> {
+    in_step(|| json_record_delete_held(name))
+}
+
+fn json_record_delete_held(name: &str) -> Result<(), String> {
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
     match request(PluginRequest::DeleteXRecord { dictionary_path: path, name: name.into() })? {
         PluginResponse::XRecordDeleteResult(Ok(_)) => Ok(()),
@@ -912,6 +916,23 @@ pub fn index_add(kind: &str, key: &str, handles: &[Handle], replace: bool) {
     if handles.is_empty() {
         return;
     }
+    let _ = in_step(|| {
+        index_add_held(kind, key, handles, replace);
+        Ok(())
+    });
+}
+
+const INDEX_STEP: (&str, &str) = ("Objectindex", "Object index");
+
+fn in_step<R>(write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    if IMPORT_UNDO_OPEN.get() || COMMAND_STEP.with(|s| s.borrow().is_some()) {
+        with_import_undo(crate::lang::tr(INDEX_STEP.0, INDEX_STEP.1), write)
+    } else {
+        write()
+    }
+}
+
+fn index_add_held(kind: &str, key: &str, handles: &[Handle], replace: bool) {
     let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut all = index_read();
     match all.iter_mut().find(|(k, n, _)| k == kind && n == key) {
@@ -942,15 +963,37 @@ pub fn index_set_many(kind: &str, keys: &[(String, Vec<Handle>)]) {
     if keys.is_empty() {
         return;
     }
-    let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = index_read();
-    for (key, handles) in keys {
-        all.retain(|(k, n, _)| !(k == kind && n == key));
-        if !handles.is_empty() {
-            all.push((kind.to_string(), key.clone(), handles.clone()));
+    let _ = in_step(|| {
+        let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = index_read();
+        for (key, handles) in keys {
+            all.retain(|(k, n, _)| !(k == kind && n == key));
+            if !handles.is_empty() {
+                all.push((kind.to_string(), key.clone(), handles.clone()));
+            }
         }
+        index_store(&all);
+        Ok(())
+    });
+}
+
+pub(crate) fn index_forget(handles: &HashSet<Handle>) {
+    if handles.is_empty() {
+        return;
     }
-    index_store(&all);
+    let _ = in_step(|| {
+        let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = index_read();
+        let before: usize = all.iter().map(|(_, _, hs)| hs.len()).sum();
+        for (_, _, hs) in &mut all {
+            hs.retain(|h| !handles.contains(h));
+        }
+        all.retain(|(_, _, hs)| !hs.is_empty());
+        if all.iter().map(|(_, _, hs)| hs.len()).sum::<usize>() != before {
+            index_store(&all);
+        }
+        Ok(())
+    });
 }
 
 pub(crate) fn index_drop(kind: &str, handles: &HashSet<Handle>) {
@@ -1027,21 +1070,20 @@ pub fn remove_entities(label: &str, handles: &[Handle]) -> Result<usize, String>
 }
 
 fn remove_entities_as(label: &str, handles: &[Handle], retire: bool) -> Result<usize, String> {
+    remove_listed(label, handles, retire).map(|removed| removed.len())
+}
+
+fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Handle>, String> {
     if handles.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     with_import_undo(label, || {
         let retiring = crate::identity::Retiring::read(if retire { handles } else { &[] });
-        let mut removed = Vec::new();
-        for h in handles {
-            if matches!(request(PluginRequest::RemoveEntity { handle: *h }), Ok(PluginResponse::Bool(true))) {
-                removed.push(*h);
-            }
-        }
+        let removed = remove_each(handles);
         retiring.done(removed.iter().copied());
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
-        Ok(removed.len())
+        Ok(removed)
     })
 }
 
@@ -1113,7 +1155,7 @@ pub(crate) fn object_data_bytes(record: &ExtendedDataRecord) -> usize {
 }
 
 pub fn register_object_data(handle: Handle, record: ExtendedDataRecord) {
-    let _ = request(PluginRequest::WriteRecord { handle, record });
+    let _ = in_step(|| request(PluginRequest::WriteRecord { handle, record }));
 }
 
 const BATCH_BYTES: usize = 12 * 1024 * 1024;
@@ -1125,6 +1167,10 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
     if COMMAND_CONTEXT.with(|c| c.borrow().is_none()) {
         let t = target().ok_or("geen tekening actief")?;
         return with_command_context(t, site(), None, || with_import_undo(label, write));
+    }
+    if let Some(step) = COMMAND_STEP.with(|s| s.borrow().clone()) {
+        open_command_step(&step)?;
+        return write();
     }
     with_writes_held(|| {
         begin_layer_undo(label)?;
@@ -1141,32 +1187,112 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
         let _close = CloseUndo;
         STEP_IMPORTS.set(Some(StepImports::default()));
         let result = write();
-        if let Some(imports) = STEP_IMPORTS.take() {
-            imports.finish();
-        }
-        flush_layer_groups(false);
-        let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
-            PluginResponse::Ok => Ok(()),
-            other => Err(format!("EndUndoGroup: {other:?}")),
-        });
-        IMPORT_UNDO_OPEN.set(false);
+        let closed = finish_step();
         result.and_then(|value| closed.map(|()| value))
     })
+}
+
+fn finish_step() -> Result<(), String> {
+    if let Some(imports) = STEP_IMPORTS.take() {
+        imports.finish();
+    }
+    flush_layer_groups(false);
+    let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
+        PluginResponse::Ok => Ok(()),
+        other => Err(format!("EndUndoGroup: {other:?}")),
+    });
+    IMPORT_UNDO_OPEN.set(false);
+    closed
+}
+
+thread_local! {
+    static DRAWN: std::cell::RefCell<Option<Vec<Handle>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn collect_drawn<R>(f: impl FnOnce() -> R) -> (R, Vec<Handle>) {
+    struct Restore(Option<Option<Vec<Handle>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let outer = self.0.take().flatten();
+            DRAWN.with(|d| {
+                let mine = d.replace(outer);
+                if let (Some(outer), Some(mine)) = (d.borrow_mut().as_mut(), mine) {
+                    outer.extend(mine);
+                }
+            });
+        }
+    }
+    let restore = Restore(Some(DRAWN.with(|d| d.replace(Some(Vec::new())))));
+    let r = f();
+    let drawn = DRAWN.with(|d| d.borrow().clone().unwrap_or_default());
+    drop(restore);
+    (r, drawn)
+}
+
+thread_local! {
+    static COMMAND_STEP: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static STEP_LOCK: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn as_one_step<R>(label: &str, f: impl FnOnce() -> R) -> R {
+    if COMMAND_STEP.with(|s| s.borrow().is_some()) || IMPORT_UNDO_OPEN.get() {
+        return f();
+    }
+    struct End;
+    impl Drop for End {
+        fn drop(&mut self) {
+            COMMAND_STEP.take();
+            close_command_step();
+        }
+    }
+    COMMAND_STEP.set(Some(label.to_owned()));
+    let _end = End;
+    f()
+}
+
+fn open_command_step(label: &str) -> Result<(), String> {
+    if !WRITES_HELD.get() {
+        STEP_LOCK.set(Some(WRITING.lock().unwrap_or_else(|e| e.into_inner())));
+        WRITES_HELD.set(true);
+    }
+    if let Err(e) = begin_layer_undo(label) {
+        release_step_lock();
+        return Err(e);
+    }
+    IMPORT_UNDO_OPEN.set(true);
+    STEP_IMPORTS.set(Some(StepImports::default()));
+    Ok(())
+}
+
+fn close_command_step() {
+    if IMPORT_UNDO_OPEN.get() {
+        let _ = finish_step();
+    }
+    release_step_lock();
+}
+
+fn release_step_lock() {
+    if STEP_LOCK.take().is_some() {
+        WRITES_HELD.set(false);
+    }
 }
 
 pub(crate) fn with_writes_held<R>(f: impl FnOnce() -> R) -> R {
     if WRITES_HELD.get() {
         return f();
     }
-    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    struct Release;
+    struct Release(Option<std::sync::MutexGuard<'static, ()>>);
     impl Drop for Release {
         fn drop(&mut self) {
+            if IMPORT_UNDO_OPEN.get() && COMMAND_STEP.with(|s| s.borrow().is_some()) && STEP_LOCK.with(|l| l.borrow().is_none()) {
+                STEP_LOCK.set(self.0.take());
+                return;
+            }
             WRITES_HELD.set(false);
         }
     }
+    let _release = Release(Some(WRITING.lock().unwrap_or_else(|e| e.into_inner())));
     WRITES_HELD.set(true);
-    let _release = Release;
     f()
 }
 
@@ -1185,6 +1311,11 @@ pub(crate) fn hold_writes() -> WritesHeld {
         return WritesHeld(None);
     }
     let held = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    if COMMAND_STEP.with(|s| s.borrow().is_some()) {
+        STEP_LOCK.set(Some(held));
+        WRITES_HELD.set(true);
+        return WritesHeld(None);
+    }
     WRITES_HELD.set(true);
     WritesHeld(Some(held))
 }
@@ -1209,22 +1340,82 @@ pub fn add_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, Str
 
 static WRITING: Mutex<()> = Mutex::new(());
 
-pub fn add_entities_handles(label: &str, mut entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
+pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     if entities.is_empty() {
         return Ok(Vec::new());
     }
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.registered = true;
+        layers.write_entities_inner(entities, Some(label))
+    })
+}
+
+pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.unlock(entities.iter().map(|e| e.common().layer.clone()))?;
+        if !layers.kept_locked.is_empty() {
+            return Err(layers.locked_by_hand());
+        }
+        update_entities(label, entities)
+    })
+}
+
+pub(crate) fn refuse_locked(label: &str, layers: &[String]) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    let existing: Vec<String> = layers.iter().filter(|l| seen.insert(normalize_name(l))).filter(|l| layer_exists(l)).cloned().collect();
+    if existing.is_empty() {
+        return Ok(());
+    }
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.unlock(existing)?;
+        if layers.kept_locked.is_empty() { Ok(()) } else { Err(layers.locked_by_hand()) }
+    })
+}
+
+pub(crate) fn remove_drawn(label: &str, entities: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
+    remove_drawn_as(label, entities, true)
+}
+
+pub(crate) fn take_back_drawn(label: &str, handles: &[Handle]) -> Result<(), String> {
+    if handles.is_empty() {
+        return Ok(());
+    }
+    let entities: Vec<(Handle, String)> = entities(handles)?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
+    let removed = remove_drawn_as(label, &entities, false)?;
+    step_imports(|imports| imports.take_back(&removed));
+    index_forget(&removed.into_iter().collect());
+    Ok(())
+}
+
+fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> Result<Vec<Handle>, String> {
+    if entities.is_empty() {
+        return Ok(Vec::new());
+    }
+    let handles: Vec<Handle> = entities.iter().map(|(h, _)| *h).collect();
     with_import_undo(label, || {
-        let mut handles = Vec::with_capacity(entities.len());
-        let stamped = crate::identity::stamp_new(&mut entities);
-        entity_batches(entities, |chunk| {
-            handles.extend(confirmed_entities(send_entities(chunk)?)?);
-            Ok(())
-        })?;
-        stamped.written(&handles);
+        let retiring = crate::identity::Retiring::read(if retire { &handles } else { &[] });
+        let mut removed = remove_each(&handles);
+        if removed.len() == handles.len() {
+            retiring.done(removed.iter().copied());
+        } else {
+            let done: HashSet<Handle> = removed.iter().copied().collect();
+            let refused: Vec<&(Handle, String)> = entities.iter().filter(|(h, _)| !done.contains(h)).collect();
+            removed = with_layer_writes(label, false, Locks::Imported, None, |layers| {
+                layers.unlock(refused.iter().map(|(_, layer)| layer.clone()))?;
+                let open: Vec<Handle> = refused.iter().filter(|(_, layer)| layers.writable.contains(&normalize_name(layer))).map(|(h, _)| *h).collect();
+                removed.extend(remove_each(&open));
+                retiring.done(removed.iter().copied());
+                Ok(removed)
+            })?;
+        }
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
-        Ok(handles)
+        Ok(removed)
     })
+}
+
+fn remove_each(handles: &[Handle]) -> Vec<Handle> {
+    handles.iter().copied().filter(|h| matches!(request(PluginRequest::RemoveEntity { handle: *h }), Ok(PluginResponse::Bool(true)))).collect()
 }
 
 fn entity_batches(
@@ -1258,10 +1449,48 @@ fn change_layer_lock(name: &str, locked: bool) -> Result<(), String> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Locks {
+    Open,
+    Imported,
+}
+
+const LOCKED_RECORD: &str = "VERGRENDELD";
+
+fn locked_by_imports() -> HashSet<String> {
+    json_record_read(LOCKED_RECORD)
+        .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+        .unwrap_or_default()
+        .iter()
+        .map(|name| normalize_name(name))
+        .collect()
+}
+
+fn record_locked_by_imports(layers: &[String]) -> Result<(), String> {
+    if layers.is_empty() {
+        return Ok(());
+    }
+    let mut all: Vec<String> = json_record_read(LOCKED_RECORD).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
+    let before = all.len();
+    for layer in layers {
+        if !all.iter().any(|name| normalize_name(name) == normalize_name(layer)) {
+            all.push(layer.clone());
+        }
+    }
+    if all.len() == before {
+        return Ok(());
+    }
+    json_record_write(LOCKED_RECORD, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
+}
+
 pub(crate) struct ImportLayers {
     writable: HashSet<String>,
     relock: BTreeMap<String, String>,
     auto_lock: bool,
+    locks: Locks,
+    imported: Option<HashSet<String>>,
+    kept_locked: BTreeMap<String, String>,
+    found_locked: HashSet<String>,
     registered: bool,
     pub(crate) group: Option<String>,
     label: String,
@@ -1273,13 +1502,18 @@ impl ImportLayers {
 
         for name in layers {
             let key = normalize_name(&name);
-            if self.writable.contains(&key) {
+            if self.writable.contains(&key) || self.kept_locked.contains_key(&key) {
                 continue;
             }
             let mut point = Point::default();
             point.common.layer = name.clone();
             match request(PluginRequest::AddEntity(EntityType::Point(point)))? {
                 PluginResponse::Handle(handle) if handle.is_null() => {
+                    self.found_locked.insert(key.clone());
+                    if self.locks == Locks::Imported && !self.imported.get_or_insert_with(locked_by_imports).contains(&key) {
+                        self.kept_locked.insert(key, name);
+                        continue;
+                    }
                     self.relock.insert(key.clone(), name.clone());
                     change_layer_lock(&name, false)?;
                 }
@@ -1367,7 +1601,19 @@ impl ImportLayers {
                 }
             }
         }
+        if handles.iter().any(|h| h.is_null()) && !self.kept_locked.is_empty() {
+            return Err(self.locked_by_hand());
+        }
         confirmed_entities(handles).map(drop)
+    }
+
+    fn locked_by_hand(&self) -> String {
+        let names: Vec<&str> = self.kept_locked.values().map(String::as_str).collect();
+        crate::lang::tr_format!(
+            "Laag {} is vergrendeld: ontgrendel hem en geef het commando opnieuw.",
+            "Layer {} is locked: unlock it and give the command again.",
+            names.join(", ")
+        )
     }
 }
 
@@ -1376,12 +1622,13 @@ pub(crate) fn with_import_layers<R>(
     group: Option<&str>,
     write: impl FnOnce(&mut ImportLayers) -> Result<R, String>,
 ) -> Result<R, String> {
-    with_layer_writes(label, crate::settings::lock_imported_layers(), group, write)
+    with_layer_writes(label, crate::settings::lock_imported_layers(), Locks::Open, group, write)
 }
 
 fn with_layer_writes<R>(
     label: &str,
     auto_lock: bool,
+    locks: Locks,
     group: Option<&str>,
     write: impl FnOnce(&mut ImportLayers) -> Result<R, String>,
 ) -> Result<R, String> {
@@ -1390,12 +1637,22 @@ fn with_layer_writes<R>(
             writable: HashSet::new(),
             relock: BTreeMap::new(),
             auto_lock,
+            locks,
+            imported: None,
+            kept_locked: BTreeMap::new(),
+            found_locked: HashSet::new(),
             registered: false,
             group: group.map(str::to_owned),
             label: label.to_owned(),
         };
         let result = write(&mut layers);
         let mut errors = Vec::new();
+        if auto_lock {
+            let locked: Vec<String> = layers.relock.iter().filter(|(key, _)| !layers.found_locked.contains(*key)).map(|(_, name)| name.clone()).collect();
+            if let Err(error) = record_locked_by_imports(&locked) {
+                errors.push(error);
+            }
+        }
         for name in layers.relock.into_values() {
             if let Err(error) = change_layer_lock(&name, true) {
                 errors.push(error);
@@ -1587,7 +1844,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let elements = import.elements();
     let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.label);
     with_import_undo(&label, || {
-        let erased = with_layer_writes(&label, false, None, |layers| erase_unchanged(Some(layers), &elements))?;
+        let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| erase_unchanged(Some(layers), &elements))?;
         let mut removal = Removal {
             removed: erased.removed.len(),
             changed: erased.changed,
@@ -2160,7 +2417,7 @@ pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<Enti
 }
 
 pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<EntityType>, originals: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
-    with_layer_writes(label, false, group, |layers| {
+    with_layer_writes(label, false, Locks::Open, group, |layers| {
         let handles = layers.write_entities_inner(entities, Some(label))?;
         layers.remove_originals(originals)?;
         Ok(handles)
@@ -2168,7 +2425,7 @@ pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<En
 }
 
 pub(crate) fn append_in(label: &str, new: Vec<EntityType>, space: Handle, elsewhere: &str) -> Result<Vec<Handle>, String> {
-    with_layer_writes(label, false, None, |layers| {
+    with_layer_writes(label, false, Locks::Open, None, |layers| {
         let handles = layers.write_entities_inner(new, Some(label))?;
         let Some(&first) = handles.first() else { return Ok(handles) };
         match owner(first) {
@@ -2197,11 +2454,11 @@ fn take_back(label: &str, handles: &[Handle], error: String) -> String {
 }
 
 pub(crate) fn remove_replaced(label: &str, originals: &[(Handle, String)]) -> Result<(), String> {
-    with_layer_writes(label, false, None, |layers| layers.remove_originals(originals))
+    with_layer_writes(label, false, Locks::Open, None, |layers| layers.remove_originals(originals))
 }
 
 pub(crate) fn write_records(label: &str, records: &[(Handle, String, ExtendedDataRecord)]) -> Result<Vec<bool>, String> {
-    with_layer_writes(label, false, None, |layers| {
+    with_layer_writes(label, false, Locks::Open, None, |layers| {
         layers.unlock(records.iter().map(|(_, layer, _)| layer.clone()))?;
         Ok(records
             .iter()
@@ -2213,7 +2470,14 @@ pub(crate) fn write_records(label: &str, records: &[(Handle, String, ExtendedDat
 fn send_entities(entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     let count = entities.len();
     match request(PluginRequest::AddEntities(entities))? {
-        PluginResponse::Handles(handles) if handles.len() == count => Ok(handles),
+        PluginResponse::Handles(handles) if handles.len() == count => {
+            DRAWN.with(|d| {
+                if let Some(drawn) = d.borrow_mut().as_mut() {
+                    drawn.extend(handles.iter().filter(|h| !h.is_null()));
+                }
+            });
+            Ok(handles)
+        }
         _ => Err(crate::lang::tr("OCS bevestigde de toegevoegde elementen niet", "OCS did not confirm the added entities").into()),
     }
 }
@@ -3192,7 +3456,7 @@ pub(crate) mod replacement_test_host {
             use PluginResponse as A;
 
             fn open_infra(name: &str) -> bool {
-                name == GROUPS_RECORD || name == VALUE_LAYERS_RECORD || name.starts_with(IMPORT_RECORD)
+                name == GROUPS_RECORD || name == VALUE_LAYERS_RECORD || name == LOCKED_RECORD || name.starts_with(IMPORT_RECORD)
             }
             if matches!(&req, Q::ReadXRecord { name, .. } if !open_infra(name)) {
                 self.meet();

@@ -388,8 +388,12 @@ fn get<'a>(d: &'a Data, key: &str) -> Option<&'a str> {
     d.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty())
 }
 
-fn road_of(d: &Data) -> Option<&str> {
-    get(d, "corridor").or_else(|| get(d, "kruispunt")).or_else(|| get(d, "rotonde"))
+fn road_of(d: &Data) -> Option<String> {
+    match (get(d, "corridor"), get(d, "as_handle")) {
+        (Some(c), Some(axis)) => Some(format!("{c} #{}", axis.to_ascii_uppercase())),
+        (Some(c), None) => Some(c.to_string()),
+        (None, _) => get(d, "kruispunt").or_else(|| get(d, "rotonde")).map(str::to_string),
+    }
 }
 
 fn sewer_props(d: &Data) -> Data {
@@ -602,6 +606,7 @@ impl Merged {
 }
 
 struct Group {
+    object: Uuid,
     class: Class,
     name: String,
     handles: Vec<Handle>,
@@ -1112,13 +1117,27 @@ impl<'a, W: Write> Exporter<'a, W> {
             let bro = get(&data, "bro_id").map(str::to_string);
             let key = match cl.role {
                 Role::Terrain if cl.predefined == Some("TERRAIN") && road_of(&data).is_none() => {
-                    format!("terrain:{layer}:{}", terrains.key(e))
+                    format!("terrain:{layer}:{}", terrains.counted(e))
                 }
-                Role::Terrain => format!("terrain:{layer}:{}:{}", get(&data, "bron").unwrap_or(""), road_of(&data).unwrap_or("")),
+                Role::Terrain => format!("terrain:{layer}:{}:{}", get(&data, "bron").unwrap_or(""), road_of(&data).unwrap_or_default()),
                 Role::Building => format!("building:{}", id.clone().unwrap_or_else(|| format!("{h:?}"))),
                 _ if cl.ifc != "IfcAnnotation" && get(&data, "mesh").is_some() => format!("mesh:{layer}:{}", get(&data, "mesh").unwrap_or("")),
                 _ if cl.ifc != "IfcAnnotation" && id.is_some() => format!("{}:{}", cl.ifc, id.clone().unwrap_or_default()),
                 _ => format!("entity:{}", handle_text(h)),
+            };
+            let own = self.ids.get(h);
+            let (key, object) = if key.starts_with("entity:") {
+                (key, own.element())
+            } else {
+                let object = match own.state {
+                    identity::State::Derived => {
+                        let object = identity::derive(self.ids.drawing(), &format!("group:{key}"));
+                        self.ids.adopt(h, object);
+                        object
+                    }
+                    _ => own.object,
+                };
+                (format!("{key}\u{1f}{object}"), object)
             };
             let gi = match by_key.get(&key) {
                 Some(i) => *i,
@@ -1138,8 +1157,9 @@ impl<'a, W: Write> Exporter<'a, W> {
                             })
                             .unwrap_or_else(|| cl.object_type.clone().unwrap_or_else(|| layer.clone())),
                     };
-                    let road = road_of(&data).map(str::to_string);
+                    let road = road_of(&data);
                     groups.push(Group {
+                        object,
                         class: cl.clone(),
                         name,
                         handles: Vec::new(),
@@ -1189,13 +1209,14 @@ impl<'a, W: Write> Exporter<'a, W> {
         let mut alignment_ids: HashMap<String, Id> = HashMap::new();
         for (e, data) in &axes {
             let Some(al) = Alignment::from_entity(e) else { continue };
-            let pvis = if al.name.is_empty() { None } else { crate::civiel::corridor::profile_of(doc, &al.name) };
+            let pvis = if al.name.is_empty() { None } else { crate::civiel::corridor::profile_of(doc, e.common().handle, &al.name) };
             if let Some(id) = self.alignment(e, &al, data, pvis.as_deref())? {
                 if pvis.is_some() {
                     heights.unspecified();
                 }
                 alignments.push(id);
                 alignment_ids.insert(al.name.clone(), id);
+                alignment_ids.insert(handle_text(e.common().handle), id);
             }
         }
         report.alignments = alignments.len();
@@ -1264,10 +1285,10 @@ impl<'a, W: Write> Exporter<'a, W> {
                 continue;
             }
             if let Some(tin) = Tin::read(g.handles.iter().filter_map(|&h| doc.get_entity(h))).map_err(io::Error::other)? {
-                grounds.push(Ground { index, handle: g.handles[0], bbox: g.bbox, tin });
+                grounds.push(Ground { index, object: g.object, bbox: g.bbox, tin });
             }
         }
-        let objects: Vec<Uuid> = groups.iter().map(|g| g.handles.first().map(|h| self.ids.get(*h).element()).unwrap_or_else(|| self.ids.drawing())).collect();
+        let objects: Vec<Uuid> = groups.iter().map(|g| g.object).collect();
         let mut road_parts: BTreeMap<String, RoadParts> = BTreeMap::new();
         for (gi, gr) in groups.iter_mut().enumerate() {
             if let (Role::Terrain, Some(road), Some(m)) = (gr.class.role, gr.road.clone(), gr.merged.as_ref()) {
@@ -1367,7 +1388,8 @@ impl<'a, W: Write> Exporter<'a, W> {
         for name in names {
             let lead = identity::derive(self.ids.drawing(), &format!("road:{name}"));
             let g = self.guid(lead, "road");
-            let road = self.step.add("IFCROAD", &format!("{g},$,{},$,$,{},$,$,.ELEMENT.,$", text(name), self.c.placement))?;
+            let shown = crate::civiel::corridor::from_index_key(name).0;
+            let road = self.step.add("IFCROAD", &format!("{g},$,{},$,$,{},$,$,.ELEMENT.,$", text(shown), self.c.placement))?;
             let mut members = roads.get(name).cloned().unwrap_or_default();
             if let Some(rp) = road_parts.get(name) {
                 members.extend(&rp.members);
@@ -1588,7 +1610,7 @@ impl<'a, W: Write> Exporter<'a, W> {
 
 struct Ground {
     index: usize,
-    handle: Handle,
+    object: Uuid,
     bbox: [f64; 4],
     tin: Tin,
 }
@@ -1646,16 +1668,21 @@ impl<W: Write> Exporter<'_, W> {
         let tr = crate::lang::tr;
         let (doc, fr) = (self.src.doc, self.fr);
         let Some(axis_name) = get(&gr.data, "as").map(str::to_string) else { return Ok(None) };
-        let road = gr.road.clone().unwrap_or_default();
+        let road = gr.road.as_deref().map(|r| crate::civiel::corridor::from_index_key(r).0.to_string()).unwrap_or_default();
+        let axis_handle = get(&gr.data, "as_handle").map(str::to_ascii_uppercase);
         let al = doc
             .model_space_entities()
             .filter(|e| matches!(e, EntityType::LwPolyline(_)) && e.common().layer.contains("-AM-AS-"))
-            .filter(|e| {
-                let d = attributes(crate::object_data::data(e));
-                get(&d, "as") == Some(axis_name.as_str()) && ["verschuiving_m", "corridor", "ontwerpprofiel", "lengteprofiel"].iter().all(|k| get(&d, k).is_none())
+            .filter(|e| match &axis_handle {
+                Some(h) => handle_text(e.common().handle) == *h,
+                None => {
+                    let d = attributes(crate::object_data::data(e));
+                    get(&d, "as") == Some(axis_name.as_str()) && ["verschuiving_m", "corridor", "ontwerpprofiel", "lengteprofiel"].iter().all(|k| get(&d, k).is_none())
+                }
             })
             .find_map(Alignment::from_entity);
         let Some(al) = al else { return Ok(None) };
+        let axis_name = axis_handle.unwrap_or(axis_name);
         let to_drawing = |p: &[f64; 3]| [(p[0] - fr.dx) * fr.f, (p[1] - fr.dy) * fr.f];
         let mut edges = Edges::default();
         for e in doc.model_space_entities() {
@@ -1755,7 +1782,7 @@ impl<W: Write> Exporter<'_, W> {
             }
         };
         for ground in selected {
-            let key = format!("{}:", self.ids.get(ground.handle).element());
+            let key = format!("{}:", ground.object);
             for (fill, b) in [true, false].into_iter().zip(corridor::earth_bodies(&design, &ground.tin, fr)) {
                 if b.triangles.is_empty() {
                     continue;

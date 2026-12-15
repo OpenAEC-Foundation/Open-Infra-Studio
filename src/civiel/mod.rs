@@ -5,12 +5,14 @@ pub mod doorsnede;
 pub mod graaf;
 pub mod grading;
 pub mod heights;
+pub mod hoogteanalyse;
 pub mod massa;
 pub mod landmeten;
 pub mod landxml;
 pub mod levering;
 pub mod model3d;
 pub mod ondergrond;
+pub mod rerun;
 pub mod riool;
 pub mod terrein;
 pub mod bladen;
@@ -323,6 +325,48 @@ pub fn station(m: f64) -> String {
     let rest_s = if (rest - rest.round()).abs() < 0.005 { format!("{:03.0}", rest.round()) } else { format!("{:06.2}", rest).replace('.', ",") };
     let (km, rest_s) = if rest_s.starts_with("1000") { (km + 1.0, "000".to_string()) } else { (km, rest_s) };
     format!("{}{}+{}", if neg { "-" } else { "" }, km, rest_s)
+}
+
+fn annotation_extent(e: &EntityType) -> Option<[f64; 4]> {
+    match e {
+        EntityType::Text(t) => {
+            let at = t.alignment_point.unwrap_or(t.insertion_point);
+            let w = t.value.chars().count() as f64 * t.height * 0.8;
+            Some([at.x, at.y - t.height, at.x + w, at.y + t.height])
+        }
+        EntityType::Solid(s) => {
+            let c = [s.first_corner, s.second_corner, s.third_corner, s.fourth_corner];
+            Some(c.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn clear_of(layers: &[&str], own: &[ocs_plugin_api::host::codec::Handle], want: [f64; 4], up: bool, gap: f64) -> XY {
+    let own: std::collections::HashSet<_> = own.iter().copied().collect();
+    let mut taken: Vec<[f64; 4]> = Vec::new();
+    for layer in layers {
+        let _ = bridge::visit_query_pages(serde_json::json!({"layer": layer}), 2000, |e| {
+            if !own.contains(&e.common().handle) {
+                taken.extend(annotation_extent(&e));
+            }
+            Ok(())
+        });
+    }
+    let (mut dx, mut dy) = (0.0, 0.0);
+    for _ in 0..=taken.len() {
+        let at = [want[0] + dx, want[1] + dy, want[2] + dx, want[3] + dy];
+        let on: Vec<&[f64; 4]> = taken.iter().filter(|b| b[0] < at[2] && at[0] < b[2] && b[1] < at[3] && at[1] < b[3]).collect();
+        if on.is_empty() {
+            break;
+        }
+        if up {
+            dy += on.iter().map(|b| b[3]).fold(f64::MIN, f64::max) + gap - at[1];
+        } else {
+            dx += on.iter().map(|b| b[2]).fold(f64::MIN, f64::max) + gap - at[0];
+        }
+    }
+    [dx, dy]
 }
 
 pub fn nice_step(v: f64) -> f64 {

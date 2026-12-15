@@ -618,9 +618,13 @@ fn pvis_of(e: &EntityType) -> Option<Vec<Pvi>> {
 fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, String> {
     let pvis = pvis_of(design).ok_or(tr("het ontwerpprofiel mist zijn PVI's (objectgegevens 'pvi')", "the design profile lacks its PVIs (object data 'pvi')"))?;
     let axis = data_value(design, "as").unwrap_or_default();
+    let of_axis = |e: &EntityType| match data_value(design, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()) {
+        Some(h) => super::as_profiel::made_for(e, h, &axis),
+        None => data_value(e, "as").unwrap_or_default() == axis,
+    };
     let frame = doc
         .model_space_entities()
-        .filter(|e| data_value(e, "lengteprofiel").is_some() && data_value(e, "as").unwrap_or_default() == axis)
+        .filter(|e| data_value(e, "lengteprofiel").is_some() && of_axis(e))
         .last()
         .ok_or_else(|| t2(format!("geen lengteprofiel van {axis} gevonden"), format!("no length profile of {axis} found")))?;
     let get = |k: &str| data_value(frame, k).and_then(|v| v.parse::<f64>().ok()).ok_or_else(|| t2(format!("het lengteprofiel mist '{k}'"), format!("the length profile lacks '{k}'")));
@@ -635,8 +639,8 @@ fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, Str
     Ok(map)
 }
 
-fn design_line<'a>(doc: &'a CadDocument, axis: &str) -> Option<&'a EntityType> {
-    doc.model_space_entities().filter(|e| data_value(e, "ontwerpprofiel").is_some() && data_value(e, "as").unwrap_or_default() == axis).last()
+fn design_line<'a>(doc: &'a CadDocument, axis: Handle, name: &str) -> Option<&'a EntityType> {
+    doc.model_space_entities().filter(|e| data_value(e, "ontwerpprofiel").is_some() && super::as_profiel::made_for(e, axis, name)).last()
 }
 
 fn grid(t: &super::terrein::Tin, step: f64) -> Vec<XY> {
@@ -791,7 +795,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         None => selected.iter().copied().find(|e| Alignment::from_entity(e).is_some() && data_value(e, "ontwerpprofiel").is_none() && data_value(e, "lengteprofiel").is_none() && !matches!(e, EntityType::Point(_))),
     };
     let axis_name = axis.and_then(|e| data_value(e, "as")).unwrap_or_default();
-    let design: Option<&EntityType> = selected.iter().copied().find(|e| data_value(e, "ontwerpprofiel").is_some()).or_else(|| axis.and_then(|_| design_line(&doc, &axis_name)));
+    let design: Option<&EntityType> = selected.iter().copied().find(|e| data_value(e, "ontwerpprofiel").is_some()).or_else(|| axis.and_then(|a| design_line(&doc, a.common().handle, &axis_name)));
     let points: Vec<&EntityType> = {
         let all: Vec<&EntityType> = doc.model_space_entities().filter(|e| crate::object_data::DrawingPoint::is_survey(e)).collect();
         let picked: Vec<&EntityType> = all.iter().copied().filter(|e| sel.contains(&e.common().handle)).collect();

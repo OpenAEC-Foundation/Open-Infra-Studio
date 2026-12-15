@@ -234,6 +234,24 @@ pub fn take() -> Map<String, Value> {
     DATA.with(|d| std::mem::take(&mut *d.borrow_mut()))
 }
 
+pub fn run(label: &str, f: impl FnOnce() -> Result<String, String>) -> (Result<String, String>, Map<String, Value>) {
+    let _ = take();
+    let r = crate::bridge::as_one_step(label, || std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))).unwrap_or_else(|p| {
+        Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
+    });
+    let data = take();
+    let r = r.map(|mut message| {
+        if let Some(note) = data.get("hoogtereferentie_melding").and_then(|v| v.as_str()) {
+            if !message.contains(note) {
+                message.push(' ');
+                message.push_str(note);
+            }
+        }
+        message
+    });
+    (r, data)
+}
+
 pub fn result_dir() -> PathBuf {
     crate::gis::servers::config_dir().join("api")
 }

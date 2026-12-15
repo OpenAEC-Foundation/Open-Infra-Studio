@@ -1052,10 +1052,24 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
     out.put(&spec, [poly3(&pts, line.closed, &spec, ctx.k, Some(&data))]);
     let labels = feature_labels(&ctx, &pts, line.closed, &spec_t);
     out.put(&spec_t, labels);
-    let handles = out.write_handles(&name)?;
-    let h = *handles.first().ok_or(tr("de kantlijn is niet getekend", "the feature line was not drawn"))?;
-    bridge::index_add("kantlijn", &name, &[h], true);
-    bridge::index_add("kantlijnlabel", &api::handle_text(h), &handles[1..], true);
+    let run = super::rerun::key("kantlijn", &name);
+    let earlier = |mut earlier: Vec<Handle>| {
+        if earlier.is_empty() {
+            let index = bridge::index_read();
+            let lines: Vec<Handle> = index.iter().filter(|(k, n, _)| k == "kantlijn" && *n == name).flat_map(|(_, _, hs)| hs.clone()).collect();
+            let keys: Vec<String> = lines.iter().map(|h| api::handle_text(*h)).collect();
+            earlier.extend(index.into_iter().filter(|(k, n, _)| k == "kantlijnlabel" && keys.contains(n)).flat_map(|(_, _, hs)| hs));
+            earlier.extend(lines);
+        }
+        Ok(earlier)
+    };
+    let (h, _, _) = super::rerun::replace(&name, Some(&run), earlier, || {
+        let handles = out.write_handles(&name)?;
+        let h = *handles.first().ok_or(tr("de kantlijn is niet getekend", "the feature line was not drawn"))?;
+        bridge::index_add("kantlijn", &name, &[h], true);
+        bridge::index_add("kantlijnlabel", &api::handle_text(h), &handles[1..], true);
+        Ok(h)
+    })?;
     let (lo, hi) = zs_m(&pts, f);
     let s = cumulative(&pts);
     let len = (s[s.len() - 1] + if line.closed { plan(pts[pts.len() - 1], pts[0]) } else { 0.0 }) / f;
@@ -1168,6 +1182,7 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
     };
     let old_labels: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, key, _)| k == "kantlijnlabel" && *key == api::handle_text(h)).flat_map(|(_, _, hs)| hs).collect();
     let _ = bridge::remove_entities(tr("Kantlijnlabels", "Feature line labels"), &old_labels);
+    let kept: Vec<Handle> = if old_labels.is_empty() { Vec::new() } else { bridge::entities(&old_labels)?.into_iter().flatten().map(|e| e.common().handle).collect() };
     let spec_t = ctx.layer("OG", "BREUKLIJN", Element::T)?;
     let layer = old.common.layer.clone();
     let spec_t = if layer.starts_with(|c: char| "BNTV".contains(c)) {
@@ -1178,7 +1193,9 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
     let mut out = Out::default();
     out.put(&spec_t, feature_labels(&ctx, &pts, line.closed, &spec_t));
     let labels = if out.is_empty() { Vec::new() } else { out.write_handles(tr("Kantlijnlabels", "Feature line labels"))? };
-    bridge::index_add("kantlijnlabel", &api::handle_text(new_handle), &labels, true);
+    bridge::index_add("kantlijnlabel", &api::handle_text(new_handle), &[labels.as_slice(), kept.as_slice()].concat(), true);
+    let gone: Vec<Handle> = old_labels.iter().copied().filter(|l| !kept.contains(l)).chain([h]).collect();
+    super::rerun::edited(h, &gone, &[&[new_handle][..], labels.as_slice()].concat());
     let (lo, hi) = zs_m(&pts, f);
     api::note("kantlijn", api::handle_text(new_handle));
     api::note("punten", pts.len());
@@ -1228,9 +1245,6 @@ pub fn read_bouwrijp() -> Result<Bouwrijp, String> {
 }
 
 fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], label: &str) -> Result<usize, String> {
-    if !old.is_empty() {
-        bridge::remove_entities(label, old)?;
-    }
     let spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let mut out = Out::default();
     for part in [Part::Core, Part::Fill, Part::Cut] {
@@ -1246,7 +1260,7 @@ fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], lab
         let d = record(&[("terrein", BOUWRIJP.to_string()), ("grading", "bouwrijp".into()), ("deel", part.code().into()), ("gradingen", names.join(";")), ("driehoeken", tris.len().to_string())]);
         out.put(&spec, mb.finish(&spec.name, None, Some(&d)));
     }
-    let handles = out.write_handles(label)?;
+    let (handles, _, _) = super::rerun::replace(label, None, |_| Ok(old.to_vec()), || out.write_handles(label))?;
     bridge::index_add("bouwrijp", "N", &handles, true);
     let mut status_n: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, key, _)| k == "tin" && key == "N").flat_map(|(_, _, h)| h).filter(|h| !old.contains(h)).collect();
     status_n.extend(&handles);
@@ -1254,29 +1268,119 @@ fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], lab
     Ok(handles.len())
 }
 
-fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn Fn(String)) -> Result<(usize, usize), String> {
+fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn Fn(String)) -> Result<(usize, usize, Option<String>), String> {
     let tol = 1e-5 * ctx.f;
-    if !join {
-        let all = conform(tris.to_vec(), tol);
-        let spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
-        let mut mb = super::model3d::MeshBuilder::default();
-        for (t, _) in &all {
-            mb.tri(t[0], t[1], t[2]);
-        }
-        let d = record(&[("terrein", name.to_string()), ("grading", name.to_string())]);
-        let mut out = Out::default();
-        out.put(&spec, mb.finish(&spec.name, None, Some(&d)));
-        let hs = out.write_handles(name)?;
-        bridge::index_add("tin", "N", &hs, false);
-        return Ok((all.len(), 1));
+    if ctx.opt.nlcs.status != Status::N {
+        return Ok((own_surface(ctx, name, tris, tol)?, 1, None));
     }
-    let (old, handles, mut names) = read_bouwrijp()?;
-    progress(tf!("Ontwerpoppervlak samenvoegen ({} + {} driehoeken)…", "Joining the design surface ({} + {} triangles)…", old.len(), tris.len()));
-    let all = if old.is_empty() { conform(tris.to_vec(), tol) } else { combine(&old, tris, tol) };
-    names.retain(|n| n != name);
-    names.push(name.to_string());
+    let (old, handles, names) = read_bouwrijp()?;
+    let mut kept = own_triangles();
+    let again = names.iter().any(|n| n == name);
+    let layers: Option<Vec<String>> = (again && names.iter().all(|n| n == name || kept.contains_key(n))).then(|| names.iter().filter(|n| join || *n != name).cloned().collect());
+    let unknown = (again && layers.is_none()).then(|| {
+        let missing: Vec<&str> = names.iter().filter(|n| *n != name && !kept.contains_key(*n)).map(String::as_str).collect();
+        api::note("ontwerp_niet_vervangen", name.to_string());
+        tf!(
+            " Het ontwerpoppervlak is van vóór deze versie en houdt de driehoeken van {} niet apart van die van {}: waar de oude {} buiten de nieuwe lag, blijft die in het ontwerpoppervlak. Om dat te herstellen: wis het ontwerpoppervlak (terrein {}) en teken {} opnieuw.",
+            " The design surface is from before this version and does not keep the triangles of {} apart from those of {}: where the old {} lay outside the new one, it stays in the design surface. To put that right: erase the design surface (terrain {}) and draw {} again.",
+            name,
+            missing.join(", "),
+            name,
+            BOUWRIJP,
+            names.join(", ")
+        )
+    });
+    if join {
+        kept.insert(name.to_string(), tris.to_vec());
+    } else {
+        kept.remove(name);
+    }
+    if !join {
+        let n = own_surface(ctx, name, tris, tol)?;
+        if let Some(rest) = layers {
+            let all = lay(&rest, &kept, tol);
+            write_bouwrijp(ctx, &all, &rest, &handles, BOUWRIJP)?;
+        }
+        keep_own_triangles(&kept)?;
+        return Ok((n, 1, unknown));
+    }
+    let (all, names) = match layers {
+        Some(order) => {
+            progress(tf!("Ontwerpoppervlak opnieuw leggen ({} gradings)…", "Laying the design surface again ({} gradings)…", order.len()));
+            (lay(&order, &kept, tol), order)
+        }
+        None => {
+            progress(tf!("Ontwerpoppervlak samenvoegen ({} + {} driehoeken)…", "Joining the design surface ({} + {} triangles)…", old.len(), tris.len()));
+            let mut names = names;
+            names.retain(|n| n != name);
+            names.push(name.to_string());
+            (if old.is_empty() { conform(tris.to_vec(), tol) } else { combine(&old, tris, tol) }, names)
+        }
+    };
     write_bouwrijp(ctx, &all, &names, &handles, BOUWRIJP)?;
-    Ok((all.len(), names.len()))
+    keep_own_triangles(&kept)?;
+    Ok((all.len(), names.len(), unknown))
+}
+
+fn own_surface(ctx: &Ctx, name: &str, tris: &[Tri], tol: f64) -> Result<usize, String> {
+    let all = conform(tris.to_vec(), tol);
+    let spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
+    let mut mb = super::model3d::MeshBuilder::default();
+    for (t, _) in &all {
+        mb.tri(t[0], t[1], t[2]);
+    }
+    let d = record(&[("terrein", name.to_string()), ("grading", name.to_string())]);
+    let mut out = Out::default();
+    out.put(&spec, mb.finish(&spec.name, None, Some(&d)));
+    let hs = out.write_handles(name)?;
+    bridge::index_add("tin", "N", &hs, false);
+    Ok(all.len())
+}
+
+fn lay(order: &[String], own: &HashMap<String, Vec<Tri>>, tol: f64) -> Vec<Tri> {
+    let mut all: Vec<Tri> = Vec::new();
+    for n in order {
+        let Some(t) = own.get(n) else { continue };
+        all = if all.is_empty() { conform(t.clone(), tol) } else { combine(&all, t, tol) };
+    }
+    all
+}
+
+const GRADINGS: &str = "GRADINGS";
+
+fn own_triangles() -> HashMap<String, Vec<Tri>> {
+    let Some(json) = bridge::json_record_read(GRADINGS) else { return HashMap::new() };
+    let Ok(all) = serde_json::from_str::<Vec<(String, String)>>(&json) else { return HashMap::new() };
+    all.into_iter()
+        .filter_map(|(name, text)| {
+            let tris: Option<Vec<Tri>> = text
+                .split(';')
+                .filter(|t| !t.is_empty())
+                .map(|t| {
+                    let v: Vec<&str> = t.split(',').collect();
+                    let n: Vec<f64> = v.get(..9)?.iter().map(|x| x.parse().ok()).collect::<Option<_>>()?;
+                    Some(([[n[0], n[1], n[2]], [n[3], n[4], n[5]], [n[6], n[7], n[8]]], Part::from_code(v.get(9)?)?))
+                })
+                .collect();
+            Some((name, tris?))
+        })
+        .collect()
+}
+
+fn keep_own_triangles(own: &HashMap<String, Vec<Tri>>) -> Result<(), String> {
+    let mut all: Vec<(&String, String)> = own
+        .iter()
+        .map(|(name, tris)| {
+            let text = tris
+                .iter()
+                .map(|(t, p)| format!("{},{}", t.iter().flat_map(|q| q.iter()).map(|x| format!("{x:.6}")).collect::<Vec<_>>().join(","), p.code()))
+                .collect::<Vec<_>>()
+                .join(";");
+            (name, text)
+        })
+        .collect();
+    all.sort();
+    bridge::json_record_write(GRADINGS, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
 }
 
 fn daylight_runs(rays: &[Ray], closed: bool) -> Vec<(Vec<P3>, Part)> {
@@ -1512,9 +1616,11 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
     }
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let handles = out.write_handles(&name)?;
-    bridge::index_add("grading", &name, &handles, true);
-    let (tris, gradings) = add_to_design(&ctx, &name, &g.tris, req.join, progress)?;
+    let ((handles, (tris, gradings, unknown)), _, _) = drawn_again(&name, ctx.opt.nlcs.status, || {
+        let handles = out.write_handles(&name)?;
+        bridge::index_add("grading", &name, &handles, true);
+        Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))
+    })?;
     let core_area: f64 = g.tris.iter().filter(|t| t.1 == Part::Core).map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     let slope_area: f64 = g.tris.iter().filter(|t| t.1 != Part::Core).map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     api::note("plateau", name.clone());
@@ -1534,8 +1640,8 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         api::note("volume_exact", exact);
     }
     Ok(tf!(
-        "{name}: {how}; plateau {} m², taluds {} m² (1:{} af, 1:{} op), aansluiting {} m{}{} — ontwerpoppervlak {} driehoeken ({} grading(s)).",
-        "{name}: {how}; plateau {} m², slopes {} m² (cut 1:{}, fill 1:{}), daylight {} m{}{} — design surface {} triangles ({} grading(s)).",
+        "{name}: {how}; plateau {} m², taluds {} m² (1:{} af, 1:{} op), aansluiting {} m{}{} — ontwerpoppervlak {} driehoeken ({} grading(s)).{}",
+        "{name}: {how}; plateau {} m², slopes {} m² (cut 1:{}, fill 1:{}), daylight {} m{}{} — design surface {} triangles ({} grading(s)).{}",
         m3(core_area),
         m3(slope_area),
         fmt_n(req.cut),
@@ -1544,12 +1650,43 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         vol.map(|(c, fl, _)| tf!("; afgraven {} m³, ophogen {} m³", "; cut {} m³, fill {} m³", m3(c), m3(fl))).unwrap_or_default(),
         if missing > 0 { tf!(" ({missing} taludlijnen zonder aansluiting op het maaiveld)", " ({missing} slope lines do not reach the ground)") } else { String::new() },
         tris,
-        gradings
+        gradings,
+        unknown.unwrap_or_default()
     ))
 }
 
 fn m3(v: f64) -> String {
     whole(v)
+}
+
+fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
+    let run = super::rerun::key("grading", &format!("{}:{name}", status.code()));
+    let earlier = |mut earlier: Vec<Handle>| {
+        if earlier.is_empty() {
+            let mut legacy: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, n, _)| k == "grading" && n == name).flat_map(|(_, _, h)| h).collect();
+            let tins: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, n, _)| k == "tin" && n == "N").flat_map(|(_, _, h)| h).collect();
+            for chunk in tins.chunks(4) {
+                legacy.extend(bridge::entities(chunk)?.into_iter().flatten().filter(|e| super::data_value(e, "grading").as_deref() == Some(name) && super::data_value(e, "terrein").as_deref() == Some(name)).map(|e| e.common().handle));
+            }
+            let others: std::collections::HashSet<Handle> = super::rerun::runs("grading").into_iter().filter(|(k, _)| *k != run).flat_map(|(_, hs)| hs).collect();
+            legacy.retain(|h| !others.contains(h));
+            for chunk in legacy.chunks(500) {
+                earlier.extend(bridge::entities(chunk)?.into_iter().flatten().filter(|e| on_status(&e.common().layer, status)).map(|e| e.common().handle));
+            }
+        }
+        let shared: std::collections::HashSet<Handle> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "bouwrijp").flat_map(|(_, _, h)| h).collect();
+        earlier.retain(|h| !shared.contains(h));
+        Ok(earlier)
+    };
+    super::rerun::replace(name, Some(&run), earlier, draw)
+}
+
+fn on_status(layer: &str, status: Status) -> bool {
+    match layer.split_once('-').map(|(p, _)| p) {
+        Some("V") => matches!(status, Status::B | Status::V),
+        Some(p) => p == status.code(),
+        None => false,
+    }
 }
 
 pub fn fmt_n(v: f64) -> String {
@@ -1618,9 +1755,11 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
     let length = draw_grading(&ctx, &g, from_feature.is_none().then_some((&edge[..], line.closed)), &data, &mut out)?;
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let handles = out.write_handles(&name)?;
-    bridge::index_add("grading", &name, &handles, true);
-    let (tris, gradings) = add_to_design(&ctx, &name, &g.tris, req.join, progress)?;
+    let ((handles, (tris, gradings, unknown)), _, _) = drawn_again(&name, ctx.opt.nlcs.status, || {
+        let handles = out.write_handles(&name)?;
+        bridge::index_add("grading", &name, &handles, true);
+        Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))
+    })?;
     let slope_area: f64 = g.tris.iter().map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     let missing = g.rays.iter().filter(|r| matches!(r.end, End::Reach | End::NoGround)).count();
     api::note("talud", name.clone());
@@ -1636,13 +1775,14 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
         api::note("volume_exact", exact);
     }
     Ok(tf!(
-        "{name}: {how}, {what}, {}; {} m², teen/kruin {} m{}{} — ontwerpoppervlak {tris} driehoeken ({gradings} grading(s)).",
-        "{name}: {how}, {what}, {}; {} m², toe/crest {} m{}{} — design surface {tris} triangles ({gradings} grading(s)).",
+        "{name}: {how}, {what}, {}; {} m², teen/kruin {} m{}{} — ontwerpoppervlak {tris} driehoeken ({gradings} grading(s)).{}",
+        "{name}: {how}, {what}, {}; {} m², toe/crest {} m{}{} — design surface {tris} triangles ({gradings} grading(s)).{}",
         if req.side > 0.0 { tr("rechts", "right") } else { tr("links", "left") },
         m3(slope_area),
         dec(length / f, 1),
         vol.map(|(c, fl, _)| tf!("; afgraven {} m³, ophogen {} m³", "; cut {} m³, fill {} m³", m3(c), m3(fl))).unwrap_or_default(),
         if missing > 0 { tf!(" ({missing} taludlijnen zonder aansluiting)", " ({missing} slope lines without daylight)") } else { String::new() },
+        unknown.unwrap_or_default(),
     ))
 }
 
@@ -1682,7 +1822,28 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
             (terrein::Against::Surface(design), Some(tf!("bouwrijp ontwerp ({})", "site grading design ({})", names.join(", "))))
         }
     };
-    let terrein::Comparison { ground, design, selected, order, said } = terrein::volume_surfaces(&doc, against, req.ground)?;
+    let terrein::Comparison { ground, design, selected, order, said, ground_faces, design_faces, .. } = terrein::volume_surfaces(&doc, against, req.ground)?;
+    let side = if order.is_some() { 'B' } else { 'N' };
+    let (design_key, mut tag) = match (&design, req.design, &design_faces) {
+        (_, DesignPick::Bouwrijp, _) => ("BOUWRIJP".to_string(), "BOUWRIJP".to_string()),
+        (None, _, _) => ("PEIL".to_string(), "PEIL".to_string()),
+        (Some(_), _, Some(faces)) => (terrein::Subject::of(side, faces.iter().copied()).key(), terrein::Subject::of(side, faces.iter().copied()).tag()),
+        (Some(_), _, None) => ("N".to_string(), "N".to_string()),
+    };
+    let ground_key = match &ground_faces {
+        Some(faces) => {
+            match req.ground {
+                Some(h) => tag.push_str(&format!("-G{}", api::handle_text(h))),
+                None => tag.push_str(&format!("-G{}", &terrein::Subject::of('B', faces.iter().copied()).tag()[2..])),
+            }
+            terrein::Subject::of('G', faces.iter().copied()).key()
+        }
+        None => "B".to_string(),
+    };
+    let whole = design_key == "N" && ground_key == "B";
+    let label = tr("Grondverzet TIN-TIN", "Earthwork TIN to TIN");
+    let run = super::rerun::key(VOLUME_TOOL, &format!("{design_key} {ground_key}"));
+    let own = super::rerun::drawn(&run);
     let (design, what) = match (design, bouwrijp) {
         (Some(t), Some(what)) => (t, what),
         (Some(t), None) => (t, match &order {
@@ -1707,68 +1868,107 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     let text_l = ctx.layer("GW", "ONTGRAVINGSVAK-WERK", Element::T)?;
     let ext = design.extent();
     let mut band_rows = Vec::new();
+    let mut open = 0;
     if req.bands >= 2 {
         progress(tr("Kaart in kleurbanden…", "Map in colour bands…").into());
+        let mut faces: Vec<[P3; 3]> = Vec::new();
         let mut biggest = 0.0f64;
         terrein::overlay_difference(&ground, &design, |poly, d| {
-            for p in poly {
-                biggest = biggest.max(d(*p).abs());
+            let z: Vec<f64> = poly.iter().map(|p| d(*p)).collect();
+            biggest = z.iter().fold(biggest, |b, v| b.max(v.abs()));
+            for j in 1..poly.len() - 1 {
+                faces.push([0, j, j + 1].map(|i| [poly[i][0], poly[i][1], z[i]]));
             }
         });
         let half = (req.bands / 2).clamp(1, 5);
         let step = super::nice_step((biggest / f / half as f64).max(0.01));
         let flat = 0.001 * f;
-        let mut bands: Vec<(f64, f64, LayerSpec, f64, f64, super::model3d::MeshBuilder)> = Vec::new();
-        for i in 0..half {
-            let (a, b) = (i as f64 * step * f, (i + 1) as f64 * step * f);
-            let last = i + 1 == half;
-            bands.push((-b - if last { 1e30 } else { 0.0 }, -a.max(flat), tool_layer(&format!("OI-GRONDVERZET-AF-{:02}", i + 1), band_colour(&CUT_ACI, i, half)), 0.0, 0.0, Default::default()));
-            bands.push((a.max(flat), b + if last { 1e30 } else { 0.0 }, tool_layer(&format!("OI-GRONDVERZET-OP-{:02}", i + 1), band_colour(&FILL_ACI, i, half)), 0.0, 0.0, Default::default()));
+        let mut levels: Vec<f64> = (1..half).rev().map(|i| -(i as f64) * step * f).collect();
+        levels.extend([-flat, flat]);
+        levels.extend((1..half).map(|i| i as f64 * step * f));
+        let mut bands: Vec<(LayerSpec, bool, usize)> = Vec::with_capacity(2 * half + 1);
+        for j in 0..2 * half + 1 {
+            let (cut, i) = if j < half { (true, half - 1 - j) } else { (false, j.saturating_sub(half + 1)) };
+            let spec = if j == half {
+                tool_layer(&format!("OI-GRONDVERZET-{tag}-LEGENDA"), 7)
+            } else if cut {
+                tool_layer(&format!("OI-GRONDVERZET-{tag}-AF-{:02}", i + 1), band_colour(&CUT_ACI, i, half))
+            } else {
+                tool_layer(&format!("OI-GRONDVERZET-{tag}-OP-{:02}", i + 1), band_colour(&FILL_ACI, i, half))
+            };
+            bands.push((spec, cut, i));
         }
+        let band_of = |z: f64| levels.partition_point(|l| *l <= z);
         let eps = 1e-9 * f;
-        terrein::overlay_difference(&ground, &design, |poly, d| {
-            for (lo, hi, _, area, vol, mesh) in bands.iter_mut() {
-                let part = clip_half(&clip_half(poly, eps, |p| d(p) - *lo), eps, |p| *hi - d(p));
+        let mut sums = vec![(0.0f64, 0.0f64); bands.len()];
+        for face in &faces {
+            let poly: Vec<XY> = face.iter().map(|p| [p[0], p[1]]).collect();
+            let plane = Plane::of(*face);
+            let (lo, hi) = (face.iter().map(|p| p[2]).fold(f64::MAX, f64::min), face.iter().map(|p| p[2]).fold(f64::MIN, f64::max));
+            for j in band_of(lo)..=band_of(hi) {
+                let mut part = poly.clone();
+                if j > 0 {
+                    part = clip_half(&part, eps, |p| plane.z(p) - levels[j - 1]);
+                }
+                if j < levels.len() {
+                    part = clip_half(&part, eps, |p| levels[j] - plane.z(p));
+                }
                 let (a, c) = area_centroid(&part);
-                if a <= 0.0 {
-                    continue;
-                }
-                *area += a;
-                *vol += a * d(c).abs();
-                for j in 1..part.len() - 1 {
-                    mesh.tri([part[0][0], part[0][1], 0.0], [part[j][0], part[j][1], 0.0], [part[j + 1][0], part[j + 1][1], 0.0]);
+                if a > 0.0 {
+                    sums[j].0 += a;
+                    sums[j].1 += a * plane.z(c).abs();
                 }
             }
-        });
-        let (lx, top) = (ext[2] + 10.0 * k, ext[3]);
+        }
+        let diff = Tin::from_faces(&faces).ok_or(tr("het ontwerp ligt nergens boven het bestaande terrein", "the design lies nowhere over the existing ground"))?;
+        let found = super::hoogteanalyse::regions(&diff, &levels, super::hoogteanalyse::WELD_M * f);
+        open = found.open;
+        let mut count = vec![0usize; bands.len()];
+        for (j, rings) in &found.regions {
+            if *j == half {
+                continue;
+            }
+            let spec = &bands[*j].0;
+            let mut h = EntityType::Hatch(Box::new(crate::plannen::hatch(rings, false, 1.0)));
+            let c = h.common_mut();
+            c.layer = spec.name.clone();
+            c.color = ocs_plugin_api::host::codec::Color::ByLayer;
+            out.put(spec, [h]);
+            count[*j] += 1;
+        }
+        let legend_l = &bands[half].0;
+        let top = ext[3];
         let box_h = 5.0 * k;
-        let mut order: Vec<usize> = (0..bands.len()).filter(|i| i % 2 == 1).rev().collect();
-        order.extend((0..bands.len()).filter(|i| i % 2 == 0));
-        for (row, &i) in order.iter().enumerate() {
-            let (lo, hi, spec, area, vol, _) = &bands[i];
+        let rows: Vec<(usize, String)> = (0..bands.len())
+            .rev()
+            .filter(|j| *j != half)
+            .map(|j| {
+                let (_, cut, i) = &bands[j];
+                let (area, vol) = sums[j];
+                let (from, to) = (*i as f64 * step, (*i as f64 + 1.0) * step);
+                let kind = if *cut { tr("afgraven", "cut") } else { tr("ophogen", "fill") };
+                let range = if i + 1 == half { format!("> {}", pct(from)) } else { tf!("{} tot {}", "{} to {}", pct(from), pct(to)) };
+                (j, format!("{kind} {range} m · {} m² · {} m³", m3(area / (f * f)), m3(vol / (f * f * f))))
+            })
+            .collect();
+        let wide = rows.iter().map(|(_, l)| l.chars().count() as f64 * 1.8 * 0.8 + 10.0).fold(0.0, f64::max) * k;
+        let want = [ext[2] + 10.0 * k, top - rows.len() as f64 * (box_h + 1.5 * k), ext[2] + 10.0 * k + wide, top + 3.0 * k + 2.5 * k];
+        let [dx, _] = super::clear_of(&["OI-GRONDVERZET-*-LEGENDA", &text_l.name], &own, want, false, 5.0 * k);
+        let lx = want[0] + dx;
+        for (row, (j, label)) in rows.iter().enumerate() {
+            let (spec, cut, i) = &bands[*j];
+            let (area, vol) = sums[*j];
             let y = top - (row + 1) as f64 * (box_h + 1.5 * k);
-            let pts = [[lx, y], [lx + 8.0 * k, y], [lx + 8.0 * k, y + box_h], [lx, y + box_h]];
-            let mut sq = super::model3d::MeshBuilder::default();
-            sq.quad([pts[0][0], pts[0][1], 0.0], [pts[1][0], pts[1][1], 0.0], [pts[2][0], pts[2][1], 0.0], [pts[3][0], pts[3][1], 0.0]);
-            out.put(spec, sq.finish(&spec.name, None, None));
-            let open = (hi / f).abs() > 1e20 || (lo / f).abs() > 1e20;
-            let lim = half as f64 * step;
-            let (a, b) = ((lo / f).clamp(-lim, lim), (hi / f).clamp(-lim, lim));
-            let (from, to) = (a.abs().min(b.abs()), a.abs().max(b.abs()));
-            let kind = if i % 2 == 0 { tr("afgraven", "cut") } else { tr("ophogen", "fill") };
-            let range = if open { format!("> {}", pct(from)) } else { tf!("{} tot {}", "{} to {}", pct(from), pct(to)) };
-            let label = format!("{kind} {range} m · {} m² · {} m³", m3(area / (f * f)), m3(vol / (f * f * f)));
-            let t = ctx.text([lx + 10.0 * k, y + box_h / 2.0], &label, 1.8, 0.0, spec, None);
-            out.put(spec, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-            band_rows.push(serde_json::json!({"soort": if i % 2 == 0 { "afgraven" } else { "ophogen" }, "van_m": from, "tot_m": if open { serde_json::Value::Null } else { to.into() }, "oppervlak_m2": area / (f * f), "volume_m3": vol / (f * f * f), "laag": spec.name}));
+            let mut swatch = terrein::solid([[lx, y], [lx + 8.0 * k, y], [lx + 8.0 * k, y + box_h], [lx, y + box_h]], &legend_l.name);
+            swatch.common_mut().color = ocs_plugin_api::host::codec::Color::Index(spec.color);
+            let (from, to) = (*i as f64 * step, (*i as f64 + 1.0) * step);
+            let open_end = i + 1 == half;
+            let t = ctx.text([lx + 10.0 * k, y + box_h / 2.0], label, 1.8, 0.0, legend_l, None);
+            out.put(legend_l, [swatch, aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
+            band_rows.push(serde_json::json!({"soort": if *cut { "afgraven" } else { "ophogen" }, "van_m": from, "tot_m": if open_end { serde_json::Value::Null } else { to.into() }, "oppervlak_m2": area / (f * f), "volume_m3": vol / (f * f * f), "laag": spec.name, "gebieden": count[*j]}));
         }
-        let t = ctx.text([lx, top + 3.0 * k], tr("Ontgraven en ophogen (ontwerp t.o.v. bestaand)", "Cut and fill (design against existing)"), 2.5, 0.0, &text_l, None);
-        out.put(&text_l, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-        for (_, _, spec, _, _, mesh) in bands {
-            if !mesh.is_empty() {
-                out.put(&spec, mesh.finish(&spec.name, None, None));
-            }
-        }
+        let t = ctx.text([lx, top + 3.0 * k], tr("Ontgraven en ophogen (ontwerp t.o.v. bestaand)", "Cut and fill (design against existing)"), 2.5, 0.0, legend_l, None);
+        out.put(legend_l, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
     let grid = req.compare.then(|| {
         let cell = opt.volume_cell.max(0.1) * f;
@@ -1783,11 +1983,31 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     if let Some(w) = grid {
         lines.push(tf!("Ter vergelijking raster {} m: afgraven {} m³, ophogen {} m³", "For comparison, grid of {} m: cut {} m³, fill {} m³", fmt_n(opt.volume_cell), m3(w.cut), m3(w.fill)));
     }
+    let wide = lines.iter().map(|l| l.chars().count() as f64 * 2.5 * 0.8).fold(0.0, f64::max) * k;
+    let want = [ext[0], ext[3] + 4.0 * k, ext[0] + wide, ext[3] + (6.0 + lines.len() as f64 * 4.0) * k];
+    let [_, dy] = super::clear_of(&[&text_l.name, "OI-GRONDVERZET-*-LEGENDA"], &own, want, true, 4.0 * k);
     for (i, l) in lines.iter().enumerate() {
-        let t = ctx.text([ext[0], ext[3] + (6.0 + (lines.len() - 1 - i) as f64 * 4.0) * k], l, if i == 0 { 2.5 } else { 1.8 }, 0.0, &text_l, None);
+        let t = ctx.text([ext[0], ext[3] + dy + (6.0 + (lines.len() - 1 - i) as f64 * 4.0) * k], l, if i == 0 { 2.5 } else { 1.8 }, 0.0, &text_l, None);
         out.put(&text_l, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
-    let n = out.write(tr("Grondverzet TIN-TIN", "Earthwork TIN to TIN"))?;
+    api::note("onderwerp", tag.clone());
+    let left_before = std::cell::Cell::new(0);
+    let earlier = |earlier: Vec<Handle>| {
+        if !earlier.is_empty() {
+            return Ok(earlier);
+        }
+        let before = volume_drawn_before(&text_l.name, k)?;
+        if whole {
+            return Ok(before);
+        }
+        left_before.set(before.len());
+        Ok(Vec::new())
+    };
+    let n = super::rerun::replace(label, Some(&run), earlier, || out.write_handles(label))?.1.len();
+    let left_before = left_before.get();
+    if left_before > 0 {
+        api::note("eerdere_niet_herkend", left_before);
+    }
     api::note("methode", "TIN-TIN (overlay, prismoïde)");
     api::note("vergelijking", what.clone());
     api::note("afgraven_m3", v.cut);
@@ -1802,6 +2022,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     api::note("ophogen_nodig_m3", fill_need);
     api::note("balans_m3", balance);
     api::note("banden", band_rows);
+    api::note("open_randen", open);
     if let Some(w) = grid {
         api::note("raster_cel_m", opt.volume_cell);
         api::note("raster_afgraven_m3", w.cut);
@@ -1815,7 +2036,58 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         m3(v.fill),
         if balance >= 0.0 { tr("overschot", "surplus") } else { tr("tekort", "shortage") },
         m3(balance.abs())
-    ))
+    ) + &if open > 0 {
+        tf!(
+            " Let op: {open} rand(en) van de kaart sloten niet; controleer de vlakken met de hoogtelijnen.",
+            " Note: {open} outline(s) of the map did not close; check the areas against the contours.",
+        )
+    } else {
+        String::new()
+    } + &if left_before > 0 {
+        tf!(
+            " Een kaart van een eerdere versie ({left_before} elementen) is niet van dit onderwerp te herkennen en blijft staan; die van het ontwerp tegen het hele bestaande terrein vervangt hem, of wis hem met de hand.",
+            " A map of an earlier version ({left_before} entities) cannot be known to be of this subject and stays; the one of the design against the whole existing ground replaces it, or erase it by hand.",
+        )
+    } else {
+        String::new()
+    })
+}
+
+const VOLUME_TOOL: &str = "grondverzet-tin";
+
+fn volume_drawn_before(text_layer: &str, k: f64) -> Result<Vec<Handle>, String> {
+    let mut found = super::rerun::drawn(&super::rerun::key(VOLUME_TOOL, ""));
+    bridge::visit_query_pages(serde_json::json!({"layer": "OI-GRONDVERZET-*"}), 5000, |e| {
+        let rest = e.common().layer.trim_start_matches("OI-GRONDVERZET-").to_owned();
+        let band = |p: &str| rest.strip_prefix(p).is_some_and(|n| n.len() == 2 && n.chars().all(|c| c.is_ascii_digit()));
+        if rest == "LEGENDA" || band("AF-") || band("OP-") {
+            found.push(e.common().handle);
+        }
+        Ok(())
+    })?;
+    let mut texts = Vec::new();
+    bridge::visit_query_pages(serde_json::json!({"layer": text_layer}), 5000, |e| {
+        if let EntityType::Text(t) = &e {
+            let at = t.alignment_point.unwrap_or(t.insertion_point);
+            texts.push((e.common().handle, [at.x, at.y], t.value.clone()));
+        }
+        Ok(())
+    })?;
+    let first = |v: &str| v.starts_with("Grondverzet TIN-TIN — ") || v.starts_with("Earthwork TIN to TIN — ");
+    let next = ["Afgraven ", "Cut ", "Losfactor ", "Bulking factor ", "Balans ", "Balance: ", "Ter vergelijking raster ", "For comparison, grid "];
+    let title = |v: &str| v == "Ontgraven en ophogen (ontwerp t.o.v. bestaand)" || v == "Cut and fill (design against existing)";
+    found.extend(texts.iter().filter(|(_, _, v)| title(v)).map(|(h, _, _)| *h));
+    for (_, top, _) in texts.iter().filter(|(_, _, v)| first(v)) {
+        for (h, at, v) in &texts {
+            let under = (at[0] - top[0]).abs() < 1e-6 * k.max(1.0) && at[1] <= top[1] && at[1] > top[1] - 17.0 * k;
+            if under && (first(v) || next.iter().any(|n| v.starts_with(n))) {
+                found.push(*h);
+            }
+        }
+    }
+    let kept: std::collections::HashSet<Handle> = super::rerun::runs(VOLUME_TOOL).into_iter().filter(|(key, _)| *key != super::rerun::key(VOLUME_TOOL, "")).flat_map(|(_, hs)| hs).collect();
+    found.retain(|h| !kept.contains(h));
+    Ok(found)
 }
 
 #[cfg(test)]

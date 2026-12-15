@@ -66,6 +66,9 @@ def drawing(root, path=None, offline=False, disk=None):
             process.wait(timeout=10)
 
 
+FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "dwg"
+
+
 def fields(send, handle, app):
     record = send("xdata_get", protocol=1, handles=[handle], app=app)["items"][0]
     return record["xdata"].get(app, [])
@@ -492,7 +495,6 @@ def failed_export_changes_nothing(root):
         with drawing(root, old, disk=disk) as (send, command):
             if disk:
                 command.inside(out).write_text(existing, encoding="utf-8")
-            command("GIS_INFRA_CATALOG QUERY=persleiding", "first_" + name, part=None)
             before = sorted(e["handle"] for e in send("query")["entities"])
             send("run", cmd="LINE 200,200 210,220 ")
             line, = new_handles(send, before)
@@ -612,6 +614,17 @@ def local_ground(root):
     return path
 
 
+def flat_survey(root, name, x0, y0, x1, y1, z):
+    path = root / f"{name}.xml"
+    points = "".join(f'<P id="{i}">{y} {x} {z}</P>' for i, (x, y) in enumerate(((x0, y0), (x1, y0), (x1, y1), (x0, y1)), 1))
+    path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+      <Units><Metric linearUnit="meter"/></Units><CoordinateSystem verticalDatum="Pier"/>
+      <Surfaces><Surface name="{name}" state="existing"><Definition surfType="TIN">
+      <Pnts>{points}</Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces></LandXML>""",
+                    encoding="utf-8")
+    return path
+
+
 def on_local_ground(root, command):
     command("GIS_SITE RD 155000 463000 100 100 Pier", "site", part=None)
     command(f"CIV_LANDXML {local_ground(root)}", "ground", part=None)
@@ -672,21 +685,14 @@ def updated_sewer_keeps_its_ids(root):
         third = export_ifc(command, root / "third.ifc", "third")[0]
         assert sewer_ids(third) == issued, ("enlarged", issued, sewer_ids(third))
         after_enlarge = sewer_objects(send)
-        undone = step(send, "U", after_enlarge)
+        assert send("run", cmd="U")["status"] == "completed"
+        undone = sewer_objects(send)
         assert undone == after_move, ("undo", after_move, undone)
         assert sewer_ids(export_ifc(command, root / "undone.ifc", "undone")[0]) == issued
-        redone = step(send, "REDO", undone)
+        assert send("run", cmd="REDO")["status"] == "completed"
+        redone = sewer_objects(send)
         assert redone == after_enlarge, ("redo", after_enlarge, redone)
         assert sewer_ids(export_ifc(command, root / "redone.ifc", "redone")[0]) == issued
-
-
-def step(send, cmd, current):
-    for _ in range(3):
-        assert send("run", cmd=cmd)["status"] == "completed"
-        now = sewer_objects(send)
-        if now != current:
-            return now
-    return now
 
 
 def inserted_manhole(root):
@@ -769,9 +775,373 @@ def design_surface_keeps_its_ids(root):
     assert {ifc_guid(v[0]) for v in first.values()} <= issued <= again, (first, issued, again)
 
 
+def oi_ids(send, handles):
+    out = {}
+    for h in handles:
+        oid = next((v[6:] for v in fields(send, h, "OPENINFRA_ID") if v.startswith("oi.id=")), None)
+        if oid:
+            out[h] = oid
+    return out
+
+
+def tagged(send, value):
+    return {e["handle"] for e in send("query")["entities"] if value in fields(send, e["handle"], "OPENINFRA")}
+
+
+def corridor_of(send, axis):
+    return {e["handle"] for e in send("query")["entities"] if {"corridor=Corridor Weg", f"as_handle={axis}"} <= set(fields(send, e["handle"], "OPENINFRA"))}
+
+
+def corridor_drawn_again(root):
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        axis = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "axis", part=None)["as"]
+        layer = next(e["layer"] for e in send("query")["entities"] if e["handle"] == axis)
+        other = command("CIV_ALIGNMENT PI=5,25;55,25 NAAM=Pad", "other", part=None)["as"]
+        existing = command("CIV_ALIGNMENT PI=5,5;55,5 NAAM=Weg STATUS=B", "existing", part=None)["as"]
+        for a, n, z in ((axis, "weg", 10.5), (other, "pad", 10.5), (existing, "bestaand", 10.2)):
+            command(f"CIV_LONG_PROFILE AS={a}", "length_" + n, part=None)
+            command(f"CIV_DESIGN_PROFILE AS={a} PVI=0:{z};50:{z}", "design_" + n, part=None)
+        command(f"CIV_CORRIDOR AS={other} SJABLOON=weg FREQUENTIE=10", "pad", part=None)
+        pad = tagged(send, "corridor=Corridor Pad")
+        existing_run = command(f"CIV_CORRIDOR AS={existing} SJABLOON=weg FREQUENTIE=10", "existing_corridor", part=None)
+        existing_corridor = corridor_of(send, existing)
+        start = {e["handle"] for e in send("query")["entities"]}
+        first_run = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "first", part=None)
+        drawn = {e["handle"] for e in send("query")["entities"]} - start
+        first = corridor_of(send, axis)
+        first_ids = sorted(oi_ids(send, first).values())
+        first_ifc = export_ifc(command, root / "first.ifc", "first_ifc")[0]
+        command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.8;50:10.8", "design_again", part=None)
+        before = {e["handle"] for e in send("query")["entities"]}
+        again = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "again", part=None)
+        now = {e["handle"] for e in send("query")["entities"]}
+        second = corridor_of(send, axis)
+        second_ids = sorted(oi_ids(send, second).values())
+        second_ifc = export_ifc(command, root / "second.ifc", "second_ifc")[0]
+        pad_after = tagged(send, "corridor=Corridor Pad")
+        existing_after = corridor_of(send, existing)
+        assert send("run", cmd="U")["status"] == "completed"
+        undone = {e["handle"] for e in send("query")["entities"]}
+        send("save", path=str(root / "weg.dwg"))
+    with drawing(root, root / "weg.dwg") as (send, command):
+        unhauled = {e["handle"] for e in send("query")["entities"]}
+        haul_undone = command(f"CIV_MASS_HAUL AS={axis}", "haul_undone", part=None)
+        hauled = {e["handle"] for e in send("query")["entities"]} - unhauled
+        reopened_run = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "reopened", part=None)
+        reopened = corridor_of(send, axis)
+        reopened_ids = sorted(oi_ids(send, reopened).values())
+        total = len(send("query")["entities"]) - len(hauled)
+        haul_reopened = command(f"CIV_MASS_HAUL AS={axis}", "haul_reopened", part=None)
+        haul_existing = command(f"CIV_MASS_HAUL AS={existing}", "haul_existing", part=None)
+        strip = command("CIV_ALIGNMENT PI=5,20;55,20 NAAM=Strook", "strip", part=None)["as"]
+        command(f"CIV_LONG_PROFILE AS={strip}", "strip_length", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={strip} PVI=0:10.5;50:10.5", "strip_design", part=None)
+        for n, (a, b) in enumerate(((0, 23), (17, 40))):
+            command(f"CIV_CORRIDOR AS={strip} SJABLOON=weg FREQUENTIE=10 VAN={a} TOT={b}", f"strip{n}", part=None)
+        command(f"CIV_MASS_HAUL AS={strip} BRON=CORRIDOR", "strip_haul", success=False, part=None)
+        overlap = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / "strip_haul.json").read_text(encoding="utf-8"))["message"]
+    old = root / "before-runs.dwg"
+    shutil.copy(FIXTURES / "redraw-before-runs-7e3d794.dwg", old)
+    with drawing(root, old) as (send, command):
+        (old_axis,) = axes_named(send)[("Weg", "B")]
+        old_corridor = tagged(send, "corridor=Corridor Weg")
+        old_all = {e["handle"] for e in send("query")["entities"]}
+        no_sections = []
+        for n, source in enumerate(("", " BRON=CORRIDOR")):
+            command(f"CIV_MASS_HAUL AS={old_axis}{source}", f"old_haul{n}", success=False, part=None)
+            no_sections.append(json.loads((root / "OpenCADStudio" / "open-infra" / "api" / f"old_haul{n}.json").read_text(encoding="utf-8"))["message"])
+        old_axis_again = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "old_axis", part=None)
+        old_corridor_again = command(f"CIV_CORRIDOR AS={old_axis} SJABLOON=weg FREQUENTIE=10", "old_corridor", part=None)
+        old_now = {e["handle"] for e in send("query")["entities"]}
+        old_axes = axes_named(send)
+        new_corridor = tagged(send, "corridor=Corridor Weg")
+        old_design = tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg")
+        old_design_again = command(f"CIV_DESIGN_PROFILE AS={old_axis} PVI=0:10.6;50:10.6", "old_design", part=None)
+        new_design = tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg")
+        old_haul = command(f"CIV_MASS_HAUL AS={old_axis}", "old_haul", part=None)
+    assert all(n in overlap for n in ("17", "23")), ("overlapping corridors would count 17 to 23 m twice", overlap)
+    print("corridor_drawn_again (before runs):", {"axis": old_axis_again, "corridor": {k: v for k, v in old_corridor_again.items() if k in ("vervangen", "niet_vervangen", "dwarsprofielen_niet_herkend")}})
+    assert len(old_design) == 1 and len(new_design) == 1 and old_design != new_design and old_design_again.get("vervangen"), (old_design, new_design, old_design_again)
+    assert all("CIV_CORRIDOR AS=" + old_axis in m and "BRON=TIN" in m for m in no_sections), no_sections
+    assert round(old_haul["ophogen_m3"], 1) == round(old_corridor_again["ophogen_m3"], 1), ("drawn again, the corridor gives the mass haul", old_haul.get("bron"))
+    assert old_axes == {("Weg", "B"): [old_axis]} and old_axis_again.get("herzien") == old_axis and "niet_gevonden" not in old_axis_again, old_axis_again
+    assert old_axis_again["verouderd"] == [], ("the same axis drawn again leaves nothing out of date", old_axis_again)
+    assert old_corridor and not old_corridor & old_now and len(new_corridor) == len(old_corridor), (len(old_corridor), len(new_corridor))
+    assert len(old_now) == len(old_all) and old_corridor_again.get("dwarsprofielen_niet_herkend"), ("drawn again from before runs adds or leaves entities", len(old_all), len(old_now))
+    assert layer.startswith("N-"), ("a new axis is new work", layer)
+    assert again.get("vervangen") == len(drawn) and not drawn & now, (again, len(drawn), drawn & now)
+    assert before - drawn <= now, ("drawn again removed more", (before - drawn) - now)
+    assert len(second) == len(first) and second_ids == first_ids, (len(first), len(second))
+    assert road_ids(second_ifc) == road_ids(first_ifc) and road_ids(first_ifc), (road_ids(first_ifc), road_ids(second_ifc))
+    roads = [sorted(re.findall(r"IFCROAD\('([0-9A-Za-z_$]{22})',\$,'Corridor Weg'", ifc)) for ifc in (first_ifc, second_ifc)]
+    assert len(roads[0]) == 2 and roads[1] == roads[0], ("each axis named Weg is its own road", roads)
+    fill = lambda d: round(d["ophogen_m3"], 1)
+    print("corridor_drawn_again (mass haul):", {"first": fill(first_run), "again": fill(again), "undone": fill(haul_undone), "reopened": (fill(reopened_run), fill(haul_reopened)), "existing": (fill(existing_run), fill(haul_existing))})
+    assert fill(first_run) != fill(again) and fill(haul_undone) == fill(first_run), ("the mass haul reads the corridor in the drawing", haul_undone.get("bron"))
+    assert fill(haul_reopened) == fill(reopened_run) and fill(haul_existing) == fill(existing_run) != fill(reopened_run), (haul_reopened.get("bron"), haul_existing.get("bron"))
+    assert haul_reopened["csv"] != haul_existing["csv"], ("each axis named Weg its own list", haul_reopened["csv"])
+    assert generated_courses(second_ifc, "Corridor Weg") == generated_courses(first_ifc, "Corridor Weg"), "the courses changed GlobalId"
+    assert pad_after == pad and pad, ("the other corridor changed", pad, pad_after)
+    assert existing_after == existing_corridor and existing_corridor and not existing_corridor & first, ("the corridor of the existing road changed", existing_corridor, existing_after)
+    assert undone == before, ("one undo brings back the earlier corridor", len(before), len(undone))
+    assert len(reopened) == len(first) and reopened_ids == first_ids and total == len(now), (len(reopened), total, len(now))
+
+
+def grading_drawn_again(root):
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command("CIV_PLATEAU PUNTEN=10,8;20,8;20,18;10,18 PEIL=11 TALUD=1:2 NAAM=A", "a", part=None)
+        a = tagged(send, "grading=A")
+        a_ids = sorted(oi_ids(send, a).values())
+        command("CIV_PLATEAU PUNTEN=24,8;34,8;34,18;24,18 PEIL=11 TALUD=1:2 NAAM=B", "b", part=None)
+        b = tagged(send, "grading=B")
+        k_line = command("CIV_FEATURE_LINE PUNTEN=40,5;50,5;50,25 HOOGTE=MAAIVELD NAAM=K", "k", part=None)["kantlijn"]
+        command(f"CIV_FEATURE_LINE_RAISE KANTLIJN={k_line} DZ=1", "k_raise", part=None)
+        k = tagged(send, "kantlijn=K")
+        command("CIV_SLOPE PUNTEN=5,26;30,26 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "s", part=None)
+        slope = tagged(send, "grading=S")
+        command("CIV_PLATEAU PUNTEN=40,22;50,22;50,28;40,28 PEIL=11 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "c", part=None)
+        c = tagged(send, "grading=C")
+        before = {e["handle"] for e in send("query")["entities"]}
+        again = command("CIV_PLATEAU PUNTEN=12,8;23,8;23,18;12,18 PEIL=11.5 TALUD=1:2 NAAM=A", "a_again", part=None)
+        k_again = command("CIV_FEATURE_LINE PUNTEN=40,6;50,6;50,26 HOOGTE=MAAIVELD NAAM=K", "k_again", part=None)
+        s_again = command("CIV_SLOPE PUNTEN=5,27;30,27 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "s_again", part=None)
+        design = tagged(send, "grading=bouwrijp")
+        c_again = command("CIV_PLATEAU PUNTEN=41,22;51,22;51,28;41,28 PEIL=11.2 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "c_again", part=None)
+        now = {e["handle"] for e in send("query")["entities"]}
+        a2, b2, k2, s2, c2 = tagged(send, "grading=A"), tagged(send, "grading=B"), tagged(send, "kantlijn=K"), tagged(send, "grading=S"), tagged(send, "grading=C")
+        a2_ids = sorted(oi_ids(send, a2).values())
+        assert tagged(send, "grading=bouwrijp") == design, "a grading drawn apart changed the design surface"
+        for _ in range(4):
+            assert send("run", cmd="U")["status"] == "completed"
+        undone = {e["handle"] for e in send("query")["entities"]}
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        fresh_a = command("CIV_PLATEAU PUNTEN=12,8;23,8;23,18;12,18 PEIL=11.5 TALUD=1:2 NAAM=A", "fresh_a", part=None)
+        command("CIV_PLATEAU PUNTEN=24,8;34,8;34,18;24,18 PEIL=11 TALUD=1:2 NAAM=B", "fresh_b", part=None)
+        command("CIV_FEATURE_LINE PUNTEN=40,6;50,6;50,26 HOOGTE=MAAIVELD NAAM=K", "fresh_k", part=None)
+        fresh_s = command("CIV_SLOPE PUNTEN=5,27;30,27 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "fresh_s", part=None)
+        fresh_c = command("CIV_PLATEAU PUNTEN=41,22;51,22;51,28;41,28 PEIL=11.2 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "fresh_c", part=None)
+        drawn = len(send("query")["entities"])
+    old = root / "before-runs.dwg"
+    shutil.copy(FIXTURES / "redraw-before-runs-7e3d794.dwg", old)
+    with drawing(root, old) as (send, command):
+        old_a, old_b, old_c, old_k = (tagged(send, f"{kind}={n}") for kind, n in (("grading", "A"), ("grading", "B"), ("grading", "C"), ("kantlijn", "K")))
+        old_design = tagged(send, "grading=bouwrijp")
+        unrelated = {e["handle"] for e in send("query")["entities"] if fields(send, e["handle"], "OPENINFRA")} - old_a - old_c - old_k - old_design
+        old_again = command("CIV_PLATEAU PUNTEN=10,2;20,2;20,8;10,8 PEIL=11.3 TALUD=1:2 NAAM=A", "old_a", part=None)
+        old_c_again = command("CIV_PLATEAU PUNTEN=40,22;50,22;50,28;40,28 PEIL=11.3 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "old_c", part=None)
+        old_k_again = command("CIV_FEATURE_LINE PUNTEN=5,26;30,26;30,29 HOOGTE=MAAIVELD NAAM=K", "old_k", part=None)
+        old_now = {e["handle"] for e in send("query")["entities"]}
+        new_a, new_b, new_c, new_k = (tagged(send, f"{kind}={n}") for kind, n in (("grading", "A"), ("grading", "B"), ("grading", "C"), ("kantlijn", "K")))
+    print("grading_drawn_again (before runs):", {"a": old_again, "c": old_c_again, "k": old_k_again})
+    assert old_a and old_c and old_k and not (old_a | old_c | old_k) & old_now, ("drawn again from before runs leaves the earlier one", old_a & old_now, old_c & old_now, old_k & old_now)
+    assert new_b == old_b and len(new_a) == len(old_a) and len(new_c) == len(old_c) and len(new_k) == len(old_k), (len(old_a), len(new_a), len(old_c), len(new_c), len(old_k), len(new_k))
+    assert unrelated <= old_now and len(unrelated) > 100, ("drawn again from before runs removed more", sorted(unrelated - old_now))
+    assert old_again.get("ontwerp_niet_vervangen") == "A" and "ontwerp_niet_vervangen" not in old_c_again, (old_again, old_c_again)
+    assert len(now) == drawn and not (a | k | slope | c) & now, ("drawn again adds or leaves entities", drawn, len(now))
+    assert len(c2) == len(c) and c_again["vervangen"] >= len(c) and c_again["ontwerp_driehoeken"] == fresh_c["ontwerp_driehoeken"], (c_again, fresh_c)
+    assert again["vervangen"] >= len(a) and k_again["vervangen"] >= 1 and s_again["vervangen"] >= len(slope), (again, k_again, s_again)
+    assert len(s2) == len(slope) and s_again["ontwerp_driehoeken"] == fresh_s["ontwerp_driehoeken"], (s_again, fresh_s)
+    assert b2 == b, "the other plateau changed"
+    assert len(a2) == len(a) and a2_ids == a_ids and len(k2) == len(k), (a_ids, a2_ids, len(k), len(k2))
+    assert again["gradings_in_ontwerp"] == 3, again
+    assert math.isclose(again["ophogen_m3"], fresh_a["ophogen_m3"]), (again, fresh_a)
+    assert undone == before, ("one undo per command", len(before), len(undone))
+    plateau = "PEIL={} TALUD=1:2 STATUS=B SAMENVOEGEN=nee NAAM={}"
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(f"CIV_LANDXML {flat_survey(root, 'Oud', 8, 6, 22, 20, 10.1)}", "oud", part=None)
+        command("CIV_PLATEAU PUNTEN=10,8;20,8;20,18;10,18 " + plateau.format(11, "P"), "p", part=None)
+        command("CIV_TERRAIN_ORDER TERREIN=P VERVANGT=Oud", "p_replaces", part=None)
+        command("CIV_TERRAIN_ORDER TERREIN=P ONDER=Ground", "p_under", part=None)
+        command("CIV_PLATEAU PUNTEN=40,8;50,8;50,18;40,18 " + plateau.format(11, "Q"), "q", part=None)
+        command(f"CIV_LANDXML {flat_survey(root, 'Nieuw', 38, 6, 52, 20, 10.3)} VERVANGT=Q", "nieuw", part=None)
+        stack_before = command("CIV_TERRAIN_ORDER", "order_before", part=None)
+        p_again = command("CIV_PLATEAU PUNTEN=11,8;21,8;21,18;11,18 " + plateau.format(11.4, "P"), "p_again", part=None)
+        q_again = command("CIV_PLATEAU PUNTEN=41,8;51,8;51,18;41,18 " + plateau.format(11.4, "Q"), "q_again", part=None)
+        on_b = lambda: {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("B-") and "grading=P" in fields(send, e["handle"], "OPENINFRA")}
+        existing_p = on_b()
+        command("CIV_PLATEAU PUNTEN=26,20;34,20;34,26;26,26 PEIL=11 TALUD=1:2 STATUS=N SAMENVOEGEN=nee NAAM=P", "p_design", part=None)
+        existing_p_after = on_b()
+        stack_after = command("CIV_TERRAIN_ORDER", "order_after", part=None)
+        send("save", path=str(root / "stack.dwg"))
+    with drawing(root, root / "stack.dwg") as (send, command):
+        stack_reopened = command("CIV_TERRAIN_ORDER", "order_reopened", part=None)
+
+    def standing(listing):
+        names = lambda label: re.findall(r"'([^']*)'", label or "")[:1]
+        return ([d["naam"] for d in listing["volgorde"]],
+                sorted((d["naam"], names(d.get("vervangen_door"))[0] if d.get("vervangen_door") else None) for d in listing["vervangen"]),
+                sorted((d["naam"], tuple(sorted(n for v in d.get("vervangt", []) for n in names(v)))) for d in listing["volgorde"]))
+    print("grading_drawn_again (existing ground):", {"before": standing(stack_before), "after": standing(stack_after), "reopened": standing(stack_reopened), "p_again": p_again.get("vervangen"), "q_again": q_again.get("vervangen")})
+    assert standing(stack_before) == (["Nieuw", "Ground", "P"], [("Oud", "P"), ("Q", "Nieuw")], [("Ground", ()), ("Nieuw", ("Q",)), ("P", ("Oud",))]), standing(stack_before)
+    assert existing_p and existing_p_after == existing_p, ("a design plateau of the name leaves the existing one", len(existing_p), len(existing_p_after))
+    assert standing(stack_after) == standing(stack_before), ("a grading drawn again keeps its place and its links", standing(stack_before), standing(stack_after))
+    assert standing(stack_reopened) == standing(stack_before), ("and after reopening", standing(stack_reopened))
+
+
+def axes_named(send):
+    out = {}
+    for e in send("query")["entities"]:
+        if "-AM-AS-G" in e["layer"]:
+            data = fields(send, e["handle"], "OPENINFRA")
+            if data and data[0].startswith("as=") and not any(v.startswith("verschuiving_m=") for v in data):
+                out.setdefault((data[0][3:], e["layer"][0]), []).append(e["handle"])
+    return out
+
+
+def alignment_ids(ifc):
+    return dict((m[2], m[1]) for m in re.finditer(r"IFCALIGNMENT\('([0-9A-Za-z_$]{22})',\$,'([^']*)'", ifc))
+
+
+def axis_drawn_again(root):
+    def annotations(send):
+        return {e["handle"] for e in send("query")["entities"] if re.search(r"-AM-(KILOMETRERING|TANGENTPUNT|AS)-", e["layer"])}
+
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        axis = command("CIV_ALIGNMENT PI=5,15;30,12;55,15 R=40 NAAM=Weg", "axis", part=None)["as"]
+        command("CIV_ALIGNMENT PI=5,25;55,25 NAAM=Pad", "pad", part=None)
+        existing = command("CIV_ALIGNMENT PI=5,5;55,5 NAAM=Weg STATUS=B", "existing", part=None)["as"]
+        profiles = {e["handle"] for e in send("query")["entities"]}
+        length = command(f"CIV_LONG_PROFILE AS={axis}", "length", part=None)
+        sections = command(f"CIV_CROSS_SECTIONS AS={axis} OM=10 LINKS=8 RECHTS=8", "sections", part=None)
+        drawn = {e["handle"] for e in send("query")["entities"]} - profiles
+        drawn_ids = sorted(oi_ids(send, drawn).values())
+        length2 = command(f"CIV_LONG_PROFILE AS={axis}", "length2", part=None)
+        sections2 = command(f"CIV_CROSS_SECTIONS AS={axis} OM=10 LINKS=8 RECHTS=8", "sections2", part=None)
+        redrawn = {e["handle"] for e in send("query")["entities"]} - profiles
+        redrawn_ids = sorted(oi_ids(send, redrawn).values())
+        command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.5;50:10.5", "design", part=None)
+        command(f"CIV_LONG_PROFILE AS={existing}", "existing_length", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={existing} PVI=0:9.5;50:9.5", "existing_design", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={existing} PVI=0:9.6;50:9.6", "existing_design_again", part=None)
+        designs = sorted(next(v[4:] for v in fields(send, h, "OPENINFRA") if v.startswith("pvi=")) for h in tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg"))
+        command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "corridor", part=None)
+        command(f"CIV_LABELS AS={axis} SOORT=stationering", "labels", part=None)
+        first = axes_named(send)
+        first_id = oi_ids(send, [axis])
+        first_ifc = alignment_ids(export_ifc(command, root / "first.ifc", "first_ifc")[0])
+        start = annotations(send)
+        placed = command(f"CIV_STATION AS={axis} 30,12", "placed", part=None)["punten"][0]["offset_m"]
+        entities = lambda: {e["handle"] for e in send("query")["entities"]}
+        layer_of = lambda h: next(e["layer"] for e in send("query")["entities"] if e["handle"] == h)
+        stationing = next(l for l in {e["layer"] for e in send("query")["entities"]} if l.startswith("N-") and l.endswith("-AM-KILOMETRERING-G"))
+        refusals = []
+        for n, locked in enumerate((stationing, layer_of(axis))):
+            ahead = entities()
+            send("run", cmd=f"-LAYER LO {locked} ")
+            command("CIV_ALIGNMENT PI=5,17;30,14;55,17 R=40 NAAM=Weg", f"refused_axis{n}", success=False, part=None)
+            refusals.append((locked, entities() == ahead, command(f"CIV_STATION AS={axis} 30,12", f"refused_at{n}", part=None)["punten"][0]["offset_m"]))
+            send("run", cmd=f"-LAYER U {locked} ")
+        before = {e["handle"] for e in send("query")["entities"]}
+        again = command("CIV_ALIGNMENT PI=5,17;30,14;55,17 R=40 NAAM=Weg", "again", part=None)
+        now = {e["handle"] for e in send("query")["entities"]}
+        assert send("run", cmd="U")["status"] == "completed"
+        undone = {e["handle"] for e in send("query")["entities"]}
+        back = axes_named(send)
+        restored = command(f"CIV_STATION AS={axis} 30,12", "restored", part=None)["punten"][0]["offset_m"]
+        assert send("run", cmd="REDO")["status"] == "completed"
+        second = axes_named(send)
+        second_id = oi_ids(send, [axis])
+        moved = command(f"CIV_STATION AS={axis} 30,12", "moved", part=None)["punten"][0]["offset_m"]
+        check = command("CIV_PROFILES_UPDATE CONTROLE", "check", part=None)
+        second_ifc = alignment_ids(export_ifc(command, root / "second.ifc", "second_ifc")[0])
+        after = annotations(send)
+        sections_layer = next(l for l in {e["layer"] for e in send("query")["entities"]} if l.endswith("-AL-VERWIJZING_DOORSNEDE-G"))
+        send("run", cmd=f"-LAYER LO {sections_layer} ")
+        ahead = entities()
+        command("CIV_PROFILES_UPDATE", "update_refused", success=False, part=None)
+        update_refused = entities() == ahead
+        send("run", cmd=f"-LAYER U {sections_layer} ")
+        updated = command("CIV_PROFILES_UPDATE", "update", part=None)
+        relabelled = command("CIV_LABELS_UPDATE", "relabel", part=None)
+        fresh = command("CIV_PROFILES_UPDATE CONTROLE", "check_after", part=None)
+        lane = command("CIV_ALIGNMENT PI=5,35;55,35 NAAM=Laan", "lane", part=None)["as"]
+        b_layer = "B" + layer_of(lane)[1:]
+        send("run", cmd=f"-LAYER M {b_layer} ")
+        send("entities_set", protocol=1, document_id=send("query")["document_id"], request_id="to-b", handles=[lane], layer=b_layer)
+        lane_again = command("CIV_ALIGNMENT PI=5,37;55,37 NAAM=Laan", "lane_again", part=None)
+        lanes = {k: v for k, v in axes_named(send).items() if k[0] == "Laan"}
+        imported = root / "imported.xml"
+        imported.write_text("""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+          <Units><Metric linearUnit="meter"/></Units><Alignments><Alignment name="Imp" staStart="0"><CoordGeom>
+          <Line><Start>20 5</Start><End>20 55</End></Line></CoordGeom></Alignment></Alignments></LandXML>""", encoding="utf-8")
+        command(f"CIV_LANDXML {imported} STATUS=N", "imported", part=None)
+        (from_file,) = axes_named(send)[("Imp", "N")]
+        file_again = command("CIV_ALIGNMENT PI=5,21;55,21 NAAM=Imp", "file_again", part=None)
+        file_axes = axes_named(send)[("Imp", "N")]
+        file_data = fields(send, from_file, "OPENINFRA")
+        imported.write_text(imported.read_text(encoding="utf-8").replace("<End>20 55</End>", "<End>20 50</End>"), encoding="utf-8")
+        marks_ahead = annotations(send)
+        reread = command(f"CIV_LANDXML {imported} STATUS=N", "reimported", part=None)
+        reread_axes = axes_named(send)[("Imp", "N")]
+        marks_after = annotations(send)
+        command("CIV_ALIGNMENT PI=5,21;55,21 NAAM=Imp STATUS=N", "file_again2", part=None)
+        command(f"CIV_LONG_PROFILE AS={from_file}", "file_length", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={from_file} PVI=0:10.5;50:10.5", "file_design", part=None)
+        axis_layer = next(e["layer"] for e in send("query")["entities"] if e["handle"] == from_file)
+        locked_after_import = {l["name"] for l in send("layers")["layers"] if l["locked"]}
+        file_corridor = command(f"CIV_CORRIDOR AS={from_file} SJABLOON=weg FREQUENTIE=10", "file_corridor", part=None)
+        weg_corridor = tagged(send, "corridor=Corridor Weg")
+        by_hand = sorted({e["layer"] for e in send("query")["entities"] if e["handle"] in weg_corridor} - {axis_layer})[0]
+        send("run", cmd=f"-LAYER LO {by_hand} ")
+        before_refusal = {e["handle"] for e in send("query")["entities"]}
+        refused = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "refused_corridor", success=False, part=None)
+        after_refusal = {e["handle"] for e in send("query")["entities"]}
+        refused_message = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / "refused_corridor.json").read_text(encoding="utf-8"))["message"]
+        send("run", cmd=f"-LAYER U {by_hand} ")
+        shared_corridor = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "shared_corridor", part=None)
+        weg_again = tagged(send, "corridor=Corridor Weg")
+        locked_at_end = {l["name"] for l in send("layers")["layers"] if l["locked"]}
+        design_side = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("N-")}
+        command(f"CIV_ALIGNMENT AS={existing}", "existing_again", part=None)
+        design_side_after = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("N-")}
+        sheet_axis = command("CIV_ALIGNMENT PI=5,10;55,10 NAAM=Blad", "sheet_axis", part=None)["as"]
+        layouts = lambda: [l["name"] for l in send("layouts")["layouts"]]
+        ahead, layouts_ahead = entities(), layouts()
+        send("select", handles=[sheet_axis])
+        sheets = command("CIV_SHEETS FORMAAT=A3 SCHAAL=1:100", "sheets", part=None)
+        sheets_drawn = entities() - ahead
+        send("run", cmd="U")
+        sheets_undone = (entities() == ahead, layouts() == layouts_ahead)
+    assert reread_axes == [from_file], ("a file read again revises its axis", reread_axes)
+    assert marks_ahead - marks_after and marks_after - marks_ahead and from_file in marks_after, ("the marks of an axis read again follow it", len(marks_ahead), len(marks_after))
+    assert update_refused, "a refused profile update leaves every profile as it was"
+    assert len(sheets["layouts"]) > 1 and sheets_drawn and sheets_undone == (True, True), ("one undo takes back the whole sheet set", sheets["layouts"], len(sheets_drawn), sheets_undone)
+    print("axis_drawn_again (refused, given, moved):", {"refusals": refusals, "lane": lane_again.get("herzien"), "lanes": lanes})
+    assert all(same and abs(at - placed) < 0.01 for _, same, at in refusals), ("a refused revision changes nothing", placed, refusals)
+    assert design_side_after == design_side and axis in design_side, ("the existing axis by handle leaves the design axis of its name", len(design_side), len(design_side_after))
+    assert lane_again.get("herzien") == lane and lanes == {("Laan", "B"): [lane]}, (lane_again, lanes)
+    assert again.get("andere_status") == ["B"] and again.get("status") == "N", again
+    assert designs == ["0.000:10.500;50.000:10.500", "0.000:9.600;50.000:9.600"], ("each axis of one name has its own design profile", designs)
+    print("axis_drawn_again (imported axis):", {"layer": axis_layer, "file_corridor": file_corridor.get("vervangen"), "shared_corridor": shared_corridor.get("vervangen"), "by_hand": by_hand, "refused": refused_message})
+    assert axis_layer in locked_after_import and axis_layer in locked_at_end, (axis_layer, locked_after_import, locked_at_end)
+    assert by_hand in refused_message and after_refusal == before_refusal, (refused_message, len(before_refusal), len(after_refusal))
+    assert shared_corridor.get("vervangen") and not weg_corridor & weg_again and len(weg_again) == len(weg_corridor), (shared_corridor, len(weg_corridor), len(weg_again))
+    assert by_hand not in locked_at_end, ("the designer's unlock stays", by_hand, locked_at_end)
+    assert len(redrawn) == len(drawn) and not drawn & redrawn, ("a profile drawn again replaces the earlier one", len(drawn), len(redrawn))
+    assert length2.get("vervangen") and sections2.get("vervangen") and length2.get("vervangen") + sections2["vervangen"] == len(drawn), (length2, sections2, len(drawn))
+    assert redrawn_ids == drawn_ids and drawn_ids, "the profiles changed identity"
+    assert length2.get("plaats") == length.get("plaats") and sections2.get("plaats") == sections.get("plaats"), (length, length2, sections, sections2)
+    print("axis_drawn_again:", {"first": first, "second": second, "again": again, "check": check, "updated": updated, "relabelled": relabelled, "fresh": fresh, "placed": placed, "moved": moved, "restored": restored, "undo": (sorted(before - undone), sorted(undone - before))})
+    assert second == first and second[("Weg", "N")] == [axis], ("one axis per name and status", first, second)
+    assert existing in second[("Weg", "B")], ("the existing road's axis is another axis", second)
+    assert file_axes == [from_file] and file_again.get("herzien") == from_file and not any(v.startswith("bron=") for v in file_data), (file_again, file_axes, file_data)
+    assert second_id == first_id and first_id, (first_id, second_id)
+    assert abs(abs(moved - placed) - 2) < 0.05, ("the axis follows the new points", placed, moved)
+    assert second_ifc.get("Weg") == first_ifc.get("Weg") and first_ifc.get("Weg"), (first_ifc, second_ifc)
+    assert again.get("vervangen", 0) > 0 and len(after) == len(start) and axis in after, (again, len(start), len(after))
+    assert check["verouderd"] == 2 and len(again["verouderd"]) == 4, (check, again)
+    assert updated["verouderd"] == 2 and relabelled["bijgewerkt"] == 1 and fresh["verouderd"] == 0, (updated, relabelled, fresh)
+    assert undone == before and back == first and abs(restored - placed) < 0.01, ("one undo brings back the earlier axis", len(before), len(undone), restored)
+
+
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
             failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
-            design_surface_keeps_its_ids)
+            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 
 

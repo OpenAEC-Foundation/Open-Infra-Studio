@@ -93,7 +93,7 @@ An `opbouw.json` beside your assemblies (`{"opbouw": {"naam": {"omschrijving": "
 - **Earthwork** per section, by average end areas:
   - cut and fill against the top (as before; this matches a TIN-to-TIN volume of the design surface);
   - cut and fill against the subgrade: the earthwork for the build-up (`afgraven_onderkant_m3`, `ophogen_onderkant_m3`).
-  The list `corridor_<axis>.csv` beside the drawing has both.
+  The list `corridor_<axis>.csv` beside the drawing has both (`corridor_<axis>_<axis handle>.csv` when another axis has the same name). The drawing keeps the section volumes too, by the axis (NOD XRecord `OPENINFRA/SECTIONS`), in the corridor's undo step: `CIV_MASS_HAUL` reads them there. Corridors over station ranges (`VAN=`, `TOT=`) of one axis are joined one after the other; where two of them overlap, which one holds there cannot be known and the earthwork would count twice, so `CIV_MASS_HAUL` refuses and names both ranges. Draw them again so they meet without overlap, or one corridor over the whole axis.
 - **Material quantities** in `corridor_<axis>_materialen.csv` and in the JSON result:
   - per layer material its volume (m³);
   - per surface its area (m²);
@@ -101,7 +101,13 @@ An `opbouw.json` beside your assemblies (`{"opbouw": {"naam": {"omschrijving": "
   All by average end areas between the sections.
 - **Section views** (`DWARSPROFIELEN=ja`): the ground, the design and the outline of every layer and kerb.
 - **The ground** is the [existing ground](civiel-uitwisseling.md#one-existing-ground) under the corridor and its views. Where two surveys overlap, the one on top in the [order](civiel-uitwisseling.md#the-order) gives the height; a height difference between them never stops the corridor. The result names the deliveries it used, top first (`maaiveld`, `maaiveld_leveringen`). Only when the deliveries it used have different height references (NAP and a local datum) does it draw nothing, and it names them.
-- **3D bodies** (a second undo step): every pavement layer and kerb swept from section to section as a closed mesh, one per material, on its NLCS layer (`VH-GESLOTENVERHARDING_ASFALT_DEKLAAG`, `VH-FUNDERING_GRANULAAT`, `VH-KANTOPSLUITING_TROTTOIRBAND`, …). The ditches' slopes and bottom form a surface on `GW-WATERGANG_SLOOT`. They carry the object data `corridor`, `naam` and `laag` with `rol` (`verharding` or `fundering`), `band`, or `onderdeel=sloot`.
+- **3D bodies**: every pavement layer and kerb swept from section to section as a closed mesh, one per material, on its NLCS layer (`VH-GESLOTENVERHARDING_ASFALT_DEKLAAG`, `VH-FUNDERING_GRANULAAT`, `VH-KANTOPSLUITING_TROTTOIRBAND`, …). The ditches' slopes and bottom form a surface on `GW-WATERGANG_SLOOT`. They carry the object data `corridor`, `naam` and `laag` with `rol` (`verharding` or `fundering`), `band`, or `onderdeel=sloot`.
+
+### Running it again
+
+`CIV_CORRIDOR` on the same axis, and the same `VAN`/`TOT` range, replaces what its last run drew: the surfaces, lines, bodies, section views and their labels. One undo brings back the earlier corridor. Section views without `x,y` go where the earlier ones were. Each object keeps its identity, so the `IfcRoad` and its courses keep their GlobalIds. A corridor on another axis or range is not touched, also not one on an axis with the same name and another status. This also holds after the drawing is saved and opened again, and after the axis is [revised](civiel-as-spoor.md#civ_alignment-with-clothoids).
+
+A corridor drawn before this version is found by its name: its surfaces, lines and bodies are replaced. Its section views carry no name of their own and stay; the result says so (`dwarsprofielen_niet_herkend`). When more than one axis has the axis's name, which of them the old corridor followed is not in the drawing: nothing of it is removed, and the result says so (`niet_vervangen`).
 
 ## IFC 4.3
 

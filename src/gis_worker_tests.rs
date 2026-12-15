@@ -60,20 +60,18 @@ impl HostApi for IdleHost {
 #[test]
 fn live_units_take_precedence_over_the_tab_cache() {
     let _one = bridge::COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    struct UnitsWriter;
-    impl PluginRequestSender for UnitsWriter {
+    struct NoWrites;
+    impl PluginRequestSender for NoWrites {
         fn request(&self, req: Q) -> Result<A, PluginRequestError> {
-            let Q::UpdateXRecord { name, .. } = req else { panic!("{req:?}") };
-            assert_eq!(name, "UNITS");
-            Ok(A::XRecordUpdateResult(Ok(Handle::from(1u64))))
+            panic!("the units wrote to the drawing: {req:?}")
         }
     }
-    let target = bridge::Target { sender: Arc::new(UnitsWriter), tab_id: 120025, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let target = bridge::Target { sender: Arc::new(NoWrites), tab_id: 120025, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, None, None, || {
         let mut host = IdleHost { insunits: Some(4), ..Default::default() };
-        assert_eq!(bridge::units(&mut host, 120025, false), 1000.0);
+        assert_eq!(bridge::units(&mut host, 120025), 1000.0);
         host.insunits = Some(6);
-        assert_eq!(bridge::units(&mut host, 120025, false), 1.0, "attach mag de oude factor niet terugzetten");
+        assert_eq!(bridge::units(&mut host, 120025), 1.0, "attach mag de oude factor niet terugzetten");
     });
 }
 

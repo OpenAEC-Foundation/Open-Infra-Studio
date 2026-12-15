@@ -577,11 +577,7 @@ pub fn entities(
     Ok((layers, out))
 }
 fn request(req: PluginRequest) -> Result<PluginResponse, String> {
-    let t = bridge::target().ok_or("geen tekening actief")?;
-    match t.sender.request(req).map_err(|e| e.to_string())? {
-        PluginResponse::Error(e) => Err(e),
-        r => Ok(r),
-    }
+    bridge::request(req)
 }
 pub fn place(p: Placement) -> Result<serde_json::Value, String> {
     let t = bridge::target().ok_or("geen tekening actief")?;
@@ -598,22 +594,21 @@ pub fn place(p: Placement) -> Result<serde_json::Value, String> {
         .ok_or("instantie")?;
     check_parent(&doc, p, &solved, t.unit_factor)?;
     let item = super::find(&p.item)?;
-    let (layers, mut es) = entities(item, p, t.unit_factor)?;
-    for layer in &layers {
-        bridge::ensure_nlcs_layer(layer);
-    }
-    let stamped = crate::identity::stamp_new(&mut es);
-    request(PluginRequest::PushUndo {
-        label: "Open Infra: infra-object".into(),
-    })?;
+    let (layers, es) = entities(item, p, t.unit_factor)?;
+    let label = crate::lang::tr("Open Infra: infra-object", "Open Infra: infra object");
     let expected = es.len();
-    let handles = match request(PluginRequest::AddEntities(es))? {
-        PluginResponse::Handles(h) if h.len() == expected => h,
-        _ => return Err("host heeft niet alle objectonderdelen bevestigd; controleer Undo".into()),
-    };
-    stamped.written(&handles);
-    let _ = request(PluginRequest::SetDirty);
-    let _ = request(PluginRequest::BumpGeometry);
+    let handles = bridge::with_import_undo(label, || {
+        for layer in &layers {
+            bridge::ensure_nlcs_layer(layer);
+        }
+        bridge::add_entities_handles(label, es)
+    })?;
+    if handles.len() != expected {
+        return Err(crate::lang::tr(
+            "host heeft niet alle objectonderdelen bevestigd; controleer Undo",
+            "the host did not confirm every part of the object; check Undo",
+        ).into());
+    }
     result(item, p, &handles)
 }
 pub fn result(item: &Item, p: &Placement, handles: &[Handle]) -> Result<serde_json::Value, String> {

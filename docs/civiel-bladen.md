@@ -23,7 +23,7 @@ CIV_SHEETS [AS=<handle>] [FORMAAT=A0|A1|A2|A3] [SCHAAL=1:1000] [VSCHAAL=10|1:100
 - **OVERLAP**: how much of the neighbouring sheets each plan shows beyond its match lines, in metres. Default: 20 mm on paper (20 m at 1:1000, 10 m at 1:500).
 - **PROJECT**, **ONDERWERP**, **NUMMER**: title block texts. Sheet *n* gets drawing number `<NUMMER>-0n`; without `NUMMER` it is `OI-BL-0n`.
 
-A sheet set is an alignment plus a paper size. Run the command again with the same alignment and paper size, and the set is replaced (layouts and model-space parts). An A1 set and an A3 set of the same alignment live side by side.
+A sheet set is an alignment plus a paper size. Run the command again with the same alignment and paper size, and the set is replaced (layouts and model-space parts). An A1 set and an A3 set of the same alignment live side by side. One `U` takes back a whole run: its layouts, sheets and model-space parts, and a set it replaced comes back as it was.
 
 ### What a sheet holds
 

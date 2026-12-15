@@ -3735,9 +3735,9 @@ impl App {
             for (label, f) in [
                 (tr("TIN maken", "Create TIN"), (|opt, p| terrein::create(opt, terrein::TinSource::Auto, &crate::civiel::levering::Choice::Default, p)) as fn(&CivielOptions, &dyn Fn(String)) -> Result<String, String>),
                 (tr("Hoogtelijnen", "Contours"), |opt, p| terrein::contours(opt, terrein::Surface::Auto, p)),
-                (tr("Hoogteanalyse", "Elevation analysis"), |opt, _| terrein::analysis(opt, terrein::Surface::Auto)),
+                (tr("Hoogteanalyse", "Elevation analysis"), |opt, _| crate::civiel::hoogteanalyse::analysis(opt, terrein::Surface::Auto)),
                 (tr("Grondverzet", "Earthworks"), |opt, p| terrein::volume(opt, terrein::Design::Auto, None, p)),
-                (tr("As maken", "Create alignment"), |opt, _| as_profiel::create(opt, as_profiel::AxisInput::Line(None), None, None)),
+                (tr("As maken", "Create alignment"), |opt, _| as_profiel::create(opt, as_profiel::AxisInput::Line(None), None, None, None)),
                 (tr("As verschuiven", "Offset alignment"), |opt, _| as_profiel::offsets(opt, None)),
                 (tr("Ontwerpprofiel", "Design profile"), |opt, _| as_profiel::design_profile(opt, None, None, None)),
                 (tr("Punten exporteren", "Export points"), |opt, _| landmeten::export(opt, None)),
@@ -3750,7 +3750,7 @@ impl App {
         });
         if let Some((label, f)) = start {
             let settings = civiel::settings();
-            self.civiel_run = Some(Job::spawn(&format!("{label}…"), move |p| f(&settings, p)));
+            self.civiel_run = Some(Job::spawn(&format!("{label}…"), move |p| civiel::api::run(label, || f(&settings, p)).0));
         }
     }
 

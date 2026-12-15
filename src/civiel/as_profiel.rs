@@ -692,13 +692,20 @@ pub fn axis(doc: &CadDocument, handle: Option<Handle>) -> Result<(Alignment, Han
     }
 }
 
+pub fn made_for(e: &EntityType, axis: Handle, name: &str) -> bool {
+    match super::data_value(e, "as_handle") {
+        Some(h) => super::api::parse_handle(&h).ok() == Some(axis),
+        None => super::data_value(e, "as").as_deref() == Some(name),
+    }
+}
+
 fn next_name(doc: &CadDocument) -> String {
-    let n = doc
-        .model_space_entities()
-        .filter_map(|e| super::data_value(e, "as"))
-        .filter_map(|s| s.strip_prefix("As ").and_then(|n| n.trim().parse::<usize>().ok()))
-        .max()
-        .unwrap_or(0);
+    let number = |e: &EntityType| super::data_value(e, "as").and_then(|s| s.strip_prefix("As ").and_then(|n| n.trim().parse::<usize>().ok()));
+    let mut n = doc.model_space_entities().filter_map(number).max().unwrap_or(0);
+    let _ = crate::bridge::visit_query_pages(serde_json::json!({"layer": "*-AM-AS-G"}), 500, |e| {
+        n = n.max(number(&e).unwrap_or(0));
+        Ok(())
+    });
     format!("As {}", n + 1)
 }
 
@@ -831,8 +838,8 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
     Ok(drawing)
 }
 
-pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>, start: Option<f64>) -> Result<String, String> {
-    let ctx = Ctx::new(opt)?;
+pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>, start: Option<f64>, status: Option<crate::nlcs::Status>) -> Result<String, String> {
+    use crate::lang::tr;
     let extra: Vec<Handle> = match &input {
         AxisInput::Line(Some(h)) => vec![*h],
         _ => Vec::new(),
@@ -842,40 +849,107 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         AxisInput::Pis(..) | AxisInput::Layout(..) => None,
     };
     let doc = super::document(&["as"], &extra)?;
-    let (mut al, layer) = match input {
+    let (mut al, layer, input_axis) = match input {
         AxisInput::Line(h) => {
-            let (al, _, layer) = axis(&doc, h)?;
-            (al, layer)
+            let (al, h, layer) = axis(&doc, h)?;
+            (al.clone(), layer, Some((h, al)))
         }
-        AxisInput::Pis(pis, radii) => (Alignment::from_pis(&pis, &radii)?, String::new()),
-        AxisInput::Layout(pis, radii, tr) => (Alignment::from_layout(&pis, &radii, &tr)?, String::new()),
+        AxisInput::Pis(pis, radii) => (Alignment::from_pis(&pis, &radii)?, String::new(), None),
+        AxisInput::Layout(pis, radii, tr) => (Alignment::from_layout(&pis, &radii, &tr)?, String::new(), None),
     };
     if let Some(n) = name {
         al.name = n;
     }
+    let _held = crate::bridge::hold_writes();
     if al.name.is_empty() {
         al.name = next_name(&doc);
     }
     if let Some(s) = start {
         al.start = s;
     }
+    let drawn = !layer.contains("-AM-AS");
+    let (revised, status, others): (Option<(Handle, Alignment)>, crate::nlcs::Status, Vec<crate::nlcs::Status>) = if drawn {
+        axis_to_revise(&doc, &al.name, status)?
+    } else {
+        let own = axis_status(&layer).or(status).unwrap_or(crate::nlcs::Status::N);
+        if status.is_some_and(|s| s != own) {
+            return Err(crate::lang::tr_format!(
+                "De as {} heeft status {}: STATUS= kan die niet veranderen. Laat STATUS= weg.",
+                "The alignment {} has status {}: STATUS= cannot change it. Leave STATUS= out.",
+                super::api::handle_text(input_handle.unwrap_or_default()),
+                own.code()
+            ));
+        }
+        (input_axis.clone(), own, Vec::new())
+    };
+    let mut opt = opt.clone();
+    opt.nlcs.status = status;
+    let ctx = Ctx::new(&opt)?;
     let f = ctx.f;
     let len = al.length();
     let axis = ctx.layer("AM", "AS", Element::G)?;
     let axis_t = ctx.layer("AM", "AS", Element::T)?;
     let mut out = Out::default();
-    let drawn = !layer.contains("-AM-AS");
     let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, &[], &mut out)?;
-    let handles = out.write_handles(&al.name)?;
-    let written = handles.len();
-    if drawn {
-        if let Some(h) = handles.first() {
-            super::api::note("as", super::api::handle_text(*h));
-            crate::bridge::index_add("as", &al.name, &[*h], true);
+    let revised_h = revised.as_ref().map(|r| r.0);
+    let old: Option<EntityType> = match revised_h {
+        Some(h) => match doc.get_entity(h) {
+            Some(e) => Some(e.clone()),
+            None => crate::bridge::entities(&[h])?.into_iter().flatten().next(),
+        },
+        None => None,
+    };
+    let update = match (&old, drawn) {
+        (Some(old), true) => {
+            let new = out.layers.iter_mut().find(|(spec, _)| spec.name == axis.name).map(|(_, v)| v.remove(0)).ok_or(tr("de as is niet getekend", "the alignment was not drawn"))?;
+            Some(revise_axis(old, new))
         }
-    } else if let Some(h) = input_handle {
-        crate::bridge::index_add("as", &al.name, &[h], true);
+        _ => None,
+    };
+    let changed = match (&update, &old) {
+        (Some(new), Some(old)) => super::labels::entity_fingerprint(new) != super::labels::entity_fingerprint(old),
+        _ => false,
+    };
+    let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
+    let ((handles, axis_h), unmatched) = match &revised {
+        Some(r) => {
+            let (marks, unmatched) = revise_in_place(&ctx, &al.name, r, old.as_ref(), update, out, false)?;
+            ((marks, Some(r.0)), unmatched)
+        }
+        None => {
+            let (made, _, _) = super::rerun::replace(&al.name, None, |_| Ok(Vec::new()), || {
+                let handles = out.write_handles(&al.name)?;
+                let axis_h = if drawn { handles.first().copied() } else { input_handle };
+                if let Some(h) = axis_h {
+                    crate::bridge::index_add("as", &al.name, &[h], false);
+                    super::rerun::keep(&axis_run(h), &handles.iter().copied().filter(|d| *d != h).collect::<Vec<_>>());
+                }
+                Ok((handles, axis_h))
+            })?;
+            (made, 0)
+        }
+    };
+    let written = handles.len() + usize::from(revised_h.is_some() && drawn);
+    if drawn {
+        if let Some(h) = axis_h {
+            super::api::note("as", super::api::handle_text(h));
+        }
     }
+    let mut after = String::new();
+    if let (Some(h), true) = (revised_h, drawn) {
+        after = revised_note(h, &al.name, changed, from_file.as_deref(), unmatched);
+    }
+    if !others.is_empty() {
+        let list = others.iter().map(|s| s.code()).collect::<Vec<_>>().join(", ");
+        super::api::note("andere_status", others.iter().map(|s| s.code()).collect::<Vec<_>>());
+        after.push(' ');
+        after.push_str(&crate::lang::tr_format!(
+            "Er is ook een as '{}' met status {list}; die blijft zoals hij is (STATUS= kiest welke).",
+            "There is also an alignment '{}' with status {list}; it stays as it is (STATUS= chooses which).",
+            al.name
+        ));
+    }
+    super::api::note("status", status.code());
     let curves = drawing.curves;
     super::api::note("naam", al.name.clone());
     super::api::note("lengte_m", len / f);
@@ -886,13 +960,238 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     super::api::note("raakpunten", al.marks().iter().map(|m| serde_json::json!({"code": m.code, "station": al.start + m.s / f})).collect::<Vec<_>>());
     let spirals = if drawing.spirals.is_empty() { String::new() } else { format!(", {} {}", drawing.spirals.len(), crate::lang::tr("overgangsbogen", "transition curves")) };
     Ok(format!(
-        "{}: {} m, {} bocht(en){spirals}, stationering {} tot {} — {written} elementen.",
+        "{}: {} m, {} bocht(en){spirals}, stationering {} tot {} — {written} elementen.{after}",
         al.name,
         format!("{:.2}", len / f).replace('.', ","),
         curves,
         station(al.start),
         station(al.start + len / f)
     ))
+}
+
+fn axis_run(h: Handle) -> String {
+    super::rerun::key("as", &super::api::handle_text(h))
+}
+
+pub(super) fn revise_in_place(ctx: &Ctx, name: &str, (h, old_al): &(Handle, Alignment), old: Option<&EntityType>, update: Option<EntityType>, marks: Out, only_where_marked: bool) -> Result<(Vec<Handle>, usize), String> {
+    let axis = ctx.layer("AM", "AS", Element::G)?;
+    let axis_t = ctx.layer("AM", "AS", Element::T)?;
+    let unmatched = std::cell::Cell::new(0);
+    let marked = std::cell::Cell::new(!only_where_marked);
+    let earlier = |mut earlier: Vec<Handle>| {
+        if earlier.is_empty() {
+            let (found, missing) = drawn_beside(ctx, *h, old_al, &axis, &axis_t)?;
+            earlier = found;
+            unmatched.set(missing);
+        }
+        earlier.retain(|e| e != h);
+        if !marked.get() && crate::bridge::entities(&earlier)?.iter().any(Option::is_some) {
+            marked.set(true);
+        }
+        Ok(earlier)
+    };
+    let updated = std::cell::Cell::new(false);
+    let replaced = super::rerun::replace(name, Some(&axis_run(*h)), earlier, || {
+        let handles = if marked.get() { marks.write_handles(name)? } else { Vec::new() };
+        if let Some(e) = &update {
+            crate::bridge::update_drawn(name, vec![e.clone()])?;
+            updated.set(true);
+        }
+        crate::bridge::index_add("as", name, &[*h], false);
+        Ok(handles)
+    });
+    if let (Err(e), true, Some(old)) = (&replaced, updated.get(), old) {
+        if let Err(more) = crate::bridge::update_drawn(name, vec![old.clone()]) {
+            return Err(format!("{e}\n{more}"));
+        }
+    }
+    replaced.map(|(handles, _, _)| (handles, unmatched.get()))
+}
+
+pub(super) fn axis_marks(ctx: &Ctx, al: &Alignment) -> Result<Out, String> {
+    let axis = ctx.layer("AM", "AS", Element::G)?;
+    let axis_t = ctx.layer("AM", "AS", Element::T)?;
+    let mut out = Out::default();
+    draw_axis(ctx, al, &axis, &axis_t, true, &[], &mut out)?;
+    if let Some((_, v)) = out.layers.iter_mut().find(|(spec, _)| spec.name == axis.name) {
+        if !v.is_empty() {
+            v.remove(0);
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate::nlcs::Status>) -> Result<(Option<(Handle, Alignment)>, crate::nlcs::Status, Vec<crate::nlcs::Status>), String> {
+    use crate::nlcs::Status;
+    let _held = crate::bridge::hold_writes();
+    let named: Vec<(Handle, Status, Alignment)> = axes_named(doc, name).into_iter().filter_map(|(h, layer, a)| axis_status(&layer).map(|s| (h, s, a))).collect();
+    let mut statuses: Vec<Status> = Vec::new();
+    for (_, s, _) in &named {
+        if !statuses.contains(s) {
+            statuses.push(*s);
+        }
+    }
+    let status = match asked {
+        Some(s) => s,
+        None if statuses.is_empty() || statuses.contains(&Status::N) => Status::N,
+        None if statuses.len() == 1 => statuses[0],
+        None => {
+            let list = statuses.iter().map(|s| s.code()).collect::<Vec<_>>().join(", ");
+            return Err(crate::lang::tr_format!(
+                "Er zijn assen '{}' met status {list}: geef met STATUS= aan welke herzien moet.",
+                "There are alignments '{}' with status {list}: say with STATUS= which one to revise.",
+                name
+            ));
+        }
+    };
+    let mut axes: Vec<(Handle, Alignment)> = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
+    if axes.len() > 1 {
+        let n = axes.len();
+        let list = axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ");
+        return Err(crate::lang::tr(
+            &format!("Er zijn al {n} assen '{name}' met deze status ({list}): welke herzien moet, is niet te weten. Wis de assen die niet meer gelden, of geef een andere NAAM=."),
+            &format!("There are already {n} alignments '{name}' with this status ({list}): which one to revise cannot be known. Erase those that no longer hold, or give another NAAM=."),
+        )
+        .to_string());
+    }
+    let others = if asked.is_none() { statuses.into_iter().filter(|s| *s != status).collect() } else { Vec::new() };
+    Ok((axes.pop(), status, others))
+}
+
+fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
+    crate::nlcs::parse_layer(layer).ok().filter(|l| l.group == "AM" && l.object == "AS" && l.element == "G").map(|l| l.status)
+}
+
+pub(super) fn axes_named(doc: &CadDocument, name: &str) -> Vec<(Handle, String, Alignment)> {
+    let is_axis = |e: &EntityType| -> bool {
+        let Some(r) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) else { return false };
+        let first = r.values.first().and_then(|v| match v {
+            ocs_plugin_api::host::XDataValue::String(s) => Some(s.as_str()),
+            _ => None,
+        });
+        first == Some(format!("as={name}").as_str()) && super::data_value(e, "verschuiving_m").is_none() && axis_status(&e.common().layer).is_some()
+    };
+    let mut found: Vec<EntityType> = Vec::new();
+    let queried = crate::bridge::visit_query_pages(serde_json::json!({"layer": "*-AM-AS-G"}), 500, |e| {
+        if is_axis(&e) {
+            found.push(e);
+        }
+        Ok(())
+    });
+    if queried.is_err() {
+        found = doc.model_space_entities().filter(|e| is_axis(e)).cloned().collect();
+    }
+    let mut axes: Vec<(Handle, String, Alignment)> = found.iter().filter_map(|e| Alignment::from_entity(e).map(|a| (e.common().handle, e.common().layer.clone(), a))).collect();
+    axes.sort_by_key(|a| u64::from(a.0));
+    axes.dedup_by_key(|a| a.0);
+    axes
+}
+
+fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec) -> Result<(Vec<Handle>, usize), String> {
+    let mut expected = Out::default();
+    draw_axis(ctx, old, axis, axis_t, false, &[], &mut expected)?;
+    let b = old.bbox();
+    let m = 20.0 * ctx.k;
+    let area = [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
+    let tol = 1e-4 * ctx.f;
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) <= tol;
+    let same = |a: &EntityType, b: &EntityType| match (a, b) {
+        (EntityType::LwPolyline(a), EntityType::LwPolyline(b)) => {
+            a.vertices.len() == b.vertices.len() && a.vertices.iter().zip(&b.vertices).all(|(p, q)| near([p.location.x, p.location.y], [q.location.x, q.location.y]))
+        }
+        (EntityType::Text(a), EntityType::Text(b)) => {
+            let at = |t: &ocs_plugin_api::host::codec::entities::Text| t.alignment_point.map(|p| [p.x, p.y]).unwrap_or([t.insertion_point.x, t.insertion_point.y]);
+            a.value == b.value && near(at(a), at(b))
+        }
+        _ => false,
+    };
+    let mut found = Vec::new();
+    let mut missing = 0;
+    for (spec, wanted) in &expected.layers {
+        let mut there: Vec<EntityType> = Vec::new();
+        if crate::bridge::visit_query_pages(serde_json::json!({"layer": spec.name, "bounds": area}), 500, |e| {
+            there.push(e);
+            Ok(())
+        })
+        .is_err()
+        {
+            missing += wanted.len();
+            continue;
+        }
+        let mut used = vec![false; there.len()];
+        for w in wanted {
+            match (0..there.len()).find(|&i| !used[i] && there[i].common().handle != h && same(w, &there[i])) {
+                Some(i) => {
+                    used[i] = true;
+                    found.push(there[i].common().handle);
+                }
+                None => missing += 1,
+            }
+        }
+    }
+    Ok((found, missing))
+}
+
+pub(super) fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
+    let data = new.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned();
+    let mut e = new;
+    *e.common_mut() = old.common().clone();
+    if let Some(d) = data {
+        e.common_mut().extended_data.upsert_record(d);
+    }
+    e
+}
+
+fn revised_note(h: Handle, name: &str, changed: bool, from_file: Option<&str>, unmatched: usize) -> String {
+    let hex = super::api::handle_text(h);
+    let stale = if changed { drawn_on(h, &hex, name) } else { Vec::new() };
+    super::api::note("herzien", hex.clone());
+    super::api::note("verouderd", stale.clone());
+    let mut text = match from_file {
+        Some(file) => format!(" {}", crate::lang::tr(&format!("De as '{name}' uit {file} is herzien ({hex}); hij komt nu uit deze tekening."), &format!("The alignment '{name}' from {file} has been revised ({hex}); it now comes from this drawing."))),
+        None => format!(" {}", crate::lang::tr(&format!("De as '{name}' is herzien ({hex})."), &format!("The alignment '{name}' has been revised ({hex})."))),
+    };
+    if !stale.is_empty() {
+        text.push_str(&format!(" {} {}.", crate::lang::tr("Op de as getekend, nu verouderd:", "Drawn on the alignment, now out of date:"), stale.join(", ")));
+    }
+    if unmatched > 0 {
+        super::api::note("niet_gevonden", unmatched);
+        text.push_str(&format!(
+            " {}",
+            crate::lang::tr(
+                &format!("{unmatched} stationering- of tekstelementen van de oude as zijn niet gevonden zoals deze opdracht ze tekent (andere instellingen, of met de hand gewijzigd); ze blijven staan op de lagen AM-KILOMETRERING, AM-TANGENTPUNT en AM-AS."),
+                &format!("{unmatched} stationing or text elements of the old alignment were not found as this command draws them (other settings, or changed by hand); they remain on the layers AM-KILOMETRERING, AM-TANGENTPUNT and AM-AS."),
+            )
+        ));
+    }
+    text
+}
+
+pub(super) fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
+    let mut stale = Vec::new();
+    let products: Vec<String> = super::graaf::read().into_iter().filter(|p| super::api::parse_handle(&p.as_handle).ok() == Some(h)).map(|p| p.soort).collect();
+    if !products.is_empty() {
+        stale.push(format!("{} (CIV_PROFILES_UPDATE)", products.join(", ")));
+    }
+    let index = crate::bridge::index_read();
+    if index.iter().any(|(k, key, _)| k == "labels" && key.split(' ').nth(1).is_some_and(|b| b.eq_ignore_ascii_case(hex))) {
+        stale.push("labels (CIV_LABELS_UPDATE)".to_string());
+    }
+    if index.iter().any(|(k, key, hs)| k == "ontwerpprofiel" && !hs.is_empty() && (key.eq_ignore_ascii_case(hex) || key == name)) {
+        stale.push(format!("{} (CIV_DESIGN_PROFILE)", crate::lang::tr("ontwerpprofiel", "design profile")));
+    }
+    let mut corridors: Vec<&str> = index
+        .iter()
+        .filter(|(k, _, hs)| k == "corridor" && !hs.is_empty())
+        .map(|(_, key, _)| super::corridor::from_index_key(key))
+        .filter(|(corridor, axis)| corridor.strip_prefix("Corridor ") == Some(name) && axis.is_none_or(|a| a == h))
+        .map(|(corridor, _)| corridor)
+        .collect();
+    corridors.dedup();
+    if !corridors.is_empty() {
+        stale.push(format!("{} (CIV_CORRIDOR)", corridors.join(", ")));
+    }
+    stale
 }
 
 fn heights(ground: &mut Maaiveld, pts: &[XY], f: f64) -> Vec<Option<f64>> {
@@ -962,27 +1261,61 @@ pub(super) struct PreparedProfile {
 
 impl PreparedProfile {
     pub(super) fn write(self) -> Result<String, String> {
-        let expected: usize = self.out.layers.iter().map(|(_, entities)| entities.len()).sum();
-        let handles = self.out.write_handles(&self.title)?;
-        if handles.len() != expected {
-            return Err(crate::lang::tr("Niet alle profielelementen zijn toegevoegd.", "Not all profile elements were added.").into());
-        }
-        if self.kind == "lengteprofiel" {
-            if let Some(h) = handles.first() {
-                super::api::note("lengteprofiel", super::api::handle_text(*h));
-                crate::bridge::index_add("lengteprofiel", &self.name, &[*h], false);
-            }
-        }
-        super::graaf::register(&self.doc, self.kind, self.axis, self.at, &self.opt, self.cut_from.as_ref().map(|(s, t)| (*s, t.as_slice())), &handles)?;
-        Ok(format!("{}, {} elementen.{}", self.summary, handles.len(), self.suffix))
+        let label = self.title.clone();
+        Ok(write_profiles(&label, vec![self], &[])?.0.remove(0))
     }
+}
+
+pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, gone: &[Handle]) -> Result<(Vec<String>, Vec<Handle>), String> {
+    let layers: Vec<String> = prepared.iter().flat_map(|p| p.out.layers.iter().map(|(spec, _)| spec.name.clone())).collect();
+    let outs: Vec<Out> = prepared.iter_mut().map(|p| std::mem::take(&mut p.out)).collect();
+    crate::bridge::with_import_undo(label, || {
+        crate::bridge::refuse_locked(label, &layers)?;
+        let earlier: std::cell::RefCell<Vec<Vec<Handle>>> = Default::default();
+        let (each, _, left) = super::rerun::replace(
+            label,
+            None,
+            |_| {
+                let old: Vec<Vec<Handle>> = prepared.iter().map(|p| super::graaf::made(p.kind, p.axis)).collect();
+                let all = gone.iter().chain(old.iter().flatten()).copied().collect();
+                *earlier.borrow_mut() = old;
+                Ok(all)
+            },
+            || {
+                let mut each = Vec::new();
+                for (p, out) in prepared.iter().zip(outs) {
+                    let expected: usize = out.layers.iter().map(|(_, entities)| entities.len()).sum();
+                    let handles = out.write_handles(&p.title)?;
+                    if handles.len() != expected {
+                        return Err(crate::lang::tr("Niet alle profielelementen zijn toegevoegd.", "Not all profile elements were added.").into());
+                    }
+                    each.push(handles);
+                }
+                Ok(each)
+            },
+        )?;
+        let left: std::collections::HashSet<Handle> = left.into_iter().collect();
+        let mut done = Vec::new();
+        for ((p, handles), old) in prepared.iter().zip(each).zip(earlier.take()) {
+            if p.kind == "lengteprofiel" {
+                if let Some(h) = handles.first() {
+                    crate::bridge::index_add("lengteprofiel", &p.name, &[*h], false);
+                    super::api::note("lengteprofiel", super::api::handle_text(*h));
+                }
+            }
+            let made: Vec<Handle> = handles.iter().copied().chain(old.into_iter().filter(|h| left.contains(h))).collect();
+            super::graaf::register(&p.doc, p.kind, p.axis, p.at, &p.opt, p.cut_from.as_ref().map(|(s, t)| (*s, t.as_slice())), &made)?;
+            done.push(format!("{}, {} elementen.{}", p.summary, handles.len(), p.suffix));
+        }
+        Ok((done, gone.iter().copied().filter(|h| left.contains(h)).collect()))
+    })
 }
 
 pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDocument>, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let (al, axis_h, _) = axis(&doc, handle)?;
-    let wanted = at;
+    let wanted = at.or_else(|| super::graaf::placed("lengteprofiel", axis_h));
     let mut ground = Maaiveld::find(&ctx, &doc)?;
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
@@ -1024,6 +1357,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let frame_data = record(&[
         ("lengteprofiel", title.clone()),
         ("as", al.name.clone()),
+        ("as_handle", super::api::handle_text(axis_h)),
         ("x_nul", format!("{:.6}", gx(0.0))),
         ("y_basis", format!("{:.6}", gy(base))),
         ("basis", format!("{base:.4}")),
@@ -1149,6 +1483,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let (al, axis_h, _) = axis(&doc, handle)?;
+    let at = at.or_else(|| super::graaf::placed("dwarsprofielen", axis_h));
     let mut ground = Maaiveld::find(&ctx, &doc)?;
     let f = ctx.f;
     let (layout, offsets) = section_layout(&opt, f);
@@ -1456,11 +1791,11 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         .collect();
     let (frame, pvi_mode, drawn): (&EntityType, bool, Vec<(f64, f64)>) = match pvi {
         Some(list) => {
-            let (al, _, _) = axis(&doc, axis_h)?;
+            let (al, h, _) = axis(&doc, axis_h)?;
             let (frame, _) = frames
                 .iter()
                 .rev()
-                .find(|(e, _)| super::data_value(e, "as").as_deref() == Some(al.name.as_str()))
+                .find(|(e, _)| made_for(e, h, &al.name))
                 .ok_or_else(|| format!("maak eerst een lengteprofiel van {} (CIV_LONG_PROFILE)", if al.name.is_empty() { "deze as" } else { &al.name }))?;
             (*frame, true, list)
         }
@@ -1488,6 +1823,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let get = |k: &str| data_f64(frame, k).ok_or_else(|| format!("het lengteprofiel mist '{k}'"));
     let (x_nul, y_basis, basis, v, f, start, length) = (get("x_nul")?, get("y_basis")?, get("basis")?, get("overhoging")?, get("eenheid")?, get("beginstation")?, get("lengte_m")?);
     let as_name = super::data_value(frame, "as").unwrap_or_default();
+    let as_handle = super::data_value(frame, "as_handle");
     let mut pts: Vec<(f64, f64)> = if pvi_mode {
         drawn.iter().map(|(st, z)| ((st - start).clamp(0.0, length), *z)).collect()
     } else {
@@ -1520,7 +1856,10 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     ss.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
     let curve: Vec<XY> = ss.iter().map(|s| to(*s, design_z(&pvis, *s))).collect();
     let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
-    let data = record(&[("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone()), ("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
+    let mut pairs = vec![("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone())];
+    pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
+    pairs.extend([("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
+    let data = record(&pairs);
     let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
     out.put(&spec, crate::emit::polylines(&[(curve, false)], &spec.name, k, Some(&data)));
@@ -1549,11 +1888,33 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         let t = ctx.text([at[0] - 1.0 * k, at[1] + 7.0 * k], &label, 1.8, FRAC_PI_2, &spec_t, Some(&tag));
         out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
-    let handles = out.write_handles("Ontwerpprofiel")?;
+    let key = as_handle.clone().unwrap_or_else(|| as_name.clone());
+    let run = super::rerun::key("ontwerpprofiel", &key);
+    let axis = as_handle.as_deref().and_then(|h| super::api::parse_handle(h).ok());
+    let ours = |e: &EntityType| super::data_value(e, "ontwerpprofiel").is_some() && axis.map_or(super::data_value(e, "as").as_deref() == Some(as_name.as_str()), |h| made_for(e, h, &as_name));
+    let earlier = |mut earlier: Vec<Handle>| {
+        if earlier.is_empty() && as_handle.is_some() {
+            let by_name = super::rerun::drawn(&super::rerun::key("ontwerpprofiel", &as_name));
+            let named: Vec<EntityType> = crate::bridge::entities(&by_name).unwrap_or_default().into_iter().flatten().filter(|e| super::data_value(e, "ontwerpprofiel").is_some()).collect();
+            if !named.is_empty() && named.iter().all(ours) {
+                earlier = by_name;
+            }
+        }
+        if earlier.is_empty() {
+            earlier = doc.model_space_entities().filter(|e| ours(e)).map(|e| e.common().handle).collect();
+        }
+        Ok(earlier)
+    };
+    let (handles, _, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
+        let handles = out.write_handles("Ontwerpprofiel")?;
+        if let Some(h) = handles.first() {
+            crate::bridge::index_add("ontwerpprofiel", &key, &[*h], true);
+        }
+        Ok(handles)
+    })?;
     let n = handles.len();
     if let Some(h) = handles.first() {
         super::api::note("ontwerpprofiel", super::api::handle_text(*h));
-        crate::bridge::index_add("ontwerpprofiel", &as_name, &[*h], true);
     }
     super::api::note("pvi", pvis.iter().map(|p| serde_json::json!({"station": start + p.s, "hoogte": p.z, "boog_m": p.l})).collect::<Vec<_>>());
     super::api::note("hellingen_pct", pvis.windows(2).map(|w| grade(&w[0], &w[1]) * 100.0).collect::<Vec<_>>());

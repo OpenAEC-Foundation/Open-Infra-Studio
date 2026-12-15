@@ -365,7 +365,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
         (None, Some((g, _, l))) => l.stopzicht.as_ref().map(|v| g.cite(v)).unwrap_or_default(),
         _ => String::new(),
     };
-    let pvis = super::corridor::profile_of(&doc, &al.name);
+    let pvis = super::corridor::profile_of(&doc, h, &al.name);
     let ground_heights: Vec<f64>;
     let surface_label: String;
     let road: Box<dyn Fn(f64) -> f64> = match &pvis {

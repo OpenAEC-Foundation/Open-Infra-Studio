@@ -227,6 +227,14 @@ fn write(all: &[Product]) -> Result<(), String> {
     bridge::json_record_write(RECORD, &serde_json::to_string(all).map_err(|e| e.to_string())?)
 }
 
+pub fn made(soort: &str, axis: Handle) -> Vec<Handle> {
+    read().into_iter().filter(|p| p.soort == soort && p.as_handle == hex(axis)).flat_map(|p| p.gemaakt).filter_map(|h| handle(&h)).collect()
+}
+
+pub fn placed(soort: &str, axis: Handle) -> Option<XY> {
+    read().into_iter().find(|p| p.soort == soort && p.as_handle == hex(axis)).and_then(|p| p.plaats)
+}
+
 pub fn register(doc: &CadDocument, soort: &str, axis: Handle, plaats: XY, opt: &CivielOptions, cut: Option<(Snijlijnen, &[Cuttable])>, made: &[Handle]) -> Result<(), String> {
     let Some(new) = product(doc, soort, axis, Some(plaats), opt, cut, made) else { return Ok(()) };
     let mut all = read();
@@ -335,45 +343,47 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
         replacements.push((i, prepared));
     }
 
-    use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
-    bridge::with_import_undo(tr("Profielen bijwerken", "Update profiles"), || {
-        let mut done = Vec::new();
-        for (i, prepared) in replacements {
-            let p = &products[i];
-            done.push(format!("{} {}: {}", p.soort, p.as_handle, prepared.write()?));
-        }
-        let mut gone = 0;
-        for i in order {
-            let p = &products[i];
-            let old: Vec<Handle> = p.gemaakt.iter().filter_map(|h| handle(h)).collect();
-            let retiring = crate::identity::Retiring::read(&old);
-            let mut removed = Vec::new();
-            for e in bridge::entities(&old)?.into_iter().flatten() {
-                let h = e.common().handle;
-                match bridge::request(PluginRequest::RemoveEntity { handle: h })? {
-                    PluginResponse::Bool(true) => removed.push(h),
-                    _ => {
-                        retiring.done(removed);
-                        return Err(format!("{} {}", tr("Profielelement niet verwijderd:", "Profile element not removed:"), hex(h)));
-                    }
-                }
-            }
-            retiring.done(removed);
-            if state[i].as_deref() == Some("") {
-                gone += 1;
-                let mut all = read();
-                all.retain(|q| !(q.soort == p.soort && q.as_handle == p.as_handle));
-                write(&all)?;
+    let label = tr("Profielen bijwerken", "Update profiles");
+    bridge::with_import_undo(label, || {
+        let gone: Vec<&Product> = order.iter().filter(|i| state[**i].as_deref() == Some("")).map(|i| &products[*i]).collect();
+        let gone_made: Vec<Handle> = gone.iter().flat_map(|p| p.gemaakt.iter().filter_map(|h| handle(h))).collect();
+        let which: Vec<usize> = replacements.iter().map(|(i, _)| *i).collect();
+        let (written, left) = super::as_profiel::write_profiles(label, replacements.into_iter().map(|(_, p)| p).collect(), &gone_made)?;
+        let done: Vec<String> = which.iter().zip(written).map(|(i, w)| format!("{} {}: {w}", products[*i].soort, products[*i].as_handle)).collect();
+        let left: std::collections::HashSet<String> = left.into_iter().map(hex).collect();
+        let mut all = read();
+        let mut kept = 0;
+        for p in &gone {
+            all.retain(|q| !(q.soort == p.soort && q.as_handle == p.as_handle));
+            let mine: Vec<String> = p.gemaakt.iter().filter(|h| left.contains(h.to_uppercase().as_str())).cloned().collect();
+            if !mine.is_empty() {
+                kept += mine.len();
+                all.push(Product { gemaakt: mine, ..(*p).clone() });
             }
         }
-        Ok(format!(
+        if !gone.is_empty() {
+            write(&all)?;
+        }
+        let mut message = format!(
             "{} {} {}{}. {}",
             done.len(),
             tr("van", "of"),
             products.len(),
             tr(" producten opnieuw gemaakt", " products made again"),
-            if gone > 0 { format!("{gone} {}", tr("met een verwijderde as weggehaald.", "with a removed axis taken out.")) } else { String::new() }
-        ) + &format!(" {}", done.join(" | ")))
+            if gone.is_empty() { String::new() } else { format!("{} {}", gone.len(), tr("met een verwijderde as weggehaald.", "with a removed axis taken out.")) }
+        ) + &format!(" {}", done.join(" | "));
+        if kept > 0 {
+            api::note("niet_verwijderd", kept);
+            message.push_str(&format!(
+                " {}",
+                crate::lang::tr_format!(
+                    "{} elementen op een vergrendelde laag blijven staan; een volgende CIV_PROFILES_UPDATE haalt ze weg.",
+                    "{} entities on a locked layer stay; a next CIV_PROFILES_UPDATE takes them out.",
+                    kept
+                )
+            ));
+        }
+        Ok(message)
     })
 }
 

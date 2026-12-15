@@ -539,7 +539,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let doc = super::document(&["tin", "as", "ontwerpprofiel"], &req.axis.into_iter().collect::<Vec<_>>())?;
     let (al, axis, _) = as_profiel::axis(&doc, req.axis)?;
     let name = if al.name.is_empty() { "As".to_string() } else { al.name.clone() };
-    let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, &al.name);
+    let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, axis, &al.name);
     let lay = sheet_layout(&req.paper);
     let rows = rows(design.is_some());
     let bands_mm: f64 = rows.iter().map(|r| r.mm()).sum();
@@ -575,6 +575,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let lay = lay.with_profile_height(bands_mm + span * vert.v * 1000.0 / req.scale + 4.0);
 
     let source = tekenblad::legend_source();
+    bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }))?;
 
     let set = format!("{name} {}", req.paper.name);
     let mut out = Sheets::new(&set);

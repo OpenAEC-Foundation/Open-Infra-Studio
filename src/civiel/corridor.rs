@@ -409,10 +409,10 @@ pub enum Grade {
     AboveGround(f64),
 }
 
-pub fn profile_of(doc: &CadDocument, axis_name: &str) -> Option<Vec<Pvi>> {
+pub fn profile_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<Vec<Pvi>> {
     let e = doc
         .model_space_entities()
-        .filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && super::data_value(e, "as").as_deref() == Some(axis_name))
+        .filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && as_profiel::made_for(e, axis, axis_name))
         .last()?;
     let pts: Vec<(f64, f64)> = super::data_value(e, "pvi")?
         .split(';')
@@ -425,9 +425,95 @@ pub fn profile_of(doc: &CadDocument, axis_name: &str) -> Option<Vec<Pvi>> {
     (pts.len() >= 2).then(|| as_profiel::fit_curves(&pts, l))
 }
 
-pub fn assembly_of(doc: &CadDocument, axis_name: &str) -> Option<String> {
+pub fn index_key(corridor: &str, axis: Handle) -> String {
+    format!("{corridor} #{}", super::api::handle_text(axis))
+}
+
+pub fn from_index_key(key: &str) -> (&str, Option<Handle>) {
+    match key.rsplit_once(" #") {
+        Some((name, hex)) => match super::api::parse_handle(hex) {
+            Ok(h) => (name, Some(h)),
+            Err(_) => (key, None),
+        },
+        None => (key, None),
+    }
+}
+
+const SECTIONS: &str = "SECTIONS";
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct RunSections {
+    run: String,
+    corridor: String,
+    axis: String,
+    whole: bool,
+    first: String,
+    rows: Vec<[f64; 3]>,
+}
+
+fn rounded(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+fn standing_sections() -> Result<Vec<RunSections>, String> {
+    let all: Vec<(RunSections, Handle)> = crate::bridge::json_record_read(SECTIONS)
+        .and_then(|s| serde_json::from_str::<Vec<RunSections>>(&s).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|r| super::api::parse_handle(&r.first).ok().map(|h| (r, h)))
+        .collect();
+    let firsts: Vec<Handle> = all.iter().map(|(_, h)| *h).collect();
+    let found = if firsts.is_empty() { Vec::new() } else { crate::bridge::entities(&firsts)? };
+    Ok(all.into_iter().zip(found).filter(|(_, e)| e.is_some()).map(|((r, _), _)| r).collect())
+}
+
+fn keep_sections(new: RunSections) -> Result<(), String> {
+    let mut all = standing_sections()?;
+    all.retain(|r| r.run != new.run);
+    all.push(new);
+    crate::bridge::json_record_write(SECTIONS, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
+}
+
+pub fn sections_of(axis: Handle) -> Result<Option<(String, Vec<[f64; 3]>)>, String> {
+    let mut mine: Vec<RunSections> = standing_sections()?.into_iter().filter(|r| super::api::parse_handle(&r.axis).ok() == Some(axis) && r.rows.len() >= 2).collect();
+    if let Some(i) = mine.iter().position(|r| r.whole) {
+        let r = mine.swap_remove(i);
+        return Ok(Some((r.corridor, r.rows)));
+    }
+    let Some(name) = mine.first().map(|r| r.corridor.clone()) else { return Ok(None) };
+    mine.sort_by(|a, b| a.rows[0][0].total_cmp(&b.rows[0][0]));
+    let span = |r: &RunSections| (r.rows[0][0], r.rows[r.rows.len() - 1][0]);
+    if let Some(pair) = mine.windows(2).find(|w| span(&w[1]).0 < span(&w[0]).1 - 1e-6) {
+        let ((a0, a1), (b0, b1)) = (span(&pair[0]), span(&pair[1]));
+        let m = |v: f64| num(v, 2);
+        return Err(trf!(
+            "De corridors over een deel van deze as overlappen: {} m tot {} m en {} m tot {} m. Het grondverzet tussen {} m en {} m zou dubbel tellen, en welke corridor daar geldt is niet te weten. Teken ze opnieuw zonder overlap (VAN=, TOT=), of één corridor over de hele as.",
+            "The corridors over part of this axis overlap: {} m to {} m and {} m to {} m. The earthwork between {} m and {} m would count twice, and which corridor holds there cannot be known. Draw them again without overlap (VAN=, TOT=), or one corridor over the whole axis.",
+            m(a0), m(a1), m(b0), m(b1), m(b0), m(a1.min(b1))
+        ));
+    }
+    let mut rows: Vec<[f64; 3]> = Vec::new();
+    for row in mine.iter().flat_map(|r| &r.rows) {
+        if rows.last().is_none_or(|last| row[0] > last[0]) {
+            rows.push(*row);
+        }
+    }
+    Ok(Some((name, rows)))
+}
+
+pub fn without_sections(axis: Handle, axis_name: &str) -> Result<Option<String>, String> {
+    let lines: Vec<Handle> = crate::bridge::index_read().into_iter().filter(|(k, key, _)| k == "corridor" && from_index_key(key).1.is_none_or(|a| a == axis)).flat_map(|(_, _, hs)| hs).collect();
+    for part in lines.chunks(500) {
+        if let Some(e) = crate::bridge::entities(part)?.into_iter().flatten().find(|e| as_profiel::made_for(e, axis, axis_name)) {
+            return Ok(super::data_value(&e, "corridor"));
+        }
+    }
+    Ok(None)
+}
+
+pub fn assembly_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<String> {
     doc.model_space_entities()
-        .filter(|e| super::data_value(e, "corridor").is_some() && super::data_value(e, "as").as_deref() == Some(axis_name))
+        .filter(|e| super::data_value(e, "corridor").is_some() && as_profiel::made_for(e, axis, axis_name))
         .filter_map(|e| super::data_value(e, "sjabloon"))
         .last()
 }
@@ -1027,15 +1113,15 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     opt.nlcs.status = Status::N;
     let ctx = Ctx::new(&opt)?;
     let extra: Vec<Handle> = req.axis.into_iter().chain(req.targets.iter().map(|t| t.1)).collect();
-    let doc = super::document(&["tin", "ontwerpprofiel"], &extra)?;
-    let (al, _, _) = as_profiel::axis(&doc, req.axis)?;
+    let doc = super::document(&["tin", "ontwerpprofiel", "corridor"], &extra)?;
+    let (al, axis_h, _) = as_profiel::axis(&doc, req.axis)?;
     let (f, k) = (ctx.f, ctx.k);
     let len_m = al.length() / f;
     let asm = req.assembly;
     let lines: Vec<(String, TargetLine)> = req.targets.iter().map(|(n, h)| Ok((n.clone(), target_line(&doc, *h, f)?))).collect::<Result<_, String>>()?;
     let grade = match req.grade {
         Some(g) => g,
-        None => Grade::Profile(profile_of(&doc, &al.name).ok_or_else(|| {
+        None => Grade::Profile(profile_of(&doc, axis_h, &al.name).ok_or_else(|| {
             trf!(
                 "{} heeft geen ontwerpprofiel: maak er een (CIV_DESIGN_PROFILE) of geef NIVEAU=… of BOVEN=…",
                 "{} has no design profile: make one (CIV_DESIGN_PROFILE) or give NIVEAU=… or BOVEN=…",
@@ -1115,7 +1201,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     };
     let mut out = Out::default();
     let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
-    let data = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("sjabloon", asm.name.clone())]);
+    let axis_hex = super::api::handle_text(axis_h);
+    let data = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("sjabloon", asm.name.clone())]);
     let faces_spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let mut meshes: BTreeMap<NlcsId, MeshBuilder> = BTreeMap::new();
     let mut datum_mesh = MeshBuilder::default();
@@ -1148,13 +1235,13 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let (datum_faces, formation_faces) = (datum_mesh.faces(), formation_mesh.faces());
     if asm.has_layers() {
         let dspec = ctx.layer("GW", "CUNET_BODEM", Element::G)?;
-        let ddata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("oppervlak", crate::lang::tr("onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)").into())]);
+        let ddata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", crate::lang::tr("onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)").into())]);
         let e = datum_mesh.finish(&dspec.name, None, Some(&ddata));
         other_meshes += e.len();
         out.put(&dspec, e);
         if formation_faces > 0 {
             let fspec = ctx.layer("VH", "FUNDERING", Element::G)?;
-            let fdata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("oppervlak", crate::lang::tr("bovenkant fundering (formatie)", "top of the foundation (formation)").into())]);
+            let fdata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", crate::lang::tr("bovenkant fundering (formatie)", "top of the foundation (formation)").into())]);
             let e = formation_mesh.finish(&fspec.name, None, Some(&fdata));
             other_meshes += e.len();
             out.put(&fspec, e);
@@ -1261,7 +1348,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         Vec::new()
     };
     ground.confirm()?;
-    let handles = out.write_handles(&format!("Corridor {name}"))?;
     let solids = bodies(&sections, &p3);
     let mut bout = Out::default();
     let colour = |id: NlcsId| {
@@ -1275,7 +1361,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             continue;
         }
         let spec = nlcs_layer(&ctx, id, Element::G)?;
-        let mut pairs = vec![("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("naam", format!("{name}: {material}"))];
+        let mut pairs = vec![("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("naam", format!("{name}: {material}"))];
         if kerb {
             pairs.push(("band", material.clone()));
         } else {
@@ -1287,15 +1373,38 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let ditch_faces = solids.ditches.faces();
     if ditch_faces > 0 {
         let spec = ctx.layer("GW", "WATERGANG_SLOOT", Element::G)?;
-        let d = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("onderdeel", "sloot".into()), ("naam", format!("{name}: {}", crate::lang::tr("sloot", "ditch")))]);
+        let d = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("onderdeel", "sloot".into()), ("naam", format!("{name}: {}", crate::lang::tr("sloot", "ditch")))]);
         bout.put(&spec, solids.ditches.finish(&spec.name, colour(nlcs_id("GW", "WATERGANG_SLOOT_BODEM")), Some(&d)));
     }
-    let body_count = if bout.is_empty() { 0 } else { bout.write(&trf!("Corridor {} in 3D", "Corridor {} in 3D", name))? };
-    super::api::note("lichamen", body_count);
+    let whole = req.from.is_none() && req.to.is_none();
+    let corridor = format!("Corridor {name}");
+    let range = if whole { String::new() } else { format!(" {}-{}", station(al.start + lo), station(al.start + hi)) };
+    let run = super::rerun::key("corridor", &format!("{corridor} {axis_hex}{range}"));
+    let mut earlier = super::rerun::drawn(&run);
+    let mut unknown = None;
+    let mut before_runs = false;
+    let namesakes = as_profiel::axes_named(&doc, &al.name).len() > 1;
+    if earlier.is_empty() && whole {
+        let mut named = doc
+            .model_space_entities()
+            .filter(|e| super::data_value(e, "corridor").as_deref() == Some(corridor.as_str()) && super::data_value(e, "as_handle").is_none())
+            .map(|e| e.common().handle)
+            .collect::<Vec<_>>();
+        named.extend(crate::bridge::index_read().into_iter().filter(|(k, n, _)| k == "corridor" && *n == corridor).flat_map(|(_, _, h)| h));
+        if namesakes && !named.is_empty() {
+            unknown = Some(as_profiel::axes_named(&doc, &al.name).len());
+        } else {
+            before_runs = !named.is_empty();
+            earlier = named;
+        }
+    }
     let mut view_rows = 0;
-    let mut view_count = 0;
-    if let Some(at) = req.views {
-        let mut vout = Out::default();
+    let mut vout = Out::default();
+    let views_at = match req.views {
+        Some(at) if at[0].is_nan() => Some(earlier_views(&earlier, k).unwrap_or(at)),
+        other => other,
+    };
+    if let Some(at) = views_at {
         let (left, right) = view_span(&sections);
         let mut layer_lines = Vec::new();
         let views: Vec<SectionView> = sections
@@ -1335,12 +1444,20 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         view_rows = rows;
         super::api::note("dwarsprofielen_plaats", serde_json::json!([at[0], at[1]]));
         as_profiel::SECTION_OUTLINES.with(|o| o.borrow_mut().clear());
-        view_count = vout.write(&trf!("Dwarsprofielen corridor {}", "Cross sections corridor {}", name))?;
     }
-    let first_line = (mesh_count + other_meshes).min(handles.len());
-    crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
-    let whole = req.from.is_none() && req.to.is_none();
-    crate::bridge::index_add("corridor", &format!("Corridor {name}"), &handles[first_line..(first_line + lines_n).min(handles.len())], whole);
+    let ((handles, body_count, view_count), _, _) = super::rerun::replace(&corridor, Some(&run), |last| Ok(if last.is_empty() { earlier } else { last }), || {
+        let handles = out.write_handles(&corridor)?;
+        let body_count = if bout.is_empty() { 0 } else { bout.write(&trf!("Corridor {} in 3D", "Corridor {} in 3D", name))? };
+        let view_count = if vout.is_empty() { 0 } else { vout.write(&trf!("Dwarsprofielen corridor {}", "Cross sections corridor {}", name))? };
+        let first_line = (mesh_count + other_meshes).min(handles.len());
+        crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
+        crate::bridge::index_add("corridor", &index_key(&corridor, axis_h), &handles[first_line..(first_line + lines_n).min(handles.len())], false);
+        let rows = sections.iter().zip(&vols).map(|(sct, v)| [rounded(sct.s), rounded(v.0), rounded(v.1)]).collect();
+        let first = handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default();
+        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows })?;
+        Ok((handles, body_count, view_count))
+    })?;
+    super::api::note("lichamen", body_count);
     let mut csv = String::from(crate::lang::tr(
         "Station;Afstand (m);Ontwerphoogte (m);Afgraven (m2);Ophogen (m2);Afgraven (m3);Ophogen (m3);Balans (m3);Afgraven tot onderkant (m3);Ophogen tot onderkant (m3)\n",
         "Station;Distance (m);Design height (m);Cut (m2);Fill (m2);Cut (m3);Fill (m3);Balance (m3);Cut to subgrade (m3);Fill to subgrade (m3)\n",
@@ -1362,6 +1479,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         ));
     }
     let file = name.replace(' ', "_").to_lowercase();
+    let file = if namesakes { format!("{file}_{}", axis_hex.to_lowercase()) } else { file };
     let csv_path = crate::bridge::beside_drawing(&format!("corridor_{file}.csv"));
     let csv_path = crate::output::write(&csv_path, csv);
     let layer_name = |id: NlcsId| nlcs_layer(&ctx, id, Element::G).map(|s| s.name).unwrap_or_default();
@@ -1441,9 +1559,30 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     if let Maaiveld::Tin(g) = &ground {
         super::api::note("maaiveld_leveringen", g.name_list());
     }
+    let unknown_t = match unknown {
+        Some(n) => {
+            super::api::note("niet_vervangen", corridor.clone());
+            trf!(
+                " {} van vóór deze versie is niet vervangen: {} assen heten '{}', en welke hij volgde staat niet in de tekening. Wis hem zelf als hij niet meer geldt.",
+                " {} from before this version has not been replaced: {} alignments are called '{}', and which one it followed is not in the drawing. Erase it yourself if it no longer holds.",
+                corridor,
+                n,
+                al.name
+            )
+        }
+        None if before_runs => {
+            super::api::note("dwarsprofielen_niet_herkend", true);
+            trf!(
+                " {} was getekend vóór deze versie: de oppervlakken, lijnen en lichamen zijn vervangen, maar zijn dwarsprofielaanzichten dragen zijn naam niet en blijven staan, als hij die had. Wis ze zelf.",
+                " {} was drawn before this version: its surfaces, lines and bodies have been replaced, but its section views do not carry its name and remain, if it had any. Erase them yourself.",
+                corridor
+            )
+        }
+        None => String::new(),
+    };
     Ok(trf!(
-        "Corridor {} ({}, {:.0} m) op {}: {} dwarsprofielen{}, ontwerp {} tot {} m; afgraven {} m³, ophogen {} m³ (balans {} m³){}; {} driehoeken, {} kantlijnen{} — {} elementen. Lijst: {}",
-        "Corridor {} ({}, {:.0} m) on {}: {} cross sections{}, design {} to {} m; cut {} m³, fill {} m³ (balance {} m³){}; {} triangles, {} feature lines{} — {} entities. List: {}",
+        "Corridor {} ({}, {:.0} m) op {}: {} dwarsprofielen{}, ontwerp {} tot {} m; afgraven {} m³, ophogen {} m³ (balans {} m³){}; {} driehoeken, {} kantlijnen{} — {} elementen. Lijst: {}{}",
+        "Corridor {} ({}, {:.0} m) on {}: {} cross sections{}, design {} to {} m; cut {} m³, fill {} m³ (balance {} m³){}; {} triangles, {} feature lines{} — {} entities. List: {}{}",
         name,
         asm.name,
         sections[sections.len() - 1].s - sections[0].s,
@@ -1463,17 +1602,33 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         match &csv_path {
             Ok(p) => p.display().to_string(),
             Err(e) => trf!("niet geschreven ({})", "not written ({})", e),
-        }
+        },
+        unknown_t
     ))
+}
+
+fn earlier_views(earlier: &[Handle], k: f64) -> Option<XY> {
+    if earlier.is_empty() {
+        return None;
+    }
+    let mut corner: Option<XY> = None;
+    for e in crate::bridge::entities(earlier).ok()?.into_iter().flatten() {
+        let EntityType::LwPolyline(p) = &e else { continue };
+        if !nlcs::parse_layer(&e.common().layer).is_ok_and(|l| l.group == "AL" && l.object == "PROFIELBALK") {
+            continue;
+        }
+        for v in &p.vertices {
+            let c = corner.get_or_insert([v.location.x, v.location.y]);
+            *c = [c[0].min(v.location.x), c[1].max(v.location.y)];
+        }
+    }
+    corner.map(|c| [c[0] - 20.0 * k, c[1] + 12.0 * k])
 }
 
 pub fn design_surface(doc: &CadDocument) -> Result<Option<Tin>, String> {
     Tin::design(doc)
 }
 
-pub fn corridor_handles(doc: &CadDocument, name: &str) -> HashSet<Handle> {
-    doc.model_space_entities().filter(|e| super::data_value(e, "corridor").as_deref() == Some(name)).map(|e| e.common().handle).collect()
-}
 
 #[cfg(test)]
 mod tests {

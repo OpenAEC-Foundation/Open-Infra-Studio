@@ -348,6 +348,9 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         parts.push(format!("oppervlak {name}{} ({} driehoeken)", if what.is_empty() { String::new() } else { format!(" ({what})") }, tin.triangles.len()));
     }
     let axis = ctx.layer("AM", "AS", Element::G)?;
+    let axes_doc = if x.alignments.is_empty() { None } else { Some(super::document(&["as"], &[])?) };
+    let mut revised: Vec<((Handle, Alignment), EntityType, EntityType, String, Out)> = Vec::new();
+    let mut axis_handles: Vec<Option<Handle>> = Vec::new();
     for a in &x.alignments {
         let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| seg_to_drawing(&ctx, s)).collect() };
         let (poly, spiral_data) = al.to_polyline_data(0.001 * ctx.f);
@@ -360,50 +363,113 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         c.color = ocs_plugin_api::host::codec::Color::ByLayer;
         c.linetype_scale = ctx.k;
         c.extended_data.add_record(d);
-        out.put(&axis, [e]);
+        let found = match &axes_doc {
+            Some(doc) => super::as_profiel::axis_to_revise(doc, &a.name, Some(ctx.opt.nlcs.status))?.0,
+            None => None,
+        };
+        let old = match &found {
+            Some((h, _)) => crate::bridge::entities(&[*h])?.into_iter().flatten().next(),
+            None => None,
+        };
+        match (old, found) {
+            (Some(old), Some(found)) => {
+                let h = found.0;
+                let marks = super::as_profiel::axis_marks(&ctx, &al)?;
+                revised.push((found, super::as_profiel::revise_axis(&old, e), old, a.name.clone(), marks));
+                axis_handles.push(Some(h));
+            }
+            _ => {
+                out.put(&axis, [e]);
+                axis_handles.push(None);
+            }
+        }
         parts.push(format!(
-            "as {} ({:.0} m{})",
+            "as {} ({:.0} m{}{})",
             a.name,
             al.length() / ctx.f,
-            if a.spirals > 0 { format!(", {} overgangsbogen", a.spirals) } else { String::new() }
+            if a.spirals > 0 { format!(", {} overgangsbogen", a.spirals) } else { String::new() },
+            match axis_handles.last() {
+                Some(Some(h)) => trf!(", herzien: {}", ", revised: {}", super::api::handle_text(*h)),
+                _ => String::new(),
+            }
         ));
     }
     let label = format!("LandXML {file}");
     let mut replaced = None;
     let mut new_ground = Vec::new();
+    let mut writes: Vec<String> = Vec::new();
+    for (_, new, old, _, marks) in &revised {
+        writes.push(old.common().layer.clone());
+        writes.push(new.common().layer.clone());
+        writes.extend(marks.layers.iter().map(|(spec, _)| spec.name.clone()));
+    }
     let handles = crate::bridge::with_import_undo(&label, || {
-        let handles = out.write_import(&label, "LandXML")?;
-        super::landmeten::index_points(&handles, n_points);
-        if !surfaces.is_empty() {
-            let found = crate::bridge::entities(&handles).unwrap_or_default();
-            let meshes: Vec<(Handle, &str)> = handles
-                .iter()
-                .zip(&found)
-                .filter_map(|(h, e)| match e {
-                    Some(e @ ocs_plugin_api::host::codec::EntityType::Mesh(_)) => crate::object_data::value(e, super::terrein::TERRAIN_ID).map(|id| (*h, id)),
-                    _ => None,
-                })
-                .collect();
-            for (status, id) in &surfaces {
-                let mine: Vec<Handle> = meshes.iter().filter(|(_, m)| m == id).map(|(h, _)| *h).collect();
-                crate::bridge::index_add("tin", status, &mine, false);
-                if status == "B" {
-                    new_ground.extend_from_slice(&mine);
+        if !writes.is_empty() {
+            crate::bridge::refuse_locked(&label, &writes)?;
+        }
+        let mut revised_so_far: Vec<EntityType> = Vec::new();
+        let (written, drawn) = crate::bridge::collect_drawn(|| -> Result<Vec<Handle>, String> {
+            for (axis, new, old, name, marks) in revised.iter_mut() {
+                super::as_profiel::revise_in_place(&ctx, name, axis, Some(old), Some(new.clone()), std::mem::take(marks), true)?;
+                revised_so_far.push(old.clone());
+            }
+            let handles = out.write_import(&label, "LandXML")?;
+            super::landmeten::index_points(&handles, n_points);
+            if !surfaces.is_empty() {
+                let found = crate::bridge::entities(&handles).unwrap_or_default();
+                let meshes: Vec<(Handle, &str)> = handles
+                    .iter()
+                    .zip(&found)
+                    .filter_map(|(h, e)| match e {
+                        Some(e @ ocs_plugin_api::host::codec::EntityType::Mesh(_)) => crate::object_data::value(e, super::terrein::TERRAIN_ID).map(|id| (*h, id)),
+                        _ => None,
+                    })
+                    .collect();
+                for (status, id) in &surfaces {
+                    let mine: Vec<Handle> = meshes.iter().filter(|(_, m)| m == id).map(|(h, _)| *h).collect();
+                    crate::bridge::index_add("tin", status, &mine, false);
+                    if status == "B" {
+                        new_ground.extend_from_slice(&mine);
+                    }
+                }
+                replaced = placement.apply(&label, &new_ground)?;
+            }
+            let fresh = axis_handles.iter().filter(|h| h.is_none()).count();
+            let mut new_axes = handles[handles.len().saturating_sub(fresh)..].iter();
+            for (a, h) in x.alignments.iter().zip(axis_handles.iter_mut()) {
+                if h.is_none() {
+                    *h = new_axes.next().copied();
+                    if let Some(h) = h {
+                        crate::bridge::index_add("as", &a.name, &[*h], false);
+                    }
                 }
             }
-            replaced = placement.apply(&label, &new_ground)?;
+            Ok(handles)
+        });
+        if written.is_err() {
+            let present: Vec<(Handle, String)> = crate::bridge::entities(&drawn).unwrap_or_default().into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
+            let _ = crate::bridge::remove_drawn(&label, &present);
+            crate::bridge::index_forget(&drawn.iter().copied().collect());
+            if !revised_so_far.is_empty() {
+                let _ = crate::bridge::update_drawn(&label, revised_so_far);
+            }
         }
-        for (a, h) in x.alignments.iter().zip(&handles[handles.len().saturating_sub(x.alignments.len())..]) {
-            crate::bridge::index_add("as", &a.name, &[*h], true);
-        }
-        Ok(handles)
+        written
     })?;
-    let n = handles.len();
+    let n = handles.len() + revised.len();
     super::api::note("punten", x.points.len());
     super::api::note("oppervlakken", x.surfaces.iter().map(|(n, f)| serde_json::json!({"naam": n, "driehoeken": f.len()})).collect::<Vec<_>>());
-    let axes = &handles[handles.len().saturating_sub(x.alignments.len())..];
-    super::api::note("assen", x.alignments.iter().zip(axes).map(|(a, h)| serde_json::json!({"naam": a.name, "handle": super::api::handle_text(*h), "beginstation": a.start})).collect::<Vec<_>>());
+    super::api::note("assen", x.alignments.iter().zip(&axis_handles).map(|(a, h)| serde_json::json!({"naam": a.name, "handle": h.map(super::api::handle_text).unwrap_or_default(), "beginstation": a.start})).collect::<Vec<_>>());
+    let mut stale = Vec::new();
+    for ((h, _), new, old, name, _) in &revised {
+        if super::labels::entity_fingerprint(new) != super::labels::entity_fingerprint(old) {
+            stale.extend(super::as_profiel::drawn_on(*h, &super::api::handle_text(*h), name));
+        }
+    }
+    super::api::note("herzien", revised.iter().map(|((h, _), _, _, _, _)| super::api::handle_text(*h)).collect::<Vec<_>>());
+    super::api::note("verouderd", stale.clone());
     let hint = if x.alignments.is_empty() { "" } else { " Selecteer een as en klik op As voor de stationering." };
+    let hint = if stale.is_empty() { hint.to_string() } else { format!("{hint} {} {}.", trf!("Op de herziene as getekend, nu verouderd:", "Drawn on the revised alignment, now out of date:"), stale.join(", ")) };
     let mut after = placement.report(replaced, &new_ground);
     if !own.is_empty() {
         super::api::note("eigen_overlap", own.iter().map(|(a, b, _)| vec![a.to_string(), b.to_string()]).collect::<Vec<_>>());

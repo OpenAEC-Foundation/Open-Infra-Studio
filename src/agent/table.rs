@@ -538,7 +538,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_ALIGNMENT",
-        doc: "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection with curve radii, or from a line by handle.",
+        doc: "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection with curve radii, or from a line by handle. Under the name of an existing axis it revises that axis in the status it has (the design one, N, when both B and N have the name; STATUS= chooses); a new axis is N.",
         args: &[k("pis", "PI", Ty::Points, "Points of intersection"), k("radii", "R", Ty::Nums, "Curve radius per inner PI (m)"), k("line", "AS", Ty::Handle, "A line or polyline to make an axis of"), NAME, k("start_station", "BEGIN", Ty::Num, "Station at the start (m)")],
     },
     Cmd { name: "CIV_ALIGNMENT_OFFSET", doc: "Offset lines beside an axis (m; left < 0).", args: &[AXIS, req(k("offsets", "VERSCHUIVING", Ty::Nums, "Offsets (m), left < 0"))] },
@@ -609,7 +609,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_MASS_HAUL",
         doc: "Mass haul diagram of an axis from its corridor's cut and fill per section (or measured on the TINs): balance points, haul (m³·km), free haul and overhaul, surplus/shortage; drawn as a graph, returned per station.",
-        args: &[AXIS, k("source", "BRON", Ty::Choice(&["AUTO", "CORRIDOR", "TIN"]), "Where cut and fill come from"), k("csv", "CSV", Ty::Path, "The corridor list to use (the csv a CIV_CORRIDOR answered with); needed when the axis has several"), k("factor", "FACTOR", Ty::Num, "Bulking factor"), k("reuse_pct", "HERGEBRUIK", Ty::Num, "Reuse of cut (%)"), k("free_haul", "VRIJ", Ty::Num, "Free haul distance (m)"), AT],
+        args: &[AXIS, k("source", "BRON", Ty::Choice(&["AUTO", "CORRIDOR", "TIN"]), "Where cut and fill come from"), k("csv", "CSV", Ty::Path, "A section list to read instead of the corridor on the axis (a csv CIV_CORRIDOR wrote, or your own)"), k("factor", "FACTOR", Ty::Num, "Bulking factor"), k("reuse_pct", "HERGEBRUIK", Ty::Num, "Reuse of cut (%)"), k("free_haul", "VRIJ", Ty::Num, "Free haul distance (m)"), AT],
     },
     Cmd {
         name: "CIV_BAG3D",

@@ -419,6 +419,12 @@ The objects themselves are changed in place, so a replacement, a restore and
 a change of order keep their handles and their identity (`oi.id`): a
 superseded survey exported selected keeps its GlobalId.
 
+A terrain a tool draws again under its name is the same delivery: a
+grading drawn with `STATUS=B` (`CIV_PLATEAU … STATUS=B SAMENVOEGEN=nee`)
+and drawn again keeps its place in the order, the successor it records
+(and so stays replaced, on status V), and its identity, so the surveys it
+replaced still name it. Drawn on another status it is another delivery.
+
 `HERSTEL=` makes a replaced survey current again at its default place, and
 says what lies above and under it. It removes that survey's link only:
 whatever else its successor replaced stays replaced. Each of these is one
@@ -452,7 +458,11 @@ that gives none of them does not, and neither does one of another height
 reference beside it.
 
 `CIV_PROFILES_UPDATE` draws each out-of-date profile again the same way, at
-the same place. An option given to the update (`STAP=`, `OVERHOGING=`,
+the same place, all of them in one step: when a layer one of them draws on
+is locked by hand, the update is refused, names the layer and changes
+nothing. A profile whose axis was erased is taken out with its drawing;
+what of it lies on a layer locked by hand stays, and so does its entry in
+the graph, so the next update takes it out once the layer is open. An option given to the update (`STAP=`, `OVERHOGING=`,
 `DOVERHOGING=`, `OM=`, `LINKS=`, `RECHTS=`, `PERRIJ=`, `SCHAAL=`,
 `STATUS=`) applies instead, to everything it draws again. A profile
 recorded by an earlier version keeps what that recorded (the layout of
@@ -460,6 +470,12 @@ cross sections, the exaggeration in a length profile's frame) and takes the
 rest from the current settings. Its ground was recorded another way, so in
 a drawing made with an earlier version every profile on a terrain in the
 drawing reads as out of date once; after the update it reads as up to date.
+
+`CIV_LONG_PROFILE` or `CIV_CROSS_SECTIONS` given again for an axis is the
+designer's own choice of how to draw: it draws with the options given and
+the current settings, not with the recorded ones, in place of the earlier
+profile and at its place unless another is picked, and records how it drew
+this time. Only the update keeps how a profile was drawn.
 
 ### Whole terrains
 
@@ -480,10 +496,39 @@ reads:
 | Sight lines, settlement map | the area around the axis or load | all of it |
 | Volume, grading volume | the deliveries the design overlaps; two selected surveys, of which one may be superseded: the superseded or lower one is the ground | the deliveries that show under the design |
 
+The volume and the grading volume take the composite only within the box
+around the design. Where a delivery above covers a lower one, that part of
+the lower one is left out whole, not cut away triangle by triangle: a coarse
+survey under a fine one adds next to nothing to the time a tool takes.
+
 A water drop runs on where one survey ends on another: down the step to the
 lower one, along the edge when the other lies higher, and it stops only at a
 pit, flat ground or the outer edge of the ground. A drop let go on such an
 edge follows the same rule as one that reaches it.
+
+The height analysis (`CIV_ELEVATION_ANALYSIS`) cuts the composite at the
+band heights and draws each band as solid-fill hatches on
+`OI-ANALYSE-HOOGTE-<subject>-nn`, one per region with its holes, so it is
+filled in plan in AutoCAD and Civil 3D as in Open CAD Studio. A border
+between two bands is the contour of that height; a flat triangle exactly at
+a band height lies in the band above it. Where a band runs on across the
+seam of two deliveries, also across a step in height, it is one region: the
+step has no plan area and draws nothing. The legend, on
+`OI-ANALYSE-HOOGTE-<subject>-LEGENDA`, names the subject and gives each
+band's plan area in m² and its share of the whole. The subject is what was
+analysed: `B` (the existing ground), `N` (the design), or a selection of
+faces (`B-3F09A2`, the status and a short code of the faces; JSON
+`onderwerp`). The drawing keeps a run by its whole subject, a selection by
+a SHA-256 of the handles of its faces, so two selections never take each
+other's place, even when their short codes are the same. Run again on the
+same subject, the analysis replaces the one before it. On another subject
+both stay, each on its own layers in its own colours, and the new legend is
+placed clear of the other's. An analysis an earlier version drew (as a
+SOLID per triangle, or on layers without a subject) does not say what it
+was of: an analysis of a terrain whose plan extent and plan area its bands
+both match, to within the 1 mm the bands are welded at, replaces it; any
+other leaves it and says so (`eerdere_niet_herkend`, the number of its
+entities).
 
 Contours, the height analysis, the water tools, the volume and the corridor
 say which deliveries showed, in order. A design (status N) has no order: two designs
@@ -498,9 +543,9 @@ drawing's object index.
 
 Every object Open Infra draws carries its identity in the XDATA application `OPENINFRA_ID`, as plain strings. Each of its entities has `oi.id=<uuid>`. An object drawn as several entities numbers the later ones with `oi.part=<n>`. A terrain keeps its delivery id as its identity. The drawing itself gets a UUID in `OPENINFRA/DRAWING` at its first IFC export that succeeds.
 
-An IFC product's GlobalId is its object's UUID. A product made from a later part derives its GlobalId from that UUID and the part number. Property sets, relations and the layouts of an alignment derive theirs from the object's UUID and their role. The project, the site and their relations derive theirs from the drawing's UUID. The file name plays no part, so a drawing saved under another name keeps every GlobalId. Only a DWG exported straight from its file, without Open CAD Studio, that has no UUID yet takes one from its file name.
+An IFC product's GlobalId is its object's UUID. A product made from a later part derives its GlobalId from that UUID and the part number. Entities of different objects never share a product. A product exported alone therefore keeps the GlobalId the whole export gives it, for example one tile of a terrain or one of two design surfaces of a road. Entities without an identity of their own that make one product, such as an older terrain without a delivery id or meshes from another program, are one object. Its UUID derives from the drawing's UUID and what groups them. The export stores that UUID on those Open Infra drew, with the handle as the part number. Property sets, relations and the layouts of an alignment derive theirs from the object's UUID and their role. The project, the site and their relations derive theirs from the drawing's UUID. The file name plays no part, so a drawing saved under another name keeps every GlobalId. Only a DWG exported straight from its file, without Open CAD Studio, that has no UUID yet takes one from its file name.
 
-A CAD copy duplicates `OPENINFRA_ID`. The entity with the lowest handle keeps the id. A copy gets an id derived from that id and its own first handle. A copy whose original is erased before the next export continues the original's identity: that is how a drafter moves an object by copying it, and to a receiver the object moved. Once an export has included the copy while its original was still in the drawing, the copy has its own identity. An object without an id derives its id from the drawing's UUID and its handle. This applies to an object drawn before identities existed and to a plain CAD entity. A library object from an older drawing uses its `infra_instance`, and an older terrain its `oi.terrain.v1.id`.
+A CAD copy duplicates `OPENINFRA_ID`. The entity with the lowest handle keeps the id. A copy gets an id derived from that id and its own first handle. A copy holds the parts that were copied together and still lie as the original's do, moved and turned as one. Two tiles of a terrain copied one by one to different places are two copies. A copy whose original is erased before the next export continues the original's identity: that is how a drafter moves an object by copying it, and to a receiver the object moved. Once an export has included the copy while its original was still in the drawing, the copy has its own identity. An object without an id derives its id from the drawing's UUID and its handle. This applies to an object drawn before identities existed and to a plain CAD entity. A library object from an older drawing uses its `infra_instance`, and an older terrain its `oi.terrain.v1.id`.
 
 An IFC export stores the identity of every exported object that still depends on a handle: copies, and objects from older drawings. Erasing the original of a copy then no longer changes what was issued. An object on a locked layer gets its identity too: the export opens the layer for it and locks it again, in the same undo step. The export reports how many objects got a persistent identity and asks to save the drawing: closing it without saving loses them, and the next export can give those objects other GlobalIds. If Open CAD Studio refuses to store an identity, the export says for how many objects and why: their GlobalId in that file still depends on the handle. Plain CAD entities that Open Infra did not draw are never changed. Their id stays derived from the drawing's UUID and their handle, which a rename does not change.
 
@@ -510,7 +555,7 @@ Each surface of a corridor (the design surface, the subgrade, the formation) giv
 
 An export that fails leaves the drawing as it was. It writes the IFC under a temporary name beside the destination. Only when that file is complete does the drawing keep its new UUID, and then the file replaces one already at the destination. The identities the export issued are stored after that. A full disk, a file that cannot be written or a drawing that cannot keep its UUID leaves an IFC already at the destination as it was, and removes the temporary file. Should replacing the file fail after all, the export takes the drawing's new UUID back. Every file Open Infra writes where it was asked, a report or another export, is replaced this way.
 
-A command that recomputes an object removes its entities and draws new ones: `CIV_SEWER_UPDATE`, a sewer length profile drawn again, code linework applied again, the design surface when a grading joins it. The object keeps its identity. Within one command, an object it removes and an object it draws are one object when their object data say so. The whole record may be the same. Otherwise the name must be the same: the record's first field (what it is and its name, such as `riool=…` or `terrein=…`), its role (`rol`, `deel`, `onderdeel`, `oppervlak`) and its own name there (`put`, `van` and `naar`, `lijnnummer`, `puntnummer`, `naam`). A name counts only when exactly one removed object and one drawn object carry it. This holds for an identity stamped when the object was drawn and for one an IFC export issued.
+A command that recomputes an object removes its entities and draws new ones: `CIV_SEWER_UPDATE`, a sewer length profile drawn again, code linework applied again, the design surface when a grading joins it. A tool run again on the same subject does the same: a corridor on its axis, a plateau, slope or feature line under its name, a design profile, length profile or cross sections of an axis. An axis drawn again under its name and status is changed in place instead, so it keeps its handle too. It replaces what its last run drew in one undo step. The object keeps its identity. Within one command, an object it removes and an object it draws are one object when their object data say so. The whole record may be the same. Otherwise the name must be the same: the record's first field (what it is and its name, such as `riool=…` or `terrein=…`), its role (`rol`, `deel`, `onderdeel`, `oppervlak`) and its own name there (`put`, `van` and `naar`, `lijnnummer`, `puntnummer`, `naam`). A name counts only when exactly one removed object and one drawn object carry it. This holds for an identity stamped when the object was drawn and for one an IFC export issued.
 
 For a sewer this means:
 

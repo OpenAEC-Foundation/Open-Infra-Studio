@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -290,17 +291,39 @@ def height_references(root, ahn=False):
     tiles = landxml("tiles", f"""<Surfaces><Surface name="Design"><Definition surfType="TIN">
       <Pnts>{nodes}</Pnts><Faces>{faces}</Faces></Definition></Surface></Surfaces>""", "Pier")
     with drawing(root) as (send, run):
-        run(f"CIV_LANDXML {surface('under', 10, 'Pier', xy=((-10, -10), (100, -10), (-10, 100)))} STATUS=B", "under")
+        run(f"CIV_LANDXML {surface('under', 10, 'Pier', xy=((-10, -10), (500, -10), (-10, 500)))} STATUS=B", "under")
         run(f"CIV_LANDXML {tiles} STATUS=N", "tiles")
         first, last = [e for e in send("query")["entities"] if e["type"] == "Mesh"][1:]
         send("run", cmd=f"-LAYER UNLOCK {last['layer']} ")
-        send("select", handles=[last["handle"]])
-        assert send("run", cmd="COPY 0,0 200,0  ")["added"] == 1
+        copies = []
+        for tile, to in ((last, "200,0"), (first, "0,200")):
+            before = {e["handle"] for e in send("query")["entities"]}
+            send("select", handles=[tile["handle"]])
+            assert send("run", cmd=f"COPY 0,0 {to}  ")["added"] == 1
+            copies += [e["handle"] for e in send("query")["entities"] if e["handle"] not in before]
+        before = {e["handle"] for e in send("query")["entities"]}
+        send("select", handles=[first["handle"], last["handle"]])
+        assert send("run", cmd="COPY 0,0 150,150  ")["added"] == 2
+        turned = [e["handle"] for e in send("query")["entities"] if e["handle"] not in before]
+        send("select", handles=turned)
+        assert send("run", cmd="ROTATE 150,150 30")["status"] == "completed"
         assert not send("save", path=str(root / "tiles.dwg")).get("dropped_on_save")
     with drawing(root, root / "tiles.dwg") as (send, run):
         send("select", handles=[first["handle"]])
         run("CIV_VOLUME_TIN KAART=nee", "tileVolume")
         assert math.isclose(result("tileVolume")["data"]["ophogen_m3"], 31.9 ** 2, rel_tol=1e-6), result("tileVolume")
+        apart = []
+        for n, copy in enumerate(copies):
+            send("select", handles=[copy])
+            run("CIV_VOLUME_TIN KAART=nee", f"copyVolume{n}")
+            apart.append(result(f"copyVolume{n}")["data"]["ophogen_m3"])
+        assert all(0 < v < 31.9 ** 2 * 0.99 for v in apart) and math.isclose(sum(apart), 31.9 ** 2, rel_tol=1e-3), apart
+        whole = []
+        for n, copy in enumerate(turned):
+            send("select", handles=[copy])
+            run("CIV_VOLUME_TIN KAART=nee", f"turnedVolume{n}")
+            whole.append(result(f"turnedVolume{n}")["data"]["ophogen_m3"])
+        assert all(math.isclose(v, 31.9 ** 2, rel_tol=1e-6) for v in whole), ("a terrain copied whole and turned is one copy", whole)
 
     survey = root / "observations.xml"
     fixture = REPO / "tests" / "fixtures" / "landxml" / "survey-feet.xml"
@@ -611,6 +634,66 @@ def existing_ground(root, ahn=False):
         run("CIV_INFO", "info")
         return result("info")["data"]["leveringen"]
 
+    def annotation_blocks(send, subjects):
+        entities = send("query", detail="full")["entities"]
+        value = lambda e: (e.get("properties") or {}).get("value", "")
+        titles = [e for e in entities if e["type"] == "Text" and any(value(e).startswith(f) for _, f in subjects.values())]
+        out = {}
+        for name, (layer, first) in subjects.items():
+            boxes = [e["bounds"] for e in entities if e["layer"] == layer]
+            for t in (t for t in titles if value(t).startswith(first)):
+                x, y = t["bounds"]["min"][0], t["bounds"]["max"][1]
+                below = [o["bounds"]["max"][1] for o in titles if abs(o["bounds"]["min"][0] - x) < 1e-6 and o["bounds"]["max"][1] < y]
+                floor = max(below, default=y - 20)
+                boxes += [e["bounds"] for e in entities if e["type"] == "Text" and e["layer"] == t["layer"]
+                          and abs(e["bounds"]["min"][0] - x) < 1e-6 and floor < e["bounds"]["max"][1] <= y]
+            assert boxes, (name, layer, first)
+            out[name] = (min(b["min"][0] for b in boxes), min(b["min"][1] for b in boxes), max(b["max"][0] for b in boxes), max(b["max"][1] for b in boxes))
+        return out
+
+    def overlapping(blocks):
+        names = sorted(blocks)
+        return [(a, b) for i, a in enumerate(names) for b in names[i + 1:]
+                if blocks[a][0] < blocks[b][2] and blocks[b][0] < blocks[a][2] and blocks[a][1] < blocks[b][3] and blocks[b][1] < blocks[a][3]]
+
+    def map_of(send, prefix):
+        hatches, texts, other = {}, [], []
+        for e in send("query", detail="full")["entities"]:
+            if not e["layer"].startswith(prefix):
+                continue
+            p = e.get("properties") or {}
+            if e["type"] == "Hatch":
+                rings = []
+                for path in p["paths"]:
+                    ring = []
+                    for edge in path["edges"]:
+                        if "Polyline" in edge:
+                            ring += [(v["x"], v["y"]) for v in edge["Polyline"]["vertices"]]
+                        else:
+                            ring += [(edge["Line"]["start"]["x"], edge["Line"]["start"]["y"])]
+                    flags = path["flags"]["bits"] if isinstance(path["flags"], dict) else path["flags"]
+                    rings.append((ring, bool(flags & 1)))
+                signed = [abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1]))) / 2 for r, _ in rings]
+                area = sum(s if outer else -s for s, (_, outer) in zip(signed, rings))
+                hatches.setdefault(e["layer"], []).append((round(area, 6), [r for r, _ in rings]))
+            elif e["type"] in ("Text", "MText"):
+                texts.append(p.get("value"))
+            else:
+                other.append((e["layer"], e["type"]))
+        return hatches, texts, other
+
+    @contextlib.contextmanager
+    def language(code):
+        before = os.environ.get("OPENAEC_TAAL")
+        os.environ["OPENAEC_TAAL"] = code
+        try:
+            yield
+        finally:
+            if before is None:
+                os.environ.pop("OPENAEC_TAAL", None)
+            else:
+                os.environ["OPENAEC_TAAL"] = before
+
     report = {}
 
     def case(name):
@@ -851,6 +934,80 @@ def existing_ground(root, ahn=False):
                 signs.append((round(data["ophogen_m3"]), round(data["afgraven_m3"])))
                 send("select", handles=[])
             assert signs[0] == signs[1] == (1500, 0), signs
+
+    def volume_map_as_known(send):
+        hatches, texts, other = map_of(send, "OI-GRONDVERZET-N-")
+        at = lambda ring: {(round(x - 155000, 6), round(y - 463000, 6)) for x, y in ring}
+        found = {layer: [(a, [at(r) for r in rings]) for a, rings in hs] for layer, hs in hatches.items()}
+        assert found == {
+            "OI-GRONDVERZET-N-OP-02": [(300, [{(10, 10), (20, 10), (20, 20), (30, 20), (30, 30), (10, 30)}])],
+            "OI-GRONDVERZET-N-OP-03": [(100, [{(20, 10), (30, 10), (30, 20), (20, 20)}])],
+        }, found
+        assert sorted(texts) == sorted([
+            "Ontgraven en ophogen (ontwerp t.o.v. bestaand)",
+            "ophogen > 2,00 m · 100 m² · 250 m³", "ophogen 1,00 tot 2,00 m · 300 m² · 450 m³", "ophogen 0,00 tot 1,00 m · 0 m² · 0 m³",
+            "afgraven 0,00 tot 1,00 m · 0 m² · 0 m³", "afgraven 1,00 tot 2,00 m · 0 m² · 0 m³", "afgraven > 2,00 m · 0 m² · 0 m³",
+        ]), texts
+        assert other == [("OI-GRONDVERZET-N-LEGENDA", "Solid")] * 6, other
+        summaries = [e for e in send("query", detail="full")["entities"]
+                     if e["type"] == "Text" and (e.get("properties") or {}).get("value", "").startswith("Grondverzet TIN-TIN")]
+        assert len(summaries) == 1, summaries
+
+    @case("A coarse survey under a fine grid: the grid gives the ground where it lies, the coarse one the rest, the cut/fill map is a filled area per region, and replacing it leaves exactly the rest without ground")
+    def _():
+        coarse = survey("grof", triangles("Grof", ((0, 0, 1), (100, 0, 1), (0, 100, 1)), ((100, 0, 1), (100, 100, 1), (0, 100, 1))))
+        steps = [20 + 0.5 * i for i in range(121)]
+        fine = survey("fijn", grid("Fijn", steps, steps, lambda x, y: 2.0))
+        design = survey("ontwerp-grof", grid("Ontwerp", (10, 20, 30), (10, 30), lambda x, y: 2 + 0.1 * (x - 10), state="proposed"))
+        with language("nl"), drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {coarse}", "coarse")
+            run(f"CIV_LANDXML {fine}", "fine")
+            run("CIV_VOLUME PEIL=3", "toLevel")
+            level = result("toLevel")["data"]
+            assert math.isclose(level["ophogen_m3"], 16400, rel_tol=1e-6) and math.isclose(level["afgraven_m3"], 0, abs_tol=1e-6), level
+            run(f"CIV_LANDXML {design}", "design")
+            run("CIV_VOLUME_TIN KAART=nee", "underDesign")
+            under = result("underDesign")["data"]
+            assert math.isclose(under["ophogen_m3"], 700, rel_tol=1e-6) and math.isclose(under["afgraven_m3"], 0, abs_tol=1e-6), under
+            run("CIV_VOLUME_TIN BANDEN=6", "map")
+            run("CIV_VOLUME_TIN BANDEN=6", "mapAgain")
+            assert not send("save", path=str(work / "map.dwg")).get("dropped_on_save")
+        with language("nl"), drawing(root, work / "map.dwg") as (send, run):
+            volume_map_as_known(send)
+            bands = {b["laag"]: (round(b["oppervlak_m2"], 6), round(b["volume_m3"], 6), b["gebieden"]) for b in result("mapAgain")["data"]["banden"]}
+            assert {k: v for k, v in bands.items() if v != (0, 0, 0)} == {"OI-GRONDVERZET-N-OP-02": (300, 450, 1), "OI-GRONDVERZET-N-OP-03": (100, 250, 1)}, bands
+            assert result("mapAgain")["data"]["open_randen"] == 0, result("mapAgain")["data"]
+            design_map = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("OI-GRONDVERZET-N-")}
+            run("CIV_VOLUME_TIN BANDEN=6 PEIL=3", "mapLevel")
+            assert {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("OI-GRONDVERZET-N-")} == design_map
+            assert result("mapLevel")["data"]["onderwerp"] == "PEIL" and map_of(send, "OI-GRONDVERZET-PEIL-")[0], result("mapLevel")["data"]
+            blocks = annotation_blocks(send, {"N": ("OI-GRONDVERZET-N-LEGENDA", "Grondverzet TIN-TIN — ontwerp"), "PEIL": ("OI-GRONDVERZET-PEIL-LEGENDA", "Grondverzet TIN-TIN — peil")})
+            assert not overlapping(blocks), blocks
+            design_layers = re.compile(r"OI-GRONDVERZET-N-(LEGENDA|AF-\d\d|OP-\d\d)$")
+            send("select", handles=[m["handle"] for m in meshes(send, "Grof")])
+            run("CIV_VOLUME_TIN BANDEN=6", "mapCoarse")
+            send("select", handles=[])
+            assert {e["handle"] for e in send("query")["entities"] if design_layers.match(e["layer"])} == design_map, ("the map on the coarse survey alone replaced the map on the whole ground", result("mapCoarse")["data"]["onderwerp"])
+            run("CIV_TERRAIN_ORDER TERREIN=Fijn VERVANGT=Grof", "replaceCoarse")
+            reply = result("replaceCoarse")
+            assert math.isclose(reply["data"]["zonder_maaiveld_m2"], 6400, rel_tol=1e-6), reply
+            print(f"[coarse under grid] {level['ophogen_m3']:.1f} m³ to +3, {under['ophogen_m3']:.1f} m³ under the design, {reply['data']['zonder_maaiveld_m2']:.1f} m² without ground")
+        fixture = work / "volume-map.dwg"
+        shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "volume-map-3e01768.dwg", fixture)
+        with language("nl"), drawing(root, fixture) as (send, run):
+            assert [t for _, t in map_of(send, "OI-GRONDVERZET")[2]].count("Mesh") == 8, map_of(send, "OI-GRONDVERZET")[2]
+            run("CIV_VOLUME_TIN BANDEN=6", "mapLegacy")
+            hatches, texts, other = map_of(send, "OI-GRONDVERZET")
+            found = {layer: [(a, [{(round(x - 155000, 6), round(y - 463000, 6)) for x, y in r} for r in rings]) for a, rings in hs] for layer, hs in hatches.items()}
+            assert found == {
+                "OI-GRONDVERZET-N-OP-02": [(200, [{(10, 10), (20, 10), (20, 30), (10, 30)}])],
+                "OI-GRONDVERZET-N-OP-03": [(200, [{(20, 10), (30, 10), (30, 30), (20, 30)}])],
+            }, found
+            assert other == [("OI-GRONDVERZET-N-LEGENDA", "Solid")] * 6 and len(texts) == 7, (texts, other)
+            values = [(e.get("properties") or {}).get("value", "") for e in send("query", detail="full")["entities"] if e["type"] == "Text"]
+            assert [v for v in values if v.startswith("Grondverzet TIN-TIN")] != [] and len(values) == 7 + 4, values
+            assert values.count("Ontgraven en ophogen (ontwerp t.o.v. bestaand)") == 1, values
 
     @case("CIV_VOLUME on a pair whose ground changes with a replacement says which survey is the ground and which the design")
     def _():
@@ -1495,6 +1652,86 @@ def existing_ground(root, ahn=False):
             reply = result("corridor21")
             assert sorted(reply["data"]["maaiveld_leveringen"]) == ["Oost", "West"], reply["data"]
             assert "Oost" in reply["message"] and "West" in reply["message"], reply["message"]
+
+    def bands_as_known(hatches):
+        areas = {layer[-2:]: sorted(a for a, _ in hs) for layer, hs in hatches.items()}
+        assert areas == {"01": [200], "02": [200], "03": [200, 300], "04": [2300]}, areas
+        (_, rings), = hatches["OI-ANALYSE-HOOGTE-B-04"]
+        assert len(rings) == 2, [len(r) for r in rings]
+        pit = {(155060, 463010), (155070, 463020), (155070, 463030), (155060, 463030), (155050, 463020), (155050, 463010)}
+        island = next(r for a, r in hatches["OI-ANALYSE-HOOGTE-B-03"] if a == 300)
+        for ring in (rings[1], island[0]):
+            assert {(round(x, 6), round(y, 6)) for x, y in ring} == pit, ring
+        for band, (x0, x1) in (("01", (0, 10)), ("02", (10, 20)), ("03", (20, 30))):
+            (_, (ring,)), = [h for h in hatches[f"OI-ANALYSE-HOOGTE-B-{band}"] if h[0] == 200]
+            xs = [x - 155000 for x, _ in ring]
+            assert math.isclose(min(xs), x0, abs_tol=1e-6) and math.isclose(max(xs), x1, abs_tol=1e-6), (band, xs)
+
+    legend = {
+        "nl": ["Hoogteanalyse bestaand terrein", "+1,00 tot +2,00 m · 200,00 m² · 6,3 %", "+2,00 tot +3,00 m · 200,00 m² · 6,3 %",
+               "+3,00 tot +4,00 m · 500,00 m² · 15,6 %", "+4,00 tot +5,00 m · 2.300,00 m² · 71,9 %"],
+        "en": ["Elevation analysis existing ground", "+1.00 to +2.00 m · 200.00 m² · 6.3 %", "+2.00 to +3.00 m · 200.00 m² · 6.3 %",
+               "+3.00 to +4.00 m · 500.00 m² · 15.6 %", "+4.00 to +5.00 m · 2,300.00 m² · 71.9 %"],
+    }
+
+    @case("the elevation analysis: a filled area per region, bounded by the contours, its plan area in the legend, one analysis after a second run, another beside it on another subject")
+    def _():
+        files = [
+            survey("bandSlope", grid("Helling", (0, 2, 4, 6, 8, 10, 40), (0, 20), lambda x, y: 1 + 0.1 * x)),
+            survey("bandPit", grid("Put", range(40, 101, 10), range(0, 41, 10), lambda x, y: 3.0 if (x, y) == (60, 20) else 4.0)),
+            survey("bandTop", grid("Bovenop", (75, 95), (5, 35), lambda x, y: 4.5)),
+        ]
+        with language("nl"):
+            with drawing(root) as (send, run):
+                run(site, "site")
+                for i, f in enumerate(files):
+                    run(f"CIV_LANDXML {f}", f"bands{i}")
+                run("CIV_ELEVATION_ANALYSIS BANDEN=4", "analysis")
+                run("CIV_ELEVATION_ANALYSIS BANDEN=4", "analysisAgain")
+                data = result("analysisAgain")["data"]
+                assert data["gebieden"] == 5 and data["open_randen"] == 0, data
+                assert not send("save", path=str(work / "bands.dwg")).get("dropped_on_save")
+            with drawing(root, work / "bands.dwg") as (send, run):
+                hatches, texts, other = map_of(send, "OI-ANALYSE-HOOGTE")
+                bands_as_known(hatches)
+                assert sorted(texts) == sorted(legend["nl"]), texts
+                assert len(other) == 4, other
+                analysed = lambda: {e["handle"]: e["layer"] for e in send("query")["entities"] if e["layer"].startswith("OI-ANALYSE-HOOGTE-")}
+                whole = analysed()
+                send("select", handles=[m["handle"] for m in meshes(send, "Put")])
+                run("CIV_ELEVATION_ANALYSIS BANDEN=4", "pitAnalysis")
+                send("select", handles=[])
+                pit = "OI-ANALYSE-HOOGTE-" + result("pitAnalysis")["data"]["onderwerp"] + "-"
+                beside = analysed()
+                assert pit.startswith("OI-ANALYSE-HOOGTE-B-") and {h: l for h, l in beside.items() if not l.startswith(pit)} == whole and len(beside) > len(whole), (pit, len(whole), len(beside))
+                blocks = annotation_blocks(send, {"whole": ("OI-ANALYSE-HOOGTE-B-LEGENDA", "\0"), "pit": (pit + "LEGENDA", "\0")})
+                assert not overlapping(blocks), blocks
+                api = root / "OpenCADStudio" / "open-infra" / "api"
+                for key in ("atOnce1", "atOnce2"):
+                    (api / (key + ".json")).unlink(missing_ok=True)
+                    send("run", cmd=f"CIV_ELEVATION_ANALYSIS BANDEN=4 ID={key}")
+                stop = time.monotonic() + 120
+                while not all((api / (key + ".json")).exists() for key in ("atOnce1", "atOnce2")):
+                    assert time.monotonic() < stop, "two analyses at once did not answer"
+                    send("run", cmd="GIS_INFRA_CATALOG QUERY=persleiding")
+                at_once = analysed()
+                assert {h: l for h, l in at_once.items() if l.startswith(pit)} == {h: l for h, l in beside.items() if l.startswith(pit)}, "the pit's analysis changed"
+                assert len([l for l in at_once.values() if not l.startswith(pit)]) == len(whole), ("two at once leave two analyses", len(whole), len(at_once))
+        with language("en"):
+            fixture = work / "elevation-analysis.dwg"
+            shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "elevation-analysis-3ebb37b.dwg", fixture)
+            with drawing(root, fixture) as (send, run):
+                assert len(map_of(send, "OI-ANALYSE-HOOGTE")[2]) == 76, map_of(send, "OI-ANALYSE-HOOGTE")[2]
+                earlier = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("OI-ANALYSE-HOOGTE-")}
+                send("select", handles=[m["handle"] for m in meshes(send, "Put")])
+                run("CIV_ELEVATION_ANALYSIS BANDEN=4", "pitLegacy")
+                assert earlier <= {e["handle"] for e in send("query")["entities"]} and result("pitLegacy")["data"].get("eerdere_niet_herkend") == len(earlier), ("an analysis of the pit replaced that of the whole ground", result("pitLegacy")["data"])
+                assert send("run", cmd="U")["status"] == "completed"
+                send("select", handles=[])
+                run("CIV_ELEVATION_ANALYSIS BANDEN=4", "analysisLegacy")
+                hatches, texts, other = map_of(send, "OI-ANALYSE-HOOGTE")
+                bands_as_known(hatches)
+                assert sorted(texts) == sorted(legend["en"]) and len(other) == 4, (texts, other)
 
     print("Existing ground per case: " + json.dumps(report, indent=1))
     assert all(v == "green" for v in report.values()), report

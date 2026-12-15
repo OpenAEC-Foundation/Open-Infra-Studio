@@ -15,7 +15,7 @@ A surveyor gives every measured point a code: `LTRB1` for the first kerb line, `
 
 | Command | What it does |
 |---|---|
-| `CIV_POINTS_IMPORT <file> CODES=JA [CODETABEL=<file>]` | imports the points as before, then draws the linework and symbols of their codes (a second undo step) |
+| `CIV_POINTS_IMPORT <file> CODES=JA [CODETABEL=<file>]` | imports the points as before, then draws the linework and symbols of their codes, in the same undo step |
 | `CIV_CODES_APPLY [CODETABEL=<file>]` | does the same for the points already in the drawing (the selected ones, or all); with all points the earlier code output is replaced, not doubled |
 
 ### How a code is read

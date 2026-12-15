@@ -537,30 +537,81 @@ fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
         .collect()
 }
 
-fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(Tin, String)>, String> {
+pub(super) struct Subject {
+    pub status: char,
+    pub faces: Vec<Handle>,
+}
+
+impl Subject {
+    pub fn of(status: char, faces: impl IntoIterator<Item = Handle>) -> Subject {
+        let mut faces: Vec<Handle> = faces.into_iter().collect();
+        faces.sort_by_key(|h| u64::from(*h));
+        Subject { status, faces }
+    }
+
+    pub fn tag(&self) -> String {
+        if self.faces.is_empty() {
+            return self.status.to_string();
+        }
+        let hash = self.faces.iter().fold(0x811c_9dc5u32, |h, f| u64::from(*f).to_le_bytes().iter().fold(h, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193)));
+        format!("{}-{:06X}", self.status, hash & 0xFF_FFFF)
+    }
+
+    pub fn key(&self) -> String {
+        if self.faces.is_empty() {
+            return self.status.to_string();
+        }
+        format!("{}-{}", self.status, digest(&self.faces))
+    }
+}
+
+pub(super) fn digest(handles: &[Handle]) -> String {
+    let mut sorted: Vec<u64> = handles.iter().map(|h| u64::from(*h)).collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let text = sorted.iter().map(|h| format!("{h:X}")).collect::<Vec<_>>().join(" ");
+    ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref().iter().map(|b| format!("{b:02X}")).collect()
+}
+
+pub(super) fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(Tin, String, Subject)>, String> {
     use super::levering::{surface, Composite, Scope};
-    let checked = |c: Option<Composite>| -> Result<Option<(Tin, String)>, String> {
+    let checked = |c: Option<Composite>, subject: Subject| -> Result<Option<(Tin, String, Subject)>, String> {
         let Some(mut c) = c else { return Ok(None) };
         c.check_all()?;
         let said = c.said();
-        Ok(Some((c.tin, said)))
+        Ok(Some((c.tin, said, subject)))
     };
+    let design = || -> Result<Option<(Tin, String, Subject)>, String> { Ok(Tin::design(doc)?.map(|t| (t, String::new(), Subject::of('N', [])))) };
     let faces = selected_faces(doc);
     match which {
-        Surface::Status('N') => Ok(Tin::design(doc)?.map(|t| (t, String::new()))),
+        Surface::Status('N') => design(),
         Surface::Status(c) => {
             let mine: HashSet<Handle> = faces.into_iter().filter(|h| doc.get_entity(*h).and_then(terrain_status) == Some(c)).collect();
-            checked(if mine.is_empty() { surface(doc, c, Scope::All)? } else { surface(doc, c, Scope::Faces(&mine))? })
+            if mine.is_empty() {
+                checked(surface(doc, c, Scope::All)?, Subject::of(c, []))
+            } else {
+                checked(surface(doc, c, Scope::Faces(&mine))?, Subject::of(c, mine.iter().copied()))
+            }
         }
         Surface::Auto => {
             if !faces.is_empty() {
-                return checked(surface(doc, 'B', Scope::Faces(&faces))?);
+                let statuses: HashSet<Option<char>> = faces.iter().map(|h| doc.get_entity(*h).and_then(terrain_status)).collect();
+                let status = match statuses.into_iter().collect::<Vec<_>>().as_slice() {
+                    [Some(c)] => *c,
+                    _ => 'B',
+                };
+                return checked(surface(doc, 'B', Scope::Faces(&faces))?, Subject::of(status, faces.iter().copied()));
             }
             match surface(doc, 'B', Scope::All)? {
-                Some(c) => checked(Some(c)),
+                Some(c) => checked(Some(c), Subject::of('B', [])),
                 None => {
-                    let other = doc.model_space_entities().filter(|e| terrain_status(e).is_some() && super::levering::superseded_by(e).is_none());
-                    Ok(Tin::read(other)?.map(|t| (t, String::new())))
+                    let other: Vec<&EntityType> = doc.model_space_entities().filter(|e| terrain_status(e).is_some() && super::levering::superseded_by(e).is_none()).collect();
+                    let statuses: HashSet<char> = other.iter().filter_map(|e| terrain_status(e)).collect();
+                    let status = match statuses.into_iter().collect::<Vec<_>>().as_slice() {
+                        [c] => *c,
+                        _ => 'N',
+                    };
+                    Ok(Tin::read(other.into_iter())?.map(|t| (t, String::new(), Subject::of(status, []))))
                 }
             }
         }
@@ -571,7 +622,7 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
-    let (tin, said) = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken")?;
+    let (tin, said, _) = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken")?;
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / ctx.f, hi / ctx.f);
     let interval = opt.interval.max(0.01);
@@ -630,18 +681,25 @@ pub(crate) const TERRAIN_ID: &str = "oi.terrain.v1.id";
 
 pub(crate) struct TerrainGroups {
     copies: HashMap<Handle, String>,
+    objects: HashMap<Handle, uuid::Uuid>,
 }
 
 impl TerrainGroups {
     pub(crate) fn new(doc: &CadDocument) -> Self {
+        let ids = crate::identity::Identities::read(doc, uuid::Uuid::nil());
+        let mut copies = HashMap::new();
+        let mut objects = HashMap::new();
         let mut records = HashMap::<String, (usize, Vec<(Handle, usize)>)>::new();
         for e in doc.model_space_entities() {
             let EntityType::Mesh(mesh) = e else { continue };
             let Some(expected) = crate::object_data::value(e, "driehoeken").and_then(|n| n.parse::<usize>().ok()) else { continue };
+            let h = e.common().handle;
+            if e.common().extended_data.get_record(crate::identity::APP).is_some() {
+                objects.insert(h, ids.get(h).object);
+            }
             let tiles = &mut records.entry(super::uitwisseling::record_key(e)).or_insert((expected, Vec::new())).1;
-            tiles.push((e.common().handle, mesh.faces.len()));
+            tiles.push((h, mesh.faces.len()));
         }
-        let mut copies = HashMap::new();
         for (key, (expected, mut tiles)) in records {
             if tiles.iter().map(|t| t.1).sum::<usize>() <= expected {
                 continue;
@@ -667,10 +725,17 @@ impl TerrainGroups {
             }
             copies.extend(run.iter().map(|h| (*h, format!("mesh:{h:?}"))));
         }
-        Self { copies }
+        Self { copies, objects }
     }
 
     pub(crate) fn key(&self, e: &EntityType) -> String {
+        match self.objects.get(&e.common().handle) {
+            Some(object) => format!("{}\u{1f}{object}", super::uitwisseling::record_key(e)),
+            None => self.counted(e),
+        }
+    }
+
+    pub(crate) fn counted(&self, e: &EntityType) -> String {
         self.copies.get(&e.common().handle).cloned().unwrap_or_else(|| super::uitwisseling::record_key(e))
     }
 
@@ -773,6 +838,8 @@ pub(super) struct Comparison {
     pub selected: bool,
     pub order: Option<Pair>,
     pub said: String,
+    pub ground_faces: Option<Vec<Handle>>,
+    pub design_faces: Option<Vec<Handle>>,
 }
 
 pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Option<Handle>) -> Result<Comparison, String> {
@@ -811,26 +878,32 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
         _ => None,
     };
     let mut order = None;
-    let ground = if named.is_some() {
+    let handles = |es: &[&EntityType]| Some(es.iter().map(|e| e.common().handle).collect::<Vec<_>>());
+    let (ground, ground_faces) = if named.is_some() {
         design.append(&mut base);
-        groups.deliveries(doc.model_space_entities().filter(|e| is_ground(e)))?
+        let mine: Vec<&EntityType> = doc.model_space_entities().filter(|e| is_ground(e)).collect();
+        (groups.deliveries(mine.iter().copied())?, handles(&mine))
     } else if let Some((under, ground_name, superseded, design_name)) = pair {
         let (lower, upper): (Vec<_>, Vec<_>) = base.iter().copied().partition(|e| groups.delivery(e) == under);
         order = lower.iter().map(|e| u64::from(e.common().handle)).min()
             .map(|h| Pair { ground: format!("{h:X}"), ground_name, superseded, design_name });
         design = upper;
-        groups.deliveries(lower.into_iter())?
+        let faces = handles(&lower);
+        (groups.deliveries(lower.into_iter())?, faces)
     } else if design.is_empty() && !base.is_empty()
         && !doc.model_space_entities().any(|e| terrain_status(e) == Some('N'))
     {
         design = base;
-        groups.deliveries(existing().filter(|e| !chosen(e)))?
+        let rest: Vec<&EntityType> = existing().filter(|e| !chosen(e)).collect();
+        (groups.deliveries(rest.iter().copied())?, handles(&rest))
     } else if base.is_empty() {
-        groups.deliveries(existing())?
+        (groups.deliveries(existing())?, None)
     } else {
-        groups.deliveries(base.into_iter())?
+        let faces = handles(&base);
+        (groups.deliveries(base.into_iter())?, faces)
     };
     let selected = !design.is_empty();
+    let design_faces = if selected && matches!(against, Against::Selection) { handles(&design) } else { None };
     let design = match against {
         Against::Surface(t) => {
             let references = HeightReferences::from(t.reference.clone());
@@ -855,86 +928,16 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
     if let Some(d) = design.as_mut() {
         d.reference = reference;
     }
-    Ok(Comparison { ground, design, selected, order, said })
+    Ok(Comparison { ground, design, selected, order, said, ground_faces, design_faces })
 }
 
-const RAMP: [u8; 9] = [170, 150, 130, 110, 90, 70, 50, 30, 10];
-
-fn tool_layer(name: &str, aci: u8) -> crate::nlcs::LayerSpec {
-    crate::nlcs::LayerSpec {
-        name: name.to_string(),
-        color: aci,
-        rgb: crate::nlcs::color_rgb(aci),
-        true_color: None,
-        lineweight: None,
-        linetype: "CONTINUOUS".into(),
-        object_id: 0,
-    }
-}
-
-fn solid(pts: [XY; 4], layer: &str) -> EntityType {
+pub(super) fn solid(pts: [XY; 4], layer: &str) -> EntityType {
     use ocs_plugin_api::host::codec::entities::Solid;
     let mut e = EntityType::Solid(Solid::new(v3(pts[0], 0.0), v3(pts[1], 0.0), v3(pts[3], 0.0), v3(pts[2], 0.0)));
     let c = e.common_mut();
     c.layer = layer.to_string();
     c.color = ocs_plugin_api::host::codec::Color::ByLayer;
     e
-}
-
-pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, String> {
-    let opt = opt.clone();
-    let ctx = Ctx::new(&opt)?;
-    let doc = super::document(&["tin"], &[])?;
-    let (tin, said) = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN of selecteer 3D-vlakken")?;
-    if !said.is_empty() {
-        super::api::note("bestaand_maaiveld", said.trim().to_owned());
-    }
-    let f = ctx.f;
-    let (lo, hi) = tin.range();
-    let (lo, hi) = (lo / f, hi / f);
-    let wanted = opt.bands.clamp(2, RAMP.len());
-    let step = super::nice_step(((hi - lo) / wanted as f64).max(0.01));
-    let base = (lo / step).floor() * step;
-    let n = (((hi - base) / step).ceil() as usize).clamp(1, 40);
-    let colour = |i: usize| RAMP[if n == 1 { 0 } else { i * (RAMP.len() - 1) / (n - 1) }];
-    let layers: Vec<crate::nlcs::LayerSpec> = (0..n).map(|i| tool_layer(&format!("OI-ANALYSE-HOOGTE-{:02}", i + 1), colour(i))).collect();
-    let mut out = Out::default();
-    let mut counts = vec![0usize; n];
-    for t in &tin.triangles {
-        let [a, b, c] = t.map(|i| tin.points[i]);
-        let z = (a[2] + b[2] + c[2]) / 3.0 / f;
-        let i = (((z - base) / step).floor() as usize).min(n - 1);
-        counts[i] += 1;
-        out.put(&layers[i], [solid([[a[0], a[1]], [b[0], b[1]], [c[0], c[1]], [c[0], c[1]]], &layers[i].name)]);
-    }
-    let (mut x1, mut y1) = (f64::MIN, f64::MIN);
-    for p in &tin.points {
-        x1 = x1.max(p[0]);
-        y1 = y1.max(p[1]);
-    }
-    let k = ctx.k;
-    let (lx, box_h) = (x1 + 10.0 * k, 5.0 * k);
-    for i in 0..n {
-        let y = y1 - (n - i) as f64 * (box_h + 1.5 * k);
-        let l = &layers[i];
-        out.put(l, [solid([[lx, y], [lx + 8.0 * k, y], [lx + 8.0 * k, y + box_h], [lx, y + box_h]], &l.name)]);
-        let label = format!("{} tot {} m · {} %", nap(base + i as f64 * step, 2), nap(base + (i + 1) as f64 * step, 2), counts[i] * 100 / tin.triangles.len().max(1));
-        let mut t = crate::emit::text([lx + 10.0 * k, y + box_h / 2.0], &label, 1.8 * k, 0.0, &l.name, None);
-        if let EntityType::Text(tx) = &mut t {
-            tx.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Left;
-        }
-        out.put(l, [t]);
-    }
-    let title = crate::emit::text([lx, y1 + 4.0 * k], "Hoogteanalyse", 2.5 * k, 0.0, &layers[n - 1].name, None);
-    let title = if let EntityType::Text(mut tx) = title {
-        tx.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Left;
-        EntityType::Text(tx)
-    } else {
-        title
-    };
-    out.put(&layers[n - 1], [title]);
-    let written = out.write("Hoogteanalyse")?;
-    Ok(format!("Hoogteanalyse: {n} banden van {} m, {} tot {} m — {written} elementen (lagen OI-ANALYSE-HOOGTE-..).", format!("{step}").replace('.', ","), nap(base, 2), nap(base + n as f64 * step, 2)))
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -997,7 +1000,7 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], ground.as_slice())?;
     let against = if design == Design::Auto { Against::Selection } else { Against::Level };
-    let Comparison { ground, design: picked, selected, order, said } = volume_surfaces(&doc, against, ground)?;
+    let Comparison { ground, design: picked, selected, order, said, .. } = volume_surfaces(&doc, against, ground)?;
     let f = ctx.f;
     let level = opt.level * f;
     let what = if picked.is_some() {
@@ -1205,6 +1208,10 @@ impl Tin {
 
     pub fn extent(&self) -> [f64; 4] {
         tin_bbox(self)
+    }
+
+    pub(crate) fn cell(&self) -> f64 {
+        self.index.cell
     }
 
     pub fn triangles_near(&self, lo: XY, hi: XY) -> Vec<usize> {

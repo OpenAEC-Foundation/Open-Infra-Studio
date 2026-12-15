@@ -21,6 +21,20 @@ the AHN terrain of such a drawing still lies under the survey. AHN4: Actueel
 Hoogtebestand Nederland, CC0. Source: OpenAEC Foundation, Open Infra Studio,
 2026. Licence: GPL-3.0-only, like [LICENSE](../../../LICENSE).
 
+`redraw-before-runs-7e3d794.dwg` was saved by Open Infra at commit `7e3d794`
+(before a tool kept what each run drew) in Open CAD Studio 2026.51:
+`GIS_SITE RD 155000 463000 100 100 Pier`, a flat LandXML ground of 60 by
+30 m at 10 m, the axis `Weg` (`PI=5,15;55,15`, on B as then) with its length
+profile, a design profile at 10.5 m and `CIV_CORRIDOR SJABLOON=weg
+FREQUENTIE=10 DWARSPROFIELEN=ja`; the plateaus `A` (`10,2;20,2;20,8;10,8`)
+and `B` (`24,2;34,2;34,8;24,8`) at 11 m in the design surface, `C`
+(`40,22;50,22;50,28;40,28`) with `SAMENVOEGEN=nee`, and the feature line `K`
+(`5,27;30,27;30,29`). `tests/e2e/infra_objects.py corridor_drawn_again
+grading_drawn_again` reopens it to check that each tool run again replaces
+what it drew there, or says what it cannot know. Source: OpenAEC Foundation,
+Open Infra Studio, 2026. Licence: GPL-3.0-only, like
+[LICENSE](../../../LICENSE).
+
 `survey-names-7e3d794.dwg` was saved by Open Infra at commit `7e3d794` in
 Open CAD Studio 2026.51: `GIS_SITE RD 155060 463030 300 200 Proef`, then
 three synthetic LandXML surveys of the same 40 × 20 m plot, NAP, read in this
@@ -30,6 +44,27 @@ order from files named `earlier.xml` (`Eerder`, 1.00 m),
 and they record no origin. `tests/e2e/uitwisseling_e2e.py
 --height-references` reopens it to check that all three stay surveys, the
 last read on top. Source: OpenAEC Foundation, Open Infra Studio, 2026.
+Licence: GPL-3.0-only, like [LICENSE](../../../LICENSE).
+
+`elevation-analysis-3ebb37b.dwg` was saved by Open Infra at commit `3ebb37b`
+in Open CAD Studio 2026.51: `GIS_SITE RD 155060 463030 300 200 Proef`, the
+three synthetic LandXML surveys of the elevation analysis case in
+`tests/e2e/uitwisseling_e2e.py` (`Helling`, `Put` and `Bovenop`), then
+`CIV_ELEVATION_ANALYSIS BANDEN=4`, which that version drew as a SOLID per
+triangle with a legend on the band layers and no record of its run.
+`tests/e2e/uitwisseling_e2e.py --height-references` reopens it to check that
+the analysis run again replaces it. Source: OpenAEC Foundation, Open Infra
+Studio, 2026. Licence: GPL-3.0-only, like [LICENSE](../../../LICENSE).
+
+`volume-map-3e01768.dwg` was saved by Open Infra at commit `3e01768` in Open
+CAD Studio 2026.51: `GIS_SITE RD 155060 463030 300 200 Proef`, the synthetic
+LandXML surveys `Grof` (two triangles at +1) and `Ontwerp` (a design rising
+from +2 to +4 over x and y 10-30) of the coarse-survey case in
+`tests/e2e/uitwisseling_e2e.py`, then `CIV_VOLUME_TIN BANDEN=6`, which that
+version drew as a MESH per band, with its legend and title on the band
+layers and no record of its run. `tests/e2e/uitwisseling_e2e.py
+--height-references` reopens it to check that the volume run again replaces
+the map and its summary. Source: OpenAEC Foundation, Open Infra Studio, 2026.
 Licence: GPL-3.0-only, like [LICENSE](../../../LICENSE).
 
 `autocad-2025-lines.dwg` is `tests/fixtures/associative/dimassoc-perpendicular.dwg`

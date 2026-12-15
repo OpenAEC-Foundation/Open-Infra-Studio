@@ -41,6 +41,8 @@ A 3D polyline on `N-…-OG-BREUKLIJN-G` (status N unless `STATUS=` is given), wi
 | `CIV_FEATURE_LINE_POINT KANTLIJN=<h> BIJ=x,y [Z=<m>]` | A height point on the line at the foot of `x,y`, at `Z` or interpolated. On a corner it sets that corner's level. |
 | `CIV_FEATURE_LINE_GRADE KANTLIJN=<h> VAN=<n> TOT=<n> [HELLING=<%>]` | Constant grade between two corners: from the first at the given grade, or straight between the two levels. |
 
+A feature line drawn again with the same `NAAM=` replaces the earlier one and its labels. It keeps its identity.
+
 The labels are redrawn after each edit, and the object data gets `bewerkt=` with the last change. If the host refuses the change in place, the line is drawn anew and the JSON returns its new handle.
 
 ## Plateaus (`CIV_PLATEAU`)
@@ -95,6 +97,12 @@ All gradings join one design surface: meshes on `N-…-OG-TRIANGULATIE-G` with o
 
 So a fill slope only raises what it runs over and a cut slope only lowers it: the fill slope of a higher plot runs onto a lower neighbour until it is below that plot's level. The result has no T-junctions, so its contours (`CIV_CONTOURS OPPERVLAK=N`), height analysis (`CIV_ELEVATION_ANALYSIS OPPERVLAK=N`) and volumes work as on any TIN. The object index keeps the surface under `bouwrijp` and `tin`/`N`. With `SAMENVOEGEN=nee` a grading becomes a surface of its own.
 
+A plateau or slope drawn again with the same `NAAM=` and status replaces the earlier one, in one undo step: its lines, hatching, texts and triangles. It keeps its identity. In the design surface it takes the earlier one's place in the order. The drawing keeps each grading's own triangles (XRecord `OPENINFRA/GRADINGS`), and the surface is laid again from them. The result is the same as when the gradings had been drawn so from the start. Drawn again with `SAMENVOEGEN=nee`, its own surface is replaced and the design surface stays as it was; one that was in the design surface leaves it. A grading of the same name on another status is another grading: an existing plateau `P` (`STATUS=B`) and a design plateau `P` (status N) both stay, and drawing one again leaves the other as it is, also when the existing one was replaced by a later survey and moved to V. The design surface is the design's: a grading on another status than N is always a surface of its own and never joins it.
+
+A feature line changed in place (`CIV_FEATURE_LINE_LEVEL`, `_RAISE`, `_POINT`, `_GRADE`) keeps its labels as the edit made them: drawn again under its name, it replaces the line and those labels.
+
+A grading or feature line drawn before this version is found by its name, and a grading by its status too, and replaced the same way; what a run of this version drew under another status or name is never taken. Its triangles in a design surface from before this version are not kept apart from the others: where the earlier one lay outside the new one, they stay in the design surface. The result says so (`ontwerp_niet_vervangen`) and how to put it right: erase the design surface (terrain `Bouwrijp`) and draw its gradings again.
+
 ## Exact earthwork between two TINs (`CIV_VOLUME BASIS=TIN`, `CIV_VOLUME_TIN`)
 
 The grid and exact methods use the same selection. With an existing surface
@@ -129,7 +137,7 @@ Inside one triangle of each TIN both surfaces are planes, so the height differen
 
 The balance is in loose m³: `cut × LOSFACTOR − fill × VERDICHTING` (surplus > 0, shortage < 0). Both factors are project values from the soil investigation; Open Infra has no defaults other than 1.
 
-The map lies in plan (z = 0): cut bands from yellow to red on `OI-GRONDVERZET-AF-nn`, fill bands from cyan to blue on `OI-GRONDVERZET-OP-nn`, split exactly at the band limits (a nice step: 1, 2 or 5 × 10ⁿ m); differences under 1 mm stay uncoloured. The legend beside it gives each band's area and volume; the summary above it the totals, factors and balance. JSON: `afgraven_m3`, `ophogen_m3`, `afgraven_m2`, `ophogen_m2`, `overlap_m2`, `afgraven_los_m3`, `ophogen_nodig_m3`, `balans_m3`, `banden` and, with `VERGELIJK`, `raster_afgraven_m3` / `raster_ophogen_m3`.
+The map lies in plan: cut bands from yellow to red on `OI-GRONDVERZET-<subject>-AF-nn`, fill bands from cyan to blue on `OI-GRONDVERZET-<subject>-OP-nn`, each region of a band one solid-fill hatch with its holes, so it is filled in plan in AutoCAD and Civil 3D as in Open CAD Studio. A border between two bands lies exactly where the difference in height is the band limit (a nice step: 1, 2 or 5 × 10ⁿ m); where the ground steps from one survey to another, the border follows the step, and a band on both sides of it is one region. Differences under 1 mm stay uncoloured. A band's layer holds its regions only, so a quantity statement gives each band's area per layer. The legend, on `OI-GRONDVERZET-<subject>-LEGENDA`, gives each band's area and volume; the summary above the design the totals, factors and balance. The subject is what was compared, as the command resolved it from the selection: which design (the design surface, a level, the site grading, or the selected faces) against which ground (the whole existing ground, or the faces that served as the ground: a selected survey, the lower of two selected surveys, or one named with `GROND=`). The drawing keeps a run by its whole subject: the selected faces of each side by a SHA-256 of their handles. Its layer name is a short label of it (JSON `onderwerp`): `N` (the design surface), `PEIL` (a level), `BOUWRIJP` (the site grading), a selected design (`N-3F09A2`, or `B-…` for the upper of two surveys), followed by `-G<handle>` for a ground named with `GROND=` or `-G<code>` for another ground than the whole existing ground. Run again on the same subject, the volume replaces the map and summary of the run before. On another subject both stay, and the new legend and summary are placed clear of the other's: a map on one selected survey never replaces the map on the whole ground. A map an earlier version drew (as a mesh per band, or on layers without a subject) does not say what it was of: the design against the whole existing ground replaces it; any other subject leaves it and says so (`eerdere_niet_herkend`, the number of its entities). JSON: `afgraven_m3`, `ophogen_m3`, `afgraven_m2`, `ophogen_m2`, `overlap_m2`, `afgraven_los_m3`, `ophogen_nodig_m3`, `balans_m3`, `banden` (per band its area, volume, layer and `gebieden`, the number of regions), `open_randen` (outlines of the map that did not close: 0 on any sound pair of surfaces) and, with `VERGELIJK`, `raster_afgraven_m3` / `raster_ophogen_m3`.
 
 If several design surfaces overlap in plan (for example a corridor running through the grading surface), `ONTWERP=N` counts both; use `ONTWERP=BOUWRIJP` or select the faces.
 
@@ -148,7 +156,7 @@ Open Infra computes the haul by sweeping the levels of the mass line: at every l
 | Argument | Meaning |
 |---|---|
 | `AS=<handle>` / selection | The axis. |
-| `BRON=AUTO` (default) / `CORRIDOR` / `TIN`, `CSV=<path>` | The corridor's section list beside the drawing (`<drawing>_corridor_<axis>.csv`, what the corridor stores); or measured again on the TINs: design (N) against the ground every `FREQUENTIE` m, across the run of design next to the axis (at most `BREEDTE` m, default 100), average end areas. `AUTO` uses the list when it exists. |
+| `BRON=AUTO` (default) / `CORRIDOR` / `TIN`, `CSV=<path>` | The section volumes of the corridor on this axis, as the corridor keeps them in the drawing (NOD XRecord `OPENINFRA/SECTIONS`, per run, by the axis's handle): the latest run over the whole axis, else its runs over station ranges in order. Another axis of the same name, a corridor drawn again or one erased does not count. Or measured again on the TINs: design (N) against the ground every `FREQUENTIE` m, across the run of design next to the axis (at most `BREEDTE` m, default 100), average end areas. `AUTO` uses the corridor when the axis has one. A corridor drawn by a version before it kept its section volumes in the drawing is refused, by `AUTO` and `CORRIDOR` alike, with the command that draws it again (`CIV_CORRIDOR AS=<axis>`): the source is never switched silently. `CSV=<path>` reads a section list instead (the `corridor_<axis>.csv` a corridor writes, or your own in its columns). |
 | `FACTOR=` | m³ of compacted fill from one m³ of reused cut (shrinkage < 1, swell > 1); default 1. |
 | `HERGEBRUIK=<%>` | Share of the cut that is suitable as fill (default 100 %); the rest counts as surplus. |
 | `VRIJ=<m>` | Free haul distance (default 0: no free haul analysis). |
@@ -156,7 +164,7 @@ Open Infra computes the haul by sweeping the levels of the mass line: at every l
 
 The graph is drawn like a length profile: horizontally at the drawing scale with stations, vertically in m³ with a grid, a band with stations and the mass at them, the mass line on `OI-GRONDBALANS-MASSALIJN`, the balance line and points on `OI-GRONDBALANS-BALANS`, free haul chords on `OI-GRONDBALANS-VRIJ`, and the haul shaded on `OI-GRONDBALANS-VOORUIT` / `-TERUG`. The title and three lines of totals sit above it.
 
-JSON (`ID=`): `stations` (per station: cut, fill, reused, waste, mass), `balanspunten`, `lussen` (per loop: direction, volume, free haul chord), `verplaatst_m3`, `transport_m3km`, `gemiddelde_afstand_m`, `binnen_vrij_m3`, `bovenmatig_m3`, `bovenmatig_m3km`, `overschot_m3`, `tekort_m3`, `eindmassa_m3`, `csv`. The same list goes beside the drawing as `<drawing>_grondbalans_<axis>.csv`.
+JSON (`ID=`): `stations` (per station: cut, fill, reused, waste, mass), `balanspunten`, `lussen` (per loop: direction, volume, free haul chord), `verplaatst_m3`, `transport_m3km`, `gemiddelde_afstand_m`, `binnen_vrij_m3`, `bovenmatig_m3`, `bovenmatig_m3km`, `overschot_m3`, `tekort_m3`, `eindmassa_m3`, `csv`. The same list goes beside the drawing as `<drawing>_grondbalans_<axis>.csv` (`…_<axis>_<axis handle>.csv` when another axis has the same name).
 
 ## Values and their sources
 
@@ -171,7 +179,7 @@ JSON (`ID=`): `stations` (per station: cut, fill, reused, waste, mass), `balansp
 
 ## Checks
 
-- Unit tests (`cargo test --lib`): exact TIN volumes of a box, a pyramid (a²h/3 on RD-sized coordinates) and tilted planes, also triangulated differently; feature line heights and edits; draping with grade breaks; a square plateau whose volume matches plateau + prisms + corner cone exactly; an L-shaped plateau against a fine numerical integral of the distance field (within 0.2 %); slopes to a width and a level; two plateaus joined without overlaps or T-junctions; mass haul of a triangular loop with free haul and overhaul in closed form; balance points, reuse and factor; reading the corridor list.
+- Unit tests (`cargo test --lib`): exact TIN volumes of a box, a pyramid (a²h/3 on RD-sized coordinates) and tilted planes, also triangulated differently; feature line heights and edits; draping with grade breaks; a square plateau whose volume matches plateau + prisms + corner cone exactly; an L-shaped plateau against a fine numerical integral of the distance field (within 0.2 %); slopes to a width and a level; two plateaus joined without overlaps or T-junctions; mass haul of a triangular loop with free haul and overhaul in closed form; balance points, reuse and factor; reading a section list.
 - End to end in Open CAD Studio: `tests/e2e/grading_e2e.py` (a polder in the Dordtse Biesbosch with AHN).
 
 ## Limits
@@ -181,3 +189,4 @@ JSON (`ID=`): `stations` (per station: cut, fill, reused, waste, mass), `balansp
 - With a fall, the slopes of two edges meet on the line of equal distance; their heights there differ slightly when the edges have different heights, which gives a vertical step of a few millimetres in the TIN.
 - Where a fill slope meets a cut slope of another grading, the newest wins, which can leave a step: no feasible slope connects them.
 - Removing a grading from the design surface is not built in: undo, or draw the gradings again.
+- A design surface made before the gradings' own triangles were kept cannot be laid again. A grading drawn again there is laid over the surface as a new one, and the earlier triangles stay below it.
