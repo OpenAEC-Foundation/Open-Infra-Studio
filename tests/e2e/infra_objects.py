@@ -1009,6 +1009,13 @@ def corridor_drawn_again(root):
         total = len(send("query")["entities"]) - len(hauled)
         haul_reopened = command(f"CIV_MASS_HAUL AS={axis}", "haul_reopened", part=None)
         haul_existing = command(f"CIV_MASS_HAUL AS={existing}", "haul_existing", part=None)
+        strip = command("CIV_ALIGNMENT PI=5,20;55,20 NAAM=Strook", "strip", part=None)["as"]
+        command(f"CIV_LONG_PROFILE AS={strip}", "strip_length", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={strip} PVI=0:10.5;50:10.5", "strip_design", part=None)
+        for n, (a, b) in enumerate(((0, 23), (17, 40))):
+            command(f"CIV_CORRIDOR AS={strip} SJABLOON=weg FREQUENTIE=10 VAN={a} TOT={b}", f"strip{n}", part=None)
+        command(f"CIV_MASS_HAUL AS={strip} BRON=CORRIDOR", "strip_haul", success=False, part=None)
+        overlap = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / "strip_haul.json").read_text(encoding="utf-8"))["message"]
     old = root / "before-runs.dwg"
     shutil.copy(FIXTURES / "redraw-before-runs-7e3d794.dwg", old)
     with drawing(root, old) as (send, command):
@@ -1028,6 +1035,7 @@ def corridor_drawn_again(root):
         old_design_again = command(f"CIV_DESIGN_PROFILE AS={old_axis} PVI=0:10.6;50:10.6", "old_design", part=None)
         new_design = tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg")
         old_haul = command(f"CIV_MASS_HAUL AS={old_axis}", "old_haul", part=None)
+    assert all(n in overlap for n in ("17", "23")), ("overlapping corridors would count 17 to 23 m twice", overlap)
     print("corridor_drawn_again (before runs):", {"axis": old_axis_again, "corridor": {k: v for k, v in old_corridor_again.items() if k in ("vervangen", "niet_vervangen", "dwarsprofielen_niet_herkend")}})
     assert len(old_design) == 1 and len(new_design) == 1 and old_design != new_design and old_design_again.get("vervangen"), (old_design, new_design, old_design_again)
     assert all("CIV_CORRIDOR AS=" + old_axis in m and "BRON=TIN" in m for m in no_sections), no_sections
@@ -1063,7 +1071,8 @@ def grading_drawn_again(root):
         a_ids = sorted(oi_ids(send, a).values())
         command("CIV_PLATEAU PUNTEN=24,8;34,8;34,18;24,18 PEIL=11 TALUD=1:2 NAAM=B", "b", part=None)
         b = tagged(send, "grading=B")
-        command("CIV_FEATURE_LINE PUNTEN=40,5;50,5;50,25 HOOGTE=MAAIVELD NAAM=K", "k", part=None)
+        k_line = command("CIV_FEATURE_LINE PUNTEN=40,5;50,5;50,25 HOOGTE=MAAIVELD NAAM=K", "k", part=None)["kantlijn"]
+        command(f"CIV_FEATURE_LINE_RAISE KANTLIJN={k_line} DZ=1", "k_raise", part=None)
         k = tagged(send, "kantlijn=K")
         command("CIV_SLOPE PUNTEN=5,26;30,26 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "s", part=None)
         slope = tagged(send, "grading=S")
@@ -1127,6 +1136,10 @@ def grading_drawn_again(root):
         stack_before = command("CIV_TERRAIN_ORDER", "order_before", part=None)
         p_again = command("CIV_PLATEAU PUNTEN=11,8;21,8;21,18;11,18 " + plateau.format(11.4, "P"), "p_again", part=None)
         q_again = command("CIV_PLATEAU PUNTEN=41,8;51,8;51,18;41,18 " + plateau.format(11.4, "Q"), "q_again", part=None)
+        on_b = lambda: {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("B-") and "grading=P" in fields(send, e["handle"], "OPENINFRA")}
+        existing_p = on_b()
+        command("CIV_PLATEAU PUNTEN=26,20;34,20;34,26;26,26 PEIL=11 TALUD=1:2 STATUS=N SAMENVOEGEN=nee NAAM=P", "p_design", part=None)
+        existing_p_after = on_b()
         stack_after = command("CIV_TERRAIN_ORDER", "order_after", part=None)
         send("save", path=str(root / "stack.dwg"))
     with drawing(root, root / "stack.dwg") as (send, command):
@@ -1139,6 +1152,7 @@ def grading_drawn_again(root):
                 sorted((d["naam"], tuple(sorted(n for v in d.get("vervangt", []) for n in names(v)))) for d in listing["volgorde"]))
     print("grading_drawn_again (existing ground):", {"before": standing(stack_before), "after": standing(stack_after), "reopened": standing(stack_reopened), "p_again": p_again.get("vervangen"), "q_again": q_again.get("vervangen")})
     assert standing(stack_before) == (["Nieuw", "Ground", "P"], [("Oud", "P"), ("Q", "Nieuw")], [("Ground", ()), ("Nieuw", ("Q",)), ("P", ("Oud",))]), standing(stack_before)
+    assert existing_p and existing_p_after == existing_p, ("a design plateau of the name leaves the existing one", len(existing_p), len(existing_p_after))
     assert standing(stack_after) == standing(stack_before), ("a grading drawn again keeps its place and its links", standing(stack_before), standing(stack_after))
     assert standing(stack_reopened) == standing(stack_before), ("and after reopening", standing(stack_reopened))
 
@@ -1211,6 +1225,12 @@ def axis_drawn_again(root):
         check = command("CIV_PROFILES_UPDATE CONTROLE", "check", part=None)
         second_ifc = alignment_ids(export_ifc(command, root / "second.ifc", "second_ifc")[0])
         after = annotations(send)
+        sections_layer = next(l for l in {e["layer"] for e in send("query")["entities"]} if l.endswith("-AL-VERWIJZING_DOORSNEDE-G"))
+        send("run", cmd=f"-LAYER LO {sections_layer} ")
+        ahead = entities()
+        command("CIV_PROFILES_UPDATE", "update_refused", success=False, part=None)
+        update_refused = entities() == ahead
+        send("run", cmd=f"-LAYER U {sections_layer} ")
         updated = command("CIV_PROFILES_UPDATE", "update", part=None)
         relabelled = command("CIV_LABELS_UPDATE", "relabel", part=None)
         fresh = command("CIV_PROFILES_UPDATE CONTROLE", "check_after", part=None)
@@ -1229,6 +1249,10 @@ def axis_drawn_again(root):
         file_again = command("CIV_ALIGNMENT PI=5,21;55,21 NAAM=Imp", "file_again", part=None)
         file_axes = axes_named(send)[("Imp", "N")]
         file_data = fields(send, from_file, "OPENINFRA")
+        imported.write_text(imported.read_text(encoding="utf-8").replace("<End>20 55</End>", "<End>20 50</End>"), encoding="utf-8")
+        reread = command(f"CIV_LANDXML {imported} STATUS=N", "reimported", part=None)
+        reread_axes = axes_named(send)[("Imp", "N")]
+        command("CIV_ALIGNMENT PI=5,21;55,21 NAAM=Imp STATUS=N", "file_again2", part=None)
         command(f"CIV_LONG_PROFILE AS={from_file}", "file_length", part=None)
         command(f"CIV_DESIGN_PROFILE AS={from_file} PVI=0:10.5;50:10.5", "file_design", part=None)
         axis_layer = next(e["layer"] for e in send("query")["entities"] if e["handle"] == from_file)
@@ -1248,6 +1272,16 @@ def axis_drawn_again(root):
         design_side = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("N-")}
         command(f"CIV_ALIGNMENT AS={existing}", "existing_again", part=None)
         design_side_after = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("N-")}
+        sheet_axis = command("CIV_ALIGNMENT PI=5,10;55,10 NAAM=Blad", "sheet_axis", part=None)["as"]
+        layouts = lambda: [l["name"] for l in send("layouts")["layouts"]]
+        ahead, layouts_ahead = entities(), layouts()
+        sheets = command(f"CIV_SHEETS AS={sheet_axis} FORMAAT=A3 SCHAAL=1:100", "sheets", part=None)
+        sheets_drawn = entities() - ahead
+        send("run", cmd="U")
+        sheets_undone = (entities() == ahead, layouts() == layouts_ahead)
+    assert reread_axes == [from_file], ("a file read again revises its axis", reread_axes)
+    assert update_refused, "a refused profile update leaves every profile as it was"
+    assert len(sheets["layouts"]) > 1 and sheets_drawn and sheets_undone == (True, True), ("one undo takes back the whole sheet set", sheets["layouts"], len(sheets_drawn), sheets_undone)
     print("axis_drawn_again (refused, given, moved):", {"refusals": refusals, "lane": lane_again.get("herzien"), "lanes": lanes})
     assert all(same and abs(at - placed) < 0.01 for _, same, at in refusals), ("a refused revision changes nothing", placed, refusals)
     assert design_side_after == design_side and axis in design_side, ("the existing axis by handle leaves the design axis of its name", len(design_side), len(design_side_after))

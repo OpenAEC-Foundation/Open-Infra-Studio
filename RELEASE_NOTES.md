@@ -332,7 +332,7 @@ A new test set fetches data at 16 locations, from Dordrecht and the Vaalserberg 
 - **KLIC IMKL theme colours** now follow the PMKL-handreiking 3.0 (PMKL guideline) exactly: buisleiding gevaarlijke inhoud (pipelines with hazardous contents) #ff7f00, plus wees (orphaned) and overig (other).
 - **`GIS_SITE … RELATIEF`** sets the project location with the base point at 0,0.
 
-Test set ([tests/README.md](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/blob/main/tests/README.md)):
+Test set ([tests/README.md](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/blob/8ee94676d1f291fa34236f7674f53f58d563ec04/tests/README.md)):
 - **Offline:** on every push to GitHub.
 - **Online:** weekly, with search, map image, BGT, BRK, OSM, AHN, profile and point cloud for each location.
 - **End-to-end in Open CAD Studio:** import, move, change layer, erase, undo, save and reopen, mm drawing, relative coordinates.

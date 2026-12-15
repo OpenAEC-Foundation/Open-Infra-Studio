@@ -26,7 +26,7 @@ pub fn replace<R>(
     key: Option<&str>,
     earlier: impl FnOnce(Vec<Handle>) -> Result<Vec<Handle>, String>,
     draw: impl FnOnce() -> Result<R, String>,
-) -> Result<(R, Vec<Handle>), String> {
+) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
     bridge::with_import_undo(label, || {
         let earlier = earlier(key.map(drawn).unwrap_or_default())?;
         let (r, drawn) = bridge::collect_drawn(draw);
@@ -53,12 +53,20 @@ pub fn replace<R>(
         let removed = bridge::remove_drawn(label, &present)?;
         let removed_set: std::collections::HashSet<Handle> = removed.iter().copied().collect();
         bridge::index_forget(&removed_set);
+        let left: Vec<Handle> = present.iter().map(|(h, _)| *h).filter(|h| !removed_set.contains(h)).collect();
         if let Some(key) = key {
-            let mut kept = drawn.clone();
-            kept.extend(present.iter().map(|(h, _)| *h).filter(|h| !removed_set.contains(h)));
-            keep(key, &kept);
+            keep(key, &[drawn.as_slice(), left.as_slice()].concat());
         }
         super::api::note("vervangen", removed.len());
-        Ok((r, drawn))
+        Ok((r, drawn, left))
     })
+}
+
+pub fn edited(owner: Handle, gone: &[Handle], new: &[Handle]) {
+    let changed: Vec<(String, Vec<Handle>)> = bridge::index_read()
+        .into_iter()
+        .filter(|(k, _, hs)| k == KIND && hs.contains(&owner))
+        .map(|(_, key, hs)| (key, hs.into_iter().filter(|h| !gone.contains(h)).chain(new.iter().copied()).collect()))
+        .collect();
+    bridge::index_set_many(KIND, &changed);
 }

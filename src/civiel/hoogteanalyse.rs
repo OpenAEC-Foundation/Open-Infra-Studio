@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
+use ocs_plugin_api::host::codec::entities::{BoundaryEdge, TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{Color, EntityType, Handle};
 
 use super::terrein::{Surface, Tin};
@@ -440,16 +440,44 @@ fn left(mut t: EntityType) -> EntityType {
     t
 }
 
-fn drawn_before() -> Result<Vec<Handle>, String> {
+fn drawn_before(extent: [f64; 4], tol: f64) -> Result<(Vec<Handle>, usize), String> {
     let mut found = super::rerun::drawn(&super::rerun::key(TOOL, ""));
+    let mut covered: Option<[f64; 4]> = None;
     crate::bridge::visit_query_pages(serde_json::json!({"layer": "OI-ANALYSE-HOOGTE-*"}), 5000, |e| {
         let rest = e.common().layer.trim_start_matches("OI-ANALYSE-HOOGTE-").to_owned();
-        if rest == "LEGENDA" || (rest.len() == 2 && rest.chars().all(|c| c.is_ascii_digit())) {
+        let band = rest.len() == 2 && rest.chars().all(|c| c.is_ascii_digit());
+        if rest == "LEGENDA" || band {
             found.push(e.common().handle);
+        }
+        if let (true, Some(b)) = (band, band_extent(&e)) {
+            covered = Some(covered.map_or(b, |c| [c[0].min(b[0]), c[1].min(b[1]), c[2].max(b[2]), c[3].max(b[3])]));
         }
         Ok(())
     })?;
-    Ok(found)
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|h| seen.insert(*h));
+    match covered {
+        Some(c) if (0..4).all(|i| (c[i] - extent[i]).abs() <= tol) => Ok((found, 0)),
+        _ => Ok((Vec::new(), found.len())),
+    }
+}
+
+fn band_extent(e: &EntityType) -> Option<[f64; 4]> {
+    let corners: Vec<[f64; 2]> = match e {
+        EntityType::Solid(s) if s.third_corner == s.fourth_corner => [s.first_corner, s.second_corner, s.third_corner].iter().map(|p| [p.x, p.y]).collect(),
+        EntityType::Hatch(h) => h
+            .paths
+            .iter()
+            .flat_map(|p| &p.edges)
+            .flat_map(|edge| match edge {
+                BoundaryEdge::Polyline(pl) => pl.vertices.iter().map(|v| [v.x, v.y]).collect(),
+                BoundaryEdge::Line(l) => vec![[l.start.x, l.start.y], [l.end.x, l.end.y]],
+                _ => Vec::new(),
+            })
+            .collect(),
+        _ => return None,
+    };
+    (!corners.is_empty()).then(|| corners.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]))
 }
 
 const TOOL: &str = "hoogteanalyse";
@@ -509,7 +537,7 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
     let title_text = tr_format!("Hoogteanalyse {}", "Elevation analysis {}", what);
     let wide = labels.iter().map(|l| l.chars().count() as f64 * 1.8 * 0.8 + 10.0).chain([title_text.chars().count() as f64 * 2.5 * 0.8]).fold(0.0, f64::max) * k;
     let want = [x1 + 10.0 * k, y1 - n as f64 * (box_h + 1.5 * k), x1 + 10.0 * k + wide, y1 + 4.0 * k + 2.5 * k];
-    let run = super::rerun::key(TOOL, &tag);
+    let run = super::rerun::key(TOOL, &subject.key());
     let [dx, _] = super::clear_of(&["OI-ANALYSE-HOOGTE-*-LEGENDA"], &super::rerun::drawn(&run), want, false, 5.0 * k);
     let lx = want[0] + dx;
     let mut rows = Vec::new();
@@ -529,10 +557,19 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
     super::api::note("gebieden", regions.len());
     super::api::note("open_randen", open);
     let label = tr("Hoogteanalyse", "Elevation analysis");
-    let earlier = |earlier: Vec<Handle>| if earlier.is_empty() { drawn_before() } else { Ok(earlier) };
-    let (written, _) = super::rerun::replace(label, Some(&run), earlier, || out.write_handles(label))?;
+    let left_before = std::cell::Cell::new(0);
+    let earlier = |earlier: Vec<Handle>| {
+        if !earlier.is_empty() {
+            return Ok(earlier);
+        }
+        let (before, left) = drawn_before(tin.extent(), 1e-3 * f)?;
+        left_before.set(left);
+        Ok(before)
+    };
+    let (written, _, _) = super::rerun::replace(label, Some(&run), earlier, || out.write_handles(label))?;
     let written = written.len();
-    let warning = if open > 0 {
+    let left_before = left_before.get();
+    let mut warning = if open > 0 {
         tr_format!(
             " Let op: {open} rand(en) sloten niet; controleer de vlakken met de hoogtelijnen.",
             " Note: {open} outline(s) did not close; check the areas against the contours.",
@@ -540,6 +577,13 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
     } else {
         String::new()
     };
+    if left_before > 0 {
+        super::api::note("eerdere_niet_herkend", left_before);
+        warning.push_str(&tr_format!(
+            " Een analyse van een eerdere versie ({left_before} elementen op OI-ANALYSE-HOOGTE-nn) is niet van dit terrein te herkennen en blijft staan; een analyse van het terrein dat ze besloeg vervangt haar, of wis haar met de hand.",
+            " An analysis of an earlier version ({left_before} entities on OI-ANALYSE-HOOGTE-nn) cannot be known to be of this terrain and stays; an analysis of the terrain it covered replaces it, or erase it by hand.",
+        ));
+    }
     Ok(tr_format!(
         "Hoogteanalyse {what}: {n} banden van {} m, {} tot {} m — {} gebieden, {written} elementen (lagen {prefix}-..).",
         "Elevation analysis {what}: {n} bands of {} m, {} to {} m — {} regions, {written} entities (layers {prefix}-..).",
