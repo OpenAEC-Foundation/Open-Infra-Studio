@@ -217,9 +217,10 @@ impl Ground {
     }
 
     /// The fingerprint of the ground at `points`: the heights the drawing
-    /// takes there and their height reference. A revision, a change of the
-    /// order or a survey that gives other heights there changes it; a
-    /// survey that gives none of them does not. A ground that cannot be
+    /// takes there, the deliveries that give them (a product names them)
+    /// and their height reference. A revision, a change of the order or a
+    /// survey that gives other heights there changes it; a survey that
+    /// gives none of them does not. A ground that cannot be
     /// read there (height references that differ) is recorded as such: the
     /// product stays in the graph, out of date, and an update refuses
     /// until it can be read. It must never be recorded as if the terrain
@@ -240,7 +241,10 @@ impl Ground {
         }
         match g.check() {
             Ok(reference) => {
-                let texts = if reference.known() { vec![reference.datum.clone(), reference.system.clone()] } else { Vec::new() };
+                let mut texts = g.used_labels();
+                if reference.known() {
+                    texts.extend([reference.datum.clone(), reference.system.clone()]);
+                }
                 super::labels::fingerprint(&values, &texts)
             }
             Err(e) => format!("{UNREADABLE}{e}"),

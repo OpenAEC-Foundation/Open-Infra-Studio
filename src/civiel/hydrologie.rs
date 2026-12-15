@@ -95,7 +95,8 @@ pub struct DropPath {
     pub points: Vec<P3>,
     pub stop: Stop,
     /// The triangles it ran over, both sides of a step down a seam
-    /// included: the ground it read.
+    /// included, and the ground beyond a seam whose height made it turn or
+    /// stop: the ground it read.
     pub over: Vec<usize>,
 }
 
@@ -245,10 +246,12 @@ impl Flow {
     /// The one seam rule, for a drop at `q` (height `here`) on edge `iu`–`iw`
     /// of `t` that has no neighbour across it, heading `d`: across a seam
     /// the drop goes on, down a step; against higher ground it runs along
-    /// the edge, down; past the outline it runs off.
-    fn seam(&self, t: usize, q: XY, here: f64, d: XY, size: f64, (iu, iw): (usize, usize)) -> Seam {
+    /// the edge, down; past the outline it runs off. The ground beyond
+    /// decided it, whatever the drop does: it goes in `over`.
+    fn seam(&self, t: usize, q: XY, here: f64, d: XY, size: f64, (iu, iw): (usize, usize), over: &mut BTreeSet<usize>) -> Seam {
         let past = [q[0] + d[0] * size * 1e-6, q[1] + d[1] * size * 1e-6];
         let Some(t2) = self.beyond(t, past) else { return Seam::Stop(Stop::Edge) };
+        over.insert(t2);
         let there = self.plane_z(t2, q);
         let step = 1e-9 * (1.0 + here.abs());
         if there <= here + step {
@@ -396,7 +399,7 @@ impl Flow {
                         let next = match self.nb[t][k] {
                             Some(t2) if hop_from != Some(t2) => Some(Seam::Into(t2, None)),
                             Some(_) => None,
-                            None => match self.seam(t, cur, self.plane_z(t, cur), d, size, (iu, iw)) {
+                            None => match self.seam(t, cur, self.plane_z(t, cur), d, size, (iu, iw), &mut over) {
                                 Seam::Into(t2, _) if hop_from == Some(t2) => None,
                                 s => Some(s),
                             },
@@ -450,7 +453,7 @@ impl Flow {
                     let Some(t2) = self.nb[t][k] else {
                         // No neighbour along the edge: the outline, or a
                         // seam of the composite.
-                        match self.seam(t, q, zu + mu * (zw - zu), d, size, (iu, iw)) {
+                        match self.seam(t, q, zu + mu * (zw - zu), d, size, (iu, iw), &mut over) {
                             Seam::Into(t2, down) => {
                                 if let Some(z) = down {
                                     pts.push([q[0], q[1], z]);
@@ -545,6 +548,7 @@ impl Flow {
                         // On the outline of its piece of the composite: down
                         // a step onto the ground beside it, if that is lower.
                         let beside: Vec<(usize, f64)> = self.holding(pv).filter(|u| !self.around[v].contains(u)).map(|u| (u, self.plane_z(u, pv))).collect();
+                        over.extend(beside.iter().map(|(u, _)| *u));
                         let step = 1e-9 * (1.0 + zv.abs());
                         if let Some(&(u, z)) = beside.iter().filter(|(_, z)| *z < zv - step).min_by(|a, b| a.1.total_cmp(&b.1)) {
                             pts.push([pv[0], pv[1], z]);

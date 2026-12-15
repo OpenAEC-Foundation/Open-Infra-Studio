@@ -196,16 +196,6 @@ pub struct Key {
 }
 
 impl Key {
-    /// A delivery about to arrive.
-    pub(crate) fn arriving(origin: Origin, dates: Dates) -> Key {
-        Key { origin, dates, first: u64::MAX }
-    }
-
-    /// Whether `self` lies above `other` by default.
-    pub(crate) fn above(&self, other: &Key) -> bool {
-        self.over(other).0
-    }
-
     /// Whether `self` lies above `other` by default, and why. A survey date
     /// decides between two that state one, and lies above a delivery that
     /// states only the date its file was written: a file can be written long
@@ -510,11 +500,18 @@ fn stacked<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
 /// The ground for a tool that samples: per place, the highest current
 /// delivery of the first status (in the order asked) that covers it. Only
 /// what is sampled takes part. Call [`Ground::check`] before drawing.
+///
+/// Only the existing ground (B) is a stack. Two designs (N) that cover one
+/// place at other heights leave the height there open: the tool must
+/// refuse and name both ([`Ground::check`], [`Ground::conflict`]).
 pub struct Ground {
     /// Per status, its deliveries top first.
     sets: Vec<(char, Vec<Delivery>)>,
     used: BTreeSet<(usize, usize)>,
     references: HeightReferences,
+    /// The first place where two deliveries of a status without an order
+    /// give other heights: their labels and where.
+    conflict: Option<(char, String, String, XY)>,
 }
 
 impl Ground {
@@ -531,7 +528,7 @@ impl Ground {
                 (s, mine)
             })
             .collect();
-        Ok(Ground { sets, used: BTreeSet::new(), references: HeightReferences::default() })
+        Ok(Ground { sets, used: BTreeSet::new(), references: HeightReferences::default(), conflict: None })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -542,13 +539,18 @@ impl Ground {
     /// gave it: the highest delivery there, exactly.
     pub fn sample(&mut self, p: XY) -> Option<(char, f64)> {
         for (s, (status, deliveries)) in self.sets.iter().enumerate() {
-            for (i, d) in deliveries.iter().enumerate() {
-                let Some(z) = d.tin.height(p) else { continue };
-                if self.used.insert((s, i)) {
-                    self.references.add(d.tin.reference.clone());
-                }
-                return Some((*status, z));
+            let mut covering = deliveries.iter().enumerate().filter_map(|(i, d)| d.tin.height(p).map(|z| (i, z)));
+            let Some((i, z)) = covering.next() else { continue };
+            if self.used.insert((s, i)) {
+                self.references.add(deliveries[i].tin.reference.clone());
             }
+            if *status != 'B' && self.conflict.is_none() {
+                let same = SAME_HEIGHT_M * unit_factor();
+                if let Some((j, _)) = covering.find(|(_, w)| (w - z).abs() > same) {
+                    self.conflict = Some((*status, deliveries[i].label(), deliveries[j].label(), p));
+                }
+            }
+            return Some((*status, z));
         }
         None
     }
@@ -557,6 +559,23 @@ impl Ground {
     pub fn reset(&mut self) {
         self.used.clear();
         self.references = HeightReferences::default();
+        self.conflict = None;
+    }
+
+    /// Two deliveries without an order between them (designs) that gave
+    /// other heights at a place sampled.
+    pub fn conflict(&self) -> Result<(), String> {
+        match &self.conflict {
+            None => Ok(()),
+            Some((status, a, b, at)) => Err(t!(
+                "{} en {} (status {}) liggen over elkaar met andere hoogtes, bij {}: welke geldt is niet bepaald. Verwijder of verschuif er één.",
+                "{} and {} (status {}) lie over each other at other heights, at {}: which one counts is not decided. Remove or move one of them.",
+                a,
+                b,
+                status,
+                place(*at)
+            )),
+        }
     }
 
     /// The declarations of the deliveries sampled so far.
@@ -564,8 +583,10 @@ impl Ground {
         &self.references
     }
 
-    /// What was sampled may be used: one height reference.
+    /// What was sampled may be used: one height reference, and one height
+    /// at every place.
     pub fn check(&self) -> Result<HeightReference, String> {
+        self.conflict()?;
         self.references.for_calculation()
     }
 
@@ -583,6 +604,11 @@ impl Ground {
     /// Their names, top first: `Inmeting R1 boven Terrein 1`.
     pub fn names(&self) -> String {
         stacked(self.shown().iter().map(|d| d.name.as_str()))
+    }
+
+    /// The deliveries sampled so far as a designer knows them, top first.
+    pub(crate) fn used_labels(&self) -> Vec<String> {
+        self.used().map(Delivery::label).collect()
     }
 
     /// Their names, top first, as a list.
@@ -1371,6 +1397,16 @@ enum Slot<'a> {
     New(usize),
 }
 
+/// Where new surfaces of existing ground lie by default: `stack` (bottom
+/// first) with them arrived, each by its own dates, the later in the file
+/// as the later arrival. The import places them so, and its message and
+/// the import dialog say what this gives.
+fn arrival<'a>(stack: &[&'a Delivery], origin: Origin, dates: &[Dates]) -> Vec<Slot<'a>> {
+    let n = dates.len();
+    let keys: Vec<Key> = dates.iter().enumerate().map(|(i, d)| Key { origin, dates: d.clone(), first: u64::MAX - (n - 1 - i) as u64 }).collect();
+    arrive(stack, &keys)
+}
+
 /// `stack` (bottom first) with deliveries arriving at their default place,
 /// in the order they arrive: each directly under the lowest that lies
 /// above it by default, else on top.
@@ -1491,7 +1527,10 @@ impl Choice {
 
 /// The places of an import's new deliveries, decided before anything is
 /// drawn: their order numbers go into their object data as they are drawn.
+/// It holds the write lock until it is dropped, after the import's write:
+/// another import decides its place after this one is in the drawing.
 pub(crate) struct Placement {
+    _held: bridge::WritesHeld,
     origin: Origin,
     /// Per new surface of existing ground, in the order they are drawn.
     dates: Vec<Dates>,
@@ -1500,6 +1539,8 @@ pub(crate) struct Placement {
     renumbered: Vec<(Handle, f64)>,
     replacement: Option<Replacement>,
     chosen: bool,
+    /// Per new surface, its place among the existing ground (higher lies on top).
+    place: Vec<usize>,
 }
 
 impl Placement {
@@ -1508,12 +1549,14 @@ impl Placement {
     /// states. A design (status N) has no place in the order.
     pub(crate) fn plan(choice: &Choice, status: crate::nlcs::Status, origin: Origin, new: &[(&Tin, Dates)]) -> Result<Placement, String> {
         let mut placement = Placement {
+            _held: bridge::hold_writes(),
             origin,
             dates: new.iter().map(|(_, d)| d.clone()).collect(),
             ranks: Vec::new(),
             renumbered: Vec::new(),
             replacement: None,
             chosen: matches!(choice, Choice::Above(_) | Choice::Below(_)),
+            place: (0..new.len()).collect(),
         };
         if status != crate::nlcs::Status::B || new.is_empty() {
             if *choice != Choice::Default {
@@ -1529,8 +1572,7 @@ impl Placement {
         let deliveries = Deliveries::read(&doc)?;
         let stack = deliveries.stack('B');
         let n = new.len();
-        // Later in the file is the later arrival.
-        let keys: Vec<Key> = new.iter().enumerate().map(|(i, (_, d))| Key { origin, dates: d.clone(), first: u64::MAX - (n - 1 - i) as u64 }).collect();
+        let dates: Vec<Dates> = new.iter().map(|(_, d)| d.clone()).collect();
         let list = match choice {
             Choice::Above(x) | Choice::Below(x) => {
                 let d = deliveries.find(&doc, x)?;
@@ -1546,12 +1588,22 @@ impl Placement {
             Choice::Replaces(what) => {
                 let tins: Vec<&Tin> = new.iter().map(|(t, _)| *t).collect();
                 placement.replacement = Some(Replacement::plan(&doc, &deliveries, what, &tins)?);
-                arrive(&stack, &keys)
+                arrival(&stack, origin, &dates)
             }
-            Choice::Default => arrive(&stack, &keys),
+            Choice::Default => arrival(&stack, origin, &dates),
         };
+        for (at, slot) in list.iter().enumerate() {
+            if let Slot::New(i) = slot {
+                placement.place[*i] = at;
+            }
+        }
         (placement.ranks, placement.renumbered) = number(&list, n);
         Ok(placement)
+    }
+
+    /// Whether new surface `i` lies above new surface `j` where they overlap.
+    pub(crate) fn above(&self, i: usize, j: usize) -> bool {
+        self.place.get(i) > self.place.get(j)
     }
 
     /// The object data that puts new surface `i` (of existing ground) in
@@ -1705,6 +1757,13 @@ impl Replacement {
                     id
                 }
             };
+            // Plain faces are one delivery per layer: on the V layer, an
+            // identity of its own keeps this one apart from others replaced
+            // from that layer.
+            if o.plain {
+                let (_, records) = own_identity(doc, deliveries, &ids, o);
+                edits.stamp(doc, deliveries, o, &records);
+            }
             let (name, id) = (s.name.clone(), id.to_string());
             edits.on(doc, deliveries, o, |e| {
                 let layer = with_status(&e.common().layer, 'V');
@@ -1753,11 +1812,11 @@ impl Replacement {
         super::api::note("zonder_maaiveld_m2", left);
         if left > 0.5 {
             text.push_str(&t!(
-                " Van {} ligt {:.0} m² nu zonder maaiveld. Om dat te houden: lees het nieuwe terrein in met BOVEN= in plaats van VERVANGT=, of zet de oude terug (CIV_TERRAIN_ORDER HERSTEL={}).",
-                " {1:.0} m² of {0} now has no ground. To keep it: read the new terrain with BOVEN= instead of VERVANGT=, or restore the old one (CIV_TERRAIN_ORDER HERSTEL={2}).",
+                " Van {} ligt {:.0} m² nu zonder maaiveld. Om dat te houden: lees het nieuwe terrein in met BOVEN= in plaats van VERVANGT=, of zet de oude terug ({}).",
+                " {1:.0} m² of {0} now has no ground. To keep it: read the new terrain with BOVEN= instead of VERVANGT=, or restore the old one ({2}).",
                 old_labels,
                 left,
-                olds.iter().map(|d| handle_text(d.first)).collect::<Vec<_>>().join(";")
+                olds.iter().map(|d| format!("CIV_TERRAIN_ORDER HERSTEL={}", handle_text(d.first))).collect::<Vec<_>>().join(", ")
             ));
         }
         // What was drawn on the old ground: the profiles in the graph that
@@ -1932,22 +1991,28 @@ pub(crate) fn overlap_text(overlaps: &[serde_json::Value]) -> String {
 
 /// For an import dialog: the current deliveries of status B that the
 /// new surfaces overlap, with whether name and extent match (a likely
-/// revision) and whether the new one would lie above it by default.
+/// revision), and for each new surface that overlaps it whether it would
+/// lie above it by default ([`arrival`], as the import places it).
 /// Surfaces in drawing coordinates.
-pub(crate) fn candidates(doc: &CadDocument, new: &[(String, Tin)], key: &Key) -> Vec<(Handle, String, bool, bool)> {
+pub(crate) fn candidates(doc: &CadDocument, new: &[(String, Tin, Dates)], origin: Origin) -> Vec<(Handle, String, bool, Vec<(String, bool)>)> {
     let Ok(deliveries) = Deliveries::read(doc) else { return Vec::new() };
     let stack = deliveries.stack('B');
-    let list = arrive(&stack, std::slice::from_ref(key));
-    let at = list.iter().position(|s| matches!(s, Slot::New(_))).unwrap_or(0);
+    let list = arrival(&stack, origin, &new.iter().map(|(_, _, d)| d.clone()).collect::<Vec<_>>());
+    let at = |slot: &dyn Fn(&Slot) -> bool| list.iter().position(slot).unwrap_or(0);
     let mut out = Vec::new();
     for d in stack.iter().rev() {
-        let hits: Vec<&(String, Tin)> = new.iter().filter(|(_, t)| surfaces_overlap(t, &d.tin)).collect();
+        let old = at(&|s| matches!(s, Slot::Old(o) if o.first == d.first));
+        let hits: Vec<(String, bool)> = new
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, t, _))| surfaces_overlap(t, &d.tin))
+            .map(|(i, (name, _, _))| (name.clone(), at(&|s| matches!(s, Slot::New(k) if *k == i)) > old))
+            .collect();
         if hits.is_empty() {
             continue;
         }
-        let alike = hits.iter().any(|(name, t)| same_name(name, &d.name) && same_extent(t.extent(), d.tin.extent()));
-        let below = list.iter().position(|s| matches!(s, Slot::Old(o) if o.first == d.first)).is_some_and(|i| i < at);
-        out.push((d.first, d.label(), alike, below));
+        let alike = new.iter().any(|(name, t, _)| surfaces_overlap(t, &d.tin) && same_name(name, &d.name) && same_extent(t.extent(), d.tin.extent()));
+        out.push((d.first, d.label(), alike, hits));
     }
     out
 }

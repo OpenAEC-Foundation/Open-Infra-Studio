@@ -335,7 +335,9 @@ pub fn gather_from(
             continue;
         }
         let status = layer.chars().next().unwrap_or('B').to_ascii_uppercase();
-        let key = terrains.key(e);
+        // Faces without object data of their own: as the terrain reader
+        // groups them, per layer and, once superseded, per identity.
+        let key = if super::levering::placed_only(e) { terrains.delivery(e) } else { terrains.key(e) };
         match groups.iter_mut().find(|g| g.0 == status && g.1 == key) {
             Some(g) => g.2.push(e.common().handle),
             None => groups.push((status, key, vec![e.common().handle], e)),
