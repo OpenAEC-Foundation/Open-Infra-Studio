@@ -123,33 +123,53 @@ impl Identities {
             // A legacy terrain tile has no part number: its rank among
             // all entities with this id, so stamping some keeps the rest.
             let members: Vec<(Handle, u32, bool)> = members.iter().enumerate().map(|(rank, (h, part, own))| (*h, part.unwrap_or(rank as u32), *own)).collect();
-            let mut current: Vec<(Handle, u32, bool)> = Vec::new();
-            let mut first = true;
-            let mut flush = |current: &mut Vec<(Handle, u32, bool)>, first: &mut bool| {
-                if current.is_empty() {
-                    return;
+            // In handle order, a part seen before starts the next instance.
+            let mut runs: Vec<Vec<(Handle, u32, bool)>> = Vec::new();
+            for m in members {
+                match runs.last_mut() {
+                    Some(run) if !run.iter().any(|c| c.1 == m.1) => run.push(m),
+                    _ => runs.push(vec![m]),
                 }
-                let object = if *first { id } else { derive(id, &handle_text(current[0].0)) };
+            }
+            // A copy holds the parts that were copied together: they lie as
+            // the original's do, moved and turned as one. Parts copied one
+            // by one, each to its own place, are copies of their own.
+            let original: HashMap<u32, [f64; 3]> = runs.first().into_iter().flatten().filter_map(|m| Some((m.1, anchor(doc.get_entity(m.0)?)))).collect();
+            let mut split = runs.drain(..1.min(runs.len())).collect::<Vec<_>>();
+            for run in runs {
+                let mut copies: Vec<Vec<(Handle, u32, bool)>> = Vec::new();
+                for m in run {
+                    let at = |m: &(Handle, u32, bool)| Some((original.get(&m.1).copied()?, anchor(doc.get_entity(m.0)?)));
+                    let fits = |copy: &Vec<(Handle, u32, bool)>| {
+                        copy.iter().all(|c| match (at(&m), at(c)) {
+                            (Some((p, q)), Some((pc, qc))) => {
+                                let (before, after) = (dist(p, pc), dist(q, qc));
+                                (before - after).abs() <= 1e-6 * before.max(1.0)
+                            }
+                            _ => true,
+                        })
+                    };
+                    match copies.iter_mut().find(|c| fits(c)) {
+                        Some(copy) => copy.push(m),
+                        None => copies.push(vec![m]),
+                    }
+                }
+                split.extend(copies);
+            }
+            for (n, run) in split.into_iter().enumerate() {
+                let first = n == 0;
+                let object = if first { id } else { derive(id, &handle_text(run[0].0)) };
                 let at = instances.len();
-                for &(h, part, own) in current.iter() {
-                    let state = match (*first, own) {
+                for &(h, part, own) in &run {
+                    let state = match (first, own) {
                         (true, true) => State::Stored,
                         (true, false) => State::Legacy,
                         (false, _) => State::Copy(id),
                     };
                     of.insert(h, (Identity { object, part, state }, at));
                 }
-                instances.push(current.iter().map(|m| m.0).collect());
-                current.clear();
-                *first = false;
-            };
-            for m in members {
-                if current.iter().any(|c| c.1 == m.1) {
-                    flush(&mut current, &mut first);
-                }
-                current.push(m);
+                instances.push(run.iter().map(|m| m.0).collect());
             }
-            flush(&mut current, &mut first);
         }
         for h in plain {
             of.insert(h, (derived(drawing, h), instances.len()));
@@ -199,6 +219,24 @@ impl Identities {
         }
         out.into_values().collect()
     }
+}
+
+/// Where an entity lies, as a point that moves and turns with it: the
+/// mean of a mesh's vertices, else the middle of its extent.
+fn anchor(e: &EntityType) -> [f64; 3] {
+    if let EntityType::Mesh(m) = e {
+        if !m.vertices.is_empty() {
+            let n = m.vertices.len() as f64;
+            let s = m.vertices.iter().fold([0.0; 3], |s, v| [s[0] + v.x, s[1] + v.y, s[2] + v.z]);
+            return s.map(|c| c / n);
+        }
+    }
+    let b = e.as_entity().bounding_box();
+    [(b.min.x + b.max.x) / 2.0, (b.min.y + b.max.y) / 2.0, (b.min.z + b.max.z) / 2.0]
+}
+
+fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 fn derived(drawing: Uuid, h: Handle) -> Identity {

@@ -672,24 +672,35 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
 pub(crate) const TERRAIN_ID: &str = "oi.terrain.v1.id";
 
 /// A large TIN can span several meshes. COPY duplicates their entire
-/// record, including the delivery ID. Handles only grow, so the first
-/// tiles that add up to the recorded total are the delivery itself. A
-/// later complete set is one copy. Anything else stays a separate mesh.
-/// No drawing metadata is rewritten.
+/// record, including the delivery ID. A mesh with an identity
+/// ([`crate::identity`]) is a tile of the object it names: the delivery, or
+/// one copy of it, however its tiles were copied. For meshes from before
+/// identities: handles only grow, so the first tiles that add up to the
+/// recorded total are the delivery itself. A later complete set is one
+/// copy. Anything else stays a separate mesh. No drawing metadata is
+/// rewritten.
 pub(crate) struct TerrainGroups {
     copies: HashMap<Handle, String>,
+    /// The object of each mesh with an identity.
+    objects: HashMap<Handle, uuid::Uuid>,
 }
 
 impl TerrainGroups {
     pub(crate) fn new(doc: &CadDocument) -> Self {
+        let ids = crate::identity::Identities::read(doc, uuid::Uuid::nil());
+        let mut copies = HashMap::new();
+        let mut objects = HashMap::new();
         let mut records = HashMap::<String, (usize, Vec<(Handle, usize)>)>::new();
         for e in doc.model_space_entities() {
             let EntityType::Mesh(mesh) = e else { continue };
             let Some(expected) = crate::object_data::value(e, "driehoeken").and_then(|n| n.parse::<usize>().ok()) else { continue };
+            let h = e.common().handle;
+            if e.common().extended_data.get_record(crate::identity::APP).is_some() {
+                objects.insert(h, ids.get(h).object);
+            }
             let tiles = &mut records.entry(super::uitwisseling::record_key(e)).or_insert((expected, Vec::new())).1;
-            tiles.push((e.common().handle, mesh.faces.len()));
+            tiles.push((h, mesh.faces.len()));
         }
-        let mut copies = HashMap::new();
         for (key, (expected, mut tiles)) in records {
             if tiles.iter().map(|t| t.1).sum::<usize>() <= expected {
                 continue;
@@ -715,10 +726,21 @@ impl TerrainGroups {
             }
             copies.extend(run.iter().map(|h| (*h, format!("mesh:{h:?}"))));
         }
-        Self { copies }
+        Self { copies, objects }
     }
 
+    /// The delivery, or copy of it, a mesh is a tile of.
     pub(crate) fn key(&self, e: &EntityType) -> String {
+        match self.objects.get(&e.common().handle) {
+            Some(object) => format!("{}\u{1f}{object}", super::uitwisseling::record_key(e)),
+            None => self.counted(e),
+        }
+    }
+
+    /// [`Self::key`] by the triangle count alone, as for meshes from before
+    /// identities: what the IFC export groups by before it tells objects
+    /// apart itself, so a tile it has stamped groups as before.
+    pub(crate) fn counted(&self, e: &EntityType) -> String {
         self.copies.get(&e.common().handle).cloned().unwrap_or_else(|| super::uitwisseling::record_key(e))
     }
 

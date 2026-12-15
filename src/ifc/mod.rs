@@ -1245,7 +1245,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 // A file name is not a surface identifier. Use the same
                 // grouping as LandXML, including the declared height datum.
                 Role::Terrain if cl.predefined == Some("TERRAIN") && road_of(&data).is_none() => {
-                    format!("terrain:{layer}:{}", terrains.key(e))
+                    format!("terrain:{layer}:{}", terrains.counted(e))
                 }
                 Role::Terrain => format!("terrain:{layer}:{}:{}", get(&data, "bron").unwrap_or(""), road_of(&data).unwrap_or("")),
                 Role::Building => format!("building:{}", id.clone().unwrap_or_else(|| format!("{h:?}"))),

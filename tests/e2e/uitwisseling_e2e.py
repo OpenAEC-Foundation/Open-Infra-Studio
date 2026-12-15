@@ -366,7 +366,9 @@ def height_references(root, ahn=False):
 
     # A design of 102,400 points is stored as two meshes. A copy of the
     # second one is another terrain. Either original mesh still selects
-    # the whole design of 31.9 x 31.9 m, 1 m above the ground.
+    # the whole design of 31.9 x 31.9 m, 1 m above the ground. A copy of the
+    # first one, made apart to another place, is a terrain of its own too:
+    # each copy alone gives its own part of the volume, not the whole.
     n = 320
     nodes = "".join(f'<P id="{r * n + c + 1}">{r / 10} {c / 10} 11</P>' for r in range(n) for c in range(n))
     faces = "".join(f"<F>{a} {a + 1} {a + n}</F><F>{a + 1} {a + n + 1} {a + n}</F>"
@@ -374,17 +376,27 @@ def height_references(root, ahn=False):
     tiles = landxml("tiles", f"""<Surfaces><Surface name="Design"><Definition surfType="TIN">
       <Pnts>{nodes}</Pnts><Faces>{faces}</Faces></Definition></Surface></Surfaces>""", "Pier")
     with drawing(root) as (send, run):
-        run(f"CIV_LANDXML {surface('under', 10, 'Pier', xy=((-10, -10), (100, -10), (-10, 100)))} STATUS=B", "under")
+        run(f"CIV_LANDXML {surface('under', 10, 'Pier', xy=((-10, -10), (500, -10), (-10, 500)))} STATUS=B", "under")
         run(f"CIV_LANDXML {tiles} STATUS=N", "tiles")
         first, last = [e for e in send("query")["entities"] if e["type"] == "Mesh"][1:]
         send("run", cmd=f"-LAYER UNLOCK {last['layer']} ")
-        send("select", handles=[last["handle"]])
-        assert send("run", cmd="COPY 0,0 200,0  ")["added"] == 1
+        copies = []
+        for tile, to in ((last, "200,0"), (first, "0,200")):
+            before = {e["handle"] for e in send("query")["entities"]}
+            send("select", handles=[tile["handle"]])
+            assert send("run", cmd=f"COPY 0,0 {to}  ")["added"] == 1
+            copies += [e["handle"] for e in send("query")["entities"] if e["handle"] not in before]
         assert not send("save", path=str(root / "tiles.dwg")).get("dropped_on_save")
     with drawing(root, root / "tiles.dwg") as (send, run):
         send("select", handles=[first["handle"]])
         run("CIV_VOLUME_TIN KAART=nee", "tileVolume")
         assert math.isclose(result("tileVolume")["data"]["ophogen_m3"], 31.9 ** 2, rel_tol=1e-6), result("tileVolume")
+        apart = []
+        for n, copy in enumerate(copies):
+            send("select", handles=[copy])
+            run("CIV_VOLUME_TIN KAART=nee", f"copyVolume{n}")
+            apart.append(result(f"copyVolume{n}")["data"]["ophogen_m3"])
+        assert all(0 < v < 31.9 ** 2 * 0.99 for v in apart) and math.isclose(sum(apart), 31.9 ** 2, rel_tol=1e-3), apart
 
     # A hand-drawn breakline contributes geometry, not a declaration.
     # The result must still remember the survey when compared with Yard.
