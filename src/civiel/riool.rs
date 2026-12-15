@@ -587,7 +587,7 @@ impl Net {
             }
             up[i] = 0.0;
             let mut v = net.lengte(i);
-            let ins: Vec<usize> = net.incoming(net.leidingen[i].van).collect();
+            let ins: Vec<usize> = net.incoming(net.leidingen[i].van).filter(|&j| net.leidingen[j].stelsel == net.leidingen[i].stelsel).collect();
             for j in ins {
                 v += visit(net, j, up, depth + 1);
             }
@@ -2376,6 +2376,12 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         let mut ground = Grond::new(&ctx, &doc, g.referentie)?;
         let ground_findings = ground.sample(&mut net, opt.step.max(0.5));
         let others = other_sewers(&doc, &ctx, &all, &net.naam, &gwsw);
+        let own: Vec<(Stelsel, AnderRiool)> = net
+            .leidingen
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (l.stelsel, AnderRiool { references: &g.net.references, label: format!("{} {}", net.naam, net.naam_leiding(i)), a: net.putten[l.van].xy, b: net.putten[l.naar].xy, bob_a: l.bob_van, bob_b: l.bob_naar, d: l.d(), t: l.t() }))
+            .collect();
         let mut add = |b: Bevinding| findings.push((net.naam.clone(), b));
         for b in ground_findings {
             add(b);
@@ -2385,7 +2391,8 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
             add(Bevinding { soort: "gewijzigd", ernst: "fout", object: net.naam.clone(), xy, tekst: t!("gewijzigd in de tekening ({}): voer CIV_SEWER_UPDATE uit", "changed in the drawing ({}): run CIV_SEWER_UPDATE", g.changes.join(", ")), kort: tr("gewijzigd: bijwerken", "changed: update").into() });
         }
         let up = net.bovenstrooms();
-        let total: f64 = (0..net.leidingen.len()).filter(|i| net.outgoing(net.leidingen[*i].naar).next().is_none()).map(|i| up[i]).sum::<f64>().max(1e-9);
+        let outlet = |i: usize| !net.outgoing(net.leidingen[i].naar).any(|j| net.leidingen[j].stelsel == net.leidingen[i].stelsel);
+        let total = |s: Stelsel| (0..net.leidingen.len()).filter(|&i| net.leidingen[i].stelsel == s && outlet(i)).map(|i| up[i]).sum::<f64>().max(1e-9);
         for (i, up_i) in up.iter().copied().enumerate() {
             let l = net.leidingen[i].clone();
             let name = net.naam_leiding(i);
@@ -2412,7 +2419,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
             let kr = t.ruwheid.unwrap_or_else(|| l.materiaal.ruwheid()) / 1000.0;
             let v = snelheid_vol(l.d(), s.max(0.0), kr);
             let qv = capaciteit_vol(l.d(), s.max(0.0), kr) * 1000.0;
-            let q = flow.as_ref().map(|(q, _)| q * up_i / total);
+            let q = flow.as_ref().map(|(q, _)| q * up_i / total(l.stelsel));
             if let Some(q) = q {
                 if q > qv + 1e-9 {
                     add(Bevinding { soort: "capaciteit", ernst: "fout", object: name.clone(), xy: middle, tekst: t!("leiding {}: ontwerpdebiet {} l/s groter dan de capaciteit bij volle buis {} l/s", "pipe {}: design flow {} l/s exceeds the full-pipe capacity {} l/s", name, dec(q, 1), dec(qv, 1)), kort: format!("Q {} > {} l/s", dec(q, 1), dec(qv, 1)) });
@@ -2489,7 +2496,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
                 }
             }
             let vrij_r = t.vrij.unwrap_or(VRIJ_RIOOL);
-            for o in &others {
+            for o in others.iter().chain(own.iter().filter(|(s, _)| *s != l.stelsel).map(|(_, o)| o)) {
                 let Some((tt, u)) = cross(a, b, o.a, o.b) else { continue };
                 if (tt < 1e-6 || tt > 1.0 - 1e-6) && (u < 1e-6 || u > 1.0 - 1e-6) {
                     continue;
