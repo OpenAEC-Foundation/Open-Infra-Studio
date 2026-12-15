@@ -1154,6 +1154,11 @@ def existing_ground(root, ahn=False):
             assert result("mapLevel")["data"]["onderwerp"] == "PEIL" and map_of(send, "OI-GRONDVERZET-PEIL-")[0], result("mapLevel")["data"]
             blocks = annotation_blocks(send, {"N": ("OI-GRONDVERZET-N-LEGENDA", "Grondverzet TIN-TIN — ontwerp"), "PEIL": ("OI-GRONDVERZET-PEIL-LEGENDA", "Grondverzet TIN-TIN — peil")})
             assert not overlapping(blocks), blocks
+            design_layers = re.compile(r"OI-GRONDVERZET-N-(LEGENDA|AF-\d\d|OP-\d\d)$")
+            send("select", handles=[m["handle"] for m in meshes(send, "Grof")])
+            run("CIV_VOLUME_TIN BANDEN=6", "mapCoarse")
+            send("select", handles=[])
+            assert {e["handle"] for e in send("query")["entities"] if design_layers.match(e["layer"])} == design_map, ("the map on the coarse survey alone replaced the map on the whole ground", result("mapCoarse")["data"]["onderwerp"])
             run("CIV_TERRAIN_ORDER TERREIN=Fijn VERVANGT=Grof", "replaceCoarse")
             reply = result("replaceCoarse")
             assert math.isclose(reply["data"]["zonder_maaiveld_m2"], 6400, rel_tol=1e-6), reply
@@ -1962,6 +1967,12 @@ def existing_ground(root, ahn=False):
             shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "elevation-analysis-3ebb37b.dwg", fixture)
             with drawing(root, fixture) as (send, run):
                 assert len(map_of(send, "OI-ANALYSE-HOOGTE")[2]) == 76, map_of(send, "OI-ANALYSE-HOOGTE")[2]
+                earlier = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("OI-ANALYSE-HOOGTE-")}
+                send("select", handles=[m["handle"] for m in meshes(send, "Put")])
+                run("CIV_ELEVATION_ANALYSIS BANDEN=4", "pitLegacy")
+                assert earlier <= {e["handle"] for e in send("query")["entities"]} and result("pitLegacy")["data"].get("eerdere_niet_herkend") == len(earlier), ("an analysis of the pit replaced that of the whole ground", result("pitLegacy")["data"])
+                assert send("run", cmd="U")["status"] == "completed"
+                send("select", handles=[])
                 run("CIV_ELEVATION_ANALYSIS BANDEN=4", "analysisLegacy")
                 hatches, texts, other = map_of(send, "OI-ANALYSE-HOOGTE")
                 bands_as_known(hatches)

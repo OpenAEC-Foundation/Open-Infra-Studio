@@ -1413,6 +1413,9 @@ fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], lab
 /// surface the same way.
 fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn Fn(String)) -> Result<(usize, usize, Option<String>), String> {
     let tol = 1e-5 * ctx.f;
+    if ctx.opt.nlcs.status != Status::N {
+        return Ok((own_surface(ctx, name, tris, tol)?, 1, None));
+    }
     let (old, handles, names) = read_bouwrijp()?;
     let mut kept = own_triangles();
     let again = names.iter().any(|n| n == name);
@@ -1438,23 +1441,13 @@ fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn
         kept.remove(name);
     }
     if !join {
-        let all = conform(tris.to_vec(), tol);
-        let spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
-        let mut mb = super::model3d::MeshBuilder::default();
-        for (t, _) in &all {
-            mb.tri(t[0], t[1], t[2]);
-        }
-        let d = record(&[("terrein", name.to_string()), ("grading", name.to_string())]);
-        let mut out = Out::default();
-        out.put(&spec, mb.finish(&spec.name, None, Some(&d)));
-        let hs = out.write_handles(name)?;
-        bridge::index_add("tin", "N", &hs, false);
+        let n = own_surface(ctx, name, tris, tol)?;
         if let Some(rest) = layers {
             let all = lay(&rest, &kept, tol);
             write_bouwrijp(ctx, &all, &rest, &handles, BOUWRIJP)?;
         }
         keep_own_triangles(&kept)?;
-        return Ok((all.len(), 1, unknown));
+        return Ok((n, 1, unknown));
     }
     let (all, names) = match layers {
         Some(order) => {
@@ -1472,6 +1465,21 @@ fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn
     write_bouwrijp(ctx, &all, &names, &handles, BOUWRIJP)?;
     keep_own_triangles(&kept)?;
     Ok((all.len(), names.len(), unknown))
+}
+
+fn own_surface(ctx: &Ctx, name: &str, tris: &[Tri], tol: f64) -> Result<usize, String> {
+    let all = conform(tris.to_vec(), tol);
+    let spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
+    let mut mb = super::model3d::MeshBuilder::default();
+    for (t, _) in &all {
+        mb.tri(t[0], t[1], t[2]);
+    }
+    let d = record(&[("terrein", name.to_string()), ("grading", name.to_string())]);
+    let mut out = Out::default();
+    out.put(&spec, mb.finish(&spec.name, None, Some(&d)));
+    let hs = out.write_handles(name)?;
+    bridge::index_add("tin", "N", &hs, false);
+    Ok(all.len())
 }
 
 /// The gradings `order` laid over each other, each from its own triangles.
@@ -1783,7 +1791,7 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
     }
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let ((handles, (tris, gradings, unknown)), _, _) = drawn_again(&name, || {
+    let ((handles, (tris, gradings, unknown)), _, _) = drawn_again(&name, ctx.opt.nlcs.status, || {
         let handles = out.write_handles(&name)?;
         bridge::index_add("grading", &name, &handles, true);
         Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))
@@ -1826,19 +1834,22 @@ fn m3(v: f64) -> String {
     whole(v)
 }
 
-/// Draw a grading in place of the grading of the same name (`rerun`): its
-/// lines, texts and own surface. Its triangles in the design surface follow
-/// in [`add_to_design`].
-fn drawn_again<R>(name: &str, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
-    let run = super::rerun::key("grading", name);
+/// Draw a grading in place of the grading of the same name and status
+/// (`rerun`): its lines, texts and own surface. Its triangles in the
+/// design surface follow in [`add_to_design`].
+fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
+    let run = super::rerun::key("grading", &format!("{}:{name}", status.code()));
     let earlier = |mut earlier: Vec<Handle>| {
         if earlier.is_empty() {
-            // Drawn before its runs were kept: the grading's index entry, and
-            // its own surface (`SAMENVOEGEN=nee`).
-            earlier = bridge::index_read().into_iter().filter(|(k, n, _)| k == "grading" && n == name).flat_map(|(_, _, h)| h).collect();
+            let mut legacy: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, n, _)| k == "grading" && n == name).flat_map(|(_, _, h)| h).collect();
             let tins: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, n, _)| k == "tin" && n == "N").flat_map(|(_, _, h)| h).collect();
             for chunk in tins.chunks(4) {
-                earlier.extend(bridge::entities(chunk)?.into_iter().flatten().filter(|e| super::data_value(e, "grading").as_deref() == Some(name) && super::data_value(e, "terrein").as_deref() == Some(name)).map(|e| e.common().handle));
+                legacy.extend(bridge::entities(chunk)?.into_iter().flatten().filter(|e| super::data_value(e, "grading").as_deref() == Some(name) && super::data_value(e, "terrein").as_deref() == Some(name)).map(|e| e.common().handle));
+            }
+            let others: std::collections::HashSet<Handle> = super::rerun::runs("grading").into_iter().filter(|(k, _)| *k != run).flat_map(|(_, hs)| hs).collect();
+            legacy.retain(|h| !others.contains(h));
+            for chunk in legacy.chunks(500) {
+                earlier.extend(bridge::entities(chunk)?.into_iter().flatten().filter(|e| on_status(&e.common().layer, status)).map(|e| e.common().handle));
             }
         }
         // The design surface is every grading's: what replaces it is
@@ -1848,6 +1859,14 @@ fn drawn_again<R>(name: &str, draw: impl FnOnce() -> Result<R, String>) -> Resul
         Ok(earlier)
     };
     super::rerun::replace(name, Some(&run), earlier, draw)
+}
+
+fn on_status(layer: &str, status: Status) -> bool {
+    match layer.split_once('-').map(|(p, _)| p) {
+        Some("V") => matches!(status, Status::B | Status::V),
+        Some(p) => p == status.code(),
+        None => false,
+    }
 }
 
 /// A number with at most two decimals, trailing zeros dropped.
@@ -1924,7 +1943,7 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
     let length = draw_grading(&ctx, &g, from_feature.is_none().then_some((&edge[..], line.closed)), &data, &mut out)?;
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let ((handles, (tris, gradings, unknown)), _, _) = drawn_again(&name, || {
+    let ((handles, (tris, gradings, unknown)), _, _) = drawn_again(&name, ctx.opt.nlcs.status, || {
         let handles = out.write_handles(&name)?;
         bridge::index_add("grading", &name, &handles, true);
         Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))
@@ -2009,21 +2028,30 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
             (terrein::Against::Surface(design), Some(tf!("bouwrijp ontwerp ({})", "site grading design ({})", names.join(", "))))
         }
     };
-    let terrein::Comparison { ground, design, selected, order, said, picked } = terrein::volume_surfaces(&doc, against, req.ground)?;
-    // The subject: which design against which ground. Run again on it, the
-    // map replaces its own; on another (the design, a level, a selection, a
-    // ground named with GROND=), both stay.
-    let mut tag = match (&design, req.design) {
-        (_, DesignPick::Bouwrijp) => "BOUWRIJP".to_string(),
-        (None, _) => "PEIL".to_string(),
-        (Some(_), _) if selected && !picked.is_empty() => terrein::Subject::of(if order.is_some() { 'B' } else { 'N' }, picked.iter().copied()).tag(),
-        (Some(_), _) => "N".to_string(),
+    let terrein::Comparison { ground, design, selected, order, said, ground_faces, design_faces, .. } = terrein::volume_surfaces(&doc, against, req.ground)?;
+    // The subject: which design against which ground, as resolved. Run
+    // again on it, the map replaces its own; on another (the design, a
+    // level, a selection, another ground), both stay.
+    let side = if order.is_some() { 'B' } else { 'N' };
+    let (design_key, mut tag) = match (&design, req.design, &design_faces) {
+        (_, DesignPick::Bouwrijp, _) => ("BOUWRIJP".to_string(), "BOUWRIJP".to_string()),
+        (None, _, _) => ("PEIL".to_string(), "PEIL".to_string()),
+        (Some(_), _, Some(faces)) => (terrein::Subject::of(side, faces.iter().copied()).key(), terrein::Subject::of(side, faces.iter().copied()).tag()),
+        (Some(_), _, None) => ("N".to_string(), "N".to_string()),
     };
-    if let Some(h) = req.ground {
-        tag.push_str(&format!("-G{}", api::handle_text(h)));
-    }
+    let ground_key = match &ground_faces {
+        Some(faces) => {
+            match req.ground {
+                Some(h) => tag.push_str(&format!("-G{}", api::handle_text(h))),
+                None => tag.push_str(&format!("-G{}", &terrein::Subject::of('B', faces.iter().copied()).tag()[2..])),
+            }
+            terrein::Subject::of('G', faces.iter().copied()).key()
+        }
+        None => "B".to_string(),
+    };
+    let whole = design_key == "N" && ground_key == "B";
     let label = tr("Grondverzet TIN-TIN", "Earthwork TIN to TIN");
-    let run = super::rerun::key(VOLUME_TOOL, &tag);
+    let run = super::rerun::key(VOLUME_TOOL, &format!("{design_key} {ground_key}"));
     let own = super::rerun::drawn(&run);
     let (design, what) = match (design, bouwrijp) {
         (Some(t), Some(what)) => (t, what),
@@ -2185,7 +2213,23 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         out.put(&text_l, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
     api::note("onderwerp", tag.clone());
-    let n = super::rerun::replace(label, Some(&run), |earlier| if earlier.is_empty() { volume_drawn_before(&text_l.name, k) } else { Ok(earlier) }, || out.write_handles(label))?.1.len();
+    let left_before = std::cell::Cell::new(0);
+    let earlier = |earlier: Vec<Handle>| {
+        if !earlier.is_empty() {
+            return Ok(earlier);
+        }
+        let before = volume_drawn_before(&text_l.name, k)?;
+        if whole {
+            return Ok(before);
+        }
+        left_before.set(before.len());
+        Ok(Vec::new())
+    };
+    let n = super::rerun::replace(label, Some(&run), earlier, || out.write_handles(label))?.1.len();
+    let left_before = left_before.get();
+    if left_before > 0 {
+        api::note("eerdere_niet_herkend", left_before);
+    }
     api::note("methode", "TIN-TIN (overlay, prismoïde)");
     api::note("vergelijking", what.clone());
     api::note("afgraven_m3", v.cut);
@@ -2218,6 +2262,13 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         tf!(
             " Let op: {open} rand(en) van de kaart sloten niet; controleer de vlakken met de hoogtelijnen.",
             " Note: {open} outline(s) of the map did not close; check the areas against the contours.",
+        )
+    } else {
+        String::new()
+    } + &if left_before > 0 {
+        tf!(
+            " Een kaart van een eerdere versie ({left_before} elementen) is niet van dit onderwerp te herkennen en blijft staan; die van het ontwerp tegen het hele bestaande terrein vervangt hem, of wis hem met de hand.",
+            " A map of an earlier version ({left_before} entities) cannot be known to be of this subject and stays; the one of the design against the whole existing ground replaces it, or erase it by hand.",
         )
     } else {
         String::new()

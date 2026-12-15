@@ -517,11 +517,17 @@ step has no plan area and draws nothing. The legend, on
 `OI-ANALYSE-HOOGTE-<subject>-LEGENDA`, names the subject and gives each
 band's plan area in m² and its share of the whole. The subject is what was
 analysed: `B` (the existing ground), `N` (the design), or a selection of
-faces (`B-3F09A2`, the status and a hash of the faces; JSON `onderwerp`).
-Run again on the same subject, the analysis replaces the one before it,
-also one an earlier version drew (as a SOLID per triangle, or on layers
-without a subject). On another subject both stay, each on its own layers
-in its own colours, and the new legend is placed clear of the other's.
+faces (`B-3F09A2`, the status and a short code of the faces; JSON
+`onderwerp`). The drawing keeps a run by its whole subject, a selection by
+a SHA-256 of the handles of its faces, so two selections never take each
+other's place, even when their short codes are the same. Run again on the
+same subject, the analysis replaces the one before it. On another subject
+both stay, each on its own layers in its own colours, and the new legend is
+placed clear of the other's. An analysis an earlier version drew (as a
+SOLID per triangle, or on layers without a subject) does not say what it
+was of: an analysis of a terrain whose plan extent its bands cover exactly
+replaces it; any other leaves it and says so (`eerdere_niet_herkend`, the
+number of its entities).
 
 Contours, the height analysis, the water tools, the volume and the corridor
 say which deliveries showed, in order. A design (status N) has no order: two designs

@@ -625,6 +625,21 @@ impl Subject {
         let hash = self.faces.iter().fold(0x811c_9dc5u32, |h, f| u64::from(*f).to_le_bytes().iter().fold(h, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193)));
         format!("{}-{:06X}", self.status, hash & 0xFF_FFFF)
     }
+
+    pub fn key(&self) -> String {
+        if self.faces.is_empty() {
+            return self.status.to_string();
+        }
+        format!("{}-{}", self.status, digest(&self.faces))
+    }
+}
+
+pub(super) fn digest(handles: &[Handle]) -> String {
+    let mut sorted: Vec<u64> = handles.iter().map(|h| u64::from(*h)).collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let text = sorted.iter().map(|h| format!("{h:X}")).collect::<Vec<_>>().join(" ");
+    ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref().iter().map(|b| format!("{b:02X}")).collect()
 }
 
 /// The whole terrain a tool works on: the selected faces (on any layer),
@@ -939,8 +954,8 @@ pub(super) struct Comparison {
     /// The deliveries of the existing ground in order, when several show:
     /// ` (bestaand maaiveld: A boven B)`.
     pub said: String,
-    /// The selected faces that chose the sides.
-    pub picked: Vec<Handle>,
+    pub ground_faces: Option<Vec<Handle>>,
+    pub design_faces: Option<Vec<Handle>>,
 }
 
 /// A selection can narrow either side of B against N. Two imported
@@ -994,26 +1009,32 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
         _ => None,
     };
     let mut order = None;
-    let ground = if named.is_some() {
+    let handles = |es: &[&EntityType]| Some(es.iter().map(|e| e.common().handle).collect::<Vec<_>>());
+    let (ground, ground_faces) = if named.is_some() {
         design.append(&mut base);
-        groups.deliveries(doc.model_space_entities().filter(|e| is_ground(e)))?
+        let mine: Vec<&EntityType> = doc.model_space_entities().filter(|e| is_ground(e)).collect();
+        (groups.deliveries(mine.iter().copied())?, handles(&mine))
     } else if let Some((under, ground_name, superseded, design_name)) = pair {
         let (lower, upper): (Vec<_>, Vec<_>) = base.iter().copied().partition(|e| groups.delivery(e) == under);
         order = lower.iter().map(|e| u64::from(e.common().handle)).min()
             .map(|h| Pair { ground: format!("{h:X}"), ground_name, superseded, design_name });
         design = upper;
-        groups.deliveries(lower.into_iter())?
+        let faces = handles(&lower);
+        (groups.deliveries(lower.into_iter())?, faces)
     } else if design.is_empty() && !base.is_empty()
         && !doc.model_space_entities().any(|e| terrain_status(e) == Some('N'))
     {
         design = base;
-        groups.deliveries(existing().filter(|e| !chosen(e)))?
+        let rest: Vec<&EntityType> = existing().filter(|e| !chosen(e)).collect();
+        (groups.deliveries(rest.iter().copied())?, handles(&rest))
     } else if base.is_empty() {
-        groups.deliveries(existing())?
+        (groups.deliveries(existing())?, None)
     } else {
-        groups.deliveries(base.into_iter())?
+        let faces = handles(&base);
+        (groups.deliveries(base.into_iter())?, faces)
     };
     let selected = !design.is_empty();
+    let design_faces = if selected && matches!(against, Against::Selection) { handles(&design) } else { None };
     let design = match against {
         Against::Surface(t) => {
             let references = HeightReferences::from(t.reference.clone());
@@ -1039,8 +1060,7 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
     if let Some(d) = design.as_mut() {
         d.reference = reference;
     }
-    let picked = picked.iter().copied().collect();
-    Ok(Comparison { ground, design, selected, order, said, picked })
+    Ok(Comparison { ground, design, selected, order, said, ground_faces, design_faces })
 }
 
 /// A filled quadrilateral in plan (SOLID) on `layer`.

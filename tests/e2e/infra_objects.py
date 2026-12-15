@@ -1091,6 +1091,10 @@ def grading_drawn_again(root):
         stack_before = command("CIV_TERRAIN_ORDER", "order_before", part=None)
         p_again = command("CIV_PLATEAU PUNTEN=11,8;21,8;21,18;11,18 " + plateau.format(11.4, "P"), "p_again", part=None)
         q_again = command("CIV_PLATEAU PUNTEN=41,8;51,8;51,18;41,18 " + plateau.format(11.4, "Q"), "q_again", part=None)
+        on_b = lambda: {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("B-") and "grading=P" in fields(send, e["handle"], "OPENINFRA")}
+        existing_p = on_b()
+        command("CIV_PLATEAU PUNTEN=26,20;34,20;34,26;26,26 PEIL=11 TALUD=1:2 STATUS=N SAMENVOEGEN=nee NAAM=P", "p_design", part=None)
+        existing_p_after = on_b()
         stack_after = command("CIV_TERRAIN_ORDER", "order_after", part=None)
         send("save", path=str(root / "stack.dwg"))
     with drawing(root, root / "stack.dwg") as (send, command):
@@ -1103,6 +1107,7 @@ def grading_drawn_again(root):
                 sorted((d["naam"], tuple(sorted(n for v in d.get("vervangt", []) for n in names(v)))) for d in listing["volgorde"]))
     print("grading_drawn_again (existing ground):", {"before": standing(stack_before), "after": standing(stack_after), "reopened": standing(stack_reopened), "p_again": p_again.get("vervangen"), "q_again": q_again.get("vervangen")})
     assert standing(stack_before) == (["Nieuw", "Ground", "P"], [("Oud", "P"), ("Q", "Nieuw")], [("Ground", ()), ("Nieuw", ("Q",)), ("P", ("Oud",))]), standing(stack_before)
+    assert existing_p and existing_p_after == existing_p, ("a design plateau of the name leaves the existing one", len(existing_p), len(existing_p_after))
     assert standing(stack_after) == standing(stack_before), ("a grading drawn again keeps its place and its links", standing(stack_before), standing(stack_after))
     assert standing(stack_reopened) == standing(stack_before), ("and after reopening", standing(stack_reopened))
 
