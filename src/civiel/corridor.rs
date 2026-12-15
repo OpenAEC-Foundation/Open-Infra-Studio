@@ -587,6 +587,16 @@ pub fn sections_of(axis: Handle) -> Result<Option<(String, Vec<[f64; 3]>)>, Stri
     }
     let Some(name) = mine.first().map(|r| r.corridor.clone()) else { return Ok(None) };
     mine.sort_by(|a, b| a.rows[0][0].total_cmp(&b.rows[0][0]));
+    let span = |r: &RunSections| (r.rows[0][0], r.rows[r.rows.len() - 1][0]);
+    if let Some(pair) = mine.windows(2).find(|w| span(&w[1]).0 < span(&w[0]).1 - 1e-6) {
+        let ((a0, a1), (b0, b1)) = (span(&pair[0]), span(&pair[1]));
+        let m = |v: f64| num(v, 2);
+        return Err(trf!(
+            "De corridors over een deel van deze as overlappen: {} m tot {} m en {} m tot {} m. Het grondverzet tussen {} m en {} m zou dubbel tellen, en welke corridor daar geldt is niet te weten. Teken ze opnieuw zonder overlap (VAN=, TOT=), of één corridor over de hele as.",
+            "The corridors over part of this axis overlap: {} m to {} m and {} m to {} m. The earthwork between {} m and {} m would count twice, and which corridor holds there cannot be known. Draw them again without overlap (VAN=, TOT=), or one corridor over the whole axis.",
+            m(a0), m(a1), m(b0), m(b1), m(b0), m(a1.min(b1))
+        ));
+    }
     let mut rows: Vec<[f64; 3]> = Vec::new();
     for row in mine.iter().flat_map(|r| &r.rows) {
         if rows.last().is_none_or(|last| row[0] > last[0]) {

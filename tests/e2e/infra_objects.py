@@ -936,6 +936,13 @@ def corridor_drawn_again(root):
         # Each axis of the name its own corridor's volumes.
         haul_reopened = command(f"CIV_MASS_HAUL AS={axis}", "haul_reopened", part=None)
         haul_existing = command(f"CIV_MASS_HAUL AS={existing}", "haul_existing", part=None)
+        strip = command("CIV_ALIGNMENT PI=5,20;55,20 NAAM=Strook", "strip", part=None)["as"]
+        command(f"CIV_LONG_PROFILE AS={strip}", "strip_length", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={strip} PVI=0:10.5;50:10.5", "strip_design", part=None)
+        for n, (a, b) in enumerate(((0, 23), (17, 40))):
+            command(f"CIV_CORRIDOR AS={strip} SJABLOON=weg FREQUENTIE=10 VAN={a} TOT={b}", f"strip{n}", part=None)
+        command(f"CIV_MASS_HAUL AS={strip} BRON=CORRIDOR", "strip_haul", success=False, part=None)
+        overlap = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / "strip_haul.json").read_text(encoding="utf-8"))["message"]
     # A drawing saved before runs were kept (origin/main, 7e3d794): the
     # axis drawn again under its name and status is revised, with its
     # stationing found where it lies; the corridor computed again replaces
@@ -965,6 +972,7 @@ def corridor_drawn_again(root):
         old_design_again = command(f"CIV_DESIGN_PROFILE AS={old_axis} PVI=0:10.6;50:10.6", "old_design", part=None)
         new_design = tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg")
         old_haul = command(f"CIV_MASS_HAUL AS={old_axis}", "old_haul", part=None)
+    assert all(n in overlap for n in ("17", "23")), ("overlapping corridors would count 17 to 23 m twice", overlap)
     print("corridor_drawn_again (before runs):", {"axis": old_axis_again, "corridor": {k: v for k, v in old_corridor_again.items() if k in ("vervangen", "niet_vervangen", "dwarsprofielen_niet_herkend")}})
     assert len(old_design) == 1 and len(new_design) == 1 and old_design != new_design and old_design_again.get("vervangen"), (old_design, new_design, old_design_again)
     assert all("CIV_CORRIDOR AS=" + old_axis in m and "BRON=TIN" in m for m in no_sections), no_sections
