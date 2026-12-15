@@ -1100,7 +1100,8 @@ def axis_drawn_again(root):
         sheet_axis = command("CIV_ALIGNMENT PI=5,10;55,10 NAAM=Blad", "sheet_axis", part=None)["as"]
         layouts = lambda: [l["name"] for l in send("layouts")["layouts"]]
         ahead, layouts_ahead = entities(), layouts()
-        sheets = command(f"CIV_SHEETS AS={sheet_axis} FORMAAT=A3 SCHAAL=1:100", "sheets", part=None)
+        send("select", handles=[sheet_axis])
+        sheets = command("CIV_SHEETS FORMAAT=A3 SCHAAL=1:100", "sheets", part=None)
         sheets_drawn = entities() - ahead
         send("run", cmd="U")
         sheets_undone = (entities() == ahead, layouts() == layouts_ahead)
