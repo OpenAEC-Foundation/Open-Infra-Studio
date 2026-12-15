@@ -63,7 +63,6 @@ class Run:
         self.results = []
 
     def cmd(self, cmd, timeout=600):
-        """An Open Infra command with ID=; its JSON result."""
         self.n += 1
         rid = f"grading{self.n}"
         p = self.api / f"{rid}.json"
@@ -185,7 +184,6 @@ def main():
             return ok, "; ".join(notes) + f"; same handle {h}"
 
         def plateau_fill():
-            # Ground level under the plot first, from a feature line on it.
             g = run.cmd(f"CIV_FEATURE_LINE PUNTEN={pts((95, -5), (125, -5), (125, 25), (95, 25))} GESLOTEN=ja NAAM=Kavel_1_maaiveld")
             level = round(g["z_max"] + 0.6, 2)
             s["p1_level"] = level
@@ -196,7 +194,6 @@ def main():
             return ok, f"level {level} (ground ≤ {g['z_max']:.2f}), plateau {d['oppervlak_plateau_m2']:.0f} m², slopes {d['oppervlak_talud_m2']:.0f} m², fill {d['ophogen_m3']:.1f} m³, cut {d['afgraven_m3']:.1f} m³"
 
         def plateau_polyline():
-            # A polyline drawn in the drawing, at the mean ground level.
             corners = [(95, -45), (125, -45), (125, -15), (110, -15), (110, -30), (95, -30)]
             r = ocs.call("/entities", {"entities": [{"type": "LwPolyline", "vertices": [[SITE[0] + x, SITE[1] + y] for x, y in corners], "closed": True}], "document_id": ocs.doc()})
             h = r["result"]["handles"][0]
@@ -254,7 +251,6 @@ def main():
             ok = len(d["stations"]) == c["dwarsprofielen"] and close(d["afgraven_m3"], c["afgraven_m3"], 0.001, 1.0) and close(d["ophogen_m3"], c["ophogen_m3"], 0.001, 1.0)
             layers = ocs.layers()
             ok &= Path(d["csv"]).exists() and "OI-GRONDBALANS-MASSALIJN" in layers and ("OI-GRONDBALANS-VOORUIT" in layers or "OI-GRONDBALANS-TERUG" in layers)
-            # The last mass ordinate: reused cut × factor − fill.
             ok &= close(d["eindmassa_m3"], d["afgraven_m3"] * 0.8 * 0.9 - d["ophogen_m3"], 1e-6, 0.5)
             return ok, (
                 f"{len(d['stations'])} stations, {len(d['balanspunten'])} balance points {[b['tekst'] for b in d['balanspunten']]}, "
@@ -271,7 +267,6 @@ def main():
         plots = [SITE[0] + 80, SITE[1] - 105, SITE[0] + 160, SITE[1] + 35]
 
         def capture_grading():
-            # Shaded from the top (the plateaus over the ground), then in 3D.
             ocs.run("-VIEW TOP")
             ocs.run("VSCURRENT GOURAUDSHADED")
             ok1, p1 = run.capture("plan-grading", plots)
@@ -288,7 +283,6 @@ def main():
         def capture_diagram():
             pl = s["gb"]["plaats"]
             L = s["as"]["lengte_m"]
-            # Shaded, so the haul areas show.
             ocs.run("VSCURRENT GOURAUDSHADED")
             ok1, p1 = run.capture("massadiagram", [pl[0] - 25, pl[1] - 3, pl[0] + L + 5, pl[1] + 62], 2000)
             ocs.run("VSCURRENT WIREFRAME2D")
@@ -304,7 +298,6 @@ def main():
             while not target.exists() and time.time() - t < 60:
                 time.sleep(0.5)
             if not target.exists():
-                # Older hosts: save the drawing under its own name, then copy it.
                 ocs.run("QSAVE")
                 time.sleep(5)
                 start = OUT / "start.dwg"

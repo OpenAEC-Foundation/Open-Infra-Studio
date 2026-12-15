@@ -1,4 +1,3 @@
-//! Parametric infrastructure catalogue. All geometry and connector coordinates are metres.
 pub mod commands;
 pub mod connect;
 pub mod geometry;
@@ -137,7 +136,6 @@ pub struct Placement {
     pub rotation: f64,
     pub scale: f64,
     pub values: BTreeMap<String, f64>,
-    /// Local coordinates in metres, relative to at, rotated by rotation.
     pub path: Vec<[f64; 2]>,
     pub status: String,
     pub discipline: String,

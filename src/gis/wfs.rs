@@ -1,8 +1,3 @@
-//! WFS GetFeature as GeoJSON — in the project CRS when the server offers it,
-//! otherwise WGS 84 or another system it lists — with startIndex paging for
-//! servers with a page limit. Placing reprojects the features to the project
-//! CRS (`vector::data_to_site`).
-
 use super::caps::{pick_geojson_format, WfsCaps, WfsType};
 use super::http;
 use super::site::Site;
@@ -14,9 +9,6 @@ pub struct WfsResult {
     pub truncated: bool,
 }
 
-/// The CRS to ask a feature type for: the project CRS when offered (or
-/// nothing is listed); WGS 84 when offered; else a listed system that can be
-/// transformed (built in first, then any EPSG code via epsg.io); else WGS 84.
 pub fn request_crs(ft: &WfsType, site_crs: &str) -> String {
     use super::crs::{is_web_mercator, support, Support};
     if ft.crs.is_empty() || ft.crs.iter().any(|c| c == site_crs) {
@@ -37,7 +29,6 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
     let v2 = caps.version.starts_with('2');
     let mut data_crs = request_crs(ft, &site.crs);
     if data_crs != site.crs && data_crs != "EPSG:4326" && super::crs::ensure(&data_crs).is_err() {
-        // Its definition could not be loaded: WGS 84, which most servers serve anyway.
         data_crs = "EPSG:4326".into();
     }
     let bbox = if data_crs == site.crs {
@@ -45,10 +36,8 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
         format!("{},{},{},{},{}", b[0], b[1], b[2], b[3], site.crs)
     } else if data_crs == "EPSG:4326" {
         let [w, s, e, n] = site.bbox_lonlat()?;
-        // urn form = lat/lon axis order (WFS 1.1 / 2.0).
         format!("{s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326")
     } else {
-        // The server's own system, easting first (EPSG:xxxx form).
         let b = super::site::envelope(site.bbox(), &super::crs::Transformer::new(&site.crs, &data_crs)?)?;
         format!("{},{},{},{},{}", b[0], b[1], b[2], b[3], data_crs)
     };
@@ -83,7 +72,6 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
             break;
         }
         if !v2 {
-            // WFS 1.x has no reliable paging.
             truncated = n >= page;
             break;
         }
@@ -108,7 +96,6 @@ mod tests {
         assert_eq!(request_crs(&ft(&[]), "EPSG:28992"), "EPSG:28992");
         assert_eq!(request_crs(&ft(&["EPSG:25832", "EPSG:28992"]), "EPSG:28992"), "EPSG:28992");
         assert_eq!(request_crs(&ft(&["EPSG:25832", "EPSG:4326"]), "EPSG:28992"), "EPSG:4326");
-        // Built in before epsg.io; never Web Mercator for vector data.
         assert_eq!(request_crs(&ft(&["EPSG:3857", "EPSG:2180", "EPSG:25833"]), "EPSG:28992"), "EPSG:25833");
         assert_eq!(request_crs(&ft(&["EPSG:2180"]), "EPSG:28992"), "EPSG:2180");
         assert_eq!(request_crs(&ft(&["IGNF:LAMB93"]), "EPSG:2154"), "EPSG:4326");

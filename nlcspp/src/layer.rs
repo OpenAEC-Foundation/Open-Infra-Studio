@@ -1,14 +1,3 @@
-//! The NLCS++ layer-name grammar, both ways:
-//!
-//! `<Status>-OI-KL-<part>_<part>_…[-<Bedrijfstoestand>|-(<Bedrijfstoestand>)]-<element>`
-//!
-//! with element `G` (lines), `GV`/`V` (areas) or `S` (symbols), for example
-//! `B-OI-KL-ET_LS_AANSLUITNET_400 V_4x10Cu as10-G`. Which attribute value
-//! stands at which part follows the information model ("Deel van NLCS
-//! laagnaam"); the fixed parts (`ET`, `MOF`, `STATION`, …) come from the
-//! layers of the operators' DWG templates, so names are only made as the
-//! templates have them.
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -17,19 +6,15 @@ use crate::xml::{Geom, Object};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerName {
-    /// `B`, `N`, `R`, `V`, …
     pub status: String,
     pub parts: Vec<String>,
-    /// `RESERVE`, `VERLATEN`, … (`IN BEDRIJF` is left out of names).
     pub toestand: Option<String>,
-    /// Written in brackets: `-(RESERVE)`.
     pub haakjes: bool,
     pub element: String,
 }
 
 const ELEMENTS: [&str; 5] = ["GV", "G", "V", "SO", "S"];
 
-/// Splits a layer name; `None` when it is no NLCS++ cables-and-pipes layer.
 pub fn parse(name: &str) -> Option<LayerName> {
     let (status, rest) = name.split_once("-OI-KL-")?;
     if status.is_empty() || status.len() > 2 {
@@ -64,7 +49,6 @@ impl LayerName {
     }
 }
 
-/// The status letter of a Status value.
 pub fn status_letter(status: &str) -> &'static str {
     match status.to_ascii_uppercase().as_str() {
         "NIEUW" => "N",
@@ -74,7 +58,6 @@ pub fn status_letter(status: &str) -> &'static str {
     }
 }
 
-/// The element of a geometry: lines `G`, areas `GV`, points `S`.
 pub fn element_of(g: Option<&Geom>) -> &'static str {
     match g {
         Some(Geom::Point(_)) => "S",
@@ -83,7 +66,6 @@ pub fn element_of(g: Option<&Geom>) -> &'static str {
     }
 }
 
-/// The template layers of an operator, parsed, the toestand-free ones only.
 fn templates(operator: Option<&str>) -> &'static [LayerName] {
     static CACHE: OnceLock<HashMap<&'static str, Vec<LayerName>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| {
@@ -99,22 +81,16 @@ fn templates(operator: Option<&str>) -> &'static [LayerName] {
     cache.get(if operator == Some("Alliander") { "Alliander" } else { "Enexis" }).map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// The positions of an object's attribute values in its layer name. The
-/// positions in a symbol's name (`symboolnaam_posities`) are not layer parts.
 fn positions(kind: &str) -> Vec<(&'static str, usize)> {
     model().laagnaam_posities.get(kind).map(|p| p.iter().map(|(k, v)| (k.as_str(), *v)).collect()).unwrap_or_default()
 }
 
 #[derive(serde::Deserialize)]
 struct Learned {
-    /// Per kind: part position → the fixed value there.
     vaste_delen: HashMap<String, HashMap<String, String>>,
-    /// Per kind: element → the whole fixed name (symbols, cabinets).
     vaste_lagen: HashMap<String, HashMap<String, String>>,
 }
 
-/// Fixed parts and fixed layers per object kind, derived from the official
-/// example deliveries (`assets/uit-voorbeelden.json`).
 fn learned() -> &'static Learned {
     static L: OnceLock<Learned> = OnceLock::new();
     L.get_or_init(|| serde_json::from_str(include_str!("../assets/uit-voorbeelden.json")).expect("NLCS++ examples"))
@@ -122,16 +98,10 @@ fn learned() -> &'static Learned {
 
 const SUBTHEMES: [&str; 5] = ["LS", "MS", "HS", "LHS", "OV"];
 
-/// The sub-theme a kind's name starts with (`MSstation` → `MS`,
-/// `OVLoverdrachtspunt` → `OV`) and the length of that prefix.
 fn sub_theme(kind: &str) -> Option<(&'static str, usize)> {
     ["LHS", "LS", "MS", "HS"].into_iter().find(|p| kind.starts_with(p)).map(|p| (p, p.len())).or(kind.starts_with("OVL").then_some(("OV", 3)))
 }
 
-/// The one layer of a kind that carries no attribute values, as parts
-/// (without status and toestand): a symbol's, or that of a kind without
-/// layer positions. Learned from the examples, else for a symbol the
-/// template layer named after its kind (`MSmof` → `ET_MS_MOF`).
 fn fixed_layer(kind: &str, element: &str, operator: Option<&str>) -> Option<Vec<String>> {
     if element != "S" && !positions(kind).is_empty() {
         return None;
@@ -144,9 +114,6 @@ fn fixed_layer(kind: &str, element: &str, operator: Option<&str>) -> Option<Vec<
     templates(operator).iter().any(|l| l.element == "S" && l.parts == parts).then_some(parts)
 }
 
-/// The fixed parts of a kind's layer: learned from the examples, else from
-/// its name (`MSstation` → `ET`, `MS`); the object's `Thema` (`ET_LS`,
-/// `GAS_LD`) overrides the theme family and a sub-theme.
 fn fixed_parts(o: &Object) -> Vec<(usize, String)> {
     let mut fixed: Vec<(usize, String)> = learned()
         .vaste_delen
@@ -172,10 +139,6 @@ fn fixed_parts(o: &Object) -> Vec<(usize, String)> {
     fixed
 }
 
-/// The layer of an object: the template layer whose parts carry its values
-/// at their positions and the kind's fixed parts (a value the template does
-/// not have becomes `OVERIG`, as the templates do), with its status letter
-/// and toestand. Symbols and cabinets have one fixed layer per kind.
 pub fn for_object(o: &Object, operator: Option<&str>) -> Option<String> {
     let element = element_of(o.geom.as_ref());
     let toestand = o.get("Bedrijfstoestand").filter(|t| !matches!(*t, "IN BEDRIJF" | "GEEN")).map(str::to_string);
@@ -200,8 +163,6 @@ pub fn for_object(o: &Object, operator: Option<&str>) -> Option<String> {
     let pick = |w: &[(usize, String)]| -> Option<&LayerName> {
         pool.iter().find(|l| fits(l, w, true)).or_else(|| pool.iter().filter(|l| fits(l, w, false)).min_by_key(|l| l.parts.len()))
     };
-    // A missing attribute: OVERIG where the template has it, else the kind's
-    // sub-theme (an LS cable without Functie is LS), as the examples do.
     let missing: Vec<usize> = pos.iter().filter(|(attr, p)| o.get(attr).is_none() && !wanted.iter().any(|w| w.0 == *p)).map(|(_, p)| *p).collect();
     let sub = sub_theme(&o.kind).map(|s| s.0);
     for p in missing {
@@ -214,7 +175,6 @@ pub fn for_object(o: &Object, operator: Option<&str>) -> Option<String> {
             }
         }
     }
-    // Attribute values the template lacks become OVERIG, the last ones first.
     let mut w = wanted.clone();
     let mut found = pick(&w);
     let mut i = n_attrs;
@@ -227,11 +187,6 @@ pub fn for_object(o: &Object, operator: Option<&str>) -> Option<String> {
     Some(LayerName { status, parts: l.parts.clone(), toestand, haakjes: false, element: l.element.clone() }.compose())
 }
 
-/// The other way: the object kind and attribute values a layer name stands
-/// for. A fixed layer (a symbol's, a cabinet's) names its kind and no
-/// values; a symbol layer names nothing else, as a symbol's values are in
-/// its symbol name. Otherwise every object whose layer positions, filled
-/// from the name, give the name back; the one with the most positions wins.
 pub fn for_layer(name: &str, operator: Option<&str>) -> Option<(String, Vec<(String, String)>)> {
     let l = parse(name)?;
     let m = model();
@@ -257,7 +212,6 @@ pub fn for_layer(name: &str, operator: Option<&str>) -> Option<(String, Vec<(Str
             "GV" | "V" => Geom::Polygon(vec![]),
             _ => Geom::Line(vec![]),
         });
-        // Compared without the toestand: it is not part of the object's kind.
         let Some(back) = for_object(&o, operator) else { continue };
         let target = LayerName { toestand: None, haakjes: false, ..l.clone() }.compose();
         if back.eq_ignore_ascii_case(&target) && best.as_ref().is_none_or(|b| pos.len() > b.0) {
@@ -300,13 +254,10 @@ mod tests {
         let (kind, attrs) = for_layer(&name, Some("Alliander")).unwrap();
         assert_eq!(kind, "LSkabel");
         assert!(attrs.contains(&("Uitvoering".into(), "4x10Cu as10".into())));
-        // A cable type the template does not know: OVERIG, as in the examples.
         let o = cable("LS", "AANSLUITNET", "400 V", "9x999Zz", "BESTAAND");
         assert_eq!(for_object(&o, Some("Alliander")).unwrap(), "B-OI-KL-ET_LS_AANSLUITNET_400 V_OVERIG-G");
     }
 
-    /// A symbol layer names one kind and no attribute values: those are in
-    /// the symbol's name (`symboolnaam_posities`), not in its layer.
     #[test]
     fn symbol_layers_name_their_own_kind() {
         let cases = [
@@ -322,19 +273,16 @@ mod tests {
             for (name, kind) in cases {
                 assert_eq!(for_layer(name, op), Some((kind.to_string(), Vec::new())), "{name} ({op:?})");
             }
-            // The other way, each symbol lands on its own layer.
             for (name, kind) in cases.iter().take(6) {
                 let o = Object { kind: kind.to_string(), geom: Some(Geom::Point([0.0; 3])), ..Default::default() };
                 assert_eq!(for_object(&o, op).as_deref(), Some(*name), "{kind} ({op:?})");
             }
-            // A layer that is no kind's symbol layer is not guessed from its parts.
             for name in ["B-OI-KL-ET_HS_AARDING-S", "B-OI-KL-ET_AANLEGTECHNIEK_GESTUURDE BORING-S"] {
                 assert_eq!(for_layer(name, op), None, "{name} ({op:?})");
             }
         }
     }
 
-    /// Every fixed layer belongs to one kind only, and gives it back.
     #[test]
     fn fixed_layers_are_unique() {
         for op in [Some("Alliander"), Some("Enexis")] {

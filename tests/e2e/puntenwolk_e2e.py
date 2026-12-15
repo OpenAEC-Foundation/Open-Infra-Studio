@@ -1,32 +1,4 @@
 #!/usr/bin/env python3
-"""End-to-end test of the point cloud tools in Open CAD Studio.
-
-Runs its own Open CAD Studio with an isolated configuration folder
-(``XDG_CONFIG_HOME`` under target/e2e-puntenwolk), so the plugin installed
-for daily use is left alone. A window appears, as with ``ocs_e2e.py``.
-
-Dordrecht (AHN is classified), ``GIS_SITE RD 104885 425320 200 150``:
-  tin_ahn       ``CIV_TIN BRON=PUNTENWOLK``: a TIN from the AHN5 ground
-                points, thinned to 10 cm, on B-…-OG-TRIANGULATIE.
-  contours      ``CIV_CONTOURS`` on it; analysis and earthwork too.
-  profiles      an axis across the site; the length profile over the TIN
-                and from a strip of points (``BRON=PUNTENWOLK``) agree;
-                cross sections from points.
-  mesh_ahn      ``CIV_MESH`` of a footbridge over the Voorstraathaven.
-A synthetic site (tests/data/puntenwolk, made by maak_testwolk.py):
-  tin_las       ``CIV_TIN BESTAND=onbewerkt.las``: an unclassified scan;
-                the ground filter finds the ground (no roof, no crowns).
-  ply           ``GIS_FILE brug.ply``: a PLY imported as a scan (RCS).
-  mesh_ply      ``CIV_MESH BESTAND=brug.ply``: a mesh of the bridge.
-  ifc_export    ``CIV_IFC``: the TIN goes out as terrain, the mesh as a civil
-                element.
-
-Captures go to target/e2e-puntenwolk/*.png, the drawings and the report
-(rapport.md) beside them.
-
-Usage
-  python3 tests/e2e/puntenwolk_e2e.py [--ocs PATH] [--port 18811] [--geen-install]
-"""
 
 import argparse
 import json
@@ -81,7 +53,6 @@ def main():
         print(("✔" if ok else "✘"), name, f"({time.time() - t:.0f} s) —", detail, flush=True)
 
     def civ(cmd, rid, timeout=900):
-        """Run a command with ID= and wait for its JSON answer."""
         f = api / f"{rid}.json"
         if f.exists():
             f.unlink()
@@ -134,7 +105,6 @@ def main():
         h = ocs.first(layer)
         return ocs.xdata(h) if h else []
 
-    # ── Dordrecht: AHN ─────────────────────────────────────────────────────
     def site():
         r = civ("GIS_SITE RD 104885 425320 200 150 Dordrecht", "site", 120)
         return r["ok"], r["message"]
@@ -184,7 +154,6 @@ def main():
         return ok, f"TIN {dt['maaiveld_min']:.2f}–{dt['maaiveld_max']:.2f} m, points {dc['maaiveld_min']:.2f}–{dc['maaiveld_max']:.2f} m | {cloud['message']} | {sec['message']}"
 
     def mesh_ahn():
-        # A footbridge over the Voorstraathaven (BGT overbruggingsdeel).
         r = civ("CIV_MESH GEBIED=104790,425275;104813,425297 SOORT=brug NAAM=Brug_Voorstraathaven", "mesh_ahn", 900)
         d = r.get("data", {})
         if not r["ok"]:
@@ -222,7 +191,6 @@ def main():
         time.sleep(2)
         return path.exists(), f"{path} ({r.get('status')})"
 
-    # ── Synthetic data: unclassified LAS, PLY ──────────────────────────────
     def new_drawing():
         ocs_e2e.nieuwe_tekening(ocs, "testwolk_start")
         time.sleep(3)
@@ -232,7 +200,6 @@ def main():
     def tin_las():
         r = civ(f"CIV_TIN BESTAND={DATA / 'onbewerkt.las'}", "tin_las", 600)
         d = r.get("data", {})
-        # True ground 0.5–1.9 m; roof 7 m higher, crowns 3–8 m higher.
         ok = r["ok"] and d.get("grondfilter") is True and 0.3 < d.get("hoogte_min", 0) and d.get("hoogte_max", 99) < 2.5
         return ok, r["message"]
 
@@ -257,7 +224,6 @@ def main():
         return ok, r["message"]
 
     def ifc_export():
-        # Main's IFC 4.3 export picks up the point cloud TIN (terrain) and the mesh (civil element).
         path = OUT / "puntenwolk_testwolk.ifc"
         r = civ(f"CIV_IFC BESTAND={path}", "ifc", 600)
         k = r.get("data", {}).get("klassen", {})

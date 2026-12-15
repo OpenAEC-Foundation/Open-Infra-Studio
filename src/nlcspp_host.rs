@@ -1,18 +1,3 @@
-//! NLCS++ Netbeheer in the drawing, on top of the host-independent `nlcspp`
-//! crate:
-//!
-//! - import: an NLCS++ XML (V11–V12.1) drawn on its layers, with Z, every
-//!   field as object data and `nlcspp_object` for the kind;
-//! - export: the drawing as a V12.1 delivery (`Handle` is the CAD handle,
-//!   `ID` follows from it) with a project reference over the project area;
-//!   objects are found by their object data, else by their layer name;
-//!   references (`AssetObjectID`, …) follow their objects to the new IDs;
-//! - objects without geometry (relation objects such as an `AbestandBijlage`
-//!   without a location) are kept in the drawing's data on import
-//!   ([`RELATIONS`]) and delivered again on export;
-//! - check: the schema rules per operator plus whether each object lies on
-//!   the layer its attributes ask for, as a report.
-
 use std::collections::BTreeMap;
 
 use nlcspp::{check, layer, model, xml, Delivery, Finding, Geom, Object};
@@ -24,7 +9,6 @@ use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 
-/// Whether a file is an NLCS++ delivery (its root element), without reading all of it.
 pub fn is_delivery(path: &std::path::Path) -> bool {
     use std::io::Read;
     let mut head = vec![0u8; 4096];
@@ -32,7 +16,6 @@ pub fn is_delivery(path: &std::path::Path) -> bool {
     String::from_utf8_lossy(&head[..n]).contains("<NLCSnetbeheer")
 }
 
-/// A layer spec for an NLCS++ layer: the NLCS colour of its theme when known.
 pub(crate) fn spec(name: &str) -> LayerSpec {
     let parts = layer::parse(name).map(|l| l.parts).unwrap_or_default();
     let obj = (parts.len() >= 2).then(|| crate::nlcs::object_by_name("KL", &format!("{}_{}", parts[0], parts[1]))).flatten();
@@ -43,7 +26,6 @@ pub(crate) fn spec(name: &str) -> LayerSpec {
     LayerSpec { name: name.to_string(), color, rgb, true_color: None, lineweight: None, linetype: "Continuous".into(), object_id: 0 }
 }
 
-/// Draws a delivery read from `path` in the project area (RD coordinates).
 pub fn import(site: &Site, path: &std::path::Path, unit_factor: f64) -> Result<String, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let d = xml::read(&text)?;
@@ -59,7 +41,6 @@ pub fn import(site: &Site, path: &std::path::Path, unit_factor: f64) -> Result<S
     let (mut drawn, mut no_rule) = (0usize, 0usize);
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     let mut kept: Vec<&Object> = Vec::new();
-    // References name objects of the same import: two deliveries may use the same IDs.
     let import = import_key();
     for o in &d.objects {
         let Some(g) = &o.geom else {
@@ -140,7 +121,6 @@ pub fn import(site: &Site, path: &std::path::Path, unit_factor: f64) -> Result<S
     Ok(msg)
 }
 
-/// The values for the project reference (`AprojectReferentie`).
 #[derive(Clone, Debug, Default)]
 pub struct Project {
     pub nummer: String,
@@ -150,20 +130,14 @@ pub struct Project {
     pub toelichting: String,
 }
 
-/// The object data key with the import an object came with.
 const IMPORT: &str = "nlcspp_levering";
 
-/// A key unique per import.
 fn import_key() -> String {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     format!("{t:x}-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
-/// The XRecord (`OPENINFRA/NLCSPP`) with the imported objects that have no
-/// geometry: relation objects the schema allows without a location, each
-/// with its import. Nothing in the drawing shows them; the export delivers
-/// them again.
 const RELATIONS: &str = "NLCSPP";
 
 fn relations() -> Result<Vec<(String, Object)>, String> {
@@ -172,12 +146,10 @@ fn relations() -> Result<Vec<(String, Object)>, String> {
     Ok(v.into_iter().map(|(import, kind, attrs)| (import, Object { kind, attrs, ..Default::default() })).collect())
 }
 
-/// Adds the objects of one import to [`RELATIONS`].
 fn keep_relations(import: &str, new: &[&Object]) -> Result<(), String> {
     if new.is_empty() {
         return Ok(());
     }
-    // Imports run on their own threads: one read-and-write at a time.
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut all: Vec<(String, String, Vec<(String, String)>)> = relations()?.into_iter().map(|(i, o)| (i, o.kind, o.attrs)).collect();
@@ -190,21 +162,14 @@ fn take(o: &mut Object, k: &str) -> Option<String> {
     Some(o.attrs.remove(i).1)
 }
 
-/// The number of references (IDREF fields) an object has.
 fn references(o: &Object) -> usize {
     model::model().object(&o.kind).map_or(0, |d| d.velden.iter().filter(|f| f.kind == "IDREF" && o.get(&f.name).is_some()).count())
 }
 
-/// Gives the objects of a delivery their IDs (a drawn object's follows
-/// from its CAD handle, a kept relation is numbered) and points their
-/// references at them. A kept relation whose references all name objects
-/// that are not delivered is left out, until no more drop out. Returns the
-/// objects and the findings about references.
 fn with_ids(drawn: Vec<Object>, kept: Vec<(String, Object)>) -> (Vec<Object>, Vec<Finding>) {
     let mut objs = Vec::with_capacity(drawn.len() + kept.len());
     let mut source = Vec::with_capacity(drawn.len() + kept.len());
     for mut o in drawn {
-        // Drawn before imports kept their import: one shared one.
         let import = take(&mut o, IMPORT).unwrap_or_default();
         source.push(take(&mut o, "ID").map(|id| (import, id)));
         let id = xml::xml_id("H", o.get("Handle").unwrap_or(""));
@@ -214,7 +179,6 @@ fn with_ids(drawn: Vec<Object>, kept: Vec<(String, Object)>) -> (Vec<Object>, Ve
     let first_kept = objs.len();
     for (i, (import, mut o)) in kept.into_iter().enumerate() {
         source.push(take(&mut o, "ID").map(|id| (import, id)));
-        // Its handle in the source drawing: nothing in this drawing.
         take(&mut o, "Handle");
         o.set("ID", format!("R{}", i + 1));
         objs.push(o);
@@ -244,13 +208,7 @@ fn with_ids(drawn: Vec<Object>, kept: Vec<(String, Object)>) -> (Vec<Object>, Ve
     (delivered, findings)
 }
 
-/// The NLCS++ objects of a drawing (by object data, else by layer name)
-/// with their entity layer, in RD. `ID` is an imported object's ID in its
-/// source, [`IMPORT`] the import it came with.
 pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str) -> Result<Vec<(Object, String)>, String> {
-    // Sheet layers and profile graphics are left out below, not by the
-    // export: an object tagged with `nlcspp_object` on a sheet layer still
-    // reaches the layer check.
     let feats = crate::geoexport::features(doc, site, unit_factor, &crate::geoexport::Options { annotation: true, ..Default::default() });
     let rd = (site.crs != "EPSG:28992").then(|| Transformer::new(&site.crs, "EPSG:28992")).transpose()?;
     let to_rd = |p: &[f64; 3]| -> [f64; 3] {
@@ -276,7 +234,6 @@ pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str)
             },
         };
         let Some(def) = m.object(&kind) else { continue };
-        // The marker circles of an imported symbol carry its data too: one object per handle chain.
         let handle = f.props.get("cad_handle").cloned().unwrap_or_default();
         if f.props.get("cad_type").map(String::as_str) == Some("cirkel") && def.geometrie.as_deref() == Some("point") {
             continue;
@@ -286,9 +243,6 @@ pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str)
         }
         let mut o = Object { kind: kind.clone(), srs: Some("EPSG:28992".into()), ..Default::default() };
         o.set("Handle", handle);
-        // An imported object keeps all its fields, so the check can warn about
-        // the ones V12.1 no longer has (they are not written); otherwise only
-        // the model's fields count.
         let imported = f.props.contains_key("nlcspp_object");
         const OURS: [&str; 6] = ["bron", "nlcspp_object", "laag", "cad_type", "cad_handle", "tekst"];
         for (k, v) in &f.props {
@@ -311,8 +265,6 @@ pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str)
             o.set("Bedrijfstoestand", layer::parse(&lay).and_then(|l| l.toestand).unwrap_or_else(|| "IN BEDRIJF".into()));
         }
         o.geom = Some(match (&f.geom, def.geometrie.as_deref()) {
-            // The NLCS++ writer only accepts 3D GML. Keep the existing CAD
-            // display plane here for a tagged point without a measurement.
             (crate::geoexport::Geom::Point2D([x, y]), _) => Geom::Point(to_rd(&[*x, *y, 0.0])),
             (crate::geoexport::Geom::Point(p), _) => Geom::Point(to_rd(p)),
             (crate::geoexport::Geom::Line(v), Some("point")) => Geom::Point(to_rd(&v[0])),
@@ -325,8 +277,6 @@ pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str)
     Ok(out)
 }
 
-/// The drawing as a V12.1 delivery for `operator`, with all findings
-/// (schema rules and layers). Returns (xml, findings, objects).
 pub fn delivery(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str, project: &Project) -> Result<(String, Vec<Finding>, usize), String> {
     let found = objects(doc, site, unit_factor, operator)?;
     let mut d = Delivery { root: "NLCSnetbeheer".into(), version: Some("12.1".into()), operator: Some(operator.to_string()), ..Default::default() };
@@ -341,7 +291,6 @@ pub fn delivery(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str
     if let Some(n) = project.volgnummer {
         p.set("Volgnummer", n.to_string());
     }
-    // The project area, in RD.
     let b = site.bbox();
     let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
     let rd: Vec<[f64; 3]> = corners
@@ -380,9 +329,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A tagged NLCS++ object moved to a sheet layer still reaches the
-    /// delivery and its layer check; untagged sheet linework and a cross
-    /// section's plot on a cable layer do not.
     #[test]
     fn a_tagged_object_on_a_sheet_layer_is_found() {
         let mut site = Site::default();
@@ -401,7 +347,6 @@ mod tests {
             l.common.layer = layer.into();
             let _ = doc.add_entity(EntityType::Line(l));
         }
-        // A cross section's plot of a cable, on the cable's layer.
         let mut plotted = ocs_plugin_api::host::codec::Line::from_points(Vector3::new(0.0, 8.0, 0.0), Vector3::new(1.0, 8.0, 0.0));
         plotted.common.layer = "N-OI-KL-ET_LS_AANSLUITNET_400 V_4x10Cu as10-G".into();
         plotted.common.extended_data.add_record(crate::bridge::object_data([("rol", "profiel".to_string())]));
@@ -411,9 +356,6 @@ mod tests {
         assert_eq!((found[0].0.kind.as_str(), found[0].1.as_str()), ("LSkabel", "B-ZZ-KL-ET_LS-G"));
     }
 
-    /// One hatch of a 10 x 10 square and, beside it, an ellipse, on the layer
-    /// of a station (a surface): delivered as the square, as before elliptic
-    /// hatch edges were exported.
     #[test]
     fn a_hatch_of_a_square_and_a_separate_ellipse_is_delivered_as_the_square() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dxf/elliptic_hatches.dxf");

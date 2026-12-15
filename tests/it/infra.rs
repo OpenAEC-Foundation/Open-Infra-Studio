@@ -40,8 +40,6 @@ fn every_status_and_component_has_a_valid_nlcs_layer() {
                     status
                 );
             }
-            // A custom layer must preserve the primary's original role and
-            // never turn profile components, hatches or symbols into extra work.
             let mut drawing = CadDocument::new();
             for mut part in es {
                 part.common_mut().layer = "DESIGN".into();
@@ -179,8 +177,6 @@ fn area_and_slope_are_computed_from_actual_geometry() {
     let end = b.ports.iter().find(|x| x.id == "out").unwrap();
     assert!((end.at[2] + 0.1).abs() < 1e-8);
 
-    // Stretch the surface to 12 x 3 m and the sloped pipe to 30 m in plan
-    // in native CAD. The old parameters and quantities are still attached.
     for (p, expected) in [(surface, (36., "m²")), (pipe, (30., "m"))] {
         let (_, es) = infra::host::entities(infra::find(&p.item).unwrap(), &p, 1000.).unwrap();
         let mut drawing = CadDocument::new();
@@ -255,7 +251,6 @@ fn metadata_roundtrip_and_drawing_units_preserve_quantities() {
         let mut original = CadDocument::new();
         let mut renamed = CadDocument::new();
         let mut removal = CadDocument::new();
-        // Two different pipes measured in metres and a valve counted in pieces.
         for (id, status, x) in [
             ("persleiding-pe75", "B", 187000.),
             ("waterleiding", "B", 187020.),
@@ -276,7 +271,6 @@ fn metadata_roundtrip_and_drawing_units_preserve_quantities() {
             for mut e in es {
                 original.add_entity(e.clone()).unwrap();
                 if id == "persleiding-pe75" {
-                    // A move to an explicit NLCS removal layer overrides the initial status.
                     e.common_mut().layer = "V-OI-RI-PERSLEIDING-G".into();
                     removal.add_entity(e.clone()).unwrap();
                 }
@@ -285,8 +279,6 @@ fn metadata_roundtrip_and_drawing_units_preserve_quantities() {
             }
         }
 
-        // Provider fields can overlap library keys. These three survey lines
-        // still contribute their own lengths and have no parametric placement.
         let item = bridge::object_data([("infra_item", "persleiding-pe75".into())]);
         let secondary = bridge::object_data([("infra_primary", "0".into())]);
         let primary = bridge::object_data([
@@ -329,8 +321,6 @@ fn metadata_roundtrip_and_drawing_units_preserve_quantities() {
                 assert_eq!(row.main(), measure);
             }
         }
-        // The centre line and its two rendered edges are one pipe, even
-        // after changing the layer and reopening the drawing.
         for doc in [&original, &renamed] {
             let only = doc
                 .model_space_entities()
@@ -404,14 +394,11 @@ fn exploded_pipe_is_measured_as_two_lines_without_repeating_the_placement() {
         for part in infra::host::entities(pipe, &replacement, factor).unwrap().1 {
             other_route.add_entity(part).unwrap();
         }
-        // The edges come first. A selection of loose lines without any
-        // matching placement must still be measured as ordinary CAD work.
         for part in parts.iter().rev() {
             let axis = infra::host::data(part)["infra_primary"] == "1";
             if axis {
                 assert_eq!(hoeveelheden::compute(&doc, factor, None).entities, 4);
             }
-            // Open CAD Studio EXPLODE copies the polyline's XDATA onto every segment.
             for mut piece in part.explode().into_iter().rev() {
                 assert!(matches!(piece, EntityType::Line(_)));
                 piece.common_mut().layer = "RESEAUX".into();
@@ -435,18 +422,12 @@ fn exploded_pipe_is_measured_as_two_lines_without_repeating_the_placement() {
         assert_eq!(q.rows.iter().map(|r| r.length).sum::<f64>(), 10.);
         assert!(hoeveelheden::per_object(&q).is_empty());
         assert!(infra::host::scene(&doc).unwrap().is_empty());
-        // Both centreline segments moved along with all four edges.
-        // Their order in model space is the reverse of the route order.
         let q = hoeveelheden::compute(&moved, factor, None);
         assert_eq!(q.entities, 2);
         assert_eq!(q.rows.iter().map(|r| r.length).sum::<f64>(), 10.);
-        // The copies have identical records and interleaved fragments.
-        // Both complete centrelines contribute their full length once.
         let q = hoeveelheden::compute(&copied, factor, None);
         assert_eq!(q.entities, 4);
         assert_eq!(q.rows.iter().map(|r| r.length).sum::<f64>(), 20.);
-        // A pipe with the same local ID on another route cannot absorb the
-        // four independent segments. The two offsets together span 20 m.
         let q = hoeveelheden::compute(&other_route, factor, None);
         assert_eq!(q.entities, 5);
         let loose = q.rows.iter().find(|r| r.layer == "RESEAUX").unwrap();

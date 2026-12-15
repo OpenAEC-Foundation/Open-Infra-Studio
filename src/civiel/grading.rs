@@ -1,15 +1,3 @@
-//! Grading: 3D feature lines whose heights come from the surface, from a start level and a grade per
-//! segment, or from fixed levels, with edit commands; plateaus at a level
-//! with a fall that slope to the existing ground with separate cut and fill
-//! slopes (the daylight line); slopes from an open feature line to the
-//! ground, over a width or to a level. Every grading joins one design
-//! surface ("bouwrijp", OG-TRIANGULATIE status N) built with `terrein::Tin`
-//! faces, so contours, analysis and volumes work on it. And the exact
-//! TIN-to-TIN earthwork with bulking and compaction factors and a cut/fill
-//! map in colour bands.
-//!
-//! Inside, coordinates and heights are drawing units; arguments are metres.
-
 use std::collections::HashMap;
 
 use ocs_plugin_api::host::codec::entities::{Polyline3D, TextHorizontalAlignment, TextVerticalAlignment, Vertex3DPolyline};
@@ -32,29 +20,22 @@ fn dutch_ui() -> bool {
     crate::lang::current() == crate::lang::Lang::Nl
 }
 
-/// A number with `d` decimals: a decimal comma in Dutch, a point in English.
 pub fn dec(v: f64, d: usize) -> String {
     let s = format!("{v:.d$}");
     if dutch_ui() { s.replace('.', ",") } else { s }
 }
 
-/// A level with its sign: "+1,50" (Dutch) or "+1.50".
 pub fn lvl(z: f64) -> String {
     let s = format!("{z:+.2}");
     if dutch_ui() { s.replace('.', ",") } else { s }
 }
 
-/// A whole number in thousands: "1.234.567" (Dutch) or "1,234,567".
 pub fn whole(v: f64) -> String {
     let s = terrein::m3(v.abs());
     let s = if dutch_ui() { s } else { s.replace('.', ",") };
     if v < -0.5 { format!("-{s}") } else { s }
 }
 
-// ── Lines and heights ──────────────────────────────────────────────────────
-
-/// Where a grading triangle lies: on the plateau itself, or on a slope that
-/// runs down from it (fill) or up from it (cut).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
     Core,
@@ -76,16 +57,12 @@ impl Part {
     }
 }
 
-/// A design triangle and what it belongs to.
 pub type Tri = ([P3; 3], Part);
 
-/// A line read from the drawing: its corners with heights (drawing units),
-/// arcs as chords of at most 5°.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line3 {
     pub pts: Vec<P3>,
     pub closed: bool,
-    /// Whether the line carries heights (a 3D polyline or an elevation).
     pub has_z: bool,
 }
 
@@ -110,7 +87,6 @@ fn chords(v: &[(XY, f64, f64)], closed: bool) -> Vec<P3> {
     out
 }
 
-/// The line of a 3D polyline, polyline, or line.
 pub fn line_of(e: &EntityType) -> Option<Line3> {
     let (mut pts, mut closed, has_z) = match e {
         EntityType::Polyline3D(p) => {
@@ -131,7 +107,6 @@ pub fn line_of(e: &EntityType) -> Option<Line3> {
         _ => return None,
     };
     pts.dedup_by(|a, b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9);
-    // A closing point repeated at the end.
     if pts.len() > 3 {
         let (a, b) = (pts[0], pts[pts.len() - 1]);
         if (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9 {
@@ -146,7 +121,6 @@ fn plan(a: P3, b: P3) -> f64 {
     (b[0] - a[0]).hypot(b[1] - a[1])
 }
 
-/// Plan length from the first corner to each corner.
 pub fn cumulative(pts: &[P3]) -> Vec<f64> {
     let mut out = vec![0.0];
     for w in pts.windows(2) {
@@ -155,7 +129,6 @@ pub fn cumulative(pts: &[P3]) -> Vec<f64> {
     out
 }
 
-/// Grade per segment (%, rising along the line > 0), the closing one too.
 pub fn grades(pts: &[P3], closed: bool) -> Vec<f64> {
     let n = pts.len();
     let segs = if closed { n } else { n.saturating_sub(1) };
@@ -168,7 +141,6 @@ pub fn grades(pts: &[P3], closed: bool) -> Vec<f64> {
         .collect()
 }
 
-/// Heights from a start level and a grade per segment (%; the last repeats).
 pub fn by_grades(pts: &[P3], start: f64, grade: &[f64]) -> Vec<f64> {
     let mut z = vec![start];
     for (i, w) in pts.windows(2).enumerate() {
@@ -178,8 +150,6 @@ pub fn by_grades(pts: &[P3], start: f64, grade: &[f64]) -> Vec<f64> {
     z
 }
 
-/// Fixed levels at some corners; linear by length in between, level before
-/// the first and after the last.
 pub fn by_levels(pts: &[P3], levels: &[Option<f64>]) -> Result<Vec<f64>, String> {
     let known: Vec<usize> = (0..pts.len()).filter(|i| levels.get(*i).copied().flatten().is_some()).collect();
     let (Some(&first), Some(&last)) = (known.first(), known.last()) else {
@@ -202,14 +172,11 @@ pub fn by_levels(pts: &[P3], levels: &[Option<f64>]) -> Result<Vec<f64>, String>
     Ok(out)
 }
 
-/// A number with a decimal point or comma.
 pub fn number(t: &str) -> Result<f64, String> {
     let t = t.trim();
     t.parse::<f64>().or_else(|_| t.replace(',', ".").parse::<f64>()).map_err(|_| tf!("geen getal: '{t}'", "not a number: '{t}'"))
 }
 
-/// Levels at corners: "2.5;;;3.0" (one per corner, empty = interpolate) or
-/// "1:2.5;4:3.0" (corner number from 1, level).
 pub fn parse_levels(s: &str, n: usize) -> Result<Vec<Option<f64>>, String> {
     let mut out = vec![None; n];
     if s.contains(':') {
@@ -235,7 +202,6 @@ pub fn parse_levels(s: &str, n: usize) -> Result<Vec<Option<f64>>, String> {
     Ok(out)
 }
 
-/// Douglas–Peucker on (distance, height): the indices to keep.
 fn simplify(sz: &[(f64, f64)], tol: f64) -> Vec<usize> {
     let mut keep = vec![false; sz.len()];
     if sz.is_empty() {
@@ -266,9 +232,6 @@ fn simplify(sz: &[(f64, f64)], tol: f64) -> Vec<usize> {
     (0..sz.len()).filter(|i| keep[*i]).collect()
 }
 
-/// A line draped on a surface: its corners, and with `step` > 0 also points
-/// in between where the surface's grade changes (within `tol`). Corners
-/// without a height take their neighbours'.
 pub fn drape(pts: &[P3], closed: bool, step: f64, tol: f64, h: &mut dyn FnMut(XY) -> Option<f64>) -> Result<Vec<P3>, String> {
     let n = pts.len();
     let segs = if closed { n } else { n - 1 };
@@ -284,7 +247,6 @@ pub fn drape(pts: &[P3], closed: bool, step: f64, tol: f64, h: &mut dyn FnMut(XY
         let (a, b) = (pts[i], pts[(i + 1) % n]);
         let len = plan(a, b);
         let k = (len / step).ceil() as usize;
-        // (distance, height) along the segment, the corners at both ends.
         let mut sz: Vec<(f64, f64, XY)> = Vec::new();
         if let Some(z) = z {
             sz.push((0.0, z, [a[0], a[1]]));
@@ -312,26 +274,17 @@ pub fn drape(pts: &[P3], closed: bool, step: f64, tol: f64, h: &mut dyn FnMut(XY
     Ok(out.iter().zip(z).map(|(p, z)| [p[0], p[1], z]).collect())
 }
 
-/// Which corner an edit works on.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
-    /// Corner number (from 0).
     Corner(usize),
-    /// The corner nearest to this point.
     Near(XY),
 }
 
-/// A change to a feature line (heights in drawing units).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
-    /// One corner to a level.
     Level { at: Pick, z: f64 },
-    /// Everything up (> 0) or down.
     Raise(f64),
-    /// A new height point on the line, at a level or interpolated.
     Insert { at: XY, z: Option<f64> },
-    /// Constant grade between two corners (from < to, from 0): at this grade
-    /// (rise per run) from the first, or straight between the two.
     Grade { from: usize, to: usize, grade: Option<f64> },
 }
 
@@ -343,7 +296,6 @@ fn corner(pts: &[P3], at: &Pick) -> Result<usize, String> {
     }
 }
 
-/// Apply an edit; a short description back (corners numbered from 1).
 pub fn apply(pts: &mut Vec<P3>, closed: bool, edit: &Edit, f: f64) -> Result<String, String> {
     match edit {
         Edit::Level { at, z } => {
@@ -404,36 +356,22 @@ pub fn apply(pts: &mut Vec<P3>, closed: bool, edit: &Edit, f: f64) -> Result<Str
     }
 }
 
-// ── Grading: slopes from an edge to a target ───────────────────────────────
-
-/// What a slope runs to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Target {
-    /// The existing ground (daylight): cut slope 1:`cut`, fill slope
-    /// 1:`fill`, at most `reach` far.
     Ground { cut: f64, fill: f64, reach: f64 },
-    /// A fixed width at a grade (rise per run, < 0 runs down).
     Width { width: f64, grade: f64 },
-    /// A level, at slope 1:`n`.
     Level { z: f64, n: f64 },
 }
 
-/// How a slope ray ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
-    /// On the ground: a daylight point.
     Daylight,
-    /// At the width or level it was given.
     Target,
-    /// Where another part of the edge is nearer (an inside corner).
     Clipped,
-    /// At the reach without finding the ground.
     Reach,
-    /// Where the ground has no height.
     NoGround,
 }
 
-/// One slope line, square to the edge (or fanned round an outside corner).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ray {
     pub from: P3,
@@ -442,8 +380,6 @@ pub struct Ray {
     pub end: End,
 }
 
-/// Edge points every `step`; outside corners fanned every `fan` radians;
-/// the ground searched every `res`; `tol` is a length that counts as zero.
 #[derive(Clone, Copy, Debug)]
 pub struct Sampling {
     pub step: f64,
@@ -453,7 +389,6 @@ pub struct Sampling {
 }
 
 impl Sampling {
-    /// For a drawing with `f` units per metre: points every `step` m.
     pub fn metres(f: f64, step: f64) -> Sampling {
         Sampling { step: step.max(0.1) * f, fan: 10f64.to_radians(), res: 0.25 * f, tol: 1e-6 * f }
     }
@@ -461,7 +396,6 @@ impl Sampling {
 
 pub struct Grading {
     pub rays: Vec<Ray>,
-    /// The design surface of this grading: slopes, and the plateau when asked.
     pub tris: Vec<Tri>,
 }
 
@@ -476,17 +410,11 @@ fn tri_area(t: &[P3; 3]) -> f64 {
     ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])) / 2.0
 }
 
-/// Signed plan area of a ring (counter-clockwise > 0).
 pub fn ring_area(pts: &[P3]) -> f64 {
     let xy: Vec<XY> = pts.iter().map(|p| [p[0], p[1]]).collect();
     area_centroid(&xy).0
 }
 
-/// Slopes from `edge` to `target` on one side (`side` +1 right of the
-/// direction of travel, −1 left; outside of a counter-clockwise ring is
-/// right). Every point of the slope belongs to the nearest point of the
-/// edge, so inside corners need no clean-up and outside corners become
-/// cones. With `core` (closed edges) the plateau inside is triangulated too.
 pub fn grade(edge: &[P3], closed: bool, side: f64, target: Target, s: Sampling, ground: &mut dyn FnMut(XY) -> Option<f64>, core: bool) -> Result<Grading, String> {
     let mut pts: Vec<P3> = edge.to_vec();
     pts.dedup_by(|a, b| plan(*a, *b) <= s.tol);
@@ -504,7 +432,6 @@ pub fn grade(edge: &[P3], closed: bool, side: f64, target: Target, s: Sampling, 
         let l = plan(a, b).max(1e-300);
         [side * (b[1] - a[1]) / l, -side * (b[0] - a[0]) / l]
     };
-    // Ray starts in order along the edge: (point, direction or None for none).
     let mut starts: Vec<(P3, Option<XY>)> = Vec::new();
     for (i, &corner_pt) in pts.iter().enumerate() {
         let prev = if closed { Some((i + n - 1) % n) } else { i.checked_sub(1) };
@@ -516,7 +443,6 @@ pub fn grade(edge: &[P3], closed: bool, side: f64, target: Target, s: Sampling, 
                 if turn.abs() < 1e-9 {
                     starts.push((corner_pt, Some(na)));
                 } else if side * turn > 0.0 {
-                    // Outside corner: a fan from one normal to the other.
                     let k = (turn.abs() / s.fan).ceil().max(1.0) as usize;
                     for j in 0..=k {
                         let a = turn * j as f64 / k as f64;
@@ -524,7 +450,6 @@ pub fn grade(edge: &[P3], closed: bool, side: f64, target: Target, s: Sampling, 
                         starts.push((corner_pt, Some([na[0] * c - na[1] * sn, na[0] * sn + na[1] * c])));
                     }
                 } else {
-                    // Inside corner: the slopes of both sides meet on the bisector.
                     starts.push((corner_pt, None));
                 }
             }
@@ -550,7 +475,6 @@ pub fn grade(edge: &[P3], closed: bool, side: f64, target: Target, s: Sampling, 
             Some(u) => cast(q, u, target, s, ground, &nearest),
         });
     }
-    // Strips between neighbouring rays.
     let mut tris: Vec<Tri> = Vec::new();
     let count = if closed { rays.len() } else { rays.len() - 1 };
     let small = s.tol * s.tol;
@@ -592,7 +516,6 @@ pub fn grade(edge: &[P3], closed: bool, side: f64, target: Target, s: Sampling, 
     Ok(Grading { rays, tris })
 }
 
-/// One slope ray from `q` in direction `u` (a unit vector).
 fn cast(q: P3, u: XY, target: Target, s: Sampling, ground: &mut dyn FnMut(XY) -> Option<f64>, nearest: &dyn Fn(XY) -> f64) -> Ray {
     let at = |t: f64| [q[0] + u[0] * t, q[1] + u[1] * t];
     let (grade, part, tmax, g0) = match target {
@@ -630,7 +553,6 @@ fn cast(q: P3, u: XY, target: Target, s: Sampling, ground: &mut dyn FnMut(XY) ->
         let mut t_end = t;
         let mut cut_short = false;
         if clipped(t) {
-            // Where another part of the edge becomes nearer.
             let (mut lo, mut hi) = (t_prev, t);
             for _ in 0..40 {
                 let mid = (lo + hi) / 2.0;
@@ -660,9 +582,6 @@ fn cast(q: P3, u: XY, target: Target, s: Sampling, ground: &mut dyn FnMut(XY) ->
     }
 }
 
-// ── One design surface from several gradings ───────────────────────────────
-
-/// A uniform grid over triangles, for "which triangles are near here".
 struct Grid {
     o: XY,
     cell: f64,
@@ -728,7 +647,6 @@ fn xy_of(t: &[P3; 3]) -> [XY; 3] {
     t.map(|p| [p[0], p[1]])
 }
 
-/// How two overlapping parts combine.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Rule {
     Newest,
@@ -736,9 +654,6 @@ enum Rule {
     Lowest,
 }
 
-/// Fill slopes raise what they overlap (the highest wins), cut slopes lower
-/// it (the lowest wins); between two plateaus, or a fill and a cut slope,
-/// the newest grading wins.
 fn rule(new: Part, old: Part) -> Rule {
     match (new, old) {
         (Part::Core, Part::Core) | (Part::Fill, Part::Cut) | (Part::Cut, Part::Fill) => Rule::Newest,
@@ -747,11 +662,8 @@ fn rule(new: Part, old: Part) -> Rule {
     }
 }
 
-/// A convex piece with its plane.
 type Piece = (Vec<XY>, Plane, Part);
 
-/// An older design surface and a new grading as one surface (see [`rule`]),
-/// without T-junctions.
 pub fn combine(old: &[Tri], new: &[Tri], tol: f64) -> Vec<Tri> {
     let min_area = tol * tol;
     let (og, ng) = (Grid::new(old), Grid::new(new));
@@ -815,9 +727,6 @@ pub fn combine(old: &[Tri], new: &[Tri], tol: f64) -> Vec<Tri> {
     conform(tris, tol)
 }
 
-/// Triangles with no corner of another lying inside one of their edges: a
-/// triangle with such points on its edges becomes a fan round its centroid
-/// (heights from its own plane), so the faces share their edges again.
 pub fn conform(tris: Vec<Tri>, tol: f64) -> Vec<Tri> {
     if tris.is_empty() {
         return tris;
@@ -900,18 +809,13 @@ pub fn conform(tris: Vec<Tri>, tol: f64) -> Vec<Tri> {
     out
 }
 
-/// The faces of a design surface as a TIN (for contours, heights, volumes).
 pub fn tin_of(tris: &[Tri]) -> Option<Tin> {
     Tin::from_faces(&tris.iter().map(|t| t.0).collect::<Vec<_>>())
 }
 
-// ── In the drawing ──────────────────────────────────────────────────────────
-
-/// Where a command's line comes from.
 #[derive(Clone, Debug)]
 pub enum Source {
     Handle(Handle),
-    /// Project coordinates x,y or x,y,z (metres).
     Points(Vec<Vec<f64>>),
     Selection,
 }
@@ -925,7 +829,6 @@ impl Source {
     }
 }
 
-/// The line of a source, and its entity when it is one in the drawing.
 fn read_source(ctx: &Ctx, src: &Source, closed: Option<bool>) -> Result<(Line3, Option<EntityType>), String> {
     let (line, e) = match src {
         Source::Points(p) => {
@@ -963,7 +866,6 @@ fn read_source(ctx: &Ctx, src: &Source, closed: Option<bool>) -> Result<(Line3, 
     Ok((line, e))
 }
 
-/// The settings with drawing status N (a design) unless the arguments chose one.
 pub fn design_options(opt: &super::CivielOptions, keep_status: bool) -> super::CivielOptions {
     let mut o = opt.clone();
     if !keep_status {
@@ -972,13 +874,10 @@ pub fn design_options(opt: &super::CivielOptions, keep_status: bool) -> super::C
     o
 }
 
-/// The name given with `NAAM=`, or the next free default (`Plateau 3`).
-/// `NAAM=` without a value is no name (#155).
 fn name_or(name: Option<String>, kind: &str, prefix: &str) -> String {
     name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| next_name(kind, prefix))
 }
 
-/// "Kantlijn 3": one more than the highest number under this index kind.
 fn next_name(kind: &str, prefix: &str) -> String {
     let n = bridge::index_read()
         .into_iter()
@@ -1019,7 +918,6 @@ fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignme
     t
 }
 
-/// A plain tool layer (no NLCS object) in a colour index.
 fn tool_layer(name: &str, aci: u8) -> LayerSpec {
     LayerSpec { name: name.to_string(), color: aci, rgb: crate::nlcs::color_rgb(aci), true_color: None, lineweight: None, linetype: "CONTINUOUS".into(), object_id: 0 }
 }
@@ -1032,7 +930,6 @@ fn zs_m(pts: &[P3], f: f64) -> (f64, f64) {
     pts.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[2] / f), a.1.max(p[2] / f)))
 }
 
-/// The object data of a feature line.
 fn feature_data(name: &str, source: &str, pts: &[P3], closed: bool, f: f64) -> ocs_plugin_api::host::ExtendedDataRecord {
     let s = cumulative(pts);
     let mut len = s[s.len() - 1];
@@ -1052,8 +949,6 @@ fn feature_data(name: &str, source: &str, pts: &[P3], closed: bool, f: f64) -> o
     ])
 }
 
-/// Labels of a feature line: the level at each corner and the grade of
-/// each segment with an arrow down the slope (fewer on long, dense lines).
 fn feature_labels(ctx: &Ctx, pts: &[P3], closed: bool, spec: &LayerSpec) -> Vec<EntityType> {
     let (f, k) = (ctx.f, ctx.k);
     let n = pts.len();
@@ -1083,7 +978,6 @@ fn feature_labels(ctx: &Ctx, pts: &[P3], closed: bool, spec: &LayerSpec) -> Vec<
         let z = (a[2] + b[2]) / 2.0;
         let t = ctx.text(at, &format!("{} %", pct(g.abs())), 1.8, crate::emit::readable(dir), spec, None);
         out.push(aligned(t, TextHorizontalAlignment::Center, TextVerticalAlignment::Bottom));
-        // An arrow pointing down the slope, under the text.
         let down = if g < 0.0 { 1.0 } else { -1.0 };
         let u = [dir.cos() * down, dir.sin() * down];
         let (h, w) = (4.0 * k, 0.8 * k);
@@ -1097,30 +991,22 @@ fn feature_labels(ctx: &Ctx, pts: &[P3], closed: bool, spec: &LayerSpec) -> Vec<
     out
 }
 
-/// Where a feature line's heights come from.
 #[derive(Clone, Debug)]
 pub enum Heights {
-    /// From a surface: 'B' the existing ground (TIN, else AHN), 'N' the design.
     Surface(char),
-    /// Start level (m) and grades per segment (%).
     Grades { start: f64, grades: Vec<f64> },
-    /// Levels at corners, as `PEILEN=` gives them.
     Levels(String),
-    /// The 3D line's own heights.
     Own,
 }
 
 pub struct FeatureRequest {
     pub source: Source,
     pub heights: Heights,
-    /// With a surface: points in between every `step` m where the grade
-    /// changes (0 = the corners only).
     pub step: f64,
     pub name: Option<String>,
     pub closed: Option<bool>,
 }
 
-/// `CIV_FEATURE_LINE`: a 3D feature line on OG-BREUKLIJN with object data.
 pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
@@ -1185,13 +1071,11 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
     Ok(tf!("{name}: {} punten, {} m, {} tot {} m ({source}) — op {}.", "{name}: {} points, {} m, {} to {} m ({source}) — on {}.", pts.len(), dec(len, 1), lvl(lo), lvl(hi), spec.name))
 }
 
-/// An edit as the arguments give it: metres and project coordinates.
 #[derive(Clone, Debug)]
 pub enum EditArgs {
     Level { corner: Option<usize>, near: Option<XY>, z: f64 },
     Raise(f64),
     Insert { at: XY, z: Option<f64> },
-    /// Corners from 1; grade in %.
     Grade { from: usize, to: usize, grade: Option<f64> },
 }
 
@@ -1217,7 +1101,6 @@ fn edit_units(ctx: &Ctx, e: &EditArgs) -> Result<Edit, String> {
     })
 }
 
-/// The values of an object data record as key/value pairs.
 fn data_pairs(e: &EntityType) -> Vec<(String, String)> {
     let Some(r) = e.common().extended_data.get_record(bridge::XDATA_APP) else { return Vec::new() };
     r.values
@@ -1229,8 +1112,6 @@ fn data_pairs(e: &EntityType) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `CIV_FEATURE_LINE_LEVEL`, `_VERHOOG`, `_PUNT`, `_HELLING`: change a feature
-/// line in place (same handle), with its labels.
 pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: EditArgs) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
@@ -1251,7 +1132,6 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
             v.position.z = q[2];
         }
     } else {
-        // One point inserted: keep the other vertices (and their handles).
         let at = (0..pts.len()).find(|i| *i >= p.vertices.len() || plan(pts[*i], [p.vertices[*i].position.x, p.vertices[*i].position.y, 0.0]) > 1e-9).unwrap_or(pts.len() - 1);
         let mut v = Vertex3DPolyline::new(v3([pts[at][0], pts[at][1]], pts[at][2]));
         if let Some(first) = p.vertices.first() {
@@ -1278,7 +1158,6 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
     let new_handle = match bridge::update_entities(&label, vec![ent.clone()]) {
         Ok(_) => h,
         Err(_) => {
-            // The host would not take the change in place: draw it anew.
             bridge::remove_entities(&label, &[h])?;
             ent.common_mut().handle = Handle::NULL;
             let hs = bridge::add_entities_handles(&label, vec![ent])?;
@@ -1287,7 +1166,6 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
             nh
         }
     };
-    // New labels for the new heights.
     let old_labels: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, key, _)| k == "kantlijnlabel" && *key == api::handle_text(h)).flat_map(|(_, _, hs)| hs).collect();
     let _ = bridge::remove_entities(tr("Kantlijnlabels", "Feature line labels"), &old_labels);
     let spec_t = ctx.layer("OG", "BREUKLIJN", Element::T)?;
@@ -1311,11 +1189,8 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
     Ok(tf!("{name}: {what}; nu {} punten, {} tot {} m.", "{name}: {what}; now {} points, {} to {} m.", pts.len(), lvl(lo), lvl(hi)))
 }
 
-// ── The design surface of all gradings ("bouwrijp") ────────────────────────
-
 const BOUWRIJP: &str = "Bouwrijp";
 
-/// Triangles of a mesh entity (faces fanned from their first corner).
 fn mesh_tris(e: &EntityType) -> Vec<[P3; 3]> {
     let EntityType::Mesh(m) = e else { return Vec::new() };
     let p = |i: usize| m.vertices.get(i).map(|v| [v.x, v.y, v.z]);
@@ -1330,9 +1205,6 @@ fn mesh_tris(e: &EntityType) -> Vec<[P3; 3]> {
     out
 }
 
-/// The combined design surface in the drawing: its triangles, mesh handles
-/// and the names of the gradings in it.
-/// The design surface's triangles, its mesh handles and the gradings in it.
 pub type Bouwrijp = (Vec<Tri>, Vec<Handle>, Vec<String>);
 
 pub fn read_bouwrijp() -> Result<Bouwrijp, String> {
@@ -1355,8 +1227,6 @@ pub fn read_bouwrijp() -> Result<Bouwrijp, String> {
     Ok((tris, found, names))
 }
 
-/// Draw the combined design surface (one mesh per part, status N) in place
-/// of the old one, and keep the object index up to date.
 fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], label: &str) -> Result<usize, String> {
     if !old.is_empty() {
         bridge::remove_entities(label, old)?;
@@ -1384,8 +1254,6 @@ fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], lab
     Ok(handles.len())
 }
 
-/// Add a grading's triangles to the design surface (or draw them as a
-/// surface of their own); the number of triangles of the result.
 fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn Fn(String)) -> Result<(usize, usize), String> {
     let tol = 1e-5 * ctx.f;
     if !join {
@@ -1411,13 +1279,10 @@ fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn
     Ok((all.len(), names.len()))
 }
 
-/// Daylight (or target) lines of a grading in runs of fill (toe) and cut
-/// (crest), skipping rays cut short in inside corners.
 fn daylight_runs(rays: &[Ray], closed: bool) -> Vec<(Vec<P3>, Part)> {
     let usable = |r: &Ray| matches!(r.end, End::Daylight | End::Target | End::Reach);
     let mut order: Vec<usize> = (0..rays.len()).collect();
     if closed {
-        // Start where a run breaks, so no run is split at the seam.
         if let Some(b) = (0..rays.len()).find(|i| rays[*i].end == End::NoGround || (usable(&rays[*i]) && rays[(*i + rays.len() - 1) % rays.len()].part != rays[*i].part && usable(&rays[(*i + rays.len() - 1) % rays.len()]))) {
             order.rotate_left(b);
         }
@@ -1451,7 +1316,6 @@ fn daylight_runs(rays: &[Ray], closed: bool) -> Vec<(Vec<P3>, Part)> {
     }
     if cur.len() > 1 {
         let p = part.unwrap();
-        // One run all round: close it.
         if closed && runs.is_empty() {
             cur.push(cur[0]);
         }
@@ -1464,9 +1328,6 @@ fn daylight_runs(rays: &[Ray], closed: bool) -> Vec<(Vec<P3>, Part)> {
     runs
 }
 
-/// The lines of a grading: edge, daylight (toe or crest) and slope hatching
-/// (long and short ticks from the top of the slope down). Returns the
-/// daylight length in drawing units.
 fn draw_grading(ctx: &Ctx, g: &Grading, edge: Option<(&[P3], bool)>, data: &ocs_plugin_api::host::ExtendedDataRecord, out: &mut Out) -> Result<f64, String> {
     let k = ctx.k;
     if let Some((pts, closed)) = edge {
@@ -1482,7 +1343,6 @@ fn draw_grading(ctx: &Ctx, g: &Grading, edge: Option<(&[P3], bool)>, data: &ocs_
         length += cumulative(&run).last().copied().unwrap_or(0.0);
         out.put(l, [poly3(&run, false, l, k, Some(data))]);
     }
-    // Hatching every 2.5 mm on paper along the top of the slope.
     let long = ctx.layer("GW", "TALUDARCERING_LANG", Element::G)?;
     let short = ctx.layer("GW", "TALUDARCERING_KORT", Element::G)?;
     let gap = 2.5 * k;
@@ -1512,8 +1372,6 @@ fn draw_grading(ctx: &Ctx, g: &Grading, edge: Option<(&[P3], bool)>, data: &ocs_
     Ok(length)
 }
 
-/// This grading against the ground alone: (cut, fill) m³, exact on a TIN,
-/// on a 0.5 m grid over AHN.
 fn grading_volume(ctx: &Ctx, ground: &mut Maaiveld, tris: &[Tri]) -> Option<(f64, f64, bool)> {
     let tin = tin_of(tris)?;
     let f = ctx.f;
@@ -1522,7 +1380,6 @@ fn grading_volume(ctx: &Ctx, ground: &mut Maaiveld, tris: &[Tri]) -> Option<(f64
             let v = terrein::volume_between(t, &tin, f);
             Some((v.cut, v.fill, true))
         }
-        // AHN or a point-cloud strip: sampled on a 0.5 m grid.
         Maaiveld::Bron(_) | Maaiveld::Puntenwolk(_) => {
             let w = terrein::earthwork(tin.extent(), 0.5 * f, f, |p| ground.height(p, f).map(|z| z * f), |p| tin.height(p));
             Some((w.cut, w.fill, false))
@@ -1540,8 +1397,6 @@ fn bearing_name(b: f64) -> String {
     }
 }
 
-/// A compass direction: N, NO, O, ZO, Z, ZW, W, NW (also NE/E/SE/S/SW in
-/// English) or degrees clockwise from north. Radians back.
 pub fn parse_bearing(s: &str) -> Result<f64, String> {
     let t = s.trim().to_ascii_uppercase();
     let d = match t.as_str() {
@@ -1558,7 +1413,6 @@ pub fn parse_bearing(s: &str) -> Result<f64, String> {
     Ok(d.to_radians())
 }
 
-/// A slope ratio "1:3", "3" or "1:2,5": the n of 1:n.
 pub fn parse_ratio(s: &str) -> Result<f64, String> {
     let t = s.trim();
     let n = match t.split_once(':') {
@@ -1573,23 +1427,15 @@ pub fn parse_ratio(s: &str) -> Result<f64, String> {
 
 pub struct PlateauRequest {
     pub source: Source,
-    /// Level (m) at the reference point.
     pub level: Option<f64>,
-    /// The level when none is given and the line has no heights (the
-    /// ribbon: the level of the settings).
     pub default_level: Option<f64>,
-    /// Fall (%) and the direction it falls to (radians from north).
     pub fall: Option<(f64, f64)>,
-    /// Where the level applies (project coordinates); the centroid if none.
     pub reference: Option<XY>,
-    /// Cut and fill slopes 1:n, and how far they may reach (m).
     pub cut: f64,
     pub fill: f64,
     pub reach: f64,
-    /// Points along the edge every `step` m.
     pub step: f64,
     pub name: Option<String>,
-    /// Join the design surface of the other gradings.
     pub join: bool,
 }
 
@@ -1597,7 +1443,6 @@ fn level_text(z: f64) -> String {
     format!("{} m", lvl(z))
 }
 
-/// `CIV_PLATEAU`: a plateau at a level (with a fall), sloping to the ground.
 pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
@@ -1650,7 +1495,6 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
     ]);
     let mut out = Out::default();
     let daylight = draw_grading(&ctx, &g, from_feature.is_none().then_some((&edge[..], true)), &data, &mut out)?;
-    // The level, and an arrow down the fall.
     let spec_t = ctx.layer("GW", "HOOGTE_AFWERKHOOGTE", Element::T)?;
     let zc = edge.iter().map(|p| p[2]).sum::<f64>() / edge.len() as f64;
     let ztext = level.map(|z| z * f).unwrap_or(zc);
@@ -1710,37 +1554,29 @@ fn m3(v: f64) -> String {
     whole(v)
 }
 
-/// A number with at most two decimals, trailing zeros dropped.
 pub fn fmt_n(v: f64) -> String {
     let s = format!("{v:.2}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if dutch_ui() { s.replace('.', ",") } else { s.to_string() }
 }
 
-/// What a slope from an open line runs to (metres).
 #[derive(Clone, Copy, Debug)]
 pub enum SlopeTo {
     Ground { cut: f64, fill: f64, reach: f64 },
-    /// A width at slope 1:n, up or down.
     Width { width: f64, n: f64, up: bool },
     Level { z: f64, n: f64 },
 }
 
 pub struct SlopeRequest {
     pub source: Source,
-    /// +1 right of the line's direction, −1 left.
     pub side: f64,
     pub to: SlopeTo,
-    /// The edge's level when the line has no heights of its own (m); else
-    /// its corners take the ground's height.
     pub level: Option<f64>,
     pub step: f64,
     pub name: Option<String>,
     pub join: bool,
 }
 
-/// `CIV_SLOPE`: a slope from a (feature) line to the ground, over a width or
-/// to a level.
 pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
@@ -1812,35 +1648,22 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
     ))
 }
 
-// ── Exact earthwork between two TINs ────────────────────────────────────────
-
-/// Which surface is the design in a TIN-to-TIN volume.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DesignPick {
-    /// The selected faces, else the design surface (N), else the level.
     Auto,
-    /// Only the combined grading surface.
     Bouwrijp,
-    /// A level (`PEIL=`).
     Level,
 }
 
 pub struct VolumeRequest {
     pub design: DesignPick,
-    /// A mesh of the delivery that is the existing ground (`GROND=`).
     pub ground: Option<ocs_plugin_api::host::codec::Handle>,
-    /// Bulking: loose m³ per m³ in situ (the cut factor).
     pub loose: f64,
-    /// Compaction: loose m³ needed per m³ of compacted fill ("fill factor").
     pub compaction: f64,
-    /// Colour bands of the map (half cut, half fill); 0 = no map.
     pub bands: usize,
-    /// Also the grid volume (cell of the settings), for comparison.
     pub compare: bool,
 }
 
-/// Colours of the bands from near zero outwards: cut yellow to red, fill
-/// cyan to blue (colour indices).
 const CUT_ACI: [u8; 5] = [50, 40, 30, 20, 10];
 const FILL_ACI: [u8; 5] = [130, 140, 150, 160, 170];
 
@@ -1848,15 +1671,10 @@ fn band_colour(ramp: &[u8; 5], i: usize, n: usize) -> u8 {
     ramp[if n <= 1 { 0 } else { i * (ramp.len() - 1) / (n - 1) }]
 }
 
-/// `CIV_VOLUME BASIS=TIN`: cut and fill between the design and the existing
-/// ground from the overlay of both TINs (prismoidal, exact), with bulking
-/// and compaction, and a cut/fill map in colour bands with a legend.
 pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
-    // A named ground need not be indexed or selected.
     let doc = super::document(&["tin"], req.ground.as_slice())?;
-    // The gradings are read first: only the ground under them takes part.
     let (against, bouwrijp) = match req.design {
         DesignPick::Auto => (terrein::Against::Selection, None),
         DesignPick::Level => (terrein::Against::Level, None),
@@ -1901,7 +1719,6 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         let half = (req.bands / 2).clamp(1, 5);
         let step = super::nice_step((biggest / f / half as f64).max(0.01));
         let flat = 0.001 * f;
-        // (from, to) in drawing units, layer, area and volume per band.
         let mut bands: Vec<(f64, f64, LayerSpec, f64, f64, super::model3d::MeshBuilder)> = Vec::new();
         for i in 0..half {
             let (a, b) = (i as f64 * step * f, (i + 1) as f64 * step * f);
@@ -1924,7 +1741,6 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
                 }
             }
         });
-        // Legend to the right: fill bands on top, cut below.
         let (lx, top) = (ext[2] + 10.0 * k, ext[3]);
         let box_h = 5.0 * k;
         let mut order: Vec<usize> = (0..bands.len()).filter(|i| i % 2 == 1).rev().collect();
@@ -2021,14 +1837,10 @@ mod tests {
         vec![[x0, y0, z], [x0 + w, y0, z], [x0 + w, y0 + w, z], [x0, y0 + w, z]]
     }
 
-    /// `NAAM=` without a value is no name: a plateau, slope or edge line
-    /// gets the next default, so a design surface of its own never carries
-    /// an empty OPENINFRA record, which makes a DWG unreadable (#155).
     #[test]
     fn an_empty_name_is_no_name() {
         use crate::bridge::replacement_test_host::Drawing;
         use ocs_plugin_api::host::XRecordEntry;
-        // A drawing of its own, so no other test's drawing answers (#155).
         let drawing = std::sync::Arc::new(Drawing::new(ocs_plugin_api::host::codec::CadDocument::new(), false));
         *drawing.index.lock().unwrap() = vec![XRecordEntry::string(1, "grading\tPlateau 2\t1A")];
         let target = bridge::Target { sender: drawing, tab_id: 155_001, unit_factor: 1.0, doc_path: None, writes: Default::default() };
@@ -2048,7 +1860,6 @@ mod tests {
         let lv = parse_levels("1:2;4:4,5", 4).unwrap();
         assert_eq!(lv, vec![Some(2.0), None, None, Some(4.5)]);
         let z = by_levels(&pts, &lv).unwrap();
-        // 250 m from 2.0 to 4.5: 1 cm per metre.
         assert!((z[1] - 3.0).abs() < 1e-12 && (z[2] - 3.5).abs() < 1e-12);
         assert_eq!(parse_levels("1;;2,5", 4).unwrap(), vec![Some(1.0), None, Some(2.5), None]);
         assert!(parse_levels("5:1", 4).is_err());
@@ -2065,14 +1876,11 @@ mod tests {
         assert_eq!(pts[2][2], 2.0);
         apply(&mut pts, false, &Edit::Raise(-0.5), 1.0).unwrap();
         assert_eq!(pts.iter().map(|p| p[2]).collect::<Vec<_>>(), vec![0.5, 0.5, 1.5, 0.5]);
-        // A point between corners 3 and 4, interpolated.
         apply(&mut pts, false, &Edit::Insert { at: [30.0, 3.0], z: None }, 1.0).unwrap();
         assert_eq!(pts.len(), 5);
         assert!((pts[3][2] - 1.0).abs() < 1e-12 && pts[3][0] == 30.0);
-        // 2 % from corner 1 to corner 5 (40 m): +0.8 m at the end.
         apply(&mut pts, false, &Edit::Grade { from: 0, to: 4, grade: Some(0.02) }, 1.0).unwrap();
         assert!((pts[4][2] - 1.3).abs() < 1e-12 && (pts[2][2] - 0.9).abs() < 1e-12);
-        // Straight between corners 2 and 4.
         pts[3][2] = 5.0;
         apply(&mut pts, false, &Edit::Grade { from: 1, to: 4, grade: None }, 1.0).unwrap();
         assert!((pts[2][2] - (0.7 + 0.6 * 10.0 / 30.0)).abs() < 1e-12);
@@ -2081,7 +1889,6 @@ mod tests {
 
     #[test]
     fn draping_keeps_grade_breaks_only() {
-        // Ground z = |x − 50| / 10: one break at x = 50.
         let mut pts = Vec::new();
         for i in 0..=10 {
             for j in 0..=2 {
@@ -2100,9 +1907,6 @@ mod tests {
 
     #[test]
     fn a_square_plateau_in_fill() {
-        // 20 × 20 m at +2 on flat ground at 0, fill slopes 1:2: the toe lies
-        // 4 m out all round. Volume: plateau 800, sides 4 × 80, corners a
-        // cone of radius 4 m and height 2 m (a 36-sided pyramid here).
         let ground = flat(0.0, -20.0, 40.0);
         let edge = square(0.0, 0.0, 20.0, 2.0);
         let s = Sampling { step: 1.0, fan: 10f64.to_radians(), res: 0.25, tol: 1e-6 };
@@ -2115,13 +1919,11 @@ mod tests {
         let tin = tin_of(&g.tris).unwrap();
         let v = terrein::volume_between(&ground, &tin, 1.0);
         assert!((v.fill - (800.0 + 320.0 + cone)).abs() < 1e-6, "{} vs {}", v.fill, 800.0 + 320.0 + cone);
-        // The same plateau listed clockwise grades outwards too.
         let mut cw = edge.clone();
         cw.reverse();
         let g2 = grade(&cw, true, -1.0, Target::Ground { cut: 2.0, fill: 2.0, reach: 30.0 }, s, &mut |p| ground.height(p), true).unwrap();
         let v2 = terrein::volume_between(&ground, &tin_of(&g2.tris).unwrap(), 1.0);
         assert!((v2.fill - v.fill).abs() < 1e-6);
-        // In cut (ground at +3): slopes 1:1 up to the ground, 1 m out.
         let high = flat(3.0, -20.0, 40.0);
         let g3 = grade(&edge, true, 1.0, Target::Ground { cut: 1.0, fill: 2.0, reach: 30.0 }, s, &mut |p| high.height(p), true).unwrap();
         assert!(g3.rays.iter().all(|r| r.part == Part::Cut && (plan(r.from, r.to) - 1.0).abs() < 1e-6));
@@ -2129,9 +1931,6 @@ mod tests {
 
     #[test]
     fn an_inside_corner_needs_no_cleanup() {
-        // An L-shaped plateau at +2 on flat ground, fill 1:2: the slope is the
-        // distance to the outline, so the TIN must match z = 2 − d / 2 and
-        // its volume a fine numerical integral of that.
         let ground = flat(0.0, -20.0, 60.0);
         let edge = vec![[0.0, 0.0, 2.0], [30.0, 0.0, 2.0], [30.0, 10.0, 2.0], [10.0, 10.0, 2.0], [10.0, 30.0, 2.0], [0.0, 30.0, 2.0]];
         let s = Sampling { step: 0.5, fan: 5f64.to_radians(), res: 0.1, tol: 1e-6 };
@@ -2151,7 +1950,6 @@ mod tests {
             if inside { 0.0 } else { (0..edge.len()).map(|i| seg_dist(p, edge[i], edge[(i + 1) % edge.len()])).fold(f64::MAX, f64::min) }
         };
         let expect = |p: XY| (2.0 - dist(p) / 2.0).max(0.0);
-        // Heights round the inside corner (10, 10).
         for p in [[12.0, 12.0], [11.0, 13.5], [14.0, 11.0], [12.5, 12.5], [11.5, 11.0]] {
             let z = tin.height(p).unwrap();
             assert!((z - expect(p)).abs() < 0.02, "{p:?}: {z} vs {}", expect(p));
@@ -2176,10 +1974,8 @@ mod tests {
         let ground = flat(0.0, -20.0, 60.0);
         let line = vec![[0.0, 0.0, 1.0], [20.0, 0.0, 1.0]];
         let s = Sampling { step: 1.0, fan: 10f64.to_radians(), res: 0.25, tol: 1e-6 };
-        // 3 m wide, down 1:3, to the right (−y).
         let g = grade(&line, false, 1.0, Target::Width { width: 3.0, grade: -1.0 / 3.0 }, s, &mut |p| ground.height(p), false).unwrap();
         assert!(g.rays.iter().all(|r| (r.to[1] + 3.0).abs() < 1e-9 && (r.to[2] - 0.0).abs() < 1e-9 && r.part == Part::Fill));
-        // Up to +2.5 at 1:2, to the left: 3 m out.
         let g = grade(&line, false, -1.0, Target::Level { z: 2.5, n: 2.0 }, s, &mut |p| ground.height(p), false).unwrap();
         assert!(g.rays.iter().all(|r| (r.to[1] - 3.0).abs() < 1e-9 && (r.to[2] - 2.5).abs() < 1e-9 && r.part == Part::Cut));
         let area: f64 = g.tris.iter().map(|t| tri_area(&t.0).abs()).sum();
@@ -2195,8 +1991,6 @@ mod tests {
 
     #[test]
     fn two_plateaus_make_one_surface() {
-        // Plateau A at +2 and plateau B at +3, 6 m apart on ground at 0,
-        // fill 1:2: B's slope runs over A's plateau where it is higher.
         let ground = flat(0.0, -30.0, 80.0);
         let s = Sampling { step: 1.0, fan: 10f64.to_radians(), res: 0.25, tol: 1e-6 };
         let t = Target::Ground { cut: 2.0, fill: 2.0, reach: 30.0 };
@@ -2204,18 +1998,13 @@ mod tests {
         let b = grade(&square(26.0, 0.0, 20.0, 3.0), true, 1.0, t, s, &mut |p| ground.height(p), true).unwrap().tris;
         let all = combine(&conform(a.clone(), 1e-6), &b, 1e-6);
         let tin = tin_of(&all).unwrap();
-        // On A, far from B: +2. On B: +3. Between: the higher slope.
         assert!((tin.height([5.0, 10.0]).unwrap() - 2.0).abs() < 1e-9);
         assert!((tin.height([30.0, 10.0]).unwrap() - 3.0).abs() < 1e-9);
-        // At x = 19: A's plateau (2.0) vs B's slope (3 − 7 / 2 < 0, not there).
         assert!((tin.height([19.0, 10.0]).unwrap() - 2.0).abs() < 1e-9);
-        // At x = 23: A's slope 2 − 3/2 = 0.5, B's slope 3 − 3/2 = 1.5: the highest.
         assert!((tin.height([23.0, 10.0]).unwrap() - 1.5).abs() < 1e-9);
-        // No overlaps: the faces cover the union of both footprints once.
         let (ta, tb) = (tin_of(&a).unwrap(), tin_of(&b).unwrap());
         let covered: f64 = all.iter().map(|t| tri_area(&t.0).abs()).sum();
         assert!((covered - union_area(&ta, &tb)).abs() < 1e-6, "{covered} vs {}", union_area(&ta, &tb));
-        // No T-junctions: no corner lies inside another face's edge.
         let mut corners: Vec<XY> = all.iter().flat_map(|t| xy_of(&t.0)).collect();
         corners.sort_by(|p, q| p[0].total_cmp(&q[0]).then(p[1].total_cmp(&q[1])));
         corners.dedup_by(|p, q| (p[0] - q[0]).abs() < 1e-7 && (p[1] - q[1]).abs() < 1e-7);

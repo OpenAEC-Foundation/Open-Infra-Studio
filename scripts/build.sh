@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Build from this checkout; use an available compiler cache unless the caller
-# explicitly selected a wrapper (an empty RUSTC_WRAPPER also opts out).
 set -euo pipefail
 CDPATH='' cd "$(dirname "$0")/.."
 

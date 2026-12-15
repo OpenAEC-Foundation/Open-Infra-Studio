@@ -1,21 +1,4 @@
 #!/usr/bin/env python3
-"""Validate the LandXML and IFC exports of Open Infra offline.
-
-LandXML: against the LandXML 1.2 XSD (lxml), plus counts.
-IFC: ifcopenshell opens the file; ``ifcopenshell.validate`` (schema and
-EXPRESS rules) must report no errors; the alignments are read back (lengths
-from the business logic and from the geometry, start stations from
-Pset_Stationing) and the georeferencing (IfcMapConversion, IfcProjectedCRS).
-
-Needs a venv with lxml and ifcopenshell (Python packages from PyPI)::
-
-    python3 -m venv target/e2e-uitwisseling/venv
-    target/e2e-uitwisseling/venv/bin/pip install lxml ifcopenshell
-    target/e2e-uitwisseling/venv/bin/python tests/e2e/uitwisseling_check.py --landxml f.xml --ifc f.ifc
-
-Prints a JSON report; the exit code is 0 when everything is valid.
-Nothing is uploaded anywhere.
-"""
 
 import argparse
 import json
@@ -75,7 +58,6 @@ def check_landxml(path):
 
 
 def curve_length(settings, curve):
-    """Length of a composite or gradient curve evaluated by ifcopenshell."""
     import ifcopenshell.geom
     import ifcopenshell.ifcopenshell_wrapper as w
 
@@ -96,7 +78,6 @@ def check_ifc(path):
     errors = [i for i in issues if str(i.get("level", "")).lower() in ("error", "40")]
     out = {"schema": f.schema, "issues": [str(i.get("message"))[:300] for i in issues][:30], "error_count": len(errors), "issue_count": len(issues)}
 
-    # Georeferencing.
     mc = f.by_type("IfcMapConversion")
     if mc:
         m = mc[0]
@@ -106,7 +87,6 @@ def check_ifc(path):
             "crs": m.TargetCRS.Name, "vertical": m.TargetCRS.VerticalDatum,
         }
 
-    # Alignments: business logic, geometry, stationing.
     settings = ifcopenshell.geom.settings()
     als = []
     for a in f.by_type("IfcAlignment"):
@@ -125,7 +105,6 @@ def check_ifc(path):
                 elif o.is_a("IfcReferent"):
                     st = ifcopenshell.util.element.get_pset(o, "Pset_Stationing")
                     info["start_station"] = st.get("Station") if st else None
-        # The geometry, evaluated: start and end of the composite curve.
         for rep in a.Representation.Representations:
             item = rep.Items[0]
             try:
@@ -142,7 +121,6 @@ def check_ifc(path):
         als.append(info)
     out["alignments"] = als
 
-    # Terrain, roads, earthworks, buildings.
     def body_items(p):
         return [i for r in (p.Representation.Representations if p.Representation else []) if r.RepresentationIdentifier == "Body" for i in r.Items]
 
@@ -161,7 +139,6 @@ def check_ifc(path):
         vols[f"{e.is_a()}:{e.Name}"] = {"volume": p.get("Volume"), "closed": fs.Closed, "voids": [r.RelatingBuildingElement.Name for r in getattr(e, "VoidsElements", [])]}
     out["earthworks"] = vols
     out["buildings"] = len(f.by_type("IfcBuilding"))
-    # Geometry of every product with a body.
     failed = 0
     bodies = 0
     for p in f.by_type("IfcProduct"):

@@ -1,7 +1,3 @@
-//! AHN in the drawing: spot heights, contour lines, profiles and the point
-//! cloud.
-//! Heights are NAP; entities sit at their true elevation (Z).
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -23,17 +19,12 @@ use crate::nlcs::{self, Element, LayerSpec};
 #[derive(Clone, Debug)]
 pub struct AhnOptions {
     pub nlcs: NlcsOptions,
-    /// Height model for spot heights.
     pub model: Model,
-    /// Spot height grid spacing (m).
     pub spot_spacing: f64,
-    /// Contour interval (m); every `major_every`-th level is a major line.
     pub interval: f64,
     pub major_every: u32,
-    /// Grid cell the contours are traced on (m).
     pub contour_cell: f64,
     pub smooth: bool,
-    /// Profile: station distance (m), vertical exaggeration, DSM line too.
     pub step: f64,
     pub exaggeration: f64,
     pub surface: bool,
@@ -58,7 +49,6 @@ impl Default for AhnOptions {
     }
 }
 
-/// The settings the window last used; commands from the ribbon use them too.
 pub fn settings() -> AhnOptions {
     store().lock().unwrap().clone()
 }
@@ -72,7 +62,6 @@ fn store() -> &'static Mutex<AhnOptions> {
     S.get_or_init(|| Mutex::new(AhnOptions::default()))
 }
 
-/// Height in NAP the Dutch way: "+2,43", "-4,57".
 pub fn nap(z: f64, decimals: usize) -> String {
     let s = format!("{:+.*}", decimals, z);
     s.replace('.', ",")
@@ -102,7 +91,6 @@ fn at_z(mut e: EntityType, z: f64) -> EntityType {
     e
 }
 
-/// Writes entities per NLCS layer as one undo step.
 struct Out {
     layers: Vec<(LayerSpec, Vec<EntityType>)>,
 }
@@ -117,10 +105,6 @@ impl Out {
             None => self.layers.push((spec.clone(), e)),
         }
     }
-    /// Write as one undo step; an import (`group`) as an import in that
-    /// layer group, a drawing as a drawing. Any error from here on (a later
-    /// batch, the layer relock, closing the undo step) may come after OCS
-    /// took part of the elements, so it counts as having left output.
     fn write(self, label: &str, group: Option<&str>) -> Result<usize, bridge::ImportError> {
         bridge::with_import_undo(label, || {
             let mut all = Vec::new();
@@ -145,19 +129,16 @@ impl Out {
     }
 }
 
-/// RD → drawing.
 fn rd_to_drawing(site: &Site, f: f64) -> Result<impl Fn(XY) -> Option<XY>, String> {
     grid_to_drawing(site, "EPSG:28992", f)
 }
 
-/// A height source's CRS → drawing.
 fn grid_to_drawing(site: &Site, grid_crs: &str, f: f64) -> Result<impl Fn(XY) -> Option<XY>, String> {
     let t = vector::data_to_site(site, grid_crs, &[])?;
     let s = site.clone();
     Ok(move |p: XY| t(p).map(|q| s.to_drawing(q, f)))
 }
 
-/// Drawing → a height source's CRS.
 fn drawing_to_grid(site: &Site, grid_crs: &str, f: f64, p: XY) -> Result<XY, String> {
     let q = site.from_drawing(p, f);
     if site.crs == grid_crs {
@@ -167,8 +148,6 @@ fn drawing_to_grid(site: &Site, grid_crs: &str, f: f64, p: XY) -> Result<XY, Str
     }
 }
 
-/// A height label: NAP the Dutch way for AHN, otherwise in the interface's
-/// number style.
 fn height_text(z: f64, decimals: usize, src: &Source) -> String {
     if src.is_ahn() || lang::current() == lang::Lang::Nl {
         nap(z, decimals)
@@ -181,9 +160,6 @@ fn target_factor() -> Result<f64, String> {
     bridge::target().map(|t| t.unit_factor).ok_or_else(|| "geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad".into())
 }
 
-// ── Spot heights ────────────────────────────────────────────────────────────
-
-/// An error before the writer starts left nothing in the drawing.
 pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
     let src = Source::for_site(site, opt.model);
@@ -241,9 +217,6 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
     Ok(format!("{n} {} ({} m {}, {}) — {written} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), tr("elementen op", "entities on"), s_spec.name))
 }
 
-// ── Contours ────────────────────────────────────────────────────────────────
-
-/// An error before the writer starts left nothing in the drawing.
 pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
     let src = Source::for_site(site, Model::Dtm);
@@ -254,8 +227,6 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
     }
     let range = grid.range().ok_or_else(|| format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")))?;
     progress(tr("Hoogtelijnen berekenen…", "Tracing contour lines…").into());
-    // Outside AHN the heights are 30 m-ish models: a finer interval only
-    // draws their noise.
     let interval = if src.is_ahn() { opt.interval.max(0.05) } else { opt.interval.max(1.0) };
     let levels = ahn::levels(range, interval);
     let min_length = (8.0 * grid.cell).max(10.0);
@@ -281,7 +252,6 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
         };
         for (pts, closed) in polys {
             let dpts: Vec<XY> = pts.iter().filter_map(|p| to(*p)).collect();
-            // Clip to the import area like the other imports.
             let pieces: Vec<(Vec<XY>, bool)> = if !o.clip {
                 vec![(dpts, *closed)]
             } else if *closed && dpts.iter().all(|p| vector::inside(*p, rect)) {
@@ -333,11 +303,8 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
     ))
 }
 
-// ── Profiles ────────────────────────────────────────────────────────────────
-
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
 
-/// Section letter: A, B, … Z, AA, AB, …
 fn letter(n: usize) -> String {
     let mut s = String::new();
     let mut n = n + 1;
@@ -349,15 +316,10 @@ fn letter(n: usize) -> String {
     s
 }
 
-/// A length profile along `route` (drawing coordinates) placed with its
-/// lower-left corner at `at`: ground (DTM) and optionally surface (DSM)
-/// lines, a height grid, a profile band with distances and heights, and
-/// the section line A–A' in plan.
 pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let f = target_factor()?;
     let src = Source::for_site(site, Model::Dtm);
     let pts: Vec<XY> = route.iter().map(|p| drawing_to_grid(site, &src.crs, f, *p)).collect::<Result<_, _>>()?;
-    // Only AHN has a separate surface model.
     let with_surface = opt.surface && src.is_ahn();
     let stations = src.profile(&pts, opt.step, with_surface, progress)?;
     progress(tr("Profiel tekenen…", "Drawing the profile…").into());
@@ -372,7 +334,6 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     let top = (zmax / hstep).ceil() * hstep + hstep;
     let length = stations.last().map(|s| s.chainage).unwrap_or(0.0);
     let band_rows = if with_surface { 3 } else { 2 };
-    // Rows tall enough for values written upright (rotated a quarter turn).
     let row = 14.0 * k;
     let band = band_rows as f64 * row;
     let head = 42.0 * k;
@@ -399,7 +360,6 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         t
     };
 
-    // Frame: graph and band, header column on the left.
     let (x0, x1, y0, y1) = (at[0] - head, gx(length), at[1], gy(top));
     out.put(&frame, pl(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, &frame));
     for r in 1..=band_rows {
@@ -417,14 +377,12 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         let t = txt([x0 + 2.0 * k, y], title, 1.8, 0.0, &frame_t, true);
         out.put(&frame_t, vec![t]);
     }
-    // Height grid with labels.
     let mut z = base;
     while z <= top + 1e-9 {
         let y = gy(z);
         if z > base + 1e-9 && z < top - 1e-9 {
             out.put(&frame, pl(vec![[at[0], y], [x1, y]], false, &frame));
         }
-        // Just above its grid line, clear of the frame; none at the top.
         if z < top - 1e-9 {
             let t = txt([at[0] - 2.0 * k, y + 1.4 * k], &height_text(z, 2, &src), 1.8, 0.0, &frame_t, false);
             let t = if let EntityType::Text(mut tx) = t {
@@ -442,7 +400,6 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         let t = txt([x1 - 2.0 * k, gy(0.0) + 1.5 * k], src.datum(), 1.8, 0.0, &frame_t, false);
         out.put(&frame_t, vec![t]);
     }
-    // Distances and heights in the band at every label station.
     let label_step = nice_step(20.0 * o.scale / 1000.0).max(opt.step);
     let height_at = |ch: f64, pick: fn(&Station) -> Option<f64>| -> Option<f64> {
         stations.iter().min_by(|a, b| (a.chainage - ch).abs().total_cmp(&(b.chainage - ch).abs())).and_then(pick)
@@ -478,7 +435,6 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
             out.put(&frame_t, vec![txt([x - 1.0 * k, y], &s, 1.8, rot, &frame_t, false)]);
         }
     }
-    // The profile lines, broken where AHN has no value.
     let mut add_line = |pick: fn(&Station) -> Option<f64>, spec: &LayerSpec| {
         let mut run: Vec<XY> = Vec::new();
         let flush = |run: &mut Vec<XY>, out: &mut Out| {
@@ -499,7 +455,6 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     if with_surface {
         add_line(|s| s.surface, &surface);
     }
-    // Title.
     let title = format!("{} {name} – {name}'", tr("Lengteprofiel", "Longitudinal profile"));
     out.put(&frame_t, vec![txt([x0, y1 + 9.0 * k], &title, 3.5, 0.0, &frame_t, true)]);
     let sub = if src.is_ahn() {
@@ -528,7 +483,6 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     };
     out.put(&frame_t, vec![txt([x0, y1 + 4.0 * k], &sub, 1.8, 0.0, &frame_t, true)]);
 
-    // Section line in plan, with its letters.
     let d = record(&[("bron", src.label()), ("profiel", format!("{name}-{name}'")), ("lengte_m", format!("{length:.2}"))]);
     out.put(&section, emit::polylines(&[(route.to_vec(), false)], &section.name, k, Some(&d)));
     let ends = [(route[0], route[1], name.clone()), (route[route.len() - 1], route[route.len() - 2], format!("{name}'"))];
@@ -558,16 +512,12 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     Ok(msg)
 }
 
-/// 1, 2 or 5 × 10ⁿ at or above `v`.
 fn nice_step(v: f64) -> f64 {
     let v = v.max(1e-3);
     let p = 10f64.powf(v.log10().floor());
     [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * p).find(|s| *s >= v * 0.999).unwrap_or(10.0 * p)
 }
 
-// ── Point cloud ─────────────────────────────────────────────────────────────
-
-/// A failed import says whether the drawing still holds part of it.
 pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
     if !crs::in_netherlands(site.lon, site.lat) {
@@ -612,7 +562,6 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     Ok(msg)
 }
 
-/// The summary sentence for tiles of the area that were not there.
 fn missing_note(n: usize) -> Option<String> {
     (n > 0).then(|| crate::lang::tr_format!(
         "{} AHN-tegel(s) ontbreken (zee of buiten de editie) en zijn overgeslagen.",
@@ -621,8 +570,6 @@ fn missing_note(n: usize) -> Option<String> {
     ))
 }
 
-/// The summary sentence for the spacing the cloud came in at, with the
-/// reason when that is coarser than asked.
 fn spacing_note(requested: f64, used: f64) -> String {
     if used == requested {
         return crate::lang::tr_format!("Puntafstand {} m.", "Point spacing {} m.", decimal(used));
@@ -636,18 +583,15 @@ fn spacing_note(requested: f64, used: f64) -> String {
     )
 }
 
-/// A number as written in the interface language (decimal comma in Dutch).
 pub fn decimal(v: f64) -> String {
     let s = format!("{v}");
     if crate::lang::current() == crate::lang::Lang::Nl { s.replace('.', ",") } else { s }
 }
 
-/// A count in millions with one decimal.
 pub fn millions(n: u64) -> String {
     decimal((n as f64 / 1e5).round() / 10.0)
 }
 
-/// AHN heights at one RD point, for Punt info: (maaiveld, oppervlak).
 pub fn heights_at(p: XY) -> (Option<f64>, Option<f64>) {
     let b = [p[0] - 1.0, p[1] - 1.0, p[0] + 1.0, p[1] + 1.0];
     let get = |m: Model| ahn::fetch(b, m, ahn::NATIVE_CELL, &|_| {}).ok().and_then(|g| g.sample(p[0], p[1]));
@@ -683,9 +627,6 @@ mod tests {
         assert_eq!(millions(8_190_000), decimal(8.2));
     }
 
-    /// OCS took the first batch of spot heights and refused the next: the
-    /// drawing holds part of the import, so the error must say it may have
-    /// left output (no direct retry, which would place them twice).
     #[test]
     fn a_writer_error_after_an_accepted_batch_may_have_left_output() {
         use std::sync::{Arc, Mutex};
@@ -705,13 +646,11 @@ mod tests {
                         let mut batches = self.batches.lock().unwrap();
                         batches.push(entities.len());
                         if batches.len() > 1 {
-                            // The connection drops on the second batch.
                             return Err(PluginRequestError("disconnected".into()));
                         }
                         PluginResponse::Handles((1..=entities.len() as u64).map(Handle::new).collect())
                     }
                     PluginRequest::AddLayer(_) => PluginResponse::OptHandle(None),
-                    // The import reads back what it drew (#143): gone with the connection.
                     PluginRequest::GetEntitiesBatch { .. } => return Err(PluginRequestError("disconnected".into())),
                     PluginRequest::TableOperation { .. } => PluginResponse::TableResult(Ok(Handle::new(1))),
                     PluginRequest::WriteRecord { .. } | PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
@@ -720,7 +659,6 @@ mod tests {
                         self.lines.lock().unwrap().push(line);
                         PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() }))
                     }
-                    // A new source reads the drawing's layer groups: none (#143).
                     PluginRequest::OpenDocumentViewV4 { .. } => PluginResponse::Error("no shared view in the test host".into()),
                     PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
                     PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
@@ -745,7 +683,6 @@ mod tests {
         let error: bridge::ImportError = result.unwrap_err().into();
         assert_eq!(host.batches.lock().unwrap().len(), 2, "the first batch was accepted before the error");
         assert!(error.left_output, "a writer error is taken as having left output: {}", error.message);
-        // What the first batch drew stays, in its layer group (#143).
         assert_eq!(host.lines.lock().unwrap().first().map(String::as_str), Some(format!("LAYERGROUP ADD AHN {}", spec.name).as_str()));
     }
 

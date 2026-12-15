@@ -1,4 +1,3 @@
-// Kleine testhost voor de echte bestandsimport en de importpagina.
 use std::sync::Mutex;
 use ocs_plugin_api::host::{codec::{CadDocument, EntityType, Handle}, LayerConfig, PluginRequestError, PluginRequestSender, TableOperation};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
@@ -9,27 +8,17 @@ pub struct Drawing {
     pub entities: Mutex<Vec<EntityType>>,
     pub undo: Mutex<Vec<String>>,
     pub layers: Mutex<Vec<String>>,
-    /// The layers as asked for, with their style.
     pub layer_configs: Mutex<Vec<LayerConfig>>,
-    /// Blocks the drawing defines.
     pub blocks: Mutex<Vec<String>>,
-    /// Changes asked of an existing block's settings (description,
-    /// explodability, scaling).
     pub block_changes: Mutex<Vec<String>>,
-    /// Linetypes made, with their pattern.
     pub linetypes: Mutex<Vec<(String, Vec<f64>)>>,
-    /// Writes (entities, layers, table changes) made outside an undo group.
     pub outside_group: Mutex<Vec<String>>,
     group: Mutex<bool>,
-    /// The initial drawing, both in the shared view and as a full snapshot.
     tables: Mutex<Option<(DocumentSnapshotStore<DocumentViewDataV4>, CadDocument)>>,
     pub unexpected: Mutex<Vec<String>>,
 }
 
 impl Drawing {
-    /// A drawing that already has the layers and linetypes of `doc`, and
-    /// shares them as a small drawing does: the host declines to make
-    /// those layers again.
     #[allow(dead_code)]
     pub fn with_tables(tab_id: u64, doc: CadDocument) -> Drawing {
         let document = ocs_plugin_api::host::Document::from(doc);
@@ -86,7 +75,6 @@ impl PluginRequestSender for Drawing {
                     (true, true) => Ok(Handle::from(1003u64)),
                 })
             }
-            // Defined from the elements just added, which it takes away.
             PluginRequest::TableOperation { operation: TableOperation::BlockCreate { name, entities, erase_originals: true, .. } } => {
                 self.write(format!("BlockCreate {name}"));
                 let mut stored = self.entities.lock().unwrap();
@@ -129,7 +117,6 @@ impl PluginRequestSender for Drawing {
                 stored.extend(entities);
                 PluginResponse::Handles(handles)
             }
-            // Each import reads back what it drew, for its record (#143).
             PluginRequest::GetEntitiesBatch { handles } => {
                 let stored = self.entities.lock().unwrap();
                 PluginResponse::GetEntitiesBatchResult(Ok(handles.iter().map(|h| stored.get((u64::from(*h) as usize).wrapping_sub(1)).cloned()).collect()))
@@ -137,8 +124,6 @@ impl PluginRequestSender for Drawing {
             PluginRequest::ModifyLayer(config) if self.layers.lock().unwrap().contains(&config.name) || self.has_layer(&config.name) => PluginResponse::Bool(true),
             PluginRequest::WriteRecord { .. } => PluginResponse::Bool(true),
             PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
-            // A described delivery checks for existing observations before
-            // it writes any points to the empty drawing.
             PluginRequest::QueryEntities { .. } if self.entities.lock().unwrap().is_empty() && self.tables.lock().unwrap().is_none() => {
                 PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: vec![], count: 0, next_offset: None }))
             }
@@ -148,7 +133,6 @@ impl PluginRequestSender for Drawing {
             PluginRequest::RunCommand { request: ocs_plugin_api::host::CommandRequest::Run { line } } if line == "ZOOMEXTENTS" => {
                 PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() }))
             }
-            // The layer group of an import (#143).
             PluginRequest::RunCommand { request: ocs_plugin_api::host::CommandRequest::RunQuiet { .. } } => {
                 PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() }))
             }

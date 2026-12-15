@@ -1,10 +1,3 @@
-//! 3D city and landscape model: 3D BAG buildings, the AHN terrain coloured
-//! by the aerial photo, and the BGT in 3D (areas draped on the ground,
-//! buildings and walls extruded to the AHN surface, water at its level,
-//! bridges at deck height, lines draped, posts and trees as symbols).
-//! Meshes are polyface meshes: one entity per object, colours per layer
-//! (and for the photo terrain one mesh per palette colour).
-
 use std::collections::HashMap;
 
 use ocs_plugin_api::host::codec::entities::{Mesh, MeshFace, Polyline3D};
@@ -19,15 +12,10 @@ use crate::nlcs::{self, Element, LayerSpec};
 
 pub type P3 = [f64; 3];
 
-/// Faces gathered into meshes (MESH entities: plain vertex and face lists,
-/// far lighter than polyface meshes, whose every vertex is a record):
-/// shared corners, at most 100 000 vertices a mesh.
 #[derive(Default)]
 pub struct MeshBuilder {
     verts: Vec<P3>,
     index: HashMap<(i64, i64, i64, i64), usize>,
-    /// Vertices are shared within a group only: one group per plane gives
-    /// crisp, evenly lit planes; one group for a whole surface, smooth ones.
     group: i64,
     faces: Vec<[usize; 4]>,
     done: Vec<Mesh>,
@@ -75,8 +63,6 @@ impl MeshBuilder {
 
     pub fn quad(&mut self, a: P3, b: P3, c: P3, d: P3) {
         self.room(4);
-        // Corners that coincide (a sliver, a ring of zero radius) drop out;
-        // what is left is a quad, a triangle or nothing.
         let mut f: Vec<usize> = Vec::with_capacity(4);
         for v in [self.vertex(a), self.vertex(b), self.vertex(c), self.vertex(d)] {
             if f.last() != Some(&v) {
@@ -97,7 +83,6 @@ impl MeshBuilder {
         self.faces.is_empty() && self.done.is_empty()
     }
 
-    /// Start a new group of shared vertices (a new plane).
     pub fn new_group(&mut self) {
         self.group += 1;
     }
@@ -106,7 +91,6 @@ impl MeshBuilder {
         self.faces.len() + self.done.iter().map(|m| m.faces.len()).sum::<usize>()
     }
 
-    /// The meshes as entities on `layer`, ByLayer unless a colour is given.
     pub fn finish(mut self, layer: &str, color: Option<Color>, data: Option<&ocs_plugin_api::host::ExtendedDataRecord>) -> Vec<EntityType> {
         self.flush();
         self.done
@@ -125,7 +109,6 @@ impl MeshBuilder {
     }
 }
 
-/// RD → drawing for this project.
 fn rd_to_drawing(ctx: &Ctx) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
     let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
     let to = crate::gis::vector::data_to_site(&site, "EPSG:28992", &[])?;
@@ -142,11 +125,6 @@ fn spec(ctx: &Ctx, group: &str, name: &str) -> Result<LayerSpec, String> {
     ctx.layer(group, name, Element::G)
 }
 
-// ── 3D BAG ──────────────────────────────────────────────────────────────────
-
-/// The ground at `p` (drawing units), calmed: the trimmed mean of five AHN
-/// samples 1.5 m apart, so draped BGT surfaces lie smooth instead of
-/// following every bump and spike of the laser scan.
 fn smooth_ground(bron: &mut super::Hoogtebron, p: XY, f: f64) -> Option<f64> {
     let r = 1.5 * f;
     let mut v: Vec<f64> = [p, [p[0] + r, p[1]], [p[0] - r, p[1]], [p[0], p[1] + r], [p[0], p[1] - r]].iter().filter_map(|q| bron.height(*q)).collect();
@@ -158,18 +136,11 @@ fn smooth_ground(bron: &mut super::Hoogtebron, p: XY, f: f64) -> Option<f64> {
     Some(core.iter().sum::<f64>() / core.len() as f64)
 }
 
-/// How 3D BAG buildings look.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BagStyle {
-    /// ByLayer: the NLCS colours.
     Nlcs,
-    /// One roof colour (pitched or flat) and one wall colour.
     Realistisch,
-    /// Roofs in their colour on the aerial photo, walls by building year,
-    /// monuments in stone, windows per storey, crisp planes, a plinth into
-    /// the ground.
     Mooi,
-    /// A white architectural model.
     Maquette,
 }
 
@@ -185,7 +156,6 @@ impl BagStyle {
     }
 }
 
-/// Wall colour for a building year, varied a little per building.
 fn wall_colour(year: Option<i64>, id: &str) -> (u8, u8, u8) {
     let base: (i32, i32, i32) = match year {
         Some(y) if y < 1850 => (176, 104, 82),
@@ -223,8 +193,6 @@ fn inside_xy(p: [f64; 2], ring: &[[f64; 3]]) -> bool {
     inside
 }
 
-/// Average colour of the roofs on the aerial photo, a little lighter (the
-/// photo has shadows) and mixed with a plain roof colour.
 fn roof_colour(photo: &image::RgbaImage, gb: [f64; 4], px: f64, roofs: &[&Vec<[f64; 3]>], pitched: bool) -> Option<(u8, u8, u8)> {
     let (mut s, mut n) = ([0f64; 3], 0f64);
     for ring in roofs {
@@ -250,8 +218,6 @@ fn roof_colour(photo: &image::RgbaImage, gb: [f64; 4], px: f64, roofs: &[&Vec<[f
     if n < 1.0 {
         return None;
     }
-    // The average is greyed by shadows and mixed pixels: give back some
-    // light and saturation, then lean a little on a plain roof colour.
     let avg = [s[0] / n, s[1] / n, s[2] / n];
     let grey = (avg[0] + avg[1] + avg[2]) / 3.0;
     let plain = if pitched { [156.0, 78.0, 58.0] } else { [104.0, 106.0, 112.0] };
@@ -262,14 +228,11 @@ fn roof_colour(photo: &image::RgbaImage, gb: [f64; 4], px: f64, roofs: &[&Vec<[f
     Some((mix(0), mix(1), mix(2)))
 }
 
-/// Windows on a wall: rows per storey of 3 m, 1.2 × 1.5 m, every 2.4 m,
-/// just in front of the wall (`out` points outward).
 fn windows(ring: &[[f64; 3]], out: [f64; 2], ground: f64, eaves: f64, mb: &mut MeshBuilder, p3: &dyn Fn(&[f64; 3]) -> Option<P3>) -> usize {
     let (n, mut made) = (ring.len(), 0);
     if n < 3 {
         return 0;
     }
-    // The wall's own axes: u along it (horizontal), z up.
     let u = [-out[1], out[0]];
     let s_of = |p: &[f64; 3]| p[0] * u[0] + p[1] * u[1];
     let (s0, s1) = ring.iter().fold((f64::MAX, f64::MIN), |b, p| (b.0.min(s_of(p)), b.1.max(s_of(p))));
@@ -281,7 +244,6 @@ fn windows(ring: &[[f64; 3]], out: [f64; 2], ground: f64, eaves: f64, mb: &mut M
     let base = ring[0];
     let d0 = base[0] * out[0] + base[1] * out[1];
     let at = |s: f64, z: f64| -> [f64; 3] {
-        // The point on the wall plane at (s, z), 6 cm in front of it.
         let d = d0 + 0.06;
         [u[0] * s + out[0] * d, u[1] * s + out[1] * d, z]
     };
@@ -307,9 +269,6 @@ fn windows(ring: &[[f64; 3]], out: [f64; 2], ground: f64, eaves: f64, mb: &mut M
     made
 }
 
-/// `CIV_BAG3D`: the buildings of the project area from the 3D BAG, one roof
-/// mesh (OG-BEBOUWING) and one wall mesh (OG-BEBOUWING_HOOFDGEBOUW) each;
-/// with `BagStyle::Mooi` also a window mesh (unless `windows` is off: plain facades).
 pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, with_windows: bool, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let bbox = project_rd_bbox(&ctx)?;
@@ -317,7 +276,6 @@ pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, 
     if buildings.is_empty() {
         return Err("3D BAG: geen panden in het projectgebied (alleen Nederland)".into());
     }
-    // The aerial photo for the roof colours.
     let px = 0.5;
     let photo = if style == BagStyle::Mooi { Some(aerial_mosaic(bbox, px, progress)?) } else { None };
     progress(format!("3D BAG: {} panden omzetten…", buildings.len()));
@@ -358,8 +316,6 @@ pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, 
         };
         for (k, surf) in &b.surfaces {
             if *k == Kind::Ground {
-                // A plinth: the outline 1 m down, so no gap shows where the
-                // terrain lies lower than the 3D BAG ground level.
                 if crisp {
                     if let Some(r) = surf.first() {
                         for i in 0..r.len() {
@@ -386,7 +342,6 @@ pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, 
                     target.tri(a, bb, c);
                 }
             }
-            // Windows on vertical walls.
             if with_windows && style == BagStyle::Mooi && *k == Kind::Wall && !tall_old {
                 if let Some(r) = surf.first() {
                     let (mut nx, mut ny, mut nz) = (0.0, 0.0, 0.0);
@@ -400,7 +355,6 @@ pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, 
                     if len > 0.0 && (nz / len).abs() < 0.1 {
                         let h = (nx * nx + ny * ny).sqrt();
                         let mut o = [nx / h, ny / h];
-                        // Outward: away from the building's centre.
                         let m = r.iter().fold([0.0, 0.0], |s, p| [s[0] + p[0], s[1] + p[1]]);
                         let m = [m[0] / r.len() as f64, m[1] / r.len() as f64];
                         if (m[0] - centre[0]) * o[0] + (m[1] - centre[1]) * o[1] < 0.0 {
@@ -455,12 +409,6 @@ pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, 
     ))
 }
 
-// ── Terrain with the aerial photo ───────────────────────────────────────────
-
-/// Fill cells without a height (water, under buildings): each connected gap
-/// becomes flat, half a metre under its lowest bank, so a water surface
-/// drawn on top lies clearly above it (GPU depth is coarse at RD
-/// coordinates) and a river bed shows no stripes.
 pub fn fill_gaps(z: &mut [f32], w: usize, h: usize) {
     let mut seen = vec![false; w * h];
     let mut region = Vec::new();
@@ -498,7 +446,6 @@ pub fn fill_gaps(z: &mut [f32], w: usize, h: usize) {
     }
 }
 
-/// A palette colour: 8 levels of red and green, 6 of blue.
 fn quantize(rgb: [u8; 3]) -> (u8, u8, u8) {
     let q = |v: u8, n: u32| -> u8 {
         let step = 255.0 / (n - 1) as f64;
@@ -507,9 +454,6 @@ fn quantize(rgb: [u8; 3]) -> (u8, u8, u8) {
     (q(rgb[0], 8), q(rgb[1], 8), q(rgb[2], 6))
 }
 
-/// The PDOK aerial photo (8 cm, actual) of an RD box, w×h pixels.
-/// The PDOK aerial photo of an RD box at `px` m a pixel, in tiles the
-/// service accepts. Pixel (0, 0) is the top left corner.
 fn aerial_mosaic(gb: [f64; 4], px: f64, progress: &dyn Fn(String)) -> Result<image::RgbaImage, String> {
     let (pw, ph) = (((gb[2] - gb[0]) / px).ceil() as u32, ((gb[3] - gb[1]) / px).ceil() as u32);
     let tile = 2000u32;
@@ -548,13 +492,6 @@ fn aerial(bbox: [f64; 4], w: u32, h: u32) -> Result<image::RgbaImage, String> {
     image::load_from_memory(&bytes).map(|i| i.to_rgba8()).map_err(|e| format!("luchtfoto onleesbaar: {e}"))
 }
 
-/// `CIV_AERIAL_TERRAIN`: the ground of the project area as a 3D surface in
-/// `cell` m cells (default 2 m on AHN, 10 m elsewhere), each coloured by an
-/// aerial or satellite photo (OG-DTM).
-/// Anywhere in the world: AHN with the PDOK photo in the Netherlands, Terrain
-/// Tiles (SRTM, USGS 3DEP) elsewhere, with the USGS photo in the United States
-/// and Sentinel-2 cloudless in the rest of the world. `photo` (`FOTO=`)
-/// chooses another one, see [`Photo::choose`].
 pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::gis::foto::Photo;
     use crate::lang::tr;
@@ -564,7 +501,6 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
     let bron = super::hoogtebron(&ctx)?;
     let ahn = bron.src.is_ahn();
     let b = if ahn { project_rd_bbox(&ctx)? } else { bron.src.bbox(&site)? };
-    // Terrain Tiles are 5 m at best (mostly SRTM's 30 m): coarser by default.
     let cell = cell.unwrap_or(if ahn { 2.0 } else { 10.0 }).max(if ahn { 0.5 } else { bron.src.native_cell() });
     let cells = ((b[2] - b[0]) / cell) * ((b[3] - b[1]) / cell);
     if cells > 400_000.0 {
@@ -573,7 +509,6 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
     progress(format!("{} {}…", bron.label(), tr("ophalen", "fetching")));
     let mut grid = bron.src.fetch(b, cell, progress)?;
     fill_gaps(&mut grid.z, grid.w, grid.h);
-    // The photo at about four pixels a cell.
     let gb = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
     let (photo, px) = foto.image(&bron.src.crs, gb, (grid.cell / 4.0).max(0.25), progress)?;
     progress(tr("Terrein kleuren…", "Colouring the terrain…").into());
@@ -589,7 +524,6 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
     for r in 0..grid.h.saturating_sub(1) {
         for c in 0..grid.w.saturating_sub(1) {
             let (Some(a), Some(bq), Some(cq), Some(d)) = (at(c, r + 1), at(c + 1, r + 1), at(c + 1, r), at(c, r)) else { continue };
-            // Mean photo colour over the cell between the four centres.
             let (cx, cy) = ((c as f64 + 1.0) * grid.cell, (r as f64 + 1.0) * grid.cell);
             let (u0, v0) = (((cx - grid.cell / 2.0) / px) as u32, ((cy - grid.cell / 2.0) / px) as u32);
             let n = (grid.cell / px).round().max(1.0) as u32;
@@ -597,7 +531,6 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
             for v in v0..(v0 + n).min(photo.height()) {
                 for u in u0..(u0 + n).min(photo.width()) {
                     let p = photo.get_pixel(u, v);
-                    // Outside the service's coverage the warp leaves pixels transparent.
                     if p[3] == 0 {
                         continue;
                     }
@@ -649,17 +582,11 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
     Ok(msg)
 }
 
-// ── Water level (flood picture) ─────────────────────────────────────────────
-
-/// The AHN ground of the last `water_level`, so a series of levels (a film,
-/// a what-if) fetches it once.
 fn water_ground() -> &'static std::sync::Mutex<Option<([f64; 4], crate::gis::ahn::Grid)>> {
     static G: std::sync::OnceLock<std::sync::Mutex<Option<([f64; 4], crate::gis::ahn::Grid)>>> = std::sync::OnceLock::new();
     G.get_or_init(Default::default)
 }
 
-/// Share of the project area below `level` (m NAP) on the AHN ground; cells
-/// without a height (water) count as below.
 fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) -> Result<f64, String> {
     let mut cache = water_ground().lock().unwrap();
     if cache.as_ref().is_none_or(|(bb, _)| *bb != b) {
@@ -673,10 +600,6 @@ fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) ->
     Ok(wet as f64 / grid.z.len().max(1) as f64)
 }
 
-/// `CIV_WATER_LEVEL PEIL=<m NAP>`: a water surface at that level over the
-/// project area, to see what floods (a mesh: the terrain and the buildings
-/// above it stay visible). Again with another level moves the same surface.
-/// Says which share of the area lies lower (AHN ground).
 pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let b = project_rd_bbox(&ctx)?;
@@ -706,7 +629,6 @@ pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(Str
         let corner = |x: f64, y: f64| -> Result<P3, String> { to([x, y]).map(|q| [q[0], q[1], z]).ok_or_else(|| "projectgebied buiten het CRS".to_string()) };
         let mut mb = MeshBuilder::default();
         mb.quad(corner(b[0], b[1])?, corner(b[2], b[1])?, corner(b[2], b[3])?, corner(b[0], b[3])?);
-        // A temporary layer: this is a what-if, not existing or new work.
         let obj = nlcs::object_by_name("OG", "WATER").ok_or("NLCS-object OG WATER ontbreekt")?;
         let layer = nlcs::layer(obj, nlcs::Status::T, &ctx.opt.nlcs.discipline, Element::G);
         let d = record(&[("bron", "waterpeil".into()), ("peil_m_nap", format!("{level:.2}"))]);
@@ -725,8 +647,6 @@ pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(Str
         if moved > 0 { " — vlak verschoven" } else { " — watervlak geplaatst op T-…-OG-WATER-G" }
     ))
 }
-
-// ── BGT in 3D ───────────────────────────────────────────────────────────────
 
 fn ring_area(r: &[XY]) -> f64 {
     let mut a = 0.0;
@@ -750,14 +670,11 @@ fn in_ring(p: XY, r: &[XY]) -> bool {
     inside
 }
 
-/// A ring clipped to a rectangle [x0, y0, x1, y1] (Sutherland–Hodgman);
-/// empty when nothing is left.
 pub fn clip_ring(r: &[XY], b: [f64; 4]) -> Vec<XY> {
     let mut pts: Vec<XY> = r.to_vec();
     if pts.len() > 1 && pts.first() == pts.last() {
         pts.pop();
     }
-    // Each edge: inside test and the crossing with the boundary line.
     for side in 0..4 {
         if pts.is_empty() {
             break;
@@ -796,7 +713,6 @@ pub fn clip_ring(r: &[XY], b: [f64; 4]) -> Vec<XY> {
     if pts.len() >= 3 && ring_area(&pts).abs() > 1e-9 { pts } else { Vec::new() }
 }
 
-/// Closed rings → polygons: each ring inside another is its hole.
 pub fn polygons(rings: &[Vec<XY>]) -> Vec<(Vec<XY>, Vec<Vec<XY>>)> {
     let mut rs: Vec<Vec<XY>> = rings
         .iter()
@@ -824,7 +740,6 @@ fn inside_polygon(p: XY, outer: &[XY], holes: &[Vec<XY>]) -> bool {
     in_ring(p, outer) && !holes.iter().any(|h| in_ring(p, h))
 }
 
-/// A ring with points at most `step` apart.
 fn densify(r: &[XY], step: f64, closed: bool) -> Vec<XY> {
     let mut out = Vec::new();
     let n = if closed { r.len() } else { r.len() - 1 };
@@ -843,14 +758,11 @@ fn densify(r: &[XY], step: f64, closed: bool) -> Vec<XY> {
     out
 }
 
-/// Flat triangles of a polygon with holes (plan).
 fn flat_triangles(outer: &[XY], holes: &[Vec<XY>]) -> Vec<[XY; 3]> {
     let s: bag3d::Surface = std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)).map(|r| r.iter().map(|p| [p[0], p[1], 0.0]).collect()).collect();
     bag3d::triangulate(&s).into_iter().map(|t| [[t[0][0], t[0][1]], [t[1][0], t[1][1]], [t[2][0], t[2][1]]]).collect()
 }
 
-/// Triangles of a polygon that follow the ground: its edges every `step`
-/// m and a grid of `step` m inside, triangulated, kept where inside.
 fn draped_triangles(outer: &[XY], holes: &[Vec<XY>], step: f64) -> Vec<[XY; 3]> {
     let mut pts: Vec<XY> = densify(outer, step, true);
     for h in holes {
@@ -893,8 +805,6 @@ fn draped_triangles(outer: &[XY], holes: &[Vec<XY>], step: f64) -> Vec<[XY; 3]> 
     }
 }
 
-/// Natural colours for a realistic model (instead of the NLCS layer
-/// colours): by BGT class and its physical appearance.
 pub fn natural_colour(collection: &str, props: &serde_json::Map<String, serde_json::Value>) -> (u8, u8, u8) {
     let get = |k: &str| props.get(k).and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
     let look = format!("{} {} {}", get("fysiek_voorkomen"), get("plus_fysiek_voorkomen"), get("functie"));
@@ -933,16 +843,11 @@ pub fn natural_colour(collection: &str, props: &serde_json::Map<String, serde_js
     }
 }
 
-/// How a BGT object becomes 3D.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
-    /// On the ground.
     Draped,
-    /// Flat at the lowest ground along its edge (water).
     Level,
-    /// Flat at the AHN surface (bridge decks).
     Deck,
-    /// From the ground up to the AHN surface (buildings, walls).
     Extruded,
 }
 
@@ -955,7 +860,6 @@ pub fn shape_of(collection: &str) -> Shape {
     }
 }
 
-/// Height of posts and trees above the ground (m).
 fn symbol_height(collection: &str) -> f64 {
     match collection {
         "vegetatieobject_punt" => 8.0,
@@ -965,12 +869,10 @@ fn symbol_height(collection: &str) -> f64 {
     }
 }
 
-/// The 3D BGT groups: everything but labels and slope lines.
 pub fn default_groups() -> Vec<&'static str> {
     crate::gis::bgt::GROUPS.iter().filter(|g| g.id != "labels" && g.id != "kruinlijnen").map(|g| g.id).collect()
 }
 
-/// `CIV_BGT3D`: BGT objects of the project area in 3D, on their NLCS layers.
 pub fn bgt3d(opt: &super::CivielOptions, groups: &[String], with_buildings: bool, realistic: bool, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in")?;
@@ -979,8 +881,6 @@ pub fn bgt3d(opt: &super::CivielOptions, groups: &[String], with_buildings: bool
         .filter(|g| groups.iter().any(|x| x.eq_ignore_ascii_case(g.id)))
         .flat_map(|g| g.collections.iter().copied())
         .filter(|c| !crate::gis::bgt::is_label(c))
-        // Without buildings the BGT pand still comes, as ground: so nothing
-        // shows black under or beside the 3D BAG buildings.
         .filter(|c| with_buildings || !matches!(*c, "overigbouwwerk" | "gebouwinstallatie"))
         .collect();
     if collections.is_empty() {
@@ -1056,7 +956,6 @@ fn object_3d(
     out: &mut Out,
     faces: &mut usize,
 ) -> Made {
-    // In the project area only, like the 2D import.
     let rings: Vec<Vec<XY>> = feat
         .lines
         .iter()
@@ -1089,10 +988,8 @@ fn object_3d(
                 }
                 Shape::Level | Shape::Deck => {
                     let z = if shape == Shape::Level {
-                        // Just above the (gap-filled) ground, so water shows.
                         if edge.is_empty() { 0.0 } else { ground_min + 0.05 }
                     } else {
-                        // The deck: the middle AHN surface inside.
                         let mut s: Vec<f64> = draped_triangles(&outer, &holes, step * 2.0).iter().filter_map(|t| bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
                         s.sort_by(f64::total_cmp);
                         s.get(s.len() / 2).copied().unwrap_or(ground_mid)
@@ -1103,7 +1000,6 @@ fn object_3d(
                 }
                 Shape::Extruded => {
                     let base = if edge.is_empty() { 0.0 } else { ground_min };
-                    // The top: the 70th percentile of the AHN surface inside.
                     let mut s: Vec<f64> = draped_triangles(&outer, &holes, step.min(2.0 * f)).iter().filter_map(|t| bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
                     s.sort_by(f64::total_cmp);
                     let default_h = if collection == "pand" { 6.0 } else { 1.0 };
@@ -1151,8 +1047,6 @@ fn object_3d(
     for p in &pts {
         let z = smooth_ground(bron, *p, f).unwrap_or(0.0) * f;
         if collection == "vegetatieobject_punt" {
-            // A tree: trunk and a round crown (a flattened sphere whose
-            // corners are shared, so the host shades it smooth).
             let mut m = MeshBuilder::default();
             let (r, rv, zc) = (2.5 * f, 0.33 * h, z + 0.67 * h);
             let (seg, rings) = (12usize, 7usize);
@@ -1185,10 +1079,6 @@ fn object_3d(
     Made::Symbols(pts.len())
 }
 
-// ── CityGML ─────────────────────────────────────────────────────────────────
-
-/// The BGT collection whose NLCS layer, colour and 3D shape a CityGML
-/// object gets (CityGML 2.0/3.0 and IMGeo class names).
 fn citygml_collection(class: &str) -> &'static str {
     match class.to_ascii_lowercase().as_str() {
         "building" | "buildingpart" | "pand" => "pand",
@@ -1208,7 +1098,6 @@ fn citygml_collection(class: &str) -> &'static str {
     }
 }
 
-/// Newell normal of a ring, normalised (zero for a degenerate ring).
 fn normal(r: &[[f64; 3]]) -> [f64; 3] {
     let mut n = [0.0; 3];
     for i in 0..r.len() {
@@ -1221,20 +1110,12 @@ fn normal(r: &[[f64; 3]]) -> [f64; 3] {
     if l > 0.0 { [n[0] / l, n[1] / l, n[2] / l] } else { n }
 }
 
-/// `CIV_CITYGML`: a CityGML file (2.0 or 3.0, also IMGeo/BGT) as 3D meshes
-/// in the project area. Buildings get roof and wall meshes on the NLCS
-/// building layers (with `BagStyle::Mooi` in natural colours, walls by year
-/// of construction); other 3D objects one mesh on the NLCS layer of their
-/// BGT counterpart; relief a smooth terrain mesh; 2D objects (IMGeo) are
-/// made 3D like the BGT: draped on the AHN, water level, buildings extruded.
 pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagStyle, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::gis::citygml::{self, Part, Theme};
     let ctx = Ctx::new(opt)?;
     let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
     let f = ctx.f;
     let area = site.drawing_rect(f);
-    // Only the objects with a corner in the project area are kept while
-    // reading: a file of a whole city stays manageable.
     let drawing = |crs: &str| -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
         let s = site.clone();
         let to_site = crate::gis::vector::data_to_site(&s, crs, &[])?;
@@ -1284,7 +1165,6 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             .and_then(nlcs::object)
             .map(|obj| nlcs::layer(obj, opt.nlcs.status, &opt.nlcs.discipline, Element::G));
         if o.flat {
-            // 2D (IMGeo/BGT): like the BGT in 3D.
             let Some(layer) = layer else {
                 skipped += 1;
                 continue;
@@ -1386,8 +1266,6 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     progress("CityGML tekenen…".into());
     let json = path.to_string_lossy().to_ascii_lowercase().contains(".json");
     let kind = if json { "CityJSON" } else { "CityGML" };
-    // A file is its own source, by its name with the extension, like any
-    // other local file: two CityGML files keep a layer group each (#143).
     let n = out.write_import(kind, &crate::bridge::file_source(path))?.len();
     if let Some(b) = &bron {
         crate::bridge::note_source(b.attribution());
@@ -1406,17 +1284,12 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     ))
 }
 
-/// `CIV_SEE_THROUGH [PCT=70] [ALLES] [UIT]`: make the ground see-through, so
-/// cables, pipes and soil columns show beneath it: every mesh except
-/// buildings, KLIC and subsurface layers gets that transparency (`ALLES`:
-/// buildings too); `UIT` (or PCT=0) makes them opaque again.
 pub fn see_through(pct: f64, all: bool) -> Result<String, String> {
     use ocs_plugin_api::host::codec::types::Transparency;
     let doc = crate::bridge::snapshot()?;
     let t = if pct <= 0.0 { Transparency::ByLayer } else { Transparency::from_percent(pct.min(95.0) / 100.0) };
     let mut changed = Vec::new();
     for e in doc.model_space_entities() {
-        // Meshes only, and none the host would refuse back (fewer than three corners).
         if !matches!(e, EntityType::Mesh(m) if m.vertices.len() >= 3 && !m.faces.is_empty()) {
             continue;
         }
@@ -1435,10 +1308,6 @@ pub fn see_through(pct: f64, all: bool) -> Result<String, String> {
     Ok(if pct <= 0.0 { format!("Maaiveld weer dicht: {n} vlakken.") } else { format!("Maaiveld {pct:.0} % doorzichtig: {n} vlakken{}; kabels, leidingen en sonderingen blijven dicht.", if all { " (ook gebouwen)" } else { "" }) })
 }
 
-// ── KLIC in 3D ──────────────────────────────────────────────────────────────
-
-/// Usual cover depth (m below ground, to the top of the cable or pipe) per
-/// IMKL theme, used when the delivery gives no depth (nearly always).
 pub fn klic_depth(thema: &str) -> f64 {
     match thema {
         "datatransport" => 0.6,
@@ -1455,8 +1324,6 @@ pub fn klic_depth(thema: &str) -> f64 {
     }
 }
 
-/// Radius (m) of a cable or pipe: half its diameter in the delivery (mm),
-/// else a typical size per theme.
 fn klic_radius(thema: &str, diameter: Option<f64>) -> f64 {
     if let Some(d) = diameter.filter(|d| *d > 0.0) {
         return (d / 2000.0).clamp(0.02, 1.5);
@@ -1470,18 +1337,13 @@ fn klic_radius(thema: &str, diameter: Option<f64>) -> f64 {
     }
 }
 
-/// A tube along a 3D line: 8 sides, shared corners, so it shades round.
 const SIDES: usize = 8;
 
-/// The ring of a tube of radius `r` around `p`, square to direction `t`.
 fn ring(p: P3, t: P3, r: f64) -> Vec<P3> {
     let l = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt().max(1e-9);
     let h = (t[0] * t[0] + t[1] * t[1]).sqrt();
-    // Horizontal side vector; a vertical line (a column) has no horizontal
-    // direction to turn, so it takes the x axis.
     let n = if h > 1e-9 * l { [-t[1] / h, t[0] / h, 0.0] } else { [1.0, 0.0, 0.0] };
     let tu = [t[0] / l, t[1] / l, t[2] / l];
-    // The "up" perpendicular to the line.
     let u = [tu[1] * n[2] - tu[2] * n[1], tu[2] * n[0] - tu[0] * n[2], tu[0] * n[1] - tu[1] * n[0]];
     (0..SIDES)
         .map(|k| {
@@ -1508,8 +1370,6 @@ fn tube(m: &mut MeshBuilder, line: &[P3], r: f64) {
     }
 }
 
-/// A closed column from `bottom` to `top`: the side as a tube, with a lid
-/// and a base, so it also shows from above.
 fn column(m: &mut MeshBuilder, bottom: P3, top: P3, r: f64) {
     tube(m, &[bottom, top], r);
     let t = [top[0] - bottom[0], top[1] - bottom[1], top[2] - bottom[2]];
@@ -1521,11 +1381,6 @@ fn column(m: &mut MeshBuilder, bottom: P3, top: P3, r: f64) {
     }
 }
 
-/// `CIV_KLIC3D [<levering>] [VERGROOT=1]`: the cables and pipes of a KLIC
-/// delivery as 3D tubes under the AHN ground, at the depth the delivery
-/// gives or else the usual cover depth per theme, in IMKL colours on their
-/// NLCS layers; appurtenances as short columns. `VERGROOT=` thickens the
-/// tubes for overview pictures.
 pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::gis::klic;
     let ctx = Ctx::new(opt)?;
@@ -1578,7 +1433,6 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
             }
         }
         for p in feat.points.iter().filter_map(|p| to(*p)).filter(|p| crate::gis::vector::inside(*p, area)) {
-            // An appurtenance (manhole, joint): a short column to the ground.
             let g = smooth_ground(&mut bron, p, f).unwrap_or(0.0);
             column(&mut m, [p[0], p[1], (g - depth - 0.3) * f], [p[0], p[1], (g - 0.05) * f], 0.25 * scale * f);
             points += 1;
@@ -1627,7 +1481,6 @@ mod tests {
         let mut m = MeshBuilder::default();
         column(&mut m, [10.0, 20.0, -1.0], [10.0, 20.0, 0.5], 0.25);
         let mesh = mesh_of(m);
-        // 8 side quads, 8 lid and 8 base triangles.
         assert_eq!(mesh.faces.len(), 24);
         let xs: Vec<f64> = mesh.vertices.iter().map(|v| v.x).collect();
         let ys: Vec<f64> = mesh.vertices.iter().map(|v| v.y).collect();
@@ -1647,7 +1500,6 @@ mod tests {
         tube(&mut m, &[[0.0, 0.0, -1.0], [10.0, 0.0, -1.0], [20.0, 5.0, -1.2]], 0.1);
         let mesh = mesh_of(m);
         assert_eq!(mesh.faces.len(), 16);
-        // The ring of the first point stands square to the x axis.
         assert!(mesh.vertices.iter().filter(|v| v.x.abs() < 1e-9).count() == 8);
     }
 
@@ -1669,7 +1521,6 @@ mod tests {
         assert_eq!(BagStyle::parse("Mooi"), Some(BagStyle::Mooi));
         assert_eq!(BagStyle::parse("maquette"), Some(BagStyle::Maquette));
         assert_eq!(BagStyle::parse("iets"), None);
-        // Old brick before 1850, light after 2010; the same building always alike.
         let (old, new) = (wall_colour(Some(1700), "a"), wall_colour(Some(2015), "a"));
         assert!(old.0 > old.2 + 50 && new.0 > 200 && new.2 > 200, "{old:?} {new:?}");
         assert_eq!(wall_colour(Some(1700), "NL.IMBAG.Pand.1"), wall_colour(Some(1700), "NL.IMBAG.Pand.1"));
@@ -1677,14 +1528,11 @@ mod tests {
 
     #[test]
     fn windows_per_storey() {
-        // A wall 10 m long, 9 m high, facing south (y = 0 plane, outward −y).
         let ring = vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, 9.0], [0.0, 0.0, 9.0]];
         let mut mb = MeshBuilder::default();
         let p3 = |p: &[f64; 3]| Some(*p);
         let n = windows(&ring, [0.0, -1.0], 0.0, 9.0, &mut mb, &p3);
-        // Four windows a row (10 m / 2.4 m), storeys at 0.9, 3.9 and 6.9 m.
         assert_eq!(n, 12, "{n}");
-        // A gable: no window sticks out above the roof line.
         let gable = vec![[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [8.0, 0.0, 3.0], [4.0, 0.0, 7.0], [0.0, 0.0, 3.0]];
         let mut mb = MeshBuilder::default();
         let n = windows(&gable, [0.0, -1.0], 0.0, 3.0, &mut mb, &p3);
@@ -1699,7 +1547,6 @@ mod tests {
         let p = polygons(&[hole.clone(), outer.clone(), other.clone()]);
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].1.len(), 1, "the small square is the big one's hole");
-        // Draped triangles cover the polygon minus its hole.
         let tris = draped_triangles(&p[0].0, &p[0].1, 3.0);
         let area: f64 = tris.iter().map(|t| ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])).abs() / 2.0).sum();
         assert!((area - 375.0).abs() < 1.0, "{area}");

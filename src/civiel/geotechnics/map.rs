@@ -1,8 +1,3 @@
-//! `CIV_SETTLEMENT`: the settlement of a fill (the design surface above the
-//! existing ground, or a given height over an area) on the soil model, at
-//! the points of a grid: a map in colour bands, contours, the values per
-//! point and the settlement against time for one point (drawn and in JSON).
-
 use ocs_plugin_api::host::codec::entities::Solid;
 use ocs_plugin_api::host::codec::{Color, EntityType};
 
@@ -15,35 +10,27 @@ use crate::gis::crs::XY;
 use crate::lang::tr;
 use crate::nlcs::{Element, LayerSpec};
 
-/// The fill.
 #[derive(Clone, Debug)]
 pub enum Fill {
-    /// A polygon (project coordinates) with a height (m).
     Area(Vec<XY>, f64),
-    /// The design surface (N) above the existing ground, optionally inside a polygon.
     Design(Option<Vec<XY>>),
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum Water {
     Level(f64),
-    /// Depth below the existing ground (m).
     Depth(f64),
 }
 
 pub struct Request {
     pub fill: Fill,
-    /// Unit weight of the fill (kN/m³).
     pub gamma: f64,
-    /// End time (years).
     pub years: f64,
     pub cell: Option<f64>,
-    /// The point of the time curve (project coordinates); `None`: the largest settlement.
     pub point: Option<XY>,
     pub method: Method,
     pub water: Water,
     pub soil: SoilArgs,
-    /// Margin around the fill (m).
     pub margin: f64,
     pub bands: usize,
 }
@@ -60,8 +47,6 @@ fn inside(poly: &[XY], p: XY) -> bool {
     c
 }
 
-/// Settlement band colours, small to large: light yellow through orange and
-/// red to magenta (colour indices).
 const RAMP: [u8; 9] = [51, 50, 40, 30, 20, 10, 240, 220, 200];
 
 fn tool_layer(name: &str, aci: u8) -> LayerSpec {
@@ -76,18 +61,12 @@ fn square(c: XY, h: f64, layer: &str) -> EntityType {
     e
 }
 
-/// Contour lines of a grid of values at a level (marching squares), joined
-/// into polylines; grid cell (i, j) centre = origin + (i, j)·cell. The
-/// crossings are keyed by the grid edge they lie on, so the joining never
-/// depends on rounding.
 fn contours(vals: &[Vec<Option<f64>>], level: f64, origin: XY, cell: f64) -> Vec<Vec<XY>> {
     use std::collections::HashMap;
-    // A hair above the level, so no grid value lies exactly on it.
     let level = level + 1e-9 * (1.0 + level.abs());
     let ny = vals.len();
     let nx = vals.first().map(|r| r.len()).unwrap_or(0);
     let p = |i: usize, j: usize| [origin[0] + i as f64 * cell, origin[1] + j as f64 * cell];
-    // An edge: its lower-left vertex and whether it runs along x.
     type Edge = (usize, usize, bool);
     let mut segs: Vec<((Edge, XY), (Edge, XY))> = Vec::new();
     for j in 0..ny.saturating_sub(1) {
@@ -152,8 +131,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     if let (Some(a), Some(b)) = (&existing, &design) {
         a.check_against(b)?;
     }
-    // At a gap, do not subtract a local design height from an unrelated
-    // web height or silently change the reference halfway across the site.
     let fallback = crate::civiel::hoogtebron(&ctx).and_then(|b| {
         for surface in existing.iter().chain(&design) {
             b.check_fill(surface)?;
@@ -161,12 +138,10 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         Ok(b)
     });
     let mut bron = if existing.is_none() { Some(fallback?) } else { fallback.ok() };
-    // The ground (m) at a point in project coordinates.
     let mut ground_at = |p: XY| -> Option<f64> {
         let d = ctx.to_drawing(p);
         existing.as_ref().and_then(|t| t.height(d)).map(|z| z / f).or_else(|| bron.as_mut().and_then(|b| b.height(d)))
     };
-    // The extent of the load (project coordinates).
     let poly = match &req.fill {
         Fill::Area(p, _) => Some(p.clone()),
         Fill::Design(p) => p.clone(),
@@ -190,7 +165,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     let (nx, ny) = grid_n(cell);
     let origin = [ext[0] - margin, ext[1] - margin];
     let at = |i: usize, j: usize| [origin[0] + i as f64 * cell, origin[1] + j as f64 * cell];
-    // The fill thickness per cell: the mean of 3 × 3 samples.
     progress(tr("Ophoging per cel…", "Fill per cell…").into());
     let mut rects = Vec::new();
     let mut thick = vec![vec![0.0f64; nx]; ny];
@@ -236,7 +210,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     };
     let sub = super::subsoil(&ctx, &req.soil, &outline, false, progress)?;
     let t_end = req.years.max(0.01) * YEAR;
-    // Every point, on a few threads.
     progress(tf!("Zetting in {} punten…", "Settlement at {} points…", nx * ny));
     let pts: Vec<(usize, usize)> = (0..ny).flat_map(|j| (0..nx).map(move |i| (i, j))).collect();
     let results: Vec<Option<(f64, f64)>> = {
@@ -260,7 +233,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     if max <= 0.0 {
         return Err(tr("geen zetting berekend (geen grond onder de ophoging?)", "no settlement computed (no soil under the fill?)").into());
     }
-    // The point of the time curve.
     let (ci, cj) = match req.point {
         Some(p) => (((p[0] - origin[0]) / cell).round().clamp(0.0, (nx - 1) as f64) as usize, ((p[1] - origin[1]) / cell).round().clamp(0.0, (ny - 1) as f64) as usize),
         None => {
@@ -289,7 +261,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     let col = settlement::Column { bands: &bands, water, params: &lookup };
     let ds = |depth: f64| settlement::stress(&rects, cp[0], cp[1], depth);
     let curve = settlement::curve(&col, &ds, req.method, t_end, 25);
-    // ── Drawing ────────────────────────────────────────────────────────────
     progress(tr("Zettingskaart tekenen…", "Drawing the settlement map…").into());
     let n_bands = req.bands.clamp(2, RAMP.len());
     let step = nice_step((max / n_bands as f64).max(0.001));
@@ -314,7 +285,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     }
     let data = record(&[("zetting", tr("zettingskaart", "settlement map").into()), ("methode", format!("{:?}", req.method)), ("tijd_jaar", format!("{}", req.years)), ("gamma_kn_m3", format!("{}", req.gamma))]);
     out.put(&fill_l, [coloured(outline.iter().map(|p| ctx.to_drawing(*p)).collect(), true, &fill_l, k, None, Some(&data))]);
-    // Contours at the band edges, labelled in mm.
     let mut contour_count = 0;
     for b in 1..n_bands {
         let level = b as f64 * step;
@@ -331,7 +301,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
             contour_count += 1;
         }
     }
-    // Values per point, thinned so texts stay 12 mm apart on paper.
     let every = ((12.0 * k / (cell * f)).ceil() as usize).max(1);
     let mut values = Vec::new();
     for (j, row) in total.iter().enumerate() {
@@ -341,19 +310,15 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
             if let Some(v) = v {
                 if i % every == 0 && j % every == 0 && *v >= 0.0005 {
                     let mut t = ctx.text(ctx.to_drawing(p), &num(v * 1000.0, 0), 1.5, 0.0, &t_l, None);
-                    // Dark, to read on the colour bands.
                     t.common_mut().color = Color::Rgb { r: 30, g: 30, b: 30 };
                     out.put(&t_l, [t]);
                 }
             }
         }
     }
-    // The chosen point.
     let pd = ctx.to_drawing(cp);
     out.put(&g_l, crate::emit::markers(&[pd], &g_l.name, 1.5 * k, None));
-    // Legend and the time graph to the right of the map.
     let right = ctx.to_drawing([ext[2] + margin, ext[3] + margin]);
-    // Beside the map, and clear of the project area when the fill lies in it.
     let clear = ctx.site.as_ref().map(|site| site.drawing_rect(f)).filter(|r| right[0] <= r[2] && right[1] <= r[3] + 1.0);
     let lx = clear.map(|r| r[2]).unwrap_or(right[0]).max(right[0]) + 12.0 * k;
     let mut ly = right[1];
@@ -375,7 +340,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         out.put(&t_l, [side_text(&ctx, [lx, ly], &line, 1.8, &t_l, false)]);
         ly -= 4.5 * k;
     }
-    // Settlement against log time.
     let (gw, gh) = (90.0 * k, 50.0 * k);
     let (g0x, g0y) = (lx + 8.0 * k, ly - 8.0 * k - gh);
     let days_end = (t_end / DAY).max(2.0);
@@ -399,7 +363,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     out.put(&g_l, [coloured(curve.iter().map(|(d, s)| [tx(*d), ty(*s)]).collect(), false, &g_l, k, Some((200, 30, 30)), None)]);
     out.put(&t_l, [side_text(&ctx, [g0x, g0y + gh + 4.0 * k], &tf!("Zetting – tijd in {}, {}", "Settlement – time at {}, {}", format!("{:.0}, {:.0}", cp[0], cp[1]), format!("{} mm", num(detail.total * 1000.0, 0))), 2.0, &t_l, false)]);
     let handles = out.write_handles(tr("Zettingskaart", "Settlement map"))?;
-    // ── Report ─────────────────────────────────────────────────────────────
     api::note("method", format!("{:?}", req.method));
     api::note("years", req.years);
     api::note("gamma_fill", req.gamma);
@@ -441,7 +404,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     ))
 }
 
-/// The settlement at one point (project coordinates, ground level zg).
 fn point(sub: &Subsoil, rects: &[Rect], p: XY, zg: f64, water: Water, method: Method, t_end: f64) -> Option<settlement::PointResult> {
     let bands = model::merge_thin(model::clip_to_surface(&sub.at(p), zg), super::THIN);
     if bands.is_empty() {

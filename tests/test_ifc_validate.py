@@ -1,5 +1,3 @@
-"""Regressies voor de exitcode van de IFC-controle, inclusief parserfouten."""
-
 import subprocess
 import sys
 import tempfile

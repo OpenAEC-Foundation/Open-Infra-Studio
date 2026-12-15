@@ -1,10 +1,5 @@
-//! Read the existing drawing without rewriting it. A provider can supply
-//! arbitrary field names in the same record as our own commands.
-
 use ocs_plugin_api::host::{codec::EntityType, XDataValue};
 
-/// Record order matters. Both single-field lookups and map collection
-/// take the last value when an old drawing contains a key more than once.
 pub(crate) fn fields(e: &EntityType) -> impl DoubleEndedIterator<Item = (&str, &str)> {
     e.common()
         .extended_data
@@ -21,13 +16,10 @@ pub(crate) fn value<'a>(e: &'a EntityType, key: &str) -> Option<&'a str> {
     fields(e).rev().find_map(|(k, v)| (k == key).then_some(v))
 }
 
-/// Owned values for callers that need a full record.
 pub fn data(e: &EntityType) -> std::collections::BTreeMap<String, String> {
     fields(e).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
 }
 
-/// Only POINT entities can be observations. An insert or a line with the
-/// same number may be a symbol or derived linework drawn from that point.
 pub(crate) struct DrawingPoint<'a> {
     pub xy: [f64; 2],
     pub number: Option<&'a str>,
@@ -38,7 +30,6 @@ pub(crate) struct DrawingPoint<'a> {
 
 enum Height {
     Drawing(f64),
-    /// Old section points could store their only height in the record.
     Metres(f64),
 }
 
@@ -79,31 +70,21 @@ impl<'a> PointRecord<'a> {
             code,
             z,
             has_xy,
-            // The survey writer omits blank numbers but still records
-            // both coordinates and the source file on the survey layer.
             recorded_observation: has_xy && (number.is_some() || has_source),
             survey: legacy || (number.is_some() && has_xy),
         }
     }
 
     fn height(&self, current: f64) -> Option<Height> {
-        // The survey writer stores X/Y/Z rounded to millimetres. Read the
-        // current geometry at full precision, including subsequent CAD edits.
-        // An XY-only observation is placed at zero solely for display.
         match (self.survey, self.z) {
             _ if !current.is_finite() => None,
             (true, Some(s)) if finite(s).is_none() => None,
-            // A legacy point may keep its only height in the record. A
-            // file observation, even without a number, follows CAD edits.
             (true, Some(s)) if current == 0.0 && !self.recorded_observation => finite(s).map(Height::Metres),
-            // An unnumbered PENZD observation still carries X/Y. A bare
-            // CAD point on the same legacy layer has neither attribute.
             (true, None) if current == 0.0 && (self.number.is_some() || self.has_xy) => None,
             _ => Some(Height::Drawing(current)),
         }
     }
 
-    /// Old exports used the drawing's display zero for a missing Z.
     pub fn legacy_height_m(&self, geometry_m: Option<f64>) -> Option<f64> {
         match self.height(geometry_m?)? {
             Height::Drawing(z) | Height::Metres(z) => Some(z),

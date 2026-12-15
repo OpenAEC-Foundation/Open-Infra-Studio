@@ -1,20 +1,10 @@
-//! Address search: PDOK Locatieserver (Dutch addresses, parcels, roads) and
-//! OpenStreetMap Nominatim (the rest of the world).
-//!
-//! [`suggest`] is the type-ahead search (PDOK only: Nominatim's usage policy
-//! forbids autocomplete); [`search`] the full search on Enter.
-
 use super::http::{self, encode};
 
 #[derive(Clone, Debug)]
 pub struct Hit {
-    /// One line: name and place, for the site description.
     pub label: String,
-    /// Main line: "Lange Geldersekade 2", "Dordrecht", "Trafalgar Square".
     pub name: String,
-    /// Second line: "3311 CK Dordrecht", "Zuid-Holland", "Londen · Verenigd Koninkrijk".
     pub place: String,
-    /// What it is, in Dutch: adres, straat, plaats, gemeente, perceel, …
     pub kind: String,
     pub lon: f64,
     pub lat: f64,
@@ -29,14 +19,10 @@ impl Hit {
     }
 }
 
-// ── PDOK ────────────────────────────────────────────────────────────────────
-
 fn pdok(q: &str, rows: usize) -> Result<Vec<Hit>, String> {
     pdok_query(&format!("q={}", encode(q)), rows)
 }
 
-/// PDOK search within one place (woonplaats): "Grote Kerk Dordrecht" stays in
-/// Dordrecht instead of finding the street "Grote Kerk" in Hoorn.
 fn pdok_in_place(q: &str, place: &str) -> Result<Vec<Hit>, String> {
     pdok_query(&format!("q={}&fq=woonplaatsnaam:{}", encode(q), encode(place)), 6)
 }
@@ -75,7 +61,6 @@ fn pdok_kind(typ: &str) -> &str {
     }
 }
 
-/// "Lange Geldersekade 2, 3311CK Dordrecht" → ("Lange Geldersekade 2", "3311 CK Dordrecht").
 fn pdok_parts(weergave: &str, typ: &str) -> (String, String) {
     let parts: Vec<&str> = weergave.split(", ").collect();
     let name = parts[0].trim();
@@ -86,7 +71,6 @@ fn pdok_parts(weergave: &str, typ: &str) -> (String, String) {
         }
         "perceel" | "appartementsrecht" => (name.to_string(), "kadastraal perceel".into()),
         _ => {
-            // Drop repeats ("Dordrecht, Dordrecht, Zuid-Holland").
             let mut rest: Vec<String> = Vec::new();
             for p in &parts[1..] {
                 let p = postcode_space(p.trim());
@@ -99,7 +83,6 @@ fn pdok_parts(weergave: &str, typ: &str) -> (String, String) {
     }
 }
 
-/// "3311CK Dordrecht" → "3311 CK Dordrecht".
 fn postcode_space(s: &str) -> String {
     let b = s.as_bytes();
     if b.len() >= 6 && b[..4].iter().all(u8::is_ascii_digit) && b[4..6].iter().all(u8::is_ascii_uppercase) && (b.len() == 6 || b[6] == b' ') {
@@ -108,8 +91,6 @@ fn postcode_space(s: &str) -> String {
         s.to_string()
     }
 }
-
-// ── Nominatim ───────────────────────────────────────────────────────────────
 
 fn nominatim(q: &str) -> Result<Vec<Hit>, String> {
     let url = format!("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=nl&q={}", encode(q));
@@ -155,9 +136,6 @@ fn nominatim_hit(r: &serde_json::Value) -> Option<Hit> {
     Some(Hit::new(name, place, kind, r["lon"].as_str()?.parse().ok()?, r["lat"].as_str()?.parse().ok()?, "OSM", &cc))
 }
 
-// ── Coordinates typed in ────────────────────────────────────────────────────
-
-/// "51.814, 4.660" (lat, lon) or RD "104885 425320" (x y).
 fn parse_coordinates(q: &str) -> Option<Hit> {
     let parts: Vec<f64> = q.split([',', ';', ' ']).filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
     let [a, b] = parts.as_slice() else { return None };
@@ -171,9 +149,6 @@ fn parse_coordinates(q: &str) -> Option<Hit> {
     None
 }
 
-// ── Searching ───────────────────────────────────────────────────────────────
-
-/// Type-ahead suggestions: Dutch places from PDOK, or typed coordinates.
 pub fn suggest(q: &str) -> Result<Vec<Hit>, String> {
     if let Some(h) = parse_coordinates(q) {
         return Ok(vec![h]);
@@ -183,7 +158,6 @@ pub fn suggest(q: &str) -> Result<Vec<Hit>, String> {
     Ok(tidy(relevant(hits, q), 8, q))
 }
 
-/// The full search (Enter): PDOK and Nominatim together.
 pub fn search(q: &str) -> Result<Vec<Hit>, String> {
     if let Some(h) = parse_coordinates(q) {
         return Ok(vec![h]);
@@ -198,13 +172,9 @@ pub fn search(q: &str) -> Result<Vec<Hit>, String> {
     }
     let nl = nl.unwrap_or_default();
     let world = world.unwrap_or_default();
-    // PDOK always answers with (fuzzy) Dutch matches; put them first only when
-    // the worldwide search also points to the Netherlands.
     let dutch = world.first().map_or(true, |h| h.country == "nl");
     let mut hits = if dutch { [nl, world].concat() } else { [world, nl].concat() };
     let complete = rank(&mut hits, q);
-    // Nothing names every word, and the query ends in a place: look in that
-    // place first.
     let tokens: Vec<&str> = q.split_whitespace().collect();
     if !complete && tokens.len() >= 2 {
         let last = tokens[tokens.len() - 1].trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
@@ -222,8 +192,6 @@ pub fn search(q: &str) -> Result<Vec<Hit>, String> {
     Ok(tidy(relevant(hits, q), 12, q))
 }
 
-/// Without hits that share no word with the query (PDOK's fuzzy matching
-/// offers "Bergen (L)" for "Lange Geldersekade"), unless nothing matches.
 fn relevant(hits: Vec<Hit>, q: &str) -> Vec<Hit> {
     let wanted = words(q);
     let matches = |h: &Hit| {
@@ -237,9 +205,6 @@ fn relevant(hits: Vec<Hit>, q: &str) -> Vec<Hit> {
     }
 }
 
-/// A hit that names every word of the query beats a looser one ("Grote Kerk
-/// Dordrecht" → in Dordrecht, not the street "Grote Kerk" in Hoorn); the
-/// order so far decides between equals. True when the best names them all.
 fn rank(hits: &mut [Hit], q: &str) -> bool {
     let wanted = words(q);
     let typed = q.trim().to_lowercase();
@@ -247,14 +212,12 @@ fn rank(hits: &mut [Hit], q: &str) -> bool {
         let label = words(&h.label).join(" ");
         wanted.iter().filter(|w| label.contains(w.as_str())).count()
     };
-    // Exactly what was typed ("Lange Geldersekade 2") goes first.
     let exact = |h: &Hit| h.name.trim().to_lowercase() == typed || h.label.to_lowercase().starts_with(&typed);
     hits.sort_by_key(|h| (std::cmp::Reverse(exact(h)), std::cmp::Reverse(score(h))));
     let best = hits.first().map(score).unwrap_or(0);
     best == wanted.len()
 }
 
-/// "Lange Geldersekade 2a" → "lange geldersekade".
 fn street_of(name: &str) -> String {
     let lower = name.trim().to_lowercase();
     match lower.rsplit_once(' ') {
@@ -263,9 +226,6 @@ fn street_of(name: &str) -> String {
     }
 }
 
-/// Without near-duplicates (the same street as "weg", "postcode" and from
-/// OpenStreetMap), at most `max`. Without a house number in the query, one
-/// line per street rather than every address in it.
 fn tidy(hits: Vec<Hit>, max: usize, q: &str) -> Vec<Hit> {
     let numbered = q.chars().any(|c| c.is_ascii_digit());
     let mut out: Vec<Hit> = Vec::new();
@@ -286,7 +246,6 @@ fn tidy(hits: Vec<Hit>, max: usize, q: &str) -> Vec<Hit> {
     out
 }
 
-/// Lower-case words of at least two letters, accents folded.
 fn words(s: &str) -> Vec<String> {
     let folded: String = s
         .to_lowercase()
@@ -337,7 +296,6 @@ mod tests {
         let h = |name: &str| Hit::new(name.into(), "x".into(), "straat", 4.66, 51.81, "PDOK", "nl");
         let r = relevant(vec![h("Lange Geldersekade"), h("Bergen (L)")], "Lange Geldersekade");
         assert_eq!(r.len(), 1);
-        // Nothing matches: keep what there is.
         assert_eq!(relevant(vec![h("Bergen (L)")], "Geldersekade").len(), 1);
     }
 
@@ -352,7 +310,6 @@ mod tests {
         ];
         let t = tidy(hits.clone(), 8, "Lange Geldersekade 2");
         assert_eq!(t.iter().map(|x| x.kind.as_str()).collect::<Vec<_>>(), vec!["straat", "adres"]);
-        // Without a number: the street, not each address in it.
         let t = tidy(hits, 8, "Lange Geldersekade");
         assert_eq!(t.iter().map(|x| x.kind.as_str()).collect::<Vec<_>>(), vec!["straat"]);
         assert_eq!(street_of("Lange Geldersekade 2a"), "lange geldersekade");

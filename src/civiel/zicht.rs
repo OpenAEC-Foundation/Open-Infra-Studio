@@ -1,12 +1,3 @@
-//! Sight distance (`CIV_SIGHT_DISTANCE`): per station the available sight distance
-//! against the required stopping sight distance of the design criteria.
-//! The available distance is the shortest of three: over the design
-//! profile (eye and object height of the guideline above the road), over
-//! the terrain (the TIN, away from the road platform, cutting the inside of
-//! curves) and in plan (the sight line against obstacles on chosen layers,
-//! such as BGT buildings). Drawn as a graph below the project, with the
-//! deficits marked there and along the axis.
-
 use std::collections::HashSet;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
@@ -19,7 +10,6 @@ use super::{record, station, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
 use crate::nlcs::{Element, LayerSpec};
 
-/// Obstacle edges in a uniform grid, for sight lines in plan.
 pub struct EdgeGrid {
     edges: Vec<(XY, XY)>,
     origin: XY,
@@ -29,7 +19,6 @@ pub struct EdgeGrid {
     cells: Vec<Vec<u32>>,
 }
 
-/// Whether segments a–b and c–d cross or touch.
 fn crosses(a: XY, b: XY, c: XY, d: XY) -> bool {
     let orient = |p: XY, q: XY, r: XY| (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
     let (d1, d2, d3, d4) = (orient(c, d, a), orient(c, d, b), orient(a, b, c), orient(a, b, d));
@@ -74,7 +63,6 @@ impl EdgeGrid {
         self.edges.is_empty()
     }
 
-    /// Whether the segment a–b crosses an edge: walks the cells it passes.
     pub fn blocked(&self, a: XY, b: XY) -> bool {
         if self.edges.is_empty() {
             return false;
@@ -82,7 +70,6 @@ impl EdgeGrid {
         let w = [self.cols as f64 * self.cell, self.rows as f64 * self.cell];
         let local = |p: XY| [(p[0] - self.origin[0]) / self.cell, (p[1] - self.origin[1]) / self.cell];
         let (la, lb) = (local(a), local(b));
-        // Clip to the grid.
         let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
         let d = [lb[0] - la[0], lb[1] - la[1]];
         for (k, size) in [(0, w[0] / self.cell), (1, w[1] / self.cell)] {
@@ -137,29 +124,20 @@ impl EdgeGrid {
     }
 }
 
-/// What a sight line runs over.
 pub struct Sight<'a> {
     pub al: &'a Alignment,
-    /// Drawing units per metre.
     pub f: f64,
-    /// Road surface height (m) at a distance (m) along the axis.
     pub road: &'a dyn Fn(f64) -> f64,
-    /// Eye and object height above the road (m).
     pub eye: f64,
     pub object: f64,
-    /// The driver's line: offset (m) to the right of the driving direction.
     pub lane: f64,
     pub tin: Option<&'a Tin>,
-    /// Half the road platform (m): the terrain does not count there.
     pub clear: f64,
     pub obstacles: &'a EdgeGrid,
-    /// Longest distance looked for and the step (m).
     pub max: f64,
     pub step: f64,
 }
 
-/// The available sight distance at one station (m), each kind on its own;
-/// `None` where that kind did not apply (no TIN, no obstacles).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Available {
     pub s: f64,
@@ -167,7 +145,6 @@ pub struct Available {
     pub profile: f64,
     pub terrain: Option<f64>,
     pub plan: Option<f64>,
-    /// The axis ended before anything blocked the view.
     pub end: bool,
 }
 
@@ -176,7 +153,6 @@ impl Available {
         self.profile.min(self.terrain.unwrap_or(f64::MAX)).min(self.plan.unwrap_or(f64::MAX))
     }
 
-    /// What limits the view: profiel, terrein or plattegrond.
     pub fn cause(&self) -> &'static str {
         let m = self.min();
         if self.plan.is_some_and(|p| p <= m) {
@@ -189,12 +165,9 @@ impl Available {
     }
 }
 
-/// The sight distances from station `s` (m from the start of the axis),
-/// looking along (`forward`) or against the stationing.
 pub fn available(sg: &Sight, s: f64, forward: bool) -> Available {
     let len = sg.al.length() / sg.f;
     let dirn = if forward { 1.0 } else { -1.0 };
-    // Offsets in plan: the driver's right is the axis's left when driving back.
     let lane = sg.lane * dirn;
     let plan_at = |t: f64| -> XY {
         let (i, local) = sg.al.seg_at(t * sg.f);
@@ -205,8 +178,6 @@ pub fn available(sg: &Sight, s: f64, forward: bool) -> Available {
     let room = if forward { len - s } else { s };
     let (mut profile, mut terrain, mut plan) = (None::<f64>, None::<f64>, None::<f64>);
     let step = sg.step.max(0.05);
-    // Steepest rise seen from the eye over the road so far (profile check):
-    // a road point blocks the object when it rises more steeply.
     let mut steepest = f64::MIN;
     let sub = step.min(1.0);
     let mut sampled = 0.0;
@@ -229,7 +200,6 @@ pub fn available(sg: &Sight, s: f64, forward: bool) -> Available {
                 for j in 1..n {
                     let w = j as f64 / n as f64;
                     let p = [eye_xy[0] + (obj_xy[0] - eye_xy[0]) * w, eye_xy[1] + (obj_xy[1] - eye_xy[1]) * w];
-                    // On the road platform the profile counts, not the terrain.
                     let road_xy = sg.al.at((s + dirn * d * w) * sg.f).0;
                     if (p[0] - road_xy[0]).hypot(p[1] - road_xy[1]) <= sg.clear * sg.f {
                         continue;
@@ -263,12 +233,10 @@ pub fn available(sg: &Sight, s: f64, forward: bool) -> Available {
     }
 }
 
-/// Stretches (m) where the available distance falls short of `need`.
 pub fn deficits(rows: &[Available], need: f64) -> Vec<(f64, f64, f64, &'static str)> {
     let mut out: Vec<(f64, f64, f64, &'static str)> = Vec::new();
     let mut open: Option<(f64, f64, f64, &'static str)> = None;
     for r in rows {
-        // The end of the axis is no obstruction.
         let short = r.min() < need - 1e-9 && !r.end;
         match (&mut open, short) {
             (Some(o), true) => {
@@ -287,7 +255,6 @@ pub fn deficits(rows: &[Available], need: f64) -> Vec<(f64, f64, f64, &'static s
     out
 }
 
-/// Obstacle edges on layers whose name contains one of `patterns`.
 fn obstacle_edges(doc: &CadDocument, patterns: &[String]) -> Vec<(XY, XY)> {
     let wanted = |layer: &str| {
         let l = layer.to_ascii_uppercase();
@@ -326,25 +293,19 @@ fn obstacle_edges(doc: &CadDocument, patterns: &[String]) -> Vec<(XY, XY)> {
     out
 }
 
-/// Options of `CIV_SIGHT_DISTANCE`.
 pub struct SightRequest {
     pub axis: Option<Handle>,
     pub choice: Option<Choice>,
-    /// Overrides: required distance, eye and object height (m).
     pub need: Option<f64>,
     pub eye: Option<f64>,
     pub object: Option<f64>,
-    /// Station spacing, driver's line, platform half width, longest distance (m).
     pub every: f64,
     pub lane: f64,
     pub clear: f64,
     pub max: Option<f64>,
-    /// Along, against or both ways.
     pub forward: bool,
     pub backward: bool,
-    /// Obstacle layer name parts.
     pub layers: Vec<String>,
-    /// Lower-left corner of the graph (drawing), or found.
     pub at: Option<XY>,
 }
 
@@ -376,14 +337,12 @@ fn cause_text(c: &str) -> &'static str {
     }
 }
 
-/// `CIV_SIGHT_DISTANCE`.
 pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["as", "ontwerpprofiel", "tin"], &req.axis.into_iter().collect::<Vec<_>>())?;
     let (al, h, _) = as_profiel::axis(&doc, req.axis)?;
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length() / f;
-    // Required distance, eye and object height: the criteria, or given.
     let crit = ontwerpcriteria::choice_for(req.choice.clone(), doc.get_entity(h)).map(|c| c.resolve(&ontwerpcriteria::guidelines())).transpose()?;
     let need = req
         .need
@@ -403,7 +362,6 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
         (None, Some((g, _, l))) => l.stopzicht.as_ref().map(|v| g.cite(v)).unwrap_or_default(),
         _ => String::new(),
     };
-    // The road: the design profile, else the ground along the axis.
     let pvis = super::corridor::profile_of(&doc, &al.name);
     let ground_heights: Vec<f64>;
     let surface_label: String;
@@ -465,7 +423,6 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
         progress(format!("{} {}/{} …", crate::lang::tr("Zichtafstanden", "Sight distances"), wi + 1, ways.len()));
         rows.push(stations.iter().map(|s| available(&sg, *s, *fw)).collect());
     }
-    // Drawing: one graph per direction, below the project.
     let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
     let frame_t = ctx.layer("AL", "PROFIELBALK", Element::T)?;
     let zicht = ctx.layer("KW", "ZICHTRUIMTE", Element::G)?;
@@ -498,7 +455,6 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
         out.put(&frame, crate::emit::polylines(&[(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true)], &frame.name, k, Some(&data)));
         out.put(&frame, pl(vec![[x0, y0 + row], [x1, y0 + row]], &frame));
         out.put(&frame, pl(vec![[at[0], y0], [at[0], y1]], &frame));
-        // Distance grid with labels.
         let dstep = super::nice_step(top / 5.0);
         let mut d = 0.0;
         while d <= top + 1e-9 {
@@ -509,7 +465,6 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
             d += dstep;
         }
-        // Stations along the bottom.
         let lstep = super::nice_step((len / 10.0).max(every));
         let mut s = 0.0;
         while s <= len + 1e-9 {
@@ -518,7 +473,6 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
             s += lstep;
         }
-        // Required (frame layer), each kind (thin) and the governing distance.
         out.put(&frame, pl(vec![[at[0], gy(need)], [x1, gy(need)]], &frame));
         let t = ctx.text([x1 + 2.0 * k, gy(need)], &format!("{} {} m", crate::lang::tr("nodig", "required"), comma(need, 0)), 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
@@ -537,7 +491,6 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             }
         }
         out.put(&zicht, pl(rs.iter().map(|r| [gx(r.s), gy(r.min())]).collect(), &zicht));
-        // Deficits: shaded between available and required, and along the axis.
         let defs = deficits(rs, need);
         for (a, b, worst, cause) in &defs {
             let inside: Vec<&Available> = rs.iter().filter(|r| r.s >= *a - 1e-9 && r.s <= *b + 1e-9).collect();
@@ -548,7 +501,6 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             let label = format!("✗ {}–{}: {} m ({})", station(al.start + a), station(al.start + b), comma(*worst, 0), cause_text(cause));
             let t = ctx.text([gx((a + b) / 2.0), gy(need) + 3.0 * k], &label, 1.8, 0.0, &mark_t, None);
             out.put(&mark_t, [aligned(t, TextHorizontalAlignment::Center, TextVerticalAlignment::Bottom)]);
-            // In plan: the stretch beside the axis, and the shortest sight line.
             let off = if *fw { 1.0 } else { -1.0 } * (req.lane + 3.0);
             let n = (((b - a) / 2.0).ceil() as usize).clamp(1, 500);
             let line: Vec<XY> = (0..=n)
@@ -641,18 +593,14 @@ mod tests {
 
     #[test]
     fn a_crest_limits_the_view() {
-        // 300 m straight; a crest of 2 m over 100 m around station 150.
         let al = Alignment::from_pis(&[[0.0, 0.0], [300.0, 0.0]], &[]).unwrap();
         let pvis = as_profiel::fit_curves(&[(0.0, 0.0), (150.0, 3.0), (300.0, 0.0)], 100.0);
         let road = move |s: f64| as_profiel::design_z(&pvis, s);
         let grid = EdgeGrid::new(Vec::new(), 10.0);
         let sg = Sight { al: &al, f: 1.0, road: &road, eye: 1.1, object: 0.5, lane: 0.0, tin: None, clear: 5.0, obstacles: &grid, max: 250.0, step: 0.5 };
         let r = available(&sg, 50.0, true);
-        // Over a crest of R = 100 / 0,04 = 2500 m: S = √(2R)(√h1 + √h2) ≈ 133 m when
-        // the line of sight lies within the curve.
         let expect = (2.0f64 * 2500.0).sqrt() * (1.1f64.sqrt() + 0.5f64.sqrt());
         assert!(r.profile < 200.0 && r.profile > 90.0, "{r:?} vs {expect}");
-        // On the flat everything is visible up to the end of the axis.
         let sg = Sight { road: &flat, ..sg };
         let r = available(&sg, 50.0, true);
         assert!(r.end && (r.profile - 250.0).abs() <= 0.5 + 1e-9, "{r:?}");
@@ -662,7 +610,6 @@ mod tests {
 
     #[test]
     fn a_crest_curve_against_the_textbook_formula() {
-        // A long crest (sight line within the curve): S = √(2R)·(√h1 + √h2).
         let al = Alignment::from_pis(&[[0.0, 0.0], [2000.0, 0.0]], &[]).unwrap();
         let r = 5000.0;
         let pvis = as_profiel::fit_curves(&[(0.0, 0.0), (1000.0, 40.0), (2000.0, 0.0)], 0.08 * r);
@@ -676,7 +623,6 @@ mod tests {
 
     #[test]
     fn a_building_inside_the_curve_blocks_the_view() {
-        // East 200 m, then left with R 100: a block inside the curve.
         let al = Alignment::from_pis(&[[0.0, 0.0], [200.0, 0.0], [200.0, 200.0]], &[100.0]).unwrap();
         let block = vec![([130.0, 20.0], [170.0, 20.0]), ([170.0, 20.0], [170.0, 60.0]), ([170.0, 60.0], [130.0, 60.0]), ([130.0, 60.0], [130.0, 20.0])];
         let grid = EdgeGrid::new(block, 10.0);
@@ -685,11 +631,9 @@ mod tests {
         let p = r.plan.unwrap();
         assert!(p > 100.0 && p < 140.0, "{r:?}");
         assert_eq!(r.cause(), "plattegrond");
-        // Without the block: free.
         let none = EdgeGrid::new(Vec::new(), 10.0);
         let sg = Sight { obstacles: &none, ..sg };
         assert!(available(&sg, 60.0, true).plan.is_none());
-        // Deficits group neighbouring stations.
         let rows: Vec<Available> = [(0.0, 150.0), (10.0, 80.0), (20.0, 60.0), (30.0, 150.0), (40.0, 90.0)]
             .iter()
             .map(|(s, d)| Available { s: *s, forward: true, profile: *d, terrain: None, plan: None, end: false })

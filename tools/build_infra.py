@@ -1,4 +1,3 @@
-"""Build the generic parametric catalogue. No source drawing geometry is copied."""
 import csv
 import json
 from pathlib import Path
@@ -42,7 +41,6 @@ def add(id, nl, en, cat, obj, kind='point', shape='box', length=1, width=.5, hei
 def layer(material, thickness, obj):
     return dict(material=material, thickness=thickness, object_id=obj)
 
-# Material variants: project references are informative, never universal design rules.
 for id,nl,en,obj,mat,depth in [
  ('straatbaksteen-kf','Straatbaksteen keiformaat','Clay pavers large',2529,'baksteen-keperverband',.08),
  ('straatbaksteen-df','Straatbaksteen dikformaat','Clay pavers small',2529,'baksteen-halfsteens',.065),
@@ -131,7 +129,6 @@ add('waterlijn','Waterlijn','Water line','groen',459,'line','line',10,.1,.1)
 for id,nl,obj in [('hoogtepunt','Hoogtepunt NAP',417),('afschotpijl','Afschotpijl',417),('profielmarkering','Profielmarkering',34)]:
     add(id,nl,nl,'annotatie',obj,'annotation','label',1,.5,.2)
 
-# Composed sections retain a separate NLCS mapping for every component.
 for id,nl,obj,components in [
  ('profiel-fietsstraat','Opbouw fietsstraat',2468,[layer('asfalt-deklaag',.03,2468),layer('asfalt-tussenlaag',.06,2464)]),
  ('profiel-straatbaksteen','Opbouw straatbaksteen',2529,[layer('straatbaksteen',.08,2529),layer('straatlaag',.05,2503),layer('menggranulaat',.30,2497),layer('zandbed',.50,503)]),
@@ -142,7 +139,6 @@ for id,nl,obj,components in [
  ('profiel-oever','Oeverprofiel schematisch',427,[layer('oever',.5,427),layer('ondergrond',.5,501)])]:
     add(id,nl,nl,'profielen',obj,'profile','section',4,2,1,components=components)
 
-# Exact provenance is recorded separately from normative/generic catalogue defaults.
 for i in ITEMS:
     i['sources'] = [dict(s) for s in SOURCES]
     i['sources'].append({'document': 'TO Openbaar gebied', 'revision': '2026-10-07',

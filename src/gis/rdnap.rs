@@ -1,37 +1,18 @@
-//! ETRS89 ↔ RD/NAP following NSGI's 2018 procedure, implementation variant 1
-//! (RDNAPTRANS2018_v220627.pdf, the specification NSGI publishes): a
-//! seven-parameter transformation at a fixed height, the `rdcorr2018`
-//! correction grid, the RD double stereographic projection, and the
-//! `nlgeo2018` quasi-geoid for NAP heights.
-//!
-//! The grids are not part of this program. They come from NSGI's official
-//! download (CC BY 4.0, © NSGI), fetched once into the configuration folder by
-//! [`ensure_grids`]. Until then the correction is 0, which is what the
-//! procedure prescribes outside the grid: the result is the seven-parameter
-//! transformation, about 0.25 m off at worst.
-//!
-//! The name RDNAPTRANS™ is a trademark of NSGI and is only used after their
-//! written consent; this module does not claim it.
-
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 const PI: f64 = std::f64::consts::PI;
 const DEG: f64 = PI / 180.0;
 const SEC: f64 = PI / (180.0 * 3600.0);
-/// Iteration threshold: 1e-9 degree (§2.2.3).
 const EPS: f64 = 1e-9 * DEG;
 
-// Ellipsoids (§2.2.1, §2.2.3).
 const GRS80_A: f64 = 6_378_137.0;
 const GRS80_F: f64 = 1.0 / 298.257_222_101;
 const BESSEL_A: f64 = 6_377_397.155;
 const BESSEL_F: f64 = 1.0 / 299.152_812_8;
 
-/// Seven parameters, coordinate frame convention, rigorous rotation (§2.2.2, §3.3).
 struct Helmert {
     t: [f64; 3],
-    /// α, β, γ in radians.
     r: [f64; 3],
     delta: f64,
 }
@@ -39,11 +20,9 @@ struct Helmert {
 const TO_RD: Helmert = Helmert { t: [-565.7346, -50.4058, -465.2895], r: [-0.395_023 * SEC, 0.330_776 * SEC, -1.876_073 * SEC], delta: -4.072_42e-6 };
 const TO_ETRS: Helmert = Helmert { t: [565.7381, 50.4018, 465.2904], r: [0.395_026 * SEC, -0.330_772 * SEC, 1.876_074 * SEC], delta: 4.072_44e-6 };
 
-/// Fixed heights in the datum step: 43 m on ETRS89 going to RD, 0 m on Bessel coming back.
 const H0_ETRS: f64 = 43.0;
 const H0_BESSEL: f64 = 0.0;
 
-// RD projection (§2.4.1).
 const PHI0: f64 = (52.0 + 9.0 / 60.0 + 22.178 / 3600.0) * DEG;
 const LAM0: f64 = (5.0 + 23.0 / 60.0 + 15.5 / 3600.0) * DEG;
 const K: f64 = 0.999_907_9;
@@ -97,8 +76,6 @@ fn helmert(p: [f64; 3], h: &Helmert) -> [f64; 3] {
     out
 }
 
-// ── Grids ───────────────────────────────────────────────────────────────────
-
 const LAT_MIN: f64 = 50.0;
 const LAT_MAX: f64 = 56.0;
 const LON_MIN: f64 = 2.0;
@@ -108,8 +85,6 @@ const D_LON: f64 = 0.02;
 const N_LAT: usize = 481;
 const N_LON: usize = 301;
 
-/// The two grids, in the order of NSGI's text files (south-west first,
-/// longitude running fastest), in degrees and metres.
 pub struct Grids {
     corr_lat: Vec<f64>,
     corr_lon: Vec<f64>,
@@ -117,7 +92,6 @@ pub struct Grids {
 }
 
 impl Grids {
-    /// Parse NSGI's `rdcorr2018.txt` and `nlgeo2018.txt`.
     pub fn parse(rdcorr: &str, nlgeo: &str) -> Result<Grids, String> {
         let rows = |text: &str, cols: usize| -> Result<Vec<Vec<f64>>, String> {
             let v: Vec<Vec<f64>> = text
@@ -136,7 +110,6 @@ impl Grids {
         Ok(Grids { corr_lat: c.iter().map(|r| r[2]).collect(), corr_lon: c.iter().map(|r| r[3]).collect(), geoid: g.iter().map(|r| r[2]).collect() })
     }
 
-    /// Bilinear interpolation (§5.3, Formula 2.3.1); `None` outside the grid.
     fn interpolate(values: &[f64], lat: f64, lon: f64) -> Option<f64> {
         if !(LAT_MIN..=LAT_MAX).contains(&lat) || !(LON_MIN..=LON_MAX).contains(&lon) {
             return None;
@@ -157,18 +130,14 @@ impl Grids {
         (Self::interpolate(&self.corr_lat, lat_deg, lon_deg).unwrap_or(0.0), Self::interpolate(&self.corr_lon, lat_deg, lon_deg).unwrap_or(0.0))
     }
 
-    /// Quasi-geoid height N (m) at an ETRS89 position; `None` outside the grid.
     pub fn geoid(&self, lat_deg: f64, lon_deg: f64) -> Option<f64> {
         Self::interpolate(&self.geoid, lat_deg, lon_deg)
     }
 }
 
-/// RD correction in degrees, or 0 without grids or outside them.
 fn correction(grids: Option<&Grids>, lat: f64, lon: f64) -> (f64, f64) {
     grids.map(|g| g.correction(lat, lon)).unwrap_or((0.0, 0.0))
 }
-
-// ── Projection (§2.4, §3.1) ─────────────────────────────────────────────────
 
 struct Proj {
     e: f64,
@@ -200,7 +169,6 @@ fn project(phi: f64, lam: f64) -> [f64; 2] {
     let w = p.n * q + p.m;
     let big_phi = 2.0 * w.exp().atan() - 90.0 * DEG;
     let big_lam = LAM0 + p.n * (lam - LAM0);
-    // Round the sphere coordinates to 1e-9° (2e-11 rad) so nothing divides by ~0.
     let r11 = |v: f64| (v / 2e-11).round() * 2e-11;
     let (big_phi, big_lam, phi0) = (r11(big_phi), r11(big_lam), r11(p.big_phi0));
     if (big_phi - phi0).abs() < 1e-15 && (big_lam - LAM0).abs() < 1e-15 {
@@ -238,7 +206,6 @@ fn unproject(x: f64, y: f64) -> (f64, f64) {
     } else {
         LAM0
     };
-    // Sphere → Bessel (§3.1.2), iterative.
     let w = ((big_phi + 90.0 * DEG) / 2.0).tan().ln();
     let q = (w - p.m) / p.n;
     let mut phi = 0.0_f64;
@@ -255,14 +222,10 @@ fn unproject(x: f64, y: f64) -> (f64, f64) {
     (phi, lam)
 }
 
-// ── The two directions ──────────────────────────────────────────────────────
-
-/// ETRS89 latitude/longitude (degrees) → RD x, y (m).
 pub fn etrs89_to_rd_with(grids: Option<&Grids>, lat: f64, lon: f64) -> [f64; 2] {
     let g = to_geocentric(lat * DEG, lon * DEG, H0_ETRS, GRS80_A, GRS80_F);
     let rd = helmert(g, &TO_RD);
     let (ps, ls) = from_geocentric(rd, BESSEL_A, BESSEL_F);
-    // Pseudo-Bessel → real Bessel: iterate on the grid (§2.3.3).
     let (ps_d, ls_d) = (ps / DEG, ls / DEG);
     let (mut phi, mut lam) = (ps_d, ls_d);
     for _ in 0..20 {
@@ -278,7 +241,6 @@ pub fn etrs89_to_rd_with(grids: Option<&Grids>, lat: f64, lon: f64) -> [f64; 2] 
     project(phi * DEG, lam * DEG)
 }
 
-/// RD x, y (m) → ETRS89 latitude/longitude (degrees).
 pub fn rd_to_etrs89_with(grids: Option<&Grids>, x: f64, y: f64) -> [f64; 2] {
     let r4 = |v: f64| (v * 1e4).round() / 1e4;
     let (phi, lam) = unproject(r4(x), r4(y));
@@ -290,14 +252,10 @@ pub fn rd_to_etrs89_with(grids: Option<&Grids>, x: f64, y: f64) -> [f64; 2] {
     [p / DEG, l / DEG]
 }
 
-/// NAP height from an ETRS89 position and ellipsoidal height; `None` outside the geoid grid.
 pub fn nap_with(grids: &Grids, lat: f64, lon: f64, h: f64) -> Option<f64> {
     grids.geoid(lat, lon).map(|n| h - n)
 }
 
-// ── Grids on disk ───────────────────────────────────────────────────────────
-
-/// NSGI's official package (RDNAPTRANS2018_v220627.zip, about 7 MB).
 pub const PACKAGE_URL: &str = "https://www.nsgi.nl/documents/d/nsgi/rdnaptrans2018_v220627-zip";
 pub const ATTRIBUTION: &str = "RD correction grid and quasi-geoid: © NSGI. CC BY 4.0 according to the RDNAPTRANS2018 documentation (appendix 2 and 4); the package's license.txt names CC BY-ND 4.0. The files are kept unchanged.";
 
@@ -317,15 +275,11 @@ fn loaded() -> &'static Mutex<Option<&'static Grids>> {
     })
 }
 
-/// The grids, when they are on disk.
 pub fn grids() -> Option<&'static Grids> {
     *loaded().lock().unwrap()
 }
 
-/// Download NSGI's package once and keep the two grid files of variant 1.
 pub fn ensure_grids(progress: &dyn Fn(String)) -> Result<&'static Grids, String> {
-    // A survey may arrive while the location dialog is prefetching.
-    // Wait for that download without blocking ordinary grid lookups.
     static DOWNLOAD: Mutex<()> = Mutex::new(());
     let _guard = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(g) = grids() {
@@ -352,8 +306,6 @@ pub fn ensure_grids(progress: &dyn Fn(String)) -> Result<&'static Grids, String>
     Ok(leaked)
 }
 
-/// Start the download in the background once per session when it is
-/// missing (called when a drawing works in RD).
 pub fn prefetch() {
     static STARTED: OnceLock<()> = OnceLock::new();
     if cfg!(test) || grids().is_some() || STARTED.set(()).is_err() {
@@ -376,7 +328,6 @@ pub fn rd_to_etrs89(x: f64, y: f64) -> [f64; 2] {
 mod tests {
     use super::*;
 
-    /// The first rows of NSGI's self-validation file Z001 (values verbatim).
     const Z001: &[(f64, f64, f64, f64, f64, f64)] = &[
         (51.728601274, 4.712120126, 301.7981, 108360.8790, 415757.2745, 258.0057),
         (52.115330444, 7.684748554, 41.4160, 312352.6004, 461058.5812, -2.5206),
@@ -399,10 +350,7 @@ mod tests {
     #[test]
     fn projection_origin_and_round_trip_without_grids() {
         let p = project(PHI0, LAM0);
-        // The prescribed rounding of the sphere coordinates leaves microns.
         assert!((p[0] - X0).abs() < 1e-4 && (p[1] - Y0).abs() < 1e-4, "{p:?}");
-        // Without grids the correction is 0: the seven-parameter result,
-        // within a few decimetres of the official one, and invertible.
         for &(lat, lon, _, x, y, _) in Z001 {
             let rd = etrs89_to_rd_with(None, lat, lon);
             assert!((rd[0] - x).abs() < 0.5 && (rd[1] - y).abs() < 0.5, "{lat} {lon}: {rd:?} vs {x} {y}");
@@ -411,9 +359,6 @@ mod tests {
         }
     }
 
-    /// With NSGI's grids (`NSGI_GRIDS=<folder with rdcorr2018.txt and
-    /// nlgeo2018.txt>`): the validation tolerances of the self-validation set,
-    /// 0.0010 m for x, y and NAP and 1e-8° for latitude and longitude.
     #[test]
     #[ignore]
     fn official_points_with_grids() {
@@ -428,7 +373,6 @@ mod tests {
         }
     }
 
-    /// The whole self-validation file (`NSGI_Z001=<path>`), inside the grid.
     #[test]
     #[ignore]
     fn whole_self_validation_set() {
@@ -438,13 +382,11 @@ mod tests {
         let (mut n, mut fwd_bad, mut inv_bad, mut nap_bad) = (0, 0, 0, 0);
         let (mut outside, mut out_fwd, mut out_inv) = (0, 0, 0);
         for line in text.lines().skip(1) {
-            // "*" marks a height outside the quasi-geoid.
             let v: Vec<f64> = line.split_whitespace().skip(1).map(|t| t.parse().unwrap_or(f64::NAN)).collect();
             if v.len() < 6 {
                 continue;
             }
             let (lat, lon, h, x, y, nap) = (v[0], v[1], v[2], v[3], v[4], v[5]);
-            // Netherlands + EEZ: the grid area. Outside it only reported.
             if !(LAT_MIN..=LAT_MAX).contains(&lat) || !(LON_MIN..=LON_MAX).contains(&lon) {
                 let rd = etrs89_to_rd_with(Some(&g), lat, lon);
                 let back = rd_to_etrs89_with(Some(&g), x, y);

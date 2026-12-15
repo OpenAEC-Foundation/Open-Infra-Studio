@@ -1,7 +1,3 @@
-//! Transition curves (clothoids) from LandXML are drawn as arcs within a
-//! 1 mm tolerance. A spiral that turns many times must give an answer
-//! quickly instead of hanging the import.
-
 use std::time::Duration;
 
 use open_infra::civiel::as_profiel::Alignment;
@@ -15,8 +11,6 @@ const SPIRAL: &str = r#"<?xml version="1.0"?>
   </CoordGeom></Alignment></Alignments>
 </LandXML>"#;
 
-/// What `CIV_LANDXML` does after reading (drawing factor 1): every axis as
-/// a polyline of arcs. The vertex count, or `None` after 10 s.
 fn draw_within_10_s(text: String) -> Option<usize> {
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -52,9 +46,6 @@ fn a_spiral_turning_more_than_a_full_circle_is_skipped_with_a_warning() {
 
 #[test]
 fn an_s_curve_within_a_full_turn_still_draws() {
-    // Curvature 1/80 left to 1/40 right: the heading goes 0 → +0.625 →
-    // −1.875 rad, 3.125 rad of turning in all. Only the larger curvature
-    // over the full length (7.5 rad) is more than a full circle.
     let text = SPIRAL.replace(
         r#"<Spiral length="30" radiusStart="INF" radiusEnd="200" rot="cw"><Start>50 150</Start><PI>60 150</PI><End>79.98313 150.74970</End></Spiral>"#,
         r#"<Spiral length="300" radiusStart="80" radiusEnd="-40" rot="ccw"><Start>0 0</Start><PI>0 232.687194806618</PI><End>16.477943323296 237.860415321541</End></Spiral>"#,
@@ -65,7 +56,6 @@ fn an_s_curve_within_a_full_turn_still_draws() {
     let a = &x.alignments[0];
     let line = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.clone() }.to_polyline_data(0.001).0;
     assert!((2..1000).contains(&line.vertices.len()), "{} vertices", line.vertices.len());
-    // Ends where the End point says (east, north).
     let end = line.vertices[line.vertices.len() - 1].location;
     assert!((end.x - 237.860415321541).abs() < 1e-3 && (end.y - 16.477943323296).abs() < 1e-3, "{} {}", end.x, end.y);
 }
@@ -78,8 +68,6 @@ fn a_long_spiral_gives_an_answer_within_10_s() {
 
 #[test]
 fn a_long_spiral_far_from_the_origin_gives_an_answer_within_10_s() {
-    // Within a full turn, but so far out that rounding keeps every arc
-    // over the 1 mm tolerance until each piece is halved 24 times.
     let text = SPIRAL
         .replace("length=\"30\"", "length=\"1e7\"")
         .replace("radiusEnd=\"200\"", "radiusEnd=\"1e7\"")

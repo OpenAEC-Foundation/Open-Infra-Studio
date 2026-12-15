@@ -1,13 +1,3 @@
-//! CityGML reader (2.0 and 3.0; IMGeo is CityGML 2.0 with an extension):
-//! the city objects of a file with their surfaces, for import as 3D meshes.
-//!
-//! Per object: its theme from the element name (building, transport,
-//! vegetation, water, land use, relief, bridge or tunnel), its surfaces as
-//! rings of 2D or 3D points, the semantic part of each surface (roof, wall,
-//! ground) where the file says so, and the year of construction and measured
-//! height when given. Only the highest LoD of an object is kept, so a file
-//! with LoD1 and LoD2 does not give each building twice.
-
 use roxmltree::{Document, Node};
 use quick_xml::{events::Event, Reader};
 
@@ -43,47 +33,33 @@ pub enum Part {
     Roof,
     Wall,
     Ground,
-    /// No semantics (an LoD1 solid, a 2D surface).
     Any,
 }
 
-/// Rings of a surface: the outer ring first, then holes. Points are x, y, z
-/// (z = NaN for 2D data).
 pub type Rings = Vec<Vec<[f64; 3]>>;
 
 #[derive(Clone, Debug)]
 pub struct CityObject {
     pub id: String,
     pub theme: Theme,
-    /// The element name: `Building`, `TrafficArea`, `Waterdeel`, …
     pub class: String,
     pub year: Option<i64>,
     pub height: Option<f64>,
     pub surfaces: Vec<(Part, Rings)>,
-    /// Function, class and physical appearance (CityGML function/class,
-    /// IMGeo bgt-/plus-fysiekVoorkomen and -functie), lower case: for colours.
     pub look: String,
-    /// All points 2D: drape on the ground.
     pub flat: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct CityModel {
-    /// `EPSG:28992`, … from the file's srsName.
     pub crs: Option<String>,
-    /// The objects kept.
     pub objects: Vec<CityObject>,
-    /// All objects with geometry in the file, kept or not.
     pub seen: usize,
-    /// Objects or sequence records skipped while preserving readable ones.
     pub warnings: Vec<String>,
 }
 
-/// EPSG code of a GML srsName (`urn:ogc:def:crs:EPSG::28992`, `EPSG:28992`,
-/// `http://www.opengis.net/def/crs/EPSG/0/7415`). RD + NAP (7415) is RD.
 pub fn epsg(srs: &str) -> Option<String> {
     let up = srs.to_ascii_uppercase();
-    // German AdV names: urn:adv:crs:ETRS89_UTM32*DE_DHHN2016_NH, DE_DHDN_3GK3.
     if let Some(i) = up.find("ETRS89_UTM") {
         let zone: String = up[i + 10..].chars().take_while(|c| c.is_ascii_digit()).collect();
         return (!zone.is_empty()).then(|| format!("EPSG:258{zone}"));
@@ -116,15 +92,11 @@ fn local<'a, 'i>(n: &Node<'a, 'i>) -> &'i str {
     n.tag_name().name()
 }
 
-// A comment or CDATA section can split one XML value. Never insert spaces:
-// even a single number may span several text nodes.
 fn xml_text(node: Node) -> String {
     node.children().filter(|n| n.is_text()).filter_map(|n| n.text()).collect()
 }
 
 fn dimension(node: Node, fallback: usize) -> Result<usize, String> {
-    // Keep main's fallback for unusable optional dimension metadata. A valid
-    // local declaration still takes precedence over a global envelope.
     let dim = node.ancestors().find_map(|a| a.attribute("srsDimension").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(fallback);
     if dim < 2 { return Err("CityGML: dimensie kleiner dan twee".into()); }
     Ok(dim)
@@ -137,7 +109,6 @@ fn coordinate_number(token: &str, decimal: &str) -> Result<f64, String> {
     Ok(value)
 }
 
-/// Decode and validate the same complete XML value, only for chosen geometry.
 fn coordinates(node: Node, fallback: usize) -> Result<Vec<[f64; 3]>, String> {
     let text = xml_text(node);
     let point = |v: &[f64]| [v[0], v[1], v.get(2).copied().unwrap_or(f64::NAN)];
@@ -165,7 +136,6 @@ fn coordinates(node: Node, fallback: usize) -> Result<Vec<[f64; 3]>, String> {
     Ok(out)
 }
 
-/// The points of one ring element (posList, a series of pos, or coordinates).
 fn ring(r: Node, fallback_dim: usize) -> Result<Vec<[f64; 3]>, String> {
     if let Some(pl) = r.descendants().find(|d| local(d) == "posList") {
         return coordinates(pl, fallback_dim);
@@ -182,7 +152,6 @@ fn ring(r: Node, fallback_dim: usize) -> Result<Vec<[f64; 3]>, String> {
     Ok(Vec::new())
 }
 
-/// Rings of a gml:Polygon, PolygonPatch or Triangle, the closing point off.
 fn polygon(p: Node, dim: usize) -> Result<Rings, String> {
     let mut out = Vec::new();
     for side in ["exterior", "outerBoundaryIs", "interior", "innerBoundaryIs"] {
@@ -199,7 +168,6 @@ fn polygon(p: Node, dim: usize) -> Result<Rings, String> {
     Ok(out)
 }
 
-/// LoD of a polygon: the first ancestor named lod<n>…, 0 for IMGeo's 2D.
 fn lod_of(p: Node, stop: Node) -> u8 {
     for a in p.ancestors() {
         if a == stop {
@@ -234,7 +202,6 @@ fn text_of(o: Node, name: &str) -> Option<String> {
     o.descendants().find(|d| local(d) == name).and_then(|d| d.text()).map(|t| t.trim().to_string())
 }
 
-/// One city object element (the child of a cityObjectMember).
 fn object(o: Node, fallback_dim: usize) -> Result<Option<CityObject>, String> {
     let class = local(&o).to_string();
     let polys: Vec<Node> = o.descendants().filter(|d| matches!(local(d), "Polygon" | "PolygonPatch" | "Triangle")).collect();
@@ -269,7 +236,6 @@ fn object(o: Node, fallback_dim: usize) -> Result<Option<CityObject>, String> {
     }))
 }
 
-/// The first value of an XML attribute anywhere in the text (`srsName`).
 fn first_attribute(xml: &str, name: &str) -> Option<String> {
     let mut reader = Reader::from_str(xml);
     loop {
@@ -288,13 +254,10 @@ fn first_attribute(xml: &str, name: &str) -> Option<String> {
     }
 }
 
-/// The CRS of a CityGML text, without parsing it.
 pub fn crs_of(xml: &str) -> Option<String> {
     first_attribute(xml, "srsName").as_deref().and_then(epsg)
 }
 
-/// The members of a CityGML text one by one: (start, end) of every
-/// `<…cityObjectMember …>…</…cityObjectMember>` (or featureMember).
 fn members(xml: &str) -> Result<(Vec<(usize, usize)>, &str, usize), String> {
     let mut reader = Reader::from_str(xml);
     let mut out = Vec::new();
@@ -340,8 +303,6 @@ fn members(xml: &str) -> Result<(Vec<(usize, usize)>, &str, usize), String> {
     Ok((out, attrs, deepest))
 }
 
-// roxmltree tokenizes nested elements recursively. A measured stack size
-// keeps valid deep XML safe without adding a fixed input-depth rejection.
 fn document(xml: &str, depth: usize) -> Result<Document<'_>, String> {
     let parse = || Document::parse_with_options(xml, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| e.to_string());
     if depth <= 64 { return parse(); }
@@ -352,27 +313,17 @@ fn document(xml: &str, depth: usize) -> Result<Document<'_>, String> {
     })
 }
 
-/// Read a CityGML text member by member, so a file of a whole city does
-/// not have to fit in memory as one XML tree. `keep` decides per object
-/// (e.g. only those in the project area).
 pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
-    // Preserve the original diagnostic when no complete XML opening tag exists.
     let root_start = xml.match_indices('<').map(|(i, _)| i).find(|&i| !matches!(xml.as_bytes().get(i + 1), Some(b'?') | Some(b'!'))).ok_or("CityGML: geen XML")?;
     xml[root_start..].find('>').ok_or("CityGML: geen XML")?;
     let mut model = CityModel { crs: crs_of(xml), ..Default::default() };
-    // The namespace declarations of the root element, for every member.
     let unavailable = || "CityGML: geen stadsobjecten met geometrie gevonden".to_string();
     let (list, attrs, depth) = members(xml).map_err(|_| unavailable())?;
-    // Validate the document around its members separately. Unknown entities
-    // or misplaced declarations here invalidate the document; XML errors in
-    // an individual member remain local to that member.
     let mut envelope = String::new();
     let mut previous = 0;
     for &(start, end) in &list { envelope.push_str(&xml[previous..start]); previous = end; }
     envelope.push_str(&xml[previous..]);
     document(&envelope, depth).map_err(|_| unavailable())?;
-    // Only global attributes/bounds supply a fallback. A local dimension on
-    // one city object must not change how its neighbours are interpreted.
     let global_end = list.first().map(|(s, _)| *s).unwrap_or(xml.len());
     let fallback_dim = first_attribute(&xml[..global_end], "srsDimension")
         .and_then(|v| v.trim().parse::<usize>().ok()).filter(|d| *d >= 2).unwrap_or(3);
@@ -409,13 +360,10 @@ pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn 
     Ok(model)
 }
 
-/// Read a CityGML document (all objects).
 pub fn parse(xml: &str) -> Result<CityModel, String> {
     parse_with(xml, &|_| true, &|_| {})
 }
 
-/// Read a CityGML or CityJSON file (`.gml`, `.xml`, `.json`, `.city.json`,
-/// CityJSONSeq `.jsonl`): the CRS first, then `keep(crs)` gives the filter.
 pub fn read_file(path: &std::path::Path, keep: &dyn Fn(Option<&str>) -> Result<Box<dyn Fn(&CityObject) -> bool>, String>, progress: &dyn Fn(String)) -> Result<CityModel, String> {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     progress(format!("{} lezen ({:.0} MB)…", path.display(), size as f64 / 1e6));
@@ -575,8 +523,6 @@ mod tests {
     #[test]
     fn citygml_bad_xml_in_one_member_keeps_the_other_member() {
         let bad = BUILDING.replace("2600010 1200010 5", "2600010 &unknown; 5");
-        // with_neighbour parses XML to find its boundaries, so insert the
-        // unknown reference only after copying the well-formed member.
         let text = with_neighbour(BUILDING).replace("gml:id=\"neighbour\">", "gml:id=\"neighbour\"><bldg:name>&unknown;</bldg:name>");
         let model = parse(&text).unwrap();
         assert_eq!((model.objects.len(), model.warnings.len()), (1, 1));
@@ -636,8 +582,6 @@ mod tests {
         assert_eq!(model.objects[0].surfaces[0].1[0].len(), 4);
         assert!(model.warnings[0].contains("broken-coordinates"));
         assert!(model.warnings[1].contains("onleesbare XML"));
-        // Only the existing file-reading progress is visible. Per-object
-        // diagnostics stay in the result pending Ethan's wording decision.
         assert_eq!(progress.borrow().len(), 1);
         assert!(progress.borrow()[0].contains("lezen"));
     }
@@ -826,7 +770,6 @@ mod tests {
         assert_eq!(m.objects.len(), 1);
         let b = &m.objects[0];
         assert_eq!((b.theme, b.year, b.height, b.flat), (Theme::Building, Some(1931), Some(9.0), false));
-        // LoD2 only (the LoD1 solid is left out), roof and wall.
         assert_eq!(b.surfaces.len(), 2);
         assert_eq!(b.surfaces[0].0, Part::Roof);
         assert_eq!(b.surfaces[1].0, Part::Wall);
@@ -850,7 +793,6 @@ mod tests {
         assert!(parse("<a/>").is_err());
     }
 
-    /// Real files: `CITY_FILES=a.gml:b.city.json cargo test --release city_files -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn city_files() {

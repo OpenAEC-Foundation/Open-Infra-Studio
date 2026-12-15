@@ -1,26 +1,3 @@
-//! Hydrology: where water runs and where it gathers.
-//!
-//! - **Water drop** (`CIV_WATER_DROP`): the path of a drop over the TIN by
-//!   steepest descent across the triangles. In a triangle the drop runs down
-//!   the plane's gradient to an edge; where both triangles at an edge slope
-//!   towards it (a channel) it follows the edge down; at a vertex it takes the
-//!   steepest way out (a triangle's gradient or a descending edge). It stops
-//!   in a pit, at the edge of the TIN or on a flat triangle.
-//! - **Catchments** (`CIV_CATCHMENT`): D8 flow directions on a grid sampled
-//!   from the TIN or fetched from the height source (AHN in the Netherlands).
-//!   Depressions are filled with Priority-Flood (Barnes, Lehman & Mulla 2014,
-//!   "Priority-Flood: An optimal depression-filling and watershed-labeling
-//!   algorithm for digital elevation models", Computers & Geosciences 62);
-//!   flats drain along the flooding order. Each cell belongs to the first
-//!   outlet downstream of it. Cells without a height (water, buildings in the
-//!   AHN ground model) and the grid border are where water leaves the model.
-//! - **Ponds** (`CIV_PONDS`, also part of `CIV_CATCHMENT`): the filled
-//!   depressions, with their depth and volume — water on the street.
-//!
-//! Neither NLCS 5.02 nor the BGT has objects for flow paths or catchments, so
-//! these go on tool layers OI-WATERDRUPPEL, OI-STROOMGEBIED and OI-PLAS, like
-//! the height analysis (OI-ANALYSE-HOOGTE-nn).
-
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
@@ -33,7 +10,6 @@ use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::nlcs::LayerSpec;
 
-/// A message in the interface language (Dutch or English).
 macro_rules! t {
     ($nl:literal, $en:literal $(, $arg:expr)* $(,)?) => {
         if crate::lang::current() == crate::lang::Lang::Nl { format!($nl $(, $arg)*) } else { format!($en $(, $arg)*) }
@@ -44,7 +20,6 @@ fn tr(nl: &str, en: &str) -> String {
     crate::lang::tr(nl, en).to_string()
 }
 
-/// A number with `n` decimals, a decimal comma in Dutch.
 fn num(v: f64, n: usize) -> String {
     let s = format!("{v:.n$}");
     if crate::lang::current() == crate::lang::Lang::Nl { s.replace('.', ",") } else { s }
@@ -63,18 +38,11 @@ fn len(a: XY) -> f64 {
     a[0].hypot(a[1])
 }
 
-// ── Water drop over a TIN ───────────────────────────────────────────────────
-
-/// Why a drop path ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
-    /// A local minimum: the water stays here (a pond).
     Pit,
-    /// It runs off the TIN.
     Edge,
-    /// A level triangle or edge.
     Flat,
-    /// The step limit (a very long path).
     Limit,
 }
 
@@ -91,7 +59,6 @@ impl Stop {
 
 #[derive(Clone, Debug)]
 pub struct DropPath {
-    /// Positions and heights in the TIN's units.
     pub points: Vec<P3>,
     pub stop: Stop,
 }
@@ -108,15 +75,11 @@ impl DropPath {
     }
 }
 
-/// A TIN prepared for flow: gradients, neighbours and a lookup grid.
 pub struct Flow {
     pub tin: Tin,
     grad: Vec<XY>,
-    /// Neighbour across edge k (vertices k and k+1) of each triangle.
     nb: Vec<[Option<usize>; 3]>,
-    /// Triangles around each vertex.
     around: Vec<Vec<usize>>,
-    /// Vertices on the outline of the TIN.
     border: Vec<bool>,
     origin: XY,
     cell: f64,
@@ -165,7 +128,6 @@ impl Flow {
                 }
             }
         }
-        // Triangles per cell of a uniform grid.
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
         for q in &tin.points {
             lo = [lo[0].min(q[0]), lo[1].min(q[1])];
@@ -197,7 +159,6 @@ impl Flow {
         [p[0], p[1]]
     }
 
-    /// The triangle that holds a point.
     pub fn locate(&self, p: XY) -> Option<usize> {
         let c = ((p[0] - self.origin[0]) / self.cell).floor();
         let r = ((p[1] - self.origin[1]) / self.cell).floor();
@@ -217,9 +178,6 @@ impl Flow {
         a[2] + g[0] * (p[0] - a[0]) + g[1] * (p[1] - a[1])
     }
 
-    /// From a vertex without a way down, across the vertices of the same
-    /// height (breadth first, a few thousand at most) to the nearest one with
-    /// a lower neighbour or on the outline: the route there, `v` left out.
     fn across_level(&self, v: usize) -> Option<Vec<usize>> {
         let z = self.tin.points[v][2];
         let tol = 1e-6 * (1.0 + z.abs());
@@ -262,7 +220,6 @@ impl Flow {
         None
     }
 
-    /// The path of a drop let go at `p`.
     pub fn drop_path(&self, p: XY) -> Option<DropPath> {
         enum At {
             Tri(usize),
@@ -273,8 +230,6 @@ impl Flow {
         let mut state = At::Tri(t0);
         let mut cur = p;
         let mut seen: HashSet<usize> = HashSet::new();
-        // A hop to the next triangle without moving (the drop sat on their
-        // shared edge): where it came from.
         let mut hop_from: Option<usize> = None;
         for _ in 0..500_000 {
             match state {
@@ -283,8 +238,6 @@ impl Flow {
                     let gl = len(g);
                     let tri = self.tin.triangles[t];
                     if gl < 1e-12 {
-                        // A level triangle: on to its nearest corner, and
-                        // from there across the level ground.
                         let v = *tri.iter().min_by(|a, b| len(sub(self.xy(**a), cur)).total_cmp(&len(sub(self.xy(**b), cur)))).unwrap();
                         if seen.contains(&v) {
                             return Some(DropPath { points: pts, stop: Stop::Flat });
@@ -312,7 +265,6 @@ impl Flow {
                         }
                     }
                     let Some((lam, k, mu)) = best else {
-                        // No way out forward. On a corner: on from that vertex.
                         if let Some(&v) = tri.iter().find(|&&v| len(sub(self.xy(v), cur)) <= tol) {
                             if seen.contains(&v) {
                                 return Some(DropPath { points: pts, stop: Stop::Pit });
@@ -322,9 +274,6 @@ impl Flow {
                             state = At::Vert(v);
                             continue;
                         }
-                        // On an edge: the drop runs into the triangle beyond
-                        // it, or both sides slope to the edge (a channel) and
-                        // it follows it down.
                         let on = (0..3).find(|&k| {
                             let (u, w) = (self.xy(tri[k]), self.xy(tri[(k + 1) % 3]));
                             let e = sub(w, u);
@@ -373,8 +322,6 @@ impl Flow {
                     let Some(t2) = self.nb[t][k] else {
                         return Some(DropPath { points: pts, stop: Stop::Edge });
                     };
-                    // Does the drop go on into the next triangle, or do both
-                    // slope towards this edge (a channel)?
                     let e = sub(self.xy(iw), self.xy(iu));
                     let inward = [e[1], -e[0]];
                     let g2 = self.grad[t2];
@@ -428,8 +375,6 @@ impl Flow {
                         }
                     }
                     if best.is_none() && !self.border[v] {
-                        // Level ground: across it to the nearest vertex that
-                        // has a way down (or lies on the outline).
                         if let Some(route) = self.across_level(v) {
                             for w in &route {
                                 seen.insert(*w);
@@ -443,7 +388,6 @@ impl Flow {
                         }
                     }
                     match best {
-                        // The lowest point of the outline: the water runs off.
                         None if self.border[v] => return Some(DropPath { points: pts, stop: Stop::Edge }),
                         None => return Some(DropPath { points: pts, stop: Stop::Pit }),
                         Some((_, true, t)) => state = At::Tri(t),
@@ -460,11 +404,6 @@ impl Flow {
     }
 }
 
-// ── Grids: D8, Priority-Flood, catchments, ponds ────────────────────────────
-
-/// A height grid. Row 0 is the bottom row; `x0, y0` is the lower-left corner,
-/// in the grid's own coordinates (drawing units for a grid from the TIN, the
-/// height source's CRS for AHN).
 #[derive(Clone, Debug)]
 pub struct Grid {
     pub x0: f64,
@@ -472,9 +411,7 @@ pub struct Grid {
     pub cell: f64,
     pub w: usize,
     pub h: usize,
-    /// Heights in metres; NaN where unknown.
     pub z: Vec<f64>,
-    /// The cell size in metres (areas and volumes).
     pub cell_m: f64,
 }
 
@@ -507,7 +444,6 @@ impl Grid {
     }
 }
 
-/// Order-preserving key of a float for the heap.
 fn key(v: f64) -> u64 {
     let b = v.to_bits();
     if v >= 0.0 {
@@ -517,21 +453,13 @@ fn key(v: f64) -> u64 {
     }
 }
 
-/// Flow on a grid after filling the depressions.
 pub struct Drainage {
-    /// The filled surface (m): depressions up to their spill level.
     pub filled: Vec<f64>,
-    /// The cell each cell drains to (`OUT`: off the model).
     pub down: Vec<u32>,
-    /// Cells from downstream to upstream (the Priority-Flood order).
     pub order: Vec<u32>,
-    /// Upstream cells per cell, itself included.
     pub acc: Vec<u32>,
 }
 
-/// Priority-Flood from the border and the cells next to gaps, then D8
-/// (steepest descent on the filled surface; flats and filled pits drain
-/// along the flooding order).
 pub fn drainage(g: &Grid) -> Drainage {
     let n = g.w * g.h;
     let mut filled = g.z.clone();
@@ -597,8 +525,6 @@ pub fn drainage(g: &Grid) -> Drainage {
     Drainage { filled, down, order, acc }
 }
 
-/// The cell with the most flow within `radius` cells of `i` (pour point
-/// snapping), `i` itself when nothing within carries more.
 pub fn snap(g: &Grid, d: &Drainage, i: usize, radius: usize) -> usize {
     if radius == 0 {
         return i;
@@ -624,7 +550,6 @@ pub fn snap(g: &Grid, d: &Drainage, i: usize, radius: usize) -> usize {
     best
 }
 
-/// The nearest cell with a height within `radius` cells of `i`.
 pub fn nearest_valid(g: &Grid, i: usize, radius: usize) -> Option<usize> {
     if g.valid(i) {
         return Some(i);
@@ -648,7 +573,6 @@ pub fn nearest_valid(g: &Grid, i: usize, radius: usize) -> Option<usize> {
     best.map(|b| b.1)
 }
 
-/// Per cell the index of the outlet it drains to first (-1: none).
 pub fn catchments(g: &Grid, d: &Drainage, outlets: &[usize]) -> Vec<i32> {
     let mut label = vec![-1i32; g.w * g.h];
     for (k, &o) in outlets.iter().enumerate() {
@@ -668,21 +592,16 @@ pub fn catchments(g: &Grid, d: &Drainage, outlets: &[usize]) -> Vec<i32> {
     label
 }
 
-/// A filled depression: water that stays on the surface.
 #[derive(Clone, Debug)]
 pub struct Pond {
-    /// Its cells.
     pub cells: Vec<usize>,
-    /// Deepest point (m) and where.
     pub depth: f64,
     pub deepest: usize,
-    /// Water level (m) and volume (m³), area (m²).
     pub level: f64,
     pub volume: f64,
     pub area: f64,
 }
 
-/// The depressions at least `min_depth` deep and `min_area` large, deepest first.
 pub fn ponds(g: &Grid, d: &Drainage, min_depth: f64, min_area: f64) -> Vec<Pond> {
     let n = g.w * g.h;
     let depth = |i: usize| if g.valid(i) { d.filled[i] - g.z[i] } else { 0.0 };
@@ -722,8 +641,6 @@ pub fn ponds(g: &Grid, d: &Drainage, min_depth: f64, min_area: f64) -> Vec<Pond>
     out
 }
 
-/// The outlines of labelled regions (label ≥ 0) as rings of grid
-/// coordinates, the region on the left (outer rings counter-clockwise).
 pub fn outlines(g: &Grid, label: &[i32]) -> HashMap<i32, Vec<Vec<XY>>> {
     type V = (i64, i64);
     let mut edges: HashMap<i32, HashMap<V, Vec<V>>> = HashMap::new();
@@ -772,8 +689,6 @@ pub fn outlines(g: &Grid, label: &[i32]) -> HashMap<i32, Vec<Vec<XY>>> {
                         Some(v) if !v.is_empty() => v,
                         _ => break,
                     };
-                    // At a pinch (two cells touching at a corner) turn
-                    // towards the region: the pieces stay separate rings.
                     let din = (cur.0 - prev.0, cur.1 - prev.1);
                     let pick = (0..list.len())
                         .max_by_key(|&k| {
@@ -784,7 +699,6 @@ pub fn outlines(g: &Grid, label: &[i32]) -> HashMap<i32, Vec<Vec<XY>>> {
                     prev = cur;
                     cur = list.swap_remove(pick);
                 }
-                // Keep the corners only.
                 let n = ring.len();
                 let corners: Vec<XY> = (0..n)
                     .filter(|&k| {
@@ -803,7 +717,6 @@ pub fn outlines(g: &Grid, label: &[i32]) -> HashMap<i32, Vec<Vec<XY>>> {
     out
 }
 
-/// A grid of the TIN's heights (drawing units in, metres out).
 pub fn grid_from_tin(tin: &Tin, cell_m: f64, f: f64) -> Result<Grid, String> {
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in &tin.points {
@@ -824,14 +737,10 @@ pub fn grid_from_tin(tin: &Tin, cell_m: f64, f: f64) -> Result<Grid, String> {
     Ok(g)
 }
 
-// ── In the drawing ──────────────────────────────────────────────────────────
-
 fn tool_layer(name: &str, aci: u8) -> LayerSpec {
     LayerSpec { name: name.into(), color: aci, rgb: crate::nlcs::color_rgb(aci), true_color: None, lineweight: None, linetype: "CONTINUOUS".into(), object_id: 0 }
 }
 
-/// The ground for a water drop: the TIN in the drawing (existing ground
-/// first), else an AHN TIN in memory every `spacing` m.
 fn surface(ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<(Tin, String), String> {
     let doc = super::document(&["tin"], &[])?;
     if let Some(t) = Tin::existing_or_any(&doc)? {
@@ -846,7 +755,6 @@ fn surface(ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<(Tin, S
     Ok((tin, t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.label())))
 }
 
-/// Water drops from picked points, kept between clicks.
 pub struct DropSession {
     ctx: Ctx,
     flow: Flow,
@@ -861,7 +769,6 @@ impl DropSession {
         Ok(DropSession { ctx, flow: Flow::new(tin), source, count: 0 })
     }
 
-    /// Paths from drawing points, drawn as 3D polylines on OI-WATERDRUPPEL.
     pub fn run(&mut self, starts: &[XY]) -> Result<String, String> {
         let f = self.ctx.f;
         let k = self.ctx.k;
@@ -893,7 +800,6 @@ impl DropSession {
             c.color = Color::ByLayer;
             c.extended_data.add_record(d.clone());
             out.put(&line_l, [e]);
-            // Start and end marks.
             let mut ring = EntityType::Circle(Circle::from_center_radius(Vector3::new(end[0], end[1], end[2]), 0.8 * k));
             ring.common_mut().layer = line_l.name.clone();
             let mut start = EntityType::Circle(Circle::from_center_radius(Vector3::new(p[0], p[1], path.points[0][2]), 0.4 * k));
@@ -932,12 +838,9 @@ impl DropSession {
     }
 }
 
-/// Where the outlets of `CIV_CATCHMENT` come from.
 #[derive(Clone, Debug, Default)]
 pub struct Outlets {
-    /// Drawing points.
     pub points: Vec<XY>,
-    /// Layer patterns (`*` wildcards): points, blocks and circles on them.
     pub layers: Vec<String>,
 }
 
@@ -970,19 +873,15 @@ fn layer_matches(pattern: &str, layer: &str) -> bool {
 }
 
 pub struct CatchmentRequest {
-    /// "TIN", "AHN" or automatic (the TIN when the drawing has one).
     pub source: Option<String>,
     pub cell: f64,
     pub outlets: Outlets,
-    /// Snap outlets to the strongest flow within this many metres.
     pub snap: f64,
-    /// Ponds: draw them, and their minimum depth (m) and area (m²).
     pub ponds: bool,
     pub min_depth: f64,
     pub min_area: f64,
 }
 
-/// The grid and its transform to the drawing.
 struct Model {
     grid: Grid,
     to_drawing: Box<dyn Fn(XY) -> Option<XY>>,
@@ -1012,7 +911,6 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, progress: &dyn Fn(String)) -> Result
     }
     progress(t!("{} ophalen…", "Fetching {}…", src.label()));
     let a = src.fetch(b, req.cell, progress)?;
-    // Row 0 at the bottom.
     let mut z = vec![f64::NAN; a.w * a.h];
     for r in 0..a.h {
         for c in 0..a.w {
@@ -1035,8 +933,6 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, progress: &dyn Fn(String)) -> Result
     Ok(Model { grid, to_drawing, to_grid, source: t!("{}, cel {} m", "{}, cell {} m", src.label(), a.cell) })
 }
 
-/// The outlets as drawing points with names: the given points and the
-/// points, blocks and circles on the outlet layers.
 fn outlet_points(o: &Outlets) -> Result<Vec<(String, XY)>, String> {
     let mut out: Vec<(String, XY)> = o.points.iter().enumerate().map(|(i, p)| (t!("punt {}", "point {}", i + 1), *p)).collect();
     if !o.layers.is_empty() {
@@ -1059,8 +955,6 @@ fn outlet_points(o: &Outlets) -> Result<Vec<(String, XY)>, String> {
     Ok(out)
 }
 
-/// `CIV_CATCHMENT` (and `CIV_PONDS` without outlets): catchments per
-/// outlet and the ponds of the filled depressions.
 pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let wanted = outlet_points(&req.outlets)?;
@@ -1077,7 +971,6 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
     let k = ctx.k;
     let cell_a = g.cell_m * g.cell_m;
     let mut out = Out::default();
-    // Outlets on the grid.
     let radius = (req.snap / g.cell_m).round().max(0.0) as usize;
     let mut cells: Vec<usize> = Vec::new();
     let mut names: Vec<String> = Vec::new();
@@ -1087,8 +980,6 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
             skipped.push(t!("{name} (buiten het raster)", "{name} (outside the grid)"));
             continue;
         };
-        // On a cell without a height (a building, water, a hole in the
-        // TIN): the nearest cell with one, within the snap distance.
         let Some(c) = nearest_valid(g, c, radius.max(3)) else {
             skipped.push(t!("{name} (geen hoogte)", "{name} (no height)"));
             continue;
@@ -1259,13 +1150,10 @@ mod tests {
 
     #[test]
     fn a_drop_runs_down_a_plane_to_the_edge() {
-        // z = 0.1 x + 0.05 y: steepest descent is along (−2, −1).
         let flow = Flow::new(tin_of(|x, y| 0.1 * x + 0.05 * y, 10, 5.0));
-        // A start whose gradient line meets no vertex of the 5 m grid.
         let p = flow.drop_path([10.3, 10.0]).unwrap();
         assert_eq!(p.stop, Stop::Edge);
         let end = p.points.last().unwrap();
-        // Along the gradient line: (x − 10.3) = 2 (y − 10).
         for q in &p.points {
             assert!(((q[0] - 10.3) - 2.0 * (q[1] - 10.0)).abs() < 1e-6, "{q:?}");
             assert!((q[2] - (0.1 * q[0] + 0.05 * q[1])).abs() < 1e-9);
@@ -1281,8 +1169,6 @@ mod tests {
         assert_eq!(p.stop, Stop::Pit);
         let end = p.points.last().unwrap();
         assert!(end[0].abs() < 2.6 && end[1].abs() < 2.6, "{end:?}");
-        // A V-shaped valley along the y axis falling to −y: the drop reaches
-        // the valley line and follows it down.
         let flow = Flow::new(tin_of(|x, y| x.abs() * 0.2 + y * 0.01, 10, 2.0));
         let p = flow.drop_path([12.3, 15.0]).unwrap();
         assert_eq!(p.stop, Stop::Edge);
@@ -1292,15 +1178,12 @@ mod tests {
 
     #[test]
     fn a_drop_let_go_on_an_edge_runs_on() {
-        // The start lies on a triangle edge (the grid's points and their
-        // diagonals): whichever triangle holds it, the drop runs down.
         let flow = Flow::new(tin_of(|x, y| 0.1 * x + 0.03 * y, 10, 2.0));
         for start in [[4.0, 4.0], [3.0, 3.0], [4.0, 3.0], [2.0, 7.0]] {
             let p = flow.drop_path(start).unwrap();
             assert_eq!(p.stop, Stop::Edge, "{start:?}");
             assert!(p.length() > 20.0, "{start:?}: {}", p.length());
         }
-        // A V-shaped valley along the y axis, let go on the valley line.
         let flow = Flow::new(tin_of(|x, y| x.abs() * 0.2 + y * 0.01, 10, 2.0));
         let p = flow.drop_path([0.0, 5.0]).unwrap();
         let end = p.points.last().unwrap();
@@ -1309,16 +1192,12 @@ mod tests {
 
     #[test]
     fn a_drop_crosses_level_ground() {
-        // A level terrace (z = 1) for x < 10, falling to the east beyond it:
-        // a drop let go on the terrace walks across it to the nearest way
-        // down (the slope, not the far western edge) and runs down.
         let flow = Flow::new(tin_of(|x, _| if x < 10.0 { 1.0 } else { 1.0 - (x - 10.0) * 0.1 }, 10, 2.5));
         let p = flow.drop_path([5.3, 3.1]).unwrap();
         assert_eq!(p.stop, Stop::Edge, "{:?}", p.points.last());
         let end = p.points.last().unwrap();
         assert!((end[0] - 25.0).abs() < 1e-6 && end[2] < 0.0, "{end:?}");
         assert!(p.length() > 19.0, "{}", p.length());
-        // A level bowl bottom without a way out is a pit.
         let flow = Flow::new(tin_of(|x, y| (x.abs().max(y.abs()) - 5.0).max(0.0), 6, 2.5));
         let p = flow.drop_path([1.1, 0.7]).unwrap();
         assert_eq!(p.stop, Stop::Pit);
@@ -1336,13 +1215,11 @@ mod tests {
 
     #[test]
     fn a_pit_is_filled_and_drains_out() {
-        // A tilted plane (draining to x = 0) with a pit 0.3 m deep at (10, 10).
         let g = grid(20, 20, |x, y| {
             let d = ((x - 10.5).powi(2) + (y - 10.5).powi(2)).sqrt();
             0.05 * x + if d < 2.0 { -0.3 * (1.0 - d / 2.0) } else { 0.0 }
         });
         let d = drainage(&g);
-        // Every cell reaches the outside.
         for i in 0..g.w * g.h {
             let mut j = i;
             let mut steps = 0;
@@ -1355,26 +1232,20 @@ mod tests {
         let p = ponds(&g, &d, 0.05, 0.0);
         assert_eq!(p.len(), 1);
         assert!(p[0].depth > 0.15 && p[0].depth < 0.31, "{}", p[0].depth);
-        // The volume is the sum of the depths: positive and below the cone's.
         let cone = std::f64::consts::PI * 4.0 * 0.3 / 3.0;
         assert!(p[0].volume > 0.0 && p[0].volume < cone + 0.5, "{}", p[0].volume);
-        // The whole grid drains to x = 0: the total accumulation at the left
-        // column cells is the grid.
         let left: u32 = (0..g.h).map(|r| d.acc[r * g.w]).sum();
         assert_eq!(left as usize, g.w * g.h);
     }
 
     #[test]
     fn two_outlets_split_a_ridge() {
-        // A ridge along x = 10: the left half falls to the west, the right
-        // half to the east; outlets halfway down each side.
         let g = grid(20, 10, |x, y| 5.0 - (x - 10.0).abs() * 0.2 + y * 0.001);
         let d = drainage(&g);
         let west = g.cell_at([0.5, 5.5]).unwrap();
         let east = g.cell_at([19.5, 5.5]).unwrap();
         let labels = catchments(&g, &d, &[west, east]);
         let count = |k: i32| labels.iter().filter(|l| **l == k).count();
-        // The west outlet gets (part of) the west slope, never the east one.
         assert!(count(0) > 0 && count(1) > 0);
         for r in 0..g.h {
             for c in 0..g.w {
@@ -1386,7 +1257,6 @@ mod tests {
                 }
             }
         }
-        // Outlines: a rectangle-ish ring per region, area = cells.
         let rings = outlines(&g, &labels);
         for (l, rs) in &rings {
             let a: f64 = rs.iter().map(|r| super::super::percelen::signed_area(r)).sum();
@@ -1396,7 +1266,6 @@ mod tests {
 
     #[test]
     fn outlines_of_a_ring_and_a_pinch() {
-        // A 4 × 4 block with a hole in the middle, and two cells touching at a corner.
         let mut label = vec![-1i32; 10 * 10];
         for r in 1..5 {
             for c in 1..5 {

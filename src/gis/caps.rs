@@ -1,5 +1,3 @@
-//! OGC GetCapabilities parsing for WMS (1.1.1 / 1.3.0) and WFS (1.1 / 2.0).
-
 use roxmltree::{Document, Node};
 
 use super::crs::normalize;
@@ -9,11 +7,7 @@ use super::http;
 pub struct WmsLayer {
     pub name: String,
     pub title: String,
-    /// Advertised identifiers for GetMap. CRS:84 and EPSG:4326 differ
-    /// in axis order even though they use the same transformation.
     pub crs: Vec<String>,
-    /// Extent in WGS 84 [west, south, east, north], inherited from the parent
-    /// layer when the layer has none.
     pub bbox: Option<[f64; 4]>,
 }
 
@@ -27,8 +21,6 @@ pub struct WmsCaps {
     pub max_width: Option<u32>,
     pub max_height: Option<u32>,
     pub layers: Vec<WmsLayer>,
-    /// WMS 1.3 `Min`/`MaxScaleDenominator` per named layer that has them,
-    /// inherited from the parent layer: see [`WmsCaps::scale_range`].
     scales: Vec<(String, [f64; 2])>,
 }
 
@@ -37,8 +29,6 @@ fn requested<'a>(choice: Option<&'a str>, preset: &'a str) -> &'a str {
 }
 
 impl WmsCaps {
-    /// Resolve a WMS LAYERS parameter in drawing order. The first advertised
-    /// layer is a default only for a connection without a preset or a choice.
     pub fn resolve_layer(&self, choice: Option<&str>, preset: &str) -> Result<WmsLayer, String> {
         let names = requested(choice, preset);
         if names.is_empty() {
@@ -55,8 +45,6 @@ impl WmsCaps {
         let mut layer = find(parts.next().unwrap())?.clone();
         for name in parts {
             let next = find(name)?;
-            // An unadvertised CRS list leaves the choice open. Two known
-            // lists with no common CRS cannot form one GetMap request.
             if layer.crs.is_empty() {
                 layer.crs.clone_from(&next.crs);
             } else if !next.crs.is_empty() {
@@ -79,9 +67,6 @@ impl WmsCaps {
         Ok(layer)
     }
 
-    /// The scale denominators `[min, max]` between which `layer` draws
-    /// anything (`[0, ∞]` without limits). A list of layers (`a,b`) takes the
-    /// range they share.
     pub fn scale_range(&self, layer: &str) -> [f64; 2] {
         layer.split(',').map(str::trim).fold([0.0, f64::INFINITY], |[lo, hi], name| {
             match self.scales.iter().find(|(n, _)| n == name) {
@@ -97,7 +82,6 @@ pub struct WfsType {
     pub name: String,
     pub title: String,
     pub crs: Vec<String>,
-    /// Extent in WGS 84 [west, south, east, north].
     pub bbox: Option<[f64; 4]>,
 }
 
@@ -111,8 +95,6 @@ pub struct WfsCaps {
 }
 
 impl WfsCaps {
-    /// A menu choice already has the provider's spelling. Only an inherited
-    /// preset is eligible for the legacy match used by the commands.
     pub fn menu_type(&self, choice: Option<&str>, server: &super::servers::MapServer) -> Result<&WfsType, String> {
         match choice {
             Some(name) => self.selected_type(Some(name), ""),
@@ -120,8 +102,6 @@ impl WfsCaps {
         }
     }
 
-    /// Only typed arguments and legacy defaults may abbreviate the
-    /// capitalization, and only when there is one possible match.
     pub fn resolve_type(&self, choice: Option<&str>, server: &super::servers::MapServer) -> Result<&WfsType, String> {
         let preset = &server.default_layer;
         if choice.is_none_or(|s| s.trim().is_empty()) && (server.builtin || server.exact_layer) {
@@ -137,8 +117,6 @@ impl WfsCaps {
         })
     }
 
-    /// A choice made in the UI is the provider's exact name. On refresh
-    /// a similar name can refer to an entirely different data set.
     pub(crate) fn selected_type(&self, choice: Option<&str>, preset: &str) -> Result<&WfsType, String> {
         let name = requested(choice, preset);
         if name.is_empty() {
@@ -149,8 +127,6 @@ impl WfsCaps {
     }
 }
 
-/// Compare advertised identifiers on the wire. URI paths can be case
-/// sensitive even when their final numbers give the same projection.
 fn same_wms_crs(a: &str, b: &str) -> bool {
     a == b || a.split_once(':').is_some_and(|(key, code)| {
         (key.eq_ignore_ascii_case("EPSG") || key.eq_ignore_ascii_case("CRS"))
@@ -174,7 +150,6 @@ fn parse(xml: &str) -> Result<Document<'_>, String> {
     if let Some(e) = http::service_error(xml) {
         return Err(e);
     }
-    // WMS 1.1.1 capabilities often start with a DOCTYPE (WMS_MS_Capabilities.dtd).
     crate::xmldoc::parse(xml, true).map_err(|e| format!("ongeldig antwoord van de server: {e}"))
 }
 
@@ -182,7 +157,6 @@ fn href(n: Node) -> Option<String> {
     n.attributes().find(|a| a.name() == "href").map(|a| a.value().to_string())
 }
 
-/// URL of an operation (WMS DCPType or OWS OperationsMetadata).
 fn operation_url(root: Node, op: &str) -> Option<String> {
     for n in root.descendants().filter(|n| n.is_element()) {
         let is_op = n.tag_name().name() == op
@@ -200,7 +174,6 @@ fn operation_url(root: Node, op: &str) -> Option<String> {
     None
 }
 
-/// Keep https when the capabilities advertise a plain-http endpoint.
 fn same_scheme(service: &str, advertised: Option<String>) -> String {
     match advertised {
         Some(a) if service.starts_with("https:") && a.starts_with("http:") => format!("https:{}", &a[5..]),
@@ -209,9 +182,6 @@ fn same_scheme(service: &str, advertised: Option<String>) -> String {
     }
 }
 
-/// A WGS 84 extent from the capabilities: WMS 1.3 `EX_GeographicBoundingBox`,
-/// WMS 1.1 `LatLonBoundingBox`, WFS 1.0 `LatLongBoundingBox` or WFS 1.1/2.0
-/// `ows:WGS84BoundingBox`. Degenerate or impossible boxes are dropped.
 fn wgs84_bbox(n: Node) -> Option<[f64; 4]> {
     let num = |t: &str| t.trim().parse::<f64>().ok();
     let valid = |b: [f64; 4]| (b.iter().all(|v| v.is_finite()) && b[0] <= b[2] && b[1] <= b[3] && b[0] >= -180.5 && b[2] <= 180.5 && b[1] >= -90.5 && b[3] <= 90.5).then_some(b);
@@ -240,7 +210,6 @@ pub fn fetch_wms(url: &str) -> Result<WmsCaps, String> {
     parse_wms(url, &xml)
 }
 
-/// WMS capabilities from the XML `url` answered.
 pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
     let doc = parse(xml)?;
     let root = doc.root_element();
@@ -253,8 +222,6 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
 
     let mut layers = Vec::new();
     let mut scales = Vec::new();
-    // Layers nest a few levels in real services. A tree hundreds of levels
-    // deep would overflow the stack and copy the inherited CRS per level.
     type Out<'a> = (&'a mut Vec<WmsLayer>, &'a mut Vec<(String, [f64; 2])>);
     fn walk(n: Node, inherited: &[String], parent_bbox: Option<[f64; 4]>, parent_scale: [f64; 2], depth: usize, out: &mut Out) -> Result<(), String> {
         if depth > 64 {
@@ -307,7 +274,6 @@ pub fn fetch_wfs(url: &str) -> Result<WfsCaps, String> {
     parse_wfs(url, &xml)
 }
 
-/// WFS capabilities from the XML `url` answered.
 pub fn parse_wfs(url: &str, xml: &str) -> Result<WfsCaps, String> {
     let doc = parse(xml)?;
     let root = doc.root_element();
@@ -355,7 +321,6 @@ pub fn parse_wfs(url: &str, xml: &str) -> Result<WfsCaps, String> {
     })
 }
 
-/// A GeoJSON output format from what the server advertises.
 pub fn pick_geojson_format(formats: &[String]) -> String {
     let lower: Vec<String> = formats.iter().map(|f| f.to_ascii_lowercase()).collect();
     for want in ["application/json", "geojson", "json"] {
@@ -398,7 +363,6 @@ mod tests {
         assert_eq!(c.layers[0].crs, vec!["EPSG:25832", "CRS:84"]);
         assert_eq!(c.layers[1].bbox, Some([11.2, 51.3, 14.8, 53.6]));
         assert_eq!(c.layers[1].crs, vec!["EPSG:25832", "CRS:84", "EPSG:25833"]);
-        // https kept although the server advertises http.
         assert_eq!(c.get_map_url, "https://example.org/wms?");
     }
 

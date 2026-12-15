@@ -1,7 +1,3 @@
-//! Workbench page: the vehicle library. Search and filter on the left, a
-//! drawing of the chosen vehicle on the right, and buttons that insert it
-//! into the drawing.
-
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, Vec2};
 
 use crate::bridge;
@@ -36,7 +32,6 @@ fn matches(v: &Vehicle, q: &str) -> bool {
     q.split_whitespace().all(|w| hay.contains(w))
 }
 
-/// Run a command line in Open CAD Studio from a worker (it may wait on the host).
 fn run(cmd: String) {
     crate::bridge::spawn_command(move || {
         if let Err(e) = bridge::execute(&cmd) {
@@ -62,11 +57,9 @@ fn draw_vehicle(ui: &mut egui::Ui, v: &Vehicle, view: View, size: Vec2) {
         let pts: Vec<egui::Pos2> = draw::flatten(s).into_iter().map(to).collect();
         painter.add(egui::Shape::line(pts, stroke));
     }
-    // Insertion point (the front) and the driving direction.
     let o = to([0.0, 0.0]);
     painter.circle_stroke(o, 4.0, Stroke::new(1.5, ACCENT));
     painter.arrow(o, Vec2::new(22.0, 0.0), Stroke::new(1.5, ACCENT));
-    // Overall length below.
     let y = rect.bottom() - 10.0;
     let (x0, x1) = (to([b[0], 0.0]).x, to([b[2], 0.0]).x);
     painter.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], Stroke::new(1.0, ACCENT));
@@ -133,7 +126,6 @@ impl LibraryPage {
 
         let avail = ui.available_width();
         ui.horizontal_top(|ui| {
-            // The list.
             ui.vertical(|ui| {
                 ui.set_width((avail * 0.38).max(280.0));
                 ui.label(RichText::new(format!("{} {}", list.len(), tr("voertuigen", "vehicles"))).small().weak());
@@ -156,7 +148,6 @@ impl LibraryPage {
                 });
             });
             ui.add_space(8.0);
-            // The chosen vehicle.
             ui.vertical(|ui| {
                 let Some(v) = self.selected.as_deref().and_then(library::find) else {
                     ui.label(tr("Geen voertuig gevonden.", "No vehicle found."));
@@ -220,10 +211,7 @@ impl LibraryPage {
     }
 }
 
-/// Language switch for the nav panel; takes effect at the next start.
 pub fn language_switch(ui: &mut egui::Ui) {
-    // The interface is built in one language per session; the switch shows the
-    // choice for the next one, so a click visibly lands before the restart.
     let current = lang::current();
     let next = lang::next();
     ui.horizontal(|ui| {

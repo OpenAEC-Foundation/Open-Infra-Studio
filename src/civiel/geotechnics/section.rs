@@ -1,8 +1,3 @@
-//! `CIV_SLOPE_STABILITY`: the stability of a slope in a cross section (along a
-//! drawn line, or square to an axis at a station) on the ground or design
-//! surface and the soil model, with the critical circle, its slices and a
-//! JSON report.
-
 use std::collections::BTreeMap;
 
 use ocs_plugin_api::host::codec::{CadDocument, Handle};
@@ -18,28 +13,21 @@ use crate::hoogte::nap;
 use crate::lang::tr;
 use crate::nlcs::Element;
 
-/// Where the section lies.
 #[derive(Clone, Debug)]
 pub enum Place {
-    /// Along a line in plan (by handle; `None`: the selection).
     Line(Option<Handle>),
-    /// Square to an axis at a station (m), from `left` to `right` m.
     Axis { axis: Option<Handle>, station: f64, left: f64, right: f64 },
 }
 
 #[derive(Clone, Debug)]
 pub enum Phreatic {
-    /// The lowest ground level of the section (the polder ditch level).
     Auto,
     Level(f64),
-    /// (x along the section, level) pairs.
     Points(Vec<(f64, f64)>),
 }
 
-/// Which surface the section follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Surface {
-    /// The design (N) where there is one, the existing ground elsewhere.
     Auto,
     Existing,
     Design,
@@ -57,8 +45,6 @@ pub struct Request {
     pub name: Option<String>,
 }
 
-/// The section's plan points: (x along the section, drawing point), every
-/// `step` m.
 fn plan_points(ctx: &Ctx, doc: &CadDocument, place: &Place, step: f64) -> Result<(Vec<(f64, XY)>, String), String> {
     let f = ctx.f;
     match place {
@@ -94,7 +80,6 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     };
     let doc = crate::civiel::document(&["tin", "as"], &extra)?;
     let (plan, where_) = plan_points(&ctx, &doc, &req.place, 0.25)?;
-    // The surface: design over existing (or one of them), else AHN.
     let design = if req.surface == Surface::Existing { None } else { Tin::of_status(&doc, 'N')? };
     if req.surface == Surface::Design && design.is_none() {
         return Err(tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE) in de tekening", "no design surface (N-…-OG-TRIANGULATIE) in the drawing").into());
@@ -125,7 +110,6 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let project: Vec<XY> = plan.iter().map(|(_, p)| ctx.from_drawing(*p)).collect();
     progress(tr("Grondopbouw van de doorsnede…", "Soil of the section…").into());
     let sub = super::subsoil(&ctx, &req.soil, &project, true, progress)?;
-    // Soil columns every 0.5 m, clipped to the surface.
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
     let mut units: Vec<soil::Params> = Vec::new();
     let mut columns: Vec<(f64, Vec<SBand>)> = Vec::new();
@@ -169,7 +153,6 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let crit = main.critical.clone();
     let cut = stability::slices(&sec, &crit.circle, search.slices).ok_or("slices")?;
     let other_same = stability::factor(&cut.slices, other_method).map(|r| r.0);
-    // ── Drawing, 1:1 ───────────────────────────────────────────────────────
     let x0 = surface[0][0];
     let x1 = surface[surface.len() - 1][0];
     let c = crit.circle;
@@ -251,7 +234,6 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         }
         out.put(&circle_t, [ctx.text([gx((a + b) / 2.0), gy(surf_at((a + b) / 2.0)) + hq + 2.5 * k], &format!("q = {} kPa", num(l.q, 1)), 1.8, 0.0, &circle_t, None)]);
     }
-    // The critical circle, its slices, the centre and the search grid.
     let red = Some((220, 30, 30));
     let arc: Vec<XY> = (0..=120)
         .map(|i| {
@@ -299,8 +281,6 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     }
     let handles = out.write_handles(&name)?;
     ground.note_source();
-    // ── Report ─────────────────────────────────────────────────────────────
-    // The unit code of every slice's unit index.
     let mut codes = vec![String::new(); units.len()];
     for (c, i) in &index {
         codes[*i] = c.clone();

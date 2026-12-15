@@ -1,7 +1,3 @@
-//! Civil tools after Hakan Seven's FreeCAD Road workbench: survey points
-//! (GeoPoints), terrain (TIN), alignments with stationing, length and cross
-//! sections, LandXML. Drawn on NLCS layers like the rest of Open Infra.
-
 pub mod api;
 pub mod as_profiel;
 pub mod corridor;
@@ -16,25 +12,19 @@ pub mod model3d;
 pub mod ondergrond;
 pub mod riool;
 pub mod terrein;
-// Plan production: sheets and labels.
 pub mod bladen;
 pub mod labels;
-// Corridor stream: junctions and roundabouts, assemblies as JSON.
 pub mod kruispunt;
 pub mod profieltype;
 pub mod hydrologie;
 pub mod hydx;
 pub mod percelen;
-// Point clouds: TIN, profiles, ground filter (puntenwolk) and 3D meshes (mesh).
 pub mod mesh;
 pub mod puntenwolk;
-// Exchange: LandXML export (stream uitwisseling).
 pub mod uitwisseling;
-// Clothoids, design criteria, rail and sight distance (as-spoor).
 pub mod ontwerpcriteria;
 pub mod spoor;
 pub mod zicht;
-// Geotechnics: soil profiles, slope stability and settlement (#78).
 pub mod geotechnics;
 
 use std::sync::{Mutex, OnceLock};
@@ -52,51 +42,34 @@ use crate::nlcs::{self, Element, LayerSpec};
 #[derive(Clone, Debug)]
 pub struct CivielOptions {
     pub nlcs: NlcsOptions,
-    /// Column order of point files.
     pub format: landmeten::Format,
-    /// Point labels: number, height, code.
     pub point_labels: bool,
-    /// TIN: longest triangle edge (m); longer ones (concave borders) drop.
     pub max_edge: f64,
-    /// TIN from AHN without a selection: grid spacing (m).
     pub ahn_spacing: f64,
-    /// Contours on the TIN (m); every `major_every`-th is a major line.
     pub interval: f64,
     pub major_every: u32,
-    /// Stationing ticks and labels along an alignment (m).
     pub tick: f64,
     pub label_every: f64,
-    /// Length profile: sample distance (m) and vertical exaggeration.
     pub step: f64,
     pub exaggeration: f64,
-    /// Cross sections: distance along the alignment, widths left and right,
-    /// vertical exaggeration, sections per row.
     pub section_every: f64,
     pub left: f64,
     pub right: f64,
     pub section_exaggeration: f64,
     pub per_row: usize,
-    /// Offset lines beside the axis (m, right > 0), as offset alignments.
     pub offsets: Vec<f64>,
-    /// Design profile: length of the vertical curves (m).
     pub vertical_curve: f64,
-    /// Height analysis: number of bands.
     pub bands: usize,
-    /// Earthwork: grid cell (m) and the level for "to level" volumes.
     pub volume_cell: f64,
     pub level: f64,
-    /// Corridor: assembly name, section distance (m), section views.
     pub assembly: String,
     pub corridor_every: f64,
     pub corridor_views: bool,
-    /// Profiles and sections: ground from a point cloud instead of the TIN
-    /// or AHN (`BRON=PUNTENWOLK`); not kept between commands.
     pub puntenwolk: Option<puntenwolk::Grondbron>,
 }
 
 impl Default for CivielOptions {
     fn default() -> Self {
-        // Road's defaults: sections every 10 m, 20 m both sides; contours 1 and 5 m.
         Self {
             nlcs: NlcsOptions::default(),
             format: landmeten::Format::Auto,
@@ -127,7 +100,6 @@ impl Default for CivielOptions {
     }
 }
 
-/// The settings the window last used; ribbon commands use them too.
 pub fn settings() -> CivielOptions {
     store().lock().unwrap().clone()
 }
@@ -141,11 +113,8 @@ fn store() -> &'static Mutex<CivielOptions> {
     S.get_or_init(|| Mutex::new(CivielOptions::default()))
 }
 
-/// The drawing these tools work in: units, scale, project location.
 pub struct Ctx {
-    /// Drawing units per metre.
     pub f: f64,
-    /// Paper millimetre in drawing units (scale / 1000 × f).
     pub k: f64,
     pub site: Option<Site>,
     pub opt: CivielOptions,
@@ -157,8 +126,6 @@ impl Ctx {
         Ok(Ctx { f: t.unit_factor, k: opt.nlcs.scale / 1000.0 * t.unit_factor, site: bridge::site(), opt: opt.clone() })
     }
 
-    /// Project coordinates (metres in the site's CRS) → drawing. Without a
-    /// project location the coordinates are taken as they are.
     pub fn to_drawing(&self, p: XY) -> XY {
         match &self.site {
             Some(s) => s.to_drawing(p, self.f),
@@ -178,7 +145,6 @@ impl Ctx {
         Ok(nlcs::layer(obj, self.opt.nlcs.status, &self.opt.nlcs.discipline, el))
     }
 
-    /// A text at paper size `mm` in the NLCS text class pen.
     pub fn text(&self, at: XY, value: &str, mm: f64, rotation: f64, spec: &LayerSpec, data: Option<&ExtendedDataRecord>) -> EntityType {
         let mut t = crate::emit::text(at, value, mm * self.k, rotation, &spec.name, data);
         crate::tekenblad::text_pen(&mut t, mm);
@@ -186,10 +152,6 @@ impl Ctx {
     }
 }
 
-/// What a civil command reads: the whole drawing when Open CAD Studio can
-/// share it, otherwise the Open Infra objects of these index kinds ("tin",
-/// "as", "lengteprofiel", "ontwerpprofiel", "corridor", "punten"), the
-/// selection and `extra`, fetched by handle — drawings of any size.
 pub fn document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
     if let Some(doc) = bridge::view() {
         return Ok(doc);
@@ -205,7 +167,6 @@ pub fn document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -
     let mut seen = std::collections::HashSet::new();
     small.retain(|h| seen.insert(*h));
     meshes.retain(|h| seen.insert(*h));
-    // Terrain meshes are large: a few at a time.
     let mut doc = bridge::partial_document(&small, 500)?;
     for chunk in meshes.chunks(4) {
         for e in bridge::entities(chunk)?.into_iter().flatten() {
@@ -215,12 +176,8 @@ pub fn document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -
     Ok(doc)
 }
 
-/// The Open Infra lines and points whose extents touch `area` (drawing
-/// units, `[x0, y0, x1, y1]`) that `doc` does not hold: on a drawing too
-/// large to share, the BGT, KLIC and survey points the index does not list.
 pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
     let mut out = ocs_plugin_api::host::codec::CadDocument::new();
-    // By DXF name: the host also matches revision clouds and centre marks by it.
     for kind in ["LWPOLYLINE", "POLYLINE2D", "POLYLINE3D", "LINE", "POINT"] {
         let query = serde_json::json!({"type": kind, "xdata_app": bridge::XDATA_APP, "bounds": area});
         for e in bridge::query(query)? {
@@ -232,7 +189,6 @@ pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4])
     Ok(out)
 }
 
-/// An entity fetched from the host, into a partial document's model space.
 fn put(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: EntityType) {
     e.common_mut().owner_handle = ocs_plugin_api::host::codec::Handle::NULL;
     if !doc.layers.iter().any(|l| l.name == e.common().layer) {
@@ -241,7 +197,6 @@ fn put(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: EntityType) {
     let _ = doc.add_entity(e);
 }
 
-/// Entities per NLCS layer, written as one undo step.
 #[derive(Default)]
 pub struct Out {
     layers: Vec<(LayerSpec, Vec<EntityType>)>,
@@ -249,10 +204,7 @@ pub struct Out {
 
 enum LayerWrite<'a> {
     Draw,
-    /// An import into this layer group.
     Import(&'a str),
-    /// Added without locking, in this layer group, after which the
-    /// originals go.
     Append(Option<&'a str>, &'a [(ocs_plugin_api::host::codec::Handle, String)]),
 }
 
@@ -272,8 +224,6 @@ impl Out {
         self.write_handles(label).map(|h| h.len())
     }
 
-    /// Write and return the new handles, in the order the entities were put
-    /// (layer by layer, as first used).
     pub fn write_handles(self, label: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
         self.write_to(label, LayerWrite::Draw)
     }
@@ -282,9 +232,6 @@ impl Out {
         self.write_to(label, LayerWrite::Import(group))
     }
 
-    /// Drawn from an outside source (AHN, a point cloud, survey codes): in
-    /// layer group `group`, and its layers stay open for the next design
-    /// write.
     pub(crate) fn write_from(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
         self.write_to(label, LayerWrite::Append(Some(group), &[]))
     }
@@ -306,7 +253,6 @@ impl Out {
                 LayerWrite::Import(group) => bridge::add_imported_entities(label, group, all)?,
                 LayerWrite::Append(group, originals) => bridge::append_entities(label, group, all, originals)?,
             };
-            // The host registers the XDATA application only through a record write.
             if let (Some(h), Some(r)) = (handles.first(), first_data) {
                 bridge::register_object_data(*h, r);
             }
@@ -323,12 +269,10 @@ impl Out {
     }
 }
 
-/// Object data (XDATA "OPENINFRA") from key/value pairs.
 pub fn record(pairs: &[(&str, String)]) -> ExtendedDataRecord {
     bridge::object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
 }
 
-/// One value of an entity's object data.
 pub fn data_value(e: &EntityType, key: &str) -> Option<String> {
     crate::object_data::value(e, key).map(str::to_owned)
 }
@@ -337,33 +281,25 @@ pub fn v3(p: XY, z: f64) -> Vector3 {
     Vector3::new(p[0], p[1], z)
 }
 
-/// Station the Dutch way: "0+120", or "0+120,50" between whole metres.
 pub fn station(m: f64) -> String {
     let neg = m < -1e-9;
     let m = m.abs();
     let km = (m / 1000.0).floor();
     let rest = m - km * 1000.0;
     let rest_s = if (rest - rest.round()).abs() < 0.005 { format!("{:03.0}", rest.round()) } else { format!("{:06.2}", rest).replace('.', ",") };
-    // 999,996 rounds up into the next kilometre.
     let (km, rest_s) = if rest_s.starts_with("1000") { (km + 1.0, "000".to_string()) } else { (km, rest_s) };
     format!("{}{}+{}", if neg { "-" } else { "" }, km, rest_s)
 }
 
-/// 1, 2 or 5 × 10ⁿ at or above `v`.
 pub fn nice_step(v: f64) -> f64 {
     let v = v.max(1e-3);
     let p = 10f64.powf(v.log10().floor());
     [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * p).find(|s| *s >= v * 0.999).unwrap_or(10.0 * p)
 }
 
-/// Where heights come from when the drawing has no TIN: AHN for now.
-/// Kept in this one place so a worldwide source (`gis::terrain`) can take
-/// over without touching the tools.
 pub struct Hoogtebron {
-    /// AHN in the Netherlands, Terrain Tiles elsewhere ([`crate::gis::terrain`]).
     src: crate::gis::terrain::Source,
     ground: crate::gis::terrain::Sampler,
-    /// AHN's surface model (DSM); outside the Netherlands the ground serves.
     surface: Option<ahn::Sampler>,
     site: Site,
     f: f64,
@@ -379,8 +315,6 @@ pub fn hoogtebron(ctx: &Ctx) -> Result<Hoogtebron, String> {
 
 impl Hoogtebron {
     pub(super) fn reference(&self) -> heights::HeightReference {
-        // Terrain Tiles combines several sources. Its approximate MSL
-        // label is not a declaration of one shared vertical datum.
         if self.src.is_ahn() { heights::HeightReference::nap() } else { heights::HeightReference::default() }
     }
 
@@ -395,20 +329,16 @@ impl Hoogtebron {
         }
     }
 
-    /// A drawing point in the height source's CRS.
     fn in_src(&self, p: XY) -> Option<XY> {
         let q = self.site.from_drawing(p, self.f);
         if self.site.crs == self.src.crs { Some(q) } else { crs::transform(&self.site.crs, &self.src.crs, q).ok() }
     }
 
-    /// Ground height (m) at a drawing point.
     pub fn height(&mut self, p: XY) -> Option<f64> {
         let q = self.in_src(p)?;
         self.ground.height(q[0], q[1])
     }
 
-    /// Surface height (m) at a drawing point: roofs, trees, bridge decks
-    /// (AHN DSM); elsewhere the ground.
     pub fn surface(&mut self, p: XY) -> Option<f64> {
         let q = self.in_src(p)?;
         match self.surface.as_mut() {
@@ -417,7 +347,6 @@ impl Hoogtebron {
         }
     }
 
-    /// The ground as an AHN grid of `cell` m over an RD box (the Dutch 3D model).
     pub fn grid(&self, bbox_rd: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<ahn::Grid, String> {
         ahn::fetch(bbox_rd, Model::Dtm, cell, progress)
     }
@@ -426,8 +355,6 @@ impl Hoogtebron {
         self.ground.error()
     }
 
-    /// Ground points every `spacing` m in the import area, in drawing
-    /// coordinates and units (for a TIN without survey points).
     pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
         let b = self.src.bbox(&self.site)?;
         let cells = ((b[2] - b[0]) / spacing) * ((b[3] - b[1]) / spacing);
@@ -462,18 +389,14 @@ impl Hoogtebron {
         self.src.attribution()
     }
 
-    /// The height reference: NAP or (about) mean sea level.
     pub fn datum(&self) -> &'static str {
         self.src.datum()
     }
 }
 
-/// Heights for profiles and sections: the TIN in the drawing when there is
-/// one, AHN otherwise.
 pub enum Maaiveld {
     Tin(terrein::Tin),
     Bron(Hoogtebron),
-    /// A strip of ground points along the axis (`BRON=PUNTENWOLK`).
     Puntenwolk(puntenwolk::Strook),
 }
 
@@ -486,8 +409,6 @@ impl Maaiveld {
         }
     }
 
-    /// The TIN on the triangulation layers of the drawing, or AHN; a point
-    /// cloud when the command asks for one.
     pub fn find(ctx: &Ctx, doc: &ocs_plugin_api::host::codec::CadDocument) -> Result<Maaiveld, String> {
         if let Some(g) = &ctx.opt.puntenwolk {
             return Ok(Maaiveld::Puntenwolk(puntenwolk::Strook::new(ctx, g)?));
@@ -498,7 +419,6 @@ impl Maaiveld {
         }
     }
 
-    /// Height in metres at a drawing point (the TIN stores drawing units).
     pub fn height(&mut self, p: XY, f: f64) -> Option<f64> {
         match self {
             Maaiveld::Tin(t) => t.height(p).map(|z| z / f),
@@ -535,8 +455,6 @@ impl Maaiveld {
     }
 }
 
-/// What the drawing holds for the civil tools, for scripts and agents:
-/// project location, axes, profiles, terrains, corridors.
 pub fn info() -> Result<String, String> {
     use serde_json::json;
     let opt = settings();
@@ -561,8 +479,6 @@ pub fn info() -> Result<String, String> {
             }
         }
     }
-    // Inspection must remain available precisely when a calculation is
-    // refused. Do not combine extrema measured from different zeroes.
     let mut conflicts = Vec::new();
     let mut surface = |c: char| {
         match terrein::Tin::of_status(&doc, c) {

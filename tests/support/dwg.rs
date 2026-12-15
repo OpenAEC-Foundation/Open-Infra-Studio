@@ -1,4 +1,3 @@
-//! Write real drawing objects through the pinned host codec before using them again.
 use ocs_plugin_api::host::codec::{
     tables::{AppId, Layer},
     CadDocument, DwgReader, DwgWriter,

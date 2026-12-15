@@ -1,18 +1,3 @@
-//! Parking bays along a line: rows of perpendicular, angled or parallel bays
-//! on both sides of an aisle (the line is the aisle's centre), numbered, with
-//! the dimensions of NEN 2443:2013 per parking angle and facility class, and
-//! optionally one bay checked with a swept path.
-//!
-//! NEN 2443:2013 ("Parkeren en stallen van personenauto's op terreinen en in
-//! garages"), normtekst 5.3.8 and tables 4A (public), 4B (non-public) and 4C
-//! (storage), as reproduced in the annex of the municipality of Maastricht's
-//! "Beleidsregel parkeren en duurzaamheid Belvédère" (CVDR654663). The values
-//! below are those of that reproduction; the standard itself is not public.
-//!
-//! - P1: depth of a single row of bays, measured square to the aisle.
-//! - W: width of the aisle (parkeerweg).
-//! - b: bay width, measured square to the bay's long sides.
-
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{Color, EntityType, LwPolyline, Text, Vector2, Vector3};
 use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, PreviewWire};
@@ -21,7 +6,6 @@ use super::Vehicle;
 use crate::bridge;
 use crate::lang::tr;
 
-/// A message in the interface language (Dutch or English).
 macro_rules! t {
     ($nl:literal, $en:literal $(, $arg:expr)* $(,)?) => {
         if crate::lang::current() == crate::lang::Lang::Nl { format!($nl $(, $arg)*) } else { format!($en $(, $arg)*) }
@@ -53,17 +37,11 @@ fn cross(a: P, b: P) -> f64 {
     a[0] * b[1] - a[1] * b[0]
 }
 
-/// The facility classes of NEN 2443 (its tables 4A, 4B, 4C), with "intensive
-/// public use", which 5.3.8.1 gives a bay width of at least 2.50 m.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
-    /// Public, intensive use (shops, stations): table 4A, b ≥ 2.50 m.
     Intensive,
-    /// Public car parks: table 4A.
     Public,
-    /// Non-public (offices, residents): table 4B.
     NonPublic,
-    /// Storage (fixed users, own spaces): table 4C.
     Storage,
 }
 
@@ -95,7 +73,6 @@ impl Class {
         }
     }
 
-    /// The smallest bay width NEN 2443 5.3.8.1 allows.
     fn min_width(self) -> f64 {
         match self {
             Class::Intensive => 2.50,
@@ -105,10 +82,8 @@ impl Class {
     }
 }
 
-/// One row of a table: angle, then per bay width (P1, W).
 type Row = (f64, &'static [(f64, f64, f64)]);
 
-/// NEN 2443:2013 table 4A: public car parks and garages. (b, P1, W).
 const TABLE_4A: &[Row] = &[
     (30.0, &[(2.40, 4.19, 3.80), (2.45, 4.19, 3.80), (2.50, 4.19, 3.80)]),
     (45.0, &[(2.40, 4.95, 3.80), (2.45, 4.95, 3.80), (2.50, 4.95, 3.80)]),
@@ -119,7 +94,6 @@ const TABLE_4A: &[Row] = &[
     (90.0, &[(2.40, 5.13, 6.67), (2.45, 5.13, 6.33), (2.50, 5.13, 6.00), (2.55, 5.13, 5.67)]),
 ];
 
-/// Table 4B: non-public car parks and garages.
 const TABLE_4B: &[Row] = &[
     (30.0, &[(2.30, 4.19, 3.00), (2.35, 4.19, 3.00), (2.40, 4.19, 3.00), (2.45, 4.19, 3.00), (2.50, 4.19, 3.00)]),
     (45.0, &[(2.30, 4.95, 3.00), (2.35, 4.95, 3.00), (2.40, 4.95, 3.00), (2.45, 4.95, 3.00), (2.50, 4.95, 3.00)]),
@@ -130,7 +104,6 @@ const TABLE_4B: &[Row] = &[
     (90.0, &[(2.30, 5.13, 7.00), (2.35, 5.13, 6.66), (2.40, 5.13, 6.33), (2.45, 5.13, 6.00), (2.50, 5.13, 5.66)]),
 ];
 
-/// Table 4C: storage car parks and garages.
 const TABLE_4C: &[Row] = &[
     (30.0, &[(2.30, 4.19, 2.75), (2.35, 4.19, 2.75), (2.40, 4.19, 2.75), (2.45, 4.19, 2.75), (2.50, 4.19, 2.75)]),
     (45.0, &[(2.30, 4.95, 2.75), (2.35, 4.95, 2.75), (2.40, 4.95, 2.75), (2.45, 4.95, 2.75), (2.50, 4.95, 2.75)]),
@@ -141,33 +114,19 @@ const TABLE_4C: &[Row] = &[
     (90.0, &[(2.30, 5.13, 6.62), (2.35, 5.13, 6.29), (2.40, 5.13, 5.95), (2.45, 5.13, 5.62), (2.50, 5.13, 5.29)]),
 ];
 
-/// The bays and aisle of one layout.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dims {
-    /// Parking angle in degrees; 0 for parallel parking.
     pub angle: f64,
-    /// Bay width b (parallel: the width of the bay, square to the aisle).
     pub width: f64,
-    /// Depth of a row square to the aisle (P1; parallel: the bay width).
     pub depth: f64,
-    /// Aisle width W.
     pub aisle: f64,
-    /// Parallel parking: the bay length along the aisle.
     pub length: f64,
     pub class: Class,
-    /// Where the values come from.
     pub source: String,
 }
 
-/// Bay and aisle dimensions per NEN 2443:2013. `angle` 0 is parallel
-/// parking; `width` the bay width (a column of the table; default 2.50 m,
-/// for parallel parking 2.00 m).
 pub fn dimensions(class: Class, angle: f64, width: Option<f64>) -> Result<Dims, String> {
     if angle.abs() < 1e-9 {
-        // 5.3.8.2 and 5.3.8.3: at least 1.80 m with exit space beside the
-        // row, 2.00 m along walls; at least 6.25 m long in public car parks,
-        // 5.75 m in non-public and storage garages; aisle at least 4 m,
-        // 3.50 m in non-public and storage facilities.
         let w = width.unwrap_or(2.0);
         if w < 1.80 - 1e-9 {
             return Err(tr("langsparkeren: een vak is minstens 1,80 m breed (NEN 2443 5.3.8.2)", "parallel parking: a bay is at least 1.80 m wide (NEN 2443 5.3.8.2)").into());
@@ -213,21 +172,16 @@ pub enum Sides {
 #[derive(Clone, Debug)]
 pub struct Bay {
     pub number: usize,
-    /// Counter-clockwise corners; the first two on the aisle edge.
     pub corners: [P; 4],
-    /// +1 left of the line, −1 right of it.
     pub side: i8,
-    /// Along the line, and into the bay.
     pub along: P,
     pub into: P,
-    /// The middle of the bay's front (on the aisle edge).
     pub front: P,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
     pub bays: Vec<Bay>,
-    /// Aisle edges, one pair per segment of the line.
     pub edges: Vec<[P; 2]>,
 }
 
@@ -235,14 +189,11 @@ fn ccw(mut q: [P; 4]) -> [P; 4] {
     let a: f64 = (0..4).map(|i| cross(q[i], q[(i + 1) % 4])).sum();
     if a < 0.0 {
         q.reverse();
-        // Keep the two aisle corners first.
         q = [q[2], q[3], q[0], q[1]];
     }
     q
 }
 
-/// Signed distance of `p` inside a counter-clockwise convex polygon
-/// (positive inside, negative outside: the nearest edge decides).
 fn inside_depth(p: P, q: &[P; 4]) -> f64 {
     (0..4)
         .map(|i| {
@@ -252,16 +203,12 @@ fn inside_depth(p: P, q: &[P; 4]) -> f64 {
         .fold(f64::MAX, f64::min)
 }
 
-/// How deep two convex quadrilaterals overlap (0 when apart): the deepest
-/// corner of one inside the other.
 pub fn overlap(a: &[P; 4], b: &[P; 4]) -> f64 {
     let d1 = a.iter().map(|p| inside_depth(*p, b)).fold(f64::MIN, f64::max);
     let d2 = b.iter().map(|p| inside_depth(*p, a)).fold(f64::MIN, f64::max);
     d1.max(d2).max(0.0)
 }
 
-/// Lay out the bays along `line` (metres; the aisle's centre line). Bays
-/// that would overlap earlier ones (inside a bend) are left out.
 pub fn layout(line: &[P], d: &Dims, sides: Sides, first: usize) -> Layout {
     let mut out = Layout::default();
     let mut n = first;
@@ -317,20 +264,9 @@ pub fn layout(line: &[P], d: &Dims, sides: Sides, first: usize) -> Layout {
     out
 }
 
-/// The rear axle path of a vehicle checking `bay`, and whether it reverses
-/// along it (the rear axle of the last unit is guided, so the vehicle ends
-/// straight in its bay):
-/// - square bays (90°): driven past, then reversed in on a quarter circle,
-///   as large as the far side of the aisle allows for the front's swing;
-/// - angled bays: forward in on an arc as large as the aisle allows;
-/// - parallel bays: reversed in along an S of two arcs just wider than
-///   the vehicle's full lock.
-///
-/// The arcs are Open Infra's choice of manoeuvre, not part of NEN 2443.
 pub fn entry_path(v: &Vehicle, d: &Dims, bay: &Bay) -> Option<(Vec<P>, bool)> {
     let last = v.units.last()?;
     let (_, rl) = super::swept::axles(last)?;
-    // The front of the vehicle ahead of the guided axle, its rear behind it.
     let fronts = super::draw::unit_fronts(v);
     let reach = fronts[v.units.len() - 1] + rl;
     let rear_overhang = last.length - rl;
@@ -338,8 +274,6 @@ pub fn entry_path(v: &Vehicle, d: &Dims, bay: &Bay) -> Option<(Vec<P>, bool)> {
     let t = bay.along;
     let s = bay.side as f64;
     let nrm = left(t);
-    // The tightest the vehicle can turn its rear axle (from its outer
-    // turning radius, when known).
     let r_min = v.turning_radius_outer.map(|r| ((r * r - reach * reach).max(0.0)).sqrt() - wv / 2.0).filter(|r| *r > 0.5).unwrap_or(3.0);
     let arc = |c: P, from: P, sweep: f64, n: usize| -> Vec<P> {
         let a0 = (from[1] - c[1]).atan2(from[0] - c[0]);
@@ -355,7 +289,6 @@ pub fn entry_path(v: &Vehicle, d: &Dims, bay: &Bay) -> Option<(Vec<P>, bool)> {
         let toward_aisle = mul(nrm, -s);
         let fin = add(add(rear_end, mul(t, 0.3 + rear_overhang)), mul(toward_aisle, -d.width / 2.0));
         let dy = d.width / 2.0 + 0.5 + wv / 2.0;
-        // Both arcs a little wider than full lock, as a driver parks.
         let r = (r_min * 1.05).max(dy / 2.0 + 0.1);
         if dy >= 2.0 * r {
             return None;
@@ -369,8 +302,6 @@ pub fn entry_path(v: &Vehicle, d: &Dims, bay: &Bay) -> Option<(Vec<P>, bool)> {
                 dy - r + (r * r - (x - lx).powi(2)).max(0.0).sqrt()
             }
         };
-        // The S ends half a metre short, then straight back: the vehicle
-        // ends square in its bay.
         let at = |x: f64, yy: f64| add(add(fin, mul(t, x + 0.5)), mul(toward_aisle, yy));
         let mut path = vec![at(lx + 3.0, dy)];
         let n = 60;
@@ -384,28 +315,22 @@ pub fn entry_path(v: &Vehicle, d: &Dims, bay: &Bay) -> Option<(Vec<P>, bool)> {
     let al = d.angle.to_radians();
     let side_len = d.depth / al.sin();
     if d.angle > 89.9 {
-        // Reverse in: the front swings out over the aisle; the largest
-        // radius keeps its outer corner 0.1 m off the far side.
         let room = d.aisle - 0.1;
         let r = (((room * room - reach * reach).max(0.0)).sqrt() - wv / 2.0).max(r_min);
         let c = add(bay.front, mul(t, r));
         let p1 = sub(c, mul(nrm, s * r));
         let mut path = vec![add(p1, mul(t, 3.0)), p1];
         path.extend(arc(c, p1, -s * std::f64::consts::FRAC_PI_2, 30));
-        // Nose out: the rear end 0.3 m off the back of the bay.
         let depth = (side_len - 0.3 - rear_overhang).max(0.3);
         path.push(add(bay.front, mul(bay.into, depth)));
         return Some((path, true));
     }
-    // Forward in on an arc from the far side of the aisle.
     let lateral = (d.aisle - wv / 2.0 - 0.25).max(0.3);
     let r = (lateral / (1.0 - al.cos())).min(15.0).max(r_min);
     let c = add(bay.front, mul(left(bay.into), s * r));
     let p1 = sub(c, mul(left(t), s * r));
     let mut path = vec![sub(p1, mul(t, 6.0)), p1];
     path.extend(arc(c, p1, s * al, 30));
-    // Nose in: the front 0.3 m off the slanted back of the bay at its
-    // nearer corner.
     let depth = (side_len - 0.3 - reach - wv / 2.0 / al.tan()).max(0.3);
     path.push(add(bay.front, mul(bay.into, depth)));
     Some((path, false))
@@ -415,23 +340,16 @@ pub fn dot(a: P, b: P) -> f64 {
     a[0] * b[0] + a[1] * b[1]
 }
 
-/// The result of checking one bay with a swept path.
 #[derive(Clone, Debug)]
 pub struct Check {
     pub bay: usize,
-    /// Deepest overlap of the vehicle with a vehicle parked the same way in
-    /// another bay (m), and in which bay.
     pub intrusion: f64,
     pub worst_bay: Option<usize>,
-    /// How far the vehicle crosses into other bays (their lines), when parked
-    /// vehicles leave room.
     pub over_lines: f64,
-    /// The vehicle ends inside its bay.
     pub ends_inside: bool,
     pub swept: super::swept::Swept,
 }
 
-/// Drive `v` into bay `number` of `lay` and measure what it touches.
 pub fn check(v: &Vehicle, d: &Dims, lay: &Layout, number: usize) -> Result<Check, String> {
     let bay = lay.bays.iter().find(|b| b.number == number).ok_or_else(|| t!("geen vak {number}", "no bay {number}"))?;
     let (path, reverse) = entry_path(v, d, bay).ok_or_else(|| t!("{} past niet in de rijbaan", "{} does not fit the aisle", v.name()))?;
@@ -439,9 +357,6 @@ pub fn check(v: &Vehicle, d: &Dims, lay: &Layout, number: usize) -> Result<Check
     let outlines = super::swept::outlines(v, &swept);
     let n_units = v.units.len();
     let parked: Vec<[P; 4]> = outlines[outlines.len() - n_units..].iter().map(|q| ccw(*q)).collect();
-    // The same vehicle parked the same way in every other bay: the final
-    // outline carried over in each bay's own frame (front edge, along, in);
-    // in parallel bays the others stand in the middle of theirs.
     let centre = if d.angle == 0.0 { ((d.length - v.length()) / 2.0 - 0.3).max(0.0) } else { 0.0 };
     let parked_others: Vec<[P; 4]> = parked.iter().map(|q| q.map(|p| add(p, mul(bay.along, centre)))).collect();
     let frame = |b: &Bay, p: P| -> P {
@@ -469,9 +384,6 @@ pub fn check(v: &Vehicle, d: &Dims, lay: &Layout, number: usize) -> Result<Check
     Ok(Check { bay: number, intrusion, worst_bay: worst, over_lines, ends_inside, swept })
 }
 
-// ── In the drawing ──────────────────────────────────────────────────────────
-
-/// The layers of the parking bays, their numbers and the aisle edges.
 pub fn layers() -> (&'static str, &'static str, &'static str) {
     (tr("OI-PARKEREN", "OI-PARKING"), tr("OI-PARKEREN-TEKST", "OI-PARKING-TEXT"), tr("OI-PARKEREN-RIJBAAN", "OI-PARKING-AISLE"))
 }
@@ -483,13 +395,10 @@ pub struct Request {
     pub width: Option<f64>,
     pub sides: Sides,
     pub first: usize,
-    /// Check one bay with this vehicle's swept path; which bay (default the
-    /// middle one of the first row).
     pub vehicle: Option<&'static Vehicle>,
     pub bay: Option<usize>,
 }
 
-/// Lay out and draw parking bays along `line` (drawing units).
 pub fn draw(line: &[P], req: &Request) -> Result<String, String> {
     let tgt = bridge::target().ok_or_else(|| tr("geen tekening actief", "no drawing active").to_string())?;
     let u = tgt.unit_factor;
@@ -533,7 +442,6 @@ pub fn draw(line: &[P], req: &Request) -> Result<String, String> {
         tx.horizontal_alignment = TextHorizontalAlignment::Center;
         tx.vertical_alignment = TextVerticalAlignment::Middle;
         tx.alignment_point = Some(at);
-        // Read along the bay's long side.
         let long = if d.angle == 0.0 { bay.along } else { bay.into };
         let ang = long[1].atan2(long[0]);
         tx.rotation = crate::emit::readable(ang);
@@ -605,7 +513,6 @@ pub fn draw(line: &[P], req: &Request) -> Result<String, String> {
     Ok(msg + ".")
 }
 
-/// `GIS_PARKING`: pick the aisle's centre line, Enter lays out the bays.
 pub struct ParkingCmd {
     pub req: Request,
     pub path: Vec<P>,
@@ -651,16 +558,10 @@ impl InteractiveCommand for ParkingCmd {
     }
 }
 
-/// The library car closest to 4.5 m long: a mid-size car for `MET_VEEGPAD=ja`.
 fn default_car() -> Option<&'static Vehicle> {
     super::vehicles().iter().filter(|v| v.category == "car" && v.units.len() == 1).min_by(|a, b| (a.length() - 4.5).abs().total_cmp(&(b.length() - 4.5).abs()))
 }
 
-/// `GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS]
-/// [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50]
-/// [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<voertuig>] [VAK=n]
-/// [START=1]`: along `LIJN=` (project coordinates), the selected line, or
-/// picked points.
 pub fn command(host: &mut dyn HostApi, cmd: &str) {
     let mut req = Request { class: Class::Public, angle: 90.0, width: None, sides: Sides::Both, first: 1, vehicle: None, bay: None };
     let mut line_arg = None;
@@ -759,13 +660,10 @@ mod tests {
         let d = dimensions(Class::Public, 0.0, None).unwrap();
         assert_eq!((d.width, d.length, d.aisle), (2.0, 6.25, 4.0));
         assert_eq!(dimensions(Class::Storage, 0.0, None).unwrap().length, 5.75);
-        // Narrower than the class allows, an angle or width not in the table.
         assert!(dimensions(Class::Intensive, 90.0, Some(2.45)).is_err());
         assert!(dimensions(Class::Public, 50.0, None).is_err());
         assert!(dimensions(Class::Public, 90.0, Some(2.42)).is_err());
         assert!(dimensions(Class::Public, 0.0, Some(1.7)).is_err());
-        // Every table: P1 + W is the length of the parking unit B1 within a
-        // centimetre of the standard's own column (spot checks).
         for (cls, angle, w, b1) in [(Class::Public, 30.0, 2.50, 7.99), (Class::Public, 70.0, 2.40, 9.89), (Class::NonPublic, 80.0, 2.30, 11.24), (Class::Storage, 90.0, 2.50, 10.42)] {
             let d = dimensions(cls, angle, Some(w)).unwrap();
             assert!((d.depth + d.aisle - b1).abs() < 0.011, "{cls:?} {angle} {w}: {}", d.depth + d.aisle);
@@ -775,7 +673,6 @@ mod tests {
     #[test]
     fn rows_of_square_angled_and_parallel_bays() {
         let line = [[0.0, 0.0], [50.0, 0.0]];
-        // 90°: 50 / 2.50 = 20 bays a side, 40 in all, numbered left then right.
         let d = dimensions(Class::Public, 90.0, None).unwrap();
         let l = layout(&line, &d, Sides::Both, 1);
         assert_eq!(l.bays.len(), 40);
@@ -783,13 +680,11 @@ mod tests {
         assert_eq!(l.bays[39].number, 40);
         let b = &l.bays[0];
         assert!((b.corners[0][1] - 3.0).abs() < 1e-9 && (b.corners[2][1] - 8.13).abs() < 1e-9, "{:?}", b.corners);
-        // No two bays overlap.
         for (i, a) in l.bays.iter().enumerate() {
             for c in &l.bays[i + 1..] {
                 assert!(overlap(&a.corners, &c.corners) < 1e-6);
             }
         }
-        // 45°: bays 2.50 / sin 45° = 3.54 m along the aisle, a row 4.95 deep.
         let d = dimensions(Class::Public, 45.0, None).unwrap();
         let l = layout(&line, &d, Sides::Left, 1);
         let n = ((50.0 - 4.95) / (2.5 / 45f64.to_radians().sin())).floor() as usize;
@@ -797,11 +692,9 @@ mod tests {
         let b = &l.bays[0];
         let depth = b.corners.iter().map(|c| c[1]).fold(f64::MIN, f64::max) - 1.9;
         assert!((depth - 4.95).abs() < 1e-9, "{depth}");
-        // Bay width square to its sides: 2.50.
         let side = unit(sub(b.corners[3], b.corners[0]));
         let w = cross(side, sub(b.corners[1], b.corners[0])).abs();
         assert!((w - 2.5).abs() < 1e-9, "{w}");
-        // Parallel: 50 / 6.25 = 8 bays a side.
         let d = dimensions(Class::Public, 0.0, None).unwrap();
         assert_eq!(layout(&line, &d, Sides::Both, 1).bays.len(), 16);
     }
@@ -827,15 +720,12 @@ mod tests {
         let c = check(car, &d, &l, 8).unwrap();
         assert!(c.ends_inside, "the car ends in its bay");
         assert!(c.intrusion < 0.01, "intrusion {} into bay {:?}", c.intrusion, c.worst_bay);
-        // Parallel: a reversing S, rear axle onto the bay's centre line.
         let d = dimensions(Class::Public, 0.0, None).unwrap();
         let l = layout(&line, &d, Sides::Left, 1);
         let c = check(car, &d, &l, 3).unwrap();
         assert!(c.swept.reverse);
         assert!(c.ends_inside);
         assert!(c.intrusion < 0.01, "intrusion {} into bay {:?}", c.intrusion, c.worst_bay);
-        // A long van into the 90° bay of a narrow (storage) aisle does not
-        // fit without touching its neighbours.
         let van = crate::library::find("van_iveco_daily_l4h3").unwrap();
         let d = dimensions(Class::Storage, 90.0, Some(2.30)).unwrap();
         let l = layout(&line, &d, Sides::Both, 1);

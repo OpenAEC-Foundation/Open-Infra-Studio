@@ -1,31 +1,3 @@
-//! The plugins' AI tools (plugin API v25): what an agent uses through the MCP
-//! server of Open CAD Studio itself, `ocs_execute` with `op: plugin_call`.
-//!
-//! Each plugin offers the same three tools instead of one tool per command:
-//!
-//! - `commands`: find commands and read their arguments ([`table`]);
-//! - `run`: run one command with JSON arguments; it answers with a job;
-//! - `status`: the outcome of a job, or the recent jobs.
-//!
-//! A command runs as it does from the command line: [`run`] turns the JSON
-//! arguments into one command line and hands the plugin that line with a
-//! [`Call`]: the job its answer goes to (`{ok, message, data}`, see
-//! `civiel::api::Reply`), kept in memory, and how it writes files. A value
-//! the command would read otherwise than meant is refused before anything
-//! runs. Most commands work on a worker thread, so `run`
-//! never waits: a tool call blocks the host, and a worker that needs the host
-//! would then wait for the call that waits for it. Every write a command makes
-//! is its own undo step, the same as when it is typed.
-//!
-//! `run` takes only the commands of [`table`]: the table knows their
-//! arguments, and which inputs would make a command wait for clicks in the
-//! drawing instead of answering. In managed mode (`OPENAEC_BEHEERD=1`) file
-//! arguments must lie in the work folder (`OPENAEC_MAP`, see
-//! [`Mode::confine`]), the work folder is checked for links before every
-//! command, an assembly is named, never a file, and the command writes its
-//! files only under a free name in the work folder (`bridge::Writes::Fresh`,
-//! see `output`). Typed commands and scripts write as they always did.
-
 pub mod table;
 
 use std::path::{Component, Path, PathBuf};
@@ -35,17 +7,13 @@ use serde_json::{json, Map, Value};
 
 use table::{Arg, Cmd, Emit, Ty};
 
-/// The answer of a tool call: JSON text for the host, or a message.
 pub type Outcome = Result<String, String>;
 
-/// A command line of the run tool: where its answer goes, and how its files
-/// are written. The plugin binds both for the command and its workers.
 pub struct Call {
     pub job: String,
     pub writes: crate::bridge::Writes,
 }
 
-/// The three tools of the plugin whose commands start with `prefix`.
 pub fn tools(prefix: &str) -> Vec<PluginTool> {
     let names: Vec<&str> = table::of(prefix).map(|c| c.name).collect();
     let tab = if prefix == "CIV_" { "Civiel (civil design: terrain, alignments, profiles, corridors, grading, 3D model, geotechnics)" } else { "GIS (project location, map and data services, Dutch base registers, NLCS, infra library, exchange)" };
@@ -103,8 +71,6 @@ pub fn tools(prefix: &str) -> Vec<PluginTool> {
     ]
 }
 
-/// Run one tool. `dispatch` hands a command line to the plugin as the host
-/// hands a typed one, with the [`Call`] it belongs to.
 pub fn call(prefix: &str, name: &str, arguments: &str, dispatch: &mut dyn FnMut(&str, &Call)) -> Outcome {
     let a: Value = serde_json::from_str(arguments).map_err(|e| format!("arguments: {e}"))?;
     let a = a.as_object().cloned().unwrap_or_default();
@@ -145,7 +111,6 @@ fn commands(prefix: &str, a: &Map<String, Value>) -> Result<Value, String> {
     }))
 }
 
-/// The first sentence of a description.
 fn summary(doc: &str) -> &str {
     match doc.find(". ") {
         Some(i) => &doc[..=i],
@@ -168,7 +133,6 @@ fn detail(cmd: &Cmd) -> Value {
             if a.required {
                 v["required"] = json!(true);
             }
-            // The key, when it names only this argument (`run` takes it then).
             if let Emit::Key(k) = a.emit {
                 if cmd.args.iter().filter(|b| matches!(b.emit, Emit::Key(l) if l == k)).count() == 1 {
                     v["key"] = json!(k);
@@ -209,8 +173,6 @@ fn run(prefix: &str, a: &Map<String, Value>, dispatch: &mut dyn FnMut(&str, &Cal
         Some(Value::Object(m)) => m,
         Some(_) => return Err("args must be an object".into()),
     };
-    // Only listed commands: the table knows they answer, and which inputs
-    // would start a desktop interaction instead.
     let cmd = table::find(&command).filter(|c| c.name.starts_with(prefix)).ok_or_else(|| {
         format!("{command}: not a command the tools run; the commands tool lists them")
     })?;
@@ -219,8 +181,6 @@ fn run(prefix: &str, a: &Map<String, Value>, dispatch: &mut dyn FnMut(&str, &Cal
     let job = jobs::start(&command)?;
     let writes = if mode.managed() { crate::bridge::Writes::Fresh } else { crate::bridge::Writes::Replace };
     dispatch(&line, &Call { job: job.clone(), writes });
-    // A command that answers at once (an argument error, a quick command)
-    // has its outcome already.
     Ok(jobs::state(&job).unwrap_or_else(|| json!({"job": job, "command": command, "state": "running"})))
 }
 
@@ -231,25 +191,16 @@ fn status(prefix: &str, job: Option<&str>) -> Value {
     }
 }
 
-// ── Command lines ────────────────────────────────────────────────────────────
-
-/// The command line for a listed command: its arguments in table order.
 pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result<String, String> {
-    // Without a path the plugin takes the delivery imported last, which may
-    // lie outside the work folder.
     if mode.managed() && cmd.name == "CIV_KLIC3D" {
         let path = args.get("path").and_then(Value::as_str).map(|p| mode.confine(p)).transpose()?;
         if !path.is_some_and(|p| Path::new(&p).exists()) {
             return Err("CIV_KLIC3D: geef in beheerde modus het pad van een bestaande levering in de werkmap".into());
         }
     }
-    // A copy of an assembly goes to the user's assembly library, outside the
-    // work folder.
     if mode.managed() && cmd.name == "CIV_ASSEMBLY" && args.iter().any(|(k, v)| !v.is_null() && arg(cmd, k).is_some_and(|a| a.name == "copy_to")) {
         return Err("CIV_ASSEMBLY: copy_to schrijft in de eigen profieltypen, buiten de werkmap; dat kan niet in beheerde modus".into());
     }
-    // GIS_SITE: the extent of the Python tool it replaces, 300 × 250 m, or a
-    // square of the given width; the typed command keeps a saved extent.
     let filled;
     let args = if cmd.name == "GIS_SITE" {
         let mut m = args.clone();
@@ -277,7 +228,6 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
             let known: Vec<&str> = cmd.args.iter().map(|a| a.name).collect();
             return Err(format!("{}: unknown argument '{key}'; known: {}", cmd.name, if known.is_empty() { "none".into() } else { known.join(", ") }));
         };
-        // Two names for one argument (`axis` and `AS`): which value is meant is not known.
         if !value.is_null() {
             if let Some((_, other)) = named.iter().find(|(b, _)| std::ptr::eq(*b, a)) {
                 return Err(format!("{}: '{other}' and '{key}' both give {}; give it once", cmd.name, a.name));
@@ -289,8 +239,6 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
     let mut keys = std::collections::HashSet::new();
     let mut skipped_word: Option<&str> = None;
     for a in cmd.args {
-        // An empty optional path is no path: the command picks its default
-        // (beside the drawing), as the Python tools did.
         let value = args
             .iter()
             .find(|(k, v)| !v.is_null() && arg(cmd, k).is_some_and(|x| std::ptr::eq(x, a)))
@@ -304,7 +252,6 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
             if a.required {
                 return Err(format!("{}: argument '{}' is required", cmd.name, a.name));
             }
-            // Numbers are read by position: a later one would shift.
             if matches!(a.emit, Emit::Word) && matches!(a.ty, Ty::Num | Ty::Int) {
                 skipped_word.get_or_insert(a.name);
             }
@@ -347,7 +294,6 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
                     return Err(format!("{}: {} needs {earlier} as well (both are positional)", cmd.name, a.name));
                 }
                 let words = match &text {
-                    // A quoted path is one word.
                     Text::One(t) if matches!(a.ty, Ty::Path) => vec![t.as_str()],
                     Text::One(t) => t.split(' ').collect(),
                     Text::Words(ws) => ws.iter().map(String::as_str).collect(),
@@ -355,8 +301,6 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
                 };
                 loose(cmd, a, &words)?;
                 match text {
-                    // A path is quoted (the command reads it as one word);
-                    // other words stay loose, as a name after GIS_SITE.
                     Text::One(t) if matches!(a.ty, Ty::Path) => out.push(quote(&t)),
                     Text::One(t) => out.push(t),
                     Text::Words(ws) => out.extend(ws),
@@ -369,10 +313,6 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
     Ok(out.join(" "))
 }
 
-/// A value given as loose words comes back as meant: the command reads a
-/// `KEY=value` word as a key (also inside quotes), and `GIS_SITE` takes for
-/// its name only the words that are no number, CRS or option, joined by one
-/// space.
 fn loose(cmd: &Cmd, a: &Arg, words: &[&str]) -> Result<(), String> {
     let refuse = |why: &str| Err(format!("{}: {}: {why}; the command would read it otherwise", cmd.name, a.name));
     if let Some(w) = words.iter().find(|w| w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))) {
@@ -389,9 +329,6 @@ fn loose(cmd: &Cmd, a: &Arg, words: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// The argument a client names: by its name, or by its command-line key
-/// when only one argument has that key (`DWARSPROFIELEN` is both `sections`
-/// and `sections_at`: those go by name).
 fn arg<'a>(cmd: &'a Cmd, name: &str) -> Option<&'a Arg> {
     if let Some(a) = cmd.args.iter().find(|a| a.name == name) {
         return Some(a);
@@ -403,18 +340,12 @@ fn arg<'a>(cmd: &'a Cmd, name: &str) -> Option<&'a Arg> {
     }
 }
 
-/// The text of one argument value.
 pub enum Text {
     One(String),
-    /// Loose words (points after a command).
     Words(Vec<String>),
-    /// Several `KEY=value` arguments (the parameters of an infra item).
     Pairs(Vec<(String, String)>),
 }
 
-/// Text stays one argument: no quote, no control character and no
-/// whitespace other than a plain space (the plugins split on it; only a
-/// plain space is quoted).
 pub fn check_text(t: &str) -> Result<String, String> {
     if t.chars().any(|c| c == '"' || c.is_control() || (c.is_whitespace() && c != ' ') || c == '\u{2028}' || c == '\u{2029}') {
         return Err(format!("'{t}': text without quotes, control characters or whitespace other than a space"));
@@ -430,16 +361,10 @@ pub fn number(v: f64) -> Result<String, String> {
     if !v.is_finite() {
         return Err("not a finite number".into());
     }
-    // Shortest text that reads back as the same number, never an exponent:
-    // 1e-8 stays 0.00000001 (a consolidation coefficient), not 0.
     let s = v.to_string();
     Ok(if s == "-0" { "0".into() } else { s })
 }
 
-// ── Managed mode ─────────────────────────────────────────────────────────────
-
-/// Where files may be: anywhere, or in managed mode (`OPENAEC_BEHEERD=1`)
-/// only in the work folder (`OPENAEC_MAP`).
 pub struct Mode {
     root: Option<PathBuf>,
 }
@@ -454,8 +379,6 @@ impl Mode {
             .filter(|p| p.is_absolute() && p.is_dir())
             .and_then(|p| p.canonicalize().ok())
             .ok_or("beheerde modus zonder werkmap: OPENAEC_MAP is geen bestaande absolute map")?;
-        // The work folder of the session is the one read first (at plugin
-        // load); it stays open, and every check and write goes through it.
         static FIRST: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         let first = FIRST.get_or_init(|| root.clone());
         if *first != root {
@@ -469,7 +392,6 @@ impl Mode {
         Mode { root: None }
     }
 
-    /// Managed mode with this work folder (it must exist).
     pub fn managed_in(root: &Path) -> Result<Mode, String> {
         Ok(Mode { root: Some(root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?) })
     }
@@ -478,14 +400,10 @@ impl Mode {
         self.root.is_some()
     }
 
-    /// The work folder in managed mode.
     pub fn root(&self) -> Option<&Path> {
         self.root.as_deref()
     }
 
-    /// Managed mode: the work folder holds no symbolic link and no file with
-    /// several hard links. Checked before every command, also one without a
-    /// file argument: a command can write beside the drawing.
     pub fn check_links(&self) -> Result<(), String> {
         match &self.root {
             Some(root) => crate::output::no_links(root),
@@ -493,10 +411,6 @@ impl Mode {
         }
     }
 
-    /// A file argument. Outside managed mode as given; in managed mode the
-    /// real path inside the work folder (relative paths are relative to it),
-    /// and the work folder holds no symbolic link and no file with several
-    /// hard links.
     pub fn confine(&self, path: &str) -> Result<String, String> {
         let path = check_text(path)?;
         let Some(root) = &self.root else { return Ok(path) };
@@ -513,8 +427,6 @@ impl Mode {
     }
 }
 
-/// The real path of a file that may not exist yet: the longest existing
-/// part resolved, the rest appended; `None` when the rest climbs (`..`).
 pub(crate) fn real_path(p: &Path) -> Option<PathBuf> {
     let mut tail = Vec::new();
     let mut head = p.to_path_buf();
@@ -535,19 +447,13 @@ pub(crate) fn real_path(p: &Path) -> Option<PathBuf> {
     }
 }
 
-// ── Jobs ─────────────────────────────────────────────────────────────────────
-
-/// The jobs of the run tool and their answers, kept in this plugin's memory.
 pub mod jobs {
     use serde_json::{json, Value};
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    /// Finished jobs kept, by when they finished; older ones are forgotten.
     pub const KEEP: usize = 64;
-    /// Jobs running at once.
     pub const RUNNING: usize = 64;
-    /// Every job id starts with this.
     pub const PREFIX: &str = "job-";
 
     struct Job {
@@ -555,15 +461,12 @@ pub mod jobs {
         command: String,
         started: std::time::Instant,
         answer: Option<Value>,
-        /// The order in which jobs finished.
         finished: u64,
     }
 
     static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
     static FINISHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-    /// A new job. A running job is kept until it answers; at most
-    /// [`RUNNING`] run at once.
     pub fn start(command: &str) -> Result<String, String> {
         let id = format!("{PREFIX}{:016x}", random());
         let mut jobs = JOBS.lock().unwrap();
@@ -574,14 +477,11 @@ pub mod jobs {
         Ok(id)
     }
 
-    /// Keep the answer of job `id`. A running job is never forgotten, so a
-    /// job's answer always lands here.
     pub fn finish(id: &str, answer: Value) {
         let mut jobs = JOBS.lock().unwrap();
         let Some(j) = jobs.iter_mut().find(|j| j.id == id) else { return };
         j.answer = Some(answer);
         j.finished = FINISHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        // The last KEEP finished jobs stay, by when they finished.
         while jobs.iter().filter(|j| j.answer.is_some()).count() > KEEP {
             let Some(i) = jobs.iter().enumerate().filter(|(_, j)| j.answer.is_some()).min_by_key(|(_, j)| j.finished).map(|(i, _)| i) else { break };
             jobs.remove(i);
@@ -601,7 +501,6 @@ pub mod jobs {
         }
     }
 
-    /// A job's state; `None` for an unknown job.
     pub fn state(id: &str) -> Option<Value> {
         JOBS.lock().unwrap().iter().find(|j| j.id == id).map(view)
     }

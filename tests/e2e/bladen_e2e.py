@@ -43,8 +43,6 @@ import ocs_e2e  # noqa: E402
 REPO = ocs_e2e.REPO
 OUT = REPO / "target" / "e2e-bladen"
 
-# A road of about 1 km through Dordrecht, south of the old centre (over
-# land, so AHN gives a ground line), two curves (R 250 and R 200).
 PIS = "104450,424980;104800,425120;105100,424990;105420,425100"
 RADII = "250;200"
 
@@ -61,7 +59,6 @@ class Run:
         self.results = []
 
     def civ(self, cmd, rid, timeout=600):
-        """A CIV_ command with ID=; waits for its JSON result."""
         path = self.api / f"{rid}.json"
         if path.exists():
             path.unlink()
@@ -117,7 +114,6 @@ class Run:
 
 
 def position(e):
-    """Insertion point of a text, start of a polyline."""
     for k in ("insertion_point", "position", "location", "alignment_point"):
         p = e.get(k) or e.get("properties", {}).get(k)
         if isinstance(p, dict):
@@ -162,8 +158,6 @@ def main():
         def model():
             ocs.run("GIS_SITE RD 104885 425320 200 150 Dordrecht")
             time.sleep(2)
-            # The project area around the whole road: AHN heights along it,
-            # and the BGT for a plan that looks like one.
             ocs.run("GIS_SITE RD 104935 425050 1150 400 Dordrecht")
             time.sleep(2)
             if not args.zonder_bgt:
@@ -172,7 +166,6 @@ def main():
             a = run.civ(f"CIV_ALIGNMENT PI={PIS} R={RADII} NAAM=Rondweg SCHAAL=1000", "as")
             state["as"] = a["data"]["as"]
             state["len"] = a["data"]["lengte_m"]
-            # Placed well away from the plan windows of the sheets.
             run.civ(f"CIV_LONG_PROFILE AS={state['as']} PLAATS=106200,425300 SCHAAL=1000", "lp", 900)
             n = state["len"]
             run.civ(f"CIV_DESIGN_PROFILE AS={state['as']} PVI=0:1.0;300:2.6;650:1.4;{n:.2f}:2.2 BOOG=120 SCHAAL=1000", "op")
@@ -184,13 +177,11 @@ def main():
             state[rid] = d
             n, layouts, matches = d["bladen"], d["layouts"], d["aansluitlijnen"]
             ok = expect(n) and len(layouts) == n and len(matches) == n - 1
-            # Match lines in model space carry their station.
             lines = [e for e in run.on("-AL-BLADVERWIJZING_AS-G") if xd(ocs, e["handle"]).get("bladen", "").endswith(paper)]
             stations = sorted(xd(ocs, e["handle"]).get("aansluitlijn") for e in lines)
             ok &= len(lines) == n - 1
             frames = [e for e in run.on("-AL-TEKENBLADGRENS-G") if xd(ocs, e["handle"]).get("bladen", "").endswith(paper)]
             ok &= len(frames) == n
-            # The sheets follow each other along the axis.
             parts = d["bladindeling"]
             ok &= abs(parts[0]["van"]) < 1e-6 and abs(parts[-1]["tot"] - state["len"]) < 0.01
             ok &= all(abs(a["tot"] - b["van"]) < 1e-6 for a, b in zip(parts, parts[1:]))
@@ -238,7 +229,6 @@ def main():
             return ok, f"axis/profile {kinds}; spot grid {r2['data']['labels']}, picked {r3['data']['labels']}, slope arrows {r4['data']['labels']}, points {r5['data']['labels']}; style file {style.exists()}"
 
         def follow():
-            # A stationing label of the axis, before and after the move.
             def station_labels():
                 out = {}
                 for e in run.on("-AM-KILOMETRERING-T", "handle,type,layer,insertion_point,alignment_point,value"):
@@ -261,26 +251,20 @@ def main():
             pvi_after = len([e for e in run.on("-AM-AS-T") if xd(ocs, e["handle"]).get("label") == "pvi"])
             d = r["data"]
             ok = d["bijgewerkt"] >= 2 and d["verwijderd"] >= 1 and len(moved) == len(before) > 0 and pvi_after == pvi_before
-            # Nothing changed since: a second run touches nothing.
             r2 = run.civ("CIV_LABELS_UPDATE SCHAAL=1000", "lb2")
             ok &= r2["data"]["bijgewerkt"] == 0
             return ok, f"{d}; {len(moved)}/{len(before)} station labels moved by (10, 5); PVI labels {pvi_before}→{pvi_after}; again: {r2['data']}"
 
         def ifc():
-            # The sheets stay out of the IFC export; labels are annotation,
-            # and without texts they go as a whole.
             r1 = run.civ(f"CIV_IFC BESTAND={OUT / 'bladen.ifc'}", "ifc1", 900)
             r2 = run.civ(f"CIV_IFC BESTAND={OUT / 'bladen-zonder-tekst.ifc'} TEKST=nee", "ifc2", 900)
             s1, s2 = r1["data"]["overgeslagen"], r2["data"]["overgeslagen"]
             c1, c2 = r1["data"]["klassen"], r2["data"]["klassen"]
             sheet_parts = s1.get("tekenblad en profielkader", 0)
             ok = sheet_parts > 0 and c1.get("IfcAlignment", 0) >= 1 and c2.get("IfcAnnotation", 0) < c1.get("IfcAnnotation", 0)
-            # Nothing at sheet coordinates: every annotation lies in the project.
             return ok, f"sheet parts left out {sheet_parts}; annotations {c1.get('IfcAnnotation', 0)} → {c2.get('IfcAnnotation', 0)} without texts; skipped {s1}"
 
         def save():
-            # QSAVE into start.dwg, then a copy (the REST /save of v2026.43
-            # leaves out the document id).
             start = OUT / "start.dwg"
             before = start.stat().st_mtime
             ocs.run("QSAVE")
@@ -291,7 +275,6 @@ def main():
             path = OUT / "bladen.dwg"
             shutil.copy(start, path)
             lossy = None
-            # Open a copy: the layouts and the label index come back.
             copy = OUT / "bladen-heropend.dwg"
             shutil.copy(path, copy)
             ocs.open(copy)
@@ -300,7 +283,6 @@ def main():
             layouts = sorted({r.get("properties", {}).get("name") for r in recs if r.get("type") == "Layout"} - {None, "Model"})
             want = state["b1"]["layouts"] + state["b2"]["layouts"]
             ok = all(l in layouts for l in want)
-            # The labels' object data and index came along: nothing to redo.
             r = run.civ("CIV_LABELS_UPDATE SCHAAL=1000", "lb3")
             ok &= r["data"]["bijgewerkt"] == 0 and r["data"]["ongewijzigd"] > 0
             note = f"; lossy: {lossy}" if lossy else ""

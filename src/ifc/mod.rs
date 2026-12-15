@@ -1,18 +1,4 @@
-//! IFC 4.3 export (IFC4X3_ADD2) of the drawing, for BIM and infra software.
-//!
-//! Every object becomes the IFC entity of what it is, read from its NLCS
-//! layer and object data: terrain (TIN, photo terrain, water level) as
-//! IfcGeographicElement, 3D BAG and CityGML buildings as IfcBuilding,
-//! pavements, green, water, structures, cables and pipes, sewers, earthworks,
-//! CPTs and boreholes (IfcBorehole with IfcGeotechnicalStratum), and the rest
-//! as IfcAnnotation. Axes become IfcAlignments with their horizontal layout
-//! and, when the axis has a design profile, the vertical layout. The project
-//! location gives the georeference (IfcProjectedCRS + IfcMapConversion);
-//! object data and the NLCS layer go along as property sets, layers as
-//! IfcPresentationLayerAssignment, colours as styles.
-
 pub mod alignment;
-// A corridor's surface as road parts and earthworks (stream uitwisseling).
 pub mod corridor;
 pub mod step;
 
@@ -36,47 +22,29 @@ use uuid::Uuid;
 
 pub const SCHEMA: &str = "IFC4X3_ADD2";
 
-/// What to export.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
-    /// Only these entities (the selection); `None` exports everything.
     pub only: Option<HashSet<Handle>>,
-    /// Leave texts out (labels, heights, parcel numbers).
     pub no_texts: bool,
 }
 
-/// The drawing to export.
 pub struct Source<'a> {
     pub doc: &'a CadDocument,
-    /// Drawing units per metre.
     pub f: f64,
     pub site: Option<&'a Site>,
-    /// The drawing's file name: names the project.
     pub name: String,
-    /// The drawing's own UUID ([`crate::identity`]): seeds the GlobalIds
-    /// of the project, the site and objects without a stored identity.
-    /// `None` for a file read without Open CAD Studio that has none yet:
-    /// then the file name seeds them ([`identity::file_drawing`]).
     pub drawing: Option<uuid::Uuid>,
 }
 
-/// What was written.
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub path: PathBuf,
-    /// Objects per IFC class.
     pub classes: BTreeMap<String, usize>,
-    /// Entities left out, per reason.
     pub skipped: BTreeMap<String, usize>,
     pub alignments: usize,
     pub instances: u64,
-    /// The CRS of the georeference, when the drawing has a project location.
     pub crs: Option<String>,
-    /// Evidence for a single vertical datum is inconsistent.
     pub height_warning: Option<String>,
-    /// The identities of exported objects that still depend on handles,
-    /// to store in the drawing so they stay what this file says: per
-    /// entity its handle, layer and record.
     pub identities: Vec<(Handle, String, ocs_plugin_api::host::ExtendedDataRecord)>,
 }
 
@@ -112,22 +80,18 @@ impl Report {
     }
 }
 
-/// Write the drawing as IFC 4.3 to `path`.
 pub fn write(src: &Source, opt: &Options, path: &Path) -> Result<Report, String> {
     let (mut report, file) = stage(src, opt, path)?;
     report.path = file.publish()?;
     Ok(report)
 }
 
-/// [`write`] up to a complete file that is not yet at `path`: an existing
-/// file there stays until [`crate::output::Complete::publish`].
 fn stage(src: &Source, opt: &Options, path: &Path) -> Result<(Report, crate::output::Complete), String> {
     let mut report = Report { path: path.to_path_buf(), ..Report::default() };
     let out = export(src, opt, crate::output::create(path)?, &mut report).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((report, out.complete()?))
 }
 
-/// Write the drawing as IFC 4.3 into any writer (tests).
 pub fn export<W: Write>(src: &Source, opt: &Options, out: W, report: &mut Report) -> io::Result<W> {
     let mut x = Exporter::new(src, out)?;
     x.run(opt, report)?;
@@ -135,10 +99,6 @@ pub fn export<W: Write>(src: &Source, opt: &Options, out: W, report: &mut Report
     x.step.finish()
 }
 
-// ── Coordinates ─────────────────────────────────────────────────────────────
-
-/// Drawing → IFC coordinates: metres from the project's base point (the
-/// map conversion holds the base point's map coordinates).
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub f: f64,
@@ -164,12 +124,9 @@ impl Frame {
     }
 }
 
-// ── Geometry of one entity ──────────────────────────────────────────────────
-
 #[derive(Clone, Debug)]
 enum Geo {
     Mesh { verts: Vec<[f64; 3]>, tris: Vec<[usize; 3]> },
-    /// Points, and per segment an arc's middle point (`None`: straight).
     Curve { pts: Vec<[f64; 3]>, mids: Vec<Option<[f64; 3]>>, closed: bool },
     Point([f64; 2], Option<f64>),
     Text { at: [f64; 3], value: String, rotation: f64 },
@@ -227,8 +184,6 @@ fn mesh(verts: Vec<[f64; 3]>, faces: impl IntoIterator<Item = Vec<usize>>) -> Re
     Ok(Geo::Mesh { verts, tris })
 }
 
-/// A polyline with DXF bulges: an arc's middle point lies on the right of
-/// the chord for a counter-clockwise arc (bulge > 0).
 fn bulge_curve(v: &[([f64; 3], f64)], closed: bool) -> Result<Geo, &'static str> {
     if v.len() < 2 {
         return Err("lege lijn");
@@ -256,7 +211,6 @@ fn polyline(pts: Vec<[f64; 3]>, closed: bool) -> Result<Geo, &'static str> {
     Ok(Geo::Curve { pts, mids: vec![None; n], closed })
 }
 
-/// MTEXT without its formatting codes.
 fn plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -269,7 +223,6 @@ fn plain(s: &str) -> String {
                 Some('\\') => out.push('\\'),
                 Some('{') => out.push('{'),
                 Some('}') => out.push('}'),
-                // \f…; \H…; \C…; and the like: skip to the semicolon.
                 Some(_) => {
                     for d in chars.by_ref() {
                         if d == ';' {
@@ -288,8 +241,6 @@ fn plain(s: &str) -> String {
 fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
     use ocs_plugin_api::host::codec::entities::TextHorizontalAlignment as H;
     let p = |v: &ocs_plugin_api::host::codec::Vector3| fr.p(v.x, v.y, v.z);
-    // A mesh without faces but with points (a column drawn as two points)
-    // still marks where its object is: as a line through them.
     let or_line = |g: Result<Geo, &'static str>, verts: Vec<[f64; 3]>| match g {
         Err(_) if verts.len() >= 2 => polyline(verts, false),
         other => other,
@@ -313,7 +264,6 @@ fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
             let face: Vec<usize> = (0..c.len()).collect();
             mesh(c, [face])
         }
-        // A 2D solid fill: its corners run 1-2-4-3.
         EntityType::Solid(s) => {
             let c = vec![p(&s.first_corner), p(&s.second_corner), p(&s.fourth_corner), p(&s.third_corner)];
             mesh(c, [vec![0, 1, 2, 3]])
@@ -388,8 +338,6 @@ fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
         }
         EntityType::RasterImage(_) => Err("kaartbeeld (raster)"),
         EntityType::Hatch(_) => Err("arcering"),
-        // A survey symbol (placed from a point code) stands for its object at
-        // the measured point; other blocks (vehicles, sheets) stay out.
         EntityType::Insert(i) if crate::civiel::data_value(e, "code").is_some() => Ok(Geo::point(p(&i.insert_point))),
         EntityType::Insert(_) => Err("blokverwijzing"),
         EntityType::Viewport(_) => Err("viewport"),
@@ -398,16 +346,11 @@ fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
     }
 }
 
-// ── What an object is ───────────────────────────────────────────────────────
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
-    /// One element per entity, or per object id when it has one.
     Element,
-    /// All faces of a layer in one triangulated surface.
     Terrain,
     Building,
-    /// A soil layer of a CPT or borehole.
     Stratum,
     Axis,
 }
@@ -428,7 +371,6 @@ fn annotation(kind: &'static str, object_type: Option<String>) -> Class {
     class("IfcAnnotation", Some(kind), object_type)
 }
 
-/// Object data as key/value pairs, in their order.
 type Data = Vec<(String, String)>;
 
 fn attributes(data: BTreeMap<String, String>) -> Data {
@@ -442,13 +384,10 @@ fn get<'a>(d: &'a Data, key: &str) -> Option<&'a str> {
     d.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty())
 }
 
-/// The road (IfcRoad) an object belongs to: its corridor, junction or roundabout.
 fn road_of(d: &Data) -> Option<&str> {
     get(d, "corridor").or_else(|| get(d, "kruispunt")).or_else(|| get(d, "rotonde"))
 }
 
-/// The sewer values of a pipe or manhole (CIV_SEWER, GWSW), under English
-/// names: invert levels (BOB) in m above the network's datum, sizes in mm.
 fn sewer_props(d: &Data) -> Data {
     let pick = |keys: &[&str]| keys.iter().find_map(|k| get(d, k)).map(str::to_string);
     let mut out = Data::new();
@@ -475,13 +414,9 @@ fn sewer_props(d: &Data) -> Data {
             out.push((name.to_string(), v));
         }
     }
-    // Only sewer objects: something with an invert level or a manhole bottom.
     if out.iter().any(|(k, _)| k.starts_with("InvertLevel") || k == "BottomLevel" || (k == "GroundLevel" && get(d, "rol") == Some("put"))) { out } else { Data::new() }
 }
 
-/// KLIC cables and pipes, after the NLCS objects of `nlcs::klic_object`.
-/// `symbol`: the NLCS symbol element (S), e.g. the hydrant itself rather
-/// than the fire main that leads to it.
 fn klic(o: &str, ot: Option<String>, symbol: bool) -> Class {
     let electric = o.starts_with("ET_") || o.starts_with("DATA_");
     if o.contains("BRANDHYDRANT") && symbol {
@@ -502,9 +437,6 @@ fn klic(o: &str, ot: Option<String>, symbol: bool) -> Class {
     class("IfcPipeSegment", Some("NOTDEFINED"), ot)
 }
 
-/// Several pressure fittings share one drawing layer. Only a verified
-/// placement tells us which component it is. Keep ordinary CAD linework
-/// and explicit layer classifications (e.g. hydrants) unchanged.
 fn library_class(fallback: Class, item: &Item) -> Class {
     if fallback.ifc != "IfcPipeSegment" || item.kind == "line" {
         return fallback;
@@ -530,14 +462,12 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
     if get(data, "bron") == Some("waterpeil") {
         return Ok(Class { role: Role::Terrain, ..class("IfcGeographicElement", Some("USERDEFINED"), Some("Waterpeil".into())) });
     }
-    // Civil analyses without an NLCS object, by their object data.
     for (key, what) in [("stroomgebied", "Stroomgebied"), ("plas", "Plas"), ("waterdruppel", "Waterdruppel"), ("vak", "Parkeervak")] {
         if get(data, key).is_some() && ln.is_none() {
             return Ok(annotation("USERDEFINED", Some(what.into())));
         }
     }
     let Some(ln) = ln else {
-        // Not an NLCS layer: GIS imports (OpenStreetMap, WFS, files) and the rest.
         let ot = Some(layer.to_string());
         return Ok(if is_mesh { class("IfcBuildingElementProxy", Some("USERDEFINED"), ot) } else { annotation("USERDEFINED", ot) });
     };
@@ -575,14 +505,10 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
             _ if is_mesh => class("IfcGeographicElement", Some("USERDEFINED"), ot),
             _ => annotation("USERDEFINED", ot),
         },
-        // A corridor's pavement layers as bodies: one course per material.
         "VH" if is_mesh && get(data, "laag").is_some() => {
             class("IfcCourse", Some(if get(data, "rol") == Some("verharding") { "PAVEMENT" } else { "USERDEFINED" }), get(data, "laag").map(str::to_string))
         }
-        // A corridor's formation and subgrade surfaces.
         "VH" | "GW" if is_mesh && get(data, "oppervlak").is_some() => Class { role: Role::Terrain, ..class("IfcGeographicElement", Some("USERDEFINED"), get(data, "oppervlak").map(str::to_string)) },
-        // A ditch or watercourse body, or a ditch line of a corridor; a loose
-        // water line (an infra library object) stays annotation.
         "GW" if o.starts_with("WATERGANG") && (is_mesh || road_of(data).is_some()) => class("IfcGeographicElement", Some("USERDEFINED"), ot),
         "VH" => match o {
             _ if o.starts_with("ONVERHARD") => class("IfcGeographicElement", Some("TERRAIN"), ot),
@@ -596,7 +522,6 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
         "WH" | "OB" => class("IfcGeographicElement", Some("USERDEFINED"), ot),
         "KL" => klic(o, ot, ln.element == "S"),
         "RI" => match o {
-            // Flow arrows of a sewer design are symbols, not pipes.
             _ if o.contains("STROMINGSRICHTING") => annotation("SYMBOL", ot),
             _ if o.contains("PUT") => class("IfcDistributionChamberElement", Some("MANHOLE"), ot),
             _ if o.contains("KOLK") => class("IfcDistributionChamberElement", Some("SUMP"), ot),
@@ -605,7 +530,6 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
         },
         "MO" if o.starts_with("ONDERZOEK_") && is_mesh => Class { role: Role::Stratum, ..class("IfcGeotechnicalStratum", Some("SOLID"), ot) },
         "MO" => annotation(if ln.element == "S" { "SYMBOL" } else { "USERDEFINED" }, ot),
-        // Sight lines of the sight distance check: drawing aids, not structures.
         "KW" if o == "ZICHTRUIMTE" => annotation("USERDEFINED", ot),
         "KW" => class("IfcCivilElement", None, ot),
         "GW" => match o {
@@ -629,7 +553,6 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
     })
 }
 
-/// The attributes after `Representation` (`Tag`, `PredefinedType`).
 fn tail(ifc: &str) -> (bool, bool) {
     match ifc {
         "IfcAnnotation" => (false, true),
@@ -638,9 +561,6 @@ fn tail(ifc: &str) -> (bool, bool) {
     }
 }
 
-// ── Grouping ────────────────────────────────────────────────────────────────
-
-/// A mesh assembled from many entities, with one colour per triangle.
 #[derive(Default)]
 struct Merged {
     verts: Vec<[f64; 3]>,
@@ -684,18 +604,12 @@ struct Group {
     layer: String,
     ln: Option<LayerName>,
     data: Data,
-    /// (identifier, type) → representation items.
     reps: BTreeMap<(&'static str, &'static str), Vec<Id>>,
     merged: Option<Merged>,
-    /// The CPT or borehole of a stratum.
     parent: Option<String>,
-    /// The corridor (IfcRoad) the object belongs to.
     road: Option<String>,
-    /// Plan extent [min x, min y, max x, max y].
     bbox: [f64; 4],
 }
-
-// ── The exporter ────────────────────────────────────────────────────────────
 
 struct Common {
     z_axis: Id,
@@ -718,7 +632,6 @@ struct Exporter<'a, W: Write> {
     base: [f64; 2],
     ids: Identities,
     guids: HashSet<Uuid>,
-    /// The entities that went into IFC objects.
     exported: Vec<Handle>,
     c: Common,
     surface_styles: HashMap<(u8, u8, u8, u8), Id>,
@@ -802,23 +715,18 @@ impl<'a, W: Write> Exporter<'a, W> {
         Ok(x)
     }
 
-    /// The GlobalId of an object (an IFC product of drawing entities).
     fn gid(&mut self, object: Uuid) -> String {
         text(&unique(&mut self.guids, object))
     }
 
-    /// The GlobalId of what belongs to `owner` (a property set, a relation,
-    /// a layout) in `role`.
     fn guid(&mut self, owner: Uuid, role: &str) -> String {
         self.gid(identity::derive(owner, role))
     }
 
-    /// The GlobalId of what belongs to the drawing as a whole.
     fn drawing_guid(&mut self, role: &str) -> String {
         self.guid(self.ids.drawing(), role)
     }
 
-    /// IfcProjectedCRS + IfcMapConversion from the project location.
     fn georeference(&mut self, report: &mut Report, heights: &HeightReferences) -> io::Result<()> {
         let vertical = match heights.common() {
             Ok(reference) => opt_text(Some(&reference.datum)),
@@ -879,7 +787,6 @@ impl<'a, W: Write> Exporter<'a, W> {
         self.step.add("IFCTRIANGULATEDFACESET", &format!("{pts},$,$,{},$", index_list(tris)))
     }
 
-    /// IfcIndexedPolyCurve: straight pieces as IfcLineIndex, arcs as IfcArcIndex.
     fn poly_curve(&mut self, pts: &[[f64; 3]], mids: &[Option<[f64; 3]>], closed: bool, d3: bool) -> io::Result<Id> {
         let mut all: Vec<[f64; 3]> = pts.to_vec();
         let mut segments: Vec<String> = Vec::new();
@@ -914,12 +821,10 @@ impl<'a, W: Write> Exporter<'a, W> {
             let flat: Vec<[f64; 2]> = all.iter().map(|p| [p[0], p[1]]).collect();
             self.step.add("IFCCARTESIANPOINTLIST2D", &format!("{},$", coord_list(&flat)))?
         };
-        // A plain open polyline needs no segment list; a closed one returns to its first point.
         let segs = if is_line_index(mids) && !closed { "$".to_string() } else { format!("({})", segments.join(",")) };
         self.step.add("IFCINDEXEDPOLYCURVE", &format!("{list},{segs},.F."))
     }
 
-    /// Representation items of one entity, styled and on its layer.
     fn items(&mut self, e: &EntityType, geo: &Geo, element: bool, closed_footprint: bool) -> io::Result<Vec<((&'static str, &'static str), Id)>> {
         let rgb = self.colour(e);
         let layer = e.common().layer.clone();
@@ -978,13 +883,11 @@ impl<'a, W: Write> Exporter<'a, W> {
         }
     }
 
-    /// IfcProductDefinitionShape for these items, or `$`.
     fn shape(&mut self, reps: &BTreeMap<(&'static str, &'static str), Vec<Id>>) -> io::Result<String> {
         if reps.is_empty() {
             return Ok("$".into());
         }
         let mut ids = Vec::new();
-        // Body before the others: viewers show the first.
         let mut keys: Vec<_> = reps.keys().copied().collect();
         keys.sort_by_key(|(id, _)| if *id == "Body" { 0 } else { 1 });
         for key in keys {
@@ -994,10 +897,6 @@ impl<'a, W: Write> Exporter<'a, W> {
         Ok(format!("{}", self.step.add("IFCPRODUCTDEFINITIONSHAPE", &format!("$,$,{}", refs(&ids)))?))
     }
 
-    /// A sewer pipe or manhole in 3D from its object data (CIV_SEWER or a
-    /// GWSW import): the pipe as a hollow tube along its invert levels, the
-    /// manhole as a shaft from its bottom to the ground. `None` without the
-    /// levels.
     fn sewer_body(&mut self, e: &EntityType, geo: &Geo, data: &Data) -> io::Result<Option<Id>> {
         let num = |k: &str| get(data, k).and_then(|v| v.replace(',', ".").parse::<f64>().ok()).filter(|v| v.is_finite());
         let item = match (geo, e) {
@@ -1015,14 +914,12 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
             (_, EntityType::Circle(c)) => {
                 let top = num("maaiveld").or_else(|| num("maaiveldhoogte"));
-                // A GWSW manhole has its height instead of its bottom.
                 let bottom = num("bob_laagst").or_else(|| top.zip(num("hoogte_put")).map(|(t, h)| t - h / 1000.0));
                 let (Some(top), Some(bottom)) = (top, bottom) else { return Ok(None) };
                 if top <= bottom {
                     return Ok(None);
                 }
                 let at = self.fr.p(c.center.x, c.center.y, 0.0);
-                // A GWSW manhole is drawn as a marker: its width gives the size.
                 let r = num("breedte_put").filter(|w| *w > 100.0).map(|w| w / 2000.0).unwrap_or(c.radius / self.fr.f);
                 let o = self.step.add("IFCCARTESIANPOINT", &format!("({},{},{})", coord(at[0]), coord(at[1]), coord(bottom)))?;
                 let place = self.step.add("IFCAXIS2PLACEMENT3D", &format!("{o},$,$"))?;
@@ -1038,8 +935,6 @@ impl<'a, W: Write> Exporter<'a, W> {
         Ok(Some(item))
     }
 
-    /// The NLCS and object data property sets of `owner`, an object's
-    /// product; `prefix` tells them apart from other products of the object.
     fn psets(&mut self, object: Uuid, prefix: &str, owner: Id, layer: &str, ln: Option<&LayerName>, data: &Data) -> io::Result<()> {
         let mut nlcs_props: Data = vec![("Laag".into(), layer.to_string())];
         if let Some(ln) = ln {
@@ -1074,7 +969,6 @@ impl<'a, W: Write> Exporter<'a, W> {
         self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({owner}),{set}")).map(|_| ())
     }
 
-    /// An element of any class with GlobalId `g`, after its class's attribute list.
     fn element(&mut self, g: &str, class: &Class, name: &str, description: &str, tag: Option<&str>, shape: &str) -> io::Result<Id> {
         let (has_tag, has_type) = tail(class.ifc);
         let mut args = format!(
@@ -1098,18 +992,12 @@ impl<'a, W: Write> Exporter<'a, W> {
         let doc = self.src.doc;
         let terrains = crate::civiel::terrein::TerrainGroups::new(doc);
         let fr = self.fr;
-        // Length profiles and cross sections are views in their own frame
-        // (AL-PROFIELBALK), not objects in the world: leave their contents out.
-        // A frame is a closed polyline, or one that returns to its start.
         let frames: Vec<[f64; 4]> = doc
             .model_space_entities()
             .filter(|e| matches!(e, EntityType::LwPolyline(l) if l.is_closed || is_ring(l)))
             .filter(|e| nlcs::parse_layer(&e.common().layer).is_ok_and(|ln| ln.group == "AL" && ln.object == "PROFIELBALK"))
             .filter_map(|e| geometry(e, &fr).ok().map(|g| g.bbox()))
             .collect();
-        // Views lie beside the project area: lines and texts wholly outside
-        // it and near a frame (a design line above the ground's height
-        // range, a PVI tick) belong to the view. Views hold no meshes.
         let project = self.src.site.map(|s| {
             let r = s.drawing_rect(fr.f);
             let (a, b) = (fr.p(r[0], r[1], 0.0), fr.p(r[2], r[3], 0.0));
@@ -1151,8 +1039,6 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
             let layer = e.common().layer.clone();
             let fields = crate::object_data::data(e);
-            // Each library object contributes one product. Its other parts
-            // remain visible as annotations, even on a pipe or cable layer.
             let (ln, item) = match library_part(e, &fields) {
                 Some(part) => match part.primary {
                     Some(p) => (Some(p.role), Some(p.item)),
@@ -1161,24 +1047,18 @@ impl<'a, W: Write> Exporter<'a, W> {
                 None => (nlcs::parse_layer(&layer).ok(), None),
             };
             let data = attributes(fields);
-            // The design profile is drawn in its length profile; the alignment carries it.
             if get(&data, "ontwerpprofiel").is_some() {
                 skip("profiel- en dwarsprofielweergave");
                 continue;
             }
-            // Sheet sets (`civiel::bladen`): view frames, match lines, sheet
-            // profiles and paper space are drawing sheets, not objects.
             if get(&data, "bladen").is_some() {
                 skip("tekenblad en profielkader");
                 continue;
             }
-            // Labels (`civiel::labels`) are annotation as a whole: without
-            // texts their ticks, crosses and arrows go too.
             if opt.no_texts && get(&data, "label").is_some() && get(&data, "vingerafdruk").is_some() {
                 skip("tekst");
                 continue;
             }
-            // An assembly drawn as a template section is no object.
             if get(&data, "profieltype").is_some() {
                 skip("profieltype");
                 continue;
@@ -1197,7 +1077,6 @@ impl<'a, W: Write> Exporter<'a, W> {
                 skip("profiel- en dwarsprofielweergave");
                 continue;
             }
-            // A symbol stands for its object: a circle marks a point.
             let geo = match (&geo, ln.as_ref().map(|l| l.element.as_str()), e) {
                 (Geo::Curve { .. }, Some("S"), EntityType::Circle(c)) => Geo::point(fr.p(c.center.x, c.center.y, c.center.z)),
                 _ => geo,
@@ -1210,9 +1089,6 @@ impl<'a, W: Write> Exporter<'a, W> {
                 }
                 cl = annotation("USERDEFINED", cl.object_type.clone());
             }
-            // Count all heights actually carried into the IFC. A plain 3D
-            // line, a building or a borehole cannot borrow a nearby datum.
-            // Symbols at drawing zero and label positions are decoration.
             let elevations = match &geo {
                 Geo::Mesh { .. } => true,
                 Geo::Curve { .. } => get(&data, "corridor").is_some()
@@ -1220,8 +1096,6 @@ impl<'a, W: Write> Exporter<'a, W> {
                 Geo::Point(_, Some(z)) => matches!(e, EntityType::Point(_)) || *z != 0.0,
                 Geo::Point(_, None) | Geo::Text { .. } => false,
             };
-            // A sewer can carry absolute levels in a solid made from a 2D
-            // symbol. Count its evidence below, alongside the body writer.
             let sewer = matches!(cl.ifc, "IfcPipeSegment" | "IfcDistributionChamberElement");
             if elevations && !sewer {
                 heights.include(e);
@@ -1229,14 +1103,11 @@ impl<'a, W: Write> Exporter<'a, W> {
             let id = get(&data, "identificatie").or_else(|| get(&data, "lokaal_id")).map(str::to_string);
             let bro = get(&data, "bro_id").map(str::to_string);
             let key = match cl.role {
-                // A file name is not a surface identifier. Use the same
-                // grouping as LandXML, including the declared height datum.
                 Role::Terrain if cl.predefined == Some("TERRAIN") && road_of(&data).is_none() => {
                     format!("terrain:{layer}:{}", terrains.key(e))
                 }
                 Role::Terrain => format!("terrain:{layer}:{}:{}", get(&data, "bron").unwrap_or(""), road_of(&data).unwrap_or("")),
                 Role::Building => format!("building:{}", id.clone().unwrap_or_else(|| format!("{h:?}"))),
-                // A point cloud mesh (CIV_MESH) can span several MESH entities: one object.
                 _ if cl.ifc != "IfcAnnotation" && get(&data, "mesh").is_some() => format!("mesh:{layer}:{}", get(&data, "mesh").unwrap_or("")),
                 _ if cl.ifc != "IfcAnnotation" && id.is_some() => format!("{}:{}", cl.ifc, id.clone().unwrap_or_default()),
                 _ => format!("entity:{}", handle_text(h)),
@@ -1250,7 +1121,6 @@ impl<'a, W: Write> Exporter<'a, W> {
                         (Role::Stratum, _) => get(&data, "grondsoort").or_else(|| get(&data, "grondsoort_nen")).map(str::to_string).unwrap_or_else(|| cl.object_type.clone().unwrap_or_default()),
                         _ => get(&data, "naam")
                             .or_else(|| get(&data, "name"))
-                            // A designed sewer (CIV_SEWER): manhole number, pipe "from-to".
                             .or_else(|| get(&data, "put"))
                             .or_else(|| get(&data, "leiding"))
                             .map(str::to_string)
@@ -1294,10 +1164,6 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
             if sewer {
                 let body = self.sewer_body(e, &geo, &data)?;
-                // Raw GWSW imports carry their source fields on the RI
-                // object. A designed network has its own declaration.
-                // The ground level alone already goes out as a property,
-                // also for a chamber without the depth to build a shaft.
                 let gwsw = ln.as_ref().is_some_and(|l| l.group == "RI")
                     && get(&data, "riool").is_none()
                     && ["bob_beginpunt_leiding", "bob_eindpunt_leiding", "maaiveldhoogte"].iter().any(|k| get(&data, k).is_some());
@@ -1311,7 +1177,6 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
         }
 
-        // Axes, each with its design profile.
         let mut alignments = Vec::new();
         let mut alignment_ids: HashMap<String, Id> = HashMap::new();
         for (e, data) in &axes {
@@ -1328,29 +1193,18 @@ impl<'a, W: Write> Exporter<'a, W> {
         report.alignments = alignments.len();
         self.georeference(report, &heights)?;
 
-        // An excavation (IfcEarthworksCut) is an opening: it cuts the existing
-        // ground and is not itself in the spatial structure. Without a ground
-        // surface it stays a geographic element.
-        // Empty terrain groups are skipped below. An outline, or a mesh whose
-        // faces collapse during vertex merging, cannot host an excavation.
-        // Prefer a real existing TIN over a draped photo (OG-DTM).
         let ground_groups: Vec<_> = groups.iter().enumerate().filter(|(_, g)| {
             g.class.role == Role::Terrain && g.class.predefined == Some("TERRAIN") && g.road.is_none()
                 && g.ln.as_ref().is_some_and(|l| l.status == nlcs::Status::B && l.object == "TRIANGULATIE")
                 && g.merged.as_ref().is_some_and(|m| !m.tris.is_empty())
         }).map(|(i, _)| i).collect();
-        // A standalone excavation has no computed relation to a survey.
-        // A corridor cut below always has the host that supplied its levels.
         let ground_index = match ground_groups.as_slice() { [i] => Some(*i), _ => None };
         if ground_index.is_none() {
             for g in groups.iter_mut().filter(|g| g.class.ifc == "IfcEarthworksCut") {
                 g.class = class("IfcGeographicElement", Some("USERDEFINED"), g.class.object_type.clone());
             }
         }
-        // An excavation: its ground's group, its product and the object it is.
         let mut cuts: Vec<(usize, Id, Uuid)> = Vec::new();
-        // A marking (IfcSurfaceFeature) adheres to the pavement it lies on;
-        // with no pavement beneath it is a civil element.
         let hosts: Vec<Option<usize>> = groups
             .iter()
             .map(|g| {
@@ -1374,14 +1228,10 @@ impl<'a, W: Write> Exporter<'a, W> {
         let mut written: Vec<Option<Id>> = vec![None; groups.len()];
         let mut features: Vec<(usize, Id)> = Vec::new();
 
-        // Elements, buildings, boreholes and roads.
         let mut contained: Vec<Id> = Vec::new();
         let mut buildings: Vec<Id> = Vec::new();
         let mut strata: BTreeMap<String, (Vec<Id>, String, Uuid)> = BTreeMap::new();
         let mut roads: BTreeMap<String, Vec<Id>> = BTreeMap::new();
-        // A corridor's design surface split into road parts and earthworks.
-        // Feature lines that run through a corridor's design surface belong
-        // to its road (the corridor gives only its axis line object data).
         let mut joins: Vec<(usize, String)> = Vec::new();
         for (gi, g) in groups.iter().enumerate() {
             if g.road.is_some() || g.handles.len() != 1 {
@@ -1399,8 +1249,6 @@ impl<'a, W: Write> Exporter<'a, W> {
         for (gi, r) in joins {
             groups[gi].road = Some(r);
         }
-        // Keep the exported surveys separate. A selection must not draw
-        // on another survey in the DWG. Ignore distant terrain up front.
         let mut grounds = Vec::new();
         for index in ground_groups {
             let g = &groups[index];
@@ -1411,7 +1259,6 @@ impl<'a, W: Write> Exporter<'a, W> {
                 grounds.push(Ground { index, handle: g.handles[0], bbox: g.bbox, tin });
             }
         }
-        // Each group is one object of the drawing: its first entity's.
         let objects: Vec<Uuid> = groups.iter().map(|g| g.handles.first().map(|h| self.ids.get(*h).element()).unwrap_or_else(|| self.ids.drawing())).collect();
         let mut road_parts: BTreeMap<String, RoadParts> = BTreeMap::new();
         for (gi, gr) in groups.iter_mut().enumerate() {
@@ -1435,7 +1282,6 @@ impl<'a, W: Write> Exporter<'a, W> {
                     let colours = self.step.add("IFCCOLOURRGBLIST", &format!("({})", list.join(",")))?;
                     let index: Vec<String> = m.face_colour.iter().map(|c| (c + 1).to_string()).collect();
                     self.step.add("IFCINDEXEDCOLOURMAP", &format!("{item},$,{colours},({})", index.join(",")))?;
-                    // A plain style too, for viewers without colour maps.
                     let s = self.surface_style(m.colours[0], 0)?;
                     self.style(item, s)?;
                 }
@@ -1465,8 +1311,6 @@ impl<'a, W: Write> Exporter<'a, W> {
                         _ if gr.class.ifc == "IfcEarthworksCut" => cuts.extend(ground_index.map(|i| (i, id, object))),
                         _ if gr.class.ifc == "IfcSurfaceFeature" => features.push((hosts[gi].unwrap_or(0), id)),
                         (Role::Stratum, Some(p), _) => {
-                            // A borehole is its BRO id in this drawing,
-                            // whichever of its strata and views are drawn.
                             let hole = get(&gr.data, "bro_id").map(|bro| identity::derive(self.ids.drawing(), &format!("borehole:{bro}"))).unwrap_or(object);
                             strata.entry(p.clone()).or_insert_with(|| (Vec::new(), gr.class.object_type.clone().unwrap_or_default(), hole)).0.push(id)
                         }
@@ -1513,8 +1357,6 @@ impl<'a, W: Write> Exporter<'a, W> {
         names.sort();
         names.dedup();
         for name in names {
-            // A road is its name in this drawing, whichever of its surfaces,
-            // bodies and lines are drawn or exported.
             let lead = identity::derive(self.ids.drawing(), &format!("road:{name}"));
             let g = self.guid(lead, "road");
             let road = self.step.add("IFCROAD", &format!("{g},$,{},$,$,{},$,$,.ELEMENT.,$", text(name), self.c.placement))?;
@@ -1581,9 +1423,6 @@ impl<'a, W: Write> Exporter<'a, W> {
         self.step.add("IFCCURVESEGMENT", &format!(".{transition}.,{place},IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE({}),{parent}", real(length)))
     }
 
-    /// IfcAlignment with its horizontal layout and, with a design profile,
-    /// the vertical one; the axis geometry as IfcCompositeCurve and
-    /// IfcGradientCurve; a station referent at the start.
     fn alignment(&mut self, e: &EntityType, al: &Alignment, data: &Data, pvis: Option<&[Pvi]>) -> io::Result<Option<Id>> {
         let mut h: Vec<HSeg> = alignment::horizontal(al, self.fr.f);
         if h.is_empty() {
@@ -1596,7 +1435,6 @@ impl<'a, W: Write> Exporter<'a, W> {
         let handle = handle_text(e.common().handle);
         let object = self.ids.get(e.common().handle).element();
 
-        // Geometry: the horizontal composite curve …
         let mut segs = Vec::new();
         for (i, s) in h.iter().enumerate() {
             let next = h.get(i + 1).cloned().unwrap_or_else(|| {
@@ -1605,7 +1443,6 @@ impl<'a, W: Write> Exporter<'a, W> {
             });
             let place = self.placement2(s.start, s.dir)?;
             if let Some((a, t0)) = s.clothoid() {
-                // A clothoid: the part of an IfcClothoid from parameter t0 on.
                 let parent = self.step.add("IFCCLOTHOID", &format!("{},{}", self.c.identity2, real(a)))?;
                 segs.push(self.step.add(
                     "IFCCURVESEGMENT",
@@ -1625,7 +1462,6 @@ impl<'a, W: Write> Exporter<'a, W> {
         segs.push(self.curve_segment("DISCONTINUOUS", place, 0.0, self.c.line2)?);
         let composite = self.step.add("IFCCOMPOSITECURVE", &format!("{},.F.", refs(&segs)))?;
 
-        // … and the vertical gradient curve over it.
         let mut reps = Vec::new();
         if v.is_empty() {
             reps.push(self.step.add("IFCSHAPEREPRESENTATION", &format!("{},'Axis','Curve2D',({composite})", self.c.axis))?);
@@ -1657,7 +1493,6 @@ impl<'a, W: Write> Exporter<'a, W> {
         let g = self.gid(object);
         let alignment = self.step.add("IFCALIGNMENT", &format!("{g},$,{},{},$,{},{shape},$", text(&name), text(&format!("DWG {handle}")), self.c.placement))?;
 
-        // Semantics: the layouts and their segments.
         let g = self.guid(object, "horizontal");
         let horizontal = self.step.add("IFCALIGNMENTHORIZONTAL", &format!("{g},$,$,$,$,$,$"))?;
         let mut layouts = vec![horizontal];
@@ -1692,8 +1527,6 @@ impl<'a, W: Write> Exporter<'a, W> {
             let g = self.guid(object, "vnest");
             self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{vertical},{}", refs(&vs)))?;
         }
-        // The cant of a rail track (IfcAlignmentCant), from its object data:
-        // the outer rail raised, constant in curves, linear along clothoids.
         let cant = get(data, "verkanting_mm").map(|c| crate::civiel::spoor::cant_segments(al, self.fr.f, c)).unwrap_or_default();
         if let Some(last) = cant.last().cloned() {
             let g = self.guid(object, "cant");
@@ -1702,7 +1535,6 @@ impl<'a, W: Write> Exporter<'a, W> {
             let end_seg = crate::civiel::spoor::CantSeg { s0: last.s0 + last.len, len: 0.0, d0: last.d1, d1: last.d1, side: last.side };
             let mut cs = Vec::new();
             for (i, c) in cant.iter().chain(std::iter::once(&end_seg)).enumerate() {
-                // Left and right rail (m): the rail on the outside of the curve goes up.
                 let rails = |d: f64| if c.side > 0.0 { (0.0, d / 1000.0) } else if c.side < 0.0 { (d / 1000.0, 0.0) } else { (0.0, 0.0) };
                 let ((l0, r0), (l1, r1)) = (rails(c.d0), rails(c.d1));
                 let linear = (c.d1 - c.d0).abs() > 1e-9;
@@ -1720,7 +1552,6 @@ impl<'a, W: Write> Exporter<'a, W> {
         let g = self.guid(object, "layouts");
         self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{alignment},{}", refs(&layouts)))?;
 
-        // Stationing: a referent at the start.
         let along = self.step.add("IFCPOINTBYDISTANCEEXPRESSION", &format!("IFCLENGTHMEASURE(0.),$,$,$,{composite}"))?;
         let linear = self.step.add("IFCAXIS2PLACEMENTLINEAR", &format!("{along},$,$"))?;
         let s0 = h[0].start;
@@ -1747,9 +1578,6 @@ impl<'a, W: Write> Exporter<'a, W> {
     }
 }
 
-// ── Corridors: road parts and earthworks (stream uitwisseling) ───────────────
-
-/// One exported ground and its group in the IFC file.
 struct Ground {
     index: usize,
     handle: Handle,
@@ -1761,22 +1589,15 @@ fn boxes_overlap(a: [f64; 4], b: [f64; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
-/// What a corridor's design surface became.
 #[derive(Default)]
 struct RoadParts {
-    /// Road parts: name, IfcRoadPartTypeEnum, the elements they contain.
     parts: Vec<(String, &'static str, Vec<Id>)>,
-    /// Elements of the road itself (the fill body; for a dike everything).
     members: Vec<Id>,
-    /// Each cut voids the particular ground it was measured against.
     cuts: Vec<(usize, Id, Uuid)>,
-    /// The corridor's axis, which positions the road.
     axis: String,
 }
 
 impl RoadParts {
-    /// Add the parts of another surface of the same road: one road part of
-    /// each kind.
     fn join(&mut self, other: RoadParts) {
         for (name, kind, members) in other.parts {
             match self.parts.iter_mut().find(|p| p.1 == kind) {
@@ -1793,8 +1614,6 @@ impl RoadParts {
 }
 
 impl<W: Write> Exporter<'_, W> {
-    /// Keep adjacent surveys separate so each cut has exactly one IFC
-    /// host. Overlap matters only where the road actually uses the ground.
     fn corridor_grounds<'a>(&self, gr: &Group, design: &Tin, grounds: &'a [Ground]) -> Result<Vec<&'a Ground>, String> {
         let mut selected: Vec<&Ground> = Vec::new();
         let mut heights = HeightReferences::default();
@@ -1814,13 +1633,6 @@ impl<W: Write> Exporter<'_, W> {
         Ok(selected)
     }
 
-    /// A surface of the corridor (its design surface, the subgrade) as road
-    /// parts and earthworks: each triangle by the offset of its centre from
-    /// the axis (pavement up to the asphalt edge, then the shoulder or crest,
-    /// then the slopes), and the fill and cut bodies against the existing
-    /// ground (`grounds`, drawing units). What it makes derives its identity
-    /// from the surface's own (`surface`). `None` when the corridor's axis is
-    /// not in the drawing.
     fn corridor_parts(&mut self, gr: &Group, m: &Merged, surface: Uuid, grounds: &[Ground], report: &mut Report) -> io::Result<Option<RoadParts>> {
         use corridor::{Edges, Part};
         let tr = crate::lang::tr;
@@ -1837,7 +1649,6 @@ impl<W: Write> Exporter<'_, W> {
             .find_map(Alignment::from_entity);
         let Some(al) = al else { return Ok(None) };
         let to_drawing = |p: &[f64; 3]| [(p[0] - fr.dx) * fr.f, (p[1] - fr.dy) * fr.f];
-        // The parts' edges: the feature lines that run through this surface.
         let mut edges = Edges::default();
         for e in doc.model_space_entities() {
             let EntityType::Polyline3D(p) = e else { continue };
@@ -1860,7 +1671,6 @@ impl<W: Write> Exporter<'_, W> {
         let is_road = edges.pavement.is_some();
         let layer = gr.layer.clone();
         let mut out = RoadParts { parts: Vec::new(), members: Vec::new(), cuts: Vec::new(), axis: axis_name };
-        // A triangulated body as a product shape, styled and on the corridor's layer.
         let body = |x: &mut Self, pts: &[[f64; 3]], tris: &[[usize; 3]], closed: Option<bool>, rgb: (u8, u8, u8), transparency: u8| -> io::Result<String> {
             let list = x.step.add("IFCCARTESIANPOINTLIST3D", &format!("{},$", coord_list(pts)))?;
             let closed = closed.map(|c| if c { ".T." } else { ".F." }).unwrap_or("$");
@@ -1872,7 +1682,6 @@ impl<W: Write> Exporter<'_, W> {
             reps.insert(("Body", "Tessellation"), vec![item]);
             x.shape(&reps)
         };
-        // The surface parts as courses: parts, key, name, course type, colour, road part.
         struct Course {
             want: &'static [Part],
             id: &'static str,
@@ -1903,7 +1712,6 @@ impl<W: Write> Exporter<'_, W> {
             let course = self.element(&g, &class("IfcCourse", Some(kind), None), name, &road, None, &shape)?;
             *report.classes.entry("IfcCourse".into()).or_insert(0) += 1;
             let element = if kind == "PAVEMENT" {
-                // The course is the pavement's top: the assembly has no build-up.
                 let desc = tr("rijstroken (alleen het bovenvlak; het sjabloon heeft geen opbouw)", "lanes (top surface only; the assembly has no layer build-up)");
                 let g = self.guid(surface, "el:verharding");
                 let pavement = self.element(&g, &class("IfcPavement", Some("FLEXIBLE"), None), tr("Verharding", "Pavement"), desc, None, "$")?;
@@ -1926,7 +1734,6 @@ impl<W: Write> Exporter<'_, W> {
                 out.members.push(element);
             }
         }
-        // Earthworks between the design and the existing ground.
         if grounds.is_empty() {
             return Ok(Some(out));
         }
@@ -1940,8 +1747,6 @@ impl<W: Write> Exporter<'_, W> {
             }
         };
         for ground in selected {
-            // A body lies between this surface and one ground: both name it,
-            // however many grounds the export holds.
             let key = format!("{}:", self.ids.get(ground.handle).element());
             for (fill, b) in [true, false].into_iter().zip(corridor::earth_bodies(&design, &ground.tin, fr)) {
                 if b.triangles.is_empty() {
@@ -1970,8 +1775,6 @@ impl<W: Write> Exporter<'_, W> {
         Ok(Some(out))
     }
 
-    /// The road's parts, each containing its element, and the alignment
-    /// that positions the road.
     fn road_parts(&mut self, lead: Uuid, road: Id, rp: &RoadParts, alignments: &HashMap<String, Id>, report: &mut Report) -> io::Result<()> {
         let mut parts = Vec::new();
         for (part_name, kind, members) in &rp.parts {
@@ -2003,8 +1806,6 @@ fn area(b: &[f64; 4]) -> f64 {
     (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0)
 }
 
-/// A GlobalId that is not yet in this file: `id` itself, compressed to the
-/// 22 characters of IFC, or an id derived from it should it repeat.
 fn unique(seen: &mut HashSet<Uuid>, id: Uuid) -> String {
     let mut u = id;
     let mut n = 1;
@@ -2024,8 +1825,6 @@ fn rgb_args(c: (u8, u8, u8)) -> String {
     format!("{},{},{}", f(c.0), f(c.1), f(c.2))
 }
 
-/// A property value: a number as IfcReal, the rest as IfcLabel (ids with a
-/// leading zero stay text).
 fn value(v: &str) -> String {
     let t = v.replace(',', ".");
     let numeric = t.parse::<f64>().is_ok_and(f64::is_finite) && !(t.len() > 1 && t.starts_with('0') && !t.starts_with("0.")) && t.len() < 16 && !t.ends_with('.');
@@ -2036,8 +1835,6 @@ fn value(v: &str) -> String {
     }
 }
 
-/// Degrees as IfcCompoundPlaneAngleMeasure (degrees, minutes, seconds,
-/// millionths of a second, all with the sign of the angle).
 fn compound(deg: f64) -> String {
     let sign = if deg < 0.0 { -1 } else { 1 };
     let total = (deg.abs() * 3600.0 * 1e6).round() as i64;
@@ -2047,8 +1844,6 @@ fn compound(deg: f64) -> String {
     format!("({},{},{},{})", sign * d, sign * m, sign * s, sign * micro)
 }
 
-/// Layer colours: from the layer table, or from the NLCS table for a
-/// drawing shared without one.
 fn layer_colours(doc: &CadDocument) -> HashMap<String, (u8, u8, u8)> {
     let mut out = HashMap::new();
     for l in doc.layers.iter() {
@@ -2081,9 +1876,6 @@ fn nlcs_colour(layer: &str) -> Option<(u8, u8, u8)> {
     Some(spec.true_color.unwrap_or(spec.rgb))
 }
 
-// ── The command ─────────────────────────────────────────────────────────────
-
-/// The arguments of `GIS_IFC` and `CIV_IFC`: the file, selection only, texts.
 pub fn args(a: &crate::civiel::api::Args) -> (Option<PathBuf>, bool, bool) {
     let path = a.str("BESTAND").or_else(|| a.str("PAD")).map(PathBuf::from);
     let selection = a.words.iter().any(|w| w.eq_ignore_ascii_case("SELECTIE") || w.eq_ignore_ascii_case("SELECTION"));
@@ -2091,8 +1883,6 @@ pub fn args(a: &crate::civiel::api::Args) -> (Option<PathBuf>, bool, bool) {
     (path, selection, texts)
 }
 
-/// `GIS_IFC` / `CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]`: the drawing as IFC 4.3
-/// beside it (`<tekening>_IFC4X3.ifc`).
 pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = crate::bridge::target().ok_or("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad")?;
     progress(crate::lang::tr("Tekening lezen…", "Reading the drawing…").into());
@@ -2110,9 +1900,6 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     let name = t.doc_path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "tekening".into());
     let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("IFC4X3.ifc"));
     progress(format!("IFC 4x3 → {}", path.display()));
-    // The drawing changes only once the file is complete: its UUID is kept
-    // before the file replaces one at `path`, and taken back should that
-    // fail. Until then a failure leaves the drawing and `path` as they were.
     let drawing = crate::identity::DrawingId::read();
     let src = Source { doc: &doc, f: t.unit_factor, site: site.as_ref(), name, drawing: Some(drawing.id) };
     let (mut report, file) = stage(&src, &Options { only, no_texts: !texts }, &path)?;
@@ -2122,7 +1909,6 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
             drawing.forget();
         }
     })?;
-    // From now on the issued identities no longer depend on handles.
     let stored = crate::identity::store(&report.identities);
     crate::civiel::api::note("identiteiten", stored.objects);
     if stored.refused > 0 {
@@ -2205,25 +1991,21 @@ pub mod tests {
         EntityType::Polyline3D(p)
     }
 
-    /// A drawing with one of everything Open Infra draws.
     pub fn sample() -> CadDocument {
         let mut doc = CadDocument::new();
         let mut add = |e: EntityType| {
             doc.add_entity(e).unwrap();
         };
-        // Clothoids into and out of the curve; their records restore them exactly.
         let al = Alignment::from_layout(&[[0.0, 0.0], [100.0, 0.0], [180.0, 80.0]], &[60.0], &[Transition::Length(20.0)]).unwrap();
         let (poly, spirals) = al.to_polyline_data(0.001);
         let mut d: Vec<(&str, &str)> = vec![("as", "A1"), ("beginstation", "0.000")];
         d.extend(spirals.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         add(on(EntityType::LwPolyline(poly), &nl("AM", "AS", Element::G, Status::N), &d));
-        // A rail track with cant (IfcAlignmentCant).
         let rail = Alignment::from_layout(&[[0.0, -200.0], [200.0, -200.0], [350.0, -120.0]], &[500.0], &[Transition::Length(40.0)]).unwrap();
         let (poly, spirals) = rail.to_polyline_data(0.001);
         let mut d: Vec<(&str, &str)> = vec![("as", "S1"), ("spoor", "S1"), ("snelheid_kmh", "80"), ("verkanting_mm", "100")];
         d.extend(spirals.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         add(on(EntityType::LwPolyline(poly), &nl("AM", "AS_SPOOR_TREIN", Element::G, Status::N), &d));
-        // The length profile: a frame with the design profile and the ground inside.
         add(on(lw(&[[900.0, 990.0], [1200.0, 990.0], [1200.0, 1050.0], [900.0, 1050.0]], true, 0.0), &nl("AL", "PROFIELBALK", Element::G, Status::N), &[("lengteprofiel", "Lengteprofiel A1")]));
         add(on(
             lw(&[[910.0, 1000.0], [1010.0, 1020.0], [1090.0, 1010.0]], false, 0.0),
@@ -2231,12 +2013,9 @@ pub mod tests {
             &[("ontwerpprofiel", "Ontwerpprofiel A1"), ("as", "A1"), ("pvi", "0.000:10.000;100.000:12.000;180.000:11.000"), ("boog_m", "40")],
         ));
         add(on(lw(&[[910.0, 995.0], [1090.0, 998.0]], false, 0.0), &nl("GW", "MAAIVELD", Element::G, Status::B), &[]));
-        // A cross-section view: its frame returns to its start, open; the axis line inside.
         add(on(lw(&[[1300.0, 990.0], [1360.0, 990.0], [1360.0, 1020.0], [1300.0, 1020.0], [1300.0, 990.0]], false, 0.0), &nl("AL", "PROFIELBALK", Element::G, Status::N), &[]));
         add(on(lw(&[[1330.0, 995.0], [1330.0, 1018.0]], false, 0.0), &nl("AM", "AS", Element::G, Status::N), &[]));
-        // A PVI tick just above the length profile's frame (the design lies higher than the ground).
         add(on(lw(&[[1010.0, 1052.0], [1010.0, 1056.0]], false, 0.0), &nl("AM", "AS", Element::G, Status::N), &[]));
-        // The corridor's axis as a 3D feature line: part of the road, not a second alignment.
         add(on(line3(&[[0.0, 0.0, 10.0], [100.0, 0.0, 12.0]]), &nl("AM", "AS", Element::G, Status::N), &[("corridor", "Corridor A1"), ("as", "A1")]));
         add(on(mesh(&[[0.0, -20.0, 1.0], [200.0, -20.0, 1.5], [200.0, 100.0, 2.0], [0.0, 100.0, 1.2]], &[&[0, 1, 2], &[0, 2, 3]], None), &nl("OG", "TRIANGULATIE", Element::G, Status::B), &[("bron", "TIN")]));
         let pand = [("bron", "3D BAG LoD 2.2"), ("identificatie", "NL.IMBAG.Pand.0505100000012345"), ("bouwjaar", "1470"), ("maaiveld_m", "1.20")];
@@ -2297,7 +2076,6 @@ pub mod tests {
         (String::from_utf8(out).unwrap(), report)
     }
 
-    /// A corridor's bodies, a junction and an assembly drawing (corridor stream).
     #[test]
     fn corridor_parts_and_layers() {
         let mut doc = CadDocument::new();
@@ -2327,8 +2105,6 @@ pub mod tests {
         assert!(out.contains(".PAVEMENT.") && out.contains("'menggranulaat (fundering)'"), "courses: surfacing and a named foundation");
     }
 
-    /// A designed sewer (CIV_SEWER): pipes as hollow tubes at their invert
-    /// levels, manholes as shafts, the BOB as properties, flow arrows as symbols.
     #[test]
     fn a_designed_sewer_becomes_pipes_and_manholes() {
         let mut doc = CadDocument::new();
@@ -2355,7 +2131,6 @@ pub mod tests {
         assert!(ifc.contains("IFCSWEPTDISKSOLID") && ifc.contains("IFCEXTRUDEDAREASOLID"), "3D bodies");
         assert!(ifc.contains("'OpenInfra_Sewer'") && ifc.contains("'InvertLevelStart'") && ifc.contains("'GroundLevel'"));
         assert!(ifc.contains("'P101-P102'") && ifc.contains("'P101'"), "names");
-        // The tube's axis runs at the invert plus half the inner diameter.
         assert!(ifc.contains(&format!("{})", coord(1.2 + 0.1177))), "axis height");
     }
 
@@ -2401,7 +2176,6 @@ pub mod tests {
         ] {
             assert!(ifc.contains(needle), "missing {needle}");
         }
-        // Local coordinates: metres from the base point; the base point in the map conversion.
         assert!(ifc.contains(",105000.,425000.,0.,1.,0.,$);"));
     }
 
@@ -2434,11 +2208,8 @@ pub mod tests {
         }
     }
 
-    /// A drawing saved under another name keeps every GlobalId; another
-    /// drawing with the same name and the same handles shares none.
     #[test]
     fn the_same_drawing_gives_the_same_ids() {
-        // The GlobalId of every rooted instance: its first attribute.
         let ids = |s: &str, classes: &[&str]| {
             s.lines()
                 .filter(|l| classes.is_empty() || classes.iter().any(|c| l.contains(&format!("={c}("))))
@@ -2455,8 +2226,6 @@ pub mod tests {
         let (c, _) = export_drawing("voorbeeld.dwg", Uuid::from_u128(0x7c0e_1a4e_0000_4000_8000_0000_0000_0002));
         let other: HashSet<String> = ids(&c, &objects).into_iter().collect();
         assert!(ids(&a, &objects).iter().all(|g| !other.contains(g)));
-        // A road and a borehole span several objects. Exported whole or
-        // only in part, each keeps its GlobalId.
         let doc = sample();
         let site = sample_site();
         let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "voorbeeld.dwg".into(), drawing: Some(drawing) };
@@ -2470,9 +2239,6 @@ pub mod tests {
             assert!(!found.is_empty() && found.iter().all(|g| ids(&a, &aggregates).contains(g)), "{field}: {found:?} {:?}", ids(&a, &aggregates));
         }
 
-        // A borehole is its BRO id in this drawing: a soil-profile label
-        // that carries the same BRO id, drawn before the strata, comes and
-        // goes without changing the borehole's GlobalId.
         let mut doc = CadDocument::new();
         let bro = [("bron", "BRO CPT"), ("bro_id", "CPT000000012345")];
         let text = Text::with_value("CPT000000012345".to_string(), Vector3::new(50.0, 52.0, 0.0)).with_height(1.0);
@@ -2492,10 +2258,6 @@ pub mod tests {
         assert_eq!(with_label.len(), 1);
         assert_eq!(with_label, borehole(&doc), "the borehole's GlobalId follows its view graphics");
 
-        // Every surface of a corridor (its design surface, the subgrade
-        // below it) gives its own courses: no two ask for one GlobalId, and
-        // a surface exported alone keeps the GlobalIds the whole drawing
-        // gives it. Each course is in a part of the road.
         let mut doc = corridor_sample();
         let Some(EntityType::Mesh(design)) = doc.model_space_entities().find(|e| matches!(e, EntityType::Mesh(_)) && crate::object_data::value(e, "corridor").is_some()).cloned() else { panic!("no design surface") };
         let lower: Vec<[f64; 3]> = design.vertices.iter().map(|v| [v.x, v.y, v.z - 0.25]).collect();
@@ -2510,7 +2272,6 @@ pub mod tests {
             let lines: Vec<&str> = ifc.lines().filter(|l| l.contains("=IFCCOURSE(")).collect();
             let member = |r: &str, id: &str| [format!("({id},"), format!(",{id},"), format!(",{id})"), format!("({id})")].iter().any(|m| r.contains(m.as_str()));
             for l in &lines {
-                // The pavement course through the pavement it makes up.
                 let course = l.split('=').next().unwrap();
                 let id = ifc.lines().find(|r| r.contains("=IFCRELAGGREGATES(") && member(r, course)).map(|r| r.split("$,$,$,").nth(1).unwrap().split(',').next().unwrap().to_string()).unwrap_or(course.to_string());
                 assert!(ifc.lines().any(|r| r.contains("=IFCRELCONTAINEDINSPATIALSTRUCTURE(") && member(r, &id)), "{l} is in no road part");
@@ -2520,8 +2281,6 @@ pub mod tests {
         let whole = courses(None);
         let surfaces: Vec<Handle> = doc.model_space_entities().filter(|e| matches!(e, EntityType::Mesh(_)) && crate::object_data::value(e, "corridor").is_some()).map(|e| e.common().handle).collect();
         let alone: Vec<Vec<String>> = surfaces.iter().map(|h| courses(Some(*h))).collect();
-        // The ground in two halves: a body between the design surface and
-        // one half keeps its GlobalId whether the export holds one half or both.
         let mut doc = corridor_sample();
         let ground = doc.model_space_entities().find(|e| crate::object_data::value(e, "terrein").is_some()).map(|e| e.common().handle).unwrap();
         doc.remove_entity(ground);
@@ -2569,15 +2328,12 @@ pub mod tests {
 
     #[test]
     fn excavation_with_collapsed_terrain_stays_geographic() {
-        // Merged terrain vertices are deduplicated to millimetres. All three
-        // vertices collapse, so this otherwise non-empty mesh is not emitted.
         let terrain = mesh(&[[0.0, 0.0, 0.0], [0.0001, 0.0, 0.0], [0.0, 0.0001, 0.0]], &[&[0, 1, 2]], None);
         check_excavation_without_exported_ground(terrain, "ontgraving-ingeklapt-terrein");
     }
 
     #[test]
     fn excavation_with_only_a_terrain_outline_stays_geographic() {
-        // A terrain outline also creates a terrain group without mesh faces.
         let terrain = lw(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0], [0.0, 5.0]], true, 0.0);
         check_excavation_without_exported_ground(terrain, "ontgraving-terreinomtrek");
     }
@@ -2615,14 +2371,11 @@ pub mod tests {
         assert_eq!(r.skipped.get("tekenblad en profielkader"), Some(&3), "{:?}", r.skipped);
         assert_eq!(r.classes.get("IfcAnnotation"), Some(&2), "{:?}", r.classes);
         let r = run(&Options { no_texts: true, ..Options::default() });
-        // The three texts and the label's tick; the sheet frame stays a sheet part.
         assert_eq!(r.skipped.get("tekst"), Some(&4), "{:?}", r.skipped);
         assert_eq!(r.skipped.get("tekenblad en profielkader"), Some(&1), "{:?}", r.skipped);
         assert_eq!(r.classes.get("IfcAnnotation"), None, "{:?}", r.classes);
     }
 
-    /// A road corridor over flat ground: the alignment, the existing TIN,
-    /// the corridor's design surface and its feature lines.
     pub fn corridor_sample() -> CadDocument {
         let mut doc = CadDocument::new();
         let mut add = |e: EntityType| {
@@ -2631,8 +2384,6 @@ pub mod tests {
         let al = Alignment::from_pis(&[[0.0, 0.0], [100.0, 0.0]], &[]).unwrap();
         add(on(EntityType::LwPolyline(al.to_polyline()), &nl("AM", "AS", Element::G, Status::N), &[("as", "A2"), ("beginstation", "0.000")]));
         add(on(mesh(&[[-10.0, -20.0, 1.0], [110.0, -20.0, 1.0], [110.0, 20.0, 1.0], [-10.0, 20.0, 1.0]], &[&[0, 1, 2], &[0, 2, 3]], None), &nl("OG", "TRIANGULATIE", Element::G, Status::B), &[("terrein", "Terrein 1"), ("bron", "AHN")]));
-        // The "weg" assembly 1 m above the ground, right of the axis is -y:
-        // toe, shoulder, lane, axis, lane, shoulder, toe.
         let profile = [(-8.0, 1.0), (-4.75, 1.86), (-3.25, 1.92), (0.0, 2.0), (3.25, 1.92), (4.75, 1.86), (8.0, 1.0)];
         let mut verts = Vec::new();
         for x in [0.0, 50.0, 100.0] {
@@ -2681,14 +2432,11 @@ pub mod tests {
         assert_eq!(n("IfcEarthworksCut"), 0, "the road lies above the ground everywhere");
         let ifc = std::fs::read_to_string(dir.join("corridor.ifc")).unwrap();
         assert_eq!(ifc.matches(".TERRAIN.").count(), 1, "only the existing ground; the design surface became the road");
-        // The road holds its parts and the feature lines that run through it.
         let road_rel = ifc.lines().find(|l| l.contains("=IFCRELCONTAINEDINSPATIALSTRUCTURE(") && l.contains(&format!(",{});", ifc.lines().find(|l| l.contains("=IFCROAD(")).unwrap().split('=').next().unwrap()))).unwrap();
         assert!(road_rel.matches('#').count() >= 7, "fill and six edge lines in the road: {road_rel}");
         for needle in [".CARRIAGEWAY.", ".SOFTSHOULDER.", ".ROADSIDE.", ".PAVEMENT.", ".EMBANKMENT.", "IFCRELPOSITIONS(", "'OpenInfra_Earthworks'"] {
             assert!(ifc.contains(needle), "missing {needle}");
         }
-        // The fill: the cross section's area (trapezoids from the axis out)
-        // over 100 m, as a closed body.
         let half = (1.0 + 0.92) / 2.0 * 3.25 + (0.92 + 0.86) / 2.0 * 1.5 + 0.86 / 2.0 * 3.25;
         let volume: f64 = ifc
             .lines()
@@ -2701,7 +2449,6 @@ pub mod tests {
         assert!(ifc.contains("IFCREAL(1.)") || ifc.contains("IFCLABEL('true')"), "closed");
     }
 
-    /// Writes target/ifc-test/voorbeeld.ifc for tests/ifc_validate.py.
     #[test]
     fn writes_the_sample_for_the_validator() {
         let doc = sample();

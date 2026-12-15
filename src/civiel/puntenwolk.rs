@@ -1,22 +1,3 @@
-//! Point clouds for the civil tools: a TIN from the ground points of the AHN
-//! point cloud or a file (LAS/LAZ/COPC, E57, PLY, PTS, XYZ), and ground
-//! lines for the length profile and cross sections from a strip of points
-//! along the axis.
-//!
-//! - **Input** ([`Invoer`]): the AHN COPC tiles of the project area or a
-//!   selected area, or a file. Points stream: the AHN and COPC files by
-//!   box, other files in one pass; nothing holds the whole cloud.
-//! - **Classes** ([`Klassen`]): ASPRS classes taken as ground (2 ground and
-//!   9 water by default). A cloud without class 2 points, or `KLASSEN=AUTO`,
-//!   goes through the ground filter ([`grondfilter`], SMRF).
-//! - **Thinning** ([`dunnen`]): one point per cell (`CEL=`, 0.5 m) while the
-//!   cloud streams, then greedy insertion until the TIN lies within `TOL=`
-//!   of every point or the triangle budget (`MAX=`) is spent.
-//! - **Output**: the existing [`terrein::Tin`] path (3D faces on
-//!   OG-TRIANGULATIE, status B or N), so contours, analysis, volumes and
-//!   profiles work on it as on any TIN.
-
-/// A message in the interface language: `trf!("nl {}", "en {}", args…)`.
 macro_rules! trf {
     ($nl:literal, $en:literal $(, $a:expr)* $(,)?) => {
         if crate::lang::current() == crate::lang::Lang::Nl { format!($nl $(, $a)*) } else { format!($en $(, $a)*) }
@@ -43,19 +24,13 @@ use crate::gis::site::Site;
 use crate::hoogte::nap;
 use crate::lang::tr;
 
-// ── Arguments ───────────────────────────────────────────────────────────────
-
-/// Where the points come from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Invoer {
-    /// The AHN point cloud (COPC tiles of Het Waterschapshuis).
     Ahn(Edition),
-    /// A point cloud file: LAS/LAZ (COPC too), E57, PLY, PTS, XYZ.
     Bestand(PathBuf),
 }
 
 impl Invoer {
-    /// `BESTAND=<pad>`, else `EDITIE=AHN5|AHN4` (AHN5 by default).
     pub fn from_args(args: &Args) -> Result<Invoer, String> {
         if let Some(b) = args.str("BESTAND") {
             return Invoer::file(b);
@@ -67,7 +42,6 @@ impl Invoer {
         }
     }
 
-    /// A file argument (quotes and surrounding spaces taken off).
     pub fn file(p: &str) -> Result<Invoer, String> {
         let path = PathBuf::from(p.trim().trim_matches('"'));
         if !path.exists() {
@@ -79,8 +53,6 @@ impl Invoer {
         Ok(Invoer::Bestand(path))
     }
 
-    /// The layer group of what is drawn from it (#143): AHN, or the file's
-    /// name as for the point cloud file's own import.
     pub fn group(&self) -> String {
         match self {
             Invoer::Ahn(_) => "AHN".into(),
@@ -96,19 +68,15 @@ impl Invoer {
     }
 }
 
-/// Which ASPRS classes count as ground.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Klassen {
     Lijst(Vec<u8>),
-    /// Find the ground with the filter, whatever the classes say.
     Auto,
 }
 
 impl Klassen {
-    /// ASPRS 2 (ground) and 9 (water), as AHN classifies them.
     pub const DEFAULT: [u8; 2] = [2, 9];
 
-    /// `KLASSEN=2;9` (or `2,9`), or `KLASSEN=AUTO`.
     pub fn from_args(args: &Args) -> Result<Klassen, String> {
         match args.str("KLASSEN") {
             None => Ok(Klassen::Lijst(Klassen::DEFAULT.to_vec())),
@@ -123,7 +91,6 @@ impl Klassen {
         }
     }
 
-    /// A point of class `c` is wanted (without a class: no, the filter decides).
     fn wanted(&self, c: Option<u8>) -> bool {
         match self {
             Klassen::Auto => true,
@@ -131,8 +98,6 @@ impl Klassen {
         }
     }
 
-    /// Whether the ground filter takes over: asked for, or ground wanted
-    /// from a cloud that has no ground class.
     fn filter(&self, ground_class_points: u64) -> bool {
         match self {
             Klassen::Auto => true,
@@ -148,8 +113,6 @@ impl Klassen {
     }
 }
 
-/// The ground filter's settings: `HELLING=` (slope still ground, rise over
-/// run) and `VENSTER=` (largest window, m: about half the largest building).
 fn smrf_args(args: &Args) -> Result<Smrf, String> {
     let mut s = Smrf { slope: 0.3, ..Smrf::default() };
     if let Some(h) = args.f64("HELLING")? {
@@ -161,22 +124,16 @@ fn smrf_args(args: &Args) -> Result<Smrf, String> {
     Ok(s)
 }
 
-/// ASPRS noise classes, never used: 7 (low point) and 18 (high noise).
 fn noise(c: Option<u8>) -> bool {
     matches!(c, Some(7) | Some(18))
 }
 
-// ── A point source in the drawing ───────────────────────────────────────────
-
-/// A point source opened for the drawing: its CRS and the way to drawing
-/// coordinates and units.
 pub struct Bron {
     pub invoer: Invoer,
     crs: String,
     crs_from: &'static str,
     site: Option<Site>,
     f: f64,
-    /// Source CRS → project CRS (none: the same, or no project location).
     to_site: Option<crs::Transformer>,
     copc: bool,
 }
@@ -200,19 +157,16 @@ impl Bron {
                         let to = transformer(&crs, &site.crs)?;
                         Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, copc })
                     }
-                    // Without a project location the coordinates are taken as they are.
                     None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, copc }),
                 }
             }
         }
     }
 
-    /// AHN and COPC files read a box without reading the rest.
     pub fn indexed(&self) -> bool {
         self.copc
     }
 
-    /// Source coordinates → drawing coordinates and units.
     fn to_drawing(&self, s: [f64; 3]) -> Option<P3> {
         let q = match &self.to_site {
             Some(t) => t.apply([s[0], s[1]]).ok()?,
@@ -225,7 +179,6 @@ impl Bron {
         Some([d[0], d[1], s[2] * self.f])
     }
 
-    /// A drawing box in the source's CRS (its envelope, a metre wider).
     fn source_bbox(&self, r: [f64; 4]) -> Result<[f64; 4], String> {
         let Some(site) = &self.site else {
             return Ok([r[0] / self.f - 1.0, r[1] / self.f - 1.0, r[2] / self.f + 1.0, r[3] / self.f + 1.0]);
@@ -237,9 +190,6 @@ impl Bron {
         Ok([e[0] - 1.0, e[1] - 1.0, e[2] + 1.0, e[3] + 1.0])
     }
 
-    /// Stream the points inside a drawing box (all of them without one), in
-    /// drawing coordinates with their class. `spacing` (m) is the COPC level
-    /// of detail; 0 reads everything.
     pub fn stream(&self, rect: Option<[f64; 4]>, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(P3, Option<u8>) -> bool) -> Result<Pass, String> {
         let sb = rect.map(|r| self.source_bbox(r)).transpose()?;
         let mut v = |s: &Sample| -> bool {
@@ -261,7 +211,6 @@ impl Bron {
         self.invoer.label()
     }
 
-    /// The CRS and where it came from, for reports.
     pub fn crs_label(&self) -> String {
         if self.crs.is_empty() { tr("zonder projectlocatie", "without a project location").into() } else { format!("{} ({})", self.crs, crs_source(self.crs_from)) }
     }
@@ -274,14 +223,10 @@ impl Bron {
     }
 }
 
-/// A transformation between two CRSs, none when they are the same.
 fn transformer(from: &str, to: &str) -> Result<Option<crs::Transformer>, String> {
     if from.eq_ignore_ascii_case(to) { Ok(None) } else { crs::Transformer::new(from, to).map(Some) }
 }
 
-/// The area a command works in, in drawing coordinates: `GEBIED=` (two
-/// corners or a polygon, project coordinates), else the selected closed
-/// polyline (or circle). `None` when neither is given.
 pub fn area(ctx: &Ctx, gebied: &Option<Vec<XY>>) -> Result<Option<Vec<XY>>, String> {
     if let Some(g) = gebied {
         let d: Vec<XY> = g.iter().map(|p| ctx.to_drawing(*p)).collect();
@@ -307,7 +252,6 @@ pub fn area(ctx: &Ctx, gebied: &Option<Vec<XY>>) -> Result<Option<Vec<XY>>, Stri
     Ok(None)
 }
 
-/// The plan outline of a closed polyline or a circle.
 pub fn closed_ring(e: &EntityType) -> Option<Vec<XY>> {
     match e {
         EntityType::LwPolyline(l) if l.is_closed && l.vertices.len() >= 3 => Some(l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect()),
@@ -320,7 +264,6 @@ pub fn closed_ring(e: &EntityType) -> Option<Vec<XY>> {
     }
 }
 
-/// Where a CRS came from, for reports: the file, a .prj beside it, AHN or the project.
 pub fn crs_source(from: &str) -> &'static str {
     match from {
         "bestand" => tr("bestand", "file"),
@@ -334,31 +277,21 @@ pub fn bounds(ring: &[XY]) -> [f64; 4] {
     ring.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
 }
 
-// ── TIN from a point cloud ──────────────────────────────────────────────────
-
-/// Most grid cells while thinning (about 120 MB): a larger area gets a
-/// larger cell.
 const MAX_CELLS: usize = 2_000_000;
 
-/// `CIV_TIN BRON=PUNTENWOLK`: what to triangulate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TinVraag {
     pub invoer: Invoer,
     pub klassen: Klassen,
-    /// Thinning cell (m).
     pub cel: f64,
-    /// Vertical tolerance of the greedy thinning (m).
     pub tol: f64,
     pub max_driehoeken: usize,
-    /// Triangles farther than this from any point are left out (m).
     pub gat: f64,
-    /// Area in project coordinates (two corners or a polygon).
     pub gebied: Option<Vec<XY>>,
     pub smrf: Smrf,
 }
 
 impl TinVraag {
-    /// The arguments besides the settings (`CEL=` is one of those).
     pub const ARGS: &'static [&'static str] = &["BRON", "BESTAND", "EDITIE", "KLASSEN", "TOL", "MAX", "GAT", "GEBIED", "HELLING", "VENSTER"];
 
     pub fn from_args(args: &Args) -> Result<TinVraag, String> {
@@ -375,19 +308,14 @@ impl TinVraag {
     }
 }
 
-/// The ground points of an area, thinned per cell: classified ground, or
-/// what the ground filter finds. Drawing coordinates.
 pub struct Grond {
     pub points: Vec<P3>,
-    /// Points of the source inside the area (noise left out).
     pub read: u64,
     pub filtered: bool,
-    /// The thinning cell in the end (m).
     pub cell: f64,
     pub pass: Pass,
 }
 
-/// Stream an area once into a cell grid and keep its ground.
 #[allow(clippy::too_many_arguments)]
 pub fn ground_points(
     bron: &Bron,
@@ -426,7 +354,6 @@ pub fn ground_points(
         let s = Smrf { cell: smrf.cell.max(grid.cell() / f), ..*smrf };
         let mask = grondfilter::ground(&m, &s)?;
         let (lows, m): (Vec<P3>, Vec<P3>) = lows.into_iter().zip(m).zip(mask).filter(|(_, g)| *g).map(|(pm, _)| pm).unzip();
-        // Low points on walls and cars pass the filter's threshold: spikes go.
         let keep = grondfilter::without_spikes(&m, grid.cell() / f, grondfilter::SPIKE);
         lows.into_iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| p).collect()
     } else {
@@ -435,8 +362,6 @@ pub fn ground_points(
     Ok(Grond { points, read, filtered, cell: grid.cell() / f, pass })
 }
 
-/// `CIV_TIN BRON=PUNTENWOLK`: a TIN from the ground points of a point cloud,
-/// on OG-TRIANGULATIE like every terrain (status from the settings).
 pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
@@ -445,10 +370,8 @@ pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) 
     let rect = match (&polygon, &v.invoer) {
         (Some(p), _) => Some(bounds(p)),
         (None, Invoer::Ahn(_)) => ctx.site.as_ref().map(|s| s.drawing_rect(f)),
-        // A file without an area: all of it.
         (None, Invoer::Bestand(_)) => None,
     };
-    // The cell: CEL, larger when the area would need more cells than fit.
     let cel = match rect {
         Some(r) => v.cel.max(((r[2] - r[0]) * (r[3] - r[1]) / (f * f) / MAX_CELLS as f64).sqrt()),
         None => v.cel,
@@ -498,7 +421,6 @@ pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) 
         api::note("opgehaald_mb", g.pass.bytes as f64 / 1e6);
     }
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
-    // One undo step with the drawing's index and the layer group (#143).
     let status = faces_l.name.chars().next().unwrap_or('B').to_string();
     let handles = bridge::with_import_undo(&name, || {
         let handles = out.write_from(&name, &bron.invoer.group())?;
@@ -535,24 +457,16 @@ pub fn create_tin(opt: &CivielOptions, v: &TinVraag, progress: &dyn Fn(String)) 
 }
 
 
-/// A number in the interface's style: "0,5" in Dutch, "0.5" in English.
 pub fn fmt(v: f64) -> String {
     let s = format!("{:.3}", v);
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if crate::lang::current() == crate::lang::Lang::Nl { s.replace('.', ",") } else { s.to_string() }
 }
 
-// ── Ground lines for profiles ───────────────────────────────────────────────
-
-/// Ground heights for the length profile and cross sections from a point
-/// cloud (`BRON=PUNTENWOLK`): the median height of the ground points within
-/// a strip of `STROOK=` m across, around each station.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grondbron {
     pub invoer: Invoer,
     pub klassen: Klassen,
-    /// Width of the strip (m): the window around a station is a disc of
-    /// this diameter.
     pub strook: f64,
     pub smrf: Smrf,
 }
@@ -560,8 +474,6 @@ pub struct Grondbron {
 impl Grondbron {
     pub const ARGS: &'static [&'static str] = &["BRON", "BESTAND", "EDITIE", "KLASSEN", "STROOK", "HELLING", "VENSTER"];
 
-    /// Asked for with `BRON=PUNTENWOLK`, `BESTAND=` or `STROOK=`; `BRON=TIN`
-    /// (or none of these) keeps the TIN in the drawing or AHN.
     pub fn from_args(args: &Args) -> Result<Option<Grondbron>, String> {
         let wanted = match args.str("BRON").map(|s| s.to_ascii_uppercase()).as_deref() {
             Some("PUNTENWOLK") | Some("WOLK") => true,
@@ -581,13 +493,9 @@ impl Grondbron {
     }
 }
 
-/// Blocks of points loaded as the stations ask for them (m).
 const BLOCK: f64 = 100.0;
-/// Margin around a block for the ground filter (m): its largest window.
 const FILTER_MARGIN: f64 = 20.0;
 
-/// The ground points along the axis, loaded block by block (AHN and COPC
-/// files), or once for the whole file (other formats).
 pub struct Strook {
     bron: Bron,
     g: Grondbron,
@@ -611,7 +519,6 @@ impl Strook {
         ((p[0] / self.bin).floor() as i64, (p[1] / self.bin).floor() as i64)
     }
 
-    /// Load the ground points of a drawing box (all of the file: `None`).
     fn load(&mut self, rect: Option<[f64; 4]>) -> Result<(), String> {
         let f = self.f;
         let may_filter = !matches!(&self.g.klassen, Klassen::Lijst(l) if !l.contains(&2));
@@ -630,7 +537,6 @@ impl Strook {
         Ok(())
     }
 
-    /// The median ground height (m) within half a strip of `p` (drawing).
     pub fn height(&mut self, p: XY) -> Option<f64> {
         if self.err.is_some() {
             return None;
@@ -712,7 +618,6 @@ mod tests {
         assert!(Klassen::from_args(&Args::parse("KLASSEN=grond")).is_err());
         assert!(Invoer::from_args(&Args::parse("BESTAND=/bestaat/niet.laz")).is_err());
         assert_eq!(Invoer::from_args(&Args::parse("EDITIE=ahn4")).unwrap(), Invoer::Ahn(Edition::Ahn4));
-        // Profiles: only when asked.
         assert_eq!(Grondbron::from_args(&Args::parse("AS=E9E")).unwrap(), None);
         let g = Grondbron::from_args(&Args::parse("AS=E9E BRON=PUNTENWOLK STROOK=2")).unwrap().unwrap();
         assert_eq!(g.strook, 2.0);
@@ -721,9 +626,6 @@ mod tests {
         assert_eq!(fmt(2.0), "2");
     }
 
-    /// The synthetic unclassified scan (tests/data/puntenwolk): the ground
-    /// filter finds the ground under the building and the trees, and the
-    /// thinned TIN follows the true ground.
     #[test]
     fn a_tin_from_the_unclassified_test_scan() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/puntenwolk/onbewerkt.las");
@@ -752,9 +654,7 @@ mod tests {
         let truth = |x: f64, y: f64| 0.8 + 0.01 * (x - x0) + 0.3 * ((x - x0) / 12.0).sin() * ((y - y0) / 9.0).cos();
         let off: Vec<(f64, P3)> = tin.points.iter().map(|p| ((p[2] - truth(p[0], p[1])).abs(), *p)).collect();
         let worst = off.iter().cloned().fold((0.0, [0.0; 3]), |a, b| if b.0 > a.0 { b } else { a });
-        // Points low on a wall (within the spike limit) may stay.
         assert!(worst.0 < 0.45, "a TIN vertex lies {:.2} m off the ground: {:?}", worst.0, worst.1);
-        // Away from the wall feet the TIN lies on the ground.
         let wall = |p: &P3| {
             let (x, y) = (p[0] - x0, p[1] - y0);
             (x > 29.5 && x < 50.5 && y > 19.5 && y < 35.5) && !(x > 30.5 && x < 49.5 && y > 20.5 && y < 34.5)
@@ -762,13 +662,10 @@ mod tests {
         let open: Vec<&(f64, P3)> = off.iter().filter(|o| !wall(&o.1)).collect();
         let close = open.iter().filter(|o| o.0 < 0.1).count() as f64 / open.len() as f64;
         assert!(close > 0.98, "{close}");
-        // Fewer vertices than ground cells: flat parts are thinned.
         assert!(tin.points.len() < ground.len() / 2, "{} of {}", tin.points.len(), ground.len());
-        // The building (20 × 15 m) is a hole; the open ground is covered.
         assert_eq!(tin.height([x0 + 40.0, y0 + 27.5]), None);
         let z = tin.height([x0 + 10.0, y0 + 10.0]).unwrap();
         assert!((z - truth(x0 + 10.0, y0 + 10.0)).abs() < 0.15);
-        // Under a tree crown the ground is there too.
         let z = tin.height([x0 + 65.0, y0 + 12.0]).unwrap();
         assert!((z - truth(x0 + 65.0, y0 + 12.0)).abs() < 0.2, "{z}");
     }

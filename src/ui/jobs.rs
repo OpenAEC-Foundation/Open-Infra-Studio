@@ -1,11 +1,8 @@
-//! Background work for the window: network calls never block the UI thread.
-
 use crate::lang::tr;
 use std::sync::{Arc, Mutex};
 
 type Slot<T> = Arc<Mutex<Option<Result<T, String>>>>;
 
-/// A running job with a live status line.
 pub struct Job<T> {
     result: Slot<T>,
     status: Arc<Mutex<String>>,
@@ -36,13 +33,11 @@ impl<T: Send + 'static> Job<T> {
         self.status.lock().unwrap().clone()
     }
 
-    /// The result, once; `None` while still running.
     pub fn take(&self) -> Option<Result<T, String>> {
         self.result.lock().unwrap().take()
     }
 }
 
-/// Poll an optional job slot: returns the result when it finished.
 pub fn poll<T: Send + 'static>(job: &mut Option<Job<T>>) -> Option<Result<T, String>> {
     let done = job.as_ref()?.take();
     if done.is_some() {

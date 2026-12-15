@@ -1,19 +1,11 @@
-//! Mapbox Vector Tile (MVT 2.1) decoder: the protobuf of a vector tile turned
-//! into layers of features in tile coordinates. Only reading, only what the
-//! specification defines; unknown fields are skipped.
-
 use serde_json::{Map, Value};
 
-/// Tile coordinates: x right, y down, `0..extent` inside the tile (features
-/// may reach into a buffer outside it).
 pub type Pt = [i64; 2];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Geometry {
     Points(Vec<Pt>),
     Lines(Vec<Vec<Pt>>),
-    /// Polygons, each an exterior ring followed by its holes; rings are open
-    /// (the first point is not repeated).
     Polygons(Vec<Vec<Vec<Pt>>>),
 }
 
@@ -67,7 +59,6 @@ impl<'a> Reader<'a> {
         Ok(s)
     }
 
-    /// The next field: number, wire type.
     fn key(&mut self) -> Result<(u64, u8), String> {
         let k = self.varint()?;
         Ok((k >> 3, (k & 7) as u8))
@@ -88,7 +79,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// A packed repeated varint field.
     fn packed(&mut self) -> Result<Vec<u64>, String> {
         let mut r = Reader::new(self.len_delimited()?);
         let mut out = Vec::new();
@@ -131,8 +121,6 @@ fn value(buf: &[u8]) -> Result<Value, String> {
     Ok(v)
 }
 
-/// Twice the signed area of a ring (shoelace). With y down, an exterior ring
-/// is positive (MVT 2.1, 4.3.4.4).
 pub fn ring_area2(ring: &[Pt]) -> i128 {
     let n = ring.len();
     (0..n)
@@ -143,7 +131,6 @@ pub fn ring_area2(ring: &[Pt]) -> i128 {
         .sum()
 }
 
-/// Decode the command stream of one feature (MVT 2.1, 4.3).
 fn geometry(kind: u64, cmds: &[u64]) -> Result<Option<Geometry>, String> {
     let mut parts: Vec<(Vec<Pt>, bool)> = Vec::new();
     let (mut x, mut y) = (0i64, 0i64);
@@ -240,7 +227,6 @@ fn layer(buf: &[u8]) -> Result<Layer, String> {
     Ok(Layer { name, extent, features })
 }
 
-/// All layers of a vector tile (uncompressed protobuf).
 pub fn decode(data: &[u8]) -> Result<Vec<Layer>, String> {
     let mut r = Reader::new(data);
     let mut layers = Vec::new();
@@ -253,7 +239,6 @@ pub fn decode(data: &[u8]) -> Result<Vec<Layer>, String> {
     Ok(layers)
 }
 
-/// A minimal encoder, only for tests elsewhere in the crate.
 #[cfg(test)]
 pub mod encode {
     use super::Pt;
@@ -279,7 +264,6 @@ pub mod encode {
     pub enum G {
         Points(Vec<Pt>),
         Lines(Vec<Vec<Pt>>),
-        /// Rings in the orientation given.
         Rings(Vec<Vec<Pt>>),
     }
 
@@ -332,7 +316,6 @@ pub mod encode {
         }
     }
 
-    /// One tile with the given layers (`extent` 4096).
     pub fn tile(layers: &[(&str, Vec<F>)]) -> Vec<u8> {
         let mut out = Vec::new();
         for (name, feats) in layers {
@@ -393,7 +376,7 @@ mod tests {
 
     #[test]
     fn round_trip_of_points_lines_and_polygons_with_holes() {
-        let outer = vec![[0, 0], [10, 0], [10, 10], [0, 10]]; // positive with y down
+        let outer = vec![[0, 0], [10, 0], [10, 10], [0, 10]];
         let hole = vec![[2, 2], [2, 4], [4, 4], [4, 2]];
         let data = tile(&[
             ("a", vec![F { id: 7, props: vec![("name", "Dorpsstraat".into())], geom: G::Lines(vec![vec![[1, 2], [3, -4], [5, 6]]]) }]),
@@ -420,8 +403,6 @@ mod tests {
         assert!(decode(&data[..data.len() - 1]).is_err());
     }
 
-    /// A real OpenFreeMap tile (z14, 8421/5408, south of Utrecht); counts
-    /// checked against the Python `mapbox-vector-tile` decoder.
     #[test]
     fn real_openfreemap_tile() {
         let layers = decode(include_bytes!("../../tests/fixtures/mvt/openfreemap-14-8421-5408.pbf")).unwrap();

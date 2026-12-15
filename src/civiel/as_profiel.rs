@@ -1,7 +1,3 @@
-//! Alignments (Road "Alignment", "Profile", "Region", "Section"): an axis
-//! from a polyline with stationing, tangent points and radii; the length
-//! profile and cross sections along it, over the TIN in the drawing or AHN.
-
 use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
@@ -14,32 +10,18 @@ use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::nlcs::{Element, LayerSpec};
 
-/// One piece of the axis, in drawing units.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Seg {
     Line { a: XY, b: XY },
-    /// Centre, radius, start angle and signed sweep (counter-clockwise > 0).
     Arc { c: XY, r: f64, a0: f64, sweep: f64 },
-    /// A clothoid (overgangsboog): from `a` heading `dir` (radians), its
-    /// curvature changes linearly from `k0` to `k1` (1/drawing unit, left
-    /// turns > 0) over `len`. A straight-to-curve clothoid has k0 = 0 and
-    /// parameter A = √(len / |k1 − k0|).
     Spiral { a: XY, dir: f64, len: f64, k0: f64, k1: f64 },
 }
 
-/// The most halvings one clothoid gets in [`Seg::vertices`]: far more than
-/// a real transition curve needs, few enough to end quickly.
 const SPIRAL_SPLITS: usize = 16_384;
 
-/// Gauss–Legendre nodes and weights (10 points on [−1, 1]).
 const GL_X: [f64; 5] = [0.148_874_338_981_631_2, 0.433_395_394_129_247_2, 0.679_409_568_299_024_4, 0.865_063_366_688_984_5, 0.973_906_528_517_171_7];
 const GL_W: [f64; 5] = [0.295_524_224_714_752_9, 0.269_266_719_309_996_3, 0.219_086_362_515_982, 0.149_451_349_150_580_6, 0.066_671_344_308_688_1];
 
-/// The clothoid in its own frame: from the origin heading along +x with
-/// curvature `k0 + c·t`, the point at distance `s`, i.e. ∫₀ˢ (cos θ, sin θ) dt
-/// with θ = k0·t + c·t²/2 (the generalised Fresnel integrals). Composite
-/// 10-point Gauss–Legendre on pieces over which the heading turns at most
-/// 0.3 rad: exact to rounding (about 1e-12 of the length) for any A and L.
 pub fn clothoid_local(k0: f64, c: f64, s: f64) -> XY {
     if s.abs() < 1e-300 {
         return [0.0, 0.0];
@@ -70,7 +52,6 @@ impl Seg {
         }
     }
 
-    /// Point and direction (radians) at distance `s` from the start.
     pub fn at(&self, s: f64) -> (XY, f64) {
         match self {
             Seg::Line { a, b } => {
@@ -92,7 +73,6 @@ impl Seg {
         }
     }
 
-    /// Signed curvature at distance `s` from the start (1/drawing unit, left > 0).
     pub fn curvature(&self, s: f64) -> f64 {
         match self {
             Seg::Line { .. } => 0.0,
@@ -101,7 +81,6 @@ impl Seg {
         }
     }
 
-    /// A clothoid's parameter A = √(L / |Δk|); `None` for other pieces.
     pub fn spiral_a(&self) -> Option<f64> {
         match self {
             Seg::Spiral { len, k0, k1, .. } => ((k1 - k0).abs() > 1e-300).then(|| (len / (k1 - k0).abs()).sqrt()),
@@ -109,16 +88,11 @@ impl Seg {
         }
     }
 
-    /// The point `d` to the right (left when negative) of the piece at `s`.
     pub fn offset_point(&self, s: f64, d: f64) -> XY {
         let (p, dir) = self.at(s);
         [p[0] + dir.sin() * d, p[1] - dir.cos() * d]
     }
 
-    /// The clothoid through two points: from `p0` to `p1`, `len` long, its
-    /// curvature going from `k0` to `k1`. The start direction follows from
-    /// the chord; `None` when the chord does not match the length (the line
-    /// was scaled or edited).
     pub fn spiral_between(p0: XY, p1: XY, len: f64, k0: f64, k1: f64) -> Option<Seg> {
         if len <= 0.0 {
             return None;
@@ -132,7 +106,6 @@ impl Seg {
         Some(Seg::Spiral { a: p0, dir, len, k0, k1 })
     }
 
-    /// A polyline piece from `a` to `b` with a DXF bulge.
     pub fn from_bulge(a: XY, b: XY, bulge: f64) -> Seg {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let chord = dx.hypot(dy);
@@ -147,9 +120,6 @@ impl Seg {
         Seg::Arc { c, r: r.abs(), a0: (a[1] - c[1]).atan2(a[0] - c[0]), sweep: theta }
     }
 
-    /// The piece moved `d` to the right (left when negative); a curve whose
-    /// radius would vanish is left out. The parallel of a clothoid is no
-    /// clothoid: `None` (see [`Seg::vertices`] and [`Alignment::offset_polyline`]).
     pub fn offset(&self, d: f64) -> Option<Seg> {
         match self {
             Seg::Line { a, b } => {
@@ -157,7 +127,6 @@ impl Seg {
                 let n = [dir.sin() * d, -dir.cos() * d];
                 Some(Seg::Line { a: [a[0] + n[0], a[1] + n[1]], b: [b[0] + n[0], b[1] + n[1]] })
             }
-            // Right of a counter-clockwise curve is outside.
             Seg::Arc { c, r, a0, sweep } => {
                 let r2 = r + sweep.signum() * d;
                 (r2 > 1e-9).then_some(Seg::Arc { c: *c, r: r2, a0: *a0, sweep: *sweep })
@@ -166,24 +135,15 @@ impl Seg {
         }
     }
 
-    /// The piece (moved `d` to the right) as polyline vertices: its start
-    /// and inner points, each with the DXF bulge of the piece after it; the
-    /// end point is the next piece's start. A clothoid becomes circular arcs
-    /// through points on it, split until no arc strays more than `tol` from
-    /// it (the host has no spiral entity).
     pub fn vertices(&self, d: f64, tol: f64) -> Vec<(XY, f64)> {
         match self {
             Seg::Line { .. } => vec![(self.offset_point(0.0, d), 0.0)],
             Seg::Arc { sweep, .. } => vec![(self.offset_point(0.0, d), (sweep / 4.0).tan())],
             Seg::Spiral { len, .. } => {
                 let len = *len;
-                // Start with pieces turning at most 0.2 rad, then halve where needed.
                 let turn = (self.at(len).1 - self.at(0.0).1).abs().max(self.curvature(0.0).abs().max(self.curvature(len).abs()) * len);
                 let n = ((turn / 0.2).ceil() as usize).clamp(1, 4096);
                 let mut out = Vec::new();
-                // Rounding far from the origin can keep every arc over the
-                // tolerance: a budget of halvings for the whole clothoid
-                // instead of 2^24 per piece.
                 let mut splits = SPIRAL_SPLITS;
                 for i in 0..n {
                     self.arcs(len * i as f64 / n as f64, len * (i + 1) as f64 / n as f64, d, tol.max(1e-9), 0, &mut splits, &mut out);
@@ -193,12 +153,10 @@ impl Seg {
         }
     }
 
-    /// Arcs from `s0` to `s1` on the clothoid moved `d`, into `out`.
     fn arcs(&self, s0: f64, s1: f64, d: f64, tol: f64, depth: u32, splits: &mut usize, out: &mut Vec<(XY, f64)>) {
         let (p0, p1) = (self.offset_point(s0, d), self.offset_point(s1, d));
         let turn = self.at(s1).1 - self.at(s0).1;
         let bulge = (turn / 4.0).tan();
-        // How far the curve strays from the arc, at a few points between.
         let (dx, dy) = (p1[0] - p0[0], p1[1] - p0[1]);
         let chord = dx.hypot(dy).max(1e-300);
         let stray = |q: XY| -> f64 {
@@ -221,13 +179,10 @@ impl Seg {
         }
     }
 
-    /// Nearest point on the piece: distance along it, offset (right > 0)
-    /// and distance to it.
     pub fn project(&self, p: XY) -> (f64, f64, f64) {
         match self {
             Seg::Spiral { len, .. } => {
                 let len = *len;
-                // The nearest of a few samples, then Newton on (p − P(s))·T(s) = 0.
                 let n = 64;
                 let dist = |s: f64| {
                     let q = self.at(s).0;
@@ -269,7 +224,6 @@ impl Seg {
                 if delta <= sweep.abs() {
                     (r * delta, off, off.abs())
                 } else {
-                    // Past an end: the nearer end point.
                     let (e0, e1) = (self.at(0.0).0, self.at(self.length()).0);
                     let (d0, d1) = ((p[0] - e0[0]).hypot(p[1] - e0[1]), (p[0] - e1[0]).hypot(p[1] - e1[1]));
                     if d0 <= d1 { (0.0, off, d0) } else { (self.length(), off, d1) }
@@ -280,15 +234,8 @@ impl Seg {
 
 }
 
-/// Object data key of a clothoid on an axis polyline: "spiraal<n>" with
-/// "<first vertex>;<last vertex>;<length>;<k0>;<k1>" (drawing units). The
-/// polyline holds the clothoid as arcs between those vertices; the record
-/// restores the exact curve. It is relative to the vertices, so moving or
-/// rotating the polyline keeps it valid; scaling or editing it drops it
-/// (the arcs stay).
 const SPIRAL_KEY: &str = "spiraal";
 
-/// The clothoid records of an entity's object data.
 fn spiral_records(e: &EntityType) -> Vec<(usize, usize, f64, f64, f64)> {
     let Some(r) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) else { return Vec::new() };
     r.values
@@ -311,22 +258,17 @@ fn spiral_records(e: &EntityType) -> Vec<(usize, usize, f64, f64, f64)> {
 #[derive(Clone, Debug)]
 pub struct Alignment {
     pub name: String,
-    /// Station at the start (m).
     pub start: f64,
     pub segs: Vec<Seg>,
 }
 
-/// What happens at a point of the axis: begin or end of a curve (BB, EB),
-/// a corner between straights (HP), the start and the end.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mark {
-    /// Distance from the start (drawing units).
     pub s: f64,
     pub code: &'static str,
 }
 
 impl Alignment {
-    /// The axis of a line, arc or (2D) polyline.
     pub fn from_entity(e: &EntityType) -> Option<Alignment> {
         let segs = match e {
             EntityType::Line(l) => vec![Seg::Line { a: [l.start.x, l.start.y], b: [l.end.x, l.end.y] }],
@@ -364,7 +306,6 @@ impl Alignment {
         self.segs.iter().map(Seg::length).sum()
     }
 
-    /// Point and direction at distance `s` along the axis (clamped).
     pub fn at(&self, s: f64) -> (XY, f64) {
         let mut run = 0.0;
         for seg in &self.segs {
@@ -378,7 +319,6 @@ impl Alignment {
         last.at(last.length())
     }
 
-    /// The piece at distance `s` (clamped) and the distance into it.
     pub fn seg_at(&self, s: f64) -> (usize, f64) {
         let mut run = 0.0;
         for (i, seg) in self.segs.iter().enumerate() {
@@ -392,13 +332,11 @@ impl Alignment {
         (i, self.segs.get(i).map(Seg::length).unwrap_or(0.0))
     }
 
-    /// Signed curvature at distance `s` (1/drawing unit, left > 0).
     pub fn curvature(&self, s: f64) -> f64 {
         let (i, t) = self.seg_at(s);
         self.segs.get(i).map(|g| g.curvature(t)).unwrap_or(0.0)
     }
 
-    /// Distance from the start to each piece's start.
     pub fn seg_starts(&self) -> Vec<f64> {
         let mut run = 0.0;
         self.segs
@@ -411,15 +349,9 @@ impl Alignment {
             .collect()
     }
 
-    /// Begin and end of curves, corners, start and end. Straight to curve
-    /// BB, curve to straight EB, curve to curve OB, corner HP; with
-    /// clothoids (overgangsbogen): begin and end of the clothoid BO, EO,
-    /// begin and end of the circular curve BC, EC, between two clothoids
-    /// BP (inflection, S-bend) or OO.
     pub fn marks(&self) -> Vec<Mark> {
         let mut out = vec![Mark { s: 0.0, code: "BA" }];
         let mut run = 0.0;
-        // Straight, circular curve or clothoid.
         let kind = |g: &Seg| match g {
             Seg::Line { .. } => 'L',
             Seg::Arc { .. } => 'C',
@@ -431,7 +363,6 @@ impl Alignment {
                 let prev = &self.segs[i - 1];
                 let (_, d0) = prev.at(prev.length());
                 let (_, d1) = seg.at(0.0);
-                // Under a quarter degree is a chord of a drawn spiral, not a corner.
                 let kink = (((d1 - d0 + PI).rem_euclid(2.0 * PI)) - PI).abs() > 0.25_f64.to_radians();
                 let inflection = prev.curvature(prev.length()).abs() < 1e-12 || seg.curvature(0.0).abs() < 1e-12 || prev.curvature(prev.length()).signum() != seg.curvature(0.0).signum();
                 let code = match (kind(prev), kind(seg)) {
@@ -457,13 +388,10 @@ impl Alignment {
         out
     }
 
-    /// Distances along the axis every `every` (drawing units) from station
-    /// zero of the axis, plus every mark when asked.
     pub fn stations(&self, every: f64, marks: bool) -> Vec<f64> {
         let len = self.length();
         let mut out = Vec::new();
         if every > 0.0 {
-            // Round stations: the first multiple of `every` at or after the start station.
             let mut s = 0.0;
             while s <= len + 1e-9 {
                 out.push(s);
@@ -479,8 +407,6 @@ impl Alignment {
         out
     }
 
-    /// Station distance (drawing units from the start) and offset (right > 0)
-    /// of a point.
     pub fn station_offset(&self, p: XY) -> (f64, f64) {
         let mut best = (0.0, 0.0, f64::MAX);
         let mut run = 0.0;
@@ -494,12 +420,8 @@ impl Alignment {
         (best.0, best.1)
     }
 
-    /// The axis moved `d` to the right (left when negative): straights meet
-    /// at their intersection, curves keep their centre, clothoids become
-    /// arcs through their parallel within the chord tolerance.
     pub fn offset_polyline(&self, d: f64) -> Option<LwPolyline> {
         let tol = self.chord_tolerance();
-        // Each piece moved: its vertices, its end, and its line (for corners).
         let moved: Vec<Moved> = self
             .segs
             .iter()
@@ -517,7 +439,6 @@ impl Alignment {
         moved.first()?;
         let mut v: Vec<(XY, f64)> = Vec::new();
         for (i, (verts, end, line)) in moved.iter().enumerate() {
-            // The first vertex may have been replaced by a corner point.
             let skip = usize::from(i > 0 && v.last().is_some_and(|l: &(XY, f64)| l.1.is_nan()));
             if skip == 1 {
                 let l = v.last_mut().unwrap();
@@ -534,7 +455,6 @@ impl Alignment {
             }
             match (line, next_line) {
                 (Some((a1, b1)), Some((a2, b2))) => match intersect(*a1, *b1, *a2, *b2) {
-                    // The corner replaces the next piece's start (bulge filled in then).
                     Some(x) => v.push((x, f64::NAN)),
                     None => v.push((*end, 0.0)),
                 },
@@ -548,31 +468,22 @@ impl Alignment {
         Some(lw)
     }
 
-    /// Plan extent (the curves by their points every few metres).
     pub fn bbox(&self) -> [f64; 4] {
         let len = self.length();
         let n = ((len / 5.0).ceil() as usize).clamp(8, 4000);
         bounds((0..=n).map(|i| self.at(len * i as f64 / n as f64).0))
     }
 
-    /// An axis through points of intersection ("by layout"): the
-    /// straights between them, a circular curve of the given radius at each
-    /// inner PI (the last radius repeats; 0 leaves a corner).
     pub fn from_pis(pis: &[XY], radii: &[f64]) -> Result<Alignment, String> {
         Alignment::from_layout(pis, radii, &[])
     }
 
-    /// Like [`Alignment::from_pis`], with a symmetric clothoid–arc–clothoid
-    /// at each PI that has a transition (the last one repeats; none when
-    /// `transitions` is empty). When the clothoids take the whole deflection
-    /// the arc drops out (two clothoids meeting at the top).
     pub fn from_layout(pis: &[XY], radii: &[f64], transitions: &[Transition]) -> Result<Alignment, String> {
         if pis.len() < 2 {
             return Err("een as heeft minstens twee punten nodig".into());
         }
         let mut segs = Vec::new();
         let mut from = pis[0];
-        // Tangent length used at each PI, to check that curves fit.
         let mut prev_t = 0.0;
         for i in 1..pis.len() - 1 {
             let (a, p, b) = (pis[i - 1], pis[i], pis[i + 1]);
@@ -591,9 +502,7 @@ impl Alignment {
                 Transition::Length(l) => l.max(0.0),
                 Transition::Parameter(a) => a * a / r,
             };
-            // Centre on the inside: left of the way for a left turn.
             let side = delta.signum();
-            // Clothoid angle, shift and tangent length (symmetric curve).
             let tau = ls / (2.0 * r);
             let arc_sweep = delta.abs() - 2.0 * tau;
             if arc_sweep < -1e-9 {
@@ -652,20 +561,14 @@ impl Alignment {
         Ok(Alignment { name: String::new(), start: 0.0, segs })
     }
 
-    /// The chord tolerance for drawing clothoids: 1 mm in a metre drawing
-    /// (a millionth of the length, at least 0.001 drawing units).
     pub fn chord_tolerance(&self) -> f64 {
         (self.length() * 1e-6).max(1e-3)
     }
 
-    /// The axis as a polyline with bulges (clothoids as arcs within the
-    /// chord tolerance).
     pub fn to_polyline(&self) -> LwPolyline {
         self.to_polyline_data(self.chord_tolerance()).0
     }
 
-    /// The polyline and the object data that restores its clothoids when
-    /// the axis is read back ([`Alignment::from_entity`]): ("spiraal<n>", …).
     pub fn to_polyline_data(&self, tol: f64) -> (LwPolyline, Vec<(String, String)>) {
         let mut v: Vec<(XY, f64)> = Vec::new();
         let mut data = Vec::new();
@@ -673,7 +576,6 @@ impl Alignment {
             let first = v.len();
             v.extend(seg.vertices(0.0, tol));
             let end = seg.at(seg.length()).0;
-            // A gap to the next piece: end this one on its own vertex.
             let joined = self.segs.get(i + 1).is_some_and(|n| {
                 let s = n.at(0.0).0;
                 (s[0] - end[0]).hypot(s[1] - end[1]) <= 1e-9 * (1.0 + end[0].abs().max(end[1].abs()))
@@ -695,14 +597,11 @@ impl Alignment {
         (lw, data)
     }
 
-    /// The clothoids: (distance at the start, piece).
     pub fn spirals(&self) -> Vec<(f64, &Seg)> {
         self.seg_starts().into_iter().zip(&self.segs).filter(|(_, g)| matches!(g, Seg::Spiral { .. })).collect()
     }
 }
 
-/// The transition curves at a PI ([`Alignment::from_layout`]): none, a
-/// clothoid length L or a parameter A (drawing units; L = A² / R).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Transition {
     None,
@@ -710,18 +609,14 @@ pub enum Transition {
     Parameter(f64),
 }
 
-/// A piece moved sideways: its vertices, its end, and its line (for corners).
 type Moved = (Vec<(XY, f64)>, XY, Option<(XY, XY)>);
 
-/// Replace the arcs a polyline holds for its clothoids by the clothoids of
-/// its object data, when they still fit the vertices.
 fn with_spirals(pieces: Vec<Seg>, v: &[(XY, f64)], records: &[(usize, usize, f64, f64, f64)]) -> Vec<Seg> {
     let mut found: Vec<(usize, usize, Seg)> = records
         .iter()
         .filter(|r| r.0 < r.1 && r.1 < v.len() && r.1 <= pieces.len())
         .filter_map(|&(v0, v1, len, k0, k1)| {
             let g = Seg::spiral_between(v[v0].0, v[v1].0, len, k0, k1)?;
-            // An inner vertex must lie on it (a mirrored line would not).
             let mid = (v0 + v1) / 2;
             if mid > v0 && g.project(v[mid].0).2 > 1e-4 * len.max(1.0) {
                 return None;
@@ -744,7 +639,6 @@ fn with_spirals(pieces: Vec<Seg>, v: &[(XY, f64)], records: &[(usize, usize, f64
                 i = v1;
             }
             Some((v0, _, _)) if *v0 < i => {
-                // Overlapping records: skip.
                 next.next();
             }
             _ => {
@@ -756,7 +650,6 @@ fn with_spirals(pieces: Vec<Seg>, v: &[(XY, f64)], records: &[(usize, usize, f64
     out
 }
 
-/// Where the lines through a–b and c–d cross.
 fn intersect(a: XY, b: XY, c: XY, d: XY) -> Option<XY> {
     let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
     let den = r[0] * s[1] - r[1] * s[0];
@@ -780,8 +673,6 @@ fn pieces(v: &[(XY, f64)], closed: bool) -> Vec<Seg> {
     out
 }
 
-/// The axis: the entity with `handle`, or the one selected entity that can
-/// be an axis.
 pub fn axis(doc: &CadDocument, handle: Option<Handle>) -> Result<(Alignment, Handle, String), String> {
     if let Some(h) = handle {
         let e = doc.get_entity(h).ok_or_else(|| format!("geen element met handle {}", super::api::handle_text(h)))?;
@@ -801,7 +692,6 @@ pub fn axis(doc: &CadDocument, handle: Option<Handle>) -> Result<(Alignment, Han
     }
 }
 
-/// The next free "As n" in the drawing.
 fn next_name(doc: &CadDocument) -> String {
     let n = doc
         .model_space_entities()
@@ -835,23 +725,16 @@ fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignme
     t
 }
 
-/// Where an axis comes from: a line in the drawing (by handle, or the
-/// selection), or points of intersection with curve radii.
 pub enum AxisInput {
     Line(Option<Handle>),
-    /// PIs in drawing coordinates, radii in drawing units (0 = a corner).
     Pis(Vec<XY>, Vec<f64>),
-    /// PIs and radii with clothoids at the curves ([`Alignment::from_layout`]).
     Layout(Vec<XY>, Vec<f64>, Vec<Transition>),
 }
 
-/// Whether the interface is Dutch.
 fn nl() -> bool {
     crate::lang::current() == crate::lang::Lang::Nl
 }
 
-/// A main point's code for the drawing: the Dutch code, or in English the
-/// usual one (TS, SC, CS, ST for the clothoid points).
 pub fn mark_label(code: &'static str) -> &'static str {
     if nl() {
         return code;
@@ -872,16 +755,11 @@ pub fn mark_label(code: &'static str) -> &'static str {
     }
 }
 
-/// What [`draw_axis`] drew: circular curves and clothoids (A, L in metres).
 pub struct AxisDrawing {
     pub curves: usize,
     pub spirals: Vec<(f64, f64)>,
 }
 
-/// An axis with its stationing (AM-KILOMETRERING), main points
-/// (AM-TANGENTPUNT), radii and clothoid parameters, on the given axis
-/// layers; the polyline too when `drawn` (first, so its handle comes first),
-/// carrying `data` and the clothoid records.
 pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec, drawn: bool, data: &[(String, String)], out: &mut Out) -> Result<AxisDrawing, String> {
     let opt = &ctx.opt;
     let (f, k) = (ctx.f, ctx.k);
@@ -899,7 +777,6 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
         out.put(axis, [styled(EntityType::LwPolyline(poly), axis, k, Some(&d))]);
     }
     let normal = |dir: f64| [-(dir.sin()), dir.cos()];
-    // Ticks every `tick` m, long ones with the station every `label_every` m.
     let tick = opt.tick.max(1.0) * f;
     let label_every = opt.label_every.max(opt.tick) * f;
     let mut s = 0.0;
@@ -917,7 +794,6 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
         }
         s += tick;
     }
-    // Tangent points and corners, with their station.
     for m in al.marks() {
         let (p, dir) = al.at(m.s);
         let n = normal(dir);
@@ -927,7 +803,6 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
         let t = ctx.text(at, &format!("{} {}", mark_label(m.code), station(al.start + m.s / f)), 1.8, crate::emit::readable(dir + FRAC_PI_2), &tp_t, None);
         out.put(&tp_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
     }
-    // Radii in the middle of each curve and A, L of each clothoid, on the inside.
     let mut drawing = AxisDrawing { curves: 0, spirals: Vec::new() };
     let comma = |v: f64, d: usize| format!("{v:.d$}").replace('.', ",");
     for seg in &al.segs {
@@ -949,7 +824,6 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
         let at = [p[0] + n[0] * side * 3.0 * k, p[1] + n[1] * side * 3.0 * k];
         out.put(axis_t, [ctx.text(at, &label, 1.8, crate::emit::readable(dir), axis_t, None)]);
     }
-    // The name at the start.
     let (p0, dir0) = al.at(0.0);
     let back = [p0[0] - dir0.cos() * 6.0 * k, p0[1] - dir0.sin() * 6.0 * k];
     let t = ctx.text(back, &al.name, 3.5, crate::emit::readable(dir0), axis_t, Some(&d));
@@ -957,8 +831,6 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
     Ok(drawing)
 }
 
-/// `CIV_ALIGNMENT`: an axis on AM-AS with stationing (AM-KILOMETRERING), tangent
-/// points (AM-TANGENTPUNT), radii and clothoids.
 pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>, start: Option<f64>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let extra: Vec<Handle> = match &input {
@@ -992,7 +864,6 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     let axis = ctx.layer("AM", "AS", Element::G)?;
     let axis_t = ctx.layer("AM", "AS", Element::T)?;
     let mut out = Out::default();
-    // The axis itself, unless the line already is one.
     let drawn = !layer.contains("-AM-AS");
     let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, &[], &mut out)?;
     let handles = out.write_handles(&al.name)?;
@@ -1024,19 +895,15 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     ))
 }
 
-/// Heights along a list of plan points; `None` where there is no ground.
 fn heights(ground: &mut Maaiveld, pts: &[XY], f: f64) -> Vec<Option<f64>> {
     pts.iter().map(|p| ground.height(*p, f)).collect()
 }
 
-/// `CIV_LONG_PROFILE`: the length profile of the selected axis with its
-/// lower-left corner at `at`.
 pub fn length_profile(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
     let doc = Arc::new(super::document(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
     prepare_length_profile(opt, doc, handle, at, progress)?.write()
 }
 
-/// A fully calculated profile, before any drawing or graph writes.
 pub(super) struct PreparedProfile {
     out: Out,
     doc: Arc<CadDocument>,
@@ -1047,8 +914,6 @@ pub(super) struct PreparedProfile {
     title: String,
     summary: String,
     suffix: String,
-    /// Cross sections: their layout and the objects they were cut from, for
-    /// the dependency graph.
     cut_from: Option<(super::graaf::Snijlijnen, Vec<super::doorsnede::Cuttable>)>,
 }
 
@@ -1105,7 +970,6 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let bands = 3.0;
     let band = bands * row;
     let head = 42.0 * k;
-    // Without a place: in the row of profiles under the project.
     let at = wanted.unwrap_or_else(|| {
         let size = [head + len + 10.0 * k, band + (top - base) * v * f + 20.0 * k];
         let spot = crate::bridge::layout_spot("onder", size, clear_area(&ctx, &al), 30.0 * k);
@@ -1118,14 +982,11 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let ground_l = ctx.layer("GW", "MAAIVELD", Element::G)?;
     let tp = ctx.layer("AM", "TANGENTPUNT", Element::G)?;
     let mut out = Out::default();
-    // Drawn in the profile, not in plan (`profielkader`).
     let tag = record(&[("rol", "profiel".into())]);
     let pl = |pts: Vec<XY>, closed: bool, spec: &LayerSpec| crate::emit::polylines(&[(pts, closed)], &spec.name, k, Some(&tag));
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(top));
     let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
     let title = format!("Lengteprofiel {name}");
-    // The frame knows its scale: the design profile reads stations and
-    // heights back from points drawn in it.
     let frame_data = record(&[
         ("lengteprofiel", title.clone()),
         ("as", al.name.clone()),
@@ -1147,7 +1008,6 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
         let t = ctx.text([x0 + 2.0 * k, y], title, 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
-    // Height grid.
     let mut z = base;
     while z <= top + 1e-9 {
         let y = gy(z);
@@ -1160,7 +1020,6 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
         }
         z += hstep;
     }
-    // Stations with their height, every label distance and at every mark.
     let label = nice_step(20.0 * opt.nlcs.scale / 1000.0).max(opt.step) * f;
     let mut cols: Vec<f64> = al.stations(label, true);
     cols.dedup_by(|a, b| (*a - *b).abs() < 6.0 * k);
@@ -1180,8 +1039,6 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
             out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + band - 1.5 * row], &nap(z, 2), 1.8, rot, &frame_t, None)]);
         }
     }
-    // Alignment band: straights on the middle line, curves raised (left)
-    // or lowered (right) with their radius, clothoids sloping between.
     let mid = y0 + 0.5 * row;
     let level = |kappa: f64| if kappa.abs() < 1e-12 { mid } else { mid + kappa.signum() * 0.3 * row };
     let mut run = 0.0;
@@ -1192,7 +1049,6 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
             Seg::Line { .. } => out.put(&frame, pl(vec![[gx(run), mid], [gx(run + l), mid]], false, &frame)),
             Seg::Arc { r, sweep, .. } => {
                 let y = mid + sweep.signum() * 0.3 * row;
-                // A step at the ends, unless a clothoid leads there.
                 let mut pts = vec![[gx(run), y], [gx(run + l), y]];
                 if !spiral_at(i.checked_sub(1)) {
                     pts.insert(0, [gx(run), mid]);
@@ -1218,13 +1074,11 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
         }
         run += l;
     }
-    // Tangent points through the graph.
     for m in al.marks() {
         if m.s > 1e-6 && m.s < len - 1e-6 {
             out.put(&tp, pl(vec![[gx(m.s), y0 + row], [gx(m.s), y1]], false, &tp));
         }
     }
-    // The ground line, broken where there is no height.
     let mut run_pts: Vec<XY> = Vec::new();
     for (s, z) in ss.iter().zip(&zs) {
         match z {
@@ -1253,9 +1107,6 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     Ok(PreparedProfile { out, doc, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: String::new(), cut_from: None })
 }
 
-/// Cross sections every `section_every` m (and at every tangent point)
-/// of the selected axis, in a grid with its upper-left corner at `at`; the
-/// section lines in plan.
 pub fn cross_sections(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
     let doc = Arc::new(super::document(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
     prepare_cross_sections(opt, doc, handle, at, progress)?.write()
@@ -1267,16 +1118,12 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     let (al, axis_h, _) = axis(&doc, handle)?;
     let mut ground = Maaiveld::find(&ctx, &doc)?;
     let f = ctx.f;
-    // The layout the dependency graph keeps, to find what the sections cut.
     let layout = super::graaf::Snijlijnen { afstand: opt.section_every.max(1.0), links: opt.left.max(1.0), rechts: opt.right.max(1.0), eenheid: f };
     let stations = layout.stations(&al);
     if stations.len() > 400 {
         return Err(format!("{} dwarsprofielen is te veel: kies een grotere afstand", stations.len()));
     }
     let (left, right) = (layout.links, layout.rechts);
-    // What the sections cut lies around the axis (survey points up to 1 m
-    // beside a section). A drawing too large to share comes with only the
-    // indexed objects, so ask the host for the rest, or stop.
     let around = super::read_area(&doc, layout.area(&al)).map_err(|e| {
         format!("{} ({e})", crate::lang::tr("dwarsprofielen niet gemaakt: BGT, KLIC en meetpunten langs de as zijn niet te lezen", "cross sections not made: BGT, KLIC and survey points along the axis cannot be read"))
     })?;
@@ -1298,7 +1145,6 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
             progress(format!("Dwarsprofiel {}/{}…", i + 1, stations.len()));
         }
         let (p, dir) = al.at(*s);
-        // Offsets: negative left of the axis, positive right (looking ahead).
         let right_n = [dir.sin(), -dir.cos()];
         let plan_at = |d: f64| [p[0] + right_n[0] * d * f, p[1] + right_n[1] * d * f];
         let zs: Vec<(f64, Option<f64>)> = offsets.iter().map(|d| (*d, ground.height(plan_at(*d), f))).collect();
@@ -1308,7 +1154,6 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     if views.iter().all(|v| v.ground.iter().all(|p| p.1.is_none())) {
         return Err(ground.error().unwrap_or_else(|| format!("geen hoogtes langs de as ({})", ground.label())));
     }
-    // What the sections cut in plan: BGT surfaces and KLIC cables and pipes.
     let mut things = super::doorsnede::cuttables_in(&doc, f);
     things.extend(super::doorsnede::cuttables_in(&around, f));
     let (outlines, texts, (surfaces, crossings, measured)) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
@@ -1336,7 +1181,6 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     Ok(PreparedProfile { out, doc, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut, cut_from: Some((layout, things)) })
 }
 
-/// The area views keep clear of: the project area and the axis.
 pub fn clear_area(ctx: &Ctx, al: &Alignment) -> [f64; 4] {
     let b = al.bbox();
     match &ctx.site {
@@ -1348,50 +1192,33 @@ pub fn clear_area(ctx: &Ctx, al: &Alignment) -> [f64; 4] {
     }
 }
 
-/// One cross section for drawing: ground (offset m, height m), optionally a
-/// design line and its cut and fill areas (m²).
 pub struct SectionView {
-    /// Distance along the axis (drawing units).
     pub s: f64,
     pub ground: Vec<(f64, Option<f64>)>,
     pub design: Vec<(f64, f64)>,
-    /// Height written at the axis: the design's, else the ground's.
     pub axis_z: Option<f64>,
     pub cut: Option<f64>,
     pub fill: Option<f64>,
-    /// The section line in plan.
     pub plan: (XY, XY),
 }
 
-/// Outlines per section view: (offset m, height m) on their layer.
 pub type Outlines = Vec<Vec<(LayerSpec, Vec<(f64, f64)>)>>;
 
 thread_local! {
-    /// Extra outlines per view: the corridor's pavement layers. Set by the
-    /// caller for the next `draw_section_views` on this thread (hook of the
-    /// corridor stream).
     pub static SECTION_OUTLINES: std::cell::RefCell<Outlines> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Extra texts per view, (offset m, height m, text, above): the cables and
-    /// pipes a section crosses (above their circle), the measured points (below).
     pub static SECTION_TEXTS: std::cell::RefCell<Vec<Vec<(f64, f64, String, bool)>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Section views in a grid (upper-left corner `at`), each with its height
-/// scale, offsets, axis, ground, design, areas and title; the section lines
-/// in plan. Returns the number of rows.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left: f64, right: f64, at: Option<XY>, source: &str, what: &str, out: &mut Out) -> Result<(usize, XY), String> {
     let opt = &ctx.opt;
     let (f, k) = (ctx.f, ctx.k);
-    // Heights in a view: ground, design and what the caller adds (pavement
-    // layers, cables at depth, measured points), so all of it fits the frame.
     let extra = |i: usize| -> Vec<f64> {
         let lines: Vec<f64> = SECTION_OUTLINES.with(|o| o.borrow().get(i).map(|v| v.iter().flat_map(|(_, l)| l.iter().map(|p| p.1)).collect()).unwrap_or_default());
         let texts: Vec<f64> = SECTION_TEXTS.with(|o| o.borrow().get(i).map(|v| v.iter().map(|t| t.1).collect()).unwrap_or_default());
         lines.into_iter().chain(texts).collect()
     };
     let zs_of = |i: usize, v: &SectionView| -> Vec<f64> { v.ground.iter().filter_map(|p| p.1).chain(v.design.iter().map(|p| p.1)).chain(extra(i)).collect() };
-    // One frame size for all: the largest height range of a section.
     let vex = opt.section_exaggeration.max(1.0);
     let span = views
         .iter()
@@ -1414,11 +1241,9 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
     let axis_l = ctx.layer("AM", "AS", Element::G)?;
     let sec = ctx.layer("AL", "VERWIJZING_DOORSNEDE", Element::G)?;
     let sec_t = ctx.layer("AL", "VERWIJZING_DOORSNEDE", Element::T)?;
-    // Drawn in the section, not in plan (`profielkader`).
     let tag = record(&[("rol", "profiel".into())]);
     let pl = |pts: Vec<XY>, spec: &LayerSpec| crate::emit::polylines(&[(pts, false)], &spec.name, k, Some(&tag));
     let per_row = opt.per_row.max(1);
-    // Without a place: a column right of the project, beside earlier ones.
     let at = at.unwrap_or_else(|| {
         let size = [per_row.min(views.len()) as f64 * cell_w + 20.0 * k, views.len().div_ceil(per_row) as f64 * cell_h + 12.0 * k];
         let spot = crate::bridge::layout_spot("rechts", size, clear_area(ctx, al), 40.0 * k);
@@ -1437,7 +1262,6 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
         let (x0, x1, y0, y1) = (ox, ox + w, oy, oy + band + gh);
         out.put(&frame, pl(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], &frame));
         out.put(&frame, pl(vec![[x0, y0 + band], [x1, y0 + band]], &frame));
-        // Height lines with labels on the left.
         let mut zz = base;
         while zz <= base + rows_h + 1e-9 {
             let y = gy(zz);
@@ -1449,7 +1273,6 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
             }
             zz += hstep;
         }
-        // Offsets in the band.
         let dstep = nice_step((left + right) / 8.0);
         let mut d = -(left / dstep).floor() * dstep;
         while d <= right + 1e-9 {
@@ -1457,7 +1280,6 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
             out.put(&frame_t, [ctx.text([gx(d), y0 + band / 2.0], &format!("{d:.0}"), 1.8, 0.0, &frame_t, None)]);
             d += dstep;
         }
-        // Axis, ground and design.
         out.put(&axis_l, pl(vec![[gx(0.0), y0 + band], [gx(0.0), y1]], &axis_l));
         let mut run: Vec<XY> = Vec::new();
         for (d, z) in &sct.ground {
@@ -1499,7 +1321,6 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
             let t = ctx.text([x0 + 2.0 * k, y1 - 3.0 * k], &format!("afgraven {} m² · ophogen {} m²", format!("{c:.2}").replace('.', ","), format!("{fl:.2}").replace('.', ",")), 1.8, 0.0, &frame_t, None);
             out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
         }
-        // In plan: the section line and its station.
         let d = record(&[("dwarsprofiel", st.clone()), ("as", al.name.clone())]);
         out.put(&sec, crate::emit::polylines(&[(vec![sct.plan.0, sct.plan.1], false)], &sec.name, k, Some(&d)));
         let (a, b) = sct.plan;
@@ -1522,8 +1343,6 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
     Ok((rows, at))
 }
 
-/// `CIV_ALIGNMENT_OFFSET`: lines beside the selected axis at the offsets of the
-/// settings (offset alignments), on AM-STRING_HULP.
 pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<String, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
@@ -1542,7 +1361,6 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
         let label = format!("{} m {side}", format!("{:.2}", d.abs()).replace('.', ","));
         let data = record(&[("as", al.name.clone()), ("verschuiving_m", format!("{d:.3}"))]);
         out.put(&spec, [styled(EntityType::LwPolyline(lw), &spec, ctx.k, Some(&data))]);
-        // Name it at its start.
         let (p, dir) = al.at(0.0);
         let at = [p[0] + dir.sin() * d * ctx.f - dir.cos() * 2.0 * ctx.k, p[1] - dir.cos() * d * ctx.f - dir.sin() * 2.0 * ctx.k];
         let t = ctx.text(at, &label, 1.8, crate::emit::readable(dir), &spec_t, None);
@@ -1558,25 +1376,19 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
     Ok(format!("{}: {} verschoven lijn(en) ({}) — {n} elementen op {}.", if al.name.is_empty() { "As" } else { &al.name }, made.len(), made.join(", "), spec.name))
 }
 
-/// Station and offset of a point for the command line: "0+123,45 · 3,20 m rechts".
 pub fn station_offset_text(al: &Alignment, p: XY, f: f64) -> String {
     let (s, off) = al.station_offset(p);
     let side = if off.abs() < 0.005 * f { "op de as".to_string() } else { format!("{} m {}", format!("{:.2}", off.abs() / f).replace('.', ","), if off < 0.0 { "links" } else { "rechts" }) };
     format!("{} {} · {side}", if al.name.is_empty() { "As" } else { &al.name }, station(al.start + s / f))
 }
 
-/// A point of intersection of the design profile with its vertical curve.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pvi {
-    /// Distance from the start of the axis (m) and height (m).
     pub s: f64,
     pub z: f64,
-    /// Length of the parabolic curve (m), 0 at the ends.
     pub l: f64,
 }
 
-/// Curve lengths: the wanted length, but never longer than a neighbouring
-/// straight, so curves do not overlap.
 pub fn fit_curves(points: &[(f64, f64)], wanted: f64) -> Vec<Pvi> {
     let n = points.len();
     points
@@ -1593,7 +1405,6 @@ fn grade(a: &Pvi, b: &Pvi) -> f64 {
     (b.z - a.z) / (b.s - a.s).max(1e-9)
 }
 
-/// Height of the design profile at `s` (m from the start of the axis).
 pub fn design_z(pvis: &[Pvi], s: f64) -> f64 {
     for j in 1..pvis.len().saturating_sub(1) {
         let p = &pvis[j];
@@ -1612,9 +1423,6 @@ fn data_f64(e: &EntityType, key: &str) -> Option<f64> {
     super::data_value(e, key).and_then(|v| v.parse().ok())
 }
 
-/// `CIV_DESIGN_PROFILE`: the selected polyline, drawn in a length profile,
-/// becomes the design profile: its vertices are the PVIs, with parabolic
-/// curves between the grades.
 pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, axis_h: Option<Handle>, pvi: Option<Vec<(f64, f64)>>) -> Result<String, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
@@ -1628,7 +1436,6 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         })
         .collect();
     let (frame, pvi_mode, drawn): (&EntityType, bool, Vec<(f64, f64)>) = match pvi {
-        // PVIs as station:height, in the newest length profile of the axis.
         Some(list) => {
             let (al, _, _) = axis(&doc, axis_h)?;
             let (frame, _) = frames
@@ -1638,7 +1445,6 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
                 .ok_or_else(|| format!("maak eerst een lengteprofiel van {} (CIV_LONG_PROFILE)", if al.name.is_empty() { "deze as" } else { &al.name }))?;
             (*frame, true, list)
         }
-        // A line drawn in a length profile.
         None => {
             let sel: HashSet<Handle> = match drawn_line {
                 Some(h) => [h].into_iter().collect(),
@@ -1678,7 +1484,6 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let spec = ctx.layer("AM", "AS", Element::G)?;
     let spec_t = ctx.layer("AM", "AS", Element::T)?;
     let to = |s: f64, z: f64| -> XY { [x_nul + s * f, y_basis + (z - basis) * v * f] };
-    // The line itself, sampled finely in the curves.
     let (s0, s1) = (pvis[0].s, pvis[pvis.len() - 1].s);
     let mut ss: Vec<f64> = Vec::new();
     let step = (opt.step.max(0.1)).min((s1 - s0) / 4.0).max(0.01);
@@ -1697,11 +1502,9 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let curve: Vec<XY> = ss.iter().map(|s| to(*s, design_z(&pvis, *s))).collect();
     let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
     let data = record(&[("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone()), ("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
-    // Grades and PVI marks are graphics of the profile, not objects in plan.
     let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
     out.put(&spec, crate::emit::polylines(&[(curve, false)], &spec.name, k, Some(&data)));
-    // Grades along the straights.
     for w in pvis.windows(2) {
         let g = grade(&w[0], &w[1]);
         let (a, b) = (w[0].s + w[0].l / 2.0, w[1].s - w[1].l / 2.0);
@@ -1712,7 +1515,6 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         let label = format!("{:+.2} %", g * 100.0).replace('.', ",");
         out.put(&spec_t, [ctx.text(at, &label, 1.8, ang, &spec_t, Some(&tag))]);
     }
-    // PVIs: a mark at the tangent point and its station, height and curve.
     for (j, p) in pvis.iter().enumerate() {
         let at = to(p.s, p.z);
         out.put(&spec, crate::emit::polylines(&[(vec![at, [at[0], at[1] + 6.0 * k]], false)], &spec.name, k, Some(&tag)));
@@ -1740,7 +1542,6 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     Ok(format!("Ontwerpprofiel {as_name}: {} PVI's, hellingen {} — {n} elementen.", pvis.len(), grades.join(" / ")))
 }
 
-/// Size of the cross-section grid for the preview: width, height (drawing units).
 pub fn sections_extent(al: &Alignment, opt: &super::CivielOptions, f: f64) -> (f64, f64) {
     let k = opt.nlcs.scale / 1000.0 * f;
     let n = al.stations(opt.section_every.max(1.0) * f, true).len();
@@ -1759,20 +1560,17 @@ mod tests {
 
     #[test]
     fn bulges_become_arcs() {
-        // Bulge 1 from (0,0) to (2,0): a half circle through (1,-1).
         let s = Seg::from_bulge([0.0, 0.0], [2.0, 0.0], 1.0);
         assert!((s.length() - PI).abs() < 1e-9);
         assert!(close(s.at(PI / 2.0).0, [1.0, -1.0]));
         assert!(close(s.at(PI).0, [2.0, 0.0]));
         assert!((s.vertices(0.0, 1e-3)[0].1 - 1.0).abs() < 1e-9);
-        // Bulge -1 goes the other way, through (1,1).
         let s = Seg::from_bulge([0.0, 0.0], [2.0, 0.0], -1.0);
         assert!(close(s.at(PI / 2.0).0, [1.0, 1.0]));
     }
 
     #[test]
     fn an_axis_with_a_curve() {
-        // Straight 100 m east, a quarter circle R 50 to the left, 100 m north.
         let b = (PI / 8.0).tan();
         let mut lw = LwPolyline::new();
         lw.add_point_with_bulge(Vector2::new(0.0, 0.0), 0.0);
@@ -1784,16 +1582,13 @@ mod tests {
         assert!((al.length() - len).abs() < 1e-9);
         let codes: Vec<&str> = al.marks().iter().map(|m| m.code).collect();
         assert_eq!(codes, ["BA", "BB", "EB", "EA"]);
-        // Halfway the curve: on the circle around (100, 50), heading north-east.
         let (p, dir) = al.at(100.0 + 12.5 * PI);
         assert!(close(p, [100.0 + 50.0 * (PI / 4.0).sin(), 50.0 - 50.0 * (PI / 4.0).cos()]));
         assert!((dir - PI / 4.0).abs() < 1e-9);
-        // Stations every 50 m plus the tangent points and the end.
         let st = al.stations(50.0, true);
         assert_eq!(st[..4], [0.0, 50.0, 100.0, 150.0]);
         assert!(st.contains(&(100.0 + 25.0 * PI)));
         assert_eq!(*st.last().unwrap(), len);
-        // And back to a polyline with the same bulge.
         let back = al.to_polyline();
         assert!((back.vertices[1].bulge - b).abs() < 1e-9);
     }
@@ -1807,19 +1602,16 @@ mod tests {
         lw.add_point_with_bulge(Vector2::new(150.0, 50.0), 0.0);
         lw.add_point_with_bulge(Vector2::new(150.0, 150.0), 0.0);
         let al = Alignment::from_entity(&EntityType::LwPolyline(lw)).unwrap();
-        // 3 m right of the curve (outside of a left turn): radius 53.
         let right = Alignment::from_entity(&EntityType::LwPolyline(al.offset_polyline(3.0).unwrap())).unwrap();
         assert!((right.length() - (200.0 + 26.5 * PI)).abs() < 1e-6);
         let left = Alignment::from_entity(&EntityType::LwPolyline(al.offset_polyline(-3.0).unwrap())).unwrap();
         assert!((left.length() - (200.0 + 23.5 * PI)).abs() < 1e-6);
-        // A point 2 m left of station 50, one 4 m right on the curve's middle.
         let (s, off) = al.station_offset([50.0, 2.0]);
         assert!((s - 50.0).abs() < 1e-9 && (off + 2.0).abs() < 1e-9);
         let (p, dir) = al.at(100.0 + 12.5 * PI);
         let q = [p[0] + dir.sin() * 4.0, p[1] - dir.cos() * 4.0];
         let (s, off) = al.station_offset(q);
         assert!((s - (100.0 + 12.5 * PI)).abs() < 1e-6 && (off - 4.0).abs() < 1e-9);
-        // Corners of straights meet in their offset.
         let mut lw = LwPolyline::new();
         for (x, y) in [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)] {
             lw.add_point_with_bulge(Vector2::new(x, y), 0.0);
@@ -1832,24 +1624,19 @@ mod tests {
 
     #[test]
     fn a_design_profile_with_a_crest() {
-        // Up 2 % for 100 m, down 1 % for 100 m; a 50 m curve at the top.
         let pvis = fit_curves(&[(0.0, 0.0), (100.0, 2.0), (200.0, 1.0)], 50.0);
         assert_eq!(pvis[1].l, 50.0);
-        // On the straights, the grade.
         assert!((design_z(&pvis, 50.0) - 1.0).abs() < 1e-9);
         assert!((design_z(&pvis, 150.0) - 1.5).abs() < 1e-9);
-        // The curve starts and ends on them, and stays below the PVI: e = Δg·L/8.
         assert!((design_z(&pvis, 75.0) - 1.5).abs() < 1e-9);
         assert!((design_z(&pvis, 125.0) - 1.75).abs() < 1e-9);
         assert!((design_z(&pvis, 100.0) - (2.0 - 0.03 * 50.0 / 8.0)).abs() < 1e-9);
-        // A curve never runs past the next PVI.
         let short = fit_curves(&[(0.0, 0.0), (20.0, 1.0), (200.0, 0.0)], 50.0);
         assert_eq!(short[1].l, 20.0);
     }
 
     #[test]
     fn an_axis_by_layout() {
-        // East 100, then north: R 50 at the corner, a quarter circle.
         let al = Alignment::from_pis(&[[0.0, 0.0], [100.0, 0.0], [100.0, 100.0]], &[50.0]).unwrap();
         assert_eq!(al.segs.len(), 3);
         assert!((al.length() - (50.0 + 25.0 * PI + 50.0)).abs() < 1e-9);
@@ -1859,15 +1646,12 @@ mod tests {
             }
             s => panic!("{s:?}"),
         }
-        // Ends on the last PI, tangent at both ends of the curve.
         assert!(close(al.at(al.length()).0, [100.0, 100.0]));
         let codes: Vec<&str> = al.marks().iter().map(|m| m.code).collect();
         assert_eq!(codes, ["BA", "BB", "EB", "EA"]);
-        // A right turn has its centre on the right; too large a radius is refused.
         let right = Alignment::from_pis(&[[0.0, 0.0], [100.0, 0.0], [100.0, -100.0]], &[30.0]).unwrap();
         assert!(matches!(right.segs[1], Seg::Arc { sweep, .. } if sweep < 0.0));
         assert!(Alignment::from_pis(&[[0.0, 0.0], [100.0, 0.0], [100.0, 100.0]], &[200.0]).is_err());
-        // Radius 0: a corner.
         assert_eq!(Alignment::from_pis(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], &[0.0]).unwrap().marks()[1].code, "HP");
     }
 
@@ -1882,14 +1666,11 @@ mod tests {
         assert_eq!(codes, ["BA", "HP", "HP", "EA"]);
     }
 
-    /// The unit clothoid by its series (independent of `clothoid_local`):
-    /// x = l·Σ (−1)ⁿ l⁴ⁿ / ((4n+1)(2n)! 2²ⁿ), y = l·Σ (−1)ⁿ l⁴ⁿ⁺² / ((4n+3)(2n+1)! 2²ⁿ⁺¹), scaled by A.
     fn series(a: f64, len: f64) -> XY {
         let l = len / a;
         let (mut x, mut y, mut fact) = (0.0, 0.0, 1.0_f64);
         for n in 0..12 {
             let n = n as f64;
-            // (2n)! and (2n+1)!
             let f2n = fact;
             let f2n1 = fact * (2.0 * n + 1.0);
             let sign = if (n as i64) % 2 == 0 { 1.0 } else { -1.0 };
@@ -1902,16 +1683,13 @@ mod tests {
 
     #[test]
     fn clothoid_against_tables() {
-        // A = 100, L = 50 (unit clothoid l = 0.5): x = 0.499219, y = 0.020810 (× A).
         let g = Seg::Spiral { a: [0.0, 0.0], dir: 0.0, len: 50.0, k0: 0.0, k1: 50.0 / 10_000.0 };
         let (p, dir) = g.at(50.0);
         assert!((p[0] - 49.921_93).abs() < 1e-5 && (p[1] - 2.081_01).abs() < 1e-5, "{p:?}");
         assert!((dir - 0.125).abs() < 1e-12, "τ = L / 2R");
         assert!((g.spiral_a().unwrap() - 100.0).abs() < 1e-9);
-        // l = 1: x = 0.975288, y = 0.163714.
         let e = clothoid_local(0.0, 1.0 / 10_000.0, 100.0);
         assert!((e[0] - 97.528_77).abs() < 1e-4 && (e[1] - 16.371_40).abs() < 1e-4, "{e:?}");
-        // Any realistic A and L: the series to well under a millimetre (here 1e-6 m).
         for (a, len) in [(30.0, 25.0), (60.0, 40.0), (100.0, 50.0), (250.0, 120.0), (400.0, 300.0), (800.0, 200.0), (1200.0, 1000.0)] {
             let e = clothoid_local(0.0, 1.0 / (a * a), len);
             let w = series(a, len);
@@ -1921,7 +1699,6 @@ mod tests {
 
     #[test]
     fn clothoid_between_two_curvatures() {
-        // From R 300 to R 120 to the right, 80 m: against a fine midpoint integration.
         let (k0, k1, len) = (-1.0 / 300.0, -1.0 / 120.0, 80.0);
         let g = Seg::Spiral { a: [1000.0, 2000.0], dir: 0.7, len, k0, k1 };
         let n = 200_000;
@@ -1936,13 +1713,11 @@ mod tests {
         assert!((p[0] - q[0]).abs() < 1e-6 && (p[1] - q[1]).abs() < 1e-6, "{p:?} {q:?}");
         assert!((dir - (0.7 + (k0 + k1) / 2.0 * len)).abs() < 1e-12);
         assert!((g.curvature(40.0) - (k0 + k1) / 2.0).abs() < 1e-15);
-        // Rebuilt from its end points.
         let back = Seg::spiral_between([1000.0, 2000.0], q, len, k0, k1).unwrap();
         assert!(close(back.at(33.0).0, g.at(33.0).0));
         assert!(Seg::spiral_between([1000.0, 2000.0], [q[0] + 0.5, q[1]], len, k0, k1).is_none());
     }
 
-    /// East 300 m, then 60° left: R 200 with clothoids of 60 m.
     fn layout() -> Alignment {
         let pi2 = [300.0 + 300.0 * (PI / 3.0).cos(), 300.0 * (PI / 3.0).sin()];
         Alignment::from_layout(&[[0.0, 0.0], [300.0, 0.0], pi2], &[200.0], &[Transition::Length(60.0)]).unwrap()
@@ -1953,14 +1728,12 @@ mod tests {
         let al = layout();
         let codes: Vec<&str> = al.marks().iter().map(|m| m.code).collect();
         assert_eq!(codes, ["BA", "BO", "BC", "EC", "EO", "EA"]);
-        // Continuous in place, direction and curvature at every joint.
         for w in al.segs.windows(2) {
             let ((p0, d0), (p1, d1)) = (w[0].at(w[0].length()), w[1].at(0.0));
             assert!((p0[0] - p1[0]).hypot(p0[1] - p1[1]) < 1e-9);
             assert!((d0 - d1).abs() < 1e-12);
             assert!((w[0].curvature(w[0].length()) - w[1].curvature(0.0)).abs() < 1e-12);
         }
-        // Ends on the last PI, heading 60°; the arc turns 60° − 2 × L / 2R.
         let (end, dir) = al.at(al.length());
         let pi2 = [300.0 + 300.0 * (PI / 3.0).cos(), 300.0 * (PI / 3.0).sin()];
         assert!((end[0] - pi2[0]).hypot(end[1] - pi2[1]) < 1e-9);
@@ -1969,15 +1742,12 @@ mod tests {
             Seg::Arc { r, sweep, .. } => assert!((r - 200.0).abs() < 1e-12 && (sweep - (PI / 3.0 - 0.3)).abs() < 1e-12),
             s => panic!("{s:?}"),
         }
-        // Symmetric: both straights end at the same tangent length T from the PI.
         let ts = al.segs[0].length();
         let (st_pt, _) = al.segs[4].at(0.0);
         assert!(((st_pt[0] - 300.0).hypot(st_pt[1]) - (300.0 - ts)).abs() < 1e-9);
-        // A = 109.5 gives the same curve; too long clothoids are refused.
         let by_a = Alignment::from_layout(&[[0.0, 0.0], [300.0, 0.0], pi2], &[200.0], &[Transition::Parameter((200.0f64 * 60.0).sqrt())]).unwrap();
         assert!(close(by_a.at(250.0).0, al.at(250.0).0));
         assert!(Alignment::from_layout(&[[0.0, 0.0], [300.0, 0.0], pi2], &[200.0], &[Transition::Length(250.0)]).is_err());
-        // The clothoid labels: A = √(R L).
         assert!((al.segs[1].spiral_a().unwrap() - (12_000.0f64).sqrt()).abs() < 1e-9);
     }
 
@@ -1994,7 +1764,6 @@ mod tests {
                 assert!((s2 - s).abs() < 1e-7 && (d2 - d).abs() < 1e-7, "s {s} d {d}: {s2} {d2}");
             }
         }
-        // Curvature along the first clothoid grows linearly to 1/R.
         let s0 = al.segs[0].length();
         assert!((al.curvature(s0 + 30.0) - 0.5 / 200.0).abs() < 1e-12);
         assert!((al.curvature(s0 + 60.0 + 10.0) - 1.0 / 200.0).abs() < 1e-12);
@@ -2005,7 +1774,6 @@ mod tests {
         let al = layout();
         let (lw, data) = al.to_polyline_data(0.001);
         assert_eq!(data.len(), 2);
-        // Without the records: arcs within the chord tolerance of the clothoids.
         let plain = Alignment::from_entity(&EntityType::LwPolyline(lw.clone())).unwrap();
         assert!(plain.segs.iter().all(|g| !matches!(g, Seg::Spiral { .. })));
         for i in 0..=200 {
@@ -2016,7 +1784,6 @@ mod tests {
             assert!((p[0] - q[0]).hypot(p[1] - q[1]) < 0.001 + 1e-9, "at {s}");
         }
         assert!(lw.vertices.len() < 40, "{} vertices", lw.vertices.len());
-        // With them: the exact clothoids again.
         let pairs: Vec<(&str, String)> = data.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
         let mut e = EntityType::LwPolyline(lw);
         e.common_mut().extended_data.add_record(record(&pairs));
@@ -2030,7 +1797,6 @@ mod tests {
             let s = al.length() * i as f64 / 50.0;
             assert!((back.at(s).0[0] - al.at(s).0[0]).hypot(back.at(s).0[1] - al.at(s).0[1]) < 1e-8);
         }
-        // Moved and turned, the records still fit; scaled, they drop out.
         let mut moved = e.clone();
         if let EntityType::LwPolyline(l) = &mut moved {
             for v in &mut l.vertices {
@@ -2056,7 +1822,6 @@ mod tests {
         for d in [-4.0, 3.5] {
             let lw = al.offset_polyline(d).unwrap();
             let off = Alignment::from_entity(&EntityType::LwPolyline(lw.clone())).unwrap();
-            // Every vertex and every point between lies d from the axis.
             for v in &lw.vertices {
                 let (_, o) = al.station_offset([v.location.x, v.location.y]);
                 assert!((o - d).abs() < 1e-7, "{o} vs {d}");

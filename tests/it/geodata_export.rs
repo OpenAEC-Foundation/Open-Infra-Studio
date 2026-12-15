@@ -1,6 +1,3 @@
-//! A drawing with a GEODATA object as the codec writes it (DWG and DXF), for
-//! tests/test_geodata_ezdxf.py to read with ezdxf: an independent reader of
-//! AutoCAD's GEODATA.
 use ocs_plugin_api::host::codec::{CadDocument, DxfWriter, DwgWriter};
 use ocs_plugin_api::host::codec::entities::Line;
 use ocs_plugin_api::host::codec::{EntityType, Vector3};

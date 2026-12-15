@@ -1,4 +1,3 @@
-//! Native CAD representation of IMRO map data; the rendering is not a legal determination.
 use crate::{
     bridge, emit,
     gis::{
@@ -29,7 +28,6 @@ use std::{collections::BTreeMap, path::Path};
 const DASH: &str = "IMRO_PLANCONTOUR";
 
 pub struct Rendered {
-    /// Solids first, then patterned overlays, outlines and labels.
     pub entities: Vec<EntityType>,
     pub layers: BTreeMap<String, [u8; 3]>,
     pub objects: usize,
@@ -42,7 +40,6 @@ fn layer(object: &Object, suffix: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or("");
     let key = format!("{plan}-{}-{}", object.kind, object.group);
-    // Keep layer names safe even when a supplied name contains multibyte text.
     let clean: String = key
         .chars()
         .map(|c| {
@@ -96,8 +93,6 @@ fn metadata(object: &Object, source: Option<&str>) -> Result<ExtendedDataRecord,
         while !text.is_char_boundary(end) {
             end -= 1;
         }
-        // Preserve whitespace at chunk boundaries; searchable fields use the
-        // ordinary trimmed object-data helper, the lossless payload does not.
         record.values.push(XDataValue::String(format!(
             "imro_json_{index:05}={}",
             &text[start..end]
@@ -175,7 +170,6 @@ fn label_text(object: &Object) -> String {
     }
 }
 
-/// Choose an interior label point, considering all holes as well as concave exteriors.
 fn label_point(rings: &[Vec<XY>]) -> Option<XY> {
     let exterior = rings.first()?;
     let inside = |p: XY| {
@@ -244,7 +238,6 @@ pub(crate) fn hatch(rings: &[Vec<XY>], patterned: bool, unit_factor: f64) -> Hat
     hatch
 }
 
-/// Render a complete dataset without contacting the CAD host.
 pub fn render(site: &Site, data: &Data, unit_factor: f64, text_m: f64) -> Result<Rendered, String> {
     render_with_source(site, data, unit_factor, text_m, None)
 }
@@ -340,7 +333,6 @@ fn render_with_source(
                     }),
             );
         }
-        // Nonpolygon parts retain their point/line representation, including mixed collections.
         let features = vector::parse_geojson(
             &json!({"features":[{"geometry":object.geometry,"properties":{}}]}),
         );
@@ -459,12 +451,8 @@ pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Resul
     )
 }
 
-/// The layer group of plans from the planning service. A local plan file is
-/// its own source, by its name with the extension (`Bestand-plan.gml`), like
-/// any other local file (#143).
 const SERVICE_GROUP: &str = "Ruimtelijke plannen";
 
-/// Place plans from the planning service, in its layer group.
 pub fn place(
     site: &Site,
     data: &Data,
@@ -474,8 +462,6 @@ pub fn place(
     place_with_text(site, data, source, SERVICE_GROUP, 1., progress)
 }
 
-/// Place plans in layer group `group`: `SERVICE_GROUP` for the planning
-/// service, `bridge::file_source` for a local file.
 pub(crate) fn place_with_text(
     site: &Site,
     data: &Data,

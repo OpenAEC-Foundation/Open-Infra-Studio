@@ -1,4 +1,3 @@
-//! Local IMRO GML, including nested attributes and in-document geometry references.
 use super::{Data, Object};
 use crate::gis::files::{metres_once, Source};
 use crate::gis::gml_curve::{self, CurveError};
@@ -17,8 +16,6 @@ pub fn is_imro(text: &str) -> bool {
     })
 }
 
-/// Keep compound attributes intact: names and values in repeated records belong
-/// together, and an xlink association can have no text content at all.
 fn attribute_value(node: Node, depth: usize) -> Result<Value, String> {
     if depth > 64 {
         return Err("IMRO-attributen te diep genest".into());
@@ -88,7 +85,6 @@ fn compound_attributes(feature: Node) -> Result<Value, String> {
     }
     Ok(Value::Object(attributes))
 }
-/// The control points under one GML element, following in-document references.
 fn coords(
     node: Node,
     ids: &HashMap<String, Node>,
@@ -153,18 +149,12 @@ fn coords(
     }
     Ok(out)
 }
-/// What a geometry walk needs from the document: the elements by `gml:id`,
-/// whether its coordinates are in metres, and the first part it could not
-/// draw. An unsupported part leaves out its object only, and the walk goes on,
-/// so a broken part later in the object still refuses the file.
 struct Walk<'a, 'i, 'w> {
     ids: &'w HashMap<String, Node<'a, 'i>>,
     metres: &'w dyn Fn() -> Result<bool, String>,
     unsupported: Option<String>,
 }
 
-/// One curve or ring, arcs densified and `orientation="-"` reversed; `None`
-/// when it holds a part this reader cannot draw.
 fn curve<'a, 'i>(node: Node<'a, 'i>, walk: &mut Walk<'a, 'i, '_>) -> Result<Option<Vec<[f64; 2]>>, String> {
     let ids = walk.ids;
     let read = gml_curve::curve(
@@ -284,9 +274,6 @@ pub fn parse(text: &str) -> Result<Data, String> {
     parse_in(text, Source::default())
 }
 
-/// [`parse`], read in the source system the user chose (`source.chosen`) or
-/// the file declares. A plan states its system: the project's
-/// (`source.fallback`) is no substitute, but a choice made for this import is.
 pub fn parse_in(text: &str, source: Source) -> Result<Data, String> {
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("IMRO GML: {e}"))?;
     let mut ids = HashMap::new();
@@ -319,7 +306,6 @@ pub fn parse_in(text: &str, source: Source) -> Result<Data, String> {
     let metres = metres_once(Some(crs.clone()));
     let mut objects = vec![];
     let mut warnings = vec![];
-    // Plan metadata comes from the plan feature, drawable or not.
     let mut plans = vec![];
     for feature in doc.descendants().filter(|n| {
         n.is_element()
@@ -420,7 +406,6 @@ pub fn parse_in(text: &str, source: Source) -> Result<Data, String> {
     Ok(Data {
         objects,
         crs,
-        // Every warning here is an object left out.
         skipped: warnings.len(),
         warnings,
     })

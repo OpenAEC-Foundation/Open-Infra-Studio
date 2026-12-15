@@ -1,4 +1,3 @@
-"""Bewaar dependencyhergebruik vóór elke Rust-compilatiestap in de test-CI."""
 from pathlib import Path
 import re
 import unittest
@@ -7,8 +6,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def jobs(workflow):
-    # Alleen jobgrenzen; dit is geen algemene YAML-parser. actionlint controleert
-    # de YAML en Actions-expressies afzonderlijk.
     body = workflow.split('\njobs:\n', 1)[1]
     starts = list(re.finditer(r'^  ([a-zA-Z_][\w-]*):\s*$', body, re.MULTILINE))
     return {m[1]: body[m.end():starts[i + 1].start() if i + 1 < len(starts) else len(body)]

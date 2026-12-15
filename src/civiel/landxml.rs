@@ -1,7 +1,3 @@
-//! LandXML 1.x in (Road "LandXML Import"): survey points (CgPoints),
-//! surfaces (TIN) and alignments (lines, curves, spirals). LandXML writes
-//! northing before easting.
-
 use std::f64::consts::PI;
 use std::collections::HashMap;
 
@@ -17,14 +13,11 @@ use crate::nlcs::Element;
 
 #[derive(Debug, Default)]
 pub struct LandXml {
-    /// Metres per file unit.
     pub unit: f64,
     pub vertical: super::heights::HeightReference,
     pub points: Vec<SurveyPoint>,
-    /// Name and triangles (easting, northing, height in metres).
     pub surfaces: Vec<(String, Vec<[P3; 3]>)>,
     pub alignments: Vec<XmlAlignment>,
-    /// Objects that could not be read; unrelated objects remain available.
     pub warnings: Vec<String>,
 }
 
@@ -32,7 +25,6 @@ pub struct LandXml {
 pub struct XmlAlignment {
     pub name: String,
     pub start: f64,
-    /// Pieces in project metres (easting, northing).
     pub segs: Vec<Seg>,
     pub spirals: usize,
 }
@@ -58,8 +50,6 @@ fn numbers(s: &str, unit: f64) -> Result<Vec<f64>, String> {
 }
 
 fn point_values<'a, 'i>(n: roxmltree::Node<'a, 'i>, unit: f64, points: &HashMap<String, roxmltree::Node<'a, 'i>>, depth: usize) -> Result<Vec<f64>, String> {
-    // PointType permits text and pntRef together. The text supplies the
-    // location; consult the reference only when no coordinate text exists.
     let text = n.text().unwrap_or("");
     if !text.trim().is_empty() { return numbers(text, unit); }
     if depth > 64 { return Err("LandXML: puntverwijzing te diep of cyclisch".into()); }
@@ -71,7 +61,6 @@ fn point_values<'a, 'i>(n: roxmltree::Node<'a, 'i>, unit: f64, points: &HashMap<
     numbers(text, unit)
 }
 
-/// "N E" or a point reference → [E, N] in metres.
 fn en<'a, 'i>(n: Option<roxmltree::Node<'a, 'i>>, unit: f64, points: &HashMap<String, roxmltree::Node<'a, 'i>>) -> Result<Option<XY>, String> {
     let Some(n) = n else { return Ok(None) };
     let v = point_values(n, unit, points, 0)?;
@@ -104,7 +93,6 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         }
     }
     let unit = out.unit;
-    // Index all point definitions first, including those after a reference.
     let survey_points: Vec<_> = children(root, "CgPoints").flat_map(|set| set.descendants().filter(|n| n.is_element() && local(n) == "CgPoint")).collect();
     let mut points = HashMap::new();
     for p in &survey_points {
@@ -112,7 +100,6 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
             points.entry(name.trim().to_string()).or_insert(*p);
         }
     }
-    // Points. A group's unnamed reference is membership, not another point.
     for p in survey_points {
         let parsed = (|| -> Result<(), String> {
         let v = point_values(p, unit, &points, 0)?;
@@ -133,7 +120,6 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         })();
         if let Err(error) = parsed { out.warnings.push(format!("LandXML: CgPoint {} overgeslagen: {error}", p.attribute("name").or(p.attribute("pntRef")).unwrap_or("zonder naam"))); }
     }
-    // Surfaces: points by id, faces by three ids; i="1" faces are invisible.
     for surf in root.descendants().filter(|n| n.is_element() && local(n) == "Surface") {
         let Some(def) = child(surf, "Definition") else { continue };
         let parsed = (|| -> Result<(), String> {
@@ -168,7 +154,6 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         })();
         if let Err(error) = parsed { out.warnings.push(format!("LandXML: Surface {} overgeslagen: {error}", surf.attribute("name").unwrap_or("zonder naam"))); }
     }
-    // Alignments.
     for al in root.descendants().filter(|n| n.is_element() && local(n) == "Alignment") {
         let Some(geom) = child(al, "CoordGeom") else { continue };
         let parsed = (|| -> Result<(), String> {
@@ -197,8 +182,6 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                     segs.push(Seg::Arc { c, r, a0, sweep });
                 }
                 ("Spiral", Some(a), Some(b)) => {
-                    // From the start towards the PI; curvature from radiusStart
-                    // to radiusEnd ("INF" and "-INF" are straight), signed by the rotation.
                     let len = number_attr(g, "length", unit)?.unwrap_or_else(|| (b[0] - a[0]).hypot(b[1] - a[1]));
                     if !len.is_finite() || len <= 0.0 { return Err("LandXML: ongeldige spiraallengte".into()); }
                     let left = if g.attribute("rot") == Some("cw") { -1.0 } else { 1.0 };
@@ -209,17 +192,11 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                             Some(_) => Ok(number_attr(g, attr, unit)?.filter(|r| r.abs() > 1e-9).map(|r| left / r).unwrap_or(0.0)),
                         }
                     };
-                    // An exact clothoid (Seg::Spiral), heading from the PI.
                     let (k0, k1) = (k("radiusStart")?, k("radiusEnd")?);
-                    // A clothoid turning more than a full circle is no
-                    // transition curve, and drawing it as arcs would not end.
-                    // The turning is the integral of |κ|, with κ linear from
-                    // k0 to k1; an S-curve turns back through zero.
                     let turn = if k0 * k1 >= 0.0 { (k0 + k1).abs() / 2.0 * len } else { (k0 * k0 + k1 * k1) / (2.0 * (k0.abs() + k1.abs())) * len };
                     if turn > 2.0 * PI { return Err("LandXML: overgangsboog draait meer dan een volle slag".into()); }
                     let dir = match en(child(g, "PI"), unit, &points)? {
                         Some(pi) if (pi[0] - a[0]).hypot(pi[1] - a[1]) > 1e-9 => (pi[1] - a[1]).atan2(pi[0] - a[0]),
-                        // Without a PI: the direction that makes the chord fit.
                         _ => {
                             let l = super::as_profiel::clothoid_local(k0, (k1 - k0) / len, len);
                             (b[1] - a[1]).atan2(b[0] - a[0]) - l[1].atan2(l[0])
@@ -247,8 +224,6 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     if out.points.is_empty() && out.surfaces.is_empty() && out.alignments.is_empty() {
         return Err("geen punten, oppervlakken of assen in dit LandXML-bestand".into());
     }
-    // Only objects that receive a vertical declaration in the drawing
-    // need it to fit in the object record. Horizontal axes do not use it.
     if !out.points.is_empty() || !out.surfaces.is_empty() {
         if let Some(crs) = child(root, "CoordinateSystem") {
             out.vertical = super::heights::HeightReference::new(
@@ -260,7 +235,6 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     Ok(out)
 }
 
-/// Project metres → drawing, for a piece of axis (translation and scale only).
 fn seg_to_drawing(ctx: &Ctx, s: &Seg) -> Seg {
     match s {
         Seg::Line { a, b } => Seg::Line { a: ctx.to_drawing(*a), b: ctx.to_drawing(*b) },
@@ -269,7 +243,6 @@ fn seg_to_drawing(ctx: &Ctx, s: &Seg) -> Seg {
     }
 }
 
-/// `CIV_LANDXML <file>`: points, surfaces and alignments in one undo step.
 pub fn import(path: &std::path::Path, opt: &super::CivielOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -298,7 +271,6 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, progress: &dyn
     let axis = ctx.layer("AM", "AS", Element::G)?;
     for a in &x.alignments {
         let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| seg_to_drawing(&ctx, s)).collect() };
-        // The clothoids as arcs, restored exactly from the object data.
         let (poly, spiral_data) = al.to_polyline_data(0.001 * ctx.f);
         let mut pairs = vec![("as", a.name.clone()), ("beginstation", format!("{:.3}", a.start)), ("lengte_m", format!("{:.3}", al.length() / ctx.f)), ("bron", file.clone())];
         pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));
@@ -317,22 +289,16 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, progress: &dyn
             if a.spirals > 0 { format!(", {} overgangsbogen", a.spirals) } else { String::new() }
         ));
     }
-    // One undo step with the drawing's object index; the layer group
-    // follows it (#143).
     let label = format!("LandXML {file}");
     let handles = crate::bridge::with_import_undo(&label, || {
         let handles = out.write_import(&label, "LandXML")?;
-        // Into the drawing's object index: points first, then the surfaces'
-        // meshes (each surface's outline follows on its own layer), axes last.
         super::landmeten::index_points(&handles, n_points);
         if let Some((status, _)) = surfaces.first() {
-            // Point labels vary in number: find the meshes among the new entities.
             let mesh_total: usize = surfaces.iter().map(|s| s.1).sum();
             let found = crate::bridge::entities(&handles).unwrap_or_default();
             let meshes: Vec<Handle> = handles.iter().zip(found).filter(|(_, e)| matches!(e, Some(ocs_plugin_api::host::codec::EntityType::Mesh(_)))).map(|(h, _)| *h).take(mesh_total).collect();
             crate::bridge::index_add("tin", status, &meshes, false);
         }
-        // The axes were put last, on their own layer: their handles end the list.
         for (a, h) in x.alignments.iter().zip(&handles[handles.len().saturating_sub(x.alignments.len())..]) {
             crate::bridge::index_add("as", &a.name, &[*h], true);
         }
@@ -347,13 +313,8 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, progress: &dyn
     Ok(format!("{file}: {} — {n} elementen.{hint}", parts.join(", ")))
 }
 
-// ── Export: LandXML 1.2 ─────────────────────────────────────────────────────
-
-/// Date and time for the file's header.
 pub struct Stamp {
-    /// "2026-10-29".
     pub date: String,
-    /// "14:05:00".
     pub time: String,
 }
 
@@ -364,7 +325,6 @@ impl Stamp {
     }
 }
 
-/// Text for an XML attribute or element.
 fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -381,39 +341,26 @@ fn esc(s: &str) -> String {
     out
 }
 
-/// A number with at most four decimals, without trailing zeros.
 fn n4(v: f64) -> String {
     let s = format!("{:.4}", v);
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.to_string() }
 }
 
-/// A number with at most six decimals (alignment geometry: tangency
-/// survives the round trip), without trailing zeros.
 fn n6(v: f64) -> String {
     let s = format!("{:.6}", v);
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.to_string() }
 }
 
-/// A plan point the LandXML way: northing first.
 fn ne(p: XY) -> String {
     format!("{} {}", n6(p[1]), n6(p[0]))
 }
 
-/// A point with height: "N E Z".
 fn nez(p: P3) -> String {
     format!("{} {} {}", n4(p[1]), n4(p[0]), n4(p[2]))
 }
 
-/// One piece of an alignment as a `CoordGeom` child, with the station at
-/// its start.
-///
-/// `Seg::Spiral` (stream as-spoor) becomes
-/// `<Spiral length=".." radiusStart=".." radiusEnd=".." rot="cw|ccw"
-/// spiType="clothoid" staStart=".."><Start/><PI/><End/></Spiral>`: radii in
-/// metres with "INF" for a straight end, `rot` the turning side, `PI` where
-/// the tangents at both ends meet. The reader above takes exactly that.
 fn coord_geom_segment(out: &mut String, seg: &Seg, station: f64) {
     match seg {
         Seg::Line { a, b } => {
@@ -428,9 +375,7 @@ fn coord_geom_segment(out: &mut String, seg: &Seg, station: f64) {
         Seg::Spiral { len, k0, k1, .. } => {
             let (start, end) = (seg.at(0.0), seg.at(*len));
             let radius = |k: f64| if k.abs() < 1e-12 { "INF".to_string() } else { n4(1.0 / k.abs()) };
-            // The turning side: the curved end decides.
             let k = if k1.abs() >= k0.abs() { *k1 } else { *k0 };
-            // Where the tangents at both ends meet.
             let (d0, d1) = ([start.1.cos(), start.1.sin()], [end.1.cos(), end.1.sin()]);
             let det = d0[0] * d1[1] - d0[1] * d1[0];
             let pi = (det.abs() > 1e-9).then(|| {
@@ -454,7 +399,6 @@ fn coord_geom_segment(out: &mut String, seg: &Seg, station: f64) {
             let start = seg.at(0.0);
             let end = seg.at(seg.length());
             let delta = sweep.abs();
-            // Where the tangents meet; none for a half circle or more.
             let pi = (delta < PI - 1e-6).then(|| {
                 let t = r * (delta / 2.0).tan();
                 [start.0[0] + t * start.1.cos(), start.0[1] + t * start.1.sin()]
@@ -476,7 +420,6 @@ fn coord_geom_segment(out: &mut String, seg: &Seg, station: f64) {
     }
 }
 
-/// The model as a LandXML 1.2 document (metres, northing before easting).
 pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
     let mut x = String::new();
     x.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -514,7 +457,6 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         stamp.date,
         stamp.time
     ));
-    // Points: names must be unique within the collection.
     if !m.points.is_empty() {
         x.push_str("  <CgPoints name=\"Meetpunten\">\n");
         let mut taken = std::collections::HashSet::new();
@@ -534,8 +476,6 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         }
         x.push_str("  </CgPoints>\n");
     }
-    // Surfaces: existing ground and designs; a corridor's design surface
-    // carries its feature lines as breaklines.
     let surfaces: Vec<&super::uitwisseling::Surface> = m.surfaces.iter().filter(|s| s.points.len() >= 3 && !s.triangles.is_empty()).collect();
     if !surfaces.is_empty() {
         x.push_str("  <Surfaces>\n");
@@ -566,7 +506,6 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         }
         x.push_str("  </Surfaces>\n");
     }
-    // Alignments with their ground and design profiles.
     if !m.axes.is_empty() {
         x.push_str("  <Alignments name=\"Assen\">\n");
         for a in &m.axes {
@@ -601,7 +540,6 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         }
         x.push_str("  </Alignments>\n");
     }
-    // Corridor feature lines as plan features: 3D lines vertex to vertex.
     for c in &m.corridors {
         let lines: Vec<&super::uitwisseling::FeatureLine> = c.lines.iter().filter(|l| l.pts.len() >= 2).collect();
         if lines.is_empty() {
@@ -626,9 +564,6 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
     x
 }
 
-/// `CIV_LANDXML_EXPORT [BESTAND=<pad>] [ALLES]`: points, surfaces (B and N),
-/// alignments with their profiles and the corridors' feature lines; the
-/// selection, or everything.
 pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all: bool, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::lang::tr;
     let ctx = Ctx::new(opt)?;
@@ -702,8 +637,6 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
 mod tests {
     use super::*;
 
-    /// A LandXML import is one undo step, the index of its points, surface
-    /// and axis and its layer group included (#143).
     #[test]
     fn a_landxml_import_is_one_undo_step_with_its_index_and_layer_group() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -766,8 +699,6 @@ mod tests {
         let data = parse(&text).unwrap();
         assert_eq!(data.alignments.len(), 1);
         assert_eq!(data.alignments[0].spirals, 1);
-        // INF means zero start curvature. The literal -INF substitution
-        // must retain exactly the same axis, including all spiral chords.
         assert_eq!(data.alignments[0].segs, parse(SAMPLE).unwrap().alignments[0].segs);
         assert!(data.warnings.is_empty());
     }
@@ -857,7 +788,6 @@ mod tests {
             "<CgPoints name=\"groep\"><CgPoint pntRef=\"1\"/></CgPoints>",
             "<CgPoints name=\"groep\"><CgPoint pntRef=\" 1 \"/></CgPoints>",
         ] {
-            // Put the group first as well: references do not depend on order.
             let text = SITE.replace("<CgPoints>", &format!("{group}<CgPoints>"));
             let model = parse(&text).unwrap();
             assert_eq!((model.points.len(), model.surfaces.len(), model.alignments.len()), (1, 1, 1));
@@ -931,9 +861,7 @@ mod tests {
         assert_eq!(x.surfaces[0].1[0][1], [10.0, 0.0, 2.0], "east before north");
         let a = &x.alignments[0];
         assert_eq!((a.name.as_str(), a.start, a.spirals), ("Hoofdas", 100.0, 1));
-        // The line runs east (N stays 0).
         assert_eq!(a.segs[0], Seg::Line { a: [0.0, 0.0], b: [100.0, 0.0] });
-        // The quarter curve: centre (100, 50), radius 50, counter-clockwise.
         match &a.segs[1] {
             Seg::Arc { c, r, sweep, .. } => {
                 assert_eq!(*c, [100.0, 50.0]);
@@ -941,8 +869,6 @@ mod tests {
             }
             s => panic!("{s:?}"),
         }
-        // The spiral is a real clothoid: north from (150, 50), turning right
-        // (cw) to R 200 over 30 m, ending on its End to well under a millimetre.
         match a.segs.last().unwrap() {
             g @ Seg::Spiral { len, k0, k1, .. } => {
                 assert!((len - 30.0).abs() < 1e-12 && *k0 == 0.0 && (k1 + 1.0 / 200.0).abs() < 1e-12);
@@ -967,13 +893,11 @@ mod tests {
         let text = write(&m, &Stamp { date: "2026-10-29".into(), time: "12:00:00".into() });
         assert!(text.contains("epsgCode=\"28992\"") && text.contains("verticalDatum=\"NAP\""));
         assert!(text.contains("<Project name=\"Dordrecht &amp; co\"/>"));
-        // Northing first.
         assert!(text.contains("<CgPoint name=\"101\" code=\"PUT\">425316.5 104886.25 1.2345</CgPoint>"), "{text}");
         assert!(text.contains("<CgPoint name=\"101-2\">425324 104887</CgPoint>"), "duplicate names get a suffix");
         assert!(text.contains("<ParaCurve length=\"30\">160 2.5</ParaCurve>"));
         assert!(text.contains("<ProfSurf name=\"Terrein 1\" state=\"existing\"><PntList2D>100 0.6 "));
         assert!(text.contains("<PlanFeature name=\"Corridor As 1 Kant verharding links\""));
-        // Back in with the reader: the same points, faces and axis.
         let x = parse(&text).unwrap();
         assert_eq!(x.points.len(), 2);
         assert_eq!((x.points[0].e, x.points[0].n, x.points[0].z), (m.points[0].e, m.points[0].n, Some(1.2345)));

@@ -1,6 +1,3 @@
-//! Cross sections on a drawing too large for the shared view (#61, point 6):
-//! the BGT surfaces, KLIC cables and survey points along the axis must still
-//! be cut, or the command must refuse.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -16,13 +13,10 @@ use open_infra::{bridge, civiel};
 
 const AXIS: u64 = 0x10;
 
-/// A drawing the host cannot share as a whole: the plugin reads it by handle
-/// and, when the host supports it, by query.
 struct Drawing {
     entities: Vec<EntityType>,
     queries: bool,
     added: Mutex<Vec<EntityType>>,
-    /// XRecords the plugin wrote, such as the dependency graph.
     records: Mutex<HashMap<String, Vec<XRecordEntry>>>,
 }
 
@@ -36,8 +30,6 @@ fn bbox(e: &EntityType) -> Option<[f64; 4]> {
     Some(pts.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]))
 }
 
-/// What the host's `query` operation answers (see Open CAD Studio
-/// `entity_query`): type by DXF name, XDATA application, bounds overlap.
 fn matches(e: &EntityType, q: &serde_json::Value) -> bool {
     let kind = match e {
         EntityType::LwPolyline(_) => "LWPOLYLINE",
@@ -63,7 +55,6 @@ fn matches(e: &EntityType, q: &serde_json::Value) -> bool {
 impl PluginRequestSender for Drawing {
     fn request(&self, request: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
         Ok(match request {
-            // Too large to share: the plugin falls back to reading by handle.
             PluginRequest::OpenDocumentViewV4 { .. } => PluginResponse::Error("de tekening is te groot voor de gedeelde weergave".into()),
             PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
             PluginRequest::ReadXRecord { name, .. } if name == "INDEX" => PluginResponse::XRecordEntries(Ok(vec![
@@ -128,10 +119,6 @@ fn polyline(handle: u64, layer: &str, pts: &[[f64; 2]], closed: bool, data: &[(&
     EntityType::LwPolyline(p)
 }
 
-/// A 100 m axis due east over flat ground at NAP +1 m. Sections every 20 m,
-/// 20 m to both sides: the one at 20 m cuts a BGT road, the one at 60 m a
-/// KLIC cable, the one at 80 m passes a survey point. Only the ground and
-/// the survey point are in the Open Infra index; BGT and KLIC are not.
 fn drawing(queries: bool) -> Drawing {
     let face = |h: u64, c: [[f64; 2]; 3]| {
         let v = |p: [f64; 2]| Vector3::new(p[0], p[1], 1.0);
@@ -160,7 +147,6 @@ fn drawing(queries: bool) -> Drawing {
     }
 }
 
-/// `CIV_PROFILES_UPDATE CONTROLE`.
 fn check(d: Arc<Drawing>, tab: u64) -> Result<String, String> {
     let target = bridge::Target { sender: d, tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, None, None, || civiel::graaf::update(&civiel::CivielOptions::default(), true, &|_| {}))
@@ -191,8 +177,6 @@ fn large_drawing_without_query_support_refuses_cross_sections() {
 
 #[test]
 fn large_drawing_check_sees_a_moved_cable() {
-    // The cable is not in the index: the check must read it around the axis,
-    // as the cross sections did (#61, point 5).
     let d = Arc::new(drawing(true));
     run(d.clone(), 61_603).unwrap();
     let msg = check(d.clone(), 61_604).unwrap();
@@ -217,10 +201,6 @@ fn large_drawing_check_refuses_without_query_support() {
 
 #[test]
 fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
-    // CIV_CROSS_SECTIONS draws each section's axis on AM-AS and its ground
-    // trace on GW-MAAIVELD, inside the section frames beside the project. A
-    // second survey point lies 0.2 m inside the edge of the section at 80 m:
-    // its mark there reaches past the frame.
     let mut drawing = drawing(true);
     let mut edge = Point::new();
     edge.location = Vector3::new(80.0, 19.8, 1.1);
@@ -234,7 +214,6 @@ fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
     for e in d.entities.iter().chain(d.added.lock().unwrap().iter()) {
         let _ = doc.add_entity(e.clone());
     }
-    // A section frame; next to it a surveyed point and above it a kerb: real objects.
     let frame = d.added.lock().unwrap().iter().filter(|e| e.common().layer.contains("PROFIELBALK")).find_map(|e| match e {
         EntityType::LwPolyline(p) if p.vertices.len() >= 4 => bbox(e),
         _ => None,
@@ -245,10 +224,8 @@ fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
     point.common.extended_data.add_record(bridge::object_data([("puntnummer", "102".to_string())]));
     let _ = doc.add_entity(EntityType::Point(point));
     let _ = doc.add_entity(polyline(0, "B-WE-BANDEN-G", &[[frame[0] + 1.0, frame[3] + 1.0], [frame[0] + 5.0, frame[3] + 1.0]], false, &[]));
-    // A ground trace in the frame as an older version drew it, without a mark.
     let (cx, cy) = ((frame[0] + frame[2]) / 2.0, (frame[1] + frame[3]) / 2.0);
     let old_handle = doc.add_entity(polyline(0, "B-GW-MAAIVELD-G", &[[cx - 1.0, cy], [cx + 1.0, cy]], false, &[])).unwrap();
-    // A sewer profile's last shaft, across the frame's right edge (CIV_SEWER).
     let (x, y) = (frame[2], (frame[1] + frame[3]) / 2.0);
     let shaft = polyline(0, "B-RI-PUT-G", &[[x - 0.5, y], [x + 0.5, y], [x + 0.5, y + 3.0], [x - 0.5, y + 3.0]], true, &[("rioolprofiel", "R1"), ("rol", "profiel")]);
     let _ = doc.add_entity(shaft);
@@ -262,7 +239,6 @@ fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
     let q = open_infra::hoeveelheden::compute(&doc, 1.0, None);
     let on = |object: &str| feats.iter().filter(|f| f.props["laag"].contains(object)).count();
     assert_eq!(on("AM-AS"), 1, "only the axis in plan is a map feature");
-    // Of the ground traces only the unmarked one, as before, and named.
     assert_eq!(on("MAAIVELD"), 1, "a plotted ground trace is no map feature");
     assert_eq!(unmarked, [format!("{:X}", old_handle.value())]);
     let survey = feats.iter().filter(|f| f.props["laag"].contains("MEETPUNT"));

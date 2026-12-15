@@ -1,73 +1,37 @@
-//! The persistent identity of the objects Open Infra draws.
-//!
-//! An object keeps one UUID through a rename, a revision and a save under
-//! another name. It sits in XDATA application `OPENINFRA_ID` on every
-//! entity of the object, as plain strings (group 1000), so any DWG editor
-//! keeps it:
-//!
-//! ```text
-//! oi.id=<uuid>     the object (the same on all its entities)
-//! oi.part=<n>      the entity's part number, when not 0
-//! oi.from=<uuid>   the object it was copied from, once a copy is stamped
-//! ```
-//!
-//! A CAD copy duplicates the record. Inside one drawing a copy always gets
-//! a higher handle than its original, so [`Identities::read`] keeps the
-//! stored id for the lowest-handle instance and gives every later instance
-//! an id derived from the stored id and the copy's first handle. An entity
-//! without a stored id derives its id from the drawing's own UUID
-//! (`OPENINFRA/DRAWING` in the named object dictionary) and its handle.
-//! Reading never writes. Open Infra writes the record when it draws an
-//! object ([`stamp_new`]) and when an export issues it ([`Identities::stamps`]).
-
 use std::collections::{BTreeMap, HashMap};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 use uuid::Uuid;
 
-/// The XDATA application of the identity record.
 pub const APP: &str = "OPENINFRA_ID";
-/// The XRecord in the drawing's `OPENINFRA` dictionary that holds its UUID.
 pub const DRAWING_RECORD: &str = "DRAWING";
 
 const ID: &str = "oi.id";
 const PART: &str = "oi.part";
 const FROM: &str = "oi.from";
-/// The delivery id terrain carried before `oi.id` (`civiel::terrein`).
 const TERRAIN_ID: &str = "oi.terrain.v1.id";
 
-/// One entity's identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Identity {
-    /// The object the entity belongs to.
     pub object: Uuid,
-    /// The entity's part of the object (0 for the first or only one).
     pub part: u32,
     pub state: State,
 }
 
-/// Where an identity comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
-    /// `oi.id` on the original instance.
     Stored,
-    /// A per-kind id from before `oi.id` (`oi.terrain.v1.id`, `infra_instance`).
     Legacy,
-    /// A later instance of a stored or legacy id: a CAD copy of that object.
     Copy(Uuid),
-    /// No id: the drawing's UUID and the handle.
     Derived,
 }
 
 impl Identity {
-    /// The id of this entity as an IFC product: the object itself for part
-    /// 0, a stable id per part for the others.
     pub fn element(&self) -> Uuid {
         if self.part == 0 { self.object } else { derive(self.object, &format!("part:{}", self.part)) }
     }
 
-    /// The `OPENINFRA_ID` record that stores this identity.
     pub fn record(&self) -> ExtendedDataRecord {
         let mut r = ExtendedDataRecord::new(APP);
         r.add_value(XDataValue::String(format!("{ID}={}", self.object)));
@@ -81,19 +45,15 @@ impl Identity {
     }
 }
 
-/// The identity of every entity of a drawing, read in one pass.
 pub struct Identities {
     drawing: Uuid,
     of: HashMap<Handle, (Identity, usize)>,
-    /// The handles of each instance, so a copy is stamped as a whole.
     instances: Vec<Vec<Handle>>,
-    /// Entities Open Infra drew (they carry its object data or an identity).
     made: std::collections::HashSet<Handle>,
 }
 
 impl Identities {
     pub fn read(doc: &CadDocument, drawing: Uuid) -> Self {
-        // Per stored id: (handle, part if known, stored in oi.id).
         let mut by_id: HashMap<Uuid, Vec<(Handle, Option<u32>, bool)>> = HashMap::new();
         let mut made = std::collections::HashSet::new();
         let mut plain = Vec::new();
@@ -120,8 +80,6 @@ impl Identities {
         let mut instances = Vec::new();
         for (id, mut members) in by_id {
             members.sort_by_key(|m| m.0.value());
-            // A legacy terrain tile has no part number: its rank among
-            // all entities with this id, so stamping some keeps the rest.
             let members: Vec<(Handle, u32, bool)> = members.iter().enumerate().map(|(rank, (h, part, own))| (*h, part.unwrap_or(rank as u32), *own)).collect();
             let mut current: Vec<(Handle, u32, bool)> = Vec::new();
             let mut first = true;
@@ -158,7 +116,6 @@ impl Identities {
         Identities { drawing, of, instances, made }
     }
 
-    /// The drawing's UUID.
     pub fn drawing(&self) -> Uuid {
         self.drawing
     }
@@ -167,10 +124,6 @@ impl Identities {
         self.of.get(&h).map(|(id, _)| *id).unwrap_or_else(|| derived(self.drawing, h))
     }
 
-    /// The records that make the identities of `handles` independent of
-    /// handles: every instance with an exported entity whose identity is not
-    /// stored yet, as a whole. Entities Open Infra did not draw stay as they
-    /// are. The reader answers the same before and after they are written.
     pub fn stamps(&self, handles: impl IntoIterator<Item = Handle>) -> Vec<(Handle, ExtendedDataRecord)> {
         let mut out = BTreeMap::new();
         for h in handles {
@@ -196,12 +149,10 @@ fn handle_text(h: Handle) -> String {
     format!("{:X}", h.value())
 }
 
-/// `oi.id` and `oi.part` of an entity's identity record.
 fn stored(e: &EntityType) -> Option<(Uuid, u32)> {
     stored_in(e.common().extended_data.get_record(APP)?)
 }
 
-/// `oi.id` and `oi.part` of an identity record.
 fn stored_in(r: &ExtendedDataRecord) -> Option<(Uuid, u32)> {
     let mut id = None;
     let mut part = 0;
@@ -216,8 +167,6 @@ fn stored_in(r: &ExtendedDataRecord) -> Option<(Uuid, u32)> {
     id.map(|id| (id, part))
 }
 
-/// The id an object carried before `oi.id`: a terrain delivery, or a
-/// library instance with its part number.
 fn legacy(e: &EntityType, drawing: Uuid) -> Option<(Uuid, Option<u32>)> {
     if let Some(id) = crate::object_data::value(e, TERRAIN_ID).and_then(|v| Uuid::parse_str(v.trim()).ok()) {
         return Some((id, None));
@@ -227,8 +176,6 @@ fn legacy(e: &EntityType, drawing: Uuid) -> Option<(Uuid, Option<u32>)> {
     Some((derive(drawing, &format!("infra_instance:{instance}")), part))
 }
 
-/// A name-based UUID (RFC 9562 version 5: SHA-1 of the namespace and the
-/// name), so the same object and role always give the same id.
 pub fn derive(namespace: Uuid, name: &str) -> Uuid {
     let mut ctx = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
     ctx.update(namespace.as_bytes());
@@ -241,8 +188,6 @@ pub fn derive(namespace: Uuid, name: &str) -> Uuid {
     Uuid::from_bytes(b)
 }
 
-/// The drawing's UUID as a saved DWG holds it (`OPENINFRA/DRAWING`), for
-/// reading a file without Open CAD Studio.
 pub fn drawing_of(doc: &CadDocument) -> Option<Uuid> {
     use ocs_plugin_api::host::codec::objects::{ObjectType, XRecordValue};
     doc.objects.values().find_map(|o| match o {
@@ -254,17 +199,7 @@ pub fn drawing_of(doc: &CadDocument) -> Option<Uuid> {
     })
 }
 
-/// Give the objects among `entities`, about to be drawn, their identity:
-/// one UUID per object, a part number per entity. Entities with the same
-/// object data in one write are one object (a terrain's tiles and outline,
-/// a symbol and its label); a library instance is one object; a terrain
-/// keeps its delivery UUID. An object that continues one this command
-/// removed takes that object's UUID ([`Lineage`]); any other gets a new
-/// one. Entities without object data and entities that already carry an
-/// identity are left as they are. Call [`Stamped::written`] with the new
-/// handles once the entities are in the drawing.
 pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
-    // Per object, in the order first drawn: its key, entities and description.
     let mut keys: HashMap<String, usize> = HashMap::new();
     let mut objects: Vec<(Option<Uuid>, Described, Vec<usize>)> = Vec::new();
     let mut carried = Vec::new();
@@ -293,7 +228,6 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
         });
         objects[at].2.push(i);
     }
-    // Which objects continue one this command removed.
     let continued = LINEAGE.with(|l| {
         let mut l = l.borrow_mut();
         let Some(l) = l.as_mut() else { return HashMap::new() };
@@ -332,19 +266,12 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
     stamped
 }
 
-/// The identities [`stamp_new`] gave, until the entities are drawn.
 pub struct Stamped {
-    /// The first stamped entity's position and record, to register the
-    /// application with.
     first: Option<(usize, ExtendedDataRecord)>,
-    /// The objects that got a new UUID, with each entity's position and part.
     fresh: Vec<(Described, Vec<(usize, u32)>)>,
 }
 
 impl Stamped {
-    /// The entities are in the drawing as `handles` (in the order stamped):
-    /// register the application, and remember the new objects so that a
-    /// removal later in this command can still hand them its identity.
     pub fn written(self, handles: &[Handle]) {
         if let Some((i, record)) = self.first {
             if let Some(&h) = handles.get(i) {
@@ -364,41 +291,17 @@ impl Stamped {
     }
 }
 
-/// The host registers an XDATA application only through a record write:
-/// rewrite one stamped entity's record so the drawing carries `OPENINFRA_ID`.
 pub fn register(handle: Handle, record: ExtendedDataRecord) {
     if !handle.is_null() {
         crate::bridge::register_object_data(handle, record);
     }
 }
 
-// ── An object redrawn keeps its identity ────────────────────────────────────
-//
-// A command that recomputes an object (CIV_SEWER_UPDATE, a profile, code
-// linework, the design surface of the gradings) removes its entities and
-// draws new ones. Within one command an object it removed and an object it
-// drew are one object when their object data say so: the same record, else
-// the same name ([`Described::name`]) where exactly one removed and one drawn
-// object carry it. The drawn object then takes the removed one's UUID,
-// whichever came first: an object drawn after the removal gets it when it is
-// stamped, one drawn before when the removal is done (its record is
-// rewritten). Only what was removed hands its identity on, so a removal that
-// fails leaves no two objects with one id. What is left over is new or gone.
-
-/// The fields of an object data record that say which object it is, after
-/// its first field (the kind and name of what Open Infra drew: `riool=…`,
-/// `grading=…`, `terrein=…`, `code=…`): its role in that whole (`rol`,
-/// `deel`, `onderdeel`, `oppervlak`) and its own name there (a manhole's
-/// `put`, a pipe's `van` and `naar`, a code line's `lijnnummer`, a symbol's
-/// `puntnummer`, a `naam`). The other fields are what it measures.
 const NAMING: &[&str] = &["rol", "deel", "onderdeel", "oppervlak", "put", "van", "naar", "lijnnummer", "puntnummer", "naam"];
 
-/// An object as its object data describe it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Described {
-    /// All values, as one key.
     record: String,
-    /// The first field and the [`NAMING`] fields.
     name: String,
 }
 
@@ -423,9 +326,6 @@ impl Described {
     }
 }
 
-/// Which of `new` continue which of `old`, as (new, old) positions: the
-/// same record first, then the same name when exactly one object on each
-/// side still carries it.
 fn pair(old: &[&Described], new: &[&Described]) -> Vec<(usize, usize)> {
     let mut old_free = vec![true; old.len()];
     let mut new_free = vec![true; new.len()];
@@ -453,14 +353,10 @@ fn pair(old: &[&Described], new: &[&Described]) -> Vec<(usize, usize)> {
     out
 }
 
-/// What one command removed and drew, for [`stamp_new`] and [`Retiring`].
 #[derive(Default)]
 struct Lineage {
-    /// Removed objects whose identity nothing drawn has taken yet.
     retired: Vec<(Uuid, Described)>,
-    /// Objects drawn with a new UUID that no removal has continued yet.
     fresh: Vec<Fresh>,
-    /// Identities in the drawing from this command: never handed on again.
     taken: std::collections::HashSet<Uuid>,
 }
 
@@ -473,8 +369,6 @@ thread_local! {
     static LINEAGE: std::cell::RefCell<Option<Lineage>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Run one command: what it removes can hand its identity to what it draws.
-/// Outside a command every object drawn is new.
 pub fn in_command<R>(f: impl FnOnce() -> R) -> R {
     struct Restore(Option<Option<Lineage>>);
     impl Drop for Restore {
@@ -488,13 +382,9 @@ pub fn in_command<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// The identities of entities about to be removed: read before the
-/// removal, handed on by [`Retiring::done`] for what was removed.
 pub struct Retiring(Vec<(Handle, Uuid, u32, Described)>);
 
 impl Retiring {
-    /// Read the stored identity and object data of `handles`. Outside a
-    /// command nothing is read.
     pub fn read(handles: &[Handle]) -> Retiring {
         use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
         if LINEAGE.with(|l| l.borrow().is_none()) {
@@ -514,15 +404,12 @@ impl Retiring {
         Retiring(out)
     }
 
-    /// `removed` are gone: their objects hand their identity to an object
-    /// this command drew before, or keep it for one it draws next.
     pub fn done(self, removed: impl IntoIterator<Item = Handle>) {
         let removed: std::collections::HashSet<Handle> = removed.into_iter().collect();
         let mut rewrites = Vec::new();
         LINEAGE.with(|l| {
             let mut l = l.borrow_mut();
             let Some(l) = l.as_mut() else { return };
-            // One description per object: that of its lowest part.
             let mut objects: BTreeMap<Uuid, (u32, Described)> = BTreeMap::new();
             for (h, id, part, what) in self.0 {
                 if removed.contains(&h) && !l.taken.contains(&id) && !l.retired.iter().any(|r| r.0 == id) {
@@ -555,24 +442,18 @@ impl Retiring {
                 l.fresh.remove(n);
             }
         });
-        // The drawn object takes the identity: its records are rewritten.
         for (handle, record) in rewrites {
             crate::bridge::register_object_data(handle, record);
         }
     }
 }
 
-/// The drawing's UUID (`OPENINFRA/DRAWING`): made once and kept in the
-/// drawing itself, never derived from its path or name, never nil.
 pub struct DrawingId {
     pub id: Uuid,
-    /// Whether the drawing keeps it already.
     kept: bool,
 }
 
 impl DrawingId {
-    /// The UUID the drawing keeps, or a new one that it does not keep yet
-    /// ([`DrawingId::keep`]). Reading changes nothing.
     pub fn read() -> DrawingId {
         match crate::bridge::json_record_read(DRAWING_RECORD).and_then(|s| Uuid::parse_str(s.trim()).ok()).filter(|id| !id.is_nil()) {
             Some(id) => DrawingId { id, kept: true },
@@ -580,8 +461,6 @@ impl DrawingId {
         }
     }
 
-    /// Store a new UUID in the drawing. Returns whether this call stored it,
-    /// for [`DrawingId::forget`].
     pub fn keep(&self) -> Result<bool, String> {
         if self.kept {
             return Ok(false);
@@ -593,34 +472,22 @@ impl DrawingId {
         }
     }
 
-    /// Take back a UUID that [`DrawingId::keep`] stored.
     pub fn forget(&self) {
         let _ = crate::bridge::json_record_delete(DRAWING_RECORD);
     }
 }
 
-/// The UUID of a drawing read from its file without Open CAD Studio that
-/// has none (`OPENINFRA/DRAWING` is written by the first IFC export in Open
-/// CAD Studio): one from the file name, as GlobalIds were seeded before
-/// drawings had an identity. Unrelated files stay apart; a copy under
-/// another name counts as another drawing until Open CAD Studio gives it
-/// its own UUID.
 pub fn file_drawing(name: &str) -> Uuid {
     derive(Uuid::nil(), &format!("file:{name}"))
 }
 
-/// What [`store`] did with the identities an export issued, per object.
 #[derive(Debug, Default)]
 pub struct Stored {
-    /// Objects whose identity is now in the drawing.
     pub objects: usize,
-    /// Objects whose identity could not be written, and why.
     pub refused: usize,
     pub why: Option<String>,
 }
 
-/// Write the identities an export issued ([`Identities::stamps`], each with
-/// its entity's layer) as one undo step, also on a locked layer.
 pub fn store(stamps: &[(Handle, String, ExtendedDataRecord)]) -> Stored {
     fn objects<'a>(records: impl Iterator<Item = &'a ExtendedDataRecord>) -> std::collections::HashSet<Uuid> {
         records.filter_map(|r| stored_in(r).map(|s| s.0)).collect()

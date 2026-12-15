@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Build vehicles.json for the Open Infra vehicle library.
-
-All values in metres. Values taken from the cited sources; anything derived or
-estimated is listed in the per-vehicle "estimated" array and explained in notes.
-"""
 import json
 
 OUT = str(__import__("pathlib").Path(__file__).resolve().parents[1] / "assets" / "library" / "vehicles.json")
@@ -48,9 +43,6 @@ def add(id, name_en, name_nl, category, standard, region, source_url, height,
     })
 
 
-# ---------------------------------------------------------------------------
-# 1. AASHTO Green Book 2018 (7th ed.) - Tables 2-4a / 2-5a (US customary)
-# ---------------------------------------------------------------------------
 AASHTO_SRC = ("https://www.cedengineering.com/userfiles/C08-024%20-%20Practical%20Geometric%20Design"
               "%20of%20Roadways%20-%20US.pdf")
 AASHTO_STD = "AASHTO 2018 Green Book"
@@ -61,11 +53,10 @@ TR_FT = {"P": 23.8, "SU-30": 41.8, "SU-40": 51.2, "BUS-40": 41.7, "BUS-45": 44.0
          "S-BUS-36": 38.6, "S-BUS-40": 39.1, "A-BUS": 39.4, "WB-40": 39.9, "WB-62": 44.8, "WB-67": 44.8,
          "WB-67D": 44.8, "WB-92D": 82.0, "WB-100T": 44.8, "WB-109D": 59.9, "MH": 39.7, "P/T": 32.9,
          "P/B": 23.8, "MH/B": 49.8}
-TANDEM = 1.22  # m, assumed spread of a US tandem axle group (4 ft) - estimated
+TANDEM = 1.22
 
 
 def tw(width_m):
-    """track = width - 0.25 m (rule of thumb from the brief)"""
     return width_m - 0.25
 
 
@@ -102,8 +93,6 @@ aashto_rigid("aashto_bus40", "BUS-40", "Intercity bus (motor coach) BUS-40 (AASH
              "Touringcar BUS-40 (AASHTO)", "coach", "bus", 12.0, 8.5, 40.5, 6.3, 25.3,
              note="Rear overhang listed as 9.0 ft from back axle; FO+WB+9.0 = 40.6 ft vs 40.5 ft length "
                   "(AASHTO rounding), modelled as two axle groups.")
-# BUS-45: rear overhang 9.0 ft measured from back axle of tandem (footnote a) -> back axle at 36.5 ft,
-# effective axle at 34.7 ft -> drive axle at 32.9 ft (derived)
 w = ft(8.5)
 add("aashto_bus45", "Intercity bus (motor coach) BUS-45 (AASHTO)", "Touringcar BUS-45 (AASHTO)", "coach",
     AASHTO_STD, "US", AASHTO_SRC, ft(12.0), ft(TR_FT["BUS-45"]),
@@ -120,9 +109,8 @@ aashto_rigid("aashto_sbus36", "S-BUS-36", "Conventional school bus, 65 pass. S-B
 aashto_rigid("aashto_sbus40", "S-BUS-40", "Large school bus, 84 pass. S-BUS-40 (AASHTO)",
              "Grote schoolbus S-BUS-40 (AASHTO)", "bus", "bus", 10.5, 8.0, 40.0, 7.0, 20.0)
 
-# A-BUS: FO 8.6, WB1 22.0, S 6.2 (middle axle to articulation), T 13.2, RO 10.0, L 60.0
 w = ft(8.5)
-art = 8.6 + 22.0 + 6.2  # 36.8 ft
+art = 8.6 + 22.0 + 6.2
 add("aashto_abus", "Articulated bus A-BUS (AASHTO)", "Gelede bus A-BUS (AASHTO)", "articulated_bus",
     AASHTO_STD, "US", AASHTO_SRC, ft(11.0), ft(TR_FT["A-BUS"]),
     [unit("bus", ft(art), w, [axle(ft(8.6), tw(w), False, True), axle(ft(30.6), tw(w), True, False)],
@@ -151,20 +139,17 @@ def semi_unit(kp_ft, wb_ft, ro_ft, W, rear_tandem, hitch_after_axle_ft=None):
 
 def dolly_unit(T, W):
     w = ft(W)
-    # drawbar eye at x=0, axle at T, fifth wheel over the axle
     return unit("dolly", ft(T + 1.5), w, [axle(ft(T), tw(w), True, False)], hitch_x=ft(T), kingpin_x=0.0)
 
 
 TRUCK_NOTE = ("Kingpin assumed over the effective tractor drive axle (AASHTO convention: WB2 = kingpin to "
               "trailer axle group). Tractor tail length, tandem spread (1.22 m) and twin tyres are estimates. ")
 
-# WB-40: trailer length not given -> kingpin_x 3.0 ft estimated (gives 33 ft trailer)
 add("aashto_wb40", "Intermediate semitrailer WB-40 (AASHTO)", "Trekker met oplegger WB-40 (AASHTO)",
     "tractor_semitrailer", AASHTO_STD, "US", AASHTO_SRC, ft(13.5), ft(TR_FT["WB-40"]),
     [tractor_unit(3.0, 12.5, 8.0, False, 2.0), semi_unit(3.0, 25.5, 4.5, 8.0, True)],
     ["track", "dual", "tandem_spacing", "tractor_length", "kingpin_x"],
     AASHTO_NOTE + TRUCK_NOTE + "Semitrailer front overhang ahead of kingpin (3.0 ft) estimated; overall 45.5 ft.")
-# WB-62: 48 ft trailer (STAA) -> trailer front at 69-48 = 21.0 ft, kingpin at 23.5 ft -> kingpin_x 2.5 ft
 add("aashto_wb62", "Interstate semitrailer WB-62 (AASHTO)", "Trekker met oplegger WB-62 (AASHTO)",
     "tractor_semitrailer", AASHTO_STD, "US", AASHTO_SRC, ft(13.5), ft(TR_FT["WB-62"]),
     [tractor_unit(4.0, 19.5, 8.5, True, 3.0), semi_unit(2.5, 41.0, 4.5, 8.5, True)],
@@ -202,7 +187,6 @@ add("aashto_wb100t", "Triple semitrailer/trailers WB-100T (AASHTO)", "Trekker me
     ["track", "dual", "tractor_length", "kingpin_x", "dolly_length"],
     AASHTO_NOTE + TRUCK_NOTE + DBL_NOTE + "WB1 11.0, WB2 22.5, S 3.0, T 7.0, WB3 22.5, WB4 22.5 ft (second S/T "
                                           "taken equal to the first); overall 104.8 ft.")
-# WB-109D: 48 ft trailers; rear trailer RO 4.5 -> kingpin_x = 48-40-4.5 = 3.5 ft (derived)
 add("aashto_wb109d", "Turnpike double-semitrailer/trailer WB-109D (AASHTO)",
     "Turnpike double WB-109D (AASHTO)", "tractor_semitrailer", AASHTO_STD, "US", AASHTO_SRC, ft(13.5),
     ft(TR_FT["WB-109D"]),
@@ -242,9 +226,6 @@ car_trailer("aashto_mhb", "MH/B", "Motor home and boat trailer MH/B (AASHTO)", "
             12.0, 12.0, 4.0, 20.0, 30.0, 8.0, 6.0, 15.0, 8.0, 8.0, "body", front_steer_dual=True,
             note="S 6.0, T 15.0 ft, overall 53.0 ft.")
 
-# ---------------------------------------------------------------------------
-# 2. Germany - FGSV / RBSV
-# ---------------------------------------------------------------------------
 WHZ = "https://www.whz.de/fileadmin/fakultaeten/kft/docs/organisation/iev/forschung/projekte/FoBemPkw.pdf"
 RAST_K = "https://www.fgsv-verlag.de/pub/media/pdf/200.k.pdf"
 HERNE = ("https://www.herne.de/PDF/Bauleitplanung/bp257_4/Anlage-3.7_BP-257_Erl%C3%A4uterungsbericht-"
@@ -287,7 +268,6 @@ add("fgsv_sattelzug_2001", "Tractor-semitrailer Sattelzug (FGSV 2001)", "Trekker
     "semitrailer 1.61 + 7.75 + 4.25 (= 13.61 m), overall 16.50 m, R_aussen = 7.90 m. Tri-axle spacing (1.31 m) "
     "estimated; width 2.55 and height 4.00 are the legal maxima (StVZO / 96/53/EC), not read from the block.")
 
-# Stadtbahnwagen B (DE light rail)
 add("de_stadtbahnwagen_b", "Light rail vehicle Stadtbahnwagen B (DUEWAG, 28 m)",
     "Lightrailvoertuig Stadtbahnwagen B (DUEWAG, 28 m)", "rail", "manufacturer", "DE",
     "https://de.wikipedia.org/wiki/Stadtbahnwagen_Typ_B", 3.36, None,
@@ -299,9 +279,6 @@ add("de_stadtbahnwagen_b", "Light rail vehicle Stadtbahnwagen B (DUEWAG, 28 m)",
     "bogie centres; sections assumed equal (14.0 m each) with the Jakobs bogie at the articulation (x = 0 of "
     "section 2), so bogie positions are derived/estimated. Used in Koeln, Bonn, Duesseldorf, Essen, etc.")
 
-# ---------------------------------------------------------------------------
-# 3. EU 96/53/EC maxima with axle layouts of Kanton Zuerich templates
-# ---------------------------------------------------------------------------
 EU_SRC = "https://www.legislation.gov.uk/eudr/1996/53/annex/I"
 ZH = ("https://www.zh.ch/content/dam/zhweb/bilder-dokumente/themen/planen-bauen/tiefbau/dokumente-tiefbau/"
       "kreisel/grundlagen_schleppkurvennachweise.pdf")
@@ -353,9 +330,6 @@ add("eu_bus_2axle_12", "Standard city bus 12 m (EU/CH template)", "Standaard sta
     EU_NOTE + "Zuerich 'Normalbus (12 m)': 2.81 + 5.90 + 3.43 = 12.14 m (EU limit for 2-axle buses is 13.50 m). "
               "Height not given.")
 
-# ---------------------------------------------------------------------------
-# 4. Austroads (only the vehicle whose drawing was read)
-# ---------------------------------------------------------------------------
 add("austroads_car_b99", "Passenger vehicle 5.2 m (Austroads B99)", "Personenauto 5,2 m (Austroads B99)", "car",
     "Austroads", "AU",
     "http://web.archive.org/web/20221025003447/https://austroads.com.au/__data/assets/file/0027/395352/"
@@ -367,9 +341,6 @@ add("austroads_car_b99", "Passenger vehicle 5.2 m (Austroads B99)", "Personenaut
     "front one (rounded nose in the drawing) - orientation inferred. Turning radius = smallest Austroads "
     "template radius for this vehicle (6.3 m). Height not given.")
 
-# ---------------------------------------------------------------------------
-# 5. UK
-# ---------------------------------------------------------------------------
 LST = ("https://www.gov.uk/government/publications/longer-semi-trailer-lst-implementation-guide-for-operators/"
        "longer-semi-trailers-full-implementation-guide-for-operators")
 add("uk_longer_semitrailer_18_55", "Longer semi-trailer combination 18.55 m (UK LST)",
@@ -427,9 +398,6 @@ add("uk_mobility_scooter", "Mobility scooter with user, 95th percentile (Inclusi
     "DfT Inclusive Mobility (2021): mobility scooter 95th percentile length 1402 mm, width 685 mm, height "
     "1438 mm (95th percentile of scooter users). Wheel positions estimated.")
 
-# ---------------------------------------------------------------------------
-# 6. Generic / manufacturer vehicles
-# ---------------------------------------------------------------------------
 AD = "https://www.auto-data.net/en/"
 
 
@@ -552,7 +520,6 @@ car("van_iveco_daily_l4h3", "Large van Iveco Daily L4H3", "Grote bestelbus Iveco
     FO=1.057, tf=1.740, tr=1.704, tc=13.8, kind="body",
     note="Largest common panel van (single rear wheels); also a typical ambulance/minibus base. Rear overhang 2.126 m.")
 
-# Two-wheelers (Wikipedia infobox data)
 car("mc_bmw_r1250gs", "Motorcycle BMW R 1250 GS", "Motorfiets BMW R 1250 GS", "two_wheeler", "GLOBAL",
     "https://en.wikipedia.org/wiki/BMW_R1250GS", 2.207, 0.895, 1.45, 1.50, tf=0.0, tr=0.0, kind="bike",
     note="Large adventure motorcycle: L 2207, W 895 (handlebar), H 1450, WB 1500 mm.")
@@ -565,7 +532,6 @@ car("scooter_honda_pcx125", "Scooter Honda PCX125", "Scooter Honda PCX125", "two
     "https://en.wikipedia.org/wiki/Honda_PCX", 1.915, 0.740, 1.090, 1.305, tf=0.0, tr=0.0, kind="bike",
     note="Best-selling 125 cc scooter: L 1915, W 740, H 1090, WB 1305 mm.")
 
-# Construction (Caterpillar, archived product pages)
 add("construction_excavator_cat_320", "Hydraulic excavator Caterpillar 320 (22 t)",
     "Rupsgraafmachine Caterpillar 320 (22 t)", "construction", "manufacturer", "GLOBAL",
     "http://web.archive.org/web/20240915102458/https://www.cat.com/en_US/products/new/equipment/excavators/"
@@ -586,6 +552,5 @@ add("construction_wheel_loader_cat_950", "Wheel loader Caterpillar 950", "Wiella
     "2140, height to top of ROPS 3456 mm. Articulated steering (hitch at mid-wheelbase), so neither axle steers. "
     "Rear axle to counterweight 2055 mm taken from the CAT 950 GC page (estimate) to place the axles.")
 
-# ---------------------------------------------------------------------------
 json.dump(V, open(OUT, "w"), indent=1, ensure_ascii=False)
 print(len(V), "vehicles written to", OUT)

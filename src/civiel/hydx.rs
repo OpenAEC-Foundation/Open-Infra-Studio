@@ -1,15 +1,3 @@
-//! GWSW-HydX: the exchange format of Stichting RIONED for hydraulic sewer
-//! models (InfoWorks ICM, 3Di, SOBEK, …), a folder of CSV files with `;`
-//! and decimal points. The designed networks give Knooppunt (manholes),
-//! Verbinding (pipes), Profiel (pipe profiles) and Meta; the other files of
-//! the set (Kunstwerk, Oppervlak, Debiet, Verloop, Nwrw, ItObject) are
-//! written with their header only, as importers expect all ten.
-//!
-//! Columns and codes as in the GWSW-HydX test set of `nens/hydxlib`
-//! (Werkgroep GWSW-Hyd, GWSW-Apps): manholes `INS` with `RND`/`RHK`, pipes
-//! `GSL` (infiltration pipes `ITR`), flow direction `OPN`, sewage type
-//! `DWA`/`HWA`/`GMD`, existing objects `ACT`.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -47,7 +35,6 @@ fn sewage(s: Stelsel) -> &'static str {
     }
 }
 
-/// A field without the separator or line breaks.
 fn field(s: &str) -> String {
     s.replace([';', '\n', '\r'], " ")
 }
@@ -56,10 +43,6 @@ fn n(v: f64, d: usize) -> String {
     format!("{v:.d$}")
 }
 
-/// IDs for the objects named `names[k][i]` in `nets[k]`, unique over the
-/// export: the name, with the network before it when another network has
-/// the same name, and a number after it while the ID is in `taken`. The new
-/// IDs are added to `taken`.
 fn unique_ids(nets: &[&Net], names: Vec<Vec<String>>, taken: &mut BTreeSet<String>) -> Vec<Vec<String>> {
     let names: Vec<Vec<String>> = names.iter().map(|v| v.iter().map(|s| field(s)).collect()).collect();
     let mut used_in: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
@@ -85,14 +68,10 @@ fn unique_ids(nets: &[&Net], names: Vec<Vec<String>>, taken: &mut BTreeSet<Strin
     out
 }
 
-/// The ten HydX tables for `nets` (coordinates through `rd`), keyed by file name without `.csv`.
 pub fn tables(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>, date: &str, description: &str) -> Result<BTreeMap<&'static str, String>, String> {
     let mut knp = format!("{KNOOPPUNT}\n");
     let mut vrb = format!("{VERBINDING}\n");
     let mut profiles: BTreeMap<String, String> = BTreeMap::new();
-    // UNI_IDE is unique over the file, for manholes and pipes together:
-    // hydxlib checks it per table, and Debiet and Oppervlak refer to a
-    // manhole or a pipe by it.
     let mut taken = BTreeSet::new();
     let manholes = unique_ids(nets, nets.iter().map(|net| net.putten.iter().map(|p| p.naam.clone()).collect()).collect(), &mut taken);
     let pipes = unique_ids(nets, nets.iter().map(|net| (0..net.leidingen.len()).map(|i| net.naam_leiding(i)).collect()).collect(), &mut taken);
@@ -154,7 +133,6 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>, date: &str, 
     Ok(out)
 }
 
-/// Writes the tables into `dir` (created); returns the files.
 pub fn write(dir: &Path, tables: &BTreeMap<&'static str, String>) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut out = Vec::new();
@@ -166,10 +144,8 @@ pub fn write(dir: &Path, tables: &BTreeMap<&'static str, String>) -> Result<Vec<
     Ok(out)
 }
 
-/// Today as HydX writes dates (dd/mm/yyyy).
 pub fn today() -> String {
     let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
-    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -229,7 +205,6 @@ mod tests {
         assert!(t["Verbinding"].contains(";Riool 2_P1;Riool 2_P2;"));
     }
 
-    /// Each `UNI_IDE` and `LEI_IDE` once, and every pipe end a manhole of the file.
     fn assert_unique_ids(t: &BTreeMap<&'static str, String>) {
         let rows = |name: &str| -> Vec<Vec<String>> { t[name].lines().skip(1).map(|r| r.split(';').map(str::to_string).collect()).collect() };
         let (knp, vrb) = (rows("Knooppunt"), rows("Verbinding"));
@@ -253,23 +228,19 @@ mod tests {
         assert_unique_ids(&t);
         assert!(t["Verbinding"].contains("\nRiool 1_P1-P2;Riool 1_P1;Riool 1_P2;GSL;Riool 1_P1-P2;"));
         assert!(t["Verbinding"].contains("\nRiool 2_P1-P2;Riool 2_P1;Riool 2_P2;GSL;Riool 2_P1-P2;"));
-        // A single network keeps the plain names.
         let t = tables(&[&a], &|p| Ok(p), "04/11/2026", "").unwrap();
         assert!(t["Verbinding"].contains("\nP1-P2;P1;P2;GSL;P1-P2;"));
     }
 
     #[test]
     fn pipe_ids_unique_in_every_case() {
-        // Two pipes between the same manholes.
         let mut a = net();
         a.leidingen.push(a.leidingen[0].clone());
         let t = tables(&[&a], &|p| Ok(p), "04/11/2026", "").unwrap();
         assert_unique_ids(&t);
         assert!(t["Verbinding"].contains("\nP1-P2;P1;P2;") && t["Verbinding"].contains("\nP1-P2_2;P1;P2;"));
-        // Two networks with the same name.
         let t = tables(&[&net(), &net()], &|p| Ok(p), "04/11/2026", "").unwrap();
         assert_unique_ids(&t);
-        // Names that only differ in a separator, and a manhole named like a pipe.
         let mut c = net();
         c.putten[0].naam = "P;1".into();
         c.putten.push(Put::new("P 1".into(), [100.0, 210.0], Stelsel::Dwa, [1000.0, 0.0]));

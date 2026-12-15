@@ -1,9 +1,3 @@
-//! Survey points (Road "GeoPoints"): point files in, points out, points
-//! placed with their ground height. Point codes become linework and symbols:
-//! a code table maps each code to an NLCS layer, a symbol block and point or
-//! line; line codes with their control codes (begin, end, close, arcs, line
-//! numbers) give 3D polylines.
-
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -21,15 +15,12 @@ use crate::object_data::DrawingPoint;
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurveyPoint {
     pub name: String,
-    /// Easting and northing in project coordinates (m).
     pub e: f64,
     pub n: f64,
     pub z: Option<f64>,
     pub code: String,
 }
 
-/// Linear survey units. LandXML has its own historical default for an
-/// unrecognised unit. A source description must specify a supported one.
 pub(crate) fn metres_per_unit(unit: &str) -> Option<f64> {
     Some(match unit.trim().to_ascii_lowercase().as_str() {
         "meter" | "metre" | "m" => 1.0,
@@ -50,7 +41,6 @@ impl SurveyPoint {
     }
 }
 
-/// Column order of a point file: P(unt) N(oord) E(ast/oost) Z D(escription).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Auto,
@@ -91,8 +81,6 @@ impl Format {
         matches!(self, Format::Pnezd | Format::Nezd)
     }
 
-    /// The position of the coordinate pair also tells us whether column
-    /// one holds a point number, regardless of the name of that column.
     fn from_header(line: &str) -> Option<Self> {
         let names = fields(line);
         let axis = |i: usize| match names.get(i).map(|s| s.to_ascii_lowercase()).as_deref() {
@@ -101,8 +89,6 @@ impl Format {
             _ => '-',
         };
         match (axis(0), axis(1), axis(2)) {
-            // N can abbreviate Number. With both X and Y following it,
-            // the complete coordinate pair wins over the prefix N,X.
             ('y', 'x', 'y') if names[0].eq_ignore_ascii_case("n") => Some(Self::Penzd),
             ('x', 'y', _) => Some(Self::Enzd),
             ('y', 'x', _) => Some(Self::Nezd),
@@ -113,7 +99,6 @@ impl Format {
     }
 }
 
-/// A number, with a decimal point or comma.
 fn num(t: &str) -> Option<f64> {
     let t = t.trim();
     if t.is_empty() {
@@ -122,7 +107,6 @@ fn num(t: &str) -> Option<f64> {
     t.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// Fields of one line: semicolons (decimal commas), tabs, commas or spaces.
 fn fields(l: &str) -> Vec<String> {
     let parts: Vec<&str> = if l.contains(';') {
         l.split(';').collect()
@@ -136,7 +120,6 @@ fn fields(l: &str) -> Vec<String> {
     parts.into_iter().map(|t| t.trim().trim_matches('"').to_string()).collect()
 }
 
-/// One line as (name, first coordinate, second, z, code).
 fn read_line(f: &[String], named: bool) -> Option<(Option<String>, f64, f64, Option<f64>, String)> {
     let rest = |from: usize| f.get(from..).map(|r| r.join(" ").trim().to_string()).unwrap_or_default();
     if named {
@@ -154,17 +137,13 @@ fn read_line(f: &[String], named: bool) -> Option<(Option<String>, f64, f64, Opt
 
 pub struct Parsed {
     pub points: Vec<SurveyPoint>,
-    /// The order that was used (with Auto: the one detected).
     pub format: Format,
     pub skipped: usize,
 }
 
-/// A selected layout takes precedence over a header. With neither, infer
-/// the order from the numbers (northings usually exceed eastings in RD).
 pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
     let mut rows = Vec::new();
     let mut skipped = 0;
-    // Test for comments without stripping tabs that delimit empty cells.
     let lines = text.trim_start_matches('\u{feff}').lines().filter(|line| {
         let l = line.trim_start();
         !l.is_empty() && !l.starts_with('#') && !l.starts_with("//")
@@ -173,8 +152,6 @@ pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
         Format::Auto => lines.clone().next().and_then(Format::from_header).unwrap_or(Format::Auto),
         selected => selected,
     };
-    // Only scan for evidence of a number column on ambiguous rows. A
-    // non-numeric point name or four leading numbers establish PENZD/PNEZD.
     let numbered = std::cell::LazyCell::new(|| {
         lines.clone().map(fields).any(|f| {
             f.len() >= 5 && num(&f[1]).is_some() && num(&f[2]).is_some() && (num(&f[0]).is_none() || num(&f[3]).is_some())
@@ -183,8 +160,6 @@ pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
     for f in lines.clone().map(fields) {
         let named = match format {
             Format::Auto => {
-                // Three numbers mean XYZ unless a code or another row
-                // identifies the layout "number,x,y,,code".
                 let lead = f.iter().take_while(|t| num(t).is_some()).count();
                 lead != 3 || (f.len() >= 5 && f[3].is_empty() && (f[4..].iter().any(|s| !s.is_empty()) || *numbered))
             }
@@ -221,7 +196,6 @@ pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
     Ok(Parsed { points, format: used, skipped })
 }
 
-/// The point file text: comma separated, decimal points (Road).
 pub fn write(points: &[SurveyPoint], format: Format) -> String {
     let format = if format == Format::Auto { Format::Penzd } else { format };
     let mut out = String::new();
@@ -244,8 +218,6 @@ pub(crate) fn is_cross(e: &EntityType) -> bool {
     matches!(e, EntityType::Line(_)) && crate::object_data::value(e, MARKER) == Some("cross")
 }
 
-/// Survey points in the drawing on OG-HOOGTEPUNT: a point and a cross at
-/// the true height (S), number, height and code beside it (T).
 pub fn draw(ctx: &Ctx, points: &[SurveyPoint], source: &str, out: &mut Out) -> Result<usize, String> {
     draw_referenced(ctx, points, source, &Default::default(), out)
 }
@@ -256,8 +228,6 @@ pub(super) fn draw_referenced(
     draw_observations(ctx, points.iter().map(|p| (p, &[][..])), source, reference, out)
 }
 
-/// The object data of a native survey point: its own fields first, then
-/// the provenance of a described delivery.
 pub(crate) fn survey_record(
     p: &SurveyPoint, source: &str, reference: &super::heights::HeightReference, attributes: &[(String, String)],
 ) -> ocs_plugin_api::host::ExtendedDataRecord {
@@ -275,8 +245,6 @@ pub(crate) fn survey_record(
     crate::bridge::object_data(pairs.into_iter().chain(attributes.iter().map(|(key, value)| (key.as_str(), value.clone()))))
 }
 
-/// All survey imports produce the same native point, symbol and labels.
-/// A described delivery can also carry its provenance on each point.
 pub(crate) fn draw_observations<'a>(
     ctx: &Ctx, points: impl ExactSizeIterator<Item = (&'a SurveyPoint, &'a [(String, String)])>,
     source: &str, reference: &super::heights::HeightReference, out: &mut Out,
@@ -299,8 +267,6 @@ pub(crate) fn draw_observations<'a>(
         symbol.push(pt);
         let arm = 0.8 * k;
         for (a, b) in [([at[0] - arm, at[1]], [at[0] + arm, at[1]]), ([at[0], at[1] - arm], [at[0], at[1] + arm])] {
-            // A window selection includes the two drawn arms. Their ends
-            // are not four more survey observations at the same height.
             let mut line = Line::from_points(v3(a, z), v3(b, z));
             line.common.extended_data.add_record(cross.clone());
             symbol.push(EntityType::Line(line));
@@ -335,24 +301,16 @@ pub(crate) fn draw_observations<'a>(
     Ok(count)
 }
 
-/// Register the drawn points (the first of every three entities: point and
-/// two cross lines) in the drawing's object index. Returns their handles.
 pub fn index_points(handles: &[Handle], n: usize) -> Vec<Handle> {
     let points: Vec<Handle> = handles.iter().step_by(3).take(n).copied().collect();
     crate::bridge::index_add("punten", "", &points, false);
     points
 }
 
-/// Import a point file: parse, draw, one undo step.
 pub fn import(path: &std::path::Path, opt: &super::CivielOptions) -> Result<String, String> {
     import_coded(path, opt, None)
 }
 
-/// Import a point file; with `codes` the point codes also become linework
-/// and symbols. One undo step, the index included; the layer group
-/// follows it (#143). Like the other imports, every input is read and
-/// checked before the first write (`Out` only buffers, `write_import`
-/// writes): a refused code table leaves no points behind (#181).
 pub fn import_coded(path: &std::path::Path, opt: &super::CivielOptions, codes: Option<CodeOptions>) -> Result<String, String> {
     import_referenced(path, opt, codes, &Default::default())
 }
@@ -403,8 +361,6 @@ pub fn import_referenced(
     ))
 }
 
-/// The points of the drawing (the selected ones, when there are) as survey
-/// points in project coordinates.
 pub fn collect(doc: &CadDocument, ctx: &Ctx, selection: &HashSet<Handle>) -> Vec<SurveyPoint> {
     let mut out = Vec::new();
     for e in doc.model_space_entities() {
@@ -417,7 +373,6 @@ pub fn collect(doc: &CadDocument, ctx: &Ctx, selection: &HashSet<Handle>) -> Vec
     out
 }
 
-/// Write the drawing's points to `path`, or beside the drawing.
 pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["punten"], &[])?;
@@ -434,7 +389,6 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>) -> R
     Ok(format!("{} punten ({}) opgeslagen in {}.", points.len(), format.short(), path.display()))
 }
 
-/// The next free point number in the drawing: one above the highest.
 pub fn next_number(doc: &CadDocument) -> usize {
     doc.model_space_entities()
         .filter_map(DrawingPoint::read)
@@ -446,7 +400,6 @@ pub fn next_number(doc: &CadDocument) -> usize {
         .unwrap_or(1)
 }
 
-/// A point placed by clicking: its ground height from the TIN or AHN.
 pub struct Placer {
     ctx: Ctx,
     maaiveld: Option<Maaiveld>,
@@ -462,9 +415,6 @@ impl Placer {
         self.place_with(at, None, None, String::new())
     }
 
-    /// Find the ground before a batch writes its first point. A point
-    /// with a typed height must not stay behind when a later one of the
-    /// same command has no ground to sample.
     pub fn prepare(&mut self) -> Result<(), String> {
         let doc = super::document(&["tin", "punten"], &[])?;
         self.maaiveld = Some(Maaiveld::find(&self.ctx, &doc)?);
@@ -472,10 +422,7 @@ impl Placer {
         Ok(())
     }
 
-    /// A point at a drawing position; without a height, the ground's.
     pub fn place_with(&mut self, at: XY, z: Option<f64>, name: Option<String>, code: String) -> Result<String, String> {
-        // A typed Z needs no ground (even when there are conflicting
-        // terrains). Read the drawing once for a run of clicked points.
         let next = match self.next {
             Some(n) if z.is_some() || self.maaiveld.is_some() => n,
             _ => {
@@ -498,8 +445,6 @@ impl Placer {
         let q = self.ctx.from_drawing(at);
         let p = SurveyPoint { name: name.unwrap_or_else(|| next.to_string()), e: q[0], n: q[1], z: height, code };
         let mut out = Out::default();
-        // A manual or XY-only point comes from the placement command.
-        // Keep translated messages and sample errors out of the DWG.
         let origin = if z.is_none() && height.is_some() { source.as_str() } else { "CIV_POINT" };
         draw_referenced(&self.ctx, std::slice::from_ref(&p), origin, &reference, &mut out)?;
         let handles = out.append(&format!("Punt {}", p.name))?;
@@ -515,42 +460,30 @@ impl Placer {
     }
 }
 
-// ── Codes: linework and symbols ─────────────────────────────────────────────
-
-/// A message in the interface language (Dutch or English).
 macro_rules! t {
     ($nl:literal, $en:literal $(, $arg:expr)* $(,)?) => {
         if crate::lang::current() == crate::lang::Lang::Nl { format!($nl $(, $arg)*) } else { format!($en $(, $arg)*) }
     };
 }
 
-/// Control codes after a line code: separate words (`LTRB1 B`, as Dutch field
-/// software writes them) or glued on with `scheiding` (`LTRB1/B`).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Stuurcodes {
-    /// Begin a string; an open string of the same code and number ends first.
     #[serde(default)]
     pub begin: Vec<String>,
-    /// This point ends the string.
     #[serde(default)]
     pub einde: Vec<String>,
-    /// This point ends the string and closes it to its first point.
     #[serde(default)]
     pub sluiten: Vec<String>,
-    /// Continue (what a line code does anyway).
     #[serde(default)]
     pub vervolg: Vec<String>,
-    /// Begin an arc here: through the next two points, or up to `einde_boog`.
     #[serde(default)]
     pub boog: Vec<String>,
     #[serde(default)]
     pub einde_boog: Vec<String>,
-    /// A point on an arc through its neighbours.
     #[serde(default)]
     pub boogpunt: Vec<String>,
     #[serde(default)]
     pub scheiding: String,
-    /// Digits right after a code are a line number: LTRB1 and LTRB2 are two strings.
     #[serde(default = "yes")]
     pub lijnnummers: bool,
 }
@@ -562,23 +495,15 @@ fn yes() -> bool {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CodeDef {
     pub code: String,
-    /// "punt" (a symbol), "lijn" (a 3D polyline), "tekst" (its parameters as
-    /// a text) or "negeren" (a sighting point and the like).
     pub soort: String,
     #[serde(default)]
     pub omschrijving: String,
-    /// NLCS hoofdgroep and object, "VH KANTOPSLUITING_TROTTOIRBAND".
     #[serde(default)]
     pub nlcs: Option<String>,
-    /// A plain layer name instead of an NLCS object.
     #[serde(default)]
     pub laag: Option<String>,
-    /// Symbol block (point codes): boom, put, kolk, lichtmast, paal, bord,
-    /// brandkraan, afsluiter, kast, verkeerslicht, waterpeil, kruis, cirkel,
-    /// vierkant, driehoek.
     #[serde(default)]
     pub symbool: Option<String>,
-    /// Names of the parameters after the code ("SBM Eik 70": soort, diameter).
     #[serde(default)]
     pub attributen: Vec<String>,
 }
@@ -610,11 +535,8 @@ pub struct CodeTable {
     pub toelichting: String,
     pub stuurcodes: Stuurcodes,
     pub codes: Vec<CodeDef>,
-    /// Where the table came from (not in the file).
     #[serde(skip)]
     pub bron: String,
-    /// Warnings about definitions skipped on read (an empty code), reported
-    /// with the command's result.
     #[serde(skip)]
     pub waarschuwingen: Vec<String>,
 }
@@ -630,19 +552,14 @@ pub enum Control {
     ArcPoint,
 }
 
-/// One point's code read against the table.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Coded {
-    /// Index into `CodeTable::codes`.
     pub def: usize,
-    /// The line number ("" without one).
     pub line: String,
     pub controls: Vec<Control>,
-    /// The other words: attributes, a text.
     pub params: Vec<String>,
 }
 
-/// Where code tables are read from: an explicit file, else the user copy.
 #[derive(Clone, Debug, Default)]
 pub struct CodeOptions {
     pub table: Option<std::path::PathBuf>,
@@ -659,10 +576,6 @@ impl CodeTable {
 
     pub fn parse(text: &str, bron: &str) -> Result<CodeTable, String> {
         let mut t: CodeTable = serde_json::from_str(text).map_err(|e| t!("codetabel {bron} onleesbaar: {e}", "code table {bron} unreadable: {e}"))?;
-        // An empty code matches every line number in `read` (`starts_with("")`),
-        // which puts an empty record on a symbol and makes the DWG unreadable
-        // (#155): skip it with a warning instead of refusing the whole table,
-        // which would stop an import after the points are already written.
         let mut empty = 0;
         t.codes.retain(|c| {
             if c.code.trim().is_empty() {
@@ -682,13 +595,10 @@ impl CodeTable {
         Ok(t)
     }
 
-    /// The user copy: `<config>/OpenCADStudio/open-infra/landmeten/codes.json`.
     pub fn user_path() -> std::path::PathBuf {
         crate::gis::servers::config_dir().join("landmeten").join("codes.json")
     }
 
-    /// `path`, else the user copy; the first time the built-in table is
-    /// written there to be edited.
     pub fn load(path: Option<&std::path::Path>) -> Result<CodeTable, String> {
         let user = Self::user_path();
         let file = match path {
@@ -728,9 +638,6 @@ impl CodeTable {
         }
     }
 
-    /// The code of a point description: the first word is the code (with
-    /// its line number and glued control codes), the others are control codes
-    /// or parameters. A code that is not in the table gives `None`.
     pub fn read(&self, desc: &str) -> Option<Coded> {
         let mut words = desc.split_whitespace();
         let first = words.next()?;
@@ -743,7 +650,6 @@ impl CodeTable {
         let (def, line) = match self.codes.iter().position(|c| c.code.eq_ignore_ascii_case(token)) {
             Some(i) => (i, String::new()),
             None if self.stuurcodes.lijnnummers => {
-                // The longest code with only digits after it: LTR131 is LTR13, line 1.
                 let up = token.to_ascii_uppercase();
                 let (i, c) = self
                     .codes
@@ -770,7 +676,6 @@ impl CodeTable {
     }
 }
 
-/// How a vertex of a figure joins its neighbours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArcMark {
     None,
@@ -783,29 +688,21 @@ pub enum ArcMark {
 pub struct Figure {
     pub def: usize,
     pub line: String,
-    /// Positions (easting, northing, height in m) and arc marks.
     pub nodes: Vec<([f64; 3], ArcMark)>,
-    /// Survey indices in measuring order. Point numbers can repeat.
     indices: Vec<usize>,
     pub names: Vec<String>,
     pub closed: bool,
 }
 
-/// What the codes of a series of points make.
 #[derive(Clone, Debug, Default)]
 pub struct Linework {
     pub figures: Vec<Figure>,
-    /// (code, point index, parameters).
     pub symbols: Vec<(usize, usize, Vec<String>)>,
     pub texts: Vec<(usize, usize, Vec<String>)>,
-    /// Codes not in the table, with how often they occur.
     pub unknown: std::collections::BTreeMap<String, usize>,
-    /// Line strings of a single point (left out).
     pub single: usize,
 }
 
-/// The figures and symbols of points in measuring order: a line code
-/// continues the open string of its code and line number, or starts one.
 pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
     let mut lw = Linework::default();
     let mut open: HashMap<(usize, String), usize> = HashMap::new();
@@ -847,8 +744,6 @@ pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
                 };
                 let fig = &mut lw.figures[f];
                 fig.indices.push(i);
-                // The arc construction needs XY even for plan-only lines.
-                // The original observations decide whether Z may be used.
                 fig.nodes.push(([p.e, p.n, p.z.unwrap_or(0.0)], mark));
                 fig.names.push(p.name.clone());
                 if has(Control::Close) {
@@ -866,16 +761,12 @@ pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
     lw
 }
 
-/// Points on the circle through `a`, `b`, `c` (plan), from just after `a`
-/// to `c`, through `b`; heights linear along each half. Straight when the
-/// three lie on a line.
 pub fn arc3(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Vec<[f64; 3]> {
     let cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     let span = (c[0] - a[0]).hypot(c[1] - a[1]).max(1e-9);
     if cross.abs() < 1e-6 * span * span {
         return vec![b, c];
     }
-    // Circumcentre.
     let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
     let sq = |p: [f64; 3]| p[0] * p[0] + p[1] * p[1];
     let ux = (sq(a) * (b[1] - c[1]) + sq(b) * (c[1] - a[1]) + sq(c) * (a[1] - b[1])) / d;
@@ -899,7 +790,6 @@ pub fn arc3(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Vec<[f64; 3]> {
     let mut out = Vec::new();
     for (p, q) in [(a, b), (b, c)] {
         let (a0, s) = (ang(p), sweep(ang(p), ang(q)));
-        // Chords of at most 5° and at most 0.5 m.
         let n = ((s.abs() / 5f64.to_radians()).ceil() as usize).max(((s.abs() * r) / 0.5).ceil() as usize).clamp(1, 360);
         for k in 1..=n {
             let t = k as f64 / n as f64;
@@ -915,7 +805,6 @@ pub fn arc3(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Vec<[f64; 3]> {
 }
 
 impl Figure {
-    /// The vertices with arcs made into short chords.
     pub fn points(&self) -> Vec<[f64; 3]> {
         let n = self.nodes.len();
         let p = |i: usize| self.nodes[i].0;
@@ -931,7 +820,6 @@ impl Figure {
             push(&mut out, q);
             match mark {
                 ArcMark::Begin if i + 2 < n || (i + 1 < n && self.nodes[i + 1].1 == ArcMark::End) => {
-                    // To the closing EC, or through the next two points.
                     let end = (i + 1..n).find(|&j| self.nodes[j].1 == ArcMark::End).unwrap_or(i + 2).min(n - 1);
                     let mut k = i;
                     while k + 2 <= end {
@@ -943,7 +831,6 @@ impl Figure {
                     if k < end {
                         push(&mut out, p(end));
                     }
-                    // The last point may begin the next arc.
                     if self.nodes[end].1 == ArcMark::Begin && end > i {
                         i = end;
                         out.pop();
@@ -965,7 +852,6 @@ impl Figure {
     }
 }
 
-/// The layer of a code: its NLCS object, or its plain layer.
 fn code_layer(ctx: &Ctx, def: &CodeDef, el: Element) -> Result<crate::nlcs::LayerSpec, String> {
     if let Some(name) = def.laag.as_deref().filter(|n| !n.trim().is_empty()) {
         return Ok(crate::nlcs::LayerSpec {
@@ -983,7 +869,6 @@ fn code_layer(ctx: &Ctx, def: &CodeDef, el: Element) -> Result<crate::nlcs::Laye
     ctx.layer(group.trim(), name.trim(), el)
 }
 
-/// Symbol shapes in paper millimetres around the insertion point.
 pub enum SymbolShape {
     Circle([f64; 2], f64),
     Poly(Vec<[f64; 2]>, bool),
@@ -996,7 +881,6 @@ pub fn symbol_shapes(name: &str) -> Vec<SymbolShape> {
     let rect = |w: f64, h: f64| Poly(vec![[-w / 2.0, -h / 2.0], [w / 2.0, -h / 2.0], [w / 2.0, h / 2.0], [-w / 2.0, h / 2.0]], true);
     let line = |a: [f64; 2], b: [f64; 2]| Poly(vec![a, b], false);
     match name.to_ascii_lowercase().as_str() {
-        // A crown with the trunk as a dot.
         "boom" => vec![Circle([0.0, 0.0], 1.5), Circle([0.0, 0.0], 0.15)],
         "put" => vec![Circle([0.0, 0.0], 1.0), line([-1.0, 0.0], [1.0, 0.0])],
         "kolk" => vec![rect(1.6, 0.8), line([-0.8, -0.4], [0.8, 0.4])],
@@ -1015,18 +899,11 @@ pub fn symbol_shapes(name: &str) -> Vec<SymbolShape> {
     }
 }
 
-/// The shape of an Open Infra survey symbol block (`OI_SYMBOOL_<shape>`,
-/// in paper millimetres), lowercase; `None` for another block.
 pub fn survey_block_shape(block: &str) -> Option<String> {
     let shape = block.get(..11).filter(|p| p.eq_ignore_ascii_case("OI_SYMBOOL_")).and(block.get(11..))?.to_ascii_lowercase();
     SYMBOLS.contains(&shape.as_str()).then_some(shape)
 }
 
-/// The block of a symbol, defined in the drawing when it lacks it (layer 0,
-/// ByBlock, in paper millimetres: inserts scale it to the drawing scale).
-/// It asks the drawing every time: an undo can take a block away while the
-/// plugin stays loaded, so a caller keeps what it learnt for one operation
-/// only.
 pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, Color, LineWeight, LwPolyline, Vector2, Vector3};
     use ocs_plugin_api::host::TableOperation;
@@ -1042,8 +919,6 @@ pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
             Err(e) => Err(e.to_string()),
         }
     };
-    // Only asked: a block the drawing has keeps its settings (description,
-    // explodability, scaling) as the user left them.
     if !crate::bridge::block_exists(&block) {
         let description = t!("Open Infra meetsymbool {shape} (papiermillimeters)", "Open Infra survey symbol {shape} (paper millimetres)");
         let geometry: Vec<EntityType> = symbol_shapes(&shape)
@@ -1069,13 +944,11 @@ pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
             .collect();
         let handles = crate::bridge::add_entities_handles(&format!("Open Infra: {block}"), geometry)?;
         table(TableOperation::BlockCreate { name: block.clone(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
-        // A new block explodes already.
         table(TableOperation::BlockModify { name: block.clone(), description: None, explodable: None, scale_uniformly: Some(true) })?;
     }
     Ok(block)
 }
 
-/// Counts of what the codes drew.
 #[derive(Debug, Default)]
 pub struct CodeCounts {
     pub lines: usize,
@@ -1084,13 +957,10 @@ pub struct CodeCounts {
     pub texts: usize,
 }
 
-/// The linework, symbols and texts of `lw` into `out`.
 pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyPoint], source: &str, out: &mut Out) -> Result<CodeCounts, String> {
     draw_codes_from(ctx, table, lw, points, source, out, &|_| (HeightReference::default(), None))
 }
 
-/// The reference of the point at an index, and its handle once it is in
-/// the drawing.
 type Observation<'a> = dyn Fn(usize) -> (HeightReference, Option<Handle>) + 'a;
 
 fn draw_codes_from(
@@ -1100,7 +970,6 @@ fn draw_codes_from(
     use ocs_plugin_api::host::codec::entities::{Insert, Polyline3D};
     let f = ctx.f;
     let mut n = CodeCounts::default();
-    // The symbol blocks this operation has made sure of.
     let mut blocks: HashMap<String, String> = HashMap::new();
     for fig in &lw.figures {
         let def = &table.codes[fig.def];
@@ -1113,8 +982,6 @@ fn draw_codes_from(
         if !source.is_empty() {
             pairs.push(("bron", source.to_string()));
         }
-        // `bron` is what the user reads. A correction of the points finds
-        // the line by their handles, when the list fits in the record.
         let observed: Option<Vec<_>> = fig.indices.iter().map(|&i| observation(i).1.map(super::heights::observation_key)).collect();
         if let Some(observed) = observed.map(|o| o.join(";")).filter(|o| super::heights::OBSERVATIONS.len() + 1 + o.len() <= 255) {
             pairs.push((super::heights::OBSERVATIONS, observed));
@@ -1129,9 +996,6 @@ fn draw_codes_from(
             pl.flags.closed = fig.closed;
             EntityType::Polyline3D(pl)
         } else {
-            // A 3D polyline cannot express a missing height. Preserve the
-            // whole plan (including closure and arcs) as a 2D entity. Its
-            // measured POINTs still supply the terrain's real elevations.
             n.planar += 1;
             let xy: Vec<_> = pts.iter().map(|p| ctx.to_drawing([p[0], p[1]])).collect();
             crate::emit::polyline(&xy, fig.closed, !fig.closed, &spec.name, ctx.k, None)
@@ -1180,7 +1044,6 @@ fn draw_codes_from(
         let c = e.common_mut();
         c.layer = spec.name.clone();
         c.color = ocs_plugin_api::host::codec::Color::ByLayer;
-        // Only a record with values: an empty one makes the DWG unreadable (#155).
         let d = record(&pairs);
         if !d.is_empty() {
             c.extended_data.add_record(d);
@@ -1207,15 +1070,6 @@ fn draw_codes_from(
     Ok(n)
 }
 
-/// Linework and symbols from the codes of `points` (measuring order), one
-/// undo step with their symbol blocks and the drawing's index ("codes"), so
-/// `CIV_CODES_APPLY` can replace them, and their layer group (#143).
-/// `replace` removes the earlier code output once the new is in, with the
-/// checks of `GIS_IMPORT_REMOVE` ([`crate::bridge::remove_recorded`]): what
-/// changed since (a kerb line someone joined work onto) stays and leaves
-/// the index; output from before #143 is replaced as before; what is on a
-/// locked layer stays, as before #143, and stays in the index, to be
-/// replaced once the layer is open (review round 5 of #149).
 pub fn apply_codes(ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: bool) -> Result<String, String> {
     apply_codes_from(ctx, table, points, source, replace, &|_| (HeightReference::default(), None))
 }
@@ -1238,7 +1092,6 @@ fn apply_codes_from(
         let replaced = if replace { crate::bridge::remove_recorded(&label, &old) } else { Ok(crate::bridge::Replaced::default()) };
         match &replaced {
             Ok(replaced) => index.extend(&replaced.kept),
-            // Nothing was removed: the index holds the old and the new.
             Err(_) => index.extend(&old),
         }
         crate::bridge::index_add("codes", "", &index, replace);
@@ -1295,9 +1148,6 @@ fn apply_codes_from(
     ))
 }
 
-/// `CIV_CODES_APPLY`: the codes of the points in the drawing (the
-/// selected ones, when there are) again, in the order they were made. With
-/// all points the earlier code output is replaced.
 pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let table = CodeTable::load(codes.table.as_deref())?;
@@ -1315,7 +1165,6 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
     if found.is_empty() {
         return Err(crate::lang::tr("geen meetpunten met een code in de tekening of de selectie", "no survey points with a code in the drawing or the selection").into());
     }
-    // Handles grow as points are added: this is the measuring order.
     found.sort_by_key(|(e, _)| u64::from(e.common().handle));
     let (entities, points): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     super::api::note("punten", points.len());
@@ -1327,8 +1176,6 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
 mod tests {
     use super::*;
 
-    /// A coded survey: its points, and the kerb line and tree its codes
-    /// draw, all in layer group Landmeten (#143).
     #[test]
     fn a_coded_survey_puts_its_linework_and_symbols_in_its_layer_group() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1352,8 +1199,6 @@ mod tests {
         });
     }
 
-    /// A coded survey is one undo step, its index and its layer group
-    /// included; the group changes once (#143).
     #[test]
     fn a_coded_survey_is_one_undo_step_with_its_layer_group() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1372,9 +1217,6 @@ mod tests {
         });
     }
 
-    /// A symbol block a user changed keeps those settings on a next import;
-    /// a coded survey undone whole takes its new symbol blocks with it, and a
-    /// next import makes them again, so its symbols show (#143).
     #[test]
     fn a_survey_keeps_its_symbol_blocks_and_makes_them_again_after_undo() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1391,11 +1233,9 @@ mod tests {
             };
             import();
             assert!(drawing.blocks.lock().unwrap().contains_key("OI_SYMBOOL_BOOM"));
-            // A user's own description, and not explodable.
             drawing.blocks.lock().unwrap().insert("OI_SYMBOOL_BOOM".into(), ("Mijn boom".into(), false));
             import();
             assert_eq!(drawing.blocks.lock().unwrap()["OI_SYMBOOL_BOOM"], ("Mijn boom".to_string(), false), "the user's settings");
-            // Ctrl+Z of the import: its block definition goes with it.
             drawing.blocks.lock().unwrap().clear();
             import();
             let _ = std::fs::remove_file(&file);
@@ -1403,11 +1243,6 @@ mod tests {
         });
     }
 
-    /// Review round 5 of #149, item 2: applying codes again with the
-    /// survey's layers locked leaves the old linework on them, as before
-    /// #143, and keeps it in the index; the layers stay locked. Once they
-    /// are open, applying the codes once more replaces the old and the
-    /// earlier new linework (#143).
     #[test]
     fn applying_codes_again_on_locked_layers_keeps_the_old_linework() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1444,8 +1279,6 @@ mod tests {
                 let imports = crate::bridge::ImportRecord::all();
                 let doc = drawing.doc.lock().unwrap();
                 assert!(index.iter().all(|h| doc.get_entity(*h).is_none()), "both sets replaced");
-                // The import records lose what was replaced; the middle one
-                // drew only code output and is gone.
                 assert_eq!(imports.len(), 2);
                 assert!(imports.iter().flat_map(|import| import.handles()).all(|h| doc.get_entity(h).is_some()));
             });
@@ -1453,9 +1286,6 @@ mod tests {
         });
     }
 
-    /// Applying codes again while OCS refuses to remove an old line: the
-    /// line stays and stays in the index with the new linework, so applying
-    /// the codes once more replaces both (#143).
     #[test]
     fn applying_codes_again_after_a_refused_removal_keeps_both_in_the_index() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1486,10 +1316,6 @@ mod tests {
         });
     }
 
-    /// Review round 5 of #149, item 2: a kerb line someone joined work onto
-    /// (a native JOIN keeps its handle) stays when the codes are applied
-    /// again, also with its layer locked, and leaves the index: it is no
-    /// longer the codes' output. The layer stays locked.
     #[test]
     fn applying_codes_again_keeps_a_kerb_line_joined_with_other_work() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1509,7 +1335,6 @@ mod tests {
                     let kerb = {
                         let mut doc = drawing.doc.lock().unwrap();
                         let kerb = old.iter().copied().find(|h| matches!(doc.get_entity(*h), Some(EntityType::Polyline3D(_)))).expect("a kerb line");
-                        // JOIN: the kerb line in place, with a hand-drawn extension.
                         let Some(EntityType::Polyline3D(line)) = doc.get_entity_mut(kerb) else { unreachable!() };
                         assert_eq!(line.common.layer, KERB);
                         line.add_vertex(Vector3::new(30.0, 0.0, 1.0));
@@ -1533,9 +1358,6 @@ mod tests {
         }
     }
 
-    /// Review round 1 of #205, item 1: a drawing from before #143 has its
-    /// code output in the index but in no import record. Applying the codes
-    /// again replaces it, as before #143, instead of drawing a second set.
     #[test]
     fn applying_codes_again_replaces_output_from_before_import_records() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1550,7 +1372,6 @@ mod tests {
             crate::bridge::with_command_context(target, None, None, || {
                 import_coded(&file, &super::super::CivielOptions::default(), Some(CodeOptions { table: None })).unwrap();
                 let old = codes();
-                // A drawing saved before #143: no import records.
                 drawing.records.lock().unwrap().retain(|name, _| !name.starts_with("IMPORT-"));
                 let points = parse(text, Format::Auto).unwrap().points;
                 let ctx = Ctx::new(&super::super::CivielOptions::default()).unwrap();
@@ -1565,10 +1386,6 @@ mod tests {
         });
     }
 
-    /// Review round 1 of #205, item 4: a survey removed with
-    /// `GIS_IMPORT_REMOVE` leaves the index; applying the codes of another
-    /// survey then says nothing of it. A kerb line of it someone joined
-    /// work onto stayed at the removal, and stays now too.
     #[test]
     fn applying_codes_after_removing_a_survey_leaves_what_the_removal_kept() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1605,8 +1422,6 @@ mod tests {
         });
     }
 
-    /// Applying codes again (`CIV_CODES_APPLY`) is one undo step with its
-    /// removal, index and layer group (#143).
     #[test]
     fn applying_codes_is_one_undo_step_with_its_layer_group() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1626,24 +1441,19 @@ mod tests {
 
     #[test]
     fn point_files_in_all_flavours() {
-        // Dutch: semicolons and decimal commas, X before Y.
         let p = parse("puntnr;X;Y;Z;code\n1;105000,12;425000,34;1,23;put\n2;105010,00;425005,00;-0,50;boom eik\n", Format::Auto).unwrap();
         assert_eq!(p.format, Format::Penzd);
         assert_eq!(p.points[0], SurveyPoint { name: "1".into(), e: 105000.12, n: 425000.34, z: Some(1.23), code: "put".into() });
         assert_eq!(p.points[1].code, "boom eik");
         assert_eq!(p.skipped, 1);
-        // Road: PNEZD with commas.
         let p = parse("P1,425000.5,105000.25,2.0,TOP\nP2,425010,105020,2.5,TOP\n", Format::Auto).unwrap();
         assert_eq!(p.format, Format::Pnezd);
         assert_eq!((p.points[0].e, p.points[0].n), (105000.25, 425000.5));
-        // Spaces, no names, no code.
         let p = parse("105000 425000 1.5\n105001 425001 1.6\n", Format::Auto).unwrap();
         assert_eq!(p.format, Format::Enzd);
         assert_eq!(p.points[1].name, "2");
-        // No height.
         let p = parse("A 105000 425000\n", Format::Penzd).unwrap();
         assert_eq!(p.points[0].z, None);
-        // Round trip.
         let again = parse(&write(&p.points, Format::Penzd), Format::Penzd).unwrap();
         assert_eq!(again.points, p.points);
     }
@@ -1657,15 +1467,12 @@ mod tests {
         let t = CodeTable::builtin();
         let c = t.read("LTRB1 B").unwrap();
         assert_eq!((t.codes[c.def].code.as_str(), c.line.as_str(), c.controls.clone()), ("LTRB", "1", vec![Control::Begin]));
-        // A code that ends in digits wins over a shorter code with a number.
         let c = t.read("LTR131").unwrap();
         assert_eq!((t.codes[c.def].code.as_str(), c.line.as_str()), ("LTR13", "1"));
         let c = t.read("LTR13").unwrap();
         assert_eq!((t.codes[c.def].code.as_str(), c.line.as_str()), ("LTR13", ""));
-        // Glued control code, lower case.
         let c = t.read("ltrb2/cls").unwrap();
         assert_eq!((c.line.as_str(), c.controls.clone()), ("2", vec![Control::Close]));
-        // Parameters of a point code.
         let c = t.read("SBM Eik 70").unwrap();
         assert_eq!(t.codes[c.def].kind(), CodeKind::Point);
         assert_eq!(c.params, vec!["Eik".to_string(), "70".to_string()]);
@@ -1700,10 +1507,8 @@ mod tests {
             sp("4", 10.0, 10.0, "LTRB2"),
             sp("5", 0.0, 20.0, "LTRB1 E"),
             sp("6", 5.0, 5.0, "SBM Eik 70"),
-            // A new string of line 1 after its end.
             sp("7", 50.0, 0.0, "LTRB1"),
             sp("8", 60.0, 0.0, "LTRB1"),
-            // A closed building outline.
             sp("9", 100.0, 0.0, "LBGH B"),
             sp("10", 110.0, 0.0, "LBGH"),
             sp("11", 110.0, 10.0, "LBGH CLS"),
@@ -1720,14 +1525,12 @@ mod tests {
         assert_eq!(lw.symbols.len(), 1);
         assert_eq!(lw.unknown.get("ONBEKEND"), Some(&1));
         assert_eq!(lw.single, 1, "LHK with one point is left out");
-        // B on an open string starts a new one.
         let lw = linework(&t, &[sp("1", 0.0, 0.0, "LKAS"), sp("2", 1.0, 0.0, "LKAS"), sp("3", 5.0, 0.0, "LKAS B"), sp("4", 6.0, 0.0, "LKAS")]);
         assert_eq!(lw.figures.len(), 2);
     }
 
     #[test]
     fn arcs_pass_through_their_points() {
-        // Three points on a circle of radius 10 around the origin.
         let (a, b, c) = ([10.0, 0.0, 0.0], [0.0, 10.0, 1.0], [-10.0, 0.0, 2.0]);
         let pts = arc3(a, b, c);
         assert!(pts.contains(&b) && pts.last() == Some(&c));
@@ -1735,9 +1538,7 @@ mod tests {
             assert!((p[0].hypot(p[1]) - 10.0).abs() < 1e-9, "{p:?}");
             assert!(p[1] >= -1e-9, "the arc runs over the top: {p:?}");
         }
-        // Straight when the three lie on a line.
         assert_eq!(arc3([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]).len(), 2);
-        // In a figure: BC makes the next two points an arc; EC ends a longer one.
         let t = CodeTable::builtin();
         let ring = |code: &str, k: usize| {
             let a = k as f64 * std::f64::consts::FRAC_PI_4;
@@ -1751,41 +1552,29 @@ mod tests {
         let p = lw.figures[0].points();
         assert!(p.iter().all(|q| (q[0].hypot(q[1]) - 10.0).abs() < 1e-9));
         assert!((p.last().unwrap()[0] + 10.0).abs() < 1e-9);
-        // OC: a single point on an arc between its neighbours.
         let lw = linework(&t, &[ring("LKAS", 0), ring("LKAS OC", 2), ring("LKAS", 4)]);
         assert!(lw.figures[0].points().iter().all(|q| (q[0].hypot(q[1]) - 10.0).abs() < 1e-9));
     }
 
-    /// A code table with an empty code skips that definition: `123` would
-    /// read as a line number behind the empty code (`starts_with("")`) and
-    /// put an empty OPENINFRA record on a symbol, which makes the DWG
-    /// unreadable (#155, #153). The valid codes still load, so an import
-    /// does not stop halfway after the points are already written.
     #[test]
     fn a_code_table_skips_an_empty_code() {
         let with_empty = r#"{"versie":1,"stuurcodes":{},"codes":[{"code":"","soort":"punt"},{"code":"SBM","soort":"punt"}]}"#;
         let t = CodeTable::parse(with_empty, "test").unwrap();
         assert_eq!(t.codes.len(), 1);
         assert_eq!(t.codes[0].code, "SBM");
-        // Only empty codes: still refused, there is nothing to process.
         let only_empty = r#"{"versie":1,"stuurcodes":{},"codes":[{"code":"","soort":"punt"}]}"#;
         assert!(CodeTable::parse(only_empty, "test").is_err());
         let ok = r#"{"versie":1,"stuurcodes":{},"codes":[{"code":"SBM","soort":"punt"}]}"#;
         assert!(CodeTable::parse(ok, "test").is_ok());
     }
 
-    /// `CIV_POINTS_IMPORT CODES=JA` with a PENZD line `,105000,425000,1,123`
-    /// (empty point number): its symbol gets no empty record, while a symbol
-    /// with real values keeps its record (#155, knownbug 171).
     #[test]
     fn a_symbol_gets_a_record_only_when_it_has_values() {
         use crate::bridge::replacement_test_host::Drawing;
-        // A drawing of its own, so no other test's drawing answers.
         let drawing = std::sync::Arc::new(Drawing::new(ocs_plugin_api::host::codec::CadDocument::new(), false));
         let target = crate::bridge::Target { sender: drawing, tab_id: 171_001, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         crate::bridge::with_command_context(target, None, None, || {
             let ctx = Ctx::new(&crate::civiel::CivielOptions::default()).unwrap();
-            // Built directly: `CodeTable::parse` would skip the empty code.
             let stuurcodes = Stuurcodes {
                 begin: vec!["B".into()],
                 einde: vec!["E".into()],
@@ -1822,12 +1611,6 @@ mod tests {
         });
     }
 
-    /// `CIV_POINTS_IMPORT CODES=JA` with a PENZD file and a code table with an
-    /// empty code next to `SBM`: the import does not stop, the SBM symbol is
-    /// drawn with its record, no empty record is written, both survey points
-    /// stand in the drawing exactly once (also the one with code `123`), and
-    /// the result warns about the skipped empty code (#155, knownbug 171,
-    /// fixronde 1; #182).
     #[test]
     fn import_coded_skips_an_empty_code_with_a_warning() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1835,10 +1618,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let points_file = dir.join("punten.csv");
         let table_file = dir.join("codes.json");
-        // PENZD: `,105000,425000,1,123` has an empty point number and code `123`.
         std::fs::write(&points_file, ",105000,425000,1,123\n2,105010,425005,1,SBM\n").unwrap();
         std::fs::write(&table_file, r#"{"versie":1,"stuurcodes":{},"codes":[{"code":"","soort":"punt"},{"code":"SBM","soort":"punt","laag":"OI-TEST"}]}"#).unwrap();
-        // A drawing of its own, so no other test's drawing answers.
         let drawing = std::sync::Arc::new(Drawing::new(ocs_plugin_api::host::codec::CadDocument::new(), false));
         let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 171_002, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let r = crate::bridge::with_command_context(target, None, None, || {
@@ -1849,21 +1630,16 @@ mod tests {
         assert!(msg.contains("lege code") || msg.contains("empty code"), "geen waarschuwing over de lege code: {msg}");
         let doc = drawing.doc.lock().unwrap();
         let entities: Vec<_> = doc.model_space_entities().collect();
-        // The SBM symbol is there with its values; the `123` point gets no
-        // symbol (its would-be empty code is skipped, `123` is unknown).
         let inserts: Vec<_> = entities.iter().filter(|e| matches!(e, EntityType::Insert(_))).collect();
         assert_eq!(inserts.len(), 1, "geen of te veel symbolen: {msg}");
         let rec = inserts[0].common().extended_data.get_record(crate::bridge::XDATA_APP).expect("SBM-symbool zonder record");
         assert!(rec.values.iter().any(|v| matches!(v, ocs_plugin_api::host::XDataValue::String(s) if s == "code=SBM")));
         assert!(rec.values.iter().any(|v| matches!(v, ocs_plugin_api::host::XDataValue::String(s) if s == "puntnummer=2")));
-        // No empty OPENINFRA record anywhere.
         for e in &entities {
             if let Some(r) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) {
                 assert!(!r.is_empty(), "leeg record op een element: {r:?}");
             }
         }
-        // Both survey points stand exactly once, also the point with code
-        // `123` (#182).
         let points: Vec<_> = entities.iter().filter(|e| matches!(e, EntityType::Point(_))).collect();
         assert_eq!(points.len(), 2, "beide meetpunten precies één keer in de tekening: {msg}");
         let mut per_code: HashMap<String, usize> = HashMap::new();
@@ -1875,9 +1651,6 @@ mod tests {
         assert_eq!(per_code.get("SBM"), Some(&1), "SBM-punt staat niet precies één keer: {per_code:?}");
     }
 
-    /// `CIV_POINTS_IMPORT CODES=JA` with a code table that has only empty
-    /// codes: the table is loaded and checked before the first write, so the
-    /// import refuses it and leaves no points in the drawing (#181).
     #[test]
     fn import_coded_refuses_an_all_empty_code_table_before_writing() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1885,11 +1658,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let points_file = dir.join("punten.csv");
         let table_file = dir.join("codes.json");
-        // PENZD: two points, codes `123` and `SBM`.
         std::fs::write(&points_file, ",105000,425000,1,123\n2,105010,425005,1,SBM\n").unwrap();
-        // Only empty codes: `parse` refuses the table.
         std::fs::write(&table_file, r#"{"versie":1,"stuurcodes":{},"codes":[{"code":"","soort":"punt"},{"code":"  ","soort":"punt"}]}"#).unwrap();
-        // A drawing of its own, so no other test's drawing answers.
         let drawing = std::sync::Arc::new(Drawing::new(ocs_plugin_api::host::codec::CadDocument::new(), false));
         let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 181_001, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let r = crate::bridge::with_command_context(target, None, None, || {

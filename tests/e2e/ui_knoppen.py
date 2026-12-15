@@ -35,32 +35,22 @@ from ocs_e2e import DATA, default_ocs
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "target" / "e2e" / "ui"
-# `--profile ui-test` (release with line tables, for backtraces) when built so, else release.
 LIB = next((d for d in (ROOT / "target" / "ui-test" / "ui-test", ROOT / "target" / "ui-test" / "release") if (d / "libopen_infra.so").exists()), ROOT / "target" / "ui-test" / "release")
 
-# Small import area in Dordrecht, so import buttons finish quickly.
 SITE = "GIS_SITE RD 104900 425350 250 200 UI-test"
-# Window title, the heading that identifies it on the accessibility bus
-# (egui does not pass the title on), and the command that opens it.
 WINDOWS = {
     "gis": ("Open Infra — GIS-workbench", "Open Infra · GIS", "GIS_LOCATION"),
     "civiel": ("Open Infra — Civiel", "Open Infra · Civiel", "CIV_SETTINGS"),
 }
-# A running job: a verb with an ellipsis ("Importeren…", "OpenStreetMap ophalen via …").
 BUSY = re.compile(r"(bezig|laden|ophalen|importeren|berekenen|controleren|zoeken|maken|herstellen)\b.{0,80}…", re.I)
-NAV_X = 200  # the navigation column is 196 px wide
+NAV_X = 200
 
-
-# ---------------------------------------------------------------- outer run
 
 def prepare(a):
-    """Config folder with the ui-test plugins, and an empty drawing."""
     cfg = OUT / "cfg"
     shutil.rmtree(cfg, ignore_errors=True)
     rustc = subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout.strip()
     lock = (ROOT / "Cargo.lock").read_text()
-    # The host's codec, the git acadrust, as scripts/install.sh picks it;
-    # pointcloud-core brings a crates.io acadrust as well.
     acad = next((b.split('source = "', 1)[1].split('"', 1)[0] for b in lock.split("[[package]]") if 'name = "acadrust"' in b and 'source = "git+' in b), "")
     for pid, lib, toml in (("openaec.open-infra", "libopen_infra.so", ROOT / "plugin.toml"),
                            ("openaec.open-infra-civiel", "libopen_infra_civiel.so", ROOT / "civiel" / "plugin.toml")):
@@ -72,7 +62,6 @@ def prepare(a):
         shutil.copy2(src, dest / lib)
         (dest / "plugin.toml").write_text(toml.read_text().replace("__RUSTC_VERSION__", rustc).replace("__ACADRUST_SOURCE__", acad))
     if os.environ.get("OI_BRIDGE_TRACE"):
-        # Host requests of the plugins to open-infra/bridge-trace.log (stderr of a plugin is not kept).
         (cfg / "OpenCADStudio" / "open-infra").mkdir(parents=True, exist_ok=True)
         (cfg / "OpenCADStudio" / "open-infra" / "bridge-trace").touch()
     drawing = OUT / "ui-test.dwg"
@@ -81,7 +70,6 @@ def prepare(a):
 
 
 def stop_inner():
-    """dbus-run-session does not pass signals on: stop the inner run itself."""
     try:
         os.kill(int((OUT / "inner.pid").read_text()), signal.SIGTERM)
     except (OSError, ValueError):
@@ -93,10 +81,8 @@ def outer(a):
     cfg, drawing = prepare(a)
     env = dict(os.environ, OI_UI_INNER="1", XDG_CONFIG_HOME=str(cfg), OCS_V4_SNAPSHOT_SEGMENT_SIZE="268435456")
     cmd = ["dbus-run-session", "--", sys.executable, __file__] + sys.argv[1:] + ["--drawing", str(drawing)]
-    # The private D-Bus session is chatty (portals, keyring): its log goes to a file.
     with open(OUT / "dbus.log", "w") as log:
         child = subprocess.Popen(cmd, env=env, stderr=log)
-        # Stopping this script stops the test run (and its Open CAD Studio).
         signal.signal(signal.SIGTERM, lambda *_: stop_inner())
         signal.signal(signal.SIGINT, lambda *_: stop_inner())
         code = child.wait()
@@ -107,10 +93,7 @@ def outer(a):
     sys.exit(code)
 
 
-# ---------------------------------------------------------------- inner run
-
 def a11y_bus():
-    """Our own accessibility bus in this D-Bus session, switched on."""
     launcher = subprocess.Popen(["/usr/libexec/at-spi-bus-launcher", "--launch-immediately"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(50):
         r = subprocess.run(["busctl", "--user", "set-property", "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status", "IsEnabled", "b", "true"], capture_output=True)
@@ -121,7 +104,6 @@ def a11y_bus():
 
 
 class Ocs:
-    """Our Open CAD Studio: the process group and the automation session."""
 
     def __init__(self, a):
         self.a = a
@@ -138,12 +120,12 @@ class Ocs:
     def start(self):
         a = self.a
         self.p = subprocess.Popen([str(a.ocs or default_ocs()), a.drawing], stdout=open(self.log, "a"), stderr=subprocess.STDOUT, start_new_session=True)
-        import open_infra_mcp as mcp  # after XDG_CONFIG_HOME is set
+        import open_infra_mcp as mcp
         self.mcp = mcp.OCS
         t0 = time.time()
         while time.time() - t0 < 90:
             try:
-                self.mcp.session = None  # after a restart: the new session, not the old one
+                self.mcp.session = None
                 self.mcp.pick()
                 self.mcp.document_id()
                 return
@@ -156,13 +138,11 @@ class Ocs:
         return {out[i] for i in range(0, len(out), 2) if out[i + 1] == str(self.p.pid)}
 
     def visible(self, title):
-        """Is our window with this title on screen (mapped)?"""
         pids = self.pids()
         out = subprocess.run(["wmctrl", "-lp"], capture_output=True, text=True).stdout
         return any(len(f) >= 5 and f[2] in pids and title in f[4] for f in (line.split(None, 4) for line in out.splitlines()))
 
     def picture(self, title):
-        """The window's pixels (to see changes on the map canvas)."""
         pids = self.pids()
         out = subprocess.run(["wmctrl", "-lp"], capture_output=True, text=True).stdout
         ids = [int(f[0], 16) for f in (line.split(None, 4) for line in out.splitlines()) if len(f) >= 5 and f[2] in pids and title in f[4]]
@@ -198,7 +178,6 @@ class Ocs:
 
 
 class Ui:
-    """The Open Infra windows as seen over AT-SPI."""
 
     def __init__(self):
         import gi
@@ -207,7 +186,6 @@ class Ui:
         self.A = Atspi
 
     def frame(self, marker, timeout=20):
-        """The window whose tree holds the heading `marker`."""
         t0 = time.time()
         while time.time() - t0 < timeout:
             desk = self.A.get_desktop(0)
@@ -221,7 +199,6 @@ class Ui:
         return None
 
     def nodes(self, root):
-        """All nodes below `root` as dicts: role, name, text, enabled, toggled, x, y, node."""
         A = self.A
         out = []
         stack = [root]
@@ -285,13 +262,11 @@ def texts(nodes):
 
 
 def status_of(nodes):
-    """The status line: the lowest label in the window."""
     labels = [n for n in nodes if n["role"] == "label" and n["text"]]
     return max(labels, key=lambda n: n["y"])["text"] if labels else ""
 
 
 def signature(nodes):
-    """Everything visible in the page area, to see whether a click changed it."""
     return [(n["role"], n["name"], n["text"], n["value"], n["toggled"], n["enabled"]) for n in nodes if n["x"] >= NAV_X]
 
 
@@ -319,7 +294,6 @@ class Tester:
         return w
 
     def settle(self, w, timeout):
-        """Wait until no job runs; return the nodes and whether one still runs."""
         t0 = time.time()
         time.sleep(0.7)
         while True:
@@ -330,14 +304,12 @@ class Tester:
             time.sleep(0.5)
 
     def goto(self, key, page):
-        """Open `page` and wait until the window shows it."""
         w = self.window(key)
         for n in self.ui.nodes(w):
             if is_button(n) and n["x"] < NAV_X and n["name"] == page:
                 for _ in range(2):
                     if current_page(self.ui.nodes(w), [page]) == page:
                         break
-                    # A second click when the first only closed a pop-up.
                     self.ui.click(n["node"])
                     for _ in range(15):
                         time.sleep(0.4)
@@ -351,7 +323,6 @@ class Tester:
         title = WINDOWS[key][0]
         w = self.window(key)
         nodes = self.ui.nodes(w)
-        # The language and Dutch-modules switches sit in the navigation column too.
         switches = {"NL", "EN", "aan", "uit", "on", "off"}
         pages = [n["name"] for n in nodes if is_button(n) and 0 <= n["x"] < NAV_X and n["name"] and n["name"] not in switches]
         print(f"\n=== {title}: {len(pages)} pagina's: {', '.join(pages)}", flush=True)
@@ -361,8 +332,6 @@ class Tester:
             for attempt in range(3):
                 start = len(self.results)
                 self.run_page(key, page, pages)
-                # A window that no longer reacts (the accessibility layer of the
-                # test build can lock up): its results are void; restart and redo.
                 if not self.frozen(key, pages, page):
                     break
                 del self.results[start:]
@@ -373,8 +342,6 @@ class Tester:
                 self.add(key, page, page, "navigatie", False, "VASTGELOPEN (ook na herstart)")
 
     def frozen(self, key, pages, page):
-        """Does the window still switch to another page? A frozen window keeps
-        showing the page it hung on, so the probe goes elsewhere."""
         target = next((p for p in pages if p != page), None)
         if target is None:
             return False
@@ -392,8 +359,6 @@ class Tester:
             self.add(key, page, page, "navigatie", False, "GEEN EFFECT (pagina opent niet)")
             return
         print(f"\n--- {title} · {page}", flush=True)
-        # Drop-down lists first: a choice (a server, a layer) can switch on
-        # the buttons below it.
         i = 0
         while not self.a.alleen_lijst:
             combos = [n for n in self.ui.nodes(w) if n["x"] >= NAV_X and n["role"] == "combo box"]
@@ -416,15 +381,12 @@ class Tester:
             else:
                 outcome = self.click_and_watch(key, page, pages, label, nth, c["role"])
                 if outcome.startswith(("opent pagina", "niet meer te vinden", "GEEN EFFECT")):
-                    # Once more, to tell a real result from a tree that was still changing.
                     again = self.click_and_watch(key, page, pages, label, nth, c["role"])
                     if again != outcome:
                         outcome = f"wisselend: {outcome} / {again}"
             self.add(key, page, label, c["role"], c["enabled"], outcome)
 
     def choose(self, key, page, nth):
-        """Open drop-down list `nth`, pick another option; keep it when it
-        switches buttons on, else put the old one back."""
         w = self.goto(key, page)
         combos = [n for n in self.ui.nodes(w) if n["x"] >= NAV_X and n["role"] == "combo box"]
         if nth >= len(combos):
@@ -461,8 +423,6 @@ class Tester:
         return result
 
     def close_popup(self, w, seen):
-        """A drop-down list still open (nodes that were not there before it
-        opened) blocks the rest of the window: click its box to close it."""
         for _ in range(2):
             extra = [n for n in self.ui.nodes(w) if (n["role"], n["name"], n["x"], n["y"]) not in seen and n["name"] and is_button(n)]
             if len(extra) < 2:
@@ -498,7 +458,6 @@ class Tester:
         except Exception as e:
             return f"FOUT bij klikken: {e}"
         time.sleep(0.8)
-        # A command waiting for a pick in the drawing.
         state = self.ocs.mcp.request("state")
         picking = state.get("command") or state.get("operation")
         if picking:
@@ -593,7 +552,6 @@ def main():
     ap.add_argument("--venster", choices=list(WINDOWS), help="alleen dit venster")
     ap.add_argument("--pagina", help="alleen pagina's met deze tekst in de naam")
     ap.add_argument("--tekening", help="begin met een kopie van deze tekening")
-    # "Bladeren…" opens a native file dialog outside the window, which the test cannot close.
     ap.add_argument("--overslaan", action="append", default=["Bladeren", "Browse"], help="knoppen met deze tekst niet klikken (mag vaker; Bladeren/Browse altijd)")
     ap.add_argument("--alleen-lijst", action="store_true", help="knoppen alleen opsommen, niet klikken")
     ap.add_argument("--drawing", help=argparse.SUPPRESS)

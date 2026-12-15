@@ -1,8 +1,3 @@
-//! Dutch base data drawn conform NLCS: BGT (PDOK), the cadastral map
-//! (Kadaster BRK) and KLIC deliveries. Every object lands on its NLCS layer
-//! (`STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT`) and carries its source
-//! attributes as object data (XDATA "OPENINFRA").
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -17,16 +12,12 @@ use crate::gis::vector::{self, Feature};
 use crate::gis::{bgt, klic, ogcapi};
 use crate::nlcs::{self, Element, LayerSpec, Status};
 
-/// How NLCS objects are drawn.
 #[derive(Clone, Debug)]
 pub struct NlcsOptions {
     pub status: Status,
     pub discipline: String,
-    /// Plot scale denominator (500 for 1:500): linetype scale and text sizes.
     pub scale: f64,
-    /// Attach the source attributes as XDATA.
     pub object_data: bool,
-    /// Texts: street names and house numbers, parcel numbers, cable labels.
     pub labels: bool,
     pub clip: bool,
 }
@@ -38,7 +29,6 @@ impl Default for NlcsOptions {
 }
 
 impl NlcsOptions {
-    /// Paper millimetres → drawing units.
     fn paper(&self, mm: f64, unit_factor: f64) -> f64 {
         mm * self.scale / 1000.0 * unit_factor
     }
@@ -48,7 +38,6 @@ fn target() -> Result<Target, String> {
     bridge::target().ok_or_else(|| "geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad".into())
 }
 
-/// Collects entities per layer and writes them as one undo step.
 pub(crate) struct Batch {
     entities: Vec<EntityType>,
     layers: BTreeMap<String, LayerSpec>,
@@ -67,7 +56,6 @@ impl Batch {
         self.entities.extend(ents);
     }
 
-    /// Write as one import; its layers go into layer group `group`.
     pub(crate) fn write(self, label: &str, group: &str) -> Result<(usize, usize), String> {
         if self.entities.is_empty() {
             return Ok((0, 0));
@@ -91,16 +79,10 @@ fn record<'a>(on: bool, pairs: impl IntoIterator<Item = (&'a str, String)>) -> O
     on.then(|| bridge::object_data(pairs))
 }
 
-/// The provenance a KLIC extra-detailinfo area carries without its feature
-/// attributes: what `nlcs::is_klic_detail` reads. Other kinds carry none.
 fn klic_detail_tag(kind: &str) -> Option<ExtendedDataRecord> {
     (kind == "extra_detailinfo").then(|| bridge::object_data([("bron", "KLIC".to_string()), ("soort", kind.to_string())]))
 }
 
-// ── BGT ─────────────────────────────────────────────────────────────────────
-
-/// Attributes not worth carrying into the drawing. `creation_date` (the
-/// objectBeginTijd) stays: a BGT mutation of the object needs it.
 fn bgt_skip(key: &str) -> bool {
     key.ends_with("_codespace")
         || key.ends_with("_leeg")
@@ -116,7 +98,6 @@ fn prop_string(v: &serde_json::Value) -> Option<String> {
     }
 }
 
-/// Fetch the BGT collections and draw them.
 pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let data = bgt::fetch(site, collections, progress)?;
     progress("BGT tekenen…".into());
@@ -202,8 +183,6 @@ pub(crate) fn bgt_place_with(
     Ok(msg)
 }
 
-// ── Kadastrale kaart ────────────────────────────────────────────────────────
-
 pub const BRK_API: &str = "https://api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1";
 
 pub struct Cadastre {
@@ -271,14 +250,10 @@ fn data_pairs(on: bool, pairs: &[(&str, String)]) -> Option<ExtendedDataRecord> 
     record(on, pairs.iter().map(|(k, v)| (*k, v.clone())))
 }
 
-// ── KLIC ────────────────────────────────────────────────────────────────────
-
 #[derive(Clone, Debug)]
 pub struct KlicOptions {
     pub nlcs: NlcsOptions,
-    /// IMKL theme colours instead of the NLCS colours.
     pub imkl_colors: bool,
-    /// Themes to draw (empty: all).
     pub themes: Vec<String>,
 }
 
@@ -288,8 +263,6 @@ impl Default for KlicOptions {
     }
 }
 
-/// The KLIC delivery read last (for KLIC in 3D, which runs in the Civiel
-/// plugin's own process): kept in the config directory.
 pub fn last_klic() -> Option<std::path::PathBuf> {
     let p = std::fs::read_to_string(crate::gis::servers::config_dir().join("laatste-klic.txt")).ok()?;
     let p = std::path::PathBuf::from(p.trim());
@@ -345,8 +318,6 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
                     if !text.is_empty() && length(&lines[0].0) > o.paper(12.0, f) {
                         let spec = paint(nlcs::layer(obj, o.status, &o.discipline, Element::T));
                         let h = o.paper(1.8, f);
-                        // Beside the line, not on it; one label for parallel
-                        // cables of the same operator.
                         let off = [-angle.sin() * h * 0.9, angle.cos() * h * 0.9];
                         let spot = [at[0] + off[0], at[1] + off[1]];
                         let near = o.paper(20.0, f);
@@ -379,9 +350,6 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     Ok(format!("KLIC {}: {drawn} objecten → {n} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", lev.meldnummer, lev.operators.len()))
 }
 
-/// The areas with an eis voorzorgsmaatregel (outline and a diagonal hatch on
-/// ZZ-GRENS) and the extra detailinfo (outline or marker on ZZ-DETAIL1 with
-/// the attachment's name), each with its object data. Returns how many of each.
 fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &dyn Fn(XY) -> Option<XY>, batch: &mut Batch) -> (usize, usize) {
     use crate::gis::klic_extra::{THEME_DETAIL, THEME_EV};
     let Ok(t) = target() else { return (0, 0) };
@@ -405,9 +373,6 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
         if let Some(p) = &a.file {
             pairs.push(("bijlage", p.clone()));
         }
-        // Detail geometry on ZZ-DETAIL1 is told from sheet linework there by
-        // its provenance (`nlcs::is_klic_detail`), so it carries that even
-        // with the feature attributes off.
         let d = if o.object_data { record(true, pairs) } else { klic_detail_tag(a.kind) };
         let mut feat = Feature { points: a.points.clone(), ..Default::default() };
         for p in &a.polygons {
@@ -415,9 +380,6 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
         }
         feat.lines.extend(a.lines.iter().map(|r| (r.clone(), false)));
         let (lines, points) = vector::feature_to_drawing(site, &feat, to_site, f, o.clip);
-        // Areas go to the project area: an operator's detail area can be a
-        // whole region of 18 km, which would swamp the drawing.
-        // Only closed areas are clipped, and only to a project area that has a size.
         let rect = site.drawing_rect(f);
         let has_area = rect[2] > rect[0] && rect[3] > rect[1];
         let lines: Vec<(Vec<XY>, bool)> = lines
@@ -458,7 +420,6 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
         } else {
             details += 1;
         }
-        // The attachment's name at the detail, so it can be found among the attachments.
         if let (false, Some(name)) = (is_ev, &file) {
             let at = points.first().copied().or_else(|| lines.first().map(|(r, _)| [r.iter().map(|p| p[0]).sum::<f64>() / r.len() as f64, r.iter().map(|p| p[1]).sum::<f64>() / r.len() as f64]));
             if let Some(at) = at {
@@ -481,9 +442,6 @@ fn length(pts: &[XY]) -> f64 {
 mod tests {
     use ocs_plugin_api::host::codec::{EntityType, Line, Vector3};
 
-    /// With Feature attributes (XDATA) cleared, a KLIC detail outline still
-    /// carries the provenance that keeps it in the quantities and the map
-    /// export; a precaution area carries none.
     #[test]
     fn klic_detail_is_tagged_without_feature_attributes() {
         let mut e = EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)));

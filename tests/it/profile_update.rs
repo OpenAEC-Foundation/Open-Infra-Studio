@@ -1,4 +1,3 @@
-//! Bijwerken via de echte opdracht, met een tekening aan de hostgrens.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -112,7 +111,6 @@ impl PluginRequestSender for Drawing {
             PluginRequest::WriteRecord { .. }
             | PluginRequest::SetDirty
             | PluginRequest::BumpGeometry => PluginResponse::Ok,
-            // No BGT, KLIC or survey points around the axis.
             PluginRequest::QueryEntities { .. } => PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage {
                 entities: Vec::new(),
                 count: 0,
@@ -230,8 +228,6 @@ fn entity_handle(s: &str) -> Handle {
 
 #[test]
 fn too_many_sections_preserves_all_profiles_and_returns_the_error() {
-    // Het lengteprofiel is eerst aan de beurt: ook dat moet blijven staan
-    // als de volgende berekening meer dan 400 doorsneden vraagt.
     let drawing = drawing(500.0, &["lengteprofiel", "dwarsprofielen"], false);
     let before = encoded(&drawing.state.lock().unwrap());
     let result = update(&drawing, 61001, 1.0);

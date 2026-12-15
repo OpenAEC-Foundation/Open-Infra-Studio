@@ -1,13 +1,3 @@
-//! Rail (`CIV_TRACK`, `CIV_TURNOUT`): a track alignment with cant and
-//! turnouts. Each circular curve gets its equilibrium cant D_eq = c·V²/R
-//! (c = 11.8 for standard gauge: V km/h, R m, D mm), an applied cant within
-//! the limits, and the cant deficiency (and excess for slow trains). The
-//! cant ramps linearly along the clothoids; ramp gradient and the rates of
-//! change of cant and cant deficiency are checked. A cant diagram band goes
-//! below the project; parallel tracks follow at the track centre distance.
-//! Turnouts come from a library of standard types and create the diverging
-//! track as an alignment. Values and sources: `assets/criteria/spoor.json`.
-
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
@@ -23,22 +13,18 @@ use crate::nlcs::{Element, LayerSpec};
 
 const TABLE: &str = include_str!("../../assets/criteria/spoor.json");
 
-/// The cant rules (mm, mm/m, mm/s).
 #[derive(Clone, Debug, Deserialize)]
 pub struct CantRules {
-    /// c in D_eq = c·V²/R.
     pub factor: Value,
     pub d_max: Value,
     pub i_max: Value,
     #[serde(default)]
     pub e_max: Option<Value>,
-    /// Steepest cant ramp (mm per m).
     pub helling_max: Value,
     #[serde(default)]
     pub dddt_max: Option<Value>,
     #[serde(default)]
     pub didt_max: Option<Value>,
-    /// Applied cant is rounded to this (mm).
     #[serde(default = "five")]
     pub afronding: f64,
 }
@@ -47,16 +33,13 @@ fn five() -> f64 {
     5.0
 }
 
-/// A standard turnout: 1:n, diverging radius, lengths (m) and speed.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Turnout {
     pub id: String,
     pub n: f64,
     pub r: Value,
-    /// Start of the turnout to the crossing point of the track axes (MS).
     #[serde(default)]
     pub a: Option<Value>,
-    /// The crossing point to the end of the turnout, along the diverging track.
     #[serde(default)]
     pub b: Option<Value>,
     #[serde(default)]
@@ -88,27 +71,22 @@ impl RailTable {
     }
 }
 
-/// Equilibrium cant (mm) for speed `v` (km/h) on radius `r` (m).
 pub fn equilibrium_cant(factor: f64, v: f64, r: f64) -> f64 {
     if r <= 0.0 { 0.0 } else { factor * v * v / r }
 }
 
-/// One circular curve of a track with its cant (m from the start, mm).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveCant {
     pub s0: f64,
     pub s1: f64,
     pub r: f64,
-    /// Turning left.
     pub left: bool,
     pub d_eq: f64,
     pub d: f64,
-    /// Cant deficiency at V and excess at the minimum speed.
     pub i: f64,
     pub e: Option<f64>,
 }
 
-/// A cant ramp along a clothoid (m, mm, mm/m, mm/s).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ramp {
     pub s0: f64,
@@ -120,7 +98,6 @@ pub struct Ramp {
     pub didt: f64,
 }
 
-/// A rule broken: where, what, value, limit and source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Breach {
     pub s0: f64,
@@ -131,9 +108,6 @@ pub struct Breach {
     pub source: String,
 }
 
-/// The cant along one piece of the track (m, mm): constant on straights
-/// and curves, linear along clothoids. `side` is +1 in a left curve (the
-/// right rail is raised), −1 in a right curve, 0 on a straight.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CantSeg {
     pub s0: f64,
@@ -143,31 +117,22 @@ pub struct CantSeg {
     pub side: f64,
 }
 
-/// Distance between the rail heads of standard gauge (m), the s of D = s·v²/(g·R).
 pub const RAIL_HEAD_DISTANCE: f64 = 1.5;
 
-/// The cant of a whole track.
 #[derive(Clone, Debug, Default)]
 pub struct CantPlan {
     pub curves: Vec<CurveCant>,
     pub ramps: Vec<Ramp>,
-    /// Piece by piece, for exchange (IfcAlignmentCant).
     pub segments: Vec<CantSeg>,
-    /// Applied and equilibrium cant (mm) along the track: (m, D, D_eq).
     pub line: Vec<(f64, f64, f64)>,
     pub breaches: Vec<Breach>,
 }
 
-/// The cant of a track for speed `v` (km/h; `vmin` for the excess), with
-/// the applied cant per curve given (mm, the last repeats) or chosen: the
-/// equilibrium cant, at most the maximum and (with `vmin`) at most the
-/// slow train's equilibrium plus the allowed excess, rounded.
 pub fn cant_plan(al: &Alignment, f: f64, v: f64, vmin: Option<f64>, given: &[f64], t: &RailTable) -> CantPlan {
     let rules = &t.verkanting;
     let c = rules.factor.v;
     let starts = al.seg_starts();
     let mut plan = CantPlan::default();
-    // Applied cant per piece (circular curves only).
     let mut seg_cant: Vec<Option<f64>> = vec![None; al.segs.len()];
     let mut n_curve = 0;
     for (i, seg) in al.segs.iter().enumerate() {
@@ -200,15 +165,12 @@ pub fn cant_plan(al: &Alignment, f: f64, v: f64, vmin: Option<f64>, given: &[f64
         if let (Some(e), Some(lim)) = (cc.e, &rules.e_max) {
             breach("overschot", e, lim);
         }
-        // Without clothoids the cant has nowhere to ramp.
         let straight = |j: Option<usize>| j.and_then(|j| al.segs.get(j)).is_some_and(|s| matches!(s, Seg::Line { .. }));
         if d > 0.0 && (straight(i.checked_sub(1)) || straight(Some(i + 1)) || i == 0 || i + 1 == al.segs.len()) {
             plan.breaches.push(Breach { s0, s1, check: "geen_overgangsboog", value: d, limit: 0.0, source: t.cite(&rules.helling_max) });
         }
         plan.curves.push(cc);
     }
-    // Cant at each piece's ends: curves keep theirs, clothoids ramp between
-    // their neighbours (0 towards a straight), straights have none.
     let cant_end = |i: usize, at_start: bool| -> f64 {
         match &al.segs[i] {
             Seg::Arc { .. } => seg_cant[i].unwrap_or(0.0),
@@ -218,7 +180,6 @@ pub fn cant_plan(al: &Alignment, f: f64, v: f64, vmin: Option<f64>, given: &[f64
                 if k.abs() < 1e-12 {
                     return 0.0;
                 }
-                // The curve on that side, or this clothoid's own curvature.
                 match j.and_then(|j| seg_cant.get(j).copied().flatten()) {
                     Some(d) => d,
                     None => equilibrium_cant(c, v, 1.0 / (k.abs() * f)).min(rules.d_max.v),
@@ -263,21 +224,14 @@ pub fn cant_plan(al: &Alignment, f: f64, v: f64, vmin: Option<f64>, given: &[f64
     plan
 }
 
-/// The cant of a track as stored on it (`verkanting_mm`, mm per curve),
-/// piece by piece: for the IFC export (IfcAlignmentCant).
 pub fn cant_segments(al: &Alignment, f: f64, cant: &str) -> Vec<CantSeg> {
     let given: Vec<f64> = cant.split(';').filter_map(|t| t.trim().replace(',', ".").parse().ok()).collect();
     if given.is_empty() || al.segs.is_empty() {
         return Vec::new();
     }
-    // The speed only matters for checks, not for the applied cant.
     cant_plan(al, f, 0.0, None, &given, &RailTable::load()).segments
 }
 
-/// The diverging track of a turnout: from its start `s` (drawing units)
-/// on `main`, to the left or right, along or against the stationing, with
-/// `extra` straight beyond its end. Returns the track and its main points
-/// (start, crossing point of the axes, end).
 pub fn turnout_track(main: &Alignment, s: f64, t: &Turnout, left: bool, forward: bool, extra: f64, f: f64) -> Result<(Alignment, [XY; 3]), String> {
     if t.n <= 0.0 || t.r.v <= 0.0 {
         return Err(format!("wissel {}: geen geldige geometrie", t.id));
@@ -290,7 +244,6 @@ pub fn turnout_track(main: &Alignment, s: f64, t: &Turnout, left: bool, forward:
     let alpha = (1.0 / t.n).atan();
     let r = t.r.v * f;
     let tangent = r * (alpha / 2.0).tan();
-    // Lead straight before the curve when the table's a is longer than its tangent.
     let a = t.a.as_ref().map(|a| a.v * f).unwrap_or(tangent).max(tangent);
     let b = t.b.as_ref().map(|b| b.v * f).unwrap_or(tangent).max(tangent);
     let u = [dir.cos(), dir.sin()];
@@ -314,7 +267,6 @@ pub fn turnout_track(main: &Alignment, s: f64, t: &Turnout, left: bool, forward:
     Ok((Alignment { name: String::new(), start: 0.0, segs }, [p0, ms, we]))
 }
 
-/// Whether the interface is Dutch.
 fn nl() -> bool {
     crate::lang::current() == crate::lang::Lang::Nl
 }
@@ -349,26 +301,18 @@ fn breach_text(b: &Breach) -> String {
     }
 }
 
-/// Rail options of `CIV_TRACK`.
 pub struct RailRequest {
     pub input: AxisInput,
     pub name: Option<String>,
     pub start: Option<f64>,
-    /// Line speed and the slowest train (km/h).
     pub v: f64,
     pub vmin: Option<f64>,
-    /// Applied cant per curve (mm); empty: chosen.
     pub cant: Vec<f64>,
-    /// Number of tracks and their centre distance (m; < 0 to the left).
     pub tracks: usize,
     pub distance: Option<f64>,
-    /// Lower-left corner of the cant diagram (drawing), or found.
     pub diagram: Option<XY>,
 }
 
-/// `CIV_TRACK`: a track on AM-AS_SPOOR_TREIN with stationing, main points,
-/// radii, clothoids and the cant per curve; parallel tracks at the track
-/// centre distance; the cant diagram below the project.
 pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let table = RailTable::load();
@@ -409,7 +353,6 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     ];
     let drawn = !src_layer.contains("-AM-AS_SPOOR");
     as_profiel::draw_axis(&ctx, &al, &axis, &axis_t, drawn, &data, &mut out)?;
-    // The cant of each curve beside it, on the outside.
     for c in &plan.curves {
         let (p, dir) = al.at((c.s0 + c.s1) / 2.0 * f);
         let side = if c.left { -1.0 } else { 1.0 };
@@ -420,7 +363,6 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         }
         out.put(&axis_t, [ctx.text(at, &label, 1.8, crate::emit::readable(dir), &axis_t, None)]);
     }
-    // Parallel tracks.
     let mut parallel = 0;
     for n in 1..req.tracks.max(1) {
         let d = distance * n as f64;
@@ -447,7 +389,6 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
             crate::bridge::index_add("as", &al.name, &[*h], true);
         }
     }
-    // The cant diagram, in its own undo step.
     let mut band = Out::default();
     let at = cant_diagram(&ctx, &al, &plan, req.v, &table, req.diagram, &mut band)?;
     let band_handles = band.write_handles(&format!("{} {}", crate::lang::tr("Verkantingsdiagram", "Cant diagram"), al.name))?;
@@ -494,16 +435,12 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     ))
 }
 
-/// The cant diagram: applied cant (VH-VERKANTING) and equilibrium cant
-/// over the stationing, with the main points; lower-left corner `at` or a
-/// free place below the project. Returns the corner.
 fn cant_diagram(ctx: &Ctx, al: &Alignment, plan: &CantPlan, v: f64, t: &RailTable, at: Option<XY>, out: &mut Out) -> Result<XY, String> {
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
     let top_mm = plan.line.iter().map(|p| p.1.max(p.2)).fold(t.verkanting.d_max.v, f64::max);
     let step_mm = super::nice_step(top_mm / 4.0);
     let top_mm = (top_mm / step_mm).ceil() * step_mm;
-    // 1 mm cant is 0.25 paper mm, plus a row for the stationing.
     let scale = 0.25 * k;
     let row = 10.0 * k;
     let head = 30.0 * k;
@@ -524,7 +461,6 @@ fn cant_diagram(ctx: &Ctx, al: &Alignment, plan: &CantPlan, v: f64, t: &RailTabl
     out.put(&frame, crate::emit::polylines(&[(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true)], &frame.name, k, Some(&data)));
     out.put(&frame, pl(vec![[x0, y0 + row], [x1, y0 + row]], &frame));
     out.put(&frame, pl(vec![[at[0], y0], [at[0], y1]], &frame));
-    // Cant grid with labels.
     let mut d = 0.0;
     while d <= top_mm + 1e-9 {
         if d > 1e-9 {
@@ -538,17 +474,14 @@ fn cant_diagram(ctx: &Ctx, al: &Alignment, plan: &CantPlan, v: f64, t: &RailTabl
     out.put(&frame_t, [aligned(tt, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     let tt = ctx.text([x0 + 2.0 * k, (gy(0.0) + y1) / 2.0], crate::lang::tr("Verkanting (mm)", "Cant (mm)"), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(tt, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-    // Equilibrium cant (thin, frame layer) and applied cant.
     out.put(&frame, pl(plan.line.iter().map(|p| [gx(p.0), gy(p.2.min(top_mm))]).collect(), &frame));
     out.put(&cant, pl(plan.line.iter().map(|p| [gx(p.0), gy(p.1)]).collect(), &cant));
-    // Main points with their station.
     for m in al.marks() {
         let x = gx(m.s / f);
         out.put(&tp, pl(vec![[x, y0], [x, y1]], &tp));
         let tt = ctx.text([x - 1.0 * k, y0 + row / 2.0], &station(al.start + m.s / f), 1.8, PI / 2.0, &frame_t, None);
         out.put(&frame_t, [aligned(tt, TextHorizontalAlignment::Center, TextVerticalAlignment::Bottom)]);
     }
-    // Each curve's cant.
     for c in &plan.curves {
         let tt = ctx.text([gx((c.s0 + c.s1) / 2.0), gy(c.d) + 2.0 * k], &format!("D {} · Deq {} · I {}", comma(c.d, 0), comma(c.d_eq, 0), comma(c.i, 0)), 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(tt, TextHorizontalAlignment::Center, TextVerticalAlignment::Bottom)]);
@@ -565,9 +498,6 @@ fn cant_diagram(ctx: &Ctx, al: &Alignment, plan: &CantPlan, v: f64, t: &RailTabl
     Ok(at)
 }
 
-/// `CIV_TURNOUT`: a turnout of a standard type at a station of a track,
-/// to the left or right: the diverging track as an alignment, the main
-/// points WB (start), MS (crossing point of the axes) and WE (end).
 #[allow(clippy::too_many_arguments)]
 pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f64, kind: &str, left: bool, forward: bool, extra: f64, name: Option<String>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
@@ -587,7 +517,6 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
         ));
     }
     let (mut track, [wb, ms, we]) = turnout_track(&main, s, t, left, forward, extra * f, f)?;
-    // Numbered after the turnouts already in the drawing.
     let n = crate::bridge::index_read().iter().filter(|(kind, _, _)| kind == "wissel").count() + 1;
     let wname = name.unwrap_or_else(|| format!("W{n}"));
     track.name = format!("{wname} {}", crate::lang::tr("afbuigend", "diverging"));
@@ -607,7 +536,6 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
     ];
     let mut out = Out::default();
     as_profiel::draw_axis(&ctx, &track, &axis, &axis_t, true, &data, &mut out)?;
-    // The turnout's main points, square to the main track.
     let (_, dir) = main.at(s);
     for (p, code) in [(wb, "WB"), (ms, "MS"), (we, "WE")] {
         let nrm = [-dir.sin(), dir.cos()];
@@ -658,11 +586,9 @@ mod tests {
     #[test]
     fn equilibrium_cant_for_standard_gauge() {
         let t = RailTable::load();
-        // 11.8 · V² / R: 120 km/h on R 1000 m is 169,9 mm; 80 on 500 is 151,0.
         assert!((t.verkanting.factor.v - 11.8).abs() < 1e-12);
         assert!((equilibrium_cant(11.8, 120.0, 1000.0) - 169.92).abs() < 1e-9);
         assert!((equilibrium_cant(11.8, 80.0, 500.0) - 151.04).abs() < 1e-9);
-        // From g and the rail centre distance of 1500 mm: D = s·v²/(g·R).
         let v = 120.0 / 3.6;
         assert!((1500.0 * v * v / (9.81 * 1000.0) - equilibrium_cant(11.8, 120.0, 1000.0)).abs() < 0.2);
         for w in &t.wissels {
@@ -673,7 +599,6 @@ mod tests {
     #[test]
     fn cant_ramps_along_the_clothoids() {
         let t = RailTable::load();
-        // East, then 40° left: R 1000 with clothoids of 120 m, V 120.
         let pi2 = [600.0 + 600.0 * 40f64.to_radians().cos(), 600.0 * 40f64.to_radians().sin()];
         let al = Alignment::from_layout(&[[0.0, 0.0], [600.0, 0.0], pi2], &[1000.0], &[as_profiel::Transition::Length(120.0)]).unwrap();
         let plan = cant_plan(&al, 1.0, 120.0, None, &[], &t);
@@ -682,20 +607,16 @@ mod tests {
         let dmax = t.verkanting.d_max.v;
         assert!((c.d_eq - 169.92).abs() < 1e-9);
         assert!((c.d - (169.92f64.min(dmax) / 5.0).round() * 5.0).abs() < 1e-9 && (c.i - (c.d_eq - c.d)).abs() < 1e-12);
-        // Two ramps of 120 m from 0 to D and back.
         assert_eq!(plan.ramps.len(), 2);
         let r = &plan.ramps[0];
         assert!((r.s1 - r.s0 - 120.0).abs() < 1e-9 && r.d0 == 0.0 && (r.d1 - c.d).abs() < 1e-12);
         assert!((r.gradient - c.d / 120.0).abs() < 1e-12 && (r.dddt - c.d / 120.0 * 120.0 / 3.6).abs() < 1e-9);
-        // Halfway the first clothoid the cant is half.
         let mid = r.s0 + 60.0;
         let near = plan.line.iter().min_by(|a, b| (a.0 - mid).abs().total_cmp(&(b.0 - mid).abs())).unwrap();
         assert!((near.0 - mid).abs() < 1e-9 && (near.1 - c.d / 2.0).abs() < 1e-9);
-        // Piece by piece: 0 on the straights, ramps along the clothoids, D in the curve (left: +1).
         let segs: Vec<(f64, f64, f64)> = plan.segments.iter().map(|g| (g.d0, g.d1, g.side)).collect();
         assert_eq!(segs, vec![(0.0, 0.0, 0.0), (0.0, c.d, 1.0), (c.d, c.d, 1.0), (c.d, 0.0, 1.0), (0.0, 0.0, 0.0)]);
         assert_eq!(cant_segments(&al, 1.0, "160").iter().map(|g| g.d1).collect::<Vec<_>>(), [0.0, 160.0, 160.0, 0.0, 0.0]);
-        // A given cant of 200 mm is too much; a curve without clothoids too.
         let plan = cant_plan(&al, 1.0, 120.0, Some(60.0), &[200.0], &t);
         let checks: Vec<&str> = plan.breaches.iter().map(|b| b.check).collect();
         assert!(checks.contains(&"verkanting"), "{checks:?}");
@@ -711,16 +632,13 @@ mod tests {
         let main = Alignment::from_pis(&[[0.0, 0.0], [500.0, 0.0]], &[]).unwrap();
         let (track, [wb, ms, we]) = turnout_track(&main, 100.0, w, true, true, 50.0, 1.0).unwrap();
         assert_eq!(wb, [100.0, 0.0]);
-        // The diverging track leaves at 1:9 to the left, through MS on the main axis.
         let (end, dir) = track.at(track.length());
         assert!((dir - (1.0f64 / 9.0).atan()).abs() < 1e-12 && end[1] > 0.0);
         assert!(ms[1].abs() < 1e-12 && ms[0] > 100.0);
         let along = [(we[0] - ms[0]), (we[1] - ms[1])];
         assert!((along[1] / along[0] - 1.0 / 9.0).abs() < 1e-9);
-        // WE lies on the diverging track.
         let (_, off) = track.station_offset(we);
         assert!(off.abs() < 1e-9);
-        // To the right, against the stationing.
         let (track, _) = turnout_track(&main, 300.0, w, false, false, 0.0, 1.0).unwrap();
         let (end, _) = track.at(track.length());
         assert!(end[0] < 300.0 && end[1] > 0.0, "{end:?}");

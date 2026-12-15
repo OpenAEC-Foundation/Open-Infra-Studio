@@ -1,9 +1,3 @@
-//! The exchange model: what the LandXML export writes, gathered from the
-//! drawing's Open Infra objects (the object index `OPENINFRA/INDEX`
-//! and the object data `OPENINFRA` on the entities). Everything is in
-//! project coordinates: easting and northing in metres in the site's CRS,
-//! heights in metres relative to the reference supplied with the data.
-
 use std::collections::{HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
@@ -15,14 +9,11 @@ use super::{data_value, Ctx, Maaiveld};
 use crate::lang::tr;
 use crate::gis::crs::XY;
 
-/// The site's coordinate reference system, as LandXML writes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Crs {
-    /// "EPSG:28992".
     pub code: String,
     pub epsg: Option<u32>,
     pub name: String,
-    /// The site's base point (m).
     pub base: XY,
 }
 
@@ -38,18 +29,13 @@ impl Crs {
     }
 }
 
-/// A TIN: existing ground (status B) or a design (N).
 #[derive(Clone, Debug, Default)]
 pub struct Surface {
     pub name: String,
-    /// NLCS drawing status: 'B' bestaand (existing), 'N' nieuw (design).
     pub status: char,
     pub source: String,
-    /// Easting, northing, height (m).
     pub points: Vec<P3>,
-    /// Counter-clockwise seen from above.
     pub triangles: Vec<[usize; 3]>,
-    /// The corridor whose design surface this is.
     pub corridor: Option<String>,
 }
 
@@ -58,7 +44,6 @@ impl Surface {
         self.points.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p[2]), hi.max(p[2])))
     }
 
-    /// Plan area (m²).
     pub fn area(&self) -> f64 {
         self.triangles
             .iter()
@@ -70,18 +55,12 @@ impl Surface {
     }
 }
 
-/// An alignment with its profiles.
 #[derive(Clone, Debug)]
 pub struct Axis {
     pub name: String,
-    /// Station at the start (m).
     pub start: f64,
-    /// The pieces in project metres.
     pub segs: Vec<Seg>,
-    /// The ground along it: the surface's name and (distance from the
-    /// start, height) in metres.
     pub ground: Option<(String, Vec<(f64, f64)>)>,
-    /// The design profile: PVIs at distances from the start (m).
     pub design: Option<Vec<Pvi>>,
 }
 
@@ -91,19 +70,13 @@ impl Axis {
     }
 }
 
-/// What a corridor feature line marks, from its NLCS layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LineKind {
     Axis,
-    /// Edge of the paved lanes (asphalt).
     Pavement,
-    /// Outer edge of the shoulder.
     Shoulder,
-    /// Edge of a dike crest.
     Crest,
-    /// Toe of a fill slope (daylight in fill).
     Toe,
-    /// Top of a cut slope (daylight in cut).
     Top,
     Other,
 }
@@ -145,8 +118,6 @@ impl LineKind {
 pub struct FeatureLine {
     pub name: String,
     pub kind: LineKind,
-    /// Offset from the axis at its first point (m, right > 0), when the
-    /// corridor's axis is in the drawing.
     pub offset: Option<f64>,
     pub pts: Vec<P3>,
 }
@@ -155,21 +126,16 @@ pub struct FeatureLine {
 pub struct Corridor {
     pub name: String,
     pub axis: String,
-    /// Assembly name (weg, fietspad, snelweg, dijk, …).
     pub template: String,
     pub lines: Vec<FeatureLine>,
-    /// Its design surface: an index into `Model::surfaces`.
     pub surface: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Model {
-    /// Project name: the site label or the drawing name.
     pub name: String,
     pub crs: Option<Crs>,
-    /// Only references contributing to the selected export.
     pub height_references: super::heights::HeightReferences,
-    /// Survey geometry and alignments can travel without an unsafe ground profile.
     pub ground_warning: Option<String>,
     pub points: Vec<SurveyPoint>,
     pub surfaces: Vec<Surface>,
@@ -183,23 +149,14 @@ impl Model {
     }
 }
 
-/// An axis piece from the drawing to project metres: a translation and a
-/// scale (the site has no rotation), so angles stay as they are.
-///
-/// `Seg::Spiral` (stream as-spoor, a clothoid): move its start point like a
-/// line's points and divide its length and radii by `ctx.f`; directions and
-/// the turning side stay.
 pub fn seg_to_project(ctx: &Ctx, s: &Seg) -> Seg {
     match s {
         Seg::Line { a, b } => Seg::Line { a: ctx.from_drawing(*a), b: ctx.from_drawing(*b) },
         Seg::Arc { c, r, a0, sweep } => Seg::Arc { c: ctx.from_drawing(*c), r: r / ctx.f, a0: *a0, sweep: *sweep },
-        // Curvature is per length unit: drawing units to metres.
         Seg::Spiral { a, dir, len, k0, k1 } => Seg::Spiral { a: ctx.from_drawing(*a), dir: *dir, len: len / ctx.f, k0: k0 * ctx.f, k1: k1 * ctx.f },
     }
 }
 
-/// Which objects to export: everything, or those with an entity in the
-/// selection (when there is one).
 pub struct Scope {
     pub all: bool,
     pub selection: HashSet<Handle>,
@@ -215,7 +172,6 @@ impl Scope {
     }
 }
 
-/// All values of an entity's object data, as one key.
 pub(crate) fn record_key(e: &EntityType) -> String {
     e.common()
         .extended_data
@@ -233,7 +189,6 @@ pub(crate) fn record_key(e: &EntityType) -> String {
         .unwrap_or_default()
 }
 
-/// `name`, or `name (2)`, … when it is taken.
 fn unique(name: &str, taken: &mut HashSet<String>) -> String {
     let mut n = name.to_string();
     let mut i = 2;
@@ -244,8 +199,6 @@ fn unique(name: &str, taken: &mut HashSet<String>) -> String {
     n
 }
 
-/// Read the drawing: the Open Infra objects of the index, or of the whole
-/// drawing when Open CAD Studio shares it.
 pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, String> {
     progress(tr("Tekening lezen…", "Reading the drawing…").into());
     let doc = super::document(&["tin", "as", "lengteprofiel", "ontwerpprofiel", "corridor", "punten"], &[])?;
@@ -267,7 +220,6 @@ pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, 
     Ok(model)
 }
 
-/// The existing ground, made when first needed (AHN means downloads).
 pub struct Ground<'a> {
     make: Box<dyn FnMut() -> Option<Maaiveld> + 'a>,
     made: Option<Option<Maaiveld>>,
@@ -286,9 +238,6 @@ impl<'a> Ground<'a> {
     }
 }
 
-/// [`gather`] on a document in hand: `index` is the object index (kind,
-/// key, handles); `ground` gives the existing ground (TIN or AHN) when a
-/// ground profile needs it.
 pub fn gather_from(
     ctx: &Ctx,
     doc: &CadDocument,
@@ -304,7 +253,6 @@ pub fn gather_from(
         [q[0], q[1], p[2] / f]
     };
 
-    // The same observations that terrain generation and labels discover.
     let survey: HashSet<Handle> = doc
         .model_space_entities()
         .filter(|e| scope.wants([&e.common().handle]))
@@ -320,8 +268,6 @@ pub fn gather_from(
         model.points = super::landmeten::collect(doc, ctx, &survey);
     }
 
-    // Surfaces: the meshes and faces on OG-TRIANGULATIE, one surface per
-    // object data record (a TIN's meshes all carry the same record).
     progress(tr("Oppervlakken lezen…", "Reading surfaces…").into());
     let terrains = super::terrein::TerrainGroups::new(doc);
     let mut groups: Vec<(char, String, Vec<Handle>, &EntityType)> = Vec::new();
@@ -341,8 +287,6 @@ pub fn gather_from(
     let mut surface_handles: Vec<Vec<Handle>> = Vec::new();
     let mut unnamed = 0;
     for (status, _, handles, first) in &groups {
-        // Here we only transfer geometry. Include a group's reference
-        // once we know it is part of the export, including corridor picks.
         let faces = handles.iter().filter_map(|h| doc.get_entity(*h)).flat_map(super::terrein::triangles_of).collect::<Vec<_>>();
         let Some(tin) = Tin::from_faces(&faces) else { continue };
         let corridor = data_value(first, "corridor");
@@ -362,8 +306,6 @@ pub fn gather_from(
         surface_handles.push(handles.clone());
     }
 
-    // Axes: polylines on AM-AS with an axis name; not offset lines,
-    // design profiles, profile frames or corridor lines.
     let mut taken = HashSet::new();
     let mut axes_drawing: HashMap<String, Alignment> = HashMap::new();
     let has_b_tin = model.surfaces.iter().any(|s| s.status == 'B');
@@ -381,8 +323,6 @@ pub fn gather_from(
         }
         let raw = if al.name.is_empty() { "As".to_string() } else { al.name.clone() };
         let name = unique(&raw, &mut taken);
-        // The ground line: wherever the drawing has a ground TIN, or the
-        // axis has a length profile (then from AHN when there is no TIN).
         let framed = doc.model_space_entities().any(|x| data_value(x, "lengteprofiel").is_some() && data_value(x, "as").as_deref() == Some(al.name.as_str()));
         let mut profile = None;
         if has_b_tin || framed {
@@ -415,8 +355,6 @@ pub fn gather_from(
         });
     }
 
-    // Corridors: the feature lines of the index, the design surface by its
-    // object data.
     let mut names: Vec<(String, Vec<Handle>)> = index.iter().filter(|(k, _, _)| k == "corridor").map(|(_, n, hs)| (n.clone(), hs.clone())).collect();
     for s in &model.surfaces {
         if let Some(c) = &s.corridor {
@@ -469,7 +407,6 @@ pub fn gather_from(
         }
         model.corridors.push(c);
     }
-    // A corridor brings its design surface, even when only its lines were selected.
     let wanted: Vec<bool> = (0..model.surfaces.len())
         .map(|i| scope.wants(&surface_handles[i]) || model.corridors.iter().any(|c| c.surface == Some(i)))
         .collect();
@@ -477,7 +414,6 @@ pub fn gather_from(
     let mut new_index = vec![None; model.surfaces.len()];
     for (i, s) in std::mem::take(&mut model.surfaces).into_iter().enumerate() {
         if wanted[i] {
-            // A surface's meshes share one complete data record.
             if let Some(first) = surface_handles[i].first().and_then(|h| doc.get_entity(*h)) {
                 model.height_references.include(first);
             }
@@ -489,8 +425,6 @@ pub fn gather_from(
     for c in model.corridors.iter_mut() {
         c.surface = c.surface.and_then(|i| new_index[i]);
     }
-    // Design profiles and corridor lines do not yet declare their own datum.
-    // A selected survey cannot assign one to the rest of the delivery.
     if model.axes.iter().any(|a| a.design.is_some()) || model.corridors.iter().any(|c| !c.lines.is_empty()) {
         model.height_references.unspecified();
     }
@@ -498,8 +432,6 @@ pub fn gather_from(
     Ok(model)
 }
 
-/// A small model in RD for the writers' tests: two points, a TIN, an axis
-/// by PIs with a curve and both profiles, a corridor line.
 #[cfg(test)]
 pub(crate) fn sample_model() -> Model {
     let o = [104_885.0, 425_320.0];
@@ -565,26 +497,21 @@ mod tests {
         doc.add_entity(e).unwrap()
     }
 
-    /// A drawing in millimetres, relative to the base point: a TIN, an axis
-    /// with a design profile and a corridor line, read back in metres.
     #[test]
     fn reads_a_drawing_into_project_metres() {
         let ctx = ctx();
         let mut doc = CadDocument::new();
-        // Ground TIN: z = 1 m over 100 × 100 m.
         let mut m = super::super::model3d::MeshBuilder::default();
         let p = |x: f64, y: f64| [x * 1000.0, y * 1000.0, 1000.0];
         m.tri(p(0.0, 0.0), p(100.0, 0.0), p(100.0, 100.0));
         m.tri(p(0.0, 0.0), p(100.0, 100.0), p(0.0, 100.0));
         let mesh = m.finish("B-GR-OG-TRIANGULATIE-G", None, None).remove(0);
         let tin = put(&mut doc, mesh, "B-GR-OG-TRIANGULATIE-G", &[("terrein", "Terrein 1"), ("bron", "test")]);
-        // The axis: 80 m east along y = 50.
         let mut lw = LwPolyline::new();
         lw.add_point_with_bulge(Vector2::new(10_000.0, 50_000.0), 0.0);
         lw.add_point_with_bulge(Vector2::new(90_000.0, 50_000.0), 0.0);
         let axis = put(&mut doc, EntityType::LwPolyline(lw), "B-GR-AM-AS-G", &[("as", "As 1"), ("beginstation", "100")]);
         put(&mut doc, EntityType::LwPolyline(LwPolyline::new()), "B-GR-AM-AS-G", &[("ontwerpprofiel", "Ontwerpprofiel As 1"), ("as", "As 1"), ("pvi", "0:1.5;40:2.5;80:1.5"), ("boog_m", "20")]);
-        // A corridor lane edge 3 m left of the axis.
         let line = Polyline3D::from_points(vec![Vector3::new(10_000.0, 53_000.0, 1500.0), Vector3::new(90_000.0, 53_000.0, 1500.0)]);
         let edge = put(&mut doc, EntityType::Polyline3D(line), "N-GR-VH-GESLOTENVERHARDING_ASFALT-G", &[]);
         let line = Polyline3D::from_points(vec![Vector3::new(10_000.0, 50_000.0, 1600.0), Vector3::new(90_000.0, 50_000.0, 1600.0)]);
@@ -614,7 +541,6 @@ mod tests {
         assert_eq!(c.lines[0].kind, LineKind::Pavement);
         assert!((c.lines[0].offset.unwrap() + 3.0).abs() < 1e-9, "left is negative");
         assert_eq!(c.lines[0].name, format!("Corridor As 1 {} {}", tr("Kant verharding", "Pavement edge"), tr("links", "left")));
-        // A selection of the axis only: no TIN, no corridor.
         let only = Scope { all: false, selection: [axis].into_iter().collect() };
         let m = gather_from(&ctx, &doc, &only, &index, &mut Ground::new(Box::new(|| None)), &|_| {}).unwrap();
         assert_eq!((m.axes.len(), m.surfaces.len(), m.corridors.len()), (1, 0, 0));

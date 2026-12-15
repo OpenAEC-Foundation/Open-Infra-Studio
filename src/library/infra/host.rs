@@ -1,4 +1,3 @@
-//! CAD serialization and atomic regeneration of connected object trees.
 use super::{
     connect,
     geometry::{self, Primitive},
@@ -26,7 +25,6 @@ use std::{
     sync::OnceLock,
 };
 
-// Keep the existing public library API.
 pub use crate::object_data::data;
 
 fn chunks(s: &str) -> Vec<String> {
@@ -42,9 +40,6 @@ fn chunks(s: &str) -> Vec<String> {
     }
     out
 }
-// In v1, parameters change the coordinates, not the order or kind of the
-// parts. Derive their signatures once from the bundled catalogue. Never
-// generate a hatch or rebuild a network just to read untrusted drawing data.
 #[derive(Clone, Copy, PartialEq)]
 enum Shape {
     Poly(bool),
@@ -101,8 +96,6 @@ impl Primary {
     }
 
     pub(crate) fn measured(&self, e: &EntityType, f: f64, len: f64, area: f64) -> f64 {
-        // A native CAD edit can outlive the recorded parameters. Keep
-        // the library's measure (plan length even on a sloping pipe).
         let measured = match (self.unit(), e) {
             ("m", EntityType::Polyline3D(poly)) => {
                 poly.vertices
@@ -131,8 +124,6 @@ pub(crate) struct Part {
     pub(crate) primary: Option<Primary>,
 }
 
-/// A part copied from another drawing can share a local instance ID
-/// and part number with an entirely different catalogue item.
 fn placement_key(e: &EntityType) -> Option<(&str, &str)> {
     Some((
         object_data::value(e, "infra_instance")?,
@@ -157,14 +148,8 @@ fn segment_key(line: Segment, units: f64) -> SegmentKey {
     points
 }
 
-/// COPY and EXPLODE can leave several unordered routes with the very same
-/// record. Match each complete copy by its geometry. A loop has no unique
-/// start, and two copies can even meet at a vertex.
 fn axis_transforms(expected: EntityType, actual: &[&EntityType], units: f64) -> Vec<Transform> {
     let original: Vec<_> = expected.explode().iter().filter_map(segment).collect();
-    // At map coordinates the difference between two nearby points loses
-    // precision. Fit on the longest leg so that, for example, a 5 cm stub
-    // cannot magnify that rounding error along a 250 m pipe.
     let length2 = |line: &Segment| (line[1] - line[0]).length_squared();
     let Some(&[a, b]) = original
         .iter()
@@ -182,8 +167,6 @@ fn axis_transforms(expected: EntityType, actual: &[&EntityType], units: f64) -> 
     let keys: HashSet<_> = drawn.iter().map(|&line| segment_key(line, units)).collect();
     let matches = |line: Segment| keys.contains(&segment_key(line, units));
     let mut transforms = Vec::new();
-    // A surviving fragment can establish the original location only.
-    // Reversal of the axis alone also leaves the original edges in place.
     if original.iter().copied().all(matches)
         || (drawn.len() != original.len() && original.iter().copied().any(matches))
     {
@@ -193,8 +176,6 @@ fn axis_transforms(expected: EntityType, actual: &[&EntityType], units: f64) -> 
         return transforms;
     }
 
-    // Fit that leg to each possible counterpart. Both orientations
-    // are possible: MIRROR and ROTATE can put that leg on the same line.
     let u = b - a;
     let length = u.x.hypot(u.y);
     for [start, end] in drawn {
@@ -213,8 +194,6 @@ fn axis_transforms(expected: EntityType, actual: &[&EntityType], units: f64) -> 
                 )))
                 .then(&Transform::from_rotation(Vector3::UNIT_Z, angle))
                 .then(&Transform::from_translation(start));
-            // Test the far end first to reject a partial match quickly,
-            // even along a long straight run of equal-length segments.
             if !t.is_identity()
                 && original
                     .iter()
@@ -228,8 +207,6 @@ fn axis_transforms(expected: EntityType, actual: &[&EntityType], units: f64) -> 
     transforms
 }
 
-/// Different routes can share the same local ID and item after a paste
-/// or after someone has exploded the original and reused its name.
 #[derive(Default)]
 struct EdgeIndex<'a> {
     primaries: Vec<&'a EntityType>,
@@ -238,9 +215,6 @@ struct EdgeIndex<'a> {
 
 impl EdgeIndex<'_> {
     fn build(&self, units: f64) -> HashSet<(usize, SegmentKey)> {
-        // EXPLODE copies the full record to every axis segment. Group
-        // those fragments before rebuilding a potentially long path.
-        // Intact copies can each have their own current position.
         let mut routes: Vec<(Primary, Vec<&EntityType>)> = Vec::new();
         let mut split = HashMap::<_, usize>::new();
         for &e in &self.primaries {
@@ -297,8 +271,6 @@ impl EdgeIndex<'_> {
     }
 }
 
-/// A centreline fragment is ordinary geometry. A secondary LINE is a
-/// drawing aid only when it matches a segment of that numbered edge.
 pub(crate) fn output_parts(
     doc: &CadDocument,
     units: f64,
@@ -335,8 +307,6 @@ pub(crate) fn output_parts(
     }
 }
 
-/// Editing and connections require an intact part. A line segment can
-/// have the same endpoints as its parent polyline but cannot replace it.
 fn part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part> {
     if matches!(e, EntityType::Line(_)) {
         return None;
@@ -344,8 +314,6 @@ fn part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part> {
     recorded_part(e, d)
 }
 
-/// A library record must agree with the entity it is attached to. Provider
-/// attributes share the same record.
 fn recorded_part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part> {
     if d.get("infra_version")? != "1" {
         return None;
@@ -398,15 +366,12 @@ fn recorded_part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part> {
         .filter(|(k, _)| k.starts_with("infra_p_"))
         .enumerate()
     {
-        // 4096 XY pairs at full JSON precision plus the placement header.
         if *key != format!("infra_p_{n:04}") || text.len() + chunk.len() > 256 * 1024 {
             return None;
         }
         text.push_str(chunk);
     }
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-    // Placement defaults serve the creation form. In a drawing a missing
-    // status must never silently become new work.
     for key in [
         "at",
         "rotation",
@@ -441,8 +406,6 @@ fn recorded_part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part> {
         object: obj.name.clone(),
         element: spec.element.clone(),
     };
-    // A drafter can move the same object onto its removal layer. A custom
-    // layer or an unrelated NLCS object says nothing about this placement.
     if let Ok(layer) = nlcs::parse_layer(&e.common().layer) {
         if layer.group == role.group && layer.object == role.object && layer.element == role.element
         {
@@ -640,7 +603,6 @@ pub fn place(p: Placement) -> Result<serde_json::Value, String> {
         bridge::ensure_nlcs_layer(layer);
     }
     let stamped = crate::identity::stamp_new(&mut es);
-    // One batch avoids partially placed objects across multiple AddEntities requests.
     request(PluginRequest::PushUndo {
         label: "Open Infra: infra-object".into(),
     })?;
@@ -668,8 +630,6 @@ fn description(p: &Placement, built: &geometry::Built, handles: &[Handle]) -> se
     })
 }
 
-/// Inspect and connect use the same set of usable ports. Only index
-/// secondary parts if a connector depends on one, once per snapshot.
 fn connection_check(
     doc: &CadDocument,
     units: f64,
@@ -686,7 +646,6 @@ fn connection_check(
             let Some(part) = part(e, &data(e)) else {
                 continue;
             };
-            // A duplicated branch has no unambiguous endpoint.
             parts
                 .entry((key, part.index))
                 .and_modify(|slot| *slot = None)
@@ -731,7 +690,6 @@ fn connection_check(
     }
 }
 
-/// A new connection must not snap back to a position from before a CAD edit.
 fn check_parent(
     doc: &CadDocument,
     p: &Placement,
@@ -795,11 +753,7 @@ pub fn inspect(
     Ok(objects)
 }
 
-// Native CAD tools can move an object without changing its placement. Compare
-// the actual drawing with the previous placement before replacing any part.
 fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
-    // The quantity key only compares a hatch's 2D loops. Regeneration
-    // would replace its plane as well, even after a purely vertical move.
     if let (EntityType::Hatch(a), EntityType::Hatch(b)) = (actual, expected) {
         if a.normal != b.normal || (a.elevation - b.elevation).abs() > 1e-9 * units {
             return false;
@@ -818,9 +772,6 @@ fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
     }
 }
 
-/// A parameter edit replaces the geometry and the library's own fields.
-/// Keep drawing properties, other applications' records and any extra
-/// attributes attached to this part, including those added by a surveyor.
 fn preserve_properties(old: &EntityType, replacement: &mut EntityType) -> Option<()> {
     let c = replacement.common_mut();
     let mut generated = c.extended_data.remove_record(bridge::XDATA_APP)?;
@@ -851,7 +802,6 @@ fn preserve_properties(old: &EntityType, replacement: &mut EntityType) -> Option
     Some(())
 }
 
-/// Check the entire connected set before sending one replacement request.
 pub fn update(
     instance: &str,
     values: BTreeMap<String, f64>,
@@ -886,8 +836,6 @@ pub fn update(
     if let Some(target) = solved.iter().find(|p| p.instance == instance) {
         check_parent(&doc, target, &solved, t.unit_factor)?;
     }
-    // The solver emits parents before children. Restrict each affected
-    // instance to its own catalogue item before checking for duplicates.
     let mut affected = HashMap::new();
     for p in &solved {
         if p.instance == instance
@@ -898,8 +846,6 @@ pub fn update(
             affected.insert(p.instance.as_str(), p.item.as_str());
         }
     }
-    // Keep the original part numbers and reject ambiguous sets. A provider
-    // field named infra_instance must never make a feature writable here.
     let incomplete =
         || "onderdelenaantal gewijzigd of object onvolledig; update afgebroken".to_string();
     let mut originals = BTreeMap::new();

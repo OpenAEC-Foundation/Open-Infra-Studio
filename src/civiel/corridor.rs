@@ -1,30 +1,3 @@
-//! Corridor (Road "Road"): an assembly — the template cross section — swept
-//! along an axis and its design profile.
-//!
-//! An assembly lists its parts per side, outward from the axis: lanes,
-//! gutters, kerbs, footways, cycle paths, parking
-//! lanes, verges, a central reserve and ditches. Each part has a width, a
-//! cross slope and a pavement build-up (layers). Lanes tilt in curves
-//! (superelevation, with a runoff before and after). A part may carry a
-//! condition (only in cut or only in fill, checked where the part starts)
-//! and targets: its width to an offset or a line in the drawing, its outer
-//! level to the ground, a height or a 3D line. At the outer edge a slope runs
-//! down (fill) or up (cut) until it meets the existing ground (daylight); a
-//! ditch as the last part daylights with its back slope.
-//!
-//! The result is:
-//! - the design surface (OG-TRIANGULATIE, status N);
-//! - the formation (top of the foundation, VH-FUNDERING) and the subgrade
-//!   (underside of the build-up, GW-CUNET_BODEM) as surfaces;
-//! - 3D feature lines along every part edge;
-//! - cut and fill per section with average-end-area volumes, to the top and
-//!   to the subgrade, and a mass balance (CSV);
-//! - material quantities: volume per layer material, area per surface, kerb
-//!   lengths (CSV);
-//! - optionally section views with the layers.
-//!
-//! Assemblies are JSON files (presets and the user's own): see `profieltype`.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::entities::Polyline3D;
@@ -38,7 +11,6 @@ use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::nlcs::{self, Element, LayerSpec, Status};
 
-/// A message in the interface language: `trf!("nl {}", "en {}", args…)`.
 macro_rules! trf {
     ($nl:literal, $en:literal $(, $a:expr)* $(,)?) => {
         match $crate::lang::current() {
@@ -49,28 +21,21 @@ macro_rules! trf {
 }
 pub(crate) use trf;
 
-/// A number with a decimal comma in Dutch.
 pub fn num(v: f64, decimals: usize) -> String {
     let t = format!("{v:.decimals$}");
     if crate::lang::current() == crate::lang::Lang::Nl { t.replace('.', ",") } else { t }
 }
 
-/// An NLCS object (its id in the NLCS table): the layer of a surface, a
-/// material or a line.
 pub type NlcsId = u32;
 
-/// A link of a section: inner and outer point (offset m, height m).
 pub type Link = [(f64, f64); 2];
 
-/// A line in the drawing: points (drawing units) with their height (m), if any.
 pub type TargetLine = Vec<(XY, Option<f64>)>;
 
-/// The NLCS object `group`/`name`; 0 when the table lacks it.
 pub fn nlcs_id(group: &str, name: &str) -> NlcsId {
     nlcs::object_by_name(group, name).map(|o| o.id).unwrap_or(0)
 }
 
-/// The layer of an NLCS object in the context's status and discipline.
 pub fn nlcs_layer(ctx: &Ctx, id: NlcsId, el: Element) -> Result<LayerSpec, String> {
     match nlcs::object(id) {
         Some(o) => Ok(nlcs::layer(o, ctx.opt.nlcs.status, &ctx.opt.nlcs.discipline, el)),
@@ -78,8 +43,6 @@ pub fn nlcs_layer(ctx: &Ctx, id: NlcsId, el: Element) -> Result<LayerSpec, Strin
     }
 }
 
-/// The NLCS object of a material or surface by its name: asphalt layers,
-/// paving, foundations, grass. Unknown materials go on VH-FUNDERING.
 pub fn material_nlcs(material: &str) -> NlcsId {
     let m = material.to_lowercase();
     let has = |k: &str| m.contains(k);
@@ -124,9 +87,6 @@ pub fn material_nlcs(material: &str) -> NlcsId {
     nlcs_id("VH", name)
 }
 
-/// Whether a layer belongs to the surfacing (asphalt, paving with its
-/// bedding) rather than the foundation (granulate, sand): the formation lies
-/// under the surfacing.
 pub fn bound_default(material: &str) -> bool {
     let m = material.to_lowercase();
     let foundation = m.contains("granulaat") || m.contains("agrac") || m.contains("zandcement") || m.contains("fundering") || m.contains("zandbed") || m.contains("cunet");
@@ -164,7 +124,6 @@ impl PartKind {
         PartKind::Ditch,
     ];
 
-    /// The point code of the part's outer edge.
     pub fn code(self) -> &'static str {
         match self {
             PartKind::Lane => "RS",
@@ -181,7 +140,6 @@ impl PartKind {
         }
     }
 
-    /// The Dutch name, as in the JSON files.
     pub fn name(self) -> &'static str {
         match self {
             PartKind::Lane => "rijstrook",
@@ -198,7 +156,6 @@ impl PartKind {
         }
     }
 
-    /// The name in the interface language.
     pub fn label(self) -> &'static str {
         let tr = crate::lang::tr;
         match self {
@@ -230,7 +187,6 @@ impl PartKind {
         PartKind::ALL.into_iter().find(|k| k.name() == alias)
     }
 
-    /// The surface's NLCS object when the part names none.
     pub fn default_surface(self) -> NlcsId {
         let (g, n) = match self {
             PartKind::Lane => ("VH", "GESLOTENVERHARDING_ASFALT"),
@@ -246,19 +202,15 @@ impl PartKind {
         nlcs_id(g, n)
     }
 
-    /// Part of the carriageway: kerb returns at junctions follow its edge.
     pub fn carriageway(self) -> bool {
         matches!(self, PartKind::Lane | PartKind::Gutter | PartKind::Parking)
     }
 }
 
-/// One layer of a part's pavement build-up, from the top down.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
     pub material: String,
-    /// Thickness (m).
     pub thickness: f64,
-    /// Surfacing (asphalt, paving and its bedding) rather than foundation.
     pub bound: bool,
     pub nlcs: NlcsId,
 }
@@ -269,13 +221,10 @@ impl Layer {
     }
 }
 
-/// A ditch: bottom width, depth below its inner edge (or a bottom level),
-/// and the side slopes 1:n.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ditch {
     pub bottom: f64,
     pub depth: f64,
-    /// Bottom level (m NAP), in place of the depth.
     pub level: Option<f64>,
     pub inner: f64,
     pub outer: f64,
@@ -287,8 +236,6 @@ impl Default for Ditch {
     }
 }
 
-/// Use a part only in cut (ground above the design at the part's start) or
-/// only in fill, when the depth lies between `min` and `max` (m).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Condition {
     pub cut: bool,
@@ -296,44 +243,30 @@ pub struct Condition {
     pub max: f64,
 }
 
-/// What a part's width or outer level goes to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    /// Width: the outer edge at this distance from the axis (m).
     Offset(f64),
-    /// Level: this height (m).
     Level(f64),
-    /// Level: the existing ground at the outer edge.
     Ground,
-    /// A named line in the drawing (`DOELEN=naam:handle`): its crossing with
-    /// the section gives the width, its height the level.
     Line(String),
 }
 
-/// One subassembly, outward from the axis.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
     pub kind: PartKind,
-    /// A name for lists and labels ("trottoirband 13/15×25").
     pub name: String,
     pub width: f64,
-    /// Cross slope (fraction; negative runs down away from the axis).
     pub slope: f64,
-    /// Kerb: its top above the surface before it (m).
     pub upstand: f64,
-    /// Kerb: the element's height (m).
     pub height: f64,
-    /// Kerb: the horizontal run of its sloping front face (m).
     pub batter: f64,
     pub layers: Vec<Layer>,
     pub ditch: Option<Ditch>,
     pub condition: Option<Condition>,
     pub width_target: Option<Target>,
     pub level_target: Option<Target>,
-    /// Limits of the slope a level target may give (fractions).
     pub slope_min: f64,
     pub slope_max: f64,
-    /// The surface (and edge line) layer.
     pub surface: NlcsId,
 }
 
@@ -358,7 +291,6 @@ impl Part {
         }
     }
 
-    /// The nominal width (a ditch: both slopes and its bottom).
     pub fn extent(&self) -> f64 {
         match (self.kind, self.ditch) {
             (PartKind::Ditch, Some(d)) => d.depth * (d.inner + d.outer) + d.bottom,
@@ -376,20 +308,15 @@ pub struct Assembly {
     pub name: String,
     pub description: String,
     pub sources: Vec<String>,
-    /// Parts outward from the axis: left, right.
     pub sides: [Vec<Part>; 2],
-    /// Fill and cut slopes 1:n (n metres across per metre height).
     pub fill: f64,
     pub cut: f64,
-    /// How far a slope may run to find the ground (m).
     pub reach: f64,
-    /// Superelevation in curves (fraction, 0 = none) and its runoff (m).
     pub superelevation: f64,
     pub runoff: f64,
 }
 
 impl Assembly {
-    /// An assembly with the same parts on both sides.
     pub fn symmetric(name: &str, parts: Vec<Part>) -> Assembly {
         Assembly {
             name: name.to_string(),
@@ -404,14 +331,10 @@ impl Assembly {
         }
     }
 
-    /// A preset or the user's own assembly by name (see `profieltype`).
     pub fn template(name: &str) -> Option<Assembly> {
         super::profieltype::find(name).ok()
     }
 
-    /// The assembly with the arguments' changes, on both sides: RIJSTROOK,
-    /// BERM (widths, m), HELLING, BERMHELLING (%, down > 0), TALUD,
-    /// INGRAVING (1:n), KRUIN (half crest, m), VERKANTING (%), REIKWIJDTE (m).
     pub fn with_args(mut self, a: &super::api::Args) -> Result<Assembly, String> {
         let (lane_w, lane_s, berm_w, berm_s, crest_w) = (a.f64("RIJSTROOK")?, a.f64("HELLING")?, a.f64("BERM")?, a.f64("BERMHELLING")?, a.f64("KRUIN")?);
         for p in self.sides.iter_mut().flatten() {
@@ -445,7 +368,6 @@ impl Assembly {
 
     pub const ARGS: [&'static str; 9] = ["RIJSTROOK", "BERM", "HELLING", "BERMHELLING", "TALUD", "INGRAVING", "KRUIN", "VERKANTING", "REIKWIJDTE"];
 
-    /// The wider side's nominal width (m), without the daylight.
     pub fn half_width(&self) -> f64 {
         self.sides.iter().map(|s| s.iter().filter(|p| p.condition.is_none()).map(Part::extent).sum::<f64>()).fold(0.0, f64::max)
     }
@@ -458,9 +380,6 @@ impl Assembly {
         self.sides.iter().flatten().any(|p| p.condition.is_some())
     }
 
-    /// The carriageway edge of a side (0 left, 1 right), as a distance from
-    /// the axis (m): past a central reserve, over lanes, gutters and parking
-    /// lanes up to the first other part. With the kerb found there, if any.
     pub fn edge(&self, side: usize) -> (f64, Option<&Part>) {
         let mut o = 0.0;
         let mut started = false;
@@ -483,18 +402,13 @@ impl Assembly {
     }
 }
 
-/// Where the design height along the axis comes from.
 #[derive(Clone, Debug)]
 pub enum Grade {
-    /// The design profile of the axis (PVIs with vertical curves).
     Profile(Vec<Pvi>),
-    /// A constant level (m), for a dike crest or a flat site.
     Level(f64),
-    /// So many metres above the ground at the axis, smoothed over 100 m.
     AboveGround(f64),
 }
 
-/// The design profile drawn for an axis: PVIs from its object data.
 pub fn profile_of(doc: &CadDocument, axis_name: &str) -> Option<Vec<Pvi>> {
     let e = doc
         .model_space_entities()
@@ -511,7 +425,6 @@ pub fn profile_of(doc: &CadDocument, axis_name: &str) -> Option<Vec<Pvi>> {
     (pts.len() >= 2).then(|| as_profiel::fit_curves(&pts, l))
 }
 
-/// The assembly the newest corridor on an axis was built with.
 pub fn assembly_of(doc: &CadDocument, axis_name: &str) -> Option<String> {
     doc.model_space_entities()
         .filter(|e| super::data_value(e, "corridor").is_some() && super::data_value(e, "as").as_deref() == Some(axis_name))
@@ -519,67 +432,43 @@ pub fn assembly_of(doc: &CadDocument, axis_name: &str) -> Option<String> {
         .last()
 }
 
-/// One point of a section: offset (m, right > 0), height (m), the point code
-/// and the NLCS object of the line along it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pt {
     pub o: f64,
     pub z: f64,
-    /// RS lane, GO gutter, BV/BA kerb front and back, TR footway, FP cycle
-    /// path, PS parking, MB central reserve, SB verge, BE shoulder, KR crest,
-    /// SL/SI ditch bottom and its outer edge, AS axis, TL daylight.
     pub code: &'static str,
     pub nlcs: NlcsId,
 }
 
-/// A piece of material in a section: a pavement layer or a kerb.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Body {
     pub material: String,
     pub nlcs: NlcsId,
-    /// Outline (offset, height).
     pub poly: Vec<(f64, f64)>,
-    /// Area (m²).
     pub area: f64,
     pub kerb: bool,
-    /// Surfacing (true) or foundation; a kerb counts as surfacing.
     pub bound: bool,
-    /// Which body it is, the same in every section: side, part, layer (the
-    /// kerb element itself is layer `KERB`).
     pub key: (usize, usize, usize),
 }
 
-/// The layer index of a kerb element in `Body::key`.
 pub const KERB: usize = usize::MAX;
 
-/// One computed cross section.
 #[derive(Clone, Debug)]
 pub struct Section {
-    /// Distance along the axis (m).
     pub s: f64,
     pub z_axis: f64,
-    /// The design (top) from the left daylight to the right one.
     pub pts: Vec<Pt>,
-    /// Whether each side's daylight is in fill (true) or cut; None without ground.
     pub fill_side: [Option<bool>; 2],
-    /// Cut and fill areas to the top (m²).
     pub cut: f64,
     pub fill: f64,
-    /// Cut and fill areas to the subgrade (m²).
     pub cut_datum: f64,
     pub fill_datum: f64,
-    /// The subgrade: the underside of the build-up, else the top.
     pub datum: Vec<(f64, f64)>,
-    /// The formation (underside of the surfacing) per part: side, part
-    /// index, inner and outer point.
     pub formation: Vec<(usize, usize, Link)>,
     pub bodies: Vec<Body>,
-    /// Top width per surface (m).
     pub surfaces: Vec<(NlcsId, f64)>,
 }
 
-/// Named target lines crossing one section: offset (m, right > 0) and the
-/// line's height there (m), if it has one.
 #[derive(Clone, Debug, Default)]
 pub struct Targets(HashMap<String, Vec<(f64, Option<f64>)>>);
 
@@ -588,22 +477,17 @@ impl Targets {
         self.0.entry(name.to_lowercase()).or_default().push((offset, z));
     }
 
-    /// The nearest crossing on side `dir` at or beyond `from` (distance, m).
     fn offset(&self, name: &str, dir: f64, from: f64) -> Option<f64> {
         self.0.get(&name.to_lowercase())?.iter().map(|(t, _)| t * dir).filter(|t| *t >= from - 1e-6).min_by(f64::total_cmp)
     }
 
-    /// The height of the crossing on side `dir` nearest to distance `at`.
     fn level(&self, name: &str, dir: f64, at: f64) -> Option<f64> {
         self.0.get(&name.to_lowercase())?.iter().filter(|(t, z)| t * dir > 0.0 && z.is_some()).min_by(|a, b| (a.0 * dir - at).abs().total_cmp(&(b.0 * dir - at).abs())).and_then(|x| x.1)
     }
 }
 
-/// Cross slopes of the lanes: [left, right], each side's crown on
-/// straights, tilted towards the inside in curves.
 fn lane_slopes(asm: &Assembly, curve: Option<f64>, crown: [f64; 2]) -> [f64; 2] {
     match curve {
-        // `t` > 0: a left curve, the inside is left; |t| is the runoff share.
         Some(t) if asm.superelevation > 0.0 => {
             let share = t.abs().min(1.0);
             let inside = if t > 0.0 { 0 } else { 1 };
@@ -619,14 +503,11 @@ fn lane_slopes(asm: &Assembly, curve: Option<f64>, crown: [f64; 2]) -> [f64; 2] 
     }
 }
 
-/// Signed share of full superelevation at `s` (m): +1 inside a left curve,
-/// −1 in a right curve, going linearly to 0 over the runoff before and after.
 fn curve_share(al: &Alignment, s_m: f64, f: f64, runoff: f64) -> Option<f64> {
     let mut run = 0.0;
     let mut best: Option<f64> = None;
     for seg in &al.segs {
         let l = seg.length() / f;
-        // Along a clothoid the tilt follows the curvature, to full at the curve.
         if let Seg::Spiral { k0, k1, .. } = seg {
             let full = k0.abs().max(k1.abs());
             if s_m >= run && s_m <= run + l && full > 0.0 {
@@ -658,7 +539,6 @@ fn curve_share(al: &Alignment, s_m: f64, f: f64, runoff: f64) -> Option<f64> {
     best
 }
 
-/// Linear interpolation in a polyline of (offset, height), sorted by offset.
 fn interp(pts: &[(f64, f64)], o: f64) -> Option<f64> {
     if pts.is_empty() || o < pts[0].0 - 1e-9 || o > pts[pts.len() - 1].0 + 1e-9 {
         return None;
@@ -672,23 +552,17 @@ fn interp(pts: &[(f64, f64)], o: f64) -> Option<f64> {
     pts.last().map(|p| p.1)
 }
 
-/// Area of a polygon (shoelace).
 fn polygon_area(p: &[(f64, f64)]) -> f64 {
     let n = p.len();
     (0..n).map(|i| p[i].0 * p[(i + 1) % n].1 - p[(i + 1) % n].0 * p[i].1).sum::<f64>().abs() / 2.0
 }
 
-/// Whether the condition holds for design height `z` over `ground`.
 fn holds(c: &Condition, ground: Option<f64>, z: f64) -> bool {
     let Some(g) = ground else { return false };
     let d = if c.cut { g - z } else { z - g };
     d >= c.min - 1e-9 && d <= c.max + 1e-9
 }
 
-/// From distance `o` at height `z`, outward (`dir`) with `grade` (rise per
-/// metre): where the line meets the ground within `reach`. Returns the
-/// distance run, and whether the ground was met (else the last point with
-/// ground).
 fn meet(o: f64, z: f64, dir: f64, grade: f64, reach: f64, ground: &mut dyn FnMut(f64) -> Option<f64>) -> (f64, bool) {
     let Some(g0) = ground(dir * o) else { return (0.0, false) };
     let step = 0.25;
@@ -709,8 +583,6 @@ fn meet(o: f64, z: f64, dir: f64, grade: f64, reach: f64, ground: &mut dyn FnMut
     (prev.0, false)
 }
 
-/// What one side gives, outward from the axis; offsets are distances from
-/// the axis (m), made signed by the caller.
 #[derive(Default)]
 struct SideOut {
     pts: Vec<Pt>,
@@ -721,7 +593,6 @@ struct SideOut {
     surfaces: Vec<(NlcsId, f64)>,
 }
 
-/// One side (0 left, 1 right): the parts, then the slope to the ground.
 fn side(asm: &Assembly, si: usize, z0: f64, lane_slope: f64, ground: &mut dyn FnMut(f64) -> Option<f64>, targets: &Targets) -> SideOut {
     let dir = if si == 0 { -1.0 } else { 1.0 };
     let parts = &asm.sides[si];
@@ -774,7 +645,6 @@ fn side(asm: &Assembly, si: usize, z0: f64, lane_slope: f64, ground: &mut dyn Fn
                 o += d.bottom;
                 out.pts.push(Pt { o, z, code: "SL", nlcs: bottom_id });
                 out.datum.push((o, z));
-                // The last part that applies: its back slope is the daylight.
                 let g0 = ground(dir * o0);
                 let later = parts[pi + 1..].iter().any(|q| q.condition.as_ref().is_none_or(|c| holds(c, g0, zs)));
                 let back = 1.0 / d.outer.max(0.1);
@@ -838,7 +708,6 @@ fn side(asm: &Assembly, si: usize, z0: f64, lane_slope: f64, ground: &mut dyn Fn
             return out;
         }
     }
-    // Daylight: the fill or cut slope to the ground.
     out.datum.push((o, z));
     let Some(g0) = ground(dir * o) else {
         out.pts.push(Pt { o, z, code: "TL", nlcs: 0 });
@@ -855,7 +724,6 @@ fn side(asm: &Assembly, si: usize, z0: f64, lane_slope: f64, ground: &mut dyn Fn
     out
 }
 
-/// Cut and fill areas (m²) between a design line and the ground.
 fn areas(design: &[(f64, f64)], ground: &mut dyn FnMut(f64) -> Option<f64>) -> (f64, f64) {
     let (a, b) = (design[0].0, design[design.len() - 1].0);
     let step = 0.1;
@@ -875,12 +743,10 @@ fn areas(design: &[(f64, f64)], ground: &mut dyn FnMut(f64) -> Option<f64>) -> (
     (cut, fill)
 }
 
-/// A cross section at `s` (m) for a design height `z0` at the axis.
 pub fn section(asm: &Assembly, s: f64, z0: f64, curve: Option<f64>, ground: &mut dyn FnMut(f64) -> Option<f64>) -> Section {
     section_with(asm, s, z0, curve, ground, &Targets::default())
 }
 
-/// A cross section with target lines.
 pub fn section_with(asm: &Assembly, s: f64, z0: f64, curve: Option<f64>, ground: &mut dyn FnMut(f64) -> Option<f64>, targets: &Targets) -> Section {
     let crown = |si: usize| asm.sides[si].iter().find(|p| p.kind == PartKind::Lane).map(|p| p.slope).unwrap_or(-0.025);
     let slopes = lane_slopes(asm, curve, [crown(0), crown(1)]);
@@ -904,8 +770,6 @@ pub fn section_with(asm: &Assembly, s: f64, z0: f64, curve: Option<f64>, ground:
     Section { s, z_axis: z0, pts, fill_side: [l.fill, r.fill], cut, fill, cut_datum, fill_datum, datum, formation, bodies, surfaces }
 }
 
-/// Average end areas: (cut, fill) volume between consecutive sections and
-/// the running balance (fill − cut), m³.
 pub fn volumes(sections: &[Section]) -> Vec<(f64, f64, f64)> {
     volumes_of(sections, |s| (s.cut, s.fill))
 }
@@ -924,21 +788,16 @@ fn volumes_of(sections: &[Section], area: impl Fn(&Section) -> (f64, f64)) -> Ve
     out
 }
 
-/// Material quantities of a corridor, by average end areas.
 #[derive(Debug, Default)]
 pub struct Quantities {
-    /// Layer material → (NLCS object, volume m³).
     pub layers: BTreeMap<String, (NlcsId, f64)>,
-    /// Surface → area (m²).
     pub surfaces: BTreeMap<NlcsId, f64>,
-    /// Kerb → (NLCS object, length m, volume m³).
     pub kerbs: BTreeMap<String, (NlcsId, f64, f64)>,
 }
 
 pub fn quantities(sections: &[Section]) -> Quantities {
     let mut q = Quantities::default();
     type PerMaterial = BTreeMap<String, (NlcsId, f64, f64)>;
-    // Per section: material → (id, area, count).
     let sum = |s: &Section, kerb: bool| -> PerMaterial {
         let mut m: PerMaterial = BTreeMap::new();
         for b in s.bodies.iter().filter(|b| b.kerb == kerb) {
@@ -983,17 +842,12 @@ pub fn quantities(sections: &[Section]) -> Quantities {
     q
 }
 
-/// Triangles between two cross-section lines, each ordered by offset. They
-/// may differ in points (where a condition swaps a part, or a width follows
-/// a target): both are walked by offset.
 pub fn stitch(a: &[(f64, P3)], b: &[(f64, P3)], mesh: &mut MeshBuilder) {
     let a: Vec<(f64, P3, NlcsId)> = a.iter().map(|p| (p.0, p.1, 0)).collect();
     let b: Vec<(f64, P3, NlcsId)> = b.iter().map(|p| (p.0, p.1, 0)).collect();
     stitch_by(&a, &b, &mut |t, _| mesh.tri(t[0], t[1], t[2]));
 }
 
-/// `stitch` with the surface of each triangle: the part of the segment it
-/// rests on (the segment's point farther from the axis).
 pub fn stitch_by(a: &[(f64, P3, NlcsId)], b: &[(f64, P3, NlcsId)], emit: &mut dyn FnMut([P3; 3], NlcsId)) {
     if a.is_empty() || b.is_empty() {
         return;
@@ -1018,8 +872,6 @@ pub fn stitch_by(a: &[(f64, P3, NlcsId)], b: &[(f64, P3, NlcsId)], emit: &mut dy
     }
 }
 
-/// A natural colour for a surface in 3D: asphalt, paving, tiles, kerbs,
-/// grass; 0 (a daylight slope) is grass.
 pub fn surface_colour(id: NlcsId) -> (u8, u8, u8) {
     let name = nlcs::object(id).map(|o| o.name.as_str()).unwrap_or("");
     let has = |k: &str| name.contains(k);
@@ -1042,8 +894,6 @@ pub fn surface_colour(id: NlcsId) -> (u8, u8, u8) {
     }
 }
 
-/// Keys of a section's points for feature lines: side (0 left, 1 right, 2
-/// the axis), code and its occurrence counted from the axis outward.
 fn point_keys(sct: &Section) -> Vec<(u8, &'static str, u16)> {
     let axis = sct.pts.iter().position(|p| p.code == "AS").unwrap_or(0);
     let mut keys = vec![(2u8, "AS", 0u16); sct.pts.len()];
@@ -1062,8 +912,6 @@ fn point_keys(sct: &Section) -> Vec<(u8, &'static str, u16)> {
     keys
 }
 
-/// A line in the drawing as points in drawing units, with its heights (m)
-/// where it has them (3D polylines, lines).
 fn target_line(doc: &CadDocument, h: Handle, f: f64) -> Result<TargetLine, String> {
     let e = doc.get_entity(h).ok_or_else(|| trf!("doel: geen element met handle {}", "target: no entity with handle {}", super::api::handle_text(h)))?;
     match e {
@@ -1082,7 +930,6 @@ fn target_line(doc: &CadDocument, h: Handle, f: f64) -> Result<TargetLine, Strin
     }
 }
 
-/// Where the section line p + n·t (t in metres) crosses a polyline.
 fn crossings(p: XY, n: XY, f: f64, line: &[(XY, Option<f64>)]) -> Vec<(f64, Option<f64>)> {
     let mut out = Vec::new();
     for w in line.windows(2) {
@@ -1106,12 +953,7 @@ fn crossings(p: XY, n: XY, f: f64, line: &[(XY, Option<f64>)]) -> Vec<(f64, Opti
     out
 }
 
-/// The corridor's materials as 3D bodies, for 3D views and IFC: every
-/// pavement layer and kerb swept from section to section (closed, with end
-/// caps), one mesh per material; and the ditches' slopes and bottom as one
-/// surface. Positions come from `p3` (section, offset, height → drawing).
 pub struct Bodies {
-    /// (material, NLCS object, kerb, surfacing) → mesh.
     pub solids: BTreeMap<(String, NlcsId, bool, bool), MeshBuilder>,
     pub ditches: MeshBuilder,
 }
@@ -1149,7 +991,6 @@ pub fn bodies(sections: &[Section], p3: &dyn Fn(&Section, f64, f64) -> P3) -> Bo
                 }
             }
         }
-        // Ditches: from the inner edge over the bottom to the outer edge, per side.
         let ditch = |s: &Section, side: usize| -> Option<Vec<(f64, f64)>> {
             let idx: Vec<usize> = s.pts.iter().enumerate().filter(|(_, p)| p.code == "SL" && (p.o > 0.0) == (side == 1)).map(|(j, _)| j).collect();
             let (lo, hi) = (*idx.first()?, *idx.last()?);
@@ -1173,24 +1014,16 @@ pub struct Request {
     pub axis: Option<Handle>,
     pub assembly: Assembly,
     pub grade: Option<Grade>,
-    /// Section distance (m).
     pub every: f64,
-    /// Section views: upper-left corner (drawing), or None for none.
     pub views: Option<XY>,
-    /// The stations to build between (with the axis's start station); None:
-    /// the whole axis. A junction or roundabout fills the rest.
     pub from: Option<f64>,
     pub to: Option<f64>,
-    /// Target lines in the drawing by name (DOELEN=naam:handle;…).
     pub targets: Vec<(String, Handle)>,
-    /// The design surface in natural colours per part (else by layer).
     pub natural: bool,
 }
 
-/// `CIV_CORRIDOR`.
 pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
     let mut opt = opt.clone();
-    // A design: the new status, on both the surface and the lines.
     opt.nlcs.status = Status::N;
     let ctx = Ctx::new(&opt)?;
     let extra: Vec<Handle> = req.axis.into_iter().chain(req.targets.iter().map(|t| t.1)).collect();
@@ -1212,7 +1045,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     };
     let mut ground = Maaiveld::find(&ctx, &doc)?;
     let mut stations: Vec<f64> = al.stations(req.every.max(0.5) * f, true).into_iter().map(|s| s / f).collect();
-    // A station range: the stations inside it and its ends.
     let (lo, hi) = (req.from.map(|v| (v - al.start).max(0.0)).unwrap_or(0.0), req.to.map(|v| (v - al.start).min(len_m)).unwrap_or(len_m));
     if hi - lo < 0.5 {
         return Err(trf!("VAN/TOT: geen bereik op de as ({} tot {})", "VAN/TOT: no range on the alignment ({} to {})", station(al.start), station(al.start + len_m)));
@@ -1225,14 +1057,12 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     if stations.len() > 3000 {
         return Err(trf!("{} dwarsprofielen is te veel: kies een grotere afstand", "{} cross sections is too many: choose a larger distance", stations.len()));
     }
-    // Ground at the axis, for "above ground" and the sections' labels.
     let axis_ground: Vec<Option<f64>> = stations.iter().map(|s| ground.height(al.at(s * f).0, f)).collect();
     let design_at = |s: f64| -> Option<f64> {
         match &grade {
             Grade::Profile(p) => Some(as_profiel::design_z(p, s)),
             Grade::Level(z) => Some(*z),
             Grade::AboveGround(dz) => {
-                // Mean ground within 50 m either side, so the road does not follow every bump.
                 let near: Vec<f64> = stations.iter().zip(&axis_ground).filter(|(t, _)| (*t - s).abs() <= 50.0).filter_map(|(_, g)| *g).collect();
                 (!near.is_empty()).then(|| near.iter().sum::<f64>() / near.len() as f64 + dz)
             }
@@ -1274,7 +1104,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let qty = quantities(&sections);
     progress(crate::lang::tr("Corridor tekenen…", "Drawing the corridor…").into());
 
-    // Plan position of an offset (m) in a section.
     let plan = |sct: &Section, o: f64| -> XY {
         let (p, dir) = al.at(sct.s * f);
         [p[0] + dir.sin() * o * f, p[1] - dir.cos() * o * f]
@@ -1286,9 +1115,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let mut out = Out::default();
     let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
     let data = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("sjabloon", asm.name.clone())]);
-    // Design surface: strips between consecutive sections.
     let faces_spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
-    // One mesh per surface in natural colours, or one by layer.
     let mut meshes: BTreeMap<NlcsId, MeshBuilder> = BTreeMap::new();
     let mut datum_mesh = MeshBuilder::default();
     let mut formation_mesh = MeshBuilder::default();
@@ -1332,8 +1159,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             out.put(&fspec, e);
         }
     }
-    // Feature lines: one 3D line per point key, broken where a section lacks
-    // it; the daylight split in runs of fill (toe) and cut (crest).
     let poly3 = |pts: Vec<P3>, layer: &str| {
         let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.iter().map(|p| v3([p[0], p[1]], p[2])).collect()));
         let c = e.common_mut();
@@ -1345,7 +1170,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let toe = ctx.layer("GW", "TALUD_TEEN", Element::G)?;
     let top = ctx.layer("GW", "TALUD_KRUIN", Element::G)?;
     let axis3 = ctx.layer("AM", "AS", Element::G)?;
-    // key → runs of (section index, point, NLCS object, fill)
     type Key = (u8, &'static str, u16);
     type Track = Vec<(usize, P3, NlcsId, Option<bool>)>;
     let mut tracks: BTreeMap<Key, Track> = BTreeMap::new();
@@ -1363,7 +1187,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let mut specs: HashMap<NlcsId, LayerSpec> = HashMap::new();
     for key in order {
         let track = &tracks[&key];
-        // Runs of consecutive sections (and, for the daylight, of one kind).
         let mut runs: Vec<Vec<(P3, NlcsId, Option<bool>)>> = Vec::new();
         let mut last: Option<(usize, Option<bool>)> = None;
         for (si, p, id, fill) in track {
@@ -1372,7 +1195,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
                 Some((ls, lf)) => *si != ls + 1 || (key.1 == "TL" && *fill != lf),
             };
             if split {
-                // The daylight changes kind between sections: the runs share the point.
                 if key.1 == "TL" && last.is_some_and(|(ls, _)| *si == ls + 1) {
                     if let Some(r) = runs.last_mut() {
                         r.push((*p, *id, *fill));
@@ -1413,7 +1235,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         }
     }
     let handles = out.write_handles(&format!("Corridor {name}"))?;
-    // The materials in 3D (pavement layers, kerbs, ditches): one more step.
     let solids = bodies(&sections, &p3);
     let mut bout = Out::default();
     let colour = |id: NlcsId| {
@@ -1444,7 +1265,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     }
     let body_count = if bout.is_empty() { 0 } else { bout.write(&trf!("Corridor {} in 3D", "Corridor {} in 3D", name))? };
     super::api::note("lichamen", body_count);
-    // Section views with the design and its layers, when asked: one more step.
     let mut view_rows = 0;
     let mut view_count = 0;
     if let Some(at) = req.views {
@@ -1498,13 +1318,10 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         view_count = vout.write(&trf!("Dwarsprofielen corridor {}", "Cross sections corridor {}", name))?;
     }
     ground.note_source();
-    // The design surface and the corridor's lines, for later commands.
     let first_line = (mesh_count + other_meshes).min(handles.len());
     crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
-    // A corridor over a station range joins the others on its axis.
     let whole = req.from.is_none() && req.to.is_none();
     crate::bridge::index_add("corridor", &format!("Corridor {name}"), &handles[first_line..(first_line + lines_n).min(handles.len())], whole);
-    // The earthwork list beside the drawing.
     let mut csv = String::from(crate::lang::tr(
         "Station;Afstand (m);Ontwerphoogte (m);Afgraven (m2);Ophogen (m2);Afgraven (m3);Ophogen (m3);Balans (m3);Afgraven tot onderkant (m3);Ophogen tot onderkant (m3)\n",
         "Station;Distance (m);Design height (m);Cut (m2);Fill (m2);Cut (m3);Fill (m3);Balance (m3);Cut to subgrade (m3);Fill to subgrade (m3)\n",
@@ -1527,9 +1344,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     }
     let file = name.replace(' ', "_").to_lowercase();
     let csv_path = crate::bridge::beside_drawing(&format!("corridor_{file}.csv"));
-    // The name it got: mass haul and the answer read it.
     let csv_path = crate::output::write(&csv_path, csv);
-    // The material list.
     let layer_name = |id: NlcsId| nlcs_layer(&ctx, id, Element::G).map(|s| s.name).unwrap_or_default();
     let mut mcsv = String::from(crate::lang::tr("Soort;Materiaal;NLCS-laag;Hoeveelheid;Eenheid\n", "Kind;Material;NLCS layer;Quantity;Unit\n"));
     let (k_layer, k_kerb, k_surface) = (crate::lang::tr("laag", "layer"), crate::lang::tr("band", "kerb"), crate::lang::tr("oppervlak", "surface"));
@@ -1627,12 +1442,10 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     ))
 }
 
-/// The design surface of a corridor read back (for checks).
 pub fn design_surface(doc: &CadDocument) -> Result<Option<Tin>, String> {
     Tin::of_status(doc, 'N')
 }
 
-/// Handles of everything a corridor drew (by its object data), to replace it.
 pub fn corridor_handles(doc: &CadDocument, name: &str) -> HashSet<Handle> {
     doc.model_space_entities().filter(|e| super::data_value(e, "corridor").as_deref() == Some(name)).map(|e| e.common().handle).collect()
 }
@@ -1651,20 +1464,16 @@ mod tests {
     fn a_road_in_fill_and_cut() {
         let asm = weg();
         assert!((asm.half_width() - 4.75).abs() < 1e-9);
-        // Flat ground at 0, road at +1: fill with 1:3 slopes to the toe.
         let mut flat = |_: f64| Some(0.0);
         let s = section(&asm, 0.0, 1.0, None, &mut flat);
         let edge_z = 1.0 - 0.025 * 3.25 - 0.04 * 1.5;
         let toe = 4.75 + edge_z * 3.0;
         assert!((s.pts[0].o + toe).abs() < 0.01 && (s.pts.last().unwrap().o - toe).abs() < 0.01, "{:?}", s.pts);
         assert_eq!(s.fill_side, [Some(true), Some(true)]);
-        // Area: the trapezoid of the road body (axis to edge) plus the slopes.
         let expected = 2.0 * ((1.0 + (1.0 - 0.025 * 3.25)) / 2.0 * 3.25 + ((1.0 - 0.025 * 3.25) + edge_z) / 2.0 * 1.5 + edge_z * edge_z * 3.0 / 2.0);
         assert!((s.fill - expected).abs() < 0.02, "{} vs {expected}", s.fill);
         assert!(s.cut < 1e-9);
-        // Without layers the subgrade is the top.
         assert_eq!((s.cut_datum, s.fill_datum), (s.cut, s.fill));
-        // Road at −1: cut with 1:2 slopes.
         let s = section(&asm, 0.0, -1.0, None, &mut flat);
         assert_eq!(s.fill_side, [Some(false), Some(false)]);
         assert!(s.fill < 1e-9 && s.cut > 10.0);
@@ -1673,14 +1482,11 @@ mod tests {
     #[test]
     fn superelevation_tilts_towards_the_inside() {
         let asm = weg();
-        // In a left curve: left lane down 4 %, right lane up 4 %.
         let sl = lane_slopes(&asm, Some(1.0), [-0.025; 2]);
         assert!((sl[0] + 0.04).abs() < 1e-12 && (sl[1] - 0.04).abs() < 1e-12);
-        // Halfway the runoff: halfway between crown and full.
         let sl = lane_slopes(&asm, Some(-0.5), [-0.025; 2]);
         assert!((sl[1] - (-0.025 + (-0.04 + 0.025) * 0.5)).abs() < 1e-12);
         assert!((sl[0] - (-0.025 + (0.04 + 0.025) * 0.5)).abs() < 1e-12);
-        // Along an axis: full in the curve, nothing far from it.
         let al = Alignment::from_pis(&[[0.0, 0.0], [200.0, 0.0], [200.0, 200.0]], &[100.0]).unwrap();
         assert_eq!(curve_share(&al, 150.0, 1.0, 30.0), Some(1.0));
         assert!((curve_share(&al, 85.0, 1.0, 30.0).unwrap() - 0.5).abs() < 1e-9);
@@ -1708,7 +1514,6 @@ mod tests {
         assert_eq!(v[2], (120.0, 60.0, 60.0));
     }
 
-    /// A town street side: lane, gutter, kerb, footway, all with layers.
     fn street() -> Assembly {
         let mut lane = Part::new(PartKind::Lane, 3.0, -0.025);
         lane.layers = vec![Layer::new("AC 11 surf (deklaag)", 0.04), Layer::new("AC 16 bin (tussenlaag)", 0.06), Layer::new("menggranulaat", 0.25), Layer::new("zand (zandbed)", 0.30)];
@@ -1731,32 +1536,24 @@ mod tests {
         let codes: Vec<&str> = r.iter().map(|p| p.code).collect();
         assert_eq!(codes, ["RS", "GO", "BV", "BA", "TR", "TL"]);
         let gutter_z = 1.0 - 0.025 * 3.3;
-        // The kerb stands 12 cm above the gutter; its front face runs 2 cm.
         assert!((r[2].z - (gutter_z + 0.12)).abs() < 1e-9 && (r[2].o - 3.32).abs() < 1e-9);
         assert!((r[3].o - 3.45).abs() < 1e-9 && (r[3].z - r[2].z).abs() < 1e-9);
-        // The footway rises 2 % away from the road.
         assert!((r[4].z - (r[3].z + 0.04)).abs() < 1e-9 && (r[4].o - 5.45).abs() < 1e-9);
-        // Layers: width × thickness; the kerb's body is its outline.
         let area = |m: &str| s.bodies.iter().filter(|b| b.material == m).map(|b| b.area).sum::<f64>();
         assert!((area("AC 11 surf (deklaag)") - 2.0 * 3.0 * 0.04).abs() < 1e-9);
         assert!((area("menggranulaat") - 2.0 * (3.0 + 0.3) * 0.25).abs() < 1e-9);
         let kerb = area("trottoirband 13/15×25") / 2.0;
         assert!((kerb - (0.15 * 0.25 - 0.02 * 0.12 / 2.0)).abs() < 1e-6, "{kerb}");
-        // The subgrade lies under the lane's 0,65 m build-up at the axis.
         assert!((interp(&s.datum, 0.0).unwrap() - (1.0 - 0.65)).abs() < 1e-9);
-        // The formation: under the asphalt (10 cm) of the lane.
         let (_, _, [a, _]) = s.formation.iter().find(|f| f.0 == 1 && f.1 == 0).unwrap();
         assert!((a.1 - 0.90).abs() < 1e-9);
-        // Earthwork to the subgrade is more fill-less than to the top.
         assert!(s.fill_datum < s.fill);
-        // The carriageway edge for junctions: lanes and gutter, then the kerb.
         let (edge, kerb) = asm.edge(1);
         assert!((edge - 3.3).abs() < 1e-9 && kerb.is_some());
     }
 
     #[test]
     fn ditch_and_conditions() {
-        // In cut a ditch, otherwise a shoulder.
         let lane = Part::new(PartKind::Lane, 2.5, -0.025);
         let mut ditch = Part::new(PartKind::Ditch, 0.0, 0.0);
         ditch.ditch = Some(Ditch { bottom: 0.5, depth: 0.8, level: None, inner: 1.5, outer: 2.0 });
@@ -1764,7 +1561,6 @@ mod tests {
         let mut berm = Part::new(PartKind::Shoulder, 1.0, -0.04);
         berm.condition = Some(Condition { cut: false, min: 0.0, max: 99.0 });
         let asm = Assembly::symmetric("polder", vec![lane, ditch, berm]);
-        // Ground at +0.5, road at 0: cut. Ditch bottom at 0 − 0,0625 − 0,8.
         let mut high = |_: f64| Some(0.5);
         let s = section(&asm, 0.0, 0.0, None, &mut high);
         let r: Vec<&Pt> = s.pts.iter().filter(|p| p.o > 0.0).collect();
@@ -1772,21 +1568,17 @@ mod tests {
         let edge = -0.025 * 2.5;
         assert!((r[1].z - (edge - 0.8)).abs() < 1e-9 && (r[1].o - (2.5 + 1.2)).abs() < 1e-9);
         assert!((r[2].o - (2.5 + 1.7)).abs() < 1e-9);
-        // The back slope 1:2 rises to the ground at +0,5.
         assert!((r[3].z - 0.5).abs() < 0.01 && (r[3].o - (4.2 + (0.5 - r[1].z) * 2.0)).abs() < 0.02, "{:?}", r[3]);
         assert_eq!(s.fill_side[1], Some(false));
-        // Ground at −1: fill, so the shoulder and a fill slope.
         let mut low = |_: f64| Some(-1.0);
         let s = section(&asm, 0.0, 0.0, None, &mut low);
         let r: Vec<&str> = s.pts.iter().filter(|p| p.o > 0.0).map(|p| p.code).collect();
         assert_eq!(r, ["RS", "BE", "TL"]);
         assert_eq!(s.fill_side[1], Some(true));
-        // A minimum depth: a shallow cut is no cut.
         let mut asm2 = asm.clone();
         asm2.sides[1][1].condition = Some(Condition { cut: true, min: 1.0, max: 99.0 });
         let s = section(&asm2, 0.0, 0.0, None, &mut high);
         assert!(!s.pts.iter().any(|p| p.o > 0.0 && p.code == "SL"));
-        // A ditch that is not the last part rises back to its inner edge.
         let mut asm3 = asm.clone();
         asm3.sides[1][1].condition = None;
         asm3.sides[1][2].condition = None;
@@ -1794,7 +1586,6 @@ mod tests {
         let r: Vec<&Pt> = s.pts.iter().filter(|p| p.o > 0.0).collect();
         assert_eq!(r.iter().map(|p| p.code).collect::<Vec<_>>(), ["RS", "SL", "SL", "SI", "BE", "TL"]);
         assert!((r[3].z - edge).abs() < 1e-9 && (r[3].o - (4.2 + 0.8 * 2.0)).abs() < 1e-9);
-        // Bottom level instead of depth.
         let mut asm4 = asm3.clone();
         asm4.sides[1][1].ditch = Some(Ditch { level: Some(-1.5), ..asm4.sides[1][1].ditch.unwrap() });
         let s = section(&asm4, 0.0, 0.0, None, &mut high);
@@ -1803,7 +1594,6 @@ mod tests {
 
     #[test]
     fn targets_for_width_and_level() {
-        // A footway to a building line at 9 m and to the ground at its edge.
         let mut footway = Part::new(PartKind::Footway, 2.0, 0.02);
         footway.width_target = Some(Target::Line("rooilijn".into()));
         footway.level_target = Some(Target::Ground);
@@ -1812,24 +1602,20 @@ mod tests {
         let mut t = Targets::default();
         t.add("Rooilijn", 9.0, None);
         t.add("rooilijn", -7.0, None);
-        // Ground at the edge 10 cm above the lane edge: slope 0,1 / 6 = 1,7 %.
         let edge = -0.075;
         let mut g = |_: f64| Some(edge + 0.1);
         let s = section_with(&asm, 0.0, 0.0, None, &mut g, &t);
         let r: Vec<&Pt> = s.pts.iter().filter(|p| p.code == "TR").collect();
         assert!((r[0].o + 7.0).abs() < 1e-9 && (r[1].o - 9.0).abs() < 1e-9);
         assert!((r[1].z - (edge + 0.1)).abs() < 1e-9);
-        // Too steep: the slope stops at its limit (4 %).
         let mut g = |_: f64| Some(edge + 1.0);
         let s = section_with(&asm, 0.0, 0.0, None, &mut g, &t);
         let r = s.pts.iter().find(|p| p.code == "TR" && p.o > 0.0).unwrap();
         assert!((r.z - (edge + 0.04 * 6.0)).abs() < 1e-9);
-        // An offset target without a line: the fixed distance.
         let mut asm2 = asm.clone();
         asm2.sides[1][1].width_target = Some(Target::Offset(5.0));
         let s = section_with(&asm2, 0.0, 0.0, None, &mut g, &Targets::default());
         assert!((s.pts.iter().find(|p| p.code == "TR" && p.o > 0.0).unwrap().o - 5.0).abs() < 1e-9);
-        // Crossings of a section line with a polyline, with heights.
         let line = vec![([5.0, -10.0], Some(1.0)), ([5.0, 10.0], Some(3.0))];
         let c = crossings([0.0, 0.0], [1.0, 0.0], 1.0, &line);
         assert_eq!(c.len(), 1);
@@ -1855,8 +1641,6 @@ mod tests {
 
     #[test]
     fn stitching_covers_the_strip() {
-        // Two straight sections 1 m apart with different points: the plan
-        // area of the triangles is the strip's.
         let a: Vec<(f64, P3)> = [-5.0, -1.0, 0.0, 3.0, 5.0].iter().map(|o| (*o, [*o, 0.0, 0.0])).collect();
         let b: Vec<(f64, P3)> = [-5.0, 0.0, 2.0, 2.5, 5.0].iter().map(|o| (*o, [*o, 1.0, 0.0])).collect();
         let mut m = MeshBuilder::default();
@@ -1873,8 +1657,6 @@ mod tests {
             })
             .sum();
         assert!((area - 10.0).abs() < 1e-9, "{area}");
-        // Each triangle takes the part of its segment: the point farther
-        // from the axis (left: the point itself, right: the next one).
         let line = |y: f64| -> Vec<(f64, P3, NlcsId)> { [(-3.0, 1), (0.0, 9), (3.0, 2), (3.2, 3)].iter().map(|(o, id)| (*o, [*o, y, 0.0], *id)).collect() };
         let mut got = Vec::new();
         stitch_by(&line(0.0), &line(1.0), &mut |t, id| got.push(((t[0][0] + t[1][0] + t[2][0]) / 3.0, id)));

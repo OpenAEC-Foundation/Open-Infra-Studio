@@ -1,15 +1,9 @@
-//! GWSW — Gegevenswoordenboek Stedelijk Water: the sewer networks Dutch
-//! municipalities and water boards publish, served by PDOK as OGC API
-//! Features (`beheer-stedelijk-watersystemen-gwsw`, CC0), and their mapping
-//! to the NLCS main group RI (riolering).
-
 use super::ogcapi;
 use super::site::Site;
 use super::vector::Feature;
 
 pub const API: &str = "https://api.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/ogc/v1";
 
-/// The collections, in drawing order (pipes under the manholes).
 pub const COLLECTIONS: &[(&str, &str)] = &[
     ("beheerleiding", "Leidingen"),
     ("aansluitingleiding", "Aansluitleidingen"),
@@ -19,12 +13,10 @@ pub const COLLECTIONS: &[(&str, &str)] = &[
     ("aansluitingpunt", "Aansluitpunten"),
 ];
 
-/// The last part of a GWSW URI (`http://data.gwsw.nl/1.5/totaal/Beton` → `Beton`).
 pub fn term(v: Option<&serde_json::Value>) -> String {
     v.and_then(|v| v.as_str()).map(|s| s.rsplit(['/', '#']).next().unwrap_or(s).to_string()).unwrap_or_default()
 }
 
-/// NLCS system prefix in group RI for a GWSW pipe type or system type.
 pub fn system(kind: &str, stelseltype: &str) -> &'static str {
     let k = format!("{} {}", kind, stelseltype).to_ascii_lowercase();
     if k.contains("drain") {
@@ -40,7 +32,6 @@ pub fn system(kind: &str, stelseltype: &str) -> &'static str {
     } else if k.contains("vuilwater") || k.contains("afvalwater") || k.contains("dwa") {
         "DWA"
     } else {
-        // Gemengd riool, overstort- and bergingsleidingen, unknown.
         "GWA"
     }
 }
@@ -61,8 +52,6 @@ fn material(m: &str) -> Option<&'static str> {
     })
 }
 
-/// NLCS object names to try, most specific first, for a feature of
-/// `collection`. The caller takes the first one the NLCS table has.
 pub fn nlcs_candidates(collection: &str, f: &Feature) -> Vec<String> {
     let kind = term(f.props.get("type"));
     let stelsel = term(f.props.get("stelseltype"));
@@ -117,7 +106,6 @@ pub fn nlcs_candidates(collection: &str, f: &Feature) -> Vec<String> {
     out
 }
 
-/// Fetch the GWSW collections in the site extent (in RD).
 pub fn fetch(site: &Site, collections: &[&str], progress: &dyn Fn(String)) -> Result<Vec<(String, Vec<Feature>)>, String> {
     let b = if site.crs == "EPSG:28992" {
         site.bbox()
@@ -130,39 +118,21 @@ pub fn fetch(site: &Site, collections: &[&str], progress: &dyn Fn(String)) -> Re
         .collect()
 }
 
-// ── GWSW-OroX: export and reading back ──────────────────────────────────────
-//
-// GWSW-OroX is RDF Turtle on the GWSW ontology of Stichting RIONED, here
-// version 1.7 (data.gwsw.nl, namespace http://data.gwsw.nl/1.7/totaal/),
-// after the official example dataset `GwswDataset__Voorbeeldstelsel_v1.7.orox.ttl`
-// and the handbook "GWSW.orox Opbouw dataset" (apps.gwsw.nl/doc). Objects
-// carry their values as aspects (`gwsw:hasAspect [ a gwsw:X ; gwsw:hasValue v ]`);
-// geometry is a GML literal on the orientation of a manhole (Putorientatie,
-// Punt) or pipe (Leidingorientatie, Lijn), in RD with NAP heights; the BOB
-// sits on the begin and end points of the pipe, which connect to the
-// orientations of their manholes.
-
 pub const OROX_VERSIE: &str = "1.7";
 pub const OROX_NS: &str = "http://data.gwsw.nl/1.7/totaal/";
 const GML_NS: &str = "http://www.opengis.net/gml/3.2";
 
-/// A system (stelsel) in an OroX file.
 pub struct OroxStelsel {
-    /// GWSW class, e.g. `Vuilwaterstelsel`.
     pub klasse: String,
     pub label: String,
 }
 
 pub struct OroxPut {
     pub naam: String,
-    /// GWSW class, e.g. `Inspectieput`.
     pub klasse: String,
     pub stelsel: usize,
-    /// RD (EPSG:28992).
     pub xy: [f64; 2],
-    /// m NAP.
     pub maaiveld: Option<f64>,
-    /// mm: width and length (equal for a round manhole), height.
     pub breedte: f64,
     pub lengte: f64,
     pub hoogte: Option<f64>,
@@ -172,28 +142,20 @@ pub struct OroxPut {
 
 pub struct OroxLeiding {
     pub naam: String,
-    /// GWSW class, e.g. `Vuilwaterriool`.
     pub klasse: String,
     pub stelsel: usize,
     pub van: usize,
     pub naar: usize,
-    /// RD (EPSG:28992).
     pub punten: Vec<[f64; 2]>,
-    /// mm.
     pub breedte: f64,
-    /// GWSW material individual, e.g. `PVC`, `Beton`.
     pub materiaal: String,
-    /// m.
     pub lengte: f64,
-    /// m NAP.
     pub bob_van: f64,
     pub bob_naar: f64,
-    /// A design value (WijzeVanInwinning Plan_Ontwerp) rather than measured.
     pub ontwerp: bool,
 }
 
 pub struct Orox {
-    /// The dataset name: the file name without `.orox.ttl`.
     pub naam: String,
     pub app: String,
     pub datum: String,
@@ -202,7 +164,6 @@ pub struct Orox {
     pub leidingen: Vec<OroxLeiding>,
 }
 
-/// A Turtle string literal.
 fn ttl_str(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
@@ -219,7 +180,6 @@ fn ttl_str(s: &str) -> String {
     o
 }
 
-/// A local name: only `[A-Za-z0-9_]`, as the handbook asks.
 pub fn orox_local(s: &str) -> String {
     let v: String = s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     if v.is_empty() { "x".into() } else { v }
@@ -234,7 +194,6 @@ fn gml_line(pts: &[[f64; 2]]) -> String {
     ttl_str(&format!("<gml:LineString xmlns:gml=\"{GML_NS}\"><gml:posList srsDimension=\"2\">{}</gml:posList></gml:LineString>", list.join(" "))) + "^^geo:gmlLiteral"
 }
 
-/// Write a GWSW-OroX dataset (Turtle).
 pub fn write_orox(o: &Orox) -> String {
     let slug = orox_local(&o.naam);
     let mut t = String::new();
@@ -294,9 +253,6 @@ pub fn write_orox(o: &Orox) -> String {
     t
 }
 
-// A small Turtle reader: enough for GWSW-OroX (prefixes, IRIs, prefixed
-// names, blank node property lists, literals with datatype or language).
-
 #[derive(Clone, Debug, PartialEq)]
 enum Term {
     Iri(String),
@@ -354,7 +310,6 @@ impl<'a> Ttl<'a> {
             if c.is_ascii_whitespace() || matches!(c, b'<' | b'>' | b'"' | b'\'' | b'[' | b']' | b'(' | b')' | b';' | b',' | b'#') {
                 break;
             }
-            // A final '.' ends the statement, not the name.
             if c == b'.' && self.s.get(self.i + 1).is_none_or(|n| n.is_ascii_whitespace() || *n == b'#') {
                 break;
             }
@@ -414,7 +369,6 @@ impl<'a> Ttl<'a> {
             Some(b'[') => self.blank_list(),
             Some(b'"') | Some(b'\'') => {
                 let v = self.string()?;
-                // Datatype or language: the value is what counts here.
                 if self.s.get(self.i..self.i + 2) == Some(&b"^^"[..]) {
                     self.i += 2;
                     if self.peek() == Some(b'<') {
@@ -527,9 +481,7 @@ fn parse_ttl(text: &str) -> Result<Vec<(Term, String, Term)>, String> {
     Ttl { s: text.as_bytes(), i: 0, prefixes: Default::default(), blank: 0, triples: Vec::new() }.parse()
 }
 
-/// The points of a GML `posList` or `pos` (x, y; a third value is dropped).
 fn gml_points(gml: &str) -> Vec<[f64; 2]> {
-    // The element's attributes and its text.
     let element = |tag: &str| -> Option<(String, String)> {
         for prefix in ["gml:", ""] {
             let open = format!("<{prefix}{tag}");
@@ -562,9 +514,6 @@ fn gml_points(gml: &str) -> Vec<[f64; 2]> {
     nums.chunks(dim).filter(|c| c.len() >= 2).map(|c| [c[0], c[1]]).collect()
 }
 
-/// Read a GWSW-OroX file into the collections and properties of the PDOK
-/// GWSW service (`beheerleiding`, `beheerput`), so it is drawn by the same
-/// route as `GIS_Q_GWSW` (geometry in RD).
 pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
     use serde_json::{json, Value};
     use std::collections::HashMap;
@@ -583,20 +532,17 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
         }
     }
     let local = |iri: &str| iri.rsplit(['/', '#']).next().unwrap_or(iri).to_string();
-    // GWSW terms of any version (1.5, 1.6, 1.7 …) by their local name.
     let gp = |p: &str, name: &str| p.starts_with("http://data.gwsw.nl/") && p.rsplit('/').next() == Some(name);
     let types = |n: &str| -> Vec<String> { out.get(n).map(|v| v.iter().filter(|(p, _)| p == RDF_TYPE).filter_map(|(_, o)| if let Term::Iri(i) = o { Some(i.clone()) } else { None }).collect()).unwrap_or_default() };
     let is = |n: &str, class: &str| types(n).iter().any(|t| local(t) == class);
     let objs = |n: &str, p: &str| -> Vec<String> { out.get(n).map(|v| v.iter().filter(|(q, _)| gp(q, p)).map(|(_, o)| key(o)).collect()).unwrap_or_default() };
     let lit = |n: &str, p: &str| -> Option<String> { out.get(n).and_then(|v| v.iter().find(|(q, _)| q == p || gp(q, p)).and_then(|(_, o)| if let Term::Lit(l) = o { Some(l.clone()) } else { None })) };
-    // An aspect of a given class on a node: its value (or reference).
     let aspect = |n: &str, class: &str| -> Option<Term> {
         objs(n, "hasAspect").into_iter().find(|a| is(a, class)).and_then(|a| out.get(&a).and_then(|v| v.iter().find(|(p, _)| gp(p, "hasValue") || gp(p, "hasReference")).map(|(_, o)| o.clone())))
     };
     let num = |t: Option<Term>| -> Option<f64> { match t { Some(Term::Lit(v)) => v.parse().ok(), _ => None } };
     let refer = |t: Option<Term>| -> Option<String> { match t { Some(Term::Iri(i)) => Some(i), Some(Term::Lit(v)) => Some(v), _ => None } };
     let label = |n: &str| lit(n, RDFS_LABEL);
-    // The system of an object: isPartOf, or the inverse hasPart.
     let stelsel = |n: &str| -> Option<String> {
         objs(n, "isPartOf").into_iter().chain(inv.get(n).map(|v| v.iter().filter(|(p, _)| gp(p, "hasPart")).map(|(_, s)| s.clone()).collect::<Vec<_>>()).unwrap_or_default()).find(|s| types(s).iter().any(|t| local(t).to_ascii_lowercase().contains("stelsel")))
     };
@@ -756,7 +702,6 @@ mod tests {
         assert_eq!(term(p.get("materiaal_leiding")), "PVC");
         assert_eq!(term(p.get("stelseltype")), "Vuilwaterstelsel");
         assert_eq!(pipes[0].lines[0].0[1], [104945.2, 425300.0]);
-        // The existing GWSW drawing route puts it on the right NLCS objects.
         assert_eq!(nlcs_candidates("beheerleiding", &pipes[0])[0], "DWA_RIOOLLEIDING_PVC_250");
         let put = puts.iter().find(|f| f.props["naam"] == "P101").unwrap();
         assert_eq!(put.props["maaiveldhoogte"].as_f64(), Some(1.25));

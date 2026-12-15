@@ -33,7 +33,6 @@ OPERATORS = {"Alliander": "Alliander", "Enexis": "Enexis", "Stedin": "Stedin"}
 
 
 def restriction(el):
-    """(base, max length, enumeration) of an inline simpleType."""
     r = el.find(f"{XS}simpleType/{XS}restriction")
     if r is None:
         return None, None, None
@@ -126,7 +125,6 @@ def xlsx_rows(path, sheet):
 
 
 def layer_positions(path):
-    """Per object: attribute → position in the layer name, and in the symbol name."""
     layer, symbol = {}, {}
     for r in xlsx_rows(path, "Informatiemodel"):
         obj, attr = (r.get("AV") or "").strip(), (r.get("AW") or "").strip()
@@ -167,7 +165,6 @@ def main():
         if p.exists():
             k = ET.parse(p).getroot()
             model["netbeheerders"][name] = {"xsd": p.name, "namespace": k.get("targetNamespace"), "keuzelijsten": lists_of(k)}
-    # The general lists are filled in the base; the operator lists only there.
     model["keuzelijsten"] = {k: v for k, v in model["keuzelijsten"].items() if v}
     lp, sp = layer_positions(a.repo / "docs" / "InformatiemodelNetbeheerv11.xlsx")
     model["laagnaam_posities"] = lp

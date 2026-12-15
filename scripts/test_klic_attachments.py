@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Test de echte bijlagecode zonder de CAD-interface te compileren."""
 from pathlib import Path
 import hashlib
 import json
@@ -16,8 +15,6 @@ OUT = ROOT / "target" / "klic-attachments"
 def main():
     manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
     OUT.mkdir(parents=True, exist_ok=True)
-    # Gebruik dezelfde versies en ZIP-features als de productiecode. De kopie
-    # van Cargo.lock houdt ook de transitieve dependencies op dezelfde versies.
     zip_dep = manifest["dependencies"]["zip"]
     windows_dep = manifest["target"]["cfg(windows)"]["dependencies"]["windows-sys"]
     windows_features = windows_dep["features"] + ["Win32_Security"]
@@ -46,10 +43,6 @@ windows-sys = {{ version = {json.dumps(windows_dep["version"])}, features = {jso
                         "-o", str(probe)], check=True)
         os.environ["KLIC_DOCUMENT_PROBE"] = str(probe)
     print("Bijlagebron SHA256:", hashlib.sha256((ROOT / "src/gis/klic_extra.rs").read_bytes()).hexdigest(), flush=True)
-    # De workflow herstelt de productiebron met zijn oorspronkelijke mtime.
-    # Cargo kan daardoor de binary van de oude bron als actueel beschouwen.
-    # Verwijder alleen deze kleine testcrate, zodat elke proef de huidige bron
-    # compileert. De gecompileerde dependencies blijven beschikbaar.
     subprocess.run(["cargo", "clean", "--manifest-path", str(OUT / "Cargo.toml"),
                     "--package", "klic-attachments-test"], cwd=ROOT, check=True)
     command = ["cargo", "test", "--manifest-path", str(OUT / "Cargo.toml"), "--lib", "--jobs", "1"]
