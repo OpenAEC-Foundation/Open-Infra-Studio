@@ -126,6 +126,10 @@ fn epsg_from_name(name: &str) -> Option<String> {
         .then(|| format!("EPSG:{last}"))
 }
 
+fn crs_from_wkt(wkt: &str) -> Option<String> {
+    epsg_from_wkt(wkt).or_else(|| super::crs::register_wkt(wkt))
+}
+
 pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
     let up = wkt.to_ascii_uppercase();
     for key in ["AUTHORITY[\"EPSG\",", "ID[\"EPSG\","] {
@@ -193,7 +197,7 @@ fn dbf_value(v: &shapefile::dbase::FieldValue) -> Value {
 pub fn shapefile(path: &Path) -> Result<FileData, String> {
     use shapefile::Shape;
     let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("Shapefile {}: {e}", path.display()))?;
-    let crs = std::fs::read_to_string(path.with_extension("prj")).ok().and_then(|w| epsg_from_wkt(&w));
+    let crs = std::fs::read_to_string(path.with_extension("prj")).ok().and_then(|w| crs_from_wkt(&w));
     let mut features = Vec::new();
     for item in reader.iter_shapes_and_records() {
         let (shape, record) = item.map_err(|e| format!("Shapefile: {e}"))?;
@@ -389,7 +393,11 @@ pub fn gpkg_tables(db: &rusqlite::Connection) -> Result<Vec<(String, String, i64
 }
 
 pub fn gpkg_crs(db: &rusqlite::Connection, srs: i64) -> Option<String> {
-    gpkg_epsg(db, srs).or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")))
+    gpkg_epsg(db, srs)
+        .or_else(|| {
+            db.query_row("SELECT definition FROM gpkg_spatial_ref_sys WHERE srs_id = ?1", [srs], |r| r.get::<_, String>(0)).ok().and_then(|w| crs_from_wkt(&w))
+        })
+        .or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")))
 }
 
 pub fn gpkg_epsg(db: &rusqlite::Connection, srs: i64) -> Option<String> {

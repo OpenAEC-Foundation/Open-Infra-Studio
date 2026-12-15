@@ -34,3 +34,4 @@ pub mod site;
 pub mod terrain;
 pub mod vector;
 pub mod wfs;
+pub mod wkt;

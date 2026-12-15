@@ -38,6 +38,7 @@ const COMMON: &[(&str, &str)] = &[
 pub const SURVEY_GRADE: f64 = 0.05;
 
 const RD_NEW: &str = "EPSG:28992";
+const WGS84_DATUM: &str = "EPSG:6326";
 const RDNAP_GRID: &str = "NSGI RDNAPTRANS2018";
 const ENSEMBLE_WORTH_SAYING: f64 = 1.0;
 
@@ -256,6 +257,16 @@ pub fn register(info: CrsInfo) {
     if find(&info.code).is_none() {
         registry().lock().unwrap().entry(normalize(&info.code)).or_insert((info, None));
     }
+}
+
+pub fn register_wkt(wkt: &str) -> Option<String> {
+    let (name, proj4) = super::wkt::to_proj4(wkt)?;
+    Projection::from_proj4(&proj4).ok()?;
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&proj4, &mut hasher);
+    let code = format!("{name} [{:08x}]", std::hash::Hasher::finish(&hasher) as u32);
+    register(CrsInfo { code: code.clone(), name, region: tr("bestand", "file").into(), proj4 });
+    Some(normalize(&code))
 }
 
 pub fn register_frame(code: &str, frame: &str) {
@@ -575,19 +586,23 @@ impl Projection {
             }
             None => ensure(code)?.proj4,
         };
-        let proj4 = without_datum(&proj4);
+        Projection::from_proj4(&proj4).map_err(unsupported)
+    }
+
+    fn from_proj4(proj4: &str) -> Result<Projection, String> {
+        let proj4 = without_datum(proj4);
         let latlong = proj4.contains("+proj=longlat") || proj4.contains("+proj=latlong");
         if latlong && !proj4.contains("+pm=") && !proj4.contains("+axis=") {
             return Ok(Projection::Geographic);
         }
         if proj4.contains("+proj=eqc") && !proj4.contains("+R=") {
-            return Err(unsupported(tr("de rechthoekige projectie op een ellipsoïde", "the equidistant cylindrical projection on an ellipsoid").into()));
+            return Err(tr("de rechthoekige projectie op een ellipsoïde", "the equidistant cylindrical projection on an ellipsoid").into());
         }
-        let proj = Proj::from_proj_string(&proj4).map_err(|e| unsupported(e.to_string()))?;
+        let proj = Proj::from_proj_string(&proj4).map_err(|e| e.to_string())?;
         if !proj.has_inverse() || !proj.has_forward() {
-            return Err(unsupported(tr("geen omkering", "no inverse").into()));
+            return Err(tr("geen omkering", "no inverse").into());
         }
-        let geographic = Proj::from_proj_string(&format!("+proj=longlat {}", ellipsoid_of(&proj4))).map_err(|e| unsupported(e.to_string()))?;
+        let geographic = Proj::from_proj_string(&format!("+proj=longlat {}", ellipsoid_of(&proj4))).map_err(|e| e.to_string())?;
         Ok(Projection::Proj { proj, geographic, latlong })
     }
 
@@ -827,6 +842,40 @@ fn grid_failure(file: &'static str) -> Option<String> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Towgs84 {
+    a: f64,
+    rf: f64,
+    t: [f64; 3],
+    r: [f64; 3],
+    s: f64,
+}
+
+impl Towgs84 {
+    fn of(proj4: &str) -> Option<Towgs84> {
+        let values: Vec<f64> = proj4.split_whitespace().find_map(|t| t.strip_prefix("+towgs84="))?
+            .split(',').map(|v| v.trim().parse().ok()).collect::<Option<_>>()?;
+        if values.len() != 3 && values.len() != 7 {
+            return None;
+        }
+        let (a, b) = Proj::from_proj_string(&format!("+proj=longlat {}", ellipsoid_of(proj4))).ok()?.ellipse_parameters();
+        let v = |i: usize| values.get(i).copied().unwrap_or(0.0);
+        Some(Towgs84 {
+            a,
+            rf: if a == b { 0.0 } else { a / (a - b) },
+            t: [v(0), v(1), v(2)],
+            r: [v(3), v(4), v(5)].map(|arcsec| (arcsec / 3600.0).to_radians()),
+            s: v(6) * 1e-6,
+        })
+    }
+
+    fn apply(&self, ll: XY, to_wgs84: bool) -> XY {
+        let wgs84 = table().datums.get(WGS84_DATUM).map_or((6_378_137.0, 298.257_223_563), |d| (d.a, d.rf));
+        let ((a, rf), (b, brf)) = if to_wgs84 { ((self.a, self.rf), wgs84) } else { (wgs84, (self.a, self.rf)) };
+        geodetic(helmert(geocentric(ll[0], ll[1], a, rf), self.t, self.r, self.s, [0.0; 3], to_wgs84), b, brf)
+    }
+}
+
 const UNUSED: u64 = 0;
 
 pub struct Transformer {
@@ -835,6 +884,7 @@ pub struct Transformer {
     src: Projection,
     dst: Projection,
     route: String,
+    shifts: [Option<Towgs84>; 2],
     paths: Vec<Path>,
     strict: bool,
     ensemble: Option<(&'static str, f64)>,
@@ -855,8 +905,8 @@ impl Transformer {
     pub fn within(from: &str, to: &str, metres: f64) -> Result<Self, String> {
         let mut t = Self::build(from, to)?;
         t.strict = true;
-        let best = t.paths.first().map_or(Accuracy::Unknown, |p| p.accuracy);
-        t.paths.retain(|p| p.accuracy.metres() <= metres);
+        let (best, custom) = (t.planned(), t.custom());
+        t.paths.retain(|p| p.accuracy.metres() <= metres && !custom);
         if t.paths.is_empty() {
             return Err(format!("{} · {} {}, {} {}. {}", t.route,
                 tr("de beste omzetting is", "the best conversion is"), best.describe(),
@@ -895,6 +945,17 @@ impl Transformer {
             }
         };
         let (a, b) = (datum(&from), datum(&to));
+        let shift = |code: &str, datum: Option<&str>| match datum {
+            Some(_) => None,
+            None => registry().lock().unwrap().get(code).and_then(|(info, _)| Towgs84::of(&info.proj4)),
+        };
+        let shifts = [shift(&from, a), shift(&to, b)];
+        let named = |code: &str, d: Option<&str>| match d.and_then(|d| t.datums.get(d)) {
+            Some(d) => format!("{code} ({})", d.name),
+            None => code.to_string(),
+        };
+        let route = format!("{} → {}", named(&from, a), named(&to, b));
+        let (a, b) = (a.or(shifts[0].map(|_| WGS84_DATUM)), b.or(shifts[1].map(|_| WGS84_DATUM)));
         let authorities: Vec<&str> = [a, b].into_iter().flatten().map(|d| d.split(':').next().unwrap_or("")).collect();
         let paths = match (a, b) {
             _ if from == to => vec![Path { legs: vec![], named: vec![], accuracy: Accuracy::Exact, size: 0.0, grids: vec![] }],
@@ -903,20 +964,27 @@ impl Transformer {
             _ => vec![],
         };
         let ensemble = [a, b].into_iter().flatten().filter(|_| a != b).filter_map(|d| t.datums.get(d)).filter_map(|d| d.ensemble.map(|e| (d.name, e))).filter(|(_, e)| *e >= ENSEMBLE_WORTH_SAYING).max_by(|x, y| x.1.total_cmp(&y.1));
-        let named = |code: &str, d: Option<&str>| match d.and_then(|d| t.datums.get(d)) {
-            Some(d) => format!("{code} ({})", d.name),
-            None => code.to_string(),
-        };
-        let route = format!("{} → {}", named(&from, a), named(&to, b));
-        Ok(Self { from, to, route, src, dst, paths, strict: false, ensemble, worst: AtomicU64::new(UNUSED) })
+        Ok(Self { from, to, route, shifts, src, dst, paths, strict: false, ensemble, worst: AtomicU64::new(UNUSED) })
     }
 
     fn record(&self, accuracy: Accuracy) {
         self.worst.fetch_max(accuracy.metres().to_bits() + 1, Ordering::Relaxed);
     }
 
+    fn custom(&self) -> bool {
+        self.shifts.iter().any(Option::is_some)
+    }
+
+    fn planned(&self) -> Accuracy {
+        match self.paths.first() {
+            Some(p) if !self.custom() => p.accuracy,
+            _ => Accuracy::Unknown,
+        }
+    }
+
     pub fn accuracy(&self) -> Accuracy {
         match self.worst.load(Ordering::Relaxed) {
+            UNUSED if self.custom() => Accuracy::Unknown,
             UNUSED => self.paths.iter().find(|p| p.ready()).map_or(Accuracy::Unknown, |p| p.accuracy),
             bits => Accuracy::of(Some(f64::from_bits(bits - 1))),
         }
@@ -948,6 +1016,7 @@ impl Transformer {
             return Ok(p);
         }
         let ll = self.src.inverse(p)?;
+        let ll = self.shifts[0].map_or(ll, |s| s.apply(ll, true));
         let t = table();
         let through = |path: &Path| path.legs.iter().try_fold(ll, |ll, &leg| run(t, leg, ll));
         let found = self.paths.iter()
@@ -965,8 +1034,8 @@ impl Transformer {
                 None => (ll, Accuracy::Unknown),
             },
         };
-        self.record(accuracy);
-        self.dst.forward(out)
+        self.record(if self.custom() { Accuracy::Unknown } else { accuracy });
+        self.dst.forward(self.shifts[1].map_or(out, |s| s.apply(out, false)))
     }
 }
 
@@ -1049,7 +1118,7 @@ pub fn best(from: &str, to: &str) -> Option<Accuracy> {
     if let Some(found) = cache.lock().unwrap().get(&key) {
         return *found;
     }
-    let found = Transformer::build(&key.0, &key.1).ok().map(|t| t.paths.first().map_or(Accuracy::Unknown, |p| p.accuracy));
+    let found = Transformer::build(&key.0, &key.1).ok().map(|t| t.planned());
     cache.lock().unwrap().insert(key, found);
     found
 }
@@ -1130,6 +1199,27 @@ mod tests {
         let ll = pivot.apply([530000.0, 180000.0]).unwrap();
         assert!((ll[0] + 0.128353940).abs() < 1e-8 && (ll[1] - 51.503990829).abs() < 1e-8, "{ll:?}");
         assert_eq!(pivot.accuracy(), Accuracy::Within(3.0));
+    }
+
+    #[test]
+    fn a_system_defined_by_hand_keeps_its_datum_shift() {
+        register(CrsInfo {
+            code: "USER:RD-OUD".into(),
+            name: "RD van epsg.io".into(),
+            region: "tekening".into(),
+            proj4: "+proj=sterea +lat_0=52.15616055555555 +lon_0=5.38763888888889 +k=0.9999079 +x_0=155000 +y_0=463000 +ellps=bessel +towgs84=565.417,50.3319,465.552,-0.398957,0.343988,-1.8774,4.0725 +units=m +no_defs".into(),
+        });
+        let prj = r#"PROJCS["Bauvorhaben Nord",GEOGCS["GCS_Bauvorhaben",DATUM["D_Bauvorhaben",SPHEROID["Bessel_1841",6377397.155,299.1528128],TOWGS84[598.1,73.7,418.2,0.202,0.045,-2.455,6.7]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",3500000],PARAMETER["False_Northing",0],PARAMETER["Central_Meridian",9],PARAMETER["Scale_Factor",1],PARAMETER["Latitude_Of_Origin",0],UNIT["Meter",1]]"#;
+        let file = register_wkt(prj).unwrap();
+        for (code, p, proj) in [("USER:RD-OUD", [121000.0, 487000.0], [4.8879707652683635, 52.36982620830612]), (file.as_str(), [3456000.0, 5427000.0], [8.397899112299335, 48.97876149565276])] {
+            let t = Transformer::new(code, "EPSG:4326").unwrap();
+            let ll = t.apply(p).unwrap();
+            assert!((ll[0] - proj[0]).abs() < 1e-8 && (ll[1] - proj[1]).abs() < 1e-8, "{code}: {ll:?}, PROJ {proj:?}");
+            assert_eq!(t.accuracy(), Accuracy::Unknown, "{code}");
+            let back = Transformer::new("EPSG:4326", code).unwrap().apply(ll).unwrap();
+            assert!((back[0] - p[0]).abs() < 0.001 && (back[1] - p[1]).abs() < 0.001, "{code}: {back:?}");
+            assert!(Transformer::within(code, "EPSG:4326", SURVEY_GRADE).is_err());
+        }
     }
 
     #[test]
