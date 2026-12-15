@@ -599,34 +599,73 @@ fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
         .collect()
 }
 
+/// Which terrain a tool worked on: the status of its surface, and the
+/// faces a selection chose (sorted; empty for the whole surface). A tool
+/// run again on the same subject replaces its result; on another, its
+/// result stays beside it.
+pub(super) struct Subject {
+    pub status: char,
+    pub faces: Vec<Handle>,
+}
+
+impl Subject {
+    pub fn of(status: char, faces: impl IntoIterator<Item = Handle>) -> Subject {
+        let mut faces: Vec<Handle> = faces.into_iter().collect();
+        faces.sort_by_key(|h| u64::from(*h));
+        Subject { status, faces }
+    }
+
+    /// A short name for keys and layer names: the status (`B`), with a
+    /// selection a hash of its faces (`B-3F09A2`).
+    pub fn tag(&self) -> String {
+        if self.faces.is_empty() {
+            return self.status.to_string();
+        }
+        // FNV-1a over the handles: the same faces, the same tag.
+        let hash = self.faces.iter().fold(0x811c_9dc5u32, |h, f| u64::from(*f).to_le_bytes().iter().fold(h, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193)));
+        format!("{}-{:06X}", self.status, hash & 0xFF_FFFF)
+    }
+}
+
 /// The whole terrain a tool works on: the selected faces (on any layer),
 /// else the current existing ground, else the design; with `OPPERVLAK=`,
 /// the selected faces of that status, else all of it. As one surface, the
 /// delivery on top counting where they overlap. With it, what it says
-/// about the deliveries when several show. Different height references
-/// among them stop the tool.
-pub(super) fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(Tin, String)>, String> {
+/// about the deliveries when several show, and which subject it is.
+/// Different height references among them stop the tool.
+pub(super) fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(Tin, String, Subject)>, String> {
     use super::levering::{surface, Composite, Scope};
-    let checked = |c: Option<Composite>| -> Result<Option<(Tin, String)>, String> {
+    let checked = |c: Option<Composite>, subject: Subject| -> Result<Option<(Tin, String, Subject)>, String> {
         let Some(mut c) = c else { return Ok(None) };
         c.check_all()?;
         let said = c.said();
-        Ok(Some((c.tin, said)))
+        Ok(Some((c.tin, said, subject)))
     };
+    let design = || -> Result<Option<(Tin, String, Subject)>, String> { Ok(Tin::design(doc)?.map(|t| (t, String::new(), Subject::of('N', [])))) };
     let faces = selected_faces(doc);
     match which {
-        Surface::Status('N') => Ok(Tin::design(doc)?.map(|t| (t, String::new()))),
+        Surface::Status('N') => design(),
         Surface::Status(c) => {
             let mine: HashSet<Handle> = faces.into_iter().filter(|h| doc.get_entity(*h).and_then(terrain_status) == Some(c)).collect();
-            checked(if mine.is_empty() { surface(doc, c, Scope::All)? } else { surface(doc, c, Scope::Faces(&mine))? })
+            if mine.is_empty() {
+                checked(surface(doc, c, Scope::All)?, Subject::of(c, []))
+            } else {
+                checked(surface(doc, c, Scope::Faces(&mine))?, Subject::of(c, mine.iter().copied()))
+            }
         }
         Surface::Auto => {
             if !faces.is_empty() {
-                return checked(surface(doc, 'B', Scope::Faces(&faces))?);
+                // The status the selected faces share; else read as existing.
+                let statuses: HashSet<Option<char>> = faces.iter().map(|h| doc.get_entity(*h).and_then(terrain_status)).collect();
+                let status = match statuses.into_iter().collect::<Vec<_>>().as_slice() {
+                    [Some(c)] => *c,
+                    _ => 'B',
+                };
+                return checked(surface(doc, 'B', Scope::Faces(&faces))?, Subject::of(status, faces.iter().copied()));
             }
             match surface(doc, 'B', Scope::All)? {
-                Some(c) => checked(Some(c)),
-                None => Ok(Tin::design(doc)?.map(|t| (t, String::new()))),
+                Some(c) => checked(Some(c), Subject::of('B', [])),
+                None => design(),
             }
         }
     }
@@ -636,7 +675,7 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
-    let (tin, said) = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken")?;
+    let (tin, said, _) = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken")?;
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / ctx.f, hi / ctx.f);
     let interval = opt.interval.max(0.01);
@@ -867,6 +906,8 @@ pub(super) struct Comparison {
     /// The deliveries of the existing ground in order, when several show:
     /// ` (bestaand maaiveld: A boven B)`.
     pub said: String,
+    /// The selected faces that chose the sides.
+    pub picked: Vec<Handle>,
 }
 
 /// A selection can narrow either side of B against N. Two imported
@@ -969,7 +1010,8 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
     if let Some(d) = design.as_mut() {
         d.reference = reference;
     }
-    Ok(Comparison { ground, design, selected, order, said })
+    let picked = picked.iter().copied().collect();
+    Ok(Comparison { ground, design, selected, order, said, picked })
 }
 
 /// A filled quadrilateral in plan (SOLID) on `layer`.
@@ -1052,7 +1094,7 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     // A named ground need not be indexed or selected.
     let doc = super::document(&["tin"], ground.as_slice())?;
     let against = if design == Design::Auto { Against::Selection } else { Against::Level };
-    let Comparison { ground, design: picked, selected, order, said } = volume_surfaces(&doc, against, ground)?;
+    let Comparison { ground, design: picked, selected, order, said, .. } = volume_surfaces(&doc, against, ground)?;
     let f = ctx.f;
     let level = opt.level * f;
     let what = if picked.is_some() {

@@ -507,31 +507,46 @@ fn left(mut t: EntityType) -> EntityType {
     t
 }
 
-/// What an analysis drew before its runs were kept: whatever lies on its
-/// layers (`OI-ANALYSE-HOOGTE-nn`).
+/// What an analysis drew before it was kept by its subject: its runs under
+/// the one key of that version, and what lies on its layers without a
+/// subject (`OI-ANALYSE-HOOGTE-nn`, `OI-ANALYSE-HOOGTE-LEGENDA`).
 fn drawn_before() -> Result<Vec<Handle>, String> {
-    let mut found = Vec::new();
+    let mut found = super::rerun::drawn(&super::rerun::key(TOOL, ""));
     crate::bridge::visit_query_pages(serde_json::json!({"layer": "OI-ANALYSE-HOOGTE-*"}), 5000, |e| {
-        found.push(e.common().handle);
+        let rest = e.common().layer.trim_start_matches("OI-ANALYSE-HOOGTE-").to_owned();
+        if rest == "LEGENDA" || (rest.len() == 2 && rest.chars().all(|c| c.is_ascii_digit())) {
+            found.push(e.common().handle);
+        }
         Ok(())
     })?;
     Ok(found)
 }
 
+const TOOL: &str = "hoogteanalyse";
+
 /// `CIV_ELEVATION_ANALYSIS`: the terrain filled in height bands, with a
-/// legend beside it. Bands on tool layers OI-ANALYSE-HOOGTE-nn, the legend
-/// on OI-ANALYSE-HOOGTE-LEGENDA. Run again, it replaces the analysis
-/// before it.
+/// legend beside it. Run again on the same subject (the existing ground,
+/// the design, a selection of faces) it replaces the analysis before it; on
+/// another, both stay, each on its own layers OI-ANALYSE-HOOGTE-<subject>-nn
+/// with its legend on OI-ANALYSE-HOOGTE-<subject>-LEGENDA, clear of the
+/// other's.
 pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, String> {
     use crate::lang::{tr, tr_format};
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
-    let (tin, said) = super::terrein::surface_tin(&doc, which)?
+    let (tin, said, subject) = super::terrein::surface_tin(&doc, which)?
         .ok_or(tr("geen terrein: maak eerst een TIN of selecteer 3D-vlakken", "no terrain: make a TIN first or select 3D faces"))?;
     if !said.is_empty() {
         super::api::note("bestaand_maaiveld", said.trim().to_owned());
     }
+    let tag = subject.tag();
+    let what = match (subject.status, subject.faces.is_empty()) {
+        ('B', true) => tr("bestaand terrein", "existing ground").to_string(),
+        ('N', true) => tr("ontwerp", "design").to_string(),
+        (_, true) => tr_format!("status {}", "status {}", subject.status),
+        (_, false) => tr_format!("selectie {}", "selection {}", tag),
+    };
     let (f, k) = (ctx.f, ctx.k);
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / f, hi / f);
@@ -540,8 +555,9 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
     let base = (lo / step).floor() * step;
     let n = (((hi - base) / step).ceil() as usize).clamp(1, 40);
     let colour = |i: usize| RAMP[if n == 1 { 0 } else { i * (RAMP.len() - 1) / (n - 1) }];
-    let layers: Vec<LayerSpec> = (0..n).map(|i| tool_layer(&format!("OI-ANALYSE-HOOGTE-{:02}", i + 1), colour(i))).collect();
-    let legend_l = tool_layer("OI-ANALYSE-HOOGTE-LEGENDA", 7);
+    let prefix = format!("OI-ANALYSE-HOOGTE-{tag}");
+    let layers: Vec<LayerSpec> = (0..n).map(|i| tool_layer(&format!("{prefix}-{:02}", i + 1), colour(i))).collect();
+    let legend_l = tool_layer(&format!("{prefix}-LEGENDA"), 7);
     let levels: Vec<f64> = (1..n).map(|i| (base + i as f64 * step) * f).collect();
     let Regions { regions, areas, open } = regions(&tin, &levels, WELD_M * f);
     let mut out = Out::default();
@@ -555,34 +571,45 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
         count[*band] += 1;
     }
     // Legend to the right of the terrain: per band its plan area and its
-    // share of the whole.
+    // share of the whole. Clear of the legends of other subjects.
     let total: f64 = areas.iter().sum::<f64>().max(f64::MIN_POSITIVE);
     let (x1, y1) = tin.points.iter().fold((f64::MIN, f64::MIN), |(x, y), p| (x.max(p[0]), y.max(p[1])));
-    let (lx, box_h) = (x1 + 10.0 * k, 5.0 * k);
+    let box_h = 5.0 * k;
+    let labels: Vec<String> = (0..n)
+        .map(|i| {
+            let (from, to) = (base + i as f64 * step, base + (i + 1) as f64 * step);
+            let share = areas[i] / total * 100.0;
+            // To one decimal, a half up: 6.25 % reads 6.3 %.
+            let percent = format!("{:.1}", (share * 10.0).round() / 10.0);
+            let percent = if crate::lang::current() == crate::lang::Lang::Nl { percent.replace('.', ",") } else { percent };
+            tr_format!("{} tot {} m · {} m² · {} %", "{} to {} m · {} m² · {} %", height(from), height(to), super::percelen::m2(areas[i] / (f * f)), percent)
+        })
+        .collect();
+    let title_text = tr_format!("Hoogteanalyse {}", "Elevation analysis {}", what);
+    let wide = labels.iter().map(|l| l.chars().count() as f64 * 1.8 * 0.8 + 10.0).chain([title_text.chars().count() as f64 * 2.5 * 0.8]).fold(0.0, f64::max) * k;
+    let want = [x1 + 10.0 * k, y1 - n as f64 * (box_h + 1.5 * k), x1 + 10.0 * k + wide, y1 + 4.0 * k + 2.5 * k];
+    let run = super::rerun::key(TOOL, &tag);
+    let [dx, _] = super::clear_of(&["OI-ANALYSE-HOOGTE-*-LEGENDA"], &super::rerun::drawn(&run), want, false, 5.0 * k);
+    let lx = want[0] + dx;
     let mut rows = Vec::new();
-    for i in 0..n {
+    for (i, label) in labels.iter().enumerate() {
         let y = y1 - (n - i) as f64 * (box_h + 1.5 * k);
         let mut swatch = super::terrein::solid([[lx, y], [lx + 8.0 * k, y], [lx + 8.0 * k, y + box_h], [lx, y + box_h]], &legend_l.name);
         swatch.common_mut().color = Color::Index(layers[i].color);
-        let (from, to) = (base + i as f64 * step, base + (i + 1) as f64 * step);
-        let m2 = areas[i] / (f * f);
-        let share = areas[i] / total * 100.0;
-        // To one decimal, a half up: 6.25 % reads 6.3 %.
-        let percent = format!("{:.1}", (share * 10.0).round() / 10.0);
-        let percent = if crate::lang::current() == crate::lang::Lang::Nl { percent.replace('.', ",") } else { percent };
-        let label = tr_format!("{} tot {} m · {} m² · {} %", "{} to {} m · {} m² · {} %", height(from), height(to), super::percelen::m2(m2), percent);
-        let text = left(ctx.text([lx + 10.0 * k, y + box_h / 2.0], &label, 1.8, 0.0, &legend_l, None));
+        let text = left(ctx.text([lx + 10.0 * k, y + box_h / 2.0], label, 1.8, 0.0, &legend_l, None));
         out.put(&legend_l, [swatch, text]);
-        rows.push(serde_json::json!({"laag": layers[i].name, "van_m": from, "tot_m": to, "oppervlak_m2": m2, "procent": share, "gebieden": count[i]}));
+        let (from, to) = (base + i as f64 * step, base + (i + 1) as f64 * step);
+        rows.push(serde_json::json!({"laag": layers[i].name, "van_m": from, "tot_m": to, "oppervlak_m2": areas[i] / (f * f), "procent": areas[i] / total * 100.0, "gebieden": count[i]}));
     }
-    let title = left(ctx.text([lx, y1 + 4.0 * k], tr("Hoogteanalyse", "Elevation analysis"), 2.5, 0.0, &legend_l, None));
+    let title = left(ctx.text([lx, y1 + 4.0 * k], &title_text, 2.5, 0.0, &legend_l, None));
     out.put(&legend_l, [title]);
+    super::api::note("onderwerp", tag.clone());
     super::api::note("banden", rows);
     super::api::note("gebieden", regions.len());
     super::api::note("open_randen", open);
     let label = tr("Hoogteanalyse", "Elevation analysis");
-    let run = super::rerun::key("hoogteanalyse", "");
-    let (written, _) = super::rerun::replace(label, Some(&run), |earlier| if earlier.is_empty() { drawn_before() } else { Ok(earlier) }, || out.write_handles(label))?;
+    let earlier = |earlier: Vec<Handle>| if earlier.is_empty() { drawn_before() } else { Ok(earlier) };
+    let (written, _) = super::rerun::replace(label, Some(&run), earlier, || out.write_handles(label))?;
     let written = written.len();
     let warning = if open > 0 {
         tr_format!(
@@ -593,8 +620,8 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
         String::new()
     };
     Ok(tr_format!(
-        "Hoogteanalyse: {n} banden van {} m, {} tot {} m — {} gebieden, {written} elementen (lagen OI-ANALYSE-HOOGTE-..).",
-        "Elevation analysis: {n} bands of {} m, {} to {} m — {} regions, {written} entities (layers OI-ANALYSE-HOOGTE-..).",
+        "Hoogteanalyse {what}: {n} banden van {} m, {} tot {} m — {} gebieden, {written} elementen (lagen {prefix}-..).",
+        "Elevation analysis {what}: {n} bands of {} m, {} to {} m — {} regions, {written} entities (layers {prefix}-..).",
         if crate::lang::current() == crate::lang::Lang::Nl { format!("{step}").replace('.', ",") } else { format!("{step}") },
         height(base),
         height(base + n as f64 * step),
