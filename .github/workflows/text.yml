@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -12,9 +11,6 @@ permissions:
 jobs:
   text:
     runs-on: ubuntu-22.04
-    permissions:
-      contents: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -24,13 +20,4 @@ jobs:
           python-version: "3.12"
       - run: python3 scripts/check_comments.py
       - if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if ! found=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}" --jq '.labels[].name'); then
-            echo "XX  text lock: could not read the labels of this pull request; re-run this job."
-            exit 1
-          fi
-          mapfile -t labels <<< "$found"
-          python3 scripts/text_lock.py HEAD^1 "${labels[@]}"
-
+        run: python3 scripts/text_lock.py HEAD^1
