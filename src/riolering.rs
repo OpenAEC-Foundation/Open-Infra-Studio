@@ -1,15 +1,3 @@
-//! GWSW sewer networks drawn conform NLCS (main group RI): pipes on their
-//! system and material layer, manholes as small circles with their name,
-//! every object with its GWSW attributes as object data.
-//!
-//! An object the data names (`uri`: its GWSW IRI) keeps that name as its
-//! source id and takes its identity from it ([`crate::identity::from_file`]).
-//! What the data states as design (`ontwerp=ja`) is drawn at status N, the
-//! rest at the status asked for (B by default): what states nothing is
-//! existing, and the result counts it. An object whose identity is in the
-//! drawing already (the same file or service read twice, or taken over) is
-//! not drawn again: two objects never share one identity.
-
 use ocs_plugin_api::host::codec::EntityType;
 use ocs_plugin_api::host::ExtendedDataRecord;
 
@@ -37,12 +25,10 @@ fn text(v: &serde_json::Value) -> Option<String> {
 }
 
 fn record(f: &Feature) -> ExtendedDataRecord {
-    // The object's own IRI is its source id, in its identity record.
     let value = |k: &str, v: &serde_json::Value| if k == "stelsel_uri" { v.as_str().map(str::to_string) } else { text(v) };
     bridge::object_data(f.props.iter().filter(|(k, _)| !matches!(k.as_str(), "dataset" | "uri")).filter_map(|(k, v)| value(k, v).map(|s| (k.as_str(), s))).take(40))
 }
 
-/// Fetch the GWSW collections and draw them.
 pub fn import(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let data = gwsw::fetch(site, collections, progress)?;
     progress(tr("Riolering tekenen…", "Drawing the sewers…").into());
@@ -57,7 +43,6 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
     let mut entities: Vec<EntityType> = Vec::new();
     let mut layers: Vec<LayerSpec> = Vec::new();
     let mut counts: Vec<(String, usize)> = Vec::new();
-    // The objects in the drawing, and those of this data, by identity.
     let mut present = bridge::snapshot().map(|doc| Identities::read(&doc, uuid::Uuid::nil()).objects()).unwrap_or_default();
     let (mut skipped, mut unstated) = (0usize, 0usize);
     let ensure = |s: &LayerSpec, layers: &mut Vec<LayerSpec>| {
@@ -102,7 +87,6 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
                     entities.extend(emit::markers(&points, &s.name, 0.6 * k, d.as_ref()));
                 }
             }
-            // Manhole names on the PUTNUMMER object of the system.
             if opt.labels && collection == "beheerput" {
                 let sys = gwsw::system(&gwsw::term(feat.props.get("type")), &gwsw::term(feat.props.get("stelseltype")));
                 if let (Some(label), Some(at)) = (feat.props.get("naam").and_then(text), points.first()) {
@@ -112,7 +96,6 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
                     }
                 }
             }
-            // Every entity of the object is a part of the one its file names.
             if let Some(source) = source {
                 for (part, e) in entities[first..].iter_mut().enumerate() {
                     e.common_mut().extended_data.add_record(identity::from_file(source, part as u32));

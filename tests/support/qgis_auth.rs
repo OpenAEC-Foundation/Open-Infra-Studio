@@ -1,4 +1,3 @@
-//! Gedeelde, letterlijke invoer voor parser, voorvertoning en echte opslag.
 use crate::gis::qgis::{self, Connection};
 
 pub struct Case {

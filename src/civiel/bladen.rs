@@ -1,21 +1,3 @@
-//! Plan and profile sheets (plan production; the Dutch bestektekening):
-//! `CIV_SHEETS` divides an alignment into sheets and makes
-//! one paper-space layout per sheet, with the plan strip turned along the
-//! alignment in a twisted viewport, the length profile of the sheet's
-//! station range in a second viewport, match lines (aansluitlijnen) with
-//! their station, a north arrow, scale bars and the NLCS title block of
-//! [`crate::tekenblad`] with "blad n van N".
-//!
-//! Open CAD Studio's plugin API (v2026.43) creates paper-space layouts
-//! (`TableOperation::LayoutCreate`, `LayoutSetPage`, `LayoutSetCurrent`) and,
-//! while a layout is current, `AddEntities` puts entities — viewports
-//! included — on its paper space. So the sheets are real layouts with real
-//! viewports. What stays in model space: the sheet outlines along the
-//! alignment (view frames, AL-TEKENBLADGRENS, not plotted), the match lines
-//! (AL-BLADVERWIJZING_AS) and one profile view per sheet below the project.
-//!
-//! `CIV_SHEETS_PDF` plots every sheet to PDF through the host's `-PLOT`.
-
 use std::f64::consts::FRAC_PI_2;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment, Viewport};
@@ -32,14 +14,10 @@ use crate::nlcs::{Element, LayerSpec};
 use crate::lang::tr;
 use crate::tekenblad::{self, SheetInfo};
 
-/// A message in the interface language, from its Dutch and English text.
 fn t2(nl: String, en: String) -> String {
     tr(&nl, &en).to_string()
 }
 
-// ── Paper and sheet layout ──────────────────────────────────────────────────
-
-/// A landscape A-format sheet (mm).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paper {
     pub name: &'static str,
@@ -59,8 +37,6 @@ impl Paper {
         PAPERS.iter().copied().find(|p| p.name.eq_ignore_ascii_case(s.trim()))
     }
 
-    /// Width of the title column on the right: the 185 mm of the NLCS title
-    /// block of `GIS_SHEET`, narrower on A3 so the views keep their width.
     pub fn column(&self) -> f64 {
         if self.w < 500.0 {
             125.0
@@ -70,7 +46,6 @@ impl Paper {
     }
 }
 
-/// A rectangle on the sheet (paper mm).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x0: f64,
@@ -91,8 +66,6 @@ impl Rect {
     }
 }
 
-/// Where the views go on a sheet: the plan above, the profile below it, both
-/// as wide; the title column on the right.
 #[derive(Clone, Copy, Debug)]
 pub struct SheetLayout {
     pub plan: Rect,
@@ -100,14 +73,11 @@ pub struct SheetLayout {
     pub column: Rect,
 }
 
-/// Room above a view for its title (mm).
 const VIEW_TITLE: f64 = 9.0;
 
 pub fn sheet_layout(p: &Paper) -> SheetLayout {
-    // The NLCS frame: 20 mm binding margin left, 10 mm elsewhere.
     let (fx0, fy0, fx1, fy1) = (20.0, 10.0, p.w - 10.0, p.h - 10.0);
     let cx0 = fx1 - p.column();
-    // A3 gives the profile a bit more: its band takes the same millimetres.
     let split = fy0 + (fy1 - fy0) * if p.w < 500.0 { 0.5 } else { 0.44 };
     SheetLayout {
         plan: Rect { x0: fx0 + 5.0, y0: split + 5.0, x1: cx0 - 5.0, y1: fy1 - 5.0 - VIEW_TITLE },
@@ -117,8 +87,6 @@ pub fn sheet_layout(p: &Paper) -> SheetLayout {
 }
 
 impl SheetLayout {
-    /// The profile as tall as it needs (`mm`, at most its room); the plan
-    /// takes the rest.
     pub fn with_profile_height(mut self, mm: f64) -> SheetLayout {
         let h = mm.clamp(10.0, self.profile.h());
         self.profile.y1 = self.profile.y0 + h;
@@ -127,7 +95,6 @@ impl SheetLayout {
     }
 }
 
-/// The rows of the profile band, from the bottom up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Row {
     Alignement,
@@ -148,7 +115,6 @@ impl Row {
         }
     }
 
-    /// Height on paper (mm): vertical numbers need about 12 mm.
     fn mm(self) -> f64 {
         match self {
             Row::Alignement => 7.0,
@@ -167,48 +133,29 @@ fn rows(design: bool) -> Vec<Row> {
     }
 }
 
-/// Width of the column with the row titles and height labels, left of the graph (mm).
 const HEADER_MM: f64 = 34.0;
 
-// ── Dividing the alignment into sheets ──────────────────────────────────────
-
-/// One sheet's stretch of the alignment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {
-    /// Distance along the axis (drawing units) where the sheet starts and
-    /// ends: the match lines.
     pub s0: f64,
     pub s1: f64,
-    /// Direction of the plan strip (radians): it is shown pointing right.
     pub angle: f64,
-    /// Model point at the centre of the plan window.
     pub centre: XY,
 }
 
-/// What the sheet division has to respect, in drawing units.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
-    /// The plan window (the viewport at the plot scale).
     pub w: f64,
     pub h: f64,
-    /// Shown beyond the match lines, in total (half on each side).
     pub overlap: f64,
-    /// Longest stretch per sheet: the width of the profile graph.
     pub max_len: f64,
-    /// Match lines on stations that are a multiple of this (0: anywhere).
     pub round: f64,
-    /// Station at the start of the axis.
     pub start: f64,
 }
 
-/// Free room across the axis on each side, as a share of the window height.
 const SIDE: f64 = 0.12;
-/// Free room at both ends along the axis, as a share of the window width.
 const END: f64 = 0.02;
 
-/// The window of a stretch `a`..`b`: turned along its chord and centred on
-/// the axis between the two match lines plus the overlap. Returns the span
-/// and the extent of the axis in the window, along and across.
 fn window(al: &Alignment, a: f64, b: f64, fr: &Frame) -> (Span, f64, f64) {
     let len = al.length();
     let (lo, hi) = ((a - fr.overlap / 2.0).max(0.0), (b + fr.overlap / 2.0).min(len));
@@ -235,16 +182,11 @@ fn fits(al: &Alignment, a: f64, b: f64, fr: &Frame) -> bool {
     along <= fr.w * (1.0 - 2.0 * END) + eps && across <= fr.h * (1.0 - 2.0 * SIDE) + eps
 }
 
-/// The plan window of sheet `sp` in model space: the corners of a frame
-/// `fr` around its centre, turned as its plan is.
 fn plan_window(sp: &Span, fr: &Frame) -> tekenblad::Window {
     let (hw, hh) = (fr.w / 2.0, fr.h / 2.0);
     [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(|c| add(sp.centre, rotate(c, sp.angle)))
 }
 
-/// Divide the alignment into sheets: each stretch as long as its window and
-/// the profile allow, then spread evenly when that fits too, with the match
-/// lines on round stations. A curve tighter than a window gets short sheets.
 pub fn divide(al: &Alignment, fr: &Frame) -> Vec<Span> {
     let len = al.length();
     let tol = (fr.w / 4000.0).max(1e-9);
@@ -260,7 +202,6 @@ pub fn divide(al: &Alignment, fr: &Frame) -> Vec<Span> {
             b
         }
     };
-    // Greedy: as far as fits.
     let mut cuts = vec![0.0];
     let mut a = 0.0;
     while len - a > tol {
@@ -277,7 +218,6 @@ pub fn divide(al: &Alignment, fr: &Frame) -> Vec<Span> {
                     up = mid
                 }
             }
-            // Nothing fits (a curve tighter than the window): move on anyway.
             if lo < tol * 20.0 {
                 (longest / 10.0).min(len - a)
             } else {
@@ -293,7 +233,6 @@ pub fn divide(al: &Alignment, fr: &Frame) -> Vec<Span> {
         cuts.push(b);
         a = b;
     }
-    // Spread evenly over as many sheets, when every one of them fits.
     let n = cuts.len() - 1;
     if n > 1 {
         let mut even = vec![0.0];
@@ -311,16 +250,12 @@ pub fn divide(al: &Alignment, fr: &Frame) -> Vec<Span> {
     cuts.windows(2).map(|w| window(al, w[0], w[1], fr).0).collect()
 }
 
-// ── Profile heights ─────────────────────────────────────────────────────────
-
-/// Ground heights along the axis: distance (drawing units), height (m).
 pub struct Samples {
     pub s: Vec<f64>,
     pub z: Vec<Option<f64>>,
 }
 
 impl Samples {
-    /// Height at `s`, linear between the samples; none in a gap.
     pub fn at(&self, s: f64) -> Option<f64> {
         let i = self.s.partition_point(|x| *x < s);
         if i < self.s.len() && (self.s[i] - s).abs() < 1e-9 {
@@ -351,7 +286,6 @@ fn sample(al: &Alignment, ground: &mut Maaiveld, step: f64, f: f64) -> Samples {
     Samples { s, z }
 }
 
-/// Lowest and highest point of ground and design in `s0`..`s1` (m).
 fn height_range(samples: &Samples, design: Option<&[Pvi]>, s0: f64, s1: f64, f: f64) -> Option<(f64, f64)> {
     let mut lo = f64::MAX;
     let mut hi = f64::MIN;
@@ -382,17 +316,11 @@ fn height_range(samples: &Samples, design: Option<&[Pvi]>, s0: f64, s1: f64, f: 
     (lo <= hi).then_some((lo, hi))
 }
 
-/// The vertical scale of the profiles: the wanted exaggeration, or the next
-/// smaller usual one (vertical 1:n stays a round scale) at which every
-/// sheet's profile fits `avail_mm` of graph height.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Vertical {
     pub v: f64,
-    /// Height grid (m).
     pub step: f64,
-    /// Bottom and top of each sheet's graph (m).
     pub ranges: Vec<(f64, f64)>,
-    /// False when even 1× is too tall: the profile is cut off at the top.
     pub fits: bool,
 }
 
@@ -401,7 +329,6 @@ pub fn fit_vertical(ranges: &[Option<(f64, f64)>], avail_mm: f64, scale: f64, wa
     let mut candidates = vec![wanted];
     candidates.extend([100.0, 50.0, 25.0, 20.0, 10.0, 5.0, 4.0, 2.0, 1.0].into_iter().filter(|v| *v < wanted - 1e-9));
     let try_v = |v: f64| -> (f64, Vec<(f64, f64)>, bool) {
-        // Paper millimetres per metre of height.
         let mm = v * 1000.0 / scale;
         let step = nice_step(8.0 / mm);
         let (head, foot) = (6.0 / mm, 2.0 / mm);
@@ -430,26 +357,18 @@ pub fn fit_vertical(ranges: &[Option<(f64, f64)>], avail_mm: f64, scale: f64, wa
     Vertical { v: 1.0, step, ranges: out, fits: false }
 }
 
-// ── The command ─────────────────────────────────────────────────────────────
-
-/// `CIV_SHEETS`: what to make.
 #[derive(Clone, Debug)]
 pub struct Request {
     pub axis: Option<Handle>,
     pub paper: Paper,
-    /// Plan scale: 1000 for 1:1000.
     pub scale: f64,
-    /// Wanted vertical exaggeration of the profiles.
     pub exaggeration: f64,
-    /// Overlap beyond the match lines (m); 20 mm on paper when not given.
     pub overlap: Option<f64>,
     pub project: Option<String>,
     pub subject: Option<String>,
-    /// Drawing number; the sheets get -01, -02, …
     pub number: Option<String>,
 }
 
-/// "1:500", "500" or "1/500" → 500.
 pub fn parse_scale(s: &str) -> Option<f64> {
     let t = s.trim().replace(',', ".");
     let n = match t.split_once([':', '/']) {
@@ -459,9 +378,6 @@ pub fn parse_scale(s: &str) -> Option<f64> {
     (n.is_finite() && n >= 1.0).then_some(n)
 }
 
-/// A layout name for the host: no characters it refuses, no spaces (the
-/// `-PLOT` prompts split on them). A sheet set is an axis and a paper size,
-/// so an A1 and an A3 set of one axis live side by side.
 pub fn layout_name(axis: &str, paper: &str, n: usize) -> String {
     let clean: String = axis.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect();
     let clean = clean.trim_matches('_');
@@ -475,19 +391,14 @@ fn table(op: TableOperation) -> Result<Handle, String> {
     }
 }
 
-/// Back to model space when the sheets are done, also after an error.
 struct BackToModel;
 
 impl Drop for BackToModel {
     fn drop(&mut self) {
-        // Under the write lock, as every layout switch of a set (see
-        // `write_sheet`), and without an undo step.
         let _ = bridge::switching_layout(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }));
     }
 }
 
-// The sheets made per axis, in the drawing (NOD OPENINFRA/BLADEN):
-// "axis\tlayout\tpaper".
 const SHEETS_RECORD: &str = "BLADEN";
 
 fn sheets_read() -> Vec<(String, String, String)> {
@@ -519,7 +430,6 @@ fn sheets_write(all: &[(String, String, String)]) {
     }
 }
 
-/// A text with its alignment.
 pub(crate) fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignment) -> EntityType {
     if let EntityType::Text(tx) = &mut t {
         tx.horizontal_alignment = h;
@@ -545,41 +455,22 @@ fn st(al: &Alignment, s: f64, f: f64) -> String {
     station(al.start + s / f)
 }
 
-/// The entities of a sheet set. Each carries `bladen=<set>` as object data
-/// (added to object data of its own), so exports and quantity
-/// take-offs can tell sheet parts from the design (the IFC export leaves
-/// them out).
 struct Sheets {
     out: Out,
     mark: ExtendedDataRecord,
 }
 
-/// The model-space part of `set`, as the index holds it.
 fn indexed(set: &str) -> Vec<Handle> {
     bridge::index_read().into_iter().filter(|(kind, key, _)| kind == "bladen" && key == set).flat_map(|(_, _, h)| h).collect()
 }
 
-/// Write the model-space part of `set` in place of the one the index holds,
-/// as one undo step with the index. The new part goes first: when OCS
-/// refuses part of it, or puts it where the set's `axis` is not (in the
-/// block being edited), it is taken back and the old set stays as it was.
-/// A locked sheet layer is opened for it and locked again. Should OCS then
-/// refuse to remove an old element, the index holds both parts, so running
-/// the command again replaces them whole. The old set is read under the
-/// same write lock, so two starts at once replace it one after the other.
 fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<Vec<Handle>, String> {
     let space = bridge::owner(axis)?;
-    // OCS adds to the current layout; the set deletes its sheets' layouts
-    // when it is replaced. Switched under the write lock, as every layout
-    // switch of a set, so no other set switches between this one and its
-    // write; and before the undo step, as a switch with the block editor
-    // open closes an open undo group.
     bridge::switching_layout(|| {
         table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
         bridge::with_import_undo(label, || {
             let mut originals = Vec::new();
             for chunk in indexed(set).chunks(500) {
-                // Elements a user deleted are gone already.
                 originals.extend(bridge::entities(chunk)?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())));
             }
             let elsewhere = tr(
@@ -598,11 +489,6 @@ fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<
     })
 }
 
-/// Write the sheet of one layout, in that layout: switched to under the
-/// same write lock, so no other set switches in between, and before the
-/// write's undo step (see [`replace_model`]). A user may have locked a
-/// sheet layer (the legend layer, say): the write opens it and locks it
-/// again, so a set that replaces an older one is never left half made.
 fn write_sheet(paper: Sheets, label: &str, layout: &str) -> Result<(), String> {
     bridge::switching_layout(|| {
         table(TableOperation::LayoutSetCurrent { name: layout.into() }).map_err(|e| format!("layout {layout}: {e}"))?;
@@ -636,19 +522,15 @@ impl Sheets {
     }
 }
 
-/// One sheet's profile view in model space.
 struct View {
     s0: f64,
     s1: f64,
     base: f64,
     top: f64,
-    /// Lower-left corner of the band block.
     org: XY,
-    /// Width and height of band and graph (drawing units), title left out.
     size: [f64; 2],
 }
 
-/// `CIV_SHEETS`: the sheet set of an alignment.
 pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
     let mut opt = opt.clone();
     opt.nlcs.scale = req.scale;
@@ -686,20 +568,16 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let heights: Vec<Option<(f64, f64)>> = spans.iter().map(|sp| height_range(&samples, design.as_deref(), sp.s0, sp.s1, f)).collect();
     let avail = lay.profile.h() - bands_mm - 6.0;
     let mut vert = fit_vertical(&heights, avail, req.scale, req.exaggeration);
-    // One graph height on every sheet: each keeps its own base.
     let span = vert.ranges.iter().map(|(b, t)| t - b).fold(0.0, f64::max);
     for r in vert.ranges.iter_mut() {
         r.1 = r.0 + span;
     }
     let lay = lay.with_profile_height(bands_mm + span * vert.v * 1000.0 / req.scale + 4.0);
 
-    // The drawing for the legend, read before the set changes it.
     let source = tekenblad::legend_source();
 
-    // Model space: view frames, match lines, profile views.
     let set = format!("{name} {}", req.paper.name);
     let mut out = Sheets::new(&set);
-    // The plan grew into the room the profile leaves: the same centres.
     let frame = Frame { h: lay.plan.h() * k, ..frame };
     let grens = ctx.layer("AL", "TEKENBLADGRENS", Element::G)?;
     let grens_t = ctx.layer("AL", "TEKENBLADGRENS", Element::T)?;
@@ -721,19 +599,16 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         let label = st(&al, sp.s1, f);
         let d = record(&[("aansluitlijn", label.clone()), ("as", al.name.clone()), ("bladen", set.clone())]);
         out.put(&match_g, crate::emit::polylines(&[(vec![add(p, scaled(nrm, -half)), add(p, scaled(nrm, half))], false)], &match_g.name, k, Some(&d)));
-        // Along the line, near its upper end, just before it.
         let at = add(add(p, scaled(nrm, half - 30.0 * k)), scaled([dir.cos(), dir.sin()], -2.0 * k));
         let t = ctx.text(at, &format!("{} {label}", tr("AANSLUITLIJN", "MATCH LINE")), 2.5, dir + FRAC_PI_2, &match_t, None);
         out.put(&match_t, [t]);
         matches.push(al.start + sp.s1 / f);
     }
-    // Profile views in a column below the project, the first on top.
     let hw = HEADER_MM * k;
     let sizes: Vec<[f64; 2]> =
         spans.iter().zip(&vert.ranges).map(|(sp, (base, top))| [hw + (sp.s1 - sp.s0) + 4.0 * k, bands_mm * k + (top - base) * vert.v * f + 16.0 * k]).collect();
     let gap = 15.0 * k;
     let total = [sizes.iter().map(|s| s[0]).fold(0.0, f64::max), sizes.iter().map(|s| s[1] + gap).sum::<f64>()];
-    // Below the project and below every plan window, so no plan shows them.
     let windows: Vec<tekenblad::Window> = spans.iter().map(|sp| plan_window(sp, &frame)).collect();
     let wb = windows.iter().flatten().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
     let ca = as_profiel::clear_area(&ctx, &al);
@@ -741,8 +616,6 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let mut spot = bridge::layout_spot("onder", total, area, 30.0 * k);
     let lowest = wb[1] - 30.0 * k;
     if spot[1] + total[1] > lowest {
-        // The cursor of earlier views sits inside a plan window: go lower,
-        // and move the cursor along.
         let shift = spot[1] + total[1] - lowest;
         spot[1] -= shift;
         bridge::layout_spot("onder", [total[0], shift], area, 0.0);
@@ -758,12 +631,10 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         views.push(view);
     }
     let handles = replace_model(out, &set, &t2(format!("Bladen {name}"), format!("Sheets {name}")), axis)?;
-    // The view frames are for model space only: they do not plot.
     for spec in [&grens, &grens_t] {
         let _ = bridge::request(PluginRequest::ModifyLayer(ocs_plugin_api::host::LayerConfig { name: spec.name.clone(), plottable: Some(false), ..Default::default() }));
     }
 
-    // Paper space: one layout per sheet.
     progress(t2(format!("{name}: {n} layouts …"), format!("{name}: {n} layouts …")));
     let mut record_all = sheets_read();
     let same = |a: &str, p: &str| a == name && p == req.paper.name;
@@ -774,11 +645,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let crs = ctx.site.as_ref().map(|s| s.crs.clone()).unwrap_or_else(|| "—".into());
     let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
     let mut layouts = Vec::new();
-    // Late, so the layers this set drew are in it too: the layers with
-    // elements in the plan windows, each turned as its sheet is.
     let legend = tekenblad::legend_layers(&windows, source.as_ref());
-    // The fewest legend rows a sheet shows, and the layers the legend has,
-    // when a sheet leaves layers out.
     let mut overflow: Option<(usize, usize)> = None;
     let made = (|| -> Result<(), String> {
         let _back = BackToModel;
@@ -805,8 +672,6 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         }
         Ok(())
     })();
-    // The layouts made so far are recorded even after an error, so a next
-    // run replaces them.
     sheets_write(&record_all);
     made?;
 
@@ -864,11 +729,6 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     Ok(msg)
 }
 
-/// A profile view for one sheet's stretch in model space (at the plan
-/// scale): the band with stations, ground and design heights, grades and
-/// vertical curves, the alignment; the graph with height grid, ground line,
-/// design line, PVIs and tangent points. Same layers as the length profile
-/// of `CIV_LONG_PROFILE`.
 #[allow(clippy::too_many_arguments)]
 fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[Pvi]>, view: &View, rows: &[Row], vert: &Vertical, title: &str, out: &mut Sheets) -> Result<(), String> {
     let (f, k) = (ctx.f, ctx.k);
@@ -907,7 +767,6 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
         yy = b;
     }
-    // Height grid with NAP labels left of the graph.
     let mut z = view.base;
     while z <= view.top + 1e-9 {
         let y = gy(z);
@@ -918,7 +777,6 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         z += vert.step;
     }
-    // Columns: round stations, tangent points, PVIs, both ends.
     let label = nice_step(20.0 * ctx.opt.nlcs.scale / 1000.0) * f;
     let mut cols: Vec<f64> = al.stations(label, true).into_iter().filter(|s| *s >= view.s0 - 1e-9 && *s <= view.s1 + 1e-9).collect();
     if let Some(p) = design {
@@ -926,7 +784,6 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
     }
     cols.extend([view.s0, view.s1]);
     cols.sort_by(f64::total_cmp);
-    // Keep columns at least 4.5 mm apart (ends and tangent points first).
     let mut kept: Vec<f64> = Vec::new();
     for s in cols {
         if kept.last().is_none_or(|l| s - l >= 4.5 * k) {
@@ -958,8 +815,6 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
             }
         }
     }
-    // Alignment band: straights on the middle line, curves raised (left) or
-    // lowered (right) with their radius.
     let (al_a, al_b) = row_y(Row::Alignement);
     let mid = (al_a + al_b) / 2.0;
     let mut run: f64 = 0.0;
@@ -969,7 +824,6 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
         if b > a {
             match seg {
                 Seg::Line { .. } => out.put(&frame, pl(vec![[gx(a), mid], [gx(b), mid]], &frame)),
-                // A clothoid: a slope from straight to curve level, with A.
                 Seg::Spiral { k0, k1, .. } => {
                     let level = |k: f64| if k.abs() < 1e-12 { mid } else { mid + k.signum() * 0.28 * (al_b - al_a) };
                     let (y0, y1) = (level(*k0), level(*k1));
@@ -992,13 +846,11 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
         }
         run += l;
     }
-    // Tangent points through the graph.
     for m in al.marks() {
         if m.s > view.s0 + 1e-6 && m.s < view.s1 - 1e-6 {
             out.put(&tp, pl(vec![[gx(m.s), al_b], [gx(m.s), y1]], &tp));
         }
     }
-    // Ground line, broken where there is no height.
     let mut pts: Vec<(f64, Option<f64>)> = vec![(view.s0, samples.at(view.s0))];
     pts.extend(samples.s.iter().zip(&samples.z).filter(|(s, _)| **s > view.s0 && **s < view.s1).map(|(s, z)| (*s, *z)));
     pts.push((view.s1, samples.at(view.s1)));
@@ -1017,7 +869,6 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
     if line.len() > 1 {
         out.put(&ground_l, pl(line, &ground_l));
     }
-    // Design: the line, its PVIs with tangents, grades and vertical curves.
     if let Some(p) = design {
         let (d0, d1) = ((p[0].s * f).max(view.s0), (p[p.len() - 1].s * f).min(view.s1));
         if d1 > d0 {
@@ -1043,7 +894,6 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
             if q.l > 0.0 && j > 0 && j + 1 < p.len() {
                 let (g1, g2) = (grade(&p[j - 1], q), grade(q, &p[j + 1]));
                 let (c0, c1) = ((q.s - q.l / 2.0) * f, (q.s + q.l / 2.0) * f);
-                // Tangents to the PVI, its height above it.
                 if qs >= view.s0 && qs <= view.s1 {
                     let tip = [gx(qs), gy(q.z)];
                     let (za, zb) = (q.z - g1 * q.l / 2.0, q.z + g2 * q.l / 2.0);
@@ -1054,7 +904,6 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
                     let t = ctx.text([tip[0], tip[1] + 2.8 * k], &format!("PVI {}", nap(q.z, 2)), 1.8, 0.0, &design_t, None);
                     out.put(&design_t, [t]);
                 }
-                // The curve in the band: a box with its radius and length.
                 let (a, b) = (c0.max(view.s0), c1.min(view.s1));
                 if b > a {
                     out.put(&frame, crate::emit::polylines(&[(vec![[gx(a), hl_a + 1.5 * k], [gx(b), hl_a + 1.5 * k], [gx(b), hl_b - 1.5 * k], [gx(a), hl_b - 1.5 * k]], true)], &frame.name, k, None));
@@ -1076,14 +925,12 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
                 }
             }
         }
-        // Grades between the curves.
         for w in p.windows(2) {
             let g = grade(&w[0], &w[1]);
             let (a, b) = (((w[0].s + w[0].l / 2.0) * f).max(view.s0), ((w[1].s - w[1].l / 2.0) * f).min(view.s1));
             if b - a > 14.0 * k {
                 let text = format!("{:+.2} %", g * 100.0).replace('.', ",");
                 out.put(&frame_t, [ctx.text([gx((a + b) / 2.0), (hl_a + hl_b) / 2.0], &text, 1.8, 0.0, &frame_t, None)]);
-                // A short arrow along the grade's direction of fall.
                 let cx = gx((a + b) / 2.0) + 11.0 * k;
                 let dy = if g > 0.0 { 1.5 * k } else if g < 0.0 { -1.5 * k } else { 0.0 };
                 let yc = (hl_a + hl_b) / 2.0;
@@ -1091,7 +938,6 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
             }
         }
     }
-    // Title above the graph (in model space only; the sheet has its own).
     let t = ctx.text([x0, y1 + 9.0 * k], title, 2.5, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     let (hs, vs) = (ctx.opt.nlcs.scale, (ctx.opt.nlcs.scale / v).round());
@@ -1105,8 +951,6 @@ fn grade(a: &Pvi, b: &Pvi) -> f64 {
     (b.z - a.z) / (b.s - a.s).max(1e-9)
 }
 
-/// A viewport on paper (mm) onto model space: looking at `target`, showing
-/// `view_height` drawing units across its height, turned by `twist`.
 fn viewport(r: &Rect, target: XY, view_height: f64, twist: f64, layer: &str, data: &ExtendedDataRecord) -> EntityType {
     let mut vp = Viewport::new();
     let c = r.centre();
@@ -1127,22 +971,16 @@ fn viewport(r: &Rect, target: XY, view_height: f64, twist: f64, layer: &str, dat
     e
 }
 
-/// A text on paper (mm).
 fn ptext(at: XY, value: &str, mm: f64, rot: f64, spec: &LayerSpec, h: TextHorizontalAlignment) -> EntityType {
     let mut t = crate::emit::text(at, value, mm, rot, &spec.name, None);
     tekenblad::text_pen(&mut t, mm);
     aligned(t, h, TextVerticalAlignment::Middle)
 }
 
-/// The legend's left and right edge in title column `col` (mm).
 fn legend_x(col: &Rect) -> (f64, f64) {
     (col.x0 + 5.0, col.x1 - 5.0)
 }
 
-/// One sheet's paper space: frame, viewports, view titles, match line
-/// references, and the title column with sheet number, scales, north arrow,
-/// legend and title block.
-/// Returns the legend's count of layers shown and of layers it has.
 #[allow(clippy::too_many_arguments)]
 fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[Span], i: usize, view: &View, vert: &Vertical, info: &SheetInfo, crs: &str, place: &str, legend: &[Layer], out: &mut Sheets) -> Result<(usize, usize), String> {
     let (f, k) = (ctx.f, ctx.k);
@@ -1153,7 +991,6 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     parts.frame(p.w, p.h);
     let col = lay.column;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, col.y0), (col.x0, col.y1)]);
-    // Title block, with the sources the drawing's commands recorded.
     let mut info = info.clone();
     let sources = bridge::sources().join(" · ");
     let max_chars = ((col.w() - 4.0) / 1.25) as usize;
@@ -1161,19 +998,16 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     parts.title_block(col.x0, col.x1, &info, &ctx.opt.nlcs, p.name, crs, place);
     let tb = col.y0 + tekenblad::Parts::TITLE_H;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb), (col.x1, tb)]);
-    // Sheet number and stretch.
     let cxm = (col.x0 + col.x1) / 2.0;
     parts.text("TEKENBLAD_TITELBLOK", cxm, tb + 15.0, &t2(format!("BLAD {} VAN {n}", i + 1), format!("SHEET {} OF {n}", i + 1)), 5.0, false);
     parts.text("TEKENBLAD_TITELBLOK", cxm, tb + 6.5, &format!("{} — {}", st(al, sp.s0, f), st(al, sp.s1, f)), 2.5, false);
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb + 24.0), (col.x1, tb + 24.0)]);
-    // Scales.
     let ysc = tb + 34.0;
     parts.scale_bar(col.x0 + 8.0, ysc, req.scale);
     let vscale = (req.scale / vert.v).round();
     let hs = req.scale;
     parts.text("TEKENBLAD_SCHAALBALK", col.x0 + 8.0, ysc + 12.0, &t2(format!("lengteprofiel: horizontaal 1:{hs} · verticaal 1:{vscale}"), format!("profile: horizontal 1:{hs} · vertical 1:{vscale}")), 1.8, true);
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, ysc + 18.0), (col.x1, ysc + 18.0)]);
-    // Legend above the north arrow.
     let ylg = ysc + 58.0;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, ylg), (col.x1, ylg)]);
     let (lx0, lx1) = legend_x(&col);
@@ -1181,7 +1015,6 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     for (spec, e) in parts.finish() {
         out.put(&spec, e);
     }
-    // North arrow, turned as the plan is: world north shows at 90° + twist.
     let twist = -sp.angle;
     let orient = ctx.layer("AL", "ORIENTATIE", Element::S)?;
     let c = [cxm, ysc + 38.0];
@@ -1190,13 +1023,10 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     out.put(&orient, crate::emit::polylines(&[(shape(&[[0.0, 11.0], [0.0, -3.0], [4.0, -6.0]]), true)], &orient.name, 1.0, None));
     let tip = add(c, rotate([0.0, 15.0], twist));
     out.put(&orient, [ptext(tip, "N", 3.5, 0.0, &orient, TextHorizontalAlignment::Center)]);
-    // View titles.
     let explain = ctx.layer("AL", "TEKENBLAD_VERKLARING", Element::T)?;
     let (pl, pr) = (lay.plan, lay.profile);
-    // This sheet's profile only: the viewport as large as its view.
     let pr = Rect { x0: pr.x0, y0: pr.y0, x1: (pr.x0 + view.size[0] / k + 4.0).min(pr.x1), y1: (pr.y0 + view.size[1] / k + 4.0).min(pr.y1) };
     let (a, b) = (st(al, sp.s0, f), st(al, sp.s1, f));
-    // A title and its subtitle after it (the font runs about 0.95 × its height per character).
     let mut title = |x: f64, y: f64, big: &str, small: String| {
         out.put(&explain, [ptext([x, y], big, 3.5, 0.0, &explain, TextHorizontalAlignment::Left)]);
         let after = x + big.chars().count() as f64 * 3.5 * 0.95 + 5.0;
@@ -1204,7 +1034,6 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     };
     title(pl.x0, pl.y1 + 4.5, tr("SITUATIE", "PLAN"), t2(format!("schaal 1:{hs}"), format!("scale 1:{hs}")));
     title(pr.x0, pr.y1 + 4.5, tr("LENGTEPROFIEL", "PROFILE"), t2(format!("horizontaal 1:{hs} · verticaal 1:{vscale} · {a} — {b}"), format!("horizontal 1:{hs} · vertical 1:{vscale} · {a} — {b}")));
-    // The views framed (the plot leaves viewport borders out), then the viewports.
     let part = ctx.layer("AL", "TEKENBLAD_DEELKADER", Element::G)?;
     for r in [&pl, &pr] {
         out.put(&part, crate::emit::polylines(&[(vec![[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]], true)], &part.name, 1.0, None));
@@ -1216,11 +1045,9 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     let target = [view.org[0] - 2.0 * k + w_model[0] / 2.0, view.org[1] - 2.0 * k + w_model[1] / 2.0];
     let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", format!("{} van {n}", i + 1)), ("aanzicht", "lengteprofiel".into())]);
     out.put(&vpl, [viewport(&pr, target, pr.h() * k, 0.0, &vpl.name, &d)]);
-    // Match line references inside the plan view, near its top edge.
     let refs = ctx.layer("AL", "BLADVERWIJZING_AS", Element::T)?;
     let to_paper = |q: XY| -> XY { add(pl.centre(), scaled(rotate([q[0] - sp.centre[0], q[1] - sp.centre[1]], twist), 1.0 / k)) };
     let mut refer = |s: f64, other: usize, after: bool| {
-        // Beside the match line, 9 mm off the axis on its left.
         let (q, dir) = al.at(s);
         let nrm = [-dir.sin(), dir.cos()];
         let at = to_paper(add(q, scaled(nrm, 9.0 * k)));
@@ -1241,11 +1068,6 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     Ok(counts)
 }
 
-// ── PDF ─────────────────────────────────────────────────────────────────────
-
-/// `CIV_SHEETS_PDF`: every sheet of the axis (or of all axes) to its own PDF
-/// through the host's `-PLOT`. The prompts split on spaces, so the folder
-/// may not hold any: then the plugin's own folder is used.
 pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn Fn(String)) -> Result<String, String> {
     let sheets: Vec<(String, String, String)> = sheets_read().into_iter().filter(|(a, l, _)| a != "-" && l != "-" && axis.as_ref().is_none_or(|x| x == a)).collect();
     if sheets.is_empty() {
@@ -1269,9 +1091,6 @@ pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn
         progress(format!("PDF {}/{}: {layout} …", i + 1, sheets.len()));
         let path = dir.join(format!("{layout}.pdf"));
         let _ = std::fs::remove_file(&path);
-        // Detailed: layout, PDF, paper, mm, landscape, not upside down, the
-        // layout at 1:1, centred, no plot styles, lineweights, three paper
-        // space questions, file, do not save the setup, plot.
         let line = format!("-PLOT Y {layout} PDF {paper} Millimeters Landscape N Layout 1:1 Center N Y N N N {} N Y", path.display());
         bridge::execute(&line)?;
         let t0 = std::time::Instant::now();
@@ -1302,10 +1121,6 @@ mod tests {
 
     use super::*;
 
-    /// A user locked the frame layer of a set: replacing the set leaves one
-    /// set, the old one gone, and the lock in place. The index changes in
-    /// the same undo step, so Ctrl+Z gives back the old set and its index
-    /// together (#142).
     #[test]
     fn replacing_a_set_with_a_locked_frame_layer_leaves_one_set_and_the_lock() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1347,9 +1162,6 @@ mod tests {
         });
     }
 
-    /// A user locked the legend layer: the sheet of a replaced set is
-    /// written in full, its samples included, and the lock is back after it
-    /// (#142).
     #[test]
     fn a_sheet_writes_onto_a_locked_legend_layer_and_locks_it_again() {
         use crate::bridge::replacement_test_host::Drawing;
@@ -1377,7 +1189,6 @@ mod tests {
         });
     }
 
-    /// The frame layer of a sheet set.
     fn frame_layer() -> LayerSpec {
         crate::nlcs::layer(crate::nlcs::object_by_name("AL", "TEKENBLADGRENS").unwrap(), crate::nlcs::Status::B, "XX", Element::G)
     }
@@ -1388,8 +1199,6 @@ mod tests {
         EntityType::Point(point)
     }
 
-    /// A drawing with an axis and set "As 1 A3": `n` points on the frame
-    /// layer, in the index. `f` runs on it with the set and the axis.
     fn sheet_drawing<R>(
         n: usize,
         setup: impl FnOnce(&mut crate::bridge::replacement_test_host::Drawing),
@@ -1411,7 +1220,6 @@ mod tests {
         })
     }
 
-    /// The model part of a new "As 1 A3": `n` points on the frame layer.
     fn new_set(n: usize) -> Sheets {
         let frame = frame_layer();
         let mut model = Sheets::new("As 1 A3");
@@ -1419,20 +1227,16 @@ mod tests {
         model
     }
 
-    /// What is on the frame layer in model space.
     fn model_space(drawing: &crate::bridge::replacement_test_host::Drawing) -> Vec<Handle> {
         let frame = frame_layer().name;
         drawing.doc.lock().unwrap().model_space_entities().filter(|e| e.common().layer == frame).map(|e| e.common().handle).collect()
     }
 
-    /// Nothing written outside model space stays there.
     fn nothing_outside(drawing: &crate::bridge::replacement_test_host::Drawing) -> bool {
         let doc = drawing.doc.lock().unwrap();
         drawing.outside.lock().unwrap().iter().all(|h| doc.get_entity(*h).is_none())
     }
 
-    /// OCS refused to remove part of the old set: the command fails, and
-    /// running it again leaves one set, which the index holds (#142).
     #[test]
     fn running_a_set_again_after_a_refused_removal_leaves_one_set() {
         crate::settings::with_test_file(|| {
@@ -1449,8 +1253,6 @@ mod tests {
         });
     }
 
-    /// OCS refused part of the new set: what it took is removed again and
-    /// the old set stays as it was, in the index (#142).
     #[test]
     fn a_refused_write_leaves_the_old_set_as_it_was() {
         crate::settings::with_test_file(|| {
@@ -1467,8 +1269,6 @@ mod tests {
         });
     }
 
-    /// An element of the old set that is gone by the time it is removed
-    /// counts as removed (#142).
     #[test]
     fn an_original_gone_already_counts_as_removed() {
         crate::settings::with_test_file(|| {
@@ -1478,9 +1278,6 @@ mod tests {
         });
     }
 
-    /// Started from a sheet's layout, the set still writes its frames and
-    /// profiles in model space: in that layout, replacing the set would
-    /// delete them with it (#142).
     #[test]
     fn a_set_started_from_a_sheet_layout_writes_its_model_part_in_model_space() {
         crate::settings::with_test_file(|| {
@@ -1493,9 +1290,6 @@ mod tests {
         });
     }
 
-    /// The block editor is open with unsaved changes: CTAB says `Model`, but
-    /// OCS adds to the block. The set is refused, nothing stays in the block
-    /// and the old set stays as it was (#142).
     #[test]
     fn a_set_written_into_an_open_block_is_taken_back() {
         crate::settings::with_test_file(|| {
@@ -1508,9 +1302,6 @@ mod tests {
         });
     }
 
-    /// The block editor is open and a user locked the frame layer: what OCS
-    /// put in the block is taken back while the layer is still open, and the
-    /// lock is back after it (#142).
     #[test]
     fn a_set_written_into_an_open_block_on_a_locked_frame_layer_is_taken_back() {
         let lock = |d: &mut crate::bridge::replacement_test_host::Drawing| {
@@ -1528,9 +1319,6 @@ mod tests {
         });
     }
 
-    /// The block editor is open on a block without changes: the switch to
-    /// model space closes it, and the set is one undo step with its index,
-    /// as OCS closes an open undo group on that switch (#142).
     #[test]
     fn a_set_started_in_an_unchanged_block_editor_is_one_undo_step() {
         crate::settings::with_test_file(|| {
@@ -1544,7 +1332,6 @@ mod tests {
         });
     }
 
-    /// Back to model space after the sheets: no undo step of its own (#142).
     #[test]
     fn going_back_to_model_space_after_the_sheets_leaves_no_undo_step() {
         crate::settings::with_test_file(|| {
@@ -1557,9 +1344,6 @@ mod tests {
         });
     }
 
-    /// A second set started while the first writes a sheet: the sheet stays
-    /// in its own layout and the second set's model part goes to model
-    /// space (#142).
     #[test]
     fn a_set_started_while_another_writes_a_sheet_leaves_that_sheet_in_its_layout() {
         crate::settings::with_test_file(|| {
@@ -1584,9 +1368,6 @@ mod tests {
         });
     }
 
-    /// The command started twice at once (a double click): both read the
-    /// old set, but one at a time replaces it, so one set is left and the
-    /// index holds it (#142).
     #[test]
     fn two_sets_started_together_leave_one_set() {
         crate::settings::with_test_file(|| {
@@ -1606,7 +1387,6 @@ mod tests {
         Frame { w, h, overlap, max_len, round, start: 0.0 }
     }
 
-    /// Every point of the stretch plus overlap lies in the turned window.
     fn inside(al: &Alignment, sp: &Span, fr: &Frame) -> bool {
         let (lo, hi) = ((sp.s0 - fr.overlap / 2.0).max(0.0), (sp.s1 + fr.overlap / 2.0).min(al.length()));
         (0..=200).all(|i| {
@@ -1616,11 +1396,6 @@ mod tests {
         })
     }
 
-    /// `CIV_SHEETS` along a diagonal alignment: the plan windows are turned,
-    /// and the rectangle around them has corners no window shows. The
-    /// set's legend, over the windows the command frames, leaves out a
-    /// canal in such a corner and keeps the road in a window, in both
-    /// lookups.
     #[test]
     fn the_legend_of_a_turned_set_leaves_out_what_no_plan_window_shows() {
         use crate::tekenblad::test_drawing::{drawing, in_drawing};
@@ -1631,7 +1406,6 @@ mod tests {
         let layer = |group: &str, object: &str| crate::nlcs::layer(crate::nlcs::object_by_name(group, object).unwrap(), crate::nlcs::Status::B, "XX", Element::G).name;
         let (road, canal) = (layer("VH", "GESLOTENVERHARDING_ASFALT"), layer("GW", "WATERGANG"));
         let (on_road, corner) = ([495.0, 495.0, 505.0, 505.0], [990.0, 0.0, 1000.0, 10.0]);
-        // The corner lies in the rectangle around the windows.
         let all = windows.iter().flatten();
         assert!(all.clone().any(|p| p[0] >= corner[2]) && all.clone().any(|p| p[1] <= corner[1]), "{windows:?}");
         let mut doc = CadDocument::new();
@@ -1647,9 +1421,6 @@ mod tests {
         }
     }
 
-    /// An A3 set whose plan shows existing and new 18/20 kerbs: the
-    /// labels are shortened to the A3 legend column, and keep the status
-    /// that tells the two rows apart.
     #[test]
     fn an_a3_legend_keeps_the_status_of_a_shortened_label() {
         let col = sheet_layout(&Paper::parse("A3").unwrap()).column;
@@ -1681,10 +1452,8 @@ mod tests {
         assert_eq!(spans.len(), 2);
         assert_eq!((spans[0].s0, spans[0].s1, spans[1].s1), (0.0, 500.0, 1000.0));
         assert!(spans.iter().all(|s| s.angle.abs() < 1e-9));
-        // Centred on its stretch plus the overlap (none before 0).
         assert!((spans[0].centre[0] - 255.0).abs() < 1e-6 && spans[0].centre[1].abs() < 1e-9);
         assert!(spans.iter().all(|s| inside(&al, s, &fr)));
-        // Short: one sheet.
         let al = Alignment::from_pis(&[[0.0, 0.0], [0.0, 120.0]], &[]).unwrap();
         let spans = divide(&al, &fr);
         assert_eq!(spans.len(), 1);
@@ -1702,7 +1471,6 @@ mod tests {
 
     #[test]
     fn curves_turn_and_shorten_the_sheets() {
-        // A hairpin: east 400, a half circle R 60 to the left, back west.
         let al = Alignment::from_pis(&[[0.0, 0.0], [400.0, 0.0], [400.0, 120.0], [0.0, 120.0]], &[60.0]).unwrap();
         let fr = frame(300.0, 150.0, 10.0, 280.0, 0.0);
         let spans = divide(&al, &fr);
@@ -1712,11 +1480,8 @@ mod tests {
         for s in &spans {
             assert!(inside(&al, s, &fr), "{s:?} does not fit");
         }
-        // The last sheet runs west: turned by about 180°.
         assert!((spans.last().unwrap().angle.abs() - PI).abs() < 0.2);
-        // The bend shortens a sheet below what the profile allows.
         assert!(spans.iter().any(|s| s.s1 - s.s0 < 250.0), "{spans:?}");
-        // A window too low for the bend gets more, shorter sheets.
         let low = frame(300.0, 40.0, 10.0, 280.0, 0.0);
         let tight = divide(&al, &low);
         assert!(tight.len() > spans.len(), "{spans:?}\n{tight:?}");
@@ -1739,15 +1504,12 @@ mod tests {
 
     #[test]
     fn the_vertical_scale_drops_until_the_profile_fits() {
-        // 1:1000, 100 mm of graph: 6 m of height fits at 10× (60 mm + room).
         let v = fit_vertical(&[Some((0.0, 6.0)), Some((1.0, 3.0))], 100.0, 1000.0, 10.0);
         assert_eq!(v.v, 10.0);
         assert!(v.fits && v.step == 1.0);
         assert_eq!(v.ranges[0], (-1.0, 7.0));
-        // 15 m does not: 5× (75 mm + room).
         let v = fit_vertical(&[Some((0.0, 15.0))], 100.0, 1000.0, 10.0);
         assert_eq!(v.v, 5.0);
-        // Nothing fits: 1× and a warning.
         let v = fit_vertical(&[Some((0.0, 500.0))], 100.0, 1000.0, 10.0);
         assert!(!v.fits && v.v == 1.0);
     }
@@ -1761,7 +1523,6 @@ mod tests {
         assert_eq!(Paper::parse("a3").unwrap().w, 420.0);
         assert_eq!(layout_name("Rondweg Zuid", "A1", 3), "Rondweg_Zuid_A1_blad_03");
         assert_eq!(layout_name("", "A3", 1), "As_A3_blad_01");
-        // The plan and the profile are as wide; A3 keeps a narrower title column.
         let l = sheet_layout(&Paper::parse("A1").unwrap());
         assert_eq!((l.plan.x0, l.plan.x1), (l.profile.x0, l.profile.x1));
         assert!(l.plan.y0 > l.profile.y1 + VIEW_TITLE);

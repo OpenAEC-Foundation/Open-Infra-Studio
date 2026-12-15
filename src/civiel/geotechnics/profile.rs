@@ -1,9 +1,3 @@
-//! `CIV_SOIL_PROFILE`: the soil along a line from the BRO CPTs and
-//! boreholes near it, as a profile view (soil units in colour, the columns
-//! themselves, the ground line from the TIN or AHN, a legend), kept in the
-//! drawing as a soil model along the line's stations for `CIV_SLOPE_STABILITY`
-//! and `CIV_SETTLEMENT`.
-
 use ocs_plugin_api::host::codec::Handle;
 
 use super::model::{self, Model};
@@ -17,20 +11,16 @@ use crate::lang::tr;
 use crate::nlcs::Element;
 
 pub struct Request {
-    /// The line or axis; `None`: the selection.
     pub line: Option<Handle>,
     pub kinds: Vec<Kind>,
-    /// Search distance from the line (m).
     pub radius: f64,
     pub max: usize,
     pub min_layer: f64,
     pub name: Option<String>,
     pub soil: SoilArgs,
-    /// Lower-left corner of the view (drawing coordinates).
     pub at: Option<XY>,
 }
 
-/// The line of an alignment in project coordinates, every metre on curves.
 pub fn line_of(ctx: &Ctx, al: &Alignment) -> Vec<XY> {
     let f = ctx.f;
     let mut ss: Vec<f64> = al.seg_starts();
@@ -67,7 +57,6 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let name = req.name.clone().unwrap_or_else(|| if al.name.is_empty() { tr("Grondprofiel", "Soil profile").to_string() } else { format!("{} {}", tr("Grondprofiel", "Soil profile"), al.name) });
     let kinds: Vec<&str> = req.kinds.iter().map(|k| if *k == Kind::Cpt { "CPT" } else { "BHR-GT" }).collect();
     let m = Model { name: name.clone(), line: line.clone(), start_station: al.start, columns, base, units, source: format!("BRO {} ({} {} m)", kinds.join(" + "), tr("binnen", "within"), num(req.radius, 0)) };
-    // The ground along the line, every step.
     progress(tr("Maaiveld langs de lijn…", "Ground along the line…").into());
     let mut ground = Maaiveld::find(&ctx, &doc)?;
     let step = (opt.step.max(0.25)).min(len / 50.0).max(0.25);
@@ -75,7 +64,6 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let stations: Vec<f64> = (0..=n).map(|i| len * i as f64 / n as f64).collect();
     let gz: Vec<Option<f64>> = stations.iter().map(|s| ground.height(al.at(s * f).0, f)).collect();
     ground.confirm()?;
-    // The soil at every station, clipped to the ground.
     let samples: Vec<(f64, Vec<model::Band>)> = stations
         .iter()
         .zip(&gz)
@@ -108,7 +96,6 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let ground_l = ctx.layer("GW", "MAAIVELD", Element::G)?;
     let mut out = Out::default();
     let data = record(&[("grondprofiel", name.clone()), ("as", al.name.clone()), ("methode", "BRO; Robertson 2010 / NEN-EN-ISO 14688 / NEN 5104; NEN 9997-1 tabel 2.b".into())]);
-    // Frame and height grid.
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(zhi));
     out.put(&frame, [coloured(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, &frame, k, None, Some(&data))]);
     out.put(&frame, [coloured(vec![[at[0], y0], [at[0], y1]], false, &frame, k, None, None), coloured(vec![[x0, y0 + row], [x1, y0 + row]], false, &frame, k, None, None)]);
@@ -129,7 +116,6 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
         out.put(&frame_t, [ctx.text([gx(s), y0 + row / 2.0], &station(al.start + s), 1.8, 0.0, &frame_t, None)]);
         s += label;
     }
-    // Soil: colour per unit, boundaries as lines.
     let polys = band_polygons(&samples);
     for (code, ring) in &polys {
         let rgb = soil::row(code).map(|r| r.rgb()).unwrap_or((210, 210, 210));
@@ -140,7 +126,6 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     for line in band_boundaries(&samples) {
         out.put(&bounds, [coloured(line.iter().map(|p| [gx(p[0]), gy(p[1])]).collect(), false, &bounds, k, Some((60, 60, 60)), None)]);
     }
-    // The ground line.
     let mut run: Vec<XY> = Vec::new();
     for (s, g) in stations.iter().zip(&gz) {
         match g {
@@ -156,7 +141,6 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     if run.len() > 1 {
         out.put(&ground_l, [coloured(run, false, &ground_l, k, None, None)]);
     }
-    // The columns as measured, with their id.
     let bar = 1.6 * k;
     for c in &m.columns {
         let kind_obj = if c.kind == "cpt" { "ONDERZOEK_SONDERING" } else { "ONDERZOEK_BORING" };
@@ -176,7 +160,6 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
         out.put(&ct, [t]);
         out.put(&ct, [ctx.text([x, gy(c.end) - 2.5 * k], &nap(c.end, 1), 1.5, 0.0, &ct, None)]);
     }
-    // Legend to the right.
     let used: Vec<&String> = {
         let mut u: Vec<&String> = m.units.keys().collect();
         u.sort_by_key(|c| soil::TABLE.iter().position(|r| r.code == c.as_str()).unwrap_or(99));
@@ -193,7 +176,6 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
         out.put(&bounds, [coloured(ring, true, &bounds, k, Some((60, 60, 60)), None)]);
         out.put(&text, [side_text(&ctx, [lx + 8.0 * k, ly], &unit_line(c, &m.units[*c]), 1.8, &text, false)]);
     }
-    // Title and notes.
     let title = format!("{name} — {} {}, {} {}", m.columns.iter().filter(|c| c.kind == "cpt").count(), tr("sonderingen", "CPTs"), m.columns.iter().filter(|c| c.kind != "cpt").count(), tr("boringen", "boreholes"));
     out.put(&frame_t, [side_text(&ctx, [x0, y1 + 16.0 * k], &title, 3.5, &frame_t, false)]);
     let sub = tf!(

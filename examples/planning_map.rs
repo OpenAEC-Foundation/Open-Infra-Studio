@@ -1,4 +1,3 @@
-//! Reproducible local IMRO drawing, including a polygon interior ring.
 use ocs_plugin_api::host::codec::{
     tables::{AppId, Layer, LineType},
     CadDocument, Color, DwgReader, DwgWriter, DxfReader, DxfWriter,

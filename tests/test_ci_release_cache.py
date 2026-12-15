@@ -1,4 +1,3 @@
-"""Behoud dependencyhergebruik voor iedere native releasecompilatie."""
 from pathlib import Path
 import re
 import unittest

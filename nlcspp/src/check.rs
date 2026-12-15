@@ -1,15 +1,3 @@
-//! Checks of an NLCS++ delivery against the information model, in the
-//! levels the sector uses: **Fout** (the netbeheerder rejects it: a missing
-//! required field, a value outside the code list, too long, a wrong type,
-//! wrong geometry), **Waarschuwing** (accepted, but probably not meant: an
-//! unknown field, a layer that does not fit the attributes) and
-//! **Informerend** (worth knowing: a code list the operator leaves empty).
-//! The operators' rule R.5 (GisId on existing objects) is included as Fout.
-//!
-//! These are the schema rules (XSD), done without an XML schema processor.
-//! The operators' content rules (Schematron, mijnaansluiting/Inhoudelijke-
-//! validaties) need Saxon; `tools/nlcspp_schematron.sh` runs them.
-
 use crate::model::{model, Field};
 use crate::xml::{Delivery, Geom, Object};
 
@@ -33,7 +21,6 @@ impl Level {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Finding {
     pub level: Level,
-    /// `LSkabel 561D` (kind and handle) or `AprojectReferentie`.
     pub object: String,
     pub field: String,
     pub message: String,
@@ -68,7 +55,6 @@ fn check_fields(o: &Object, fields: &[Field], operator: Option<&str>, out: &mut 
             }
             continue;
         }
-        // The ID is made on export from the handle.
         if f.name == "ID" {
             continue;
         }
@@ -123,8 +109,6 @@ fn geometry_ok(kind: Option<&str>, g: &Geom) -> bool {
     }
 }
 
-/// All findings of a delivery for `operator` (None: the general lists only),
-/// worst first.
 pub fn check(d: &Delivery, operator: Option<&str>) -> Vec<Finding> {
     let m = model();
     let mut out = Vec::new();
@@ -143,7 +127,6 @@ pub fn check(d: &Delivery, operator: Option<&str>) -> Vec<Finding> {
                 out.push(Finding { level: Level::Fout, object: label(o), field: "Geometry".into(), message: format!("verkeerde geometrie: {} verwacht", def.geometrie.as_deref().unwrap_or("?")) });
             }
         }
-        // Rule R.5 of the operators' content validations.
         if matches!(o.get("Status"), Some("BESTAAND" | "REVISIE" | "VERWIJDERD")) && o.get("GisId").is_none() {
             out.push(Finding { level: Level::Fout, object: label(o), field: "GisId".into(), message: "GisId ontbreekt bij een object met status BESTAAND, REVISIE of VERWIJDERD (regel R.5 van de netbeheerders)".into() });
         }
@@ -152,14 +135,11 @@ pub fn check(d: &Delivery, operator: Option<&str>) -> Vec<Finding> {
     out
 }
 
-/// A layer that does not fit an object's attributes (only where the
-/// grammar can make one): a warning with the layer it should be on.
 pub fn check_layer(o: &Object, layer: &str, operator: Option<&str>) -> Option<Finding> {
     let want = crate::layer::for_object(o, operator)?;
     (!want.eq_ignore_ascii_case(layer)).then(|| Finding { level: Level::Waarschuwing, object: label(o), field: "laag".into(), message: format!("ligt op {layer}, de attributen horen bij {want}") })
 }
 
-/// Counts per level: (fout, waarschuwing, informerend).
 pub fn counts(f: &[Finding]) -> (usize, usize, usize) {
     f.iter().fold((0, 0, 0), |(a, b, c), x| match x.level {
         Level::Fout => (a + 1, b, c),
@@ -168,7 +148,6 @@ pub fn counts(f: &[Finding]) -> (usize, usize, usize) {
     })
 }
 
-/// The findings as a Markdown report.
 pub fn markdown(f: &[Finding], title: &str) -> String {
     let (a, b, c) = counts(f);
     let mut s = format!("# NLCS++-controle: {title}\n\n{a} fout(en), {b} waarschuwing(en), {c} informerend.\n\n| Niveau | Object | Veld | Bevinding |\n|---|---|---|---|\n");

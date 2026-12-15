@@ -1,41 +1,13 @@
-//! Finding the ground in a point cloud without classification: the Simple
-//! Morphological Filter (SMRF) of Pingel, Clarke & McBride (2013).
-//!
-//! 1. A minimum surface: the lowest point per cell; low outliers (a cell far
-//!    below all its neighbours) are left out; empty cells are filled from
-//!    their neighbours.
-//! 2. Progressive opening: the surface is opened (erosion, then dilation)
-//!    with windows of growing radius up to `window`. A cell that the opening
-//!    lowers by more than `slope × radius` stands on an object (a building,
-//!    a tree) and drops out.
-//! 3. The ground cells, filled again, give a provisional terrain model. A
-//!    point is ground when it lies within `threshold + scalar × slope of the
-//!    terrain` of that model.
-//!
-//! Open Infra uses a slope of 0.3 rather than SMRF's 0.15, so dikes and
-//! embankments of about 1:3 stay ground (an estimate; `HELLING=` sets it).
-//!
-//! The windows are squares, as in the progressive morphological filter of
-//! Zhang et al. (2003); SMRF uses discs. Openings run in time independent
-//! of the window (van Herk 1992, Gil & Werman 1993). Coordinates in metres.
-
 use crate::lang::tr;
 
 pub type P3 = [f64; 3];
 
-/// The SMRF parameters, with the defaults of Pingel et al. (2013) as PDAL's
-/// `filters.smrf` uses them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Smrf {
-    /// Cell of the minimum surface (m).
     pub cell: f64,
-    /// Terrain slope that is still ground (rise over run).
     pub slope: f64,
-    /// Largest window radius (m): about half the largest building.
     pub window: f64,
-    /// Height above the terrain model that is still ground (m).
     pub threshold: f64,
-    /// Extra height per unit of terrain slope (m).
     pub scalar: f64,
 }
 
@@ -45,12 +17,8 @@ impl Default for Smrf {
     }
 }
 
-/// Most cells of the minimum surface (about 400 MB of grids).
 const MAX_CELLS: usize = 12_000_000;
 
-/// A low outlier lies this far below every neighbouring cell (m). An
-/// estimate: well beyond a ditch edge at 1 m cells, well within multipath
-/// errors of a laser scan.
 const LOW_OUTLIER: f64 = 1.0;
 
 struct Grid {
@@ -69,7 +37,6 @@ impl Grid {
     }
 }
 
-/// Which points are ground.
 pub fn ground(points: &[P3], p: &Smrf) -> Result<Vec<bool>, String> {
     if points.is_empty() {
         return Ok(Vec::new());
@@ -87,7 +54,6 @@ pub fn ground(points: &[P3], p: &Smrf) -> Result<Vec<bool>, String> {
         ));
     }
     let g = Grid { x0: b[0], y0: b[1], cell, cols, rows };
-    // 1. Minimum surface.
     let mut zmin = vec![f64::NAN; cols * rows];
     for q in points {
         let i = g.index(q[0], q[1]);
@@ -95,7 +61,6 @@ pub fn ground(points: &[P3], p: &Smrf) -> Result<Vec<bool>, String> {
             zmin[i] = q[2];
         }
     }
-    // Low outliers: far below every neighbour that has a value.
     let mut low = Vec::new();
     for r in 0..rows {
         for c in 0..cols {
@@ -124,7 +89,6 @@ pub fn ground(points: &[P3], p: &Smrf) -> Result<Vec<bool>, String> {
         zmin[i] = f64::NAN;
     }
     let base = inpaint(&zmin, cols, rows).ok_or(tr("grondfilter: geen punten", "ground filter: no points"))?;
-    // 2. Progressive opening.
     let mut object = vec![false; cols * rows];
     let mut prev = base;
     let radii = (p.window / cell).ceil().max(1.0) as usize;
@@ -138,7 +102,6 @@ pub fn ground(points: &[P3], p: &Smrf) -> Result<Vec<bool>, String> {
         }
         prev = opened;
     }
-    // 3. Provisional terrain model and its slope.
     let ground_cells: Vec<f64> = zmin.iter().zip(&object).map(|(z, o)| if *o { f64::NAN } else { *z }).collect();
     let dem = inpaint(&ground_cells, cols, rows).ok_or(tr("grondfilter: alles lijkt bebouwing; kies een grotere HELLING of een kleiner VENSTER", "ground filter: everything looks like an object; choose a larger HELLING or a smaller VENSTER"))?;
     let at = |c: i64, r: i64| dem[(r.clamp(0, rows as i64 - 1) as usize) * cols + c.clamp(0, cols as i64 - 1) as usize];
@@ -150,7 +113,6 @@ pub fn ground(points: &[P3], p: &Smrf) -> Result<Vec<bool>, String> {
             slope[r as usize * cols + c as usize] = gx.hypot(gy);
         }
     }
-    // Bilinear between cell centres.
     let sample = |grid: &[f64], x: f64, y: f64| -> f64 {
         let fx = ((x - g.x0) / cell - 0.5).clamp(0.0, (cols - 1) as f64);
         let fy = ((y - g.y0) / cell - 0.5).clamp(0.0, (rows - 1) as f64);
@@ -170,13 +132,8 @@ pub fn ground(points: &[P3], p: &Smrf) -> Result<Vec<bool>, String> {
         .collect())
 }
 
-/// A ground point more than this above the median of its neighbours is a
-/// spike (a point low on a wall, a car roof): left out (m, an estimate).
 pub const SPIKE: f64 = 0.4;
 
-/// Spikes among ground points one per cell of `cell` m: points more than
-/// `spike` above the median of the points within about a metre around them
-/// (at least four). Returns which points to keep.
 pub fn without_spikes(points: &[P3], cell: f64, spike: f64) -> Vec<bool> {
     let key = |p: &P3| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
     let mut at: std::collections::HashMap<(i64, i64), Vec<f64>> = std::collections::HashMap::new();
@@ -217,9 +174,6 @@ fn neighbours(c: usize, r: usize, cols: usize, rows: usize) -> impl Iterator<Ite
         .map(|(nc, nr)| (nc as usize, nr as usize))
 }
 
-/// Fill empty (NaN) cells: ring by ring from the cells with a value, each
-/// the mean of its filled neighbours, then smoothed a little (a few Jacobi
-/// steps of Laplace's equation on the filled cells only).
 fn inpaint(z: &[f64], cols: usize, rows: usize) -> Option<Vec<f64>> {
     if z.iter().all(|v| v.is_nan()) {
         return None;
@@ -271,8 +225,6 @@ fn inpaint(z: &[f64], cols: usize, rows: usize) -> Option<Vec<f64>> {
     Some(out)
 }
 
-/// Running minimum (or maximum) over windows of `2 r + 1` along a line, in
-/// constant time per element (van Herk / Gil–Werman).
 fn running(line: &[f64], r: usize, max: bool) -> Vec<f64> {
     let n = line.len();
     let w = 2 * r + 1;
@@ -297,7 +249,6 @@ fn running(line: &[f64], r: usize, max: bool) -> Vec<f64> {
     (0..n).map(|i| pick(suf[i], pre[i + w - 1])).collect()
 }
 
-/// Erosion or dilation with a square of half-width `r` cells.
 fn filter(z: &[f64], cols: usize, rows: usize, r: usize, max: bool) -> Vec<f64> {
     let mut rowwise = vec![0.0; z.len()];
     for row in 0..rows {
@@ -317,7 +268,6 @@ fn filter(z: &[f64], cols: usize, rows: usize, r: usize, max: bool) -> Vec<f64> 
     out
 }
 
-/// Morphological opening: erosion, then dilation.
 fn open(z: &[f64], cols: usize, rows: usize, r: usize) -> Vec<f64> {
     let eroded = filter(z, cols, rows, r, false);
     filter(&eroded, cols, rows, r, true)
@@ -347,7 +297,6 @@ mod tests {
         }
     }
 
-    /// A small deterministic random generator (the tests need no crate).
     struct Lcg(u64);
     impl Lcg {
         fn next(&mut self) -> f64 {
@@ -356,11 +305,6 @@ mod tests {
         }
     }
 
-    /// Synthetic airborne scan of 120 × 100 m: rolling ground with a dike
-    /// (slopes 1:4),
-    /// three buildings (roofs and a few wall points) and twenty trees
-    /// (crowns over ground that still gets some pulses). Labels: true for
-    /// ground.
     pub(crate) fn scene() -> (Vec<P3>, Vec<bool>) {
         let terrain = |x: f64, y: f64| 1.0 + 0.01 * x + 0.4 * (x / 15.0).sin() * (y / 20.0).cos() + (2.0 - (x - 95.0).abs() * 0.25).max(0.0);
         let buildings = [[10.0, 10.0, 30.0, 25.0, 9.0], [45.0, 50.0, 70.0, 80.0, 14.0], [15.0, 60.0, 25.0, 68.0, 6.0]];
@@ -379,7 +323,6 @@ mod tests {
                     pts.push([px, py, terrain(px, py) + b[4] + (rnd.next() - 0.5) * 0.05]);
                     truth.push(false);
                 } else if trees.iter().any(|t| (px - t[0]).hypot(py - t[1]) < t[2]) {
-                    // Most pulses end in the crown; some reach the ground.
                     if rnd.next() < 0.7 {
                         pts.push([px, py, terrain(px, py) + 4.0 + rnd.next() * 6.0]);
                         truth.push(false);
@@ -395,7 +338,6 @@ mod tests {
             }
             y += step;
         }
-        // Wall points along the building edges.
         for b in &buildings {
             for k in 0..40 {
                 let t = k as f64 / 40.0;
@@ -404,7 +346,6 @@ mod tests {
                 truth.push(false);
             }
         }
-        // Two low outliers (multipath).
         pts.push([60.0, 20.0, -8.0]);
         truth.push(false);
         pts.push([100.0, 90.0, -6.0]);
@@ -429,7 +370,6 @@ mod tests {
         let precision = tp as f64 / (tp + fp) as f64;
         assert!(recall > 0.95, "recall {recall:.3} ({fn_} ground points missed)");
         assert!(precision > 0.99, "precision {precision:.3} ({fp} object points taken for ground)");
-        // No roof point and no outlier is ground.
         for (p, f) in pts.iter().zip(&found) {
             if *f {
                 assert!(p[2] > -1.0 && p[2] < 6.5, "{p:?} taken for ground");
@@ -442,7 +382,6 @@ mod tests {
         let mut pts = Vec::new();
         for i in 0..20 {
             for j in 0..20 {
-                // A 1:2 embankment along y.
                 pts.push([i as f64 * 0.5 + 0.25, j as f64 * 0.5 + 0.25, (j as f64 * 0.25).min(2.0)]);
             }
         }

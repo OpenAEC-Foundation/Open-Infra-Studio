@@ -1,4 +1,3 @@
-"""The end-to-end tests start the Open CAD Studio the plugins are pinned to (VP-1)."""
 import os
 import re
 import sys
@@ -17,7 +16,6 @@ class DefaultOcsTest(unittest.TestCase):
     def test_the_installed_appimage_of_the_pinned_release_is_chosen(self):
         pinned = re.search(r'Open CAD Studio (v[\d.]+) release tag', (ROOT / 'Cargo.toml').read_text(encoding='utf-8'))[1]
         with tempfile.TemporaryDirectory() as home:
-            # As the OpenAEC installer leaves them: an older release next to the pinned one.
             apps = Path(home) / '.local/share/openaec-installer/apps/open-cad-studio'
             apps.mkdir(parents=True)
             for release in ('v2026.44', pinned):

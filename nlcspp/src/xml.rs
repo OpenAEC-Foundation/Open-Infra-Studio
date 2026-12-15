@@ -1,10 +1,3 @@
-//! NLCS++ XML: read deliveries of every version (V11 with an operator root
-//! such as `NLCSnetbeheerAlliander` and a `VersieNummer` element; V12 and
-//! V12.1 with `NLCSnetbeheer` and an `AprojectReferentie`), write V12.1.
-//!
-//! Objects are read generically, so a field the model does not know is kept
-//! (and reported by [`crate::check`]). Geometry keeps its Z.
-
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{self, model};
@@ -13,18 +6,14 @@ use crate::model::{self, model};
 pub enum Geom {
     Point([f64; 3]),
     Line(Vec<[f64; 3]>),
-    /// Outer ring first, then holes.
     Polygon(Vec<Vec<[f64; 3]>>),
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Object {
-    /// The element name: `LSkabel`, `Gleiding`, `AprojectReferentie`, …
     pub kind: String,
-    /// Fields in file order (empty values left out).
     pub attrs: Vec<(String, String)>,
     pub geom: Option<Geom>,
-    /// `EPSG:28992`, `EPSG:7415`, … from the geometry's `srsName`.
     pub srs: Option<String>,
 }
 
@@ -44,11 +33,8 @@ impl Object {
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Delivery {
-    /// The root element's name.
     pub root: String,
-    /// `11`, `12`, `12.1`.
     pub version: Option<String>,
-    /// `Alliander`, `Enexis`, `Stedin` when the file tells.
     pub operator: Option<String>,
     pub project: Option<Object>,
     pub objects: Vec<Object>,
@@ -119,19 +105,9 @@ fn object(n: roxmltree::Node) -> Object {
     o
 }
 
-/// The deepest element nesting of `text`, counted without parsing it.
-/// roxmltree reads nested elements recursively, so this bounds the stack
-/// the parse needs. Comments, CDATA, processing instructions and quoted
-/// attribute values do not count. A DOCTYPE is read the way roxmltree reads
-/// it (`tokenizer.rs`, `parse_doctype`). An entity in its internal subset can
-/// expand to markup, entity in entity up to ten levels deep, so each `<` in
-/// that subset counts ten times on top of the body's nesting.
 fn nesting(text: &str) -> usize {
     let b = text.as_bytes();
-    // The index just past `pat` from `at`, or the end of the text.
     let past = |at: usize, pat: &[u8]| b.get(at..).and_then(|r| r.windows(pat.len()).position(|w| w == pat)).map_or(b.len(), |p| at + p + pat.len());
-    // The index just past the first `>` from `i` outside quoted values;
-    // `count` gets the number of `<` inside them.
     let quoted_end = |mut i: usize, count: &mut usize| {
         let mut quote = None;
         while let Some(&c) = b.get(i) {
@@ -157,7 +133,6 @@ fn nesting(text: &str) -> usize {
         } else if rest.starts_with(b"<?") {
             i = past(at + 2, b"?>");
         } else if rest.starts_with(b"<!") {
-            // A DOCTYPE: its name and quoted identifiers up to `[` or `>`.
             let mut j = at + 2;
             let mut quote = None;
             let mut subset = false;
@@ -172,10 +147,6 @@ fn nesting(text: &str) -> usize {
                     _ => {}
                 }
             }
-            // The internal subset, declaration by declaration. ELEMENT,
-            // ATTLIST and NOTATION end at their first `>`, ENTITY at the
-            // first `>` outside quotes. roxmltree rejects anything else,
-            // so the rest is scanned as body.
             while subset {
                 while b.get(j).is_some_and(u8::is_ascii_whitespace) {
                     j += 1;
@@ -202,7 +173,6 @@ fn nesting(text: &str) -> usize {
             depth = depth.saturating_sub(1);
             i = quoted_end(at + 2, &mut 0);
         } else {
-            // A start tag; an empty element is parsed one level down too.
             i = quoted_end(at + 1, &mut 0);
             deepest = deepest.max(depth + 1);
             if !b[..i].ends_with(b"/>") {
@@ -213,9 +183,6 @@ fn nesting(text: &str) -> usize {
     deepest.saturating_add(dtd.saturating_mul(10))
 }
 
-/// Parses `text`, on a thread with enough stack for its nesting: deep but
-/// valid XML still reads, and too deep XML gives an error instead of
-/// aborting the process with a stack overflow.
 fn document(text: &str) -> Result<roxmltree::Document<'_>, String> {
     let parse = || {
         let opt = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
@@ -233,7 +200,6 @@ fn document(text: &str) -> Result<roxmltree::Document<'_>, String> {
     })
 }
 
-/// Reads an NLCS++ XML delivery.
 pub fn read(text: &str) -> Result<Delivery, String> {
     let text = text.trim_start_matches('\u{feff}');
     let doc = document(text)?;
@@ -271,7 +237,6 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-/// An `xs:ID`: an NCName (a letter first, then letters, digits, `_`, `-`, `.`).
 pub fn xml_id(prefix: &str, s: &str) -> String {
     let body: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') { c } else { '_' }).collect();
     format!("{prefix}{body}")
@@ -304,8 +269,6 @@ fn gml(g: &Geom, srs: &str, id: &str) -> String {
     }
 }
 
-/// One object as V12.1 XML, its fields in the order of the model (unknown
-/// fields are left out: the schema would reject them).
 fn write_object(o: &Object, fields: &[model::Field], srs: &str, n: usize) -> String {
     let id = o.get("ID").map(str::to_string).unwrap_or_else(|| xml_id("H", o.get("Handle").unwrap_or(&n.to_string())));
     let mut s = format!("\t<{} gml:id=\"{}\">\n", o.kind, esc(&xml_id("f_", &id)));
@@ -325,26 +288,13 @@ fn write_object(o: &Object, fields: &[model::Field], srs: &str, n: usize) -> Str
     s
 }
 
-/// A reference (an IDREF field) that names no object of the delivery.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dangling {
-    /// The object's index in the slice given to [`relink`].
     pub object: usize,
     pub field: String,
-    /// The ID it named.
     pub id: String,
 }
 
-/// Points the references of a delivery at the new IDs of its objects.
-///
-/// Each object's `ID` field holds its new ID. `source[i]` is where object
-/// `i` came from: its import (any key unique per import) and its ID in that
-/// delivery. A reference of an imported object names an object of the same
-/// import by its source ID and gets that object's new ID; when two objects
-/// of one import had the same source ID (a copy in the drawing), the first
-/// one keeps the link. A reference of an object made in the drawing names a
-/// new ID. A reference that names no object is removed (the schema rejects
-/// a delivery with it) and returned.
 pub fn relink(objects: &mut [Object], source: &[Option<(String, String)>]) -> Vec<Dangling> {
     let m = model();
     let mut by_source: HashMap<(String, String), String> = HashMap::new();
@@ -376,9 +326,6 @@ pub fn relink(objects: &mut [Object], source: &[Option<(String, String)>]) -> Ve
     out
 }
 
-/// A V12.1 delivery for `operator`, objects in drawing order, coordinates
-/// in `srs` (EPSG:28992 or EPSG:7415). Objects of kinds the model does not
-/// know are skipped (and counted by the check).
 pub fn write(d: &Delivery, operator: &str, srs: &str) -> String {
     let m = model();
     let op = m.netbeheerders.get(operator);
@@ -411,7 +358,6 @@ pub fn write(d: &Delivery, operator: &str, srs: &str) -> String {
 mod tests {
     use super::*;
 
-    /// One object whose child is nested `depth` elements deep.
     fn nested(depth: usize) -> String {
         format!("<NLCSnetbeheer><LSkabel>{}{}</LSkabel></NLCSnetbeheer>", "<a>".repeat(depth), "</a>".repeat(depth))
     }
@@ -422,12 +368,9 @@ mod tests {
         assert_eq!(nesting("<a x='>' y=\"/>\"><b/></a>"), 2);
         assert_eq!(nesting("<?xml version=\"1.0\"?><a><!-- <b><c> --><![CDATA[<b><c>]]><?pi <b> ?></a>"), 1);
         assert_eq!(nesting("<!DOCTYPE a SYSTEM \"a.dtd\"><a><b/></a>"), 2);
-        // Markup in entities can expand anywhere: each `<` in the subset counts ten times.
         assert_eq!(nesting("<!DOCTYPE a [<!-- ]> --><!ENTITY e \"<b><c/></b>\">]><a>&e;</a>"), 1 + 10 * 4);
         assert_eq!(nesting("<!DOCTYPE a [<!ENTITY x 'it''s'><?pi ]> ?>]><a><b><c/></b></a>"), 3 + 10);
         assert_eq!(nesting(&nested(1000)), 1002);
-        // roxmltree ends ELEMENT, ATTLIST and NOTATION at their first `>`:
-        // a `<!--` or `<?` inside one starts no comment or instruction.
         assert_eq!(nesting("<!DOCTYPE r [<!ELEMENT r <!-- >]><r><a><b/></a>--></r>"), 3);
         assert_eq!(nesting("<!DOCTYPE r [<!ATTLIST r x CDATA \"<?p\" >]><r><a><b/></a>?></r>"), 3);
     }
@@ -449,15 +392,12 @@ mod tests {
     fn deep_markup_from_an_entity_gets_an_answer() {
         let e = format!("{}{}", "<a>".repeat(20_000), "</a>".repeat(20_000));
         let text = format!("<!DOCTYPE NLCSnetbeheer [<!ENTITY e \"{e}\">]><NLCSnetbeheer><LSkabel>&e;</LSkabel></NLCSnetbeheer>");
-        // Either a delivery or an error message; no abort.
         let objects = std::thread::Builder::new().stack_size(2 << 20).spawn(move || read(&text).map(|d| d.objects.len())).unwrap().join().unwrap();
         assert!(objects.as_ref().map_or_else(|e| e.contains("te diep"), |n| *n == 1), "{objects:?}");
     }
 
     #[test]
     fn deeply_nested_xml_does_not_overflow_the_stack() {
-        // Host commands run on threads with the default 2 MiB stack. Without
-        // a guard, roxmltree's recursion aborts the process here (SIGABRT).
         let text = nested(50_000);
         let objects = std::thread::Builder::new()
             .stack_size(2 << 20)
@@ -507,7 +447,6 @@ mod tests {
         let x = write(&d, "Alliander", "EPSG:28992");
         assert!(x.contains("NLCS_NetbeheerAllianderV12.1Import_Keuzelijst.xsd"));
         assert!(x.contains("<ID>H561D</ID>") && x.contains("gml:id=\"f_H561D\""));
-        // The fields come in the order of the schema: ID after Handle, Uitvoering before Status.
         let k = x.find("<Handle>561D").unwrap();
         assert!(k < x.find("<ID>H561D").unwrap() && x.find("<Uitvoering>").unwrap() < x.find("<Status>BESTAAND").unwrap());
         let back = read(&x).unwrap();
@@ -539,8 +478,6 @@ mod tests {
             obj("Averplaatsing", "H4D", &[("AssetObjectID", "H2B")]),
             obj("Averplaatsing", "H6F", &[("AssetObjectID", "OLD_ASSET")]),
         ];
-        // Two imports, a and b, with the same IDs; H2B is a copy of H1A in
-        // the drawing; H4D and H6F were drawn by hand.
         let source = [Some(("a", "OLD_ASSET")), Some(("a", "OLD_ASSET")), Some(("a", "OLD_PHOTO")), Some(("b", "OLD_ASSET")), Some(("b", "OLD_DOC")), Some(("a", "OLD_NOTE")), Some(("a", "OLD_CONTENT")), None, None]
             .map(|s| s.map(|(i, id)| (i.to_string(), id.to_string())));
         let dangling = relink(&mut objects, &source);

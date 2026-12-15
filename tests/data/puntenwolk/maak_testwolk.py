@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""Make the synthetic point clouds of the point cloud tests (standard
-library only, deterministic).
-
-  onbewerkt.las   an unclassified airborne-like scan of 80 x 60 m in RD
-                  (every point class 1): rolling ground, a building of
-                  20 x 15 m with a flat roof 7 m up, and three trees. The
-                  ground filter must find the ground under them.
-  brug.ply        a footbridge of 20 x 4 m sampled on every face (binary
-                  PLY, doubles): a deck 4.0-4.6 m up on two piers.
-
-The ground height is z = 0.8 + 0.01 (x - X0) + 0.3 sin((x - X0) / 12)
-cos((y - Y0) / 9), so a test can check a TIN against it.
-
-    python3 tests/data/puntenwolk/maak_testwolk.py
-"""
 
 import math
 import random
@@ -50,7 +35,6 @@ def scan():
                 pts.append((px, py, g))
             x += step
         y += step
-    # Some points on the walls.
     b = BUILDING
     for k in range(200):
         t = k / 200.0
@@ -60,7 +44,6 @@ def scan():
 
 
 def write_las(path, pts):
-    """LAS 1.2, point format 0, every point class 1 (unclassified)."""
     scale = 0.001
     off = (X0, Y0, 0.0)
     xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
@@ -91,8 +74,6 @@ def write_las(path, pts):
 
 
 def bridge():
-    """A footbridge sampled every 0.12 m: deck 20 x 4 m, 0.6 m thick, its
-    underside 4.0 m up, on two piers of 0.8 x 4 m."""
     bx, by = X0 + 10.0, Y0 - 30.0
     s = 0.12
     pts = []

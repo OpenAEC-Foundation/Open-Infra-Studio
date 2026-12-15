@@ -5,8 +5,6 @@ use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 
 fn wide(s: &OsStr) -> Vec<u16> { s.encode_wide().chain(Some(0)).collect() }
 
-// HKCR wordt alleen binnen dit testproces omgeleid. De bestaande PDF-associatie
-// van de gebruiker wordt niet gewijzigd. Ook bij een mislukte assertie opruimen.
 struct Association { key: HKEY, name: Vec<u16>, overridden: bool }
 
 impl Association {
@@ -54,8 +52,6 @@ impl Association {
                     errors.push(format!("registersleutel sluiten: foutcode {status}"));
                 }
             }
-            // Met een subsleutelnaam verwijdert RegDeleteTreeW ook die sleutel.
-            // Een tweede RegDeleteKeyW zou ERROR_FILE_NOT_FOUND opleveren.
             let status = RegDeleteTreeW(HKEY_CURRENT_USER, self.name.as_ptr());
             if status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND {
                 errors.push(format!("registersleutel verwijderen: foutcode {status}"));
@@ -67,7 +63,6 @@ impl Association {
 
 impl Drop for Association {
     fn drop(&mut self) {
-        // Ook bij een eerdere panic opruimen, zonder een tweede panic te maken.
         for error in self.cleanup() {
             eprintln!("Opruimen testassociatie: {error}");
         }
@@ -91,9 +86,6 @@ fn pdf() -> Vec<u8> {
 }
 
 fn verify_received_file(file: &Path, received: &str) -> Result<(), String> {
-    // Windows mag het uitgebreide padvoorvoegsel verwijderen. Het ontvangen
-    // pad moet wel naar precies het bedoelde bestand wijzen; canonicalize
-    // breidt een letterlijke omgevingsvariabelenaam zoals %TEMP% niet uit.
     let expected = file.canonicalize().map_err(|e| e.to_string())?;
     let actual = Path::new(received).canonicalize().map_err(|e| format!("ontvangen pad bestaat niet: {received}: {e}"))?;
     if actual != expected { return Err(format!("ander bestand ontvangen: {received}")); }
@@ -101,8 +93,6 @@ fn verify_received_file(file: &Path, received: &str) -> Result<(), String> {
 }
 
 fn reaches_viewer(file: &Path) -> Result<(), String> {
-    // De gewone en uitgebreide padvorm verwijzen naar hetzelfde bestand.
-    // Elke aanroep moet eigen, nieuwe markeringen opleveren.
     for extension in ["viewed", "executed"] {
         let marker = file.with_extension(extension);
         if marker.exists() { fs::remove_file(marker).map_err(|e| e.to_string())?; }
@@ -132,7 +122,6 @@ fn windows_document_association() {
     let mut association = Association::new(Path::new(&probe));
     let mut errors = Vec::new();
 
-    // De vermomde bijlage gaat via de ZIP-route, precies zoals bij Openen.
     let delivery = dir.join("Levering.zip");
     {
         use std::io::Write;
@@ -142,15 +131,12 @@ fn windows_document_association() {
         zip.finish().unwrap();
     }
     let disguised = attachment_file(&delivery, "bronnen/KL1001/brief.pdf", &dir.join("cache")).unwrap();
-    // Controleer ook dat precies deze uitgepakte bytes als PE uitvoerbaar zijn.
     assert!(std::process::Command::new(&disguised).status().unwrap().success());
     assert!(disguised.with_extension("executed").exists());
     println!("Positieve controle: hetzelfde uitgepakte PE als .pdf rechtstreeks uitgevoerd.");
     let ordinary = PathBuf::from(disguised.to_str().unwrap().strip_prefix(r"\\?\").unwrap_or(disguised.to_str().unwrap()));
     assert_eq!(fs::read(&ordinary).unwrap(), fs::read(&disguised).unwrap());
     assert!(verify_received_file(&disguised, ordinary.to_str().unwrap()).is_ok());
-    // De .exe bevat dezelfde bytes, maar is een ander bestand. Alleen gelijke
-    // inhoud is geen bewijs dat de viewer de bedoelde bijlage heeft ontvangen.
     assert!(verify_received_file(&disguised, program.to_str().unwrap()).is_err());
     println!("Padcontrole: beide notaties gelijk; ander bestand met dezelfde inhoud geweigerd.");
     for (label, file) in [("PE als PDF", &ordinary), ("PE als PDF met uitgepakt pad", &disguised)] {
@@ -164,8 +150,6 @@ fn windows_document_association() {
         }
     }
 
-    // Geldige PDF in een geldige map met procenttekens, ook een letterlijke
-    // omgevingsvariabelenaam. Controleer het volledige pad bij de echte viewer.
     let project = dir.join("Ontwerp 100% & Water (R&D)!^/Letterlijk %TEMP%");
     fs::create_dir_all(project.join("bronnen/KL1001")).unwrap();
     fs::write(project.join("bronnen/KL1001/brief.pdf"), pdf()).unwrap();
@@ -180,7 +164,6 @@ fn windows_document_association() {
 
     assert!(attachment_file(&delivery, "bronnen/KL1001/brief.exe", &dir.join("cache")).is_err());
     assert!(open_file(&program).is_err());
-    // Een fout van de documentassociatie moet als fout terugkomen.
     if errors.is_empty() {
         if open_file(&dir.join("ontbreekt.pdf")).is_ok() {
             errors.push("ontbrekend bestand niet als fout gemeld".into());
@@ -192,7 +175,6 @@ fn windows_document_association() {
         }
     }
     errors.extend(association.cleanup());
-    // Controleer de werkelijke registerstaat na het opruimen.
     let mut key = ptr::null_mut();
     let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, association.name.as_ptr(), 0, KEY_READ, &mut key) };
     if status != ERROR_FILE_NOT_FOUND {

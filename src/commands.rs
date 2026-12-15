@@ -1,16 +1,4 @@
-//! Command names. The English name is the command's name: the ribbon, help,
-//! documentation, MCP server and messages use it. Older names (mostly Dutch)
-//! keep working as aliases, so existing scripts, macros and agents do not
-//! break. Both plugins put every command line through [`normalise`] before
-//! anything reads it, so the rest of the code only sees the English name.
-//! Standalone ribbon buttons keep their old ids so saved Quick Access Toolbar
-//! buttons remain enabled; their events use the English command names.
-
-/// `(alias, name)`: an older name and the command it runs. An alias keeps
-/// its plugin's prefix, because the host routes by prefix before the plugin
-/// sees the command.
 pub const ALIASES: &[(&str, &str)] = &[
-    // GIS tab.
     ("GIS_BESTAND", "GIS_FILE"),
     ("GIS_BESTAND_IMPORT", "GIS_FILE_IMPORT"),
     ("GIS_BGT_BIJWERKEN", "GIS_BGT_UPDATE"),
@@ -62,7 +50,6 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("GIS_VOERTUIGEN", "GIS_VEHICLES"),
     ("GIS_VOERTUIGOVERZICHT", "GIS_VEHICLE_CATALOG"),
     ("GIS_VEHICLE_CATALOGUE", "GIS_VEHICLE_CATALOG"),
-    // Civiel tab.
     ("CIV_ANALYSE", "CIV_ELEVATION_ANALYSIS"),
     ("CIV_AS", "CIV_ALIGNMENT"),
     ("CIV_AS_OFFSET", "CIV_ALIGNMENT_OFFSET"),
@@ -123,13 +110,10 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("CIV_ZICHT", "CIV_SIGHT_DISTANCE"),
 ];
 
-/// The command `verb` (uppercase) runs: its English name.
 pub fn canonical(verb: &str) -> &str {
     ALIASES.iter().find(|(alias, _)| *alias == verb).map_or(verb, |(_, name)| name)
 }
 
-/// `cmd` with its first word replaced by the command's name, uppercase; the
-/// arguments keep their case (paths).
 pub fn normalise(cmd: &str) -> String {
     let cmd = cmd.trim_start();
     let (verb, rest) = cmd.split_at(cmd.find(char::is_whitespace).unwrap_or(cmd.len()));
@@ -172,7 +156,6 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     }
 
-    /// Text files of the repository, without build output and history.
     fn files(dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
@@ -182,7 +165,6 @@ mod tests {
                     files(&path, out);
                 }
             } else if matches!(path.extension().and_then(|e| e.to_str()), Some("rs" | "py" | "md" | "json" | "jsonl" | "toml" | "yml" | "txt"))
-                // History and the upgrade fixture retain the names used before the change.
                 && !matches!(name.as_str(), "RELEASE_NOTES.md" | "knownbugs.md" | "ribbon-command-ids.txt")
                 && path != root().join("src/commands.rs")
             {
@@ -191,12 +173,9 @@ mod tests {
         }
     }
 
-    /// Whether `text` names `word` as a whole command name.
     fn names(text: &str, word: &str, ribbon_ids: bool) -> bool {
         let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
         text.match_indices(word).any(|(i, _)| {
-            // Only the id argument of a standalone ribbon builder (or ToolDef)
-            // may keep the old name. Events, menus, help and docs must be English.
             let kept_id = ribbon_ids && ["tool(\"", "small(\"", "large(\"", "file_tool(\"", "id: \""]
                 .iter().any(|start| text[..i].ends_with(start));
             !kept_id && !text[..i].chars().next_back().is_some_and(part) && !text[i + word.len()..].chars().next().is_some_and(part)
@@ -237,7 +216,6 @@ mod tests {
 
     #[test]
     fn the_dutch_command_names_are_aliases() {
-        // A sample over both plugins; the table itself lists them all.
         for (alias, name) in [
             ("GIS_LOCATIE", "GIS_LOCATION"),
             ("GIS_GEBIED", "GIS_AREA"),

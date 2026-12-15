@@ -1,8 +1,3 @@
-//! NLCS validation of a drawing: layer names,
-//! layer colour/lineweight/linetype per drawing status, element properties
-//! ByLayer, elements on layer 0, text heights and empty layers. Findings
-//! that can be repaired carry their repair.
-
 use std::collections::{BTreeMap, HashMap};
 
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, LineWeight};
@@ -26,7 +21,6 @@ impl Severity {
     }
 }
 
-/// The rules, in report order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Rule {
     LayerName,
@@ -85,12 +79,9 @@ impl Rule {
     }
 }
 
-/// A repair the plugin can carry out.
 #[derive(Clone, Debug)]
 pub enum Repair {
-    /// Set the layer's colour, lineweight and linetype to the NLCS values.
     LayerStyle(LayerSpec),
-    /// Set colour, lineweight and linetype of these elements to ByLayer.
     ByLayer(Vec<Handle>),
 }
 
@@ -99,21 +90,16 @@ pub struct Finding {
     pub rule: Rule,
     pub layer: String,
     pub message: String,
-    /// The elements concerned (for selecting them in the drawing).
     pub handles: Vec<Handle>,
     pub repair: Option<Repair>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Options {
-    /// Plot scale denominator, for text heights in paper millimetres.
     pub scale: f64,
-    /// Drawing units per metre.
     pub unit_factor: f64,
     pub text_heights: bool,
     pub empty_layers: bool,
-    /// Layer colours, lineweights and linetypes are known (not so for a very
-    /// large drawing, read from the host's shared view): check them.
     pub layer_props: bool,
 }
 
@@ -129,13 +115,10 @@ pub struct Report {
     pub layers: usize,
     pub nlcs_layers: usize,
     pub entities: usize,
-    /// Elements on a valid NLCS layer whose layer and own properties conform.
     pub conform_entities: usize,
-    /// Layer colours, lineweights and linetypes were checked.
     pub layer_props: bool,
 }
 
-/// "1 fout", "3 fouten".
 pub fn counted(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -144,9 +127,6 @@ impl Report {
     pub fn count(&self, s: Severity) -> usize {
         self.findings.iter().filter(|f| f.rule.severity() == s).count()
     }
-    /// Share of the elements that conform, in percent.
-    /// The score as shown: rounded down, so never "100 %" while an element
-    /// is off (99,97 % reads 99,9 %).
     pub fn score_label(&self) -> String {
         if self.conform_entities >= self.entities {
             "100 %".into()
@@ -170,7 +150,6 @@ impl Report {
     }
 }
 
-/// Layers left out of the check: the CAD system's own and external references.
 fn exempt(name: &str) -> bool {
     name == "0" || name.eq_ignore_ascii_case("Defpoints") || name.contains('|')
 }
@@ -189,7 +168,6 @@ fn lineweight_value(l: &LineWeight) -> Option<i16> {
     }
 }
 
-/// Text height of an element in drawing units, if it is a text.
 fn text_height(e: &EntityType) -> Option<f64> {
     match e {
         EntityType::Text(t) => Some(t.height),
@@ -198,12 +176,10 @@ fn text_height(e: &EntityType) -> Option<f64> {
     }
 }
 
-/// The NLCS text classes in paper millimetres.
 const TEXT_CLASSES: &[f64] = &[1.8, 2.5, 3.0, 3.5, 5.0, 7.0];
 
 pub fn check(doc: &CadDocument, opt: &Options) -> Report {
     let mut report = Report { layers: doc.layers.iter().count(), layer_props: opt.layer_props, ..Default::default() };
-    // Elements per layer.
     let mut per_layer: HashMap<String, Vec<&EntityType>> = HashMap::new();
     for e in doc.model_space_entities() {
         if matches!(e, EntityType::Viewport(_) | EntityType::AttributeDefinition(_)) {
@@ -259,7 +235,6 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                 repair: None,
             });
         }
-        // Layer properties against the table for this status.
         let spec = nlcs::layer_of(obj, &parsed, &name);
         let mut style = Vec::new();
         if opt.layer_props && color_index(&layer.color) != Some(spec.color.max(1)) {
@@ -296,14 +271,10 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
         }
         if !style.is_empty() {
             layer_ok = false;
-            // One repair for the layer, on its first style finding.
             if let Some(f) = report.findings.iter_mut().rev().find(|f| f.layer == name && style.contains(&f.rule)) {
                 f.repair = Some(Repair::LayerStyle(spec.clone()));
             }
         }
-        // Element properties: ByLayer, except the text class pen of texts
-        // and a sheet's legend samples, which show the pen of the layer
-        // they explain (#142).
         let legend = parsed.group == "AL" && parsed.object == "LEGENDA" && parsed.element == "G";
         let mut colour = Vec::new();
         let mut weight = Vec::new();
@@ -393,8 +364,6 @@ fn describe_lineweight(l: &LineWeight) -> String {
     }
 }
 
-/// Carry out repairs in the drawing: layer styles, then element properties
-/// to ByLayer (one undo step).
 pub fn repair(doc: &CadDocument, repairs: &[&Repair]) -> Result<String, String> {
     let mut layers = 0;
     let mut wanted: std::collections::HashSet<Handle> = std::collections::HashSet::new();
@@ -422,7 +391,6 @@ pub fn repair(doc: &CadDocument, repairs: &[&Repair]) -> Result<String, String> 
     Ok(format!("NLCS hersteld: {layers} laag/lagen kregen de NLCS-kleur, -lijndikte en -lijntype; {n} element(en) staan nu op DuLaag."))
 }
 
-/// A Markdown report for the project file.
 pub fn markdown(r: &Report, drawing: &str, opt: &Options) -> String {
     let mut md = format!(
         "# NLCS-controle — {drawing}\n\nNLCS 5.02, tekstklassen bij 1:{}. {} lagen ({} NLCS), {} elementen; **{} conform**. {}, {}, {}.\n\n",
@@ -474,16 +442,13 @@ mod tests {
         let good = nlcs::layer(nlcs::object_by_name("VH", "GESLOTENVERHARDING_ASFALT").unwrap(), nlcs::Status::B, "XX", nlcs::Element::G);
         layer(&mut doc, &good.name, good.color, good.lineweight.unwrap(), &good.linetype);
         line(&mut doc, &good.name, Color::ByLayer);
-        // Wrong colour on the layer, an element with its own colour.
         layer(&mut doc, "B-XX-VH-OPENVERHARDING-G", 1, 18, "CONTINUOUS");
         line(&mut doc, "B-XX-VH-OPENVERHARDING-G", Color::Index(3));
-        // Not NLCS, unknown object, wrong element.
         layer(&mut doc, "WEGEN", 7, 25, "CONTINUOUS");
         line(&mut doc, "WEGEN", Color::ByLayer);
         layer(&mut doc, "B-XX-VH-BESTAATNIET-G", 7, 25, "CONTINUOUS");
         layer(&mut doc, "B-XX-VH-GESLOTENVERHARDING_ASFALT-Q", 7, 25, "CONTINUOUS");
         line(&mut doc, "0", Color::ByLayer);
-        // A text of 2.5 mm at 1:500 in the T2.5 pen is fine; 4 mm is not a class.
         for (h, c) in [(1.25, Color::Index(7)), (2.0, Color::ByLayer)] {
             let mut t = EntityType::Text(Text::with_value("x", Vector3::new(0.0, 0.0, 0.0)).with_height(h));
             t.common_mut().layer = good.name.clone();
@@ -498,7 +463,6 @@ mod tests {
         for expected in [Rule::LayerName, Rule::LayerObject, Rule::LayerElement, Rule::LayerColor, Rule::EntityColor, Rule::LayerZero, Rule::TextHeight] {
             assert!(rules.contains(&expected), "{expected:?} ontbreekt in {rules:?}");
         }
-        // The well-made layer itself raises nothing but the text height.
         assert!(r.findings.iter().filter(|f| f.layer == good.name).all(|f| f.rule == Rule::TextHeight), "{:?}", r.findings);
         assert!(r.repairs().iter().any(|x| matches!(x, Repair::LayerStyle(s) if s.name == "B-XX-VH-OPENVERHARDING-G")));
         assert!(r.repairs().iter().any(|x| matches!(x, Repair::ByLayer(h) if h.len() == 1)));
@@ -506,9 +470,6 @@ mod tests {
         assert!(markdown(&r, "test.dwg", &Options::default()).contains("L4 Laagkleur"));
     }
 
-    /// A legend sample of a drawing sheet shows the pen of the layer it
-    /// explains (#142): on the legend layer that is no ByLayer finding to
-    /// repair. Everything else on that layer is checked as usual.
     #[test]
     fn legend_samples_keep_the_pen_of_their_layer() {
         let mut doc = CadDocument::new();
@@ -523,12 +484,10 @@ mod tests {
         let stroke = sample.clone();
         sample.common_mut().extended_data.add_record(crate::bridge::object_data([("bron", "tekenblad".to_string())]));
         let _ = doc.add_entity(sample.clone());
-        // A stroke someone drew there in that pen, and a 4 mm text.
         let stroke = doc.add_entity(stroke).unwrap();
         let mut text = EntityType::Text(Text::with_value("LEGENDA", Vector3::new(0.0, 0.0, 0.0)).with_height(2.0));
         text.common_mut().layer = legend.name.clone();
         let _ = doc.add_entity(text);
-        // The sample's pen on a content layer is still a finding.
         let road = nlcs::layer(nlcs::object_by_name("VH", "GESLOTENVERHARDING_ASFALT").unwrap(), nlcs::Status::B, "XX", nlcs::Element::G);
         layer(&mut doc, &road.name, road.color, road.lineweight.unwrap(), &road.linetype);
         sample.common_mut().layer = road.name.clone();

@@ -1,8 +1,3 @@
-//! CityJSON reader (1.0, 1.1, 2.0) and CityJSONSeq (`.city.jsonl`): the
-//! same city objects as the CityGML reader. A whole CityJSON file is read
-//! with its objects left as raw text and parsed one at a time, so files of
-//! a whole city (hundreds of MB) do not become one huge JSON tree.
-
 use std::collections::HashMap;
 
 use serde::Deserialize;
@@ -30,8 +25,6 @@ struct Doc<'a> {
     vertices: Vec<[f64; 3]>,
 }
 
-/// The CRS of a CityJSON text, without parsing it: the first
-/// `"referenceSystem": "…"` (CityJSON 1.0 `"crs": {"epsg": n}` too).
 pub fn crs_of(text: &str) -> Option<String> {
     if let Some(i) = text.find("\"referenceSystem\"") {
         let rest = &text[i + 17..];
@@ -72,7 +65,6 @@ fn height(a: &Value) -> Option<f64> {
     a["measuredHeight"].as_f64().or_else(|| Some(a["b3_h_dak_70p"].as_f64()? - a["b3_h_maaiveld"].as_f64()?))
 }
 
-/// One city object: its highest LoD geometry with semantics.
 fn convert(id: &str, o: &Value, parent: Option<&Value>, verts: &[[f64; 3]]) -> Result<Option<CityObject>, String> {
     let class = o["type"].as_str().unwrap_or("").trim_start_matches('+').to_string();
     let Some(geometry) = o["geometry"].as_array() else { return Ok(None) };
@@ -102,13 +94,11 @@ fn convert(id: &str, o: &Value, parent: Option<&Value>, verts: &[[f64; 3]]) -> R
     let b = &g["boundaries"];
     let vals = &g["semantics"]["values"];
     match g["type"].as_str().unwrap_or("") {
-        // [surface][ring][vertex]; values [surface].
         "MultiSurface" | "CompositeSurface" => {
             for (i, s) in array(b)?.iter().enumerate() {
                 push(s, &vals[i])?;
             }
         }
-        // [shell][surface][ring][vertex]; values [shell][surface].
         "Solid" => {
             for (h, shell) in array(b)?.iter().enumerate() {
                 for (i, s) in array(shell)?.iter().enumerate() {
@@ -116,7 +106,6 @@ fn convert(id: &str, o: &Value, parent: Option<&Value>, verts: &[[f64; 3]]) -> R
                 }
             }
         }
-        // [solid][shell][surface][ring][vertex].
         _ => {
             for (k, solid) in array(b)?.iter().enumerate() {
                 for (h, shell) in array(solid)?.iter().enumerate() {
@@ -182,15 +171,12 @@ fn read_objects(doc: &Doc, model: &mut CityModel, line: Option<usize>, keep: &dy
     }
 }
 
-/// Read CityJSON or CityJSONSeq text; `keep` decides per object.
 pub fn parse_with(text: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
     let mut model = CityModel { crs: crs_of(text), ..Default::default() };
     let mut lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty());
     let (header_line, first) = lines.next().ok_or("CityJSON: leeg bestand")?;
     let seq = serde_json::from_str::<Value>(first).is_ok_and(|v| v["type"] == "CityJSON") && lines.clone().next().is_some();
     if seq {
-        // CityJSONSeq: a header line, then one feature (with its own
-        // vertices) per line.
         let header: Value = serde_json::from_str(first).map_err(|e| format!("CityJSON: {e}"))?;
         let t: Option<Transform> = serde_json::from_value(header["transform"].clone()).map_err(|e| format!("CityJSON: regel {}: transformatie: {e}", header_line + 1))?;
         for (n, (line_index, line)) in lines.enumerate() {
@@ -216,13 +202,10 @@ pub fn parse_with(text: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn
         if std::env::var_os("CITY_TIMING").is_some() {
             eprintln!("doc {:.2} s", t0.elapsed().as_secs_f64());
         }
-        // 3D BAG API pages keep the transform in the metadata.
         let t = match doc.transform.take() {
             Some(t) => Some(t),
             None => serde_json::from_value(doc.metadata.as_ref().map(|m| m["transform"].clone()).unwrap_or(Value::Null)).map_err(|e| format!("CityJSON: transformatie: {e}"))?,
         };
-        // Overflow is checked when an object uses a vertex. One unusable
-        // vertex must not discard unrelated objects using finite vertices.
         apply(&t, &mut doc.vertices);
         read_objects(&doc, &mut model, None, keep, progress);
     }
@@ -288,8 +271,6 @@ mod tests {
                 Some(vertices) => bad["vertices"] = serde_json::from_str(vertices).unwrap(),
                 None => { bad.as_object_mut().unwrap().remove("vertices"); }
             }
-            // Preserve the valid feature and append a broken second one.
-            // Recovery must identify the omitted record, never silently drop it.
             let text = format!("{}\n{}\n{bad}\n", rows[0], rows[1]);
             let data = parse_with(&text, &|_| true, &|_| {}).unwrap();
             assert_eq!((data.seen, data.objects.len()), (1, 1), "{vertices:?}");

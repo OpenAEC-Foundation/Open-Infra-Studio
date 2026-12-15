@@ -1,6 +1,3 @@
-//! Blocking HTTP for the GIS services (runs on worker threads, never on the
-//! host's dispatch path).
-
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -59,21 +56,14 @@ fn finish(url: &str, resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>
     Ok(Fetched { content_type, body })
 }
 
-/// An error of [`finish`] for a request the server refused as such (4xx),
-/// such as a tile it does not have.
 pub fn is_client_error(error: &str) -> bool {
     error.starts_with("HTTP 4")
 }
 
-/// An error of [`finish`] that refuses the client rather than the request:
-/// authentication (401, 403, 407) or a rate limit (429). Another request to
-/// the same server would be refused alike.
 pub fn is_refused(error: &str) -> bool {
     ["HTTP 401 ", "HTTP 403 ", "HTTP 407 ", "HTTP 429 "].iter().any(|code| error.starts_with(code))
 }
 
-/// An error of [`finish`] for something the server does not have, such as a
-/// tile outside its coverage (404, or another 4xx that is not [`is_refused`]).
 pub fn is_missing(error: &str) -> bool {
     is_client_error(error) && !is_refused(error)
 }
@@ -87,9 +77,6 @@ pub fn get_text(url: &str) -> Result<String, String> {
     Ok(decode_text(f.body))
 }
 
-/// UTF-8, or else Latin-1 (some services answer in ISO-8859-1, e.g. the
-/// Spanish cadastre): every byte one character, and an XML declaration that
-/// names the old encoding says UTF-8 from then on.
 pub fn decode_text(body: Vec<u8>) -> String {
     match String::from_utf8(body) {
         Ok(s) => s,
@@ -114,12 +101,9 @@ pub fn get_json(url: &str) -> Result<serde_json::Value, String> {
     })
 }
 
-/// Bytes `start..=end` of a remote file (HTTP range request), for cloud
-/// optimised formats such as COPC.
 pub fn get_range(url: &str, start: u64, end: u64) -> Result<Vec<u8>, String> {
     let range = format!("bytes={start}-{end}");
     let mut last = String::new();
-    // Object storage occasionally drops a connection: try a few times.
     for attempt in 0..3 {
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(500 * attempt));
@@ -132,7 +116,6 @@ pub fn get_range(url: &str, start: u64, end: u64) -> Result<Vec<u8>, String> {
     Err(last)
 }
 
-/// Size of a remote file from a HEAD request.
 pub fn content_length(url: &str) -> Result<u64, String> {
     let resp = default_agent().head(url).call().map_err(|e| format!("{}: {e}", host_of(url)))?;
     let status = resp.status().as_u16();
@@ -146,25 +129,16 @@ pub fn content_length(url: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("{}: geen bestandsgrootte", host_of(url)))
 }
 
-/// An HTTP answer of any status, for callers that decide themselves what a
-/// status means (retry, back off, next server).
 pub struct Answer {
     pub status: u16,
-    /// `Retry-After` in seconds; an HTTP date is counted from now.
     pub retry_after: Option<u64>,
-    /// Empty unless the status is 2xx: an error body is not read, so a
-    /// connection that breaks during it cannot hide the status.
     pub body: Vec<u8>,
 }
 
-/// Why no HTTP answer came back at all.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Transport {
-    /// No complete answer within the timeout.
     Timeout,
-    /// The host name does not resolve.
     HostNotFound,
-    /// Refused, reset, TLS and other connection errors.
     Other(String),
 }
 
@@ -173,14 +147,11 @@ fn transport(e: ureq::Error) -> Transport {
         ureq::Error::Timeout(_) => Transport::Timeout,
         ureq::Error::HostNotFound => Transport::HostNotFound,
         ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => Transport::Timeout,
-        // The system resolver reports an unknown name as an I/O error.
         ureq::Error::Io(io) if io.to_string().contains("lookup address") || io.to_string().contains("No such host") => Transport::HostNotFound,
         e => Transport::Other(e.to_string()),
     }
 }
 
-/// A `Retry-After` value in seconds from `now`: delay-seconds, or an HTTP
-/// date (a date already past means no wait).
 fn retry_after(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<u64> {
     let value = value.trim();
     value.parse().ok().or_else(|| {
@@ -189,9 +160,6 @@ fn retry_after(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<u64> {
     })
 }
 
-/// POST `application/x-www-form-urlencoded` with an explicit timeout for the
-/// whole exchange; every HTTP status is returned as an [`Answer`], as soon as
-/// its headers are in when it is not a success.
 pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Answer, Transport> {
     let mut resp = agent(timeout_s).post(url).send_form(form.iter().copied()).map_err(transport)?;
     let status = resp.status().as_u16();
@@ -203,12 +171,10 @@ pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Ans
     Ok(Answer { status, retry_after, body })
 }
 
-/// POST a JSON body (search APIs such as the BRO's) with an explicit timeout.
 pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<Fetched, String> {
     finish(url, agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string()))
 }
 
-/// Fetch an image; an XML/HTML answer is turned into the server's own error.
 pub fn get_image(url: &str) -> Result<Vec<u8>, String> {
     let f = get(url)?;
     if !f.content_type.starts_with("image/") {
@@ -220,9 +186,7 @@ pub fn get_image(url: &str) -> Result<Vec<u8>, String> {
     Ok(f.body)
 }
 
-/// The message of an OGC ServiceException / ows:ExceptionText.
 pub fn service_error(text: &str) -> Option<String> {
-    // OGC exceptions, and the BRO's `brocom:rejectionReason`.
     for tag in ["<ServiceException>", "<ServiceException ", ":ServiceException>", ":ServiceException ", ":ExceptionText>", "<ExceptionText>", ":rejectionReason>"] {
         let Some(open) = text.find(tag) else { continue };
         let Some(start) = text[open..].find('>').map(|i| open + i + 1) else { continue };
@@ -236,7 +200,6 @@ pub fn service_error(text: &str) -> Option<String> {
     None
 }
 
-/// Percent-encode a query component.
 pub fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -248,7 +211,6 @@ pub fn encode(s: &str) -> String {
     out
 }
 
-/// Add/replace query parameters on a service URL.
 pub fn with_params(base: &str, params: &[(&str, String)]) -> String {
     let (path, query) = base.split_once('?').unwrap_or((base, ""));
     let mut kept: Vec<String> = query
@@ -264,7 +226,6 @@ pub fn with_params(base: &str, params: &[(&str, String)]) -> String {
     format!("{path}?{}", kept.join("&"))
 }
 
-/// Remove the OGC request parameters a user may have pasted with a URL.
 pub fn clean_service_url(url: &str) -> String {
     let url = url.trim();
     let (path, query) = url.split_once('?').unwrap_or((url, ""));

@@ -1,6 +1,3 @@
-//! Import operations shared by the workbench window and the command line:
-//! fetch with the engine, convert with `emit`, write through `bridge`.
-
 use ocs_plugin_api::host::codec::{Color, Handle};
 
 use crate::bridge::{self, Target};
@@ -17,8 +14,6 @@ fn target() -> Result<Target, String> {
     bridge::target().ok_or_else(|| "geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad".into())
 }
 
-/// The layer name can be abbreviated. Its owner is a fingerprint of
-/// the complete endpoint and ordered selection. URLs can contain tokens.
 fn combination(url: &str, layer: &WmsLayer) -> (String, String) {
     let name = emit::layer_name("GIS-WMS", &layer.title);
     let key = format!("{}\n{}", url.trim(), layer.name);
@@ -57,8 +52,6 @@ impl MapDestination {
 
 fn wms_destination(server: &MapServer, layer: &WmsLayer) -> MapDestination {
     if layer.name.contains(',') {
-        // Previously a combination used its first layer's name. Never
-        // rename a drawing layer that may contain that individual map.
         let (name, owner) = combination(&server.url, layer);
         let group = name.trim_start_matches("GIS-").to_owned();
         MapDestination { layer: name, former: None, group, owner: Some(owner) }
@@ -78,13 +71,10 @@ pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, op
     Ok(map_summary(site, false, &result.image, &wms_summary(server, &layer_name, &result)))
 }
 
-/// `rest` after the resolution of the imported `image`, in metres (the
-/// image is placed in the units of the project CRS, feet for instance).
 fn map_summary(site: &Site, aerial: bool, image: &raster::PlacedImage, rest: &str) -> String {
     use crate::lang::tr;
     let what = if aerial { tr("Luchtfoto op", "Aerial photo at") } else { tr("Kaart op", "Map at") };
     let unit = crate::gis::crs::metres_per_unit(&site.crs).unwrap_or(1.0);
-    // A degree of longitude shortens away from the equator.
     let east = if crate::gis::crs::is_geographic(&site.crs) { unit * site.lat.to_radians().cos() } else { unit };
     format!("{what} {} m/px. {rest}", raster::image_resolution(image, [east, unit]))
 }
@@ -122,7 +112,6 @@ fn xyz_summary(site: &Site, server: &MapServer, layer: &str, images: &[raster::P
     }
 }
 
-/// The layer of a map, taking over its layer from before #160 first.
 fn ensure_map_layer(layer: &str, former: Option<&str>) -> Result<(), String> {
     if let Some(old) = former {
         bridge::adopt_layer(old, layer)?;
@@ -134,7 +123,6 @@ fn ensure_map_layer(layer: &str, former: Option<&str>) -> Result<(), String> {
 pub struct VectorStyle {
     pub aci: i16,
     pub label_field: Option<String>,
-    /// Text height in metres.
     pub text_m: f64,
     pub clip: bool,
 }
@@ -153,7 +141,6 @@ fn place_features(site: &Site, features: &[Feature], data_crs: &str, layer: &str
     let t = target()?;
     let to_site = vector::data_to_site(site, data_crs, features)?;
     let text_h = style.text_m * t.unit_factor;
-    // Preserve the draw order: polylines, point markers, then labels.
     let mut polylines = Vec::new();
     let mut markers = Vec::new();
     let mut labels = Vec::new();
@@ -202,11 +189,6 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     Ok(format!("{n} objecten van {} op laag {layer}.", ft.title))
 }
 
-/// A selection from a service (service browser, `GIS_SERVICE_LOAD`) for the
-/// project area: WMS and tiles as images, WFS as features with their
-/// attributes. Capabilities are fetched when not given; `layer` defaults to
-/// the server's preset layer, then the first. Without a `resolution` a map
-/// picks its own from the area, as the quick map commands do.
 #[allow(clippy::too_many_arguments)]
 pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>, wfs_caps: Option<&WfsCaps>, layer: Option<&str>, resolution: Option<f64>, limit: usize, progress: &dyn Fn(String)) -> Result<String, String> {
     match server.kind {
@@ -251,9 +233,6 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
     }
 }
 
-/// The resolution of a WMS layer of [`service_layer`]: `given`, made coarser
-/// where the image or the source it is reprojected from would exceed the
-/// pixel limit the import checks; else chosen from the area.
 pub(crate) fn service_wms_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLayer, given: Option<f64>) -> Result<f64, String> {
     match given {
         Some(res) => {
@@ -264,8 +243,6 @@ pub(crate) fn service_wms_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLay
     }
 }
 
-/// Fetch OpenStreetMap features for `theme_ids`; `clip`: they will be
-/// clipped to the site, so they need not be complete beyond it.
 pub fn osm_fetch(site: &Site, theme_ids: &[&str], clip: bool, progress: &dyn Fn(String)) -> Result<osm::Fetched, String> {
     let themes: Vec<&osm::Theme> = osm::THEMES.iter().filter(|t| theme_ids.contains(&t.id)).collect();
     if themes.is_empty() {
@@ -274,7 +251,6 @@ pub fn osm_fetch(site: &Site, theme_ids: &[&str], clip: bool, progress: &dyn Fn(
     osm::fetch(site, &themes, !clip, progress)
 }
 
-/// Place OpenStreetMap features fetched for `theme_ids` (same order).
 pub fn osm_place(site: &Site, theme_ids: &[&str], fetched: &osm::Fetched, labels: bool, text_m: f64, clip: bool) -> Result<String, String> {
     target()?;
     let summary = bridge::with_import_undo("OpenStreetMap", || {
@@ -297,8 +273,6 @@ pub fn osm(site: &Site, theme_ids: &[&str], labels: bool, text_m: f64, clip: boo
     osm_place(site, theme_ids, &fetched, labels, text_m, clip)
 }
 
-/// A base point marker in the drawing (the GeoOrigin of the FreeCAD workbench):
-/// cross, circle and the coordinates, on layer GIS-BASISPUNT.
 pub fn geo_origin(site: &Site) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, EntityType, Line, Text, Vector3};
     let t = target()?;
@@ -322,13 +296,11 @@ pub fn geo_origin(site: &Site) -> Result<String, String> {
     let label = "GIS basispunt";
     bridge::with_import_undo(label, || {
         bridge::ensure_layer(layer, Color::from_index(1));
-        // No layer group: the marker belongs to the project, not to a source.
         bridge::append_entities(label, None, ents, &[])
     })?;
     Ok(format!("Basispunt geplaatst op laag {layer}."))
 }
 
-/// A dataset that can be imported in one go (ribbon "Snel", PDOK (NL) page).
 pub enum Dataset {
     Raster { server: &'static str },
     Wfs { server: &'static str, typename: &'static str, label: Option<&'static str>, aci: i16 },
@@ -372,8 +344,6 @@ impl PreparedDataset {
                     summary = summary.replacen(&format!(" {suggested} ("), &format!(" {} (", destination.layer), 1);
                 }
                 let entities = emit::images(site, &images, &destination.layer, target()?.unit_factor, 0);
-                // One writer for all datasets (one undo step): its group
-                // for this map only.
                 let other = layers.group.replace(destination.group);
                 let written = layers.write_entities(entities);
                 layers.group = other;
@@ -385,7 +355,6 @@ impl PreparedDataset {
     }
 }
 
-/// Fetch everything before asking the host to start recording the import.
 pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(String)) -> Result<PreparedDataset, String> {
     match data {
         Dataset::Raster { server } => {
@@ -433,7 +402,6 @@ pub(crate) fn place_datasets(site: &Site, label: &str, origin: bool, datasets: V
     if !origin && datasets.is_empty() {
         return Ok(Vec::new());
     }
-    // Each dataset fills its own layer group (`PreparedDataset::write`).
     let messages = bridge::with_import_layers(label, None, |layers| {
         let mut messages = Vec::new();
         let mut rasters = Vec::new();
@@ -441,7 +409,6 @@ pub(crate) fn place_datasets(site: &Site, label: &str, origin: bool, datasets: V
             messages.push(dataset.write(site, layers, &mut rasters)?);
         }
         if origin {
-            // Draw the marker above the new aerial image in the default order.
             messages.push(geo_origin(site)?);
         }
         bridge::image_to_back(&rasters, layers)?;
@@ -451,7 +418,6 @@ pub(crate) fn place_datasets(site: &Site, label: &str, origin: bool, datasets: V
     Ok(messages)
 }
 
-/// Import one catalogued dataset with sensible defaults.
 pub fn run_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(String)) -> Result<String, String> {
     target()?;
     let dataset = prepare_dataset(site, data, progress)?;
@@ -462,13 +428,8 @@ pub fn run_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(String)) -> Re
     Ok(place_datasets(site, &label, false, vec![dataset])?.join(" "))
 }
 
-/// Import any server (preset, worldwide list or the user's own) by id: an
-/// XYZ/tile server or WMS layer as image, a WFS feature type as vectors.
-/// `layer` overrides the server's default layer; `res` the resolution (m/px),
-/// which is otherwise chosen as for the quick map commands.
 pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let srv = servers::find(id).ok_or_else(|| format!("server {id} onbekend (zie de serverlijst in het werkvenster)"))?;
-    // Large areas at a given resolution: no more pixels than a 4096-wide image.
     let given = res.map(|r| r.max(site.width.max(site.height) / 4096.0));
     match srv.kind {
         ServerKind::Xyz => {
@@ -497,8 +458,6 @@ pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, 
     }
 }
 
-/// Aerial photo for the site: PDOK 8 cm in the Netherlands, Sentinel-2
-/// (10 m) elsewhere — the "Import Aerialphoto" option of the location dialog.
 pub(crate) fn prepare_aerial(site: &Site, progress: &dyn Fn(String)) -> Result<PreparedDataset, String> {
     let in_nl = site.lon > 3.2 && site.lon < 7.3 && site.lat > 50.7 && site.lat < 53.7;
     if in_nl {
@@ -559,8 +518,6 @@ mod import_layer_tests {
                 Q::GetEntitiesBatch { handles } => A::GetEntitiesBatchResult(Ok(handles.iter().map(|h| doc.get_entity(*h).cloned()).collect())),
                 Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
                 Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
-                // The import records and layer groups (#143): a new source
-                // reads the drawing's groups from a snapshot.
                 Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
                 Q::UpdateXRecord { .. } => A::XRecordUpdateResult(Ok(Handle::new(1002))),
                 Q::OpenDocumentViewV4 { .. } => A::Error("no shared view in the test host".into()),
@@ -582,8 +539,6 @@ mod import_layer_tests {
         place_features(&site, &[feature], "EPSG:4326", layer, "WFS", "WFS", &style, false)
     }
 
-    /// A map of a PDOK import fills its own layer group through the writer
-    /// the import's datasets share (#143).
     #[test]
     fn a_prepared_map_fills_its_own_layer_group() {
         use crate::bridge::replacement_test_host::Drawing as Host;
@@ -604,8 +559,6 @@ mod import_layer_tests {
         });
     }
 
-    /// A feature type named like a fixed source keeps its own layer group:
-    /// OCS compares group names without case (#143).
     #[test]
     fn a_feature_type_named_like_a_source_keeps_its_own_layer_group() {
         use crate::bridge::replacement_test_host::Drawing as Host;
@@ -625,8 +578,6 @@ mod import_layer_tests {
         });
     }
 
-    /// A map in a drawing from before #143 draws on its old layer with
-    /// spaces as it is, renames nothing, and names that layer (#143).
     #[test]
     fn a_map_draws_on_its_old_layer_with_spaces() {
         use crate::bridge::replacement_test_host::Drawing as Host;
@@ -650,9 +601,6 @@ mod import_layer_tests {
         });
     }
 
-    /// A map's layer from before #160 is renamed when the map is written, as
-    /// on main, to the name without spaces: one layer, in the map's group,
-    /// as in a new drawing (#143, #160).
     #[test]
     fn a_map_takes_over_its_layer_from_before_160() {
         use crate::bridge::replacement_test_host::Drawing as Host;
@@ -696,7 +644,6 @@ mod import_layer_tests {
         let PreparedDataset::Map { images, summary, destination, .. } = prepared_wms(&Site::default(), &server, &layer, result, true) else {
             panic!("an aerial import must prepare a map");
         };
-        // A map's group names its kind: never the group of a fixed source (#143).
         assert_eq!(destination.group, format!("WMS-{}", server.name));
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].px, [2000, 1500]);
@@ -710,7 +657,6 @@ mod import_layer_tests {
 
     #[test]
     fn a_geographic_project_reports_ground_metres_per_axis() {
-        // 0.002° around Dordrecht in 745 px: 0.185 m east, 0.299 m north.
         let site = Site { crs: "EPSG:4326".into(), ..Site::default() };
         let image = raster::PlacedImage { path: "map.png".into(), bbox: [4.659612, 51.813158, 4.661612, 51.815158], px: [745, 745] };
         assert!(map_summary(&site, false, &image, "").contains("0.185 × 0.299 m/px."));
@@ -875,7 +821,6 @@ mod tests {
     }
 
     impl Drawing {
-        /// The object data records written (the identity has its own).
         fn object_data_written(&self) -> Vec<(Handle, ExtendedDataRecord)> {
             self.records_written.lock().unwrap().iter().filter(|(_, r)| r.application_name == bridge::XDATA_APP).cloned().collect()
         }
@@ -903,7 +848,6 @@ mod tests {
 
     #[test]
     fn wfs_bag_pand_carries_source_attributes() {
-        // Synthetic GetFeature response in RD, with the BAG field names.
         let response = serde_json::json!({
             "type": "FeatureCollection",
             "features": [{

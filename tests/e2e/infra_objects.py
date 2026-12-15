@@ -1,9 +1,3 @@
-"""Exercise the library editor in a real host, offline, using its stdin protocol.
-
-Set OCS_BIN to the Open CAD Studio executable and OCS_BUNDLED_PLUGINS_DIR
-to the directory containing the unpacked GIS plugin folder. No user
-configuration, installed plugins, network service or existing drawing is used.
-"""
 import csv
 import json
 import math
@@ -20,9 +14,6 @@ from pathlib import Path
 
 @contextmanager
 def drawing(root, path=None, offline=False, disk=None):
-    """Open CAD Studio on `path` (or a new drawing). `disk`: a folder and a
-    size in KiB; Open CAD Studio sees a disk of that size there (a tmpfs in
-    its own mount namespace), which `command.inside(path)` reaches."""
     scratch = root / "temp"
     scratch.mkdir(exist_ok=True)
     env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root), APPDATA=str(root),
@@ -31,7 +22,6 @@ def drawing(root, path=None, offline=False, disk=None):
                OCS_PLUGINS_DIR=str(root / "empty"),
                OCS_BUNDLED_PLUGINS_DIR=str(Path(os.environ["OCS_BUNDLED_PLUGINS_DIR"]).resolve()))
     if offline:
-        # Every download fails at once, as on a machine without internet.
         env.update({k: "http://127.0.0.1:9" for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")})
         env.pop("NO_PROXY", None)
         env.pop("no_proxy", None)
@@ -48,18 +38,13 @@ def drawing(root, path=None, offline=False, disk=None):
             return reply
 
         def command(line, name, success=True, part="infra", warned=False):
-            # `warned`: the command succeeds and also pushes an error.
             result = root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")
             result.unlink(missing_ok=True)
-            # In --serve the host handles plugin worker requests during
-            # plugin commands. A read-only catalogue query gives it a turn.
             stop = time.monotonic() + 30
             current = line + " ID=" + name
             while not result.exists():
                 if time.monotonic() > stop:
                     raise TimeoutError(line)
-                # The worker may push an expected error just before it
-                # writes its own reply. That reply determines success.
                 send("run", cmd=current, allow_error=warned or not success)
                 current = "GIS_INFRA_CATALOG QUERY=persleiding"
             reply = json.loads(result.read_text(encoding="utf-8"))
@@ -139,20 +124,16 @@ def check(root, layer, status):
         inspect(command, "inspect", 12)
         send("select", handles=handles)
         send("run", cmd="SCALE 0,0 1.5")
-        # A native CAD edit changes the drawing but leaves its parameters.
-        # Never offer the former end of a 12 m pipe as a current connection.
         obj = inspect(command, "scaled", 18)
         assert not obj["ports"] and obj["warnings"], obj
         command("GIS_INFRA_UPDATE INSTANCE=main LENGTH=15", "protect", success=False)
         connect = (f"GIS_INFRA_PLACE ITEM=afsluiter-pe75 INSTANCE=valve STATUS={status} "
                    "CONNECT=main PORT=out OWN=in CONFIRM=true")
         command(connect, "connect", success=False)
-        # Refused writes must leave the saved parameters intact.
         verify(send, 12)
         send("run", cmd="U")
         obj = inspect(command, "restored", 12)
         assert len(obj["ports"]) == 2, obj
-        # A refusal due to an invalid test command would otherwise pass too.
         valve = command(connect, "connect_after_undo")
         end = next(port for port in obj["ports"] if port["id"] == "out")
         inlet = next(port for port in valve["ports"] if port["id"] == "in")
@@ -187,16 +168,11 @@ def exploded_edges(root):
         send("run", cmd="EXPLODE")
         assert sorted(e["type"] for e in send("query")["entities"]) == ["Line", "Line", "Polyline"]
         check_pipes(command, path, "before", 1, 10)
-        # A fragment can identify a drawing aid without being replaceable.
         command("GIS_INFRA_UPDATE INSTANCE=main LENGTH=12", "protect", success=False)
-        # A half turn exchanges the side lines while the axis remains
-        # on exactly the same two coordinates.
         send("select", handles=[e["handle"] for e in send("query")["entities"]])
         send("run", cmd="ROTATE 5,0 180 ")
         check_pipes(command, path, "reversed", 1, 10)
         send("run", cmd="U")
-        # The edges follow the drawn route even when its parameters no
-        # longer describe the position, direction or length of the pipe.
         for operation in ["MOVE 0,0 30,30 ", "ROTATE 30,30 60 ", "SCALE 30,30 2"]:
             send("select", handles=[e["handle"] for e in send("query")["entities"]])
             send("run", cmd=operation)
@@ -206,8 +182,6 @@ def exploded_edges(root):
 
 
 def edited_routes(root):
-    # One IFC product per intact axis or exploded axis segment. The two
-    # sides of a pipe are never additional metres of pipe.
     bend = "0,0;4,0;4,6"
     for name, route, split_axis, operations, vertex, count, length in [
         ("copy", bend, True, ["COPY 0,0 30,30 "], [34, 36], 4, 20),
@@ -257,8 +231,6 @@ def reused_instance(root):
 
 
 def different_item_same_id(root):
-    # Transfer just one edge, including its record, into a copy of the
-    # catalogue. There the same instance and part number identify a tee.
     path = root / "catalogue.dwg"
     shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/catalogus.dwg", path)
     with drawing(root) as (send, command):
@@ -300,7 +272,6 @@ def moved_branch(root):
         end = next(port for port in tee["ports"] if port["id"] == "branch")
         inlet = next(port for port in valve["ports"] if port["id"] == "in")
         assert all(abs(a - b) < 1e-8 for a, b in zip(end["at"], inlet["at"]))
-        # A stale branch must not disable the intact through run.
         send("select", handles=[tee["handles"][1]])
         send("run", cmd="MOVE 0,0 0,1 ")
         through = command("GIS_INFRA_PLACE ITEM=afsluiter-pe75 INSTANCE=inline CONNECT=tee PORT=out OWN=in", "through")
@@ -316,8 +287,6 @@ def moved_hatch(root):
         send("run", cmd="MOVE 0,0,0 0,0,1 ")
         edit = "GIS_INFRA_UPDATE INSTANCE=paving LENGTH=6"
         command(edit, "protect", success=False)
-        # Check the hatch plane in the saved file. The host's query only
-        # reports its two-dimensional boundary.
         path = root / "moved.dxf"
         send("save", path=str(path))
         lines = path.read_text(encoding="latin-1").splitlines()
@@ -334,12 +303,9 @@ def separate_networks(root):
     source = Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg"
     shutil.copyfile(source, original)
     with drawing(root, original) as (send, command):
-        # The first GIS command reads the drawing alongside GEODATA discovery.
         rows = quantities(command, original, "first")
         placements = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
         assert sum(int(row["Aantal"]) for row in rows) == len(placements), rows
-        # If OCS cannot create the temporary view, a drafter who reduces
-        # the drawing and retries should immediately get a fresh report.
         original_handles = {e["handle"] for e in send("query")["entities"]}
         send("run", cmd="LINE 20,20 21,22 ")
         extra, = {e["handle"] for e in send("query")["entities"]} - original_handles
@@ -364,8 +330,6 @@ def separate_networks(root):
              handles=[main], layer=layer)
         send("save", path=str(edited))
     with drawing(root, edited) as (send, command):
-        # The pipe and valve now have conflicting statuses. The independent
-        # paving and its linked curb must still be editable together.
         command("GIS_INFRA_UPDATE INSTANCE=hoofd LENGTH=13", "conflict", success=False)
         command("GIS_INFRA_PLACE ITEM=straatbaksteen-kf INSTANCE=hoofd AT=40,40", "duplicate", success=False)
         command("GIS_INFRA_PLACE ITEM=straatbaksteen-kf INSTANCE=extra AT=40,40", "place")
@@ -379,13 +343,11 @@ PIPE = "GIS_INFRA_PLACE ITEM=persleiding-pe75 LENGTH=10 SLOPE=0 CONFIRM=true"
 
 
 def export_ifc(command, path, name):
-    """Export the drawing as IFC: the file's text and the command's result."""
     data = command(f"GIS_IFC BESTAND={path}", name, part=None)
     return path.read_text(encoding="utf-8"), data
 
 
 def globalids(ifc):
-    """The GlobalId of every rooted instance, by class, in file order."""
     ids = {}
     for line in ifc.splitlines():
         match = re.match(r"#\d+=(IFC\w+)\('([0-9A-Za-z_$]{22})'", line)
@@ -395,7 +357,6 @@ def globalids(ifc):
 
 
 def element_ids(ifc):
-    """The GlobalId of each exported product by its first DWG handle."""
     out = {}
     for line in ifc.splitlines():
         match = re.match(r"#\d+=IFC\w+\('([0-9A-Za-z_$]{22})'.*?'DWG ([0-9A-F]+)", line)
@@ -409,14 +370,10 @@ def new_handles(send, before):
 
 
 def renamed_drawing_keeps_its_ids(root):
-    # Save under another name, reopen: every GlobalId stays, the project
-    # and the site included.
     original, revision = root / "original.dwg", root / "revisie.dwg"
     with drawing(root) as (send, command):
         command(PIPE + " INSTANCE=main AT=0,0,9", "place")
         send("save", path=str(original))
-        # A destination that cannot be written fails before the drawing
-        # gets its identity: undo takes back the pipe, not an export step.
         command(f"GIS_IFC BESTAND={original / 'out.ifc'}", "nowhere", success=False, part=None)
         assert send("run", cmd="U")["status"] == "completed"
         assert not send("query")["entities"], "the failed export changed the drawing"
@@ -430,8 +387,6 @@ def renamed_drawing_keeps_its_ids(root):
 
 
 def placed_object_keeps_its_id(root):
-    # A command stores the object's identity on each of its entities; a
-    # fresh host reads it back from the saved file.
     path = root / "pipe.dwg"
     with drawing(root) as (send, command):
         handles = command(PIPE + " INSTANCE=main AT=0,0,9", "place")["handles"]
@@ -445,8 +400,6 @@ def placed_object_keeps_its_id(root):
 
 
 def same_name_other_drawing(root):
-    # Two drawings with the same file name and the same handles hold
-    # different pipes: they share no GlobalId.
     exports = []
     for folder in ("a", "b"):
         (root / folder).mkdir()
@@ -462,8 +415,6 @@ def same_name_other_drawing(root):
 
 
 def copied_pipe(root):
-    # The original keeps its GlobalId, the copy gets its own; both stay
-    # the same over a second export and after saving and reopening.
     path = root / "kopie.dwg"
     with drawing(root) as (send, command):
         handles = command(PIPE + " INSTANCE=main AT=0,0,9", "place")["handles"]
@@ -482,10 +433,6 @@ def copied_pipe(root):
 
 
 def drawing_from_before_ids(root):
-    # A drawing saved before objects had an identity. The first export
-    # issues them; from then on a second export, a rename or erasing the
-    # original of a copy changes no GlobalId. A plain CAD line is left as
-    # the drafter drew it.
     old, renamed = root / "oud.dwg", root / "hernoemd.dwg"
     shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg", old)
     with drawing(root, old) as (send, command):
@@ -507,7 +454,6 @@ def drawing_from_before_ids(root):
         line_record = fields(send, line, "OPENINFRA_ID")
         stamped = [h for h in main + copies if fields(send, h, "OPENINFRA_ID")]
         send("save", path=str(old))
-    # Byte for byte the same file, apart from the time it was written.
     assert re.sub(r"FILE_NAME\(.*", "", first) == re.sub(r"FILE_NAME\(.*", "", second)
     shutil.move(old, renamed)
     with drawing(root, renamed) as (send, command):
@@ -523,19 +469,12 @@ def drawing_from_before_ids(root):
 
 
 def saved_drawing_id(send, path):
-    """Whether the drawing, saved as DXF at `path`, holds its UUID
-    (`OPENINFRA/DRAWING`)."""
     send("save", path=str(path))
     lines = path.read_text(encoding="latin-1").splitlines()
     return any(code.strip() == "3" and value == "DRAWING" for code, value in zip(lines[::2], lines[1::2]))
 
 
 def failed_export_changes_nothing(root):
-    # A drawing saved before it had an identity. An export that fails after
-    # it opened its file (a full disk) leaves the drawing as it was, keeps
-    # an IFC already at the destination, and leaves nothing beside it. So
-    # does an export over an IFC the designer made read-only; once it may
-    # be written, the export replaces it.
     old = root / "oud.dwg"
     shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg", old)
     with drawing(root, old) as (send, command):
@@ -543,7 +482,6 @@ def failed_export_changes_nothing(root):
         send("select", handles=[send("query")["entities"][0]["handle"]])
         command(f"GIS_IFC BESTAND={root / 'part.ifc'} SELECTIE", "part", part=None)
     existing = (root / "part.ifc").read_text(encoding="utf-8")
-    # A disk that holds the earlier export, not the new one.
     size = (len(existing.encode()) + len(whole.encode())) // 2 // 1024
     assert len(existing.encode()) < size * 1024 - 4096 and len(whole.encode()) > size * 1024, (len(existing), len(whole), size)
     out = root / "uit" / "model.ifc"
@@ -569,7 +507,6 @@ def failed_export_changes_nothing(root):
             if target == protected:
                 untouched = (protected.read_text(encoding="utf-8") == existing, oct(protected.stat().st_mode & 0o777))
                 left = sorted(p.name for p in protected.parent.iterdir())
-            # Undo takes back the line, not a step of the export.
             assert send("run", cmd="U")["status"] == "completed"
             after = sorted(e["handle"] for e in send("query")["entities"])
             if target == protected:
@@ -590,9 +527,6 @@ def failed_export_changes_nothing(root):
 
 
 def locked_drawing_from_before_ids(root):
-    # A sewer saved before objects had an identity, on locked layers. The
-    # first export stores every identity it issues, in one undo step, with
-    # the layers locked again; a recalculation after reopening keeps it.
     path = root / "oud.dwg"
     with drawing(root) as (send, command):
         on_local_ground(root, command)
@@ -627,20 +561,14 @@ def locked_drawing_from_before_ids(root):
 
 
 def road_ids(ifc):
-    """The GlobalId of each road, by its name."""
     return dict((m[2], m[1]) for m in re.finditer(r"IFCROAD\('([0-9A-Za-z_$]{22})',\$,'([^']*)'", ifc))
 
 
 def generated_courses(ifc, road):
-    """The GlobalIds of the courses Open Infra makes from a road's surfaces."""
     return sorted(re.findall(r"IFCCOURSE\('([0-9A-Za-z_$]{22})',\$,'[^']*','" + re.escape(road) + "'", ifc))
 
 
 def selected_road_keeps_its_id(root):
-    # A road spans the corridor's design surface, its subgrade and other
-    # surfaces, its bodies and its 3D axis line. Exported whole or only in
-    # part, it has one GlobalId, and each course made from a surface keeps
-    # the GlobalId the whole drawing gives it.
     with drawing(root) as (send, command):
         on_local_ground(root, command)
         axis = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "axis", part=None)["as"]
@@ -676,7 +604,6 @@ NETWORK = {"P101", "P102", "P103", "P101-P102", "P102-P103"}
 
 
 def local_ground(root):
-    """A flat terrain of 60 by 30 m at +10 m, in a local datum."""
     path = root / "ground.xml"
     points = "".join(f'<P id="{i}">{y} {x} 10</P>' for i, (x, y) in enumerate(((0, 0), (60, 0), (60, 30), (0, 30)), 1))
     path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
@@ -688,7 +615,6 @@ def local_ground(root):
 
 
 def flat_survey(root, name, x0, y0, x1, y1, z):
-    """A flat survey `name` over the rectangle (x0, y0)-(x1, y1) at `z`, in the datum of `local_ground`."""
     path = root / f"{name}.xml"
     points = "".join(f'<P id="{i}">{y} {x} {z}</P>' for i, (x, y) in enumerate(((x0, y0), (x1, y0), (x1, y1), (x0, y1)), 1))
     path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
@@ -705,7 +631,6 @@ def on_local_ground(root, command):
 
 
 def sewer_ids(ifc):
-    """The GlobalId of each manhole and pipe, by its name."""
     out = {}
     for line in ifc.splitlines():
         match = re.match(r"#\d+=IFC(?:PIPESEGMENT|DISTRIBUTIONCHAMBERELEMENT)\('([0-9A-Za-z_$]{22})',[^,]*,'([^']*)'", line)
@@ -715,7 +640,6 @@ def sewer_ids(ifc):
 
 
 def sewer_objects(send):
-    """The identity (oi.id) and handle of each manhole and pipe, by its name."""
     out = {}
     for e in send("query")["entities"]:
         data = fields(send, e["handle"], "OPENINFRA")
@@ -741,9 +665,6 @@ def without_time(ifc):
 
 
 def updated_sewer_keeps_its_ids(root):
-    # Move a manhole and recompute; enlarge a pipe and recompute: every
-    # manhole and pipe keeps the GlobalId it was issued with. Undo brings
-    # back the old entities with that id, redo the new ones.
     with drawing(root) as (send, command):
         on_local_ground(root, command)
         command(SEWER, "sewer", part=None)
@@ -764,7 +685,6 @@ def updated_sewer_keeps_its_ids(root):
         third = export_ifc(command, root / "third.ifc", "third")[0]
         assert sewer_ids(third) == issued, ("enlarged", issued, sewer_ids(third))
         after_enlarge = sewer_objects(send)
-        # The update is one undo step, its drawing index included.
         assert send("run", cmd="U")["status"] == "completed"
         undone = sewer_objects(send)
         assert undone == after_move, ("undo", after_move, undone)
@@ -776,9 +696,6 @@ def updated_sewer_keeps_its_ids(root):
 
 
 def inserted_manhole(root):
-    # A manhole inserted in a pipe is new, and so are both halves of the
-    # pipe it splits: no pipe runs from P101 to P102 any more. Every other
-    # manhole and pipe keeps its GlobalId.
     with drawing(root) as (send, command):
         on_local_ground(root, command)
         command(SEWER, "sewer", part=None)
@@ -794,7 +711,6 @@ def inserted_manhole(root):
 
 
 def saved_sewer_keeps_its_ids(root):
-    # Exported, saved and opened again: an update keeps every GlobalId.
     path = root / "riool.dwg"
     with drawing(root) as (send, command):
         on_local_ground(root, command)
@@ -819,9 +735,6 @@ def ifc_guid(uuid_text):
 
 
 def unexported_sewer_keeps_its_ids(root):
-    # Never exported, only stamped when drawn: after saving, opening and
-    # an update every manhole and pipe has the identity it was drawn with,
-    # and the first export issues exactly that.
     path = root / "riool.dwg"
     with drawing(root) as (send, command):
         on_local_ground(root, command)
@@ -839,7 +752,6 @@ def unexported_sewer_keeps_its_ids(root):
 
 
 def on_nap_ground(root, command):
-    """A site in RD with a flat terrain at +1 m NAP east and north of its base point: GWSW expects NAP."""
     path = root / "nap.xml"
     points = "".join(f'<P id="{i}">{y} {x} 1</P>' for i, (x, y) in enumerate(((155000, 463000), (155060, 463000), (155060, 463030), (155000, 463030)), 1))
     path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
@@ -856,7 +768,6 @@ SEWER_RD = "CIV_SEWER PUNTEN=155005,463005;155020,463005;155035,463005 DIAMETER=
 
 
 def gwsw(path):
-    """The triples of a GWSW-OroX file, read as RDF (rdflib)."""
     import rdflib
     return set(rdflib.Graph().parse(str(path), format="turtle"))
 
@@ -867,7 +778,6 @@ def gwsw_term(name):
 
 
 def gwsw_objects(triples):
-    """The subjects of each manhole and pipe (what is part of a network), by name."""
     import rdflib
     out = {}
     for s in {s for s, p, _ in triples if p == gwsw_term("isPartOf")}:
@@ -877,8 +787,6 @@ def gwsw_objects(triples):
 
 
 def owned(triples, node):
-    """`node` and what belongs to it: its aspects and parts, and theirs. A
-    pipe end connects to its manhole, which is not the pipe's."""
     import rdflib
     ends = {s for s, p, o in triples if p == rdflib.RDF.type and o in (gwsw_term("BeginpuntLeiding"), gwsw_term("EindpuntLeiding"))}
     edges = {}
@@ -900,7 +808,6 @@ def of_type(triples, *names):
 
 
 def status_of(triples, node):
-    """The GWSW StatusFunctioneren of an object (InOntwerp, InGebruik …), or None."""
     for a in {o for s, p, o in triples if s == node and p == gwsw_term("hasAspect")} & of_type(triples, "StatusFunctioneren"):
         return next(str(o)[len(GWSW):] for s, p, o in triples if s == a and p == gwsw_term("hasReference"))
     return None
@@ -912,10 +819,6 @@ def sewer_export(command, path, name):
 
 
 def gwsw_keeps_its_subjects(root):
-    # F2. Exported twice under other names: the same triples. One pipe made
-    # larger: every manhole, pipe and the network keep their subject; only
-    # the triples of that pipe and the levels it moves differ. A pipe
-    # copied in place is another object: it gets a subject of its own.
     with drawing(root) as (send, command):
         on_nap_ground(root, command)
         command(SEWER_RD, "sewer", part=None)
@@ -942,10 +845,6 @@ def gwsw_keeps_its_subjects(root):
 
 
 def gwsw_return_keeps_identity(root):
-    # F3. A design sewer exported as GWSW and read into another drawing comes
-    # back as design (N layers) with the identity it had: taken over, every
-    # manhole and pipe has its oi.id and its IFC GlobalId, and a second export
-    # names them as the first did. Reading the file again adds nothing.
     sent = root / "ontwerp.orox.ttl"
     with drawing(root) as (send, command):
         on_nap_ground(root, command)
@@ -999,11 +898,6 @@ g:{n}e a gwsw:EindpuntLeiding ; gwsw:hasConnection g:{b}o ; gwsw:hasAspect [ a g
 
 
 def foreign_gwsw_keeps_its_iris(root):
-    # Another party's GWSW: what it states as existing comes back existing
-    # (B layers), what it states as design comes back design (N layers), a
-    # manhole without a status follows its pipes, and what states nothing is
-    # existing and counted. Taken over and exported again, every manhole,
-    # pipe and the network keep the IRI that party gave them.
     path = root / "gemeente.orox.ttl"
     path.write_text(FOREIGN, encoding="utf-8")
     given = gwsw_objects(gwsw(path))
@@ -1033,8 +927,6 @@ def foreign_gwsw_keeps_its_iris(root):
 
 
 def design_surface_keeps_its_ids(root):
-    # A second plateau joins the design surface, which is drawn anew: each
-    # of its parts keeps its identity and its GlobalId.
     def parts(send):
         out = {}
         for e in send("query")["entities"]:
@@ -1059,7 +951,6 @@ def design_surface_keeps_its_ids(root):
 
 
 def oi_ids(send, handles):
-    """The `oi.id` of each of `handles` that has one."""
     out = {}
     for h in handles:
         oid = next((v[6:] for v in fields(send, h, "OPENINFRA_ID") if v.startswith("oi.id=")), None)
@@ -1069,23 +960,14 @@ def oi_ids(send, handles):
 
 
 def tagged(send, value):
-    """The handles of the entities whose object data holds `value`."""
     return {e["handle"] for e in send("query")["entities"] if value in fields(send, e["handle"], "OPENINFRA")}
 
 
 def corridor_of(send, axis):
-    """The handles of the entities of the corridor named Weg on `axis`."""
     return {e["handle"] for e in send("query")["entities"] if {"corridor=Corridor Weg", f"as_handle={axis}"} <= set(fields(send, e["handle"], "OPENINFRA"))}
 
 
 def corridor_drawn_again(root):
-    # A corridor computed again on its axis replaces the one it computed
-    # before, in one undo step: its surfaces, bodies, cross sections, volumes
-    # table and the section volumes the mass haul reads, in the place they
-    # had. The road and its courses keep their GlobalIds; a corridor on
-    # another axis is not touched, also not on an axis of the same name (an
-    # existing road on B). After saving and reopening it is still the same
-    # corridor.
     with drawing(root) as (send, command):
         on_local_ground(root, command)
         axis = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "axis", part=None)["as"]
@@ -1118,8 +1000,6 @@ def corridor_drawn_again(root):
         undone = {e["handle"] for e in send("query")["entities"]}
         send("save", path=str(root / "weg.dwg"))
     with drawing(root, root / "weg.dwg") as (send, command):
-        # The mass haul of the corridor the undo brought back, not of the
-        # run it took back, whose list lies beside the drawing.
         unhauled = {e["handle"] for e in send("query")["entities"]}
         haul_undone = command(f"CIV_MASS_HAUL AS={axis}", "haul_undone", part=None)
         hauled = {e["handle"] for e in send("query")["entities"]} - unhauled
@@ -1127,34 +1007,23 @@ def corridor_drawn_again(root):
         reopened = corridor_of(send, axis)
         reopened_ids = sorted(oi_ids(send, reopened).values())
         total = len(send("query")["entities"]) - len(hauled)
-        # Each axis of the name its own corridor's volumes.
         haul_reopened = command(f"CIV_MASS_HAUL AS={axis}", "haul_reopened", part=None)
         haul_existing = command(f"CIV_MASS_HAUL AS={existing}", "haul_existing", part=None)
-    # A drawing saved before runs were kept (origin/main, 7e3d794): the
-    # axis drawn again under its name and status is revised, with its
-    # stationing found where it lies; the corridor computed again replaces
-    # what carries its name.
     old = root / "before-runs.dwg"
     shutil.copy(FIXTURES / "redraw-before-runs-7e3d794.dwg", old)
     with drawing(root, old) as (send, command):
-        # Before c27a9ad a new axis was drawn on B.
         (old_axis,) = axes_named(send)[("Weg", "B")]
         old_corridor = tagged(send, "corridor=Corridor Weg")
         old_all = {e["handle"] for e in send("query")["entities"]}
-        # Its corridor kept no section volumes: the mass haul says so and
-        # names the command, rather than measure something else.
         no_sections = []
         for n, source in enumerate(("", " BRON=CORRIDOR")):
             command(f"CIV_MASS_HAUL AS={old_axis}{source}", f"old_haul{n}", success=False, part=None)
             no_sections.append(json.loads((root / "OpenCADStudio" / "open-infra" / "api" / f"old_haul{n}.json").read_text(encoding="utf-8"))["message"])
-        # Without STATUS=: the axis of the name, in the status it has.
         old_axis_again = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "old_axis", part=None)
         old_corridor_again = command(f"CIV_CORRIDOR AS={old_axis} SJABLOON=weg FREQUENTIE=10", "old_corridor", part=None)
         old_now = {e["handle"] for e in send("query")["entities"]}
         old_axes = axes_named(send)
         new_corridor = tagged(send, "corridor=Corridor Weg")
-        # Its design profile, which knows its axis only by name, is that
-        # axis's: drawn again, it is replaced.
         old_design = tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg")
         old_design_again = command(f"CIV_DESIGN_PROFILE AS={old_axis} PVI=0:10.6;50:10.6", "old_design", part=None)
         new_design = tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg")
@@ -1166,11 +1035,8 @@ def corridor_drawn_again(root):
     assert old_axes == {("Weg", "B"): [old_axis]} and old_axis_again.get("herzien") == old_axis and "niet_gevonden" not in old_axis_again, old_axis_again
     assert old_axis_again["verouderd"] == [], ("the same axis drawn again leaves nothing out of date", old_axis_again)
     assert old_corridor and not old_corridor & old_now and len(new_corridor) == len(old_corridor), (len(old_corridor), len(new_corridor))
-    # Its section views, which carry no name, stay; the designer is told.
     assert len(old_now) == len(old_all) and old_corridor_again.get("dwarsprofielen_niet_herkend"), ("drawn again from before runs adds or leaves entities", len(old_all), len(old_now))
     assert layer.startswith("N-"), ("a new axis is new work", layer)
-    # Everything the first run drew (views and table included) is gone;
-    # nothing else is.
     assert again.get("vervangen") == len(drawn) and not drawn & now, (again, len(drawn), drawn & now)
     assert before - drawn <= now, ("drawn again removed more", (before - drawn) - now)
     assert len(second) == len(first) and second_ids == first_ids, (len(first), len(second))
@@ -1190,10 +1056,6 @@ def corridor_drawn_again(root):
 
 
 def grading_drawn_again(root):
-    # A plateau, slope or feature line drawn again under its name replaces
-    # the one drawn before, in one undo step, and keeps its identity. The
-    # design surface is laid again with the new plateau in the old one's
-    # place: the same as when it had been drawn so from the start.
     with drawing(root) as (send, command):
         on_local_ground(root, command)
         command("CIV_PLATEAU PUNTEN=10,8;20,8;20,18;10,18 PEIL=11 TALUD=1:2 NAAM=A", "a", part=None)
@@ -1211,8 +1073,6 @@ def grading_drawn_again(root):
         again = command("CIV_PLATEAU PUNTEN=12,8;23,8;23,18;12,18 PEIL=11.5 TALUD=1:2 NAAM=A", "a_again", part=None)
         k_again = command("CIV_FEATURE_LINE PUNTEN=40,6;50,6;50,26 HOOGTE=MAAIVELD NAAM=K", "k_again", part=None)
         s_again = command("CIV_SLOPE PUNTEN=5,27;30,27 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "s_again", part=None)
-        # Drawn apart again: its own surface is replaced, the design
-        # surface stays as it was.
         design = tagged(send, "grading=bouwrijp")
         c_again = command("CIV_PLATEAU PUNTEN=41,22;51,22;51,28;41,28 PEIL=11.2 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "c_again", part=None)
         now = {e["handle"] for e in send("query")["entities"]}
@@ -1230,16 +1090,11 @@ def grading_drawn_again(root):
         fresh_s = command("CIV_SLOPE PUNTEN=5,27;30,27 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "fresh_s", part=None)
         fresh_c = command("CIV_PLATEAU PUNTEN=41,22;51,22;51,28;41,28 PEIL=11.2 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "fresh_c", part=None)
         drawn = len(send("query")["entities"])
-    # A drawing saved before runs were kept (origin/main, 7e3d794): each
-    # grading and feature line drawn again replaces the earlier one, the
-    # other plateau stays; the design surface, which does not keep each
-    # grading's triangles there, is said to keep the old ones.
     old = root / "before-runs.dwg"
     shutil.copy(FIXTURES / "redraw-before-runs-7e3d794.dwg", old)
     with drawing(root, old) as (send, command):
         old_a, old_b, old_c, old_k = (tagged(send, f"{kind}={n}") for kind, n in (("grading", "A"), ("grading", "B"), ("grading", "C"), ("kantlijn", "K")))
         old_design = tagged(send, "grading=bouwrijp")
-        # What carries object data of something else, B among them.
         unrelated = {e["handle"] for e in send("query")["entities"] if fields(send, e["handle"], "OPENINFRA")} - old_a - old_c - old_k - old_design
         old_again = command("CIV_PLATEAU PUNTEN=10,2;20,2;20,8;10,8 PEIL=11.3 TALUD=1:2 NAAM=A", "old_a", part=None)
         old_c_again = command("CIV_PLATEAU PUNTEN=40,22;50,22;50,28;40,28 PEIL=11.3 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "old_c", part=None)
@@ -1260,10 +1115,6 @@ def grading_drawn_again(root):
     assert again["gradings_in_ontwerp"] == 3, again
     assert math.isclose(again["ophogen_m3"], fresh_a["ophogen_m3"]), (again, fresh_a)
     assert undone == before, ("one undo per command", len(before), len(undone))
-    # A grading drawn as existing ground (STATUS=B) is a delivery in the
-    # stack of existing ground. Drawn again it is the same delivery: it
-    # keeps its place in the order and its links, the one that names it
-    # and its own; also after saving and reopening.
     plateau = "PEIL={} TALUD=1:2 STATUS=B SAMENVOEGEN=nee NAAM={}"
     with drawing(root) as (send, command):
         on_local_ground(root, command)
@@ -1293,7 +1144,6 @@ def grading_drawn_again(root):
 
 
 def axes_named(send):
-    """The handles of the axes, by name and status."""
     out = {}
     for e in send("query")["entities"]:
         if "-AM-AS-G" in e["layer"]:
@@ -1304,19 +1154,10 @@ def axes_named(send):
 
 
 def alignment_ids(ifc):
-    """The GlobalId of each alignment, by its name."""
     return dict((m[2], m[1]) for m in re.finditer(r"IFCALIGNMENT\('([0-9A-Za-z_$]{22})',\$,'([^']*)'", ifc))
 
 
 def axis_drawn_again(root):
-    # CIV_ALIGNMENT run again under the same name revises the axis: one
-    # axis, the same handle, oi.id and IFC GlobalId, in one undo step. What
-    # refers to it by handle still does and is out of date: the profiles in
-    # the graph follow it with CIV_PROFILES_UPDATE, the labels with
-    # CIV_LABELS_UPDATE. An axis of another name, or of another status (an
-    # existing road under the same name), is another axis: without STATUS=
-    # the design one of the two is revised, and the result says so. A
-    # revision that cannot be drawn whole changes nothing.
     def annotations(send):
         return {e["handle"] for e in send("query")["entities"] if re.search(r"-AM-(KILOMETRERING|TANGENTPUNT|AS)-", e["layer"])}
 
@@ -1325,8 +1166,6 @@ def axis_drawn_again(root):
         axis = command("CIV_ALIGNMENT PI=5,15;30,12;55,15 R=40 NAAM=Weg", "axis", part=None)["as"]
         command("CIV_ALIGNMENT PI=5,25;55,25 NAAM=Pad", "pad", part=None)
         existing = command("CIV_ALIGNMENT PI=5,5;55,5 NAAM=Weg STATUS=B", "existing", part=None)["as"]
-        # The profiles drawn twice, directly: the second replaces the first
-        # where it lay, keeping its identities.
         profiles = {e["handle"] for e in send("query")["entities"]}
         length = command(f"CIV_LONG_PROFILE AS={axis}", "length", part=None)
         sections = command(f"CIV_CROSS_SECTIONS AS={axis} OM=10 LINKS=8 RECHTS=8", "sections", part=None)
@@ -1337,8 +1176,6 @@ def axis_drawn_again(root):
         redrawn = {e["handle"] for e in send("query")["entities"]} - profiles
         redrawn_ids = sorted(oi_ids(send, redrawn).values())
         command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.5;50:10.5", "design", part=None)
-        # The existing road of the same name has a design profile of its
-        # own: drawing it leaves the design axis's one as it is.
         command(f"CIV_LONG_PROFILE AS={existing}", "existing_length", part=None)
         command(f"CIV_DESIGN_PROFILE AS={existing} PVI=0:9.5;50:9.5", "existing_design", part=None)
         command(f"CIV_DESIGN_PROFILE AS={existing} PVI=0:9.6;50:9.6", "existing_design_again", part=None)
@@ -1350,8 +1187,6 @@ def axis_drawn_again(root):
         first_ifc = alignment_ids(export_ifc(command, root / "first.ifc", "first_ifc")[0])
         start = annotations(send)
         placed = command(f"CIV_STATION AS={axis} 30,12", "placed", part=None)["punten"][0]["offset_m"]
-        # Its stationing on a layer locked by hand, then the axis itself:
-        # the revision is refused and leaves the axis where it was.
         entities = lambda: {e["handle"] for e in send("query")["entities"]}
         layer_of = lambda h: next(e["layer"] for e in send("query")["entities"] if e["handle"] == h)
         stationing = next(l for l in {e["layer"] for e in send("query")["entities"]} if l.startswith("N-") and l.endswith("-AM-KILOMETRERING-G"))
@@ -1379,17 +1214,12 @@ def axis_drawn_again(root):
         updated = command("CIV_PROFILES_UPDATE", "update", part=None)
         relabelled = command("CIV_LABELS_UPDATE", "relabel", part=None)
         fresh = command("CIV_PROFILES_UPDATE CONTROLE", "check_after", part=None)
-        # An axis moved to B by hand is revised where it is, under its
-        # name, not drawn a second time on N.
         lane = command("CIV_ALIGNMENT PI=5,35;55,35 NAAM=Laan", "lane", part=None)["as"]
         b_layer = "B" + layer_of(lane)[1:]
         send("run", cmd=f"-LAYER M {b_layer} ")
         send("entities_set", protocol=1, document_id=send("query")["document_id"], request_id="to-b", handles=[lane], layer=b_layer)
         lane_again = command("CIV_ALIGNMENT PI=5,37;55,37 NAAM=Laan", "lane_again", part=None)
         lanes = {k: v for k, v in axes_named(send).items() if k[0] == "Laan"}
-        # An axis from a file with the same name and status is that axis:
-        # revised too, on its locked layer, and from then on it comes from
-        # the drawing.
         imported = root / "imported.xml"
         imported.write_text("""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
           <Units><Metric linearUnit="meter"/></Units><Alignments><Alignment name="Imp" staStart="0"><CoordGeom>
@@ -1399,16 +1229,11 @@ def axis_drawn_again(root):
         file_again = command("CIV_ALIGNMENT PI=5,21;55,21 NAAM=Imp", "file_again", part=None)
         file_axes = axes_named(send)[("Imp", "N")]
         file_data = fields(send, from_file, "OPENINFRA")
-        # The designer builds on the axis read from the file, and on the
-        # axis drawn here whose layer it shares: their design profiles and
-        # corridors are drawn.
         command(f"CIV_LONG_PROFILE AS={from_file}", "file_length", part=None)
         command(f"CIV_DESIGN_PROFILE AS={from_file} PVI=0:10.5;50:10.5", "file_design", part=None)
         axis_layer = next(e["layer"] for e in send("query")["entities"] if e["handle"] == from_file)
         locked_after_import = {l["name"] for l in send("layers")["layers"] if l["locked"]}
         file_corridor = command(f"CIV_CORRIDOR AS={from_file} SJABLOON=weg FREQUENTIE=10", "file_corridor", part=None)
-        # A layer the designer locked stays theirs: the corridor is not
-        # drawn, and the one drawn before stays as it was.
         weg_corridor = tagged(send, "corridor=Corridor Weg")
         by_hand = sorted({e["layer"] for e in send("query")["entities"] if e["handle"] in weg_corridor} - {axis_layer})[0]
         send("run", cmd=f"-LAYER LO {by_hand} ")
@@ -1420,8 +1245,6 @@ def axis_drawn_again(root):
         shared_corridor = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "shared_corridor", part=None)
         weg_again = tagged(send, "corridor=Corridor Weg")
         locked_at_end = {l["name"] for l in send("layers")["layers"] if l["locked"]}
-        # The existing road's axis given by handle: its own stationing is
-        # drawn again; the design axis of its name and all on it stay.
         design_side = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("N-")}
         command(f"CIV_ALIGNMENT AS={existing}", "existing_again", part=None)
         design_side_after = {e["handle"] for e in send("query")["entities"] if e["layer"].startswith("N-")}
@@ -1432,10 +1255,6 @@ def axis_drawn_again(root):
     assert again.get("andere_status") == ["B"] and again.get("status") == "N", again
     assert designs == ["0.000:10.500;50.000:10.500", "0.000:9.600;50.000:9.600"], ("each axis of one name has its own design profile", designs)
     print("axis_drawn_again (imported axis):", {"layer": axis_layer, "file_corridor": file_corridor.get("vervangen"), "shared_corridor": shared_corridor.get("vervangen"), "by_hand": by_hand, "refused": refused_message})
-    # An axis read from a file on N is one to build on: its corridor, and
-    # the corridor of the axis drawn on the layer it shares, are drawn there,
-    # and the layer is locked again. The earlier corridor's 3D axis on that
-    # layer is replaced too.
     assert axis_layer in locked_after_import and axis_layer in locked_at_end, (axis_layer, locked_after_import, locked_at_end)
     assert by_hand in refused_message and after_refusal == before_refusal, (refused_message, len(before_refusal), len(after_refusal))
     assert shared_corridor.get("vervangen") and not weg_corridor & weg_again and len(weg_again) == len(weg_corridor), (shared_corridor, len(weg_corridor), len(weg_again))
@@ -1465,7 +1284,6 @@ LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_i
 
 
 if __name__ == "__main__":
-    # `infra_objects.py [scenario …]` runs only the named scenarios.
     wanted = set(sys.argv[1:])
     known = {"check"} | {s.__name__ for s in LIBRARY + IDENTITY}
     if wanted - known:

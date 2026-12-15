@@ -1,4 +1,3 @@
-"""Shots for the 30 s feature video, from the clean showcase drawing."""
 import sys, time
 import rec
 from shots import box, frame_bounds, layers, OUT
@@ -25,14 +24,12 @@ def all_shots():
     layers(off=CLUTTER, on=["B-XX-*", "N-XX-OG-TRIANGULATIE-G", "N-XX-VH-*", "N-XX-GR-*", "N-XX-GW-TALUD*"])
     layers(off=CLUTTER)
     seq("f-intro", "SWISO", "GOURAUDSHADED", box(104920, 425300, 1000), box(104910, 425320, 780), 4.5)
-    # The city builds up: ground first, then the buildings (same camera path).
     A, B = box(104900, 425330, 820), box(104895, 425330, 600)
     layers(off=BUILD)
     seq("f-opbouw0", "SWISO", "GOURAUDSHADED", A, B, 2.8, 0, 55)
     layers(on=BUILD)
     seq("f-opbouw1", "SWISO", "GOURAUDSHADED", A, B, 2.8, 30, 83)
     seq("f-kerk", "SWISO", "GOURAUDSHADED", box(104885, 425335, 250), box(104882, 425335, 185), 2.6)
-    # The new design in a design colour, with its axis and stationing.
     d = rec.OCS.document_id()
     for e in rec.OCS.request("query", {"document_id": d, "layer": "N-XX-OG-TRIANGULATIE-G", "detail": "summary", "limit": 50}).get("entities", []):
         rec.OCS.request("set_properties", {"document_id": d, "collection": "entities", "handle": e["handle"], "updates": [{"path": "/common/color", "value": {"Rgb": {"r": 52, "g": 140, "b": 235}}}]})

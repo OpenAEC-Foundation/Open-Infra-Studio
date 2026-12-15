@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Make small test files in each format the GIS file import reads, around
-Zürich Hauptbahnhof (LV95 2683250 1248000, 8.5402 E 47.3779 N).
-
-Run: python3 tests/data/gisbestanden/maak.py
-"""
 
 import json
 import sqlite3
@@ -52,7 +47,6 @@ def kml():
 
 
 def shapefile():
-    """A PolyLine shapefile in LV95 with two records and an ESRI .prj."""
     parts = [[(E0, N0), (E0 + 60, N0 + 20)], [(E0 + 10, N0 - 30), (E0 + 40, N0 - 10), (E0 + 70, N0 - 25)]]
     recs = []
     for pts in parts:
@@ -75,7 +69,6 @@ def shapefile():
         offset += 4 + len(body) // 2
     (HERE / "zurich_lines.shp").write_bytes(header(50 + len(shp) // 2) + shp)
     (HERE / "zurich_lines.shx").write_bytes(header(50 + len(shx_recs) // 2) + shx_recs)
-    # dBase III: one character field NAME (20) and one numeric WIDTH (5.1).
     fields = [(b"NAME", b"C", 20, 0), (b"WIDTH", b"N", 5, 1)]
     rec_len = 1 + sum(f[2] for f in fields)
     hdr_len = 32 + 32 * len(fields) + 1

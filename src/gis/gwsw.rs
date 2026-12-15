@@ -1,15 +1,9 @@
-//! GWSW — Gegevenswoordenboek Stedelijk Water: the sewer networks Dutch
-//! municipalities and water boards publish, served by PDOK as OGC API
-//! Features (`beheer-stedelijk-watersystemen-gwsw`, CC0), and their mapping
-//! to the NLCS main group RI (riolering).
-
 use super::ogcapi;
 use super::site::Site;
 use super::vector::Feature;
 
 pub const API: &str = "https://api.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/ogc/v1";
 
-/// The collections, in drawing order (pipes under the manholes).
 pub const COLLECTIONS: &[(&str, &str)] = &[
     ("beheerleiding", "Leidingen"),
     ("aansluitingleiding", "Aansluitleidingen"),
@@ -19,12 +13,10 @@ pub const COLLECTIONS: &[(&str, &str)] = &[
     ("aansluitingpunt", "Aansluitpunten"),
 ];
 
-/// The last part of a GWSW URI (`http://data.gwsw.nl/1.5/totaal/Beton` → `Beton`).
 pub fn term(v: Option<&serde_json::Value>) -> String {
     v.and_then(|v| v.as_str()).map(|s| s.rsplit(['/', '#']).next().unwrap_or(s).to_string()).unwrap_or_default()
 }
 
-/// NLCS system prefix in group RI for a GWSW pipe type or system type.
 pub fn system(kind: &str, stelseltype: &str) -> &'static str {
     let k = format!("{} {}", kind, stelseltype).to_ascii_lowercase();
     if k.contains("drain") {
@@ -40,7 +32,6 @@ pub fn system(kind: &str, stelseltype: &str) -> &'static str {
     } else if k.contains("vuilwater") || k.contains("afvalwater") || k.contains("dwa") {
         "DWA"
     } else {
-        // Gemengd riool, overstort- and bergingsleidingen, unknown.
         "GWA"
     }
 }
@@ -61,8 +52,6 @@ fn material(m: &str) -> Option<&'static str> {
     })
 }
 
-/// NLCS object names to try, most specific first, for a feature of
-/// `collection`. The caller takes the first one the NLCS table has.
 pub fn nlcs_candidates(collection: &str, f: &Feature) -> Vec<String> {
     let kind = term(f.props.get("type"));
     let stelsel = term(f.props.get("stelseltype"));
@@ -117,7 +106,6 @@ pub fn nlcs_candidates(collection: &str, f: &Feature) -> Vec<String> {
     out
 }
 
-/// Fetch the GWSW collections in the site extent (in RD).
 pub fn fetch(site: &Site, collections: &[&str], progress: &dyn Fn(String)) -> Result<Vec<(String, Vec<Feature>)>, String> {
     let b = if site.crs == "EPSG:28992" {
         site.bbox()
@@ -130,34 +118,16 @@ pub fn fetch(site: &Site, collections: &[&str], progress: &dyn Fn(String)) -> Re
         .collect()
 }
 
-// ── GWSW-OroX: export and reading back ──────────────────────────────────────
-//
-// GWSW-OroX is RDF Turtle on the GWSW ontology of Stichting RIONED, here
-// version 1.7 (data.gwsw.nl, namespace http://data.gwsw.nl/1.7/totaal/),
-// after the official example dataset `GwswDataset__Voorbeeldstelsel_v1.7.orox.ttl`
-// and the handbook "GWSW.orox Opbouw dataset" (apps.gwsw.nl/doc). Objects
-// carry their values as aspects (`gwsw:hasAspect [ a gwsw:X ; gwsw:hasValue v ]`);
-// geometry is a GML literal on the orientation of a manhole (Putorientatie,
-// Punt) or pipe (Leidingorientatie, Lijn), in RD with NAP heights; the BOB
-// sits on the begin and end points of the pipe, which connect to the
-// orientations of their manholes.
-
 pub const OROX_VERSIE: &str = "1.7";
 pub const OROX_NS: &str = "http://data.gwsw.nl/1.7/totaal/";
 const GML_NS: &str = "http://www.opengis.net/gml/3.2";
 
-/// A system (stelsel) in an OroX file.
 pub struct OroxStelsel {
-    /// Its subject: the IRI its file gave it, or one from its identity.
     pub iri: String,
-    /// GWSW class, e.g. `Vuilwaterstelsel`.
     pub klasse: String,
     pub label: String,
 }
 
-/// The subject of a manhole or pipe: the IRI the file it came from gave it,
-/// else `urn:uuid:` and its identity (`oi.id`). `id` is what the subjects of
-/// its parts (orientation, pipe ends, levels, values) derive from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Subject {
     pub iri: String,
@@ -173,44 +143,31 @@ impl Subject {
 pub struct OroxPut {
     pub subject: Subject,
     pub naam: String,
-    /// GWSW class, e.g. `Inspectieput`.
     pub klasse: String,
     pub stelsel: usize,
-    /// RD (EPSG:28992).
     pub xy: [f64; 2],
-    /// m NAP.
     pub maaiveld: Option<f64>,
-    /// mm: width and length (equal for a round manhole), height.
     pub breedte: f64,
     pub lengte: f64,
     pub hoogte: Option<f64>,
     pub rond: bool,
     pub materiaal: Option<String>,
-    /// Designed (StatusFunctioneren InOntwerp), else in use (InGebruik).
     pub ontwerp: bool,
 }
 
 pub struct OroxLeiding {
     pub subject: Subject,
     pub naam: String,
-    /// GWSW class, e.g. `Vuilwaterriool`.
     pub klasse: String,
     pub stelsel: usize,
     pub van: usize,
     pub naar: usize,
-    /// RD (EPSG:28992).
     pub punten: Vec<[f64; 2]>,
-    /// mm.
     pub breedte: f64,
-    /// GWSW material individual, e.g. `PVC`, `Beton`.
     pub materiaal: String,
-    /// m.
     pub lengte: f64,
-    /// m NAP.
     pub bob_van: f64,
     pub bob_naar: f64,
-    /// Designed: StatusFunctioneren InOntwerp, and its levels come from the
-    /// plan (WijzeVanInwinning Plan_Ontwerp). Else in use (InGebruik).
     pub ontwerp: bool,
 }
 
@@ -222,7 +179,6 @@ pub struct Orox {
     pub leidingen: Vec<OroxLeiding>,
 }
 
-/// A Turtle string literal.
 fn ttl_str(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
@@ -239,7 +195,6 @@ fn ttl_str(s: &str) -> String {
     o
 }
 
-/// An IRI in Turtle: `<…>`, with what an IRI may not hold percent-encoded.
 fn ttl_iri(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('<');
@@ -257,7 +212,6 @@ fn ttl_iri(s: &str) -> String {
     o
 }
 
-/// A local name: only `[A-Za-z0-9_]`, as the handbook asks.
 pub fn orox_local(s: &str) -> String {
     let v: String = s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     if v.is_empty() { "x".into() } else { v }
@@ -272,18 +226,14 @@ fn gml_line(pts: &[[f64; 2]]) -> String {
     ttl_str(&format!("<gml:LineString xmlns:gml=\"{GML_NS}\"><gml:posList srsDimension=\"2\">{}</gml:posList></gml:LineString>", list.join(" "))) + "^^geo:gmlLiteral"
 }
 
-/// The subject of part `role` of an object (its orientation, a pipe end, a
-/// level, a value): the same for the same object and role in every export.
 fn part(of: &Subject, role: &str) -> String {
     ttl_iri(&format!("urn:uuid:{}", crate::identity::derive(of.id, &format!("gwsw:{role}"))))
 }
 
-/// The statements of one export, in order.
 #[derive(Default)]
 struct Statements(String);
 
 impl Statements {
-    /// `node` with its predicates and objects.
     fn add(&mut self, node: &str, class: &str, pairs: &[(&str, String)]) {
         self.0.push_str(&format!("{node} a gwsw:{class}"));
         for (p, o) in pairs {
@@ -292,7 +242,6 @@ impl Statements {
         self.0.push_str(" .\n");
     }
 
-    /// An aspect with a value or a reference: its node.
     fn aspect(&mut self, of: &Subject, class: &str, value: String) -> String {
         let node = part(of, class);
         let (p, v) = if value.starts_with("gwsw:") { ("gwsw:hasReference", value) } else { ("gwsw:hasValue", value) };
@@ -300,16 +249,11 @@ impl Statements {
         node
     }
 
-    /// StatusFunctioneren: designed or in use.
     fn status(&mut self, of: &Subject, design: bool) -> String {
         self.aspect(of, "StatusFunctioneren", if design { "gwsw:InOntwerp" } else { "gwsw:InGebruik" }.into())
     }
 }
 
-/// Write a GWSW-OroX dataset (Turtle). Every subject comes from the identity
-/// of what it describes ([`Subject`]), never from its place in the file or
-/// the file's name: an export after a change differs from the one before in
-/// what changed only.
 pub fn write_orox(o: &Orox) -> String {
     let mut t = String::new();
     t.push_str("@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n");
@@ -318,7 +262,6 @@ pub fn write_orox(o: &Orox) -> String {
     t.push_str("@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n");
     t.push_str("@prefix geo: <http://www.opengis.net/ont/geosparql#> .\n");
     t.push_str(&format!("@prefix gwsw: <{OROX_NS}> .\n\n"));
-    // The dataset: one for the same networks.
     let mut networks: Vec<&str> = o.stelsels.iter().map(|s| s.iri.as_str()).collect();
     networks.sort_unstable();
     let dataset = crate::identity::derive(crate::identity::derive(uuid::Uuid::nil(), "gwsw:dataset"), &networks.join(" "));
@@ -375,7 +318,6 @@ pub fn write_orox(o: &Orox) -> String {
             let bob = part(of, &format!("Bob{class}"));
             let mut pairs = vec![("gwsw:hasValue", format!("{level:.3}"))];
             if l.ontwerp {
-                // Inwinning → WijzeVanInwinning Plan_Ontwerp: the level is a design value.
                 let (how, way) = (part(of, &format!("Inwinning{class}")), part(of, &format!("WijzeVanInwinning{class}")));
                 st.add(&way, "WijzeVanInwinning", &[("gwsw:hasReference", "gwsw:Plan_Ontwerp".into())]);
                 st.add(&how, "Inwinning", &[("gwsw:hasAspect", way)]);
@@ -391,9 +333,6 @@ pub fn write_orox(o: &Orox) -> String {
     }
     t
 }
-
-// A small Turtle reader: enough for GWSW-OroX (prefixes, IRIs, prefixed
-// names, blank node property lists, literals with datatype or language).
 
 #[derive(Clone, Debug, PartialEq)]
 enum Term {
@@ -452,7 +391,6 @@ impl<'a> Ttl<'a> {
             if c.is_ascii_whitespace() || matches!(c, b'<' | b'>' | b'"' | b'\'' | b'[' | b']' | b'(' | b')' | b';' | b',' | b'#') {
                 break;
             }
-            // A final '.' ends the statement, not the name.
             if c == b'.' && self.s.get(self.i + 1).is_none_or(|n| n.is_ascii_whitespace() || *n == b'#') {
                 break;
             }
@@ -512,7 +450,6 @@ impl<'a> Ttl<'a> {
             Some(b'[') => self.blank_list(),
             Some(b'"') | Some(b'\'') => {
                 let v = self.string()?;
-                // Datatype or language: the value is what counts here.
                 if self.s.get(self.i..self.i + 2) == Some(&b"^^"[..]) {
                     self.i += 2;
                     if self.peek() == Some(b'<') {
@@ -625,9 +562,7 @@ fn parse_ttl(text: &str) -> Result<Vec<(Term, String, Term)>, String> {
     Ttl { s: text.as_bytes(), i: 0, prefixes: Default::default(), blank: 0, triples: Vec::new() }.parse()
 }
 
-/// The points of a GML `posList` or `pos` (x, y; a third value is dropped).
 fn gml_points(gml: &str) -> Vec<[f64; 2]> {
-    // The element's attributes and its text.
     let element = |tag: &str| -> Option<(String, String)> {
         for prefix in ["gml:", ""] {
             let open = format!("<{prefix}{tag}");
@@ -660,9 +595,6 @@ fn gml_points(gml: &str) -> Vec<[f64; 2]> {
     nums.chunks(dim).filter(|c| c.len() >= 2).map(|c| [c[0], c[1]]).collect()
 }
 
-/// Whether a GWSW status (`StatusFunctioneren`, the local name of its
-/// individual) states a design: `Some(true)` for planned or being built,
-/// `Some(false)` for in use or out of use.
 fn designed_by_status(status: &str) -> Option<bool> {
     match status {
         "InOntwerp" | "InAanleg" => Some(true),
@@ -671,19 +603,6 @@ fn designed_by_status(status: &str) -> Option<bool> {
     }
 }
 
-/// Read a GWSW-OroX file into the collections and properties of the PDOK
-/// GWSW service (`beheerleiding`, `beheerput`), so it is drawn by the same
-/// route as `GIS_Q_GWSW` (geometry in RD).
-///
-/// Besides the PDOK properties every object gets `uri` (its subject, the id
-/// the file gives it), `stelsel_uri` (that of its network), what the file
-/// states about it (`status_functioneren`; for a pipe `wijze_van_inwinning`
-/// of its levels) and `ontwerp` (`ja` for design, `nee` for existing) when
-/// the file says which: an object's own status first, then for a pipe how
-/// its levels were obtained (`Plan_Ontwerp` is design, any other way is
-/// measured), and a manhole without a status follows its pipes (design when
-/// every pipe that says so is design). An object that says nothing has no
-/// `ontwerp`.
 pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
     use serde_json::{json, Value};
     use std::collections::HashMap;
@@ -702,20 +621,17 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
         }
     }
     let local = |iri: &str| iri.rsplit(['/', '#']).next().unwrap_or(iri).to_string();
-    // GWSW terms of any version (1.5, 1.6, 1.7 …) by their local name.
     let gp = |p: &str, name: &str| p.starts_with("http://data.gwsw.nl/") && p.rsplit('/').next() == Some(name);
     let types = |n: &str| -> Vec<String> { out.get(n).map(|v| v.iter().filter(|(p, _)| p == RDF_TYPE).filter_map(|(_, o)| if let Term::Iri(i) = o { Some(i.clone()) } else { None }).collect()).unwrap_or_default() };
     let is = |n: &str, class: &str| types(n).iter().any(|t| local(t) == class);
     let objs = |n: &str, p: &str| -> Vec<String> { out.get(n).map(|v| v.iter().filter(|(q, _)| gp(q, p)).map(|(_, o)| key(o)).collect()).unwrap_or_default() };
     let lit = |n: &str, p: &str| -> Option<String> { out.get(n).and_then(|v| v.iter().find(|(q, _)| q == p || gp(q, p)).and_then(|(_, o)| if let Term::Lit(l) = o { Some(l.clone()) } else { None })) };
-    // An aspect of a given class on a node: its value (or reference).
     let aspect = |n: &str, class: &str| -> Option<Term> {
         objs(n, "hasAspect").into_iter().find(|a| is(a, class)).and_then(|a| out.get(&a).and_then(|v| v.iter().find(|(p, _)| gp(p, "hasValue") || gp(p, "hasReference")).map(|(_, o)| o.clone())))
     };
     let num = |t: Option<Term>| -> Option<f64> { match t { Some(Term::Lit(v)) => v.parse().ok(), _ => None } };
     let refer = |t: Option<Term>| -> Option<String> { match t { Some(Term::Iri(i)) => Some(i), Some(Term::Lit(v)) => Some(v), _ => None } };
     let label = |n: &str| lit(n, RDFS_LABEL);
-    // The system of an object: isPartOf, or the inverse hasPart.
     let stelsel = |n: &str| -> Option<String> {
         objs(n, "isPartOf").into_iter().chain(inv.get(n).map(|v| v.iter().filter(|(p, _)| gp(p, "hasPart")).map(|(_, s)| s.clone()).collect::<Vec<_>>()).unwrap_or_default()).find(|s| types(s).iter().any(|t| local(t).to_ascii_lowercase().contains("stelsel")))
     };
@@ -736,11 +652,9 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
     pipes.sort();
     let subject = |n: &str| n.strip_prefix('<').and_then(|v| v.strip_suffix('>')).map(str::to_string);
     let status = |n: &str| refer(aspect(n, "StatusFunctioneren")).map(|r| local(&r));
-    // How a level was obtained: Inwinning → WijzeVanInwinning → its individual.
     let obtained = |level: &str| -> Option<String> {
         objs(level, "hasAspect").into_iter().filter(|a| is(a, "Inwinning")).find_map(|a| refer(aspect(&a, "WijzeVanInwinning"))).map(|r| local(&r))
     };
-    // Per manhole (by its subject): whether each of its pipes is design.
     let mut pipes_of: HashMap<String, Vec<Option<bool>>> = HashMap::new();
     let mut features_put = Vec::new();
     let mut put_keys = Vec::new();
@@ -929,7 +843,6 @@ mod tests {
         assert_eq!(term(p.get("materiaal_leiding")), "PVC");
         assert_eq!(term(p.get("stelseltype")), "Vuilwaterstelsel");
         assert_eq!(pipes[0].lines[0].0[1], [104945.2, 425300.0]);
-        // The existing GWSW drawing route puts it on the right NLCS objects.
         assert_eq!(nlcs_candidates("beheerleiding", &pipes[0])[0], "DWA_RIOOLLEIDING_PVC_250");
         let put = puts.iter().find(|f| f.props["naam"] == "P101").unwrap();
         assert_eq!(put.props["maaiveldhoogte"].as_f64(), Some(1.25));

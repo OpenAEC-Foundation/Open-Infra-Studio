@@ -1,13 +1,3 @@
-//! Terrain heights for any project location.
-//!
-//! In the Netherlands the source is AHN (0.5 m, NAP) from the PDOK WCS. Anywhere
-//! else it is the open *Terrain Tiles* dataset on AWS (Mapzen terrarium
-//! encoding): a worldwide elevation mosaic of SRTM, GMTED, ETOPO and finer
-//! national models where they were open (USGS 3DEP, Canada, Austria, ...),
-//! readable without an API key. Grids come out in the same [`Grid`] form, in
-//! the CRS the source works in, so contours and profiles do not care where
-//! the heights came from.
-
 use std::collections::HashMap;
 
 use super::ahn::{self, Grid, Model, Station};
@@ -17,20 +7,16 @@ use super::site::{envelope, Site};
 use crate::lang::tr;
 
 pub const TERRARIUM_URL: &str = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
-/// Deepest zoom level of the Terrain Tiles.
 const MAX_ZOOM: u32 = 15;
 const MAX_TILES: usize = 144;
 const EARTH: f64 = 156_543.033_92;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// AHN4 from PDOK, the Netherlands only.
     Ahn,
-    /// Terrain Tiles (AWS open data), worldwide.
     Terrarium,
 }
 
-/// Where heights for a site come from, and the CRS its grids are in.
 #[derive(Clone, Debug)]
 pub struct Source {
     pub kind: Kind,
@@ -39,9 +25,6 @@ pub struct Source {
 }
 
 impl Source {
-    /// AHN inside the Netherlands, Terrain Tiles elsewhere. Grids for
-    /// Terrain Tiles are made in the site's CRS (UTM when that is
-    /// geographic), so cells are square metres.
     pub fn for_site(site: &Site, model: Model) -> Source {
         if crs::in_netherlands(site.lon, site.lat) {
             return Source { kind: Kind::Ahn, crs: "EPSG:28992".into(), model };
@@ -54,7 +37,6 @@ impl Source {
         self.kind == Kind::Ahn
     }
 
-    /// The import area in this source's CRS.
     pub fn bbox(&self, site: &Site) -> Result<[f64; 4], String> {
         if site.crs == self.crs {
             Ok(site.bbox())
@@ -64,7 +46,6 @@ impl Source {
         }
     }
 
-    /// Short name for object data and messages.
     pub fn label(&self) -> String {
         match self.kind {
             Kind::Ahn => format!("AHN4 {}", self.model.coverage()),
@@ -72,7 +53,6 @@ impl Source {
         }
     }
 
-    /// The source's name for a planner: the layer group of its imports.
     pub fn short(&self) -> &'static str {
         match self.kind {
             Kind::Ahn => "AHN",
@@ -80,7 +60,6 @@ impl Source {
         }
     }
 
-    /// For the title block's list of sources.
     pub fn attribution(&self) -> &'static str {
         match self.kind {
             Kind::Ahn => "AHN4 (PDOK, CC0)",
@@ -88,7 +67,6 @@ impl Source {
         }
     }
 
-    /// The height reference: NAP for AHN, (about) mean sea level otherwise.
     pub fn datum(&self) -> &'static str {
         match self.kind {
             Kind::Ahn => "NAP",
@@ -96,16 +74,13 @@ impl Source {
         }
     }
 
-    /// The finest useful cell (m).
     pub fn native_cell(&self) -> f64 {
         match self.kind {
             Kind::Ahn => ahn::NATIVE_CELL,
-            // The tiles go to ~3 m pixels, but most of the world is SRTM at 30 m.
             Kind::Terrarium => 5.0,
         }
     }
 
-    /// Heights for `bbox` (in `self.crs`) at `cell` metres.
     pub fn fetch(&self, bbox: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<Grid, String> {
         match self.kind {
             Kind::Ahn => ahn::fetch(bbox, self.model, cell, progress),
@@ -113,7 +88,6 @@ impl Source {
         }
     }
 
-    /// Stations along a route in `self.crs`, as [`ahn::profile`] does.
     pub fn profile(&self, route: &[XY], step: f64, surface: bool, progress: &dyn Fn(String)) -> Result<Vec<Station>, String> {
         match self.kind {
             Kind::Ahn => ahn::profile(route, step, surface, ahn::NATIVE_CELL, progress),
@@ -143,8 +117,6 @@ impl Source {
     }
 }
 
-/// Heights at single points, tiles fetched as needed and kept: AHN tiles in
-/// the Netherlands, Terrain Tiles elsewhere. Positions are in the source's CRS.
 pub struct Sampler {
     inner: SamplerKind,
 }
@@ -155,7 +127,6 @@ enum SamplerKind {
 }
 
 impl Source {
-    /// A point sampler for this source; `lat` picks the tile zoom outside AHN.
     pub fn sampler(&self, lat: f64, cell: f64) -> Result<Sampler, String> {
         Ok(Sampler {
             inner: match self.kind {
@@ -188,13 +159,10 @@ impl Sampler {
     }
 }
 
-// ── Terrain Tiles (terrarium PNG) ───────────────────────────────────────────
-
 fn ground_resolution(lat: f64, z: u32) -> f64 {
     EARTH * lat.to_radians().cos().abs().max(0.01) / 2f64.powi(z as i32)
 }
 
-/// The shallowest zoom whose pixels are at most `cell` metres.
 fn zoom_for(lat: f64, cell: f64) -> u32 {
     let mut z = 1;
     while z < MAX_ZOOM && ground_resolution(lat, z) > cell {
@@ -203,7 +171,6 @@ fn zoom_for(lat: f64, cell: f64) -> u32 {
     z
 }
 
-/// Global pixel position of a lon/lat at zoom `z` (Web Mercator).
 fn pixel(lon: f64, lat: f64, z: u32) -> (f64, f64) {
     let n = 2f64.powi(z as i32) * 256.0;
     let lat = lat.clamp(-85.05, 85.05).to_radians();
@@ -212,7 +179,6 @@ fn pixel(lon: f64, lat: f64, z: u32) -> (f64, f64) {
     (x, y)
 }
 
-/// Heights of one terrarium tile: `(R·256 + G + B/256) − 32768` metres.
 pub fn decode_terrarium(png: &[u8]) -> Result<Vec<f32>, String> {
     let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| format!("Terrain Tiles: {e}"))?.to_rgb8();
     if img.width() != 256 || img.height() != 256 {
@@ -225,10 +191,8 @@ fn tile_url(z: u32, x: u32, y: u32) -> String {
     TERRARIUM_URL.replace("{z}", &z.to_string()).replace("{x}", &x.to_string()).replace("{y}", &y.to_string())
 }
 
-/// A downloaded tile, or why it could not be had.
 type Fetched = ((u32, u32), Result<Vec<f32>, String>);
 
-/// Terrain tiles at one zoom level, fetched when first needed.
 struct Mosaic {
     z: u32,
     tiles: HashMap<(u32, u32), Option<Vec<f32>>>,
@@ -244,7 +208,6 @@ impl Mosaic {
         let todo: Vec<(u32, u32)> = keys.iter().copied().filter(|k| !self.tiles.contains_key(k)).collect();
         let z = self.z;
         let total = todo.len();
-        // A few at a time: S3 is quick, the latency is what counts.
         for (i, chunk) in todo.chunks(8).enumerate() {
             progress(format!("{} {}/{}…", tr("Hoogtetegels ophalen", "Fetching elevation tiles"), (i * 8 + chunk.len()).min(total), total));
             let got: Vec<Fetched> = std::thread::scope(|s| {
@@ -278,11 +241,9 @@ impl Mosaic {
         }
         let t = self.tiles.get(&key)?.as_ref()?;
         let v = t[(gy.rem_euclid(256) * 256 + gx.rem_euclid(256)) as usize];
-        // Missing data is coded far below any real height.
         (v > -12_000.0).then_some(v as f64)
     }
 
-    /// Bilinear height at a lon/lat (pixel centres at +0.5).
     fn sample(&mut self, lon: f64, lat: f64) -> Option<f64> {
         let (px, py) = pixel(lon, lat, self.z);
         let (fx, fy) = (px - 0.5, py - 0.5);
@@ -298,13 +259,11 @@ impl Mosaic {
     }
 }
 
-/// A height grid in `crs` over `bbox`, resampled from Terrain Tiles.
 fn terrarium_grid(crs_code: &str, bbox: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<Grid, String> {
     crs::ensure(crs_code)?;
     let to_ll = Transformer::new(crs_code, "EPSG:4326")?;
     let ll = envelope(bbox, &to_ll)?;
     let lat = (ll[1] + ll[3]) / 2.0;
-    // Pick the zoom for the cell, then back off until the tile count is sane.
     let mut z = zoom_for(lat, cell);
     let tiles_at = |z: u32| {
         let (x0, y0) = pixel(ll[0], ll[3], z);
@@ -364,7 +323,6 @@ mod tests {
 
     #[test]
     fn terrarium_decoding() {
-        // R=128, G=0, B=0 is 0 m; one step of G is a metre.
         let mut img = image::RgbImage::new(256, 256);
         for p in img.pixels_mut() {
             *p = image::Rgb([128, 10, 128]);

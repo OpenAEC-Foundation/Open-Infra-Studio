@@ -1,28 +1,4 @@
 #!/usr/bin/env python3
-"""Trial trench (proefsleuf) workflow, end to end in a real Open CAD Studio:
-KLIC + survey + AHN → cross sections that show what you will meet.
-
-  1. the project location in the centre of Dordrecht and the BGT;
-  2. the KLIC sample delivery (GIS2BIM, Dordrecht 2021);
-  3. a trench axis along the longest straight stretch (15–40 m) of a
-     low-voltage cable of that delivery (found in the GI-xml, so the cross
-     sections cross it);
-  4. "measured" points: the cable found in the trench at each section,
-     imported as a PENZD file (CIV_POINTS_IMPORT);
-  5. CIV_CROSS_SECTIONS over AHN every 5 m, 6 m either side: each section
-     must show the BGT surfaces it cuts, the KLIC crossings at their assumed
-     depth and the measured points;
-  6. the dependency graph: a length profile too, then a TIN changes the
-     ground of both; CIV_PROFILES_UPDATE must find and remake exactly those two;
-  7. the objects with their data as GeoPackage (GIS_EXPORT).
-
-Runs its own Open CAD Studio with an isolated configuration folder, like the
-other e2e tests:
-
-    python3 tests/e2e/proefsleuf_e2e.py [--ocs PATH] [--port 18822] [--no-install] [--klic ZIP]
-
-The report goes to target/e2e-proefsleuf/rapport.md.
-"""
 
 import argparse
 import json
@@ -50,15 +26,12 @@ def install(xdg):
 
 
 def cable_in_area(zip_path):
-    """The longest straight stretch (at least 15 m, at most 40 m) of a
-    low-voltage cable inside the project area: (start, end)."""
     with zipfile.ZipFile(zip_path) as z:
         name = next(n for n in z.namelist() if re.search(r"GI_gebiedsinformatielevering.*\.xml$", n))
         xml = z.read(name).decode("utf-8")
     x0, y0 = CENTRE[0] - SIZE[0] / 2 + 30, CENTRE[1] - SIZE[1] / 2 + 30
     x1, y1 = CENTRE[0] + SIZE[0] / 2 - 30, CENTRE[1] + SIZE[1] / 2 - 30
     best = None
-    # IMKL keeps a cable's geometry in the UtilityLink its net:link points to.
     links = set()
     for block in re.findall(r"<imkl:Elektriciteitskabel\b.*?</imkl:Elektriciteitskabel>", xml, re.S):
         links.update(re.findall(r'<net:link xlink:href="([^"]+)"', block))
@@ -156,7 +129,6 @@ def main():
         n = math.dist(a, b)
         ux, uy = (b[0] - a[0]) / n, (b[1] - a[1]) / n
         stations = [i * 5.0 for i in range(int(n // 5) + 1)]
-        # Found about 0,6 m below the ground (which is about +2,6 m NAP there).
         rows = [f"{i + 1},{a[0] + ux * s:.3f},{a[1] + uy * s:.3f},{2.0:.3f},KABEL_LS" for i, s in enumerate(stations)]
         path = OUT / "proefsleuf-meting.csv"
         path.write_text("\n".join(rows) + "\n")
@@ -174,7 +146,6 @@ def main():
         return ok, f"{n} sections, {bgt_cut} BGT surface parts, {klic_cut} KLIC crossings, {measured} measured points"
 
     def graph():
-        """The dependency graph: a new TIN changes the ground of both profiles."""
         r = cmd(f"CIV_LONG_PROFILE AS={state['as']}", "lp", 600)
         if not r["ok"]:
             return False, r["message"]

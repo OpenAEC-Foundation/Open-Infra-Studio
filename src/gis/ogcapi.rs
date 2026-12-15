@@ -1,6 +1,3 @@
-//! OGC API – Features client (GeoJSON, bbox in a chosen CRS, `next`-link
-//! paging). Used for the BGT and usable for any OGC API Features service.
-
 use super::http;
 use super::vector::{parse_geojson, Feature};
 
@@ -8,9 +5,6 @@ pub fn crs_uri(epsg: u32) -> String {
     format!("http://www.opengis.net/def/crs/EPSG/0/{epsg}")
 }
 
-/// All items of `collection` within `bbox` (in `epsg`), up to `limit`,
-/// optionally narrowed by a CQL2 text `filter` (OGC API – Features part 3).
-/// Returns the features and whether the limit cut the result short.
 pub fn fetch_items(base: &str, collection: &str, bbox: [f64; 4], epsg: u32, filter: Option<&str>, limit: usize, progress: &dyn Fn(String)) -> Result<(Vec<Feature>, bool), String> {
     let crs = crs_uri(epsg);
     let mut first = format!(

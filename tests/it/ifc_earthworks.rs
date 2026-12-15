@@ -1,4 +1,3 @@
-//! Grondlichamen via dezelfde IFC-export als GIS_IFC en CIV_IFC.
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::{
@@ -87,8 +86,6 @@ fn check_earthworks(name: &str, centre: f64, level: f64, expected: &[f64]) {
             let mut doc = CadDocument::new();
             add_road(&mut doc, &design);
             if name == "snijding" {
-                // This other survey's bounding box reaches the road but
-                // its triangle is beyond the NE corner (x + y >= 21).
                 add(
                     &mut doc,
                     mesh(&[p(9., 12., 3.), p(12., 9., 3.), p(12., 12., 3.)], &[[0, 1, 2]]),
@@ -129,8 +126,6 @@ fn check_earthworks(name: &str, centre: f64, level: f64, expected: &[f64]) {
             let output = std::fs::read_to_string(directory.join(format!("{file}.ifc"))).unwrap();
             let volumes = volumes(&output);
             println!("{file}: {volumes:?} m³; verwacht {expected:?}");
-            // De bestaande eigenschap bewaart drie decimalen; de Python-test
-            // controleert de geschreven driehoeken zelf tot op 0,000001 m³.
             if volumes.len() != expected.len()
                 || volumes
                     .iter()
@@ -140,9 +135,7 @@ fn check_earthworks(name: &str, centre: f64, level: f64, expected: &[f64]) {
                 errors.push(format!("{file}: {volumes:?}, verwacht {expected:?}"));
             }
             if name == "snijding" {
-                // A cut must void the ground it actually intersects.
                 check_cut_host(&output, "Road survey");
-                // A second survey of the same patch makes that choice ambiguous.
                 add(
                     &mut doc,
                     mesh(&[p(2., 2., 3.), p(4., 2., 3.), p(2., 4., 3.)], &[[0, 1, 2]]),
@@ -175,8 +168,6 @@ fn earthworks_preserve_ground_valley() {
 fn earthworks_split_crossing_surfaces() {
     check_earthworks("snijding", 1.0, 0.5, &[125.0 / 6.0, 25.0 / 6.0]);
 
-    // Two adjacent surveys each cover half the road. Each 50 m² patch
-    // needs a 1 m cut, linked to its own host. Neither may be counted twice.
     let mut doc = CadDocument::new();
     let road = [[0., 0., 0.], [10., 0., 0.], [10., 10., 0.], [0., 10., 0.]];
     add_road(&mut doc, &road);
@@ -228,8 +219,6 @@ fn a_gwsw_shaft_keeps_its_own_ground_level_when_exported_with_local_terrain() {
     assert!(warning.is_some_and(|s| s.contains("Pier") && s.contains("NAP")));
 }
 
-/// Give `handle` the identity record `oi.id` (and `oi.part`) Open Infra
-/// stamps when it draws an object.
 fn identify(doc: &mut CadDocument, handle: Handle, id: &str, part: u32) {
     let mut record = ExtendedDataRecord::new(open_infra::identity::APP);
     record.add_value(XDataValue::String(format!("oi.id={id}")));
@@ -244,7 +233,6 @@ fn added(doc: &mut CadDocument, entity: EntityType, layer: &str, data: &[(&str, 
     doc.model_space_entities().map(|e| e.common().handle).max_by_key(|h| h.value()).unwrap()
 }
 
-/// Export `doc` (only `only`, when given): the file and the report.
 fn exported(doc: &CadDocument, only: Option<&[Handle]>) -> (String, ifc::Report) {
     let src = ifc::Source { doc, f: 1., site: None, name: "Deel".into(), drawing: Some(uuid::Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef)) };
     let options = ifc::Options { only: only.map(|h| h.iter().copied().collect()), ..ifc::Options::default() };
@@ -253,7 +241,6 @@ fn exported(doc: &CadDocument, only: Option<&[Handle]>) -> (String, ifc::Report)
     (String::from_utf8(bytes).unwrap(), report)
 }
 
-/// The GlobalId of each product of `class`, by its name.
 fn products(ifc: &str, class: &str) -> std::collections::BTreeMap<String, Vec<String>> {
     let mut out = std::collections::BTreeMap::<String, Vec<String>>::new();
     for line in ifc.lines() {
@@ -265,10 +252,6 @@ fn products(ifc: &str, class: &str) -> std::collections::BTreeMap<String, Vec<St
     out
 }
 
-/// A terrain in two tiles is one object. Exported alone, either tile is
-/// that object with its GlobalId, as in the whole export. So it is for a
-/// terrain from before identities, once the export has stamped it: then the
-/// next export, of either tile, still names the same object.
 #[test]
 fn a_terrain_tile_exported_alone_keeps_its_terrain_global_id() {
     let tiles = |doc: &mut CadDocument| {
@@ -298,9 +281,6 @@ fn a_terrain_tile_exported_alone_keeps_its_terrain_global_id() {
     assert_eq!(products(&exported(&old, Some(&[a])).0, "IFCGEOGRAPHICELEMENT"), issued);
 }
 
-/// A corridor's design surface and a second one 0.25 m lower, another
-/// object on the same road: each course keeps its GlobalId whether the
-/// lower surface is exported with the rest or alone.
 #[test]
 fn a_design_surface_exported_alone_keeps_its_course_global_ids() {
     let mut doc = CadDocument::new();
@@ -310,8 +290,6 @@ fn a_design_surface_exported_alone_keeps_its_course_global_ids() {
     }
     add(&mut doc, EntityType::LwPolyline(axis), "N-XX-AM-AS-G", &[("as", "A2"), ("beginstation", "0.000")]);
     add(&mut doc, mesh(&[[-10., -20., 1.], [110., -20., 1.], [110., 20., 1.], [-10., 20., 1.]], &[[0, 1, 2], [0, 2, 3]]), "B-XX-OG-TRIANGULATIE-G", &[("terrein", "Terrein 1"), ("bron", "AHN")]);
-    // The "weg" assembly 1 m above the ground: toe, shoulder, lane, axis,
-    // lane, shoulder, toe.
     let profile = [(-8.0, 1.0), (-4.75, 1.86), (-3.25, 1.92), (0.0, 2.0), (3.25, 1.92), (4.75, 1.86), (8.0, 1.0)];
     let surface = |dz: f64| {
         let verts: Vec<[f64; 3]> = [0., 50., 100.].iter().flat_map(|x| profile.iter().map(move |(o, z)| [*x, -o, z + dz])).collect();
@@ -351,10 +329,6 @@ fn a_design_surface_exported_alone_keeps_its_course_global_ids() {
     }
 }
 
-/// Two tiles of one terrain, each copied on its own (200 m east, 200 m
-/// north): two copies, each its own product, beside the terrain itself.
-/// The whole terrain copied in one go and turned (30° about a point 150 m
-/// out) is one copy more, one product.
 #[test]
 fn tiles_copied_one_by_one_are_copies_of_their_own() {
     let mut doc = CadDocument::new();

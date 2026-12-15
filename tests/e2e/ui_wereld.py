@@ -25,8 +25,6 @@ from ui_knoppen import OUT, ROOT, Ocs, Tester, Ui, a11y_bus, is_button, prepare
 
 
 def type_into(ui, node, text, title):
-    """Focus a text field and type `text` with real key presses (XTest):
-    egui takes no text over AT-SPI."""
     import subprocess
     from Xlib import X, XK, display
     from Xlib.ext import xtest
@@ -36,7 +34,6 @@ def type_into(ui, node, text, title):
         subprocess.run(["wmctrl", "-i", "-a", wid])
         time.sleep(0.5)
     d = display.Display()
-    # A real click in the field: an AT-SPI click gives egui no keyboard focus.
     e = node.get_extents(ui.A.CoordType.SCREEN)
     if e.width > 0 and e.height > 0:
         xtest.fake_input(d, X.MotionNotify, x=e.x + min(e.width // 2, 200), y=e.y + e.height // 2)
@@ -46,7 +43,6 @@ def type_into(ui, node, text, title):
     else:
         ui.click(node)
     time.sleep(0.5)
-    # Keys go to whatever has the focus: type only into our own window.
     focus = d.get_input_focus().focus
     ours = int(wid, 16) if wid else None
     w, inside = focus, False
@@ -111,7 +107,6 @@ def inner(a):
         if not step("zoekveld gevonden", field is not None, f"{len(fields)} tekstvelden"):
             return False
         how = type_into(ui, field["node"], a.plaats, uk.WINDOWS["gis"][0])
-        # egui does not hand the text to AT-SPI: the search button switches on once something is typed.
         zoek = wait_for(lambda: next((n for n in ui.nodes(w) if is_button(n) and n["name"] == "Zoeken" and n["enabled"]), None), 5)
         if not step("plaatsnaam getypt, knop Zoeken aan", zoek is not None, how):
             return False
@@ -134,7 +129,7 @@ def inner(a):
             ui.click(size["node"])
         foto = next((n for n in ui.nodes(w) if n["role"] in ("check box", "checkbox") and n["name"].startswith("Luchtfoto importeren")), None)
         if foto is not None and foto["toggled"]:
-            ui.click(foto["node"])  # the 3D terrain brings its own photo
+            ui.click(foto["node"])
         ok = next((n for n in ui.nodes(w) if is_button(n) and n["name"] == "OK"), None)
         if not step("knop OK", ok is not None and ok["enabled"], ""):
             return False
@@ -181,7 +176,7 @@ def main():
         sys.path.insert(0, str(ROOT / "mcp"))
         sys.exit(0 if inner(a) else 1)
     else:
-        uk.__file__ = __file__  # outer() re-runs this script inside the private D-Bus session
+        uk.__file__ = __file__
         uk.outer(a)
 
 

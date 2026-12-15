@@ -1,32 +1,11 @@
-//! Soil units and their parameters: the rows of NEN 9997-1 table 2.b
-//! ("Karakteristieke waarden van grondeigenschappen"), the Dutch table of
-//! characteristic soil properties by main soil name, admixture and
-//! consistency.
-//!
-//! The standard itself is sold by NEN and is not public. The values below
-//! were taken from a public reproduction of the table (Constructief
-//! tabellenboek voor bouwkunde en civiele techniek, preview edition at
-//! tabellenboek.eu, pp. 269–270, "Grondeigenschappen") and checked in part
-//! against public Dutch geotechnical reports that quote it. Check them
-//! against your copy of the standard before you rely on them; see
-//! docs/geotechnics.md.
-//!
-//! Where the table gives a range (the stiff and the strongly mixed rows),
-//! the default is the first value of the range, which is the lower strength
-//! and the lower stiffness (and the matching higher compression ratio). The
-//! consolidation coefficient cv is not in the table: its defaults are
-//! estimates, marked as such.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::gis::bro::{Grond, Interval};
 
-/// Unit weight of water (kN/m³).
 pub const GAMMA_W: f64 = 9.81;
 
-/// The main soil name of a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Main {
     Gravel,
@@ -37,39 +16,26 @@ pub enum Main {
 }
 
 impl Main {
-    /// Sand and gravel drain freely: no consolidation time, and they are
-    /// the drainage boundaries of the clay and peat between them.
     pub fn draining(self) -> bool {
         matches!(self, Main::Gravel | Main::Sand)
     }
 }
 
-/// One row of table 2.b. Pairs are (first, last) of a range; single values
-/// repeat. Units: kN/m³, MPa (qc, E100), degrees, kPa.
 pub struct Row {
-    /// The Dutch code, after the table's names: "klei_schoon_slap".
     pub code: &'static str,
-    /// The English code: "clay_clean_soft".
     pub code_en: &'static str,
     pub nl: &'static str,
     pub en: &'static str,
     pub main: Main,
-    /// The representative cone resistance of the row (MPa); the CPT
-    /// classification picks the nearest row by it.
     pub qc: f64,
     pub gamma: (f64, f64),
     pub gamma_sat: (f64, f64),
     pub e100: (f64, f64),
     pub phi: (f64, f64),
     pub c: (f64, f64),
-    /// Undrained shear strength (kPa), cohesive soils only.
     pub cu: Option<(f64, f64)>,
-    /// Koppejan: primary (C'p) and secondary (C's) compression coefficients
-    /// above the preconsolidation stress; C's is not given for sand and gravel.
     pub cp: (f64, f64),
     pub cs: Option<(f64, f64)>,
-    /// Compression ratio Cc/(1+e0), secondary compression Cα and the
-    /// swelling (reloading) ratio Csw/(1+e0).
     pub cr: (f64, f64),
     pub ca: (f64, f64),
     pub rr: (f64, f64),
@@ -85,7 +51,6 @@ macro_rules! row {
     };
 }
 
-/// NEN 9997-1 table 2.b, row by row (see the module documentation for the source).
 pub static TABLE: &[Row] = &[
     row!("grind_zwak_siltig_los", "gravel_slightly_silty_loose", "Grind, zwak siltig, los", "Gravel, slightly silty, loose", Gravel,
         qc 15.0, g one(17.0), gs one(19.0), e one(45.0), phi one(32.5), c one(0.0), cu None, cp one(500.0), cs None, cr one(0.0046), ca one(0.0), rr one(0.0015)),
@@ -141,10 +106,6 @@ pub static TABLE: &[Row] = &[
         qc 0.2, g (12.0, 13.0), gs (12.0, 13.0), e (0.5, 1.0), phi one(15.0), c (2.5, 5.0), cu Some((20.0, 30.0)), cp (7.5, 10.0), cs Some((30.0, 40.0)), cr (0.3067, 0.2300), ca (0.0153, 0.0115), rr (0.1022, 0.0767)),
 ];
 
-/// The consolidation coefficient (m²/s) of a cohesive row. Not in table
-/// 2.b: an **estimate** of the order of magnitude for Holocene Dutch
-/// deposits (soft clay 10⁻⁸–10⁻⁷, sandy clay and loam higher, peat about
-/// 10⁻⁷ at first). Replace it with oedometer values (`GROND=<code>:cv=`).
 fn cv_estimate(row: &Row) -> Option<f64> {
     Some(match row.main {
         Main::Gravel | Main::Sand => return None,
@@ -156,31 +117,21 @@ fn cv_estimate(row: &Row) -> Option<f64> {
     })
 }
 
-/// The parameters of one soil unit as the calculations use them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Params {
-    /// Unit weight above and below the phreatic level (kN/m³).
     pub gamma: f64,
     pub gamma_sat: f64,
-    /// Effective cohesion (kPa) and friction angle (degrees).
     pub c: f64,
     pub phi: f64,
-    /// Koppejan above the preconsolidation stress: C'p and C's.
     pub cp: f64,
     pub cs: Option<f64>,
-    /// Koppejan below the preconsolidation stress: Cp = ln 10 / (Csw/(1+e0))
-    /// from the table's reloading ratio, Cs = C's · Cp / C'p (an estimate).
     pub cp_pre: f64,
     pub cs_pre: Option<f64>,
-    /// Compression ratio Cc/(1+e0), reloading ratio Csw/(1+e0), secondary Cα.
     pub cr: f64,
     pub rr: f64,
     pub ca: f64,
-    /// Consolidation coefficient (m²/s); `None` drains freely.
     pub cv: Option<f64>,
-    /// Pre-overburden pressure σ'p − σ'0 (kPa); 0 = normally consolidated.
     pub pop: f64,
-    /// Where the values come from: "NEN 9997-1 tabel 2.b", plus what was overridden.
     pub source: String,
 }
 
@@ -189,7 +140,6 @@ impl Row {
         crate::lang::tr(self.nl, self.en)
     }
 
-    /// The table values as parameters (the first value of every range).
     pub fn params(&self) -> Params {
         let rr = self.rr.0;
         let cp_pre = if rr > 0.0 { std::f64::consts::LN_10 / rr } else { self.cp.0 * 3.0 };
@@ -223,8 +173,6 @@ impl Row {
         }
     }
 
-    /// The fill colour: the conventional colour of the main soil, lighter
-    /// for loose and soft, darker for dense and stiff.
     pub fn rgb(&self) -> (u8, u8, u8) {
         let (r, g, b) = if self.code.contains("organisch") { (104, 128, 64) } else { self.grond().rgb() };
         let f = if self.code.ends_with("_los") || self.code.ends_with("_slap") {
@@ -241,16 +189,12 @@ impl Row {
     }
 }
 
-/// The row with this code (Dutch or English, case and separators ignored).
 pub fn row(code: &str) -> Option<&'static Row> {
     let norm = |s: &str| s.to_ascii_lowercase().replace(['-', ' ', ','], "_");
     let c = norm(code);
     TABLE.iter().find(|r| r.code == c || r.code_en == c)
 }
 
-/// Overrides of the parameters, per unit: `code:key=v,key=v;code:…`. Keys:
-/// g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc and e0 (together:
-/// cr = cc/(1+e0)), cv (m²/s, 0 = free draining), pop (kPa).
 pub fn parse_overrides(text: &str) -> Result<BTreeMap<String, Vec<(String, f64)>>, String> {
     let mut out: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
     for part in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
@@ -276,7 +220,6 @@ pub fn unknown_code(code: &str) -> String {
     format!("{} '{}' ({})", crate::lang::tr("onbekende grondsoort", "unknown soil unit"), code.trim(), crate::lang::tr("CIV_SOIL_UNITS geeft de lijst", "CIV_SOIL_UNITS lists them"))
 }
 
-/// The table parameters of `code` with its overrides applied.
 pub fn params_with(code: &str, overrides: &BTreeMap<String, Vec<(String, f64)>>) -> Result<Params, String> {
     let r = row(code).ok_or_else(|| unknown_code(code))?;
     let mut p = r.params();
@@ -315,8 +258,6 @@ pub fn params_with(code: &str, overrides: &BTreeMap<String, Vec<(String, f64)>>)
     Ok(p)
 }
 
-/// The row of `candidates` whose representative qc is nearest to `qc` on a
-/// log scale.
 fn nearest_qc(candidates: &[&'static str], qc: f64) -> &'static str {
     let q = qc.max(0.01).ln();
     candidates
@@ -329,14 +270,6 @@ fn nearest_qc(candidates: &[&'static str], qc: f64) -> &'static str {
         .unwrap_or(candidates[0])
 }
 
-/// The unit of a CPT layer: its Robertson (2010) soil behaviour type gives
-/// the main soil and admixture, the layer's mean cone resistance the
-/// consistency (the row with the nearest representative qc).
-///
-/// SBT 2 → peat; 3 → clean clay; 4 (silty clay to clayey silt) →
-/// slightly sandy clay; 5 (silty sand to sandy silt) → very sandy clay or
-/// very silty sand by qc; 6 → clean sand; 7 (gravelly to dense sand) →
-/// clean sand, medium or dense.
 pub fn of_cpt(layer: &Interval) -> Option<&'static str> {
     let qc = layer.qc?;
     Some(match layer.soil {
@@ -350,10 +283,6 @@ pub fn of_cpt(layer: &Interval) -> Option<&'static str> {
     })
 }
 
-/// The unit of a described borehole layer (NEN-EN-ISO 14688 or NEN 5104
-/// name, as [`crate::gis::bro::soil_of_name`] reads it): main soil and
-/// admixture from the name; a borehole gives no consistency, so the soft or
-/// loose row is taken (the less favourable one).
 pub fn of_borehole(layer: &Interval) -> Option<&'static str> {
     let n = layer.name.to_ascii_lowercase();
     let strong = |w: &str| ["sterk", "matig", "uiterst"].iter().any(|g| n.contains(&format!("{g} {w}")));
@@ -371,7 +300,6 @@ pub fn of_borehole(layer: &Interval) -> Option<&'static str> {
         Grond::Zand => "zand_schoon_los",
         Grond::Grind if strong("siltig") => "grind_sterk_siltig_los",
         Grond::Grind => "grind_zwak_siltig_los",
-        // Made ground (rubble, pavement): taken as loose sand, an estimate.
         Grond::Antropogeen => "zand_schoon_los",
         Grond::Onbekend => return None,
     })
@@ -383,8 +311,6 @@ mod tests {
 
     #[test]
     fn the_table_is_consistent() {
-        // The compression ratio is ln 10 / C'p (the table's own relation
-        // between Koppejan's C'p and Cc/(1+e0)): 2.3026 / 7 = 0.329.
         for r in TABLE {
             let rel = std::f64::consts::LN_10 / r.cp.0;
             assert!((rel - r.cr.0).abs() / r.cr.0 < 0.03, "{}: ln10/C'p {rel:.4} vs Cc/(1+e0) {}", r.code, r.cr.0);
@@ -394,7 +320,6 @@ mod tests {
         assert_eq!(TABLE.len(), 26);
         let p = row("klei_schoon_slap").unwrap().params();
         assert_eq!((p.gamma, p.gamma_sat, p.c, p.phi, p.cp, p.cs), (14.0, 14.0, 0.0, 17.5, 7.0, Some(80.0)));
-        // Cp below the preconsolidation stress: ln 10 / 0.1095 = 21 ≈ 3 C'p.
         assert!((p.cp_pre - 21.03).abs() < 0.05);
         assert_eq!(row("Clay clean soft").unwrap().code, "klei_schoon_slap");
     }

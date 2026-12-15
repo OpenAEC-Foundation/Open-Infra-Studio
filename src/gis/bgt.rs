@@ -1,6 +1,3 @@
-//! BGT — Basisregistratie Grootschalige Topografie via PDOK's OGC API
-//! Features, grouped the way a designer thinks about the base map.
-
 use super::ogcapi;
 use super::site::Site;
 use super::vector::Feature;
@@ -38,7 +35,6 @@ pub fn is_label(collection: &str) -> bool {
     matches!(collection, "openbareruimtelabel" | "pand_nummeraanduiding")
 }
 
-/// The text and rotation (radians, counter-clockwise) of a label feature.
 pub fn label(collection: &str, f: &Feature) -> Option<(String, f64)> {
     let key = if collection == "openbareruimtelabel" { "openbareruimtenaam" } else { "tekst" };
     let text = f.props.get(key)?.as_str()?.trim().to_string();
@@ -49,8 +45,6 @@ pub fn label(collection: &str, f: &Feature) -> Option<(String, f64)> {
     Some((text, hoek.to_radians()))
 }
 
-/// The collection keeps every version of an object; the current one has no
-/// `eind_registratie` (and an object that left the BGT a `termination_date`).
 pub const CURRENT: &str = "eind_registratie IS NULL";
 
 pub fn is_current(f: &Feature) -> bool {
@@ -58,8 +52,6 @@ pub fn is_current(f: &Feature) -> bool {
     !set("eind_registratie") && !set("termination_date")
 }
 
-/// Fetch the current BGT objects of the collections in the site extent
-/// (always requested in RD).
 pub fn fetch(site: &Site, collections: &[&str], progress: &dyn Fn(String)) -> Result<Vec<(String, Vec<Feature>)>, String> {
     let b = if site.crs == "EPSG:28992" {
         site.bbox()
@@ -68,8 +60,6 @@ pub fn fetch(site: &Site, collections: &[&str], progress: &dyn Fn(String)) -> Re
     };
     let mut out = Vec::new();
     for c in collections {
-        // A server without CQL2 support gets the plain request and the
-        // history filtered out here.
         let (mut features, _) = match ogcapi::fetch_items(API, c, b, 28992, Some(CURRENT), 50_000, progress) {
             Ok(r) => r,
             Err(_) => ogcapi::fetch_items(API, c, b, 28992, None, 50_000, progress)?,

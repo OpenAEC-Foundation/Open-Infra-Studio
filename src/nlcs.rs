@@ -1,10 +1,3 @@
-//! NLCS — Nederlandse CAD Standaard (GWW) 5.02.
-//!
-//! Layer names are built as `STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT`
-//! (e.g. `B-XX-VH-GESLOTENVERHARDING_ASFALT-G`); every object carries its own
-//! colour, lineweight and linetype per drawing status. The tables come from
-//! the official publication (assets/nlcs, CC BY 4.0, DigiGO / Stichting NLCS).
-
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
@@ -15,16 +8,11 @@ const LINETYPES: &str = include_str!("../assets/nlcs/linetypes.tsv");
 const DISCIPLINES: &str = include_str!("../assets/nlcs/disciplines.tsv");
 const GROUPS: &str = include_str!("../assets/nlcs/groups.tsv");
 
-/// Drawing status (tekenstatus).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// Bestaand werk.
     B,
-    /// Nieuw werk.
     N,
-    /// Tijdelijk werk.
     T,
-    /// Verwijderd / vervallen werk.
     V,
 }
 
@@ -51,12 +39,10 @@ impl Status {
     }
 }
 
-/// The description of a main group ("KL" → "Kabels en Leidingen").
 pub fn group_name(code: &str) -> &'static str {
     GROUPS.lines().skip(1).find_map(|l| l.split_once('\t').filter(|(c, _)| *c == code).map(|(_, d)| d.trim())).unwrap_or("")
 }
 
-/// An object name for people: "GESLOTENVERHARDING_ASFALT" → "Geslotenverharding asfalt".
 pub fn humanize(name: &str) -> String {
     let lower = name.replace('_', " ").to_lowercase();
     let mut c = lower.chars();
@@ -69,18 +55,15 @@ impl Status {
     }
 }
 
-/// A layer name taken apart: `STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayerName {
     pub status: Status,
     pub discipline: String,
     pub group: String,
-    /// May itself contain hyphens (e.g. `WATERGANG-WERK`).
     pub object: String,
     pub element: String,
 }
 
-/// Why a layer name is not an NLCS name, or its parts.
 pub fn parse_layer(name: &str) -> Result<LayerName, String> {
     let parts: Vec<&str> = name.split('-').collect();
     if parts.len() < 5 {
@@ -99,22 +82,6 @@ pub fn parse_layer(name: &str) -> Result<LayerName, String> {
     Ok(LayerName { status, discipline: discipline.into(), group: group.into(), object, element })
 }
 
-/// Whether a layer holds the sheet and its annotation (frames, title
-/// blocks, legends, profile bands, construction lines) rather than the
-/// design: AL (algemeen) or ZZ (hulp) as discipline or as main group. Open
-/// Infra Studio writes them as main group (`B-XX-AL-PROFIELBALK-G`,
-/// `B-XX-ZZ-NAP-G`), other programs often as discipline (`B-AL-ZZ-KADER-G`).
-/// Read by field position, so names NLCS does not know count too, but only
-/// when the first field is shaped like a status (one capital letter): an
-/// imported GIS layer such as `GIS-ROADS-AL-2025` is design, not a sheet.
-/// A KLIC boundary in the ZZ main group is measured work, not sheet
-/// graphics, in one representation each: the excavation boundary as its
-/// outline (`B-OI-ZZ-GRENS_WERK-G`), a precaution area as its hatch
-/// (`B-OI-ZZ-GRENS-A`), the one entity that holds its outer ring and its
-/// holes together. The precaution area's outlines (one per ring) and the
-/// text, dimensions and leaders stay annotation. A ZZ DETAIL
-/// layer is a sheet line weight by name: KLIC detail geometry on it is told
-/// apart by its object data ([`is_klic_detail`]).
 pub fn is_sheet_layer(name: &str) -> bool {
     let parts: Vec<&str> = name.split('-').collect();
     let status = parts[0].len() == 1 && parts[0].bytes().all(|b| b.is_ascii_uppercase());
@@ -130,41 +97,25 @@ pub fn is_sheet_layer(name: &str) -> bool {
     matches!(discipline, "AL" | "ZZ") || group == "AL" || (group == "ZZ" && !boundary)
 }
 
-/// Whether the last field of a split layer name is an annotation element.
 fn is_label(parts: &[&str]) -> bool {
     parts.len() >= 5 && ANNOTATION_ELEMENTS.contains(&parts[parts.len() - 1])
 }
 
-/// Whether an entity is KLIC detail geometry: the outline or marker of an
-/// extra detailinfo area, which is measured work. The KLIC import writes it
-/// to ZZ-DETAIL1 under the chosen discipline (`B-OI-ZZ-DETAIL1-G`,
-/// `B-XX-ZZ-DETAIL1-G`), where sheet linework of that line weight sits too,
-/// so the import's object data tells them apart (`bron=KLIC`,
-/// `soort=extra_detailinfo`), not the layer. The attachment's name beside it
-/// (a T layer) stays annotation.
 pub fn is_klic_detail(layer: &str, data: &BTreeMap<String, String>) -> bool {
     let parts: Vec<&str> = layer.split('-').collect();
     data.get("bron").is_some_and(|v| v == "KLIC") && data.get("soort").is_some_and(|v| v == "extra_detailinfo") && !is_label(&parts)
 }
 
-/// Whether an entity with this layer and object data is sheet graphics or
-/// annotation rather than design ([`is_sheet_layer`], except KLIC detail
-/// geometry).
 pub fn is_sheet_entity(layer: &str, data: &BTreeMap<String, String>) -> bool {
     is_sheet_layer(layer) && !is_klic_detail(layer, data)
 }
 
-/// Element codes for annotation, allowed on every object: text, dimensions,
-/// leaders.
 pub const ANNOTATION_ELEMENTS: &[&str] = &["T", "M", "L"];
 
-/// Whether `element` may be used for the object (the table's G/S/A, plus
-/// annotation).
 pub fn element_allowed(obj: &Object, element: &str) -> bool {
     ANNOTATION_ELEMENTS.contains(&element) || obj.element.split('/').any(|e| e.trim() == element) || (obj.element.trim().is_empty() && element == "G")
 }
 
-/// NLCS disciplines: (code, short description).
 pub fn disciplines() -> Vec<(&'static str, &'static str)> {
     DISCIPLINES
         .lines()
@@ -177,16 +128,11 @@ pub fn disciplines() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// Element type, the last part of the layer name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Element {
-    /// Geometrie.
     G,
-    /// Symbool.
     S,
-    /// Tekst.
     T,
-    /// Arcering.
     A,
 }
 
@@ -203,9 +149,7 @@ impl Element {
 
 #[derive(Clone, Debug, Default)]
 pub struct Style {
-    /// Lineweight in mm.
     pub lineweight: Option<f64>,
-    /// NLCS colour number (0–255).
     pub color: Option<u8>,
     pub linetype: String,
 }
@@ -216,10 +160,8 @@ pub struct Object {
     pub group: String,
     pub name: String,
     pub parent: Option<u32>,
-    /// Allowed element types, e.g. "G/S".
     pub element: String,
     pub discipline: String,
-    /// Styles for status B, N, T, V.
     pub styles: [Style; 4],
 }
 
@@ -254,8 +196,6 @@ fn tables() -> &'static Tables {
                 discipline: c[5].to_string(),
                 styles: [style(6), style(9), style(12), style(15)],
             };
-            // NLCS names are capitals; a drawing may write an object in
-            // other capitals (`ET_MS_10 KV` for `ET_MS_10 kV`).
             by_name.entry((obj.group.to_uppercase(), obj.name.to_uppercase())).or_insert(id);
             by_id.insert(id, obj);
         }
@@ -282,8 +222,6 @@ pub fn object(id: u32) -> Option<&'static Object> {
     tables().by_id.get(&id)
 }
 
-/// Find an object by main group and name, e.g. ("KL", "ET_LS"), in any
-/// capitals.
 pub fn object_by_name(group: &str, name: &str) -> Option<&'static Object> {
     tables().by_name.get(&(group.to_uppercase(), name.to_uppercase())).and_then(|id| object(*id))
 }
@@ -292,25 +230,18 @@ pub fn color_rgb(n: u8) -> (u8, u8, u8) {
     tables().colors[n as usize]
 }
 
-/// Everything needed to create an NLCS layer.
 #[derive(Clone, Debug)]
 pub struct LayerSpec {
     pub name: String,
-    /// NLCS colour number, which is the ACI colour index.
     pub color: u8,
     pub rgb: (u8, u8, u8),
-    /// A true colour in place of the NLCS colour (the IMKL display option).
     pub true_color: Option<(u8, u8, u8)>,
-    /// Lineweight in hundredths of a mm (DWG convention).
     pub lineweight: Option<i16>,
     pub linetype: String,
     pub object_id: u32,
 }
 
-/// The NLCS layer for an object, drawing status, discipline and element type.
 pub fn layer(obj: &Object, status: Status, discipline: &str, element: Element) -> LayerSpec {
-    // A table that leaves the requested status empty falls back to nieuw
-    // werk, then to the other statuses (the AL objects only fill bestaand).
     let order = [status.index(), Status::N.index(), Status::B.index(), Status::T.index(), Status::V.index()];
     let pick = |f: &dyn Fn(&Style) -> bool| order.iter().map(|i| &obj.styles[*i]).find(|s| f(s));
     let color = pick(&|s| s.color.is_some()).and_then(|s| s.color).unwrap_or(7);
@@ -327,16 +258,12 @@ pub fn layer(obj: &Object, status: Status, discipline: &str, element: Element) -
     }
 }
 
-/// The NLCS style of a layer name as it stands: its object, drawing status
-/// and element (S, A and T their own style, the rest that of G), keeping
-/// the name. `None` for a name NLCS does not know.
 pub fn layer_named(name: &str) -> Option<LayerSpec> {
     let parsed = parse_layer(name).ok()?;
     let obj = object_by_name(&parsed.group, &parsed.object)?;
     Some(layer_of(obj, &parsed, name))
 }
 
-/// [`layer_named`] for a name already taken apart.
 pub fn layer_of(obj: &Object, parsed: &LayerName, name: &str) -> LayerSpec {
     let element = match parsed.element.as_str() {
         "S" => Element::S,
@@ -347,10 +274,6 @@ pub fn layer_of(obj: &Object, parsed: &LayerName, name: &str) -> LayerSpec {
     LayerSpec { name: name.to_string(), ..layer(obj, parsed.status, &parsed.discipline, element) }
 }
 
-/// The dash pattern of an NLCS linetype in paper millimetres (positive dash,
-/// negative gap, zero dot), or `None` for CONTINUOUS and unknown names.
-/// Complex linetypes lose their shape and text elements: the pattern keeps
-/// their dashes and the gaps the symbols sat in.
 pub fn linetype_pattern(name: &str) -> Option<Vec<f64>> {
     if name.is_empty() || name.eq_ignore_ascii_case("CONTINUOUS") {
         return None;
@@ -362,7 +285,6 @@ pub fn linetype_pattern(name: &str) -> Option<Vec<f64>> {
     parse_pattern(def)
 }
 
-/// Whether the linetype carries shapes or text the simplified pattern drops.
 pub fn linetype_is_complex(name: &str) -> bool {
     LINETYPES.lines().skip(1).any(|l| {
         let mut c = l.split('\t');
@@ -372,9 +294,6 @@ pub fn linetype_is_complex(name: &str) -> bool {
 
 fn parse_pattern(def: &str) -> Option<Vec<f64>> {
     let body = def.trim().strip_prefix("A,").or_else(|| def.trim().strip_prefix("a,"))?;
-    // Drop the bracketed complex elements (they hold commas of their own).
-    // A symbol leaves a marker: between two dashes it becomes a short gap,
-    // so a linetype of dashes and symbols only (GW-MAAIVELD-SO) stays valid.
     let mut plain = String::new();
     let mut depth = 0;
     for ch in body.chars() {
@@ -400,7 +319,6 @@ fn parse_pattern(def: &str) -> Option<Vec<f64>> {
         }
         let Ok(v) = t.parse::<f64>() else { continue };
         match out.last_mut() {
-            // Two gaps in a row (a symbol sat between them): one longer gap.
             Some(last) if *last < 0.0 && v < 0.0 => *last += v,
             _ => out.push(v),
         }
@@ -414,9 +332,6 @@ fn parse_pattern(def: &str) -> Option<Vec<f64>> {
     ok.then_some(out)
 }
 
-/// The NLCS text class for a text height in paper millimetres (the ZZ
-/// objects "(T1.8)" … "(T7.0)"): the colour number and lineweight (1/100 mm)
-/// a text of that height is drawn with.
 pub fn text_class(mm: f64) -> Option<(u8, i16)> {
     let classes = [(1.8, "(T1.8)"), (2.5, "(T2.5)"), (3.0, "(T3.0)"), (3.5, "(T3.5)"), (5.0, "(T5.0)"), (7.0, "(T7.0)")];
     let (_, name) = classes.iter().min_by(|a, b| (a.0 - mm).abs().total_cmp(&(b.0 - mm).abs()))?;
@@ -425,7 +340,6 @@ pub fn text_class(mm: f64) -> Option<(u8, i16)> {
     Some((st.color?, (st.lineweight? * 100.0).round() as i16))
 }
 
-/// NLCS objects for BGT texts: street names and house numbers.
 pub fn bgt_label_object(collection: &str) -> Option<&'static Object> {
     match collection {
         "openbareruimtelabel" => object_by_name("OG", "BEBOUWING_STRAATNAAM"),
@@ -434,18 +348,13 @@ pub fn bgt_label_object(collection: &str) -> Option<&'static Object> {
     }
 }
 
-/// Fallback for a BGT feature no rule matches: the object's general rule
-/// (the one with the fewest criteria).
 pub fn bgt_default(collection: &str) -> Option<u32> {
     let object = bgt_object_name(collection)?;
     bgt_rules().iter().filter(|r| r.object == object).min_by_key(|r| r.criteria.len()).map(|r| r.nlcs_object)
 }
 
-// ── BGT → NLCS (official NLCS-BGT 5.0 mapping) ──────────────────────────────
-
 struct BgtRule {
     object: String,
-    /// IMGeo attribute values that must all occur on the feature (lowercase).
     criteria: Vec<String>,
     nlcs_object: u32,
     symbol: Option<u32>,
@@ -476,7 +385,6 @@ fn norm(v: &str) -> String {
     v.trim().to_lowercase().replace(['-', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The mapping's object name for a PDOK BGT collection (`wegdeel`, `kunstwerkdeel_vlak`, …).
 pub fn bgt_object_name(collection: &str) -> Option<&'static str> {
     let base = collection.split('_').next().unwrap_or(collection);
     Some(match base {
@@ -514,16 +422,11 @@ pub fn bgt_object_name(collection: &str) -> Option<&'static str> {
     })
 }
 
-/// One row of the NLCS-BGT mapping, with the IMGeo attribute each value is
-/// for (the table's column names: `function`, `surfaceMaterial`, `class`,
-/// `bgt-type`, `plus-type`, …). For the way back: NLCS design → BGT.
 pub struct BgtRow {
-    /// The mapping's object name (`WEGDEEL`, `BEGROEID TERREINDEEL`, …).
     pub object: String,
     pub values: Vec<(String, String)>,
 }
 
-/// The mapping rows that lead to NLCS object `nlcs_object`.
 pub fn bgt_rows(nlcs_object: u32) -> Vec<BgtRow> {
     let mut lines = BGT.lines();
     let head: Vec<&str> = lines.next().unwrap_or("").split('\t').collect();
@@ -539,8 +442,6 @@ pub fn bgt_rows(nlcs_object: u32) -> Vec<BgtRow> {
         .collect()
 }
 
-/// Most specific mapping rule whose attribute values all occur on the feature.
-/// Returns (NLCS object id, NLCS symbol id).
 pub fn bgt_lookup(collection: &str, props: &serde_json::Map<String, serde_json::Value>) -> Option<(u32, Option<u32>)> {
     let object = bgt_object_name(collection)?;
     let values: Vec<String> = props
@@ -557,9 +458,6 @@ pub fn bgt_lookup(collection: &str, props: &serde_json::Map<String, serde_json::
         .map(|r| (r.nlcs_object, r.symbol))
 }
 
-// ── KLIC → NLCS (hoofdgroep KL / RI) ────────────────────────────────────────
-
-/// NLCS object for a KLIC (IMKL) theme and element kind.
 pub fn klic_object(thema: &str, kind: &str) -> Option<&'static Object> {
     let point = kind == "Appurtenance";
     let casing = kind == "Mantelbuis" || kind == "Kabelbed";
@@ -595,9 +493,6 @@ pub fn klic_object(thema: &str, kind: &str) -> Option<&'static Object> {
     candidates.iter().find_map(|(g, n)| object_by_name(g, n))
 }
 
-/// The IMKL theme colours of the PMKL "Handreiking visualisatie"
-/// (Geonovum, version 3.0), for the optional "IMKL-themakleuren" display
-/// instead of the NLCS colours.
 pub fn imkl_rgb(thema: &str) -> (u8, u8, u8) {
     match thema {
         "datatransport" => (0, 255, 0),
@@ -613,7 +508,6 @@ pub fn imkl_rgb(thema: &str) -> (u8, u8, u8) {
         "warmte" => (0, 128, 128),
         "water" => (0, 0, 255),
         "wees" => (145, 138, 111),
-        // "overig" and anything else.
         _ => (111, 92, 16),
     }
 }
@@ -648,7 +542,6 @@ mod tests {
 
     #[test]
     fn imkl_colours_follow_the_pmkl_handreiking() {
-        // Hex values of the PMKL Handreiking visualisatie 3.0.
         let table = [
             ("datatransport", "00ff00"),
             ("gasLageDruk", "ffd750"),
@@ -684,7 +577,6 @@ mod tests {
     fn linetype_patterns_simplify_complex_elements() {
         assert_eq!(linetype_pattern("AM-AS-SO"), Some(vec![10.0, -2.0, 2.0, -2.0]));
         assert_eq!(linetype_pattern("CONTINUOUS"), None);
-        // A,4,-1,[CIRC…],-1,4,-1,["H"…],-2 → dashes keep their place.
         assert_eq!(linetype_pattern("KL-GAS_HD-SO"), Some(vec![4.0, -2.0, 4.0, -3.0]));
         assert!(linetype_is_complex("KL-GAS_HD-SO"));
         assert!(!linetype_is_complex("AM-AS-SO"));
@@ -700,7 +592,6 @@ mod tests {
     #[test]
     fn symbol_only_linetypes_get_a_pattern() {
         assert_eq!(linetype_pattern("GW-MAAIVELD-SO"), Some(vec![12.0, -1.0, 12.0]));
-        // Symbols between gaps leave the gaps as they were.
         assert_eq!(linetype_pattern("MO-BODEM_CONTOUR_INTERVENTIEWAARDE-SO"), Some(vec![17.25, -14.0, 17.25]));
     }
 
@@ -718,33 +609,23 @@ mod tests {
 
     #[test]
     fn sheet_layers_by_discipline_or_main_group() {
-        // The plug-in's own sheet and annotation layers: AL or ZZ as main group.
         for name in ["B-XX-AL-PROFIELBALK-G", "B-XX-AL-TEKENBLAD_TITELBLOK-T", "B-XX-AL-LEGENDA-T", "B-XX-AL-COORDINAATPUNT-G", "B-XX-AL-VERWIJZING_DOORSNEDE-G", "B-XX-AL-ORIENTATIE-S", "N-WE-ZZ-NAP-G"] {
             assert!(parse_layer(name).is_ok(), "{name}");
             assert!(is_sheet_layer(name), "{name}");
         }
-        // As discipline, also on layers NLCS does not know, and the four-part
-        // name of a quantity summed over its elements.
         for name in ["B-AL-ZZ-KADER-G", "B-AL-VH-WEG-G", "N-ZZ-VH-WEG-G", "X-AL-FOO-G", "N-XX-AL-LEGENDA", "B-XX-ZZ-HULPLIJN-G", "B-XX-ZZ-CONSTRUCTIELIJN-G", "B-AL-ZZ-GRENS-G"] {
             assert!(is_sheet_layer(name), "{name}");
         }
-        // Imported GIS layers (`GIS-` + file or service name) are design, even
-        // when the name happens to hold AL or ZZ as a field.
         let gis = crate::emit::layer_name("GIS", "roads-al-2025");
         assert_eq!(gis, "GIS-ROADS-AL-2025");
         for name in ["B-XX-VH-GESLOTENVERHARDING_ASFALT-G", "N-WE-VH-AL-G", "RANDOM", "0", "AL-ZZ-X", "B-OI-KL-ET_LS-G", gis.as_str(), "GIS-ZZ-AL-X", "OI-AL-ZZ-X", "B-OI-ZZ-GRENS_WERK-G", "B-OI-ZZ-GRENS-A", "B-OI-ZZ-GRENS"] {
             assert!(!is_sheet_layer(name), "{name}");
         }
-        // A precaution area's ring outlines and a boundary's label, and DETAIL
-        // layers under any discipline: by name they are sheet line weights.
         for name in ["B-OI-ZZ-GRENS-G", "B-OI-ZZ-GRENS-T", "B-OI-ZZ-DETAIL1-G", "B-OI-ZZ-DETAIL1", "B-XX-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL3-G", "B-WE-ZZ-DETAIL3-G"] {
             assert!(is_sheet_layer(name), "{name}");
         }
     }
 
-    /// KLIC detail geometry is told apart from sheet linework on the same
-    /// layer by the import's object data, under OI and under XX; a sheet
-    /// detail line of a discipline stays sheet.
     #[test]
     fn klic_detail_geometry_by_provenance() {
         let klic: BTreeMap<String, String> = [("bron", "KLIC"), ("meldnummer", "24O0001234"), ("soort", "extra_detailinfo")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -754,13 +635,10 @@ mod tests {
             assert!(!is_klic_detail(layer, &none) && is_sheet_entity(layer, &none), "{layer}");
         }
         assert!(is_sheet_entity("B-WE-ZZ-DETAIL3-G", &none));
-        // The attachment's name at the detail is a label.
         assert!(!is_klic_detail("B-XX-ZZ-DETAIL1-T", &klic) && is_sheet_entity("B-XX-ZZ-DETAIL1-T", &klic));
-        // A precaution area or another KLIC record is not detail geometry.
         let mut ev = klic.clone();
         ev.insert("soort".into(), "eis_voorzorgsmaatregel".into());
         assert!(!is_klic_detail("B-XX-ZZ-DETAIL1-G", &ev));
-        // Design stays design whatever its data.
         assert!(!is_sheet_entity("B-OI-KL-ET_LS-G", &none) && !is_sheet_entity("B-OI-ZZ-GRENS_WERK-G", &klic));
     }
 }

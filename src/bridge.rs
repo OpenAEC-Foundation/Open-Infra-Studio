@@ -1,10 +1,3 @@
-//! Talking to Open CAD Studio from worker and window threads.
-//!
-//! `dispatch` (the host's call into the plugin) hands us a
-//! `PluginRequestSender` for the active document tab; the workbench window and
-//! import workers use it to add layers and entities while the host stays
-//! responsive.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,34 +14,24 @@ use ocs_plugin_api::host::codec::tables::normalize_name;
 use crate::civiel::api::Reply;
 use crate::gis::site::{unit_factor_for_insunits, Site};
 
-/// The document the workbench currently works on.
 #[derive(Clone)]
 pub struct Target {
     pub sender: Arc<dyn PluginRequestSender>,
     pub tab_id: u64,
     pub unit_factor: f64,
     pub doc_path: Option<PathBuf>,
-    /// How the command bound to this target writes its files. Workers take
-    /// the target along, and with it this choice.
     pub writes: Writes,
 }
 
-/// How a command writes the files it exports (see `output`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Writes {
-    /// Where asked, replacing a file of that name: typed commands, scripts
-    /// and the AI tools outside managed mode.
     #[default]
     Replace,
-    /// A job of the AI tools in managed mode: only in the work folder, and
-    /// only under a name that is still free.
     Fresh,
 }
 
 thread_local! { static CALL_WRITES: std::cell::Cell<Writes> = const { std::cell::Cell::new(Writes::Replace) }; }
 
-/// Dispatch one command line of the AI tools: the command, and every worker
-/// that takes its target, writes by `writes`.
 pub fn with_call_writes<R>(writes: Writes, f: impl FnOnce() -> R) -> R {
     struct Restore(Writes);
     impl Drop for Restore { fn drop(&mut self) { CALL_WRITES.with(|c| c.set(self.0)); } }
@@ -93,18 +76,13 @@ thread_local! { static COMMAND_CONTEXT: std::cell::RefCell<Option<CommandContext
 thread_local! { static IMPORT_UNDO_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static WRITES_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! {
-    /// What the open import undo step drew, for its layer groups and import
-    /// records (#143): every write inside one step shares it, also a write
-    /// nested in another.
     static STEP_IMPORTS: std::cell::RefCell<Option<StepImports>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Bind a queued worker to its originating document and result ID, even if the active tab changes.
 pub fn with_command_context<R>(target: Target, site: Option<Site>, reply: Option<Reply>, f: impl FnOnce() -> R) -> R {
     with_context(Some(target), site, reply, f)
 }
 
-/// Keep a frame or worker bound to its snapshot even when there was no drawing.
 pub(crate) fn with_workbench_document<R>(target: Option<Target>, site: Option<Site>, f: impl FnOnce() -> R) -> R {
     with_context(target, site, None, f)
 }
@@ -114,8 +92,6 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     impl Drop for Restore {
         fn drop(&mut self) {
             let current = COMMAND_CONTEXT.with(|c| std::mem::replace(&mut *c.borrow_mut(), self.0.take()));
-            // A command that panics still answers: its script or job would
-            // wait for ever.
             if std::thread::panicking() {
                 if let Some(reply) = current.and_then(|c| c.reply) {
                     crate::civiel::api::write(&reply, false, crate::lang::tr("de opdracht brak af door een interne fout", "the command stopped on an internal error"), Default::default());
@@ -125,12 +101,9 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     }
     let old = COMMAND_CONTEXT.with(|c| c.replace(Some(CommandContext { target, site, reply })));
     let _restore = Restore(old);
-    // What the command removes can hand its identity to what it draws.
     crate::identity::in_command(f)
 }
 
-/// Start command work with the originating drawing, site and script reply.
-/// A worker without an originating drawing must not attach to a later one.
 pub fn spawn_command(f: impl FnOnce() + Send + 'static) {
     let Some(target) = target() else {
         return reply(false, crate::lang::tr("geen tekening actief", "no active drawing"));
@@ -145,8 +118,6 @@ pub fn take_reply_id() -> Option<Reply> {
     bound.unwrap_or_else(|| pending_reply().lock().unwrap().take())
 }
 
-/// The host keeps interactive commands per tab without dispatching again
-/// on their later clicks. Keep that command's context until its final worker.
 pub fn start_interactive(host: &mut dyn HostApi, command: Box<dyn InteractiveCommand>) {
     let Some(target) = target() else { return };
     let context = CommandContext { target: Some(target), site: site(), reply: take_reply_id() };
@@ -196,16 +167,10 @@ struct Shared {
     target: Option<Target>,
     site: Option<Site>,
     drawing_senders: HashMap<u64, Arc<DrawingSender>>,
-    /// OCS opens and closes shared views by tab ID, even across a reload.
     tab_views: HashMap<u64, Arc<Mutex<()>>>,
-    /// The NLCS layers imports drew on, per tab, for the legend.
     nlcs_layers: Vec<(u64, crate::nlcs::LayerSpec)>,
-    /// Data sources of the imports, per tab, for the title block.
     sources: Vec<(u64, String)>,
-    /// Layer groups imports still have to make (#143).
     layer_groups: Vec<WaitingGroup>,
-    /// Drawings ([`drawing_key`]) with a worker that asks OCS again for
-    /// their layer groups.
     group_retries: HashSet<usize>,
 }
 
@@ -217,7 +182,6 @@ fn shared() -> &'static Mutex<Shared> {
 const SITE_DICT: &[&str] = &["OPENINFRA"];
 const SITE_RECORD: &str = "SITE";
 
-/// Called from `dispatch`: remember the active tab and read its site.
 pub fn attach(host: &mut dyn HostApi) {
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
@@ -231,9 +195,6 @@ pub fn attach(host: &mut dyn HostApi) {
             })
         });
     let doc_path = host.document_path(tab_id);
-    // The V4 runner can wake for dispatch with earlier notifications still
-    // queued separately. Apply drawing changes before registering this
-    // sender, since DocumentOpened can replace the contents of the same tab.
     while let Some((_, notification)) = host.try_recv_notification() {
         handle_document_notification(notification);
     }
@@ -241,8 +202,6 @@ pub fn attach(host: &mut dyn HostApi) {
         let mut s = shared().lock().unwrap();
         let same_tab = s.target.as_ref().is_some_and(|t| t.tab_id == tab_id);
         let unit_factor = s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor).unwrap_or(1.0);
-        // Requests from this runner to one CAD tab use the same connection.
-        // Keep the sender's identity stable until the drawing is closed.
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
             Arc::new(DrawingSender { sender, closed: AtomicBool::new(false) })
         }).clone();
@@ -252,38 +211,28 @@ pub fn attach(host: &mut dyn HostApi) {
                 site.register_crs();
                 s.site = Some(site);
             }
-            // A new drawing without a site keeps nothing from another drawing.
             None if !same_tab => s.site = None,
             None => {}
         }
     }
-    // Unit discovery can write the UNITS record. Refuse an outside target
-    // before that write; dispatch reports the same refusal to its caller.
     if require_work_folder().is_err() { return; }
-    // With the target in place the units can be asked for without the drawing.
     let f = units(host, tab_id);
     if let Some(t) = shared().lock().unwrap().target.as_mut() {
         t.unit_factor = f;
     }
 }
 
-/// Handle drawing lifecycle notifications for both the GIS and Civiel runners.
 pub fn handle_document_notification(notification: HostNotification) {
     if let HostNotification::DocumentTabClosed { tab_id } | HostNotification::DocumentOpened { tab_id } = notification {
         drawing_closed(tab_id);
     }
 }
 
-/// Invalidate the previous drawing's senders and clear the workbench's
-/// active target if it closed or was replaced in its tab.
 pub fn drawing_closed(tab_id: u64) {
     let mut state = shared().lock().unwrap();
     if let Some(sender) = state.drawing_senders.remove(&tab_id) {
         sender.closed.store(true, Ordering::Release);
     }
-    // An old CloseDocumentViewV4 may already be on its way. Every reader
-    // holds a clone until close returns and can acquire one only under this
-    // same state lock. Keep those locks for the replacement drawing.
     state.tab_views.retain(|_, view| Arc::strong_count(view) > 1);
     state.layer_groups.retain(|group| group.tab != tab_id);
     if state.target.as_ref().is_some_and(|target| target.tab_id == tab_id) {
@@ -294,8 +243,6 @@ pub fn drawing_closed(tab_id: u64) {
     crate::ui::send(crate::ui::UiMsg::DrawingClosed(tab_id));
 }
 
-/// Capture a bound command's drawing or read the current target and saved
-/// location together when there is no command context.
 pub(crate) fn workbench_document() -> (Option<Target>, Option<Site>) {
     if let Some(document) = COMMAND_CONTEXT.with(|ctx| {
         ctx.borrow().as_ref().map(|ctx| (ctx.target.clone(), ctx.site.clone()))
@@ -319,11 +266,6 @@ pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSe
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
 
-/// Drawing units per metre for the tab: INSUNITS as the host gives it;
-/// only when the host does not, the tab cache, a small drawing's header or
-/// the `OPENINFRA/UNITS` record older versions wrote. Reading never writes
-/// to the drawing: a write here, outside any command, was an undo step of
-/// its own before the command's step.
 pub fn units(host: &mut dyn HostApi, tab_id: u64) -> f64 {
     static CACHE: OnceLock<Mutex<std::collections::HashMap<u64, f64>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
@@ -340,7 +282,6 @@ pub fn units(host: &mut dyn HostApi, tab_id: u64) -> f64 {
             _ => None,
         })
     };
-    // The header, but only from a drawing small enough to send whole.
     let f = match view_entities(|_| false) {
         Some((_, _, size)) if size < SNAPSHOT_SAFE => unit_factor_for_insunits(host.document().header.insertion_units as i64),
         _ => recorded().unwrap_or(1.0),
@@ -358,7 +299,6 @@ fn unit_factor_from_variable(value: ocs_plugin_api::host::HostSettingValue) -> O
     }
 }
 
-/// The unit factor older versions kept in the drawing; read, never written.
 const UNITS_RECORD: &str = "UNITS";
 
 pub fn target() -> Option<Target> {
@@ -372,8 +312,6 @@ pub fn site() -> Option<Site> {
     shared().lock().unwrap().site.clone()
 }
 
-/// Check the path captured from the host at dispatch, before any worker starts.
-/// A native Save As can change that path without changing the tab number.
 pub fn require_work_folder() -> Result<(), String> {
     if std::env::var("OPENAEC_BEHEERD").as_deref() != Ok("1") { return Ok(()) }
     let root = std::env::var_os("OPENAEC_MAP").map(PathBuf::from)
@@ -389,12 +327,6 @@ pub fn require_work_folder() -> Result<(), String> {
     Ok(())
 }
 
-/// Store the site in memory and in the drawing: the NOD XRecord (leading,
-/// round-trips DWG) and the drawing's GEODATA object, in one undo step, so
-/// other CAD programs open the saved drawing georeferenced. GEODATA is made
-/// anew each time: the host keeps an existing object's unit scale, which a
-/// change of INSUNITS would make wrong, and a refused CRS must not leave the
-/// previous location behind. A refusal keeps the stored site and says so once.
 pub fn save_site(site: &Site) -> Result<(), String> {
     let t = target().ok_or("geen tekening actief")?;
     let tab = t.tab_id;
@@ -405,8 +337,6 @@ pub fn save_site(site: &Site) -> Result<(), String> {
     let stored = store_site(site, t.clone());
     let geodata = stored.is_ok().then(|| {
         let ask = |req: PluginRequest| traced(trace_on().then(|| kind(&req)), || sender.request(req)).map_err(|e| e.to_string());
-        // Window and retained command targets can predate an INSUNITS change.
-        // Ask this drawing's sender rather than reusing their cached factor.
         let f = match ask(PluginRequest::GetSystemVariable { name: "INSUNITS".into() })? {
             PluginResponse::SystemVariable(value) => value.and_then(unit_factor_from_variable).ok_or("INSUNITS niet beschikbaar")?,
             PluginResponse::Error(e) => return Err(e),
@@ -462,7 +392,6 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
     let update = PluginRequest::UpdateXRecord { dictionary_path: path.clone(), name: SITE_RECORD.into(), entries: entries.clone() };
     if !matches!(traced(trace_on().then(|| "UpdateXRecord SITE".into()), || t.sender.request(update)), Ok(PluginResponse::XRecordUpdateResult(Ok(_)))) {
-        // Not there yet: create it (and the OPENINFRA dictionary).
         match traced(trace_on().then(|| "CreateXRecord SITE".into()), || t.sender.request(PluginRequest::CreateXRecord { dictionary_path: path, name: SITE_RECORD.into(), entries })) {
             Ok(PluginResponse::XRecordCreateResult(Ok(_))) => Ok(()),
             Ok(PluginResponse::XRecordCreateResult(Err(e))) | Ok(PluginResponse::Error(e)) => Err(e),
@@ -480,12 +409,9 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
     Ok(())
 }
 
-/// Store a location found in GEODATA. The caller has no explicit command reply.
 pub fn adopt_site(site: &Site) -> Result<bool, String> {
     let t = target().ok_or("geen tekening actief")?;
     let tab = t.tab_id;
-    // Check and store under the same lock as explicit saves. Adoption only
-    // initializes a tab; it may never replace a location already saved here.
     let mut written = site_writes().lock().unwrap();
     if written.contains(&tab) { return Ok(false); }
     store_site(site, t)?;
@@ -493,9 +419,6 @@ pub fn adopt_site(site: &Site) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Request tracing for diagnosis: on with `OI_BRIDGE_TRACE` or a file
-/// `<config>/OpenCADStudio/open-infra/bridge-trace`; every host request is
-/// written before and after, with its thread, to `bridge-trace.log` beside it.
 fn trace_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -531,7 +454,6 @@ fn traced<R>(what: Option<String>, f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// The variant name of a request (its Debug output up to the first field).
 fn kind(req: &PluginRequest) -> String {
     let d = format!("{req:?}");
     d[..d.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(d.len())].to_string()
@@ -555,7 +477,6 @@ pub fn info(msg: &str) {
     reply(true, msg);
 }
 
-/// A line on the host's command line, without answering a waiting script.
 pub(crate) fn push_info(msg: &str) {
     let _ = request(PluginRequest::PushInfo(format!("[Open Infra] {msg}")));
 }
@@ -570,23 +491,15 @@ fn pending_reply() -> &'static Mutex<Option<Reply>> {
     R.get_or_init(|| Mutex::new(None))
 }
 
-/// The command waits to answer: a script's that carried `ID=<name>` (the
-/// command's final message, the next `info` or `error`, is also written to
-/// `<config>/api/<name>.json`) or a job of the AI tools. One command at a
-/// time, as a script runs them.
 pub fn expect_reply(reply: Option<Reply>) {
     *pending_reply().lock().unwrap() = reply;
 }
 
-/// A script waits for this command's answer (it carried `ID=`).
 pub fn scripted() -> bool {
     COMMAND_CONTEXT.with(|c| c.borrow().as_ref().is_some_and(|v| v.reply.is_some())) || pending_reply().lock().unwrap().is_some()
 }
 
-/// Answer the waiting script now (argument errors, commands that finish at once).
 pub fn reply(ok: bool, msg: &str) {
-    // The command's data goes with its answer, or goes: none is left on
-    // this thread for the next command.
     let data = crate::civiel::api::take();
     let bound = COMMAND_CONTEXT.with(|c| c.borrow_mut().as_mut().map(|v| v.reply.take()));
     if let Some(reply) = bound.unwrap_or_else(|| pending_reply().lock().unwrap().take()) {
@@ -594,7 +507,6 @@ pub fn reply(ok: bool, msg: &str) {
     }
 }
 
-/// `ID=<name>` out of a command line: the command without it, and the name.
 pub fn split_id(cmd: &str) -> (String, Option<String>) {
     let mut id = None;
     let rest: Vec<&str> = cmd
@@ -610,15 +522,10 @@ pub fn split_id(cmd: &str) -> (String, Option<String>) {
     (rest.join(" "), id)
 }
 
-/// Create layer `name` in `color`. False when the host made no layer (it
-/// had one by that name).
 pub fn ensure_layer(name: &str, color: Color) -> bool {
     matches!(request(PluginRequest::AddLayer(LayerConfig { name: name.into(), color: Some(color), ..Default::default() })), Ok(PluginResponse::OptHandle(Some(_))))
 }
 
-/// Rename the layer an earlier import made under the name from before #160
-/// to `new`, with its entities, so a re-import keeps one layer. Without that
-/// layer, or with `new` already there, nothing changes.
 pub(crate) fn adopt_layer(old: &str, new: &str) -> Result<(), String> {
     let operation = TableOperation::LayerRename { from: old.into(), to: new.into() };
     match request(PluginRequest::TableOperation { operation })? {
@@ -629,13 +536,8 @@ pub(crate) fn adopt_layer(old: &str, new: &str) -> Result<(), String> {
     }
 }
 
-/// Application name of the object data (XDATA) on imported entities.
 pub const XDATA_APP: &str = "OPENINFRA";
 
-/// Create an NLCS layer with its colour, lineweight and linetype. The NLCS
-/// linetype is defined in paper millimetres when the drawing lacks it (shape
-/// and text elements left out); an undefinable one leaves the layer
-/// Continuous. False when the host made no layer (it had one by that name).
 pub fn ensure_nlcs_layer(spec: &crate::nlcs::LayerSpec) -> bool {
     let Some(tab) = target().map(|t| t.tab_id) else { return false };
     {
@@ -647,13 +549,7 @@ pub fn ensure_nlcs_layer(spec: &crate::nlcs::LayerSpec) -> bool {
     ensure_styled_layer(spec)
 }
 
-/// Create a layer with the colour, lineweight and linetype of `spec`, which
-/// need not be an NLCS layer (`object_id` 0): an NLCS linetype is defined
-/// when the drawing lacks it, another name is used as the drawing has it,
-/// and a linetype the drawing cannot give leaves the layer Continuous.
-/// False when the host made no layer (it had one by that name).
 pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) -> bool {
-    // Undo can remove a layer or linetype while the plugin stays loaded.
     let linetype = ensure_linetype(&spec.linetype)
         .or_else(|| (!spec.linetype.is_empty() && !spec.linetype.eq_ignore_ascii_case("CONTINUOUS")).then(|| spec.linetype.clone()));
     let config = |linetype: Option<String>| LayerConfig {
@@ -671,10 +567,6 @@ pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) -> bool {
     made
 }
 
-/// Define a simple linetype (`pattern` in drawing units: dash positive,
-/// gap negative, dot zero). Ok(true) when it made it, Ok(false) when the
-/// drawing had one by that name already (which it keeps, whatever its
-/// pattern); else why the host refused it.
 pub fn define_linetype(name: &str, description: &str, pattern: Vec<f64>) -> Result<bool, String> {
     let op = TableOperation::LinetypeCreate { name: name.to_string(), description: description.to_string(), pattern };
     match request(PluginRequest::TableOperation { operation: op })? {
@@ -685,9 +577,6 @@ pub fn define_linetype(name: &str, description: &str, pattern: Vec<f64>) -> Resu
     }
 }
 
-/// Whether the active drawing defines block `name`. Asked as an empty
-/// change, which the host refuses without changing anything, but only
-/// after it found the block.
 pub fn block_exists(name: &str) -> bool {
     let op = TableOperation::BlockModify { name: name.to_string(), description: None, explodable: None, scale_uniformly: None };
     match request(PluginRequest::TableOperation { operation: op }) {
@@ -697,7 +586,6 @@ pub fn block_exists(name: &str) -> bool {
     }
 }
 
-/// The colour of an NLCS layer: its true colour, else its NLCS colour.
 pub fn nlcs_color(spec: &crate::nlcs::LayerSpec) -> Color {
     match spec.true_color {
         Some((r, g, b)) => Color::Rgb { r, g, b },
@@ -705,30 +593,22 @@ pub fn nlcs_color(spec: &crate::nlcs::LayerSpec) -> Color {
     }
 }
 
-/// Define an NLCS linetype in the drawing when it lacks it (shape and text
-/// elements left out). `None` for CONTINUOUS and names that cannot be made.
 pub(crate) fn ensure_linetype(name: &str) -> Option<String> {
     let pattern = crate::nlcs::linetype_pattern(name)?;
     let description = if crate::nlcs::linetype_is_complex(name) { format!("NLCS {name} (vereenvoudigd, zonder symbolen)") } else { format!("NLCS {name}") };
     let op = TableOperation::LinetypeCreate { name: name.to_string(), description, pattern };
     match request(PluginRequest::TableOperation { operation: op }) {
         Ok(PluginResponse::TableResult(Ok(_))) => Some(name.to_string()),
-        // Already in the drawing (an NLCS template, an earlier import).
         Ok(PluginResponse::TableResult(Err(e))) if e.contains("already exists") => Some(name.to_string()),
         _ => None,
     }
 }
 
-/// Below this a full snapshot is safe: it travels in one message, and the
-/// host's messages may not exceed 64 MB.
 const SNAPSHOT_SAFE: usize = 40 * 1024 * 1024;
 
-/// The host's shared-memory view, including the actual DWG layer handles.
 fn document_reader() -> Option<SharedDocumentReader<DocumentViewDataV4>> {
     let t = target()?;
     {
-        // A close removes the file for every reader of this tab. Serialize
-        // open, private copy and close. Never wait while holding shared().
         let tab = shared().lock().unwrap().tab_views.entry(t.tab_id).or_default().clone();
         let _guard = tab.lock().unwrap_or_else(|e| e.into_inner());
         let view = match request_on(&t, PluginRequest::OpenDocumentViewV4 { tab_id: t.tab_id }) {
@@ -737,15 +617,11 @@ fn document_reader() -> Option<SharedDocumentReader<DocumentViewDataV4>> {
             }
             _ => None,
         };
-        // Also close a store that failed to publish. Otherwise the host
-        // keeps trying on every change. The reader owns a private copy.
         let _ = request_on(&t, PluginRequest::CloseDocumentViewV4 { tab_id: t.tab_id });
         view
     }
 }
 
-/// OCS sizes the view to the drawing. A failure can be temporary, even
-/// on a small drawing. Decode entities only when the caller needs them.
 fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>, Vec<String>, usize)> {
     let reader = document_reader()?;
     let p = reader.payload()?;
@@ -758,7 +634,6 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
     Some((entities, layers, size))
 }
 
-/// A document of these entities (their own handles, in model space) and layers.
 fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::host::codec::CadDocument {
     use ocs_plugin_api::host::codec::{tables::Layer, CadDocument};
     let mut doc = CadDocument::new();
@@ -771,10 +646,6 @@ fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::
     doc
 }
 
-/// An entity of the host into a document of the plugin's own: in its model
-/// space, on a layer of that name, and still with the owner it has in the
-/// host. A change sent back must keep that owner, or the host refuses it;
-/// a drawing AutoCAD saved has another model space than a new one.
 pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: EntityType) {
     let owner = std::mem::replace(&mut e.common_mut().owner_handle, Handle::NULL);
     if !doc.layers.iter().any(|l| l.name == e.common().layer) {
@@ -787,31 +658,20 @@ pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: E
     }
 }
 
-/// The whole drawing, if the host can share it (any size up to its view
-/// segment); layers carry names only.
 pub fn view() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     let (entities, layers, _) = view_entities(|_| true)?;
     Some(document_of(entities, &layers))
 }
 
-/// How long a full snapshot may take. OCS sends no answer at all to one
-/// that does not fit in a message (64 MB), and the drawing's tables and
-/// records do not count in the size of the shared view: without a limit,
-/// such a request would wait forever.
 const SNAPSHOT_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 
-/// The full snapshot of the active tab, or an error when the host does not
-/// send it within [`SNAPSHOT_WAIT`]. Ask it only for a drawing whose shared
-/// view is below [`SNAPSHOT_SAFE`].
 fn full_snapshot() -> Result<Box<ocs_plugin_api::host::Document>, String> {
     full_snapshot_within(SNAPSHOT_WAIT)
 }
 
-/// [`full_snapshot`], waiting at most `wait`.
 fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api::host::Document>, String> {
     let t = target().ok_or("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad")?;
     let (tx, rx) = std::sync::mpsc::channel();
-    // A request that never gets its answer keeps this thread, not the command.
     std::thread::spawn(move || {
         let _ = tx.send(with_command_context(t, None, None, || request(PluginRequest::DocumentSnapshot)));
     });
@@ -827,15 +687,11 @@ fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api:
     }
 }
 
-/// The whole drawing from a full snapshot, with its tables and block
-/// definitions: `None` for a drawing too large for that. The shared view is
-/// only measured, not decoded.
 pub fn small_drawing() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     view_entities(|_| false).filter(|(_, _, size)| *size < SNAPSHOT_SAFE)?;
     Some((*full_snapshot().ok()?).into())
 }
 
-/// The drawing's layer and linetype tables, from [`small_drawing`].
 #[allow(clippy::type_complexity)]
 pub fn style_tables() -> Option<(
     ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>,
@@ -844,19 +700,10 @@ pub fn style_tables() -> Option<(
     small_drawing().map(|doc| (doc.layers, doc.line_types))
 }
 
-/// The whole drawing of the active tab, read from a worker or window thread.
-/// A small drawing comes as a full snapshot (with the layer table); a large
-/// one from the shared view, whose layers have names only (see
-/// [`snapshot_with_partial`]). A drawing too large for both gives an error,
-/// never a stalled request.
 pub fn snapshot() -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
     snapshot_with_partial().map(|(doc, _)| doc)
 }
 
-/// [`snapshot`], and whether this drawing came from the shared view (a
-/// large drawing): its layers then have names only, no colours,
-/// lineweights or linetypes. The answer belongs to this document, whatever
-/// other tabs read meanwhile.
 pub fn snapshot_with_partial() -> Result<(ocs_plugin_api::host::codec::CadDocument, bool), String> {
     match view_entities(|size| size >= SNAPSHOT_SAFE) {
         Some((_, _, size)) if size < SNAPSHOT_SAFE => full_snapshot().map(|doc| ((*doc).into(), false)),
@@ -868,8 +715,6 @@ pub fn snapshot_with_partial() -> Result<(ocs_plugin_api::host::codec::CadDocume
     }
 }
 
-/// A document of just these entities, fetched by handle (`per_request` at a
-/// time: few for meshes, many for lines), for drawings of any size.
 pub fn partial_document(handles: &[Handle], per_request: usize) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
     let mut all = Vec::new();
     for chunk in handles.chunks(per_request.max(1)) {
@@ -878,8 +723,6 @@ pub fn partial_document(handles: &[Handle], per_request: usize) -> Result<ocs_pl
     Ok(document_of(all, &[]))
 }
 
-/// The entities matching a host query (the JSON of the control API's
-/// `query` operation, API v14), all pages, for drawings of any size.
 pub fn query(query: serde_json::Value) -> Result<Vec<EntityType>, String> {
     let mut out = Vec::new();
     visit_query(query, |e| {
@@ -889,17 +732,13 @@ pub fn query(query: serde_json::Value) -> Result<Vec<EntityType>, String> {
     Ok(out)
 }
 
-/// Read a page at a time when only a few fields of each entity are needed.
 pub(crate) fn visit_query(query: serde_json::Value, visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
     visit_query_pages(query, 500, visit)
 }
 
-/// [`visit_query`] `page` entities at a time: a few for large entities
-/// such as terrain meshes.
 pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
     let mut offset = 0u64;
     loop {
-        // Pages well under the 1 GiB limit of one host message.
         query["offset"] = offset.into();
         query["limit"] = page.max(1).into();
         let page = query_page(&query)?;
@@ -913,7 +752,6 @@ pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut vis
     }
 }
 
-/// One page of a host query (see [`query`]).
 fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityPage, String> {
     match request(PluginRequest::QueryEntities { query: query.to_string() })? {
         PluginResponse::EntityPage(page) => page,
@@ -921,10 +759,6 @@ fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityP
     }
 }
 
-/// Whether an element on layer `name` (ignoring case) whose extents touch
-/// `area` (drawing units, `[x0, y0, x1, y1]`) is one `keep` accepts: one
-/// host query that sends back one element at most, for drawings of any
-/// size; past an element `keep` turns down, the rest come in pages.
 pub fn layer_touches(name: &str, area: [f64; 4], keep: &dyn Fn(&EntityType) -> bool) -> Result<bool, String> {
     let mut query = serde_json::json!({"layer": name, "bounds": area, "limit": 1});
     let mut offset = 0u64;
@@ -942,9 +776,6 @@ pub fn layer_touches(name: &str, area: [f64; 4], keep: &dyn Fn(&EntityType) -> b
     }
 }
 
-/// The layers `layers_of` gives the elements that match host query
-/// `filter` (a layer pattern, a type) and whose extents touch `area`: the
-/// elements come in pages and only those layers are kept.
 pub fn layers_touching(filter: serde_json::Value, area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<String>) -> Result<Vec<String>, String> {
     let mut query = filter;
     query["bounds"] = serde_json::json!(area);
@@ -966,15 +797,7 @@ pub fn layers_touching(filter: serde_json::Value, area: [f64; 4], layers_of: &dy
     }
 }
 
-// ── Layout of generated views ───────────────────────────────────────────────
-
-/// A free place for a view of `size` (width, height): "onder" stacks views
-/// below `area`, "rechts" puts them side by side to the right of it. The
-/// cursor is kept in the drawing (NOD OPENINFRA/LAYOUT), so views of later
-/// commands never overlap. Returns the lower-left corner ("onder") or the
-/// upper-left corner ("rechts").
 pub fn layout_spot(side: &str, size: [f64; 2], area: [f64; 4], gap: f64) -> [f64; 2] {
-    // The cursor is written in the command's step, not in one of its own.
     let mut spot = [area[2] + gap, area[3]];
     let _ = in_step(|| {
         spot = layout_spot_held(side, size, area, gap);
@@ -1019,8 +842,6 @@ fn layout_spot_held(side: &str, size: [f64; 2], area: [f64; 4], gap: f64) -> [f6
     spot
 }
 
-// ── Object index ────────────────────────────────────────────────────────────
-
 const INDEX_RECORD: &str = "INDEX";
 
 fn index_lock() -> &'static Mutex<()> {
@@ -1028,12 +849,6 @@ fn index_lock() -> &'static Mutex<()> {
     L.get_or_init(|| Mutex::new(()))
 }
 
-/// The Open Infra objects of the drawing by kind and key (axis name,
-/// terrain status, …), kept in the drawing (NOD OPENINFRA/INDEX), so the
-/// civil commands fetch what they need by handle and never depend on the
-/// whole drawing, which may be too large to send.
-/// A JSON document kept in the drawing (NOD XRecord `OPENINFRA/<name>`), in
-/// pieces of at most 2000 characters; `None` when there is none.
 pub fn json_record_read(name: &str) -> Option<String> {
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
     let Ok(PluginResponse::XRecordEntries(Ok(entries))) = request(PluginRequest::ReadXRecord { dictionary_path: path, name: name.into() }) else {
@@ -1046,7 +861,6 @@ pub fn json_record_read(name: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Writes a JSON document into the drawing (see [`json_record_read`]).
 pub fn json_record_write(name: &str, json: &str) -> Result<(), String> {
     in_step(|| json_record_write_held(name, json))
 }
@@ -1066,7 +880,6 @@ fn json_record_write_held(name: &str, json: &str) -> Result<(), String> {
     }
 }
 
-/// Removes a JSON document from the drawing (see [`json_record_read`]).
 pub fn json_record_delete(name: &str) -> Result<(), String> {
     in_step(|| json_record_delete_held(name))
 }
@@ -1099,7 +912,6 @@ pub fn index_read() -> Vec<(String, String, Vec<Handle>)> {
     out
 }
 
-/// Add handles to the index under kind and key (`replace` drops the old ones).
 pub fn index_add(kind: &str, key: &str, handles: &[Handle], replace: bool) {
     if handles.is_empty() {
         return;
@@ -1110,14 +922,8 @@ pub fn index_add(kind: &str, key: &str, handles: &[Handle], replace: bool) {
     });
 }
 
-/// The label of a write of the object index alone, outside a command.
 const INDEX_STEP: (&str, &str) = ("Objectindex", "Object index");
 
-/// A write of the drawing's records (index, XRecords, object data): inside
-/// a command that is one undo step ([`as_one_step`]), or while an undo group
-/// is open, it joins that step, opening it when it is the first write.
-/// Elsewhere it is written as it is, beside the step the command's own
-/// entities make.
 fn in_step<R>(write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
     if IMPORT_UNDO_OPEN.get() || COMMAND_STEP.with(|s| s.borrow().is_some()) {
         with_import_undo(crate::lang::tr(INDEX_STEP.0, INDEX_STEP.1), write)
@@ -1138,7 +944,6 @@ fn index_add_held(kind: &str, key: &str, handles: &[Handle], replace: bool) {
         }
         None => all.push((kind.to_string(), key.to_string(), handles.to_vec())),
     }
-    // Lines of at most ~2000 characters.
     let mut entries = Vec::new();
     for (k, n, hs) in &all {
         let mut seen = HashSet::new();
@@ -1154,9 +959,6 @@ fn index_add_held(kind: &str, key: &str, handles: &[Handle], replace: bool) {
     }
 }
 
-/// Set many keys of one kind in a single write: each key gets exactly these
-/// handles, and a key with none is dropped from the index (labels that
-/// follow their source, `civiel::labels`).
 pub fn index_set_many(kind: &str, keys: &[(String, Vec<Handle>)]) {
     if keys.is_empty() {
         return;
@@ -1175,7 +977,6 @@ pub fn index_set_many(kind: &str, keys: &[(String, Vec<Handle>)]) {
     });
 }
 
-/// Drop `handles` from every kind of the index: what a command removed.
 pub(crate) fn index_forget(handles: &HashSet<Handle>) {
     if handles.is_empty() {
         return;
@@ -1195,8 +996,6 @@ pub(crate) fn index_forget(handles: &HashSet<Handle>) {
     });
 }
 
-/// Drop `handles` from the index under `kind` (#143): `GIS_IMPORT_REMOVE`
-/// took them from the import whose output they were.
 pub(crate) fn index_drop(kind: &str, handles: &HashSet<Handle>) {
     if handles.is_empty() {
         return;
@@ -1215,7 +1014,6 @@ pub(crate) fn index_drop(kind: &str, handles: &HashSet<Handle>) {
     }
 }
 
-/// Write the whole index, in lines of at most ~2000 characters.
 fn index_store(all: &[(String, String, Vec<Handle>)]) {
     let mut entries = Vec::new();
     for (k, n, hs) in all {
@@ -1226,7 +1024,6 @@ fn index_store(all: &[(String, String, Vec<Handle>)]) {
         }
     }
     if entries.is_empty() {
-        // An XRecord keeps at least one entry.
         entries.push(XRecordEntry::string(1, "-\t-\t".to_string()));
     }
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
@@ -1236,7 +1033,6 @@ fn index_store(all: &[(String, String, Vec<Handle>)]) {
     }
 }
 
-/// Entities by handle, without fetching the drawing (API 12).
 pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
     match request(PluginRequest::GetEntitiesBatch { handles: handles.to_vec() })? {
         PluginResponse::GetEntitiesBatchResult(r) => r,
@@ -1244,7 +1040,6 @@ pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
     }
 }
 
-/// The handles selected in the drawing.
 pub fn selection() -> Result<Vec<Handle>, String> {
     match request(PluginRequest::GetSelection)? {
         PluginResponse::Selection(h) => Ok(h),
@@ -1252,14 +1047,12 @@ pub fn selection() -> Result<Vec<Handle>, String> {
     }
 }
 
-/// Select elements in the drawing (an empty list clears the selection).
 pub fn select(handles: &[Handle]) -> Result<(), String> {
     request(PluginRequest::SetSelection { handles: handles.to_vec() }).map(|_| ())?;
     let _ = request(PluginRequest::BumpGeometry);
     Ok(())
 }
 
-/// Give an existing layer the NLCS colour, lineweight and linetype.
 pub fn restyle_layer(spec: &crate::nlcs::LayerSpec) -> Result<(), String> {
     let linetype = ensure_linetype(&spec.linetype).or_else(|| Some("Continuous".into()));
     let config = LayerConfig {
@@ -1272,8 +1065,6 @@ pub fn restyle_layer(spec: &crate::nlcs::LayerSpec) -> Result<(), String> {
     request(PluginRequest::ModifyLayer(config)).map(|_| ())
 }
 
-/// Remove elements, as one undo step. An object removed hands its
-/// identity to what the command draws in its place ([`crate::identity`]).
 pub fn remove_entities(label: &str, handles: &[Handle]) -> Result<usize, String> {
     remove_entities_as(label, handles, true)
 }
@@ -1296,7 +1087,6 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
     })
 }
 
-/// Replace elements in one undo step (an atomic transaction in the host).
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     let n = entities.len();
     if n == 0 {
@@ -1313,13 +1103,11 @@ pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, 
     }
 }
 
-/// The NLCS layers set up in the active drawing during this session.
 pub fn nlcs_layers() -> Vec<crate::nlcs::LayerSpec> {
     let Some(tab) = target().map(|t| t.tab_id) else { return Vec::new() };
     shared().lock().unwrap().nlcs_layers.iter().filter(|(t, _)| *t == tab).map(|(_, s)| s.clone()).collect()
 }
 
-/// Record a data source of an import into the active drawing.
 pub fn note_source(source: &str) {
     let Some(tab) = target().map(|t| t.tab_id) else { return };
     let mut s = shared().lock().unwrap();
@@ -1337,7 +1125,6 @@ pub fn sources() -> Vec<String> {
     credits
 }
 
-/// An XDATA record with `key=value` strings (each at most 255 characters).
 pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
     let mut r = ExtendedDataRecord::new(XDATA_APP);
     for (k, v) in pairs {
@@ -1358,32 +1145,21 @@ pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Ex
     r
 }
 
-/// A DWG frames one application's XDATA on an entity with a signed 16-bit
-/// size. Open CAD Studio refuses to save a DWG with a larger record.
 pub(crate) const OBJECT_DATA_MAX_BYTES: usize = i16::MAX as usize;
 
-/// The bytes a record of [`object_data`] takes in a DWG (2007 and later:
-/// UTF-16 strings), counted as Open CAD Studio counts them.
 pub(crate) fn object_data_bytes(record: &ExtendedDataRecord) -> usize {
     record.values.iter().map(|v| match v {
         XDataValue::String(s) => 4 + 2 * s.encode_utf16().count(),
-        // Not made by `object_data`; at most a 3D point.
         _ => 25,
     }).sum()
 }
 
-/// The host registers an XDATA application name only through WriteRecord:
-/// rewrite one entity's record so the drawing carries the APPID.
 pub fn register_object_data(handle: Handle, record: ExtendedDataRecord) {
     let _ = in_step(|| request(PluginRequest::WriteRecord { handle, record }));
 }
 
 const BATCH_BYTES: usize = 12 * 1024 * 1024;
 
-/// Hold API 23's history step across worker requests. Nested placement
-/// functions join the outer import. Keep fetches outside this scope. Inside
-/// a command that is one step ([`as_one_step`]) the first write opens that
-/// step and every later write joins it.
 pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
     if IMPORT_UNDO_OPEN.get() {
         return write();
@@ -1416,16 +1192,10 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
     })
 }
 
-/// Close the open undo step: what it drew becomes its imports, layer groups
-/// follow, then the group ends.
 fn finish_step() -> Result<(), String> {
-    // Also after a failed write: what it drew stays in the drawing.
     if let Some(imports) = STEP_IMPORTS.take() {
         imports.finish();
     }
-    // Since OCS v2026.48 a command the plug-in runs inside its held undo
-    // group joins that group: the import's layer groups are part of its
-    // one undo step (#143).
     flush_layer_groups(false);
     let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
         PluginResponse::Ok => Ok(()),
@@ -1436,12 +1206,9 @@ fn finish_step() -> Result<(), String> {
 }
 
 thread_local! {
-    /// What [`collect_drawn`] collects: every entity added in its scope.
     static DRAWN: std::cell::RefCell<Option<Vec<Handle>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Run `f` and return the handles of every entity it added to the drawing,
-/// in the order added. An outer collection sees them too.
 pub(crate) fn collect_drawn<R>(f: impl FnOnce() -> R) -> (R, Vec<Handle>) {
     struct Restore(Option<Option<Vec<Handle>>>);
     impl Drop for Restore {
@@ -1463,17 +1230,10 @@ pub(crate) fn collect_drawn<R>(f: impl FnOnce() -> R) -> (R, Vec<Handle>) {
 }
 
 thread_local! {
-    /// The label of the command that runs as one undo step ([`as_one_step`]).
     static COMMAND_STEP: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-    /// The write lock that command holds from its first write to its end.
     static STEP_LOCK: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Run a command as one undo step: everything it writes, the drawing and
-/// the records that say what it drew, from its first write to its end. A
-/// command that writes nothing leaves no step. One `U` takes it all back.
-/// The write lock is held from the first write to the end, so the command
-/// computes before it writes. Nested calls join the outer step.
 pub fn as_one_step<R>(label: &str, f: impl FnOnce() -> R) -> R {
     if COMMAND_STEP.with(|s| s.borrow().is_some()) || IMPORT_UNDO_OPEN.get() {
         return f();
@@ -1490,7 +1250,6 @@ pub fn as_one_step<R>(label: &str, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// Open the command's undo step at its first write.
 fn open_command_step(label: &str) -> Result<(), String> {
     if !WRITES_HELD.get() {
         STEP_LOCK.set(Some(WRITING.lock().unwrap_or_else(|e| e.into_inner())));
@@ -1518,10 +1277,6 @@ fn release_step_lock() {
     }
 }
 
-/// Switch layouts outside any undo step, under the write lock: a switch
-/// with the block editor open closes an open undo group. A command that
-/// is one step ([`as_one_step`]) ends the part it wrote so far; its next
-/// write opens the next step.
 pub(crate) fn switching_layout<R>(f: impl FnOnce() -> R) -> R {
     if STEP_LOCK.with(|l| l.borrow().is_some()) && IMPORT_UNDO_OPEN.get() {
         let _ = finish_step();
@@ -1529,11 +1284,6 @@ pub(crate) fn switching_layout<R>(f: impl FnOnce() -> R) -> R {
     with_writes_held(f)
 }
 
-/// Hold the write lock that serialises plug-in writes, without an undo
-/// step: for what must happen together with a write but outside its undo
-/// group, such as switching to the layout it writes in (a switch with the
-/// block editor open closes an open undo group). Nested calls, and
-/// [`with_import_undo`] inside it, join the lock.
 pub(crate) fn with_writes_held<R>(f: impl FnOnce() -> R) -> R {
     if WRITES_HELD.get() {
         return f();
@@ -1541,7 +1291,6 @@ pub(crate) fn with_writes_held<R>(f: impl FnOnce() -> R) -> R {
     struct Release(Option<std::sync::MutexGuard<'static, ()>>);
     impl Drop for Release {
         fn drop(&mut self) {
-            // A command's step that opened inside keeps the lock to its end.
             if IMPORT_UNDO_OPEN.get() && COMMAND_STEP.with(|s| s.borrow().is_some()) && STEP_LOCK.with(|l| l.borrow().is_none()) {
                 STEP_LOCK.set(self.0.take());
                 return;
@@ -1554,8 +1303,6 @@ pub(crate) fn with_writes_held<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// The write lock, held until this is dropped: [`with_writes_held`] for the
-/// rest of a scope.
 pub(crate) struct WritesHeld(Option<std::sync::MutexGuard<'static, ()>>);
 
 impl Drop for WritesHeld {
@@ -1566,9 +1313,6 @@ impl Drop for WritesHeld {
     }
 }
 
-/// Hold the write lock from here until the value is dropped, so what is
-/// decided from the drawing before a write still holds when it is written:
-/// two imports at once each see the other.
 pub(crate) fn hold_writes() -> WritesHeld {
     if WRITES_HELD.get() {
         return WritesHeld(None);
@@ -1578,7 +1322,6 @@ pub(crate) fn hold_writes() -> WritesHeld {
     WritesHeld(Some(held))
 }
 
-/// A generous guess of an entity's size on the wire.
 fn estimated_size(e: &EntityType) -> usize {
     match e {
         EntityType::Mesh(m) => 40 * m.vertices.len() + 48 * m.faces.len() + 2000,
@@ -1590,8 +1333,6 @@ fn estimated_size(e: &EntityType) -> usize {
     }
 }
 
-/// Add entities as one undo step, in chunks that stay well under the IPC
-/// frame limit.
 pub fn add_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     if entities.is_empty() {
         return Ok(0);
@@ -1599,29 +1340,18 @@ pub fn add_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, Str
     Ok(add_entities_handles(label, entities)?.len())
 }
 
-// Serialize worker writes so one import cannot relock a layer while another
-// is still writing to it, or close another operation's undo group.
 static WRITING: Mutex<()> = Mutex::new(());
 
-/// Like [`add_entities`], returning the new handles.
 pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     if entities.is_empty() {
         return Ok(Vec::new());
     }
-    // On a layer an import locked too, which is locked again after it. A
-    // write refused on a layer the designer locked takes back what it drew.
-    // Layers are only probed for what OCS refuses, and the object data's
-    // application is registered by the caller that needs it, as before.
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
         layers.registered = true;
         layers.write_entities_inner(entities, Some(label))
     })
 }
 
-/// Change entities a tool drew before, as one undo step, also on a layer
-/// an import locked, which is locked again after it ([`Locks::Imported`]).
-/// On a layer the designer locked nothing changes: the change is refused
-/// and names the layer.
 pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
         layers.unlock(entities.iter().map(|e| e.common().layer.clone()))?;
@@ -1632,17 +1362,10 @@ pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usi
     })
 }
 
-/// Remove `entities` (handle, layer) that a tool drew before, as one undo
-/// step, also from a layer an import locked, which is locked again after
-/// it ([`Locks::Imported`]). Returns the handles OCS removed; one on a
-/// layer the designer locked stays. Each hands its identity to what the
-/// command draws in its place.
 pub(crate) fn remove_drawn(label: &str, entities: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
     remove_drawn_as(label, entities, true)
 }
 
-/// Take back what a command drew before it failed ([`remove_drawn`]): it
-/// hands no identity on.
 pub(crate) fn take_back_drawn(label: &str, handles: &[Handle]) -> Result<(), String> {
     if handles.is_empty() {
         return Ok(());
@@ -1665,10 +1388,6 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
         if removed.len() == handles.len() {
             retiring.done(removed.iter().copied());
         } else {
-            // What OCS refused: on a layer an import locked, the layer opens
-            // for it and is locked again after; on one the designer locked,
-            // it stays. The identities are handed on while it is open: what
-            // the command drew in its place lies there too.
             let done: HashSet<Handle> = removed.iter().copied().collect();
             let refused: Vec<&(Handle, String)> = entities.iter().filter(|(h, _)| !done.contains(h)).collect();
             removed = with_layer_writes(label, false, Locks::Imported, None, |layers| {
@@ -1685,7 +1404,6 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
     })
 }
 
-/// Remove each of `handles`; the ones OCS removed.
 fn remove_each(handles: &[Handle]) -> Vec<Handle> {
     handles.iter().copied().filter(|h| matches!(request(PluginRequest::RemoveEntity { handle: *h }), Ok(PluginResponse::Bool(true)))).collect()
 }
@@ -1721,26 +1439,12 @@ fn change_layer_lock(name: &str, locked: bool) -> Result<(), String> {
     }
 }
 
-/// Which locked layers a write opens (and locks again after it).
-///
-/// An import locks the layers it draws on (`lock_imported_layers`), to keep
-/// what it brought in from being edited by accident; the drawing records
-/// them ([`LOCKED_RECORD`]). Such a layer may be shared with the program's
-/// own work: an axis read from a file lies on the layer where
-/// `CIV_ALIGNMENT` draws axes, and where a corridor draws its 3D axis. The
-/// tools draw there, and lock it again. A layer the designer locked is the
-/// designer's: a tool does not draw there and says so.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Locks {
-    /// Every locked layer: an import, or a change to what one drew.
     Open,
-    /// Only a layer an import locked: what a tool draws, or removes of
-    /// what it drew before.
     Imported,
 }
 
-/// The layers an import locked, kept in the drawing (`OPENINFRA/VERGRENDELD`)
-/// as a JSON list of layer names.
 const LOCKED_RECORD: &str = "VERGRENDELD";
 
 fn locked_by_imports() -> HashSet<String> {
@@ -1752,7 +1456,6 @@ fn locked_by_imports() -> HashSet<String> {
         .collect()
 }
 
-/// Add `layers` to the layers imports locked.
 fn record_locked_by_imports(layers: &[String]) -> Result<(), String> {
     if layers.is_empty() {
         return Ok(());
@@ -1770,22 +1473,15 @@ fn record_locked_by_imports(layers: &[String]) -> Result<(), String> {
     json_record_write(LOCKED_RECORD, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
 }
 
-/// Track only layers touched by this write. The host is the source of truth:
-/// users can change locks in OCS between imports, including after reopening.
 pub(crate) struct ImportLayers {
     writable: HashSet<String>,
     relock: BTreeMap<String, String>,
     auto_lock: bool,
     locks: Locks,
-    /// The layers imports locked ([`LOCKED_RECORD`]), read when needed.
     imported: Option<HashSet<String>>,
-    /// Locked layers this write found and left locked (`Locks::Imported`).
     kept_locked: BTreeMap<String, String>,
-    /// Layers this write found locked.
     found_locked: HashSet<String>,
     registered: bool,
-    /// The source of what this write draws next (#143): its layers join
-    /// that source's layer group, its elements form an import of it.
     pub(crate) group: Option<String>,
     label: String,
 }
@@ -1799,9 +1495,6 @@ impl ImportLayers {
             if self.writable.contains(&key) || self.kept_locked.contains_key(&key) {
                 continue;
             }
-            // API 23 has no layer-state read. A valid point probes just this
-            // layer. OCS refuses it on a locked layer. Remove an accepted point
-            // inside the same undo group before proceeding with the import.
             let mut point = Point::default();
             point.common.layer = name.clone();
             match request(PluginRequest::AddEntity(EntityType::Point(point)))? {
@@ -1825,13 +1518,10 @@ impl ImportLayers {
         Ok(())
     }
 
-    /// Whether [`unlock`](Self::unlock) found `layer` locked: it is
-    /// locked again when the write ends.
     pub(crate) fn was_locked(&self, layer: &str) -> bool {
         self.relock.contains_key(&normalize_name(layer))
     }
 
-    /// Lock `layer` again when the write ends, whatever it was before.
     pub(crate) fn relock(&mut self, layer: &str) {
         self.relock.insert(normalize_name(layer), layer.to_owned());
     }
@@ -1842,7 +1532,6 @@ impl ImportLayers {
         }
     }
 
-    /// This write drew `entity` as `handle`: part of its import.
     pub(crate) fn drew(&mut self, entity: &EntityType, handle: Handle) {
         let layer = &entity.common().layer;
         self.mark_written(layer);
@@ -1851,8 +1540,6 @@ impl ImportLayers {
         }
     }
 
-    /// This write moved `handle`, an element of an earlier import, onto
-    /// `layer`: the layer joins the group, the element stays that import's.
     pub(crate) fn moved(&mut self, layer: &str, handle: Handle) {
         self.mark_written(layer);
         if let Some(source) = &self.group {
@@ -1885,13 +1572,10 @@ impl ImportLayers {
                         self.drew(&chunk[i], handle);
                     }
                 }
-                // Keep the original input order, including the successful retries.
                 added.truncate(start);
                 added.extend(handles.iter().copied().filter(|h| !h.is_null()));
             }
         }
-        // WriteRecord is refused on a locked layer as well. Register the
-        // drawing's APPID while an accepted entity is still writable.
         if !self.registered {
             let data = chunk.iter().zip(&handles).filter(|(_, handle)| !handle.is_null())
                 .find_map(|(entity, &handle)| {
@@ -1913,9 +1597,6 @@ impl ImportLayers {
         confirmed_entities(handles).map(drop)
     }
 
-    /// Why this write stopped: the locked layers it left as they were.
-    /// Who locked them is not said: in a drawing from before the record of
-    /// what imports locked, an import may have.
     fn locked_by_hand(&self) -> String {
         let names: Vec<&str> = self.kept_locked.values().map(String::as_str).collect();
         crate::lang::tr_format!(
@@ -1926,10 +1607,6 @@ impl ImportLayers {
     }
 }
 
-/// Write an import as one undo step. `group` is its source: the layers it
-/// draws on go into that source's layer group ([`GroupRecord::group_name`]),
-/// and what it draws is recorded as an import of it ([`ImportRecord`]);
-/// `None` for a write that only removes what an earlier import drew.
 pub(crate) fn with_import_layers<R>(
     label: &str,
     group: Option<&str>,
@@ -1960,8 +1637,6 @@ fn with_layer_writes<R>(
         };
         let result = write(&mut layers);
         let mut errors = Vec::new();
-        // What an import locks for what it drew, not what was locked
-        // already: that stays whoever locked it.
         if auto_lock {
             let locked: Vec<String> = layers.relock.iter().filter(|(key, _)| !layers.found_locked.contains(*key)).map(|(_, name)| name.clone()).collect();
             if let Err(error) = record_locked_by_imports(&locked) {
@@ -1973,8 +1648,6 @@ fn with_layer_writes<R>(
                 errors.push(error);
             }
         }
-        // Its layer groups follow at the end of the import's undo step
-        // (`with_import_undo`).
         if errors.is_empty() {
             return result;
         }
@@ -1992,39 +1665,18 @@ fn begin_layer_undo(label: &str) -> Result<(), String> {
     }
 }
 
-// ── Layer groups and import records (#143) ──────────────────────────────────
-//
-// A layer group is for overview: the layers one source drew on, to turn on
-// or off, freeze or lock together. A layer can be in the groups of several
-// sources, and can hold other work too; a group is never a way to remove an
-// import. That is `GIS_IMPORT_REMOVE`, which removes only the elements an
-// import's record names ([`ImportRecord`]).
-
-/// A change to a layer group that an import still has to make.
 struct WaitingGroup {
-    /// The drawing ([`drawing_key`]); a drawing opened again in the same tab
-    /// is another drawing.
     drawing: usize,
     tab: u64,
     name: String,
-    /// The layers, each with one element the import drew there: while one
-    /// of them is in the drawing, so is the import.
     layers: Vec<(String, Handle)>,
-    /// OCS refused it before: the drawing was not active, or busy.
     deferred: bool,
 }
 
-/// Which drawing `target` writes to, for as long as it is open: the identity
-/// of its sender. A drawing opened again in the same tab has another one.
 fn drawing_key(target: &Target) -> usize {
     Arc::as_ptr(&target.sender) as *const () as usize
 }
 
-/// The layer groups Open Infra made in the drawing, kept in the drawing
-/// (`OPENINFRA/LAAGGROEPEN`) so that it holds after saving and reopening:
-/// per group name, the source it stands for. An import extends only a group
-/// of this record; a group someone made by hand is left alone, also when it
-/// has the source's name.
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct GroupRecord {
     #[serde(default)]
@@ -2042,13 +1694,6 @@ impl GroupRecord {
         json_record_write(GROUPS_RECORD, &serde_json::to_string(self).map_err(|e| e.to_string())?)
     }
 
-    /// The name of `source`'s layer group: the one recorded for it, else the
-    /// first free one of [`layer_group_name`] and that name with a code
-    /// ([`coded`]), which is then recorded. A name is free when neither this
-    /// record nor the drawing has a group of that name (OCS compares group
-    /// names without case). `drawing` holds the drawing's group names once
-    /// read; when they cannot be read (a drawing too large to send whole),
-    /// the plain name is passed over, as it may be someone's own group.
     fn group_name(&mut self, source: &str, drawing: &mut Option<Option<Vec<String>>>) -> String {
         if let Some((name, _)) = self.groups.iter().find(|(_, other)| *other == source) {
             return name.clone();
@@ -2072,8 +1717,6 @@ impl GroupRecord {
     }
 }
 
-/// The names of the drawing's layer groups, from a full snapshot; `None`
-/// for a drawing too large to send whole, or when OCS does not send it.
 fn drawing_group_names() -> Option<Vec<String>> {
     if view_entities(|_| false).is_some_and(|(_, _, size)| size >= SNAPSHOT_SAFE) {
         return None;
@@ -2082,13 +1725,8 @@ fn drawing_group_names() -> Option<Vec<String>> {
     Some(layer_groups(&doc).into_iter().map(|(name, _)| name).collect())
 }
 
-/// How long [`drawing_group_names`] waits for the drawing.
 const GROUPS_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
-/// The drawing's layer groups as OCS keeps them, so other programs read
-/// them too: one `AcLyLayerGroup` XRECORD per group (`300` its name, a `330`
-/// reference per layer) in the `ACLYDICTIONARY` of the layer table's
-/// extension dictionary.
 pub(crate) fn layer_groups(doc: &ocs_plugin_api::host::codec::CadDocument) -> Vec<(String, Vec<Handle>)> {
     use ocs_plugin_api::host::codec::objects::ObjectType;
 
@@ -2118,33 +1756,16 @@ pub(crate) fn layer_groups(doc: &ocs_plugin_api::host::codec::CadDocument) -> Ve
     }).collect()
 }
 
-/// One import in the drawing: what one undo step drew for one source. It is
-/// what `GIS_IMPORT_REMOVE` removes, and all it removes: work drawn by hand
-/// on the same layers, a copy of an imported element and other imports on
-/// those layers stay. So does an element that is no longer as the import
-/// drew it (a native JOIN keeps the handle of its source and adds the
-/// joined work to it): each element has the fingerprint of what it drew
-/// ([`geometry_print`]). Kept in the drawing as `OPENINFRA/IMPORT-<id>`,
-/// where `id` is the handle of its first element: unique in the drawing.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ImportRecord {
     #[serde(skip)]
     pub(crate) id: String,
-    /// The source, as the import names it (`BGT`, `Bestand-wegen.csv`).
     pub(crate) source: String,
-    /// Its layer group.
     pub(crate) group: String,
-    /// The import's name, as its undo step has it.
     pub(crate) label: String,
-    /// When, in seconds since 1970 (UTC).
     #[serde(default)]
     pub(crate) at: i64,
-    /// Its elements: hexadecimal handles, separated by spaces.
     handles: String,
-    /// Per element, in the order of `handles`: the fingerprint of what it
-    /// drew ([`geometry_print`]) and its size on the wire, hexadecimal, as
-    /// `print.size`; `-` for one OCS did not give back. An element without
-    /// one is never removed: nothing shows it is still the import's.
     #[serde(default)]
     prints: String,
 }
@@ -2156,7 +1777,6 @@ impl ImportRecord {
         self.handles.split_whitespace().filter_map(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from).collect()
     }
 
-    /// Its elements, each with its fingerprint and size when recorded.
     fn elements(&self) -> Vec<(Handle, Option<(u64, usize)>)> {
         let mut prints = self.prints.split_whitespace();
         self.handles().into_iter().map(|handle| {
@@ -2168,7 +1788,6 @@ impl ImportRecord {
         }).collect()
     }
 
-    /// Record `elements` as its elements.
     fn set_elements(&mut self, elements: &[(Handle, Option<(u64, usize)>)]) {
         let hex = |handle: &Handle| format!("{:X}", u64::from(*handle));
         self.handles = elements.iter().map(|(handle, _)| hex(handle)).collect::<Vec<_>>().join(" ");
@@ -2186,7 +1805,6 @@ impl ImportRecord {
         json_record_delete(&format!("{IMPORT_RECORD}{}", self.id))
     }
 
-    /// The imports recorded in the target drawing, oldest first.
     pub(crate) fn all() -> Vec<ImportRecord> {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
         let Ok(PluginResponse::XRecordNames(Ok(names))) = request(PluginRequest::ListXRecords { dictionary_path: path }) else {
@@ -2203,36 +1821,15 @@ impl ImportRecord {
     }
 }
 
-/// What [`remove_import`] did.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Removal {
-    /// Elements removed.
     pub(crate) removed: usize,
-    /// Layers removed, as they held nothing any more.
     pub(crate) layers: Vec<String>,
-    /// Elements kept as they are no longer as the import drew them (a
-    /// native JOIN added work to one), or nothing shows they are. They are
-    /// no longer part of the import.
     pub(crate) changed: Vec<Handle>,
-    /// Elements kept as OCS would erase other work with them: the clip
-    /// boundary of a viewport (VPCLIP), the annotation of a leader, a
-    /// leader with its annotation. They stay part of the import, to remove
-    /// once that link is gone.
     pub(crate) linked: Vec<Handle>,
-    /// Elements kept as OCS refused to erase them, or did not give them
-    /// back right before. They stay part of the import, to remove again.
     pub(crate) refused: Vec<Handle>,
 }
 
-/// Remove `import` as one undo step: the elements of its record that are
-/// still in the drawing as the import drew them, also from a locked layer,
-/// then each of their layers that holds nothing any more, then the record.
-/// Elements are taken by the record alone, never by layer. An element that
-/// changed stays ([`Removal::changed`]), and so does one that OCS would
-/// erase together with other work ([`Removal::linked`]): OCS 2026.48 has no
-/// erase of exactly the given elements. The checks run inside the undo
-/// step and the plug-in's write lock, each element checked again right
-/// before it is erased ([`erase_unchanged`]).
 pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let elements = import.elements();
     let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.label);
@@ -2250,19 +1847,12 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
             if !seen.insert(normalize_name(layer)) {
                 continue;
             }
-            // OCS refuses a layer that still holds something, the current
-            // layer and layer 0.
             let delete = TableOperation::LayerDelete { name: layer.clone(), erase_objects: false };
             if matches!(request(PluginRequest::TableOperation { operation: delete }), Ok(PluginResponse::TableResult(Ok(_)))) {
                 removal.layers.push(layer.clone());
             }
         }
-        // What stays as the import drew it stays the import's, to remove
-        // once that is possible.
         let left: Vec<(Handle, Option<(u64, usize)>)> = erased.linked.into_iter().chain(erased.refused).collect();
-        // What is no longer the import's is no longer survey-code output
-        // either: `CIV_CODES_APPLY` must not take it for output from before
-        // #143 ([`remove_recorded`]).
         let kept: HashSet<Handle> = left.iter().map(|(handle, _)| *handle).collect();
         index_drop("codes", &elements.iter().map(|(handle, _)| *handle).filter(|handle| !kept.contains(handle)).collect());
         if left.is_empty() {
@@ -2276,37 +1866,15 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     })
 }
 
-/// What [`erase_unchanged`] did with the elements it was given.
 #[derive(Debug, Default)]
 struct Erased {
-    /// Erased, each with its layer.
     removed: Vec<(Handle, String)>,
-    /// Kept: no longer as recorded (a native JOIN added work to it), or
-    /// nothing shows it is.
     changed: Vec<Handle>,
-    /// Kept as recorded: OCS would erase other work with it.
     linked: Vec<(Handle, Option<(u64, usize)>)>,
-    /// Kept as recorded: OCS refused to erase it (a locked layer that was
-    /// not opened), or did not give it back right before.
     refused: Vec<(Handle, Option<(u64, usize)>)>,
 }
 
-/// Erase of `elements` (each with the fingerprint and size recorded when it
-/// was drawn, [`geometry_print`]) those still in the drawing as recorded.
-/// Called inside an undo step, and so inside the plug-in's write lock: no
-/// other import writes between the checks and the erase. With `layers`, a
-/// locked layer is opened for it (`GIS_IMPORT_REMOVE`); without, OCS refuses
-/// an element on a locked layer and it stays (`CIV_CODES_APPLY`, as before
-/// #143).
-///
-/// The lock does not hold off a native edit (JOIN). So each element is read
-/// again right before it is erased, after every other check and after its
-/// layer is opened: one changed since the first read stays. OCS 2026.48 has
-/// no erase on a condition; between that read and the erase is one request.
-/// A first read that fails erases nothing.
 fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Option<(u64, usize)>)]) -> Result<Erased, String> {
-    // OCS 2026.48 reads elements whole only: in bounded parts, by the size
-    // each had when it was drawn.
     let recorded: Vec<(Handle, usize)> = elements.iter().filter_map(|(handle, print)| print.map(|(_, size)| (*handle, size))).collect();
     let read = entities_bounded(&recorded).map_err(|error| crate::lang::tr_format!(
         "OCS gaf de elementen niet terug ({error}); er is niets verwijderd.",
@@ -2321,7 +1889,6 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
             continue;
         };
         match read.next().flatten() {
-            // Gone already (erased by hand): nothing to remove.
             None => {}
             Some(entity) if geometry_print(&entity) == *expected => found.push((*handle, *print, entity)),
             Some(_) => erased.changed.push(*handle),
@@ -2336,7 +1903,6 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     let retiring = crate::identity::Retiring::read(&found.iter().map(|(handle, ..)| *handle).collect::<Vec<_>>());
     for (handle, print, _) in found {
         let Some((expected, _)) = print else { continue };
-        // Again, right before the erase: a native edit may have come since.
         let layer = match entities(&[handle]).map(|mut now| now.pop().flatten()) {
             Ok(None) => continue,
             Ok(Some(now)) if geometry_print(&now) != expected => {
@@ -2351,7 +1917,6 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
         };
         match request(PluginRequest::RemoveEntity { handle })? {
             PluginResponse::Bool(true) => erased.removed.push((handle, layer)),
-            // Gone already (a user erased it meanwhile): nothing to remove.
             _ if entities(&[handle]).is_ok_and(|now| now.first().is_some_and(Option::is_none)) => {}
             _ => erased.refused.push((handle, print)),
         }
@@ -2364,31 +1929,13 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     Ok(erased)
 }
 
-/// What [`remove_recorded`] did.
 #[derive(Debug, Default)]
 pub(crate) struct Replaced {
-    /// Elements erased.
     pub(crate) removed: usize,
-    /// Kept: changed since they were drawn, or no import record shows they
-    /// are as drawn (OCS did not give them back when they were). No longer
-    /// the output they were.
     pub(crate) changed: Vec<Handle>,
-    /// Kept as drawn: on a locked layer, or OCS would erase other work
-    /// with them. Still the output they were.
     pub(crate) kept: Vec<Handle>,
 }
 
-/// Erase `handles`, the earlier output of a command that replaces it
-/// (`CIV_CODES_APPLY`), with the checks of `GIS_IMPORT_REMOVE`: only what
-/// an import record shows is still as it was drawn, nothing OCS would
-/// erase other work with, and nothing from a locked layer, which OCS
-/// refuses, as before #143 (review round 5 of #149). One undo step with
-/// what the caller writes in it.
-///
-/// Output in no import record is from before #143 (a drawing saved by an
-/// earlier version): it is replaced as it is now, as before #143. What
-/// `GIS_IMPORT_REMOVE` took from an import has left the index already
-/// ([`remove_import`]). The records lose what is erased.
 pub(crate) fn remove_recorded(label: &str, handles: &[Handle]) -> Result<Replaced, String> {
     with_import_undo(label, || {
         let wanted: HashSet<Handle> = handles.iter().copied().collect();
@@ -2403,7 +1950,6 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle]) -> Result<Replace
         }
         let mut seen = HashSet::new();
         let unique: Vec<Handle> = handles.iter().copied().filter(|handle| seen.insert(*handle)).collect();
-        // From before #143: its fingerprint as it is now; gone already, nothing.
         let older: Vec<(Handle, usize)> = unique.iter().filter(|handle| !prints.contains_key(handle)).map(|handle| (*handle, 20_000)).collect();
         let now = entities_bounded(&older)?;
         for ((handle, _), entity) in older.iter().zip(now) {
@@ -2431,10 +1977,6 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle]) -> Result<Replace
     })
 }
 
-/// Of `elements`, those OCS would erase together with other work: OCS
-/// 2026.48 erases a viewport with its clip boundary (VPCLIP keeps the
-/// viewport in the boundary's reactors), a leader with its annotation and
-/// the annotation with the leader (`handles_expanded_for_leader_annotations`).
 fn linked_elements(elements: &[(Handle, Option<(u64, usize)>, EntityType)]) -> Result<HashSet<Handle>, String> {
     let ours: HashSet<Handle> = elements.iter().map(|(handle, ..)| *handle).collect();
     let mut linked = HashSet::new();
@@ -2470,13 +2012,6 @@ fn linked_elements(elements: &[(Handle, Option<(u64, usize)>, EntityType)]) -> R
     Ok(linked)
 }
 
-/// A fingerprint of what an element draws: its kind and everything of its
-/// own (numbers to the millionth, texts, counts), without what it shares
-/// with every element (`common`: layer, colour, object data, reactors; also
-/// a vertex's layer) and without references to other objects (handles) or what a DWG read keeps
-/// of the file (`dwg_…`, `raw_…`). A native edit of its
-/// shape (JOIN, STRETCH, a vertex moved) changes it; moving it to another
-/// layer does not, nor does saving and opening the drawing again.
 pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
     fn mix(hash: &mut u64, bytes: &[u8]) {
         for byte in bytes {
@@ -2487,10 +2022,6 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
         match value {
             serde_json::Value::Object(map) => {
                 for (key, value) in map {
-                    // `dwg_…` and `raw_…`: what a DWG read keeps to write
-                    // the element back as it was (a text's direction).
-                    // `layer`: a 3D polyline's vertices have a layer of
-                    // their own, which a DWG read sets to the polyline's.
                     if key == "common" || key == "reactors" || key == "layer" || key.contains("handle") || key.starts_with("dwg_") || key.starts_with("raw_") {
                         continue;
                     }
@@ -2521,9 +2052,6 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
     hash
 }
 
-/// Elements by handle, each with its size on the wire (a guess, or as
-/// recorded), in reads well under the host's 64 MiB message limit: an
-/// import of large meshes (CityGML) is read in several parts (#149).
 fn entities_bounded(elements: &[(Handle, usize)]) -> Result<Vec<Option<EntityType>>, String> {
     let mut out = Vec::with_capacity(elements.len());
     let mut read = |chunk: &[Handle]| -> Result<(), String> {
@@ -2550,8 +2078,6 @@ fn entities_bounded(elements: &[(Handle, usize)]) -> Result<Vec<Option<EntityTyp
     Ok(out)
 }
 
-/// Run `f` on what the open import undo step drew; outside a step (which no
-/// write is), on a throwaway.
 fn step_imports<R>(f: impl FnOnce(&mut StepImports) -> R) -> R {
     STEP_IMPORTS.with(|step| match step.borrow_mut().as_mut() {
         Some(imports) => f(imports),
@@ -2559,8 +2085,6 @@ fn step_imports<R>(f: impl FnOnce(&mut StepImports) -> R) -> R {
     })
 }
 
-/// What one import undo step drew, per source: the layers for the source's
-/// layer group and the elements for its import record.
 #[derive(Default)]
 struct StepImports {
     sources: BTreeMap<String, SourceWrite>,
@@ -2569,17 +2093,11 @@ struct StepImports {
 #[derive(Default)]
 struct SourceWrite {
     label: String,
-    /// Per layer ([`normalize_name`]), its name and one element drawn there.
     layers: BTreeMap<String, (String, Handle)>,
-    /// The elements drawn for the source, in order, each with a guess of
-    /// its size on the wire.
     drawn: Vec<(Handle, usize)>,
 }
 
 impl StepImports {
-    /// The step drew `handle` on `layer` for `source`; `new` false for an
-    /// element of an earlier import that it moved there, which stays that
-    /// import's.
     fn drew(&mut self, source: &str, label: &str, layer: &str, handle: Handle, size: usize, new: bool) {
         let write = self.sources.entry(source.trim().to_owned()).or_default();
         if write.label.is_empty() {
@@ -2591,8 +2109,6 @@ impl StepImports {
         }
     }
 
-    /// What the step drew is taken back: no part of an import, no proof of
-    /// a layer group.
     fn take_back(&mut self, handles: &[Handle]) {
         let gone: HashSet<Handle> = handles.iter().copied().collect();
         for write in self.sources.values_mut() {
@@ -2601,8 +2117,6 @@ impl StepImports {
         }
     }
 
-    /// Record the step's imports in the drawing and queue their layer
-    /// groups, inside the step's undo group.
     fn finish(self) {
         use crate::lang::tr;
 
@@ -2648,9 +2162,6 @@ impl StepImports {
     }
 }
 
-/// The fingerprints of what an import drew ([`geometry_print`]), as OCS
-/// gives its elements back: OCS may set an element up as it adds it. An
-/// element OCS does not give back has none, and so stays at a removal.
 fn drawn_prints(drawn: &[(Handle, usize)]) -> Vec<(Handle, Option<(u64, usize)>)> {
     let read = entities_bounded(drawn).unwrap_or_default();
     drawn.iter().enumerate().map(|(i, (handle, _))| {
@@ -2662,11 +2173,8 @@ fn drawn_prints(drawn: &[(Handle, usize)]) -> Vec<(Handle, Option<(u64, usize)>)
     }).collect()
 }
 
-/// The most characters of a layer group's name.
 const GROUP_NAME_LEN: usize = 60;
 
-/// `text` cut to fit `max` bytes with `-` and six hex digits of a hash of
-/// `key` after it: the same for one key, different for two (#143).
 pub(crate) fn coded(text: &str, key: &str, max: usize) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in key.trim().bytes() {
@@ -2678,38 +2186,21 @@ pub(crate) fn coded(text: &str, key: &str, max: usize) -> String {
     format!("{}{code}", head.trim_end())
 }
 
-/// The layer of a GIS import named after `raw` ([`emit::layer_name`]), see
-/// [`import_layer`].
 pub(crate) fn gis_layer(prefix: &str, raw: &str) -> String {
     import_layer(&crate::emit::layer_name(prefix, raw), &crate::emit::spaced_layer_name(prefix, raw))
 }
 
-/// The layer of a map ([`gis_layer`]) and its name from before #160
-/// (`former`), which writing the map renames to that layer inside the
-/// import's undo step (`import::ensure_map_layer`): one layer again.
 pub(crate) fn map_layer(prefix: &str, raw: &str) -> (String, Option<String>) {
     (gis_layer(prefix, raw), crate::emit::layer_name_before_160(prefix, raw))
 }
 
-/// The layer an import draws on: `name`, its default layer without spaces
-/// (#143), or `old`, the name an import gave it before #143 with the spaces
-/// of the source's name, when the drawing has that one: drawn on as it is,
-/// as on main. `LAYERGROUP` cannot name it, so it stays out of the group; no
-/// import renames a layer.
 pub(crate) fn import_layer(name: &str, old: &str) -> String {
     let old = old.trim();
     if old != name && layer_exists(old) { old.into() } else { name.into() }
 }
 
-/// Drawing record (`OPENINFRA/WAARDELAGEN`): per layer name without spaces
-/// that two values of an attribute can share (`dicht asfalt` and
-/// `dicht_asfalt` both give `…-DICHT_ASFALT`), the value's layer from before
-/// #143 (`…-DICHT ASFALT`) that draws on it (#143).
 const VALUE_LAYERS_RECORD: &str = "WAARDELAGEN";
 
-/// A selection follows the DWG layer through a rename. A deleted layer
-/// frees its name, while any new layer with that name belongs to someone
-/// else. The preview and the locked import read the same layer table.
 pub(crate) fn combination_layer(suggestion: &str, owner: &str, reserve: bool) -> Result<String, String> {
     const RECORD: &str = "WMS_LAYER_HANDLES_V1";
     let mut layers: BTreeMap<String, u64> = match json_record_read(RECORD) {
@@ -2744,19 +2235,6 @@ pub(crate) fn combination_layer(suggestion: &str, owner: &str, reserve: bool) ->
     Ok(name)
 }
 
-/// The layer without spaces of each value whose name two values can share:
-/// `(name, old, spaced)` per value, its layer without spaces, its layer from
-/// before #143 and whether the value has a space. Answers by `old`.
-///
-/// The name goes to the value that first drew on it, as the drawing records
-/// it ([`VALUE_LAYERS_RECORD`]); another value takes the name with a code of
-/// its own layer from before #143 ([`coded`]). So each value keeps its layer
-/// in every later import, whatever else that import holds (#143, review
-/// round 5 of #149). A value with a space does not take a name the drawing
-/// already has unrecorded: an import from before #143 made it for the value
-/// without a space, or someone made it by hand. In one import, the value
-/// without a space goes first, as it had that name before #143. A value
-/// whose layer from before #143 is in the drawing answers with that layer.
 pub(crate) fn value_layers(wanted: impl IntoIterator<Item = (String, String, bool)>) -> HashMap<String, String> {
     let mut wanted: Vec<(String, String, bool)> = wanted.into_iter().collect();
     if wanted.is_empty() {
@@ -2769,8 +2247,6 @@ pub(crate) fn value_layers(wanted: impl IntoIterator<Item = (String, String, boo
         let before = owners.clone();
         let mut layers = HashMap::new();
         for (name, old, spaced) in wanted {
-            // A value whose layer from before #143 is in the drawing draws
-            // on that one ([`import_layer`]) and claims no name.
             if old != name && layer_exists(&old) {
                 layers.insert(old.clone(), old);
                 continue;
@@ -2787,7 +2263,6 @@ pub(crate) fn value_layers(wanted: impl IntoIterator<Item = (String, String, boo
             };
             layers.insert(old, layer);
         }
-        // Unrecorded, the next import decides again, as before this record.
         if owners != before {
             if let Ok(json) = serde_json::to_string(&owners) {
                 let _ = json_record_write(VALUE_LAYERS_RECORD, &json);
@@ -2797,33 +2272,21 @@ pub(crate) fn value_layers(wanted: impl IntoIterator<Item = (String, String, boo
     })
 }
 
-/// Whether the drawing has layer `name`: OCS refuses to rename one to its
-/// own name, without a change, and says so only for a layer it has.
 fn layer_exists(name: &str) -> bool {
     let rename = TableOperation::LayerRename { from: name.into(), to: name.into() };
     matches!(request(PluginRequest::TableOperation { operation: rename }), Ok(PluginResponse::TableResult(Err(e))) if e != format!("layer {name:?} does not exist"))
 }
 
-/// A layer group's name: cleaned as a layer name ([`emit::clean_name`]).
-/// OCS compares group names without case, so a source named by its data
-/// has its kind in front (`Bestand-bgt.csv`, `WMS-Luchtfoto_2025`, `XYZ-…`,
-/// `WFS-pand`) and never takes the group of a fixed source (`BGT`). A name
-/// longer than 60 characters is cut and ends in a code of the whole source
-/// ([`coded`]), so two sources that differ only after the cut keep apart.
 pub(crate) fn layer_group_name(raw: &str) -> String {
     let raw = raw.trim();
     let name = crate::emit::clean_name(raw);
     if name.chars().count() <= GROUP_NAME_LEN { name } else { coded(&name, raw, GROUP_NAME_LEN) }
 }
 
-/// The source of a file's import: its name with the extension, so that
-/// `wegen.csv` and `wegen.gpkg` are two sources with two layer groups.
 pub(crate) fn file_source(path: &std::path::Path) -> String {
     format!("Bestand-{}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
 }
 
-/// Queue layers to join layer group `name` (already a group's name, see
-/// [`GroupRecord::group_name`]).
 fn queue_layer_group(name: &str, layers: impl IntoIterator<Item = (String, Handle)>) {
     let Some(target) = target() else { return };
     let layers: Vec<(String, Handle)> = layers.into_iter().collect();
@@ -2832,9 +2295,6 @@ fn queue_layer_group(name: &str, layers: impl IntoIterator<Item = (String, Handl
     }
     let drawing = drawing_key(&target);
     let mut s = shared().lock().unwrap();
-    // Several writes of one import share its entry. A group that waits for
-    // an earlier import keeps its own: made with this import's step, it
-    // would go with an undo of this import.
     match s.layer_groups.iter_mut().find(|g| g.drawing == drawing && !g.deferred && g.name.eq_ignore_ascii_case(name)) {
         Some(waiting) => {
             for (layer, handle) in layers {
@@ -2847,9 +2307,6 @@ fn queue_layer_group(name: &str, layers: impl IntoIterator<Item = (String, Handl
     }
 }
 
-/// The command lines for group `group`: ADD fills a group that exists, NEW
-/// makes one that does not (each refuses the other case without a change).
-/// Layer names with whitespace cannot be named on the line and stay out.
 fn layer_group_lines(group: &str, layers: &[String]) -> Vec<String> {
     let names: Vec<&str> = layers.iter().map(String::as_str).filter(|l| !l.contains(char::is_whitespace)).collect();
     if names.is_empty() {
@@ -2859,18 +2316,8 @@ fn layer_group_lines(group: &str, layers: &[String]) -> Vec<String> {
     vec![format!("LAYERGROUP ADD {group} {names}"), format!("LAYERGROUP NEW {group} {names}")]
 }
 
-/// How long a worker waits before it asks OCS again for a waiting group.
 const GROUP_RETRY: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 20 } else { 2000 });
 
-/// Make the layer groups of the target drawing. API 33 offers layer groups
-/// only through the LAYERGROUP command; run inside the import's held undo
-/// group, it joins that step. Call this with [`WRITING`] held. OCS runs a
-/// command only in the active drawing and while no other command runs:
-/// until then the group waits (`deferred`) and a worker asks again, each
-/// time as a step of its own (knownbugs.md 153). An import leaves the
-/// groups that wait for an earlier one to that worker (`deferred` false);
-/// the worker makes them all (`deferred` true). A waiting group whose
-/// import is no longer in the drawing (undone) lapses.
 fn flush_layer_groups(deferred: bool) {
     use crate::lang::{tr, tr_format};
 
@@ -2924,9 +2371,6 @@ fn flush_layer_groups(deferred: bool) {
     }
 }
 
-/// Ask OCS again for the target drawing's waiting layer groups until none
-/// is left: the user may return to the drawing or end a command any time.
-/// Closing the drawing drops them, and so ends this worker.
 fn retry_layer_groups() {
     let Some(drawing) = target().as_ref().map(drawing_key) else { return };
     loop {
@@ -2943,7 +2387,6 @@ fn retry_layer_groups() {
     }
 }
 
-/// Whether one of these elements is still in the drawing.
 fn still_drawn(layers: &[(String, Handle)]) -> bool {
     let handles: Vec<Handle> = layers.iter().map(|(_, h)| *h).collect();
     entities(&handles).map_or(true, |found| found.iter().any(Option::is_some))
@@ -2963,9 +2406,6 @@ pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<Enti
     write_import(label, group, entities, false)
 }
 
-/// Add to the drawing as one undo step without locking the layers (a
-/// sheet, a design, a terrain from an outside source); `group` is the
-/// layer group of what it draws (#143), `originals` what it replaces.
 pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<EntityType>, originals: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
     with_layer_writes(label, false, Locks::Open, group, |layers| {
         let handles = layers.write_entities_inner(entities, Some(label))?;
@@ -2974,10 +2414,6 @@ pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<En
     })
 }
 
-/// [`append_entities`] for elements that belong in `space` (the block record
-/// of model space, say). With the block editor open OCS adds to the block
-/// being edited: what it put elsewhere is taken back while its layers are
-/// still open, and the write fails with `elsewhere`.
 pub(crate) fn append_in(label: &str, new: Vec<EntityType>, space: Handle, elsewhere: &str) -> Result<Vec<Handle>, String> {
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         let handles = layers.write_entities_inner(new, Some(label))?;
@@ -2990,15 +2426,11 @@ pub(crate) fn append_in(label: &str, new: Vec<EntityType>, space: Handle, elsewh
     })
 }
 
-/// The block record that owns element `handle`.
 pub(crate) fn owner(handle: Handle) -> Result<Handle, String> {
     entities(&[handle])?.into_iter().flatten().next().map(|e| e.common().owner_handle).ok_or_else(|| format!("{handle:?}?"))
 }
 
-/// Remove what a failed write added; `error` says why the write failed,
-/// with a request to undo when OCS kept part of it.
 fn take_back(label: &str, handles: &[Handle], error: String) -> String {
-    // What this write drew hands no identity on.
     match remove_entities_as(label, handles, false) {
         Ok(count) if count == handles.len() => {
             step_imports(|imports| imports.take_back(handles));
@@ -3011,15 +2443,10 @@ fn take_back(label: &str, handles: &[Handle], error: String) -> String {
     }
 }
 
-/// Remove `originals` (handle, layer) in one undo step, also from a locked
-/// layer, which is locked again after it.
 pub(crate) fn remove_replaced(label: &str, originals: &[(Handle, String)]) -> Result<(), String> {
     with_layer_writes(label, false, Locks::Open, None, |layers| layers.remove_originals(originals))
 }
 
-/// Write `records` (handle, its layer, record) in one undo step, also on a
-/// locked layer, which is locked again after it. Says per record whether
-/// OCS took it.
 pub(crate) fn write_records(label: &str, records: &[(Handle, String, ExtendedDataRecord)]) -> Result<Vec<bool>, String> {
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         layers.unlock(records.iter().map(|(_, layer, _)| layer.clone()))?;
@@ -3073,10 +2500,6 @@ fn write_import(label: &str, group: &str, entities: Vec<EntityType>, map: bool) 
 }
 
 impl ImportLayers {
-    /// Remove `originals` (handle, layer), opening a locked layer for it. One
-    /// that is gone already counts as removed. A replacement that must keep
-    /// its originals until the new elements are in calls it after them
-    /// ([`append_entities`]).
     pub(crate) fn remove_originals(&mut self, originals: &[(Handle, String)]) -> Result<(), String> {
         self.unlock(originals.iter().map(|(_, layer)| layer.clone()))?;
         let handles: Vec<Handle> = originals.iter().map(|(handle, _)| *handle).collect();
@@ -3086,7 +2509,6 @@ impl ImportLayers {
             for handle in &handles {
                 match request(PluginRequest::RemoveEntity { handle: *handle })? {
                     PluginResponse::Bool(true) => removed.push(*handle),
-                    // Gone already (a user deleted it meanwhile): removed.
                     _ if entities(&[*handle])?.first().is_some_and(Option::is_none) => {}
                     _ => return Err(crate::lang::tr(
                         "OCS kon een origineel object niet verwijderen.",
@@ -3096,8 +2518,6 @@ impl ImportLayers {
             }
             Ok(())
         })();
-        // An object replaced hands its identity to its successor, while
-        // the layers are still open.
         retiring.done(removed);
         result?;
         if !originals.is_empty() {
@@ -3120,10 +2540,8 @@ impl ImportLayers {
                 None => error,
             });
         }
-        // While the layers are still open: a locked layer refuses the record.
         stamped.written(&handles);
         let _ = request(PluginRequest::SetDirty);
-        // Force a rebuild after a batch (an image can hide newer lines).
         let _ = request(PluginRequest::BumpGeometry);
         Ok(handles)
     }
@@ -3131,7 +2549,6 @@ impl ImportLayers {
 
 const SCRIPT_COMMANDS_OFF: &str = "running commands from a script is turned off (SCRIPTCOMMANDS = 0); turn it on at the command line with SCRIPTCOMMANDS 1";
 
-/// Return a notice if the host refuses draw order before running the command.
 fn run_draw_order(handles: &[Handle], command: &str) -> Result<Option<&'static str>, String> {
     let select = |handles| {
         match request(PluginRequest::SetSelection { handles })? {
@@ -3145,8 +2562,6 @@ fn run_draw_order(handles: &[Handle], command: &str) -> Result<Option<&'static s
     let restored = select(previous);
     let notice = match moved {
         Ok(()) => None,
-        // API 23 returns these strings before running the command. The
-        // actual import has already written its geometry.
         Err(error) => Some(match error.as_str() {
             "commands act on the active document; switch to it first" => crate::lang::tr(
                 "Kaartbeelden geplaatst. De tekenvolgorde is overgeslagen omdat de tekening niet meer actief is.",
@@ -3166,9 +2581,6 @@ fn run_draw_order(handles: &[Handle], command: &str) -> Result<Option<&'static s
     restored.map(|()| notice)
 }
 
-/// Keep the new map below vector data and above older images. The host
-/// excludes locked entities from DRAWORDER, so reopen the older image layers
-/// for this part of the same import and restore their original lock state.
 pub(crate) fn image_to_back(new: &[Handle], layers: &mut ImportLayers) -> Result<(), String> {
     if new.is_empty() {
         return Ok(());
@@ -3205,8 +2617,6 @@ pub(crate) fn image_to_back(new: &[Handle], layers: &mut ImportLayers) -> Result
         Ok(None)
     })();
     if !layers.relock.is_empty() {
-        // Native DRAWORDER can close the import group. Record the subsequent
-        // lock changes together even when several image layers were reopened.
         let scope = begin_layer_undo(crate::lang::tr("Kaartlagen vergrendelen", "Lock map layers"));
         scope?;
     }
@@ -3232,8 +2642,6 @@ fn raster_draw_order(
     let mut order: Vec<_> = current.into_iter().flatten().map(|(handle, _)| *handle)
         .filter(|handle| remaining.remove(handle))
         .collect();
-    // A large drawing may not fit in a snapshot. Use handle order for
-    // rasters whose positions are unavailable, then append the new tiles.
     let mut unknown: Vec<_> = remaining.into_iter().collect();
     unknown.sort_unstable_by_key(|handle| handle.value());
     order.extend(unknown);
@@ -3253,8 +2661,6 @@ fn raster_draw_order(
         return back(order);
     }
 
-    // With no spare keys below the first vector, BACK can leapfrog vectors.
-    // UNDER preserves the effective order of the selection and its siblings.
     let under = |handles| RasterMove { handles, under: Some(vector) };
     if current_handles().filter(|handle| rasters.contains(handle)).eq(order.iter().copied()) {
         return vec![under(order)];
@@ -3268,8 +2674,6 @@ fn raster_draw_order(
 
 fn effective_draw_order(owner: Handle) -> Option<Vec<(Handle, u64)>> {
     use ocs_plugin_api::host::codec::objects::ObjectType;
-    // Shared views have no sort table. Only request the full snapshot when
-    // the shared view puts the drawing comfortably below the IPC frame limit.
     if !view_entities(|_| false).is_some_and(|(_, _, bytes)| bytes < SNAPSHOT_SAFE) {
         return None;
     }
@@ -3308,8 +2712,6 @@ fn run_on_target(line: &str) -> Result<(), String> {
     }
 }
 
-/// An import that failed, and whether the drawing still holds something of
-/// it: then importing again would place it twice.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImportError {
     pub message: String,
@@ -3334,20 +2736,10 @@ impl From<ImportError> for String {
     }
 }
 
-/// Attach a point cloud on its own layer. OCS's native command always uses
-/// the current layer and creates the definition and reactor itself. It
-/// reads the insertion point in the current UCS, so the cloud is then set
-/// at the world origin with the world axes and scale 1, where the points
-/// were written (#158: about 21 m off). On an error the drawing itself
-/// says whether a new cloud stayed behind. The write lock is held from the
-/// snapshot of the clouds already there to that answer, so a cloud another
-/// import attaches meanwhile is never taken for this one. The new cloud is
-/// also the proof for its layer group `group` (#143).
 pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Result<(), ImportError> {
     use ocs_plugin_api::host::HostSettingValue;
     use crate::lang::tr;
 
-    // The command line keeps a quoted path whole; a quote inside cannot be.
     if path.contains('"') {
         return Err(format!("{}: {path}", tr("Het pad bevat een aanhalingsteken: koppel het bestand met POINTCLOUDATTACH", "The path holds a quote: attach the file with POINTCLOUDATTACH")).into());
     }
@@ -3395,9 +2787,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Res
                 return Err(tr("OCS gaf de gekoppelde puntenwolk niet terug", "OCS did not return the attached point cloud").into());
             };
             if !at_world_origin(&mut cloud) {
-                // A cloud that cannot be placed does not stay behind, off its points.
                 if let Err(error) = update_entities(label, vec![cloud.clone()]) {
-                    // A cloud attached locked (POINTCLOUDLOCK 1) refuses both.
                     let removed = matches!(request(PluginRequest::RemoveEntity { handle: cloud.common().handle }), Ok(PluginResponse::Bool(true)));
                     if removed {
                         return Err(error);
@@ -3412,15 +2802,12 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Res
             Ok(())
         })
         .map_err(|message| {
-            // Whatever failed, a cloud the drawing still holds stays counted;
-            // when the drawing cannot be read, assume it might.
             let left_output = point_clouds().map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
             ImportError { message, left_output }
         })
     })
 }
 
-/// The point clouds in the drawing (OCS matches the class name).
 fn point_clouds() -> Result<Vec<EntityType>, String> {
     use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
 
@@ -3431,8 +2818,6 @@ fn point_clouds() -> Result<Vec<EntityType>, String> {
         .collect())
 }
 
-/// Put the cloud at the world origin with the world axes and scale 1;
-/// whether it was there already.
 fn at_world_origin(cloud: &mut EntityType) -> bool {
     use ocs_plugin_api::host::codec::{entities::ExtendedEntityData, Vector3};
 
@@ -3450,7 +2835,6 @@ fn at_world_origin(cloud: &mut EntityType) -> bool {
     false
 }
 
-/// Run a command line in the active drawing (tokens answer its prompts).
 pub fn execute(command: &str) -> Result<(), String> {
     match request(PluginRequest::ExecuteCommand(command.into()))? {
         PluginResponse::Bool(false) => Err(format!("Open CAD Studio voerde '{}' niet uit", command.split_whitespace().next().unwrap_or(""))),
@@ -3462,15 +2846,10 @@ pub fn zoom_extents() {
     let _ = run_on_target("ZOOMEXTENTS");
 }
 
-/// A file beside the drawing (`<tekening>_<suffix>`), or in the plugin's
-/// config folder while the drawing has not been saved.
 pub fn beside_drawing(suffix: &str) -> PathBuf {
     file_beside(target().and_then(|t| t.doc_path), suffix)
 }
 
-/// `<folder of doc>/<stem>_<suffix>` as one file name: a name in the suffix
-/// (an axis, a sewer, from the drawing or an agent) cannot add folders or
-/// `..` to the path.
 fn file_beside(doc: Option<PathBuf>, suffix: &str) -> PathBuf {
     let suffix: String = suffix.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '_' } else { c }).collect();
     let suffix = suffix.as_str();
@@ -3483,13 +2862,10 @@ fn file_beside(doc: Option<PathBuf>, suffix: &str) -> PathBuf {
     }
 }
 
-/// The drawing's file name, for reports.
 pub fn drawing_name() -> String {
     target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| "(niet opgeslagen tekening)".into())
 }
 
-/// Folder for downloaded map images: beside the drawing when it is saved,
-/// otherwise in the plugin's config folder.
 pub fn image_dir() -> PathBuf {
     let doc = target().and_then(|t| t.doc_path);
     match doc {
@@ -3542,7 +2918,6 @@ mod tests {
         );
     }
 
-    /// A point cloud as OCS returns it, set in the UCS at `origin`.
     pub(super) fn cloud(handle: u64, origin: ocs_plugin_api::host::codec::Vector3) -> EntityType {
         use ocs_plugin_api::host::codec::entities::{EntityCommon, ExtendedEntity, ExtendedEntityData, PointCloudExData};
         use ocs_plugin_api::host::codec::Vector3;
@@ -3586,9 +2961,6 @@ mod tests {
         }))
     }
 
-    /// #158: a path with a space goes quoted, the command runs on the
-    /// cloud's layer, and a cloud the UCS moved is set back at the world
-    /// origin; one the host will not place is removed again.
     #[test]
     fn an_attached_cloud_is_put_on_its_layer_at_the_origin() {
         use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
@@ -3613,7 +2985,6 @@ mod tests {
                         self.clouds.lock().unwrap().push(cloud(0xE13, Vector3::new(-18.8, -10.66, 0.0)));
                         PluginResponse::CommandResult(Ok(CommandOutcome { status: "completed".into(), added: 1, ..Default::default() }))
                     }
-                    // A new source reads the drawing's layer groups: none (#143).
                     PluginRequest::OpenDocumentViewV4 { .. } => PluginResponse::Error("no shared view in the test host".into()),
                     PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
                     PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
@@ -3647,10 +3018,8 @@ mod tests {
                         }
                         PluginResponse::Bool(!refused)
                     }
-                    // Relocking an imported layer, when the setting is on.
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
-                    // The layer with a space stays out of group AHN (#143).
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
@@ -3659,7 +3028,6 @@ mod tests {
 
         let run = |refuse: bool, locked: bool| {
             let host = Arc::new(Host { refuse, locked, ..Host::default() });
-            // An earlier cloud of the same drawing stays as it is.
             host.clouds.lock().unwrap().push(cloud(0xA0, Vector3::new(5.0, 5.0, 0.0)));
             let target = Target { sender: host.clone(), tab_id: 158, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
             let result = with_command_context(target, None, None, || attach_imported_cloud("/home/x/OIS leerproject_GIS/ahn5.rcs", "GIS-AHN5 PUNTENWOLK", "AHN"));
@@ -3680,14 +3048,11 @@ mod tests {
         assert!(host.removed.lock().unwrap().iter().all(|h| *h == Handle::new(0xF00)));
         drop(updated);
 
-        // A refused cloud is removed again: the drawing holds nothing of it.
         let (host, result) = run(true, false);
         let error = result.unwrap_err();
         assert!(!error.message.contains("POINTCLOUDLOCK") && !error.left_output);
         assert!(host.removed.lock().unwrap().contains(&Handle::new(0xE13)));
 
-        // A locked cloud stays; the message says so and what to do, and
-        // the error says the drawing now holds it.
         let (host, result) = run(true, true);
         let error = result.unwrap_err();
         assert!(error.message.contains("POINTCLOUDLOCK 1") && error.left_output);
@@ -3699,10 +3064,6 @@ mod tests {
         assert!(error.message.contains("POINTCLOUDATTACH") && !error.left_output);
     }
 
-    /// Two cloud imports into one drawing, in a shifted UCS: the second
-    /// starts while the first takes its snapshot of the clouds already
-    /// there, or asks after a failure what stayed behind. Each import must
-    /// correct its own cloud and judge only its own failure.
     #[test]
     fn overlapping_cloud_imports_each_handle_their_own_cloud() {
         use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
@@ -3716,11 +3077,8 @@ mod tests {
 
         struct Host {
             clouds: Mutex<Vec<EntityType>>,
-            /// Updates per import: (thread, cloud).
             updated: Mutex<Vec<(String, Handle)>>,
             refuse: Option<Handle>,
-            /// Import a pauses at this cloud query (1 = its snapshot),
-            /// and answers it before the pause or after it.
             pause_at: usize,
             answer_after: bool,
             queries: Mutex<usize>,
@@ -3742,7 +3100,6 @@ mod tests {
                         self.clouds.lock().unwrap().push(cloud(handle, SHIFTED));
                         PluginResponse::CommandResult(Ok(CommandOutcome { status: "completed".into(), added: 1, ..Default::default() }))
                     }
-                    // A new source reads the drawing's layer groups: none (#143).
                     PluginRequest::OpenDocumentViewV4 { .. } => PluginResponse::Error("no shared view in the test host".into()),
                     PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
                     PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
@@ -3755,13 +3112,10 @@ mod tests {
                         }
                         let before = self.page();
                         self.paused.lock().unwrap().take().unwrap().send(()).unwrap();
-                        // Without the write lock import b runs now; with it,
-                        // b waits and this times out.
                         let _ = self.resume.lock().unwrap().take().unwrap().recv_timeout(Duration::from_millis(500));
                         if self.answer_after { self.page() } else { before }
                     }
                     PluginRequest::QueryEntities { .. } => self.page(),
-                    // Each import reads back its cloud, for its record (#143).
                     PluginRequest::GetEntitiesBatch { handles } => {
                         let clouds = self.clouds.lock().unwrap();
                         PluginResponse::GetEntitiesBatchResult(Ok(handles.iter().map(|h| clouds.iter().find(|c| c.common().handle == *h).cloned()).collect()))
@@ -3790,15 +3144,12 @@ mod tests {
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
-                    // The layer with a space stays out of group AHN (#143).
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
             }
         }
 
-        // Import a runs until its pause; import b then starts and tells a
-        // when it is done.
         let run = |refuse: Option<Handle>, pause_at: usize, answer_after: bool| {
             let (paused_tx, paused_rx) = mpsc::channel();
             let (resume_tx, resume_rx) = mpsc::channel();
@@ -3838,8 +3189,6 @@ mod tests {
             data.ucs_origin
         };
 
-        // b attaches while a takes its snapshot: a must still correct its
-        // own cloud, not b's.
         let (host, a, b) = run(None, 1, false);
         a.unwrap();
         b.unwrap();
@@ -3849,8 +3198,6 @@ mod tests {
         updated.sort();
         assert_eq!(updated, [("a".to_string(), handle_of("a.rcs")), ("b".to_string(), handle_of("b.rcs"))]);
 
-        // a's cloud is refused and removed again; b attaches while a asks
-        // what stayed behind: b's cloud is not a's leftover.
         let (host, a, b) = run(Some(handle_of("a.rcs")), 3, true);
         let error = a.unwrap_err();
         assert!(!error.left_output, "b's cloud counted as a's leftover: {}", error.message);
@@ -3858,8 +3205,6 @@ mod tests {
         assert_eq!(origin(&host, handle_of("b.rcs")), Vector3::ZERO);
     }
 
-    /// The rename of a layer from before #160 passes when there is nothing
-    /// to rename, and reports any other refusal.
     #[test]
     fn adopt_layer_reports_only_a_real_refusal() {
         struct Sender(&'static str);
@@ -3949,7 +3294,6 @@ mod tests {
                         (name, PluginResponse::Handles(vec![Handle::new(1); ents.len()]))
                     }
                     PluginRequest::SetDirty | PluginRequest::BumpGeometry => return Ok(PluginResponse::Ok),
-                    // No layer of an import group here (#143).
                     PluginRequest::ReadXRecord { .. } => return Ok(PluginResponse::XRecordEntries(Ok(Vec::new()))),
                     other => panic!("unexpected request: {other:?}"),
                 };
@@ -3970,7 +3314,6 @@ mod tests {
     fn a_name_stays_one_file_beside_the_drawing() {
         let doc = PathBuf::from("/werkmap/tekening.dwg");
         assert_eq!(file_beside(Some(doc.clone()), "punten.csv"), PathBuf::from("/werkmap/tekening_punten.csv"));
-        // An axis named "a/../../../outside/overwrite" (review of #103).
         let out = file_beside(Some(doc.clone()), "corridor_a/../../../outside/overwrite.csv");
         assert_eq!(out, PathBuf::from("/werkmap/tekening_corridor_a_.._.._.._outside_overwrite.csv"));
         assert_eq!(out.parent(), Some(std::path::Path::new("/werkmap")));
@@ -3991,53 +3334,24 @@ pub(crate) mod replacement_test_host {
         reject_batch: bool,
         pub reject_profile: bool,
         pub index: Mutex<Vec<XRecordEntry>>,
-        /// The records of Open Infra's layer groups (`GroupRecord`) and
-        /// imports (`ImportRecord`), by name.
         pub records: Mutex<BTreeMap<String, Vec<XRecordEntry>>>,
-        /// Layer groups as OCS's LAYERGROUP keeps them, by layer name. A
-        /// full snapshot has them as OCS keeps them in the drawing.
         pub groups: Mutex<Vec<(String, Vec<String>)>>,
-        /// The block definitions in the drawing: description, explodable.
         pub blocks: Mutex<HashMap<String, (String, bool)>>,
-        /// How many commands to refuse as OCS does while another runs.
         pub busy: Mutex<u32>,
-        /// Undo groups, record writes and command lines, in order.
         pub log: Mutex<Vec<String>>,
         pub info: Mutex<Vec<String>>,
-        /// CLAYER, where `-POINTCLOUDATTACH` puts its cloud.
         clayer: Mutex<String>,
-        /// The current layout (CTAB). OCS adds to a sheet's layout while one
-        /// is current, and to the block being edited while the block editor
-        /// is open (CTAB `Model`, and a switch of layout does not close it
-        /// while the block has unsaved changes): `outside` keeps what went
-        /// outside model space.
         pub layout: Mutex<String>,
         pub outside: Mutex<Vec<Handle>>,
-        /// The block editor is open on a block with unsaved changes: a
-        /// switch of layout leaves it open.
         pub block_edit: bool,
-        /// The block editor is open on a block without changes: a switch of
-        /// layout closes it, then switches. Either way OCS first closes an
-        /// open undo group (`block_edit_delta` → `finish_pending_history`).
         pub clean_block_edit: Mutex<bool>,
-        /// An undo group is open (OCS ignores an end without one).
         open: Mutex<bool>,
-        /// Two commands in step: the first two reads of a record wait for
-        /// each other (at most a moment), as two commands started together.
         pub meet: Option<(Mutex<u32>, std::sync::Condvar)>,
-        /// Elements OCS refuses to remove (as on a layer locked meanwhile).
         pub refuse: Mutex<Vec<Handle>>,
-        /// A sheet's layout, once current, stays a moment (at most 300 ms)
-        /// before the next request, so another command can switch away
-        /// from it meanwhile.
         pub hold_sheet: bool,
         switched: std::sync::Condvar,
-        /// The size on the wire of each answer to a read by handle.
         pub reads: Mutex<Vec<u64>>,
-        /// Reads by handle OCS cannot answer.
         pub unreadable: Mutex<bool>,
-        /// A native edit (JOIN) someone makes right after the next read by
-        /// handle is answered.
         pub after_read: Mutex<Option<Box<dyn FnOnce(&mut CadDocument) + Send>>>,
     }
 
@@ -4053,9 +3367,6 @@ pub(crate) mod replacement_test_host {
             }
         }
 
-        /// `LAYERGROUP ADD|NEW|REMOVE <group> <layers>` as OCS 2026.48
-        /// runs it: ADD and REMOVE only in a group that exists, NEW only for
-        /// one that does not, layers that do not exist left out.
         fn layer_group(&self, doc: &CadDocument, line: &str) {
             let mut words = line.split_whitespace().skip(1);
             let (verb, name) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
@@ -4079,8 +3390,6 @@ pub(crate) mod replacement_test_host {
             }
         }
 
-        /// The drawing with its layer groups where OCS keeps them (see
-        /// `layer_groups`), as a full snapshot sends it.
         fn snapshot(&self, doc: &CadDocument) -> CadDocument {
             use ocs_plugin_api::host::codec::objects::{Dictionary, ObjectType, XRecord};
             let mut doc = doc.clone();
@@ -4109,7 +3418,6 @@ pub(crate) mod replacement_test_host {
             doc
         }
 
-        /// A new element, in the current layout or the block being edited.
         fn add(&self, doc: &mut CadDocument, mut entity: EntityType) -> Handle {
             let outside = self.block_edit || *self.clean_block_edit.lock().unwrap() || *self.layout.lock().unwrap() != "Model";
             if outside {
@@ -4200,9 +3508,6 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                 }
                 Q::RemoveEntity { handle } => {
                     let writable = doc.get_entity(handle).is_some_and(|e| !locked(&doc, e)) && !self.refuse.lock().unwrap().contains(&handle);
-                    // As OCS 2026.48 (`handles_expanded_for_leader_annotations`):
-                    // a clip boundary goes with its viewport, a leader with
-                    // its annotation and the other way round.
                     let mut with = Vec::new();
                     if let Some(entity) = doc.get_entity(handle).filter(|_| writable) {
                         if let EntityType::Leader(leader) = entity {
@@ -4226,9 +3531,6 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                 }
                 Q::WriteRecord { handle, .. } => A::Bool(doc.get_entity(handle).is_some_and(|e| !locked(&doc, e))),
                 Q::ReadRecord { handle, app_name } => A::Record(doc.get_entity(handle).and_then(|e| e.common().extended_data.get_record(&app_name).cloned())),
-                // As OCS: refused without a change when it cannot rename.
-                // As OCS: a layer that does not exist first, then a name
-                // that stays the same.
                 Q::TableOperation { operation: TableOperation::LayerRename { from, to } } => A::TableResult(if !doc.layers.contains(&from) {
                     Err(format!("layer {from:?} does not exist"))
                 } else if from == to {
@@ -4238,8 +3540,6 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                 } else {
                     doc.rename_layer(&from, &to).map_err(|e| e.to_string())
                 }),
-                // As OCS: a block that does not exist first, then a change of
-                // nothing.
                 Q::TableOperation { operation: TableOperation::BlockModify { name, description, explodable, scale_uniformly } } => {
                     A::TableResult(match self.blocks.lock().unwrap().get_mut(&name) {
                         None => Err(format!("block {name:?} does not exist")),
@@ -4264,7 +3564,6 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     self.blocks.lock().unwrap().insert(name, (description.unwrap_or_default(), true));
                     A::TableResult(Ok(Handle::new(1003)))
                 }
-                // As OCS: a layer that holds something is refused.
                 Q::TableOperation { operation: TableOperation::LayerDelete { name, erase_objects: false } } => A::TableResult(
                     if doc.entities().any(|e| e.common().layer.eq_ignore_ascii_case(&name)) {
                         Err(format!("layer {name:?} still holds objects"))
@@ -4373,9 +3672,6 @@ mod layer_table_tests {
     use ocs_plugin_api::host::codec::{tables::Layer, CadDocument, Color, Point};
     use ocs_plugin_api::shm::{DocumentSnapshotStore, DocumentViewDataV4, EntityViewV4};
 
-    /// A host that shares a small drawing. OCS sends no answer at all to a
-    /// full snapshot too large for one message (its tables and records do
-    /// not count in the shared view): `answers` false plays that.
     struct Host {
         view: DocumentSnapshotStore<DocumentViewDataV4>,
         doc: CadDocument,
@@ -4413,7 +3709,6 @@ mod layer_table_tests {
         with_command_context(Target { sender: host, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }, None, None, f);
     }
 
-    /// The legend of a sheet reads the pens of the drawing's layers (#142).
     #[test]
     fn the_layer_table_has_the_pens_of_the_drawing() {
         on(Host::new(142_001, true), 142_001, || {
@@ -4422,8 +3717,6 @@ mod layer_table_tests {
         });
     }
 
-    /// A drawing whose snapshot OCS cannot send: no table and no stalled
-    /// command, so a sheet set never stops halfway (#142).
     #[test]
     fn a_drawing_too_large_for_one_message_is_not_read_whole_without_waiting() {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -4442,8 +3735,6 @@ mod layer_table_tests {
 mod command_worker_tests {
     use super::*;
 
-    // Other commands may still be importing into their own drawings.
-    // Replacing Shared would discard their pending groups and tab state.
     struct ActiveDocument(Option<Target>, Option<Site>);
 
     impl ActiveDocument {
@@ -4642,12 +3933,7 @@ mod command_worker_tests {
     }
 
 
-    /// The GEODATA of a drawing as Open CAD Studio v2026.46 keeps it
-    /// (`src/io/crs.rs`, `HostSession::set_geo_location`): a CRS outside its
-    /// registry is refused before anything changes; a new object takes its
-    /// unit scale from INSUNITS, an existing one keeps its scale.
     struct Drawing { unit_scale: f64, geodata: Option<(ocs_plugin_api::host::GeoLocation, f64)>, site: Option<Site> }
-    /// Every request one drawing receives, answered from `drawing`.
     struct Recorder { seen: Arc<Mutex<Vec<PluginRequest>>>, drawing: Arc<Mutex<Drawing>> }
     impl PluginRequestSender for Recorder {
         fn request(&self, req: PluginRequest) -> Result<PluginResponse, ocs_plugin_api::host::PluginRequestError> {
@@ -4689,7 +3975,6 @@ mod command_worker_tests {
         site
     }
 
-    /// Save `site` in a drawing of `unit_factor` units per metre; the requests it sent.
     fn save_in(drawing: &Arc<Mutex<Drawing>>, tab_id: u64, unit_factor: f64, site: &Site) -> Vec<PluginRequest> {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sender = Arc::new(Recorder { seen: seen.clone(), drawing: drawing.clone() });
@@ -4721,7 +4006,6 @@ mod command_worker_tests {
         let _one = COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let drawing = Arc::new(Mutex::new(Drawing { unit_scale: 0.001, geodata: None, site: None }));
         save_in(&drawing, 120023, 1000.0, &rd_site(false));
-        // INSUNITS millimetres → metres, then the location is stored again.
         drawing.lock().unwrap().unit_scale = 1.0;
         save_in(&drawing, 120023, 1.0, &rd_site(false));
         let scale = drawing.lock().unwrap().geodata.as_ref().map(|(_, s)| *s);
@@ -4734,8 +4018,6 @@ mod command_worker_tests {
         let drawing = Arc::new(Mutex::new(Drawing { unit_scale: 0.001, geodata: None, site: None }));
         let site = rd_site(true);
         save_in(&drawing, 120024, 1000.0, &site);
-        // The location window keeps the target cached at attach. Only the
-        // host's INSUNITS changes from mm to m before its next OK click.
         drawing.lock().unwrap().unit_scale = 1.0;
         save_in(&drawing, 120024, 1000.0, &site);
         let d = drawing.lock().unwrap();
@@ -4786,7 +4068,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Wait until no worker asks OCS again for `drawing`'s groups.
     fn retries_done(drawing: &Arc<Drawing>) {
         let key = Arc::as_ptr(drawing) as *const () as usize;
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -4813,8 +4094,6 @@ mod layer_group_tests {
         drawing.doc.lock().unwrap().model_space_entities().map(|e| e.common().layer.clone()).collect()
     }
 
-    /// OCS refused part of a write, which is taken back: nothing of it
-    /// stays, so it makes no layer group and no import (#143).
     #[test]
     fn a_write_taken_back_makes_no_layer_group() {
         crate::settings::with_test_file(|| {
@@ -4833,9 +4112,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Each import fills the layer group of its source (#143), inside its
-    /// undo step: since OCS v2026.48 a LAYERGROUP the plug-in runs inside its
-    /// held undo group joins that group.
     #[test]
     fn an_import_fills_its_own_layer_group_and_a_reimport_the_same_one() {
         in_drawing(143_001, |drawing| {
@@ -4849,7 +4125,6 @@ mod layer_group_tests {
                 "LAYERGROUP NEW BGT B-XX-WE-RIJBAAN-G B-XX-WE-RIJBAAN-T",
                 "end",
             ]);
-            // Again into existing layers and one new layer: still one group.
             add_imported_entities("BGT (NLCS)", "BGT", vec![on("B-XX-WE-RIJBAAN-G"), on("B-XX-WE-FIETSPAD-G")]).unwrap();
             add_imported_entities("Kadastrale kaart (NLCS)", "Kadaster", vec![on("B-XX-KG-PERCEEL-G")]).unwrap();
             assert_eq!(groups(drawing), [
@@ -4860,9 +4135,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Review round 3 of #149, item 1: a group someone made by hand with a
-    /// source's name stays as it is; the import makes a group of its own
-    /// with a free name, which a re-import extends again.
     #[test]
     fn an_import_never_extends_a_group_made_by_hand() {
         in_drawing(143_017, |drawing| {
@@ -4881,10 +4153,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Review round 3 of #149, item 4: a name with a code that another
-    /// source already has gives way to the next free one, which a re-import
-    /// finds again in the record. A drawing whose groups cannot be read gets
-    /// no plain name, which might be someone's own group.
     #[test]
     fn a_group_name_is_always_a_free_one() {
         let mut record = GroupRecord::default();
@@ -4904,9 +4172,6 @@ mod layer_group_tests {
         assert!(coded.starts_with("BGT-") && coded.len() == "BGT".len() + 7, "{coded}");
     }
 
-    /// OCS refuses LAYERGROUP while the drawing is not the active one or the
-    /// user runs a command: the group follows once OCS takes it, without
-    /// waiting for another import.
     #[test]
     fn a_waiting_layer_group_follows_once_the_drawing_is_free() {
         in_drawing(143_002, |drawing| {
@@ -4921,9 +4186,6 @@ mod layer_group_tests {
         });
     }
 
-    /// A group that waits for an earlier import is left to its worker: it
-    /// does not join the undo step of the next import, which an undo of
-    /// that import would take with it (#143).
     #[test]
     fn a_waiting_layer_group_stays_out_of_the_next_import_step() {
         in_drawing(143_010, |drawing| {
@@ -4941,9 +4203,6 @@ mod layer_group_tests {
         });
     }
 
-    /// The same source imported again while its first group still waits:
-    /// the re-import's step holds only its own layers, so undoing it leaves
-    /// the first import's group to its worker (#143).
     #[test]
     fn a_reimport_leaves_the_waiting_group_of_the_same_source_alone() {
         in_drawing(143_011, |drawing| {
@@ -4961,10 +4220,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Review round 3 of #149, item 7: a drawing opened again in the same
-    /// tab is another drawing. The worker of the closed one ends without
-    /// touching the new drawing's waiting group, and the new drawing gets a
-    /// worker of its own.
     #[test]
     fn a_drawing_opened_again_in_its_tab_keeps_its_own_waiting_groups() {
         crate::settings::with_test_file(|| {
@@ -4977,7 +4232,6 @@ mod layer_group_tests {
                 add_imported_entities("GIS oud.csv", "Bestand-oud.csv", vec![on("GIS-OUD")]).unwrap();
             });
             drawing_closed(tab);
-            // Its worker may be asking OCS right now; let that one end too.
             *old.busy.lock().unwrap() = 0;
             let new = Arc::new(Drawing::new(CadDocument::new(), false));
             let target = Target { sender: new.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
@@ -4992,8 +4246,6 @@ mod layer_group_tests {
         });
     }
 
-    /// An import undone while its group waits: the group lapses, and does
-    /// not come along with a later import.
     #[test]
     fn a_waiting_layer_group_lapses_when_its_import_is_undone() {
         in_drawing(143_003, |drawing| {
@@ -5013,9 +4265,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Imported again while its group waits, and the first elements gone
-    /// after that (as when a re-import replaces them): the first import's
-    /// group lapses, the new import's group follows.
     #[test]
     fn a_reimport_into_a_waiting_group_keeps_it() {
         in_drawing(143_006, |drawing| {
@@ -5030,8 +4279,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Maps and features placed together (PDOK, one Ctrl+Z, #141): each
-    /// fills its own group, all in the one undo step (#143).
     #[test]
     fn the_datasets_of_one_import_fill_their_groups_in_its_one_undo_step() {
         in_drawing(143_007, |drawing| {
@@ -5039,11 +4286,9 @@ mod layer_group_tests {
                 ensure_layer(layer, Color::from_index(7));
             }
             with_import_layers("PDOK", None, |layers| {
-                // A map through the shared writer, as `PreparedDataset::write`.
                 layers.group = Some("Luchtfoto".into());
                 layers.write_entities(vec![on("GIS-WMS-LUCHTFOTO")])?;
                 layers.group = None;
-                // Features through their own write, which joins the import.
                 add_imported_entities("GIS OSM wegen", "OSM", vec![on("GIS-OSM_WEGEN")])
             })
             .unwrap();
@@ -5053,14 +4298,11 @@ mod layer_group_tests {
             let mut made = groups(drawing);
             made.sort();
             assert_eq!(made, [group("Luchtfoto", &["GIS-WMS-LUCHTFOTO"]), group("OSM", &["GIS-OSM_WEGEN"])]);
-            // Two sources, two imports, each removable on its own.
             let sources: Vec<String> = ImportRecord::all().into_iter().map(|import| import.source).collect();
             assert_eq!(sources, ["Luchtfoto", "OSM"]);
         });
     }
 
-    /// OCS's own command attaches a point cloud and names no handle: the
-    /// cloud on its layer is the proof for its group (#143).
     #[test]
     fn a_point_cloud_fills_its_layer_group() {
         in_drawing(143_008, |drawing| {
@@ -5070,10 +4312,6 @@ mod layer_group_tests {
         });
     }
 
-    /// A drawing from before #143 has its GIS layer with spaces: a re-import
-    /// draws on it as it is, which a layer group cannot hold, and says so,
-    /// also when the drawing has the layer without spaces as well. A drawing
-    /// with neither gets the layer without spaces. No layer is renamed.
     #[test]
     fn a_reimport_draws_on_a_layer_with_spaces_from_before() {
         in_drawing(143_004, |drawing| {
@@ -5091,11 +4329,6 @@ mod layer_group_tests {
         });
     }
 
-    /// A layer group is for overview: a layer the import draws on joins its
-    /// group, also when it holds other work (a line drawn by hand, a
-    /// corridor). Removing the import (`GIS_IMPORT_REMOVE`) takes only the
-    /// import's own elements: the other work and its layer stay, and a
-    /// layer only the import used goes with it, in one undo step.
     #[test]
     fn removing_an_import_keeps_the_work_on_its_layers() {
         const SURFACE: &str = "N-CI-OG-TRIANGULATIE-G";
@@ -5124,9 +4357,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Review round 3 of #149, item 3: `wegen.csv` and `wegen.gpkg` draw on
-    /// the same layer, as on main, but are two sources: each has its own
-    /// group and is removed on its own.
     #[test]
     fn two_files_with_one_name_are_two_sources() {
         in_drawing(143_013, |drawing| {
@@ -5148,9 +4378,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Imported twice: two imports. Removing the second keeps the first,
-    /// and the first then goes on its own; a removed element that is gone
-    /// already counts for nothing.
     #[test]
     fn a_reimport_is_removed_on_its_own() {
         in_drawing(143_020, |drawing| {
@@ -5168,7 +4395,6 @@ mod layer_group_tests {
         });
     }
 
-    /// A polyline on `layer` through (0, 0), (10, 0) and (10, 10).
     fn polyline(layer: &str, closed: bool) -> EntityType {
         use ocs_plugin_api::host::codec::{LwPolyline, Vector2};
         let mut line = LwPolyline::from_points(vec![Vector2::new(0.0, 0.0), Vector2::new(10.0, 0.0), Vector2::new(10.0, 10.0)]);
@@ -5177,12 +4403,6 @@ mod layer_group_tests {
         EntityType::LwPolyline(line)
     }
 
-    /// Review round 4 of #149, item 1: a native JOIN with the imported
-    /// polyline as its source keeps the import's handle, adds a line drawn
-    /// by hand to it and erases that line. Removing the import keeps the
-    /// joined polyline, says so, and the import is gone from the list; its
-    /// untouched elements go. Moving an element to another layer does not
-    /// change what it draws.
     #[test]
     fn removing_an_import_keeps_an_element_joined_with_other_work() {
         use ocs_plugin_api::host::codec::Vector2;
@@ -5194,11 +4414,9 @@ mod layer_group_tests {
             let by_hand = drawing.doc.lock().unwrap().add_entity(polyline("ONTWERP", false)).unwrap();
             {
                 let mut doc = drawing.doc.lock().unwrap();
-                // JOIN: the source in place, with the hand-drawn line's end.
                 let Some(EntityType::LwPolyline(joined)) = doc.get_entity_mut(drawn[0]) else { panic!("no polyline") };
                 joined.add_point(Vector2::new(20.0, 10.0));
                 doc.remove_entity(by_hand);
-                // CHPROP: another layer only.
                 doc.get_entity_mut(drawn[1]).unwrap().common_mut().layer = "GIS-ANDER".into();
             }
             let import = ImportRecord::all().pop().unwrap();
@@ -5212,11 +4430,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Review round 5 of #149, item 1: a native JOIN made after the
-    /// removal's first read and before its erase (the removal waited, say,
-    /// for another import's write lock) keeps the joined polyline: each
-    /// element is read again right before it is erased. The import's other
-    /// elements go, in one undo step.
     #[test]
     fn removing_an_import_keeps_an_element_joined_after_the_first_read() {
         use ocs_plugin_api::host::codec::Vector2;
@@ -5228,7 +4441,6 @@ mod layer_group_tests {
             let by_hand = drawing.doc.lock().unwrap().add_entity(polyline("ONTWERP", false)).unwrap();
             let joined = drawn[0];
             *drawing.after_read.lock().unwrap() = Some(Box::new(move |doc: &mut CadDocument| {
-                // JOIN: the source in place, with the hand-drawn line's end.
                 let Some(EntityType::LwPolyline(line)) = doc.get_entity_mut(joined) else { panic!("no polyline") };
                 line.add_point(Vector2::new(20.0, 10.0));
                 doc.remove_entity(by_hand);
@@ -5248,11 +4460,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Review round 4 of #149, item 2: OCS erases a viewport together with
-    /// its clip boundary (VPCLIP), and a leader with its text. Removing the
-    /// import that drew the boundary and the text keeps both, and the
-    /// viewport and the leader, says so, and keeps them in the import; once
-    /// the links are gone they go too.
     #[test]
     fn removing_an_import_keeps_a_clip_boundary_and_its_viewport() {
         use ocs_plugin_api::host::codec::entities::{Leader, Viewport};
@@ -5293,10 +4500,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Review round 4 of #149, item 4: an import of large meshes (CityGML)
-    /// is read back, and later removed, in several reads, each well under
-    /// the host's 64 MiB message limit. A read OCS cannot answer stops the
-    /// removal with a clear message and removes nothing.
     #[test]
     fn an_import_of_large_meshes_is_read_in_bounded_parts() {
         use ocs_plugin_api::host::codec::{entities::Mesh, Vector3};
@@ -5323,8 +4526,6 @@ mod layer_group_tests {
         });
     }
 
-    /// The fingerprint of an element is the same after the drawing is saved
-    /// as DWG and read again, for the kinds an import draws.
     #[test]
     fn a_geometry_print_survives_a_dwg_save_and_reopen() {
         use ocs_plugin_api::host::codec::{entities::{Mesh, Polyline3D}, CadDocument, Circle, DwgReader, DwgWriter, MText, Text, Vector3};
@@ -5339,7 +4540,6 @@ mod layer_group_tests {
         circle.radius = 0.25;
         let mut mesh = Mesh::default();
         mesh.vertices = vec![Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 1.5), Vector3::new(0.0, 1.0, 2.0)];
-        // A survey's kerb line (`civiel::landmeten`).
         let mut kerb = Polyline3D::from_points(vec![Vector3::new(105_000.0, 425_000.0, 1.0), Vector3::new(105_010.0, 425_000.0, 1.25)]);
         kerb.common.layer = "B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G".into();
         doc.layers.add(ocs_plugin_api::host::codec::Layer::new("B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G")).unwrap();
@@ -5358,9 +4558,6 @@ mod layer_group_tests {
         }
     }
 
-    /// Review round 3 of #149, item 3 continued: two files whose names share
-    /// their first 52 characters have layers of their own, and so groups of
-    /// their own: a cut group name ends in a code of the whole source.
     #[test]
     fn long_file_names_keep_their_own_layer_groups() {
         let stem = "a".repeat(52);
@@ -5379,8 +4576,6 @@ mod layer_group_tests {
         });
     }
 
-    /// A sheet or a terrain from an outside source goes into its group but
-    /// stays unlocked for the next edit, also with imported layers locked.
     #[test]
     fn an_appended_write_groups_its_layers_without_locking_them() {
         in_drawing(143_005, |drawing| {
@@ -5392,8 +4587,6 @@ mod layer_group_tests {
         });
     }
 
-    /// Named as the layers are: sources whose layers differ keep apart, and
-    /// a name is one word on OCS's command line.
     #[test]
     fn layer_groups_are_named_like_the_layers_of_their_source() {
         assert_eq!(layer_group_name("weg,west"), "weg-west");
@@ -5401,7 +4594,6 @@ mod layer_group_tests {
         assert_eq!(crate::emit::layer_name("GIS", "weg,west"), "GIS-WEG-WEST");
         assert_eq!(layer_group_name(" Luchtfoto 2025 (8 cm) "), "Luchtfoto_2025_(8_cm)");
         assert_eq!(layer_group_name(&"x".repeat(80)).len(), 60);
-        // A layer with a space cannot be named; the rest still is.
         let lines = layer_group_lines("G", &["A".into(), "Mijn wegen".into(), "B".into()]);
         assert_eq!(lines, ["LAYERGROUP ADD G A B", "LAYERGROUP NEW G A B"]);
         assert!(layer_group_lines("G", &["Mijn wegen".into()]).is_empty());

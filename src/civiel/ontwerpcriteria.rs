@@ -1,12 +1,3 @@
-//! Design criteria (`CIV_DESIGN_CRITERIA`,
-//! `CIV_ALIGNMENT_CHECK`): per guideline, road category and design speed the
-//! minimum radius, clothoid parameter, grades, vertical curve radii,
-//! superelevation and stopping sight distance, from the tables in
-//! `assets/criteria/*.json` (every value with its source, estimates marked)
-//! and from `<config>/OpenCADStudio/open-infra/criteria/*.json` (own tables
-//! in the same form). The check runs the axis and its design profile
-//! against one choice and reports each violation with its stations.
-
 use std::collections::BTreeMap;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
@@ -18,7 +9,6 @@ use super::{record, station, Ctx, Out};
 use crate::gis::crs::XY;
 use crate::nlcs::Element;
 
-/// The built-in tables.
 const BUILT_IN: &[(&str, &str)] = &[
     ("roa", include_str!("../../assets/criteria/roa.json")),
     ("crow", include_str!("../../assets/criteria/crow.json")),
@@ -26,47 +16,35 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("aashto", include_str!("../../assets/criteria/aashto.json")),
 ];
 
-/// One design value and where it comes from.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Value {
     pub v: f64,
-    /// Key into the guideline's `bronnen`.
     pub bron: String,
-    /// Not verified against the source: an estimate.
     #[serde(default)]
     pub schatting: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub opmerking: String,
 }
 
-/// The values for one design speed.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Limits {
-    /// Design speed (km/h).
     pub v: f64,
-    /// Minimum horizontal radius (m).
     #[serde(default)]
     pub r_min: Option<Value>,
-    /// Minimum clothoid parameter A (m).
     #[serde(default)]
     pub a_min: Option<Value>,
-    /// Curves below this radius (m) need clothoids towards straights.
     #[serde(default)]
     pub r_overgang: Option<Value>,
-    /// Maximum and minimum longitudinal grade (%).
     #[serde(default)]
     pub helling_max: Option<Value>,
     #[serde(default)]
     pub helling_min: Option<Value>,
-    /// Minimum vertical curve radius, crest and sag (m).
     #[serde(default)]
     pub r_top_min: Option<Value>,
     #[serde(default)]
     pub r_voet_min: Option<Value>,
-    /// Maximum superelevation (%).
     #[serde(default)]
     pub verkanting_max: Option<Value>,
-    /// Stopping sight distance (m).
     #[serde(default)]
     pub stopzicht: Option<Value>,
 }
@@ -78,23 +56,19 @@ pub struct Category {
     pub snelheden: Vec<Limits>,
 }
 
-/// One guideline: its categories and sources.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Guideline {
     pub id: String,
     pub naam: String,
     #[serde(default)]
     pub land: String,
-    /// Eye and object height for sight distance (m).
     #[serde(default)]
     pub ooghoogte: Option<Value>,
     #[serde(default)]
     pub objecthoogte: Option<Value>,
-    /// The clothoid rule A ≥ R / n: n.
     #[serde(default)]
     pub a_r_deler: Option<Value>,
     pub categorieen: Vec<Category>,
-    /// Source key → full citation.
     pub bronnen: BTreeMap<String, String>,
 }
 
@@ -103,14 +77,12 @@ impl Guideline {
         self.categorieen.iter().find(|c| c.id.eq_ignore_ascii_case(id))
     }
 
-    /// The citation of a value: "ROA 2019, tabel 4.3" (with "schatting" when so).
     pub fn cite(&self, v: &Value) -> String {
         let src = self.bronnen.get(&v.bron).cloned().unwrap_or_else(|| v.bron.clone());
         if v.schatting { format!("{src} (schatting)") } else { src }
     }
 }
 
-/// Every table: the built-in ones, then the user's own (same id replaces).
 pub fn guidelines() -> Vec<Guideline> {
     let mut out: Vec<Guideline> = BUILT_IN.iter().filter_map(|(_, t)| serde_json::from_str(t).ok()).collect();
     let dir = crate::gis::servers::config_dir().join("criteria");
@@ -128,7 +100,6 @@ pub fn guidelines() -> Vec<Guideline> {
     out
 }
 
-/// A choice of guideline, category and design speed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
     pub guideline: String,
@@ -137,7 +108,6 @@ pub struct Choice {
 }
 
 impl Choice {
-    /// "roa;autosnelweg;120", as kept on an axis.
     pub fn parse(s: &str) -> Option<Choice> {
         let mut p = s.split(';');
         let (g, c, v) = (p.next()?.trim(), p.next()?.trim(), p.next()?.trim().replace(',', ".").parse().ok()?);
@@ -148,7 +118,6 @@ impl Choice {
         format!("{};{};{}", self.guideline, self.category, self.v)
     }
 
-    /// The guideline and the limits for this choice; an error lists what there is.
     pub fn resolve(&self, all: &[Guideline]) -> Result<(Guideline, Category, Limits), String> {
         let g = all
             .iter()
@@ -171,7 +140,6 @@ impl Choice {
     }
 }
 
-/// The choice of this session (`CIV_DESIGN_CRITERIA` without an axis).
 pub fn session() -> Option<Choice> {
     store().lock().unwrap().clone()
 }
@@ -181,28 +149,20 @@ fn store() -> &'static std::sync::Mutex<Option<Choice>> {
     S.get_or_init(|| std::sync::Mutex::new(None))
 }
 
-/// The object data key of an axis's design criteria.
 pub const KEY: &str = "ontwerpcriteria";
 
-/// The choice for an axis: the arguments, else what the axis carries, else
-/// the session's.
 pub fn choice_for(arg: Option<Choice>, axis: Option<&EntityType>) -> Option<Choice> {
     arg.or_else(|| axis.and_then(|e| super::data_value(e, KEY)).and_then(|s| Choice::parse(&s))).or_else(session)
 }
 
-/// One violation: where (m from the start of the axis), what, the value,
-/// the limit and its source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Finding {
     pub s0: f64,
     pub s1: f64,
-    /// boogstraal, clothoide, clothoide_r, overgangsboog, helling_max,
-    /// helling_min, topboog, voetboog, verkanting.
     pub check: &'static str,
     pub value: f64,
     pub limit: f64,
     pub source: String,
-    /// "fout" (violation) or "let op" (advice, such as a flat grade).
     pub severity: &'static str,
     pub text: String,
 }
@@ -211,7 +171,6 @@ fn comma(v: f64, d: usize) -> String {
     format!("{v:.d$}").replace('.', ",")
 }
 
-/// The horizontal alignment against the limits (`f` drawing units per m).
 pub fn check_plan(al: &Alignment, f: f64, g: &Guideline, l: &Limits) -> Vec<Finding> {
     let mut out = Vec::new();
     let starts = al.seg_starts();
@@ -225,7 +184,6 @@ pub fn check_plan(al: &Alignment, f: f64, g: &Guideline, l: &Limits) -> Vec<Find
                         out.push(Finding { s0, s1, check: "boogstraal", value: r, limit: min.v, source: g.cite(min), severity: "fout", text: format!("R = {} m < {} m", comma(r, 1), comma(min.v, 0)) });
                     }
                 }
-                // A straight right against a curve that needs clothoids.
                 if let Some(req) = l.r_overgang.as_ref().filter(|v| r < v.v) {
                     let straight = |j: Option<usize>| j.and_then(|j| al.segs.get(j)).is_some_and(|s| matches!(s, Seg::Line { .. }));
                     if straight(i.checked_sub(1)) || straight(Some(i + 1)) {
@@ -241,7 +199,6 @@ pub fn check_plan(al: &Alignment, f: f64, g: &Guideline, l: &Limits) -> Vec<Find
                         out.push(Finding { s0, s1, check: "clothoide", value: a, limit: min.v, source: g.cite(min), severity: "fout", text: format!("A = {} m < {} m", comma(a, 1), comma(min.v, 0)) });
                     }
                 }
-                // A ≥ R / n, with R the sharpest radius the clothoid reaches.
                 if let Some(n) = &g.a_r_deler {
                     let kmax = seg.curvature(0.0).abs().max(seg.curvature(seg.length()).abs());
                     if kmax > 0.0 && n.v > 0.0 {
@@ -271,7 +228,6 @@ fn grade(a: &Pvi, b: &Pvi) -> f64 {
     (b.z - a.z) / (b.s - a.s).max(1e-9)
 }
 
-/// The design profile against the limits (stations in m from the start).
 pub fn check_profile(pvis: &[Pvi], g: &Guideline, l: &Limits) -> Vec<Finding> {
     let mut out = Vec::new();
     for w in pvis.windows(2) {
@@ -296,7 +252,6 @@ pub fn check_profile(pvis: &[Pvi], g: &Guideline, l: &Limits) -> Vec<Finding> {
             continue;
         }
         let crest = g2 < g1;
-        // No curve at all is a radius of zero.
         let r = p.l / dg;
         let (min, check, kind) = if crest { (&l.r_top_min, "topboog", crate::lang::tr("topboog", "crest curve")) } else { (&l.r_voet_min, "voetboog", crate::lang::tr("voetboog", "sag curve")) };
         if let Some(min) = min {
@@ -317,7 +272,6 @@ pub fn check_profile(pvis: &[Pvi], g: &Guideline, l: &Limits) -> Vec<Finding> {
     out
 }
 
-/// A design superelevation (%) against the maximum.
 pub fn check_superelevation(e: f64, len_m: f64, g: &Guideline, l: &Limits) -> Vec<Finding> {
     match &l.verkanting_max {
         Some(max) if e > max.v + 1e-9 => vec![Finding {
@@ -334,7 +288,6 @@ pub fn check_superelevation(e: f64, len_m: f64, g: &Guideline, l: &Limits) -> Ve
     }
 }
 
-/// The values of a choice as JSON (each with its source).
 pub fn limits_json(g: &Guideline, c: &Category, l: &Limits) -> serde_json::Value {
     let v = |x: &Option<Value>| x.as_ref().map(|x| serde_json::json!({"waarde": x.v, "bron": g.cite(x), "schatting": x.schatting})).unwrap_or(serde_json::Value::Null);
     serde_json::json!({
@@ -355,7 +308,6 @@ pub fn limits_json(g: &Guideline, c: &Category, l: &Limits) -> serde_json::Value
     })
 }
 
-/// A short line of the values: "Rmin 450 m · Amin 150 m · …".
 pub fn limits_text(l: &Limits) -> String {
     let mut parts = Vec::new();
     let mut add = |name: &str, v: &Option<Value>, unit: &str| {
@@ -374,8 +326,6 @@ pub fn limits_text(l: &Limits) -> String {
     parts.join(" · ")
 }
 
-/// `CIV_DESIGN_CRITERIA`: without a choice the tables there are; with one
-/// its values, kept for the session and, with an axis, on the axis.
 pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String, String> {
     let all = guidelines();
     let Some(choice) = choice else {
@@ -407,7 +357,6 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
         if Alignment::from_entity(&e).is_none() {
             return Err(tx(format!("{ht} is geen as"), format!("{ht} is not an alignment")));
         }
-        // The axis's object data, with the choice added or replaced.
         let mut pairs: Vec<(String, String)> = e
             .common()
             .extended_data
@@ -432,8 +381,6 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
     Ok(format!("{} — {} {} km/h: {}.{on_axis}", g.naam, c.naam, l.v, limits_text(&l)))
 }
 
-/// Where the findings go in a length profile of the axis, when there is one:
-/// the frame's origin, base height, exaggeration and units.
 fn profile_frame(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<(f64, f64, f64, f64, f64)> {
     let e = doc
         .model_space_entities()
@@ -443,9 +390,6 @@ fn profile_frame(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<(f6
     Some((g("x_nul")?, g("y_basis")?, g("basis")?, g("overhoging")?, g("eenheid")?))
 }
 
-/// `CIV_ALIGNMENT_CHECK`: the axis and its design profile against the design
-/// criteria; every violation marked in plan (and in the length profile) on
-/// AL-AANKLEDING, and listed with its stations.
 pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<Choice>, superelevation: Option<f64>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["as", "ontwerpprofiel", "lengteprofiel"], &axis_h.into_iter().collect::<Vec<_>>())?;
@@ -465,7 +409,6 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
     }
     found.sort_by(|a, b| a.s0.total_cmp(&b.s0));
     let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
-    // Markers: the stretch along the axis, a circle at its middle, the text beside it.
     let k = ctx.k;
     let spec = ctx.layer("AL", "AANKLEDING", Element::G)?;
     let spec_t = ctx.layer("AL", "AANKLEDING", Element::T)?;
@@ -480,7 +423,6 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
             out.put(&spec, crate::emit::polylines(&[(pts, false)], &spec.name, k, Some(&data)));
         }
         let (p, dir) = al.at((a + b) / 2.0);
-        // Stagger the markers so neighbours do not overlap.
         let off = (8.0 + 5.0 * (i % 3) as f64) * k;
         let at = [p[0] - dir.sin() * off, p[1] + dir.cos() * off];
         out.put(&spec, crate::emit::markers(&[p], &spec.name, 2.0 * k, Some(&data)));
@@ -488,7 +430,6 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
         let label = format!("{} {}–{}: {} ({})", if fd.severity == "fout" { "✗" } else { "!" }, station(al.start + fd.s0), station(al.start + fd.s1), fd.text, fd.source);
         let t = ctx.text(at, &label, 1.8, crate::emit::readable(dir), &spec_t, None);
         out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-        // In the length profile: a mark over the stretch at the top of the line.
         if let (Some((x0, y0, base, v, fu)), Some(p)) = (frame, &pvis) {
             if matches!(fd.check, "helling_max" | "helling_min" | "topboog" | "voetboog") {
                 let to = |s: f64| [x0 + s * fu, y0 + (as_profiel::design_z(p, s) - base) * v * fu + 3.0 * k];
@@ -539,12 +480,10 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
     ))
 }
 
-/// Whether the interface is Dutch.
 fn nl() -> bool {
     crate::lang::current() == crate::lang::Lang::Nl
 }
 
-/// The Dutch or the English text.
 fn tx(nl_text: String, en_text: String) -> String {
     if nl() { nl_text } else { en_text }
 }
@@ -593,7 +532,6 @@ mod tests {
     #[test]
     fn violations_with_their_stations() {
         let (g, _, l) = table();
-        // R 200 with A 90 (L = 40.5) at the first PI, R 400 without clothoids at the second.
         let pis = [[0.0, 0.0], [300.0, 0.0], [500.0, 200.0], [800.0, 200.0]];
         let al = as_profiel::Alignment::from_layout(&pis, &[200.0, 400.0], &[as_profiel::Transition::Parameter(90.0), as_profiel::Transition::None]).unwrap();
         let found = check_plan(&al, 1.0, &g, &l);
@@ -603,11 +541,9 @@ mod tests {
         assert!((r.value - 200.0).abs() < 1e-9 && r.limit == 250.0 && r.source == "Testtabel");
         let starts = al.seg_starts();
         assert!((r.s0 - starts[2]).abs() < 1e-9 && (r.s1 - starts[3]).abs() < 1e-9);
-        // A ≥ R/3: A 105 against R 330 (110).
         let al = as_profiel::Alignment::from_layout(&pis[..3], &[330.0], &[as_profiel::Transition::Parameter(105.0)]).unwrap();
         let found = check_plan(&al, 1.0, &g, &l);
         assert_eq!(found.iter().map(|f| f.check).collect::<Vec<_>>(), ["clothoide_r", "clothoide_r"]);
-        // Profile: 6 % up (too steep), a sharp crest, then 0,2 % (flat).
         let pvis = as_profiel::fit_curves(&[(0.0, 0.0), (100.0, 6.0), (300.0, 6.4)], 80.0);
         let found = check_profile(&pvis, &g, &l);
         let checks: Vec<&str> = found.iter().map(|f| f.check).collect();

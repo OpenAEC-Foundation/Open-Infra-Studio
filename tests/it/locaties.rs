@@ -1,21 +1,3 @@
-//! Testset: Open Infra op verschillende locaties.
-//!
-//! **Offline** (`cargo test --test it locaties::`, ook in CI):
-//! - het coördinatenstelsel per locatie (op land en op positie), ook rond
-//!   de Nederlandse landsgrenzen;
-//! - transformaties heen en terug;
-//! - de projectlocatie in de tekening: absoluut en relatief, meters en mm;
-//! - de NLCS-koppeling van echte BGT-kenmerken (vastgelegde testdata);
-//! - de KLIC-voorbeeldlevering van GIS2BIM (als die naast deze map staat);
-//! - hoogtelijnen en profielstations op een kunstmatig terrein;
-//! - het formaat van het tekenblad.
-//!
-//! **Online** (`cargo test --test it -- --ignored --nocapture locaties::`): per
-//! locatie zoeken, kaartbeeld, BGT, BRK, OSM, AHN-hoogtes, -profiel en
-//! -puntenwolk ophalen en verwerken, met een rapport in
-//! `target/locatietest/rapport.md` (en `.json`). Overbelaste openbare
-//! diensten (Overpass, Nominatim) tellen als waarschuwing, niet als fout.
-
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -25,8 +7,6 @@ use open_infra::gis::crs::{self, Transformer};
 use open_infra::gis::site::Site;
 use open_infra::gis::{ahn, bgt, geocode, klic, osm, pointcloud, raster, servers, vector};
 use open_infra::{basisdata, nlcs, tekenblad};
-
-// ── Testlocaties ────────────────────────────────────────────────────────────
 
 #[derive(Clone, Debug)]
 struct Locatie {
@@ -83,20 +63,14 @@ fn locaties() -> Vec<Locatie> {
         .collect()
 }
 
-/// De projectlocatie zoals de werkbank die maakt.
 fn site(l: &Locatie) -> Site {
     let mut s = Site { label: l.naam.clone(), lon: l.lon, lat: l.lat, crs: l.crs.clone(), width: l.breedte, height: l.hoogte, ..Site::default() };
     s.reproject_origin();
     s
 }
 
-// ── Offline ─────────────────────────────────────────────────────────────────
-
 #[test]
 fn census_map_uses_the_scale_of_the_selected_boundaries() {
-    // At 20 km, fitting the image in 25 MP needs 4 m/px. Even the last
-    // requested layer (1:6000, 1.68 m/px) cannot draw that far out. The
-    // import should explain this limit before fetching any image.
     let server = servers::find("w-us-census-tigerweb-boundaries-3857").unwrap();
     let xml = r#"<WMS_Capabilities version="1.3.0"><Capability>
         <Layer><CRS>EPSG:3857</CRS><MaxScaleDenominator>2000</MaxScaleDenominator>
@@ -164,10 +138,7 @@ fn transformatie_heen_en_terug() {
         let back = Transformer::new(&l.crs, "EPSG:4326").unwrap();
         let p = t.apply([l.lon, l.lat]).unwrap();
         let q = back.apply(p).unwrap();
-        // Heen en terug binnen 1e-7 graad (≈ 1 cm); stelsels met een
-        // datumverschuiving (RD, BNG, Lambert 72) halen ongeveer 1 mm.
         assert!((q[0] - l.lon).abs() < 1e-7 && (q[1] - l.lat).abs() < 1e-7, "{}: {:?} → {:?} → {:?}", l.id, [l.lon, l.lat], p, q);
-        // Een vierkante kilometer blijft ongeveer een vierkante kilometer.
         let e = t.apply([l.lon + 0.01, l.lat]).unwrap();
         let n = t.apply([l.lon, l.lat + 0.01]).unwrap();
         let dx = (e[0] - p[0]).hypot(e[1] - p[1]);
@@ -198,7 +169,6 @@ fn projectlocatie_in_de_tekening() {
             let back = s.from_drawing(s.to_drawing(p, f), f);
             assert!((back[0] - p[0]).abs() < 1e-6 && (back[1] - p[1]).abs() < 1e-6, "{}: heen en terug", l.id);
         }
-        // Het importgebied in lon/lat bevat de locatie.
         let b = site(&l).bbox_lonlat().unwrap();
         assert!(b[0] < l.lon && l.lon < b[2] && b[1] < l.lat && l.lat < b[3], "{}: {b:?}", l.id);
     }
@@ -234,12 +204,9 @@ fn bgt_kenmerken_naar_nlcs() {
     }
     println!("{} BGT-kenmerkcombinaties → {} NLCS-lagen", objecten.len(), lagen.len());
     assert!(fout.is_empty(), "\n{}", fout.join("\n"));
-    // Asfalt, klinkers en tegels moeten op verschillende lagen landen.
     assert!(lagen.len() >= 15, "te weinig onderscheid: {lagen:?}");
 }
 
-/// De KLIC-voorbeeldlevering van GIS2BIM, als die naast deze repository
-/// staat (of `OPEN_INFRA_KLIC` naar een levering wijst).
 fn klic_voorbeeld() -> Option<PathBuf> {
     let p = std::env::var("OPEN_INFRA_KLIC").map(PathBuf::from).unwrap_or_else(|_| {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../GIS2BIM/supportfiles/Sandbox/KLIC/Levering_21O072584_1.zip")
@@ -263,11 +230,9 @@ fn klic_levering_naar_nlcs_en_imkl() {
             Some(obj) if obj.group == "KL" || obj.group == "RI" => {}
             other => fout.push(format!("{t}/{k}: {:?}", other.map(|o| format!("{} {}", o.group, o.name)))),
         }
-        // Elk thema in de levering heeft zijn eigen IMKL-kleur.
         if nlcs::imkl_rgb(t) == nlcs::imkl_rgb("overig") {
             fout.push(format!("{t}: geen IMKL-themakleur"));
         }
-        // Alles ligt rond de Grote Kerk.
         for p in f.lines.iter().flat_map(|(l, _)| l.iter()).chain(f.points.iter()) {
             if !(104_700.0..105_100.0).contains(&p[0]) || !(425_200.0..425_450.0).contains(&p[1]) {
                 fout.push(format!("{t}/{k}: punt {p:?} buiten het leveringsgebied"));
@@ -277,13 +242,11 @@ fn klic_levering_naar_nlcs_en_imkl() {
     }
     fout.dedup();
     assert!(fout.is_empty(), "\n{}", fout.join("\n"));
-    // Labels: thema, beheerder, diameter en materiaal waar bekend.
     assert!(lev.features.iter().any(|f| klic::label(f).starts_with("W Evides")));
 }
 
 #[test]
 fn hoogtelijnen_en_profiel_op_een_dijk() {
-    // Een dijk van 5 m hoog, oost-west, op een terrein van -2 m NAP.
     let (w, h, cel) = (120usize, 80usize, 0.5);
     let mut g = ahn::Grid { x0: 100_000.0, y1: 400_040.0, cell: cel, w, h, z: vec![-2.0; w * h] };
     for r in 0..h {
@@ -294,7 +257,6 @@ fn hoogtelijnen_en_profiel_op_een_dijk() {
             g.z[r * w + c] = z as f32;
         }
     }
-    // Een gat (water) dat de lijnen moet onderbreken, niet laten ontsporen.
     for r in 30..34 {
         for c in 50..54 {
             g.z[r * w + c] = f32::NAN;
@@ -305,7 +267,6 @@ fn hoogtelijnen_en_profiel_op_een_dijk() {
     let niveaus = ahn::levels((lo, hi), 1.0);
     assert_eq!(niveaus, vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0]);
     let lijnen = ahn::contours(&g, &niveaus, 5.0);
-    // Elke tussenhoogte ligt aan beide kanten van de dijk.
     for (niveau, verwacht_y) in [(-1.0, [400_009.0, 400_031.0]), (0.0, [400_011.0, 400_029.0]), (1.0, [400_013.0, 400_027.0])] {
         let (_, l) = lijnen.iter().find(|(n, _)| *n == niveau).unwrap_or_else(|| panic!("geen hoogtelijn {niveau}"));
         for (pts, _) in l {
@@ -315,7 +276,6 @@ fn hoogtelijnen_en_profiel_op_een_dijk() {
             }
         }
     }
-    // Het profiel dwars over de dijk: stations elke meter, dijkkruin +3.
     let route = [[100_030.0, 400_000.0], [100_030.0, 400_040.0]];
     let st = ahn::stations(&route, 1.0);
     assert_eq!(st.len(), 41);
@@ -342,14 +302,10 @@ fn nap_notatie() {
     assert_eq!(nap(322.5, 1), "+322,5");
 }
 
-// ── Online ──────────────────────────────────────────────────────────────────
-
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
     Ok,
-    /// Geen data, zoals verwacht buiten de dekking.
     Leeg,
-    /// Openbare dienst overbelast of traag: waarschuwing.
     Netwerk,
     Fout,
 }
@@ -373,7 +329,6 @@ struct Rapport {
 }
 
 impl Rapport {
-    /// Een bron proberen; `verwacht` zegt of er data moet zijn.
     fn bron(&mut self, l: &Locatie, bron: &'static str, verwacht: bool, f: impl FnOnce() -> Result<(usize, String), String>) {
         let t = Instant::now();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|p| {
@@ -455,8 +410,6 @@ impl Rapport {
     }
 }
 
-/// Elk object raakt het importgebied: zijn omhullende overlapt het (een lange
-/// weg kan het gebied kruisen zonder er een hoekpunt in te hebben).
 fn in_bbox(features: &[vector::Feature], b: [f64; 4], marge: f64) -> bool {
     features.iter().all(|f| {
         let mut e = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
@@ -507,7 +460,6 @@ fn locaties_online() {
                 let caps = open_infra::gis::caps::fetch_wms(&srv.url)?;
                 let layer = caps.layers.iter().find(|x| x.name == srv.default_layer).ok_or("laag ontbreekt")?;
                 let p = raster::preview_wms(&s, &caps, layer, "image/jpeg", 512)?;
-                // Een luchtfoto is niet effen.
                 let first = &p.rgba[0..4];
                 let variatie = p.rgba.chunks(4).filter(|c| (c[0] as i32 - first[0] as i32).abs() > 20).count();
                 Ok((variatie, format!("{} × {} px, {variatie} afwijkende pixels", p.size[0], p.size[1])))

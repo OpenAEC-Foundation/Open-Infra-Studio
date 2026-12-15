@@ -1,4 +1,3 @@
-//! Pure, host-independent geometry shared by preview, placement and regeneration.
 use super::{Item, Placement};
 use serde::{Deserialize, Serialize};
 
@@ -35,8 +34,6 @@ pub struct Part {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Port {
-    /// Index of the drawn part that locates this connector. Used when
-    /// validating the current drawing, never stored in a placement.
     #[serde(skip)]
     pub(super) part_index: usize,
     pub id: String,
@@ -65,7 +62,6 @@ fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
 pub fn path_length(points: &[[f64; 2]]) -> f64 {
     points.windows(2).map(|w| dist(w[0], w[1])).sum()
 }
-/// Schematic material pattern clipped to an arbitrary simple polygon.
 fn pattern(polygon: &[[f64; 2]], spacing: f64, angle: f64) -> Vec<Vec<[f64; 2]>> {
     let (s, c) = angle.sin_cos();
     let pts: Vec<_> = polygon
@@ -151,7 +147,6 @@ pub fn polygon_area(points: &[[f64; 2]]) -> Result<f64, String> {
         Ok(area)
     }
 }
-/// Mitered side of a polyline, with bounded joins near a reversal.
 pub fn offset(points: &[[f64; 2]], distance: f64) -> Vec<[f64; 2]> {
     let normals: Vec<_> = points
         .windows(2)
@@ -258,7 +253,6 @@ pub fn build(item: &Item, p: &Placement) -> Result<Built, String> {
                 diameter,
             });
         }
-        // Centre line carries actual invert elevations, decorative edges follow it.
         for (_, _, g) in &mut local {
             if let Primitive::Poly { points, .. } = g {
                 let mut station = 0.;

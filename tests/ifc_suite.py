@@ -18,8 +18,6 @@ DATA = Path(__file__).with_name("data")
 
 
 def load_ids():
-    # Het IDS-schema van IfcTester importeert W3C XML via HTTP. Gebruik de
-    # meegeleverde kopie en verbied externe schema's, ook op een koude runner.
     ids.schema = xmlschema.XMLSchema(
         Path(ids.__file__).with_name("ids.xsd"),
         locations={
@@ -38,8 +36,6 @@ def check_ids(model, contract):
 
 
 def check_library(model, expected):
-    # Check the shipped drawing against its companion file. Equal totals
-    # alone cannot detect one missing object offset by a duplicate.
     source = DATA.parents[1] / "examples/infra-bibliotheek" / expected["bibliotheek"]
     items = json.loads(source.read_text(encoding="utf-8"))
     wanted = Counter(row.get("item") or row["id"] for row in items)

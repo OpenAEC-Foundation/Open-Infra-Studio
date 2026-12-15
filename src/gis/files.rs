@@ -1,7 +1,3 @@
-//! Local GIS files → features: GeoJSON, Shapefile, GeoPackage, KML/KMZ, GPX
-//! and CSV with coordinate columns. Each reader returns the features with
-//! their attributes and, when the file says so, its coordinate system.
-
 use std::io::Read;
 use std::path::Path;
 
@@ -14,27 +10,17 @@ use super::crs::XY;
 type P3 = [f64; 3];
 use super::vector::{self, Feature};
 
-/// What a file held.
 #[derive(Clone, Debug, Default)]
 pub struct FileData {
     pub format: &'static str,
     pub features: Vec<Feature>,
-    /// The CRS the file declares (`EPSG:xxxx`), if it does.
     pub crs: Option<String>,
-    /// Layers in a GeoPackage (all are read, unless one is asked for).
     pub layers: Vec<String>,
-    /// Read diagnostics, kept separate from object attributes.
     pub warnings: Vec<String>,
-    /// Source objects omitted while keeping the rest of the file readable.
     pub skipped: usize,
-    /// The system the geometry was read in, when reading depends on it (GML
-    /// arcs given by a radius), or the GeoJSON default when none was given.
     pub source_crs: Option<String>,
 }
 
-/// The source system a file is read in, when the caller knows more than the
-/// file: `chosen` (by the user, for this import) overrides the file's own,
-/// `fallback` (the project's) applies when the file declares none.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Source<'a> {
     pub chosen: Option<&'a str>,
@@ -42,16 +28,11 @@ pub struct Source<'a> {
 }
 
 impl Source<'_> {
-    /// The system a file that `declared` one is read and placed in. This is
-    /// the one place that decides it.
     pub fn resolve(&self, declared: Option<&str>) -> Option<String> {
         self.chosen.or(declared).or(self.fallback).map(super::crs::normalize)
     }
 }
 
-/// Whether coordinates in `crs` are metres, asked of the system's definition
-/// at most once, and only when a curve needs it (an arc by radius). Loading
-/// the definition here also keeps it for placement.
 pub(crate) fn metres_once(crs: Option<String>) -> impl Fn() -> Result<bool, String> {
     let answer = std::cell::OnceCell::new();
     move || {
@@ -65,12 +46,10 @@ pub(crate) fn metres_once(crs: Option<String>) -> impl Fn() -> Result<bool, Stri
 }
 
 impl FileData {
-    /// Keep object-level read diagnostics in the final import result.
     pub fn report(&self, message: String) -> String {
         report(message, &self.warnings)
     }
 
-    /// Coordinate bounds of all features (file CRS).
     pub fn bounds(&self) -> Option<[f64; 4]> {
         let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
         let mut any = false;
@@ -83,24 +62,19 @@ impl FileData {
         any.then_some(b)
     }
 
-    /// Attribute names, in first-seen order.
     pub fn fields(&self) -> Vec<String> {
         vector::property_names(&self.features).into_iter().filter(|k| !k.starts_with("__imro_")).collect()
     }
 }
 
-/// Attach the same object diagnostics before or after FileData is available.
 pub(crate) fn report(message: String, warnings: &[String]) -> String {
     if warnings.is_empty() { message } else { format!("{message}\n{}", warnings.join("\n")) }
 }
 
-/// Read a file by its extension. `layer` picks a GeoPackage table.
 pub fn read(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
     read_in(path, layer, Source::default())
 }
 
-/// [`read`] in the source system `source` resolves to: GML arcs given by a
-/// radius depend on it.
 pub fn read_in(path: &Path, layer: Option<&str>, source: Source) -> Result<FileData, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
@@ -120,11 +94,8 @@ fn io(path: &Path, e: std::io::Error) -> String {
     format!("{}: {e}", path.display())
 }
 
-/// Vector file extensions this module reads (for file dialogs).
 pub const EXTENSIONS: &[&str] = &["geojson", "json", "shp", "gpkg", "kml", "kmz", "gpx", "gml", "csv", "txt"];
 
-/// What kind of geodata a file is, by its extension: the one file dialog
-/// routes vector files here and rasters / point clouds to their own readers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Vector,
@@ -136,7 +107,6 @@ pub enum Kind {
 pub fn kind(path: &Path) -> Kind {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
-        // Bare coordinates without a header row: a point cloud (XYZ in .txt).
         "txt" if super::pointcloud::txt_is_points(path) => Kind::PointCloud,
         e if EXTENSIONS.contains(&e) || e == "dbf" || e == "shx" || e == "xml" => Kind::Vector,
         "tif" | "tiff" | "asc" | "jpg" | "jpeg" | "png" | "jp2" => Kind::Raster,
@@ -145,23 +115,17 @@ pub fn kind(path: &Path) -> Kind {
     }
 }
 
-// ── CRS from declarations ───────────────────────────────────────────────────
-
-/// `EPSG:xxxx` from a GeoJSON `crs` name, a URN or a URL.
 fn epsg_from_name(name: &str) -> Option<String> {
     let name = name.trim().to_ascii_uppercase();
     let last = name.rsplit([':', '/', '#']).next()?;
     if last == "CRS84" {
         return Some("EPSG:4326".into());
     }
-    // The legacy GML form http://www.opengis.net/gml/srs/epsg.xml#3857.
     let legacy = name.rsplit_once('#').is_some_and(|(head, _)| head.rsplit('/').next() == Some("EPSG.XML"));
     (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) && (legacy || name.split([':', '/', '#']).any(|s| s == "EPSG")))
         .then(|| format!("EPSG:{last}"))
 }
 
-/// The EPSG code a WKT names: the root `AUTHORITY` / `ID` (the last one in
-/// the text), or a well-known ESRI name when there is none.
 pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
     let up = wkt.to_ascii_uppercase();
     for key in ["AUTHORITY[\"EPSG\",", "ID[\"EPSG\","] {
@@ -194,7 +158,6 @@ pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
     if let Some((_, c)) = known.iter().find(|(n, _)| *n == name) {
         return Some((*c).into());
     }
-    // (WGS_1984|ETRS_1989|NAD_1983)_UTM_ZONE_31N and friends.
     let utm = name.split("UTM_ZONE_").nth(1)?;
     let zone: u32 = utm.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()?;
     let north = !utm.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with('S');
@@ -209,12 +172,6 @@ pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
     }
 }
 
-// ── GeoJSON ─────────────────────────────────────────────────────────────────
-
-/// The CRS a GeoJSON document declares, and the one it is read in when it
-/// declares none ([`FileData::crs`] and [`FileData::source_crs`]). RFC 7946
-/// uses longitude, latitude. A legacy declaration that we cannot understand
-/// is different from a file without one: both are then `None`.
 pub(crate) fn geojson_crs(v: &Value) -> (Option<String>, Option<String>) {
     match v.get("crs") {
         None => (None, Some("EPSG:4326".into())),
@@ -239,17 +196,6 @@ pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
     Ok(FileData { format: "GeoJSON", features, crs, source_crs, warnings, ..Default::default() })
 }
 
-/// The attributes of an element of an Open Infra drawing export without
-/// the fields it made only to restore the drawing
-/// ([`crate::geoexport::restore_field`]): a plain GIS import keeps the
-/// room of the object data for the element's own attributes, as for an
-/// export from before those fields. The element's own attributes that the
-/// export kept apart in the [`crate::geoexport::CAD_EXTRA`] (`attributen`),
-/// because a field of the export had their name, come back under that name
-/// where it is free again (`cad_extra`, a text's `teksthoogte` and
-/// `teksthoek`); one named like a field that stays (`laag`, `cad_type`)
-/// gave way to it, as in an export from before. `renamed` maps a
-/// GeoPackage column to the field it stands for, where they differ.
 fn without_restore_fields(props: &mut Map<String, Value>, renamed: &Map<String, Value>) {
     let key = |column: &str| renamed.get(column).and_then(Value::as_str).unwrap_or(column).to_string();
     let field = |name: &str| props.iter().find(|(c, _)| key(c) == name).and_then(|(_, v)| v.as_str()).unwrap_or("").to_string();
@@ -262,8 +208,6 @@ fn without_restore_fields(props: &mut Map<String, Value>, renamed: &Map<String, 
         }
     }
 }
-
-// ── Shapefile ───────────────────────────────────────────────────────────────
 
 fn dbf_value(v: &shapefile::dbase::FieldValue) -> Value {
     use shapefile::dbase::FieldValue as F;
@@ -313,8 +257,6 @@ pub fn shapefile(path: &Path) -> Result<FileData, String> {
     Ok(FileData { format: "Shapefile", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
 }
 
-// ── WKB (GeoPackage) ────────────────────────────────────────────────────────
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GpkgGeometryError {
     Corrupt,
@@ -344,13 +286,8 @@ impl Wkb<'_> {
         Some(if le { f64::from_le_bytes(s) } else { f64::from_be_bytes(s) })
     }
 
-    /// One geometry into `out`. ISO (1001, 2001, 3001) and EWKB-style flag
-    /// dimensions are both read. Keep missing point Z distinct from zero.
     fn geometry(&mut self, out: &mut MeasuredShapes) -> Result<Option<u32>, GpkgGeometryError> {
         use GpkgGeometryError::{Corrupt, Unsupported};
-        // WKB stores children immediately after each collection header. A
-        // count of pending geometries consumes that preorder stream without
-        // recursion or a fixed nesting limit.
         let mut pending = 1usize;
         let mut unsupported = None;
         while pending > 0 {
@@ -396,9 +333,6 @@ impl Wkb<'_> {
                     pending = pending.checked_add(count).ok_or(Corrupt)?;
                 }
                 8 => {
-                    // CircularString uses a point array. Validate its bytes
-                    // but do not turn a curve into straight segments. Empty
-                    // curves preserve their record and optional attributes.
                     if !line(self).ok_or(Corrupt)?.is_empty() { unsupported.get_or_insert(base); }
                 }
                 _ => return Err(Unsupported(base)),
@@ -408,8 +342,6 @@ impl Wkb<'_> {
     }
 }
 
-/// The parts of one geometry with their heights (0 where the file has none):
-/// points, line strings and polygons (outer ring first, then islands).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shapes<P = P3> {
     pub points: Vec<P>,
@@ -423,8 +355,6 @@ fn position(([x, y], z): ([f64; 2], Option<f64>)) -> P3 {
     [x, y, z.unwrap_or(0.0)]
 }
 
-/// A GeoPackage geometry blob: the `GP` header (with an optional envelope),
-/// then standard WKB.
 pub fn gpkg_geometry(blob: &[u8], f: &mut Feature) -> bool {
     gpkg_geometry_result(blob, f).is_ok()
 }
@@ -440,13 +370,11 @@ fn gpkg_geometry_result(blob: &[u8], f: &mut Feature) -> Result<(), GpkgGeometry
     Ok(())
 }
 
-/// A GeoPackage geometry blob with its heights, or why it cannot be read.
 pub fn gpkg_shapes(blob: &[u8]) -> Result<Shapes, String> {
     let Shapes { points, lines, polygons } = gpkg_measured_shapes(blob)?;
     Ok(Shapes { points: points.into_iter().map(position).collect(), lines, polygons })
 }
 
-/// Drawing restores need to know which points carry an actual height.
 pub(crate) fn gpkg_measured_shapes(blob: &[u8]) -> Result<MeasuredShapes, String> {
     gpkg_shapes_result(blob).map_err(gpkg_error_text)
 }
@@ -480,15 +408,11 @@ fn gpkg_shapes_result(blob: &[u8]) -> Result<MeasuredShapes, GpkgGeometryError> 
         Err(Corrupt) if extended => return Err(UnsupportedEncoding),
         result => result?,
     };
-    // Legacy extended headers with fully readable WKB keep working. An
-    // unknown extended payload is unsupported; standard WKB must be complete.
     if wkb.i != bytes.len() { return Err(if extended { UnsupportedEncoding } else { Corrupt }); }
     if let Some(kind) = kind { return Err(Unsupported(kind)); }
     Ok(parsed)
 }
 
-/// The feature tables of a GeoPackage: name, geometry column and srs id,
-/// alphabetically.
 pub fn gpkg_tables(db: &rusqlite::Connection) -> Result<Vec<(String, String, i64)>, String> {
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
     let mut st = db.prepare("SELECT c.table_name, g.column_name, g.srs_id FROM gpkg_contents c JOIN gpkg_geometry_columns g ON g.table_name = c.table_name WHERE c.data_type = 'features' ORDER BY c.table_name").map_err(err)?;
@@ -496,30 +420,20 @@ pub fn gpkg_tables(db: &rusqlite::Connection) -> Result<Vec<(String, String, i64
     Ok(tables)
 }
 
-/// `EPSG:xxxx` of a GeoPackage srs id: the one its spatial reference names
-/// ([`gpkg_epsg`]), else the srs id itself when it is positive, as many
-/// writers number them. Good enough to put map geometry in place.
 pub fn gpkg_crs(db: &rusqlite::Connection, srs: i64) -> Option<String> {
     gpkg_epsg(db, srs).or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")))
 }
 
-/// `EPSG:xxxx` when the spatial reference of a GeoPackage srs id is EPSG's
-/// (its `organization`); a database-local id is no evidence of a system.
 pub fn gpkg_epsg(db: &rusqlite::Connection, srs: i64) -> Option<String> {
     db.query_row("SELECT organization, organization_coordsys_id FROM gpkg_spatial_ref_sys WHERE srs_id = ?1", [srs], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
         .ok()
         .and_then(|(org, id)| org.eq_ignore_ascii_case("EPSG").then(|| format!("EPSG:{id}")))
 }
 
-/// Quote an SQLite identifier.
 pub fn sql_name(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
-/// The feature tables of a GeoPackage: `layer`, or all of them (in the CRS
-/// of the first; a table in another CRS is left out with a warning). Each
-/// feature of a file with several tables carries its table
-/// ([`Feature::table`]).
 pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
     use rusqlite::{types::ValueRef, Connection, OpenFlags};
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
@@ -532,8 +446,6 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
         None => tables.clone(),
     };
     let crs = gpkg_crs(&db, chosen[0].2);
-    // An Open Infra drawing export: its marker, with the fields its
-    // columns stand for.
     let marker: Option<Value> = db
         .query_row("SELECT metadata FROM gpkg_metadata WHERE md_standard_uri = ?1 ORDER BY id LIMIT 1", [crate::geoexport::MARKER_URI], |r| r.get::<_, String>(0))
         .ok()
@@ -601,8 +513,6 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
     Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped, source_crs: None })
 }
 
-// ── KML / KMZ / GPX ─────────────────────────────────────────────────────────
-
 fn kml_coords(text: &str) -> Vec<XY> {
     text.split_whitespace()
         .filter_map(|t| {
@@ -614,7 +524,6 @@ fn kml_coords(text: &str) -> Vec<XY> {
 
 fn kml_geometry(node: roxmltree::Node, f: &mut Feature) {
     let coords = |n: roxmltree::Node| n.descendants().find(|d| d.has_tag_name("coordinates")).and_then(|c| c.text()).map(kml_coords).unwrap_or_default();
-    // MultiGeometry nests freely: an explicit stack keeps it off the call stack.
     let mut pending = vec![node];
     while let Some(node) = pending.pop() {
         match node.tag_name().name() {
@@ -622,7 +531,6 @@ fn kml_geometry(node: roxmltree::Node, f: &mut Feature) {
             "LineString" => f.lines.push((coords(node), false)),
             "LinearRing" => f.lines.push((coords(node), true)),
             "Polygon" => {
-                // The outer boundary first, whatever the order in the file.
                 let mut rings: Vec<_> = node.descendants().filter(|d| d.has_tag_name("LinearRing")).collect();
                 rings.sort_by_key(|r| !r.ancestors().any(|a| a.has_tag_name("outerBoundaryIs")));
                 f.push_area(rings.into_iter().map(coords));
@@ -709,8 +617,6 @@ pub fn gpx(text: &str) -> Result<FileData, String> {
     Ok(FileData { format: "GPX", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
 }
 
-// ── GML (simple features, GML 2 and 3) ─────────────────────────────────────
-
 fn gml_numbers(text: &str, separator: Option<char>) -> Result<Vec<f64>, String> {
     text.split(|c: char| separator.map_or_else(|| c.is_whitespace(), |s| c == s)).filter(|t| separator.is_some() || !t.is_empty()).map(|t| {
         let v = t.trim().parse::<f64>().map_err(|_| format!("GML: {} '{t}'", tr("ongeldig coördinaatgetal", "invalid coordinate number")))?;
@@ -729,14 +635,11 @@ fn gml_dimension(node: roxmltree::Node, fallback: usize) -> Result<usize, String
     }
 }
 
-// XML comments can split a simple value into several text nodes. Joining
-// without added whitespace preserves the XML value, including split numbers.
 fn gml_text(node: roxmltree::Node) -> String {
     node.children().filter(|n| n.is_text()).filter_map(|n| n.text()).collect()
 }
 
 fn gml_coords(node: roxmltree::Node, dim: usize) -> Result<Vec<XY>, String> {
-    // GML 3: inherit the nearest dimension from the coordinate or geometry.
     if let Some(list) = node.descendants().find(|d| d.has_tag_name("posList")) {
         let d = gml_dimension(list, dim)?;
         let v = gml_numbers(gml_text(list).trim(), None)?;
@@ -751,7 +654,6 @@ fn gml_coords(node: roxmltree::Node, dim: usize) -> Result<Vec<XY>, String> {
         pos.push([v[0], v[1]]);
     }
     if !pos.is_empty() { return Ok(pos); }
-    // GML 2: x,y[,z] tuples, separated by whitespace.
     if let Some(c) = node.descendants().find(|d| d.has_tag_name("coordinates")) {
         let mut dimension = None;
         return gml_text(c).split_whitespace().map(|tuple| {
@@ -764,16 +666,11 @@ fn gml_coords(node: roxmltree::Node, dim: usize) -> Result<Vec<XY>, String> {
     Ok(Vec::new())
 }
 
-/// What a general GML document holds for its curves: the elements by
-/// `gml:id` (`None` for an id used twice), and whether its coordinates are in
-/// metres.
 struct GmlDoc<'a, 'i, 'm> {
     ids: std::collections::HashMap<&'a str, Option<roxmltree::Node<'a, 'i>>>,
     metres: &'m dyn Fn() -> Result<bool, String>,
 }
 
-// A curve is read whole, arcs densified, before any length check; an
-// unhandled part must not become a partial ring.
 fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) -> Result<Vec<XY>, String> {
     let resolve = |href: &str| -> Result<roxmltree::Node<'a, 'i>, String> {
         let id = href.strip_prefix('#').ok_or_else(|| format!("GML: {} '{href}'", tr("externe verwijzing wordt niet ondersteund", "external reference is unsupported")))?;
@@ -786,7 +683,6 @@ fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) ->
     super::gml_curve::curve(root, &|n| gml_coords(n, 2), &resolve, doc.metres)
 }
 
-/// The geometry elements directly under a property, read into `f`.
 fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>, f: &mut Feature) -> Result<bool, String> {
     let mut pending = vec![node];
     let mut recognized = false;
@@ -809,7 +705,6 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>,
                 pending.extend(rings.into_iter().rev());
             }
             "MultiPoint" | "MultiCurve" | "MultiLineString" | "MultiSurface" | "MultiPolygon" | "MultiGeometry" | "CompositeSurface" => {
-                // pointMember / surfaceMembers: the geometries one level down.
                 let parts: Vec<_> = node.children().filter(|c| c.is_element()).flat_map(|m| m.children().filter(|c| c.is_element())).collect();
                 pending.extend(parts.into_iter().rev());
             }
@@ -820,21 +715,15 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>,
     Ok(recognized)
 }
 
-/// Features from a GML file: every member of a feature collection (or of a
-/// WFS response) with its geometry and its simple properties. The CRS comes
-/// from the first `srsName`.
 pub fn gml(text: &str) -> Result<FileData, String> {
     gml_in(text, Source::default())
 }
 
-/// [`gml`], read in the source system `source` resolves to.
 pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     if super::planning::gml::is_imro(text) { return Ok(super::planning::gml::parse_in(text, source)?.file_data()); }
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
     let crs = doc.descendants().find_map(|n| n.attribute("srsName")).and_then(epsg_from_name);
-    // The link index holds `gml:id` only (GML 3.1 and 3.2): an application
-    // attribute named `id` is no link target.
     let mut ids = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
         if let Some(id) = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| matches!(ns, "http://www.opengis.net/gml" | "http://www.opengis.net/gml/3.2"))) {
@@ -891,8 +780,6 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     Ok(FileData { format: "GML", features, crs, layers: Vec::new(), warnings, skipped, source_crs })
 }
 
-// ── CSV ─────────────────────────────────────────────────────────────────────
-
 struct CsvRecord {
     end: usize,
     lines: usize,
@@ -900,8 +787,6 @@ struct CsvRecord {
     invalid: bool,
 }
 
-/// One decoder for complete records and physical-line recovery. Recovery
-/// keeps main's permissive fields, but never joins two physical lines.
 fn csv_record(text: &str, sep: char, physical: bool) -> CsvRecord {
     let mut out = CsvRecord { end: text.len(), lines: 0, fields: Vec::new(), invalid: false };
     let mut cur = String::new();
@@ -959,9 +844,6 @@ fn csv_record(text: &str, sep: char, physical: bool) -> CsvRecord {
     out
 }
 
-/// Complete records with their physical start line. Keep newlines inside
-/// quoted fields verbatim. Malformed records are replayed by the same
-/// decoder one physical line at a time, preserving later readable rows.
 fn csv_records(text: &str, sep: char, warnings: &mut Vec<String>) -> Vec<(usize, Vec<String>)> {
     let mut records = Vec::new();
     let (mut start, mut line) = (0usize, 1usize);
@@ -977,8 +859,6 @@ fn csv_records(text: &str, sep: char, warnings: &mut Vec<String>) -> Vec<(usize,
         warnings.push(format!("CSV: {} {line}; {}",
             crate::lang::tr("niet afgesloten aangehaald veld vanaf regel", "unterminated quoted field starting on line"),
             crate::lang::tr("resterende regels afzonderlijk gelezen", "remaining lines read separately")));
-        // Recover only the first physical line. The following record may
-        // contain valid quoted newlines and must use normal decoding again.
         let physical = csv_record(tail, sep, true);
         if !tail[..physical.end].trim().is_empty() { records.push((line, physical.fields)); }
         line += physical.lines;
@@ -992,8 +872,6 @@ fn number(s: &str) -> Option<f64> {
     t.parse().ok().or_else(|| if t.matches(',').count() == 1 && !t.contains('.') { t.replace(',', ".").parse().ok() } else { None })
 }
 
-/// Points from a table with coordinate columns: x/y, easting/northing,
-/// lon/lat (also Dutch names). `;`, tab or `,` separated.
 pub fn csv(text: &str) -> Result<FileData, String> {
     let head = text.lines().find(|line| !line.trim().is_empty()).ok_or("CSV: empty file")?;
     let sep = [';', '\t', ','].into_iter().max_by_key(|s| head.matches(*s).count()).unwrap_or(',');
@@ -1054,8 +932,6 @@ mod tests {
                 }
             }
         }
-        // Collect every variant before failing, so the negative control
-        // proves both line endings and all three separators independently.
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
@@ -1335,8 +1211,6 @@ mod tests {
 
     #[test]
     fn gml_arcs_are_densified_between_linear_segments() {
-        // A half circle over (5, 0) between two straight parts, then the same
-        // curve reversed through an OrientableCurve.
         let curve = "<gml:Curve><gml:segments><gml:LineStringSegment><gml:posList>-5 -5 0 0</gml:posList></gml:LineStringSegment><gml:Arc><gml:posList>0 0 5 5 10 0</gml:posList></gml:Arc><gml:LineStringSegment><gml:posList>10 0 15 -5</gml:posList></gml:LineStringSegment></gml:segments></gml:Curve>";
         let data = gml(&with_first_gml_line(curve)).unwrap();
         assert!(data.warnings.is_empty(), "{:?}", data.warnings);
@@ -1356,7 +1230,6 @@ mod tests {
 
     #[test]
     fn gml_reversed_curve_follows_a_link_in_the_same_document() {
-        // The base curve lives in the second feature; the first runs it backwards.
         let linked = r##"<gml:OrientableCurve xmlns:xlink="http://www.w3.org/1999/xlink" orientation="-"><gml:baseCurve xlink:href="#base"/></gml:OrientableCurve>"##;
         let text = with_first_gml_line(linked).replace(
             "<gml:Point><gml:pos>2600005 1200005</gml:pos></gml:Point>",
@@ -1366,11 +1239,9 @@ mod tests {
         assert!(data.warnings.is_empty(), "{:?}", data.warnings);
         assert_eq!(data.features[0].lines[0], (vec![[10.0, 10.0], [10.0, 0.0], [0.0, 0.0]], false));
         assert_eq!(data.features[1].lines[0], (vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], false));
-        // An application attribute named `id` is no link target.
         let shadowed = text.replace("<t:geometry>", "<t:geometry id=\"base\">");
         assert_ne!(shadowed, text);
         assert!(gml(&shadowed).unwrap().warnings.is_empty());
-        // A missing target, or an id used twice, skips only the linking feature.
         for broken in [text.replace("#base", "#missing"), text.replace("gml:id=\"point-1\"", "gml:id=\"base\"")] {
             let data = gml(&broken).unwrap();
             assert_eq!((data.features.len(), data.skipped), (1, 1), "{:?}", data.warnings);
@@ -1384,8 +1255,6 @@ mod tests {
         assert!(data.warnings.is_empty(), "{:?}", data.warnings);
         let line = &data.features[0].lines[0].0;
         assert!(line.iter().all(|p| ((p[0] - 2600000.0).hypot(p[1] - 1200000.0) - 5.0).abs() < 1e-6));
-        // In degrees, and with no system known (a local name): skipped, each
-        // with its own reason.
         let mut reasons = vec![];
         for srs in ["urn:ogc:def:crs:EPSG::4326", "urn:x:local"] {
             let data = gml(&with_first_gml_line(&arc(srs))).unwrap();
@@ -1393,15 +1262,11 @@ mod tests {
             assert!(data.features.iter().all(|f| f.lines.is_empty()), "{srs}");
             reasons.push(data.warnings[0].clone());
         }
-        // A named system without a definition is neither: its arcs wait for
-        // the definition instead of being declared to be in degrees.
         let local = gml_in(&with_first_gml_line(&arc("x").replace(" srsName=\"x\"", "")), Source { chosen: Some("LOCAL:1"), fallback: None }).unwrap();
         assert_eq!(local.skipped, 1);
         assert!(local.warnings[0].contains("LOCAL:1"), "{:?}", local.warnings);
         reasons.push(local.warnings[0].clone());
         assert!(reasons[0] != reasons[1] && reasons[0] != reasons[2] && reasons[1] != reasons[2], "{reasons:?}");
-        // A system chosen for the import, or the project's for a file without
-        // one, is the system the arcs are read in.
         let unnamed = with_first_gml_line(&arc("x").replace(" srsName=\"x\"", ""));
         for source in [Source { chosen: Some("EPSG:2056"), fallback: None }, Source { chosen: None, fallback: Some("EPSG:2056") }] {
             let data = gml_in(&unnamed, source).unwrap();
@@ -1457,8 +1322,6 @@ mod tests {
 
     #[test]
     fn wkb_polygon_in_gpkg_blob() {
-        // GP header, no envelope, then little-endian WKB polygon with an
-        // exterior and a hole.
         let mut b = vec![b'G', b'P', 0, 0b0000_0001, 0, 0, 0, 0];
         b.push(1);
         b.extend(3u32.to_le_bytes());
@@ -1470,8 +1333,6 @@ mod tests {
                 b.extend(y.to_le_bytes());
             }
         }
-        // Added to a feature that already has a line: the polygon's rings
-        // stay grouped, so placement clips the hole with its exterior.
         let mut f = Feature::default();
         f.lines.push((vec![[9.0, 9.0], [8.0, 8.0]], false));
         assert!(gpkg_geometry(&b, &mut f));
@@ -1590,7 +1451,6 @@ mod tests {
         let db = rusqlite::Connection::open(&path).unwrap();
         db.execute("DELETE FROM a_mix WHERE id != 2", []).unwrap();
         drop(db);
-        // All layers by default: the healthy one is read, the broken row reported.
         let data = read(&path, None).unwrap();
         assert_eq!(data.features.len(), 1);
         assert_eq!(data.features[0].table.as_deref(), Some("b_good"));
@@ -1933,7 +1793,6 @@ mod tests {
     #[test]
     fn csv_multiline_records_preserve_the_whole_quoted_attribute() {
         for newline in ["\n", "\r\n"] {
-            // A Windows checkout may already have CRLF: start from LF.
             let text = include_str!("../../tests/fixtures/csv/multiline.csv").replace("\r\n", "\n").replace('\n', newline);
             let data = csv(&text).unwrap();
             assert_eq!(data.features.len(), 2);

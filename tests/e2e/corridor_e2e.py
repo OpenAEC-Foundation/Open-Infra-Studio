@@ -1,36 +1,4 @@
 #!/usr/bin/env python3
-"""End-to-end test of corridors with the parts library, JSON assemblies,
-junctions and roundabouts, in a real Open CAD Studio.
-
-Runs its own Open CAD Studio with an isolated configuration folder
-(``XDG_CONFIG_HOME``), so the plugin installed for daily use is left alone.
-A window appears, as with ``ocs_e2e.py``.
-
-The site is open farmland in the Dordrecht polders (AHN, about +0,3 m NAP):
-
-  town street   ``CIV_CORRIDOR PROFIELTYPE=stadsstraat`` on a 340 m axis: lanes,
-                gutters, kerbs, a footway, a separating verge, a cycle path
-                and a ditch, with pavement layers. Checks the feature lines
-                and layers, the formation and subgrade surfaces and the
-                material quantities (asphalt, granulate, kerb length) against
-                hand-computed values, and the CSV files.
-  assembly      a user JSON assembly with a cut/fill condition (in cut a
-                ditch, in fill a wider shoulder) in the isolated config
-                folder: ``CIV_ASSEMBLIES`` lists it, ``CIV_ASSEMBLY``
-                draws it, and a corridor whose profile runs from cut into
-                fill must switch parts.
-  T junction    ``CIV_JUNCTION`` of the town street and the side road: kerb
-                returns, the TIN patch, then the side road's corridor from
-                the mouth on (``TOT=``).
-  roundabout    ``CIV_ROUNDABOUT`` (CROW, built-up area) on two crossing axes:
-                four arms, and the arms' corridors from their mouths.
-  captures      plan and 3D views in target/e2e-corridor/*.png.
-
-Usage
-  python3 tests/e2e/corridor_e2e.py [--ocs PATH] [--port 18816] [--no-install]
-
-The report goes to target/e2e-corridor/rapport.md.
-"""
 
 import argparse
 import csv
@@ -47,7 +15,6 @@ import ocs_e2e  # noqa: E402
 REPO = ocs_e2e.REPO
 OUT = REPO / "target" / "e2e-corridor"
 
-# Open fields in the Dordrecht polders, about +0,3 m NAP.
 SITE = "GIS_SITE RD 108400 420450 400 320 Dordrecht Zuidpolder"
 
 CONDITIONAL = {
@@ -101,7 +68,6 @@ def main():
         return ok
 
     def cmd(c, rid, timeout=600):
-        """An Open Infra command with ID=; waits for its JSON answer."""
         path = api_dir / f"{rid}.json"
         if path.exists():
             path.unlink()
@@ -117,7 +83,6 @@ def main():
         raise TimeoutError(f"{c.split()[0]}: no answer in {timeout} s")
 
     def layer(part):
-        """The design layer (status N) of an NLCS object."""
         return next((l for l in ocs.layers() if l.startswith("N-") and part in l), None)
 
     def capture(name, bounds=None, size=1600):
@@ -176,15 +141,11 @@ def main():
         mats = {m["materiaal"]: m["volume_m3"] for m in d["materialen"]}
         kerbs = {k["naam"]: k["lengte_m"] for k in d["banden"]}
         checks = []
-        # Asphalt surface course: two lanes 3,00 m × 4 cm over the length.
         surf = mats.get("AC 11 surf (deklaag)", 0)
         checks.append(("AC 11 surf", abs(surf - 2 * 3.0 * 0.04 * length) / (2 * 3.0 * 0.04 * length) < 0.03, f"{surf:.1f} m³"))
-        # Granulate under lanes (3,00 m) and gutters (0,30 m), 25 cm, both
-        # sides, and under the cycle path (2,00 m), 20 cm.
         gran = mats.get("menggranulaat (fundering)", 0)
         want = (2 * (3.0 + 0.3) * 0.25 + 2.0 * 0.20) * length
         checks.append(("menggranulaat", abs(gran - want) / want < 0.03, f"{gran:.1f} m³ (verwacht {want:.1f})"))
-        # Red asphalt of the cycle path: 2,00 m × 3 cm on one side.
         red = mats.get("AC 8 surf rood (deklaag)", 0)
         checks.append(("rood asfalt", abs(red - 2.0 * 0.03 * length) / (2.0 * 0.03 * length) < 0.03, f"{red:.1f} m³"))
         kl = kerbs.get("trottoirband 13/15x25", 0)
@@ -268,14 +229,12 @@ def main():
         return True, "armcorridors: " + ", ".join(done)
 
     def ifc():
-        """Main's IFC 4.3 export: courses per pavement layer, kerbs, roads."""
         path = OUT / "corridor.ifc"
         r = cmd(f"CIV_IFC BESTAND={path}", "ifc", 600)
         if not r["ok"]:
             return False, r["message"]
         k = r["data"]["klassen"]
         text = path.read_text(errors="replace") if path.exists() else ""
-        # One road per axis (the arm corridors of an axis share it), the junction and the roundabout.
         ok = k.get("IfcCourse", 0) >= 10 and k.get("IfcKerb", 0) >= 3 and k.get("IfcRoad", 0) >= 6
         ok &= "IFCCOURSE(" in text and ".PAVEMENT." in text and "IFCKERB(" in text and "'menggranulaat (fundering)'" in text
         ok &= "IFCROAD(" in text and "'Kruispunt Hoofdstraat / Zijweg'" in text and "'Rotonde Rotonde-WO / Rotonde-ZN'" in text
@@ -295,7 +254,6 @@ def main():
 
     def captures():
         made = []
-        # The existing ground hides the design in plan: out of the way.
         move_ground(5000.0)
         ocs.run("-VIEW TOP")
         ocs.run("VSCURRENT WIREFRAME2D")

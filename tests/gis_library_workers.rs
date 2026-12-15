@@ -1,4 +1,3 @@
-//! Parkeer- en veegpadopdrachten blijven op A wanneer B tijdens het werk actief wordt.
 use std::any::Any;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
@@ -31,7 +30,6 @@ impl PluginRequestSender for Drawing {
                 Some(EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(100.0, 0.0, 0.0))))
             }).collect())),
             Q::AddLayer(_) => A::OptHandle(Some(Handle::from(1000u64))),
-            // The vehicle blocks already exist in this test drawing.
             Q::TableOperation { .. } => A::TableResult(Ok(Handle::from(1001u64))),
             Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
             Q::AddEntities(entities) => {
@@ -112,15 +110,14 @@ fn parking_and_swept_path_keep_their_drawing_and_reply_on_explicit_selected_and_
             let mut active = a.interactive.take().expect("klikopdracht gestart in A");
             active.on_point([0.0, 0.0, 0.0]);
             active.on_point([100.0, 0.0, 0.0]);
-            // The host preserves A's command while a command in B changes the shared target.
             bridge::attach(&mut b);
             bridge::expect_reply(None);
             assert!(!active.on_cursor_move([110.0, 0.0, 0.0]).is_empty());
-            active.on_enter(); // Back in A, with no new plugin dispatch/attach.
+            active.on_enter();
         }
         entered.recv_timeout(Duration::from_secs(5)).expect("worker bereikt de hostgrens");
         bridge::attach(&mut b);
-        bridge::expect_reply(None); // A later user command in B owns no script reply.
+        bridge::expect_reply(None);
         resume.send(()).unwrap();
         let completion = finished.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(completion.is_ok(), "{name}: {completion:?}");

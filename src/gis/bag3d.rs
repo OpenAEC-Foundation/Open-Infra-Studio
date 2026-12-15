@@ -1,7 +1,3 @@
-//! 3D BAG (3D geoinformation group, TU Delft; CC BY 4.0): every building of
-//! the BAG as LoD 1.2, 1.3 or 2.2 solids with roof, wall and ground
-//! surfaces, from api.3dbag.nl (CityJSON 2.0 features, RD + NAP).
-
 use serde_json::Value;
 
 pub const API: &str = "https://api.3dbag.nl/collections/pand/items";
@@ -40,7 +36,6 @@ pub enum Kind {
     Other,
 }
 
-/// A planar surface: outer ring first, then holes; RD metres and NAP.
 pub type Surface = Vec<Vec<[f64; 3]>>;
 
 #[derive(Clone, Debug, Default)]
@@ -48,7 +43,6 @@ pub struct Building {
     pub id: String,
     pub year: Option<i64>,
     pub status: String,
-    /// Ground level and roof (70th percentile) in m NAP.
     pub ground: Option<f64>,
     pub roof: Option<f64>,
     pub surfaces: Vec<(Kind, Surface)>,
@@ -63,7 +57,6 @@ fn kind_of(t: &str) -> Kind {
     }
 }
 
-/// One page: the buildings, the next page and the total.
 pub fn parse_page(doc: &Value, lod: Lod) -> Result<(Vec<Building>, Option<String>, usize), String> {
     let t = &doc["metadata"]["transform"];
     let scale: Vec<f64> = t["scale"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| vec![1.0; 3]);
@@ -101,7 +94,6 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<(Vec<Building>, Option<String
                 let ring = |r: &Value| -> Vec<[f64; 3]> { r.as_array().into_iter().flatten().filter_map(|i| verts.get(i.as_u64()? as usize).copied()).collect() };
                 let surf = |s: &Value| -> Surface { s.as_array().into_iter().flatten().map(ring).filter(|r| r.len() >= 3).collect() };
                 match g["type"].as_str() {
-                    // [shell][surface][ring][vertex]; semantics values [shell][surface].
                     Some("Solid") => {
                         for (si, shell) in g["boundaries"].as_array().into_iter().flatten().enumerate() {
                             for (fi, s) in shell.as_array().into_iter().flatten().enumerate() {
@@ -113,7 +105,6 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<(Vec<Building>, Option<String
                             }
                         }
                     }
-                    // [surface][ring][vertex]; values [surface].
                     Some("MultiSurface") | Some("CompositeSurface") => {
                         for (fi, s) in g["boundaries"].as_array().into_iter().flatten().enumerate() {
                             let k = g["semantics"]["values"][fi].as_u64().and_then(|i| sem.get(i as usize).copied()).unwrap_or(Kind::Other);
@@ -136,9 +127,6 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<(Vec<Building>, Option<String
     Ok((out, next, matched))
 }
 
-/// The buildings in an RD box, page by page, up to `max`. The API counts
-/// city objects (a building and its part: two per building) in its limit,
-/// offsets and total; the second value says whether `max` cut the list.
 pub fn fetch(bbox: [f64; 4], lod: Lod, max: usize, progress: &dyn Fn(String)) -> Result<(Vec<Building>, bool), String> {
     let mut url = format!("{API}?bbox={:.2},{:.2},{:.2},{:.2}&limit=100", bbox[0], bbox[1], bbox[2], bbox[3]);
     let mut all = Vec::new();
@@ -164,11 +152,8 @@ pub fn fetch(bbox: [f64; 4], lod: Lod, max: usize, progress: &dyn Fn(String)) ->
     Ok((all, cut))
 }
 
-/// Triangles of a planar surface with holes: projected on its main plane
-/// and cut into ears.
 pub fn triangulate(surface: &Surface) -> Vec<[[f64; 3]; 3]> {
     let outer = &surface[0];
-    // Newell's normal picks the plane to project on.
     let mut n = [0.0f64; 3];
     for i in 0..outer.len() {
         let (a, b) = (outer[i], outer[(i + 1) % outer.len()]);
@@ -192,7 +177,6 @@ pub fn triangulate(surface: &Surface) -> Vec<[[f64; 3]; 3]> {
     let mut flat: Vec<f64> = Vec::new();
     let mut holes = Vec::new();
     for (i, ring) in surface.iter().enumerate() {
-        // CityJSON rings do not repeat their first point; others may.
         let mut r: &[[f64; 3]] = ring;
         if r.len() > 3 && r.first() == r.last() {
             r = &r[..r.len() - 1];
@@ -206,7 +190,6 @@ pub fn triangulate(surface: &Surface) -> Vec<[[f64; 3]; 3]> {
             flat.push(p[v]);
         }
     }
-    // Small numbers keep the ear test exact enough.
     let (ou, ov) = (flat[0], flat[1]);
     for (i, c) in flat.iter_mut().enumerate() {
         *c -= if i % 2 == 0 { ou } else { ov };
@@ -239,10 +222,8 @@ mod tests {
         let kinds: Vec<Kind> = b[0].surfaces.iter().map(|s| s.0).collect();
         assert_eq!(kinds, [Kind::Ground, Kind::Roof, Kind::Wall]);
         assert_eq!(b[0].surfaces[1].1[0][0], [100000.0, 400000.0, 6.0]);
-        // A wall triangulates on its own plane.
         let tris = triangulate(&b[0].surfaces[2].1);
         assert_eq!(tris.len(), 2);
-        // A roof with a hole.
         let roof: Surface = vec![
             vec![[0.0, 0.0, 6.0], [10.0, 0.0, 6.0], [10.0, 10.0, 6.0], [0.0, 10.0, 6.0]],
             vec![[4.0, 4.0, 6.0], [4.0, 6.0, 6.0], [6.0, 6.0, 6.0], [6.0, 4.0, 6.0]],

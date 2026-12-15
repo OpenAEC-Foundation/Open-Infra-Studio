@@ -1,18 +1,12 @@
-//! Deeply nested XML must give an answer, not a stack overflow. Plugin
-//! commands run on threads with the default 2 MiB stack, and a stack
-//! overflow aborts the whole plugin: `catch_unwind` does not catch it.
-
 use open_infra::civiel::landxml;
 use open_infra::gis::{bro, caps, files, klic_extra, planning, qgis};
 
 const DEPTH: usize = 50_000;
 
-/// `depth` nested elements inside a `root` element.
 fn deep(root: &str, depth: usize) -> String {
     format!("<{root}>{}{}</{root}>", "<a>".repeat(depth), "</a>".repeat(depth))
 }
 
-/// Runs `read` on a thread with the stack size of a plugin command.
 fn on_command_stack<T: Send + 'static>(read: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new().stack_size(2 << 20).spawn(read).unwrap().join().unwrap()
 }
@@ -35,7 +29,6 @@ fn xml_readers_survive_deep_nesting() {
     ];
     for (name, root, read) in readers {
         let text = deep(root, DEPTH);
-        // Ok or an error message are both fine; the test fails by aborting.
         let result = on_command_stack(move || read(&text));
         eprintln!("{name}: {result:?}");
     }
@@ -63,9 +56,6 @@ fn nested_kml_multigeometry_and_wms_layers_get_an_answer() {
 
 #[test]
 fn a_damaged_dtd_does_not_hide_deep_content() {
-    // roxmltree ends ELEMENT, ATTLIST and NOTATION at their first `>`, so a
-    // `<!--` or `<?` inside one starts no comment; the readers that allow a
-    // DTD must still measure the content after it.
     type Reader = fn(&str) -> Result<(), String>;
     let readers: [(&str, &str, Reader); 3] = [
         ("WMS capabilities", "WMS_Capabilities", |t| caps::parse_wms("https://example.org/wms", t).map(drop)),

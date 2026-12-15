@@ -1,9 +1,3 @@
-//! Open Infra — Civiel: the second ribbon tab, with civil design tools after
-//! Hakan Seven's FreeCAD Road workbench. Survey points, surfaces (TIN,
-//! contours, height analysis, earthwork), alignments (stationing, offsets,
-//! station/offset), length, design and cross sections. The engine is
-//! `open_infra::civiel`; this plugin is its ribbon and commands.
-
 use std::sync::{Mutex, OnceLock};
 
 use ocs_plugin_api::dialog::{DialogControl, DialogDef, DialogResponse, DialogValue};
@@ -16,7 +10,6 @@ use open_infra::civiel::heights::HeightSelection;
 use open_infra::civiel::{self, as_profiel, corridor, landmeten, landxml, riool, terrein};
 use open_infra::lang::tr;
 use open_infra::{bridge, ui};
-// Grading: feature lines, plateaus, slopes, TIN volumes, mass haul.
 use open_infra::civiel::{grading, massa};
 
 static MANIFEST: PluginManifest = PluginManifest {
@@ -57,7 +50,6 @@ const I_BAG3D: IconKind = icon!("bag3d.svg");
 const I_PHOTO: IconKind = icon!("fototerrein.svg");
 const I_BGT3D: IconKind = icon!("bgt3d.svg");
 const I_WATER: IconKind = icon!("waterpeil.svg");
-// Point clouds: TIN from points, 3D mesh.
 const I_CLOUD_TIN: IconKind = icon!("puntenwolk-tin.svg");
 const I_MESH: IconKind = icon!("mesh.svg");
 const I_CITYGML: IconKind = icon!("citygml.svg");
@@ -65,18 +57,15 @@ const I_IFC: IconKind = icon!("ifc.svg");
 const I_KLIC3D: IconKind = icon!("klic3d.svg");
 const I_SEE: IconKind = icon!("doorzicht.svg");
 const I_CPT: IconKind = icon!("sonderingen.svg");
-// Grading.
 const I_FEATURE: IconKind = icon!("kantlijn.svg");
 const I_PLATEAU: IconKind = icon!("plateau.svg");
 const I_SLOPE: IconKind = icon!("talud.svg");
 const I_VOLUME_TIN: IconKind = icon!("grondverzet-tin.svg");
 const I_MASS_HAUL: IconKind = icon!("grondbalans.svg");
-// Plan production: sheets and labels.
 const I_SHEETS: IconKind = icon!("bladen.svg");
 const I_SHEETS_PDF: IconKind = icon!("bladen-pdf.svg");
 const I_LABELS: IconKind = icon!("labels.svg");
 const I_LABELS_UPDATE: IconKind = icon!("labels-bijwerken.svg");
-// Corridor stream: assemblies, junctions, roundabouts.
 const I_ASSEMBLY: IconKind = icon!("profieltype.svg");
 const I_JUNCTION: IconKind = icon!("kruispunt.svg");
 const I_ROUNDABOUT: IconKind = icon!("rotonde.svg");
@@ -86,27 +75,22 @@ const I_PARCEL_INFO: IconKind = icon!("perceel-info.svg");
 const I_DROP: IconKind = icon!("waterdruppel.svg");
 const I_CATCHMENT: IconKind = icon!("stroomgebied.svg");
 const I_PONDS: IconKind = icon!("plassen.svg");
-// Exchange (stream uitwisseling).
 const I_LANDXML_EXPORT: IconKind = icon!("landxml-export.svg");
-// Riolering (src/civiel/riool.rs).
 const I_RIOOL: IconKind = icon!("riool.svg");
 const I_RIOOL_PROFIEL: IconKind = icon!("riool-profiel.svg");
 const I_RIOOL_TOETS: IconKind = icon!("riool-toets.svg");
 const I_RIOOL_BIJWERKEN: IconKind = icon!("riool-bijwerken.svg");
 const I_RIOOL_EXPORT: IconKind = icon!("riool-export.svg");
 const I_RIOOL_GWSW: IconKind = icon!("riool-gwsw.svg");
-// Design check, sight distance and rail (as-spoor).
 const I_CRITERIA: IconKind = icon!("ontwerpcriteria.svg");
 const I_CHECK: IconKind = icon!("as-toets.svg");
 const I_SIGHT: IconKind = icon!("zicht.svg");
 const I_RAIL: IconKind = icon!("spoor.svg");
 const I_TURNOUT: IconKind = icon!("wissel.svg");
-// Geotechnics: soil profile, slope stability, settlement.
 const I_SOIL_PROFILE: IconKind = icon!("grondprofiel.svg");
 const I_STABILITY: IconKind = icon!("stabiliteit.svg");
 const I_SETTLEMENT: IconKind = icon!("zetting.svg");
 
-// Keep the old button ids: Open CAD Studio uses them to enable saved Quick Access Toolbar buttons.
 fn command(id: &'static str) -> ModuleEvent {
     ModuleEvent::Command(open_infra::commands::canonical(id).to_string())
 }
@@ -134,9 +118,6 @@ fn file_tool(id: &'static str, label: &'static str, icon: IconKind, title: &str,
     if big { RibbonItem::LargeTool(t) } else { RibbonItem::LabeledTool(t) }
 }
 
-/// A file tool whose command may ask the designer (`VRAAG=JA`): the host
-/// runs `<command> <path>`, exactly what a script sends, so only this
-/// marker tells the ribbon from a script.
 fn asking(mut item: RibbonItem) -> RibbonItem {
     if let RibbonItem::LargeTool(t) | RibbonItem::LabeledTool(t) = &mut item {
         if let ModuleEvent::PluginFileDialog { command, .. } = &mut t.event {
@@ -146,10 +127,6 @@ fn asking(mut item: RibbonItem) -> RibbonItem {
     item
 }
 
-/// Point clouds: a TIN from ground points (AHN in the Netherlands, or a
-/// file) and a 3D mesh of an object.
-/// The terrain group: TIN, point clouds (files; the AHN points sit in the
-/// Dutch menu), analysis and water.
 fn terrain_tools() -> Vec<RibbonItem> {
     use open_infra::lang::{dutch, tr};
     let cloud = tr("Puntenwolk (LAS, LAZ, E57, PLY, PTS, XYZ)", "Point cloud (LAS, LAZ, E57, PLY, PTS, XYZ)");
@@ -158,7 +135,6 @@ fn terrain_tools() -> Vec<RibbonItem> {
         large("CIV_TIN", tr("TIN maken", "Create TIN"), I_TIN),
         file_tool("CIV_PUNTENWOLK_BESTAND", tr("TIN uit puntenwolk", "TIN from point cloud"), I_CLOUD_TIN, tr("Puntenwolk openen", "Open a point cloud"), cloud, exts, false),
     ];
-    // The mesh of the AHN points, or (without the Dutch modules) of a file.
     if dutch() {
         tools.push(small("CIV_MESH", tr("3D-mesh", "3D mesh"), I_MESH));
     } else {
@@ -189,9 +165,6 @@ fn terrain_tools() -> Vec<RibbonItem> {
     tools
 }
 
-/// Geotechnics in the grading group: slope stability and settlement for
-/// any soil (layers given by hand), the soil profile from the BRO with the
-/// Dutch modules.
 fn geotechnics_menu() -> RibbonItem {
     let mut items = vec![
         ("CIV_SLOPE_STABILITY", tr("Taludstabiliteit", "Slope stability"), I_STABILITY),
@@ -217,12 +190,8 @@ impl CadModule for CivielModule {
         static GROUPS: OnceLock<Vec<RibbonGroup>> = OnceLock::new();
         GROUPS.get_or_init(|| {
             use open_infra::lang::dutch;
-            // Eight groups at most (the ninth is the regional one); related
-            // tools share a menu, file dialogs stay buttons (a menu item can
-            // only run a command).
             let menu = |id: &'static str, label: &'static str, icon: IconKind, items: Vec<(&'static str, &'static str, IconKind)>, default: &'static str| RibbonItem::LabeledDropdown { id, label, icon, items, default };
             let mut groups = vec![
-                // Points: import and export, survey codes, parcels.
                 RibbonGroup {
                     title: tr("Punten", "Points"),
                     tools: vec![
@@ -240,9 +209,7 @@ impl CadModule for CivielModule {
                         ], "CIV_PARCELS"),
                     ],
                 },
-                // Terrain: TIN, point clouds, analysis, water.
                 RibbonGroup { title: tr("Terrein", "Terrain"), tools: terrain_tools() },
-                // Alignment and profiles, design checks, rail.
                 RibbonGroup {
                     title: tr("As en profiel", "Alignment and profile"),
                     tools: vec![
@@ -263,7 +230,6 @@ impl CadModule for CivielModule {
                         ], "CIV_TRACK"),
                     ],
                 },
-                // Corridors: assembly along axis and design profile; junctions.
                 RibbonGroup {
                     title: "Corridor",
                     tools: vec![
@@ -275,7 +241,6 @@ impl CadModule for CivielModule {
                         ], "CIV_JUNCTION"),
                     ],
                 },
-                // Grading: feature lines, plateaus and slopes, exact earthwork, mass haul.
                 RibbonGroup {
                     title: tr("Grondwerk", "Grading"),
                     tools: vec![
@@ -292,9 +257,7 @@ impl CadModule for CivielModule {
                         geotechnics_menu(),
                     ],
                 },
-                // Pipe networks (sewers).
                 RibbonGroup { title: tr("Riolering", "Sewers"), tools: riool_tools() },
-                // Output and 3D: sheets, labels, the 3D model, exchange, settings.
                 RibbonGroup {
                     title: tr("Uitvoer en 3D", "Output and 3D"),
                     tools: vec![
@@ -322,7 +285,6 @@ impl CadModule for CivielModule {
                     ],
                 },
             ];
-            // The Netherlands, always on the far right.
             if dutch() {
                 groups.push(RibbonGroup {
                     title: tr("Nederland", "Netherlands"),
@@ -347,11 +309,7 @@ impl CadModule for CivielModule {
     }
 }
 
-/// Run an engine function on a worker (the callback runs inside the host's
-/// input handling; network and big drawings take longer than its timeout).
 fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOnce(&dyn Fn(String)) -> Result<String, String> + Send + 'static) {
-    // Every command with an ID answers, also when it cannot start or panics:
-    // a job of the run tool would otherwise stay running.
     let Some(target) = bridge::target() else {
         if let Some(id) = id {
             api::write(&id, false, &format!("{label}: {}", tr("geen tekening actief", "no active drawing")), Default::default());
@@ -367,7 +325,6 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
             Ok(m) => bridge::info(m),
             Err(e) => bridge::error(&format!("{label}: {e}")),
         }
-        // Scripts and agents read the outcome back (ID=…).
         if let Some(id) = id {
             match r {
                 Ok(m) => api::write(&id, true, &m, data),
@@ -377,7 +334,6 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
     }));
 }
 
-/// An argument error, reported like a failed job (also to the ID file).
 fn refuse(host: &mut dyn HostApi, id: Option<api::Reply>, label: &str, e: String) {
     host.push_error(&format!("[Open Infra] {label}: {e}"));
     if let Some(id) = id {
@@ -391,8 +347,6 @@ const GEOTECHNICS_HELP: &str = "[Open Infra — Geotechniek / Geotechnics] CIV_S
      grond/soil: [LAGEN=bovenkant:code;… [BASIS=]] [MODEL=<grondmodel>] [GROND=code:g=,gsat=,c=,phi=,cp=,cs=,cr=,rr=,ca=,cc=,e0=,cv=,pop=;…] [BRON=] [STRAAL=]; CIV_SOIL_UNITS (NEN 9997-1 tabel 2.b). \
      Rekenhulpmiddel, geen gewaarmerkt ontwerp / a calculation aid, not a stamped design.";
 
-/// The soil arguments of the geotechnics commands: LAGEN= (with BASIS=),
-/// MODEL=, GROND= overrides, BRON=, STRAAL=, MINLAAG=.
 fn soil_args(args: &Args, radius: f64) -> Result<civiel::geotechnics::SoilArgs, String> {
     use civiel::geotechnics::{model, soil, SoilArgs, SoilChoice};
     let choice = match args.str("LAGEN") {
@@ -408,7 +362,6 @@ fn soil_args(args: &Args, radius: f64) -> Result<civiel::geotechnics::SoilArgs, 
     })
 }
 
-/// `CIV_SOIL_PROFILE`, `CIV_SLOPE_STABILITY`, `CIV_SETTLEMENT`, `CIV_SOIL_UNITS`.
 fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) -> Result<(), String> {
     use civiel::geotechnics::{map, profile, section, settlement, stability};
     let base = civiel::settings();
@@ -540,7 +493,6 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
     Ok(())
 }
 
-/// The selected axis, read by handle (not the whole drawing, which may be huge).
 fn selected_axis(host: &mut dyn HostApi) -> Option<as_profiel::Alignment> {
     let sel = host.selection();
     if sel.len() != 1 {
@@ -564,9 +516,6 @@ struct ReferenceEdit {
     unlock: bool,
 }
 
-// OCS gives an interactive dialog a restricted host. Dispatch the edit as
-// a regular command after the dialog closes. Keep the original selection
-// and arbitrary user text off the command line, and consume them only once.
 static SUBMITTED_REFERENCE: Mutex<Option<(u64, ReferenceEdit)>> = Mutex::new(None);
 
 impl InteractiveCommand for ReferenceDialog {
@@ -610,16 +559,11 @@ impl InteractiveCommand for ReferenceDialog {
     }
 }
 
-/// A LandXML file overlaps existing ground in the drawing: where does it
-/// go? The default order, or for each delivery it overlaps: replaces it,
-/// lies above it, lies under it. "Replaces …" is preselected when name and
-/// extent match, else the default order.
 struct ImportDialog {
     tab: u64,
     file: String,
     opt: civiel::CivielOptions,
     design: Vec<String>,
-    /// The deliveries it overlaps, top first.
     candidates: Vec<landxml::Candidate>,
 }
 
@@ -627,11 +571,8 @@ type Submitted = (u64, String, civiel::CivielOptions, civiel::levering::Choice, 
 static SUBMITTED_IMPORT: Mutex<Option<Submitted>> = Mutex::new(None);
 
 impl ImportDialog {
-    /// The answers, in the order shown, with the first preselected one.
     fn answers(&self) -> (Vec<(String, civiel::levering::Choice)>, usize) {
         use civiel::levering::Choice;
-        // Per terrain it overlaps, where the file's surfaces that overlap
-        // it will lie: by name only when they do not all lie alike.
         let side = |above: bool| if above { tr("boven", "above") } else { tr("onder", "under") };
         let default = self
             .candidates
@@ -694,7 +635,6 @@ impl InteractiveCommand for ImportDialog {
     }
 }
 
-/// `CIV_POINT`: click points; each gets the next number and its ground height.
 struct PlaceCmd { placer: std::sync::Arc<Mutex<Option<landmeten::Placer>>> }
 
 impl InteractiveCommand for PlaceCmd {
@@ -723,7 +663,6 @@ impl InteractiveCommand for PlaceCmd {
     }
 }
 
-/// `CIV_STATION`: station and offset of clicked points along the selected axis.
 struct StationCmd {
     axis: as_profiel::Alignment,
     f: f64,
@@ -742,7 +681,6 @@ impl InteractiveCommand for StationCmd {
         CommandStep::Done
     }
     fn on_cursor_move(&mut self, pt: [f64; 3]) -> Vec<PreviewWire> {
-        // A line from the cursor to its foot on the axis.
         let (s, _) = self.axis.station_offset([pt[0], pt[1]]);
         let (foot, _) = self.axis.at(s);
         vec![PreviewWire::with_color(vec![[foot[0], foot[1], 0.0], pt], [0.95, 0.6, 0.15, 1.0])]
@@ -755,8 +693,6 @@ enum Place {
     CrossSections,
 }
 
-/// Pick where a length profile (lower-left corner) or the cross sections
-/// (upper-left corner) go; a rectangle of their size follows the cursor.
 struct PlaceViewCmd {
     what: Place,
     size: [f64; 2],
@@ -791,8 +727,6 @@ impl InteractiveCommand for PlaceViewCmd {
     }
 }
 
-/// `CIV_SLOPE` from the ribbon: click the side of the selected line the
-/// slope goes to.
 struct SlopeSideCmd {
     line: Vec<[f64; 3]>,
     handle: ocs_plugin_api::host::codec::Handle,
@@ -803,7 +737,6 @@ impl InteractiveCommand for SlopeSideCmd {
         tr("Grondwerk: klik aan de kant waar het talud komt", "Grading: click the side the slope goes to").into()
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
-        // The side of the nearest segment the point lies on.
         let mut best = (f64::MAX, 1.0);
         for w in self.line.windows(2) {
             let (a, b) = (w[0], w[1]);
@@ -836,8 +769,6 @@ impl InteractiveCommand for SlopeSideCmd {
     }
 }
 
-/// `CIV_FEATURE_LINE_POINT` from the ribbon: click points on the selected
-/// feature line; each becomes a height point (height interpolated).
 struct HeightPointCmd {
     handle: ocs_plugin_api::host::codec::Handle,
 }
@@ -872,7 +803,6 @@ impl InteractiveCommand for HeightPointCmd {
     }
 }
 
-/// `CIV_WATER_DROP`: click points; each gets the path of a drop.
 struct DropCmd {
     cell: f64,
     drops: std::sync::Arc<Mutex<Option<civiel::hydrologie::DropSession>>>,
@@ -905,12 +835,9 @@ impl InteractiveCommand for DropCmd {
     }
 }
 
-/// Slopes when none are given: the corridor's road template (fill 1:3, cut
-/// 1:2); a starting value, not a standard.
 const DEFAULT_CUT: f64 = 2.0;
 const DEFAULT_FILL: f64 = 3.0;
 
-/// The line of a grading command: LIJN=<handle>, PUNTEN=x,y[,z];…, or the selection.
 fn grading_source(args: &Args, key: &str) -> Result<grading::Source, String> {
     if let Some(h) = args.handle(key)?.or(args.handle("LIJN")?) {
         return Ok(grading::Source::Handle(h));
@@ -936,12 +863,7 @@ fn yes(v: Option<&str>) -> Option<bool> {
     v.map(|v| matches!(v.to_ascii_lowercase().as_str(), "ja" | "yes" | "1" | "true" | "aan" | "on"))
 }
 
-/// The grading commands (`CIV_FEATURE_LINE…`, `CIV_PLATEAU`, `CIV_SLOPE`,
-/// `CIV_VOLUME BASIS=TIN`, `CIV_VOLUME_TIN`, `CIV_MASS_HAUL`); false when
-/// the verb is not one of them.
 fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) -> Result<bool, String> {
-    // Arguments, or an answer to give (a script's `ID=`, a job of the AI
-    // tools): never wait for clicks.
     let scripted = !args.is_empty() || id.is_some();
     let base = civiel::settings();
     let keep_status = args.str("STATUS").is_some();
@@ -981,7 +903,6 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
                 "CIV_FEATURE_LINE_POINT" => match at {
                     Some(at) => grading::EditArgs::Insert { at, z },
                     None => {
-                        // From the ribbon: click points on the selected feature line.
                         let sel = host.selection();
                         let Some(handle) = h.or(sel.first().copied().filter(|_| sel.len() == 1)) else {
                             return Err(tr("selecteer eerst één kantlijn, of geef KANTLIJN=<handle> BIJ=x,y [Z=]", "select one feature line first, or give KANTLIJN=<handle> BIJ=x,y [Z=]").into());
@@ -1032,7 +953,6 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
             let o = grading::design_options(&args.apply(&base, &["LIJN", "PUNTEN", "ZIJDE", "NAAR", "TALUD", "TALUD_AF", "TALUD_OP", "BREEDTE", "RICHTING", "RANDPEIL", "REIKWIJDTE", "NAAM", "SAMENVOEGEN"])?, keep_status);
             let source = grading_source(args, "LIJN")?;
             if !scripted {
-                // From the ribbon: the selected line, then click the side.
                 let sel = host.selection();
                 let e = (sel.len() == 1).then(|| bridge::entities(&sel).ok()).flatten().and_then(|v| v.into_iter().next().flatten());
                 let Some(line) = e.as_ref().and_then(grading::line_of) else {
@@ -1127,8 +1047,6 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
     Ok(true)
 }
 
-/// `CIV_CATCHMENT`: click the outlets (gullies, manholes, a culvert),
-/// Enter computes their catchments.
 struct OutletCmd {
     points: Vec<[f64; 2]>,
     req: Option<civiel::hydrologie::CatchmentRequest>,
@@ -1174,7 +1092,6 @@ impl InteractiveCommand for OutletCmd {
     }
 }
 
-/// The catchment arguments of `CIV_CATCHMENT` / `CIV_PONDS`.
 fn catchment_request(args: &Args, ponds_only: bool) -> Result<civiel::hydrologie::CatchmentRequest, String> {
     let yes = |k: &str, default: bool| match args.str(k).map(|v| v.to_ascii_lowercase()) {
         None => Ok(default),
@@ -1198,8 +1115,6 @@ fn catchment_request(args: &Args, ponds_only: bool) -> Result<civiel::hydrologie
     })
 }
 
-/// The sewer tools; the GWSW data tools (Dutch municipal sewer data) only
-/// with the Dutch modules switched on.
 fn riool_tools() -> Vec<RibbonItem> {
     use open_infra::lang::tr;
     let mut items = vec![
@@ -1221,8 +1136,6 @@ fn riool_tools() -> Vec<RibbonItem> {
     tools
 }
 
-/// `CIV_SEWER` from the ribbon: pick the manholes, upstream first; Enter
-/// designs the run.
 struct RioolCmd {
     pts: Vec<[f64; 2]>,
     design: riool::Ontwerp,
@@ -1262,7 +1175,6 @@ impl InteractiveCommand for RioolCmd {
     }
 }
 
-/// Design criteria from RICHTLIJN=, CATEGORIE= and V= (all three, or none).
 fn criteria_choice(args: &Args) -> Result<Option<civiel::ontwerpcriteria::Choice>, String> {
     match (args.str("RICHTLIJN"), args.str("CATEGORIE"), args.f64("V")?) {
         (None, None, None) => Ok(None),
@@ -1271,7 +1183,6 @@ fn criteria_choice(args: &Args) -> Result<Option<civiel::ontwerpcriteria::Choice
     }
 }
 
-/// An axis from AS= (or the selection) or from PI= R= with LS= or A= per curve.
 fn layout_input(args: &Args, unit: f64) -> Result<as_profiel::AxisInput, String> {
     let Some(pis) = args.points("PI")? else {
         return Ok(as_profiel::AxisInput::Line(args.handle("AS")?));
@@ -1286,8 +1197,6 @@ fn layout_input(args: &Args, unit: f64) -> Result<as_profiel::AxisInput, String>
     })
 }
 
-/// `CIV_TURNOUT` from the ribbon: click the turnout start on the selected
-/// track, on the side the diverging track goes.
 struct TurnoutCmd {
     axis: as_profiel::Alignment,
     handle: ocs_plugin_api::host::codec::Handle,
@@ -1336,15 +1245,12 @@ impl BuiltinPlugin for OpenInfraCiviel {
         bridge::handle_document_notification(notification);
     }
 
-    // Managed mode opens its work folder now, before any command checks or
-    // writes in it (the GIS plugin does the same; the first one opens it).
     fn on_load(&mut self, host: &mut dyn HostApi) {
         if let Err(e) = open_infra::agent::Mode::from_env() {
             host.push_error(&format!("[Open Infra] {e}"));
         }
     }
 
-    /// The AI tools (API v25): `commands`, `run` and `status`; see `open_infra::agent`.
     fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {
         open_infra::agent::tools("CIV_")
     }
@@ -1360,10 +1266,7 @@ impl BuiltinPlugin for OpenInfraCiviel {
     }
 }
 
-/// One command line: typed or from a script (`call` is `None`), or from the
-/// AI tools, whose `call` says where the answer goes.
 fn dispatch_line(host: &mut dyn HostApi, cmd: &str, call: Option<&open_infra::agent::Call>) -> bool {
-    // The English name from here on, also for an older (Dutch) alias.
     let cmd = open_infra::commands::normalise(cmd);
     let verb = cmd.split_whitespace().next().unwrap_or("").to_string();
     if !verb.starts_with("CIV_") {
@@ -1373,8 +1276,6 @@ fn dispatch_line(host: &mut dyn HostApi, cmd: &str, call: Option<&open_infra::ag
     bridge::attach(host);
     let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim()).unwrap_or("");
     let args = Args::parse(rest);
-    // A script's `ID=` answers in a file; the AI tools' line has no ID, its
-    // answer goes to its job.
     let id = match call {
         Some(c) => Some(api::Reply::Job(c.job.clone())),
         None => args.id().map(api::Reply::Script),
@@ -1385,13 +1286,10 @@ fn dispatch_line(host: &mut dyn HostApi, cmd: &str, call: Option<&open_infra::ag
     true
 }
 
-/// KLEUR=realistisch (natural colours, the default) or KLEUR=nlcs (layer colours).
-/// `STIJL=mooi|maquette|realistisch|nlcs` (or the older `KLEUR=`).
 fn bag_style(args: &Args) -> Result<civiel::model3d::BagStyle, String> {
     use civiel::model3d::BagStyle;
     match args.str("STIJL") {
         Some(s) => BagStyle::parse(s).ok_or_else(|| "STIJL: mooi, maquette, realistisch of nlcs".to_string()),
-        // Without a choice: the detailed look; KLEUR=nlcs keeps the layer colours.
         None => Ok(match args.str("KLEUR") {
             None => BagStyle::Mooi,
             Some(_) => if realistic(args)? { BagStyle::Realistisch } else { BagStyle::Nlcs },
@@ -1412,7 +1310,6 @@ fn civiel_lod(l: &str) -> Result<open_infra::gis::bag3d::Lod, String> {
     open_infra::gis::bag3d::Lod::parse(l).ok_or_else(|| "LOD: 1.2, 1.3 of 2.2".to_string())
 }
 
-/// Project coordinates of an argument → drawing.
 fn to_drawing(p: [f64; 2]) -> Result<[f64; 2], String> {
     Ok(civiel::Ctx::new(&civiel::settings())?.to_drawing(p))
 }
@@ -1424,12 +1321,10 @@ fn place_arg(args: &Args) -> Result<Option<[f64; 2]>, String> {
     }
 }
 
-/// The assembly arguments (RIJSTROOK=, TALUD=, …) as text, to apply on a worker.
 fn assembly_overrides(args: &Args) -> String {
     corridor::Assembly::ARGS.iter().filter_map(|k| args.str(k).map(|v| format!("{k}={v}"))).collect::<Vec<_>>().join(" ")
 }
 
-/// "naam:handle;naam:handle" (DOELEN=).
 fn named_handles(args: &Args, key: &str) -> Result<Vec<(String, ocs_plugin_api::host::codec::Handle)>, String> {
     let Some(v) = args.str(key) else { return Ok(Vec::new()) };
     v.split(';')
@@ -1441,25 +1336,18 @@ fn named_handles(args: &Args, key: &str) -> Result<Vec<(String, ocs_plugin_api::
         .collect()
 }
 
-/// One command: from the ribbon (no arguments: selection and clicks) or
-/// from a script (arguments; see CIV_HELP).
 fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) -> Result<(), String> {
     bridge::require_work_folder()?;
     let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
-    // Arguments, or an answer to give (a script's `ID=`, a job of the AI
-    // tools): never wait for clicks.
     let scripted = !args.is_empty() || id.is_some();
     let base = civiel::settings();
     let opt = |own: &[&str]| args.apply(&base, own);
     let path = || args.words.iter().find(|w| !w.contains(',') || std::path::Path::new(w).exists()).cloned();
-    // Grading commands.
     if run_grading(host, verb, args, id.clone())? {
         return Ok(());
     }
     match verb {
         "CIV_TERRAIN_ORDER" => {
-            // No arguments: the order. TERREIN= with BOVEN=, ONDER= or
-            // VERVANGT=; or HERSTEL=.
             let label = tr("Terreinvolgorde", "Terrain order");
             let get = |k: &str| args.str(k).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
             let usage = tr(
@@ -1503,7 +1391,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             });
         }
         "CIV_LANDXML" if args.words == ["APPLY"] && id.is_none() => {
-            // The import dialog's answer.
             let (file, o, choice, design) = SUBMITTED_IMPORT.lock().unwrap().take().filter(|(tab, ..)| *tab == host.tab_id())
                 .map(|(_, file, o, choice, design)| (file, o, choice, design))
                 .ok_or(tr("kies het bestand opnieuw", "choose the file again"))?;
@@ -1517,8 +1404,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 let o = opt(&["CODES", "CODETABEL", "VERVANGT", "BOVEN", "ONDER", "ONTWERP", "VRAAG"])?;
                 let choice = civiel::levering::Choice::from_args(args.str("VERVANGT"), args.str("BOVEN"), args.str("ONDER"))?;
                 let design: Vec<String> = args.str("ONTWERP").map(|v| v.split(';').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
-                // From the ribbon, without a choice: ask when the file
-                // overlaps existing ground. Never for a script or agent.
                 let ribbon = args.str("VRAAG").is_some_and(|v| v.eq_ignore_ascii_case("JA")) && id.is_none();
                 let said = ["VERVANGT", "BOVEN", "ONDER"].iter().any(|k| args.str(k).is_some());
                 if ribbon && !said {
@@ -1533,7 +1418,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             } else {
                 let o = opt(&["CODES", "CODETABEL", "DATUM", "DATUM_HEX"])?;
                 let reference = args.datum_name("DATUM")?.as_deref().map(civiel::heights::HeightReference::declared).transpose()?.unwrap_or_default();
-                // CODES=JA: the point codes become linework and symbols.
                 let table = args.str("CODETABEL").map(std::path::PathBuf::from);
                 let codes = match args.str("CODES").map(|v| v.to_ascii_lowercase()) {
                     Some(v) if matches!(v.as_str(), "ja" | "1" | "true" | "aan") => Some(landmeten::CodeOptions { table }),
@@ -1616,8 +1500,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, "Grondverzet", id, move |p| terrein::volume(&o, design, ground, p));
         }
         "CIV_ALIGNMENT" => {
-            // Without STATUS= an axis of the name is revised in the status
-            // it has; a new road axis is design (N), as the corridor on it.
             let o = opt(&["AS", "PI", "R", "NAAM", "BEGIN", "LS", "A"])?;
             let status = args.str("STATUS").is_some().then_some(o.nlcs.status);
             let input = layout_input(args, unit)?;
@@ -1659,7 +1541,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let mut own = vec!["AS", "PLAATS"];
             own.extend(civiel::puntenwolk::Grondbron::ARGS);
             let mut o = opt(&own)?;
-            // BRON=PUNTENWOLK: the ground line from a strip of points along the axis.
             o.puntenwolk = civiel::puntenwolk::Grondbron::from_args(args)?;
             let (h, at) = (args.handle("AS")?, place_arg(args)?);
             if verb == "CIV_LONG_PROFILE" {
@@ -1711,11 +1592,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let every = o.corridor_every;
             job(host, "Corridor", id, move |p| {
                 let asm = civiel::profieltype::find(&asm_name)?.with_args(&Args::parse(&overrides))?;
-                // Views without a place (NaN): the corridor finds one.
                 corridor::corridor(&o, corridor::Request { axis: axis_h, assembly: asm, grade, every, views, from, to, targets, natural }, p)
             });
         }
-        // Corridor stream: assemblies, junctions and roundabouts.
         "CIV_ASSEMBLIES" => {
             opt(&[])?;
             job(host, open_infra::lang::tr("Profieltypen", "Assemblies"), id, |_| civiel::profieltype::list_command());
@@ -1869,7 +1748,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, "BGT naar 3D", id, move |p| civiel::model3d::bgt3d(&o, &groups, panden, real, p));
         }
         "CIV_3DMODEL" => {
-            // All at once: photo terrain, 3D BAG, the BGT without its buildings.
             let o = opt(&["LOD", "MAX", "KLEUR", "STIJL", "RAMEN"])?;
             let real = bag_style(args)?;
             let windows = !matches!(args.str("RAMEN").map(|s| s.to_ascii_lowercase()).as_deref(), Some("nee" | "no" | "0" | "false" | "uit"));
@@ -1895,7 +1773,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         "CIV_PARCELS" => {
             use civiel::percelen::{Direction, Remainder, Request, Sizing};
             let mut o = opt(&["KAVEL", "STRAAT", "N", "OPP", "FRONT", "RICHTING", "REST", "PREFIX", "START"])?;
-            // New parcels are design (N) unless STATUS= says otherwise.
             if args.str("STATUS").is_none() {
                 o.nlcs.status = open_infra::nlcs::Status::N;
             }
@@ -1967,12 +1844,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let label = if ponds_only { open_infra::lang::tr("Plassen", "Ponds") } else { open_infra::lang::tr("Stroomgebied", "Catchment") };
             job(host, label, id, move |p| civiel::hydrologie::catchment(&o, req, p));
         }
-        // Point clouds: a TIN from the AHN points (of the site or the selected
-        // closed polyline) or from a file, and a 3D mesh of an object.
         "CIV_POINT_CLOUD_TIN" | "CIV_POINT_CLOUD_FILE" => {
             let o = opt(civiel::puntenwolk::TinVraag::ARGS)?;
             let mut v = civiel::puntenwolk::TinVraag::from_args(args)?;
-            // From the file dialog: the path as the rest of the line (it may hold spaces).
             let loose = args.words.join(" ");
             if args.str("BESTAND").is_none() && !loose.trim().is_empty() {
                 v.invoer = civiel::puntenwolk::Invoer::file(&loose)?;
@@ -1984,14 +1858,12 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         "CIV_MESH" => {
             let o = opt(civiel::mesh::MeshVraag::ARGS)?;
             let mut v = civiel::mesh::MeshVraag::from_args(args)?;
-            // From the file dialog: the path as the rest of the line.
             let loose = args.words.join(" ");
             if args.str("BESTAND").is_none() && !loose.trim().is_empty() {
                 v.invoer = civiel::puntenwolk::Invoer::file(&loose)?;
             }
             job(host, open_infra::lang::tr("3D-mesh", "3D mesh"), id, move |p| civiel::mesh::create(&o, &v, p));
         }
-        // Exchange: LandXML 1.2 out (stream uitwisseling).
         "CIV_LANDXML_EXPORT" => {
             let o = opt(&["BESTAND", "PAD", "ALLES"])?;
             let file = args.str("BESTAND").or(args.str("PAD")).map(str::to_string).or_else(|| args.words.iter().find(|w| !w.eq_ignore_ascii_case("ALLES") && !w.eq_ignore_ascii_case("ALL")).cloned());
@@ -2001,7 +1873,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, "LandXML export", id, move |p| landxml::export(&o, path, all, p));
         }
         "CIV_CPT3D" => {
-            // LABELS= is the shared point-label setting: plan symbols too.
             let o = opt(&["BRON", "MAX", "STRAAL", "QC", "MINLAAG"])?;
             let off = |k: &str| matches!(args.str(k).map(|s| s.to_ascii_lowercase()).as_deref(), Some("nee" | "no" | "0" | "false" | "uit"));
             let req = civiel::ondergrond::Request {
@@ -2014,14 +1885,12 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             };
             job(host, "Sonderingen 3D", id, move |p| civiel::ondergrond::columns(&o, &req, p));
         }
-        // Geotechnics (src/civiel/geotechnics).
         "CIV_SOIL_PROFILE" | "CIV_SLOPE_STABILITY" | "CIV_SETTLEMENT" | "CIV_SOIL_UNITS" => run_geotechnics(host, verb, args, id)?,
         "CIV_IFC" => {
             opt(&["BESTAND", "PAD", "TEKST"])?;
             let (file, selection, texts) = open_infra::ifc::args(args);
             job(host, "IFC 4x3", id, move |p| open_infra::ifc::command(file, selection, texts, p));
         }
-        // Plan production: sheets and labels.
         "CIV_SHEETS" => {
             use open_infra::lang::tr;
             let o = args.without(&["FORMAAT", "SCHAAL"]).apply(&base, &["AS", "VSCHAAL", "OVERLAP", "PROJECT", "ONDERWERP", "NUMMER"])?;
@@ -2033,7 +1902,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 Some(s) => civiel::bladen::parse_scale(s).ok_or(tr("SCHAAL: bijv. 1:1000 of 500", "SCHAAL: e.g. 1:1000 or 500"))?,
                 None => base.nlcs.scale,
             };
-            // VSCHAAL=10 is an exaggeration, VSCHAAL=1:100 a vertical scale.
             let exaggeration = match args.str("VSCHAAL") {
                 Some(v) if v.contains([':', '/']) => scale / civiel::bladen::parse_scale(v).ok_or(tr("VSCHAAL: bijv. 10 of 1:100", "VSCHAAL: e.g. 10 or 1:100"))?,
                 Some(_) => args.f64("VSCHAAL")?.unwrap_or(base.exaggeration),
@@ -2087,7 +1955,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         "CIV_PROFILES_UPDATE" => {
             let o = opt(&["CONTROLE"])?;
             let only = args.words.iter().any(|w| w.eq_ignore_ascii_case("CONTROLE") || w.eq_ignore_ascii_case("CHECK"));
-            // What is given here wins over how each product was drawn.
             let given: Vec<String> = args.keys().map(str::to_owned).collect();
             job(host, "Bijwerken", id, move |p| civiel::graaf::update(&o, &given, only, p));
         }
@@ -2095,11 +1962,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let o = opt(&[])?;
             job(host, open_infra::lang::tr("Labels bijwerken", "Update labels"), id, move |p| civiel::labels::update(&o, p));
         }
-        // ── Riolering (src/civiel/riool.rs) ──
         "CIV_SEWER" => {
             use open_infra::lang::tr;
             let mut o = opt(riool::ONTWERP_ARGS)?;
-            // A design: new work, unless STATUS= says otherwise.
             if args.str("STATUS").is_none() {
                 o.nlcs.status = open_infra::nlcs::Status::N;
             }
@@ -2137,7 +2002,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, open_infra::lang::tr("Riooltoets", "Sewer check"), id, move |p| riool::toets(&o, naam, t, p));
         }
         "CIV_SEWER_EXPORT" => {
-            // FORMAAT= is this command's own (GWSW or CSV), not the point file format.
             let o = args.without(&["FORMAAT"]).apply(&base, &["RIOOL", "PAD"])?;
             let formaat = match args.str("FORMAAT") {
                 Some(f) => riool::Formaat::parse(f).ok_or(open_infra::lang::tr("FORMAAT: GWSW of CSV", "FORMAAT: GWSW or CSV"))?,
@@ -2165,7 +2029,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
              CIV_SEWER_PROFILE [RIOOL=] [VAN=] [NAAR=] [PLAATS=x,y]; CIV_SEWER_CHECK [RIOOL=] [Q=l/s | OPPERVLAK=m² of ha [REGEN=l/s/ha] | INWONERS=] [PUTAFSTAND=] [VRIJ=] [RUWHEID=mm]; \
              CIV_SEWER_EXPORT [RIOOL=] [FORMAAT=GWSW|CSV|HYDX] [PAD=]; CIV_SEWER_IMPORT <pad.orox.ttl>; CIV_SEWER_GWSW [NAAM=].",
         ),
-        // Design criteria, sight distance and rail (as-spoor).
         "CIV_DESIGN_CRITERIA" => {
             let o = opt(&["RICHTLIJN", "CATEGORIE", "V", "AS"])?;
             let _ = o;

@@ -1,53 +1,17 @@
-//! Files a command writes for the user: exports and reports, beside the
-//! drawing or at a path the user gave. Every such file goes through here.
-//!
-//! How is the command's choice, carried in its target (`bridge::Writes`).
-//! Typed commands, scripts and the AI tools outside managed mode write where
-//! the file is asked for and replace a file of that name: the new file is
-//! written under a temporary name beside it and moved over it once complete
-//! ([`Output::finish`]), so a write that fails leaves the old file as it was
-//! and nothing beside it. An existing file must allow writing before
-//! anything is written: one the user protected, or (Windows) one a viewer
-//! holds open, refuses the command before it changes the drawing. A
-//! destination that is no file (a pipe, a device, a link to nothing) is
-//! written into directly.
-//!
-//! A job of the AI tools in managed mode (`OPENAEC_BEHEERD=1`) writes only in
-//! the work folder (`OPENAEC_MAP`), and never replaces or writes into a file
-//! that is there: the work folder is shared, and no check before a
-//! replacement can see every other writer. From the work folder each folder on the way
-//! is opened by name without following a link; the file is written under a
-//! new temporary name in the last one and then published without replacing
-//! anything: under the name asked for, or when that name is taken, under the
-//! first free `<name>-2.<ext>`, `<name>-3.<ext>` …. The command reports the
-//! name the file got. A writer that needs its exact name ([`create_new`])
-//! gets `AlreadyExists` instead.
-//!
-//! Before publishing, the folder is walked again from the work folder and
-//! must be the folder written in, and `OPENAEC_MAP` must still name the work
-//! folder held open since plugin load ([`hold`]). The check for links before
-//! a command ([`no_links`]) reads through that same handle.
-
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 
-/// Write `bytes` to `path` (see the module); the path the file got.
 pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<PathBuf, String> {
     let mut out = create(path)?;
     out.write_all(bytes.as_ref()).map_err(|e| format!("{}: {e}", path.display()))?;
     out.finish()
 }
 
-/// Whether this command replaces a file of the name it writes (typed
-/// commands, scripts and the AI tools outside managed mode); a job in managed
-/// mode never does, nor removes one (see the module).
 pub fn replaces() -> bool {
     crate::bridge::target().map(|t| t.writes) != Some(crate::bridge::Writes::Fresh)
 }
 
-/// The work folder when this command writes only fresh files there (see the
-/// module); `None` when it writes where asked.
 fn fresh() -> Result<Option<PathBuf>, String> {
     if replaces() {
         return Ok(None);
@@ -56,54 +20,36 @@ fn fresh() -> Result<Option<PathBuf>, String> {
     Ok(Some(mode.root().ok_or("beheerde modus staat niet meer aan; niet geschreven")?.to_path_buf()))
 }
 
-/// Managed mode: hold the work folder open from its first use; later calls
-/// check that `root` still names that folder (see the module).
 pub fn hold(root: &Path) -> Result<(), String> {
     anchored::work_folder(root).map(drop).map_err(|e| format!("{}: {e}", root.display()))
 }
 
-/// Managed mode: the work folder holds no symbolic link and no file with
-/// several hard links. Read through the held folder, never through a link;
-/// an entry that goes meanwhile (another job's temporary export, published)
-/// is no link.
 pub fn no_links(root: &Path) -> Result<(), String> {
     anchored::no_links(root)
 }
 
-/// A file being written; [`Output::finish`] puts it in place. Dropped
-/// unfinished, it leaves nothing behind (but see [`create_new`]).
 pub struct Output {
     file: BufWriter<File>,
     path: PathBuf,
     place: Place,
 }
 
-/// Where the file goes once it is complete.
 enum Place {
-    /// It is there already: [`create_new`] outside managed mode, or a
-    /// destination that is no file.
     Here,
-    /// Over the file asked for, from a temporary file beside it.
     Over(Staged),
-    /// Published in the work folder (managed mode).
     Fresh(anchored::Publish),
 }
 
-/// A temporary file beside `to`, removed unless it was moved over `to`.
 struct Staged {
     tmp: PathBuf,
     to: PathBuf,
     done: bool,
 }
 
-/// The name of temporary file `n`: short, whatever the destination's name.
 fn tmp_name(n: u32) -> String {
     format!(".open-infra-{}-{n}.tmp", std::process::id())
 }
 
-/// Outside managed mode (see the module): a temporary file beside `to` when
-/// `to` is absent or a file, which must then allow writing; `to` itself
-/// when it is something else that is no folder.
 fn over(to: &Path) -> std::io::Result<(File, Place)> {
     match std::fs::metadata(to) {
         Ok(m) if m.is_dir() => Err(std::io::Error::new(std::io::ErrorKind::IsADirectory, "is a folder")),
@@ -121,9 +67,6 @@ fn over(to: &Path) -> std::io::Result<(File, Place)> {
 }
 
 impl Staged {
-    /// A new temporary file in the folder of `to`, with the permissions of
-    /// the file it replaces. A link at `to` is followed, as writing to it
-    /// would.
     fn create(to: &Path, permissions: Option<std::fs::Permissions>) -> std::io::Result<(File, Staged)> {
         let to = match std::fs::symlink_metadata(to) {
             Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(to)?,
@@ -163,8 +106,6 @@ impl Drop for Staged {
     }
 }
 
-/// Open `path` for writing (see the module). Fresh files get missing
-/// folders made.
 pub fn create(path: &Path) -> Result<Output, String> {
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
     let (file, place) = match fresh()? {
@@ -177,9 +118,6 @@ pub fn create(path: &Path) -> Result<Output, String> {
     Ok(Output::new(file, path, place))
 }
 
-/// A new file under exactly this name, for a writer that picks a free name
-/// itself: an existing entry gives `AlreadyExists`, also when it appears
-/// before the file is published.
 pub fn create_new(path: &Path) -> std::io::Result<Output> {
     let (file, place) = match fresh().map_err(std::io::Error::other)? {
         None => (std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, Place::Here),
@@ -196,29 +134,19 @@ impl Output {
         Output { file: BufWriter::with_capacity(1 << 20, file), path: path.to_path_buf(), place }
     }
 
-    /// Write out what is buffered, put the file in place, and give the path
-    /// it got.
     pub fn finish(self) -> Result<PathBuf, String> {
         self.complete()?.publish()
     }
 
-    /// Write out what is buffered: the file is complete but not yet in
-    /// place. [`Complete::publish`] puts it there; dropped, it leaves
-    /// nothing behind.
     pub fn complete(mut self) -> Result<Complete, String> {
         let err = |e: std::io::Error| format!("{}: {e}", self.path.display());
         self.file.flush().map_err(err)?;
-        // A pipe or a device written directly cannot be synced.
         if self.file.get_ref().metadata().map_err(err)?.is_file() {
             self.file.get_ref().sync_all().map_err(err)?;
         }
         Ok(Complete { path: self.path, place: self.place })
     }
 
-    /// Give the file up: nothing is published. Only a file made with
-    /// [`create_new`] outside managed mode (or a destination that is no
-    /// file) already has its name; it is emptied through its own handle and
-    /// stays (`true`), never removed by name.
     pub fn abandon(self) -> bool {
         let (file, _) = self.file.into_parts();
         match self.place {
@@ -231,14 +159,12 @@ impl Output {
     }
 }
 
-/// A complete file, not yet in place ([`Output::complete`]).
 pub struct Complete {
     path: PathBuf,
     place: Place,
 }
 
 impl Complete {
-    /// Put the file in place and give the path it got.
     pub fn publish(self) -> Result<PathBuf, String> {
         let err = |e: std::io::Error| format!("{}: {e}", self.path.display());
         match self.place {
@@ -248,7 +174,6 @@ impl Complete {
                 Ok(self.path)
             }
             Place::Fresh(p) => {
-                // OPENAEC_MAP and its folder are still the session's.
                 crate::agent::Mode::from_env()?;
                 let name = p.done().map_err(err)?;
                 Ok(self.path.with_file_name(name))
@@ -267,17 +192,12 @@ impl Write for Output {
     }
 }
 
-/// For encoders that seek (PNG, JPEG): the new file is private until it is
-/// published.
 impl Seek for Output {
     fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
         self.file.seek(pos)
     }
 }
 
-/// The folders and file name of `path` below `root`: lexically, or else
-/// after resolving the folder part (a path through another name of the work
-/// folder). Never `..`, never outside.
 fn inside(root: &Path, path: &Path) -> Result<Vec<std::ffi::OsString>, String> {
     let outside = || format!("{}: ligt buiten de werkmap {}", path.display(), root.display());
     let names = |rel: &Path| -> Option<Vec<std::ffi::OsString>> {
@@ -312,11 +232,8 @@ mod anchored {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
-    /// The work folders as first opened, by path.
     static PINNED: Mutex<Vec<(PathBuf, OwnedFd)>> = Mutex::new(Vec::new());
 
-    /// The work folder's handle: opened the first time, and used for every
-    /// later check and write. `root` must still name that folder.
     pub fn work_folder(root: &Path) -> std::io::Result<OwnedFd> {
         let mut pinned = PINNED.lock().unwrap_or_else(|e| e.into_inner());
         let i = match pinned.iter().position(|(p, _)| p == root) {
@@ -338,7 +255,6 @@ mod anchored {
         rustix::fs::openat(at, name, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
     }
 
-    /// See `output::no_links`.
     pub fn no_links(root: &Path) -> Result<(), String> {
         let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
         let mut todo = vec![(work_folder(root).map_err(|e| io(root, e))?, root.to_path_buf())];
@@ -370,9 +286,6 @@ mod anchored {
         Ok(())
     }
 
-    /// The folder of the file, opened from `root` folder by folder (made when
-    /// missing and `make`), never through a link; `names` are the folders
-    /// below `root` and last the file name.
     fn folder<'a>(root: &Path, names: &'a [OsString], make: bool) -> std::io::Result<(OwnedFd, &'a OsString)> {
         let (name, dirs) = names.split_last().ok_or(std::io::ErrorKind::InvalidInput)?;
         let mut dir = work_folder(root)?;
@@ -392,8 +305,6 @@ mod anchored {
         Ok((dir, name))
     }
 
-    /// A folder on the way that is a link (`ELOOP` with `O_NOFOLLOW`) or no
-    /// folder.
     fn link(e: Errno, name: &OsStr) -> std::io::Error {
         match e {
             Errno::LOOP | Errno::NOTDIR => std::io::Error::other(format!("{}: een link of geen map in de werkmap; in beheerde modus mag dat niet", name.to_string_lossy())),
@@ -412,7 +323,6 @@ mod anchored {
 
     const NEW: OFlags = OFlags::WRONLY.union(OFlags::CREATE).union(OFlags::EXCL).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 
-    /// The temporary file in its folder, published by [`Publish::done`].
     pub struct Publish {
         root: PathBuf,
         names: Vec<OsString>,
@@ -422,8 +332,6 @@ mod anchored {
         done: bool,
     }
 
-    /// A temporary file in the destination's folder. `exact`: the file must
-    /// get its own name (an existing entry is `AlreadyExists` now already).
     pub fn create(root: &Path, names: &[OsString], exact: bool) -> std::io::Result<(File, Publish)> {
         let (dir, name) = folder(root, names, true)?;
         if exact {
@@ -444,7 +352,6 @@ mod anchored {
         }
     }
 
-    /// `name` numbered: `a.csv` → `a-2.csv`, `a` → `a-2`.
     fn numbered(name: &OsStr, n: u32) -> OsString {
         let b = name.as_bytes();
         let (stem, ext) = match b.iter().rposition(|&c| c == b'.') {
@@ -457,10 +364,8 @@ mod anchored {
         OsString::from(OsStr::from_bytes(&out))
     }
 
-    /// The temporary file under `name`, never over an existing entry.
     fn place(dir: &OwnedFd, tmp: &OsStr, name: &OsStr) -> rustix::io::Result<()> {
         match rustix::fs::renameat_with(dir, tmp, dir, name, RenameFlags::NOREPLACE) {
-            // Without RENAME_NOREPLACE a hard link is no-clobber too.
             Err(Errno::INVAL) => {
                 rustix::fs::linkat(dir, tmp, dir, name, AtFlags::empty())?;
                 let _ = rustix::fs::unlinkat(dir, tmp, AtFlags::empty());
@@ -471,9 +376,6 @@ mod anchored {
     }
 
     impl Publish {
-        /// Publish the file, when its folder is still the one in the work
-        /// folder: under its name, or (not `exact`) the first free numbered
-        /// name. The name it got.
         pub fn done(mut self) -> std::io::Result<OsString> {
             let (again, name) = folder(&self.root, &self.names, false)?;
             if !same_folder(&again, &self.dir)? {
@@ -523,7 +425,6 @@ mod anchored {
         std::io::Error::other("beheerde modus bestaat alleen onder Linux")
     }
 
-    /// Managed mode exists only in the OpenAEC SuperCloud, on Linux.
     pub fn create(_: &Path, _: &[OsString], _: bool) -> std::io::Result<(File, Publish)> {
         Err(linux_only())
     }
@@ -541,7 +442,6 @@ mod anchored {
 mod tests {
     use super::*;
 
-    /// A fresh folder only this test uses.
     fn private_dir() -> Result<PathBuf, String> {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let dir = std::env::temp_dir().join(format!("open-infra-{}-{stamp:x}", std::process::id()));
@@ -568,14 +468,10 @@ mod tests {
         };
         let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
 
-        // A new file, also in a folder that does not exist yet.
         assert_eq!(write(&names(&["a.csv"]), "1").unwrap(), "a.csv");
         assert_eq!(write(&names(&["sub", "b.csv"]), "2").unwrap(), "b.csv");
         assert_eq!(read("sub/b.csv"), "2");
 
-        // Nothing there is replaced or written into: a file, a protected
-        // file, a link or a hard link keeps its name and contents, and the
-        // export gets the first free numbered name.
         assert_eq!(write(&names(&["a.csv"]), "nieuw").unwrap(), "a-2.csv");
         assert_eq!(write(&names(&["a.csv"]), "nieuwer").unwrap(), "a-3.csv");
         assert_eq!((read("a.csv"), read("a-2.csv"), read("a-3.csv")), ("1".into(), "nieuw".into(), "nieuwer".into()));
@@ -593,14 +489,11 @@ mod tests {
         assert_eq!(write(&names(&["zonder"]), "x").unwrap(), "zonder");
         assert_eq!(write(&names(&["zonder"]), "x").unwrap(), "zonder-2");
 
-        // A file put there while the export was written stays as well.
         let (_, p) = anchored::create(&root, &names(&["later.csv"]), false).unwrap();
         std::fs::write(root.join("later.csv"), "van iemand anders").unwrap();
         assert_eq!(p.done().unwrap(), "later-2.csv");
         assert_eq!(read("later.csv"), "van iemand anders");
 
-        // An exact name: never over an existing entry, also one that appears
-        // before publishing.
         std::os::unix::fs::symlink(away.join("nieuw.txt"), root.join("nieuw.rcs")).unwrap();
         assert_eq!(anchored::create(&root, &names(&["nieuw.rcs"]), true).map(drop).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         let (_, p) = anchored::create(&root, &names(&["sub", "scan.las"]), true).unwrap();
@@ -609,32 +502,25 @@ mod tests {
         assert_eq!(read("sub/scan.las"), "ander");
         assert!(!away.join("nieuw.txt").exists());
 
-        // A folder on the way that is a link: refused, nothing outside.
         std::os::unix::fs::symlink(&away, root.join("uit")).unwrap();
         assert!(write(&names(&["uit", "c.csv"]), "x").is_err());
         assert!(anchored::create(&root, &names(&["uit", "d.las"]), true).is_err());
         assert!(!away.join("c.csv").exists() && !away.join("d.las").exists());
 
-        // A folder moved out of the work folder while the export was written:
-        // nothing is published there.
         let (_, p) = anchored::create(&root, &names(&["weg", "e.csv"]), false).unwrap();
         std::fs::rename(root.join("weg"), base.join("verhuisd")).unwrap();
         assert!(p.done().is_err());
         assert_eq!(std::fs::read_dir(base.join("verhuisd")).unwrap().count(), 0);
 
-        // An unfinished write leaves nothing behind.
         drop(anchored::create(&root, &names(&["half.csv"]), false).unwrap());
         let left: Vec<_> = std::fs::read_dir(&root).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp")).collect();
         assert!(left.is_empty(), "{left:?}");
 
-        // Paths below the work folder; `..` and other folders refused.
         assert_eq!(inside(&root, &root.join("sub/b.csv")).unwrap(), names(&["sub", "b.csv"]));
         assert_eq!(inside(&root, Path::new("c.csv")).unwrap(), names(&["c.csv"]));
         assert!(inside(&root, &root.join("../elders/d.csv")).is_err());
         assert!(inside(&root, &away.join("d.csv")).is_err());
 
-        // The check reads through the held folder: links are found, also
-        // below, and a clean folder passes.
         for l in ["link.csv", "hard.csv", "uit", "nieuw.rcs"] {
             std::fs::remove_file(root.join(l)).unwrap();
         }
@@ -643,8 +529,6 @@ mod tests {
         assert!(no_links(&root).unwrap_err().contains("link"));
         std::fs::remove_file(root.join("sub/uit")).unwrap();
 
-        // The work folder is held from its first use: another folder under
-        // its name is refused, by the check and by a write.
         std::fs::rename(&root, base.join("oud")).unwrap();
         std::fs::create_dir(&root).unwrap();
         assert!(no_links(&root).is_err());

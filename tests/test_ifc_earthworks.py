@@ -1,4 +1,3 @@
-"""Volume en geslotenheid van de daadwerkelijk geëxporteerde grondlichamen."""
 import collections
 import math
 import unittest
@@ -25,8 +24,6 @@ class EarthworksExportTest(unittest.TestCase):
         for triangle in triangles:
             a, b, c = triangle
             edges.update(((a, b), (b, c), (c, a)))
-            # Een eigen berekening op de geschreven geometrie, rond een lokaal
-            # punt om verlies van precisie bij grote coördinaten te voorkomen.
             a, b, c = [tuple(v - o for v, o in zip(points[i - 1], origin)) for i in triangle]
             terms.append((
                 a[0] * (b[1] * c[2] - b[2] * c[1])

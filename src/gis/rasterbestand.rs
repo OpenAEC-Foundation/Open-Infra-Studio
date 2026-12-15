@@ -1,10 +1,3 @@
-//! Raster and point cloud files into the drawing: GeoTIFF (an orthophoto,
-//! or a height model in float or 16-bit), ESRI ASCII grids, JPG/PNG with a
-//! world file, and point clouds (LAS/LAZ, E57, PLY, PTS, XYZ). Images are
-//! placed as raster images (warped to the project CRS when needed); height
-//! models become a shaded relief image and contour lines on NLCS layers;
-//! point clouds an RCS file attached to the drawing.
-
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -18,18 +11,13 @@ use crate::bridge;
 use crate::emit;
 use crate::nlcs::{self, Element};
 
-/// Extensions for the file dialog (lower case, without the dot).
 pub const EXTENSIONS: &[&str] = &["tif", "tiff", "asc", "jpg", "jpeg", "png", "las", "laz", "e57", "ply", "pts", "xyz"];
 
-/// What a raster file holds.
 pub enum Raster {
-    /// Colours: the image and its bounds [x0, y0, x1, y1] in `crs`.
     Image { img: RgbaImage, bbox: [f64; 4], crs: Option<String> },
-    /// Heights (m) on a regular grid in `crs`.
     Heights { grid: Grid, crs: Option<String> },
 }
 
-/// EPSG code from the GeoKeyDirectory: projected (3072), else geographic (2048).
 fn geokey_epsg(keys: &[u64]) -> Option<String> {
     if keys.len() < 4 {
         return None;
@@ -38,7 +26,6 @@ fn geokey_epsg(keys: &[u64]) -> Option<String> {
     let mut found = None;
     for i in 0..n {
         let k = &keys.get(4 + i * 4..8 + i * 4)?;
-        // Inline SHORT values (location 0) only.
         if k[1] == 0 && (k[0] == 3072 || (k[0] == 2048 && found.is_none())) && k[3] > 0 && k[3] < 32767 {
             found = Some(format!("EPSG:{}", k[3]));
             if k[0] == 3072 {
@@ -49,7 +36,6 @@ fn geokey_epsg(keys: &[u64]) -> Option<String> {
     found
 }
 
-/// A GeoTIFF: heights for one float or 16-bit band, an image otherwise.
 pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
     use tiff::decoder::{Decoder, DecodingResult};
     use tiff::tags::Tag;
@@ -63,7 +49,6 @@ pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
     let keys = dec.get_tag_u64_vec(Tag::Unknown(34735)).ok();
     let crs = keys.as_deref().and_then(geokey_epsg);
     let nodata: Option<f64> = dec.get_tag_ascii_string(Tag::GdalNodata).ok().and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
-    // Top-left corner and pixel size.
     let (x0, y1, sx, sy) = match (scale, tie, transform) {
         (Some(s), Some(t), _) if s.len() >= 2 && t.len() >= 6 => (t[3] - t[0] * s[0], t[4] + t[1] * s[1], s[0], s[1]),
         (_, _, Some(m)) if m.len() >= 8 => (m[3], m[7], m[0], -m[5]),
@@ -105,7 +90,6 @@ pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
     })
 }
 
-/// ESRI ASCII grid (.asc).
 pub fn read_asc(text: &str) -> Result<Grid, String> {
     let mut head = std::collections::HashMap::new();
     let mut lines = text.lines().peekable();
@@ -139,7 +123,6 @@ pub fn read_asc(text: &str) -> Result<Grid, String> {
         return Err("ASC: niet-eindige rasterbegrenzing".into());
     }
     let nodata = head.get("nodata_value").copied();
-    // Grow with the actual input, never reserve from untrusted dimensions.
     let mut z = Vec::new();
     for (i, token) in lines.flat_map(|l| l.split_whitespace()).enumerate() {
         if i >= count {
@@ -160,8 +143,6 @@ pub fn read_asc(text: &str) -> Result<Grid, String> {
     Ok(Grid { x0, y1, cell, w, h, z })
 }
 
-/// The world file beside an image: .tfw/.jgw/.pgw (first and last letter of
-/// the extension plus w) or .wld. Returns the bounds of a w×h image.
 pub fn world_file(path: &Path, w: u32, h: u32) -> Option<[f64; 4]> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     let short = format!("{}{}w", &ext[..1], &ext[ext.len() - 1..]);
@@ -170,13 +151,11 @@ pub fn world_file(path: &Path, w: u32, h: u32) -> Option<[f64; 4]> {
     if v.len() < 6 || v[1].abs() > 1e-9 || v[2].abs() > 1e-9 {
         return None;
     }
-    // A, D, B, E, C, F: C and F are the centre of the top-left pixel.
     let (a, e, c, f) = (v[0], v[3], v[4], v[5]);
     let (x0, y1) = (c - a / 2.0, f - e / 2.0);
     Some([x0, y1 + e * h as f64, x0 + a * w as f64, y1])
 }
 
-/// The CRS beside a file: an EPSG code in a .prj (AUTHORITY or a known name).
 pub fn prj_crs(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path.with_extension("prj")).ok()?;
     if let Some(i) = text.rfind("AUTHORITY[\"EPSG\",\"") {
@@ -201,7 +180,6 @@ fn read(path: &Path) -> Result<Raster, String> {
             match read_geotiff(&bytes) {
                 Ok(Raster::Image { img, bbox, crs }) => Ok(Raster::Image { img, bbox, crs: crs.or(side_crs) }),
                 Ok(Raster::Heights { grid, crs }) => Ok(Raster::Heights { grid, crs: crs.or(side_crs) }),
-                // A plain TIFF with a world file.
                 Err(e) => {
                     let img = image_from_tiff(&bytes).map_err(|_| e.clone())?;
                     let bbox = world_file(path, img.width(), img.height()).ok_or(e)?;
@@ -229,8 +207,6 @@ fn image_from_tiff(bytes: &[u8]) -> Result<RgbaImage, String> {
     }
 }
 
-/// A shaded relief of a height grid (light from the north-west), with
-/// transparent cells where there is no height.
 pub fn hillshade(g: &Grid) -> RgbaImage {
     let mut img = RgbaImage::new(g.w as u32, g.h as u32);
     let at = |c: i64, r: i64| -> Option<f64> { g.at(c.clamp(0, g.w as i64 - 1) as usize, r.clamp(0, g.h as i64 - 1) as usize) };
@@ -250,7 +226,6 @@ pub fn hillshade(g: &Grid) -> RgbaImage {
     img
 }
 
-/// `import_path`: place a raster or point cloud file in the project.
 pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<String, String> {
     if super::pointcloud::is_point_file(path) {
         return point_cloud(site, path, progress);
@@ -282,7 +257,6 @@ pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Resul
     }
 }
 
-/// An image in another CRS warped onto the project CRS.
 fn to_site(site: &Site, img: RgbaImage, bbox: [f64; 4], crs: &str) -> Result<(RgbaImage, [f64; 4]), String> {
     if crs.eq_ignore_ascii_case(&site.crs) {
         return Ok((img, bbox));
@@ -293,7 +267,6 @@ fn to_site(site: &Site, img: RgbaImage, bbox: [f64; 4], crs: &str) -> Result<(Rg
     Ok((out, dst))
 }
 
-/// A height model: a shaded relief under contour lines.
 fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &Path, f: f64, progress: &dyn Fn(String)) -> Result<String, String> {
     let (lo, hi) = grid.range().ok_or("het hoogtemodel heeft geen waarden")?;
     progress("Reliëf en hoogtelijnen…".into());
@@ -304,7 +277,6 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
     let file = super::raster::save(&shade, &file, false)?;
     let relief_layer = bridge::gis_layer("GIS", &format!("{name} relief"));
     let mut ents = emit::images(site, &[PlacedImage { path: file, bbox: sbbox, px: [shade.width(), shade.height()] }], &relief_layer, f, 0);
-    // Contours: about twenty levels over the range.
     let interval = crate::civiel::nice_step(((hi - lo) / 20.0).max(0.01));
     let levels = ahn::levels((lo, hi), interval);
     let lines = ahn::contours(grid, &levels, 4.0 * grid.cell);
@@ -345,11 +317,8 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
     ))
 }
 
-/// Most points an attached scan keeps.
 const MAX_SCAN_POINTS: usize = 30_000_000;
 
-/// The CRS of a point cloud file: what the file states, else a `.prj`
-/// beside it, else the project's.
 pub fn point_file_crs(site: &Site, path: &Path) -> (String, &'static str) {
     match super::pointcloud::file_crs(path) {
         Some(c) => (c, "bestand"),
@@ -360,17 +329,11 @@ pub fn point_file_crs(site: &Site, path: &Path) -> (String, &'static str) {
     }
 }
 
-/// A point cloud file (LAS/LAZ, E57, PLY, PTS, XYZ): points in the project
-/// (thinned to at most 30 million), written as RCS beside the drawing and
-/// attached. Colours: the file's RGB, else its classes, else intensity,
-/// else height.
 fn point_cloud(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = bridge::target().ok_or("geen tekening actief")?;
     let f = t.unit_factor;
     let (crs, crs_from) = point_file_crs(site, path);
     let to = super::vector::data_to_site(site, &crs, &[])?;
-    // Thin as the file streams: every `stride`-th point; when the scan is
-    // full, every other one is dropped and the stride doubles.
     let mut stride = 1u64;
     let mut seen = 0u64;
     let (mut xyz, mut rgb, mut class, mut inten) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -438,7 +401,6 @@ fn point_cloud(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<St
     ))
 }
 
-/// Every other element.
 fn halve<T>(v: &mut Vec<T>) {
     let mut i = 0;
     v.retain(|_| {
@@ -447,8 +409,6 @@ fn halve<T>(v: &mut Vec<T>) {
     });
 }
 
-/// Colours by height (2nd to 98th percentile), for clouds without colour,
-/// class or intensity.
 fn height_colours(xyz: &[[f64; 3]]) -> Vec<[u8; 3]> {
     let mut z: Vec<f64> = xyz.iter().map(|p| p[2]).collect();
     z.sort_by(f64::total_cmp);
@@ -502,7 +462,6 @@ mod tests {
 
     #[test]
     fn asc_rejects_dimension_product_overflow_before_reading_cells() {
-        // 4294967296 × 4294967296 on the 64-bit CI runner; 65536² on 32-bit.
         let side = 1u64 << (usize::BITS / 2);
         let text = ASC.replace("ncols 3", &format!("ncols {side}")).replace("nrows 2", &format!("nrows {side}"));
         let error = read_asc(&text).unwrap_err();
@@ -579,7 +538,6 @@ mod tests {
         assert_eq!(prj_crs(&img).as_deref(), Some("EPSG:28992"));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(geokey_epsg(&[1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 28992]).as_deref(), Some("EPSG:28992"));
-        // A slope lit from the north-west is lighter on its north-west face.
         let mut z = Vec::new();
         for r in 0..5 {
             for c in 0..5 {

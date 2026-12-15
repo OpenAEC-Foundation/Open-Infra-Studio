@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Conservative release gate: both plugins must use the latest released host API.
-
-Equal sources are stricter than equal wire schemas, intentionally: a new host
-release requires an explicit pin update and validation before publishing Infra.
-Requires Python 3.11+ and gh (GH_TOKEN in Actions); fails closed on API errors.
-"""
 import json
 import re
 from pathlib import Path
@@ -13,7 +7,6 @@ import sys
 import tomllib
 
 HOST = 'HakanSeven12/OpenCADStudio'
-# These packages generate the serde type registry hashed by wire_schema().
 CODEC = ('opencaddocument', 'acadrust', 'serde-reflection')
 
 
@@ -46,7 +39,6 @@ def check(root, revision, host_lock, api_version):
 
 
 def latest_host():
-    """The latest Open CAD Studio release: tag, commit, lockfile and exported API version."""
     import base64
     release = gh('releases/latest')['tag_name']
     revision = gh(f'commits/{release}')['sha']
