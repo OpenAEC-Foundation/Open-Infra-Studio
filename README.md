@@ -33,7 +33,7 @@ Open Infra Studio brings GIS and civil design into one DWG through two free, ope
 - **AHN heights**: spot heights, contour lines and length profiles from AHN4, and the AHN5 point cloud attached in 3D.
 - **3D city and landscape model**: the AHN terrain coloured by the aerial photo, 3D BAG buildings (LoD 1.2–2.2), the whole BGT in 3D, KLIC cables and pipes in 3D under a see-through ground, and the subsurface: BRO cone penetration tests and boreholes as columns of soil layers.
 
-**Regional profiles:** Netherlands, United States and International. Interface language, application defaults and drawing jurisdiction are separate choices under **Localisation** (`GIS_LOCALISATION`). The US profile provides USGS topography/3DEP, Census boundaries and NRCS soil-map shortcuts, plus a regional service filter. Existing civil/library tools still produce NLCS layers; choosing the US profile does not certify US CAD-standard compliance. Use a metric project CRS; drawing units may be metres, international feet or historical US survey feet.
+**Regional profiles:** Netherlands, United States and International. Interface language, application defaults and drawing jurisdiction are separate choices under **Localisation** (`GIS_LOCALISATION`). The US profile provides USGS topography/3DEP, Census boundaries and NRCS soil-map shortcuts, plus a regional service filter. Existing civil/library tools still produce NLCS layers; choosing the US profile does not certify US CAD-standard compliance. Use a metric project CRS; drawing units may be metres, international feet or historical US survey feet. See [localisations and international research](docs/localisations.md) for sources, tested services, geodetic requirements and current limits.
 
 [![Open Infra Studio in one minute: watch the video](docs/video/open-infra-poster.jpg)](docs/video/open-infra.mp4)
 
@@ -159,7 +159,7 @@ What it offers:
 
 Coverage is a bounding box in WGS 84 per service. `tools/import_gis2bim_servers.py` takes the state, province or city the coverage text names (German Länder, Austrian and Australian states, Flanders, Wallonia, Brussels, UK nations, Spanish and Italian regions, cities such as Vienna, Prague, Toronto and Cape Town), otherwise the country or region. A box is coarse: it can include a strip of a neighbouring country.
 
-A separate weekly catalogue health check (`tools/check_map_services.py`) checks public endpoints and preset layers, saves JSON and Markdown artifacts, and lists failed probes without changing the catalogue. Pull-request tests use fixed offline fixtures.
+The separate weekly [catalogue health report](docs/kaartcatalogus-gezondheid.md) checks public endpoints and preset layers, saves JSON and Markdown artifacts, and lists failed probes without changing the catalogue. Pull-request tests use fixed offline fixtures.
 
 For scripts and the MCP server (`gis_services`, `gis_service_load`):
 
@@ -632,7 +632,7 @@ python3 tests/e2e/ocs_e2e.py                        # end-to-end in Open CAD Stu
 python3 tests/e2e/service_layers.py                 # offline WMS and WFS import and DWG reopen using OCS_BIN and OCS_BUNDLED_PLUGINS_DIR
 ```
 
-For repeated clean builds, `./scripts/build.sh --locked -p open-infra` uses `sccache` when it is available on `PATH`. This also applies to `--release`; opt out with `RUSTC_WRAPPER= ./scripts/build.sh --release`. An explicit `RUSTC_WRAPPER` value, including an empty value, takes precedence.
+For repeated clean builds, `./scripts/build.sh --locked -p open-infra` uses `sccache` when it is available on `PATH`. This also applies to `--release`; opt out with `RUSTC_WRAPPER= ./scripts/build.sh --release`. An explicit `RUSTC_WRAPPER` value, including an empty value, takes precedence. See the [local compiler-cache measurements](docs/lokale-compiler-cache.md) for the measured benefit, first-fill cost and scope.
 
 The test set in [`tests/`](tests) covers 16 locations: Dutch cities, a polder, the Vaalserberg, the Wadden, and cities across the border and worldwide. It also covers 30 places around the Dutch border, real BGT attributes and a KLIC delivery. It found and fixed several problems:
 - the coordinate system for Antwerp and Aachen;
