@@ -2803,6 +2803,8 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat
             let mut msg = t!("GWSW-OroX (GWSW {}): {} putten, {} leidingen → {}", "GWSW-OroX (GWSW {}): {} manholes, {} pipes → {}", gwsw::OROX_VERSIE, n_put, n_pipe, path.display());
             if stored.objects > 0 {
                 msg.push_str(&t!("; {} objecten kregen een vaste identiteit: sla de tekening op om die te bewaren", "; {} objects got a persistent identity: save the drawing to keep them", stored.objects));
+            } else if kept {
+                msg.push_str(tr("; de tekening kreeg een vaste identiteit, waar de stelsels hun naam aan ontlenen: sla de tekening op om die te bewaren", "; the drawing got a persistent identity, which names its networks: save the drawing to keep it"));
             }
             if stored.refused > 0 {
                 msg.push_str(&t!("; {} objecten kregen geen vaste identiteit ({}): een volgende export kan ze anders noemen", "; {} objects got no persistent identity ({}): a later export can name them differently", stored.refused, stored.why.unwrap_or_default()));
