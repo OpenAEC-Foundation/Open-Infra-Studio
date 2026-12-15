@@ -1275,12 +1275,7 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
     }
     with_import_undo(label, || {
         let retiring = crate::identity::Retiring::read(if retire { handles } else { &[] });
-        let mut removed = Vec::new();
-        for h in handles {
-            if matches!(request(PluginRequest::RemoveEntity { handle: *h }), Ok(PluginResponse::Bool(true))) {
-                removed.push(*h);
-            }
-        }
+        let removed = remove_each(handles);
         retiring.done(removed.iter().copied());
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
@@ -1578,7 +1573,12 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
     }
     // On a layer an import locked too, which is locked again after it. A
     // write refused on a layer the designer locked takes back what it drew.
-    with_layer_writes(label, false, Locks::Imported, None, |layers| layers.write_entities_inner(entities, Some(label)))
+    // Layers are only probed for what OCS refuses, and the object data's
+    // application is registered by the caller that needs it, as before.
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.registered = true;
+        layers.write_entities_inner(entities, Some(label))
+    })
 }
 
 /// Remove `entities` (handle, layer) that a tool drew before, as one undo
@@ -1607,11 +1607,36 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
     if entities.is_empty() {
         return Ok(Vec::new());
     }
-    with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        layers.unlock(entities.iter().map(|(_, layer)| layer.clone()))?;
-        let handles: Vec<Handle> = entities.iter().map(|(h, _)| *h).collect();
-        remove_listed(label, &handles, retire)
+    let handles: Vec<Handle> = entities.iter().map(|(h, _)| *h).collect();
+    with_import_undo(label, || {
+        let retiring = crate::identity::Retiring::read(if retire { &handles } else { &[] });
+        let mut removed = remove_each(&handles);
+        if removed.len() == handles.len() {
+            retiring.done(removed.iter().copied());
+        } else {
+            // What OCS refused: on a layer an import locked, the layer opens
+            // for it and is locked again after; on one the designer locked,
+            // it stays. The identities are handed on while it is open: what
+            // the command drew in its place lies there too.
+            let done: HashSet<Handle> = removed.iter().copied().collect();
+            let refused: Vec<&(Handle, String)> = entities.iter().filter(|(h, _)| !done.contains(h)).collect();
+            removed = with_layer_writes(label, false, Locks::Imported, None, |layers| {
+                layers.unlock(refused.iter().map(|(_, layer)| layer.clone()))?;
+                let open: Vec<Handle> = refused.iter().filter(|(_, layer)| layers.writable.contains(&normalize_name(layer))).map(|(h, _)| *h).collect();
+                removed.extend(remove_each(&open));
+                retiring.done(removed.iter().copied());
+                Ok(removed)
+            })?;
+        }
+        let _ = request(PluginRequest::SetDirty);
+        let _ = request(PluginRequest::BumpGeometry);
+        Ok(removed)
     })
+}
+
+/// Remove each of `handles`; the ones OCS removed.
+fn remove_each(handles: &[Handle]) -> Vec<Handle> {
+    handles.iter().copied().filter(|h| matches!(request(PluginRequest::RemoveEntity { handle: *h }), Ok(PluginResponse::Bool(true)))).collect()
 }
 
 fn entity_batches(

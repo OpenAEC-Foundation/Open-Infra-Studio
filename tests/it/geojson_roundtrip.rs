@@ -1,12 +1,13 @@
 //! Eigen GeoJSON via de echte bestandsimport opnieuw exporteren zonder attribuutverlies.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-use ocs_plugin_api::host::{codec::{CadDocument, EntityType, Handle}, PluginRequestError, PluginRequestSender};
+use ocs_plugin_api::host::{codec::{CadDocument, EntityType, Handle}, PluginRequestError, PluginRequestSender, XRecordEntry};
 use ocs_plugin_api::ipc::protocol::{PluginRequest as Q, PluginResponse as A};
 use open_infra::{bestand, bridge, geoexport::{self, GeoFeature, Geom, Options}, gis::site::Site};
 
+/// The entities, and the records the import keeps (the layers it locked).
 #[derive(Default)]
-struct Drawing(Mutex<Vec<EntityType>>);
+struct Drawing(Mutex<Vec<EntityType>>, Mutex<HashMap<String, Vec<XRecordEntry>>>);
 impl PluginRequestSender for Drawing {
     fn request(&self, req: Q) -> Result<A, PluginRequestError> {
         Ok(match req {
@@ -31,6 +32,18 @@ impl PluginRequestSender for Drawing {
             Q::WriteRecord { handle, .. } => {
                 assert!(self.0.lock().unwrap().iter().any(|e| e.common().handle == handle));
                 A::Bool(true)
+            }
+            Q::ReadXRecord { name, .. } => A::XRecordEntries(Ok(self.1.lock().unwrap().get(&name).cloned().unwrap_or_default())),
+            Q::UpdateXRecord { name, entries, .. } => match self.1.lock().unwrap().get_mut(&name) {
+                Some(slot) => {
+                    *slot = entries;
+                    A::XRecordUpdateResult(Ok(Handle::from(1002u64)))
+                }
+                None => A::XRecordUpdateResult(Err("no such record".into())),
+            },
+            Q::CreateXRecord { name, entries, .. } => {
+                self.1.lock().unwrap().insert(name, entries);
+                A::XRecordCreateResult(Ok(Handle::from(1002u64)))
             }
             Q::RunCommand { request: ocs_plugin_api::host::CommandRequest::Run { line } } => {
                 assert_eq!(line, "ZOOMEXTENTS");
