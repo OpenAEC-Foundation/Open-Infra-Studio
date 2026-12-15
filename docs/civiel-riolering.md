@@ -55,7 +55,7 @@ Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
 - `INVOEGEN=x,y`: a new manhole on the nearest pipe, which is split;
 - `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source.
 
-The levels are computed again, the network is redrawn, its length profile is redrawn in its place, and old check markers are removed (run the check again). The removal and the new drawing are two undo steps.
+The levels are computed again, the network is redrawn, its length profile is redrawn in its place, and old check markers are removed (run the check again). The update is one undo step.
 
 ### Ground levels and their reference
 
@@ -237,7 +237,6 @@ with D the inner diameter, I the slope, k the wall roughness, ν the kinematic v
 - Rectangular manholes get no 3D body in IFC (round ones do).
 - KLIC deliveries usually have no depths: their crossings are warnings until a depth is known.
 - The GWSW `BreedteLeiding` is written as the nominal size, as municipal GWSW data does (PVC 250 with a wall of 7 mm).
-- Updating removes and redraws the network: two undo steps.
 
 ## Tests
 

@@ -929,26 +929,31 @@ def grading_drawn_again(root):
         b = tagged(send, "grading=B")
         command("CIV_FEATURE_LINE PUNTEN=40,5;50,5;50,25 HOOGTE=MAAIVELD NAAM=K", "k", part=None)
         k = tagged(send, "kantlijn=K")
+        command("CIV_SLOPE PUNTEN=5,26;30,26 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "s", part=None)
+        slope = tagged(send, "grading=S")
         before = {e["handle"] for e in send("query")["entities"]}
         again = command("CIV_PLATEAU PUNTEN=12,8;23,8;23,18;12,18 PEIL=11.5 TALUD=1:2 NAAM=A", "a_again", part=None)
         k_again = command("CIV_FEATURE_LINE PUNTEN=40,6;50,6;50,26 HOOGTE=MAAIVELD NAAM=K", "k_again", part=None)
+        s_again = command("CIV_SLOPE PUNTEN=5,27;30,27 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "s_again", part=None)
         now = {e["handle"] for e in send("query")["entities"]}
-        a2, b2, k2 = tagged(send, "grading=A"), tagged(send, "grading=B"), tagged(send, "kantlijn=K")
+        a2, b2, k2, s2 = tagged(send, "grading=A"), tagged(send, "grading=B"), tagged(send, "kantlijn=K"), tagged(send, "grading=S")
         a2_ids = sorted(oi_ids(send, a2).values())
-        assert send("run", cmd="U")["status"] == "completed"
-        assert send("run", cmd="U")["status"] == "completed"
+        for _ in range(3):
+            assert send("run", cmd="U")["status"] == "completed"
         undone = {e["handle"] for e in send("query")["entities"]}
     with drawing(root) as (send, command):
         on_local_ground(root, command)
         fresh_a = command("CIV_PLATEAU PUNTEN=12,8;23,8;23,18;12,18 PEIL=11.5 TALUD=1:2 NAAM=A", "fresh_a", part=None)
-        fresh = command("CIV_PLATEAU PUNTEN=24,8;34,8;34,18;24,18 PEIL=11 TALUD=1:2 NAAM=B", "fresh_b", part=None)
+        command("CIV_PLATEAU PUNTEN=24,8;34,8;34,18;24,18 PEIL=11 TALUD=1:2 NAAM=B", "fresh_b", part=None)
         command("CIV_FEATURE_LINE PUNTEN=40,6;50,6;50,26 HOOGTE=MAAIVELD NAAM=K", "fresh_k", part=None)
+        fresh_s = command("CIV_SLOPE PUNTEN=5,27;30,27 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "fresh_s", part=None)
         drawn = len(send("query")["entities"])
-    assert len(now) == drawn and not (a | k) & now, ("drawn again adds or leaves entities", drawn, len(now))
-    assert again["vervangen"] >= len(a) and k_again["vervangen"] >= 1, (again, k_again)
+    assert len(now) == drawn and not (a | k | slope) & now, ("drawn again adds or leaves entities", drawn, len(now))
+    assert again["vervangen"] >= len(a) and k_again["vervangen"] >= 1 and s_again["vervangen"] >= len(slope), (again, k_again, s_again)
+    assert len(s2) == len(slope) and s_again["ontwerp_driehoeken"] == fresh_s["ontwerp_driehoeken"], (s_again, fresh_s)
     assert b2 == b, "the other plateau changed"
     assert len(a2) == len(a) and a2_ids == a_ids and len(k2) == len(k), (a_ids, a2_ids, len(k), len(k2))
-    assert again["gradings_in_ontwerp"] == 2 and again["ontwerp_driehoeken"] == fresh["ontwerp_driehoeken"], (again, fresh)
+    assert again["gradings_in_ontwerp"] == 3, again
     assert math.isclose(again["ophogen_m3"], fresh_a["ophogen_m3"]), (again, fresh_a)
     assert undone == before, ("one undo per command", len(before), len(undone))
 

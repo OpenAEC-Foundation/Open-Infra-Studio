@@ -41,6 +41,8 @@ A 3D polyline on `N-…-OG-BREUKLIJN-G` (status N unless `STATUS=` is given), wi
 | `CIV_FEATURE_LINE_POINT KANTLIJN=<h> BIJ=x,y [Z=<m>]` | A height point on the line at the foot of `x,y`, at `Z` or interpolated. On a corner it sets that corner's level. |
 | `CIV_FEATURE_LINE_GRADE KANTLIJN=<h> VAN=<n> TOT=<n> [HELLING=<%>]` | Constant grade between two corners: from the first at the given grade, or straight between the two levels. |
 
+A feature line drawn again with the same `NAAM=` replaces the earlier one and its labels. It keeps its identity.
+
 The labels are redrawn after each edit, and the object data gets `bewerkt=` with the last change. If the host refuses the change in place, the line is drawn anew and the JSON returns its new handle.
 
 ## Plateaus (`CIV_PLATEAU`)
@@ -94,6 +96,8 @@ All gradings join one design surface: meshes on `N-…-OG-TRIANGULATIE-G` with o
 | **Cut slope** | the lowest | the new one | the lowest |
 
 So a fill slope only raises what it runs over and a cut slope only lowers it: the fill slope of a higher plot runs onto a lower neighbour until it is below that plot's level. The result has no T-junctions, so its contours (`CIV_CONTOURS OPPERVLAK=N`), height analysis (`CIV_ELEVATION_ANALYSIS OPPERVLAK=N`) and volumes work as on any TIN. The object index keeps the surface under `bouwrijp` and `tin`/`N`. With `SAMENVOEGEN=nee` a grading becomes a surface of its own.
+
+A plateau or slope drawn again with the same `NAAM=` replaces the earlier one, in one undo step: its lines, hatching, texts and triangles. It keeps its identity. In the design surface it takes the earlier one's place in the order. The drawing keeps each grading's own triangles (XRecord `OPENINFRA/GRADINGS`), and the surface is laid again from them. The result is the same as when the gradings had been drawn so from the start.
 
 ## Exact earthwork between two TINs (`CIV_VOLUME BASIS=TIN`, `CIV_VOLUME_TIN`)
 
@@ -181,3 +185,4 @@ JSON (`ID=`): `stations` (per station: cut, fill, reused, waste, mass), `balansp
 - With a fall, the slopes of two edges meet on the line of equal distance; their heights there differ slightly when the edges have different heights, which gives a vertical step of a few millimetres in the TIN.
 - Where a fill slope meets a cut slope of another grading, the newest wins, which can leave a step: no feasible slope connects them.
 - Removing a grading from the design surface is not built in: undo, or draw the gradings again.
+- A design surface made before the gradings' own triangles were kept cannot be laid again. A grading drawn again there is laid over the surface as a new one, and the earlier triangles stay below it.
