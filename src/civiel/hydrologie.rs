@@ -199,16 +199,27 @@ impl Flow {
 
     /// The triangle that holds a point.
     pub fn locate(&self, p: XY) -> Option<usize> {
+        self.holding(p).next()
+    }
+
+    /// The triangles that hold a point in plan.
+    fn holding(&self, p: XY) -> impl Iterator<Item = usize> + '_ {
         let c = ((p[0] - self.origin[0]) / self.cell).floor();
         let r = ((p[1] - self.origin[1]) / self.cell).floor();
-        if c < 0.0 || r < 0.0 || c as usize >= self.cols || r as usize >= self.rows {
-            return None;
-        }
-        self.cells[r as usize * self.cols + c as usize].iter().map(|t| *t as usize).find(|&t| {
+        let inside = c >= 0.0 && r >= 0.0 && (c as usize) < self.cols && (r as usize) < self.rows;
+        let cell: &[u32] = if inside { &self.cells[r as usize * self.cols + c as usize] } else { &[] };
+        cell.iter().map(|t| *t as usize).filter(move |&t| {
             let [a, b, c] = self.tin.triangles[t].map(|i| self.xy(i));
             let s = 1e-9 * len(sub(b, a)).max(len(sub(c, a)));
             cross(sub(b, a), sub(p, a)) >= -s && cross(sub(c, b), sub(p, b)) >= -s && cross(sub(a, c), sub(p, c)) >= -s
         })
+    }
+
+    /// Where the composite has a seam (two deliveries side by side, or one
+    /// over the other, at different heights) its triangles share no edge:
+    /// the triangle beyond `t` in plan at `p`, a point just past its edge.
+    fn beyond(&self, t: usize, p: XY) -> Option<usize> {
+        self.holding(p).find(|&u| u != t)
     }
 
     fn plane_z(&self, t: usize, p: XY) -> f64 {
@@ -371,7 +382,35 @@ impl Flow {
                     let (zu, zw) = (self.tin.points[iu][2], self.tin.points[iw][2]);
                     pts.push([q[0], q[1], zu + mu * (zw - zu)]);
                     let Some(t2) = self.nb[t][k] else {
-                        return Some(DropPath { points: pts, stop: Stop::Edge });
+                        // No neighbour along the edge: the outline, or a
+                        // seam of the composite. Across a seam the drop
+                        // goes on, down a step; against a higher one it
+                        // runs along it, down.
+                        let past = [q[0] + d[0] * size * 1e-6, q[1] + d[1] * size * 1e-6];
+                        let Some(t2) = self.beyond(t, past) else {
+                            return Some(DropPath { points: pts, stop: Stop::Edge });
+                        };
+                        let (here, there) = (zu + mu * (zw - zu), self.plane_z(t2, q));
+                        let step = 1e-9 * (1.0 + here.abs());
+                        if there <= here + step {
+                            if there < here - step {
+                                pts.push([q[0], q[1], there]);
+                            }
+                            cur = q;
+                            state = At::Tri(t2);
+                            continue;
+                        }
+                        let v = if zu < zw {
+                            iu
+                        } else if zw < zu {
+                            iw
+                        } else {
+                            return Some(DropPath { points: pts, stop: Stop::Pit });
+                        };
+                        pts.push(self.tin.points[v]);
+                        cur = self.xy(v);
+                        state = At::Vert(v);
+                        continue;
                     };
                     // Does the drop go on into the next triangle, or do both
                     // slope towards this edge (a channel)?
@@ -440,6 +479,21 @@ impl Flow {
                             seen.remove(&w);
                             state = At::Vert(w);
                             continue;
+                        }
+                    }
+                    if best.is_none() && self.border[v] {
+                        // On the outline of its piece of the composite: down
+                        // a step onto the ground beside it, if that is lower.
+                        let beside: Vec<(usize, f64)> = self.holding(pv).filter(|u| !self.around[v].contains(u)).map(|u| (u, self.plane_z(u, pv))).collect();
+                        let step = 1e-9 * (1.0 + zv.abs());
+                        if let Some(&(u, z)) = beside.iter().filter(|(_, z)| *z < zv - step).min_by(|a, b| a.1.total_cmp(&b.1)) {
+                            pts.push([pv[0], pv[1], z]);
+                            hop_from = None;
+                            state = At::Tri(u);
+                            continue;
+                        }
+                        if !beside.is_empty() {
+                            return Some(DropPath { points: pts, stop: Stop::Pit });
                         }
                     }
                     match best {
@@ -830,19 +884,45 @@ fn tool_layer(name: &str, aci: u8) -> LayerSpec {
     LayerSpec { name: name.into(), color: aci, rgb: crate::nlcs::color_rgb(aci), true_color: None, lineweight: None, linetype: "CONTINUOUS".into(), object_id: 0 }
 }
 
-/// The current existing ground that water from `from` can reach (the
-/// deliveries under those points and the ones they touch, on and on, as
-/// one surface), else the design surface, and what it is.
-fn existing_or_design(doc: &ocs_plugin_api::host::codec::CadDocument, from: &[XY]) -> Result<Option<(Tin, String)>, String> {
-    match super::levering::surface(doc, 'B', super::levering::Scope::Connected(from.to_vec()))? {
-        Some(c) => {
-            let label = t!("TIN in de tekening ({} driehoeken){}", "TIN in the drawing ({} triangles){}", c.tin.triangles.len(), c.said());
-            Ok(Some((c.tin, label)))
+/// The terrain water runs over in the drawing.
+enum Terrain {
+    /// The existing ground that water from some points can reach, as one
+    /// surface; its height references still to be checked.
+    Ground(super::levering::Composite),
+    Design(Tin),
+}
+
+impl Terrain {
+    fn tin(&self) -> &Tin {
+        match self {
+            Terrain::Ground(c) => &c.tin,
+            Terrain::Design(t) => t,
         }
-        None => Ok(Tin::design(doc)?.map(|t| {
-            let label = t!("TIN in de tekening ({} driehoeken)", "TIN in the drawing ({} triangles)", t.triangles.len());
-            (t, label)
-        })),
+    }
+
+    /// Checks the height references where the water ran (`at`), or of all
+    /// of it, and says what it ran over.
+    fn checked(&mut self, at: Option<&[XY]>) -> Result<String, String> {
+        match self {
+            Terrain::Ground(c) => {
+                match at {
+                    Some(points) => c.check_at(points)?,
+                    None => c.check_all()?,
+                };
+                Ok(t!("TIN in de tekening ({} driehoeken){}", "TIN in the drawing ({} triangles){}", c.tin.triangles.len(), c.said()))
+            }
+            Terrain::Design(t) => Ok(t!("TIN in de tekening ({} driehoeken)", "TIN in the drawing ({} triangles)", t.triangles.len())),
+        }
+    }
+}
+
+/// The current existing ground that water from `from` can reach (the
+/// deliveries under those points and the ones it can run onto, on and on,
+/// as one surface), else the design surface.
+fn existing_or_design(doc: &ocs_plugin_api::host::codec::CadDocument, from: &[XY]) -> Result<Option<Terrain>, String> {
+    match super::levering::surface(doc, 'B', super::levering::Scope::Connected(from.to_vec()))? {
+        Some(c) => Ok(Some(Terrain::Ground(c))),
+        None => Ok(Tin::design(doc)?.map(Terrain::Design)),
     }
 }
 
@@ -865,7 +945,10 @@ impl DropSession {
     pub fn new(opt: &super::CivielOptions, spacing: f64, progress: &dyn Fn(String)) -> Result<DropSession, String> {
         let ctx = Ctx::new(opt)?;
         let doc = super::document(&["tin"], &[])?;
-        let ground = if existing_or_design(&doc, &[])?.is_some() {
+        // Whether the drawing has terrain of its own: which of it a drop
+        // runs over, and so its height references, is known per run.
+        let own = doc.model_space_entities().any(|e| matches!(super::terrein::terrain_status(e), Some('B' | 'N')));
+        let ground = if own {
             DropGround::Drawing(doc)
         } else {
             let bron = super::hoogtebron(&ctx)?;
@@ -880,13 +963,21 @@ impl DropSession {
 
     /// Paths from drawing points, drawn as 3D polylines on OI-WATERDRUPPEL.
     pub fn run(&mut self, starts: &[XY]) -> Result<String, String> {
-        let built;
-        let (flow, source) = match &self.ground {
-            DropGround::Fetched(flow, source) => (flow, source.clone()),
+        let (paths, source) = match &self.ground {
+            DropGround::Fetched(flow, source) => (starts.iter().map(|p| flow.drop_path(*p)).collect::<Vec<_>>(), source.clone()),
             DropGround::Drawing(doc) => {
-                let (tin, source) = existing_or_design(doc, starts)?.ok_or(tr("geen terrein in de tekening", "no terrain in the drawing"))?;
-                built = Flow::new(tin);
-                (&built, source)
+                let mut terrain = existing_or_design(doc, starts)?.ok_or(tr("geen terrein in de tekening", "no terrain in the drawing"))?;
+                let flow = Flow::new(terrain.tin().clone());
+                let paths: Vec<Option<DropPath>> = starts.iter().map(|p| flow.drop_path(*p)).collect();
+                // The ground the drops ran over: its points and halfway
+                // along each piece (a step down a seam has both sides).
+                let mut at: Vec<XY> = Vec::new();
+                for path in paths.iter().flatten() {
+                    at.extend(path.points.iter().map(|q| [q[0], q[1]]));
+                    at.extend(path.points.windows(2).map(|w| [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0]));
+                }
+                let source = terrain.checked(Some(&at))?;
+                (paths, source)
             }
         };
         let f = self.ctx.f;
@@ -895,8 +986,8 @@ impl DropSession {
         let mut out = Out::default();
         let mut rows = Vec::new();
         let mut texts = Vec::new();
-        for p in starts {
-            let Some(path) = flow.drop_path(*p) else {
+        for (p, path) in starts.iter().zip(paths) {
+            let Some(path) = path else {
                 texts.push(t!("{:.1}, {:.1}: buiten het terrein", "{:.1}, {:.1}: outside the surface", p[0], p[1]));
                 continue;
             };
@@ -1022,9 +1113,10 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(St
     let want = req.source.as_deref().map(|s| s.to_ascii_uppercase());
     if want.as_deref() != Some("AHN") {
         let doc = super::document(&["tin"], &[])?;
-        if let Some((t, label)) = existing_or_design(&doc, outlets)? {
+        if let Some(mut terrain) = existing_or_design(&doc, outlets)? {
+            let label = terrain.checked(None)?;
             progress(tr("Raster van de TIN…", "Grid from the TIN…"));
-            let grid = grid_from_tin(&t, req.cell, ctx.f)?;
+            let grid = grid_from_tin(terrain.tin(), req.cell, ctx.f)?;
             return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), source: t!("{label}, cel {} m", "{label}, cell {} m", req.cell) });
         }
         if want.as_deref() == Some("TIN") {

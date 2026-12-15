@@ -16,6 +16,7 @@ use crate::nlcs::Element;
 
 pub type P3 = [f64; 3];
 
+#[derive(Clone)]
 pub struct Tin {
     pub points: Vec<P3>,
     /// Counter-clockwise vertex indices.
@@ -25,6 +26,7 @@ pub struct Tin {
 }
 
 /// Triangles per cell of a uniform grid, for height lookups.
+#[derive(Clone)]
 struct Index {
     origin: XY,
     cell: f64,
@@ -123,10 +125,16 @@ impl Tin {
 
     /// A TIN from 3D faces: shared corners become shared vertices again.
     pub fn from_faces(faces: &[[P3; 3]]) -> Option<Tin> {
+        Self::from_faces_kept(faces).map(|(tin, _)| tin)
+    }
+
+    /// [`Tin::from_faces`], and for each triangle the face it came from.
+    pub(crate) fn from_faces_kept(faces: &[[P3; 3]]) -> Option<(Tin, Vec<usize>)> {
         let mut points = Vec::new();
         let mut ids: HashMap<(i64, i64, i64), usize> = HashMap::new();
         let mut triangles = Vec::with_capacity(faces.len());
-        for f in faces {
+        let mut kept = Vec::with_capacity(faces.len());
+        for (i, f) in faces.iter().enumerate() {
             let t = f.map(|p| {
                 let key = ((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64, (p[2] * 1000.0).round() as i64);
                 *ids.entry(key).or_insert_with(|| {
@@ -136,9 +144,10 @@ impl Tin {
             });
             if t[0] != t[1] && t[1] != t[2] && t[0] != t[2] {
                 triangles.push(t);
+                kept.push(i);
             }
         }
-        (!triangles.is_empty()).then(|| Tin::assemble(points, triangles))
+        (!triangles.is_empty()).then(|| (Tin::assemble(points, triangles), kept))
     }
 
     /// Keep a missing terrain distinct from a conflict. Only the former
@@ -181,6 +190,12 @@ impl Tin {
 
     /// Height (drawing units) at a point, linear in its triangle.
     pub fn height(&self, p: XY) -> Option<f64> {
+        self.at(p).map(|(_, z)| z)
+    }
+
+    /// The triangle that gives the height at a point (the first one on an
+    /// edge they share), and that height.
+    pub(crate) fn at(&self, p: XY) -> Option<(usize, f64)> {
         for &t in self.index.candidates(p) {
             let [a, b, c] = self.triangles[t as usize].map(|i| self.points[i]);
             let d = area2(a, b, c);
@@ -188,7 +203,7 @@ impl Tin {
             let (u, v, w) = (area2(q, b, c) / d, area2(a, q, c) / d, area2(a, b, q) / d);
             let eps = -1e-9;
             if u >= eps && v >= eps && w >= eps {
-                return Some(u * a[2] + v * b[2] + w * c[2]);
+                return Some((t as usize, u * a[2] + v * b[2] + w * c[2]));
             }
         }
         None
@@ -398,20 +413,22 @@ pub(crate) fn next_name() -> String {
 /// A TIN as 3D faces on OG-TRIANGULATIE and its outline on OG-GRENS; the
 /// object data sits on the first face and the outline. Returns the face layer.
 pub fn draw(ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, place: &[(&'static str, String)], out: &mut Out) -> Result<(crate::nlcs::LayerSpec, usize), String> {
-    draw_referenced(ctx, tin, name, source, max_edge_m, &tin.reference, place, out)
+    draw_referenced(ctx, tin, name, source, max_edge_m, &tin.reference, place, out).map(|(spec, meshes, _)| (spec, meshes))
 }
 
 /// `place`: its place in the existing ground and its origin
-/// ([`super::levering::Placement::stamp`]).
+/// ([`super::levering::Placement::stamp`]). Also returns the terrain ID it
+/// wrote: its meshes are known by it once written.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_referenced(
     ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, reference: &HeightReference, place: &[(&'static str, String)], out: &mut Out,
-) -> Result<(crate::nlcs::LayerSpec, usize), String> {
+) -> Result<(crate::nlcs::LayerSpec, usize, String), String> {
+    // A basename, a surface name and equal vertex counts do not identify a
+    // delivery. Every tile and boundary gets this same ID.
+    let id = uuid::Uuid::new_v4().to_string();
     let mut pairs = vec![
         ("terrein", name.to_string()),
-        // A basename, a surface name and equal vertex counts do not
-        // identify a delivery. Every tile and boundary gets this same ID.
-        (TERRAIN_ID, uuid::Uuid::new_v4().to_string()),
+        (TERRAIN_ID, id.clone()),
         ("bron", source.to_string()),
         ("punten", tin.points.len().to_string()),
         ("driehoeken", tin.triangles.len().to_string()),
@@ -443,7 +460,7 @@ pub(super) fn draw_referenced(
         cm.extended_data.add_record(d.clone());
         out.put(&border, [e]);
     }
-    Ok((faces, meshes))
+    Ok((faces, meshes, id))
 }
 
 /// What a TIN is made of.
@@ -517,10 +534,10 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     // Fetched from a source of the catalogue: a model; else measured.
     use super::levering::{Origin, Placement};
     let origin = if provider.is_some() { Origin::Model } else { Origin::Survey };
-    let placement = Placement::plan(choice, opt.nlcs.status, origin, None, &[&tin])?;
+    let placement = Placement::plan(choice, opt.nlcs.status, origin, &[(&tin, Default::default())])?;
     let name = next_name();
     let mut out = Out::default();
-    let (faces, meshes) = draw_referenced(&ctx, &tin, &name, &source, max_edge / ctx.f, &vertical, &placement.stamp(0), &mut out)?;
+    let (faces, meshes, _) = draw_referenced(&ctx, &tin, &name, &source, max_edge / ctx.f, &vertical, &placement.stamp(0), &mut out)?;
     let (zmin, zmax) = tin.range();
     super::api::note("terrein", name.clone());
     super::api::note("driehoeken", tin.triangles.len());
@@ -582,28 +599,33 @@ fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
         .collect()
 }
 
-/// The whole terrain a tool works on: the selected deliveries, else the
-/// current existing ground, else the design; as one surface, the delivery
-/// on top counting where they overlap. With it, what it says about the
-/// deliveries when several show. Different height references among them
-/// stop the tool.
+/// The whole terrain a tool works on: the selected faces (on any layer),
+/// else the current existing ground, else the design; with `OPPERVLAK=`,
+/// the selected faces of that status, else all of it. As one surface, the
+/// delivery on top counting where they overlap. With it, what it says
+/// about the deliveries when several show. Different height references
+/// among them stop the tool.
 fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(Tin, String)>, String> {
-    use super::levering::{surface, Scope};
-    let composite = |c: Option<super::levering::Composite>| c.map(|c| {
+    use super::levering::{surface, Composite, Scope};
+    let checked = |c: Option<Composite>| -> Result<Option<(Tin, String)>, String> {
+        let Some(mut c) = c else { return Ok(None) };
+        c.check_all()?;
         let said = c.said();
-        (c.tin, said)
-    });
+        Ok(Some((c.tin, said)))
+    };
     let faces = selected_faces(doc);
     match which {
         Surface::Status('N') => Ok(Tin::design(doc)?.map(|t| (t, String::new()))),
-        Surface::Status(c) if c == 'B' && !faces.is_empty() => surface(doc, 'B', Scope::Faces(&faces)).map(composite),
-        Surface::Status(c) => surface(doc, c, Scope::All).map(composite),
+        Surface::Status(c) => {
+            let mine: HashSet<Handle> = faces.into_iter().filter(|h| doc.get_entity(*h).and_then(terrain_status) == Some(c)).collect();
+            checked(if mine.is_empty() { surface(doc, c, Scope::All)? } else { surface(doc, c, Scope::Faces(&mine))? })
+        }
         Surface::Auto => {
             if !faces.is_empty() {
-                return surface(doc, 'B', Scope::Faces(&faces)).map(composite);
+                return checked(surface(doc, 'B', Scope::Faces(&faces))?);
             }
             match surface(doc, 'B', Scope::All)? {
-                Some(c) => Ok(composite(Some(c))),
+                Some(c) => checked(Some(c)),
                 None => Ok(Tin::design(doc)?.map(|t| (t, String::new()))),
             }
         }
@@ -723,12 +745,14 @@ impl TerrainGroups {
     }
 
     /// The delivery of a triangulated mesh or face, as `deliveries` groups it.
-    fn delivery(&self, e: &EntityType) -> String {
+    /// Faces without object data are one delivery per layer: faces of
+    /// another status, or on another layer, are another terrain.
+    pub(super) fn delivery(&self, e: &EntityType) -> String {
         if matches!(e, EntityType::Mesh(_)) && crate::object_data::value(e, "driehoeken").is_none() {
-            format!("mesh:{:?}", e.common().handle)
-        } else {
-            self.key(e)
+            return format!("mesh:{:?}", e.common().handle);
         }
+        let key = self.key(e);
+        if key.is_empty() { format!("plain:{}", e.common().layer) } else { key }
     }
 
     pub(super) fn deliveries<'a>(&self, entities: impl Iterator<Item = &'a EntityType>) -> Result<Vec<Delivery>, String> {

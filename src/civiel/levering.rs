@@ -5,30 +5,37 @@
 //! The existing ground is an ordered composite of the current deliveries of
 //! status B: at any place the highest delivery that covers it gives the
 //! height, the ones under it fill where it does not lie. An overlap is never
-//! a reason to refuse; only height references that differ across what a
-//! tool actually uses are.
+//! a reason to refuse; only height references that differ across the ground
+//! a tool actually reads are.
 //!
 //! - A tool that samples asks [`Ground`] per place; a tool that takes a
 //!   whole terrain asks [`surface`] for its scope and gets the composite as
-//!   one surface: each lower delivery clipped by the plan cover of the ones
-//!   above it, exactly, triangle by triangle.
+//!   one surface ([`Composite`]): each lower delivery clipped by the plan
+//!   cover of the ones above it, exactly, triangle by triangle. Every
+//!   triangle knows the delivery it comes from, so the tool checks the
+//!   height references of what shows where it works: at its points, along
+//!   its lines, under its design, or all of it.
 //! - The order is a number on each delivery (`oi.terrain.v1.order`, higher
 //!   lies on top), written when it arrives and changed with
-//!   `CIV_TERRAIN_ORDER`. The default place: a measured delivery (from the
-//!   designer's file or drawing) lies above a model (fetched from a source
-//!   of the catalogue, or a city model); between two of the same kind the
-//!   later survey date when both state one, otherwise the later arrival. A
-//!   delivery without a number (from before this rule, or from other CAD)
-//!   takes its place by its origin and arrival (handle order).
+//!   `CIV_TERRAIN_ORDER`; after every change the current deliveries have
+//!   distinct numbers in the order shown. The default place: a measured
+//!   delivery (from the designer's file or drawing) lies above a model
+//!   (fetched from a source of the catalogue, or a city model); between two
+//!   of the same kind the later survey date, else the later file date,
+//!   else the later arrival. A delivery without a number (from before this
+//!   rule, or from other CAD) takes its place by its origin and arrival
+//!   (handle order).
 //! - A revision replaces its predecessor ([`Replacement`]): the old delivery
 //!   moves to the status V layers of its objects (NLCS "vervallen"), keeps
-//!   its data and records its successor, and no tool reads it as ground.
+//!   its data and records its successor by the handle of the successor's
+//!   first mesh, and no tool reads it as ground. What a delivery replaces is
+//!   read from the deliveries that point at it.
 //!
 //! Everything is plain DWG data: layers and the object data (XDATA) of the
 //! delivery's meshes and outlines.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::XDataValue;
@@ -49,18 +56,19 @@ macro_rules! t {
     };
 }
 
-/// The successor's name on a superseded delivery, and its ID.
+/// On a superseded delivery: its successor's name, and the handle of the
+/// successor's first mesh (a copy has its own; DWG keeps handles).
 const REPLACED_BY: &str = "vervangen_door";
 const REPLACED_BY_ID: &str = "oi.terrain.v1.replaced_by";
-/// The predecessor's name on the delivery that replaced it, and its ID.
-const REPLACES: &str = "vervangt";
-const REPLACES_ID: &str = "oi.terrain.v1.replaces";
 /// A delivery's place in the existing ground: higher lies on top.
 pub(crate) const ORDER: &str = "oi.terrain.v1.order";
 /// Where a delivery's heights come from: `model` or `survey`.
 pub(crate) const ORIGIN: &str = "oi.terrain.v1.origin";
 /// The survey date a delivery states (ISO 8601, `2025-06-01`).
 pub(crate) const DATE: &str = "oi.terrain.v1.date";
+/// The date the file it came in was written, when that is all it states:
+/// the survey was before it.
+pub(crate) const DELIVERED: &str = "oi.terrain.v1.delivered";
 
 /// Heights closer than this (metres) are the same ground.
 const SAME_HEIGHT_M: f64 = 0.001;
@@ -76,8 +84,16 @@ pub enum Origin {
 }
 
 impl Origin {
-    fn read(value: Option<&str>) -> Origin {
-        if value == Some("model") { Origin::Model } else { Origin::Survey }
+    /// As recorded; a terrain drawn before the origin was recorded is a
+    /// model when its source names what was fetched from the catalogue or
+    /// read from a city model.
+    fn read(value: Option<&str>, source: &str) -> Origin {
+        match value {
+            Some("model") => Origin::Model,
+            Some(_) => Origin::Survey,
+            None if super::Hoogtebron::fetched(source) => Origin::Model,
+            None => Origin::Survey,
+        }
     }
 
     pub(crate) fn text(self) -> &'static str {
@@ -109,6 +125,9 @@ impl Origin {
 enum Reason {
     Kind,
     Date,
+    /// One states a survey date, the other only the date of its file.
+    Dated,
+    Delivered,
     Later,
     Chosen,
     Order,
@@ -119,6 +138,8 @@ impl Reason {
         match self {
             Reason::Kind => "soort",
             Reason::Date => "datum",
+            Reason::Dated => "meetdatum",
+            Reason::Delivered => "leverdatum",
             Reason::Later => "later",
             Reason::Chosen => "gekozen",
             Reason::Order => "volgorde",
@@ -131,7 +152,11 @@ impl Reason {
             (Reason::Kind, false) => tr("een model ligt onder een meting", "a model lies under a survey"),
             (Reason::Date, true) => tr("latere meetdatum", "later survey date"),
             (Reason::Date, false) => tr("eerdere meetdatum", "earlier survey date"),
-            (Reason::Later, true) => tr("later ingelezen, geen meetdatum in beide", "arrived later, no survey date in both"),
+            (Reason::Dated, true) => tr("een meetdatum, de andere alleen de datum van zijn bestand", "a survey date, the other only the date of its file"),
+            (Reason::Dated, false) => tr("alleen de datum van het bestand, de andere een meetdatum", "only the date of its file, the other a survey date"),
+            (Reason::Delivered, true) => tr("later geschreven bestand, geen meetdatum in beide", "file written later, no survey date in both"),
+            (Reason::Delivered, false) => tr("eerder geschreven bestand", "file written earlier"),
+            (Reason::Later, true) => tr("later ingelezen, geen datum die beslist", "arrived later, no date decides"),
             (Reason::Later, false) => tr("eerder ingelezen", "arrived earlier"),
             (Reason::Chosen, _) => tr("zo gekozen", "as chosen"),
             (Reason::Order, _) => tr("volgens de volgorde in de tekening", "by the order in the drawing"),
@@ -139,36 +164,63 @@ impl Reason {
     }
 }
 
+/// The dates a delivery states: when it was measured, and when the file
+/// it came in was written (`YYYY-MM-DD`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Dates {
+    pub survey: Option<String>,
+    pub delivered: Option<String>,
+}
+
 /// What decides a delivery's default place.
 #[derive(Clone, Debug)]
 pub struct Key {
     origin: Origin,
-    date: Option<String>,
+    dates: Dates,
     /// Arrival: the first handle; a delivery still to be drawn is the last.
     first: u64,
 }
 
 impl Key {
     /// A delivery about to arrive.
-    pub(crate) fn arriving(origin: Origin, date: Option<String>) -> Key {
-        Key { origin, date, first: u64::MAX }
+    pub(crate) fn arriving(origin: Origin, dates: Dates) -> Key {
+        Key { origin, dates, first: u64::MAX }
     }
 
-    /// Whether `self` lies above `other` by default, and why.
+    /// Whether `self` lies above `other` by default.
+    pub(crate) fn above(&self, other: &Key) -> bool {
+        self.over(other).0
+    }
+
+    /// Whether `self` lies above `other` by default, and why. A survey date
+    /// decides between two that state one, and lies above a delivery that
+    /// states only the date its file was written: a file can be written long
+    /// after its survey (an export, a copy). Between two that state only
+    /// the date of their file, the later file lies on top; otherwise the
+    /// later arrival.
     fn over(&self, other: &Key) -> (bool, Reason) {
         if self.origin != other.origin {
             return (self.origin > other.origin, Reason::Kind);
         }
-        if let (Some(a), Some(b)) = (&self.date, &other.date) {
-            if a != b {
-                return (a > b, Reason::Date);
+        let (a, b) = (&self.dates, &other.dates);
+        match (&a.survey, &b.survey) {
+            (Some(x), Some(y)) if x != y => return (x > y, Reason::Date),
+            (Some(_), None) if b.delivered.is_some() => return (true, Reason::Dated),
+            (None, Some(_)) if a.delivered.is_some() => return (false, Reason::Dated),
+            (None, None) => {
+                if let (Some(x), Some(y)) = (&a.delivered, &b.delivered) {
+                    if x != y {
+                        return (x > y, Reason::Delivered);
+                    }
+                }
             }
+            _ => {}
         }
         (self.first > other.first, Reason::Later)
     }
 }
 
-/// The survey date a file states, as `YYYY-MM-DD`; `None` for anything else.
+/// A date a file states, as `YYYY-MM-DD`; `None` for anything else.
 pub(crate) fn survey_date(text: &str) -> Option<String> {
     let d = text.trim().get(..10)?;
     let ok = d.char_indices().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
@@ -187,10 +239,12 @@ pub(crate) struct Delivery {
     /// Its first mesh or face: the handle a designer can give.
     pub(crate) first: Handle,
     pub(crate) faces: Vec<Handle>,
+    /// On a superseded delivery: its successor's name as recorded.
     pub(crate) replaced_by: Option<String>,
-    pub(crate) replaces: Option<String>,
+    /// And the handle of its successor's first mesh.
+    replaced_by_id: Option<String>,
     origin: Origin,
-    date: Option<String>,
+    dates: Dates,
     order: Option<f64>,
     /// No object data of a delivery at all: 3D faces from other CAD.
     pub(crate) plain: bool,
@@ -209,19 +263,20 @@ impl Delivery {
         let faces = parts.iter().map(|e| e.common().handle).collect();
         let Some(tin) = Tin::read(parts.into_iter())? else { return Ok(None) };
         let name = value("terrein").or_else(|| value("corridor")).or_else(|| value("grading"));
+        let source = value("bron").unwrap_or_default();
         Ok(Some(Delivery {
             key,
             status,
             plain: name.is_none() && value(super::terrein::TERRAIN_ID).is_none() && value("bron").is_none(),
             name: name.unwrap_or_else(|| tr("Terrein", "Terrain").into()),
-            source: value("bron").unwrap_or_default(),
+            origin: Origin::read(value(ORIGIN).as_deref(), &source),
+            source,
             id: value(super::terrein::TERRAIN_ID),
             first: head.common().handle,
             faces,
             replaced_by: value(REPLACED_BY),
-            replaces: value(REPLACES),
-            origin: Origin::read(value(ORIGIN).as_deref()),
-            date: value(DATE).as_deref().and_then(survey_date),
+            replaced_by_id: value(REPLACED_BY_ID),
+            dates: Dates { survey: value(DATE).as_deref().and_then(survey_date), delivered: value(DELIVERED).as_deref().and_then(survey_date) },
             order: value(ORDER).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()),
             tin,
         }))
@@ -237,7 +292,7 @@ impl Delivery {
     }
 
     pub(crate) fn superseded(&self) -> bool {
-        self.status == 'V' && self.replaced_by.is_some()
+        self.status == 'V' && (self.replaced_by.is_some() || self.replaced_by_id.is_some())
     }
 
     /// Its place in the order: the number it carries, else by origin and arrival.
@@ -246,7 +301,7 @@ impl Delivery {
     }
 
     fn key(&self) -> Key {
-        Key { origin: self.origin, date: self.date.clone(), first: u64::from(self.first) }
+        Key { origin: self.origin, dates: self.dates.clone(), first: u64::from(self.first) }
     }
 
     /// Whether it lies above `other` in the drawing's order.
@@ -286,10 +341,17 @@ impl Deliveries {
         Self::read_where(doc, |_| true)
     }
 
-    /// The deliveries of the faces `keep` accepts.
+    /// The deliveries of the faces on terrain layers that `keep` accepts.
     pub(crate) fn read_where(doc: &CadDocument, keep: impl Fn(&EntityType) -> bool) -> Result<Deliveries, String> {
         let groups = TerrainGroups::new(doc);
         let all = groups.deliveries(doc.model_space_entities().filter(|e| terrain_status(e).is_some() && keep(e)))?;
+        Ok(Deliveries { all, groups })
+    }
+
+    /// The deliveries of the faces among `only`, on any layer: a selection.
+    fn read_faces(doc: &CadDocument, only: &HashSet<Handle>) -> Result<Deliveries, String> {
+        let groups = TerrainGroups::new(doc);
+        let all = groups.deliveries(doc.model_space_entities().filter(|e| only.contains(&e.common().handle)))?;
         Ok(Deliveries { all, groups })
     }
 
@@ -303,6 +365,21 @@ impl Deliveries {
         let mut out: Vec<&Delivery> = self.current(status).collect();
         out.sort_by(|a, b| bottom_up(a, b));
         out
+    }
+
+    /// The delivery that replaced a superseded one, while it is there.
+    fn successor(&self, d: &Delivery) -> Option<&Delivery> {
+        let id = d.replaced_by_id.as_deref()?.trim();
+        self.all.iter().find(|s| handle_text(s.first) == id).or_else(|| self.all.iter().find(|s| s.faces.iter().any(|h| handle_text(*h) == id)))
+    }
+
+    /// The deliveries `d` replaced.
+    fn predecessors(&self, d: &Delivery) -> Vec<&Delivery> {
+        self.all.iter().filter(|o| o.superseded() && self.successor(o).is_some_and(|s| s.first == d.first)).collect()
+    }
+
+    fn by_first(&self, first: Handle) -> Option<&Delivery> {
+        self.all.iter().find(|d| d.first == first)
     }
 
     /// A delivery by its terrain name (an exact name first), or by the
@@ -442,6 +519,11 @@ impl Ground {
         stacked(self.shown().iter().map(|d| d.name.as_str()))
     }
 
+    /// Their names, top first, as a list.
+    pub fn name_list(&self) -> Vec<String> {
+        self.used().map(|d| d.name.clone()).collect()
+    }
+
     pub fn label(&self) -> String {
         let shown = self.shown();
         let triangles: usize = shown.iter().map(|d| d.tin.triangles.len()).sum();
@@ -454,18 +536,19 @@ impl Ground {
 
     /// The deliveries of the first status under `footprint` as one
     /// surface (each clipped by the ones above it), for an exact volume.
-    /// They take part like samples.
+    /// The ones that show under the footprint take part like samples.
     pub fn surface_under(&mut self, footprint: &Tin) -> Option<Tin> {
         let (_, set) = self.sets.first()?;
         let under: Vec<usize> = (0..set.len()).filter(|&i| surfaces_overlap(footprint, &set[i].tin)).collect();
         let chosen: Vec<&Delivery> = under.iter().map(|&i| &set[i]).collect();
-        let (faces, shown) = layered(&chosen);
-        for &k in &shown {
-            if self.used.insert((0, under[k])) {
-                self.references.add(set[under[k]].tin.reference.clone());
+        let composite = Composite::of(&chosen)?;
+        for (k, used) in composite.within(&[footprint]).into_iter().enumerate() {
+            let i = under[composite.parts[k].at];
+            if used && self.used.insert((0, i)) {
+                self.references.add(set[i].tin.reference.clone());
             }
         }
-        let mut tin = Tin::from_faces(&faces)?;
+        let mut tin = composite.tin;
         tin.reference = self.references.for_calculation().ok()?;
         Some(tin)
     }
@@ -474,23 +557,20 @@ impl Ground {
 // ── The composite ───────────────────────────────────────────────────────────
 
 /// Several deliveries, top first, as one surface: each one clipped by the
-/// plan cover of those above it, exactly. The faces, and the indices of the
-/// deliveries that show.
+/// plan cover of those above it, exactly. The faces, and for each the
+/// delivery (index in `top_first`) it comes from.
 fn layered(top_first: &[&Delivery]) -> (Vec<[P3; 3]>, Vec<usize>) {
     let mut faces = Vec::new();
-    let mut shown = Vec::new();
+    let mut from = Vec::new();
     for (i, d) in top_first.iter().enumerate() {
         let e = d.tin.extent();
         let above: Vec<&Tin> = top_first[..i].iter().map(|a| &a.tin).filter(|a| boxes_meet(a.extent(), e)).collect();
-        let before = faces.len();
         for t in 0..d.tin.triangles.len() {
             uncovered(d.tin.corners(t), &above, &mut faces);
         }
-        if faces.len() > before {
-            shown.push(i);
-        }
+        from.resize(faces.len(), i);
     }
-    (faces, shown)
+    (faces, from)
 }
 
 fn boxes_meet(a: [f64; 4], b: [f64; 4]) -> bool {
@@ -545,18 +625,185 @@ fn uncovered(t: [P3; 3], above: &[&Tin], out: &mut Vec<[P3; 3]>) {
     }
 }
 
-/// The existing ground of one scope as one surface, and the deliveries
-/// that show in it, top first.
+/// Whether plan triangle `t` and a triangle of `footprint` share area.
+fn meets(t: [XY; 3], footprint: &Tin) -> bool {
+    let lo = [t.iter().map(|p| p[0]).fold(f64::MAX, f64::min), t.iter().map(|p| p[1]).fold(f64::MAX, f64::min)];
+    let hi = [t.iter().map(|p| p[0]).fold(f64::MIN, f64::max), t.iter().map(|p| p[1]).fold(f64::MIN, f64::max)];
+    let size = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-9);
+    let (eps, min_area) = (size * 1e-9, size * size * 1e-12);
+    let ccw = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1]) >= 0.0;
+    let poly = if ccw { t.to_vec() } else { vec![t[0], t[2], t[1]] };
+    footprint.triangles_near(lo, hi).into_iter().any(|u| {
+        let common = clip_to_triangle(&poly, footprint.corners(u).map(|p| [p[0], p[1]]), eps);
+        common.len() >= 3 && area_centroid(&common).0 > min_area
+    })
+}
+
+/// Whether a line segment runs through plan triangle `t` over a length.
+fn crosses(t: [XY; 3], a: XY, b: XY) -> bool {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let ccw = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1]) >= 0.0;
+    let t = if ccw { t } else { [t[0], t[2], t[1]] };
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for k in 0..3 {
+        let (p, q) = (t[k], t[(k + 1) % 3]);
+        let e = [q[0] - p[0], q[1] - p[1]];
+        // Inside is left of each edge: cross(e, x - p) >= 0.
+        let at_a = e[0] * (a[1] - p[1]) - e[1] * (a[0] - p[0]);
+        let rate = e[0] * d[1] - e[1] * d[0];
+        if rate.abs() < 1e-300 {
+            if at_a < 0.0 {
+                return false;
+            }
+            continue;
+        }
+        let s = -at_a / rate;
+        if rate > 0.0 {
+            lo = lo.max(s);
+        } else {
+            hi = hi.min(s);
+        }
+        if lo > hi {
+            return false;
+        }
+    }
+    let length = d[0].hypot(d[1]);
+    (hi - lo) * length > 1e-9 * length.max(1.0) || (length < 1e-12 && lo <= hi)
+}
+
+/// The triangles of `tin` that a line of `segments` runs through.
+pub(crate) fn along(tin: &Tin, segments: &[(XY, XY)]) -> Vec<usize> {
+    let mut out = BTreeSet::new();
+    for &(a, b) in segments {
+        let lo = [a[0].min(b[0]), a[1].min(b[1])];
+        let hi = [a[0].max(b[0]), a[1].max(b[1])];
+        for t in tin.triangles_near(lo, hi) {
+            if !out.contains(&t) && crosses(tin.corners(t).map(|p| [p[0], p[1]]), a, b) {
+                out.insert(t);
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// One delivery that shows in a composite.
+struct Part {
+    name: String,
+    reference: HeightReference,
+    /// Its index among the deliveries the composite was made of.
+    at: usize,
+}
+
+/// The existing ground of one scope as one surface. Each triangle knows
+/// the delivery it comes from: a tool checks the height references of the
+/// deliveries that show where it works.
 pub struct Composite {
     pub tin: Tin,
-    pub names: Vec<String>,
+    /// Per triangle of `tin`, the part it comes from.
+    from: Vec<usize>,
+    /// The deliveries that show, top first.
+    parts: Vec<Part>,
+    /// The parts the last check counted.
+    used: Vec<bool>,
 }
 
 impl Composite {
+    /// Deliveries, top first, as one surface; `None` when nothing shows.
+    fn of(top_first: &[&Delivery]) -> Option<Composite> {
+        let (faces, from_delivery) = layered(top_first);
+        let (tin, kept) = Tin::from_faces_kept(&faces)?;
+        let mut part_of: HashMap<usize, usize> = HashMap::new();
+        let mut parts: Vec<Part> = Vec::new();
+        let from = kept
+            .iter()
+            .map(|&f| {
+                let d = from_delivery[f];
+                *part_of.entry(d).or_insert_with(|| {
+                    parts.push(Part { name: top_first[d].name.clone(), reference: top_first[d].tin.reference.clone(), at: d });
+                    parts.len() - 1
+                })
+            })
+            .collect();
+        let used = vec![true; parts.len()];
+        Some(Composite { tin, from, parts, used })
+    }
+
+    fn references(&self, used: &[bool]) -> HeightReferences {
+        let mut references = HeightReferences::default();
+        for (p, u) in self.parts.iter().zip(used) {
+            if *u {
+                references.add(p.reference.clone());
+            }
+        }
+        references
+    }
+
+    /// The parts with a triangle among `triangles`.
+    fn parts_of(&self, triangles: impl IntoIterator<Item = usize>) -> Vec<bool> {
+        let mut used = vec![false; self.parts.len()];
+        for t in triangles {
+            used[self.from[t]] = true;
+        }
+        used
+    }
+
+    /// The parts with a triangle that shares plan area with `footprints`.
+    fn within(&self, footprints: &[&Tin]) -> Vec<bool> {
+        let mut used = vec![false; self.parts.len()];
+        for t in 0..self.tin.triangles.len() {
+            let part = self.from[t];
+            if used[part] {
+                continue;
+            }
+            let corners = self.tin.corners(t).map(|p| [p[0], p[1]]);
+            if footprints.iter().any(|f| meets(corners, f)) {
+                used[part] = true;
+            }
+        }
+        used
+    }
+
+    /// The parts in `used` may be used together: one height reference, now
+    /// the composite's. What it says names them from then on.
+    fn check(&mut self, used: Vec<bool>) -> Result<HeightReference, String> {
+        let reference = self.references(&used).for_calculation()?;
+        self.tin.reference = reference.clone();
+        self.used = used;
+        Ok(reference)
+    }
+
+    /// For a tool that uses all of it.
+    pub fn check_all(&mut self) -> Result<HeightReference, String> {
+        self.check(vec![true; self.parts.len()])
+    }
+
+    /// For a tool that reads it at `points` (drawing units).
+    pub fn check_at(&mut self, points: &[XY]) -> Result<HeightReference, String> {
+        let used = self.parts_of(points.iter().filter_map(|p| self.tin.at(*p).map(|(t, _)| t)));
+        self.check(used)
+    }
+
+    /// For a tool that reads it under a surface of its own (a design).
+    pub fn check_within(&mut self, footprints: &[&Tin]) -> Result<HeightReference, String> {
+        let used = self.within(footprints);
+        self.check(used)
+    }
+
+    /// For a tool that reads it along lines (sections, an axis).
+    pub fn check_along(&mut self, segments: &[(XY, XY)]) -> Result<HeightReference, String> {
+        let used = self.parts_of(along(&self.tin, segments));
+        self.check(used)
+    }
+
+    /// The names of the deliveries the last check counted, top first.
+    pub fn names(&self) -> Vec<String> {
+        self.parts.iter().zip(&self.used).filter(|(_, u)| **u).map(|(p, _)| p.name.clone()).collect()
+    }
+
     /// For a result: ` (bestaand maaiveld: Inmeting R1 boven AHN)` when
-    /// more than one delivery shows.
+    /// more than one delivery counted.
     pub fn said(&self) -> String {
-        said(&self.names)
+        said(&self.names())
     }
 }
 
@@ -572,21 +819,33 @@ fn said(names: &[String]) -> String {
 pub enum Scope<'a> {
     /// Every current delivery of the status.
     All,
-    /// The deliveries with a face among these (a selection).
+    /// The deliveries with a face among these (a selection), on any layer.
     Faces(&'a HashSet<Handle>),
     /// The deliveries that reach into this box (drawing units).
     Area([f64; 4]),
-    /// The deliveries under these points and those they touch, on and on:
-    /// all ground water from there can run over. None under them: all.
+    /// The deliveries under these points and those that join them, on and
+    /// on: all ground water from there can run over. None under them: all.
     Connected(Vec<XY>),
+}
+
+/// Whether water can run from one terrain onto the other: they overlap in
+/// plan, or the outline of one lies on the other (tiles side by side).
+fn joined(a: &Tin, b: &Tin) -> bool {
+    let (ea, eb) = (a.extent(), b.extent());
+    if ea[0] > eb[2] || eb[0] > ea[2] || ea[1] > eb[3] || eb[1] > ea[3] {
+        return false;
+    }
+    let on = |a: &Tin, b: &Tin| a.boundary().iter().flatten().any(|p| b.height([p[0], p[1]]).is_some());
+    surfaces_overlap(a, b) || on(a, b) || on(b, a)
 }
 
 /// The ground of one status as one surface, for a tool that takes a whole
 /// terrain: the current deliveries in `scope`, each clipped by the ones
-/// above it. Different height references among those that show stop it.
+/// above it. Unchecked: the tool checks the height references where it
+/// works ([`Composite::check_all`] and the others) before it draws.
 pub fn surface(doc: &CadDocument, status: char, scope: Scope) -> Result<Option<Composite>, String> {
     let deliveries = match &scope {
-        Scope::Faces(only) => Deliveries::read_where(doc, |e| only.contains(&e.common().handle))?,
+        Scope::Faces(only) => Deliveries::read_faces(doc, only)?,
         _ => Deliveries::read_where(doc, |e| terrain_status(e) == Some(status))?,
     };
     let mut chosen: Vec<Delivery> = deliveries.all.into_iter().filter(|d| d.status == status || matches!(scope, Scope::Faces(_))).collect();
@@ -598,14 +857,11 @@ pub fn surface(doc: &CadDocument, status: char, scope: Scope) -> Result<Option<C
         Scope::Connected(points) => {
             let mut keep: Vec<bool> = chosen.iter().map(|d| points.iter().any(|p| d.tin.height(*p).is_some())).collect();
             if keep.iter().any(|k| *k) {
-                let boxes: Vec<[f64; 4]> = chosen.iter().map(|d| d.tin.extent()).collect();
-                let touch = |a: [f64; 4], b: [f64; 4]| a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
-                loop {
-                    let grow: Vec<usize> = (0..chosen.len()).filter(|&i| !keep[i] && (0..chosen.len()).any(|j| keep[j] && touch(boxes[i], boxes[j]))).collect();
-                    if grow.is_empty() {
-                        break;
-                    }
-                    grow.into_iter().for_each(|i| keep[i] = true);
+                let mut fresh: Vec<usize> = (0..chosen.len()).filter(|&i| keep[i]).collect();
+                while !fresh.is_empty() {
+                    let grow: Vec<usize> = (0..chosen.len()).filter(|&i| !keep[i] && fresh.iter().any(|&j| joined(&chosen[i].tin, &chosen[j].tin))).collect();
+                    grow.iter().for_each(|&i| keep[i] = true);
+                    fresh = grow;
                 }
                 let mut k = keep.into_iter();
                 chosen.retain(|_| k.next().unwrap_or(false));
@@ -614,25 +870,8 @@ pub fn surface(doc: &CadDocument, status: char, scope: Scope) -> Result<Option<C
         _ => {}
     }
     chosen.sort_by(|a, b| bottom_up(b, a));
-    compose(chosen)
-}
-
-/// Deliveries, top first, as one surface with the reference of those that
-/// show.
-fn compose(chosen: Vec<Delivery>) -> Result<Option<Composite>, String> {
-    if chosen.len() < 2 {
-        return Ok(chosen.into_iter().next().map(|d| Composite { names: vec![d.name], tin: d.tin }));
-    }
     let refs: Vec<&Delivery> = chosen.iter().collect();
-    let (faces, shown) = layered(&refs);
-    let mut references = HeightReferences::default();
-    for &i in &shown {
-        references.add(chosen[i].tin.reference.clone());
-    }
-    let reference = references.for_calculation()?;
-    let Some(mut tin) = Tin::from_faces(&faces) else { return Ok(None) };
-    tin.reference = reference;
-    Ok(Some(Composite { tin, names: shown.iter().map(|&i| chosen[i].name.clone()).collect() }))
+    Ok(Composite::of(&refs))
 }
 
 /// Of two selected deliveries of the existing ground, whether `a` is the
@@ -646,8 +885,9 @@ pub(crate) fn lies_under(a: &Delivery, b: &Delivery) -> bool {
 
 /// The existing ground side of a volume: the deliveries (those that meet
 /// `opposite`, when it is given) as one surface, the one on top counting
-/// where they overlap; the declarations of those that show, unchecked
-/// (checked with the other side's), and what it says about them.
+/// where they overlap; the declarations of those that show under
+/// `opposite` (all that show without it), unchecked (checked with the
+/// other side's), and what it says about them.
 pub(crate) fn ground_side(mut chosen: Vec<Delivery>, opposite: &[&Tin]) -> Result<Option<(Tin, HeightReferences, String)>, String> {
     if !opposite.is_empty() && chosen.len() > 1 {
         chosen.retain(|d| opposite.iter().any(|o| surfaces_overlap(o, &d.tin)));
@@ -656,20 +896,13 @@ pub(crate) fn ground_side(mut chosen: Vec<Delivery>, opposite: &[&Tin]) -> Resul
         }
     }
     chosen.sort_by(|a, b| bottom_up(b, a));
-    let mut references = HeightReferences::default();
-    if chosen.len() < 2 {
-        return Ok(chosen.pop().map(|d| {
-            references.add(d.tin.reference.clone());
-            (d.tin, references, String::new())
-        }));
-    }
     let refs: Vec<&Delivery> = chosen.iter().collect();
-    let (faces, shown) = layered(&refs);
-    for &i in &shown {
-        references.add(chosen[i].tin.reference.clone());
-    }
-    let said = said(&shown.iter().map(|&i| chosen[i].name.clone()).collect::<Vec<_>>());
-    Ok(Tin::from_faces(&faces).map(|t| (t, references, said)))
+    let Some(mut composite) = Composite::of(&refs) else { return Ok(None) };
+    let used = if opposite.is_empty() { vec![true; composite.parts.len()] } else { composite.within(opposite) };
+    let references = composite.references(&used);
+    composite.used = used;
+    let said = composite.said();
+    Ok(Some((composite.tin, references, said)))
 }
 
 /// The largest height difference where two triangulations overlap, and
@@ -731,6 +964,53 @@ fn edit(e: &mut EntityType, remove: &[&str], set: &[(&str, String)]) {
     data.upsert_record(record);
 }
 
+/// Changes to the objects of deliveries already drawn, each object
+/// written once with all its changes.
+#[derive(Default)]
+struct Edits {
+    changed: Vec<EntityType>,
+    at: HashMap<Handle, usize>,
+    /// The layers they came from.
+    from: Vec<String>,
+}
+
+impl Edits {
+    /// Change every object of `d`.
+    fn on(&mut self, doc: &CadDocument, deliveries: &Deliveries, d: &Delivery, mut change: impl FnMut(&mut EntityType)) {
+        for e in objects(doc, deliveries, d) {
+            let h = e.common().handle;
+            let i = *self.at.entry(h).or_insert_with(|| {
+                self.from.push(e.common().layer.clone());
+                self.changed.push(e.clone());
+                self.changed.len() - 1
+            });
+            change(&mut self.changed[i]);
+        }
+    }
+
+    /// Its order number on every object of `d`.
+    fn number(&mut self, doc: &CadDocument, deliveries: &Deliveries, d: &Delivery, rank: f64) {
+        self.on(doc, deliveries, d, |e| edit(e, &[ORDER], &[(ORDER, format!("{rank}"))]));
+    }
+
+    /// New numbers for deliveries already in the order.
+    fn renumber(&mut self, doc: &CadDocument, deliveries: &Deliveries, ranks: &[(Handle, f64)]) {
+        for (first, rank) in ranks {
+            if let Some(d) = deliveries.by_first(*first) {
+                self.number(doc, deliveries, d, *rank);
+            }
+        }
+    }
+
+    /// Write them, in the caller's undo step.
+    fn write(self, label: &str) -> Result<usize, String> {
+        if self.changed.is_empty() {
+            return Ok(0);
+        }
+        update(label, self.changed, &self.from)
+    }
+}
+
 /// Write changed objects of earlier imports in one undo step. Their own
 /// layers and those they move to are unlocked for the change; only a layer
 /// that was locked is locked again, and a layer they move to when the one
@@ -757,38 +1037,32 @@ fn update(label: &str, changed: Vec<EntityType>, from: &[String]) -> Result<usiz
     })
 }
 
-/// Its new order number on every object of `d`.
-fn ordered(doc: &CadDocument, deliveries: &Deliveries, d: &Delivery, rank: f64, changed: &mut Vec<EntityType>, from: &mut Vec<String>) {
-    for e in objects(doc, deliveries, d) {
-        let mut e = e.clone();
-        from.push(e.common().layer.clone());
-        edit(&mut e, &[ORDER], &[(ORDER, format!("{rank}"))]);
-        changed.push(e);
-    }
+/// A place in the order: a delivery in the drawing, or the `i`-th that
+/// arrives (or moves).
+#[derive(Clone, Copy)]
+enum Slot<'a> {
+    Old(&'a Delivery),
+    New(usize),
 }
 
-/// The ranks around the default place of `key` in `stack` (bottom first,
-/// without it): directly under the lowest delivery that lies above it by
-/// default, else on top.
-fn default_slot(stack: &[&Delivery], key: &Key) -> (Option<f64>, Option<f64>) {
-    match stack.iter().position(|d| d.key().over(key).0) {
-        Some(i) => (i.checked_sub(1).map(|j| stack[j].rank()), Some(stack[i].rank())),
-        None => (stack.last().map(|d| d.rank()), None),
+/// `stack` (bottom first) with deliveries arriving at their default place,
+/// in the order they arrive: each directly under the lowest that lies
+/// above it by default, else on top.
+fn arrive<'a>(stack: &[&'a Delivery], keys: &[Key]) -> Vec<Slot<'a>> {
+    let key_of = |s: &Slot| match s {
+        Slot::Old(d) => d.key(),
+        Slot::New(i) => keys[*i].clone(),
+    };
+    let mut list: Vec<Slot> = stack.iter().map(|d| Slot::Old(d)).collect();
+    for (i, k) in keys.iter().enumerate() {
+        let at = list.iter().position(|s| key_of(s).over(k).0).unwrap_or(list.len());
+        list.insert(at, Slot::New(i));
     }
+    list
 }
 
-/// The ranks directly above (or under) `d` in `stack` (bottom first).
-fn beside(stack: &[&Delivery], d: &Delivery, above: bool) -> (Option<f64>, Option<f64>) {
-    let i = stack.iter().position(|s| s.key == d.key).unwrap_or(0);
-    if above {
-        (Some(d.rank()), stack.get(i + 1).map(|s| s.rank()))
-    } else {
-        (i.checked_sub(1).map(|j| stack[j].rank()), Some(d.rank()))
-    }
-}
-
-/// `n` ranks between `lo` and `hi`, in order.
-fn spread(lo: Option<f64>, hi: Option<f64>, n: usize, origin: Origin) -> Vec<f64> {
+/// `n` numbers between `lo` and `hi`, rising.
+fn spread(lo: Option<f64>, hi: Option<f64>, n: usize) -> Vec<f64> {
     (1..=n)
         .map(|i| {
             let i = i as f64;
@@ -796,10 +1070,61 @@ fn spread(lo: Option<f64>, hi: Option<f64>, n: usize, origin: Origin) -> Vec<f64
                 (Some(a), Some(b)) => a + (b - a) * i / (n as f64 + 1.0),
                 (Some(a), None) => a + i,
                 (None, Some(b)) => b - (n as f64 + 1.0 - i),
-                (None, None) => origin.base() + i,
+                (None, None) => i,
             }
         })
         .collect()
+}
+
+/// Order numbers for `list` (bottom first, with `n` arrivals in it): each
+/// arrival a number between its neighbours. When the deliveries already
+/// there do not all have distinct numbers rising in the order shown (a
+/// copy keeps its original's, a drawing from before numbers), or there is
+/// no room left between two, every one is numbered again from 1, in the
+/// order shown. The numbers of the arrivals, and of the deliveries already
+/// there that change.
+fn number(list: &[Slot], n: usize) -> (Vec<f64>, Vec<(Handle, f64)>) {
+    let mut new = vec![0.0; n];
+    let olds: Vec<Option<f64>> = list.iter().filter_map(|s| if let Slot::Old(d) = s { Some(d.order) } else { None }).collect();
+    let rising = olds.iter().all(Option::is_some) && olds.windows(2).all(|w| w[0] < w[1]);
+    if rising {
+        let rank = |s: &Slot| if let Slot::Old(d) = s { d.order } else { None };
+        let mut room = true;
+        let mut i = 0;
+        while i < list.len() {
+            if matches!(list[i], Slot::Old(_)) {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < list.len() && matches!(list[i], Slot::New(_)) {
+                i += 1;
+            }
+            let lo = start.checked_sub(1).and_then(|j| rank(&list[j]));
+            let hi = list.get(i).and_then(rank);
+            let mut below = lo;
+            for (k, r) in spread(lo, hi, i - start).into_iter().enumerate() {
+                room &= r.is_finite() && below.is_none_or(|b| r > b) && hi.is_none_or(|h| r < h);
+                below = Some(r);
+                if let Slot::New(m) = list[start + k] {
+                    new[m] = r;
+                }
+            }
+        }
+        if room {
+            return (new, Vec::new());
+        }
+    }
+    let mut changed = Vec::new();
+    for (i, s) in list.iter().enumerate() {
+        let r = (i + 1) as f64;
+        match s {
+            Slot::New(m) => new[*m] = r,
+            Slot::Old(d) if d.order != Some(r) => changed.push((d.first, r)),
+            Slot::Old(_) => {}
+        }
+    }
+    (new, changed)
 }
 
 fn current_existing(d: &Delivery) -> Result<(), String> {
@@ -838,22 +1163,32 @@ impl Choice {
     }
 }
 
-/// A new delivery's place, decided before anything is drawn: its order
-/// number goes into its object data as it is drawn.
+/// The places of an import's new deliveries, decided before anything is
+/// drawn: their order numbers go into their object data as they are drawn.
 pub(crate) struct Placement {
     origin: Origin,
-    date: Option<String>,
     /// Per new surface of existing ground, in the order they are drawn.
+    dates: Vec<Dates>,
     ranks: Vec<f64>,
+    /// Deliveries already there that get a new number in the same step.
+    renumbered: Vec<(Handle, f64)>,
     replacement: Option<Replacement>,
     chosen: bool,
 }
 
 impl Placement {
     /// `new`: the new surfaces that become existing ground, in drawing
-    /// coordinates. A design (status N) has no place in the order.
-    pub(crate) fn plan(choice: &Choice, status: crate::nlcs::Status, origin: Origin, date: Option<String>, new: &[&Tin]) -> Result<Placement, String> {
-        let mut placement = Placement { origin, date, ranks: Vec::new(), replacement: None, chosen: matches!(choice, Choice::Above(_) | Choice::Below(_)) };
+    /// coordinates and in the order they are drawn, with the dates each
+    /// states. A design (status N) has no place in the order.
+    pub(crate) fn plan(choice: &Choice, status: crate::nlcs::Status, origin: Origin, new: &[(&Tin, Dates)]) -> Result<Placement, String> {
+        let mut placement = Placement {
+            origin,
+            dates: new.iter().map(|(_, d)| d.clone()).collect(),
+            ranks: Vec::new(),
+            renumbered: Vec::new(),
+            replacement: None,
+            chosen: matches!(choice, Choice::Above(_) | Choice::Below(_)),
+        };
         if status != crate::nlcs::Status::B || new.is_empty() {
             if *choice != Choice::Default {
                 return Err(if new.is_empty() {
@@ -867,29 +1202,43 @@ impl Placement {
         let doc = super::document(&["tin"], &[])?;
         let deliveries = Deliveries::read(&doc)?;
         let stack = deliveries.stack('B');
-        let key = Key::arriving(origin, placement.date.clone());
-        let (lo, hi) = match choice {
+        let n = new.len();
+        // Later in the file is the later arrival.
+        let keys: Vec<Key> = new.iter().enumerate().map(|(i, (_, d))| Key { origin, dates: d.clone(), first: u64::MAX - (n - 1 - i) as u64 }).collect();
+        let list = match choice {
             Choice::Above(x) | Choice::Below(x) => {
                 let d = deliveries.find(&doc, x)?;
                 current_existing(d)?;
-                beside(&stack, d, matches!(choice, Choice::Above(_)))
+                let i = stack.iter().position(|s| s.first == d.first).unwrap_or(0);
+                let at = if matches!(choice, Choice::Above(_)) { i + 1 } else { i };
+                let mut list: Vec<Slot> = stack.iter().map(|s| Slot::Old(s)).collect();
+                for k in (0..n).rev() {
+                    list.insert(at, Slot::New(k));
+                }
+                list
             }
             Choice::Replaces(what) => {
-                placement.replacement = Some(Replacement::plan(&doc, &deliveries, what, new)?);
-                default_slot(&stack, &key)
+                let tins: Vec<&Tin> = new.iter().map(|(t, _)| *t).collect();
+                placement.replacement = Some(Replacement::plan(&doc, &deliveries, what, &tins)?);
+                arrive(&stack, &keys)
             }
-            Choice::Default => default_slot(&stack, &key),
+            Choice::Default => arrive(&stack, &keys),
         };
-        placement.ranks = spread(lo, hi, new.len(), origin);
+        (placement.ranks, placement.renumbered) = number(&list, n);
         Ok(placement)
     }
 
     /// The object data that puts new surface `i` (of existing ground) in
-    /// its place, and what it records about its origin.
+    /// its place, and what it records about its origin and dates.
     pub(crate) fn stamp(&self, i: usize) -> Vec<(&'static str, String)> {
         let mut out = vec![(ORIGIN, self.origin.text().to_owned())];
-        if let Some(d) = &self.date {
-            out.push((DATE, d.clone()));
+        if let Some(d) = self.dates.get(i) {
+            if let Some(s) = &d.survey {
+                out.push((DATE, s.clone()));
+            }
+            if let Some(f) = &d.delivered {
+                out.push((DELIVERED, f.clone()));
+            }
         }
         if let Some(r) = self.ranks.get(i) {
             out.push((ORDER, format!("{r}")));
@@ -898,9 +1247,19 @@ impl Placement {
     }
 
     /// After the new meshes are written, in the import's undo step: the
-    /// replacement, if one was asked.
+    /// new numbers of deliveries already there, and the replacement, if one
+    /// was asked.
     pub(crate) fn apply(&self, label: &str, new: &[Handle]) -> Result<Option<String>, String> {
-        self.replacement.as_ref().map(|r| r.apply(label, new)).transpose()
+        if self.renumbered.is_empty() && self.replacement.is_none() {
+            return Ok(None);
+        }
+        let doc = super::document_without_selection(&["tin", "as"], new)?;
+        let deliveries = Deliveries::read(&doc)?;
+        let mut edits = Edits::default();
+        edits.renumber(&doc, &deliveries, &self.renumbered);
+        let said = self.replacement.as_ref().map(|r| r.apply(&doc, &deliveries, new, &mut edits)).transpose()?;
+        edits.write(label)?;
+        Ok(said)
     }
 
     /// The end of an import's message: what it replaced, and for every
@@ -920,7 +1279,7 @@ fn order_note(new: &[Handle], chosen: bool) -> Option<String> {
     let mut lines = Vec::new();
     let mut found = Vec::new();
     for n in &mine {
-        for o in deliveries.stack('B').into_iter().rev().filter(|o| !mine.iter().any(|m| m.key == o.key)) {
+        for o in deliveries.stack('B').into_iter().rev().filter(|o| !mine.iter().any(|m| m.first == o.first)) {
             if !surfaces_overlap(&n.tin, &o.tin) {
                 continue;
             }
@@ -960,15 +1319,15 @@ fn order_note(new: &[Handle], chosen: bool) -> Option<String> {
 
 /// What a designer asked to be replaced, checked before anything is drawn.
 pub(crate) struct Replacement {
-    /// The group key and name of each delivery it replaces.
-    old: Vec<(String, String)>,
+    /// The first handle and label of each delivery it replaces.
+    old: Vec<(Handle, String)>,
 }
 
 impl Replacement {
     /// `<name or handle>[;…]`: current deliveries of status B, each lying
     /// under at least part of `new`.
     fn plan(doc: &CadDocument, deliveries: &Deliveries, what: &str, new: &[&Tin]) -> Result<Replacement, String> {
-        let mut old = Vec::new();
+        let mut old: Vec<(Handle, String)> = Vec::new();
         for part in what.split(';').map(str::trim).filter(|p| !p.is_empty()) {
             let d = deliveries.find(doc, part)?;
             current_existing(d)?;
@@ -979,7 +1338,9 @@ impl Replacement {
                     d.label()
                 ));
             }
-            old.push((d.key.clone(), d.name.clone()));
+            if !old.iter().any(|(h, _)| *h == d.first) {
+                old.push((d.first, d.label()));
+            }
         }
         if old.is_empty() {
             return Err(tr("VERVANGT: geef het terrein dat wordt vervangen (naam of handle)", "VERVANGT: give the terrain being replaced (name or handle)").into());
@@ -987,63 +1348,63 @@ impl Replacement {
         Ok(Replacement { old })
     }
 
-    /// Mark the delivery of `new` (any of its handles) as the revision,
-    /// inside the caller's undo step, and say what that leaves.
-    fn apply(&self, label: &str, new: &[Handle]) -> Result<String, String> {
-        let doc = super::document_without_selection(&["tin", "as"], new)?;
-        let deliveries = Deliveries::read(&doc)?;
+    /// Mark the deliveries of `new` (any of their handles) as the revision
+    /// of the old ones, in `edits`, and say what that leaves. Each old one
+    /// records the new delivery that lies over it (the highest, when more
+    /// do) as its successor.
+    fn apply(&self, doc: &CadDocument, deliveries: &Deliveries, new: &[Handle], edits: &mut Edits) -> Result<String, String> {
         let olds: Vec<&Delivery> = self
             .old
             .iter()
-            .map(|(key, name)| deliveries.all.iter().find(|d| &d.key == key).ok_or_else(|| t!("het terrein '{}' is niet meer in de tekening", "the terrain '{}' is no longer in the drawing", name)))
+            .map(|(first, label)| {
+                deliveries.by_first(*first).filter(|d| current_existing(d).is_ok()).ok_or_else(|| t!("het terrein {} is niet meer in de tekening", "the terrain {} is no longer in the drawing", label))
+            })
             .collect::<Result<_, _>>()?;
-        // The successor: the first new delivery that lies over what it replaces.
         let mine: Vec<&Delivery> = deliveries.all.iter().filter(|d| d.faces.iter().any(|h| new.contains(h))).collect();
-        let successor = *mine
-            .iter()
-            .find(|m| olds.iter().any(|o| surfaces_overlap(&m.tin, &o.tin)))
-            .or(mine.first())
-            .ok_or(tr("het nieuwe terrein is niet gevonden", "the new terrain was not found"))?;
-        if olds.iter().any(|d| d.key == successor.key) {
-            return Err(tr("een terrein kan zichzelf niet vervangen", "a terrain cannot replace itself").into());
-        }
-        let successor_id = successor.id.clone().unwrap_or_else(|| handle_text(successor.first));
-        let mut changed = Vec::new();
-        let mut from = Vec::new();
-        for d in &olds {
-            for e in objects(&doc, &deliveries, d) {
-                let mut e = e.clone();
-                from.push(e.common().layer.clone());
-                e.common_mut().layer = with_status(&e.common().layer, 'V');
-                edit(&mut e, &[REPLACED_BY, REPLACED_BY_ID], &[(REPLACED_BY, successor.name.clone()), (REPLACED_BY_ID, successor_id.clone())]);
-                changed.push(e);
+        let Some(&fallback) = mine.first() else { return Err(tr("het nieuwe terrein is niet gevonden", "the new terrain was not found").into()) };
+        let mut pairs: Vec<(&Delivery, &Delivery)> = Vec::new();
+        for o in &olds {
+            let s = mine.iter().copied().filter(|m| surfaces_overlap(&m.tin, &o.tin)).max_by(|a, b| bottom_up(a, b)).unwrap_or(fallback);
+            if s.first == o.first {
+                return Err(tr("een terrein kan zichzelf niet vervangen", "a terrain cannot replace itself").into());
             }
+            let (name, id) = (s.name.clone(), handle_text(s.first));
+            edits.on(doc, deliveries, o, |e| {
+                let layer = with_status(&e.common().layer, 'V');
+                e.common_mut().layer = layer;
+                edit(e, &[REPLACED_BY, REPLACED_BY_ID], &[(REPLACED_BY, name.clone()), (REPLACED_BY_ID, id.clone())]);
+            });
+            pairs.push((o, s));
         }
-        let names: Vec<String> = olds.iter().map(|d| d.name.clone()).collect();
-        let ids: Vec<String> = olds.iter().map(|d| d.id.clone().unwrap_or_else(|| handle_text(d.first))).collect();
-        for e in objects(&doc, &deliveries, successor) {
-            let mut e = e.clone();
-            from.push(e.common().layer.clone());
-            edit(&mut e, &[REPLACES, REPLACES_ID], &[(REPLACES, names.join("; ")), (REPLACES_ID, ids.join("; "))]);
-            changed.push(e);
-        }
-        update(label, changed, &from)?;
         let old_labels = olds.iter().map(|d| d.label()).collect::<Vec<_>>().join(", ");
         super::api::note("vervangen", olds.iter().map(|d| d.label()).collect::<Vec<_>>());
-        if mine.len() > 1 {
-            super::api::note("opvolger", successor.label());
+        let mut successors: Vec<&Delivery> = Vec::new();
+        for (_, s) in &pairs {
+            if !successors.iter().any(|x| x.first == s.first) {
+                successors.push(s);
+            }
         }
+        if mine.len() > 1 {
+            super::api::note("opvolger", successors.iter().map(|s| s.label()).collect::<Vec<_>>().join(", "));
+        }
+        let who: Vec<String> = successors
+            .iter()
+            .map(|s| {
+                let of: Vec<String> = pairs.iter().filter(|(_, x)| x.first == s.first).map(|(o, _)| o.label()).collect();
+                t!("{} vervangt {}", "{} replaces {}", s.label(), of.join(", "))
+            })
+            .collect();
         let mut text = t!(
-            "{} vervangt {}; de oude meting staat op de V-lagen en telt niet meer mee.",
-            "{} replaces {}; the old survey is on the V layers and no longer counts.",
-            successor.label(),
-            old_labels
+            "{}; de oude meting staat op de V-lagen en telt niet meer mee.",
+            "{}; the old survey is on the V layers and no longer counts.",
+            who.join("; ")
         );
-        // The ground the old surveys gave that nothing current gives now.
-        let covers: Vec<&Tin> = deliveries.current('B').filter(|d| !olds.iter().any(|o| o.key == d.key)).map(|d| &d.tin).collect();
+        // The ground the old surveys gave that nothing current gives now,
+        // counted once where they overlapped each other.
+        let covers: Vec<&Tin> = deliveries.current('B').filter(|d| !olds.iter().any(|o| o.first == d.first)).map(|d| &d.tin).collect();
         let mut bare = Vec::new();
-        for d in &olds {
-            let near: Vec<&Tin> = covers.iter().copied().filter(|t| boxes_meet(t.extent(), d.tin.extent())).collect();
+        for (i, d) in olds.iter().enumerate() {
+            let near: Vec<&Tin> = covers.iter().copied().chain(olds[..i].iter().map(|o| &o.tin)).filter(|t| boxes_meet(t.extent(), d.tin.extent())).collect();
             for t in 0..d.tin.triangles.len() {
                 uncovered(d.tin.corners(t), &near, &mut bare);
             }
@@ -1054,23 +1415,20 @@ impl Replacement {
         if left > 0.5 {
             text.push_str(&t!(
                 " Van {} ligt {:.0} m² nu zonder maaiveld. Om dat te houden: lees het nieuwe terrein in met BOVEN= in plaats van VERVANGT=, of zet de oude terug (CIV_TERRAIN_ORDER HERSTEL={}).",
-                " {:.0} m² of {} now has no ground. To keep it: read the new terrain with BOVEN= instead of VERVANGT=, or restore the old one (CIV_TERRAIN_ORDER HERSTEL={}).",
+                " {1:.0} m² of {0} now has no ground. To keep it: read the new terrain with BOVEN= instead of VERVANGT=, or restore the old one (CIV_TERRAIN_ORDER HERSTEL={2}).",
                 old_labels,
                 left,
                 olds.iter().map(|d| handle_text(d.first)).collect::<Vec<_>>().join(";")
             ));
         }
-        // What was drawn on the old ground: the profiles in the graph whose
-        // axis comes within 100 m of it, and the commands for the rest.
-        let reach = 100.0 * f;
+        // What was drawn on the old ground: the profiles in the graph that
+        // read it (along their axis, or along their section lines), and the
+        // commands for the rest.
         let products: Vec<String> = super::graaf::read()
             .into_iter()
             .filter(|p| {
-                let axis = super::api::parse_handle(&p.as_handle).ok().and_then(|h| doc.get_entity(h)).and_then(super::as_profiel::Alignment::from_entity);
-                axis.is_some_and(|al| {
-                    let b = al.bbox();
-                    olds.iter().any(|d| boxes_meet([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach], d.tin.extent()))
-                })
+                let lines = super::graaf::footprint(doc, p);
+                olds.iter().any(|d| !along(&d.tin, &lines).is_empty())
             })
             .map(|p| format!("{} {}", p.soort, p.as_handle))
             .collect();
@@ -1091,16 +1449,22 @@ impl Replacement {
 }
 
 /// `CIV_TERRAIN_ORDER TERREIN=<new> VERVANGT=<old>[;…]`: mark a terrain as
-/// the revision of others, in one undo step.
+/// the revision of others, in one undo step. What it replaced before stays
+/// replaced.
 pub fn revise(terrain: &str, replaces: &str) -> Result<String, String> {
-    let doc = super::document(&["tin"], &[])?;
+    let doc = super::document(&["tin", "as"], &[])?;
     let deliveries = Deliveries::read(&doc)?;
     let new = deliveries.find(&doc, terrain)?;
     current_existing(new)?;
     let plan = Replacement::plan(&doc, &deliveries, replaces, &[&new.tin])?;
     let first = new.first;
     let label = tr("Terreinrevisie", "Terrain revision");
-    bridge::with_import_undo(label, || plan.apply(label, &[first]))
+    bridge::with_import_undo(label, || {
+        let mut edits = Edits::default();
+        let text = plan.apply(&doc, &deliveries, &[first], &mut edits)?;
+        edits.write(label)?;
+        Ok(text)
+    })
 }
 
 /// `CIV_TERRAIN_ORDER TERREIN=<a> BOVEN=<b>` (or `ONDER=`): put a terrain
@@ -1112,19 +1476,23 @@ pub fn reorder(terrain: &str, other: &str, above: bool) -> Result<String, String
     let o = deliveries.find(&doc, other)?;
     current_existing(d)?;
     current_existing(o)?;
-    if d.key == o.key {
+    if d.first == o.first {
         return Err(tr("een terrein ligt niet boven of onder zichzelf", "a terrain does not lie above or under itself").into());
     }
-    let stack: Vec<&Delivery> = deliveries.stack('B').into_iter().filter(|s| s.key != d.key).collect();
-    let (lo, hi) = beside(&stack, o, above);
-    let rank = spread(lo, hi, 1, d.origin)[0];
-    let (mut changed, mut from) = (Vec::new(), Vec::new());
-    ordered(&doc, &deliveries, d, rank, &mut changed, &mut from);
+    let stack: Vec<&Delivery> = deliveries.stack('B').into_iter().filter(|s| s.first != d.first).collect();
+    let i = stack.iter().position(|s| s.first == o.first).unwrap_or(0);
+    let mut list: Vec<Slot> = stack.iter().map(|s| Slot::Old(s)).collect();
+    list.insert(if above { i + 1 } else { i }, Slot::New(0));
+    let (rank, renumbered) = number(&list, 1);
+    let mut edits = Edits::default();
+    edits.renumber(&doc, &deliveries, &renumbered);
+    edits.number(&doc, &deliveries, d, rank[0]);
     let label = tr("Terreinvolgorde", "Terrain order");
-    bridge::with_import_undo(label, || update(label, changed, &from))?;
-    let mut names: Vec<&str> = stack.iter().rev().map(|s| s.name.as_str()).collect();
-    let at = names.iter().position(|n| *n == o.name).map(|i| if above { i } else { i + 1 }).unwrap_or(0);
-    names.insert(at, &d.name);
+    bridge::with_import_undo(label, || edits.write(label))?;
+    let names: Vec<&str> = list.iter().rev().map(|s| match s {
+        Slot::Old(s) => s.name.as_str(),
+        Slot::New(_) => d.name.as_str(),
+    }).collect();
     super::api::note("volgorde", names.clone());
     Ok(t!(
         "{} ligt nu {} {}. Bestaand maaiveld van boven naar onder: {}.",
@@ -1137,8 +1505,8 @@ pub fn reorder(terrain: &str, other: &str, above: bool) -> Result<String, String
 }
 
 /// `CIV_TERRAIN_ORDER HERSTEL=<old>`: a superseded terrain is current again
-/// at its default place, and its successor no longer records it. One undo
-/// step.
+/// at its default place; it no longer records its successor, and so its
+/// successor no longer replaces it. One undo step.
 pub fn restore(terrain: &str) -> Result<String, String> {
     let doc = super::document(&["tin"], &[])?;
     let deliveries = Deliveries::read(&doc)?;
@@ -1147,43 +1515,26 @@ pub fn restore(terrain: &str) -> Result<String, String> {
         return Err(t!("{} is niet vervangen.", "{} has not been replaced.", old.label()));
     }
     let stack = deliveries.stack('B');
-    let (lo, hi) = default_slot(&stack, &old.key());
-    let rank = spread(lo, hi, 1, old.origin)[0];
-    let old_id = old.id.clone().unwrap_or_else(|| handle_text(old.first));
-    let mut changed = Vec::new();
-    let mut from = Vec::new();
-    for e in objects(&doc, &deliveries, old) {
-        let mut e = e.clone();
-        from.push(e.common().layer.clone());
-        e.common_mut().layer = with_status(&e.common().layer, 'B');
-        edit(&mut e, &[REPLACED_BY, REPLACED_BY_ID, ORDER], &[(ORDER, format!("{rank}"))]);
-        changed.push(e);
-    }
-    // The successor keeps any other predecessor it replaces.
-    let successor = deliveries.all.iter().find(|d| {
-        let ids = d.faces.first().and_then(|h| doc.get_entity(*h)).and_then(|e| crate::object_data::value(e, REPLACES_ID)).unwrap_or_default();
-        ids.split(';').any(|i| i.trim() == old_id)
+    let list = arrive(&stack, &[old.key()]);
+    let (rank, renumbered) = number(&list, 1);
+    let mut edits = Edits::default();
+    edits.renumber(&doc, &deliveries, &renumbered);
+    edits.on(&doc, &deliveries, old, |e| {
+        let layer = with_status(&e.common().layer, 'B');
+        e.common_mut().layer = layer;
+        edit(e, &[REPLACED_BY, REPLACED_BY_ID, ORDER], &[(ORDER, format!("{}", rank[0]))]);
     });
-    if let Some(s) = successor {
-        let head = doc.get_entity(s.first);
-        let list = |k: &str| head.and_then(|e| crate::object_data::value(e, k)).unwrap_or_default().split(';').map(|v| v.trim().to_owned()).collect::<Vec<_>>();
-        let (names, ids) = (list(REPLACES), list(REPLACES_ID));
-        let keep: Vec<usize> = (0..ids.len()).filter(|&i| ids[i] != old_id).collect();
-        let pick = |v: &[String]| keep.iter().filter_map(|&i| v.get(i).cloned()).collect::<Vec<_>>().join("; ");
-        let set = if keep.is_empty() { Vec::new() } else { vec![(REPLACES, pick(&names)), (REPLACES_ID, pick(&ids))] };
-        for e in objects(&doc, &deliveries, s) {
-            let mut e = e.clone();
-            from.push(e.common().layer.clone());
-            edit(&mut e, &[REPLACES, REPLACES_ID], &set);
-            changed.push(e);
-        }
-    }
     let label = tr("Terrein weer actueel", "Terrain current again");
-    bridge::with_import_undo(label, || update(label, changed, &from))?;
+    bridge::with_import_undo(label, || edits.write(label))?;
     // What lies above and under it now, where they overlap.
-    let near: Vec<&&Delivery> = stack.iter().rev().filter(|d| surfaces_overlap(&d.tin, &old.tin)).collect();
-    let above: Vec<String> = near.iter().filter(|d| d.rank() > rank).map(|d| d.name.clone()).collect();
-    let below: Vec<String> = near.iter().filter(|d| d.rank() < rank).map(|d| d.name.clone()).collect();
+    let at = list.iter().position(|s| matches!(s, Slot::New(_))).unwrap_or(0);
+    let near = |range: &[Slot]| -> Vec<String> {
+        range.iter().rev().filter_map(|s| match s {
+            Slot::Old(d) if surfaces_overlap(&d.tin, &old.tin) => Some(d.name.clone()),
+            _ => None,
+        }).collect()
+    };
+    let (below, above) = (near(&list[..at]), near(&list[at + 1..]));
     super::api::note("boven", above.clone());
     super::api::note("onder", below.clone());
     let none = || tr("niets", "nothing").to_owned();
@@ -1205,7 +1556,7 @@ pub fn listing() -> Result<String, String> {
     let superseded: Vec<String> = list
         .iter()
         .filter(|d| d["status"] == "vervangen")
-        .map(|d| t!("{} door '{}'", "{} by '{}'", d["label"].as_str().unwrap_or_default(), d["vervangen_door"].as_str().unwrap_or_default()))
+        .map(|d| t!("{} door {}", "{} by {}", d["label"].as_str().unwrap_or_default(), d["vervangen_door"].as_str().unwrap_or_default()))
         .collect();
     let mut text = if current.is_empty() {
         tr("Geen bestaand terrein (B) in de tekening.", "No existing ground (B) in the drawing.").to_owned()
@@ -1247,7 +1598,8 @@ pub(crate) fn overlap_text(overlaps: &[serde_json::Value]) -> String {
 pub(crate) fn candidates(doc: &CadDocument, new: &[(String, Tin)], key: &Key) -> Vec<(Handle, String, bool, bool)> {
     let Ok(deliveries) = Deliveries::read(doc) else { return Vec::new() };
     let stack = deliveries.stack('B');
-    let rank = spread(default_slot(&stack, key).0, default_slot(&stack, key).1, 1, key.origin)[0];
+    let list = arrive(&stack, std::slice::from_ref(key));
+    let at = list.iter().position(|s| matches!(s, Slot::New(_))).unwrap_or(0);
     let mut out = Vec::new();
     for d in stack.iter().rev() {
         let hits: Vec<&(String, Tin)> = new.iter().filter(|(_, t)| surfaces_overlap(t, &d.tin)).collect();
@@ -1255,7 +1607,8 @@ pub(crate) fn candidates(doc: &CadDocument, new: &[(String, Tin)], key: &Key) ->
             continue;
         }
         let alike = hits.iter().any(|(name, t)| same_name(name, &d.name) && same_extent(t.extent(), d.tin.extent()));
-        out.push((d.first, d.label(), alike, rank > d.rank()));
+        let below = list.iter().position(|s| matches!(s, Slot::Old(o) if o.first == d.first)).is_some_and(|i| i < at);
+        out.push((d.first, d.label(), alike, below));
     }
     out
 }
@@ -1300,17 +1653,25 @@ pub(crate) fn info(doc: &CadDocument) -> (Vec<serde_json::Value>, Vec<serde_json
             "naam": d.name, "bron": d.source, "handle": handle_text(d.first), "label": d.label(),
             "status": status, "herkomst": d.origin.name(), "driehoeken": d.tin.triangles.len(),
         });
-        if let Some(date) = &d.date {
+        if let Some(date) = &d.dates.survey {
             v["datum"] = date.clone().into();
+        }
+        if let Some(date) = &d.dates.delivered {
+            v["leverdatum"] = date.clone().into();
         }
         if d.plain {
             v["zonder_leveringsgegevens"] = true.into();
         }
-        if let Some(n) = &d.replaced_by {
-            v["vervangen_door"] = n.clone().into();
+        if d.superseded() {
+            let by = match deliveries.successor(d) {
+                Some(s) => s.label(),
+                None => format!("'{}'", d.replaced_by.as_deref().unwrap_or_default()),
+            };
+            v["vervangen_door"] = by.into();
         }
-        if let Some(n) = &d.replaces {
-            v["vervangt"] = n.clone().into();
+        let before = deliveries.predecessors(d);
+        if !before.is_empty() {
+            v["vervangt"] = before.iter().map(|o| o.label()).collect::<Vec<_>>().into();
         }
         v
     };

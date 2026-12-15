@@ -152,7 +152,7 @@ fn drawing(length: f64, kinds: &[&str], fail_add: bool) -> Arc<Drawing> {
                 soort: (*kind).into(),
                 as_handle: format!("{:X}", u64::from(axis)),
                 plaats: Some([200.0, -200.0 - i as f64 * 100.0]),
-                bronnen: graaf::fingerprints(&doc, axis).unwrap(),
+                bronnen: graaf::fingerprints(&doc, axis, None).unwrap(),
                 gemaakt: vec![format!("{:X}", u64::from(old))],
                 snijlijnen: None,
             }

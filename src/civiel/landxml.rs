@@ -27,8 +27,15 @@ pub struct LandXml {
     pub alignments: Vec<XmlAlignment>,
     /// Objects that could not be read; unrelated objects remain available.
     pub warnings: Vec<String>,
-    /// The survey date the file states (`LandXML date`), as `YYYY-MM-DD`.
-    pub date: Option<String>,
+    /// The dates the file states for all its surfaces: the survey date
+    /// (`Survey date`, `startTime`/`endTime` and its `SurveyHeader`'s, the
+    /// latest), else the date it was written (`SurveyHeader
+    /// submissionDate`, else the `LandXML date`) as the delivery date.
+    pub dates: super::levering::Dates,
+    /// Per surface (as `surfaces`), the dates it states itself: a `Feature`
+    /// with a `Property` `surveyDate` or `deliveryDate` (as our export
+    /// writes them), else the file's.
+    pub surface_dates: Vec<super::levering::Dates>,
     /// The surfaces the file itself calls a design (`state="proposed"`).
     pub proposed: Vec<String>,
 }
@@ -96,13 +103,35 @@ fn unit_of(name: &str) -> f64 {
     super::landmeten::metres_per_unit(name).unwrap_or(1.0)
 }
 
+/// The dates a file states for its surveys. The `LandXML date` is when the
+/// file was written: the survey was before it, so it is only the delivery
+/// date.
+fn file_dates(root: roxmltree::Node) -> super::levering::Dates {
+    let surveys = root.descendants().filter(|n| n.is_element() && matches!(local(n), "Survey" | "SurveyHeader"));
+    let survey = surveys.clone().flat_map(|n| ["date", "startTime", "endTime"].into_iter().filter_map(move |a| n.attribute(a))).filter_map(super::levering::survey_date).max();
+    let submitted = surveys.filter_map(|n| n.attribute("submissionDate")).filter_map(super::levering::survey_date).max();
+    super::levering::Dates { survey, delivered: submitted.or_else(|| root.attribute("date").and_then(super::levering::survey_date)) }
+}
+
+/// The dates one `Surface` states in a `Feature`, else the file's.
+fn surface_dates(surf: roxmltree::Node, file: &super::levering::Dates) -> super::levering::Dates {
+    let property = |label: &str| {
+        children(surf, "Feature")
+            .flat_map(|f| children(f, "Property"))
+            .find(|p| p.attribute("label").is_some_and(|l| l.eq_ignore_ascii_case(label)))
+            .and_then(|p| p.attribute("value"))
+            .and_then(super::levering::survey_date)
+    };
+    super::levering::Dates { survey: property("surveyDate").or_else(|| file.survey.clone()), delivered: property("deliveryDate").or_else(|| file.delivered.clone()) }
+}
+
 pub fn parse(text: &str) -> Result<LandXml, String> {
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("geen geldige XML: {e}"))?;
     let root = doc.root_element();
     if local(&root) != "LandXML" {
         return Err("geen LandXML-bestand".into());
     }
-    let mut out = LandXml { unit: 1.0, date: root.attribute("date").and_then(super::levering::survey_date), ..Default::default() };
+    let mut out = LandXml { unit: 1.0, dates: file_dates(root), ..Default::default() };
     if let Some(units) = child(root, "Units") {
         if let Some(u) = units.children().find(|c| c.is_element()) {
             out.unit = unit_of(u.attribute("linearUnit").unwrap_or("meter"));
@@ -171,6 +200,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
             if surf.attribute("state").is_some_and(|s| s.eq_ignore_ascii_case("proposed")) {
                 out.proposed.push(name.clone());
             }
+            out.surface_dates.push(surface_dates(surf, &out.dates));
             out.surfaces.push((name, faces));
         }
         Ok(())
@@ -280,17 +310,19 @@ fn seg_to_drawing(ctx: &Ctx, s: &Seg) -> Seg {
 
 /// The surfaces of a file in drawing coordinates, with whether each is
 /// read as a design: named in `design`, or `state="proposed"` in the file.
-fn surfaces_of(ctx: &Ctx, x: &LandXml, design: &[String]) -> Vec<(String, Tin, bool)> {
+fn surfaces_of(ctx: &Ctx, x: &LandXml, design: &[String]) -> Vec<(String, Tin, bool, super::levering::Dates)> {
     let f = ctx.f;
     x.surfaces
         .iter()
-        .filter_map(|(name, faces)| {
+        .enumerate()
+        .filter_map(|(i, (name, faces))| {
             let d: Vec<[P3; 3]> = faces.iter().map(|t| t.map(|p| {
                 let q = ctx.to_drawing([p[0], p[1]]);
                 [q[0], q[1], p[2] * f]
             })).collect();
             let is_design = design.iter().any(|n| n.eq_ignore_ascii_case(name)) || x.proposed.contains(name);
-            Tin::from_faces(&d).map(|t| (name.clone(), t, is_design))
+            let dates = x.surface_dates.get(i).cloned().unwrap_or_else(|| x.dates.clone());
+            Tin::from_faces(&d).map(|t| (name.clone(), t, is_design, dates))
         })
         .collect()
 }
@@ -316,7 +348,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     }
     // A design surface goes on the N layers, whatever the import's status.
     let existing_status = ctx.opt.nlcs.status;
-    let design_ctx = if existing_status == crate::nlcs::Status::B {
+    let design_ctx = if existing_status != crate::nlcs::Status::N {
         let mut o = opt.clone();
         o.nlcs.status = crate::nlcs::Status::N;
         Some(Ctx::new(&o)?)
@@ -324,13 +356,13 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         None
     };
     let surfaces_new = surfaces_of(&ctx, &x, design);
-    let ground: Vec<&Tin> = surfaces_new.iter().filter(|(_, _, d)| !d || design_ctx.is_none()).map(|(_, t, _)| t).collect();
+    let ground: Vec<(&Tin, super::levering::Dates)> = surfaces_new.iter().filter(|s| !s.2 || design_ctx.is_none()).map(|s| (&s.1, s.3.clone())).collect();
     // Checked before anything is drawn.
-    let placement = super::levering::Placement::plan(choice, existing_status, super::levering::Origin::Survey, x.date.clone(), &ground)?;
+    let placement = super::levering::Placement::plan(choice, existing_status, super::levering::Origin::Survey, &ground)?;
     // Existing ground of one file that overlaps itself: say so, and how
     // to read one of them as a design.
     let own: Vec<(&str, &str)> = {
-        let b: Vec<&(String, Tin, bool)> = surfaces_new.iter().filter(|(_, _, d)| !d || design_ctx.is_none()).collect();
+        let b: Vec<_> = surfaces_new.iter().filter(|s| !s.2 || design_ctx.is_none()).collect();
         let mut pairs = Vec::new();
         for (i, a) in b.iter().enumerate() {
             for c in &b[i + 1..] {
@@ -348,10 +380,10 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         n_points = super::landmeten::draw_referenced(&ctx, &x.points, &file, &x.vertical, &mut out)?;
         parts.push(format!("{} punten", x.points.len()));
     }
-    let mut surfaces: Vec<(String, usize)> = Vec::new();
-    let mut ground_meshes = 0;
+    // Per surface: its status and the terrain ID its meshes carry.
+    let mut surfaces: Vec<(String, String)> = Vec::new();
     let mut i = 0;
-    for (name, tin, is_design) in &surfaces_new {
+    for (name, tin, is_design, _) in &surfaces_new {
         let (c, place) = match (&design_ctx, is_design) {
             (Some(n), true) => (n, Vec::new()),
             _ => {
@@ -359,12 +391,8 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                 (&ctx, placement.stamp(i - 1))
             }
         };
-        let (spec, meshes) = super::terrein::draw_referenced(c, tin, name, &file, 0.0, &x.vertical, &place, &mut out)?;
-        let status = spec.name.chars().next().unwrap_or('B').to_string();
-        if status == "B" {
-            ground_meshes += meshes;
-        }
-        surfaces.push((status, meshes));
+        let (spec, _, id) = super::terrein::draw_referenced(c, tin, name, &file, 0.0, &x.vertical, &place, &mut out)?;
+        surfaces.push((spec.name.chars().next().unwrap_or('B').to_string(), id));
         let what = if *is_design && design_ctx.is_some() { trf!("ontwerp", "design") } else { String::new() };
         parts.push(format!("oppervlak {name}{} ({} driehoeken)", if what.is_empty() { String::new() } else { format!(" ({what})") }, tin.triangles.len()));
     }
@@ -401,21 +429,25 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         // meshes (each surface's outline follows on its own layer), axes last.
         super::landmeten::index_points(&handles, n_points);
         if !surfaces.is_empty() {
-            // Point labels vary in number: find the meshes among the new
-            // entities, in the order of the surfaces, each on its status.
-            let mesh_total: usize = surfaces.iter().map(|s| s.1).sum();
+            // The meshes of each surface by the terrain ID they carry: the
+            // drawing groups new objects by layer, so a design's meshes
+            // need not follow the ground's in the order of the file.
             let found = crate::bridge::entities(&handles).unwrap_or_default();
-            let meshes: Vec<Handle> = handles.iter().zip(found).filter(|(_, e)| matches!(e, Some(ocs_plugin_api::host::codec::EntityType::Mesh(_)))).map(|(h, _)| *h).take(mesh_total).collect();
-            let mut rest = meshes.as_slice();
-            for (status, n) in &surfaces {
-                let (mine, after) = rest.split_at((*n).min(rest.len()));
-                crate::bridge::index_add("tin", status, mine, false);
+            let meshes: Vec<(Handle, &str)> = handles
+                .iter()
+                .zip(&found)
+                .filter_map(|(h, e)| match e {
+                    Some(e @ ocs_plugin_api::host::codec::EntityType::Mesh(_)) => crate::object_data::value(e, super::terrein::TERRAIN_ID).map(|id| (*h, id)),
+                    _ => None,
+                })
+                .collect();
+            for (status, id) in &surfaces {
+                let mine: Vec<Handle> = meshes.iter().filter(|(_, m)| m == id).map(|(h, _)| *h).collect();
+                crate::bridge::index_add("tin", status, &mine, false);
                 if status == "B" {
-                    new_ground.extend_from_slice(mine);
+                    new_ground.extend_from_slice(&mine);
                 }
-                rest = after;
             }
-            debug_assert!(new_ground.len() <= ground_meshes);
             replaced = placement.apply(&label, &new_ground)?;
         }
         // The axes were put last, on their own layer: their handles end the list.
@@ -465,12 +497,16 @@ pub fn revision_candidates(path: &std::path::Path, opt: &super::CivielOptions) -
         return Vec::new();
     }
     let Some(x) = std::fs::read_to_string(path).ok().and_then(|t| parse(&t).ok()) else { return Vec::new() };
-    let new: Vec<(String, Tin)> = surfaces_of(&ctx, &x, &[]).into_iter().filter(|s| !s.2).map(|(n, t, _)| (n, t)).collect();
+    let found = surfaces_of(&ctx, &x, &[]);
+    // The file's place in the order: that of its latest surface.
+    let key_of = |d: &super::levering::Dates| super::levering::Key::arriving(super::levering::Origin::Survey, d.clone());
+    let Some(dates) = found.iter().filter(|s| !s.2).map(|s| s.3.clone()).reduce(|a, b| if key_of(&b).above(&key_of(&a)) { b } else { a }) else { return Vec::new() };
+    let new: Vec<(String, Tin)> = found.into_iter().filter(|s| !s.2).map(|(n, t, _, _)| (n, t)).collect();
     if new.is_empty() {
         return Vec::new();
     }
     let Ok(doc) = super::document(&["tin"], &[]) else { return Vec::new() };
-    let key = super::levering::Key::arriving(super::levering::Origin::Survey, x.date.clone());
+    let key = super::levering::Key::arriving(super::levering::Origin::Survey, dates);
     super::levering::candidates(&doc, &new, &key)
         .into_iter()
         .map(|(h, label, alike, above)| Candidate { handle: super::api::handle_text(h), label, alike, above })
@@ -692,7 +728,18 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
             for t in &s.triangles {
                 x.push_str(&format!("          <F>{} {} {}</F>\n", t[0] + 1, t[1] + 1, t[2] + 1));
             }
-            x.push_str("        </Faces>\n      </Definition>\n    </Surface>\n");
+            x.push_str("        </Faces>\n      </Definition>\n");
+            // The dates it came in with: the survey date, and the date of
+            // the file it came in. The file date of this export is not one.
+            let dated: Vec<(&str, &String)> = [("surveyDate", &s.dates.survey), ("deliveryDate", &s.dates.delivered)].into_iter().filter_map(|(k, v)| v.as_ref().map(|v| (k, v))).collect();
+            if !dated.is_empty() {
+                x.push_str("      <Feature name=\"OpenInfra\">\n");
+                for (k, v) in dated {
+                    x.push_str(&format!("        <Property label=\"{k}\" value=\"{}\"/>\n", esc(v)));
+                }
+                x.push_str("      </Feature>\n");
+            }
+            x.push_str("    </Surface>\n");
         }
         x.push_str("  </Surfaces>\n");
     }

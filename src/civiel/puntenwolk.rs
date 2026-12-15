@@ -478,7 +478,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     // AHN is a model of the area; a point cloud file a survey of it.
     use super::levering::{Origin, Placement};
     let origin = if matches!(v.invoer, Invoer::Ahn(_)) { Origin::Model } else { Origin::Survey };
-    let placement = Placement::plan(choice, opt.nlcs.status, origin, None, &[&tin])?;
+    let placement = Placement::plan(choice, opt.nlcs.status, origin, &[(&tin, Default::default())])?;
     let mut out = Out::default();
     let (faces_l, meshes) = terrein::draw(&ctx, &tin, &name, &source, 0.0, &placement.stamp(0), &mut out)?;
     let (zmin, zmax) = tin.range();

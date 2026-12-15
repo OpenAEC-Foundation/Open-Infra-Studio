@@ -308,6 +308,18 @@ impl Out {
         self.layers.iter().all(|(_, e)| e.is_empty())
     }
 
+    /// Everything put so far, to change before it is written.
+    pub(crate) fn entities_mut(&mut self) -> impl Iterator<Item = &mut EntityType> {
+        self.layers.iter_mut().flat_map(|(_, e)| e.iter_mut())
+    }
+
+    /// Put everything of `other` after what is here.
+    pub(crate) fn take(&mut self, other: Out) {
+        for (spec, e) in other.layers {
+            self.put(&spec, e);
+        }
+    }
+
     pub fn write(self, label: &str) -> Result<usize, String> {
         self.write_handles(label).map(|h| h.len())
     }
@@ -495,7 +507,26 @@ impl Hoogtebron {
     }
 
     pub fn label(&self) -> String {
-        if self.src.is_ahn() { "AHN4 maaiveld (DTM)".into() } else { self.src.label() }
+        Self::label_of(&self.src)
+    }
+
+    fn label_of(src: &crate::gis::terrain::Source) -> String {
+        if src.is_ahn() { "AHN4 maaiveld (DTM)".into() } else { src.label() }
+    }
+
+    /// Whether the `bron` of a terrain names what Open Infra fetched from
+    /// a height source of the catalogue (`CIV_TIN` from a source, a TIN
+    /// from a point cloud of the catalogue) or read from a city model: such
+    /// a terrain describes an area, not the work. For terrains drawn before
+    /// their origin was recorded.
+    pub(crate) fn fetched(bron: &str) -> bool {
+        use crate::gis::terrain::{Kind, Source};
+        let mut names: Vec<String> = [Kind::Ahn, Kind::Terrarium].into_iter().map(|kind| Self::label_of(&Source { kind, crs: String::new(), model: Model::Dtm })).collect();
+        for e in crate::gis::pointcloud::Edition::ALL {
+            names.extend([format!("{}-puntenwolk", e.short()), format!("{} point cloud", e.short())]);
+        }
+        names.push("CityGML".into());
+        names.iter().any(|n| bron.starts_with(n.as_str()))
     }
 
     pub fn attribution(&self) -> &'static str {
@@ -614,7 +645,9 @@ pub fn info() -> Result<String, String> {
     // refused. Do not combine extrema measured from different zeroes.
     let mut conflicts = Vec::new();
     let mut surface = |c: char| {
-        let read = if c == 'N' { terrein::Tin::design(&doc) } else { levering::surface(&doc, c, levering::Scope::All).map(|s| s.map(|s| s.tin)) };
+        let read = if c == 'N' { terrein::Tin::design(&doc) } else { levering::surface(&doc, c, levering::Scope::All).and_then(|s| {
+                s.map(|mut s| s.check_all().map(|_| s.tin)).transpose()
+            }) };
         match read {
             Ok(Some(t)) => {
                 let (lo, hi) = t.range();

@@ -51,6 +51,8 @@ pub struct Surface {
     pub triangles: Vec<[usize; 3]>,
     /// The corridor whose design surface this is.
     pub corridor: Option<String>,
+    /// The dates its delivery stated when it came in.
+    pub dates: super::levering::Dates,
 }
 
 impl Surface {
@@ -360,6 +362,10 @@ pub fn gather_from(
             points: tin.points.iter().map(|p| to_project(*p)).collect(),
             triangles: tin.triangles.clone(),
             corridor,
+            dates: super::levering::Dates {
+                survey: data_value(first, super::levering::DATE),
+                delivered: data_value(first, super::levering::DELIVERED),
+            },
         });
         surface_handles.push(handles.clone());
     }
@@ -548,6 +554,7 @@ pub(crate) fn sample_model() -> Model {
             points: vec![at(-100.0, -50.0, 0.5), at(100.0, -50.0, 1.0), at(100.0, 50.0, 1.5), at(-100.0, 50.0, 0.75)],
             triangles: vec![[0, 1, 2], [0, 2, 3]],
             corridor: None,
+            dates: Default::default(),
         }],
         axes: vec![Axis {
             name: "As 1".into(),

@@ -373,7 +373,8 @@ pub fn entity_fingerprint(e: &EntityType) -> String {
 
 /// The surface labels are taken from: the design (N), or the current
 /// existing ground (B) as one surface. Labels at given spots take the
-/// deliveries that reach them, labels on a grid the whole ground.
+/// deliveries that give the height there (only their height references
+/// must agree), labels on a grid the whole ground.
 fn surface_of(doc: &CadDocument, status: char, spots: &[XY]) -> Result<Option<super::terrein::Tin>, String> {
     if status == 'N' {
         return super::terrein::Tin::design(doc);
@@ -384,7 +385,13 @@ fn surface_of(doc: &CadDocument, status: char, spots: &[XY]) -> Result<Option<su
         let b = spots.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
         super::levering::Scope::Area(b)
     };
-    Ok(super::levering::surface(doc, status, scope)?.map(|c| c.tin))
+    let Some(mut c) = super::levering::surface(doc, status, scope)? else { return Ok(None) };
+    if spots.is_empty() {
+        c.check_all()?;
+    } else {
+        c.check_at(spots)?;
+    }
+    Ok(Some(c.tin))
 }
 
 pub(crate) fn tin_fingerprint(t: &super::terrein::Tin) -> String {

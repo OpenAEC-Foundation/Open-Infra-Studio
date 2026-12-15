@@ -97,21 +97,62 @@ fn handle(s: &str) -> Option<Handle> {
     u64::from_str_radix(s, 16).ok().map(Handle::from)
 }
 
+/// Where a product reads the ground in plan (drawing units): along its
+/// section lines for cross sections, along its axis for a length profile.
+pub(crate) fn footprint(doc: &CadDocument, p: &Product) -> Vec<(XY, XY)> {
+    handle(&p.as_handle).and_then(|h| doc.get_entity(h)).and_then(Alignment::from_entity).map(|al| reading(&al, p.snijlijnen.as_ref())).unwrap_or_default()
+}
+
+fn reading(al: &Alignment, layout: Option<&Snijlijnen>) -> Vec<(XY, XY)> {
+    match layout {
+        Some(sn) => sn.lines(al),
+        None => {
+            // Every metre and at every tangent point: an arc as chords
+            // that stay within millimetres of it.
+            let f = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
+            let points: Vec<XY> = al.stations(f, true).into_iter().map(|s| al.at(s).0).collect();
+            points.windows(2).map(|w| (w[0], w[1])).collect()
+        }
+    }
+}
+
 /// The fingerprints of a product's sources now: the axis's geometry and
 /// data, and the ground (the TIN in the drawing, else AHN or Terrain Tiles).
-pub fn fingerprints(doc: &CadDocument, axis: Handle) -> Option<Vec<(String, String)>> {
+pub fn fingerprints(doc: &CadDocument, axis: Handle, layout: Option<&Snijlijnen>) -> Option<Vec<(String, String)>> {
     let e = doc.get_entity(axis)?;
-    // The existing ground within 100 m of the axis: a revision that
-    // replaces a survey there, or a change of their order, changes this; a
-    // survey elsewhere does not. A ground that cannot be read now (height
-    // references that differ) is recorded as such: the product stays in
-    // the graph, out of date, and an update refuses until it can be read.
-    // It must never be recorded as if the terrain came from the web.
-    let b = Alignment::from_entity(e)?.bbox();
-    let m = 100.0 * bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
-    let area = super::levering::Scope::Area([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
-    let ground = match super::levering::surface(doc, 'B', area) {
-        Ok(Some(c)) => super::labels::tin_fingerprint(&c.tin),
+    // The existing ground where the product reads it: the triangles its
+    // axis (or its section lines) run through, and their height
+    // references. A revision that replaces a survey there, or a change of
+    // their order there, changes this; a survey elsewhere does not. A
+    // ground that cannot be read there now (height references that differ)
+    // is recorded as such: the product stays in the graph, out of date,
+    // and an update refuses until it can be read. It must never be
+    // recorded as if the terrain came from the web.
+    let lines = reading(&Alignment::from_entity(e)?, layout);
+    let pts = lines.iter().flat_map(|(a, b)| [a, b]);
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in pts {
+        lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+        hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+    }
+    let ground = match super::levering::surface(doc, 'B', super::levering::Scope::Area([lo[0], lo[1], hi[0], hi[1]])) {
+        Ok(Some(mut c)) => match c.check_along(&lines) {
+            Ok(reference) => {
+                let mut corners: Vec<[f64; 9]> = super::levering::along(&c.tin, &lines)
+                    .into_iter()
+                    .map(|t| {
+                        let [a, b, d] = c.tin.corners(t);
+                        [a[0], a[1], a[2], b[0], b[1], b[2], d[0], d[1], d[2]]
+                    })
+                    .collect();
+                corners.sort_by(|a, b| a.iter().zip(b).map(|(x, y)| x.total_cmp(y)).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal));
+                let mut values = vec![corners.len() as f64];
+                values.extend(corners.iter().flatten());
+                let texts = if reference.known() { vec![reference.datum.clone(), reference.system.clone()] } else { Vec::new() };
+                super::labels::fingerprint(&values, &texts)
+            }
+            Err(e) => format!("{UNREADABLE}{e}"),
+        },
         Ok(None) => "ahn".into(),
         Err(e) => format!("{UNREADABLE}{e}"),
     };
@@ -125,7 +166,7 @@ fn product(doc: &CadDocument, soort: &str, axis: Handle, plaats: Option<XY>, cut
     // JSON writes `inf` (OM=inf) as null, which would make the whole graph
     // unreadable: such cross sections stay unrecorded, so always stale.
     let cut = cut.filter(|(s, _)| [s.afstand, s.links, s.rechts, s.eenheid].iter().all(|v| v.is_finite()));
-    let mut bronnen = fingerprints(doc, axis)?;
+    let mut bronnen = fingerprints(doc, axis, cut.as_ref().map(|(s, _)| s))?;
     if let Some((sn, things)) = cut {
         let lines = doc.get_entity(axis).and_then(Alignment::from_entity).map(|al| sn.lines(&al)).unwrap_or_default();
         bronnen.extend(doorsnede::cut_fingerprints(things, &lines, sn.eenheid));
@@ -179,7 +220,7 @@ fn stale_reading(doc: &CadDocument, products: &[Product], around: &dyn Fn([f64; 
         .iter()
         .map(|p| {
             let Some(h) = handle(&p.as_handle) else { return Ok(Some(String::new())) };
-            let Some(mut now) = fingerprints(doc, h) else { return Ok(Some(String::new())) };
+            let Some(mut now) = fingerprints(doc, h, p.snijlijnen.as_ref()) else { return Ok(Some(String::new())) };
             if let Some(sn) = &p.snijlijnen {
                 let base = by_units.entry(sn.eenheid.to_bits()).or_insert_with(|| doorsnede::cuttables_in(doc, sn.eenheid));
                 let (lines, extra) = match doc.get_entity(h).and_then(Alignment::from_entity) {
@@ -256,7 +297,7 @@ pub fn update(opt: &CivielOptions, only_check: bool, progress: &dyn Fn(String)) 
         let axis = handle(&p.as_handle);
         // Never make a product again, or take it out, on a ground that
         // cannot be read: refuse, and leave everything as it is.
-        if let Some(why) = axis.and_then(|h| fingerprints(&doc, h)).and_then(|f| f.into_iter().find_map(|(_, v)| v.strip_prefix(UNREADABLE).map(str::to_owned))) {
+        if let Some(why) = axis.and_then(|h| fingerprints(&doc, h, p.snijlijnen.as_ref())).and_then(|f| f.into_iter().find_map(|(_, v)| v.strip_prefix(UNREADABLE).map(str::to_owned))) {
             return Err(format!(
                 "{} {} {}: {why}. {}",
                 tr("Niet bijgewerkt:", "Not updated:"),
@@ -329,7 +370,7 @@ mod tests {
         p.add_point_with_bulge(Vector2::new(0.0, 0.0), 0.0);
         p.add_point_with_bulge(Vector2::new(100.0, 0.0), 0.0);
         let h = doc.add_entity(EntityType::LwPolyline(p)).unwrap();
-        let product = Product { soort: "lengteprofiel".into(), as_handle: hex(h), plaats: None, bronnen: fingerprints(&doc, h).unwrap(), gemaakt: vec![], snijlijnen: None };
+        let product = Product { soort: "lengteprofiel".into(), as_handle: hex(h), plaats: None, bronnen: fingerprints(&doc, h, None).unwrap(), gemaakt: vec![], snijlijnen: None };
         assert_eq!(stale(&doc, std::slice::from_ref(&product)), vec![None]);
         if let Some(EntityType::LwPolyline(p)) = doc.get_entity_mut(h) {
             p.vertices[1].location.x = 120.0;
