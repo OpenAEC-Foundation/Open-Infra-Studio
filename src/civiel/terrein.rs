@@ -827,12 +827,30 @@ fn comparison_side(mut surfaces: Vec<Delivery>, opposite: &[&Tin]) -> Result<Opt
     Ok(Some((Tin::assemble(points, triangles), refs)))
 }
 
-/// Two selected surveys: say which one is the ground and how to swap.
-pub(super) fn pair_label(ground: &str) -> String {
+/// Two selected surveys compared with each other.
+pub(super) struct Pair {
+    /// The ground's first face (hex), and its name.
+    pub ground: String,
+    pub ground_name: String,
+    /// The ground is the superseded one, not the lower in the order.
+    pub superseded: bool,
+    pub design_name: String,
+}
+
+/// Two selected surveys: say which one is the ground, which the design,
+/// why, and how to swap.
+pub(super) fn pair_label(pair: &Pair) -> String {
+    let Pair { ground, ground_name, superseded, design_name } = pair;
     super::api::note("ondergrond", ground.to_owned());
-    format!("{} {ground}; {} GROND=<handle>", crate::lang::tr(
-        "de bovenste meting t.o.v. de vervangen of onderste meting", "the upper survey against the superseded or lower survey",
-    ), crate::lang::tr("omkeren met", "swap with"))
+    let why = match superseded {
+        true => crate::lang::tr("de vervangen meting", "the superseded survey"),
+        false => crate::lang::tr("de onderste in de volgorde", "the lower in the order"),
+    };
+    crate::lang::tr_format!(
+        "{} t.o.v. {} ({}, {}, als grond); omkeren met GROND=<handle>",
+        "{} against {} ({}, {}, as the ground); swap with GROND=<handle>",
+        design_name, ground_name, why, ground
+    )
 }
 
 /// What the existing ground is compared with.
@@ -850,7 +868,7 @@ pub(super) struct Comparison {
     pub design: Option<Tin>,
     pub selected: bool,
     /// Two existing surveys: which one served as the ground.
-    pub order: Option<String>,
+    pub order: Option<Pair>,
     /// The deliveries of the existing ground in order, when several show:
     /// ` (bestaand maaiveld: A boven B)`.
     pub said: String,
@@ -901,7 +919,8 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
     // superseded one, else the lower in the order.
     let pair = match groups.deliveries(base.iter().copied())?.as_slice() {
         [a, b] if named.is_none() && design.is_empty() && surfaces_overlap(&a.tin, &b.tin) => {
-            Some(if super::levering::lies_under(a, b) { a.key.clone() } else { b.key.clone() })
+            Some(if super::levering::lies_under(a, b) { (a, b) } else { (b, a) })
+                .map(|(g, d)| (g.key.clone(), g.name.clone(), g.superseded(), d.name.clone()))
         }
         _ => None,
     };
@@ -909,9 +928,10 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
     let ground = if named.is_some() {
         design.append(&mut base);
         groups.deliveries(doc.model_space_entities().filter(|e| is_ground(e)))?
-    } else if let Some(under) = pair {
+    } else if let Some((under, ground_name, superseded, design_name)) = pair {
         let (lower, upper): (Vec<_>, Vec<_>) = base.iter().copied().partition(|e| groups.delivery(e) == under);
-        order = lower.iter().map(|e| u64::from(e.common().handle)).min().map(|h| format!("{h:X}"));
+        order = lower.iter().map(|e| u64::from(e.common().handle)).min()
+            .map(|h| Pair { ground: format!("{h:X}"), ground_name, superseded, design_name });
         design = upper;
         groups.deliveries(lower.into_iter())?
     } else if design.is_empty() && !base.is_empty()
@@ -1112,7 +1132,7 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let level = opt.level * f;
     let what = if picked.is_some() {
         match &order {
-            Some(h) => pair_label(h),
+            Some(pair) => pair_label(pair),
             None => if selected { "ontwerp (selectie) t.o.v. terrein" } else { "ontwerpoppervlak (N) t.o.v. bestaand terrein (B)" }.to_string(),
         }
     } else {

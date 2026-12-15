@@ -990,6 +990,29 @@ def existing_ground(root, ahn=False):
             # triangles on either side: 0.5 x 40 x 60 + 2 x 0.25 x 10 x 60.
             assert signs[0] == signs[1] == (1500, 0), signs
 
+    @case("CIV_VOLUME on a pair whose ground changes with a replacement says which survey is the ground and which the design")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('vlakR0', grid('Vlak R0', range(0, 11, 10), range(0, 11, 10), lambda x, y: 1.0))}", "r0")
+            run(f"CIV_LANDXML {survey('vlakR1', grid('Vlak R1', range(0, 11, 10), range(0, 11, 10), lambda x, y: 2.0))}", "r1")
+            run('CIV_TERRAIN_ORDER TERREIN="Vlak R1" ONDER="Vlak R0"', "under")
+            both = [m["handle"] for m in meshes(send)]
+            said = []
+            for key in ("lowerFirst", "replacedFirst"):
+                if key == "replacedFirst":
+                    run('CIV_TERRAIN_ORDER TERREIN="Vlak R1" VERVANGT="Vlak R0"', "replace")
+                send("select", handles=both)
+                run("CIV_VOLUME_TIN KAART=nee", key)
+                design, ground = result(key)["message"].split(" t.o.v. ", 1)
+                said.append((round(result(key)["data"]["afgraven_m3"]), "Vlak R0" in design, "Vlak R1" in ground))
+                send("select", handles=[])
+            # R1, below in the order, is the ground: R0 is cut down onto it.
+            # Once R0 is superseded it is the ground, and R1 fills it up.
+            assert said == [(100, True, True), (0, False, False)], said
+            design, ground = result("replacedFirst")["message"].split(" t.o.v. ", 1)
+            assert "Vlak R1" in design and "Vlak R0" in ground and "vervangen" in ground, result("replacedFirst")
+
     @case("CIV_TIN ... VERVANGT= end to end, with a ; list, keeps the next CIV_TIN drawing")
     def _():
         points = work / "points.csv"

@@ -1869,7 +1869,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     let (design, what) = match (design, bouwrijp) {
         (Some(t), Some(what)) => (t, what),
         (Some(t), None) => (t, match &order {
-            Some(h) => terrein::pair_label(h),
+            Some(pair) => terrein::pair_label(pair),
             None if selected => tr("ontwerp (selectie)", "design (selection)").to_string(),
             None => tr("ontwerpoppervlak (N)", "design surface (N)").to_string(),
         }),
