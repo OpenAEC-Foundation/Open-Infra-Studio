@@ -3144,6 +3144,108 @@ pub fn import(opt: &super::CivielOptions, path: &std::path::Path) -> Result<Stri
     Ok(format!("{} ({})", msg, path.file_name().and_then(|n| n.to_str()).unwrap_or("")))
 }
 
+/// The manholes and pipes of a GWSW file as states to compare with the
+/// drawing ([`crate::compare`]): each by the identity its IRI gives, with
+/// the fields the drawing's records use, in metres in drawing coordinates.
+/// A GWSW file carries manholes and pipes of the networks in it, nothing
+/// else; it has no layers and no heights in its geometry.
+pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Side, String> {
+    use std::collections::BTreeMap;
+    let site = ctx.site.as_ref().ok_or(tr("stel eerst de projectlocatie in (GIS → Locatie): GWSW ligt in RD", "set the project location first (GIS → Location): GWSW data is in RD"))?;
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let data = gwsw::read_orox(&text)?;
+    let to_site = crate::gis::vector::data_to_site(site, "EPSG:28992", &[])?;
+    let at = |p: XY| -> Option<[f64; 3]> {
+        let d = ctx.to_drawing(to_site(p)?);
+        Some([d[0] / ctx.f, d[1] / ctx.f, f64::NAN])
+    };
+    let prop = |f: &Feature, k: &str| -> Option<String> {
+        f.props.get(k).and_then(|v| match v {
+            Value::String(s) => Some(s.trim().to_string()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }).filter(|s| !s.is_empty())
+    };
+    let number = |f: &Feature, k: &str| f.props.get(k).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().replace(',', ".").parse().ok())));
+    let mut states = Vec::new();
+    for (collection, features) in &data {
+        let pipe = collection == "beheerleiding";
+        for f in features {
+            let Some(uri) = prop(f, "uri") else { continue };
+            let name = prop(f, "naam").unwrap_or_default();
+            let mut fields = BTreeMap::new();
+            // The network: the system's label is "<network> <system code>".
+            let label = prop(f, "stelsel").unwrap_or_default();
+            let net = match label.rsplit_once(' ') {
+                Some((n, code)) if Stelsel::parse(code).is_some() => n.to_string(),
+                _ => label.clone(),
+            };
+            let stelsel = Stelsel::from_gwsw(&prop(f, "type").unwrap_or_default(), &prop(f, "stelseltype").unwrap_or_default());
+            fields.insert("riool".to_string(), net.clone());
+            fields.insert("stelsel".to_string(), stelsel.code().to_string());
+            if let Some(d) = prop(f, "ontwerp") {
+                fields.insert("bestaand".to_string(), if d == "nee" { "ja".into() } else { String::new() });
+            }
+            let mut shape = crate::compare::Shape::default();
+            if pipe {
+                fields.insert("rol".into(), "leiding".into());
+                fields.insert("leiding".into(), name.clone());
+                for (k, from) in [("van", "beginpunt"), ("naar", "eindpunt")] {
+                    if let Some(v) = prop(f, from) {
+                        fields.insert(k.into(), v);
+                    }
+                }
+                if let Some(v) = number(f, "breedte_leiding") {
+                    fields.insert("diameter".into(), format!("{v:.0}"));
+                }
+                // An individual of the GWSW: its local name.
+                if let Some(m) = prop(f, "materiaal_leiding").and_then(|m| Materiaal::parse(m.rsplit(['/', '#', ':']).next().unwrap_or(&m))) {
+                    fields.insert("materiaal".into(), m.code().into());
+                }
+                for (k, from) in [("bob_van", "bob_beginpunt_leiding"), ("bob_naar", "bob_eindpunt_leiding")] {
+                    if let Some(v) = number(f, from) {
+                        fields.insert(k.into(), format!("{v:.3}"));
+                    }
+                }
+                let Some((line, _)) = f.lines.first() else { continue };
+                shape.points = line.iter().filter_map(|p| at(*p)).collect();
+                shape.outline = vec![shape.points.iter().map(|p| [p[0], p[1], 0.0]).collect()];
+                shape.length = line.windows(2).map(|w| dist(w[0], w[1])).sum();
+            } else {
+                fields.insert("rol".into(), "put".into());
+                fields.insert("put".into(), name.clone());
+                if let Some(z) = number(f, "maaiveldhoogte") {
+                    fields.insert("maaiveld".into(), format!("{z:.3}"));
+                }
+                let b = number(f, "breedte_put");
+                let l = number(f, "lengte_put");
+                let round = prop(f, "vorm_put").is_none_or(|v| v.to_ascii_lowercase().contains("rond"));
+                let size = match (b, l) {
+                    (Some(b), Some(l)) if !round && (b - l).abs() > 1.0 => Some(format!("{b:.0}x{l:.0}")),
+                    (Some(b), _) => Some(format!("{b:.0}")),
+                    _ => None,
+                };
+                if let Some(s) = size {
+                    fields.insert("afmeting".into(), s);
+                }
+                let Some(p) = f.points.first().and_then(|p| at(*p)) else { continue };
+                shape.points = vec![p];
+                let r = b.unwrap_or(1000.0).max(l.unwrap_or(0.0)) / 2000.0;
+                shape.outline = vec![(0..=24).map(|i| {
+                    let t = std::f64::consts::TAU * f64::from(i) / 24.0;
+                    [p[0] + r * t.cos(), p[1] + r * t.sin(), 0.0]
+                }).collect()];
+            }
+            let kind = if pipe { "riool/leiding" } else { "riool/put" };
+            let mut s = crate::compare::State::new(crate::identity::from_source(&uri), kind.into(), name, net, fields, std::collections::BTreeMap::from([(0, shape)]));
+            s.source = Some(uri);
+            states.push(s);
+        }
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("GWSW").to_string();
+    Ok(crate::compare::Side { name, drawing: None, states, carries: Some(vec!["riool/put", "riool/leiding"]) })
+}
+
 // ── CIV_SEWER_GWSW: a GWSW network made editable ────────────────────────────
 
 /// Who a manhole or pipe taken over is: its UUID and the id its file gave it.

@@ -49,10 +49,10 @@ const ACI_CHOICES: &[(i16, &str, &str)] = &[
     (8, "grijs", "grey"),
     (30, "oranje", "orange"),
 ];
-const ACCENT: Color32 = Color32::from_rgb(33, 150, 220);
-const OK_GREEN: Color32 = Color32::from_rgb(152, 195, 121);
-const ERR_RED: Color32 = Color32::from_rgb(224, 108, 117);
-const WARN: Color32 = Color32::from_rgb(229, 192, 123);
+pub(super) const ACCENT: Color32 = Color32::from_rgb(33, 150, 220);
+pub(super) const OK_GREEN: Color32 = Color32::from_rgb(152, 195, 121);
+pub(super) const ERR_RED: Color32 = Color32::from_rgb(224, 108, 117);
+pub(super) const WARN: Color32 = Color32::from_rgb(229, 192, 123);
 /// Map height on the import pages; the location page gets most of the window,
 /// like the map pane of FreeCAD's "Set Geographic Location" dialog.
 const MAP_H: f32 = 360.0;
@@ -90,6 +90,7 @@ fn icon(name: &str) -> egui::Image<'static> {
         "quantities" => include_str!("../../assets/hoeveelheden.svg"),
         "axis" => include_str!("../../assets/as.svg"),
         "services" => include_str!("../../assets/services.svg"),
+        "compare" => include_str!("../../assets/vergelijken.svg"),
         _ => include_str!("../../assets/list.svg"),
     };
     let bytes = svg.replace("currentColor", "#dfe5ea").into_bytes();
@@ -1069,7 +1070,7 @@ fn severity_colour(s: Severity) -> Color32 {
 }
 
 /// A small coloured label.
-fn badge(ui: &mut egui::Ui, text: &str, colour: Color32) {
+pub(super) fn badge(ui: &mut egui::Ui, text: &str, colour: Color32) {
     let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(10.5), Color32::BLACK);
     let (rect, _) = ui.allocate_exact_size(Vec2::new((galley.size().x + 12.0).max(84.0), 18.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 9.0, colour);
@@ -1267,6 +1268,7 @@ pub struct App {
     files: super::files::FilesPage,
     svc: services::ServicesPage,
     planning: super::planning::PlanningPage,
+    compare: super::compare::ComparePage,
 }
 
 #[cfg(test)]
@@ -1816,6 +1818,7 @@ impl App {
             files: Default::default(),
             svc: Default::default(),
             planning: Default::default(),
+            compare: Default::default(),
         }
     }
 
@@ -1888,6 +1891,10 @@ impl App {
                     Tab::Hoeveelheden => self.start_quantities(),
                     _ => {}
                 }
+            }
+            UiMsg::Compare { path, draw } => {
+                self.tab = Tab::Compare;
+                self.compare.start_with(path, draw);
             }
             UiMsg::AskPointCloud { site, cloud, plan } => {
                 self.tab = Tab::Ahn;
@@ -4241,7 +4248,7 @@ fn hit_row(ui: &mut egui::Ui, h: &Hit, highlighted: bool) -> egui::Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn page_header(ui: &mut egui::Ui, icon_name: &str, title: &str, subtitle: &str) {
+pub(super) fn page_header(ui: &mut egui::Ui, icon_name: &str, title: &str, subtitle: &str) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.add(icon(icon_name).fit_to_exact_size(Vec2::splat(26.0)));
@@ -4254,7 +4261,7 @@ fn page_header(ui: &mut egui::Ui, icon_name: &str, title: &str, subtitle: &str) 
 }
 
 /// A titled group box, like the QGroupBox sections of the FreeCAD dialogs.
-fn group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(10)).corner_radius(4.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(title.to_uppercase()).small().strong().color(ACCENT));
@@ -4264,24 +4271,24 @@ fn group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(6.0);
 }
 
-fn list_frame(ui: &mut egui::Ui, height: f32, id: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn list_frame(ui: &mut egui::Ui, height: f32, id: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new().fill(ui.visuals().extreme_bg_color).inner_margin(egui::Margin::same(4)).corner_radius(3.0).show(ui, |ui| {
         egui::ScrollArea::vertical().id_salt(id).max_height(height).auto_shrink([false, true]).show(ui, add);
     });
 }
 
-fn button_bar(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn button_bar(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(add);
 }
 
-fn job_status<T: Send + 'static>(ui: &mut egui::Ui, job: &Option<Job<T>>) {
+pub(super) fn job_status<T: Send + 'static>(ui: &mut egui::Ui, job: &Option<Job<T>>) {
     if let Some(j) = job {
         ui.spinner();
         ui.label(j.status());
     }
 }
 
-fn primary_button(text: &str) -> egui::Button<'static> {
+pub(super) fn primary_button(text: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.to_string()).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(130.0, 28.0))
 }
 
@@ -4381,6 +4388,7 @@ impl App {
             if civil {
                 ui.label(RichText::new(tr("CIVIEL", "CIVIL")).small().weak());
                 nav(ui, Tab::Civiel, "axis", crate::lang::tr("Instellingen en acties", "Settings and actions"));
+                nav(ui, Tab::Compare, "compare", crate::lang::tr("Vergelijken met versie", "Compare with version"));
                 ui.add_space(8.0);
                 ui.label(RichText::new(crate::lang::tr("ALGEMEEN","GENERAL")).small().weak());
                 nav(ui, Tab::Location, "location", crate::lang::tr("Projectlocatie", "Project location"));
@@ -4455,7 +4463,7 @@ impl App {
         });
         egui::CentralPanel::default().show(ui, |ui| {
             // OK / Test / Annuleren stay visible at the bottom, as in the FreeCAD dialogs.
-            let has_actions = matches!(self.tab, Tab::Location | Tab::Raster | Tab::Wfs | Tab::Osm | Tab::Pdok | Tab::Nlcs | Tab::Ahn | Tab::Controle | Tab::Hoeveelheden | Tab::Civiel | Tab::Services);
+            let has_actions = matches!(self.tab, Tab::Location | Tab::Raster | Tab::Wfs | Tab::Osm | Tab::Pdok | Tab::Nlcs | Tab::Ahn | Tab::Controle | Tab::Hoeveelheden | Tab::Civiel | Tab::Services | Tab::Compare);
             if has_actions {
                 egui::Panel::bottom("actions").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 8))).show(ui, |ui| match self.tab {
                     Tab::Location => self.location_actions(ui),
@@ -4469,6 +4477,7 @@ impl App {
                     Tab::Hoeveelheden => self.hoeveelheden_actions(ui),
                     Tab::Civiel => self.civiel_actions(ui),
                     Tab::Services => self.services_actions(ui),
+                    Tab::Compare => self.compare.actions(ui),
                     _ => {}
                 });
             }
@@ -4496,6 +4505,7 @@ impl App {
                     Tab::Services => self.services_page(ui),
                     Tab::Localisation => self.localisation_page(ui),
                     Tab::Planning => self.planning.page(ui),
+                    Tab::Compare => self.compare.page(ui),
                 }
             });
         });

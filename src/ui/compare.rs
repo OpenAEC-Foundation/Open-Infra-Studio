@@ -1,0 +1,214 @@
+//! The comparison page (CIV_COMPARE): pick the other version, compare, and
+//! read what is different per object, grouped by kind of change and by
+//! network or road. A row selects its object and zooms to it.
+
+use eframe::egui::{self, Color32, RichText};
+
+use super::app::{badge, button_bar, group, job_status, list_frame, page_header, primary_button, ACCENT, ERR_RED, OK_GREEN, WARN};
+use super::browse::Browse;
+use super::jobs::{poll, Job};
+use crate::bridge;
+use crate::civiel::compare::{self as run, Outcome};
+use crate::compare::{kind_label, Change, Role, Row};
+use crate::lang::tr;
+
+pub struct ComparePage {
+    path: String,
+    browse: Browse,
+    draw: bool,
+    job: Option<Job<Outcome>>,
+    clearing: Option<Job<usize>>,
+    outcome: Option<Outcome>,
+    message: Option<(bool, String)>,
+}
+
+impl Default for ComparePage {
+    fn default() -> Self {
+        Self { path: String::new(), browse: Browse::default(), draw: true, job: None, clearing: None, outcome: None, message: None }
+    }
+}
+
+fn colour(c: Change) -> Color32 {
+    match c {
+        Change::New => OK_GREEN,
+        Change::Changed => Color32::from_rgb(240, 140, 40),
+        Change::Followed => WARN,
+        Change::Removed => ERR_RED,
+        Change::Unchanged => Color32::from_gray(150),
+    }
+}
+
+impl ComparePage {
+    /// Compare with `path` (from the command line).
+    pub fn start_with(&mut self, path: std::path::PathBuf, draw: bool) {
+        self.path = path.to_string_lossy().into_owned();
+        self.draw = draw;
+        self.start();
+    }
+
+    fn start(&mut self) {
+        if self.job.is_some() {
+            return;
+        }
+        let path = std::path::PathBuf::from(self.path.trim());
+        let draw = self.draw;
+        self.message = None;
+        self.job = Some(Job::spawn(tr("Vergelijken…", "Comparing…"), move |progress| {
+            let opt = crate::civiel::settings();
+            bridge::as_one_step(tr("Vergelijking", "Comparison"), || run::run(&opt, &path, draw, progress))
+        }));
+    }
+
+    fn finish(&mut self) {
+        if let Some(r) = poll(&mut self.job) {
+            match r {
+                Ok(o) => {
+                    let n = o.report.listed().count();
+                    self.message = Some((true, format!("{} {} ({} s)", n, tr("objecten verschillen", "objects differ"), crate::compare::num(o.seconds, 1))));
+                    self.outcome = Some(o);
+                }
+                Err(e) => self.message = Some((false, e)),
+            }
+        }
+        if let Some(r) = poll(&mut self.clearing) {
+            self.message = Some(match r {
+                Ok(n) => (true, format!("{} {n} {}", tr("Overlay gewist:", "Overlay cleared:"), tr("elementen", "entities"))),
+                Err(e) => (false, e),
+            });
+        }
+    }
+
+    pub fn page(&mut self, ui: &mut egui::Ui) {
+        self.finish();
+        page_header(
+            ui,
+            "compare",
+            tr("Vergelijken met een andere versie", "Compare with another version"),
+            tr(
+                "Wat er in een andere versie (DWG, DXF of een teruggekomen GWSW-bestand) anders is dan in deze tekening, per object. De tekening zelf verandert niet.",
+                "What is different in another version (DWG, DXF or a GWSW file that came back) from this drawing, per object. The drawing itself does not change.",
+            ),
+        );
+        group(ui, tr("Andere versie", "Other version"), |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.path).hint_text(tr("pad naar .dwg, .dxf of .ttl", "path to .dwg, .dxf or .ttl")).desired_width(420.0));
+                self.browse.button(ui, &mut self.path, tr("Andere versie kiezen", "Choose the other version"), "DWG, DXF, GWSW", &["dwg", "dxf", "ttl"]);
+            });
+            ui.checkbox(&mut self.draw, tr("Verschillen in de tekening tonen (overlay op OI-VERGELIJKING-lagen)", "Show the differences in the drawing (overlay on OI-COMPARE layers)"));
+        });
+        if let Some((ok, m)) = &self.message {
+            ui.colored_label(if *ok { OK_GREEN } else { ERR_RED }, m);
+        }
+        let Some(o) = &self.outcome else {
+            group(ui, tr("Resultaat", "Result"), |ui| {
+                job_status(ui, &self.job);
+                if self.job.is_none() {
+                    ui.label(RichText::new(tr("Kies de andere versie en klik op Vergelijken.", "Choose the other version and click Compare.")).weak());
+                }
+            });
+            return;
+        };
+        let r = &o.report;
+        let title = format!("{} {} {} {}", tr("Wat er in", "What is different in"), r.after.name, tr("anders is dan in", "from"), r.before.name);
+        group(ui, &title, |ui| {
+            if r.unrelated {
+                ui.colored_label(WARN, r.summary().join(" "));
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for c in [Change::New, Change::Changed, Change::Followed, Change::Removed, Change::Unchanged] {
+                    badge(ui, &format!("{} {}", r.count(Role::Design, c), c.label()), colour(c));
+                }
+            });
+            for line in r.summary().iter().skip(1) {
+                ui.label(RichText::new(line).small());
+            }
+        });
+        if r.unrelated {
+            return;
+        }
+        let listed: Vec<&Row> = r.listed().collect();
+        let mut clicked: Option<&Row> = None;
+        group(ui, tr("Objecten die verschillen", "Objects that differ"), |ui| {
+            if listed.is_empty() {
+                ui.label(RichText::new(tr("Geen verschil in objecten.", "No object differs.")).weak());
+                return;
+            }
+            list_frame(ui, 420.0, "compare-rows", |ui| {
+                for change in [Change::New, Change::Changed, Change::Followed, Change::Removed] {
+                    let rows: Vec<&&Row> = listed.iter().filter(|row| row.change == change).collect();
+                    if rows.is_empty() {
+                        continue;
+                    }
+                    egui::CollapsingHeader::new(RichText::new(format!("{} ({})", change.label(), rows.len())).strong().color(colour(change))).id_salt(change.key()).default_open(true).show(ui, |ui| {
+                        let mut group = None;
+                        for row in rows {
+                            if group != Some(&row.group) {
+                                ui.label(RichText::new(&row.group).small().strong().color(ACCENT));
+                                group = Some(&row.group);
+                            }
+                            ui.horizontal_wrapped(|ui| {
+                                let name = format!("{} {}", kind_label(&row.kind), row.name);
+                                if ui.add(egui::Button::new(RichText::new(name).strong()).small()).on_hover_text(tr("Selecteren en inzoomen", "Select and zoom")).clicked() {
+                                    clicked = Some(row);
+                                }
+                                for w in &row.words {
+                                    let text = RichText::new(&w.text).small();
+                                    ui.label(if w.followed { text.weak().italics() } else { text });
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+            ui.label(RichText::new(tr("Cursief: gevolgd (berekende hoogtes en lengtes, een vorm die een ander object volgt).", "Italic: followed (computed levels and lengths, a shape that follows another object).")).small().weak());
+        });
+        group(ui, tr("Hoe er vergeleken is", "How it was compared"), |ui| {
+            ui.label(RichText::new(r.plain_text()).small().weak());
+            ui.label(RichText::new(r.tolerance_text()).small().weak());
+            if let Some(p) = &o.csv {
+                ui.label(RichText::new(format!("CSV: {}", p.display())).small().weak());
+            }
+        });
+        if let Some(row) = clicked {
+            zoom_to(r, row, o.f);
+        }
+    }
+
+    pub fn actions(&mut self, ui: &mut egui::Ui) {
+        button_bar(ui, |ui| {
+            let ready = !self.path.trim().is_empty() && self.job.is_none();
+            if ui.add_enabled(ready, primary_button(tr("Vergelijken", "Compare"))).clicked() {
+                self.start();
+            }
+            if ui.add_enabled(self.clearing.is_none(), egui::Button::new(tr("Overlay wissen", "Clear overlay"))).clicked() {
+                self.clearing = Some(Job::spawn(tr("Overlay wissen…", "Clearing the overlay…"), |_| bridge::as_one_step(tr("Vergelijking wissen", "Clear comparison"), run::clear)));
+            }
+            job_status(ui, &self.job);
+            job_status(ui, &self.clearing);
+        });
+    }
+}
+
+/// Select a row's object in the drawing and zoom to its place in both
+/// versions.
+fn zoom_to(r: &crate::compare::Report, row: &Row, f: f64) {
+    let handles = r.before_state(row).map(|s| s.handles.clone()).unwrap_or_default();
+    let extents: Vec<([f64; 2], [f64; 2])> = [r.before_state(row), r.after_state(row)].into_iter().flatten().filter_map(|s| s.extent()).collect();
+    let Some(first) = extents.first() else { return };
+    let (mut min, mut max) = *first;
+    for (a, b) in &extents {
+        min = [min[0].min(a[0]), min[1].min(a[1])];
+        max = [max[0].max(b[0]), max[1].max(b[1])];
+    }
+    let pad = ((max[0] - min[0]).max(max[1] - min[1]) * 0.5).max(5.0);
+    let (min, max) = ([(min[0] - pad) * f, (min[1] - pad) * f], [(max[0] + pad) * f, (max[1] + pad) * f]);
+    bridge::spawn_command(move || {
+        if !handles.is_empty() {
+            let _ = bridge::select(&handles);
+        }
+        if let Err(e) = bridge::zoom_window(min, max) {
+            bridge::error(&e);
+        }
+    });
+}

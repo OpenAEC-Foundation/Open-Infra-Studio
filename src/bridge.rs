@@ -3410,6 +3410,11 @@ pub fn zoom_extents() {
     let _ = run_on_target("ZOOMEXTENTS");
 }
 
+/// Show the area from `min` to `max` (drawing coordinates).
+pub fn zoom_window(min: [f64; 2], max: [f64; 2]) -> Result<(), String> {
+    run_on_target(&format!("ZOOM W {},{} {},{}", min[0], min[1], max[0], max[1]))
+}
+
 /// A file beside the drawing (`<tekening>_<suffix>`), or in the plugin's
 /// config folder while the drawing has not been saved.
 pub fn beside_drawing(suffix: &str) -> PathBuf {

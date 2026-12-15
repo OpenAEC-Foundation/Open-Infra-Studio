@@ -7,6 +7,7 @@
 
 mod app;
 mod browse;
+mod compare;
 mod files;
 mod jobs;
 mod library;
@@ -42,6 +43,8 @@ pub enum Tab {
     Planning,
     /// The Civiel plugin's settings and actions.
     Civiel,
+    /// What is different in another version of the drawing (CIV_COMPARE).
+    Compare,
 }
 
 /// Which plugin this window belongs to: the GIS tab or the Civiel tab (each
@@ -76,6 +79,9 @@ pub enum UiMsg {
     File(std::path::PathBuf),
     /// Run the page's action (validation, quantities) right away.
     Run(Tab),
+    /// Compare the drawing with another version of it (CIV_COMPARE MET=)
+    /// and show the result on the comparison page.
+    Compare { path: std::path::PathBuf, draw: bool },
     /// GIS_POINT_CLOUD from the ribbon counted more points than the limit:
     /// ask what to do; the answer starts the import. Sent with [`ask`].
     AskPointCloud { site: crate::gis::site::Site, cloud: crate::gis::pointcloud::Options, plan: crate::gis::pointcloud::Plan },

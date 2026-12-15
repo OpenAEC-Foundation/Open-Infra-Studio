@@ -18,6 +18,7 @@ pub mod model3d;
 pub mod ondergrond;
 pub mod rerun;
 pub mod riool;
+pub mod compare;
 pub mod terrein;
 // Plan production: sheets and labels.
 pub mod bladen;

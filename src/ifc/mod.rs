@@ -1149,7 +1149,8 @@ impl<'a, W: Write> Exporter<'a, W> {
         let library_part = host::output_parts(doc, fr.f);
         for e in doc.model_space_entities() {
             let h = e.common().handle;
-            if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) {
+            // The comparison overlay is not part of the design.
+            if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) || crate::compare::is_overlay(e) {
                 continue;
             }
             // A superseded survey only when it is selected: an export

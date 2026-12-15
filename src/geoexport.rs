@@ -788,7 +788,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
     let mut unmarked = Vec::new();
     for e in doc.model_space_entities() {
         let c = e.common();
-        if opt.selection.as_ref().is_some_and(|s| !s.contains(&c.handle)) {
+        if opt.selection.as_ref().is_some_and(|s| !s.contains(&c.handle)) || crate::compare::is_overlay(e) {
             continue;
         }
         if filter.as_ref().is_some_and(|q| !c.layer.to_lowercase().contains(q.as_str())) {
