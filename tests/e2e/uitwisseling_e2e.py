@@ -1391,6 +1391,21 @@ def existing_ground(root, ahn=False):
             frame, = [f for f in (fields(send, e["handle"], "OPENINFRA") for e in send("query")["entities"]) if "lengteprofiel=Lengteprofiel Naad" in f]
             assert "overhoging=20" in frame, frame
 
+    @case("K9: two surveys of the same heights swapped under a length profile: it names the other one, so it is out of date")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('sameFirst', grid('Eerste', range(0, 21, 10), range(0, 21, 10), lambda x, y: 1.0))}", "first")
+            run(f"CIV_LANDXML {survey('sameSecond', grid('Tweede', range(0, 21, 10), range(0, 21, 10), lambda x, y: 1.0))}", "second")
+            run("CIV_ALIGNMENT PI=155000,463010;155020,463010 NAAM=Gelijk STATUS=N", "same")
+            run(f"CIV_LONG_PROFILE AS={result('same')['data']['as']} STAP=5 PLAATS=155000,462800", "sameProfile")
+            assert "Tweede" in result("sameProfile")["message"], result("sameProfile")
+            run("CIV_TERRAIN_ORDER TERREIN=Eerste BOVEN=Tweede", "sameSwap")
+            run("CIV_PROFILES_UPDATE CONTROLE", "sameStale")
+            assert result("sameStale")["data"]["verouderd"] == 1, result("sameStale")
+            run("CIV_PROFILES_UPDATE", "sameUpdate")
+            assert "Eerste" in result("sameUpdate")["message"], result("sameUpdate")
+
     @case("D18: wide cross sections are out of date when a survey they cut is replaced, and are drawn again as wide")
     def _():
         with drawing(root) as (send, run):

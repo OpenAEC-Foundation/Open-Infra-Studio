@@ -606,6 +606,11 @@ impl Ground {
         stacked(self.shown().iter().map(|d| d.name.as_str()))
     }
 
+    /// The deliveries sampled so far as a designer knows them, top first.
+    pub(crate) fn used_labels(&self) -> Vec<String> {
+        self.used().map(Delivery::label).collect()
+    }
+
     /// Their names, top first, as a list.
     pub fn name_list(&self) -> Vec<String> {
         self.used().map(|d| d.name.clone()).collect()
