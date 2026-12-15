@@ -13,3 +13,14 @@
   2026-12-05 the workspace source held 722 in-source `#[test]` functions against 96 in `tests/`. The existing
   `#[cfg(test)]` modules stay until they have been measured.
 - The test layers and how to run them: [`tests/README.md`](tests/README.md).
+
+## Pull requests
+
+- Changes in the same area of the code go in one pull request.
+- Mark it ready when it is finished. On a green CI a reviewer posts what it
+  found. The reviewer finds. You decide. Fix what a real user doing real
+  things would run into. Leave the rest. Its comment says how to answer.
+- Main takes only what the reviewer has let through. GitHub merges by itself.
+- A follow-up point (`VP-…`) you fix in a new pull request: show that it
+  happens, then write `Fixes VP-…` in the description.
+- To get the reviewer's opinion on a draft, comment `/review`.
