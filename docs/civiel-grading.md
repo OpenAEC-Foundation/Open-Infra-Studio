@@ -99,6 +99,8 @@ So a fill slope only raises what it runs over and a cut slope only lowers it: th
 
 A plateau or slope drawn again with the same `NAAM=` replaces the earlier one, in one undo step: its lines, hatching, texts and triangles. It keeps its identity. In the design surface it takes the earlier one's place in the order. The drawing keeps each grading's own triangles (XRecord `OPENINFRA/GRADINGS`), and the surface is laid again from them. The result is the same as when the gradings had been drawn so from the start. Drawn again with `SAMENVOEGEN=nee`, its own surface is replaced and the design surface stays as it was; one that was in the design surface leaves it.
 
+A feature line changed in place (`CIV_FEATURE_LINE_LEVEL`, `_RAISE`, `_POINT`, `_GRADE`) keeps its labels as the edit made them: drawn again under its name, it replaces the line and those labels.
+
 A grading or feature line drawn before this version is found by its name and replaced the same way. Its triangles in a design surface from before this version are not kept apart from the others: where the earlier one lay outside the new one, they stay in the design surface. The result says so (`ontwerp_niet_vervangen`) and how to put it right: erase the design surface (terrain `Bouwrijp`) and draw its gradings again.
 
 ## Exact earthwork between two TINs (`CIV_VOLUME BASIS=TIN`, `CIV_VOLUME_TIN`)

@@ -1666,7 +1666,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     // Drawn in place of the corridor's earlier run on this axis and range:
     // its surfaces, lines, bodies and views, in one undo step. Each object
     // keeps its identity, and so its IFC GlobalId.
-    let ((handles, body_count, view_count), _) = super::rerun::replace(&corridor, Some(&run), |last| Ok(if last.is_empty() { earlier } else { last }), || {
+    let ((handles, body_count, view_count), _, _) = super::rerun::replace(&corridor, Some(&run), |last| Ok(if last.is_empty() { earlier } else { last }), || {
         let handles = out.write_handles(&corridor)?;
         let body_count = if bout.is_empty() { 0 } else { bout.write(&trf!("Corridor {} in 3D", "Corridor {} in 3D", name))? };
         let view_count = if vout.is_empty() { 0 } else { vout.write(&trf!("Dwarsprofielen corridor {}", "Cross sections corridor {}", name))? };

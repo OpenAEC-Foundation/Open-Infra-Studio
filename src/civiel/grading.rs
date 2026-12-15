@@ -1180,7 +1180,7 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
         }
         Ok(earlier)
     };
-    let (h, _) = super::rerun::replace(&name, Some(&run), earlier, || {
+    let (h, _, _) = super::rerun::replace(&name, Some(&run), earlier, || {
         let handles = out.write_handles(&name)?;
         let h = *handles.first().ok_or(tr("de kantlijn is niet getekend", "the feature line was not drawn"))?;
         bridge::index_add("kantlijn", &name, &[h], true);
@@ -1318,6 +1318,7 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
     out.put(&spec_t, feature_labels(&ctx, &pts, line.closed, &spec_t));
     let labels = if out.is_empty() { Vec::new() } else { out.write_handles(tr("Kantlijnlabels", "Feature line labels"))? };
     bridge::index_add("kantlijnlabel", &api::handle_text(new_handle), &labels, true);
+    super::rerun::edited(h, &[old_labels.as_slice(), &[h]].concat(), &[&[new_handle][..], labels.as_slice()].concat());
     let (lo, hi) = zs_m(&pts, f);
     api::note("kantlijn", api::handle_text(new_handle));
     api::note("punten", pts.len());
@@ -1391,7 +1392,7 @@ fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], lab
         out.put(&spec, mb.finish(&spec.name, None, Some(&d)));
     }
     // In place of the old one, as one delivery when it is existing ground.
-    let (handles, _) = super::rerun::replace(label, None, |_| Ok(old.to_vec()), || out.write_handles(label))?;
+    let (handles, _, _) = super::rerun::replace(label, None, |_| Ok(old.to_vec()), || out.write_handles(label))?;
     bridge::index_add("bouwrijp", "N", &handles, true);
     let mut status_n: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, key, _)| k == "tin" && key == "N").flat_map(|(_, _, h)| h).filter(|h| !old.contains(h)).collect();
     status_n.extend(&handles);
@@ -1782,7 +1783,7 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
     }
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let ((handles, (tris, gradings, unknown)), _) = drawn_again(&name, || {
+    let ((handles, (tris, gradings, unknown)), _, _) = drawn_again(&name, || {
         let handles = out.write_handles(&name)?;
         bridge::index_add("grading", &name, &handles, true);
         Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))
@@ -1828,7 +1829,7 @@ fn m3(v: f64) -> String {
 /// Draw a grading in place of the grading of the same name (`rerun`): its
 /// lines, texts and own surface. Its triangles in the design surface follow
 /// in [`add_to_design`].
-fn drawn_again<R>(name: &str, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>), String> {
+fn drawn_again<R>(name: &str, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
     let run = super::rerun::key("grading", name);
     let earlier = |mut earlier: Vec<Handle>| {
         if earlier.is_empty() {
@@ -1923,7 +1924,7 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
     let length = draw_grading(&ctx, &g, from_feature.is_none().then_some((&edge[..], line.closed)), &data, &mut out)?;
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let ((handles, (tris, gradings, unknown)), _) = drawn_again(&name, || {
+    let ((handles, (tris, gradings, unknown)), _, _) = drawn_again(&name, || {
         let handles = out.write_handles(&name)?;
         bridge::index_add("grading", &name, &handles, true);
         Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))

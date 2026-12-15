@@ -1015,7 +1015,8 @@ def grading_drawn_again(root):
         a_ids = sorted(oi_ids(send, a).values())
         command("CIV_PLATEAU PUNTEN=24,8;34,8;34,18;24,18 PEIL=11 TALUD=1:2 NAAM=B", "b", part=None)
         b = tagged(send, "grading=B")
-        command("CIV_FEATURE_LINE PUNTEN=40,5;50,5;50,25 HOOGTE=MAAIVELD NAAM=K", "k", part=None)
+        k_line = command("CIV_FEATURE_LINE PUNTEN=40,5;50,5;50,25 HOOGTE=MAAIVELD NAAM=K", "k", part=None)["kantlijn"]
+        command(f"CIV_FEATURE_LINE_RAISE KANTLIJN={k_line} DZ=1", "k_raise", part=None)
         k = tagged(send, "kantlijn=K")
         command("CIV_SLOPE PUNTEN=5,26;30,26 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "s", part=None)
         slope = tagged(send, "grading=S")
@@ -1190,6 +1191,12 @@ def axis_drawn_again(root):
         check = command("CIV_PROFILES_UPDATE CONTROLE", "check", part=None)
         second_ifc = alignment_ids(export_ifc(command, root / "second.ifc", "second_ifc")[0])
         after = annotations(send)
+        sections_layer = next(l for l in {e["layer"] for e in send("query")["entities"]} if l.endswith("-AL-VERWIJZING_DOORSNEDE-G"))
+        send("run", cmd=f"-LAYER LO {sections_layer} ")
+        ahead = entities()
+        command("CIV_PROFILES_UPDATE", "update_refused", success=False, part=None)
+        update_refused = entities() == ahead
+        send("run", cmd=f"-LAYER U {sections_layer} ")
         updated = command("CIV_PROFILES_UPDATE", "update", part=None)
         relabelled = command("CIV_LABELS_UPDATE", "relabel", part=None)
         fresh = command("CIV_PROFILES_UPDATE CONTROLE", "check_after", part=None)
@@ -1246,6 +1253,7 @@ def axis_drawn_again(root):
         sheets_drawn = entities() - ahead
         send("run", cmd="U")
         sheets_undone = (entities() == ahead, layouts() == layouts_ahead)
+    assert update_refused, "a refused profile update leaves every profile as it was"
     assert len(sheets["layouts"]) > 1 and sheets_drawn and sheets_undone == (True, True), ("one undo takes back the whole sheet set", sheets["layouts"], len(sheets_drawn), sheets_undone)
     print("axis_drawn_again (refused, given, moved):", {"refusals": refusals, "lane": lane_again.get("herzien"), "lanes": lanes})
     assert all(same and abs(at - placed) < 0.01 for _, same, at in refusals), ("a refused revision changes nothing", placed, refusals)

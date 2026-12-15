@@ -458,7 +458,11 @@ that gives none of them does not, and neither does one of another height
 reference beside it.
 
 `CIV_PROFILES_UPDATE` draws each out-of-date profile again the same way, at
-the same place. An option given to the update (`STAP=`, `OVERHOGING=`,
+the same place, all of them in one step: when a layer one of them draws on
+is locked by hand, the update is refused, names the layer and changes
+nothing. A profile whose axis was erased is taken out with its drawing;
+what of it lies on a layer locked by hand stays, and so does its entry in
+the graph, so the next update takes it out once the layer is open. An option given to the update (`STAP=`, `OVERHOGING=`,
 `DOVERHOGING=`, `OM=`, `LINKS=`, `RECHTS=`, `PERRIJ=`, `SCHAAL=`,
 `STATUS=`) applies instead, to everything it draws again. A profile
 recorded by an earlier version keeps what that recorded (the layout of

@@ -1621,6 +1621,18 @@ pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usi
     })
 }
 
+pub(crate) fn refuse_locked(label: &str, layers: &[String]) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    let existing: Vec<String> = layers.iter().filter(|l| seen.insert(normalize_name(l))).filter(|l| layer_exists(l)).cloned().collect();
+    if existing.is_empty() {
+        return Ok(());
+    }
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.unlock(existing)?;
+        if layers.kept_locked.is_empty() { Ok(()) } else { Err(layers.locked_by_hand()) }
+    })
+}
+
 /// Remove `entities` (handle, layer) that a tool drew before, as one undo
 /// step, also from a layer an import locked, which is locked again after
 /// it ([`Locks::Imported`]). Returns the handles OCS removed; one on a
