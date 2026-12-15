@@ -85,8 +85,25 @@ zonder meetdatum, met `CIV_TERRAIN_ORDER`, `U` en opslaan en heropenen;
 vervangen (geweigerd zonder overlap, het deel zonder maaiveld, terugzetten
 in een keten); `CIV_PROFILES_UPDATE` bij een onleesbaar maaiveld; het
 teken van `CIV_VOLUME` voor en na vervangen; `CIV_TIN VERVANGT=` met een
-`;`-lijst; en een LandXML-bestand met bestaand en ontwerp. Met `--ahn`
-komt AHN na een meting eronder te liggen.
+`;`-lijst; en een LandXML-bestand met bestaand en ontwerp. Daarna de
+gevallen van review-ronde 1 van #235: één terrein dat er twee na elkaar
+vervangt en een kopie met een eigen opvolger, elk apart terug te zetten;
+acht tegelijk vervangen; het deel zonder maaiveld bij twee vervangen
+metingen van één vlak; een terrein onder een kopie en zestig keer
+verschuiven in hetzelfde gat; een tekening van vóór de herkomst
+(`tests/fixtures/dwg/ahn-under-survey-7e3d794.dwg`) met AHN onder de
+meting; meetdatum en bestandsdatum over een export heen; volume,
+hoogtelabel, waterdruppel, stroomgebied en profielen die alleen de
+leveringen controleren waar ze het maaiveld lezen; een druppel die over
+een naad doorloopt; een LandXML-bestand met bestaand, ontwerp en revisie;
+ontwerp naar N bij `STATUS=T`; losse 3D-vlakken per status, hoogtelijnen
+van een vlak op laag 0 en `OPPERVLAK=B` bij een geselecteerd ontwerp; en
+de corridor die zijn leveringen noemt. Met `--ahn` komt AHN na een meting
+eronder te liggen, en een CityGML-reliëf erboven en onder de meting.
+
+Het lintvenster dat bij het inlezen van een overlappend LandXML-bestand
+vraagt (`CIV_LANDXML <pad> VRAAG=JA`) is niet getest: `--serve` kent geen
+bewerking om een venster van een plugin te beantwoorden.
 
 De tweede proef leest dezelfde vier punten in meters en in feet met twee
 verschillende bronbeschrijvingen. Ze vergelijkt een gemeten nul met een

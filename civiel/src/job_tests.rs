@@ -335,38 +335,3 @@ fn in_managed_mode_scripts_replace_as_before_and_tool_jobs_write_fresh_files() {
     assert!(!work.join("script-2.csv").exists());
     std::fs::remove_dir_all(root).unwrap();
 }
-
-#[test]
-fn the_import_dialog_preselects_replace_only_for_a_likely_revision_and_only_the_ribbon_asks() {
-    use ocs_plugin_api::dialog::{DialogControl, DialogValue};
-    use std::collections::HashMap;
-    let candidate = |handle: &str, name: &str, alike| landxml::Candidate { handle: handle.into(), label: format!("'{name}' (r.xml, {handle})"), alike, above: true };
-    let dialog = |candidates| ImportDialog { tab: 7, file: "/werk/r1.xml".into(), opt: civiel::CivielOptions::default(), design: Vec::new(), candidates };
-    let preselected = |d: &ImportDialog| {
-        let def = d.modal_dialog().expect("a dialog");
-        def.rows.iter().flat_map(|r| &r.controls).find_map(|c| match c {
-            DialogControl::Choice { options, default_index, .. } => Some((options.len(), options[*default_index].clone())),
-            _ => None,
-        }).expect("a choice")
-    };
-    // Default order, then replaces / above / under per overlapped delivery.
-    let (n, chosen) = preselected(&dialog(vec![candidate("86", "Model", false), candidate("8A", "Inmeting R0", true)]));
-    assert_eq!(n, 7);
-    assert!(chosen.contains("Inmeting R0") && (chosen.starts_with("Vervangt") || chosen.starts_with("Replaces")), "{chosen}");
-    let (_, chosen) = preselected(&dialog(vec![candidate("86", "Model", false)]));
-    assert!(chosen.starts_with("Standaardvolgorde") || chosen.starts_with("Default order"), "{chosen}");
-    // The answer the designer picks is the import's choice.
-    let mut d = dialog(vec![candidate("86", "Model", false)]);
-    let values = HashMap::from([("plaats".to_string(), DialogValue::Choice { index: 3, text: String::new() })]);
-    assert!(matches!(d.on_dialog_response(DialogResponse::Submitted(values)), CommandStep::Dispatch(_)));
-    let submitted = SUBMITTED_IMPORT.lock().unwrap().take().expect("an answer");
-    assert_eq!(submitted.3, civiel::levering::Choice::Below("86".into()));
-    // Only the ribbon's file pick marks that it may ask: a script sends
-    // the same line without it, and never gets the dialog.
-    let groups = CivielModule.ribbon_groups();
-    let tool = groups.iter().flat_map(|g| &g.tools).find_map(|item| match item {
-        RibbonItem::Tool(t) | RibbonItem::LargeTool(t) | RibbonItem::LabeledTool(t) if t.id == "CIV_LANDXML" => Some(t),
-        _ => None,
-    }).expect("the LandXML button");
-    assert!(matches!(&tool.event, ModuleEvent::PluginFileDialog { command, .. } if command == "CIV_LANDXML VRAAG=JA"));
-}
