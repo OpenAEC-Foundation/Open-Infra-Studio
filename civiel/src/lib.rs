@@ -1611,7 +1611,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             if verb == "CIV_CONTOURS" {
                 job(host, "Hoogtelijnen", id, move |p| terrein::contours(&o, which, p));
             } else {
-                job(host, "Hoogteanalyse", id, move |_| terrein::analysis(&o, which));
+                job(host, "Hoogteanalyse", id, move |_| civiel::hoogteanalyse::analysis(&o, which));
             }
         }
         "CIV_VOLUME" => {

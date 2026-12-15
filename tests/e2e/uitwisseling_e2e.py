@@ -1540,6 +1540,113 @@ def existing_ground(root, ahn=False):
             assert sorted(reply["data"]["maaiveld_leveringen"]) == ["Oost", "West"], reply["data"]
             assert "Oost" in reply["message"] and "West" in reply["message"], reply["message"]
 
+    # ── The elevation analysis ───────────────────────────────────────────────
+
+    def analysis_of(send):
+        """Per layer of the analysis: its hatches as (area, rings), the
+        texts of its legend, and how many other elements it holds."""
+        hatches, texts, other = {}, [], []
+        for e in send("query", detail="full")["entities"]:
+            if not e["layer"].startswith("OI-ANALYSE-HOOGTE"):
+                continue
+            p = e.get("properties") or {}
+            if e["type"] == "Hatch":
+                rings = []
+                for path in p["paths"]:
+                    ring = []
+                    for edge in path["edges"]:
+                        if "Polyline" in edge:
+                            ring += [(v["x"], v["y"]) for v in edge["Polyline"]["vertices"]]
+                        else:
+                            ring += [(edge["Line"]["start"]["x"], edge["Line"]["start"]["y"])]
+                    flags = path["flags"]["bits"] if isinstance(path["flags"], dict) else path["flags"]
+                    rings.append((ring, bool(flags & 1)))
+                signed = [abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1]))) / 2 for r, _ in rings]
+                area = sum(s if outer else -s for s, (_, outer) in zip(signed, rings))
+                hatches.setdefault(e["layer"], []).append((round(area, 6), [r for r, _ in rings]))
+            elif e["type"] in ("Text", "MText"):
+                texts.append(p.get("value"))
+            else:
+                other.append((e["layer"], e["type"]))
+        return hatches, texts, other
+
+    def bands_as_known(hatches):
+        """Five regions in four bands; their areas known by hand."""
+        areas = {layer[-2:]: sorted(a for a, _ in hs) for layer, hs in hatches.items()}
+        assert areas == {"01": [200], "02": [200], "03": [200, 300], "04": [2300]}, areas
+        # The pit is an island: its outline is the ring around the pit at
+        # exactly 4 m, a hole in band 4, which runs on across the seam with
+        # the T-junction and the step of 1 m and under the survey on top.
+        (_, rings), = hatches["OI-ANALYSE-HOOGTE-04"]
+        assert len(rings) == 2, [len(r) for r in rings]
+        pit = {(155060, 463010), (155070, 463020), (155070, 463030), (155060, 463030), (155050, 463020), (155050, 463010)}
+        island = next(r for a, r in hatches["OI-ANALYSE-HOOGTE-03"] if a == 300)
+        for ring in (rings[1], island[0]):
+            assert {(round(x, 6), round(y, 6)) for x, y in ring} == pit, ring
+        # Band borders on the slope are its contours of 2, 3 and 4 m.
+        for band, (x0, x1) in (("01", (0, 10)), ("02", (10, 20)), ("03", (20, 30))):
+            (_, (ring,)), = [h for h in hatches[f"OI-ANALYSE-HOOGTE-{band}"] if h[0] == 200]
+            xs = [x - 155000 for x, _ in ring]
+            assert math.isclose(min(xs), x0, abs_tol=1e-6) and math.isclose(max(xs), x1, abs_tol=1e-6), (band, xs)
+
+    # In Dutch and in English: each band's plan area and its share of 3200 m².
+    legend = {
+        "nl": ["Hoogteanalyse", "+1,00 tot +2,00 m · 200,00 m² · 6,3 %", "+2,00 tot +3,00 m · 200,00 m² · 6,3 %",
+               "+3,00 tot +4,00 m · 500,00 m² · 15,6 %", "+4,00 tot +5,00 m · 2.300,00 m² · 71,9 %"],
+        "en": ["Elevation analysis", "+1.00 to +2.00 m · 200.00 m² · 6.3 %", "+2.00 to +3.00 m · 200.00 m² · 6.3 %",
+               "+3.00 to +4.00 m · 500.00 m² · 15.6 %", "+4.00 to +5.00 m · 2,300.00 m² · 71.9 %"],
+    }
+
+    @case("the elevation analysis: a filled area per region, bounded by the contours, its plan area in the legend, one analysis after a second run")
+    def _():
+        # A slope of 1 m in 10 m whose triangles are dense in its first
+        # 10 m and one large cell after; east of it, across a seam with a
+        # T-junction and a step of 1 m, a flat survey exactly at a band
+        # height (4 m) with a pit of 1 m; on that, a survey at 4.5 m whose
+        # outline cuts its triangles. Bands of 1 m from 1 m: by hand
+        # 200, 200, 200 + 300 (the pit) and 200 + 2100 m². The drawing of
+        # `tests/fixtures/dwg/elevation-analysis-3ebb37b.dwg` is this one,
+        # with the analysis as that version drew it.
+        files = [
+            survey("bandSlope", grid("Helling", (0, 2, 4, 6, 8, 10, 40), (0, 20), lambda x, y: 1 + 0.1 * x)),
+            survey("bandPit", grid("Put", range(40, 101, 10), range(0, 41, 10), lambda x, y: 3.0 if (x, y) == (60, 20) else 4.0)),
+            survey("bandTop", grid("Bovenop", (75, 95), (5, 35), lambda x, y: 4.5)),
+        ]
+        language = os.environ.get("OPENAEC_TAAL")
+        try:
+            os.environ["OPENAEC_TAAL"] = "nl"
+            with drawing(root) as (send, run):
+                run(site, "site")
+                for i, f in enumerate(files):
+                    run(f"CIV_LANDXML {f}", f"bands{i}")
+                run("CIV_ELEVATION_ANALYSIS BANDEN=4", "analysis")
+                run("CIV_ELEVATION_ANALYSIS BANDEN=4", "analysisAgain")
+                data = result("analysisAgain")["data"]
+                assert data["gebieden"] == 5 and data["open_randen"] == 0, data
+                assert not send("save", path=str(work / "bands.dwg")).get("dropped_on_save")
+            with drawing(root, work / "bands.dwg") as (send, run):
+                hatches, texts, other = analysis_of(send)
+                bands_as_known(hatches)
+                assert sorted(texts) == sorted(legend["nl"]), texts
+                # A swatch per band beside the legend: nothing else.
+                assert len(other) == 4, other
+            # A drawing of the version before, whose analysis was a SOLID
+            # per triangle: run again in English, it is replaced.
+            os.environ["OPENAEC_TAAL"] = "en"
+            fixture = work / "elevation-analysis.dwg"
+            shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "elevation-analysis-3ebb37b.dwg", fixture)
+            with drawing(root, fixture) as (send, run):
+                assert len(analysis_of(send)[2]) == 76, analysis_of(send)[2]
+                run("CIV_ELEVATION_ANALYSIS BANDEN=4", "analysisLegacy")
+                hatches, texts, other = analysis_of(send)
+                bands_as_known(hatches)
+                assert sorted(texts) == sorted(legend["en"]) and len(other) == 4, (texts, other)
+        finally:
+            if language is None:
+                os.environ.pop("OPENAEC_TAAL", None)
+            else:
+                os.environ["OPENAEC_TAAL"] = language
+
     print("Existing ground per case: " + json.dumps(report, indent=1))
     assert all(v == "green" for v in report.values()), report
     print("The existing ground is one ordered composite: overlaps never refuse, the order is shown, changed, undone and saved.")

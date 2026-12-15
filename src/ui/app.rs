@@ -3961,7 +3961,7 @@ impl App {
             for (label, f) in [
                 (tr("TIN maken", "Create TIN"), (|opt, p| terrein::create(opt, terrein::TinSource::Auto, &crate::civiel::levering::Choice::Default, p)) as fn(&CivielOptions, &dyn Fn(String)) -> Result<String, String>),
                 (tr("Hoogtelijnen", "Contours"), |opt, p| terrein::contours(opt, terrein::Surface::Auto, p)),
-                (tr("Hoogteanalyse", "Elevation analysis"), |opt, _| terrein::analysis(opt, terrein::Surface::Auto)),
+                (tr("Hoogteanalyse", "Elevation analysis"), |opt, _| crate::civiel::hoogteanalyse::analysis(opt, terrein::Surface::Auto)),
                 (tr("Grondverzet", "Earthworks"), |opt, p| terrein::volume(opt, terrein::Design::Auto, None, p)),
                 (tr("As maken", "Create alignment"), |opt, _| as_profiel::create(opt, as_profiel::AxisInput::Line(None), None, None)),
                 (tr("As verschuiven", "Offset alignment"), |opt, _| as_profiel::offsets(opt, None)),

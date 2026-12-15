@@ -502,6 +502,18 @@ lower one, along the edge when the other lies higher, and it stops only at a
 pit, flat ground or the outer edge of the ground. A drop let go on such an
 edge follows the same rule as one that reaches it.
 
+The height analysis (`CIV_ELEVATION_ANALYSIS`) cuts the composite at the
+band heights and draws each band as solid-fill hatches on
+`OI-ANALYSE-HOOGTE-nn`, one per region with its holes, so it is filled in
+plan in AutoCAD and Civil 3D as in Open CAD Studio. A border between two
+bands is the contour of that height; a flat triangle exactly at a band
+height lies in the band above it. Where a band runs on across the seam of
+two deliveries, also across a step in height, it is one region: the step
+has no plan area and draws nothing. The legend, on
+`OI-ANALYSE-HOOGTE-LEGENDA`, gives each band's plan area in m² and its share
+of the whole. Run again, the analysis replaces the one before it, also one
+an earlier version drew as a SOLID per triangle.
+
 Contours, the height analysis, the water tools, the volume and the corridor
 say which deliveries showed, in order. A design (status N) has no order: two designs
 that overlap under a volume still stop it.

@@ -45,3 +45,13 @@ and they record no origin. `tests/e2e/uitwisseling_e2e.py
 --height-references` reopens it to check that all three stay surveys, the
 last read on top. Source: OpenAEC Foundation, Open Infra Studio, 2026.
 Licence: GPL-3.0-only, like [LICENSE](../../../LICENSE).
+
+`elevation-analysis-3ebb37b.dwg` was saved by Open Infra at commit `3ebb37b`
+in Open CAD Studio 2026.51: `GIS_SITE RD 155060 463030 300 200 Proef`, the
+three synthetic LandXML surveys of the elevation analysis case in
+`tests/e2e/uitwisseling_e2e.py` (`Helling`, `Put` and `Bovenop`), then
+`CIV_ELEVATION_ANALYSIS BANDEN=4`, which that version drew as a SOLID per
+triangle with a legend on the band layers and no record of its run.
+`tests/e2e/uitwisseling_e2e.py --height-references` reopens it to check that
+the analysis run again replaces it. Source: OpenAEC Foundation, Open Infra
+Studio, 2026. Licence: GPL-3.0-only, like [LICENSE](../../../LICENSE).

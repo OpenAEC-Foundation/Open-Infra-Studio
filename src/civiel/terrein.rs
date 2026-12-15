@@ -605,7 +605,7 @@ fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
 /// delivery on top counting where they overlap. With it, what it says
 /// about the deliveries when several show. Different height references
 /// among them stop the tool.
-fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(Tin, String)>, String> {
+pub(super) fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(Tin, String)>, String> {
     use super::levering::{surface, Composite, Scope};
     let checked = |c: Option<Composite>| -> Result<Option<(Tin, String)>, String> {
         let Some(mut c) = c else { return Ok(None) };
@@ -972,23 +972,8 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
     Ok(Comparison { ground, design, selected, order, said })
 }
 
-/// Colours from low (blue) to high (red), as ACI colour indices.
-const RAMP: [u8; 9] = [170, 150, 130, 110, 90, 70, 50, 30, 10];
-
-/// A plain tool layer (no NLCS object) in a colour index.
-fn tool_layer(name: &str, aci: u8) -> crate::nlcs::LayerSpec {
-    crate::nlcs::LayerSpec {
-        name: name.to_string(),
-        color: aci,
-        rgb: crate::nlcs::color_rgb(aci),
-        true_color: None,
-        lineweight: None,
-        linetype: "CONTINUOUS".into(),
-        object_id: 0,
-    }
-}
-
-fn solid(pts: [XY; 4], layer: &str) -> EntityType {
+/// A filled quadrilateral in plan (SOLID) on `layer`.
+pub(super) fn solid(pts: [XY; 4], layer: &str) -> EntityType {
     use ocs_plugin_api::host::codec::entities::Solid;
     // SOLID corners run 1-2-4-3: the third is opposite the second.
     let mut e = EntityType::Solid(Solid::new(v3(pts[0], 0.0), v3(pts[1], 0.0), v3(pts[3], 0.0), v3(pts[2], 0.0)));
@@ -996,65 +981,6 @@ fn solid(pts: [XY; 4], layer: &str) -> EntityType {
     c.layer = layer.to_string();
     c.color = ocs_plugin_api::host::codec::Color::ByLayer;
     e
-}
-
-/// `CIV_ELEVATION_ANALYSIS`: the terrain coloured in height bands (elevation
-/// analysis), with a legend beside it. Tool layers OI-ANALYSE-HOOGTE-nn.
-pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, String> {
-    let opt = opt.clone();
-    let ctx = Ctx::new(&opt)?;
-    let doc = super::document(&["tin"], &[])?;
-    let (tin, said) = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN of selecteer 3D-vlakken")?;
-    if !said.is_empty() {
-        super::api::note("bestaand_maaiveld", said.trim().to_owned());
-    }
-    let f = ctx.f;
-    let (lo, hi) = tin.range();
-    let (lo, hi) = (lo / f, hi / f);
-    let wanted = opt.bands.clamp(2, RAMP.len());
-    let step = super::nice_step(((hi - lo) / wanted as f64).max(0.01));
-    let base = (lo / step).floor() * step;
-    let n = (((hi - base) / step).ceil() as usize).clamp(1, 40);
-    let colour = |i: usize| RAMP[if n == 1 { 0 } else { i * (RAMP.len() - 1) / (n - 1) }];
-    let layers: Vec<crate::nlcs::LayerSpec> = (0..n).map(|i| tool_layer(&format!("OI-ANALYSE-HOOGTE-{:02}", i + 1), colour(i))).collect();
-    let mut out = Out::default();
-    let mut counts = vec![0usize; n];
-    for t in &tin.triangles {
-        let [a, b, c] = t.map(|i| tin.points[i]);
-        let z = (a[2] + b[2] + c[2]) / 3.0 / f;
-        let i = (((z - base) / step).floor() as usize).min(n - 1);
-        counts[i] += 1;
-        out.put(&layers[i], [solid([[a[0], a[1]], [b[0], b[1]], [c[0], c[1]], [c[0], c[1]]], &layers[i].name)]);
-    }
-    // Legend to the right of the terrain.
-    let (mut x1, mut y1) = (f64::MIN, f64::MIN);
-    for p in &tin.points {
-        x1 = x1.max(p[0]);
-        y1 = y1.max(p[1]);
-    }
-    let k = ctx.k;
-    let (lx, box_h) = (x1 + 10.0 * k, 5.0 * k);
-    for i in 0..n {
-        let y = y1 - (n - i) as f64 * (box_h + 1.5 * k);
-        let l = &layers[i];
-        out.put(l, [solid([[lx, y], [lx + 8.0 * k, y], [lx + 8.0 * k, y + box_h], [lx, y + box_h]], &l.name)]);
-        let label = format!("{} tot {} m · {} %", nap(base + i as f64 * step, 2), nap(base + (i + 1) as f64 * step, 2), counts[i] * 100 / tin.triangles.len().max(1));
-        let mut t = crate::emit::text([lx + 10.0 * k, y + box_h / 2.0], &label, 1.8 * k, 0.0, &l.name, None);
-        if let EntityType::Text(tx) = &mut t {
-            tx.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Left;
-        }
-        out.put(l, [t]);
-    }
-    let title = crate::emit::text([lx, y1 + 4.0 * k], "Hoogteanalyse", 2.5 * k, 0.0, &layers[n - 1].name, None);
-    let title = if let EntityType::Text(mut tx) = title {
-        tx.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Left;
-        EntityType::Text(tx)
-    } else {
-        title
-    };
-    out.put(&layers[n - 1], [title]);
-    let written = out.write("Hoogteanalyse")?;
-    Ok(format!("Hoogteanalyse: {n} banden van {} m, {} tot {} m — {written} elementen (lagen OI-ANALYSE-HOOGTE-..).", format!("{step}").replace('.', ","), nap(base, 2), nap(base + n as f64 * step, 2)))
 }
 
 /// Cut and fill on a grid: volumes (m³) and areas (m²).

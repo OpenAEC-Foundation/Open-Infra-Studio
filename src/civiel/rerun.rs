@@ -51,7 +51,12 @@ pub fn replace<R>(label: &str, key: Option<&str>, earlier: Vec<Handle>, draw: im
         let new: std::collections::HashSet<Handle> = drawn.iter().copied().collect();
         let mut seen = std::collections::HashSet::new();
         let old: Vec<Handle> = earlier.into_iter().filter(|h| !new.contains(h) && seen.insert(*h)).collect();
-        let old: Vec<ocs_plugin_api::host::codec::EntityType> = if old.is_empty() { Vec::new() } else { bridge::entities(&old)?.into_iter().flatten().collect() };
+        // A large earlier result in parts, each well under a host message.
+        let mut fetched = Vec::with_capacity(old.len());
+        for part in old.chunks(10_000) {
+            fetched.extend(bridge::entities(part)?.into_iter().flatten());
+        }
+        let old = fetched;
         // A terrain delivery drawn again keeps its place and its links.
         super::levering::carry(label, &old, &drawn)?;
         let present: Vec<(Handle, String)> = old.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect();
