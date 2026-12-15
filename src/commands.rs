@@ -165,7 +165,7 @@ mod tests {
                     files(&path, out);
                 }
             } else if matches!(path.extension().and_then(|e| e.to_str()), Some("rs" | "py" | "md" | "json" | "jsonl" | "toml" | "yml" | "txt"))
-                && !matches!(name.as_str(), "RELEASE_NOTES.md" | "knownbugs.md" | "ribbon-command-ids.txt")
+                && !matches!(name.as_str(), "RELEASE_NOTES.md" | "ribbon-command-ids.txt")
                 && path != root().join("src/commands.rs")
             {
                 out.push(path);

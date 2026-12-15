@@ -1277,13 +1277,6 @@ fn release_step_lock() {
     }
 }
 
-pub(crate) fn switching_layout<R>(f: impl FnOnce() -> R) -> R {
-    if STEP_LOCK.with(|l| l.borrow().is_some()) && IMPORT_UNDO_OPEN.get() {
-        let _ = finish_step();
-    }
-    with_writes_held(f)
-}
-
 pub(crate) fn with_writes_held<R>(f: impl FnOnce() -> R) -> R {
     if WRITES_HELD.get() {
         return f();
@@ -1318,6 +1311,11 @@ pub(crate) fn hold_writes() -> WritesHeld {
         return WritesHeld(None);
     }
     let held = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    if COMMAND_STEP.with(|s| s.borrow().is_some()) {
+        STEP_LOCK.set(Some(held));
+        WRITES_HELD.set(true);
+        return WritesHeld(None);
+    }
     WRITES_HELD.set(true);
     WritesHeld(Some(held))
 }
@@ -1359,6 +1357,18 @@ pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usi
             return Err(layers.locked_by_hand());
         }
         update_entities(label, entities)
+    })
+}
+
+pub(crate) fn refuse_locked(label: &str, layers: &[String]) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    let existing: Vec<String> = layers.iter().filter(|l| seen.insert(normalize_name(l))).filter(|l| layer_exists(l)).cloned().collect();
+    if existing.is_empty() {
+        return Ok(());
+    }
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.unlock(existing)?;
+        if layers.kept_locked.is_empty() { Ok(()) } else { Err(layers.locked_by_hand()) }
     })
 }
 

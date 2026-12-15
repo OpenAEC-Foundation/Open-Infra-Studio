@@ -395,7 +395,7 @@ struct BackToModel;
 
 impl Drop for BackToModel {
     fn drop(&mut self) {
-        let _ = bridge::switching_layout(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }));
+        let _ = bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }));
     }
 }
 
@@ -466,7 +466,7 @@ fn indexed(set: &str) -> Vec<Handle> {
 
 fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<Vec<Handle>, String> {
     let space = bridge::owner(axis)?;
-    bridge::switching_layout(|| {
+    bridge::with_writes_held(|| {
         table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
         bridge::with_import_undo(label, || {
             let mut originals = Vec::new();
@@ -490,7 +490,7 @@ fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<
 }
 
 fn write_sheet(paper: Sheets, label: &str, layout: &str) -> Result<(), String> {
-    bridge::switching_layout(|| {
+    bridge::with_writes_held(|| {
         table(TableOperation::LayoutSetCurrent { name: layout.into() }).map_err(|e| format!("layout {layout}: {e}"))?;
         paper.out.append(label).map(drop)
     })
@@ -532,6 +532,7 @@ struct View {
 }
 
 pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
+    bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }))?;
     let mut opt = opt.clone();
     opt.nlcs.scale = req.scale;
     let ctx = Ctx::new(&opt)?;

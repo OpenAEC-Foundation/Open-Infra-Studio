@@ -174,7 +174,7 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
     }
     let key = overlay_key();
     let label = tr("Vergelijking", "Comparison");
-    let (_, drawn) = rerun::replace(label, Some(&key), Ok, || if out.is_empty() { Ok(Vec::new()) } else { out.write_handles(label) })?;
+    let (_, drawn, _) = rerun::replace(label, Some(&key), Ok, || if out.is_empty() { Ok(Vec::new()) } else { out.write_handles(label) })?;
     Ok(drawn.len())
 }
 

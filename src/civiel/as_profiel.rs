@@ -948,7 +948,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
             return Err(format!("{e}\n{more}"));
         }
     }
-    let ((handles, axis_h), _) = replaced?;
+    let ((handles, axis_h), _, _) = replaced?;
     let written = handles.len() + usize::from(revised_h.is_some() && drawn);
     if drawn {
         if let Some(h) = axis_h {
@@ -989,8 +989,9 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     ))
 }
 
-fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate::nlcs::Status>) -> Result<(Option<(Handle, Alignment)>, crate::nlcs::Status, Vec<crate::nlcs::Status>), String> {
+pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate::nlcs::Status>) -> Result<(Option<(Handle, Alignment)>, crate::nlcs::Status, Vec<crate::nlcs::Status>), String> {
     use crate::nlcs::Status;
+    let _held = crate::bridge::hold_writes();
     let named: Vec<(Handle, Status, Alignment)> = axes_named(doc, name).into_iter().filter_map(|(h, layer, a)| axis_status(&layer).map(|s| (h, s, a))).collect();
     let mut statuses: Vec<Status> = Vec::new();
     for (_, s, _) in &named {
@@ -1099,7 +1100,7 @@ fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t:
     Ok((found, missing))
 }
 
-fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
+pub(super) fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
     let data = new.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned();
     let mut e = new;
     *e.common_mut() = old.common().clone();
@@ -1134,7 +1135,7 @@ fn revised_note(h: Handle, name: &str, changed: bool, from_file: Option<&str>, u
     text
 }
 
-fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
+pub(super) fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
     let mut stale = Vec::new();
     let products: Vec<String> = super::graaf::read().into_iter().filter(|p| super::api::parse_handle(&p.as_handle).ok() == Some(h)).map(|p| p.soort).collect();
     if !products.is_empty() {
@@ -1228,28 +1229,54 @@ pub(super) struct PreparedProfile {
 
 impl PreparedProfile {
     pub(super) fn write(self) -> Result<String, String> {
-        let PreparedProfile { out, doc, kind, axis, at, name, title, summary, suffix, cut_from, opt } = self;
-        let expected: usize = out.layers.iter().map(|(_, entities)| entities.len()).sum();
-        let (handles, _) = super::rerun::replace(&title, None, |_| Ok(super::graaf::made(kind, axis)), || {
-            let handles = out.write_handles(&title)?;
-            if handles.len() != expected {
-                return Err(crate::lang::tr("Niet alle profielelementen zijn toegevoegd.", "Not all profile elements were added.").into());
-            }
-            if kind == "lengteprofiel" {
+        let label = self.title.clone();
+        Ok(write_profiles(&label, vec![self], &[])?.0.remove(0))
+    }
+}
+
+pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, gone: &[Handle]) -> Result<(Vec<String>, Vec<Handle>), String> {
+    let layers: Vec<String> = prepared.iter().flat_map(|p| p.out.layers.iter().map(|(spec, _)| spec.name.clone())).collect();
+    let outs: Vec<Out> = prepared.iter_mut().map(|p| std::mem::take(&mut p.out)).collect();
+    crate::bridge::with_import_undo(label, || {
+        crate::bridge::refuse_locked(label, &layers)?;
+        let earlier: std::cell::RefCell<Vec<Vec<Handle>>> = Default::default();
+        let (each, _, left) = super::rerun::replace(
+            label,
+            None,
+            |_| {
+                let old: Vec<Vec<Handle>> = prepared.iter().map(|p| super::graaf::made(p.kind, p.axis)).collect();
+                let all = gone.iter().chain(old.iter().flatten()).copied().collect();
+                *earlier.borrow_mut() = old;
+                Ok(all)
+            },
+            || {
+                let mut each = Vec::new();
+                for (p, out) in prepared.iter().zip(outs) {
+                    let expected: usize = out.layers.iter().map(|(_, entities)| entities.len()).sum();
+                    let handles = out.write_handles(&p.title)?;
+                    if handles.len() != expected {
+                        return Err(crate::lang::tr("Niet alle profielelementen zijn toegevoegd.", "Not all profile elements were added.").into());
+                    }
+                    each.push(handles);
+                }
+                Ok(each)
+            },
+        )?;
+        let left: std::collections::HashSet<Handle> = left.into_iter().collect();
+        let mut done = Vec::new();
+        for ((p, handles), old) in prepared.iter().zip(each).zip(earlier.take()) {
+            if p.kind == "lengteprofiel" {
                 if let Some(h) = handles.first() {
-                    crate::bridge::index_add("lengteprofiel", &name, &[*h], false);
+                    crate::bridge::index_add("lengteprofiel", &p.name, &[*h], false);
+                    super::api::note("lengteprofiel", super::api::handle_text(*h));
                 }
             }
-            super::graaf::register(&doc, kind, axis, at, &opt, cut_from.as_ref().map(|(s, t)| (*s, t.as_slice())), &handles)?;
-            Ok(handles)
-        })?;
-        if kind == "lengteprofiel" {
-            if let Some(h) = handles.first() {
-                super::api::note("lengteprofiel", super::api::handle_text(*h));
-            }
+            let made: Vec<Handle> = handles.iter().copied().chain(old.into_iter().filter(|h| left.contains(h))).collect();
+            super::graaf::register(&p.doc, p.kind, p.axis, p.at, &p.opt, p.cut_from.as_ref().map(|(s, t)| (*s, t.as_slice())), &made)?;
+            done.push(format!("{}, {} elementen.{}", p.summary, handles.len(), p.suffix));
         }
-        Ok(format!("{summary}, {} elementen.{suffix}", handles.len()))
-    }
+        Ok((done, gone.iter().copied().filter(|h| left.contains(h)).collect()))
+    })
 }
 
 pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDocument>, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
@@ -1846,7 +1873,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         }
         Ok(earlier)
     };
-    let (handles, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
+    let (handles, _, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
         let handles = out.write_handles("Ontwerpprofiel")?;
         if let Some(h) = handles.first() {
             crate::bridge::index_add("ontwerpprofiel", &key, &[*h], true);

@@ -110,10 +110,6 @@ def set_schema(text, digest):
     return sub1(r'(wire_schema\(\), ")[0-9a-f]+("\);)', rf'\g<1>{digest}\g<2>', text, 'src/lib.rs schema')
 
 
-def set_schema_comment(text, release, revision):
-    return sub1(r'^(// OCS )v[\d.]+, revision [0-9a-f]+;', rf'\g<1>{release}, revision {revision[:12]};', text, 'src/lib.rs comment')
-
-
 def reported_schema(output):
     m = re.search(r'^\s*left: "([0-9a-f]{16})"', output, re.M)
     return m[1] if m else None
@@ -241,8 +237,6 @@ def pin(out):
     for args in codec_updates(ours, host['host_lock']['package']):
         run('cargo', 'update', *args)
     gate.check(ROOT, revision, host['host_lock'], api)
-    lib = ROOT / 'src/lib.rs'
-    lib.write_text(set_schema_comment(lib.read_text(), release, revision))
 
     version = run('bash', 'scripts/version.sh').strip()
     previous = json.loads(run('gh', 'api', f'repos/{REPO}/releases/latest'))['tag_name']
