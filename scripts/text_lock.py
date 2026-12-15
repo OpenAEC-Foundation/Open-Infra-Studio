@@ -19,10 +19,11 @@ def new_documents(raw):
 
 def main(base):
     problems = []
-    lines = len((ROOT / 'AGENTS.md').read_text().rstrip().split('\n'))
+    agents = ROOT / 'AGENTS.md'
+    lines = len(agents.read_text().splitlines()) if agents.exists() else 0
     if lines > AGENTS_MAX_LINES:
         problems.append(f'AGENTS.md has {lines} lines, at most {AGENTS_MAX_LINES}')
-    added = subprocess.run(['git', 'diff', '-z', '--name-only', '--diff-filter=AC', base, 'HEAD'],
+    added = subprocess.run(['git', 'diff', '-z', '--name-only', '--diff-filter=ACR', base, 'HEAD'],
                            cwd=ROOT, capture_output=True, check=True).stdout
     problems += [f'{path} is a new document' for path in new_documents(added)]
     if not problems:

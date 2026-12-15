@@ -101,7 +101,8 @@ def python_comments(text):
             continue
         if PYTHON_DIRECTIVE.match(tok.string):
             continue
-        if tok.start[0] <= 2 and ENCODING_DECLARATION.match(tok.line):
+        first_line_inert = lines[0].strip() == '' or lines[0].lstrip().startswith('#')
+        if ENCODING_DECLARATION.match(tok.line) and (tok.start[0] == 1 or tok.start[0] == 2 and first_line_inert):
             continue
         start = offsets[tok.start[0] - 1] + tok.start[1]
         found.append((start, start + len(tok.string)))
