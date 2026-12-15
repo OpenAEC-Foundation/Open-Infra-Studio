@@ -204,6 +204,23 @@ pub fn compress(b: &[u8; 16]) -> String {
     s
 }
 
+/// A GlobalId → its 16 bytes ([`compress`] undone), or `None` for a text
+/// that is not one.
+pub fn expand(s: &str) -> Option<[u8; 16]> {
+    let digits: Vec<u32> = s.bytes().map(|c| B64.iter().position(|&d| d == c).map(|v| v as u32)).collect::<Option<_>>()?;
+    if digits.len() != 22 || digits[0] > 3 {
+        return None;
+    }
+    let value = |d: &[u32]| d.iter().fold(0u32, |v, &x| (v << 6) | x);
+    let mut b = [0u8; 16];
+    b[0] = value(&digits[..2]) as u8;
+    for (n, chunk) in digits[2..].chunks(4).enumerate() {
+        let v = value(chunk);
+        b[1 + 3 * n..4 + 3 * n].copy_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8]);
+    }
+    Some(b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

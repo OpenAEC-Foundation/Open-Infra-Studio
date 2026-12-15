@@ -8,7 +8,10 @@
 //! Columns and codes as in the GWSW-HydX test set of `nens/hydxlib`
 //! (Werkgroep GWSW-Hyd, GWSW-Apps): manholes `INS` with `RND`/`RHK`, pipes
 //! `GSL` (infiltration pipes `ITR`), flow direction `OPN`, sewage type
-//! `DWA`/`HWA`/`GMD`, existing objects `ACT`.
+//! `DWA`/`HWA`/`GMD`, the status of each object (`STA_OBJ`, GWSW
+//! `StatusObjectColl`) `ACT` for existing (in use) and `ONT` for design.
+//! HydX has no place for an object's persistent id: `UNI_IDE` is an
+//! internal row number of at most ten characters, made from the names.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -114,7 +117,7 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>, date: &str, 
                 bottom.map(|v| n(v, 2)).unwrap_or_default(),
                 p.maat[0],
                 if rect { p.maat[1] } else { p.maat[0] },
-                if p.bestaand { "ACT" } else { "" },
+                if p.bestaand { "ACT" } else { "ONT" },
                 field(&format!("{} {}", p.stelsel.code(), p.maat_text())),
             ));
         }
@@ -135,7 +138,7 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>, date: &str, 
                 n(net.lengte(i), 2),
                 sewage(l.stelsel),
                 pro,
-                if l.bestaand { "ACT" } else { "" },
+                if l.bestaand { "ACT" } else { "ONT" },
                 field(&l.label()),
             ));
         }

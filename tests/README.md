@@ -136,6 +136,22 @@ opnieuw openen zonder internet werkt.
 python3 tests/e2e/uitwisseling_e2e.py --survey-sources --online
 ```
 
+`tests/e2e/infra_objects.py` controleert de identiteit van objecten in
+een eigen tijdelijke tekening, zonder internet. Drie scenario's gaan over
+GWSW en lezen de export als RDF met `rdflib` (`pip install rdflib`): twee
+exports onder een andere naam zijn gelijk, na een grotere diameter
+verschillen alleen die leiding en de hoogtes die ze verschuift, en een
+gekopieerde leiding krijgt een eigen subject; een ontwerp dat als GWSW
+terugkomt in een nieuwe tekening staat op de N-lagen, houdt na overnemen
+elke `oi.id`, IFC-GlobalId en elk GWSW-subject, en twee keer inlezen
+voegt niets toe; en een bestand van een andere partij met bestaande,
+ontworpen en niet benoemde objecten komt op de juiste lagen terug en
+houdt zijn IRI's.
+
+```bash
+python3 tests/e2e/infra_objects.py gwsw_keeps_its_subjects gwsw_return_keeps_identity foreign_gwsw_keeps_its_iris
+```
+
 De online proef hieronder opent een venster en haalt gegevens op.
 
 ```bash

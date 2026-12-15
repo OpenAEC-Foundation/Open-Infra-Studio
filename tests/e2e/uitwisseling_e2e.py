@@ -591,7 +591,8 @@ def height_references(root, ahn=False):
     # Without the height of its shaft a chamber has no body in IFC. Its
     # ground level is still on NAP and cannot be delivered as Pier.
     flat = root / "flat.orox.ttl"
-    flat.write_text(re.sub(r"\n *\[ a gwsw:HoogtePut ; gwsw:hasValue \d+ \] ,", "", orox.read_text()))
+    flat.write_text(re.sub(r"<[^>]+> a gwsw:HoogtePut ;\n *gwsw:hasValue \d+ \.\n", "", orox.read_text()))
+    assert flat.read_text() != orox.read_text()
     for source in (orox, flat):
         with drawing(root) as (send, run):
             run("GIS_SITE RD 25 3 100 100 Existing", "site")

@@ -309,11 +309,13 @@ pub struct Put {
     pub stelsel: Stelsel,
     /// Existing (taken over from GWSW): its pipes are not recomputed.
     pub bestaand: bool,
+    /// The IRI the GWSW file it came from gave its network.
+    pub stelsel_iri: Option<String>,
 }
 
 impl Put {
     pub fn new(naam: String, xy: XY, stelsel: Stelsel, maat: [f64; 2]) -> Put {
-        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false }
+        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false, stelsel_iri: None }
     }
 
     fn ground_label(&self, z: f64) -> String {
@@ -356,11 +358,13 @@ pub struct Leiding {
     pub grond: Vec<(f64, f64)>,
     /// Achieved cover in the saved design. For export only, never a constraint.
     pub opgeslagen_dekking: Option<f64>,
+    /// The IRI the GWSW file it came from gave its network.
+    pub stelsel_iri: Option<String>,
 }
 
 impl Leiding {
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { van, naar, dn, materiaal, stelsel, bob_van: 0.0, bob_naar: 0.0, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), opgeslagen_dekking: None }
+        Leiding { van, naar, dn, materiaal, stelsel, bob_van: 0.0, bob_naar: 0.0, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), opgeslagen_dekking: None, stelsel_iri: None }
     }
 
     /// Inner diameter (m).
@@ -1097,6 +1101,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         p.maaiveld_referentie = HeightReference::fixed(e);
         p.bob_vast = num(e, "bob_vast");
         p.bestaand = yes(e, "bestaand");
+        p.stelsel_iri = data_value(e, "stelsel_uri");
         let is_moved = rec.is_some_and(|r| dist(r, cur) > 1e-3);
         if is_moved {
             changes.push(t!("put {} verplaatst ({} m)", "manhole {} moved ({} m)", p.naam, dec(dist(rec.unwrap(), cur), 2)));
@@ -1128,6 +1133,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.opgeslagen_dekking = num(e, "dekking_berekend");
         l.verhang_min = num(e, "verhang_min").unwrap_or_else(|| min_verhang(dn));
         l.bestaand = yes(e, "bestaand");
+        l.stelsel_iri = data_value(e, "stelsel_uri");
         l.bob_referentie = HeightReference::fixed(e);
         for n in [&van, &naar] {
             if index(&net, n).is_none() && !missing.contains(n) {
@@ -1249,6 +1255,16 @@ impl Uit {
         tagged.into_iter().map(|(_, tag)| tag).collect()
     }
 
+    /// Give the entities of each manhole and pipe the record `record` has
+    /// for it (the identity it keeps).
+    fn mark(&mut self, record: impl Fn(Tag) -> Option<ExtendedDataRecord>) {
+        for (tag, e) in self.tags_in_order().into_iter().zip(self.out.entities_mut()) {
+            if let Some(r) = record(tag) {
+                e.common_mut().extended_data.add_record(r);
+            }
+        }
+    }
+
     /// Write as one undo step: all handles, and the handle per tag.
     fn write(self, label: &str, originals: Option<&[(Handle, String)]>) -> Result<Written, String> {
         let tags = self.tags_in_order();
@@ -1283,6 +1299,9 @@ fn put_record(net: &Net, i: usize, referentie: Referentie, reference: &HeightRef
         ("bestaand", if p.bestaand { "ja".into() } else { String::new() }),
         ("referentie", referentie.code().into()),
     ];
+    if let Some(iri) = &p.stelsel_iri {
+        data.push(("stelsel_uri", iri.clone()));
+    }
     if p.maaiveld_vast {
         p.maaiveld_referentie.write_fixed(&mut data);
     }
@@ -1319,6 +1338,9 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
         ("verhang_auto", if auto { "ja".into() } else { "nee".into() }),
         ("bestaand", if l.bestaand { "ja".into() } else { String::new() }),
     ];
+    if let Some(iri) = &l.stelsel_iri {
+        data.push(("stelsel_uri", iri.clone()));
+    }
     if l.bestaand {
         l.bob_referentie.write_fixed(&mut data);
     }
@@ -1352,14 +1374,19 @@ fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignme
 /// The network in plan: pipes from manhole centre to centre, manholes at
 /// their true size, labels (manhole number, ground level, BOB at both pipe
 /// ends, size, material, length and slope per pipe) and flow arrows.
+///
+/// An existing manhole or pipe is drawn at status B with its labels, the
+/// others at the drawing status of the command (N for a design).
 fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> Result<(), String> {
     let reference = net.references.for_calculation()?;
     let (f, k) = (ctx.f, ctx.k);
     let tag = record(&[("riool", net.naam.clone()), ("rol", "label".into())]);
     let tag = Some(&tag);
-    let label_layer = |s: Stelsel, what: &str| ctx.layer("RI", &format!("{}_{what}", s.code()), Element::T);
+    let status = |existing: bool| if existing { nlcs::Status::B } else { ctx.opt.nlcs.status };
     for (i, l) in net.leidingen.iter().enumerate() {
-        let spec = ctx.layer("RI", &leiding_object(l.stelsel, l.materiaal, l.dn), Element::G)?;
+        let layer = |name: &str, el: Element| ctx.layer_in(status(l.bestaand), "RI", name, el);
+        let label_layer = |s: Stelsel, what: &str| layer(&format!("{}_{what}", s.code()), Element::T);
+        let spec = layer(&leiding_object(l.stelsel, l.materiaal, l.dn), Element::G)?;
         let (pa, pb) = (&net.putten[l.van], &net.putten[l.naar]);
         let (a, b) = (ctx.to_drawing(pa.xy), ctx.to_drawing(pb.xy));
         let data = leiding_record(net, i, g.verhang_auto.get(i).copied().unwrap_or(true), &reference);
@@ -1377,13 +1404,13 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
         let left = [-dir[1], dir[0]];
         let at = |s: f64, side: f64| [a[0] + dir[0] * s + left[0] * side, a[1] + dir[1] * s + left[1] * side];
         // Flow arrow in the middle of the pipe.
-        let arrow = ctx.layer("RI", &format!("{}_STROMINGSRICHTING", l.stelsel.code()), Element::G)?;
+        let arrow = layer(&format!("{}_STROMINGSRICHTING", l.stelsel.code()), Element::G)?;
         let tip = at(len / 2.0 + 1.5 * k, 0.0);
         let back = at(len / 2.0 - 1.5 * k, 0.0);
         let w = 1.0 * k;
         out.put(&arrow, vec![pline(vec![[back[0] + left[0] * w, back[1] + left[1] * w], tip, [back[0] - left[0] * w, back[1] - left[1] * w]], false, &arrow, k, tag)], Tag::Overig);
         // Size, material, length and slope beside the middle, right of the flow.
-        let pipe_t = ctx.layer("RI", &leiding_object(l.stelsel, l.materiaal, l.dn), Element::T)?;
+        let pipe_t = layer(&leiding_object(l.stelsel, l.materiaal, l.dn), Element::T)?;
         let text = format!("{}  L={} m  i={}", l.label(), dec(net.lengte(i), 2), verhang_text(net.verhang(i)));
         out.put(&pipe_t, vec![ctx.text(at(len / 2.0, -2.2 * k), &text, 1.8, rot, &pipe_t, tag)], Tag::Overig);
         // BOB at both ends, left of the flow.
@@ -1396,7 +1423,8 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
         }
     }
     for (i, p) in net.putten.iter().enumerate() {
-        let spec = ctx.layer("RI", &put_object(p.stelsel), Element::G)?;
+        let label_layer = |s: Stelsel, what: &str| ctx.layer_in(status(p.bestaand), "RI", &format!("{}_{what}", s.code()), Element::T);
+        let spec = ctx.layer_in(status(p.bestaand), "RI", &put_object(p.stelsel), Element::G)?;
         let c = ctx.to_drawing(p.xy);
         let data = put_record(net, i, g.referentie, &reference);
         // The direction of its pipes, for a rectangular manhole and the labels.
@@ -2838,25 +2866,59 @@ fn to_rd(ctx: &Ctx) -> Result<ToRd, String> {
     }
 }
 
-/// The OroX dataset of networks (RD).
-pub fn orox_of(nets: &[&Net], naam: &str, rd: &dyn Fn(XY) -> Result<XY, String>) -> Result<gwsw::Orox, String> {
-    let mut o = gwsw::Orox { naam: naam.to_string(), app: format!("Open Infra {}", env!("CARGO_PKG_VERSION")), datum: chrono::Local::now().format("%Y-%m-%d").to_string(), stelsels: Vec::new(), putten: Vec::new(), leidingen: Vec::new() };
+/// Who the manholes and pipes of an export are: per network, by index.
+pub struct Subjects {
+    pub putten: Vec<Vec<gwsw::Subject>>,
+    pub leidingen: Vec<Vec<gwsw::Subject>>,
+    /// What a network without an IRI from its file takes its IRI from:
+    /// the drawing's UUID.
+    pub ns: uuid::Uuid,
+}
+
+impl Subjects {
+    /// From the identities in the drawing: an object keeps the IRI its file
+    /// gave it, any other (a copy included) is `urn:uuid:` and its own id.
+    fn of(chosen: &[&Gelezen], ids: &crate::identity::Identities) -> Subjects {
+        let ns = ids.drawing();
+        let one = |h: Option<Handle>, net: &str, what: &str| match h {
+            Some(h) => {
+                let id = ids.get(h);
+                gwsw::Subject::of(id.element(), if id.part == 0 { ids.source(h) } else { None })
+            }
+            None => gwsw::Subject::of(crate::identity::derive(ns, &format!("gwsw:{net}:{what}")), None),
+        };
+        Subjects {
+            putten: chosen.iter().map(|g| g.net.putten.iter().enumerate().map(|(i, p)| one(g.put_handles.get(i).copied().flatten(), &g.net.naam, &p.naam)).collect()).collect(),
+            leidingen: chosen.iter().map(|g| (0..g.net.leidingen.len()).map(|i| one(g.leiding_handles.get(i).copied().flatten(), &g.net.naam, &g.net.naam_leiding(i))).collect()).collect(),
+            ns,
+        }
+    }
+}
+
+/// The OroX dataset of networks (RD). A network is one system of one
+/// network: it keeps the IRI its file gave it, else gets one from the
+/// drawing and its name.
+pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(XY) -> Result<XY, String>) -> Result<gwsw::Orox, String> {
+    let mut o = gwsw::Orox { app: format!("Open Infra {}", env!("CARGO_PKG_VERSION")), datum: chrono::Local::now().format("%Y-%m-%d").to_string(), stelsels: Vec::new(), putten: Vec::new(), leidingen: Vec::new() };
     let stelsel_of = |net: &Net, s: Stelsel, list: &mut Vec<gwsw::OroxStelsel>| -> usize {
         let label = format!("{} {}", net.naam, s.code());
         match list.iter().position(|x| x.label == label) {
             Some(i) => i,
             None => {
-                list.push(gwsw::OroxStelsel { klasse: s.gwsw_stelsel().into(), label });
+                let given = net.putten.iter().filter(|p| p.stelsel == s).map(|p| &p.stelsel_iri).chain(net.leidingen.iter().filter(|l| l.stelsel == s).map(|l| &l.stelsel_iri)).find_map(Clone::clone);
+                let iri = given.unwrap_or_else(|| format!("urn:uuid:{}", crate::identity::derive(subjects.ns, &format!("gwsw:stelsel:{label}"))));
+                list.push(gwsw::OroxStelsel { iri, klasse: s.gwsw_stelsel().into(), label });
                 list.len() - 1
             }
         }
     };
-    for net in nets {
+    for (n, net) in nets.iter().enumerate() {
         let base = o.putten.len();
         for (i, p) in net.putten.iter().enumerate() {
             let st = stelsel_of(net, p.stelsel, &mut o.stelsels);
             let depth = p.direct_ground().zip(net.bob_laagst(i)).map(|(g, b)| ((g - b) * 1000.0).round()).filter(|h| (500.0..=4000.0).contains(h));
             o.putten.push(gwsw::OroxPut {
+                subject: subjects.putten[n][i].clone(),
                 naam: p.naam.clone(),
                 klasse: "Inspectieput".into(),
                 stelsel: st,
@@ -2867,12 +2929,14 @@ pub fn orox_of(nets: &[&Net], naam: &str, rd: &dyn Fn(XY) -> Result<XY, String>)
                 hoogte: depth,
                 rond: p.maat[1] <= 0.0,
                 materiaal: None,
+                ontwerp: !p.bestaand,
             });
         }
         for (i, l) in net.leidingen.iter().enumerate() {
             let st = stelsel_of(net, l.stelsel, &mut o.stelsels);
             let (a, b) = (rd(net.putten[l.van].xy)?, rd(net.putten[l.naar].xy)?);
             o.leidingen.push(gwsw::OroxLeiding {
+                subject: subjects.leidingen[n][i].clone(),
                 naam: net.naam_leiding(i),
                 klasse: l.stelsel.gwsw_leiding().into(),
                 stelsel: st,
@@ -3007,13 +3071,34 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat
     let mut msg = match formaat {
         Formaat::Gwsw => {
             let path = pad.unwrap_or_else(|| bridge::beside_drawing(&format!("{slug}.orox.ttl")));
-            let name = path.file_name().and_then(|n| n.to_str()).map(|n| n.trim_end_matches(".ttl").trim_end_matches(".orox").to_string()).unwrap_or(slug);
-            let o = orox_of(&nets, &name, &*rd)?;
+            // The subjects come from the identities, as in an IFC export:
+            // what has none stored yet gets it now, so the next export
+            // names it alike whatever its handle or the file name.
+            let drawing = crate::identity::DrawingId::read();
+            let ids = crate::identity::Identities::read(&doc, drawing.id);
+            let refs: Vec<&Gelezen> = chosen.iter().collect();
+            let o = orox_of(&nets, &Subjects::of(&refs, &ids), &*rd)?;
             let text = gwsw::write_orox(&o);
-            let path = crate::output::write(&path, &text)?;
+            let kept = drawing.keep()?;
+            let path = crate::output::write(&path, &text).inspect_err(|_| {
+                if kept {
+                    drawing.forget();
+                }
+            })?;
+            let exported = chosen.iter().flat_map(|g| g.put_handles.iter().chain(&g.leiding_handles)).flatten().copied();
+            let stamps: Vec<_> = ids.stamps(exported).into_iter().map(|(h, r)| (h, doc.get_entity(h).map(|e| e.common().layer.clone()).unwrap_or_default(), r)).collect();
+            let stored = crate::identity::store(&stamps);
+            api::note("identiteiten", stored.objects);
             api::note("bestand", path.to_string_lossy().into_owned());
             api::note("gwsw_versie", gwsw::OROX_VERSIE);
-            t!("GWSW-OroX (GWSW {}): {} putten, {} leidingen → {}", "GWSW-OroX (GWSW {}): {} manholes, {} pipes → {}", gwsw::OROX_VERSIE, n_put, n_pipe, path.display())
+            let mut msg = t!("GWSW-OroX (GWSW {}): {} putten, {} leidingen → {}", "GWSW-OroX (GWSW {}): {} manholes, {} pipes → {}", gwsw::OROX_VERSIE, n_put, n_pipe, path.display());
+            if stored.objects > 0 {
+                msg.push_str(&t!("; {} objecten kregen een vaste identiteit: sla de tekening op om die te bewaren", "; {} objects got a persistent identity: save the drawing to keep them", stored.objects));
+            }
+            if stored.refused > 0 {
+                msg.push_str(&t!("; {} objecten kregen geen vaste identiteit ({}): een volgende export kan ze anders noemen", "; {} objects got no persistent identity ({}): a later export can name them differently", stored.refused, stored.why.unwrap_or_default()));
+            }
+            msg
         }
         Formaat::Hydx => {
             let dir = pad.unwrap_or_else(|| bridge::beside_drawing(&format!("{slug}_hydx")));
@@ -3059,12 +3144,19 @@ pub fn import(opt: &super::CivielOptions, path: &std::path::Path) -> Result<Stri
     Ok(format!("{} ({})", msg, path.file_name().and_then(|n| n.to_str()).unwrap_or("")))
 }
 
-// ── CIV_SEWER_GWSW: an existing GWSW network made editable ──────────────────
+// ── CIV_SEWER_GWSW: a GWSW network made editable ────────────────────────────
+
+/// Who a manhole or pipe taken over is: its UUID and the id its file gave it.
+type Who = (uuid::Uuid, Option<String>);
 
 /// `CIV_SEWER_GWSW`: the GWSW pipes and manholes in the drawing (from
 /// `GIS_Q_GWSW` or `CIV_SEWER_IMPORT`; the selected ones, else all) become
-/// CIV_SEWER networks, one per system, with their measured BOB and ground
-/// levels kept as existing ("bestaand"). New runs that end in one of their
+/// CIV_SEWER networks, one per system. Each object stays what its data say
+/// (`ontwerp`, from [`gwsw::read_orox`]): an existing one keeps its measured
+/// BOB and ground level ("bestaand", status B), a design one keeps its BOB
+/// as design (status N), and one that says nothing is existing. Every
+/// manhole and pipe keeps its identity (`oi.id`, with the IRI its file gave
+/// it) and the IRI of its network. New runs that end in one of their
 /// manholes join them; only the new pipes are computed.
 pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
@@ -3080,6 +3172,12 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         return Err(tr("geen GWSW-leidingen in de tekening (of de selectie): haal ze op met GIS_Q_GWSW of CIV_SEWER_IMPORT", "no GWSW pipes in the drawing (or the selection): fetch them with GIS_Q_GWSW or CIV_SEWER_IMPORT").into());
     }
     progress(t!("{} GWSW-leidingen overnemen …", "Taking over {} GWSW pipes …", pipe_ents.len()));
+    let ids = crate::identity::Identities::read(&doc, uuid::Uuid::nil());
+    let who = |e: &EntityType| -> Who {
+        let h = e.common().handle;
+        (ids.get(h).object, ids.source(h).map(str::to_string))
+    };
+    let designed = |e: &EntityType| data_value(e, "ontwerp").as_deref() == Some("ja");
     let put_ents: Vec<&EntityType> = doc.model_space_entities().filter(|e| gwsw_entity(e) && matches!(e, EntityType::Circle(_)) && e.common().layer.contains("RIOOLPUT")).collect();
     // Manholes by name.
     struct Raw {
@@ -3088,6 +3186,9 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         maaiveld: Option<f64>,
         maat: [f64; 2],
         handle: Handle,
+        design: bool,
+        who: Who,
+        stelsel_iri: Option<String>,
     }
     let mut raw_puts: Vec<Raw> = Vec::new();
     for e in &put_ents {
@@ -3104,51 +3205,65 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             (Some(b), _) => [b, 0.0],
             _ => [1000.0, 0.0],
         };
-        raw_puts.push(Raw { naam, xy: ctx.from_drawing(c), maaiveld: num(e, "maaiveldhoogte"), maat, handle: e.common().handle });
+        raw_puts.push(Raw { naam, xy: ctx.from_drawing(c), maaiveld: num(e, "maaiveldhoogte"), maat, handle: e.common().handle, design: designed(e), who: who(e), stelsel_iri: data_value(e, "stelsel_uri") });
     }
-    // Pipes, per system.
-    let mut nets: Vec<(Stelsel, Net)> = Vec::new();
+    // Pipes, per system; who each manhole and pipe is; the design pipes
+    // whose levels the data give.
+    struct Taken {
+        stelsel: Stelsel,
+        net: Net,
+        puts: Vec<Option<Who>>,
+        pipes: Vec<Option<Who>>,
+        given: Vec<usize>,
+    }
+    let mut nets: Vec<Taken> = Vec::new();
     let mut used: HashSet<Handle> = HashSet::new();
     let mut no_bob = 0;
     for e in &pipe_ents {
         let v = vertices(e);
         let (a, b) = (ctx.from_drawing(v[0].0), ctx.from_drawing(v[v.len() - 1].0));
         let stelsel = Stelsel::from_gwsw(&data_value(e, "type").unwrap_or_default(), &data_value(e, "stelseltype").unwrap_or_default());
-        if !nets.iter().any(|(s, _)| *s == stelsel) {
-            nets.push((stelsel, Net::default()));
+        let design = designed(e);
+        if !nets.iter().any(|t| t.stelsel == stelsel) {
+            nets.push(Taken { stelsel, net: Net::default(), puts: Vec::new(), pipes: Vec::new(), given: Vec::new() });
         }
-        let net = &mut nets.iter_mut().find(|(s, _)| *s == stelsel).unwrap().1;
-        // A manhole by name, else the nearest within a metre, else a node.
-        let mut find = |name: Option<String>, at: XY, net: &mut Net| -> usize {
+        let taken = nets.iter_mut().find(|t| t.stelsel == stelsel).unwrap();
+        // A manhole by name, else the nearest within a metre, else a node
+        // that is what its pipe is.
+        let mut find = |name: Option<String>, at: XY, t: &mut Taken| -> usize {
             let raw = name.as_ref().and_then(|n| raw_puts.iter().find(|p| p.naam == *n)).or_else(|| raw_puts.iter().filter(|p| dist(p.xy, at) < 1.0).min_by(|p, q| dist(p.xy, at).total_cmp(&dist(q.xy, at))));
-            let (naam, xy, mv, maat) = match raw {
+            let (naam, xy, mv, maat, put_design, put_who, iri) = match raw {
                 Some(r) => {
                     used.insert(r.handle);
-                    (r.naam.clone(), r.xy, r.maaiveld, r.maat)
+                    (r.naam.clone(), r.xy, r.maaiveld, r.maat, r.design, Some(r.who.clone()), r.stelsel_iri.clone())
                 }
-                None => (name.unwrap_or_else(|| format!("K{}", net.putten.len() + 1)), at, None, [1000.0, 0.0]),
+                None => (name.unwrap_or_else(|| format!("K{}", t.net.putten.len() + 1)), at, None, [1000.0, 0.0], design, None, None),
             };
-            if let Some(i) = net.putten.iter().position(|p| p.naam == naam) {
+            if let Some(i) = t.net.putten.iter().position(|p| p.naam == naam) {
                 return i;
             }
             let mut p = Put::new(naam, xy, stelsel, maat);
             p.maaiveld = mv;
-            p.maaiveld_vast = mv.is_some();
+            p.bestaand = !put_design;
+            // A design manhole lies on the ground of this drawing.
+            p.maaiveld_vast = mv.is_some() && p.bestaand;
             if p.maaiveld_vast {
                 p.maaiveld_referentie = HeightReference::nap();
             }
-            p.bestaand = true;
-            net.putten.push(p);
-            net.putten.len() - 1
+            p.stelsel_iri = iri;
+            t.net.putten.push(p);
+            t.puts.push(put_who);
+            t.net.putten.len() - 1
         };
-        let mut van = find(data_value(e, "beginpunt"), a, net);
-        let mut naar = find(data_value(e, "eindpunt"), b, net);
+        let mut van = find(data_value(e, "beginpunt"), a, taken);
+        let mut naar = find(data_value(e, "eindpunt"), b, taken);
         if van == naar {
             continue;
         }
         let dn = num(e, "breedte_leiding").filter(|d| *d >= 50.0).unwrap_or(300.0);
         let mat = data_value(e, "materiaal_leiding").and_then(|m| Materiaal::parse(&m)).unwrap_or(Materiaal::Beton);
         let mut l = Leiding::new(van, naar, dn, mat, stelsel);
+        l.stelsel_iri = data_value(e, "stelsel_uri");
         match (num(e, "bob_beginpunt_leiding"), num(e, "bob_eindpunt_leiding")) {
             (Some(b0), Some(b1)) => {
                 // Our pipes point downstream.
@@ -3161,12 +3276,16 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
                 l.naar = naar;
                 l.bob_van = b0;
                 l.bob_naar = b1;
-                l.bestaand = true;
                 l.bob_referentie = HeightReference::nap();
+                l.bestaand = !design;
+                if design {
+                    taken.given.push(taken.net.leidingen.len());
+                }
             }
             _ => no_bob += 1,
         }
-        net.leidingen.push(l);
+        taken.net.leidingen.push(l);
+        taken.pipes.push(Some(who(e)));
         used.insert(e.common().handle);
     }
     // Their manhole labels go with them.
@@ -3177,14 +3296,15 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         .collect();
     let existing = lees(&doc, &ctx);
     let mut msgs = Vec::new();
-    let mut opt_b = opt.clone();
-    opt_b.nlcs.status = nlcs::Status::B;
-    let ctx_b = Ctx::new(&opt_b)?;
+    // Design is new work (N) whatever STATUS= says; existing objects go to B.
+    let mut opt_n = opt.clone();
+    opt_n.nlcs.status = nlcs::Status::N;
+    let ctx_n = Ctx::new(&opt_n)?;
     let several = nets.len() > 1;
     let mut ground = Grond::new(&ctx, &doc, Referentie::Auto)?;
     let mut prepared = Vec::new();
     let mut sources = BTreeSet::new();
-    for (s, mut net) in nets {
+    for Taken { stelsel: s, mut net, puts, pipes, given } in nets {
         let base = match &naam {
             Some(n) if several => format!("{n} {}", s.code()),
             Some(n) => n.clone(),
@@ -3197,22 +3317,43 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             k += 1;
         }
         net.naam = name;
+        // The design levels the data give are kept, as the existing ones
+        // are: only pipes without levels are computed.
+        for &i in &given {
+            net.leidingen[i].bestaand = true;
+        }
         let mut warnings = ground.recalculate(&mut net, opt.step.max(0.5))?;
         sources.append(&mut ground.used);
         // Pipes without a BOB get one by the design rules.
         warnings.extend(net.bereken()?);
+        for &i in &given {
+            net.leidingen[i].bestaand = false;
+        }
         let n = net.leidingen.len();
+        let design = net.putten.iter().filter(|p| !p.bestaand).count() + net.leidingen.iter().filter(|l| !l.bestaand).count();
         let g = Gelezen { put_handles: vec![None; net.putten.len()], leiding_handles: vec![None; n], net, handles: Vec::new(), changes: Vec::new(), referentie: Referentie::Auto, verhang_auto: vec![true; n] };
-        msgs.push(format!("{} ({}): {}{}", g.net.naam, s.label(), summary(&g.net), if warnings.is_empty() { String::new() } else { t!(" — let op: {}", " — note: {}", warnings.join("; ")) }));
-        prepared.push(g);
+        let state = if design > 0 { t!(", {} objecten ontwerp", ", {} objects design", design) } else { String::new() };
+        msgs.push(format!("{} ({}{}): {}{}", g.net.naam, s.label(), state, summary(&g.net), if warnings.is_empty() { String::new() } else { t!(" — let op: {}", " — note: {}", warnings.join("; ")) }));
+        prepared.push((g, puts, pipes));
     }
     // Validate every system before placing the first. A conflict in the
     // second network must leave the GWSW drawing as it was.
     let originals = original_layers(&doc, used.into_iter().chain(old_labels))?;
     let mut handles_all = Vec::new();
-    for g in &prepared {
-        let (hs, _, _) = write_net(&ctx_b, g, opt.point_labels, Some(&[]), &g.net.naam)?;
-        handles_all.extend(hs);
+    for (g, puts, pipes) in &prepared {
+        let mut plan = Uit::default();
+        draw_plan(&ctx_n, &g.net, g, opt.point_labels, &mut plan)?;
+        // Each manhole and pipe stays the object it was.
+        plan.mark(|tag| {
+            let who = match tag {
+                Tag::Put(i) => puts.get(i),
+                Tag::Leiding(i) => pipes.get(i),
+                Tag::Overig => None,
+            };
+            who.cloned().flatten().map(|(id, source)| crate::identity::kept(id, source.as_deref()))
+        });
+        let (hs, pairs) = plan.write(&g.net.naam, Some(&[]))?;
+        handles_all.extend(index_net(g, hs, pairs).0);
     }
     let label = tr("GWSW overnemen", "Take over GWSW");
     bridge::with_import_layers(label, None, |layers| layers.remove_originals(&originals))?;
@@ -3515,7 +3656,9 @@ mod tests {
     fn a_designed_run_reads_back_from_gwsw_orox() {
         let mut net = run(3, 45.0, 250.0, Materiaal::Pvc, |_| 1.0);
         net.bereken().unwrap();
-        let o = orox_of(&[&net], "riool_1", &|p| Ok([p[0] + 104_000.0, p[1] + 425_000.0])).unwrap();
+        let subjects = |n: usize| (0..n).map(|_| gwsw::Subject::of(uuid::Uuid::new_v4(), None)).collect();
+        let subjects = Subjects { putten: vec![subjects(net.putten.len())], leidingen: vec![subjects(net.leidingen.len())], ns: uuid::Uuid::nil() };
+        let o = orox_of(&[&net], &subjects, &|p| Ok([p[0] + 104_000.0, p[1] + 425_000.0])).unwrap();
         let ttl = gwsw::write_orox(&o);
         let data = gwsw::read_orox(&ttl).unwrap();
         let pipes = &data[0].1;

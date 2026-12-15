@@ -36,9 +36,9 @@ All commands take `KEY=value` arguments and `ID=<name>` for a JSON result in `<c
 | `OMKEREN=ja` | the flow runs against the polyline's direction | no |
 | `MAAIVELD=` | ground source: `AUTO` (existing TIN, else AHN or the worldwide terrain), `ONTWERP` (design TIN first), `AHN` | `AUTO` |
 
-`STATUS=` sets the NLCS drawing status; a design defaults to **N** (new work). `LABELS=nee` leaves out the labels.
+`STATUS=` sets the NLCS drawing status; a design defaults to **N** (new work). An existing manhole or pipe of the network (`bestaand=ja`) stays at status **B** with its labels, whatever `STATUS=` says. `LABELS=nee` leaves out the labels.
 
-A run whose last (or first) point lies in a manhole of another network joins that network: the manhole is reused and only the new pipes are computed. This is how an existing network, taken over from GWSW, is extended.
+A run whose last (or first) point lies in a manhole of another network joins that network: the manhole is reused and every design pipe of the network is computed again (existing ones keep their levels). This is how a network taken over from GWSW is extended.
 
 ### `CIV_SEWER_UPDATE`
 
@@ -125,10 +125,15 @@ The Dutch GWSW and HydX exports expect NAP. A conflicting declared reference sto
   - one `Vuilwaterstelsel` / `Hemelwaterstelsel` / `GemengdStelsel` / `Infiltratiestelsel` per network and system, with its `rdfs:label`;
   - each manhole as `gwsw:Inspectieput` with `BreedtePut`, `LengtePut`, `DiameterPut` (round), `HoogtePut` (ground to bottom, when 0.5–4 m), `VormPut`, a `Putorientatie` with its `Punt` (GML, RD) and a `Maaiveldorientatie` with the `Maaiveldhoogte`;
   - each pipe as `gwsw:Vuilwaterriool` / `Hemelwaterriool` / `GemengdRiool` / `Infiltratieriool` with `BreedteLeiding` and `HoogteLeiding` (the nominal size), `VormLeiding Rond`, `MateriaalLeiding` (`Beton`, `PVC`, `PE`, `Polypropyleen`, `Gres`), `LengteLeiding`, and a `Leidingorientatie` with its `Lijn` and its `BeginpuntLeiding` / `EindpuntLeiding`, which connect to the manholes' orientations and carry `BobBeginpuntLeiding` / `BobEindpuntLeiding`;
-  - for design values, `WijzeVanInwinning Plan_Ontwerp` on the BOB;
+  - on every manhole and pipe its `StatusFunctioneren`: `InOntwerp` for a design, `InGebruik` for an existing object;
+  - for design pipes also `Inwinning` → `WijzeVanInwinning Plan_Ontwerp` on both BOBs;
   - objects belong to their system through `gwsw:isPartOf`.
   The export omits both `Maaiveldhoogte` and the derived `HoogtePut` where the ground level is an estimate.
-- **GWSW-HydX** writes a directory of tables. It leaves `MVD_NIV` empty at a manhole with an estimated ground level.
+
+  **Subjects.** Every subject comes from the identity of what it describes, never from its place in the file or the file's name: a manhole or pipe is `<urn:uuid:…>` with its `oi.id` (the UUID behind its IFC GlobalId, so the GWSW subject and the GlobalId name the same object); its parts (orientation, `Punt`, `Lijn`, pipe ends, levels, values, status) are `urn:uuid:` UUIDs derived from the object's UUID and the part's class; a network is `urn:uuid:` derived from the drawing's UUID and the network's name and system. An object read from another party's GWSW keeps the IRI that file gave it, and so does its network: Open Infra does not rename another party's objects. The parts of such an object get Open Infra's own subjects. A copy made in the drawing is another object and gets its own subject. An export issues the identities it uses (like `CIV_IFC`), so a second export after a change differs from the first only in what changed: after a larger diameter, the triples of that pipe and the levels it moves.
+
+  An OroX file written before this version named its subjects by position (`:Inspectieput_1`) under a namespace from the file name (`http://sparql.gwsw.nl/bim/<file>#`). Those IRIs are not linked to the drawing's objects: read back, such a file counts as another party's file, its objects keep those IRIs from then on, and the drawing they were exported from does not know them. Export again from that drawing to get subjects that follow its objects.
+- **GWSW-HydX** writes a directory of tables. It leaves `MVD_NIV` empty at a manhole with an estimated ground level. `STA_OBJ` says `ACT` for an existing object and `ONT` for a design (GWSW `StatusObjectColl`). HydX has no place for a persistent id: `UNI_IDE` is the file's own row number, ten characters at most, made from the names.
 - **CSV** writes `<name>_putten.csv` (manhole, system, X, Y, ground level, size, lowest BOB, depth) and `<name>_leidingen.csv` (pipe, from, to, system, material, nominal, inner diameter, wall, length, BOB from and to, slope, smallest cover, the design rules). Both tables use semicolons and a decimal comma. The added height reference column stays empty when no common reference is known for that network. The last manhole column gives the distance in metres to the ground used for an estimate. A blank distance means no estimate was used.
 
 The estimate distance runs to the ground sample itself, even when another
@@ -140,7 +145,13 @@ with the relevant terrain available to recalculate it.
 
 The IFC property `OpenInfra_Sewer.GroundEstimateDistanceMetres` carries the same distance. The IFC file can only declare a single vertical datum when the exported heights agree.
 
-**Reading back.** `CIV_SEWER_IMPORT` reads an OroX file of any GWSW version (1.5, 1.6, 1.7) into the properties of the PDOK GWSW service (`beheerleiding`, `beheerput`: `naam`, `type`, `stelseltype`, `beginpunt`, `eindpunt`, `bob_beginpunt_leiding`, `bob_eindpunt_leiding`, `breedte_leiding`, `materiaal_leiding`, `maaiveldhoogte`, `breedte_put` …), and draws them through the same function as `GIS_Q_GWSW`. A file exported by `CIV_SEWER_EXPORT` comes back on the same NLCS objects, with its levels.
+**Reading back.** `CIV_SEWER_IMPORT` reads an OroX file of any GWSW version (1.5, 1.6, 1.7) into the properties of the PDOK GWSW service (`beheerleiding`, `beheerput`: `naam`, `type`, `stelseltype`, `beginpunt`, `eindpunt`, `bob_beginpunt_leiding`, `bob_eindpunt_leiding`, `breedte_leiding`, `materiaal_leiding`, `maaiveldhoogte`, `breedte_put` …), and draws them through the same function as `GIS_Q_GWSW`. A file exported by `CIV_SEWER_EXPORT` comes back on the same NLCS objects, with its levels. Besides those properties it keeps:
+- the subject IRI of each manhole and pipe as the id its file gave it (`oi.src`, next to `oi.id` in the identity record, see [project-model.md](project-model.md)). The object's UUID comes from that IRI: the UUID itself for a `urn:uuid:` IRI, so a file exported by Open Infra brings back the identity and GlobalId each object had; one derived from the IRI otherwise, the same in any drawing. A PDOK GWSW object (`GIS_Q_GWSW`) keeps its `uri` the same way;
+- the IRI of its network (`stelsel_uri`), and what the file states: `status_functioneren`, for a pipe `wijze_van_inwinning`, and the conclusion `ontwerp=ja|nee`.
+
+Design or existing, in this order: the object's own `StatusFunctioneren` (`InOntwerp` and `InAanleg` are design, `InGebruik` and `BuitenGebruik` existing); for a pipe without one, how its BOBs were obtained (`Plan_Ontwerp` is design, any other way is measured, so existing); a manhole without one follows its pipes (design when every pipe that states it is design, existing when one is existing). Design is drawn at status **N**, whatever `STATUS=` says; the rest at the status asked for (B). An object that states nothing is existing, and the result says how many (`status_onbekend` in the JSON).
+
+An object whose identity is in the drawing already is not drawn again, so two objects never share one identity. Reading the same file twice adds nothing the second time and says so (an error when nothing is new, else the count, `al_aanwezig` in the JSON); the same holds for an object taken over meanwhile, and for the overlap of two `GIS_Q_GWSW` areas. To read a file again, erase its objects or undo the earlier import first. Comparing a new delivery of the same objects with what is in the drawing is not done here.
 
 **IFC.** The IFC 4.3 export (`CIV_IFC`) writes each pipe as an `IfcPipeSegment` with a hollow tube (`IfcSweptDiskSolid`) at its real height (the axis at BOB + half the inner diameter) and each round manhole as an `IfcDistributionChamberElement` (MANHOLE) with a shaft from its bottom to the ground. The property set `OpenInfra_Sewer` carries `InvertLevelStart`, `InvertLevelEnd`, `NominalDiameter`, `InnerDiameter`, `WallThickness`, `Material`, `Length`, `Slope`, `System`, `FromManhole`, `ToManhole`, and for manholes `ManholeNumber`, `GroundLevel`, `BottomLevel`, `Depth`, `ManholeSize`; all object data also goes along in `OpenInfra_ObjectData`. Imported GWSW pipes and manholes with their levels get the same bodies. Labels are annotations; the flow arrows are symbols.
 
@@ -149,11 +160,12 @@ The IFC property `OpenInfra_Sewer.GroundEstimateDistanceMetres` carries the same
 Takes the GWSW pipes and manholes in the drawing (the selected ones, else all), drawn by `GIS_Q_GWSW` or `CIV_SEWER_IMPORT`, over as CIV_SEWER networks, one per system (`NAAM=` names them):
 - pipes are linked to their manholes by `beginpunt` / `eindpunt`, else by the nearest manhole within a metre, else by a new node;
 - a pipe that rises from begin to end is turned, so pipes point downstream;
-- measured BOB and ground levels are kept as **existing** (`bestaand=ja`, status B): they are never recomputed;
+- each object stays what the import read (`ontwerp`): an existing one keeps its measured BOB and ground level (`bestaand=ja`, status B), never recomputed; a design one keeps the BOBs the file gives at the takeover and is design (status N); its manholes take the ground level of this drawing; what states nothing is existing;
 - pipes without a BOB get one by the design rules (reported);
+- every manhole and pipe keeps its identity (`oi.id`, with the IRI its file gave it) and so its IFC GlobalId, and the IRI of its network (`stelsel_uri`): a design exported as GWSW, read into another drawing and taken over, gives the same GlobalIds in `CIV_IFC` and the same subjects in the next GWSW export;
 - the GWSW entities and their manhole labels are replaced.
 
-A new run that ends in one of these manholes joins the network. It is computed from its own ground and rules, and warned when it arrives below the invert of the existing outgoing pipe.
+A new run that ends in one of these manholes joins the network. It is computed from its own ground and rules, and warned when it arrives below the invert of the existing outgoing pipe. A design taken over is a design like any other: joining it, or `CIV_SEWER_UPDATE`, computes its pipes again by the design rules, which can move the levels the file gave.
 
 ## How the invert levels are computed
 
@@ -171,7 +183,7 @@ A loop of design pipes is refused.
 
 ## Layers, labels and object data
 
-The layers are those the GWSW import (`src/gis/gwsw.rs`) chooses, from the system, material and size, at the drawing status:
+The layers are those the GWSW import (`src/gis/gwsw.rs`) chooses, from the system, material and size, at the drawing status (B for an existing object):
 
 | What | NLCS object (element) | Example |
 |---|---|---|
@@ -185,7 +197,10 @@ The layers are those the GWSW import (`src/gis/gwsw.rs`) chooses, from the syste
 
 Every entity of a network carries the object data (XDATA `OPENINFRA`) `riool=<name>` and `rol=put|leiding|label`. Manholes and pipes carry the whole design, so later commands rebuild the network from the drawing alone:
 - manhole: `put`, `stelsel`, `x`, `y` (project coordinates), `maaiveld`, `maaiveld_vast`, `bob_vast`, `bob_laagst`, `diepte`, `afmeting`, `vorm`, `type`, `bestaand`, `referentie`;
-- pipe: `leiding`, `van`, `naar`, `stelsel`, `type` (GWSW class), `diameter`, `materiaal`, `wanddikte`, `binnendiameter`, `bob_van`, `bob_naar`, `lengte`, `verhang`, `dekking_van`, `dekking_naar`, `dekking_min`, `verhang_min`, `verhang_auto`, `bestaand`.
+- pipe: `leiding`, `van`, `naar`, `stelsel`, `type` (GWSW class), `diameter`, `materiaal`, `wanddikte`, `binnendiameter`, `bob_van`, `bob_naar`, `lengte`, `verhang`, `dekking_van`, `dekking_naar`, `dekking_min`, `verhang_min`, `verhang_auto`, `bestaand`;
+- both, when taken over from a GWSW file that names its network: `stelsel_uri`.
+
+Each manhole and pipe is one object with its identity (XDATA `OPENINFRA_ID`, `oi.id`, and `oi.src` when a file named it); see [project-model.md](project-model.md).
 
 The networks are also listed in the object index (`OPENINFRA/INDEX`, kind `riool`), and their profiles under `rioolprofiel`.
 
@@ -241,4 +256,5 @@ with D the inner diameter, I the slope, k the wall roughness, ν the kinematic v
 ## Tests
 
 - `cargo test --lib -- riool gwsw ifc`: the BOB rules (flat ground, falling ground, a bump, crown matching, a fixed BOB, a branch joining existing pipes, a loop refused, paths), Prandtl-Colebrook, the argument parsing and design-value tables, the NLCS objects, the GWSW-OroX round trip (writer and reader, also another GWSW version and layout), and the IFC mapping of a designed sewer.
-- `python3 tests/e2e/riolering_e2e.py --port 18812`: in Open CAD Studio, on a copy of `examples/dordrecht-nlcs` with `GIS_SITE RD 104885 425320 200 150 Dordrecht` and AHN as ground: a DWA run of six manholes, its profile, a crossing HWA run, a 3D test cable on a KLIC layer, the check, an update after moving a manhole and enlarging a pipe, the GWSW and CSV export, reading the OroX back into a new drawing, taking it over and extending it with a new run.
+- `python3 tests/e2e/riolering_e2e.py --port 18812`: in Open CAD Studio, on a copy of `examples/dordrecht-nlcs` with `GIS_SITE RD 104885 425320 200 150 Dordrecht` and AHN as ground: a DWA run of six manholes, its profile, a crossing HWA run, a 3D test cable on a KLIC layer, the check, an update after moving a manhole and enlarging a pipe, the GWSW and CSV export, reading the OroX back into a new drawing as design, taking it over with its levels and extending it with a new run.
+- `python3 tests/e2e/infra_objects.py gwsw_keeps_its_subjects gwsw_return_keeps_identity foreign_gwsw_keeps_its_iris` (needs `rdflib`): the exports read as RDF and compared as sets of triples. Two exports under other names are equal; after a larger diameter only that pipe and the levels it moves differ; a pipe copied in place gets its own subject. A design exported, read into a new drawing (N layers) and taken over keeps every `oi.id`, IFC GlobalId and GWSW subject; reading it twice adds nothing. Another party's file: existing, design and unstated objects on their layers, counted, and its IRIs kept in the next export.
