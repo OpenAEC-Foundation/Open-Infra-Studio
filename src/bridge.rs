@@ -1577,21 +1577,45 @@ pub fn add_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, Str
 static WRITING: Mutex<()> = Mutex::new(());
 
 /// Like [`add_entities`], returning the new handles.
-pub fn add_entities_handles(label: &str, mut entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
+pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     if entities.is_empty() {
         return Ok(Vec::new());
     }
-    with_import_undo(label, || {
-        let mut handles = Vec::with_capacity(entities.len());
-        let stamped = crate::identity::stamp_new(&mut entities);
-        entity_batches(entities, |chunk| {
-            handles.extend(confirmed_entities(send_entities(chunk)?)?);
-            Ok(())
-        })?;
-        stamped.written(&handles);
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
-        Ok(handles)
+    // On a layer an import locked too, which is locked again after it. A
+    // write refused on a layer the designer locked takes back what it drew.
+    with_layer_writes(label, false, Locks::Imported, None, |layers| layers.write_entities_inner(entities, Some(label)))
+}
+
+/// Remove `entities` (handle, layer) that a tool drew before, as one undo
+/// step, also from a layer an import locked, which is locked again after
+/// it ([`Locks::Imported`]). Returns the handles OCS removed; one on a
+/// layer the designer locked stays. Each hands its identity to what the
+/// command draws in its place.
+pub(crate) fn remove_drawn(label: &str, entities: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
+    remove_drawn_as(label, entities, true)
+}
+
+/// Take back what a command drew before it failed ([`remove_drawn`]): it
+/// hands no identity on.
+pub(crate) fn take_back_drawn(label: &str, handles: &[Handle]) -> Result<(), String> {
+    if handles.is_empty() {
+        return Ok(());
+    }
+    let entities: Vec<(Handle, String)> = entities(handles)?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
+    let removed = remove_drawn_as(label, &entities, false)?;
+    step_imports(|imports| imports.take_back(&removed));
+    index_forget(&removed.into_iter().collect());
+    Ok(())
+}
+
+fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> Result<Vec<Handle>, String> {
+    if entities.is_empty() {
+        return Ok(Vec::new());
+    }
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.unlock(entities.iter().map(|(_, layer)| layer.clone()))?;
+        let handles: Vec<Handle> = entities.iter().map(|(h, _)| *h).collect();
+        remove_listed(label, &handles, retire)
     })
 }
 
@@ -1626,12 +1650,68 @@ fn change_layer_lock(name: &str, locked: bool) -> Result<(), String> {
     }
 }
 
+/// Which locked layers a write opens (and locks again after it).
+///
+/// An import locks the layers it draws on (`lock_imported_layers`), to keep
+/// what it brought in from being edited by accident; the drawing records
+/// them ([`LOCKED_RECORD`]). Such a layer may be shared with the program's
+/// own work: an axis read from a file lies on the layer where
+/// `CIV_ALIGNMENT` draws axes, and where a corridor draws its 3D axis. The
+/// tools draw there, and lock it again. A layer the designer locked is the
+/// designer's: a tool does not draw there and says so.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Locks {
+    /// Every locked layer: an import, or a change to what one drew.
+    Open,
+    /// Only a layer an import locked: what a tool draws, or removes of
+    /// what it drew before.
+    Imported,
+}
+
+/// The layers an import locked, kept in the drawing (`OPENINFRA/VERGRENDELD`)
+/// as a JSON list of layer names.
+const LOCKED_RECORD: &str = "VERGRENDELD";
+
+fn locked_by_imports() -> HashSet<String> {
+    json_record_read(LOCKED_RECORD)
+        .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+        .unwrap_or_default()
+        .iter()
+        .map(|name| normalize_name(name))
+        .collect()
+}
+
+/// Add `layers` to the layers imports locked.
+fn record_locked_by_imports(layers: &[String]) -> Result<(), String> {
+    if layers.is_empty() {
+        return Ok(());
+    }
+    let mut all: Vec<String> = json_record_read(LOCKED_RECORD).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
+    let before = all.len();
+    for layer in layers {
+        if !all.iter().any(|name| normalize_name(name) == normalize_name(layer)) {
+            all.push(layer.clone());
+        }
+    }
+    if all.len() == before {
+        return Ok(());
+    }
+    json_record_write(LOCKED_RECORD, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
+}
+
 /// Track only layers touched by this write. The host is the source of truth:
 /// users can change locks in OCS between imports, including after reopening.
 pub(crate) struct ImportLayers {
     writable: HashSet<String>,
     relock: BTreeMap<String, String>,
     auto_lock: bool,
+    locks: Locks,
+    /// The layers imports locked ([`LOCKED_RECORD`]), read when needed.
+    imported: Option<HashSet<String>>,
+    /// Locked layers this write found and left locked (`Locks::Imported`).
+    kept_locked: BTreeMap<String, String>,
+    /// Layers this write found locked.
+    found_locked: HashSet<String>,
     registered: bool,
     /// The source of what this write draws next (#143): its layers join
     /// that source's layer group, its elements form an import of it.
@@ -1645,7 +1725,7 @@ impl ImportLayers {
 
         for name in layers {
             let key = normalize_name(&name);
-            if self.writable.contains(&key) {
+            if self.writable.contains(&key) || self.kept_locked.contains_key(&key) {
                 continue;
             }
             // API 23 has no layer-state read. A valid point probes just this
@@ -1655,6 +1735,11 @@ impl ImportLayers {
             point.common.layer = name.clone();
             match request(PluginRequest::AddEntity(EntityType::Point(point)))? {
                 PluginResponse::Handle(handle) if handle.is_null() => {
+                    self.found_locked.insert(key.clone());
+                    if self.locks == Locks::Imported && !self.imported.get_or_insert_with(locked_by_imports).contains(&key) {
+                        self.kept_locked.insert(key, name);
+                        continue;
+                    }
                     self.relock.insert(key.clone(), name.clone());
                     change_layer_lock(&name, false)?;
                 }
@@ -1751,7 +1836,20 @@ impl ImportLayers {
                 }
             }
         }
+        if handles.iter().any(|h| h.is_null()) && !self.kept_locked.is_empty() {
+            return Err(self.locked_by_hand());
+        }
         confirmed_entities(handles).map(drop)
+    }
+
+    /// Why this write stopped: the locked layers it left as they were.
+    fn locked_by_hand(&self) -> String {
+        let names: Vec<&str> = self.kept_locked.values().map(String::as_str).collect();
+        crate::lang::tr_format!(
+            "Laag {} is vergrendeld. Open Infra tekent niet op een laag die u hebt vergrendeld: ontgrendel hem en geef het commando opnieuw.",
+            "Layer {} is locked. Open Infra does not draw on a layer you locked: unlock it and give the command again.",
+            names.join(", ")
+        )
     }
 }
 
@@ -1764,12 +1862,13 @@ pub(crate) fn with_import_layers<R>(
     group: Option<&str>,
     write: impl FnOnce(&mut ImportLayers) -> Result<R, String>,
 ) -> Result<R, String> {
-    with_layer_writes(label, crate::settings::lock_imported_layers(), group, write)
+    with_layer_writes(label, crate::settings::lock_imported_layers(), Locks::Open, group, write)
 }
 
 fn with_layer_writes<R>(
     label: &str,
     auto_lock: bool,
+    locks: Locks,
     group: Option<&str>,
     write: impl FnOnce(&mut ImportLayers) -> Result<R, String>,
 ) -> Result<R, String> {
@@ -1778,12 +1877,24 @@ fn with_layer_writes<R>(
             writable: HashSet::new(),
             relock: BTreeMap::new(),
             auto_lock,
+            locks,
+            imported: None,
+            kept_locked: BTreeMap::new(),
+            found_locked: HashSet::new(),
             registered: false,
             group: group.map(str::to_owned),
             label: label.to_owned(),
         };
         let result = write(&mut layers);
         let mut errors = Vec::new();
+        // What an import locks for what it drew, not what was locked
+        // already: that stays whoever locked it.
+        if auto_lock {
+            let locked: Vec<String> = layers.relock.iter().filter(|(key, _)| !layers.found_locked.contains(*key)).map(|(_, name)| name.clone()).collect();
+            if let Err(error) = record_locked_by_imports(&locked) {
+                errors.push(error);
+            }
+        }
         for name in layers.relock.into_values() {
             if let Err(error) = change_layer_lock(&name, true) {
                 errors.push(error);
@@ -2053,7 +2164,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let elements = import.elements();
     let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.label);
     with_import_undo(&label, || {
-        let erased = with_layer_writes(&label, false, None, |layers| erase_unchanged(Some(layers), &elements))?;
+        let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| erase_unchanged(Some(layers), &elements))?;
         let mut removal = Removal {
             removed: erased.removed.len(),
             changed: erased.changed,
@@ -2783,7 +2894,7 @@ pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<Enti
 /// sheet, a design, a terrain from an outside source); `group` is the
 /// layer group of what it draws (#143), `originals` what it replaces.
 pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<EntityType>, originals: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
-    with_layer_writes(label, false, group, |layers| {
+    with_layer_writes(label, false, Locks::Open, group, |layers| {
         let handles = layers.write_entities_inner(entities, Some(label))?;
         layers.remove_originals(originals)?;
         Ok(handles)
@@ -2795,7 +2906,7 @@ pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<En
 /// being edited: what it put elsewhere is taken back while its layers are
 /// still open, and the write fails with `elsewhere`.
 pub(crate) fn append_in(label: &str, new: Vec<EntityType>, space: Handle, elsewhere: &str) -> Result<Vec<Handle>, String> {
-    with_layer_writes(label, false, None, |layers| {
+    with_layer_writes(label, false, Locks::Open, None, |layers| {
         let handles = layers.write_entities_inner(new, Some(label))?;
         let Some(&first) = handles.first() else { return Ok(handles) };
         match owner(first) {
@@ -2830,14 +2941,14 @@ fn take_back(label: &str, handles: &[Handle], error: String) -> String {
 /// Remove `originals` (handle, layer) in one undo step, also from a locked
 /// layer, which is locked again after it.
 pub(crate) fn remove_replaced(label: &str, originals: &[(Handle, String)]) -> Result<(), String> {
-    with_layer_writes(label, false, None, |layers| layers.remove_originals(originals))
+    with_layer_writes(label, false, Locks::Open, None, |layers| layers.remove_originals(originals))
 }
 
 /// Write `records` (handle, its layer, record) in one undo step, also on a
 /// locked layer, which is locked again after it. Says per record whether
 /// OCS took it.
 pub(crate) fn write_records(label: &str, records: &[(Handle, String, ExtendedDataRecord)]) -> Result<Vec<bool>, String> {
-    with_layer_writes(label, false, None, |layers| {
+    with_layer_writes(label, false, Locks::Open, None, |layers| {
         layers.unlock(records.iter().map(|(_, layer, _)| layer.clone()))?;
         Ok(records
             .iter()
@@ -3954,7 +4065,7 @@ pub(crate) mod replacement_test_host {
             use PluginResponse as A;
 
             fn open_infra(name: &str) -> bool {
-                name == GROUPS_RECORD || name == VALUE_LAYERS_RECORD || name.starts_with(IMPORT_RECORD)
+                name == GROUPS_RECORD || name == VALUE_LAYERS_RECORD || name == LOCKED_RECORD || name.starts_with(IMPORT_RECORD)
             }
             if matches!(&req, Q::ReadXRecord { name, .. } if !open_infra(name)) {
                 self.meet();

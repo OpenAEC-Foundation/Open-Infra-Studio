@@ -1092,6 +1092,36 @@ def axis_drawn_again(root):
         file_again = command("CIV_ALIGNMENT PI=5,21;55,21 NAAM=Imp", "file_again", part=None)
         file_axes = axes_named(send)[("Imp", "N")]
         file_data = fields(send, from_file, "OPENINFRA")
+        # The designer builds on the axis read from the file, and on the
+        # axis drawn here whose layer it shares: their design profiles and
+        # corridors are drawn.
+        command(f"CIV_LONG_PROFILE AS={from_file}", "file_length", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={from_file} PVI=0:10.5;50:10.5", "file_design", part=None)
+        axis_layer = next(e["layer"] for e in send("query")["entities"] if e["handle"] == from_file)
+        locked_after_import = {l["name"] for l in send("layers")["layers"] if l["locked"]}
+        file_corridor = command(f"CIV_CORRIDOR AS={from_file} SJABLOON=weg FREQUENTIE=10", "file_corridor", part=None)
+        # A layer the designer locked stays theirs: the corridor is not
+        # drawn, and the one drawn before stays as it was.
+        weg_corridor = tagged(send, "corridor=Corridor Weg")
+        by_hand = sorted({e["layer"] for e in send("query")["entities"] if e["handle"] in weg_corridor} - {axis_layer})[0]
+        send("run", cmd=f"-LAYER LO {by_hand} ")
+        before_refusal = {e["handle"] for e in send("query")["entities"]}
+        refused = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "refused_corridor", success=False, part=None)
+        after_refusal = {e["handle"] for e in send("query")["entities"]}
+        refused_message = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / "refused_corridor.json").read_text(encoding="utf-8"))["message"]
+        send("run", cmd=f"-LAYER U {by_hand} ")
+        shared_corridor = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "shared_corridor", part=None)
+        weg_again = tagged(send, "corridor=Corridor Weg")
+        locked_at_end = {l["name"] for l in send("layers")["layers"] if l["locked"]}
+    print("axis_drawn_again (imported axis):", {"layer": axis_layer, "file_corridor": file_corridor.get("vervangen"), "shared_corridor": shared_corridor.get("vervangen"), "by_hand": by_hand, "refused": refused_message})
+    # An axis read from a file on N is one to build on: its corridor, and
+    # the corridor of the axis drawn on the layer it shares, are drawn there,
+    # and the layer is locked again. The earlier corridor's 3D axis on that
+    # layer is replaced too.
+    assert axis_layer in locked_after_import and axis_layer in locked_at_end, (axis_layer, locked_after_import, locked_at_end)
+    assert by_hand in refused_message and after_refusal == before_refusal, (refused_message, len(before_refusal), len(after_refusal))
+    assert shared_corridor.get("vervangen") and not weg_corridor & weg_again and len(weg_again) == len(weg_corridor), (shared_corridor, len(weg_corridor), len(weg_again))
+    assert by_hand not in locked_at_end, ("the designer's unlock stays", by_hand, locked_at_end)
     assert len(redrawn) == len(drawn) and not drawn & redrawn, ("a profile drawn again replaces the earlier one", len(drawn), len(redrawn))
     assert length2.get("vervangen") and sections2.get("vervangen") and length2.get("vervangen") + sections2["vervangen"] == len(drawn), (length2, sections2, len(drawn))
     assert redrawn_ids == drawn_ids and drawn_ids, "the profiles changed identity"

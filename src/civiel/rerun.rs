@@ -37,17 +37,28 @@ pub fn drawn(key: &str) -> Vec<Handle> {
 pub fn replace<R>(label: &str, key: Option<&str>, earlier: Vec<Handle>, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>), String> {
     bridge::with_import_undo(label, || {
         let (r, drawn) = bridge::collect_drawn(draw);
-        let r = r?;
+        // A run that fails leaves the earlier result as it was, and takes
+        // back what it drew before it failed.
+        let r = match r {
+            Ok(r) => r,
+            Err(e) => {
+                return Err(match bridge::take_back_drawn(label, &drawn) {
+                    Ok(()) => e,
+                    Err(more) => format!("{e}\n{more}"),
+                })
+            }
+        };
         let new: std::collections::HashSet<Handle> = drawn.iter().copied().collect();
         let mut seen = std::collections::HashSet::new();
         let old: Vec<Handle> = earlier.into_iter().filter(|h| !new.contains(h) && seen.insert(*h)).collect();
-        let present: Vec<Handle> = if old.is_empty() { Vec::new() } else { bridge::entities(&old)?.into_iter().flatten().map(|e| e.common().handle).collect() };
-        let removed = bridge::remove_entities_listed(label, &present)?;
+        let present: Vec<(Handle, String)> = if old.is_empty() { Vec::new() } else { bridge::entities(&old)?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect() };
+        // Also from a layer an import locked; not from one the designer did.
+        let removed = bridge::remove_drawn(label, &present)?;
         let removed_set: std::collections::HashSet<Handle> = removed.iter().copied().collect();
         bridge::index_forget(&removed_set);
         if let Some(key) = key {
             let mut kept = drawn.clone();
-            kept.extend(present.iter().filter(|h| !removed_set.contains(h)));
+            kept.extend(present.iter().map(|(h, _)| *h).filter(|h| !removed_set.contains(h)));
             bridge::index_set_many(KIND, &[(key.to_string(), kept)]);
         }
         super::api::note("vervangen", removed.len());
