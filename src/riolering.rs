@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{EntityType, Handle};
-use ocs_plugin_api::host::ExtendedDataRecord;
+use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 
 use crate::basisdata::NlcsOptions;
 use crate::bridge;
@@ -43,6 +43,27 @@ fn record(f: &Feature) -> ExtendedDataRecord {
     bridge::object_data(ends.chain(rest).take(40))
 }
 
+const CUT: &str = "afgeknipt";
+
+fn as_cut<'a>(lines: impl Iterator<Item = &'a [XY]>, data: impl Iterator<Item = String>, unit: f64) -> String {
+    let mut parts: Vec<String> = lines.map(|l| l.iter().map(|p| format!("{} {}", (p[0] / unit).round() as i64, (p[1] / unit).round() as i64)).collect::<Vec<_>>().join(",")).collect();
+    parts.sort();
+    let mut data: Vec<String> = data.filter(|d| d.split_once('=').is_none_or(|(k, _)| k != CUT)).collect();
+    data.sort();
+    parts.extend(data);
+    identity::derive(uuid::Uuid::nil(), &parts.join(";")).simple().to_string()
+}
+
+fn polylines_of(drawn: &[&EntityType]) -> Option<Vec<Vec<XY>>> {
+    drawn
+        .iter()
+        .map(|e| match e {
+            EntityType::LwPolyline(p) if crate::object_data::value(e, "riool").is_none() => Some(p.vertices.iter().map(|v| [v.location.x, v.location.y]).collect()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn length(line: &[XY]) -> f64 {
     line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
 }
@@ -53,17 +74,15 @@ fn off(p: XY, a: XY, b: XY) -> f64 {
     (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
 }
 
-fn clipped_before(drawn: &[&EntityType], now: &[(Vec<XY>, bool)], layer: &str, tol: f64) -> bool {
-    let before: Option<Vec<Vec<XY>>> = drawn
-        .iter()
-        .map(|e| match e {
-            EntityType::LwPolyline(p) if p.common.layer == layer && crate::object_data::value(e, "riool").is_none() => Some(p.vertices.iter().map(|v| [v.location.x, v.location.y]).collect()),
-            _ => None,
-        })
-        .collect();
-    let Some(before) = before else { return false };
+fn reaches_further(drawn: &[&EntityType], now: &[(Vec<XY>, bool)], tol: f64) -> bool {
+    let Some(before) = polylines_of(drawn) else { return false };
     let on_now = |p: &XY| now.iter().any(|(l, _)| l.windows(2).any(|w| off(*p, w[0], w[1]) <= tol));
     before.iter().flatten().all(on_now) && now.iter().map(|(l, _)| length(l)).sum::<f64>() > before.iter().map(|l| length(l)).sum::<f64>() + tol
+}
+
+fn left_as_cut(drawn: &[&EntityType], layer: &str, unit: f64) -> bool {
+    let Some(lines) = polylines_of(drawn).filter(|_| drawn.iter().all(|e| e.common().layer == layer)) else { return false };
+    drawn.iter().all(|e| crate::object_data::value(e, CUT).is_some_and(|m| m == as_cut(lines.iter().map(Vec::as_slice), crate::object_data::fields(e).map(|(k, v)| format!("{k}={v}")), unit)))
 }
 
 pub fn import(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -87,7 +106,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
         .unwrap_or_default();
     let mut seen: HashSet<uuid::Uuid> = HashSet::new();
     let mut outgrown: Vec<(Vec<(Handle, String)>, std::ops::Range<usize>)> = Vec::new();
-    let (mut skipped, mut unstated) = (0usize, 0usize);
+    let (mut skipped, mut unstated, mut kept_as_drawn) = (0usize, 0usize, 0usize);
     let ensure = |s: &LayerSpec, layers: &mut Vec<LayerSpec>| {
         if !layers.iter().any(|layer| layer.name == s.name) {
             layers.push(s.clone());
@@ -114,7 +133,11 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             let stated = feat.props.get("ontwerp").and_then(|v| v.as_str());
             let status = if stated == Some("ja") { nlcs::Status::N } else { opt.status };
             let line_layer = spec(&name, status, opt, Element::G);
-            let outgrows = !drawn.is_empty() && !lines.is_empty() && line_layer.as_ref().is_some_and(|g| clipped_before(&drawn, &lines, &g.name, 1e-3 * f));
+            let further = !drawn.is_empty() && !lines.is_empty() && reaches_further(&drawn, &lines, 1e-3 * f);
+            let outgrows = further && line_layer.as_ref().is_some_and(|g| left_as_cut(&drawn, &g.name, 1e-3 * f));
+            if further && !outgrows {
+                kept_as_drawn += 1;
+            }
             if !drawn.is_empty() && !outgrows {
                 skipped += 1;
                 continue;
@@ -122,7 +145,17 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             if stated.is_none() && !outgrows {
                 unstated += 1;
             }
-            let d = opt.object_data.then(|| record(feat));
+            let total = |ls: &[(Vec<XY>, bool)]| ls.iter().map(|(l, _)| length(l)).sum::<f64>();
+            let cut = opt.clip && !lines.is_empty() && total(&vector::feature_to_drawing(site, feat, &*to_site, f, false).0) > total(&lines) + 1e-3 * f;
+            let mut d = opt.object_data.then(|| record(feat));
+            if let Some(d) = d.as_mut().filter(|_| cut) {
+                let stored = d.values.iter().filter_map(|v| match v {
+                    XDataValue::String(s) => Some(s.clone()),
+                    _ => None,
+                });
+                let mark = as_cut(lines.iter().map(|(l, _)| l.as_slice()), stored, 1e-3 * f);
+                d.values.insert(0, XDataValue::String(format!("{CUT}={mark}")));
+            }
             let first = entities.len();
             if !lines.is_empty() {
                 if let Some(g) = &line_layer {
@@ -160,11 +193,22 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
     }
     crate::civiel::api::note("al_aanwezig", skipped);
     crate::civiel::api::note("status_onbekend", unstated);
+    let kept_note = if kept_as_drawn > 0 {
+        t!(
+            " {} leidingen lopen in de bron verder dan in de tekening, maar hun getekende lijn is niet wat een eerder inlezen afknipte: die lijn is gehouden.",
+            " {} pipes run further in the source than in the drawing, but their drawn line is not what an earlier import cut off: that line is kept.",
+            kept_as_drawn
+        )
+    } else {
+        String::new()
+    };
+    crate::civiel::api::note("niet_aangevuld", kept_as_drawn);
     if entities.is_empty() && skipped > 0 {
         return Err(t!(
-            "alle {} GWSW-objecten staan al in de tekening (dezelfde identiteit): niets toegevoegd. Verwijder ze eerst of maak het eerdere inlezen ongedaan om ze opnieuw in te lezen.",
-            "all {} GWSW objects are in the drawing already (the same identity): nothing added. Erase them first or undo the earlier import to read them again.",
-            skipped
+            "alle {} GWSW-objecten staan al in de tekening (dezelfde identiteit): niets toegevoegd. Verwijder ze eerst of maak het eerdere inlezen ongedaan om ze opnieuw in te lezen.{}",
+            "all {} GWSW objects are in the drawing already (the same identity): nothing added. Erase them first or undo the earlier import to read them again.{}",
+            skipped,
+            kept_note
         ));
     }
     if entities.is_empty() {
@@ -208,6 +252,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             outgrown.len() - completed
         ));
     }
+    msg.push_str(&kept_note);
     if skipped > 0 {
         msg.push_str(&t!(" {} objecten stonden al in de tekening en zijn overgeslagen.", " {} objects were in the drawing already and were skipped.", skipped));
     }
