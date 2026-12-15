@@ -894,13 +894,38 @@ g:{n}e a gwsw:EindpuntLeiding ; gwsw:hasConnection g:{b}o ; gwsw:hasAspect [ a g
 """ for n, a, b, xa, xb, za, zb, status, how in [
     ("L1", "K1", "K2", 155005, 155015, -0.5, -0.55, " , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ]", ""),
     ("L2", "K2", "K3", 155015, 155025, -0.6, -0.68, "", " ; gwsw:hasAspect [ a gwsw:Inwinning ; gwsw:hasAspect [ a gwsw:WijzeVanInwinning ; gwsw:hasReference gwsw:Plan_Ontwerp ] ]"),
-    ("L3", "K3", "K4", 155025, 155035, -0.7, -0.75, "", "")])
+    ("L3", "K3", "K4", 155025, 155035, -0.7, -0.75, "", "")]) + """
+g:S2 a gwsw:Vuilwaterstelsel ; rdfs:label "Stelsel 2" .
+""" + "".join(f"""
+g:{n} a gwsw:Inspectieput ; rdfs:label "{k}" ; gwsw:isPartOf g:S2 ;
+    gwsw:hasAspect g:{n}o , [ a gwsw:BreedtePut ; gwsw:hasValue 1000 ] , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ] .
+g:{n}o a gwsw:Putorientatie ; gwsw:hasAspect [ a gwsw:Punt ; gwsw:hasValue "<gml:Point xmlns:gml='http://www.opengis.net/gml/3.2'><gml:pos>{x} 463025</gml:pos></gml:Point>"^^geo:gmlLiteral ] .
+""" for n, k, x in [("M1", "K1", 155005), ("M2", "K2", 155015)]) + """
+g:N1 a gwsw:Vuilwaterriool ; rdfs:label "K1-K2" ; gwsw:isPartOf g:S2 ;
+    gwsw:hasAspect g:N1o , [ a gwsw:BreedteLeiding ; gwsw:hasValue 300 ] , [ a gwsw:MateriaalLeiding ; gwsw:hasReference gwsw:Beton ] , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ] .
+g:N1o a gwsw:Leidingorientatie ; gwsw:hasPart g:N1b , g:N1e ;
+    gwsw:hasAspect [ a gwsw:Lijn ; gwsw:hasValue "<gml:LineString xmlns:gml='http://www.opengis.net/gml/3.2'><gml:posList>155005 463025 155015 463025</gml:posList></gml:LineString>"^^geo:gmlLiteral ] .
+g:N1b a gwsw:BeginpuntLeiding ; gwsw:hasConnection g:M1o ; gwsw:hasAspect [ a gwsw:BobBeginpuntLeiding ; gwsw:hasValue -0.5 ] .
+g:N1e a gwsw:EindpuntLeiding ; gwsw:hasConnection g:M2o ; gwsw:hasAspect [ a gwsw:BobEindpuntLeiding ; gwsw:hasValue -0.55 ] .
+"""
+
+
+def networks_and_ends(triples):
+    owner = {o: s for s, p, o in triples if p == gwsw_term("hasAspect")}
+    joined = {s: o for s, p, o in triples if p == gwsw_term("hasConnection")}
+    begins = of_type(triples, "BeginpuntLeiding")
+    ends = {}
+    for s, p, o in triples:
+        if p == gwsw_term("hasPart") and o in joined:
+            ends.setdefault(owner[s], {})[o in begins] = owner[joined[o]]
+    return {(s, o) for s, p, o in triples if p == gwsw_term("isPartOf")}, {pipe: (e[True], e[False]) for pipe, e in ends.items()}
 
 
 def foreign_gwsw_keeps_its_iris(root):
     path = root / "gemeente.orox.ttl"
     path.write_text(FOREIGN, encoding="utf-8")
-    given = gwsw_objects(gwsw(path))
+    file = gwsw(path)
+    given = gwsw_objects(file)
     with drawing(root) as (send, command):
         on_nap_ground(root, command)
         read = command(f"CIV_SEWER_IMPORT {path}", "in", part=None)
@@ -920,10 +945,9 @@ def foreign_gwsw_keeps_its_iris(root):
         assert (float(records["K2-K3"]["bob_van"]), float(records["K2-K3"]["bob_naar"])) == (-0.6, -0.68), records["K2-K3"]
         back = sewer_export(command, root / "terug.orox.ttl", "back")
     assert gwsw_objects(back) == given, (given, gwsw_objects(back))
-    s1 = {o for s, p, o in back if p == gwsw_term("isPartOf")}
-    assert {str(s) for s in s1} == {"https://example.org/gemeente/riool#S1"}, s1
-    stated = {n: status_of(back, s) for n, (s,) in gwsw_objects(back).items()}
-    assert stated == {"K1": "InGebruik", "K2": "InGebruik", "K3": "InOntwerp", "K4": "InGebruik", "K1-K2": "InGebruik", "K2-K3": "InOntwerp", "K3-K4": "InGebruik"}, stated
+    assert networks_and_ends(back) == networks_and_ends(file), (networks_and_ends(file), networks_and_ends(back))
+    stated = {n: {status_of(back, s) for s in subjects} for n, subjects in gwsw_objects(back).items()}
+    assert stated == {"K1": {"InGebruik"}, "K2": {"InGebruik"}, "K3": {"InOntwerp"}, "K4": {"InGebruik"}, "K1-K2": {"InGebruik"}, "K2-K3": {"InOntwerp"}, "K3-K4": {"InGebruik"}}, stated
 
 
 def design_surface_keeps_its_ids(root):
