@@ -286,12 +286,12 @@ pub struct Leiding {
     pub grond: Vec<(f64, f64)>,
     pub opgeslagen_dekking: Option<f64>,
     pub stelsel_iri: Option<String>,
-    pub bob_geschat: bool,
+    pub bob_geschat: [bool; 2],
 }
 
 impl Leiding {
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { van, naar, dn, materiaal, stelsel, bob_van: 0.0, bob_naar: 0.0, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: false }
+        Leiding { van, naar, dn, materiaal, stelsel, bob_van: 0.0, bob_naar: 0.0, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2] }
     }
 
     pub fn d(&self) -> f64 {
@@ -979,7 +979,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.opgeslagen_dekking = num(e, "dekking_berekend");
         l.verhang_min = num(e, "verhang_min").unwrap_or_else(|| min_verhang(dn));
         l.bestaand = yes(e, "bestaand");
-        l.bob_geschat = yes(e, "bob_geschat");
+        l.bob_geschat = ["bob_van_geschat", "bob_naar_geschat"].map(|k| yes(e, k) || yes(e, "bob_geschat"));
         l.stelsel_iri = data_value(e, "stelsel_uri");
         l.bob_referentie = HeightReference::fixed(e);
         for n in [&van, &naar] {
@@ -1176,8 +1176,12 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
     if let Some(iri) = &l.stelsel_iri {
         data.push(("stelsel_uri", iri.clone()));
     }
-    if l.bestaand && l.bob_geschat {
-        data.push(("bob_geschat", "ja".into()));
+    if l.bestaand {
+        for (k, geschat) in [("bob_van_geschat", l.bob_geschat[0]), ("bob_naar_geschat", l.bob_geschat[1])] {
+            if geschat {
+                data.push((k, "ja".into()));
+            }
+        }
     }
     if l.bestaand {
         l.bob_referentie.write_fixed(&mut data);
@@ -2666,7 +2670,7 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(XY) -> Result<XY,
                 bob_van: l.bob_van,
                 bob_naar: l.bob_naar,
                 ontwerp: !l.bestaand,
-                geschat: l.bestaand && l.bob_geschat,
+                geschat: l.bob_geschat.map(|g| l.bestaand && g),
             });
         }
     }
@@ -2995,16 +2999,20 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         match (num(e, "bob_beginpunt_leiding"), num(e, "bob_eindpunt_leiding")) {
             (Some(b0), Some(b1)) => {
                 let (mut b0, mut b1) = (b0, b1);
+                let estimated = |k: &str| data_value(e, k).is_some_and(|w| w.contains("Schatting"));
+                let per_end = data_value(e, "wijze_inwinning_bob_begin").is_some() || data_value(e, "wijze_inwinning_bob_eind").is_some();
+                let mut geschat = if per_end { [estimated("wijze_inwinning_bob_begin"), estimated("wijze_inwinning_bob_eind")] } else { [estimated("wijze_van_inwinning"); 2] };
                 if b1 > b0 + 1e-3 {
                     std::mem::swap(&mut van, &mut naar);
                     std::mem::swap(&mut b0, &mut b1);
+                    geschat.reverse();
                 }
                 l.van = van;
                 l.naar = naar;
                 l.bob_van = b0;
                 l.bob_naar = b1;
                 l.bob_referentie = HeightReference::nap();
-                l.bob_geschat = ["wijze_van_inwinning", "wijze_inwinning_bob_begin", "wijze_inwinning_bob_eind"].iter().any(|k| data_value(e, k).is_some_and(|w| w.contains("Schatting")));
+                l.bob_geschat = geschat;
                 if design {
                     taken.given.push(taken.net.leidingen.len());
                 }
@@ -3070,14 +3078,14 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         let computed = net.references.for_calculation().unwrap_or_default();
         for &i in &estimated {
             net.leidingen[i].bestaand = true;
-            net.leidingen[i].bob_geschat = true;
+            net.leidingen[i].bob_geschat = [true; 2];
             net.leidingen[i].bob_referentie = computed.clone();
         }
         let n = net.leidingen.len();
         let design = net.putten.iter().filter(|p| !p.bestaand).count() + net.leidingen.iter().filter(|l| !l.bestaand).count();
         let g = Gelezen { put_handles: vec![None; net.putten.len()], leiding_handles: vec![None; n], net, handles: Vec::new(), changes: Vec::new(), referentie: Referentie::Auto, verhang_auto: vec![true; n] };
         let state = if design > 0 { t!(", {} objecten ontwerp", ", {} objects design", design) } else { String::new() };
-        let from = network_label.filter(|l| !l.is_empty()).map(|l| format!(", {l}")).unwrap_or_default();
+        let from = if labels.is_empty() { String::new() } else { format!(", {}", labels.join(" + ")) };
         msgs.push(format!("{} ({}{from}{}): {}{}", g.net.naam, s.label(), state, summary(&g.net), if warnings.is_empty() { String::new() } else { t!(" — let op: {}", " — note: {}", warnings.join("; ")) }));
         prepared.push((g, puts, pipes));
     }

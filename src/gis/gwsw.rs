@@ -169,7 +169,7 @@ pub struct OroxLeiding {
     pub bob_van: f64,
     pub bob_naar: f64,
     pub ontwerp: bool,
-    pub geschat: bool,
+    pub geschat: [bool; 2],
 }
 
 pub struct Orox {
@@ -315,10 +315,10 @@ pub fn write_orox(o: &Orox) -> String {
         let (bgp, enp) = (part(of, "BeginpuntLeiding"), part(of, "EindpuntLeiding"));
         let line = st.aspect(of, "Lijn", gml_line(&l.punten));
         st.add(&ori, "Leidingorientatie", &[("gwsw:hasAspect", line), ("gwsw:hasPart", format!("{bgp} , {enp}"))]);
-        for (end, class, level, manhole) in [(&bgp, "BeginpuntLeiding", l.bob_van, l.van), (&enp, "EindpuntLeiding", l.bob_naar, l.naar)] {
+        for (end, class, level, manhole, geschat) in [(&bgp, "BeginpuntLeiding", l.bob_van, l.van, l.geschat[0]), (&enp, "EindpuntLeiding", l.bob_naar, l.naar, l.geschat[1])] {
             let bob = part(of, &format!("Bob{class}"));
             let mut pairs = vec![("gwsw:hasValue", format!("{level:.3}"))];
-            let obtained = if l.ontwerp { Some("gwsw:Plan_Ontwerp") } else if l.geschat { Some("gwsw:Schatting") } else { None };
+            let obtained = if l.ontwerp { Some("gwsw:Plan_Ontwerp") } else if geschat { Some("gwsw:Schatting") } else { None };
             if let Some(obtained) = obtained {
                 let (how, way) = (part(of, &format!("Inwinning{class}")), part(of, &format!("WijzeVanInwinning{class}")));
                 st.add(&way, "WijzeVanInwinning", &[("gwsw:hasReference", obtained.into())]);
@@ -800,7 +800,11 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
             if let Some(v) = num(aspect(&part, class)) {
                 props.insert(bob.into(), json!(v));
             }
-            ways.extend(objs(&part, "hasAspect").into_iter().filter(|a| is(a, class)).filter_map(|a| obtained(&a)));
+            let here: Vec<String> = objs(&part, "hasAspect").into_iter().filter(|a| is(a, class)).filter_map(|a| obtained(&a)).collect();
+            if !here.is_empty() {
+                props.insert(if end == "beginpunt" { "wijze_inwinning_bob_begin" } else { "wijze_inwinning_bob_eind" }.into(), json!(here.join(",")));
+            }
+            ways.extend(here);
             if let Some(put) = objs(&part, "hasConnection").into_iter().find_map(|c| put_of_ori.get(&c).cloned()) {
                 if let Some(name) = label(&put) {
                     props.insert(end.into(), json!(name));
@@ -895,7 +899,7 @@ mod tests {
                 OroxPut { subject: id(1), naam: "P101".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104900.0, 425300.0], maaiveld: Some(1.25), breedte: 800.0, lengte: 800.0, hoogte: Some(2150.0), rond: true, materiaal: None, ontwerp: true },
                 OroxPut { subject: id(2), naam: "P102".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104945.2, 425300.0], maaiveld: Some(1.1), breedte: 800.0, lengte: 800.0, hoogte: None, rond: true, materiaal: None, ontwerp: true },
             ],
-            leidingen: vec![OroxLeiding { subject: id(3), naam: "P101-P102".into(), klasse: "Vuilwaterriool".into(), stelsel: 0, van: 0, naar: 1, punten: vec![[104900.0, 425300.0], [104945.2, 425300.0]], breedte: 250.0, materiaal: "PVC".into(), lengte: 45.2, bob_van: -0.9, bob_naar: -1.081, ontwerp: true, geschat: false }],
+            leidingen: vec![OroxLeiding { subject: id(3), naam: "P101-P102".into(), klasse: "Vuilwaterriool".into(), stelsel: 0, van: 0, naar: 1, punten: vec![[104900.0, 425300.0], [104945.2, 425300.0]], breedte: 250.0, materiaal: "PVC".into(), lengte: 45.2, bob_van: -0.9, bob_naar: -1.081, ontwerp: true, geschat: [false; 2] }],
         };
         let ttl = write_orox(&o);
         assert!(ttl.contains("a gwsw:BobBeginpuntLeiding ;\n    gwsw:hasValue -0.900"), "{ttl}");
