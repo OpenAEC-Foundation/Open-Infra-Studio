@@ -1269,11 +1269,6 @@ fn remove_entities_as(label: &str, handles: &[Handle], retire: bool) -> Result<u
     remove_listed(label, handles, retire).map(|removed| removed.len())
 }
 
-/// [`remove_entities`], returning the handles OCS removed.
-pub(crate) fn remove_entities_listed(label: &str, handles: &[Handle]) -> Result<Vec<Handle>, String> {
-    remove_listed(label, handles, true)
-}
-
 fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Handle>, String> {
     if handles.is_empty() {
         return Ok(Vec::new());
