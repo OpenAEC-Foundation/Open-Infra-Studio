@@ -27,9 +27,9 @@
 //!   (handle order).
 //! - A revision replaces its predecessor ([`Replacement`]): the old delivery
 //!   moves to the status V layers of its objects (NLCS "vervallen"), keeps
-//!   its data and records its successor by the handle of the successor's
-//!   first mesh, and no tool reads it as ground. What a delivery replaces is
-//!   read from the deliveries that point at it.
+//!   its data and records its successor by the successor's identity
+//!   (`oi.id`, [`crate::identity`]), and no tool reads it as ground. What a
+//!   delivery replaces is read from the deliveries that point at it.
 //!
 //! Everything is plain DWG data: layers and the object data (XDATA) of the
 //! delivery's meshes and outlines.
@@ -38,13 +38,15 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
-use ocs_plugin_api::host::XDataValue;
+use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
+use uuid::Uuid;
 
 use super::api::handle_text;
 use super::heights::{HeightReference, HeightReferences};
 use super::terrein::{area_centroid, clip_to_triangle, minus_triangle, surfaces_overlap, terrain_status, Plane, TerrainGroups, Tin, P3};
 use crate::bridge;
 use crate::gis::crs::XY;
+use crate::identity::{self, Identities, Identity, State};
 use crate::lang::tr;
 
 macro_rules! t {
@@ -56,8 +58,9 @@ macro_rules! t {
     };
 }
 
-/// On a superseded delivery: its successor's name, and the handle of the
-/// successor's first mesh (a copy has its own; DWG keeps handles).
+/// On a superseded delivery: its successor's name, and its successor's
+/// identity (`oi.id`: on every tile, so it outlives erasing one; a copy has
+/// its own).
 const REPLACED_BY: &str = "vervangen_door";
 const REPLACED_BY_ID: &str = "oi.terrain.v1.replaced_by";
 /// A delivery's place in the existing ground: higher lies on top.
@@ -69,6 +72,17 @@ pub(crate) const DATE: &str = "oi.terrain.v1.date";
 /// The date the file it came in was written, when that is all it states:
 /// the survey was before it.
 pub(crate) const DELIVERED: &str = "oi.terrain.v1.delivered";
+
+/// Whether the object data of a terrain face hold only what placing it
+/// wrote (its order, its successor), or nothing: 3D faces from other CAD.
+pub(crate) fn placed_only(e: &EntityType) -> bool {
+    e.common().extended_data.get_record(bridge::XDATA_APP).is_none_or(|r| {
+        r.values.iter().all(|v| match v {
+            XDataValue::String(s) => s.split_once('=').is_some_and(|(k, _)| [ORDER, REPLACED_BY, REPLACED_BY_ID].contains(&k)),
+            _ => true,
+        })
+    })
+}
 
 /// Heights closer than this (metres) are the same ground.
 const SAME_HEIGHT_M: f64 = 0.001;
@@ -241,8 +255,11 @@ pub(crate) struct Delivery {
     pub(crate) faces: Vec<Handle>,
     /// On a superseded delivery: its successor's name as recorded.
     pub(crate) replaced_by: Option<String>,
-    /// And the handle of its successor's first mesh.
+    /// And its successor's identity.
     replaced_by_id: Option<String>,
+    /// Its own identity (`oi.id` on its faces, as the first instance of it),
+    /// when a link may name it; see [`Deliveries::identify`].
+    instance: Option<Uuid>,
     origin: Origin,
     dates: Dates,
     order: Option<f64>,
@@ -276,6 +293,7 @@ impl Delivery {
             faces,
             replaced_by: value(REPLACED_BY),
             replaced_by_id: value(REPLACED_BY_ID),
+            instance: None,
             dates: Dates { survey: value(DATE).as_deref().and_then(survey_date), delivered: value(DELIVERED).as_deref().and_then(survey_date) },
             order: value(ORDER).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()),
             tin,
@@ -315,6 +333,42 @@ fn bottom_up(a: &Delivery, b: &Delivery) -> Ordering {
     a.rank().total_cmp(&b.rank()).then(u64::from(a.first).cmp(&u64::from(b.first)))
 }
 
+/// The identity a delivery's faces store as their own: the first instance
+/// of an `oi.id`. A copy that no link names has none of its own.
+fn instance(ids: &Identities, d: &Delivery) -> Option<Uuid> {
+    d.faces.iter().map(|h| ids.get(*h)).find(|i| i.state == State::Stored).map(|i| i.object)
+}
+
+/// The identity a link names `s` by, and the records that give it to the
+/// objects of `s` when it stores none of its own yet: a copy (it carries its
+/// original's `oi.id`) and a terrain from before `oi.id` get the identity
+/// an export would issue them, plain 3D faces a new one.
+fn own_identity(doc: &CadDocument, deliveries: &Deliveries, ids: &Identities, s: &Delivery) -> (Uuid, HashMap<Handle, ExtendedDataRecord>) {
+    if let Some(id) = instance(ids, s) {
+        return (id, HashMap::new());
+    }
+    let first = ids.get(s.first);
+    // A copy from before `oi.id` reads as its original: the later one is the copy.
+    let original = deliveries.all.iter().filter(|o| o.faces.iter().any(|h| ids.get(*h).object == first.object)).map(|o| u64::from(o.first)).min();
+    let (object, state) = match first.state {
+        State::Copy(from) => (first.object, State::Copy(from)),
+        State::Legacy if original == Some(u64::from(s.first)) => (first.object, State::Legacy),
+        State::Legacy => (identity::derive(first.object, &handle_text(s.first)), State::Copy(first.object)),
+        _ => (Uuid::new_v4(), State::Stored),
+    };
+    let mut objects: Vec<Handle> = objects(doc, deliveries, s).iter().map(|e| e.common().handle).collect();
+    objects.sort_by_key(|h| u64::from(*h));
+    let records = objects
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let part = if state == State::Stored { i as u32 } else { ids.get(*h).part };
+            (*h, Identity { object, part, state }.record())
+        })
+        .collect();
+    (object, records)
+}
+
 /// The successor's name when `e` belongs to a superseded delivery.
 pub(crate) fn superseded_by(e: &EntityType) -> Option<String> {
     let by = crate::object_data::value(e, REPLACED_BY).map(str::trim).filter(|v| !v.is_empty())?;
@@ -345,14 +399,26 @@ impl Deliveries {
     pub(crate) fn read_where(doc: &CadDocument, keep: impl Fn(&EntityType) -> bool) -> Result<Deliveries, String> {
         let groups = TerrainGroups::new(doc);
         let all = groups.deliveries(doc.model_space_entities().filter(|e| terrain_status(e).is_some() && keep(e)))?;
-        Ok(Deliveries { all, groups })
+        Ok(Deliveries { all, groups }.identify(doc))
     }
 
     /// The deliveries of the faces among `only`, on any layer: a selection.
     fn read_faces(doc: &CadDocument, only: &HashSet<Handle>) -> Result<Deliveries, String> {
         let groups = TerrainGroups::new(doc);
         let all = groups.deliveries(doc.model_space_entities().filter(|e| only.contains(&e.common().handle)))?;
-        Ok(Deliveries { all, groups })
+        Ok(Deliveries { all, groups }.identify(doc))
+    }
+
+    /// When a delivery records a successor: the identity of each, so the
+    /// link finds its successor through any tile that is left.
+    fn identify(mut self, doc: &CadDocument) -> Deliveries {
+        if self.all.iter().any(|d| d.replaced_by_id.is_some()) {
+            let ids = crate::identity::Identities::read(doc, Uuid::nil());
+            for d in &mut self.all {
+                d.instance = instance(&ids, d);
+            }
+        }
+        self
     }
 
     /// The deliveries of one status that tools read: never a superseded one.
@@ -369,8 +435,8 @@ impl Deliveries {
 
     /// The delivery that replaced a superseded one, while it is there.
     fn successor(&self, d: &Delivery) -> Option<&Delivery> {
-        let id = d.replaced_by_id.as_deref()?.trim();
-        self.all.iter().find(|s| handle_text(s.first) == id).or_else(|| self.all.iter().find(|s| s.faces.iter().any(|h| handle_text(*h) == id)))
+        let id = Uuid::parse_str(d.replaced_by_id.as_deref()?.trim()).ok()?;
+        self.all.iter().find(|s| s.instance == Some(id))
     }
 
     /// The deliveries `d` replaced.
@@ -978,6 +1044,8 @@ struct Edits {
     at: HashMap<Handle, usize>,
     /// The layers they came from.
     from: Vec<String>,
+    /// An identity record written, to register its application with.
+    identity: Option<(Handle, ExtendedDataRecord)>,
 }
 
 impl Edits {
@@ -992,6 +1060,19 @@ impl Edits {
             });
             change(&mut self.changed[i]);
         }
+    }
+
+    /// Identity records on objects of `d` ([`own_identity`]).
+    fn stamp(&mut self, doc: &CadDocument, deliveries: &Deliveries, d: &Delivery, records: &HashMap<Handle, ExtendedDataRecord>) {
+        if records.is_empty() {
+            return;
+        }
+        self.on(doc, deliveries, d, |e| {
+            if let Some(r) = records.get(&e.common().handle) {
+                e.common_mut().extended_data.upsert_record(r.clone());
+            }
+        });
+        self.identity = records.iter().next().map(|(h, r)| (*h, r.clone()));
     }
 
     /// Its order number on every object of `d`.
@@ -1013,7 +1094,7 @@ impl Edits {
         if self.changed.is_empty() {
             return Ok(0);
         }
-        update(label, self.changed, &self.from)
+        update(label, self.changed, &self.from, self.identity)
     }
 }
 
@@ -1021,7 +1102,7 @@ impl Edits {
 /// layers and those they move to are unlocked for the change; only a layer
 /// that was locked is locked again, and a layer they move to when the one
 /// they came from was.
-fn update(label: &str, changed: Vec<EntityType>, from: &[String]) -> Result<usize, String> {
+fn update(label: &str, changed: Vec<EntityType>, from: &[String], identity: Option<(Handle, ExtendedDataRecord)>) -> Result<usize, String> {
     let mut targets: Vec<String> = changed.iter().map(|e| e.common().layer.clone()).collect();
     for name in &targets {
         if let Some(spec) = crate::nlcs::layer_named(name) {
@@ -1039,7 +1120,11 @@ fn update(label: &str, changed: Vec<EntityType>, from: &[String]) -> Result<usiz
                 layers.relock(to);
             }
         }
-        bridge::update_entities(label, changed)
+        let n = bridge::update_entities(label, changed)?;
+        if let Some((h, record)) = identity {
+            identity::register(h, record);
+        }
+        Ok(n)
     })
 }
 
@@ -1368,13 +1453,24 @@ impl Replacement {
             .collect::<Result<_, _>>()?;
         let mine: Vec<&Delivery> = deliveries.all.iter().filter(|d| d.faces.iter().any(|h| new.contains(h))).collect();
         let Some(&fallback) = mine.first() else { return Err(tr("het nieuwe terrein is niet gevonden", "the new terrain was not found").into()) };
+        let ids = Identities::read(doc, Uuid::nil());
+        let mut named: HashMap<Handle, Uuid> = HashMap::new();
         let mut pairs: Vec<(&Delivery, &Delivery)> = Vec::new();
         for o in &olds {
             let s = mine.iter().copied().filter(|m| surfaces_overlap(&m.tin, &o.tin)).max_by(|a, b| bottom_up(a, b)).unwrap_or(fallback);
             if s.first == o.first {
                 return Err(tr("een terrein kan zichzelf niet vervangen", "a terrain cannot replace itself").into());
             }
-            let (name, id) = (s.name.clone(), handle_text(s.first));
+            let id = match named.get(&s.first) {
+                Some(id) => *id,
+                None => {
+                    let (id, records) = own_identity(doc, deliveries, &ids, s);
+                    edits.stamp(doc, deliveries, s, &records);
+                    named.insert(s.first, id);
+                    id
+                }
+            };
+            let (name, id) = (s.name.clone(), id.to_string());
             edits.on(doc, deliveries, o, |e| {
                 let layer = with_status(&e.common().layer, 'V');
                 e.common_mut().layer = layer;

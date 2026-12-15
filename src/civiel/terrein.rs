@@ -746,13 +746,16 @@ impl TerrainGroups {
 
     /// The delivery of a triangulated mesh or face, as `deliveries` groups it.
     /// Faces without object data are one delivery per layer: faces of
-    /// another status, or on another layer, are another terrain.
+    /// another status, or on another layer, are another terrain. What the
+    /// order writes on them (their place, their successor) keeps them so.
     pub(super) fn delivery(&self, e: &EntityType) -> String {
         if matches!(e, EntityType::Mesh(_)) && crate::object_data::value(e, "driehoeken").is_none() {
             return format!("mesh:{:?}", e.common().handle);
         }
-        let key = self.key(e);
-        if key.is_empty() { format!("plain:{}", e.common().layer) } else { key }
+        if super::levering::placed_only(e) {
+            return format!("plain:{}", e.common().layer);
+        }
+        self.key(e)
     }
 
     pub(super) fn deliveries<'a>(&self, entities: impl Iterator<Item = &'a EntityType>) -> Result<Vec<Delivery>, String> {

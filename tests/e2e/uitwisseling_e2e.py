@@ -1376,6 +1376,70 @@ def existing_ground(root, ahn=False):
             assert "+2,50" in message and "+4,00" not in message, message
             send("select", handles=[])
 
+    @case("J1: plain faces on two layers replaced together stay two terrains through save and reopen, restore and reorder")
+    def _():
+        plots = work / "plots.dwg"
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('plots', grid('R', range(0, 61, 10), range(0, 21, 10), lambda x, y: 1.5))}", "plots")
+            f1 = face(send, "B-XX-OG-TRIANGULATIE-G", 0, 1.0)
+            f2 = face(send, "B-GR-OG-TRIANGULATIE-G", 40, 1.2)
+            run(f"CIV_TERRAIN_ORDER TERREIN=R VERVANGT={f1};{f2}", "replacePlain")
+            assert not send("save", path=str(plots)).get("dropped_on_save")
+        with drawing(root, plots) as (send, run):
+            run(f"CIV_TERRAIN_ORDER HERSTEL={f1}", "restoreF1")
+            layers = {e["handle"]: e["layer"] for e in send("query")["entities"]}
+            assert layers[f1] == "B-XX-OG-TRIANGULATIE-G" and layers[f2] == "V-GR-OG-TRIANGULATIE-G", layers
+            run(f"CIV_TERRAIN_ORDER HERSTEL={f2}", "restoreF2")
+            run(f"CIV_TERRAIN_ORDER TERREIN={f2} ONDER={f1}", "reorderPlain")
+            assert not send("save", path=str(plots)).get("dropped_on_save")
+        with drawing(root, plots) as (send, run):
+            run("CIV_TERRAIN_ORDER", "plainOrder")
+            handles = [d["handle"] for d in result("plainOrder")["data"]["volgorde"]]
+            assert f1 in handles and f2 in handles and handles.index(f1) < handles.index(f2), handles
+            layers = {e["handle"]: e["layer"] for e in send("query")["entities"]}
+            assert layers[f1] == "B-XX-OG-TRIANGULATIE-G" and layers[f2] == "B-GR-OG-TRIANGULATIE-G", layers
+
+    @case("J2: a revision with its first tile erased, and a copy that replaced another survey, keep their links through save and reopen")
+    def _():
+        n = 320  # 102,400 points: two meshes
+        tiled = survey("tiledR", grid("R", [c / 10 for c in range(n)], [r / 10 for r in range(n)], lambda x, y: 1.5))
+        links = work / "links.dwg"
+        with drawing(root) as (send, run):
+            run(site, "site")
+            # A only at R's corner: what R leaves of it is quick to find.
+            run(f"CIV_LANDXML {square('A', 30, 30, 10, 1.0, file='linkA')}", "a")
+            run(f"CIV_LANDXML {square('B', 0, 300, 40, 1.0, file='linkB')}", "b")
+            run(f"CIV_LANDXML {square('S', 0, 200, 20, 1.6, file='linkS')}", "s")
+            run(f"CIV_LANDXML {tiled} VERVANGT=A", "r")
+            r = sorted((e["handle"] for e in meshes(send, "R")), key=lambda h: int(h, 16))
+            assert len(r) == 2, r
+            s, = [e for e in meshes(send, "S")]
+            send("run", cmd=f"-LAYER UNLOCK {s['layer']} ")
+            before = {e["handle"] for e in send("query")["entities"]}
+            send("select", handles=[s["handle"]])
+            assert send("run", cmd="COPY 0,0 0,100  ")["added"] == 1
+            copy, = [e["handle"] for e in meshes(send, "S") if e["handle"] not in before]
+            run(f"CIV_TERRAIN_ORDER TERREIN={copy} VERVANGT=B", "copyB")
+            send("select", handles=[r[0]])
+            send("run", cmd="ERASE")
+            send("select", handles=[])
+            a, b = meshes(send, "A")[0]["handle"], meshes(send, "B")[0]["handle"]
+
+            def linked(run, key):
+                info = info_by(run, "handle")
+                assert [v.split("'")[1] for v in info[r[1]].get("vervangt", [])] == ["A"], (key, info[r[1]])
+                assert [v.split("'")[1] for v in info[copy].get("vervangt", [])] == ["B"], (key, info[copy])
+                assert "vervangt" not in info[s["handle"]], (key, info[s["handle"]])
+                assert r[1] in info[a]["vervangen_door"] and copy in info[b]["vervangen_door"], (key, info[a], info[b])
+            linked(run, "erased")
+            assert not send("save", path=str(links)).get("dropped_on_save")
+        with drawing(root, links) as (send, run):
+            linked(run, "reopened")
+            run(f"CIV_TERRAIN_ORDER HERSTEL={b}", "restoreB")
+            info = info_by(run, "handle")
+            assert info[b]["status"] == "actueel" and info[a]["status"] == "vervangen" and "vervangt" not in info[copy], info
+
     # ── What a result says (decision H) ──────────────────────────────────────
 
     @case("H21: the corridor names the deliveries its ground came from")

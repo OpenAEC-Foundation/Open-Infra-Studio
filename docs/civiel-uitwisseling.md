@@ -325,8 +325,9 @@ models wrote: `AHN4 maaiveld (DTM) om de 5 m` (or Terrain Tiles),
 `AHN4-puntenwolk, klassen 2, cel 0,5 m, tol 0,1 m` (or AHN5, or in English)
 or exactly `CityGML`. A survey's `bron` is its file name with its extension,
 so a file named `CityGML-survey.xml` stays a survey. 3D faces without
-any delivery data form one terrain per layer, read in handle order;
-`CIV_INFO` says they carry no delivery data.
+any delivery data form one terrain per layer, read in handle order, also
+once their order or a replacement is written on them; `CIV_INFO` says they
+carry no delivery data.
 
 LandXML states its dates in three places. The survey date is a surface's
 own `Feature` with a `Property` `surveyDate` (as the export writes it), else
@@ -402,8 +403,13 @@ successor.
 The old survey stays in the drawing. Its meshes and outlines move to the
 status V layers (`V-…-OG-TRIANGULATIE-G`, `V-…-OG-GRENS-G`), NLCS
 "vervallen". Its object data records `vervangen_door` (the new survey's name)
-and `oi.terrain.v1.replaced_by` (the handle of the new survey's first mesh:
-a copy has handles of its own, and the DWG keeps them). Only the old survey
+and `oi.terrain.v1.replaced_by`: the new survey's identity (`oi.id`, see
+[Object identity](#object-identity-in-the-ifc-export)), which every one of
+its meshes carries, so the link holds when a mesh of it is erased. A
+successor that does not carry an identity of its own yet gets it when the
+link is written: a copy (it carries its original's) the one an export
+would give it, a terrain from before `oi.id` its delivery id, plain 3D
+faces a new one. Only the old survey
 records the link; what a survey replaced is read from the surveys that
 point at it (`CIV_INFO`: `vervangt`, a list), so it can replace any number
 of surveys, one by one or at once. No tool reads a replaced survey as ground.
