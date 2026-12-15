@@ -13,7 +13,8 @@ it. Around it comes one GIS tab, the same in every country.
 
 "Every function" means every function that can use that kind of thing: a tree
 counts in quantities and stands in a section, it has no place in a sewer
-calculation. A function never asks which source a thing came from.
+calculation. What a function does never depends on which source a thing came
+from. The source always stays readable, to credit it and to trace a value.
 
 ## Decisions
 
@@ -49,7 +50,7 @@ the first two steps.
 
 | Step | Done when |
 |---|---|
-| 1. Foundation, with trees in Lyon, buildings in New York and sewers in Perth, each entered through the form | The three are right in plan, section, quantities and IFC after saving and reopening; things survive a round trip through AutoCAD; with 100,000 things on an office PC the drawing opens within 10 seconds and a change shows within half a second |
+| 1. Foundation, with trees in Lyon, buildings in New York and sewers in Perth, each entered through the form | The three are right in plan, section, quantities and IFC after saving and reopening; things survive a round trip through AutoCAD; with 100,000 things on an office PC the drawing opens within 10 seconds, and after one tree's height is changed its label, section and count are right within half a second |
 | 2. Every source, and the new GIS tab | Somebody outside the team adds ten sources of their own choice, from at least five countries, on a build that does not change, and what they bring is right in every function that can use it: drawing, terrain, section, quantities, export; BGT, BRK, AHN and GWSW are forms |
 | 3. One street, completely done: survey, road, sewer, cables, trees, earthworks, quantities, drawings | A designer who knows both prefers making a real street here over Civil 3D, measured on the same street |
 | 4. Everything Civil 3D does, worldwide | An office can move over without missing a function |
