@@ -166,30 +166,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         Some(b) => crate::civiel::levering::Scope::Area([b[0] - m, b[1] - m, b[2] + m, b[3] + m]),
         None => crate::civiel::levering::Scope::All,
     };
-    let existing = match crate::civiel::levering::surface(&doc, 'B', scope)? {
-        Some(mut c) => {
-            c.check_all()?;
-            Some(c.tin)
-        }
-        None => None,
-    };
-    if let (Some(a), Some(b)) = (&existing, &design) {
-        a.check_against(b)?;
-    }
-    // At a gap, do not subtract a local design height from an unrelated
-    // web height or silently change the reference halfway across the site.
-    let fallback = crate::civiel::hoogtebron(&ctx).and_then(|b| {
-        for surface in existing.iter().chain(&design) {
-            b.check_fill(surface)?;
-        }
-        Ok(b)
-    });
-    let mut bron = if existing.is_none() { Some(fallback?) } else { fallback.ok() };
-    // The ground (m) at a point in project coordinates.
-    let mut ground_at = |p: XY| -> Option<f64> {
-        let d = ctx.to_drawing(p);
-        existing.as_ref().and_then(|t| t.height(d)).map(|z| z / f).or_else(|| bron.as_mut().and_then(|b| b.height(d)))
-    };
     // The extent of the load (project coordinates).
     let poly = match &req.fill {
         Fill::Area(p, _) => Some(p.clone()),
@@ -214,6 +190,49 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     let (nx, ny) = grid_n(cell);
     let origin = [ext[0] - margin, ext[1] - margin];
     let at = |i: usize, j: usize| [origin[0] + i as f64 * cell, origin[1] + j as f64 * cell];
+    // The 3 × 3 samples of a cell's fill inside the load.
+    let samples = |c: XY| -> Vec<XY> {
+        (0..9)
+            .map(|n| [c[0] + ((n / 3) as f64 - 1.0) * cell / 3.0, c[1] + ((n % 3) as f64 - 1.0) * cell / 3.0])
+            .filter(|p| poly.as_ref().is_none_or(|q| inside(q, *p)))
+            .collect()
+    };
+    // Where the ground gives a height (drawing units): the grid points, and
+    // under a design the samples of its thickness.
+    let mut reads = Vec::new();
+    for j in 0..ny {
+        for i in 0..nx {
+            let c = at(i, j);
+            reads.push(ctx.to_drawing(c));
+            if let Some(t) = &design {
+                reads.extend(samples(c).into_iter().map(|p| ctx.to_drawing(p)).filter(|d| t.height(*d).is_some()));
+            }
+        }
+    }
+    let existing = match crate::civiel::levering::surface(&doc, 'B', scope)? {
+        Some(mut c) => {
+            c.check_at(&reads)?;
+            Some(c.tin)
+        }
+        None => None,
+    };
+    if let (Some(a), Some(b)) = (&existing, &design) {
+        a.check_against(b)?;
+    }
+    // At a gap, do not subtract a local design height from an unrelated
+    // web height or silently change the reference halfway across the site.
+    let fallback = crate::civiel::hoogtebron(&ctx).and_then(|b| {
+        for surface in existing.iter().chain(&design) {
+            b.check_fill(surface)?;
+        }
+        Ok(b)
+    });
+    let mut bron = if existing.is_none() { Some(fallback?) } else { fallback.ok() };
+    // The ground (m) at a point in project coordinates.
+    let mut ground_at = |p: XY| -> Option<f64> {
+        let d = ctx.to_drawing(p);
+        existing.as_ref().and_then(|t| t.height(d)).map(|z| z / f).or_else(|| bron.as_mut().and_then(|b| b.height(d)))
+    };
     // The fill thickness per cell: the mean of 3 × 3 samples.
     progress(tr("Ophoging per cel…", "Fill per cell…").into());
     let mut rects = Vec::new();
@@ -225,21 +244,15 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
             let c = at(i, j);
             grounds[j][i] = ground_at(c);
             let mut sum = 0.0;
-            for a in 0..3 {
-                for b in 0..3 {
-                    let p = [c[0] + (a as f64 - 1.0) * cell / 3.0, c[1] + (b as f64 - 1.0) * cell / 3.0];
-                    if poly.as_ref().is_some_and(|q| !inside(q, p)) {
-                        continue;
-                    }
-                    sum += match (&req.fill, &design) {
-                        (Fill::Area(_, h), _) => *h,
-                        (Fill::Design(_), Some(t)) => match (t.height(ctx.to_drawing(p)), ground_at(p)) {
-                            (Some(zd), Some(zg)) => (zd / f - zg).max(0.0),
-                            _ => 0.0,
-                        },
+            for p in samples(c) {
+                sum += match (&req.fill, &design) {
+                    (Fill::Area(_, h), _) => *h,
+                    (Fill::Design(_), Some(t)) => match (t.height(ctx.to_drawing(p)), ground_at(p)) {
+                        (Some(zd), Some(zg)) => (zd / f - zg).max(0.0),
                         _ => 0.0,
-                    };
-                }
+                    },
+                    _ => 0.0,
+                };
             }
             let h = sum / 9.0;
             thick[j][i] = h;
