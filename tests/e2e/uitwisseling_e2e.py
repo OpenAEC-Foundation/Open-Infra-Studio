@@ -1150,6 +1150,26 @@ def existing_ground(root, ahn=False):
             run(f"CIV_LANDXML {undated}", "undated")
             order, = result("undated")["data"]["volgorde"]
             assert not order["boven"] and order["reden"] == "meetdatum", order
+        # A survey that states no date at all is exported saying so: the
+        # date of the export never becomes its date. Read back first, it
+        # lies under a survey read after it whose file is older than the
+        # export, as the original file does.
+        nodate = survey("nodate", grid("Zonder datum", range(0, 41, 10), range(0, 21, 10), lambda x, y: 1.0))
+        older = survey("older", grid("Later ingelezen", range(0, 41, 10), range(0, 21, 10), lambda x, y: 1.2), date="2020-01-01")
+        out = work / "nodate-export.xml"
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {nodate}", "nodate")
+            run(f"CIV_LANDXML_EXPORT PAD={out}", "nodateExport")
+        dates = {p.get("label"): p.get("value") for p in ET.parse(out).iterfind(".//{*}Surface/{*}Feature/{*}Property")}
+        assert dates == {"surveyDate": "", "deliveryDate": ""}, dates
+        for first in (nodate, out):
+            with drawing(root) as (send, run):
+                run(site, "site")
+                run(f"CIV_LANDXML {first}", "first")
+                run(f"CIV_LANDXML {older}", "older")
+                order, = result("older")["data"]["volgorde"]
+                assert order["boven"] and order["reden"] == "later", (first.name, order)
 
     if ahn:
         @case("a CityGML relief read after AHN lies above it and under the survey, and the import says where")

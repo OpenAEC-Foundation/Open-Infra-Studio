@@ -334,8 +334,10 @@ the latest `date`, `startTime` or `endTime` of the file's `Survey` and its
 `SurveyHeader`. The date the file was written is a surface's `Property`
 `deliveryDate`, else the `SurveyHeader`'s `submissionDate`, else the
 `date` of the `LandXML` element. The export writes each surface's dates in
-a `Feature name="OpenInfra"`; its own `LandXML date` is the day of the
-export and says nothing about the survey.
+a `Feature name="OpenInfra"`, empty (`value=""`) when it came without one;
+read back, an empty property means the surface states no such date, and
+the file's dates are not taken for it. The export's own `LandXML date` is
+the day of the export and says nothing about the survey.
 
 The import result lists, for every current delivery the new one overlaps,
 which lies on top and why (`volgorde`: `terrein`, `overlapt`, `boven`,
