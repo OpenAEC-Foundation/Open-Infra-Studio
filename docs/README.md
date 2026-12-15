@@ -28,4 +28,3 @@ For your own road, first define the existing ground, alignment and design profil
 | Design a road | [Lay out the alignment and profiles](../README.md#the-civiel-tab-civil-design), then [choose a cross section and build the corridor](civiel-corridor.md) |
 | Design a site or sewer network | [Set levels and calculate earthworks](civiel-grading.md) or [lay out pipes and manholes](civiel-riolering.md) |
 | Share the design | [Produce plan and profile sheets](civiel-bladen.md), [export LandXML](civiel-uitwisseling.md) or [write an IFC 4.3 model](../README.md#ifc-43-export) |
-| Understand how GIS and civil design share drawing data | [Read the project model and its current limits](project-model.md) |

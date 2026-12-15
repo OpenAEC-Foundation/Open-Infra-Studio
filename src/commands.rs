@@ -182,7 +182,7 @@ mod tests {
                 }
             } else if matches!(path.extension().and_then(|e| e.to_str()), Some("rs" | "py" | "md" | "json" | "jsonl" | "toml" | "yml" | "txt"))
                 // History and the upgrade fixture retain the names used before the change.
-                && !matches!(name.as_str(), "RELEASE_NOTES.md" | "knownbugs.md" | "ribbon-command-ids.txt")
+                && !matches!(name.as_str(), "RELEASE_NOTES.md" | "ribbon-command-ids.txt")
                 && path != root().join("src/commands.rs")
             {
                 out.push(path);

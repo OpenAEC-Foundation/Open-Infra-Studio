@@ -33,7 +33,7 @@ Open Infra Studio brings GIS and civil design into one DWG through two free, ope
 - **AHN heights**: spot heights, contour lines and length profiles from AHN4, and the AHN5 point cloud attached in 3D.
 - **3D city and landscape model**: the AHN terrain coloured by the aerial photo, 3D BAG buildings (LoD 1.2–2.2), the whole BGT in 3D, KLIC cables and pipes in 3D under a see-through ground, and the subsurface: BRO cone penetration tests and boreholes as columns of soil layers.
 
-**Regional profiles:** Netherlands, United States and International. Interface language, application defaults and drawing jurisdiction are separate choices under **Localisation** (`GIS_LOCALISATION`). The US profile provides USGS topography/3DEP, Census boundaries and NRCS soil-map shortcuts, plus a regional service filter. Existing civil/library tools still produce NLCS layers; choosing the US profile does not certify US CAD-standard compliance. Use a metric project CRS; drawing units may be metres, international feet or historical US survey feet. See [localisations and international research](docs/localisations.md) for sources, tested services, geodetic requirements and current limits.
+**Regional profiles:** Netherlands, United States and International. Interface language, application defaults and drawing jurisdiction are separate choices under **Localisation** (`GIS_LOCALISATION`). The US profile provides USGS topography/3DEP, Census boundaries and NRCS soil-map shortcuts, plus a regional service filter. Existing civil/library tools still produce NLCS layers; choosing the US profile does not certify US CAD-standard compliance. Use a metric project CRS; drawing units may be metres, international feet or historical US survey feet.
 
 [![Open Infra Studio in one minute: watch the video](docs/video/open-infra-poster.jpg)](docs/video/open-infra.mp4)
 
@@ -126,11 +126,11 @@ Each import puts its layers in a layer group of its source in Open CAD Studio's 
 
 **Remove import** (`GIS_IMPORT_REMOVE`, in *Output*) removes one import and only what it drew. Open Infra records each import in the drawing: per source and per undo step, the elements it drew. Pick an element of the import; or list the imports with `GIS_IMPORT_REMOVE LIST` and give one's id: `GIS_IMPORT_REMOVE 2A3F`. The command removes the elements of that record that are still in the drawing, also from a locked layer, and then each of their layers that is empty afterwards. Work drawn by hand on the same layers, a copy of an imported element, a design and other imports (also of the same source, such as a re-import) stay. It is one undo step.
 
-### Infrastructure library and drawing skills
+### Infrastructure library
 
 The infrastructure library covers paving, kerbs, sewers and fittings, drainage, utilities, lighting, green spaces, street furniture, signs, annotations and configurable sections. Connections check system, diameter, direction and socket occupancy. Kerbs can follow a surface edge; dependent objects are regenerated when parameters change. The geometry is custom and schematic, classified using NLCS 5.0.2.
 
-See the [library guide](docs/infra-bibliotheek.md), [complete item inventory](docs/infra-objecten.md) and [DWG/DXF examples](examples/infra-bibliotheek). Six repository skills in [`.agents/skills`](.agents/skills) support civil drawing workflows. MCP provides `infra_catalog`, `infra_place`, `infra_inspect` and `infra_update`.
+See the [library guide](docs/infra-bibliotheek.md), [complete item inventory](docs/infra-objecten.md) and [DWG/DXF examples](examples/infra-bibliotheek). MCP provides `infra_catalog`, `infra_place`, `infra_inspect` and `infra_update`.
 
 ### Language and Dutch modules
 
@@ -159,7 +159,7 @@ What it offers:
 
 Coverage is a bounding box in WGS 84 per service. `tools/import_gis2bim_servers.py` takes the state, province or city the coverage text names (German Länder, Austrian and Australian states, Flanders, Wallonia, Brussels, UK nations, Spanish and Italian regions, cities such as Vienna, Prague, Toronto and Cape Town), otherwise the country or region. A box is coarse: it can include a strip of a neighbouring country.
 
-The separate weekly [catalogue health report](docs/kaartcatalogus-gezondheid.md) checks public endpoints and preset layers, saves JSON and Markdown artifacts, and lists failed probes without changing the catalogue. Pull-request tests use fixed offline fixtures.
+A separate weekly catalogue health check (`tools/check_map_services.py`) checks public endpoints and preset layers, saves JSON and Markdown artifacts, and lists failed probes without changing the catalogue. Pull-request tests use fixed offline fixtures.
 
 For scripts and the MCP server (`gis_services`, `gis_service_load`):
 
@@ -632,9 +632,9 @@ python3 tests/e2e/ocs_e2e.py                        # end-to-end in Open CAD Stu
 python3 tests/e2e/service_layers.py                 # offline WMS and WFS import and DWG reopen using OCS_BIN and OCS_BUNDLED_PLUGINS_DIR
 ```
 
-For repeated clean builds, `./scripts/build.sh --locked -p open-infra` uses `sccache` when it is available on `PATH`. This also applies to `--release`; opt out with `RUSTC_WRAPPER= ./scripts/build.sh --release`. An explicit `RUSTC_WRAPPER` value, including an empty value, takes precedence. See the [local compiler-cache measurements](docs/lokale-compiler-cache.md) for the measured benefit, first-fill cost and scope.
+For repeated clean builds, `./scripts/build.sh --locked -p open-infra` uses `sccache` when it is available on `PATH`. This also applies to `--release`; opt out with `RUSTC_WRAPPER= ./scripts/build.sh --release`. An explicit `RUSTC_WRAPPER` value, including an empty value, takes precedence.
 
-The test set ([`tests/`](tests/README.md)) covers 16 locations: Dutch cities, a polder, the Vaalserberg, the Wadden, and cities across the border and worldwide. It also covers 30 places around the Dutch border, real BGT attributes and a KLIC delivery. It found and fixed several problems:
+The test set in [`tests/`](tests) covers 16 locations: Dutch cities, a polder, the Vaalserberg, the Wadden, and cities across the border and worldwide. It also covers 30 places around the Dutch border, real BGT attributes and a KLIC delivery. It found and fixed several problems:
 - the coordinate system for Antwerp and Aachen;
 - search results in the wrong town;
 - units of mm drawings;
