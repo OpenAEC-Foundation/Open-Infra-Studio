@@ -324,6 +324,10 @@ pub fn grids() -> Option<&'static Grids> {
 
 /// Download NSGI's package once and keep the two grid files of variant 1.
 pub fn ensure_grids(progress: &dyn Fn(String)) -> Result<&'static Grids, String> {
+    // A survey may arrive while the location dialog is prefetching.
+    // Wait for that download without blocking ordinary grid lookups.
+    static DOWNLOAD: Mutex<()> = Mutex::new(());
+    let _guard = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(g) = grids() {
         return Ok(g);
     }

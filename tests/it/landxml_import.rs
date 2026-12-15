@@ -101,6 +101,33 @@ fn an_unnumbered_xy_observation_does_not_make_a_hole_in_the_terrain_after_reopen
 #[test]
 fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/landxml/survey-feet.xml");
+    check_survey(|options| { landxml::import(&path, options, &|_| {}).unwrap(); });
+
+    // The same square delivered as GeoJSON. These are synthetic observations
+    // in the two published field layouts, not survey data from either site.
+    // Both must give precisely the same plane, sections and IFC coordinates.
+    for (profile, number, field) in [
+        ("ri-ninigret-2018", "ID", "Elevation_m"),
+        ("bro-gmw-ground", "bro_id", "ground_level_position"),
+    ] {
+        let rows: Vec<_> = [
+            ("A", 0.0, 0.0, Some(0.0)), ("B", 3.048, 0.0, Some(0.3048)),
+            ("C", 0.0, 3.048, Some(0.6096)), ("D", 0.6096, 0.6096, None),
+        ].into_iter().map(|(id, x, y, z)| serde_json::json!({
+            "type": "Feature", "geometry": {"type": "Point", "coordinates": [x, y, 42.0]},
+            "properties": {(number): id, (field): z, "local_vertical_reference_point": "NAP", "z": -555}
+        })).collect();
+        let path = std::env::temp_dir().join(format!("oi-survey-{}-{profile}.geojson", std::process::id()));
+        std::fs::write(&path, serde_json::json!({"type": "FeatureCollection", "features": rows}).to_string()).unwrap();
+        check_survey(|_| {
+            let site = open_infra::gis::site::Site { origin_e: 0.0, origin_n: 0.0, ..Default::default() };
+            open_infra::bestand::import_described(&site, &path, Some("EPSG:28992"), Some(profile), &|_| {}).unwrap();
+        });
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+fn check_survey(import: impl FnOnce(&CivielOptions)) {
     let drawing = Arc::new(Drawing::default());
     let target = bridge::Target {
         sender: drawing.clone(),
@@ -111,7 +138,7 @@ fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer()
     };
     let options = CivielOptions::default();
     let ctx = bridge::with_command_context(target, None, None, || {
-        landxml::import(&path, &options, &|_| {}).unwrap();
+        import(&options);
         Ctx::new(&options).unwrap()
     });
 
@@ -228,6 +255,7 @@ fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer()
         f: ctx.f,
         site: None,
         name: "Survey".into(),
+        drawing: Default::default(),
     };
     let file = open_infra::ifc::export(&source, &Default::default(), Vec::new(), &mut Default::default()).unwrap();
     let ifc = String::from_utf8(file).unwrap();
@@ -252,5 +280,90 @@ fn terrain_from_observations(doc: CadDocument, tab_id: u64, unit_factor: f64, op
     for e in reopened.entities.lock().unwrap().drain(..) {
         output.add_entity(e).unwrap();
     }
-    terrein::Tin::from_document(&output).unwrap()
+    terrein::Tin::from_document(&output).unwrap().unwrap()
+}
+
+#[test]
+fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
+    let drawing = Arc::new(Drawing::default());
+    let options = CivielOptions::default();
+    let source = include_str!("../fixtures/landxml/survey-feet.xml");
+    let mut doc = CadDocument::new();
+    let mut first = uitwisseling::Scope { all: false, selection: Default::default() };
+    for (i, datum) in ["Yard &amp; quay", "Pier"].into_iter().enumerate() {
+        // Two deliveries can have identical file, layer and surface names.
+        let path = std::env::temp_dir().join(format!("ois-yard-{}.xml", std::process::id()));
+        let survey = source.replace("<CgPoints>", &format!(
+            r#"<CoordinateSystem verticalDatum="{datum}" verticalCoordinateSystemName="{datum} heights"/><CgPoints>"#
+        ));
+        let z = i * 10;
+        let mesh = format!(r#"<Surfaces><Surface name="Ground"><Definition surfType="TIN">
+            <Pnts><P id="1">0 0 {z}</P><P id="2">0 10 {z}</P><P id="3">10 0 {z}</P></Pnts>
+            <Faces><F>1 2 3</F></Faces></Definition></Surface></Surfaces></LandXML>"#);
+        std::fs::write(&path, survey.replace("</LandXML>", &mesh)).unwrap();
+        let target = bridge::Target {
+            sender: drawing.clone(), tab_id: 73008 + i as u64, unit_factor: 1000.,
+            doc_path: None, writes: Default::default(),
+        };
+        bridge::with_command_context(target, None, None, || landxml::import(&path, &options, &|_| {})).unwrap();
+        std::fs::remove_file(path).unwrap();
+        for e in drawing.entities.lock().unwrap().drain(..) {
+            let handle = doc.add_entity(e).unwrap();
+            if i == 0 {
+                first.selection.insert(handle);
+            }
+        }
+    }
+    let doc = dwg::reopen(doc);
+    let mut ctx = Ctx { f: 1000., k: 100., site: Some(Default::default()), opt: options.clone() };
+    let export = |ctx: &Ctx, scope: &uitwisseling::Scope| {
+        let mut ground = uitwisseling::Ground::new(Box::new(|| None));
+        let model = uitwisseling::gather_from(ctx, &doc, scope, &[], &mut ground, &|_| {}).unwrap();
+        landxml::write(&model, &landxml::Stamp::now())
+    };
+    let selected = export(&ctx, &first);
+    // A window selection also includes the two arms of each cross.
+    // B and C have non-zero heights, so unmarked arms add eight points.
+    let symbols = doc.model_space_entities()
+        .filter(|e| matches!(e, EntityType::Point(_) | EntityType::Line(_)) && first.selection.contains(&e.common().handle))
+        .map(|e| e.common().handle).collect();
+    assert_eq!(terrein::points_from(&doc, &symbols).len(), 3);
+    assert!(selected.contains(r#"verticalDatum="Yard &amp; quay""#), "{selected}");
+    assert!(selected.contains(r#"verticalCoordinateSystemName="Yard &amp; quay heights""#));
+    assert!(selected.contains(r#"epsgCode="28992""#));
+    let both = export(&ctx, &uitwisseling::Scope::everything());
+    assert!(!both.contains("verticalDatum=") && !both.contains("verticalCoordinateSystemName="), "{both}");
+    let exchange = landxml::parse(&both).unwrap();
+    assert_eq!((exchange.points.len(), exchange.surfaces.len()), (8, 2));
+    let ifc = |only| {
+        let src = open_infra::ifc::Source { doc: &doc, f: ctx.f, site: ctx.site.as_ref(), name: "Quay".into(), drawing: Default::default() };
+        let opt = open_infra::ifc::Options { only, ..Default::default() };
+        let mut report = Default::default();
+        let bytes = open_infra::ifc::export(&src, &opt, Vec::new(), &mut report).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert_eq!(text.matches(".TERRAIN.").count(), if opt.only.is_some() { 1 } else { 2 });
+        assert_eq!(report.height_warning.is_some(), opt.only.is_none());
+        text.lines().find(|line| line.contains("IFCPROJECTEDCRS(")).unwrap().to_owned()
+    };
+    let selected = ifc(Some(first.selection.clone()));
+    assert!(selected.contains(",'Yard & quay',"), "{selected}");
+    let mixed = ifc(None);
+    assert!(mixed.contains("'EPSG:28992'") && !mixed.contains("EPSG:5709") && !mixed.contains("Yard") && !mixed.contains("Pier"), "{mixed}");
+    // Neither a merged ground nor a fallback to a remote height service
+    // can represent these two surfaces for a profile.
+    let Err(conflict) = open_infra::civiel::Maaiveld::find(&ctx, &doc) else { panic!("used incompatible terrain heights") };
+    assert!(conflict.contains("Yard & quay") && conflict.contains("Pier"), "{conflict}");
+    ctx.site = None;
+    assert!(export(&ctx, &first).contains(r#"verticalDatum="Yard &amp; quay""#));
+
+    let output = Arc::new(Drawing::with_tables(73010, doc));
+    let target = bridge::Target {
+        sender: output.clone(), tab_id: 73010, unit_factor: 1000.,
+        doc_path: None, writes: Default::default(),
+    };
+    let error = bridge::with_command_context(target, None, None, || {
+        terrein::create(&options, terrein::TinSource::Points, &|_| {})
+    }).unwrap_err();
+    assert!(error.contains("Yard & quay") && error.contains("Pier"), "{error}");
+    assert!(output.entities.lock().unwrap().is_empty());
 }

@@ -8,6 +8,9 @@ use super::site::Site;
 
 #[derive(Clone, Debug, Default)]
 pub struct Feature {
+    /// GeoJSON Point, distinct from a collection with just one member.
+    /// Only a single observation may own a survey identifier and height.
+    pub point_geometry: bool,
     pub lines: Vec<(Vec<XY>, bool)>,
     pub points: Vec<XY>,
     pub props: serde_json::Map<String, Value>,
@@ -74,13 +77,28 @@ fn add_geometry(g: &Value, f: &mut Feature) {
     }
 }
 
+/// A page of results can be drawn on its own, but cannot stand in for
+/// the entire survey when choosing the triangles of a surface.
+pub(crate) fn more_results(v: &Value, received: usize) -> bool {
+    let total = |key: &str| v[key].as_u64().or_else(|| v[key].as_str()?.parse().ok());
+    ["numberMatched", "totalFeatures"].iter().filter_map(|k| total(k)).any(|n| n > received as u64)
+        || v["exceededTransferLimit"] == true
+        || v["properties"]["exceededTransferLimit"] == true
+        || v["links"].as_array().is_some_and(|links| links.iter().any(|link| link["rel"] == "next"))
+        || v["next"].as_str().is_some_and(|s| !s.is_empty())
+}
+
 pub fn parse_geojson(v: &Value) -> Vec<Feature> {
     v["features"]
         .as_array()
         .map(|fs| {
             fs.iter()
                 .map(|f| {
-                    let mut out = Feature { props: f["properties"].as_object().cloned().unwrap_or_default(), ..Default::default() };
+                    let mut out = Feature {
+                        point_geometry: f["geometry"]["type"] == "Point",
+                        props: f["properties"].as_object().cloned().unwrap_or_default(),
+                        ..Default::default()
+                    };
                     if f["geometry"].is_object() {
                         add_geometry(&f["geometry"], &mut out);
                     }

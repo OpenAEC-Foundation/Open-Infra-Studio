@@ -8,6 +8,7 @@ pub mod corridor;
 pub mod doorsnede;
 pub mod graaf;
 pub mod grading;
+pub mod heights;
 pub mod massa;
 pub mod landmeten;
 pub mod landxml;
@@ -377,6 +378,23 @@ pub fn hoogtebron(ctx: &Ctx) -> Result<Hoogtebron, String> {
 }
 
 impl Hoogtebron {
+    pub(super) fn reference(&self) -> heights::HeightReference {
+        // Terrain Tiles combines several sources. Its approximate MSL
+        // label is not a declaration of one shared vertical datum.
+        if self.src.is_ahn() { heights::HeightReference::nap() } else { heights::HeightReference::default() }
+    }
+
+    fn check_fill(&self, tin: &terrein::Tin) -> Result<(), String> {
+        if tin.reference.permits_fill(&self.reference()) {
+            Ok(())
+        } else {
+            Err(format!("{} {}.", self.label(), crate::lang::tr(
+                "kan dit terrein niet aanvullen met dezelfde hoogtereferentie",
+                "cannot fill gaps in this terrain with the same height reference",
+            )))
+        }
+    }
+
     /// A drawing point in the height source's CRS.
     fn in_src(&self, p: XY) -> Option<XY> {
         let q = self.site.from_drawing(p, self.f);
@@ -460,13 +478,21 @@ pub enum Maaiveld {
 }
 
 impl Maaiveld {
+    fn reference(&self) -> heights::HeightReference {
+        match self {
+            Self::Tin(t) => t.reference.clone(),
+            Self::Bron(b) => b.reference(),
+            Self::Puntenwolk(_) => heights::HeightReference::default(),
+        }
+    }
+
     /// The TIN on the triangulation layers of the drawing, or AHN; a point
     /// cloud when the command asks for one.
     pub fn find(ctx: &Ctx, doc: &ocs_plugin_api::host::codec::CadDocument) -> Result<Maaiveld, String> {
         if let Some(g) = &ctx.opt.puntenwolk {
             return Ok(Maaiveld::Puntenwolk(puntenwolk::Strook::new(ctx, g)?));
         }
-        match terrein::Tin::from_document(doc) {
+        match terrein::Tin::from_document(doc)? {
             Some(t) => Ok(Maaiveld::Tin(t)),
             None => Ok(Maaiveld::Bron(hoogtebron(ctx)?)),
         }
@@ -535,12 +561,31 @@ pub fn info() -> Result<String, String> {
             }
         }
     }
-    let surface = |c: char| {
-        terrein::Tin::of_status(&doc, c).map(|t| {
-            let (lo, hi) = t.range();
-            json!({"driehoeken": t.triangles.len(), "punten": t.points.len(), "hoogte_min": lo / f, "hoogte_max": hi / f})
-        })
+    // Inspection must remain available precisely when a calculation is
+    // refused. Do not combine extrema measured from different zeroes.
+    let mut conflicts = Vec::new();
+    let mut surface = |c: char| {
+        match terrein::Tin::of_status(&doc, c) {
+            Ok(Some(t)) => {
+                let (lo, hi) = t.range();
+                let mut summary = json!({"driehoeken": t.triangles.len(), "punten": t.points.len(), "hoogte_min": lo / f, "hoogte_max": hi / f});
+                if t.reference.known() && !t.reference.partial {
+                    summary["hoogtereferentie"] = json!(t.reference.label());
+                }
+                Some(summary)
+            }
+            Ok(None) => None,
+            Err(why) => {
+                conflicts.push(format!("{c} — {why}"));
+                Some(json!({"conflict": why}))
+            }
+        }
     };
+    let existing = surface('B');
+    let design = surface('N');
+    if !conflicts.is_empty() {
+        api::note("hoogtereferentie_melding", conflicts.join(". "));
+    }
     let points = doc.model_space_entities().filter(|e| crate::object_data::DrawingPoint::is_survey(e)).count();
     api::note("projectlocatie", ctx.site.as_ref().map(|s| json!({"naam": s.label, "crs": s.crs, "x": s.origin_e, "y": s.origin_n, "breedte": s.width, "hoogte": s.height, "absoluut": s.absolute})).unwrap_or(serde_json::Value::Null));
     api::note("eenheid_per_m", f);
@@ -548,8 +593,8 @@ pub fn info() -> Result<String, String> {
     api::note("lengteprofielen", frames.clone());
     api::note("ontwerpprofielen", designs.clone());
     api::note("corridors", corridors.clone());
-    api::note("terrein_bestaand", surface('B').unwrap_or(serde_json::Value::Null));
-    api::note("terrein_ontwerp", surface('N').unwrap_or(serde_json::Value::Null));
+    api::note("terrein_bestaand", existing.clone());
+    api::note("terrein_ontwerp", design.clone());
     api::note("meetpunten", points);
     Ok(format!(
         "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.",
@@ -558,8 +603,8 @@ pub fn info() -> Result<String, String> {
         designs.len(),
         corridors.len(),
         points,
-        if surface('B').is_some() { "ja" } else { "nee" },
-        if surface('N').is_some() { "ja" } else { "nee" }
+        if existing.is_some() { "ja" } else { "nee" },
+        if design.is_some() { "ja" } else { "nee" }
     ))
 }
 

@@ -60,6 +60,14 @@ Per code:
 - `symbool`: one of `boom`, `put`, `kolk`, `lichtmast`, `paal`, `bord`, `brandkraan`, `afsluiter`, `kast`, `verkeerslicht`, `waterpeil`, `kruis`, `cirkel`, `vierkant`, `driehoek`. Each becomes a block `OI_SYMBOOL_<NAME>` drawn in paper millimetres and inserted at the drawing scale, at the point's height;
 - `attributen`: the names of the parameters after the code.
 
+### Lines with missing elevations
+
+When any observation in a coded line lacks an elevation, the whole line
+is drawn in plan only. The import reports how many such lines it drew.
+The individual points with known elevations still contribute to a terrain.
+An observed zero is a valid height. A line with all its elevations can
+serve as a 3D breakline and carries the reference of its observations.
+
 ### The default codes
 
 There is no Dutch national standard for field codes, as far as we could find. NLCS prescribes the layers of the delivered drawing, not what a surveyor types in the field, and the surveying specifications of road authorities and municipalities that we found prescribe accuracy and the deliverable, not the codes. Survey firms use their own lists, or the starter list that comes with their instruments.

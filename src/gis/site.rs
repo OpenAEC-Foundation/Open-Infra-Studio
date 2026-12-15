@@ -17,9 +17,18 @@ pub struct Site {
     pub lon: f64,
     pub lat: f64,
     pub crs: String,
+    // What describes `crs` comes only from the record itself: a record
+    // without it gets nothing, never the description of the default
+    // location's RD.
     /// Proj definition of `crs`, kept so the drawing reopens without epsg.io.
+    #[serde(default)]
     pub crs_proj4: String,
+    #[serde(default)]
     pub crs_name: String,
+    /// The geodetic reference frame of `crs` (its EPSG datum), kept so a
+    /// survey import can be verified after reopening without epsg.io.
+    #[serde(default)]
+    pub crs_frame: String,
     /// Base point in the project CRS (metres).
     pub origin_e: f64,
     pub origin_n: f64,
@@ -43,6 +52,7 @@ impl Default for Site {
             crs: "EPSG:28992".into(),
             crs_proj4: String::new(),
             crs_name: String::new(),
+            crs_frame: String::new(),
             origin_e: 0.0,
             origin_n: 0.0,
             width: 500.0,
@@ -71,6 +81,7 @@ impl Site {
             self.crs_proj4 = info.proj4;
             self.crs_name = info.name;
         }
+        self.crs_frame = crs::known_frame(&self.crs).unwrap_or_default();
         if let Ok([e, n]) = crs::transform("EPSG:4326", &self.crs, [self.lon, self.lat]) {
             self.origin_e = (e * 1000.0).round() / 1000.0;
             self.origin_n = (n * 1000.0).round() / 1000.0;
@@ -96,6 +107,9 @@ impl Site {
                 region: "tekening".into(),
                 proj4: self.crs_proj4.clone(),
             });
+        }
+        if !self.crs_frame.is_empty() {
+            crs::register_frame(&self.crs, &self.crs_frame);
         }
     }
 

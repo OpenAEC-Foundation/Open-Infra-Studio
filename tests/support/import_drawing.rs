@@ -137,6 +137,11 @@ impl PluginRequestSender for Drawing {
             PluginRequest::ModifyLayer(config) if self.layers.lock().unwrap().contains(&config.name) || self.has_layer(&config.name) => PluginResponse::Bool(true),
             PluginRequest::WriteRecord { .. } => PluginResponse::Bool(true),
             PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
+            // A described delivery checks for existing observations before
+            // it writes any points to the empty drawing.
+            PluginRequest::QueryEntities { .. } if self.entities.lock().unwrap().is_empty() && self.tables.lock().unwrap().is_none() => {
+                PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: vec![], count: 0, next_offset: None }))
+            }
             PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
             PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::from(1002u64))),
             PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,

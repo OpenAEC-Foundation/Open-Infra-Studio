@@ -15,6 +15,7 @@ use ocs_plugin_api::host::{
     CommandRequest, CommandStep, ExtendedDataRecord, HostApi, HostNotification, InteractiveCommand, LayerConfig, PluginRequestError, PluginRequestSender, PreviewWire, TableOperation, XDataValue, XRecordEntry, XRecordValue,
 };
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
+use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
 use crate::civiel::api::Reply;
@@ -124,7 +125,8 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     }
     let old = COMMAND_CONTEXT.with(|c| c.replace(Some(CommandContext { target, site, reply })));
     let _restore = Restore(old);
-    f()
+    // What the command removes can hand its identity to what it draws.
+    crate::identity::in_command(f)
 }
 
 /// Start command work with the originating drawing, site and script reply.
@@ -733,14 +735,10 @@ pub(crate) fn ensure_linetype(name: &str) -> Option<String> {
 /// host's messages may not exceed 64 MB.
 const SNAPSHOT_SAFE: usize = 40 * 1024 * 1024;
 
-/// The host's shared-memory view of the drawing: the entities and the size
-/// of their encoding, or `None` when the view is unavailable. OCS sizes the
-/// view to the drawing. A failure can be temporary, even on a small drawing.
-/// Decode entities and layer names only when the caller needs them.
-fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>, Vec<String>, usize)> {
-    use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
+/// The host's shared-memory view, including the actual DWG layer handles.
+fn document_reader() -> Option<SharedDocumentReader<DocumentViewDataV4>> {
     let t = target()?;
-    let reader = {
+    {
         // A close removes the file for every reader of this tab. Serialize
         // open, private copy and close. Never wait while holding shared().
         let tab = shared().lock().unwrap().tab_views.entry(t.tab_id).or_default().clone();
@@ -754,8 +752,14 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
         // Also close a store that failed to publish. Otherwise the host
         // keeps trying on every change. The reader owns a private copy.
         let _ = request_on(&t, PluginRequest::CloseDocumentViewV4 { tab_id: t.tab_id });
-        view?
-    };
+        view
+    }
+}
+
+/// OCS sizes the view to the drawing. A failure can be temporary, even
+/// on a small drawing. Decode entities only when the caller needs them.
+fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>, Vec<String>, usize)> {
+    let reader = document_reader()?;
     let p = reader.payload()?;
     let size: usize = p.entities.iter().map(|e| e.data.len()).sum();
     if !decode(size) {
@@ -876,18 +880,29 @@ pub fn partial_document(handles: &[Handle], per_request: usize) -> Result<ocs_pl
 
 /// The entities matching a host query (the JSON of the control API's
 /// `query` operation, API v14), all pages, for drawings of any size.
-pub fn query(mut query: serde_json::Value) -> Result<Vec<EntityType>, String> {
+pub fn query(query: serde_json::Value) -> Result<Vec<EntityType>, String> {
     let mut out = Vec::new();
+    visit_query(query, |e| {
+        out.push(e);
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// Read a page at a time when only a few fields of each entity are needed.
+pub(crate) fn visit_query(mut query: serde_json::Value, mut visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
     let mut offset = 0u64;
     loop {
         // Pages well under the 1 GiB limit of one host message.
         query["offset"] = offset.into();
         query["limit"] = 500.into();
         let page = query_page(&query)?;
-        out.extend(page.entities);
+        for e in page.entities {
+            visit(e)?;
+        }
         match page.next_offset {
             Some(next) if next > offset => offset = next,
-            _ => return Ok(out),
+            _ => return Ok(()),
         }
     }
 }
@@ -1028,6 +1043,16 @@ pub fn json_record_write(name: &str, json: &str) -> Result<(), String> {
         PluginResponse::XRecordCreateResult(Ok(_)) => Ok(()),
         PluginResponse::XRecordCreateResult(Err(e)) => Err(e),
         _ => Ok(()),
+    }
+}
+
+/// Removes a JSON document from the drawing (see [`json_record_read`]).
+pub fn json_record_delete(name: &str) -> Result<(), String> {
+    let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
+    match request(PluginRequest::DeleteXRecord { dictionary_path: path, name: name.into() })? {
+        PluginResponse::XRecordDeleteResult(Ok(_)) => Ok(()),
+        PluginResponse::XRecordDeleteResult(Err(e)) => Err(e),
+        other => Err(format!("DeleteXRecord: {other:?}")),
     }
 }
 
@@ -1177,21 +1202,28 @@ pub fn restyle_layer(spec: &crate::nlcs::LayerSpec) -> Result<(), String> {
     request(PluginRequest::ModifyLayer(config)).map(|_| ())
 }
 
-/// Remove elements, as one undo step.
+/// Remove elements, as one undo step. An object removed hands its
+/// identity to what the command draws in its place ([`crate::identity`]).
 pub fn remove_entities(label: &str, handles: &[Handle]) -> Result<usize, String> {
+    remove_entities_as(label, handles, true)
+}
+
+fn remove_entities_as(label: &str, handles: &[Handle], retire: bool) -> Result<usize, String> {
     if handles.is_empty() {
         return Ok(0);
     }
     with_import_undo(label, || {
-        let mut n = 0;
+        let retiring = crate::identity::Retiring::read(if retire { handles } else { &[] });
+        let mut removed = Vec::new();
         for h in handles {
             if matches!(request(PluginRequest::RemoveEntity { handle: *h }), Ok(PluginResponse::Bool(true))) {
-                n += 1;
+                removed.push(*h);
             }
         }
+        retiring.done(removed.iter().copied());
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
-        Ok(n)
+        Ok(removed.len())
     })
 }
 
@@ -1229,7 +1261,11 @@ pub fn note_source(source: &str) {
 
 pub fn sources() -> Vec<String> {
     let Some(tab) = target().map(|t| t.tab_id) else { return Vec::new() };
-    shared().lock().unwrap().sources.iter().filter(|(t, _)| *t == tab).map(|(_, v)| v.clone()).collect()
+    let mut credits = shared().lock().unwrap().sources.iter().filter(|(t, _)| *t == tab).map(|(_, v)| v.clone()).collect();
+    if let Err(e) = crate::survey::append_credits(&mut credits) {
+        push_info(&format!("{} · {e}", crate::lang::tr("Controleer de bronvermelding van de meetpunten", "Check the survey credits")));
+    }
+    credits
 }
 
 /// An XDATA record with `key=value` strings (each at most 255 characters).
@@ -1251,6 +1287,20 @@ pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Ex
         r.add_value(XDataValue::String(s));
     }
     r
+}
+
+/// A DWG frames one application's XDATA on an entity with a signed 16-bit
+/// size. Open CAD Studio refuses to save a DWG with a larger record.
+pub(crate) const OBJECT_DATA_MAX_BYTES: usize = i16::MAX as usize;
+
+/// The bytes a record of [`object_data`] takes in a DWG (2007 and later:
+/// UTF-16 strings), counted as Open CAD Studio counts them.
+pub(crate) fn object_data_bytes(record: &ExtendedDataRecord) -> usize {
+    record.values.iter().map(|v| match v {
+        XDataValue::String(s) => 4 + 2 * s.encode_utf16().count(),
+        // Not made by `object_data`; at most a 3D point.
+        _ => 25,
+    }).sum()
 }
 
 /// The host registers an XDATA application name only through WriteRecord:
@@ -1350,16 +1400,18 @@ pub fn add_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, Str
 static WRITING: Mutex<()> = Mutex::new(());
 
 /// Like [`add_entities`], returning the new handles.
-pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
+pub fn add_entities_handles(label: &str, mut entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     if entities.is_empty() {
         return Ok(Vec::new());
     }
     with_import_undo(label, || {
         let mut handles = Vec::with_capacity(entities.len());
+        let stamped = crate::identity::stamp_new(&mut entities);
         entity_batches(entities, |chunk| {
             handles.extend(confirmed_entities(send_entities(chunk)?)?);
             Ok(())
         })?;
+        stamped.written(&handles);
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
         Ok(handles)
@@ -1759,12 +1811,7 @@ impl ImportRecord {
     }
 
     fn delete(&self) -> Result<(), String> {
-        let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-        match request(PluginRequest::DeleteXRecord { dictionary_path: path, name: format!("{IMPORT_RECORD}{}", self.id) })? {
-            PluginResponse::XRecordDeleteResult(Ok(_)) => Ok(()),
-            PluginResponse::XRecordDeleteResult(Err(e)) => Err(e),
-            other => Err(format!("DeleteXRecord: {other:?}")),
-        }
+        json_record_delete(&format!("{IMPORT_RECORD}{}", self.id))
     }
 
     /// The imports recorded in the target drawing, oldest first.
@@ -1914,6 +1961,7 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     if let Some(layers) = layers {
         layers.unlock(found.iter().map(|(_, _, entity)| entity.common().layer.clone()))?;
     }
+    let retiring = crate::identity::Retiring::read(&found.iter().map(|(handle, ..)| *handle).collect::<Vec<_>>());
     for (handle, print, _) in found {
         let Some((expected, _)) = print else { continue };
         // Again, right before the erase: a native edit may have come since.
@@ -1936,6 +1984,7 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
             _ => erased.refused.push((handle, print)),
         }
     }
+    retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
     if !erased.removed.is_empty() {
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
@@ -2286,6 +2335,43 @@ pub(crate) fn import_layer(name: &str, old: &str) -> String {
 /// #143 (`…-DICHT ASFALT`) that draws on it (#143).
 const VALUE_LAYERS_RECORD: &str = "WAARDELAGEN";
 
+/// A selection follows the DWG layer through a rename. A deleted layer
+/// frees its name, while any new layer with that name belongs to someone
+/// else. The preview and the locked import read the same layer table.
+pub(crate) fn combination_layer(suggestion: &str, owner: &str, reserve: bool) -> Result<String, String> {
+    const RECORD: &str = "WMS_LAYER_HANDLES_V1";
+    let mut layers: BTreeMap<String, u64> = match json_record_read(RECORD) {
+        Some(data) => serde_json::from_str(&data).map_err(|e| e.to_string())?,
+        None => BTreeMap::new(),
+    };
+    let occupied = {
+        let reader = document_reader();
+        let view = reader.as_ref().and_then(|r| r.payload())
+            .ok_or_else(|| crate::lang::tr("Kan de lagen van de tekening niet lezen.", "Cannot read the drawing layers."))?;
+        if let Some(&handle) = layers.get(owner) {
+            if let Some(layer) = view.layers.iter().find(|l| l.handle == handle) {
+                return Ok(layer.name.as_str().to_owned());
+            }
+        }
+        view.layers.iter().map(|l| normalize_name(l.name.as_str())).collect::<HashSet<_>>()
+    };
+    let name = std::iter::once(suggestion.to_owned())
+        .chain((1..=occupied.len() + 32).map(|i| coded(suggestion, &format!("{owner}/{i}"), 60)))
+        .find(|name| !occupied.contains(&normalize_name(name)))
+        .ok_or_else(|| crate::lang::tr("Geen vrije laagnaam voor de kaart.", "No free layer name for the map."))?;
+    if reserve {
+        let operation = TableOperation::LayerCreate { config: LayerConfig {
+            name: name.clone(), color: Some(Color::from_index(8)), ..Default::default()
+        } };
+        let PluginResponse::TableResult(created) = request(PluginRequest::TableOperation { operation })? else {
+            return Err(crate::lang::tr("Kan de kaartlaag niet maken.", "Could not create the map layer.").into());
+        };
+        layers.insert(owner.into(), created?.value());
+        json_record_write(RECORD, &serde_json::to_string(&layers).map_err(|e| e.to_string())?)?;
+    }
+    Ok(name)
+}
+
 /// The layer without spaces of each value whose name two values can share:
 /// `(name, old, spaced)` per value, its layer without spaces, its layer from
 /// before #143 and whether the value has a space. Answers by `old`.
@@ -2540,7 +2626,8 @@ pub(crate) fn owner(handle: Handle) -> Result<Handle, String> {
 /// Remove what a failed write added; `error` says why the write failed,
 /// with a request to undo when OCS kept part of it.
 fn take_back(label: &str, handles: &[Handle], error: String) -> String {
-    match remove_entities(label, handles) {
+    // What this write drew hands no identity on.
+    match remove_entities_as(label, handles, false) {
         Ok(count) if count == handles.len() => {
             step_imports(|imports| imports.take_back(handles));
             error
@@ -2556,6 +2643,19 @@ fn take_back(label: &str, handles: &[Handle], error: String) -> String {
 /// layer, which is locked again after it.
 pub(crate) fn remove_replaced(label: &str, originals: &[(Handle, String)]) -> Result<(), String> {
     with_layer_writes(label, false, None, |layers| layers.remove_originals(originals))
+}
+
+/// Write `records` (handle, its layer, record) in one undo step, also on a
+/// locked layer, which is locked again after it. Says per record whether
+/// OCS took it.
+pub(crate) fn write_records(label: &str, records: &[(Handle, String, ExtendedDataRecord)]) -> Result<Vec<bool>, String> {
+    with_layer_writes(label, false, None, |layers| {
+        layers.unlock(records.iter().map(|(_, layer, _)| layer.clone()))?;
+        Ok(records
+            .iter()
+            .map(|(handle, _, record)| matches!(request(PluginRequest::WriteRecord { handle: *handle, record: record.clone() }), Ok(PluginResponse::Bool(true))))
+            .collect())
+    })
 }
 
 fn send_entities(entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
@@ -2600,17 +2700,27 @@ impl ImportLayers {
     /// ([`append_entities`]).
     pub(crate) fn remove_originals(&mut self, originals: &[(Handle, String)]) -> Result<(), String> {
         self.unlock(originals.iter().map(|(_, layer)| layer.clone()))?;
-        for (handle, _) in originals {
-            match request(PluginRequest::RemoveEntity { handle: *handle })? {
-                PluginResponse::Bool(true) => {}
-                // Gone already (a user deleted it meanwhile): removed.
-                _ if entities(&[*handle])?.first().is_some_and(Option::is_none) => {}
-                _ => return Err(crate::lang::tr(
-                    "OCS kon een origineel object niet verwijderen.",
-                    "OCS could not remove an original entity.",
-                ).into()),
+        let handles: Vec<Handle> = originals.iter().map(|(handle, _)| *handle).collect();
+        let retiring = crate::identity::Retiring::read(&handles);
+        let mut removed = Vec::new();
+        let result = (|| -> Result<(), String> {
+            for handle in &handles {
+                match request(PluginRequest::RemoveEntity { handle: *handle })? {
+                    PluginResponse::Bool(true) => removed.push(*handle),
+                    // Gone already (a user deleted it meanwhile): removed.
+                    _ if entities(&[*handle])?.first().is_some_and(Option::is_none) => {}
+                    _ => return Err(crate::lang::tr(
+                        "OCS kon een origineel object niet verwijderen.",
+                        "OCS could not remove an original entity.",
+                    ).into()),
+                }
             }
-        }
+            Ok(())
+        })();
+        // An object replaced hands its identity to its successor, while
+        // the layers are still open.
+        retiring.done(removed);
+        result?;
         if !originals.is_empty() {
             let _ = request(PluginRequest::SetDirty);
             let _ = request(PluginRequest::BumpGeometry);
@@ -2622,14 +2732,17 @@ impl ImportLayers {
         self.write_entities_inner(entities, None)
     }
 
-    fn write_entities_inner(&mut self, entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
+    fn write_entities_inner(&mut self, mut entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
         let mut handles = Vec::with_capacity(entities.len());
+        let stamped = crate::identity::stamp_new(&mut entities);
         if let Err(error) = entity_batches(entities, |chunk| self.add(chunk, &mut handles)) {
             return Err(match rollback_label {
                 Some(label) => take_back(label, &handles, error),
                 None => error,
             });
         }
+        // While the layers are still open: a locked layer refuses the record.
+        stamped.written(&handles);
         let _ = request(PluginRequest::SetDirty);
         // Force a rebuild after a batch (an image can hide newer lines).
         let _ = request(PluginRequest::BumpGeometry);
@@ -3733,6 +3846,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     A::Bool(removed)
                 }
                 Q::WriteRecord { handle, .. } => A::Bool(doc.get_entity(handle).is_some_and(|e| !locked(&doc, e))),
+                Q::ReadRecord { handle, app_name } => A::Record(doc.get_entity(handle).and_then(|e| e.common().extended_data.get_record(&app_name).cloned())),
                 // As OCS: refused without a change when it cannot rename.
                 // As OCS: a layer that does not exist first, then a name
                 // that stays the same.
@@ -3948,6 +4062,26 @@ mod layer_table_tests {
 #[cfg(test)]
 mod command_worker_tests {
     use super::*;
+
+    // Other commands may still be importing into their own drawings.
+    // Replacing Shared would discard their pending groups and tab state.
+    struct ActiveDocument(Option<Target>, Option<Site>);
+
+    impl ActiveDocument {
+        fn replace(target: Target, site: Site) -> Self {
+            let mut state = shared().lock().unwrap();
+            Self(state.target.replace(target), state.site.replace(site))
+        }
+    }
+
+    impl Drop for ActiveDocument {
+        fn drop(&mut self) {
+            let mut state = shared().lock().unwrap_or_else(|e| e.into_inner());
+            state.target = self.0.take();
+            state.site = self.1.take();
+        }
+    }
+
     #[test]
     fn workbench_without_a_drawing_cannot_use_a_later_global_target() {
         let _one = COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -3957,28 +4091,13 @@ mod command_worker_tests {
                 panic!("the documentless workbench contacted CAD");
             }
         }
-        struct Restore(Option<Target>, Option<Site>);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                let mut state = shared().lock().unwrap();
-                state.target = self.0.take();
-                state.site = self.1.take();
-            }
-        }
-
-        let restore = {
-            let mut state = shared().lock().unwrap();
-            Restore(
-                state.target.replace(Target {
-                    sender: Arc::new(NeverSend),
-                    tab_id: 130046,
-                    unit_factor: 1.0,
-                    doc_path: None,
-                    writes: Default::default(),
-                }),
-                state.site.replace(Site::default()),
-            )
-        };
+        let _restore = ActiveDocument::replace(Target {
+            sender: Arc::new(NeverSend),
+            tab_id: 130046,
+            unit_factor: 1.0,
+            doc_path: None,
+            writes: Default::default(),
+        }, Site::default());
         std::thread::spawn(|| with_workbench_document(None, None, || {
             assert!(target().is_none());
             assert!(site().is_none());
@@ -3987,7 +4106,6 @@ mod command_worker_tests {
             assert!(request(PluginRequest::PushInfo("probe".into())).is_err());
         })).join().unwrap();
         assert_eq!(target().unwrap().tab_id, 130046);
-        drop(restore);
     }
 
     #[test]
@@ -4032,11 +4150,6 @@ mod command_worker_tests {
         let _one = COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use std::sync::mpsc;
         use std::time::Duration;
-        struct Restore(Option<Shared>);
-        impl Drop for Restore {
-            fn drop(&mut self) { *shared().lock().unwrap_or_else(|e| e.into_inner()) = self.0.take().unwrap(); }
-        }
-        let _restore = Restore(Some(std::mem::take(&mut *shared().lock().unwrap())));
         struct Writer(Arc<Mutex<Vec<String>>>);
         impl PluginRequestSender for Writer {
             fn request(&self, req: PluginRequest) -> Result<PluginResponse, ocs_plugin_api::host::PluginRequestError> {
@@ -4059,11 +4172,7 @@ mod command_worker_tests {
         let writes = Arc::new(Mutex::new(Vec::new()));
         let sender = Arc::new(Writer(writes.clone()));
         let drawing = |tab_id| Target { sender: sender.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-        {
-            let mut s = shared().lock().unwrap();
-            s.target = Some(drawing(120004));
-            s.site = Some(Site::default());
-        }
+        let _restore = ActiveDocument::replace(drawing(120004), Site::default());
         let (resume, paused) = mpsc::channel();
         let (done, finished) = mpsc::channel();
         spawn_command(move || {

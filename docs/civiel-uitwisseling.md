@@ -37,7 +37,7 @@ The command reads the drawing the way the other civil commands do: through the o
 | LandXML | From |
 |---|---|
 | `Units/Metric` | metres, square and cubic metres; angles in decimal degrees |
-| `CoordinateSystem` | the site's CRS: `name`, `epsgCode`, `verticalDatum` (`NAP`, or `MSL` outside the Netherlands) |
+| `CoordinateSystem` | the site's horizontal CRS (`name`, `epsgCode`, `horizontalCoordinateSystemName`) and, when established, `verticalDatum` and `verticalCoordinateSystemName` from the selected heights |
 | `Project`, `Application` | the site name; Open Infra and its version |
 | `CgPoints/CgPoint` | survey points: name, `code`, "N E Z"; a repeated name gets a suffix (`101-2`), as names must be unique |
 | `Surfaces/Surface` | every TIN: `state="existing"` for B, `state="proposed"` for N; `Definition surfType="TIN"` with `Pnts` and `Faces` (counter-clockwise), `area2DSurf`, `elevMin`, `elevMax` |
@@ -52,6 +52,248 @@ Northing comes before easting everywhere, as LandXML requires and as the reader 
 **Checked:**
 - the file validates against the [LandXML 1.2 schema](http://www.landxml.org/schema/LandXML-1.2/LandXML-1.2.xsd);
 - read back with `CIV_LANDXML` it gives the same points, the same surfaces (triangle for triangle) and the same alignments (lengths to 1 mm); the unit test `exports_and_reads_back` and the e2e test check this.
+
+## Height references
+
+A survey in the Netherlands can use a local construction datum. Choosing RD
+for the project only tells the exporter how to label the horizontal coordinates.
+LandXML import keeps the declared height reference on observations and terrain
+meshes in the DWG. A terrain built from the observations inherits their common
+reference. Terrains built from the AHN raster or AHN point cloud carry NAP.
+
+For a point file, use `CIV_POINTS_IMPORT bank.csv FORMAAT=PENZD DATUM="Pier 7"`
+when the surveyor has identified that local zero. Leave `DATUM` out if the
+reference is unknown. The declaration applies to that import. It leaves the
+coordinates, the project location and other deliveries untouched.
+
+With `CIV_POINT 3,2` the point inherits the reference of the terrain
+or elevation service that supplied its height. With `CIV_POINT 3,2,10`
+you supply the height yourself. Its reference stays open until you confirm it.
+One command can place both kinds. If the ground for a point without a height
+is missing, the command places none of them.
+
+### Survey points from GeoJSON
+
+Open the file under **Maps & data → Files**. Leave **Import as** on **GIS
+features** to draw the points as map symbols. To use them for terrain,
+sections and point exports, choose a survey description. The list only
+shows descriptions that fit the file: every feature is one `Point`, every
+field the description names is present on every point, and the coordinates
+can be in the source coordinate system. Check the source, the height field,
+its unit, the reference, where the points will land and the number of
+points with and without a height before you import. Matching field names alone cannot tell
+you where the file came from or how accurately the points were measured.
+
+The [catalogue](../assets/servers/surveys.json) includes two examples.
+
+| Description | What the height represents |
+|---|---|
+| `bro-gmw-ground` | [BRO groundwater monitoring wells](https://docs.geostandaarden.nl/bro/cv-im-gmw-20231201/#x6-3-6-4-maaiveldpositie) in the Netherlands. Ground level at the well, in metres relative to NAP. Check the observation method before using it for design. A file without a coordinate system is read as ETRS89 longitude and latitude. |
+| `ri-ninigret-2018` | [Ninigret marsh survey](https://services8.arcgis.com/HHb8XkBvFqtzGH36/arcgis/rest/services/TOPO_Post_TLD_ni_MarshElevation_2018_05_pt_2011prj/FeatureServer/0/metadata) in Rhode Island, May 2018. Elevation in metres relative to NAVD88, with GEOID 12B. |
+
+For another supplier, save one description as a JSON file and choose
+**Custom description → Browse**. For example, a surveyor who delivers
+international feet relative to a local zero and writes `-9999` for
+unmeasured heights could use this file.
+
+```json
+{
+  "version": 1,
+  "id": "pier-7-survey",
+  "name": "Pier 7 survey",
+  "attribution": "Pier 7 field team",
+  "identifier": "Station",
+  "code": "type",
+  "height": {
+    "field": "Level",
+    "unit": "foot",
+    "datum": "Pier 7",
+    "missing": [-9999]
+  }
+}
+```
+
+Each feature must be one `Point` with a unique, nonempty identifier.
+Use the exact field names. Omit `code` when the survey has no code column.
+Only the named height property supplies a height. A third coordinate in
+the geometry is ignored. A null value or a listed missing value gives a
+point without height. A missing value only matches a value of its own
+type: the text `"0"` does not match the number `0`. A measured zero
+counts. Use `meter`, `millimeter`, `foot` or `usSurveyFoot` as
+appropriate. The importer converts units to metres and keeps the original
+attributes and credit on the point in the DWG. It does not convert between
+height references.
+
+A DWG keeps at most 32,767 bytes of object data per point. When the
+attributes of one point need more, the import stops and names that point.
+List the attributes you need in `keep`. The point number, height,
+reference and source are always kept.
+
+Add `"default_crs": "EPSG:4258"` when the supplier always delivers in one
+coordinate system and its files do not say so. A coordinate system declared
+in the file, or chosen in the dialog or the command, comes first. Without
+either, GeoJSON is longitude and latitude in WGS 84. When the file declares
+a coordinate system the program cannot read, `default_crs` does not apply.
+Specify the source EPSG code yourself.
+
+Set `datum` to `"unknown"` if the reference is unknown. A named datum
+can include a `system` description and a `datum_field` to check against
+every row. Set the project to a projected coordinate system in metres.
+For longitude and latitude use GeoJSON order, longitude first. For a
+projected file without a usable declaration, specify the source EPSG code.
+Always supply the complete survey. A response marked as a partial page or
+an invalid observation stops the import before any points are drawn.
+
+The command takes the same description as its last argument.
+
+```text
+GIS_FILE_IMPORT wells.geojson SURVEY=bro-gmw-ground
+GIS_FILE_IMPORT "pier survey.geojson" EPSG:28992 SURVEY="field team.json"
+```
+
+A description that does not fit the file is refused with the first point
+that does not fit. A plain `GIS_FILE_IMPORT` of a GeoJSON file names the
+catalogue descriptions that fit it in its message.
+
+### Where survey points land
+
+A survey point is only placed when the program can vouch for its position
+in the project coordinate system. A map layer may be a few decimetres off.
+A survey point may not.
+
+- The file and the project use the same coordinate system: the
+  coordinates are kept.
+- Both systems share one geodetic reference frame, such as WGS 84 or
+  ETRS89: only the map projections are applied.
+- ETRS89 to RD New, or back: NSGI's RDNAPTRANS 2018 procedure with its
+  correction grid. The program downloads the grid once from NSGI. Without
+  it the position would be several centimetres off, so the import stops
+  when the grid cannot be downloaded.
+- Anything else is refused. That includes WGS 84 to RD and NAD83(2011) to
+  WGS 84. These look alike but differ by decimetres up to a metre.
+- A geocentric system, such as EPSG:4978, is refused. Its X and Y alone
+  do not give a position on the ground.
+
+The message names both coordinate systems and their reference frames.
+Ask the surveyor for the points in the project coordinate system, or
+choose the coordinate system they were really measured in. Do not choose
+another system only to get past the check. A system outside the built-in
+list needs its definition from epsg.io once, so the first import in that
+system needs an internet connection. The drawing keeps the reference frame
+of its project coordinate system. After reopening, an import works
+offline. A drawing saved before this version does not have it yet and
+still needs the connection.
+
+The same rule applies when you put an Open Infra GeoJSON or GeoPackage
+export back, in another project or in the same one. Its survey points are
+refused when no verified transformation exists. The dialog then offers the
+file only as GIS features and says why. Other elements follow the map
+transformation.
+
+- A survey point comes back from the exact position the export kept. If
+  the point was moved in a GIS editor, or its exact position is missing or
+  incomplete, its GeoJSON coordinates count instead, and the check uses
+  their system. That is the system the file declares, or longitude and
+  latitude in WGS 84 when it declares none. A declaration the program
+  cannot read stops the restore.
+- A GeoPackage layer that does not name its coordinate system by an EPSG
+  code (`srs_id` -1 or 0, or a system of another organisation, such as a
+  local grid) cannot bring survey points back. The project coordinate
+  system is no proof of where they were measured.
+- All survey points are checked before anything is drawn. A correction
+  grid that one of them needs is downloaded first, so points and their
+  symbols land with the same grid.
+- The object data of a restored point holds its new position.
+- If you change the project location while the dialog has the file open,
+  the dialog checks the restore again before it imports anything. The
+  settings you entered for the file stay.
+
+### Confirming or correcting a survey
+
+1. Check the surveyor's report. A correction changes the name of the
+   reference only. If the numbers need a transformation, get the heights
+   in the required system before comparing them.
+2. Select the survey points, or the whole terrain including its boundary.
+   The command ignores point symbols, labels and unrelated drawing elements.
+   Select one delivery at a time when their declared references disagree.
+3. Choose **Civiel → Points → Height reference**. Check the selection and
+   current reference, enter the verified name and apply. For locked imports
+   you can explicitly allow a temporary unlock for this edit.
+
+A breakline drawn from point codes, on import or with `CIV_CODES_APPLY`,
+belongs to the observations it joins. It is corrected or confirmed together
+with them, once every one of its observations carries the new reference.
+Until then it keeps the old one and a terrain from these points is refused.
+The points can be corrected in several steps.
+
+Undo reverses the correction in one step. The first declared reference stays
+in the object's data. Rebuild any dependent surfaces or designs that used the
+old label. They keep the evidence recorded when they were calculated.
+
+Scripts can set `CIV_HEIGHT_REFERENCE DATUM="Pier 7"` on an undeclared
+selection. To correct it, supply the existing name as well, for example
+`CIV_HEIGHT_REFERENCE VAN="Pier 7" DATUM=Yard ONTGRENDEL=ja`. The last
+option allows temporary unlocking. Omit it to respect all existing locks.
+Double a quotation mark inside a quoted name. A survey called `Pier "7"`
+therefore takes `VAN="Pier ""7"""`. In the dialog and MCP tools use the
+exact name as the surveyor wrote it.
+
+### Using the declared heights
+
+When creating a terrain from points, a measured zero counts and a point with
+no elevation contributes nothing. Two different declared references stop a
+calculation before drawing the result. Select points or a surface from one
+reference or reconcile their heights first. If you add an ordinary 3D
+breakline to a referenced survey, the command warns that only part of the
+input has a reference. It keeps the known constraint on the resulting terrain
+for future calculations. Older drawings without declarations still work.
+The software converts linear units to metres. Heights keep their original datum.
+
+Use `CIV_INFO` to diagnose conflicting terrain. It names both references
+and still reports the other objects in the drawing. Different names for
+the vertical coordinate system can describe the same declared datum.
+When the datum is missing from one input, a shared vertical system name
+is needed to establish that they agree.
+
+The export uses only the selected data. LandXML can preserve a vertical
+reference even when there is no project location. A horizontal alignment
+alone contributes no height. Its design profile and corridor geometry count
+as undeclared unless they have their own reference. The same rule applies
+to `IfcProjectedCRS.VerticalDatum` in georeferenced IFC. A system name alone
+does not establish a datum. If declarations conflict or cover only part of
+the export, the exporter keeps the coordinates, omits the shared reference
+and reports why. An imported GWSW manhole or pipe carries NAP levels in its
+properties, also when it has no height for a 3D body. It counts as NAP
+beside a terrain on a local zero. If a ground profile would combine conflicting terrains,
+LandXML keeps the alignment and reports the omitted profile.
+
+## Object identity in the IFC export
+
+Every object Open Infra draws carries its identity in the XDATA application `OPENINFRA_ID`, as plain strings. Each of its entities has `oi.id=<uuid>`. An object drawn as several entities numbers the later ones with `oi.part=<n>`. A terrain keeps its delivery id as its identity. The drawing itself gets a UUID in `OPENINFRA/DRAWING` at its first IFC export that succeeds.
+
+An IFC product's GlobalId is its object's UUID. A product made from a later part derives its GlobalId from that UUID and the part number. Property sets, relations and the layouts of an alignment derive theirs from the object's UUID and their role. The project, the site and their relations derive theirs from the drawing's UUID. The file name plays no part, so a drawing saved under another name keeps every GlobalId. Only a DWG exported straight from its file, without Open CAD Studio, that has no UUID yet takes one from its file name.
+
+A CAD copy duplicates `OPENINFRA_ID`. The entity with the lowest handle keeps the id. A copy gets an id derived from that id and its own first handle. A copy whose original is erased before the next export continues the original's identity: that is how a drafter moves an object by copying it, and to a receiver the object moved. Once an export has included the copy while its original was still in the drawing, the copy has its own identity. An object without an id derives its id from the drawing's UUID and its handle. This applies to an object drawn before identities existed and to a plain CAD entity. A library object from an older drawing uses its `infra_instance`, and an older terrain its `oi.terrain.v1.id`.
+
+An IFC export stores the identity of every exported object that still depends on a handle: copies, and objects from older drawings. Erasing the original of a copy then no longer changes what was issued. An object on a locked layer gets its identity too: the export opens the layer for it and locks it again, in the same undo step. The export reports how many objects got a persistent identity and asks to save the drawing: closing it without saving loses them, and the next export can give those objects other GlobalIds. If Open CAD Studio refuses to store an identity, the export says for how many objects and why: their GlobalId in that file still depends on the handle. Plain CAD entities that Open Infra did not draw are never changed. Their id stays derived from the drawing's UUID and their handle, which a rename does not change.
+
+A road spans the objects of its corridor, and a borehole its strata and the views drawn of it. Neither is one of those objects, so each takes its GlobalId from what names it in this drawing: a road from the drawing's UUID and the corridor's name, a borehole from the drawing's UUID and its BRO id. An export of a selection gives each the GlobalId an export of the whole drawing gives it, and drawing its objects again, erasing some of them or erasing a soil profile drawn of a borehole changes nothing. A corridor drawn again under another name is another road: its `IfcRoad`, road parts and their relations get new GlobalIds. A borehole without a BRO id takes the identity of its stratum.
+
+Each surface of a corridor (the design surface, the subgrade, the formation) gives its own courses and earthworks. They derive their GlobalIds from that surface's identity, and a fill or cut body also from the identity of the ground it lies against. Two surfaces never ask for the same GlobalId, a surface exported alone keeps the GlobalIds of its courses, and a body keeps its GlobalId however many grounds the export holds. Where both surfaces give a road part of one kind, the road has one road part of that kind holding the courses of both.
+
+An export that fails leaves the drawing as it was. It writes the IFC under a temporary name beside the destination. Only when that file is complete does the drawing keep its new UUID, and then the file replaces one already at the destination. The identities the export issued are stored after that. A full disk, a file that cannot be written or a drawing that cannot keep its UUID leaves an IFC already at the destination as it was, and removes the temporary file. Should replacing the file fail after all, the export takes the drawing's new UUID back. Every file Open Infra writes where it was asked, a report or another export, is replaced this way.
+
+A command that recomputes an object removes its entities and draws new ones: `CIV_SEWER_UPDATE`, a sewer length profile drawn again, code linework applied again, the design surface when a grading joins it. The object keeps its identity. Within one command, an object it removes and an object it draws are one object when their object data say so. The whole record may be the same. Otherwise the name must be the same: the record's first field (what it is and its name, such as `riool=…` or `terrein=…`), its role (`rol`, `deel`, `onderdeel`, `oppervlak`) and its own name there (`put`, `van` and `naar`, `lijnnummer`, `puntnummer`, `naam`). A name counts only when exactly one removed object and one drawn object carry it. This holds for an identity stamped when the object was drawn and for one an IFC export issued.
+
+For a sewer this means:
+
+- A moved manhole, an enlarged pipe and every pipe and manhole around them keep their GlobalIds.
+- A manhole inserted with `INVOEGEN=` is new. Both halves of the pipe it splits are new as well: no pipe runs between the old two manholes any more, so the old pipe is gone.
+- A manhole erased in the drawing is gone. The pipe that joins its two pipes is new.
+- A manhole renumbered in its object data before the update keeps its identity, because its entity already carries the new number when the update reads it. A pipe keeps its identity when its `van` and `naar` are renumbered with it.
+- Undo brings back the old entities with their identity. Redo brings back the new ones with the same identity.
+
+An object that carries a name shared by other objects, and whose record changed, gets a new identity: several lines of one survey code without a line number, for example.
 
 ## Corridors in the IFC 4.3 export
 

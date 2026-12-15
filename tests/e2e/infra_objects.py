@@ -6,9 +6,12 @@ configuration, installed plugins, network service or existing drawing is used.
 """
 import csv
 import json
+import math
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -16,7 +19,10 @@ from pathlib import Path
 
 
 @contextmanager
-def drawing(root, path=None):
+def drawing(root, path=None, offline=False, disk=None):
+    """Open CAD Studio on `path` (or a new drawing). `disk`: a folder and a
+    size in KiB; Open CAD Studio sees a disk of that size there (a tmpfs in
+    its own mount namespace), which `command.inside(path)` reaches."""
     scratch = root / "temp"
     scratch.mkdir(exist_ok=True)
     env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root), APPDATA=str(root),
@@ -24,7 +30,16 @@ def drawing(root, path=None):
                XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
                OCS_PLUGINS_DIR=str(root / "empty"),
                OCS_BUNDLED_PLUGINS_DIR=str(Path(os.environ["OCS_BUNDLED_PLUGINS_DIR"]).resolve()))
-    with subprocess.Popen([os.environ["OCS_BIN"], "--serve"], stdin=subprocess.PIPE,
+    if offline:
+        # Every download fails at once, as on a machine without internet.
+        env.update({k: "http://127.0.0.1:9" for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")})
+        env.pop("NO_PROXY", None)
+        env.pop("no_proxy", None)
+    program = [os.environ["OCS_BIN"], "--serve"]
+    if disk:
+        program = ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c",
+                   'mount -t tmpfs -o size="$1"k tmpfs "$0" && shift && exec "$@"', str(disk[0]), str(disk[1])] + program
+    with subprocess.Popen(program, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env) as process:
         def send(op, allow_error=False, **args):
             print(json.dumps({"op": op, **args}), file=process.stdin, flush=True)
@@ -32,7 +47,8 @@ def drawing(root, path=None):
             assert allow_error or reply.get("ok"), reply
             return reply
 
-        def command(line, name, success=True):
+        def command(line, name, success=True, part="infra", warned=False):
+            # `warned`: the command succeeds and also pushes an error.
             result = root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")
             result.unlink(missing_ok=True)
             # In --serve the host handles plugin worker requests during
@@ -44,12 +60,14 @@ def drawing(root, path=None):
                     raise TimeoutError(line)
                 # The worker may push an expected error just before it
                 # writes its own reply. That reply determines success.
-                send("run", cmd=current, allow_error=not success)
+                send("run", cmd=current, allow_error=warned or not success)
                 current = "GIS_INFRA_CATALOG QUERY=persleiding"
             reply = json.loads(result.read_text(encoding="utf-8"))
             assert reply["ok"] == success, reply
-            return (reply.get("data") or {}).get("infra")
+            data = reply.get("data") or {}
+            return data.get(part) if part else data
 
+        command.inside = lambda p: Path(f"/proc/{process.pid}/root") / Path(p).resolve().relative_to("/")
         try:
             banner = json.loads(process.stdout.readline())
             assert banner["ready"], banner
@@ -354,11 +372,522 @@ def separate_networks(root):
         assert "infra_instance=hoofd" in fields(send, main, "OPENINFRA")
 
 
+PIPE = "GIS_INFRA_PLACE ITEM=persleiding-pe75 LENGTH=10 SLOPE=0 CONFIRM=true"
+
+
+def export_ifc(command, path, name):
+    """Export the drawing as IFC: the file's text and the command's result."""
+    data = command(f"GIS_IFC BESTAND={path}", name, part=None)
+    return path.read_text(encoding="utf-8"), data
+
+
+def globalids(ifc):
+    """The GlobalId of every rooted instance, by class, in file order."""
+    ids = {}
+    for line in ifc.splitlines():
+        match = re.match(r"#\d+=(IFC\w+)\('([0-9A-Za-z_$]{22})'", line)
+        if match:
+            ids.setdefault(match[1], []).append(match[2])
+    return ids
+
+
+def element_ids(ifc):
+    """The GlobalId of each exported product by its first DWG handle."""
+    out = {}
+    for line in ifc.splitlines():
+        match = re.match(r"#\d+=IFC\w+\('([0-9A-Za-z_$]{22})'.*?'DWG ([0-9A-F]+)", line)
+        if match:
+            out[match[2]] = match[1]
+    return out
+
+
+def new_handles(send, before):
+    return [e["handle"] for e in send("query")["entities"] if e["handle"] not in before]
+
+
+def renamed_drawing_keeps_its_ids(root):
+    # Save under another name, reopen: every GlobalId stays, the project
+    # and the site included.
+    original, revision = root / "original.dwg", root / "revisie.dwg"
+    with drawing(root) as (send, command):
+        command(PIPE + " INSTANCE=main AT=0,0,9", "place")
+        send("save", path=str(original))
+        # A destination that cannot be written fails before the drawing
+        # gets its identity: undo takes back the pipe, not an export step.
+        command(f"GIS_IFC BESTAND={original / 'out.ifc'}", "nowhere", success=False, part=None)
+        assert send("run", cmd="U")["status"] == "completed"
+        assert not send("query")["entities"], "the failed export changed the drawing"
+        assert send("run", cmd="REDO")["status"] == "completed"
+        before, _ = export_ifc(command, root / "before.ifc", "before")
+        send("save", path=str(revision))
+    with drawing(root, revision) as (send, command):
+        after, _ = export_ifc(command, root / "after.ifc", "after")
+    assert globalids(before) == globalids(after), (globalids(before), globalids(after))
+    assert {"IFCPROJECT", "IFCSITE", "IFCPIPESEGMENT"} <= set(globalids(after))
+
+
+def placed_object_keeps_its_id(root):
+    # A command stores the object's identity on each of its entities; a
+    # fresh host reads it back from the saved file.
+    path = root / "pipe.dwg"
+    with drawing(root) as (send, command):
+        handles = command(PIPE + " INSTANCE=main AT=0,0,9", "place")["handles"]
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        records = [fields(send, h, "OPENINFRA_ID") for h in handles]
+    ids = {v for r in records for v in r if v.startswith("oi.id=")}
+    assert len(ids) == 1 and all(any(v.startswith("oi.id=") for v in r) for r in records), records
+    parts = sorted(next((int(v[8:]) for v in r if v.startswith("oi.part=")), 0) for r in records)
+    assert parts == list(range(len(handles))), records
+
+
+def same_name_other_drawing(root):
+    # Two drawings with the same file name and the same handles hold
+    # different pipes: they share no GlobalId.
+    exports = []
+    for folder in ("a", "b"):
+        (root / folder).mkdir()
+        path = root / folder / "leiding.dwg"
+        with drawing(root) as (send, command):
+            handles = command(PIPE + " INSTANCE=main AT=0,0,9", "place")["handles"]
+            send("save", path=str(path))
+            exports.append((handles, export_ifc(command, root / folder / "leiding.ifc", "export_" + folder)[0]))
+    (first, a), (second, b) = exports
+    assert first == second, exports
+    shared = {g for ids in globalids(a).values() for g in ids} & {g for ids in globalids(b).values() for g in ids}
+    assert not shared, shared
+
+
+def copied_pipe(root):
+    # The original keeps its GlobalId, the copy gets its own; both stay
+    # the same over a second export and after saving and reopening.
+    path = root / "kopie.dwg"
+    with drawing(root) as (send, command):
+        handles = command(PIPE + " INSTANCE=main AT=0,0,9", "place")["handles"]
+        main = handles[0]
+        first = element_ids(export_ifc(command, root / "first.ifc", "first")[0])
+        send("select", handles=handles)
+        assert send("run", cmd="COPY 0,0 30,30 ")["status"] == "completed"
+        copy = next(h for h in new_handles(send, handles) if "infra_primary=1" in fields(send, h, "OPENINFRA"))
+        second = element_ids(export_ifc(command, root / "second.ifc", "second")[0])
+        third = element_ids(export_ifc(command, root / "third.ifc", "third")[0])
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        fourth = element_ids(export_ifc(command, root / "fourth.ifc", "fourth")[0])
+    assert second[main] == first[main] and second[copy] != first[main], (first, second)
+    assert second == third == fourth, (second, third, fourth)
+
+
+def drawing_from_before_ids(root):
+    # A drawing saved before objects had an identity. The first export
+    # issues them; from then on a second export, a rename or erasing the
+    # original of a copy changes no GlobalId. A plain CAD line is left as
+    # the drafter drew it.
+    old, renamed = root / "oud.dwg", root / "hernoemd.dwg"
+    shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg", old)
+    with drawing(root, old) as (send, command):
+        entities = send("query")["entities"]
+        assert not any(fields(send, e["handle"], "OPENINFRA_ID") for e in entities)
+        main = [e["handle"] for e in entities if "infra_instance=hoofd" in fields(send, e["handle"], "OPENINFRA")]
+        primary = next(h for h in main if "infra_primary=1" in fields(send, h, "OPENINFRA"))
+        before = [e["handle"] for e in entities]
+        send("run", cmd="LINE 200,200 210,220 ")
+        line, = new_handles(send, before)
+        before.append(line)
+        send("select", handles=main)
+        assert send("run", cmd="COPY 0,0 0,40 ")["status"] == "completed"
+        copies = new_handles(send, before)
+        copy = next(h for h in copies if "infra_primary=1" in fields(send, h, "OPENINFRA"))
+        send("save", path=str(old))
+        first, issued = export_ifc(command, root / "first.ifc", "first")
+        second, again = export_ifc(command, root / "second.ifc", "second")
+        line_record = fields(send, line, "OPENINFRA_ID")
+        stamped = [h for h in main + copies if fields(send, h, "OPENINFRA_ID")]
+        send("save", path=str(old))
+    # Byte for byte the same file, apart from the time it was written.
+    assert re.sub(r"FILE_NAME\(.*", "", first) == re.sub(r"FILE_NAME\(.*", "", second)
+    shutil.move(old, renamed)
+    with drawing(root, renamed) as (send, command):
+        third = export_ifc(command, root / "third.ifc", "third")[0]
+        send("select", handles=main)
+        send("run", cmd="ERASE")
+        fourth = element_ids(export_ifc(command, root / "fourth.ifc", "fourth")[0])
+    assert globalids(first) == globalids(third)
+    assert fourth[copy] == element_ids(first)[copy] != element_ids(first)[primary], (fourth, element_ids(first))
+    assert issued.get("identiteiten", 0) > 0 and again.get("identiteiten") == 0, (issued, again)
+    assert sorted(stamped) == sorted(main + copies), stamped
+    assert line_record == [], line_record
+
+
+def saved_drawing_id(send, path):
+    """Whether the drawing, saved as DXF at `path`, holds its UUID
+    (`OPENINFRA/DRAWING`)."""
+    send("save", path=str(path))
+    lines = path.read_text(encoding="latin-1").splitlines()
+    return any(code.strip() == "3" and value == "DRAWING" for code, value in zip(lines[::2], lines[1::2]))
+
+
+def failed_export_changes_nothing(root):
+    # A drawing saved before it had an identity. An export that fails after
+    # it opened its file (a full disk) leaves the drawing as it was, keeps
+    # an IFC already at the destination, and leaves nothing beside it. So
+    # does an export over an IFC the designer made read-only; once it may
+    # be written, the export replaces it.
+    old = root / "oud.dwg"
+    shutil.copyfile(Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg", old)
+    with drawing(root, old) as (send, command):
+        whole, _ = export_ifc(command, root / "whole.ifc", "whole")
+        send("select", handles=[send("query")["entities"][0]["handle"]])
+        command(f"GIS_IFC BESTAND={root / 'part.ifc'} SELECTIE", "part", part=None)
+    existing = (root / "part.ifc").read_text(encoding="utf-8")
+    # A disk that holds the earlier export, not the new one.
+    size = (len(existing.encode()) + len(whole.encode())) // 2 // 1024
+    assert len(existing.encode()) < size * 1024 - 4096 and len(whole.encode()) > size * 1024, (len(existing), len(whole), size)
+    out = root / "uit" / "model.ifc"
+    out.parent.mkdir()
+    protected = root / "vast" / "model.ifc"
+    protected.parent.mkdir()
+    protected.write_text(existing, encoding="utf-8")
+    protected.chmod(0o444)
+    cases = [("unwritable", "/dev/full", None), ("full_disk", out, (out.parent, size)), ("read_only", protected, None)]
+    for name, target, disk in cases:
+        with drawing(root, old, disk=disk) as (send, command):
+            if disk:
+                command.inside(out).write_text(existing, encoding="utf-8")
+            # Open Infra's first command on this drawing takes an undo step
+            # of its own; the line comes after it.
+            command("GIS_INFRA_CATALOG QUERY=persleiding", "first_" + name, part=None)
+            before = sorted(e["handle"] for e in send("query")["entities"])
+            send("run", cmd="LINE 200,200 210,220 ")
+            line, = new_handles(send, before)
+            command(f"GIS_IFC BESTAND={target}", name, success=False, part=None)
+            message = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")).read_text(encoding="utf-8"))["message"]
+            stamped = [h for h in before if fields(send, h, "OPENINFRA_ID")]
+            if disk:
+                kept = command.inside(out).read_text(encoding="utf-8") == existing
+                beside = sorted(p.name for p in command.inside(out.parent).iterdir())
+            if target == protected:
+                untouched = (protected.read_text(encoding="utf-8") == existing, oct(protected.stat().st_mode & 0o777))
+                left = sorted(p.name for p in protected.parent.iterdir())
+            # Undo takes back the line, not a step of the export.
+            assert send("run", cmd="U")["status"] == "completed"
+            after = sorted(e["handle"] for e in send("query")["entities"])
+            if target == protected:
+                unkept = saved_drawing_id(send, root / "na_fout.dxf")
+                protected.chmod(0o644)
+                replaced, issued = export_ifc(command, protected, "writable")
+                restamped = [h for h in before if fields(send, h, "OPENINFRA_ID")]
+                now_kept = saved_drawing_id(send, root / "na_export.dxf")
+        assert not stamped, (name, stamped)
+        assert after == before, (name, line, after)
+    assert kept, "the IFC at the destination changed"
+    assert beside == ["model.ifc"], beside
+    assert str(protected) in message, message
+    assert untouched == (True, "0o444"), untouched
+    assert left == ["model.ifc"], left
+    assert not unkept, "the failed export kept the drawing's UUID"
+    assert replaced != existing and issued.get("identiteiten", 0) > 0 and restamped and now_kept, (issued, restamped, now_kept)
+
+
+def locked_drawing_from_before_ids(root):
+    # A sewer saved before objects had an identity, on locked layers. The
+    # first export stores every identity it issues, in one undo step, with
+    # the layers locked again; a recalculation after reopening keeps it.
+    path = root / "oud.dwg"
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(SEWER, "sewer", part=None)
+        doc = send("query")
+        for e in doc["entities"]:
+            send("xdata_set", protocol=1, document_id=doc["document_id"], request_id="strip-" + e["handle"],
+                 handles=[e["handle"]], app="OPENINFRA_ID", data=[])
+        layers = sorted({e["layer"] for e in doc["entities"] if e["layer"].startswith("N-XX-RI-")})
+        for layer in layers:
+            send("run", cmd=f"-LAYER LO {layer} ")
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        assert not any(oid for oid, _ in sewer_objects(send).values())
+        first, issued_report = export_ifc(command, root / "first.ifc", "first")
+        stamped = {n: oid for n, (oid, _) in sewer_objects(send).items()}
+        locked = {l["name"] for l in send("layers")["layers"] if l["locked"]}
+        assert send("run", cmd="U")["status"] == "completed"
+        undone = {n: oid for n, (oid, _) in sewer_objects(send).items()}
+        assert send("run", cmd="REDO")["status"] == "completed"
+        redone = {n: oid for n, (oid, _) in sewer_objects(send).items()}
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        command("CIV_SEWER_UPDATE RIOOL=net LEIDING=P101-P102 DIAMETER=400", "enlarged", part=None)
+        after = sewer_ids(export_ifc(command, root / "second.ifc", "second")[0])
+    issued = sewer_ids(first)
+    assert set(stamped) == NETWORK and all(stamped.values()), (issued_report, stamped)
+    assert issued == {n: ifc_guid(oid) for n, oid in stamped.items()}, (issued, stamped)
+    assert set(layers) <= locked, (layers, locked)
+    assert not any(undone.values()) and redone == stamped, (undone, redone)
+    assert after == issued, (issued, after)
+
+
+def road_ids(ifc):
+    """The GlobalId of each road, by its name."""
+    return dict((m[2], m[1]) for m in re.finditer(r"IFCROAD\('([0-9A-Za-z_$]{22})',\$,'([^']*)'", ifc))
+
+
+def generated_courses(ifc, road):
+    """The GlobalIds of the courses Open Infra makes from a road's surfaces."""
+    return sorted(re.findall(r"IFCCOURSE\('([0-9A-Za-z_$]{22})',\$,'[^']*','" + re.escape(road) + "'", ifc))
+
+
+def selected_road_keeps_its_id(root):
+    # A road spans the corridor's design surface, its subgrade and other
+    # surfaces, its bodies and its 3D axis line. Exported whole or only in
+    # part, it has one GlobalId, and each course made from a surface keeps
+    # the GlobalId the whole drawing gives it.
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        axis = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "axis", part=None)["as"]
+        command(f"CIV_LONG_PROFILE AS={axis}", "length", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.5;50:10.5", "design", part=None)
+        command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "corridor", part=None)
+        whole_ifc = export_ifc(command, root / "whole.ifc", "whole")[0]
+        whole, courses = road_ids(whole_ifc), generated_courses(whole_ifc, "Corridor Weg")
+        parts, surfaces = {}, {}
+        for e in send("query")["entities"]:
+            data = fields(send, e["handle"], "OPENINFRA")
+            if "corridor=Corridor Weg" in data:
+                parts.setdefault(e["type"], []).append(e["handle"])
+                if any(v.startswith(("sjabloon=", "oppervlak=")) for v in data):
+                    surfaces.setdefault(e["layer"], e["handle"])
+
+        def selection(handle):
+            send("select", handles=[handle])
+            path = root / f"{handle}.ifc"
+            command(f"GIS_IFC BESTAND={path} SELECTIE", "selection_" + handle, part=None)
+            return path.read_text(encoding="utf-8")
+
+        selected = {f"{kind} {h}": road_ids(selection(h)) for kind, handles in sorted(parts.items()) for h in (handles[0], handles[-1])}
+        alone = [g for h in surfaces.values() for g in generated_courses(selection(h), "Corridor Weg")]
+    assert list(whole) == ["Corridor Weg"], whole
+    assert all(ids == whole for ids in selected.values()), (whole, selected)
+    assert len(surfaces) >= 2 and alone, surfaces
+    assert len(set(alone)) == len(alone) and set(alone) <= set(courses), (courses, alone)
+
+
+SEWER = "CIV_SEWER PUNTEN=5,5;20,5;35,5 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=net"
+NETWORK = {"P101", "P102", "P103", "P101-P102", "P102-P103"}
+
+
+def local_ground(root):
+    """A flat terrain of 60 by 30 m at +10 m, in a local datum."""
+    path = root / "ground.xml"
+    points = "".join(f'<P id="{i}">{y} {x} 10</P>' for i, (x, y) in enumerate(((0, 0), (60, 0), (60, 30), (0, 30)), 1))
+    path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+      <Units><Metric linearUnit="meter"/></Units><CoordinateSystem verticalDatum="Pier"/>
+      <Surfaces><Surface name="Ground" state="existing"><Definition surfType="TIN">
+      <Pnts>{points}</Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces></LandXML>""",
+                    encoding="utf-8")
+    return path
+
+
+def on_local_ground(root, command):
+    command("GIS_SITE RD 155000 463000 100 100 Pier", "site", part=None)
+    command(f"CIV_LANDXML {local_ground(root)}", "ground", part=None)
+
+
+def sewer_ids(ifc):
+    """The GlobalId of each manhole and pipe, by its name."""
+    out = {}
+    for line in ifc.splitlines():
+        match = re.match(r"#\d+=IFC(?:PIPESEGMENT|DISTRIBUTIONCHAMBERELEMENT)\('([0-9A-Za-z_$]{22})',[^,]*,'([^']*)'", line)
+        if match:
+            out[match[2]] = match[1]
+    return out
+
+
+def sewer_objects(send):
+    """The identity (oi.id) and handle of each manhole and pipe, by its name."""
+    out = {}
+    for e in send("query")["entities"]:
+        data = fields(send, e["handle"], "OPENINFRA")
+        role = next((v[4:] for v in data if v.startswith("rol=")), None)
+        name = next((v.split("=", 1)[1] for v in data if v.startswith(f"{role}=")), None) if role in ("put", "leiding") else None
+        if name:
+            oid = next((v[6:] for v in fields(send, e["handle"], "OPENINFRA_ID") if v.startswith("oi.id=")), None)
+            out[name] = (oid, e["handle"])
+    return out
+
+
+def move_manhole(send, objects, name, dx, dy):
+    send("select", handles=[objects[name][1]])
+    assert send("run", cmd=f"MOVE 0,0 {dx},{dy} ")["status"] == "completed"
+
+
+def manhole(data, name):
+    return next(p for p in data["putten"] if p["naam"] == name)
+
+
+def without_time(ifc):
+    return re.sub(r"FILE_NAME\(.*", "", ifc)
+
+
+def updated_sewer_keeps_its_ids(root):
+    # Move a manhole and recompute; enlarge a pipe and recompute: every
+    # manhole and pipe keeps the GlobalId it was issued with. Undo brings
+    # back the old entities with that id, redo the new ones.
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(SEWER, "sewer", part=None)
+        first = export_ifc(command, root / "first.ifc", "first")[0]
+        issued = sewer_ids(first)
+        assert set(issued) == NETWORK, issued
+        before = sewer_objects(send)
+        move_manhole(send, before, "P102", 0, 4)
+        moved = command("CIV_SEWER_UPDATE RIOOL=net", "moved", part=None)
+        assert math.isclose(manhole(moved, "P102")["y"], 9), moved
+        second = export_ifc(command, root / "second.ifc", "second")[0]
+        assert without_time(second) != without_time(first)
+        assert sewer_ids(second) == issued, ("moved", issued, sewer_ids(second))
+        after_move = sewer_objects(send)
+        assert all(after_move[n][1] != before[n][1] for n in NETWORK), (before, after_move)
+        enlarged = command("CIV_SEWER_UPDATE RIOOL=net LEIDING=P101-P102 DIAMETER=400", "enlarged", part=None)
+        assert {l["naam"]: l["diameter"] for l in enlarged["leidingen"]} == {"P101-P102": 400, "P102-P103": 250}, enlarged
+        third = export_ifc(command, root / "third.ifc", "third")[0]
+        assert sewer_ids(third) == issued, ("enlarged", issued, sewer_ids(third))
+        after_enlarge = sewer_objects(send)
+        # The update writes the drawing index after its own undo step.
+        undone = step(send, "U", after_enlarge)
+        assert undone == after_move, ("undo", after_move, undone)
+        assert sewer_ids(export_ifc(command, root / "undone.ifc", "undone")[0]) == issued
+        redone = step(send, "REDO", undone)
+        assert redone == after_enlarge, ("redo", after_enlarge, redone)
+        assert sewer_ids(export_ifc(command, root / "redone.ifc", "redone")[0]) == issued
+
+
+def step(send, cmd, current):
+    """Undo or redo until the manholes and pipes in the drawing change."""
+    for _ in range(3):
+        assert send("run", cmd=cmd)["status"] == "completed"
+        now = sewer_objects(send)
+        if now != current:
+            return now
+    return now
+
+
+def inserted_manhole(root):
+    # A manhole inserted in a pipe is new, and so are both halves of the
+    # pipe it splits: no pipe runs from P101 to P102 any more. Every other
+    # manhole and pipe keeps its GlobalId.
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(SEWER, "sewer", part=None)
+        issued = sewer_ids(export_ifc(command, root / "first.ifc", "first")[0])
+        inserted = command("CIV_SEWER_UPDATE RIOOL=net INVOEGEN=12,5", "inserted", part=None)
+        new, = {p["naam"] for p in inserted["putten"]} - {"P101", "P102", "P103"}
+        after = sewer_ids(export_ifc(command, root / "second.ifc", "second")[0])
+    kept = NETWORK - {"P101-P102"}
+    added = {new, f"P101-{new}", f"{new}-P102"}
+    assert set(after) == kept | added, after
+    assert {n: after[n] for n in kept} == {n: issued[n] for n in kept}, (issued, after)
+    assert not {after[n] for n in added} & set(issued.values()), (issued, after)
+
+
+def saved_sewer_keeps_its_ids(root):
+    # Exported, saved and opened again: an update keeps every GlobalId.
+    path = root / "riool.dwg"
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(SEWER, "sewer", part=None)
+        issued = sewer_ids(export_ifc(command, root / "first.ifc", "first")[0])
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        move_manhole(send, sewer_objects(send), "P103", 3, 0)
+        command("CIV_SEWER_UPDATE RIOOL=net", "moved", part=None)
+        after = sewer_ids(export_ifc(command, root / "second.ifc", "second")[0])
+    assert after == issued, (issued, after)
+
+
+def ifc_guid(uuid_text):
+    b = bytes.fromhex(uuid_text.replace("-", ""))
+    alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
+    out = [alphabet[(b[0] >> 6) & 63], alphabet[b[0] & 63]]
+    for i in range(1, 16, 3):
+        v = (b[i] << 16) | (b[i + 1] << 8) | b[i + 2]
+        out += [alphabet[(v >> (6 * k)) & 63] for k in (3, 2, 1, 0)]
+    return "".join(out)
+
+
+def unexported_sewer_keeps_its_ids(root):
+    # Never exported, only stamped when drawn: after saving, opening and
+    # an update every manhole and pipe has the identity it was drawn with,
+    # and the first export issues exactly that.
+    path = root / "riool.dwg"
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command(SEWER, "sewer", part=None)
+        drawn = {n: oid for n, (oid, _) in sewer_objects(send).items()}
+        assert set(drawn) == NETWORK and all(drawn.values()), drawn
+        send("save", path=str(path))
+    with drawing(root, path) as (send, command):
+        move_manhole(send, sewer_objects(send), "P101", 0, -2)
+        command("CIV_SEWER_UPDATE RIOOL=net", "moved", part=None)
+        after = {n: oid for n, (oid, _) in sewer_objects(send).items()}
+        issued = sewer_ids(export_ifc(command, root / "first.ifc", "first")[0])
+    assert after == drawn, (drawn, after)
+    assert issued == {n: ifc_guid(oid) for n, oid in drawn.items()}, (drawn, issued)
+
+
+def design_surface_keeps_its_ids(root):
+    # A second plateau joins the design surface, which is drawn anew: each
+    # of its parts keeps its identity and its GlobalId.
+    def parts(send):
+        out = {}
+        for e in send("query")["entities"]:
+            data = fields(send, e["handle"], "OPENINFRA")
+            if "grading=bouwrijp" in data:
+                part = next(v[5:] for v in data if v.startswith("deel="))
+                out[part] = (next(v[6:] for v in fields(send, e["handle"], "OPENINFRA_ID") if v.startswith("oi.id=")), e["handle"])
+        return out
+
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        command("CIV_PLATEAU PUNTEN=10,8;20,8;20,18;10,18 PEIL=11 TALUD=1:2 NAAM=A", "first", part=None)
+        first = parts(send)
+        issued = set(globalids(export_ifc(command, root / "first.ifc", "first_ifc")[0]).get("IFCGEOGRAPHICELEMENT", []))
+        command("CIV_PLATEAU PUNTEN=38,8;48,8;48,18;38,18 PEIL=11 TALUD=1:2 NAAM=B", "second", part=None)
+        second = parts(send)
+        again = set(globalids(export_ifc(command, root / "second.ifc", "second_ifc")[0]).get("IFCGEOGRAPHICELEMENT", []))
+    assert first and set(first) == set(second), (first, second)
+    assert all(second[p][1] != first[p][1] for p in first), (first, second)
+    assert {p: v[0] for p, v in second.items()} == {p: v[0] for p, v in first.items()}, (first, second)
+    assert {ifc_guid(v[0]) for v in first.values()} <= issued <= again, (first, issued, again)
+
+
+IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
+            failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
+            design_surface_keeps_its_ids)
+LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
+
+
 if __name__ == "__main__":
-    for destination, expected in [("RESEAUX", "N"), ("V-XX-RI-PERSLEIDING-G", "V")]:
+    # `infra_objects.py [scenario …]` runs only the named scenarios.
+    wanted = set(sys.argv[1:])
+    known = {"check"} | {s.__name__ for s in LIBRARY + IDENTITY}
+    if wanted - known:
+        print("unknown scenario:", ", ".join(sorted(wanted - known)))
+        print("available:", ", ".join(sorted(known)))
+        sys.exit(2)
+    if not wanted or "check" in wanted:
+        for destination, expected in [("RESEAUX", "N"), ("V-XX-RI-PERSLEIDING-G", "V")]:
+            with tempfile.TemporaryDirectory() as work:
+                check(Path(work), destination, expected)
+    failed = []
+    for scenario in LIBRARY + IDENTITY:
+        if wanted and scenario.__name__ not in wanted:
+            continue
         with tempfile.TemporaryDirectory() as work:
-            check(Path(work), destination, expected)
-    for scenario in (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks):
-        with tempfile.TemporaryDirectory() as work:
-            scenario(Path(work))
+            try:
+                scenario(Path(work))
+            except AssertionError as error:
+                failed.append(scenario.__name__)
+                print(scenario.__name__, "FAILED:", str(error)[:600])
+                continue
             print(scenario.__name__, "passed")
+    sys.exit(1 if failed else 0)

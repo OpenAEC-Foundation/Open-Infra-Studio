@@ -54,6 +54,53 @@ In GitHub Actions draait deze test elke maandag. Hij is ook op verzoek te starte
 
 ## 3. End-to-end in Open CAD Studio
 
+De offline proef voor hoogtes gebruikt een eigen tijdelijke tekening.
+Zet `OCS_BIN` op de executable en `OCS_BUNDLED_PLUGINS_DIR` op de map
+met de twee pluginmappen voor GIS en Civiel.
+
+```bash
+python3 tests/e2e/uitwisseling_e2e.py --height-references
+python3 tests/e2e/uitwisseling_e2e.py --survey-sources
+```
+
+Met `--ahn` erbij draaien ook de rioolstappen die AHN ophalen bij PDOK.
+Die hebben internet nodig.
+
+```bash
+python3 tests/e2e/uitwisseling_e2e.py --height-references --ahn
+```
+
+De proef volgt meetpunten, breuklijnen, terrein en riolering door een
+DWG heen. Ze controleert ook de uitwisseling met LandXML, IFC, GWSW en
+CSV. Bij drie metingen met dezelfde bestandsnaam en bij een gekopieerd
+terrein controleert ze welke oppervlakken de volumeberekening gebruikt,
+ook als het terrein uit meer dan één mesh bestaat.
+
+De tweede proef leest dezelfde vier punten in meters en in feet met twee
+verschillende bronbeschrijvingen. Ze vergelijkt een gemeten nul met een
+ontbrekende hoogte, ook na opnieuw openen van de DWG en uitwisseling via
+GeoJSON en GeoPackage. Een fout in de laatste meting moet de tekening leeg
+laten. Daarna controleert ze waar meetpunten landen. Een Nederlands punt
+in ETRS89 en een punt in Rhode Island in WGS 84 moeten binnen een millimeter
+van de officiële waarde van NSGI en van PROJ liggen. Een levering in een
+ander referentiestelsel zonder gecontroleerde omzetting moet worden
+geweigerd en niets tekenen. Dat geldt ook voor een export die in een
+ander project wordt teruggezet, voor een GeoPackage-laag zonder
+coördinatenstelsel en voor een punt dat in een GIS-programma is verplaatst:
+dan tellen zijn nieuwe lengte en breedte. Een DWG uit `eedbfcc`
+(`tests/fixtures/dwg`), van vóór het referentiestelsel in de projectlocatie,
+mag het referentiestelsel van RD niet overnemen. Beide proeven werken zonder internet. Met
+`--online` erbij haalt de tweede proef ook het RD-correctiegrid bij NSGI en
+EPSG-definities bij epsg.io op. Dan controleert ze ook dat een tekening
+het referentiestelsel van haar projectstelsel bewaart, zodat een import na
+opnieuw openen zonder internet werkt.
+
+```bash
+python3 tests/e2e/uitwisseling_e2e.py --survey-sources --online
+```
+
+De online proef hieronder opent een venster en haalt gegevens op.
+
 ```bash
 ./scripts/install.sh                       # plugin installeren
 python3 tests/e2e/ocs_e2e.py               # Dordrecht, Vaals, Lelystad, Londen

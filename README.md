@@ -3,8 +3,8 @@
 [Our vision](vision.md) · [Onze visie](vision.nl.md)
 
 [![Release](https://img.shields.io/github/v/release/OpenAEC-Foundation/Open-Infra-Studio?label=release)](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/latest)
-[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.49-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
-[![Plugin API](https://img.shields.io/badge/plugin%20API-46-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
+[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.51-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
+[![Plugin API](https://img.shields.io/badge/plugin%20API-66-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
 [![NLCS](https://img.shields.io/badge/NLCS-5.02-98c379)](https://www.nlcs.nl)
 [![Licence](https://img.shields.io/badge/licence-GPL--3.0--only-lightgrey)](LICENSE)
 
@@ -103,7 +103,7 @@ The ribbon tab **"Open Infra — GIS"** puts the worldwide tools first. Everythi
 | | **WMS / TMS** · **WFS** | Any server: browse its layers or feature types, **Test** on the map, then import as image underlay or as vectors with attributes. Historical maps too: Topotijdreis (every Dutch topographic map 1815–2014, an ArcGIS tile cache in RD) and the HisGIS cadastral maps of 1832. |
 | | **OpenStreetMap** | Worldwide themes: buildings, roads, rail, water, civil structures, land use, cables and pipelines, fences, house numbers. Most themes come from OpenFreeMap vector tiles in about a second; land use, cables, pipelines and fences come from the Overpass API (see *OpenStreetMap import* below). |
 | | **Quick (world)** ▾ | One click: OpenStreetMap map, Sentinel-2 satellite image, OpenStreetMap vectors. A map image from a quick button, the PDOK catalogue or a script without `RES=` (`GIS_SERVICE_LOAD`: without `RESOLUTIE=`) picks its resolution from the area: the finest of 10 cm, 25 cm, 50 cm, 1 m, 2.5 m … whose image stays within 25 million pixels, also when the server delivers it in another CRS (tiles: never finer than the server's deepest level, measured in the drawing; a level the server turns out not to have is retried up to three levels coarser), and the message names it. A WMS layer that only draws at certain scales (the cadastral map up to 1:6001, 1.68 m/px) gets a request just inside that scale when the next step would pass it (the scale of the request as the server receives it, in its own CRS), and refuses an area too large even then instead of importing an empty image. A list of layers gets a scale at which all of them draw when that fits, else one at which at least one does. The aerial photo keeps its own rule. |
-| | **Open file** | GeoJSON, Shapefile, GeoPackage, KML/KMZ, GPX, GML, CSV, GeoTIFF, ASC, JPG/PNG with world file, LAS/LAZ. |
+| | **Open file** | GeoJSON, Shapefile, GeoPackage, KML/KMZ, GPX, GML, CSV, GeoTIFF, ASC, JPG/PNG with world file, LAS/LAZ. A [survey description](docs/civiel-uitwisseling.md#survey-points-from-geojson) can turn GeoJSON points into observations for terrain and sections. |
 | Elevation | **Spot heights** · **Contours** · **Profile** | Heights from AHN4 in the Netherlands and from Terrain Tiles elsewhere: spot heights in a grid, labelled contour lines, and length profiles with a band of distances and heights. |
 | Netherlands | **Dutch base data** ▾ | BGT · BRK · KLIC window, BGT import and update, cadastre, KLIC delivery, GWSW sewers, BRO CPTs and boreholes, the AHN window and point cloud, the PDOK catalogue. |
 | | **Dutch maps** ▾ · **Dutch vector data** ▾ | One click: aerial photo, cadastral map, AHN, Natura 2000, geomorphological map, soil map, HisGIS 1832, Topotijdreis; BAG, parcels, NWB roads and hectometre posts, ProRail tracks. |
@@ -151,6 +151,7 @@ What it offers:
 - **Op deze locatie / At this location** keeps the services whose coverage contains the centre of the workbench map, or the project location. Pan and zoom the map to a place, or click it, to see what is available there. Local services come first, then national ones, then worldwide ones. Open CAD Studio does not share its view with plugins, so the workbench map stands in for it.
 - **Results** are grouped by country. Each shows the name, provider, type, category, coordinate systems (the request CRS first) and licence.
 - **A chosen service** fetches its GetCapabilities in the background. The page then lists the layers or feature types, each with its WGS 84 extent and its coordinate systems, and says whether the location lies inside. The map shows the service's coverage (orange) and the layer's extent (green).
+- **Combination** in a WMS list draws the preset layers together in one image. Pick an individual layer to inspect it, then choose the combination again to restore the preset. If a layer disappears or the layers share no coordinate system, you can still choose an available layer. A connection without a preset starts on the first layer.
 - **Coordinate systems side by side:** the project CRS next to the service's. Each service CRS is marked *built in*, *via epsg.io* or *cannot transform*, and a line says how the data will reach the project CRS. When none of the service's systems can be transformed, the page warns.
 - **Load into the drawing** for the project area, through the same code as the WMS and WFS pages. WMS and tiles become image underlays, reprojected when the server lacks the project CRS. Select an imported WFS object and open **Properties → Extended Data** to see its source attributes, such as `bouwjaar` and `identificatie` for BAG buildings. As with local GIS files, the import stores up to 40 non-empty attributes per feature as `OPENINFRA` XDATA. **Add to my servers** keeps a copy among your own servers. **Open on the WMS/WFS page** gives all the import options.
 - **Other service (URL):** open any WMS, WFS or tile URL in the same view.
@@ -169,13 +170,21 @@ GIS_SERVICES ZOEK=luchtfoto CATEGORIE=aerial TYPE=WMS LON=16.37 LAT=48.21 LIMIET
 GIS_SERVICE_LOAD DIENST=w-de-by-ldbv-alkis-parzellarkarte-25832 [LAAG=<layer>] [RESOLUTIE=<m/px>] [LIMIET=5000]
 ```
 
+Use `LAAG` or `LAYER` with `GIS_SERVICE_LOAD` and `GIS_Q_SERVER` to specify one WFS feature type or a list of WMS layers in drawing order. For example, `GIS_SERVICE_LOAD DIENST=w-de-nw-geobasisnrw-alkis-25832 LAAG=adv_alkis_flurstuecke,adv_alkis_gebaeude` draws parcels first, then buildings. Omitting the option uses the catalogue selection. If the service no longer offers the requested layer or feature type, the command names it and leaves the drawing unchanged.
+
+You can save a connection even when the service is temporarily unavailable. Loading waits for a valid selection. A WFS type saved in Services keeps its exact spelling. For a typed command argument or an older handwritten default, a case-insensitive match works only if it identifies a single type.
+
+Combined WMS maps have a short code at the end of their drawing layer and group names so you can switch them off separately from a map with the same title. The drawing links a fingerprint of the endpoint and ordered layer names to the DWG layer's identifier. Rename that layer, save and reopen the drawing, and the next import follows the new name. You can safely use the old name for your own linework.
+
+You can save several choices from the same service. Use `GIS_SERVICES` to find their IDs. If an older profile gave them the same ID, the first keeps it and the others get unused numeric suffixes. Opening the list leaves the file untouched. The next edit to your server list saves the separate IDs.
+
 ## The Civiel tab (civil design)
 
 A second plugin, `openaec.open-infra-civiel`, adds the ribbon tab **"Open Infra — Civiel"**. It shares the engine and the project location with the GIS tab. Everything goes on NLCS layers.
 
 | Group | Tools | What they do |
 |---|---|---|
-| Punten (points) | **Punten importeren** (import points) · Punt plaatsen (place point) · Punten exporteren (export points) · LandXML | Survey points from PNEZD/PENZD/CSV files: separator, decimal comma and north/east order are detected. Points go on `OG-HOOGTEPUNT` with number, height and code. Clicked points get their ground height from the TIN or AHN. LandXML 1.x brings in points, surfaces and alignments (lines, curves, clothoid spirals). |
+| Punten (points) | **Punten importeren** (import points) · Punt plaatsen (place point) · [Hoogtereferentie (height reference)](docs/civiel-uitwisseling.md#height-references) · Punten exporteren (export points) · LandXML | PNEZD/PENZD/CSV import detects the separator, decimal comma and north/east order. Points on `OG-HOOGTEPUNT` carry the number, height, code and any declared vertical datum. Clicked points get their ground height from the TIN or AHN. LandXML 1.x brings in points, surfaces and alignments (lines, curves, clothoid spirals). |
 | Oppervlak (surface) | **TIN maken** (create TIN) · Hoogtelijnen · Hoogteanalyse (height analysis) · Grondverzet (earthworks) | A TIN (Delaunay, longest-edge filter) from points, 3D lines, contour lines or AHN, as 3D faces on `OG-TRIANGULATIE`: status **B** for existing ground, **N** for a design. Then: exact contours on the TIN; elevation bands with a legend; cut and fill between design (N) and existing (B), or against a level. |
 | As (alignment) | **As maken** (create alignment) · As verschuiven (offset alignment) · Station / offset | An alignment from a polyline or from points of intersection with curve radii (*by layout*). It gets stationing `0+100` on `AM-KILOMETRERING`, tangent points BB/EB/HP on `AM-TANGENTPUNT` and radius labels. Then: offset lines; station and offset of any point. |
 | Profielen (profiles) | **Lengteprofiel** (length profile) · Ontwerpprofiel (design profile) · Dwarsprofielen (cross sections) | Length profile over the TIN or AHN, with stationing, heights and an alignment band. The design profile comes from PVIs or a line drawn in the profile: parabolic vertical curves (crest and sag, with L and R), and grade labels. Cross sections along the alignment in a grid of views. |
@@ -590,6 +599,7 @@ Choose the Open Infra Studio download that matches your Open CAD Studio version.
 
 | Open CAD Studio | Open Infra Studio download |
 | --- | --- |
+| v2026.51 (API 66) | [v2026.51.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.51.0) |
 | v2026.49 (API 46) | [v2026.49.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.1) |
 | v2026.48 (API 33) | [v2026.49.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.0) |
 | v2026.47 (API 28) | [v2026.48.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.48.0) |
@@ -619,6 +629,7 @@ cargo test --lib -p open-infra   # engine tests (CRS, clipping, NLCS, TIN, align
 cargo test --test it locaties::                          # location test set, offline
 cargo test --test it -- --ignored --nocapture locaties:: # fetch real data at 16 locations, report in target/locatietest
 python3 tests/e2e/ocs_e2e.py                        # end-to-end in Open CAD Studio: import, edit, save, reopen
+python3 tests/e2e/service_layers.py                 # offline WMS and WFS import and DWG reopen using OCS_BIN and OCS_BUNDLED_PLUGINS_DIR
 ```
 
 For repeated clean builds, `./scripts/build.sh --locked -p open-infra` uses `sccache` when it is available on `PATH`. This also applies to `--release`; opt out with `RUSTC_WRAPPER= ./scripts/build.sh --release`. An explicit `RUSTC_WRAPPER` value, including an empty value, takes precedence. See the [local compiler-cache measurements](docs/lokale-compiler-cache.md) for the measured benefit, first-fill cost and scope.
@@ -632,7 +643,7 @@ The test set ([`tests/`](tests/README.md)) covers 16 locations: Dutch cities, a 
 
 It also lists the host issues still open in Open CAD Studio.
 
-`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.49 release tag. `scripts/check_host_api.py` checks this against the latest release.
+`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.51 release tag. `scripts/check_host_api.py` checks this against the latest release.
 
 A new Open CAD Studio release needs no one to notice it. Every hour the `host-pin` workflow looks for one and opens a pull request, made with `scripts/pin_host.py`. That pull request moves the pin, `Cargo.lock`, `api_version` and the wire-schema hash, sets the next version and adds release notes. If the plugins fail to build or test against the new host, it opens as a draft that shows the failure. The build runs in a job without write access or secrets and hands over only the allow-listed files it may change; a second job checks them on a fresh checkout and opens the pull request. When a new version reaches `main` (from this pull request or a release pull request), `release-tag.yml` tags it, and that tag starts the release as a tag pushed by hand does. Both workflows use the repository secret `HOST_PIN_TOKEN`, because a pull request or tag made with `GITHUB_TOKEN` starts no workflows. Without it, `host-pin` pushes the branch and opens an issue instead of the pull request, and `release-tag` fails with a message instead of tagging.
 

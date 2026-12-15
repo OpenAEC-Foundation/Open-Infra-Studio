@@ -43,7 +43,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-VERSION = "2026.49.1"
+VERSION = "2026.51.0"
 PROTOCOL = "2025-06-18"
 
 
@@ -689,10 +689,29 @@ def t_quantities(a):
     return OCS.run("GIS_QUANTITIES_CSV")
 
 
-@tool("civ_points_import", "Import a survey point file (PNEZD/PENZD/CSV; separator and decimal comma detected).",
-      {"path": STR, "format": {"type": "string", "enum": ["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]}}, ["path"])
+def _datum(key, name):
+    """Keep unusual survey names out of the command syntax, including in managed mode."""
+    if not isinstance(name, str) or not name.strip() or _control(name):
+        raise OcsError("Geef de naam van de hoogtereferentie zonder stuurtekens.")
+    name = name.strip()
+    if '"' in name or _odd_space(name):
+        return {key + "_HEX": name.encode("utf-8").hex()}
+    return {key: name}
+
+
+@tool("civ_points_import", "Import a survey point file (PNEZD/PENZD/CSV). Supply the vertical datum only if known. No height conversion.",
+      {"path": STR, "format": {"type": "string", "enum": ["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]}, "datum": STR}, ["path"])
 def t_points_import(a):
-    return OCS.run(f"CIV_POINTS_IMPORT {_quote(_file(a))} {_kv(FORMAAT=a.get('format'))}")
+    datum = _datum("DATUM", a["datum"]) if "datum" in a else {}
+    return OCS.run(f"CIV_POINTS_IMPORT {_quote(_file(a))} {_kv(FORMAAT=a.get('format'), **datum)}")
+
+
+@tool("civ_height_reference", "Declare the verified vertical datum on selected survey points or complete terrains with their boundaries. "
+      "Supply the previous name to correct it. Temporary unlocking requires explicit consent. No height conversion.",
+      {"datum": STR, "previous": STR, "unlock": {"type": "boolean"}}, ["datum"])
+def t_height_reference(a):
+    old = _datum("VAN", a["previous"]) if "previous" in a else {}
+    return OCS.run("CIV_HEIGHT_REFERENCE " + _kv(**_datum("DATUM", a["datum"]), **old, ONTGRENDEL=a.get("unlock") is True))
 
 
 @tool("civ_points", "Place survey points; without z the ground height (TIN or AHN) is used.",
@@ -728,11 +747,11 @@ def t_analysis(a):
 
 
 @tool("civ_volume", "Earthwork (cut/fill m³): design surface (N, or selected faces) against the existing ground, or the ground against a level.",
-      {"level": NUM, "cell": NUM})
+      {"level": NUM, "cell": NUM, "ground": {"type": "string", "description": "Handle of a mesh of the existing ground when several surveys overlap"}})
 def t_volume(a):
     if a.get("level") is not None:
-        return OCS.run(f"CIV_VOLUME ONTWERP=PEIL {_kv(PEIL=a['level'], CEL=a.get('cell'))}")
-    return OCS.run(f"CIV_VOLUME {_kv(CEL=a.get('cell'))}")
+        return OCS.run(f"CIV_VOLUME ONTWERP=PEIL {_kv(PEIL=a['level'], CEL=a.get('cell'), GROND=a.get('ground'))}")
+    return OCS.run(f"CIV_VOLUME {_kv(CEL=a.get('cell'), GROND=a.get('ground'))}")
 
 
 @tool("civ_alignment", "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection with curve radii (by layout), or from a line by handle.",
@@ -832,9 +851,9 @@ def t_slope(a):
 @tool("civ_volume_tin", "Exact cut and fill (prismoidal, TIN against TIN) of the design against the existing ground, with bulking and compaction "
       "factors and a cut/fill map in colour bands. design: BOUWRIJP (gradings only), PEIL (a level) or empty (selection / design surface N).",
       {"design": {"type": "string", "enum": ["BOUWRIJP", "PEIL"]}, "level": NUM, "bulking": NUM, "compaction": NUM, "bands": NUM, "map": {"type": "boolean"},
-       "compare_grid_cell": NUM})
+       "compare_grid_cell": NUM, "ground": {"type": "string", "description": "Handle of a mesh of the existing ground when several surveys overlap"}})
 def t_volume_tin(a):
-    return OCS.run("CIV_VOLUME_TIN " + _kv(ONTWERP=a.get("design"), PEIL=a.get("level"), LOSFACTOR=a.get("bulking"), VERDICHTING=a.get("compaction"),
+    return OCS.run("CIV_VOLUME_TIN " + _kv(ONTWERP=a.get("design"), GROND=a.get("ground"), PEIL=a.get("level"), LOSFACTOR=a.get("bulking"), VERDICHTING=a.get("compaction"),
                                           BANDEN=a.get("bands"), KAART=a.get("map"), VERGELIJK=(True if a.get("compare_grid_cell") else None),
                                           CEL=a.get("compare_grid_cell")))
 

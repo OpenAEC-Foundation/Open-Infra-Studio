@@ -1,7 +1,8 @@
 //! Workbench page: a local GIS file (GeoJSON, Shapefile, GeoPackage,
 //! KML/KMZ, GPX, CSV) into the drawing.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use eframe::egui::{self, Color32, RichText, Vec2};
 
@@ -12,20 +13,70 @@ use crate::bridge;
 use crate::geoimport::{self, Export};
 use crate::gis::files::{self, FileData};
 use crate::lang::tr;
+use crate::survey::{self, Description};
 
 const ACCENT: Color32 = Color32::from_rgb(33, 150, 220);
 
+/// The CRS an export is read in: the project's.
+fn project_crs() -> String {
+    bridge::site().map(|s| s.crs).unwrap_or_else(|| "EPSG:4326".into())
+}
+
 /// What the reading found: the GIS features, and the drawing when the
-/// file is an Open Infra export (read in the CRS named with it).
-type Read = (FileData, Option<(Export, String)>);
+/// file is an Open Infra export.
+struct Read {
+    data: FileData,
+    bounds: Option<[f64; 4]>,
+    fields: Vec<String>,
+    restore: Restore,
+}
+
+/// The file as an Open Infra export, read in one project CRS.
+struct Restore {
+    export: Option<Export>,
+    /// Why the file cannot be put back as a drawing, when it could not.
+    unrestorable: Option<String>,
+    /// The project CRS the export was read in (and its restore checked for).
+    crs: String,
+}
+
+impl Restore {
+    /// Not recognisable as an export: still a plain GIS file. Say why an
+    /// export cannot be restored (its survey points, say).
+    fn check(path: &Path, crs: String) -> Restore {
+        match geoimport::read(path, &crs) {
+            Ok(export) => Restore { export, unrestorable: None, crs },
+            Err(e) => Restore { export: None, unrestorable: Some(e), crs },
+        }
+    }
+}
+
+type SurveyCheck = (Description, Result<survey::Plan, String>);
 
 #[derive(Default)]
 pub struct FilesPage {
     pub path: String,
     browse: Browse,
+    /// The survey description chosen for this file, and its check.
+    selected: Option<Description>,
+    survey: Option<Result<survey::Plan, String>>,
+    inspecting: Option<Job<SurveyCheck>>,
+    /// The descriptions that fit the file in the source CRS of `checked_crs`.
+    fitting: Option<Result<Vec<Description>, String>>,
+    checked_crs: Option<String>,
+    survey_browse: Browse,
+    crs_edited: bool,
+    crs_typing: bool,
     gpkg_layer: Option<String>,
-    data: Option<FileData>,
-    export: Option<(Export, String)>,
+    data: Option<Arc<FileData>>,
+    bounds: Option<[f64; 4]>,
+    fields: Vec<String>,
+    export: Option<Export>,
+    /// The project CRS the export, or the refusal to restore it, holds
+    /// for; `None` for a file that is no export.
+    restore_crs: Option<String>,
+    /// The restore checked again in a changed project CRS.
+    recheck: Option<Job<Restore>>,
     /// Put an Open Infra export back as a drawing (else a plain GIS import).
     restore: bool,
     /// The read under way is the same file again (another GeoPackage
@@ -67,36 +118,194 @@ impl FilesPage {
     /// own system or, when it declares none, the project's.
     fn read_as(&mut self, chosen: Option<String>) {
         let (p, layer) = (PathBuf::from(self.path.trim().trim_matches('"')), self.gpkg_layer.clone());
-        let crs = bridge::site().map(|s| s.crs).unwrap_or_else(|| "EPSG:4326".into());
+        let crs = project_crs();
         self.data = None;
+        self.selected = None;
+        self.survey = None;
+        self.inspecting = None;
+        self.fitting = None;
+        self.checked_crs = None;
+        self.survey_browse = Browse::default();
+        self.crs_edited = false;
         self.export = None;
+        self.restore_crs = None;
+        self.recheck = None;
         self.opt = None;
         self.message = None;
         self.loaded = Some((p.clone(), layer.clone()));
         let fallback = bridge::site().unwrap_or_default().crs;
         self.read = Some(Job::spawn(tr("Bestand lezen…", "Reading the file…"), move |_| {
             let data = files::read_in(&p, layer.as_deref(), files::Source { chosen: chosen.as_deref(), fallback: Some(&fallback) })?;
-            // Not recognisable as an export: still a plain GIS file.
-            let export = geoimport::read(&p, &crs).ok().flatten().map(|x| (x, crs));
-            Ok((data, export))
+            let restore = Restore::check(&p, crs);
+            Ok(Read { bounds: data.bounds(), fields: data.fields(), data, restore })
         }));
+    }
+
+    /// Survey interpretation is opt-in and belongs only to the file just
+    /// read. Only descriptions that fit the file are offered. A failed check
+    /// keeps import disabled until corrected; the check runs again when the
+    /// designer changes the source CRS.
+    fn survey_choice(&mut self, ui: &mut egui::Ui, data: &Arc<FileData>, chosen: Option<String>) {
+        if !data.features.first().is_some_and(|f| f.point_geometry) {
+            return;
+        }
+        if let Some(result) = poll(&mut self.inspecting) {
+            match result {
+                Ok((description, outcome)) => {
+                    self.selected = Some(description);
+                    self.survey = Some(outcome);
+                }
+                Err(e) => {
+                    self.selected = None;
+                    self.survey = Some(Err(e));
+                }
+            }
+        }
+        let path = self.loaded.as_ref().map(|(p, _)| p.clone()).unwrap_or_default();
+        let check = |description: Description, chosen: Option<String>| {
+            let (data, path) = (data.clone(), path.clone());
+            Job::spawn(tr("Meetpunten controleren…", "Checking survey points…"), move |_| {
+                let site = bridge::site().ok_or_else(|| tr("Kies eerst een projectlocatie.", "Choose a project location first.").to_owned())?;
+                let outcome = description.check(&site, &path, &data, chosen.as_deref());
+                Ok((description, outcome))
+            })
+        };
+        // Check the source CRS the designer settled on, not each keystroke.
+        if self.checked_crs != chosen && !self.crs_typing {
+            self.checked_crs = chosen.clone();
+            self.fitting = None;
+            if let Some(description) = self.selected.clone() {
+                self.inspecting = Some(check(description, chosen.clone()));
+                self.survey = None;
+            }
+        }
+        let settled = self.checked_crs.clone();
+        let fitting = self.fitting.get_or_insert_with(|| match survey::catalogue() {
+            Ok(catalogue) => Ok(catalogue.iter().filter(|d| d.fits(data, settled.as_deref()).is_ok()).cloned().collect()),
+            Err(e) => Err(e),
+        }).clone();
+        let plain = tr("GIS-objecten", "GIS features");
+        let label = match (&self.selected, &self.survey) {
+            _ if self.inspecting.is_some() => tr("Meetpunten controleren…", "Checking survey points…"),
+            (Some(s), _) => s.name.as_str(),
+            (None, Some(Err(_))) => tr("Ongeldige beschrijving", "Invalid description"),
+            (None, _) => plain,
+        }.to_owned();
+        ui.label(RichText::new(tr("Importeren als", "Import as")).weak());
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("survey-source").width(300.0).selected_text(label).show_ui(ui, |ui| {
+                if ui.selectable_label(self.selected.is_none() && self.survey.is_none() && self.inspecting.is_none(), plain).clicked() {
+                    self.selected = None;
+                    self.survey = None;
+                    self.inspecting = None;
+                    self.message = None;
+                }
+                ui.separator();
+                ui.weak(tr("Meetpunten voor Civiel", "Survey points for Civiel"));
+                match &fitting {
+                    Ok(choices) if choices.is_empty() => {
+                        ui.weak(tr("Geen beschrijving past bij dit bestand. Kies een eigen beschrijving.",
+                            "No description fits this file. Choose a custom description."));
+                    }
+                    Ok(choices) => for source in choices {
+                        if ui.selectable_label(self.selected.as_ref() == Some(source), &source.name).on_hover_text(source.summary()).clicked() {
+                            self.inspecting = Some(check(source.clone(), settled.clone()));
+                            self.survey = None;
+                            self.message = None;
+                        }
+                    },
+                    Err(e) => { ui.colored_label(Color32::LIGHT_RED, e); }
+                }
+            });
+            ui.label(tr("Eigen beschrijving", "Custom description"));
+            if let Some(file) = self.survey_browse.button(ui, &mut String::new(),
+                tr("Meetpuntbeschrijving openen", "Open survey description"), "JSON", &["json"])
+            {
+                let (data, path, chosen) = (data.clone(), path.clone(), settled.clone());
+                self.inspecting = Some(Job::spawn(tr("Meetpunten controleren…", "Checking survey points…"), move |_| {
+                    let description = Description::load(&file.to_string_lossy())?;
+                    let site = bridge::site().ok_or_else(|| tr("Kies eerst een projectlocatie.", "Choose a project location first.").to_owned())?;
+                    let outcome = description.check(&site, &path, &data, chosen.as_deref());
+                    Ok((description, outcome))
+                }));
+                self.selected = None;
+                self.survey = None;
+                self.message = None;
+            }
+        });
+        ui.end_row();
+        if let Some(outcome) = &self.survey {
+            ui.label(RichText::new(tr("Meetpunten", "Survey points")).weak());
+            ui.vertical(|ui| {
+                match outcome {
+                    Ok(plan) => {
+                        ui.strong(plan.heights.summary(plan.count()));
+                        ui.label(format!("{} {} → {}", tr("Ligging", "Position"), plan.source_crs, plan.project_crs));
+                    }
+                    Err(e) => { ui.colored_label(Color32::LIGHT_RED, e); }
+                }
+                if let Some(s) = &self.selected {
+                    ui.label(s.summary());
+                    ui.weak(&s.attribution);
+                }
+            });
+            ui.end_row();
+        }
+    }
+
+    /// The export, or the refusal to restore it, of the file read; the
+    /// mode chosen stays with `keep_mode`, else it is the recommended one.
+    fn take_restore(&mut self, r: Restore, keep_mode: bool) {
+        let Some(d) = &self.data else { return };
+        let mut report = d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")));
+        if let Some(e) = &r.unrestorable {
+            report.push_str(&format!("\n{} {e}", tr("Niet terug te zetten als tekening:", "Cannot be restored as a drawing:")));
+        }
+        self.message = Some((true, report));
+        self.restore_crs = (r.export.is_some() || r.unrestorable.is_some()).then_some(r.crs);
+        if !keep_mode {
+            self.restore = r.export.is_some();
+        }
+        if r.export.is_some() {
+            // A survey description is offered only for a file that cannot
+            // be put back (see `survey_choice`).
+            self.selected = None;
+            self.survey = None;
+            self.inspecting = None;
+        }
+        self.export = r.export;
     }
 
     pub fn page(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.read) {
             match r {
-                Ok((d, export)) => {
+                Ok(Read { data: d, bounds, fields, restore }) => {
                     let site = bridge::site().unwrap_or_default();
                     let path = self.loaded.as_ref().map(|(p, _)| p.clone()).unwrap_or_default();
                     self.opt = Some(FileOptions::for_file(&path, &d, &site));
-                    self.message = Some((true, d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")))));
-                    self.data = Some(d);
-                    if !self.keep_mode {
-                        self.restore = export.is_some();
-                    }
-                    self.export = export;
+                    self.data = Some(Arc::new(d));
+                    self.fields = fields;
+                    self.bounds = bounds;
+                    self.take_restore(restore, self.keep_mode);
                 }
                 Err(e) => self.message = Some((false, e)),
+            }
+        }
+        // An export was read, and its restore checked, in the project CRS of
+        // that moment. When that has changed since, its restore is checked
+        // again before anything is imported: a refusal may no longer hold, a
+        // restore may no longer be possible. The file read, and what was
+        // chosen for it (the plain GIS import's settings, the source system
+        // it was read in), stay; the mode chosen for an export stays, a
+        // refused one opens in the recommended mode.
+        if let Some(r) = poll(&mut self.recheck) {
+            let r = r.unwrap_or_else(|e| Restore { export: None, unrestorable: Some(e), crs: project_crs() });
+            self.take_restore(r, self.export.is_some());
+        }
+        if self.read.is_none() && self.run.is_none() && self.recheck.is_none() && self.restore_crs.as_ref().is_some_and(|c| *c != project_crs()) {
+            if let Some((path, _)) = self.loaded.clone() {
+                let crs = project_crs();
+                self.recheck = Some(Job::spawn(tr("Export opnieuw controleren…", "Checking the export again…"), move |_| Ok(Restore::check(&path, crs))));
             }
         }
         if let Some(r) = poll(&mut self.run) {
@@ -124,10 +333,10 @@ impl FilesPage {
                 self.load(false);
             }
         });
-        if let Some(j) = &self.read {
+        if let Some(status) = self.read.as_ref().map(Job::status).or_else(|| self.recheck.as_ref().map(Job::status)) {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(j.status());
+                ui.label(status);
             });
         }
         let Some(data) = self.data.clone() else {
@@ -150,7 +359,7 @@ impl FilesPage {
             return;
         };
         let Some(mut opt) = self.opt.take() else { return };
-        if let Some((x, _)) = &self.export {
+        if let Some(x) = &self.export {
             ui.add_space(6.0);
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.label(RichText::new(tr("Open Infra-export herkend", "Open Infra export recognised")).strong().color(ACCENT));
@@ -179,7 +388,7 @@ impl FilesPage {
                 ui.label(RichText::new(tr("Formaat", "Format")).weak());
                 ui.label(format!("{} · {} {}", data.format, data.features.len(), tr("objecten", "features")));
                 ui.end_row();
-                if let Some(b) = data.bounds() {
+                if let Some(b) = self.bounds {
                     ui.label(RichText::new(tr("Bereik", "Extent")).weak());
                     ui.label(RichText::new(format!("{:.2}, {:.2} — {:.2}, {:.2}", b[0], b[1], b[2], b[3])).monospace());
                     ui.end_row();
@@ -205,10 +414,26 @@ impl FilesPage {
                 }
                 ui.label(RichText::new(tr("Coördinatenstelsel", "Coordinate system")).weak());
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut opt.crs).desired_width(140.0));
-                    ui.label(RichText::new(if data.crs.is_some() { tr("uit het bestand", "from the file") } else { tr("niet in het bestand: controleer dit", "not in the file: check this") }).small().color(if data.crs.is_some() { Color32::GRAY } else { Color32::from_rgb(229, 192, 123) }));
+                    let edit = ui.add(egui::TextEdit::singleline(&mut opt.crs).desired_width(140.0));
+                    self.crs_edited |= edit.changed();
+                    self.crs_typing = edit.has_focus();
+                    if self.crs_edited {
+                        ui.weak(tr("handmatig ingesteld", "entered manually"));
+                    } else if data.format == "GeoJSON" && data.source_crs.is_some() {
+                        ui.weak(tr("GeoJSON-standaard (WGS 84)", "GeoJSON default (WGS 84)"));
+                    } else if data.crs.is_some() {
+                        ui.weak(tr("uit het bestand", "from the file"));
+                    } else {
+                        ui.colored_label(Color32::from_rgb(229, 192, 123), tr("Controleer het bronstelsel.", "Check the source CRS."));
+                    }
                 });
                 ui.end_row();
+                if data.format == "GeoJSON" && self.export.is_none() {
+                    self.survey_choice(ui, &data, self.crs_edited.then(|| opt.crs.trim().to_owned()));
+                    if self.selected.is_some() || self.survey.is_some() || self.inspecting.is_some() {
+                        return;
+                    }
+                }
                 ui.label(RichText::new(tr("Laag", "Layer")).weak());
                 // Drawn on as typed; a layer group cannot name a layer with a
                 // space, so such a layer stays out of this file's group (#143).
@@ -225,11 +450,10 @@ impl FilesPage {
                     }
                 });
                 ui.end_row();
-                let fields = data.fields();
                 let field_combo = |ui: &mut egui::Ui, id: &str, value: &mut Option<String>| {
                     egui::ComboBox::from_id_salt(id).selected_text(value.clone().unwrap_or_else(|| "—".into())).show_ui(ui, |ui| {
                         ui.selectable_value(value, None, "—");
-                        for f in &fields {
+                        for f in &self.fields {
                             ui.selectable_value(value, Some(f.clone()), f);
                         }
                     });
@@ -263,18 +487,27 @@ impl FilesPage {
             return;
         }
         ui.add_space(8.0);
-        let can = self.run.is_none() && bridge::site().is_some();
-        let b = egui::Button::new(RichText::new(tr("OK en importeren", "OK and import")).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
+        let can = self.run.is_none() && self.recheck.is_none() && self.inspecting.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));
+        let action = if self.selected.is_some() || self.survey.is_some() { tr("Meetpunten importeren", "Import survey points") } else { tr("OK en importeren", "OK and import") };
+        let b = egui::Button::new(RichText::new(action).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
         if ui.add_enabled(can, b).clicked() {
             let (site, d, o) = (bridge::site().unwrap_or_default(), data.clone(), opt.clone());
             // The file the preview came from, whatever the path field says by now.
             let (path, layer) = self.loaded.clone().unwrap_or_default();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
             match self.export.clone().filter(|_| restore) {
-                Some((x, crs)) => {
+                None if self.selected.is_some() || self.survey.is_some() => {
+                    if let (Some(description), Some(Ok(_))) = (&self.selected, &self.survey) {
+                        let description = description.clone();
+                        let chosen = self.crs_edited.then(|| o.crs.trim().to_owned());
+                        self.run = Some(Job::spawn(tr("Meetpunten importeren…", "Importing survey points…"), move |_| {
+                            description.place_file(&site, &path, &d, chosen.as_deref())
+                        }));
+                    }
+                }
+                // Read in this project CRS: the page checks it again on a change.
+                Some(x) => {
                     self.run = Some(Job::spawn(tr("Terugzetten…", "Restoring…"), move |p| {
-                        // Read in another CRS than the project's: read again.
-                        let x = if crs == site.crs { x } else { geoimport::read(&path, &site.crs)?.ok_or_else(|| tr("geen Open Infra-export meer", "no longer an Open Infra export").to_string())? };
                         bestand::place_export(&site, &x, &o.layer, o.text_m, &name, p)
                     }));
                 }
@@ -282,8 +515,8 @@ impl FilesPage {
                 // it, from the file the preview came from.
                 None => {
                     self.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
-                        let d = bestand::in_source_crs(&path, layer.as_deref(), d, &o.crs)?;
-                        bestand::place(&site, &d, &o, &name, p)
+                        let reread = bestand::reread_in(&path, layer.as_deref(), &d, &o.crs)?;
+                        bestand::place(&site, reread.as_ref().unwrap_or(&d), &o, &name, p)
                     }));
                 }
             }
@@ -306,7 +539,7 @@ impl FilesPage {
             ui.label(RichText::new(m).color(if *ok { Color32::from_rgb(152, 195, 121) } else { Color32::from_rgb(224, 108, 117) }));
         }
         ui.add_space(4.0);
-        ui.label(RichText::new(format!("{} GIS_FILE_IMPORT <path> [EPSG:code]", tr("Commando:", "Command:"))).small().monospace().weak());
+        ui.label(RichText::new(format!("{} GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=…]", tr("Commando:", "Command:"))).small().monospace().weak());
     }
 }
 
@@ -334,20 +567,26 @@ mod tests {
         page
     }
 
+    /// Draws the page once.
+    fn draw(page: &mut FilesPage) {
+        let ctx = egui::Context::default();
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| page.page(ui));
+        });
+        // This headless test has no renderer. Explicitly consume its
+        // texture updates before dropping the completed frame.
+        frame.textures_delta.clear();
+    }
+
     /// Draws the page until its read is done.
     fn wait(page: &mut FilesPage) {
-        let ctx = egui::Context::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while page.read.is_some() && std::time::Instant::now() < deadline {
-            let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
-                egui::CentralPanel::default().show(ui, |ui| page.page(ui));
-            });
-            // This headless test has no renderer. Explicitly consume its
-            // texture updates before dropping the completed frame.
-            frame.textures_delta.clear();
-            if page.read.is_some() { std::thread::sleep(std::time::Duration::from_millis(2)); }
+        let busy = |page: &FilesPage| page.read.is_some() || page.recheck.is_some();
+        while busy(page) && std::time::Instant::now() < deadline {
+            draw(page);
+            if busy(page) { std::thread::sleep(std::time::Duration::from_millis(2)); }
         }
-        assert!(page.read.is_none(), "bestandslezing niet binnen vijf seconden afgerond");
+        assert!(!busy(page), "bestandslezing niet binnen vijf seconden afgerond");
     }
 
     /// A marked export with two tables opens in restore mode; after the
@@ -415,6 +654,62 @@ mod tests {
         let _ = std::fs::remove_file(first);
         let _ = std::fs::remove_file(second);
         assert!(page.data.is_some(), "{:?}", page.message);
+    }
+
+    /// A survey export refused for the project CRS of the moment is checked
+    /// again when the project CRS changes, before anything is imported: in
+    /// the system it was measured in it is restored as survey points, not
+    /// imported as plain GIS circles.
+    #[test]
+    fn a_refused_restore_is_checked_again_in_a_new_project_crs() {
+        use crate::geoexport::{self, GeoFeature, Geom};
+        use crate::gis::site::Site;
+        use std::collections::BTreeMap;
+        let utm = Site { crs: "EPSG:32631".into(), ..Site::default() };
+        let props = BTreeMap::from([
+            ("laag", "0"), ("cad_type", "punt"), ("cad_handle", "1A"), (crate::survey::KIND, "survey"),
+            ("puntnummer", "P1"), ("x", "614468.949"), ("y", "5741666.226"),
+        ].map(|(k, v)| (k.to_string(), v.to_string())));
+        let point = GeoFeature { geom: Geom::Point([614468.949, 5741666.226, 0.3048]), props };
+        let path = std::env::temp_dir().join(format!("oi-gpkg-refused-{}.gpkg", std::process::id()));
+        geoexport::geopackage(&[point], &utm, &path, &geoexport::Styles::default()).unwrap();
+        let mut page = FilesPage::default();
+        // WGS 84 into RD: no verified transformation for survey points.
+        bridge::with_workbench_document(None, Some(Site::default()), || {
+            page.open(path.clone());
+            wait(&mut page);
+        });
+        assert!(page.export.is_none() && page.message.as_ref().is_some_and(|(_, m)| m.contains("Amersfoort")), "{:?}", page.message);
+        // A survey description tried on the refused file does not outlast it.
+        page.selected = Some(survey::catalogue().unwrap()[0].clone());
+        page.survey = Some(Err("past niet".into()));
+        // The designer corrects the project location and returns to the file.
+        bridge::with_workbench_document(None, Some(utm), || {
+            draw(&mut page);
+            wait(&mut page);
+        });
+        assert!(page.export.is_some() && page.restore, "{:?}", page.message);
+        assert!(page.selected.is_none() && page.survey.is_none(), "a restore is not held back by a description");
+        // The designer chooses the plain GIS import with a layer and clipping
+        // of their own, then changes the project CRS once more: the restore
+        // is checked again, the file and the settings for it stay.
+        page.restore = false;
+        let opt = page.opt.as_mut().unwrap();
+        opt.layer = "Pier_eigen".into();
+        opt.typed_layer = true;
+        opt.clip = true;
+        let data = page.data.clone().unwrap();
+        bridge::with_workbench_document(None, Some(Site { crs: "EPSG:3857".into(), ..Site::default() }), || {
+            draw(&mut page);
+            wait(&mut page);
+            draw(&mut page);
+        });
+        std::fs::remove_file(path).unwrap();
+        assert!(page.export.is_some() && page.restore_crs.as_deref() == Some("EPSG:3857"), "{:?}", page.message);
+        assert!(!page.restore, "the chosen plain GIS import stays");
+        let opt = page.opt.as_ref().unwrap();
+        assert_eq!((opt.layer.as_str(), opt.typed_layer, opt.clip), ("Pier_eigen", true, true));
+        assert!(page.data.as_ref().is_some_and(|d| Arc::ptr_eq(d, &data)), "the file is not read again");
     }
 
     #[test]
@@ -555,7 +850,7 @@ mod tests {
         page.open(a.clone());
         wait(&mut page);
         page.path = b.display().to_string();
-        let data = page.data.clone().unwrap();
+        let data = page.data.take().map(Arc::unwrap_or_clone).unwrap();
         assert_eq!(data.source_crs.as_deref(), Some("EPSG:28992"), "no srsName: the project's system");
         let (path, layer) = page.loaded.clone().unwrap();
         assert_eq!(path, a);

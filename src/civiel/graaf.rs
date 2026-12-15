@@ -99,7 +99,9 @@ fn handle(s: &str) -> Option<Handle> {
 /// data, and the ground (the TIN in the drawing, else AHN or Terrain Tiles).
 pub fn fingerprints(doc: &CadDocument, axis: Handle) -> Option<Vec<(String, String)>> {
     let e = doc.get_entity(axis)?;
-    let ground = match super::terrein::Tin::from_document(doc) {
+    // A conflict has no usable fingerprint, just like missing axis data.
+    // It must not be recorded as if the terrain came from the web.
+    let ground = match super::terrein::Tin::from_document(doc).ok()? {
         Some(t) => super::labels::tin_fingerprint(&t),
         None => "ahn".into(),
     };
@@ -259,13 +261,20 @@ pub fn update(opt: &CivielOptions, only_check: bool, progress: &dyn Fn(String)) 
         for i in order {
             let p = &products[i];
             let old: Vec<Handle> = p.gemaakt.iter().filter_map(|h| handle(h)).collect();
+            // A profile drawn again keeps the identities of the old one.
+            let retiring = crate::identity::Retiring::read(&old);
+            let mut removed = Vec::new();
             for e in bridge::entities(&old)?.into_iter().flatten() {
                 let h = e.common().handle;
                 match bridge::request(PluginRequest::RemoveEntity { handle: h })? {
-                    PluginResponse::Bool(true) => {}
-                    _ => return Err(format!("{} {}", tr("Profielelement niet verwijderd:", "Profile element not removed:"), hex(h))),
+                    PluginResponse::Bool(true) => removed.push(h),
+                    _ => {
+                        retiring.done(removed);
+                        return Err(format!("{} {}", tr("Profielelement niet verwijderd:", "Profile element not removed:"), hex(h)));
+                    }
                 }
             }
+            retiring.done(removed);
             if state[i].as_deref() == Some("") {
                 gone += 1;
                 let mut all = read();

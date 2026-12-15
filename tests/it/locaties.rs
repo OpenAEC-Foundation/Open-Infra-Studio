@@ -93,6 +93,29 @@ fn site(l: &Locatie) -> Site {
 // ── Offline ─────────────────────────────────────────────────────────────────
 
 #[test]
+fn census_map_uses_the_scale_of_the_selected_boundaries() {
+    // At 20 km, fitting the image in 25 MP needs 4 m/px. Even the last
+    // requested layer (1:6000, 1.68 m/px) cannot draw that far out. The
+    // import should explain this limit before fetching any image.
+    let server = servers::find("w-us-census-tigerweb-boundaries-3857").unwrap();
+    let xml = r#"<WMS_Capabilities version="1.3.0"><Capability>
+        <Layer><CRS>EPSG:3857</CRS><MaxScaleDenominator>2000</MaxScaleDenominator>
+          <Layer><Name>0</Name><MaxScaleDenominator>1000</MaxScaleDenominator></Layer>
+          <Layer><Name>11</Name><MaxScaleDenominator>6000</MaxScaleDenominator></Layer>
+          <Layer><Name>49</Name></Layer><Layer><Name>55</Name></Layer><Layer><Name>67</Name></Layer>
+        </Layer>
+    </Capability></WMS_Capabilities>"#;
+    let caps = open_infra::gis::caps::parse_wms("https://example.invalid/wms", xml).unwrap();
+    let mut site = Site { lon: -77.03653, lat: 38.8977, crs: "EPSG:3857".into(), width: 20_000.0, height: 20_000.0, ..Site::default() };
+    site.reproject_origin();
+    let refusal = |choice| open_infra::import::service_layer(&site, &server, Some(&caps), None, choice, None, 0, &|_| {}).unwrap_err();
+    for (choice, expected) in [(None, "1:6000"), (Some("67"), "1:2000"), (Some("67,lost_layer"), "lost_layer")] {
+        let message = refusal(choice);
+        assert!(message.contains(expected), "{choice:?}: {message}");
+    }
+}
+
+#[test]
 fn stelsel_per_locatie() {
     let mut fout = Vec::new();
     for l in locaties() {

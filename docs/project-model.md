@@ -97,6 +97,33 @@ identical to a genuine survey record is
 indistinguishable from it. Existing 3D-only NLCS++ export still uses the
 display coordinate.
 
+**Height references.** A LandXML reference or an explicit declaration
+when importing a point file travels with the observation
+and each terrain mesh in `OPENINFRA` XDATA as `oi.height.v1.datum` and
+`oi.height.v1.system`. Both fields are optional. When only some inputs have
+a declaration, the derived surface stores the known constraint separately
+in `oi.height.v1.input.datum` and `oi.height.v1.input.system`. This prevents
+subsequent calculations with a conflicting datum while leaving the surface's
+own reference undeclared. An explicit correction on selected survey points
+or a complete terrain keeps the first known names in `oi.height.v1.prior.datum`
+and `oi.height.v1.prior.system`. They document the earlier declaration and
+do not enter calculations. A new point's drawing
+cross carries `oi.survey.v1.marker=cross` so window selection excludes
+the arms of the symbol when building a terrain. Existing unmarked lines
+keep their ordinary CAD meaning. These additions do not rewrite old
+drawings. Missing evidence stays unknown, including for a drawing with
+a known horizontal CRS. See [height references](civiel-uitwisseling.md#height-references)
+for the selection and exchange rules.
+
+Sewer networks keep the calculated reference on each manhole and pipe.
+When GWSW supplies a fixed ground or invert level, its original declaration
+also travels on the corresponding object in `oi.height.v1.fixed.datum` and
+`oi.height.v1.fixed.system`. A redesign uses the current samples and any
+remaining fixed values. An override has no declared reference, so removing
+it can restore a fully declared result without relabelling an old drawing.
+The [sewer checks](civiel-riolering.md#civ_sewer_check) compare a saved
+network against the terrain and the pipes it actually crosses.
+
 **Library objects.** [The library reader](../src/library/infra/host.rs)
 checks the version, item, instance, part and shape. A primary also needs a
 valid placement, unit and quantity. Quantities use the current geometry
@@ -144,7 +171,7 @@ establish the history of edits below that precision.
 Axes, existing terrain meshes, sheets, source-specific updates and several
 other workflows still depend on local naming conventions. New project data
 will need a versioned namespace separate from arbitrary supplier attributes.
-This change introduces no project file, automatic conversion or new DWG key.
+There is no new project file or automatic conversion.
 
 ## Identity and recovery before writing project history
 
@@ -154,6 +181,11 @@ handle and content hash cannot decide intent. Where it is ambiguous, ask
 once when the distinction matters. Assign persistent identity when an
 object is first referenced or issued. A copied object has a new identity
 and may retain a reference to its origin.
+
+Open Infra stores an object's identity in XDATA `OPENINFRA_ID` when it
+draws the object, and when an IFC export first issues it. A copy keeps a
+reference to its origin in `oi.from` once it is issued. See
+[object identity in the IFC export](civiel-uitwisseling.md#object-identity-in-the-ifc-export).
 
 The following checks concern [Open CAD Studio v2026.49, API 46](https://github.com/HakanSeven12/OpenCADStudio/tree/b261dd3cec12fae011c9560deeac9fa09ecbc1a7).
 
@@ -173,8 +205,8 @@ real drawings on the supported host.
   as complete.
 - Test Save As, file copy, CAD copy, paste into another drawing, WBLOCK,
   EXPLODE and a round trip through another editor. Check both object
-  identities and the published IFC identifiers. IFC identifiers still
-  depend on the filename today.
+  identities and the published IFC identifiers. IFC identifiers follow
+  the object identity, not the filename. Save As and CAD copy are checked.
 - Move a referenced drawing, disconnect it and restore it. Verify the
   exact accepted revision, including when a colleague created another one
   concurrently. Prove that the host exposes enough information for a
@@ -210,10 +242,20 @@ line, it checks that the original report returns immediately and again
 after reopening the drawing in the same tab. It then edits the two
 independent networks.
 
+The identity scenarios check IFC GlobalIds. A drawing saved under another
+name keeps them, the project and site included. Two drawings with the same
+file name share none. A copied pipe gets its own, and the original keeps
+its own. A placed pipe stores its identity, and a fresh host reads it back.
+In the shipped connection example, the first export issues the identities
+of its pipes and their copy, and leaves a plain line untouched. A second
+export gives the same file apart from its time. After renaming the file
+and erasing the original pipe, the copy keeps its GlobalId. A sewer from before identities existed, on locked layers, gets its identities at the first export, with the layers locked again, and keeps them through a recalculation after reopening. A road exported whole, or only one of its parts, has one GlobalId, and each course made from one of its surfaces keeps its GlobalId when that surface is exported alone. An export to a destination that cannot be written, or that fails on a full disk after it opened its file, leaves the drawing unchanged and an IFC already at the destination intact, with nothing left beside it. A scenario name the runner does not know fails the run.
+
 On Linux, point `OCS_BIN` at the matching Open CAD Studio executable and
 `OCS_BUNDLED_PLUGINS_DIR` at a directory containing the unpacked GIS
 plugin folder. Run it from the repository root.
 
 ```sh
 python3 tests/e2e/infra_objects.py
+python3 tests/e2e/infra_objects.py copied_pipe drawing_from_before_ids   # only these scenarios
 ```

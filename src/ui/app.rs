@@ -137,10 +137,49 @@ struct LocationPage {
     apply: Option<Job<String>>,
 }
 
+/// The service's list stays intact. A multi-layer preset is an extra choice
+/// on both pages, so it remains available after inspecting a single layer.
+#[derive(Clone)]
+struct WmsMenu {
+    caps: WmsCaps,
+    preset: Result<WmsLayer, String>,
+    combination_name: Option<String>,
+}
+
+impl WmsMenu {
+    fn fetch(url: &str, preset: &str) -> Result<Self, String> {
+        let caps = caps::fetch_wms(url)?;
+        let preset = caps.resolve_layer(None, preset);
+        let combination_name = preset.as_ref().ok().filter(|l| l.name.contains(',')).and_then(|l| import::wms_combination_preview(url, l));
+        Ok(Self { caps, preset, combination_name })
+    }
+
+    fn layers(&self) -> impl Iterator<Item = &WmsLayer> {
+        self.preset.iter().filter(|l| l.name.contains(',')).chain(&self.caps.layers)
+    }
+
+    fn selected(&self, choice: Option<&str>) -> Result<WmsLayer, String> {
+        match choice {
+            Some(name) => self.caps.resolve_layer(Some(name), ""),
+            None => self.preset.clone(),
+        }
+    }
+}
+
+fn wms_label(title: &str, name: &str) -> String {
+    if name.contains(',') {
+        format!("{} · {title}   ({name})", tr("Combinatie", "Combination"))
+    } else if title != name {
+        format!("{title}   ({name})")
+    } else {
+        name.to_owned()
+    }
+}
+
 struct RasterPage {
     server: Option<MapServer>,
-    caps: Option<WmsCaps>,
-    caps_job: Option<Job<WmsCaps>>,
+    menu: Option<WmsMenu>,
+    caps_job: Option<Job<WmsMenu>>,
     layer: Option<WmsLayer>,
     filter: String,
     format: String,
@@ -155,6 +194,14 @@ struct RasterPage {
     /// The import whose very large image waits for the user's answer
     /// ([`limit_popup`]), with its sizes.
     question: Option<(RasterImport, RasterLimit)>,
+}
+
+impl RasterPage {
+    fn clear_preview(&mut self) {
+        self.preview = None;
+        self.preview_texture = None;
+        self.preview_job = None;
+    }
 }
 
 /// Everything that decides which image an import fetches: the whole project
@@ -389,6 +436,17 @@ struct WfsPage {
     aci: i16,
     clip: bool,
     place: Option<Job<String>>,
+}
+
+impl WfsPage {
+    // Import reuses the result shown on the map. A response to an earlier
+    // choice must never become the geometry for a newly selected type.
+    fn clear_features(&mut self) {
+        self.fetch = None;
+        self.result = None;
+        self.preview.clear();
+        self.label.clear();
+    }
 }
 
 /// The themes, site and clip choice a test fetched for.
@@ -1742,7 +1800,7 @@ impl App {
             fit_pending: true,
             message: None,
             loc: LocationPage::default(),
-            raster: RasterPage { server: None, caps: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None, question: None },
+            raster: RasterPage { server: None, menu: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None, question: None },
             wfs: WfsPage { server: None, caps: None, caps_job: None, ft: None, filter: String::new(), limit: 5000, fetch: None, result: None, preview: Vec::new(), label: String::new(), text_m: 1.0, aci: 2, clip: true, place: None },
             osm: OsmPage { on: THEMES.iter().map(|t| t.default_on).collect(), labels: true, text_m: 2.0, clip: true, fetch: None, fetched: None, run: None },
             pdok: PdokPage { on: PDOK.iter().map(|d| d.default_on).collect(), run: None },
@@ -1776,6 +1834,10 @@ impl App {
     }
 
     fn set_draft_base(&mut self, site: Option<Site>) {
+        if self.saved_draft_base != site {
+            self.raster.clear_preview();
+            self.wfs.clear_features();
+        }
         self.saved_draft_base = site;
         self.has_site = self.saved_draft_base.is_some();
         self.draft = self.saved_draft_base.clone()
@@ -2239,19 +2301,39 @@ impl App {
     }
 
     // ── Rasterdata (WMS / TMS) ──────────────────────────────────────────────
+    fn select_raster_service(&mut self, server: MapServer, menu: Option<WmsMenu>, choice: Option<&str>) {
+        self.raster.clear_preview();
+        self.raster.filter.clear();
+        self.raster.menu = None;
+        self.raster.layer = None;
+        self.raster.caps_job = None;
+        self.raster.resolution = if server.kind == ServerKind::Xyz { 0.5 } else { 0.25 };
+        if let Some(menu) = menu {
+            self.set_wms_menu(menu, choice);
+        } else if server.kind == ServerKind::Wms {
+            let (url, preset) = (server.url.clone(), server.default_layer.clone());
+            self.raster.caps_job = Some(Job::spawn(tr("Capabilities ophalen…", "Fetching capabilities…"), move |_| WmsMenu::fetch(&url, &preset)));
+        }
+        self.raster.server = Some(server);
+    }
+
+    fn set_wms_menu(&mut self, menu: WmsMenu, choice: Option<&str>) {
+        match menu.selected(choice) {
+            Ok(layer) => {
+                self.raster.format = raster::default_format(&menu.caps, &layer.name);
+                self.raster.layer = Some(layer);
+                self.message = Some((true, tr_format!("{} lagen (WMS {}).", "{} layers (WMS {}).", menu.caps.layers.len(), menu.caps.version)));
+            }
+            Err(e) => self.err(e),
+        }
+        self.raster.menu = Some(menu);
+    }
+
     fn raster(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if let Some(r) = poll(&mut self.raster.caps_job) {
             match r {
-                Ok(c) => {
-                    let pre = self.raster.server.as_ref().map(|s| s.default_layer.clone()).unwrap_or_default();
-                    self.raster.layer = c.layers.iter().find(|l| l.name == pre).or(c.layers.first()).cloned();
-                    if let Some(l) = &self.raster.layer {
-                        self.raster.format = raster::default_format(&c, &l.name);
-                    }
-                    self.message = Some((true, tr_format!("{} lagen (WMS {}).", "{} layers (WMS {}).", c.layers.len(), c.version)));
-                    self.raster.caps = Some(c);
-                }
+                Ok(menu) => self.set_wms_menu(menu, None),
                 Err(e) => self.err(e),
             }
         }
@@ -2279,19 +2361,7 @@ impl App {
             egui::Grid::new("wms").num_columns(2).spacing([14.0, 7.0]).min_col_width(170.0).show(ui, |ui| {
                 ui.label(tr("Voorgedefinieerde server", "Predefined server"));
                 if let Some(s) = server_combo(ui, "wms_srv", &self.servers, &[ServerKind::Wms, ServerKind::Xyz], self.raster.server.as_ref()) {
-                    self.raster.caps = None;
-                    self.raster.layer = None;
-                    self.raster.preview = None;
-                    self.raster.preview_texture = None;
-                    self.raster.filter.clear();
-                    if s.kind == ServerKind::Wms {
-                        let url = s.url.clone();
-                        self.raster.caps_job = Some(Job::spawn(tr("Capabilities ophalen…", "Fetching capabilities…"), move |_| caps::fetch_wms(&url)));
-                        self.raster.resolution = 0.25;
-                    } else {
-                        self.raster.resolution = 0.5;
-                    }
-                    self.raster.server = Some(s);
+                    self.select_raster_service(s, None, None);
                 }
                 ui.end_row();
                 if let Some(s) = &self.raster.server {
@@ -2307,39 +2377,41 @@ impl App {
                     });
                     ui.end_row();
                 }
-                if let (Some(c), Some(ServerKind::Wms)) = (&self.raster.caps, self.raster.server.as_ref().map(|s| s.kind)) {
+                if let Some(menu) = &self.raster.menu {
                     ui.label(tr("Laag", "Layer"));
-                    ui.label(RichText::new(self.raster.layer.as_ref().map(|l| format!("{}  ({})", l.title, l.name)).unwrap_or_else(|| tr("— kies hieronder —", "— choose below —").into())).strong());
+                    ui.label(RichText::new(self.raster.layer.as_ref().map(|l| wms_label(&l.title, &l.name)).unwrap_or_else(|| tr("— kies hieronder —", "— choose below —").into())).strong());
                     ui.end_row();
                     ui.label(tr("Formaat", "Format"));
                     egui::ComboBox::from_id_salt("fmt").selected_text(self.raster.format.clone()).show_ui(ui, |ui| {
-                        for f in c.formats.iter().filter(|f| f.starts_with("image/png") || f.starts_with("image/jpeg")) {
+                        for f in menu.caps.formats.iter().filter(|f| f.starts_with("image/png") || f.starts_with("image/jpeg")) {
                             ui.selectable_value(&mut self.raster.format, f.clone(), f);
                         }
                     });
                     ui.end_row();
                 }
             });
-            if let (Some(c), Some(ServerKind::Wms)) = (&self.raster.caps, self.raster.server.as_ref().map(|s| s.kind)) {
+            if let Some(menu) = &self.raster.menu {
                 ui.add_space(4.0);
-                ui.add(egui::TextEdit::singleline(&mut self.raster.filter).hint_text(tr_format!("Filter {} lagen…", "Filter {} layers…", c.layers.len())).desired_width(f32::INFINITY));
+                ui.add(egui::TextEdit::singleline(&mut self.raster.filter).hint_text(tr_format!("Filter {} lagen…", "Filter {} layers…", menu.caps.layers.len())).desired_width(f32::INFINITY));
                 let mut chosen = None;
                 list_frame(ui, 170.0, "wms_layers", |ui| {
                     let f = self.raster.filter.to_lowercase();
-                    for l in c.layers.iter().filter(|l| f.is_empty() || l.name.to_lowercase().contains(&f) || l.title.to_lowercase().contains(&f)) {
+                    for l in menu.layers().filter(|l| f.is_empty() || l.name.to_lowercase().contains(&f) || l.title.to_lowercase().contains(&f)) {
                         let sel = self.raster.layer.as_ref().is_some_and(|x| x.name == l.name);
-                        let reproj = !l.crs.is_empty() && !l.crs.contains(&site.crs);
-                        let txt = format!("{}{}{}", l.title, if l.title != l.name { format!("   ({})", l.name) } else { String::new() }, if reproj { tr("   · herprojectie", "   · reprojection") } else { "" });
+                        let reproj = !l.crs.is_empty() && !l.crs.iter().any(|c| c == &site.crs || raster::wms_transform(c) == site.crs);
+                        let txt = format!("{}{}", wms_label(&l.title, &l.name), if reproj { tr("   · herprojectie", "   · reprojection") } else { "" });
                         if ui.selectable_label(sel, txt).clicked() {
                             chosen = Some(l.clone());
                         }
                     }
                 });
                 if let Some(l) = chosen {
-                    self.raster.format = raster::default_format(c, &l.name);
+                    if self.raster.layer.is_none() {
+                        self.message = None;
+                    }
+                    self.raster.format = raster::default_format(&menu.caps, &l.name);
                     self.raster.layer = Some(l);
-                    self.raster.preview = None;
-                    self.raster.preview_texture = None;
+                    self.raster.clear_preview();
                 }
             }
         });
@@ -2386,7 +2458,8 @@ impl App {
                     ui.label(tr("Laag in tekening", "Layer in drawing"));
                     let name = match (&self.raster.server, &self.raster.layer) {
                         (Some(s), _) if s.kind == ServerKind::Xyz => crate::emit::layer_name("GIS", &s.name),
-                        (_, Some(l)) => crate::emit::layer_name("GIS-WMS", &l.title),
+                        (Some(_), Some(l)) if l.name.contains(',') => self.raster.menu.as_ref().and_then(|m| m.combination_name.clone()).unwrap_or_default(),
+                        (Some(_), Some(l)) => crate::emit::layer_name("GIS-WMS", &l.title),
                         _ => "—".into(),
                     };
                     ui.label(RichText::new(name).monospace());
@@ -2398,15 +2471,37 @@ impl App {
     }
 
     // ── Vectordata (WFS) ────────────────────────────────────────────────────
+    fn select_wfs_service(&mut self, server: MapServer, caps: Option<WfsCaps>, choice: Option<&str>) {
+        self.wfs.clear_features();
+        self.wfs.filter.clear();
+        self.wfs.caps = None;
+        self.wfs.ft = None;
+        self.wfs.caps_job = None;
+        let url = server.url.clone();
+        self.wfs.server = Some(server);
+        if let Some(c) = caps {
+            self.set_wfs_types(c, choice);
+        } else {
+            self.wfs.caps_job = Some(Job::spawn(tr("Capabilities ophalen…", "Fetching capabilities…"), move |_| caps::fetch_wfs(&url)));
+        }
+    }
+
+    fn set_wfs_types(&mut self, c: WfsCaps, choice: Option<&str>) {
+        let Some(server) = self.wfs.server.as_ref() else { return };
+        match c.menu_type(choice, server) {
+            Ok(t) => {
+                self.wfs.ft = Some(t.clone());
+                self.message = Some((true, tr_format!("{} objecttypen (WFS {}).", "{} feature types (WFS {}).", c.types.len(), c.version)));
+            }
+            Err(e) => self.err(e),
+        }
+        self.wfs.caps = Some(c);
+    }
+
     fn wfs(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.wfs.caps_job) {
             match r {
-                Ok(c) => {
-                    let pre = self.wfs.server.as_ref().map(|s| s.default_layer.clone()).unwrap_or_default();
-                    self.wfs.ft = c.types.iter().find(|t| t.name == pre).or(c.types.first()).cloned();
-                    self.message = Some((true, tr_format!("{} objecttypen (WFS {}).", "{} feature types (WFS {}).", c.types.len(), c.version)));
-                    self.wfs.caps = Some(c);
-                }
+                Ok(c) => self.set_wfs_types(c, None),
                 Err(e) => self.err(e),
             }
         }
@@ -2441,13 +2536,7 @@ impl App {
             egui::Grid::new("wfs").num_columns(2).spacing([14.0, 7.0]).min_col_width(170.0).show(ui, |ui| {
                 ui.label(tr("Voorgedefinieerde server", "Predefined server"));
                 if let Some(s) = server_combo(ui, "wfs_srv", &self.servers, &[ServerKind::Wfs], self.wfs.server.as_ref()) {
-                    self.wfs.caps = None;
-                    self.wfs.ft = None;
-                    self.wfs.result = None;
-                    self.wfs.preview.clear();
-                    let url = s.url.clone();
-                    self.wfs.caps_job = Some(Job::spawn(tr("Capabilities ophalen…", "Fetching capabilities…"), move |_| caps::fetch_wfs(&url)));
-                    self.wfs.server = Some(s);
+                    self.select_wfs_service(s, None, None);
                 }
                 ui.end_row();
                 if let Some(j) = &self.wfs.caps_job {
@@ -2463,7 +2552,9 @@ impl App {
                     ui.label(RichText::new(self.wfs.ft.as_ref().map(|t| format!("{}  ({})", t.title, t.name)).unwrap_or_else(|| tr("— kies hieronder —", "— choose below —").into())).strong());
                     ui.end_row();
                     ui.label(tr("Max. aantal objecten", "Maximum number of features"));
-                    ui.add(egui::DragValue::new(&mut self.wfs.limit).speed(100).range(1..=200_000));
+                    if ui.add(egui::DragValue::new(&mut self.wfs.limit).speed(100).range(1..=200_000)).changed() {
+                        self.wfs.clear_features();
+                    }
                     ui.end_row();
                 }
             });
@@ -2481,9 +2572,11 @@ impl App {
                     }
                 });
                 if let Some(t) = chosen {
+                    if self.wfs.ft.is_none() {
+                        self.message = None;
+                    }
+                    self.wfs.clear_features();
                     self.wfs.ft = Some(t);
-                    self.wfs.result = None;
-                    self.wfs.preview.clear();
                 }
             }
         });
@@ -2695,9 +2788,8 @@ impl App {
             if ui.add_enabled(!busy, primary_button("OK")).on_hover_text(tr("Projectlocatie opslaan in de tekening", "Save the project location in the drawing")).clicked() {
                 match bridge::save_site(&self.draft) {
                     Ok(()) => {
-                        self.has_site = true;
                         let site = self.draft.clone();
-                        self.saved_draft_base = Some(site.clone());
+                        self.set_draft_base(Some(site.clone()));
                         let (origin, aerial) = (self.loc.geo_origin, self.loc.aerial);
                         let summary = tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, site.width, site.height);
                         if origin || aerial {
@@ -2737,13 +2829,13 @@ impl App {
             if ui.add_enabled(ready && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
                 // Captured now and bound to this drawing; over the soft
                 // limit the worker hands the popup back ([`Self::raster_polled`]).
-                let job = RasterImport { request: raster_request(&self.raster, &site), caps: self.raster.caps.clone(), fade: self.raster.fade };
+                let job = RasterImport { request: raster_request(&self.raster, &site), caps: self.raster.menu.as_ref().map(|m| m.caps.clone()), fade: self.raster.fade };
                 self.raster.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
                     run_raster(job, |code| crs::ensure(code).map(drop), |job| job.import(job.request.resolution, false, p))
                 }));
             }
             if ui.add_enabled(ready && self.raster.preview_job.is_none(), egui::Button::new(tr("Test — voorbeeld op kaart", "Test — preview on map"))).clicked() {
-                let (server, caps, layer, fmt, s) = (self.raster.server.clone().unwrap(), self.raster.caps.clone(), self.raster.layer.clone(), self.raster.format.clone(), site.clone());
+                let (server, caps, layer, fmt, s) = (self.raster.server.clone().unwrap(), self.raster.menu.as_ref().map(|m| m.caps.clone()), self.raster.layer.clone(), self.raster.format.clone(), site.clone());
                 self.raster.preview_job = Some(Job::spawn(tr("Voorbeeld ophalen…", "Fetching preview…"), move |_| match server.kind {
                     ServerKind::Xyz => raster::preview_xyz(&s, &server),
                     _ => raster::preview_wms(&s, caps.as_ref().ok_or(tr("geen capabilities", "no capabilities"))?, layer.as_ref().ok_or(tr("geen laag", "no layer"))?, &fmt, 900),
@@ -3870,7 +3962,7 @@ impl App {
                 (tr("TIN maken", "Create TIN"), (|opt, p| terrein::create(opt, terrein::TinSource::Auto, p)) as fn(&CivielOptions, &dyn Fn(String)) -> Result<String, String>),
                 (tr("Hoogtelijnen", "Contours"), |opt, p| terrein::contours(opt, terrein::Surface::Auto, p)),
                 (tr("Hoogteanalyse", "Elevation analysis"), |opt, _| terrein::analysis(opt, terrein::Surface::Auto)),
-                (tr("Grondverzet", "Earthworks"), |opt, p| terrein::volume(opt, terrein::Design::Auto, p)),
+                (tr("Grondverzet", "Earthworks"), |opt, p| terrein::volume(opt, terrein::Design::Auto, None, p)),
                 (tr("As maken", "Create alignment"), |opt, _| as_profiel::create(opt, as_profiel::AxisInput::Line(None), None, None)),
                 (tr("As verschuiven", "Offset alignment"), |opt, _| as_profiel::offsets(opt, None)),
                 (tr("Ontwerpprofiel", "Design profile"), |opt, _| as_profiel::design_profile(opt, None, None, None)),
@@ -3904,6 +3996,7 @@ impl App {
                         url: if kind == ServerKind::Xyz { self.srv.url.trim().to_string() } else { crate::gis::http::clean_service_url(&self.srv.url) },
                         attribution: String::new(),
                         default_layer: String::new(),
+                        exact_layer: false,
                         max_zoom: (kind == ServerKind::Xyz).then_some(19),
                         min_zoom: None,
                         builtin: false,
@@ -3969,7 +4062,7 @@ impl App {
                     ui.end_row();
                     for s in self.servers.iter().filter(|s| s.region == r) {
                         ui.label(RichText::new(s.kind.label()).monospace().small());
-                        ui.label(&s.name);
+                        ui.label(server_label(s));
                         ui.label(RichText::new(&s.url).small().weak());
                         if s.builtin {
                             ui.label(RichText::new(tr("standaard", "predefined")).small().weak());
@@ -4199,6 +4292,14 @@ fn server_region_label(region: &str) -> &str {
     }
 }
 
+fn server_label(s: &MapServer) -> String {
+    if !s.builtin && !s.default_layer.is_empty() {
+        format!("{} · {}", s.name, s.default_layer)
+    } else {
+        s.name.clone()
+    }
+}
+
 fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerKind], current: Option<&MapServer>) -> Option<MapServer> {
     let mut picked = None;
     egui::ComboBox::from_id_salt(id)
@@ -4206,7 +4307,7 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
         .height(480.0)
         // The list holds a filter field: a click in it must not close the list.
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .selected_text(current.map(|s| s.name.clone()).unwrap_or_else(|| crate::lang::tr("— kies een server —", "— choose a server —").into()))
+        .selected_text(current.map(server_label).unwrap_or_else(|| crate::lang::tr("— kies een server —", "— choose a server —").into()))
         .show_ui(ui, |ui| {
             // Hundreds of presets worldwide: a filter on name, country and URL.
             let fid = ui.make_persistent_id((id, "filter"));
@@ -4218,7 +4319,7 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
             ui.data_mut(|d| d.insert_temp(fid, filter.clone()));
             let words: Vec<String> = filter.to_lowercase().split_whitespace().map(str::to_string).collect();
             let hit = |s: &MapServer| {
-                let hay = format!("{} {} {} {} {}", s.name, s.region, server_region_label(&s.region), s.url, s.id).to_lowercase();
+                let hay = format!("{} {} {} {} {} {}", s.name, s.region, server_region_label(&s.region), s.url, s.id, s.default_layer).to_lowercase();
                 words.iter().all(|w| hay.contains(w.as_str()))
             };
             let mut region = "";
@@ -4227,7 +4328,7 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
                     region = &s.region;
                     ui.label(RichText::new(server_region_label(region).to_uppercase()).small().color(ACCENT));
                 }
-                let label = if s.kind == ServerKind::Xyz { format!("{}   [{}]", s.name, crate::lang::tr("tegels", "tiles")) } else { s.name.clone() };
+                let label = if s.kind == ServerKind::Xyz { format!("{}   [{}]", s.name, crate::lang::tr("tegels", "tiles")) } else { server_label(s) };
                 if ui.selectable_label(current.is_some_and(|c| c.id == s.id), label).clicked() {
                     picked = Some(s.clone());
                     ui.close();
@@ -4481,6 +4582,7 @@ mod server_combo_tests {
             default_layer: String::new(),
             max_zoom: None,
             min_zoom: None,
+            exact_layer: false,
             builtin: true,
         }
     }

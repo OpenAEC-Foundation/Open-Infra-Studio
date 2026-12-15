@@ -44,7 +44,7 @@ dependencies = [
 [[package]]
 name = "acadrust"
 version = "0.6.9"
-source = "git+https://github.com/hakanaktt/acadrust.git?rev=a5276862ad93bd522ed52679bb3f2974e3b2985b#a5276862ad93bd522ed52679bb3f2974e3b2985b"
+source = "git+https://github.com/hakanaktt/acadrust.git?rev=5dc5c6c06044574681f76afb4304b209883e667b#5dc5c6c06044574681f76afb4304b209883e667b"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -2771,7 +2771,7 @@ dependencies = [
 [[package]]
 name = "ocs_plugin_api"
 version = "0.2.1"
-source = "git+https://github.com/HakanSeven12/OpenCADStudio?rev=b261dd3cec12fae011c9560deeac9fa09ecbc1a7#b261dd3cec12fae011c9560deeac9fa09ecbc1a7"
+source = "git+https://github.com/HakanSeven12/OpenCADStudio?rev=ea0f51e65c546198bba333c95afff016d5f1866f#ea0f51e65c546198bba333c95afff016d5f1866f"
 dependencies = [
  "bincode",
  "cargo-lock",
@@ -2807,7 +2807,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "open-infra"
-version = "2026.49.1"
+version = "2026.51.0"
 dependencies = [
  "bincode",
  "chrono",
@@ -2817,6 +2817,7 @@ dependencies = [
  "earcutr 0.4.3",
  "eframe",
  "egui_extras",
+ "hex",
  "image",
  "klic2geo",
  "las",
@@ -2827,6 +2828,7 @@ dependencies = [
  "proj4rs",
  "quick-xml 0.41.0",
  "rfd",
+ "ring",
  "roxmltree 0.21.1",
  "rusqlite",
  "rustix 1.1.5",
@@ -2835,6 +2837,7 @@ dependencies = [
  "shapefile",
  "tiff",
  "ureq",
+ "uuid",
  "windows-sys 0.61.2",
  "winit",
  "zip",
@@ -2842,7 +2845,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-civiel"
-version = "2026.49.1"
+version = "2026.51.0"
 dependencies = [
  "ocs_plugin_api",
  "open-infra",
@@ -2852,7 +2855,7 @@ dependencies = [
 [[package]]
 name = "opencaddocument"
 version = "0.1.0"
-source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=2b9c8db176d2c5145f3eebc1358a75ab90df0cd1#2b9c8db176d2c5145f3eebc1358a75ab90df0cd1"
+source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=def3ebf3ee8da55578233f18ef2c4e818d7124f6#def3ebf3ee8da55578233f18ef2c4e818d7124f6"
 dependencies = [
  "acadrust 0.6.9",
  "serde",
