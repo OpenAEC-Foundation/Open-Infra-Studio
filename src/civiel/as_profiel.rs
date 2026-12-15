@@ -1243,8 +1243,8 @@ fn revised_note(h: Handle, name: &str, changed: bool, from_file: Option<&str>, u
 }
 
 /// What was drawn on axis `h` (`name`), with the command that makes each
-/// again: by its handle (the profiles in the graph, labels) or its name
-/// (design profile, corridor).
+/// again: by its handle (the profiles in the graph, labels, design profile,
+/// corridor), or, drawn before they kept it, its name.
 fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
     let mut stale = Vec::new();
     let products: Vec<String> = super::graaf::read().into_iter().filter(|p| super::api::parse_handle(&p.as_handle).ok() == Some(h)).map(|p| p.soort).collect();
@@ -1259,7 +1259,15 @@ fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
     if index.iter().any(|(k, key, hs)| k == "ontwerpprofiel" && !hs.is_empty() && (key.eq_ignore_ascii_case(hex) || key == name)) {
         stale.push(format!("{} (CIV_DESIGN_PROFILE)", crate::lang::tr("ontwerpprofiel", "design profile")));
     }
-    let corridors: Vec<&str> = index.iter().filter(|(k, key, _)| k == "corridor" && key.strip_prefix("Corridor ") == Some(name)).map(|(_, key, _)| key.as_str()).collect();
+    // Under its name and axis; before that, under its name alone.
+    let mut corridors: Vec<&str> = index
+        .iter()
+        .filter(|(k, _, hs)| k == "corridor" && !hs.is_empty())
+        .map(|(_, key, _)| super::corridor::from_index_key(key))
+        .filter(|(corridor, axis)| corridor.strip_prefix("Corridor ") == Some(name) && axis.is_none_or(|a| a == h))
+        .map(|(corridor, _)| corridor)
+        .collect();
+    corridors.dedup();
     if !corridors.is_empty() {
         stale.push(format!("{} (CIV_CORRIDOR)", corridors.join(", ")));
     }

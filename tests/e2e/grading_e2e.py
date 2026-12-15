@@ -266,7 +266,7 @@ def main():
             d = run.cmd(f"CIV_MASS_HAUL AS={s['as']['as']} BRON=TIN VRIJ=50 FACTOR=0.9 HERGEBRUIK=80 PLAATS={rd(-150, -400)}")
             c = s["gb"]
             ok = close(d["afgraven_m3"], c["afgraven_m3"], 0.03, 5.0) and close(d["ophogen_m3"], c["ophogen_m3"], 0.03, 5.0)
-            return ok, f"measured on the TINs: cut {d['afgraven_m3']:.0f}, fill {d['ophogen_m3']:.0f} m³ against the corridor list {c['afgraven_m3']:.0f} / {c['ophogen_m3']:.0f}"
+            return ok, f"measured on the TINs: cut {d['afgraven_m3']:.0f}, fill {d['ophogen_m3']:.0f} m³ against the corridor sections {c['afgraven_m3']:.0f} / {c['ophogen_m3']:.0f}"
 
         plots = [SITE[0] + 80, SITE[1] - 105, SITE[0] + 160, SITE[1] + 35]
 
@@ -327,7 +327,7 @@ def main():
         run.step("capture of the cut/fill map", capture_map)
         run.step("grid volume against TIN", volume_grid)
         run.step("corridor", corridor)
-        run.step("mass haul (corridor list)", mass_haul)
+        run.step("mass haul (corridor sections)", mass_haul)
         run.step("mass haul (measured on TINs)", mass_haul_tin)
         run.step("captures of the diagram and site", capture_diagram)
         run.step("saved", save)

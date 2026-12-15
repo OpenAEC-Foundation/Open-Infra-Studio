@@ -656,7 +656,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_MASS_HAUL",
         doc: "Mass haul diagram of an axis from its corridor's cut and fill per section (or measured on the TINs): balance points, haul (m³·km), free haul and overhaul, surplus/shortage; drawn as a graph, returned per station.",
-        args: &[AXIS, k("source", "BRON", Ty::Choice(&["AUTO", "CORRIDOR", "TIN"]), "Where cut and fill come from"), k("csv", "CSV", Ty::Path, "The corridor list to use (the csv a CIV_CORRIDOR answered with); needed when the axis has several"), k("factor", "FACTOR", Ty::Num, "Bulking factor"), k("reuse_pct", "HERGEBRUIK", Ty::Num, "Reuse of cut (%)"), k("free_haul", "VRIJ", Ty::Num, "Free haul distance (m)"), AT],
+        args: &[AXIS, k("source", "BRON", Ty::Choice(&["AUTO", "CORRIDOR", "TIN"]), "Where cut and fill come from"), k("csv", "CSV", Ty::Path, "A section list to read instead of the corridor on the axis (a csv CIV_CORRIDOR wrote, or your own)"), k("factor", "FACTOR", Ty::Num, "Bulking factor"), k("reuse_pct", "HERGEBRUIK", Ty::Num, "Reuse of cut (%)"), k("free_haul", "VRIJ", Ty::Num, "Free haul distance (m)"), AT],
     },
     // 3D model.
     Cmd {

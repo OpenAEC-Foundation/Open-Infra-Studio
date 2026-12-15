@@ -879,44 +879,63 @@ def tagged(send, value):
     return {e["handle"] for e in send("query")["entities"] if value in fields(send, e["handle"], "OPENINFRA")}
 
 
+def corridor_of(send, axis):
+    """The handles of the entities of the corridor named Weg on `axis`."""
+    return {e["handle"] for e in send("query")["entities"] if {"corridor=Corridor Weg", f"as_handle={axis}"} <= set(fields(send, e["handle"], "OPENINFRA"))}
+
+
 def corridor_drawn_again(root):
     # A corridor computed again on its axis replaces the one it computed
-    # before, in one undo step: its surfaces, bodies, cross sections and
-    # volumes table, in the place they had. The road and its courses keep
-    # their GlobalIds; a corridor on another axis is not touched. After
-    # saving and reopening it is still the same corridor.
+    # before, in one undo step: its surfaces, bodies, cross sections, volumes
+    # table and the section volumes the mass haul reads, in the place they
+    # had. The road and its courses keep their GlobalIds; a corridor on
+    # another axis is not touched, also not on an axis of the same name (an
+    # existing road on B). After saving and reopening it is still the same
+    # corridor.
     with drawing(root) as (send, command):
         on_local_ground(root, command)
         axis = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "axis", part=None)["as"]
         layer = next(e["layer"] for e in send("query")["entities"] if e["handle"] == axis)
         other = command("CIV_ALIGNMENT PI=5,25;55,25 NAAM=Pad", "other", part=None)["as"]
-        for a, n in ((axis, "weg"), (other, "pad")):
+        existing = command("CIV_ALIGNMENT PI=5,5;55,5 NAAM=Weg STATUS=B", "existing", part=None)["as"]
+        for a, n, z in ((axis, "weg", 10.5), (other, "pad", 10.5), (existing, "bestaand", 10.2)):
             command(f"CIV_LONG_PROFILE AS={a}", "length_" + n, part=None)
-            command(f"CIV_DESIGN_PROFILE AS={a} PVI=0:10.5;50:10.5", "design_" + n, part=None)
+            command(f"CIV_DESIGN_PROFILE AS={a} PVI=0:{z};50:{z}", "design_" + n, part=None)
         command(f"CIV_CORRIDOR AS={other} SJABLOON=weg FREQUENTIE=10", "pad", part=None)
         pad = tagged(send, "corridor=Corridor Pad")
+        existing_run = command(f"CIV_CORRIDOR AS={existing} SJABLOON=weg FREQUENTIE=10", "existing_corridor", part=None)
+        existing_corridor = corridor_of(send, existing)
         start = {e["handle"] for e in send("query")["entities"]}
-        command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "first", part=None)
+        first_run = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "first", part=None)
         drawn = {e["handle"] for e in send("query")["entities"]} - start
-        first = tagged(send, "corridor=Corridor Weg")
+        first = corridor_of(send, axis)
         first_ids = sorted(oi_ids(send, first).values())
         first_ifc = export_ifc(command, root / "first.ifc", "first_ifc")[0]
         command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.8;50:10.8", "design_again", part=None)
         before = {e["handle"] for e in send("query")["entities"]}
         again = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "again", part=None)
         now = {e["handle"] for e in send("query")["entities"]}
-        second = tagged(send, "corridor=Corridor Weg")
+        second = corridor_of(send, axis)
         second_ids = sorted(oi_ids(send, second).values())
         second_ifc = export_ifc(command, root / "second.ifc", "second_ifc")[0]
         pad_after = tagged(send, "corridor=Corridor Pad")
+        existing_after = corridor_of(send, existing)
         assert send("run", cmd="U")["status"] == "completed"
         undone = {e["handle"] for e in send("query")["entities"]}
         send("save", path=str(root / "weg.dwg"))
     with drawing(root, root / "weg.dwg") as (send, command):
-        command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "reopened", part=None)
-        reopened = tagged(send, "corridor=Corridor Weg")
+        # The mass haul of the corridor the undo brought back, not of the
+        # run it took back, whose list lies beside the drawing.
+        unhauled = {e["handle"] for e in send("query")["entities"]}
+        haul_undone = command(f"CIV_MASS_HAUL AS={axis}", "haul_undone", part=None)
+        hauled = {e["handle"] for e in send("query")["entities"]} - unhauled
+        reopened_run = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "reopened", part=None)
+        reopened = corridor_of(send, axis)
         reopened_ids = sorted(oi_ids(send, reopened).values())
-        total = len(send("query")["entities"])
+        total = len(send("query")["entities"]) - len(hauled)
+        # Each axis of the name its own corridor's volumes.
+        haul_reopened = command(f"CIV_MASS_HAUL AS={axis}", "haul_reopened", part=None)
+        haul_existing = command(f"CIV_MASS_HAUL AS={existing}", "haul_existing", part=None)
     # A drawing saved before runs were kept (origin/main, 7e3d794): the
     # axis drawn again under its name and status is revised, with its
     # stationing found where it lies; the corridor computed again replaces
@@ -952,8 +971,16 @@ def corridor_drawn_again(root):
     assert before - drawn <= now, ("drawn again removed more", (before - drawn) - now)
     assert len(second) == len(first) and second_ids == first_ids, (len(first), len(second))
     assert road_ids(second_ifc) == road_ids(first_ifc) and road_ids(first_ifc), (road_ids(first_ifc), road_ids(second_ifc))
+    roads = [sorted(re.findall(r"IFCROAD\('([0-9A-Za-z_$]{22})',\$,'Corridor Weg'", ifc)) for ifc in (first_ifc, second_ifc)]
+    assert len(roads[0]) == 2 and roads[1] == roads[0], ("each axis named Weg is its own road", roads)
+    fill = lambda d: round(d["ophogen_m3"], 1)
+    print("corridor_drawn_again (mass haul):", {"first": fill(first_run), "again": fill(again), "undone": fill(haul_undone), "reopened": (fill(reopened_run), fill(haul_reopened)), "existing": (fill(existing_run), fill(haul_existing))})
+    assert fill(first_run) != fill(again) and fill(haul_undone) == fill(first_run), ("the mass haul reads the corridor in the drawing", haul_undone.get("bron"))
+    assert fill(haul_reopened) == fill(reopened_run) and fill(haul_existing) == fill(existing_run) != fill(reopened_run), (haul_reopened.get("bron"), haul_existing.get("bron"))
+    assert haul_reopened["csv"] != haul_existing["csv"], ("each axis named Weg its own list", haul_reopened["csv"])
     assert generated_courses(second_ifc, "Corridor Weg") == generated_courses(first_ifc, "Corridor Weg"), "the courses changed GlobalId"
     assert pad_after == pad and pad, ("the other corridor changed", pad, pad_after)
+    assert existing_after == existing_corridor and existing_corridor and not existing_corridor & first, ("the corridor of the existing road changed", existing_corridor, existing_after)
     assert undone == before, ("one undo brings back the earlier corridor", len(before), len(undone))
     assert len(reopened) == len(first) and reopened_ids == first_ids and total == len(now), (len(reopened), total, len(now))
 

@@ -512,10 +512,94 @@ pub fn profile_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<Ve
     (pts.len() >= 2).then(|| as_profiel::fit_curves(&pts, l))
 }
 
+/// The index key of a corridor's lines (kind `corridor`): its name and its
+/// axis, `Corridor <name> #<axis handle>`. A corridor drawn before it kept
+/// its axis has its name alone.
+pub fn index_key(corridor: &str, axis: Handle) -> String {
+    format!("{corridor} #{}", super::api::handle_text(axis))
+}
+
+/// A corridor's name and axis from its index key ([`index_key`]).
+pub fn from_index_key(key: &str) -> (&str, Option<Handle>) {
+    match key.rsplit_once(" #") {
+        Some((name, hex)) => match super::api::parse_handle(hex) {
+            Ok(h) => (name, Some(h)),
+            Err(_) => (key, None),
+        },
+        None => (key, None),
+    }
+}
+
+/// The drawing's record of each corridor run's section volumes (NOD
+/// XRecord `OPENINFRA/SECTIONS`): mass haul reads the corridor of an axis
+/// by that axis, not by a list beside the drawing.
+const SECTIONS: &str = "SECTIONS";
+
+/// One corridor run's sections: the run (its `rerun` key), the corridor's
+/// name, the axis it followed (handle), whether it covers the whole axis,
+/// the first entity it drew (gone when the corridor is erased), and per
+/// section the distance along the axis (m) with the cut and fill (m³) since
+/// the section before.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct RunSections {
+    run: String,
+    corridor: String,
+    axis: String,
+    whole: bool,
+    first: String,
+    rows: Vec<[f64; 3]>,
+}
+
+fn rounded(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// The kept runs whose corridor is still in the drawing.
+fn standing_sections() -> Result<Vec<RunSections>, String> {
+    let all: Vec<(RunSections, Handle)> = crate::bridge::json_record_read(SECTIONS)
+        .and_then(|s| serde_json::from_str::<Vec<RunSections>>(&s).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|r| super::api::parse_handle(&r.first).ok().map(|h| (r, h)))
+        .collect();
+    let firsts: Vec<Handle> = all.iter().map(|(_, h)| *h).collect();
+    let found = if firsts.is_empty() { Vec::new() } else { crate::bridge::entities(&firsts)? };
+    Ok(all.into_iter().zip(found).filter(|(_, e)| e.is_some()).map(|((r, _), _)| r).collect())
+}
+
+/// Keeps a run's sections in place of the earlier run on its key.
+fn keep_sections(new: RunSections) -> Result<(), String> {
+    let mut all = standing_sections()?;
+    all.retain(|r| r.run != new.run);
+    all.push(new);
+    crate::bridge::json_record_write(SECTIONS, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
+}
+
+/// The section volumes of the corridor on `axis`, as (distance along the
+/// axis in m, cut m³, fill m³ since the section before), with the
+/// corridor's name: its run over the whole axis, else its runs over station
+/// ranges in order along the axis. `None` when the axis has no corridor.
+pub fn sections_of(axis: Handle) -> Result<Option<(String, Vec<[f64; 3]>)>, String> {
+    let mut mine: Vec<RunSections> = standing_sections()?.into_iter().filter(|r| super::api::parse_handle(&r.axis).ok() == Some(axis) && r.rows.len() >= 2).collect();
+    if let Some(i) = mine.iter().position(|r| r.whole) {
+        let r = mine.swap_remove(i);
+        return Ok(Some((r.corridor, r.rows)));
+    }
+    let Some(name) = mine.first().map(|r| r.corridor.clone()) else { return Ok(None) };
+    mine.sort_by(|a, b| a.rows[0][0].total_cmp(&b.rows[0][0]));
+    let mut rows: Vec<[f64; 3]> = Vec::new();
+    for row in mine.iter().flat_map(|r| &r.rows) {
+        if rows.last().is_none_or(|last| row[0] > last[0]) {
+            rows.push(*row);
+        }
+    }
+    Ok(Some((name, rows)))
+}
+
 /// The assembly the newest corridor on an axis was built with.
-pub fn assembly_of(doc: &CadDocument, axis_name: &str) -> Option<String> {
+pub fn assembly_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<String> {
     doc.model_space_entities()
-        .filter(|e| super::data_value(e, "corridor").is_some() && super::data_value(e, "as").as_deref() == Some(axis_name))
+        .filter(|e| super::data_value(e, "corridor").is_some() && as_profiel::made_for(e, axis, axis_name))
         .filter_map(|e| super::data_value(e, "sjabloon"))
         .last()
 }
@@ -1287,7 +1371,10 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     };
     let mut out = Out::default();
     let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
-    let data = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("sjabloon", asm.name.clone())]);
+    // The corridor is its axis's: by the axis's handle, as a design profile
+    // is ([`as_profiel::made_for`]). Two axes of one name have a corridor each.
+    let axis_hex = super::api::handle_text(axis_h);
+    let data = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("sjabloon", asm.name.clone())]);
     // Design surface: strips between consecutive sections.
     let faces_spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     // One mesh per surface in natural colours, or one by layer.
@@ -1322,13 +1409,13 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let (datum_faces, formation_faces) = (datum_mesh.faces(), formation_mesh.faces());
     if asm.has_layers() {
         let dspec = ctx.layer("GW", "CUNET_BODEM", Element::G)?;
-        let ddata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("oppervlak", crate::lang::tr("onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)").into())]);
+        let ddata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", crate::lang::tr("onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)").into())]);
         let e = datum_mesh.finish(&dspec.name, None, Some(&ddata));
         other_meshes += e.len();
         out.put(&dspec, e);
         if formation_faces > 0 {
             let fspec = ctx.layer("VH", "FUNDERING", Element::G)?;
-            let fdata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("oppervlak", crate::lang::tr("bovenkant fundering (formatie)", "top of the foundation (formation)").into())]);
+            let fdata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", crate::lang::tr("bovenkant fundering (formatie)", "top of the foundation (formation)").into())]);
             let e = formation_mesh.finish(&fspec.name, None, Some(&fdata));
             other_meshes += e.len();
             out.put(&fspec, e);
@@ -1456,7 +1543,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             continue;
         }
         let spec = nlcs_layer(&ctx, id, Element::G)?;
-        let mut pairs = vec![("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("naam", format!("{name}: {material}"))];
+        let mut pairs = vec![("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("naam", format!("{name}: {material}"))];
         if kerb {
             pairs.push(("band", material.clone()));
         } else {
@@ -1468,7 +1555,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let ditch_faces = solids.ditches.faces();
     if ditch_faces > 0 {
         let spec = ctx.layer("GW", "WATERGANG_SLOOT", Element::G)?;
-        let d = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("onderdeel", "sloot".into()), ("naam", format!("{name}: {}", crate::lang::tr("sloot", "ditch")))]);
+        let d = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("onderdeel", "sloot".into()), ("naam", format!("{name}: {}", crate::lang::tr("sloot", "ditch")))]);
         bout.put(&spec, solids.ditches.finish(&spec.name, colour(nlcs_id("GW", "WATERGANG_SLOOT_BODEM")), Some(&d)));
     }
     // The corridor's earlier run on this axis and range, which this one
@@ -1478,19 +1565,26 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     // The axis by its handle: a revised axis keeps it, and an axis of
     // another status under the same name has its own corridor.
     let range = if whole { String::new() } else { format!(" {}-{}", station(al.start + lo), station(al.start + hi)) };
-    let run = super::rerun::key("corridor", &format!("{corridor} {}{range}", super::api::handle_text(axis_h)));
+    let run = super::rerun::key("corridor", &format!("{corridor} {axis_hex}{range}"));
     let mut earlier = super::rerun::drawn(&run);
     let mut unknown = None;
     let mut before_runs = false;
+    // Other axes of this name (an existing road on B, its design on N):
+    // each has its own corridor.
+    let namesakes = as_profiel::axes_named(&doc, &al.name).len() > 1;
     if earlier.is_empty() && whole {
         // A corridor drawn before its runs were kept: what carries its
-        // name and its lines in the index, when only this axis has that
-        // name. Its section views carry no name of their own.
-        let mut named = doc.model_space_entities().filter(|e| super::data_value(e, "corridor").as_deref() == Some(corridor.as_str())).map(|e| e.common().handle).collect::<Vec<_>>();
+        // name, but not its axis, and its lines in the index under its name
+        // alone, when only this axis has that name. Its section views carry
+        // no name of their own.
+        let mut named = doc
+            .model_space_entities()
+            .filter(|e| super::data_value(e, "corridor").as_deref() == Some(corridor.as_str()) && super::data_value(e, "as_handle").is_none())
+            .map(|e| e.common().handle)
+            .collect::<Vec<_>>();
         named.extend(crate::bridge::index_read().into_iter().filter(|(k, n, _)| k == "corridor" && *n == corridor).flat_map(|(_, _, h)| h));
-        let axes = as_profiel::axes_named(&doc, &al.name);
-        if axes.len() > 1 && !named.is_empty() {
-            unknown = Some(axes.len());
+        if namesakes && !named.is_empty() {
+            unknown = Some(as_profiel::axes_named(&doc, &al.name).len());
         } else {
             before_runs = !named.is_empty();
             earlier = named;
@@ -1555,8 +1649,13 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         // The design surface and the corridor's lines, for later commands.
         let first_line = (mesh_count + other_meshes).min(handles.len());
         crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
-        // A corridor over a station range joins the others on its axis.
-        crate::bridge::index_add("corridor", &corridor, &handles[first_line..(first_line + lines_n).min(handles.len())], whole);
+        // Under its name and its axis: a corridor over a station range joins
+        // the others on its axis; what a run replaces leaves the index.
+        crate::bridge::index_add("corridor", &index_key(&corridor, axis_h), &handles[first_line..(first_line + lines_n).min(handles.len())], false);
+        // Its section volumes, for mass haul: by its axis, in this step.
+        let rows = sections.iter().zip(&vols).map(|(sct, v)| [rounded(sct.s), rounded(v.0), rounded(v.1)]).collect();
+        let first = handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default();
+        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows })?;
         Ok((handles, body_count, view_count))
     })?;
     super::api::note("lichamen", body_count);
@@ -1581,7 +1680,9 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             dec(vd.1, 1)
         ));
     }
+    // Named after the corridor; beside a namesake's, also after its axis.
     let file = name.replace(' ', "_").to_lowercase();
+    let file = if namesakes { format!("{file}_{}", axis_hex.to_lowercase()) } else { file };
     let csv_path = crate::bridge::beside_drawing(&format!("corridor_{file}.csv"));
     // The name it got: mass haul and the answer read it.
     let csv_path = crate::output::write(&csv_path, csv);
