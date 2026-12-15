@@ -400,6 +400,9 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         parts.push(format!("oppervlak {name}{} ({} driehoeken)", if what.is_empty() { String::new() } else { format!(" ({what})") }, tin.triangles.len()));
     }
     let axis = ctx.layer("AM", "AS", Element::G)?;
+    let axes_doc = if x.alignments.is_empty() { None } else { Some(super::document(&["as"], &[])?) };
+    let mut revised: Vec<(Handle, EntityType, EntityType, String)> = Vec::new();
+    let mut axis_handles: Vec<Option<Handle>> = Vec::new();
     for a in &x.alignments {
         let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| seg_to_drawing(&ctx, s)).collect() };
         // The clothoids as arcs, restored exactly from the object data.
@@ -413,12 +416,34 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         c.color = ocs_plugin_api::host::codec::Color::ByLayer;
         c.linetype_scale = ctx.k;
         c.extended_data.add_record(d);
-        out.put(&axis, [e]);
+        let found = match &axes_doc {
+            Some(doc) => super::as_profiel::axis_to_revise(doc, &a.name, Some(ctx.opt.nlcs.status))?.0,
+            None => None,
+        };
+        let old = match found {
+            Some((h, _)) => crate::bridge::entities(&[h])?.into_iter().flatten().next(),
+            None => None,
+        };
+        match old {
+            Some(old) => {
+                let h = old.common().handle;
+                revised.push((h, super::as_profiel::revise_axis(&old, e), old, a.name.clone()));
+                axis_handles.push(Some(h));
+            }
+            None => {
+                out.put(&axis, [e]);
+                axis_handles.push(None);
+            }
+        }
         parts.push(format!(
-            "as {} ({:.0} m{})",
+            "as {} ({:.0} m{}{})",
             a.name,
             al.length() / ctx.f,
-            if a.spirals > 0 { format!(", {} overgangsbogen", a.spirals) } else { String::new() }
+            if a.spirals > 0 { format!(", {} overgangsbogen", a.spirals) } else { String::new() },
+            match axis_handles.last() {
+                Some(Some(h)) => trf!(", herzien: {}", ", revised: {}", super::api::handle_text(*h)),
+                _ => String::new(),
+            }
         ));
     }
     // One undo step with the drawing's object index; the layer group
@@ -453,18 +478,36 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             }
             replaced = placement.apply(&label, &new_ground)?;
         }
-        // The axes were put last, on their own layer: their handles end the list.
-        for (a, h) in x.alignments.iter().zip(&handles[handles.len().saturating_sub(x.alignments.len())..]) {
-            crate::bridge::index_add("as", &a.name, &[*h], false);
+        if !revised.is_empty() {
+            crate::bridge::update_drawn(&label, revised.iter().map(|(_, new, _, _)| new.clone()).collect())?;
+        }
+        // The new axes were put last, on their own layer: their handles end the list.
+        let fresh = axis_handles.iter().filter(|h| h.is_none()).count();
+        let mut new_axes = handles[handles.len().saturating_sub(fresh)..].iter();
+        for (a, h) in x.alignments.iter().zip(axis_handles.iter_mut()) {
+            if h.is_none() {
+                *h = new_axes.next().copied();
+            }
+            if let Some(h) = h {
+                crate::bridge::index_add("as", &a.name, &[*h], false);
+            }
         }
         Ok(handles)
     })?;
-    let n = handles.len();
+    let n = handles.len() + revised.len();
     super::api::note("punten", x.points.len());
     super::api::note("oppervlakken", x.surfaces.iter().map(|(n, f)| serde_json::json!({"naam": n, "driehoeken": f.len()})).collect::<Vec<_>>());
-    let axes = &handles[handles.len().saturating_sub(x.alignments.len())..];
-    super::api::note("assen", x.alignments.iter().zip(axes).map(|(a, h)| serde_json::json!({"naam": a.name, "handle": super::api::handle_text(*h), "beginstation": a.start})).collect::<Vec<_>>());
+    super::api::note("assen", x.alignments.iter().zip(&axis_handles).map(|(a, h)| serde_json::json!({"naam": a.name, "handle": h.map(super::api::handle_text).unwrap_or_default(), "beginstation": a.start})).collect::<Vec<_>>());
+    let mut stale = Vec::new();
+    for (h, new, old, name) in &revised {
+        if super::labels::entity_fingerprint(new) != super::labels::entity_fingerprint(old) {
+            stale.extend(super::as_profiel::drawn_on(*h, &super::api::handle_text(*h), name));
+        }
+    }
+    super::api::note("herzien", revised.iter().map(|(h, _, _, _)| super::api::handle_text(*h)).collect::<Vec<_>>());
+    super::api::note("verouderd", stale.clone());
     let hint = if x.alignments.is_empty() { "" } else { " Selecteer een as en klik op As voor de stationering." };
+    let hint = if stale.is_empty() { hint.to_string() } else { format!("{hint} {} {}.", trf!("Op de herziene as getekend, nu verouderd:", "Drawn on the revised alignment, now out of date:"), stale.join(", ")) };
     // Where the new ground lies in the existing ground, and what it replaced.
     let mut after = placement.report(replaced, &new_ground);
     if !own.is_empty() {

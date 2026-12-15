@@ -1140,13 +1140,16 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     ))
 }
 
-/// The axis `CIV_ALIGNMENT` under `name` revises, the status it is drawn
-/// in, and the statuses of other axes of that name it leaves as they are.
-/// With `asked` (`STATUS=`) an axis of that status; without, the axis of
-/// that name in the status it has, the design (N) of several; a new axis is
-/// design (N). Two of one status: which was meant cannot be known.
-fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate::nlcs::Status>) -> Result<(Option<(Handle, Alignment)>, crate::nlcs::Status, Vec<crate::nlcs::Status>), String> {
+/// The axis `CIV_ALIGNMENT` or a LandXML import under `name` revises, the
+/// status it is drawn in, and the statuses of other axes of that name it
+/// leaves as they are. With `asked` (`STATUS=`) an axis of that status;
+/// without, the axis of that name in the status it has, the design (N) of
+/// several; a new axis is design (N). Two of one status: which was meant
+/// cannot be known. Found under the write lock, which the command holds to
+/// its end: two commands at once each see what the other drew.
+pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate::nlcs::Status>) -> Result<(Option<(Handle, Alignment)>, crate::nlcs::Status, Vec<crate::nlcs::Status>), String> {
     use crate::nlcs::Status;
+    let _held = crate::bridge::hold_writes();
     let named: Vec<(Handle, Status, Alignment)> = axes_named(doc, name).into_iter().filter_map(|(h, layer, a)| axis_status(&layer).map(|s| (h, s, a))).collect();
     let mut statuses: Vec<Status> = Vec::new();
     for (_, s, _) in &named {
@@ -1269,7 +1272,7 @@ fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t:
 /// The axis `old` with the geometry and object data of `new`: the same
 /// entity, so it keeps its handle, its identity (`OPENINFRA_ID`) and its
 /// other records, its layer and its look.
-fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
+pub(super) fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
     let data = new.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned();
     let mut e = new;
     *e.common_mut() = old.common().clone();
@@ -1310,7 +1313,7 @@ fn revised_note(h: Handle, name: &str, changed: bool, from_file: Option<&str>, u
 /// What was drawn on axis `h` (`name`), with the command that makes each
 /// again: by its handle (the profiles in the graph, labels, design profile,
 /// corridor), or, drawn before they kept it, its name.
-fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
+pub(super) fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
     let mut stale = Vec::new();
     let products: Vec<String> = super::graaf::read().into_iter().filter(|p| super::api::parse_handle(&p.as_handle).ok() == Some(h)).map(|p| p.soort).collect();
     if !products.is_empty() {

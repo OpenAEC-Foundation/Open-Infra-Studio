@@ -1220,6 +1220,10 @@ def axis_drawn_again(root):
         file_again = command("CIV_ALIGNMENT PI=5,21;55,21 NAAM=Imp", "file_again", part=None)
         file_axes = axes_named(send)[("Imp", "N")]
         file_data = fields(send, from_file, "OPENINFRA")
+        imported.write_text(imported.read_text(encoding="utf-8").replace("<End>20 55</End>", "<End>20 50</End>"), encoding="utf-8")
+        reread = command(f"CIV_LANDXML {imported} STATUS=N", "reimported", part=None)
+        reread_axes = axes_named(send)[("Imp", "N")]
+        command("CIV_ALIGNMENT PI=5,21;55,21 NAAM=Imp STATUS=N", "file_again2", part=None)
         # The designer builds on the axis read from the file, and on the
         # axis drawn here whose layer it shares: their design profiles and
         # corridors are drawn.
@@ -1253,6 +1257,7 @@ def axis_drawn_again(root):
         sheets_drawn = entities() - ahead
         send("run", cmd="U")
         sheets_undone = (entities() == ahead, layouts() == layouts_ahead)
+    assert reread_axes == [from_file], ("a file read again revises its axis", reread_axes)
     assert update_refused, "a refused profile update leaves every profile as it was"
     assert len(sheets["layouts"]) > 1 and sheets_drawn and sheets_undone == (True, True), ("one undo takes back the whole sheet set", sheets["layouts"], len(sheets_drawn), sheets_undone)
     print("axis_drawn_again (refused, given, moved):", {"refusals": refusals, "lane": lane_again.get("herzien"), "lanes": lanes})

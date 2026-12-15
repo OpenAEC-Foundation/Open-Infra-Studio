@@ -1557,12 +1557,18 @@ impl Drop for WritesHeld {
 
 /// Hold the write lock from here until the value is dropped, so what is
 /// decided from the drawing before a write still holds when it is written:
-/// two imports at once each see the other.
+/// two imports at once each see the other. Inside a command that is one
+/// step ([`as_one_step`]) it is held to the end of that step.
 pub(crate) fn hold_writes() -> WritesHeld {
     if WRITES_HELD.get() {
         return WritesHeld(None);
     }
     let held = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    if COMMAND_STEP.with(|s| s.borrow().is_some()) {
+        STEP_LOCK.set(Some(held));
+        WRITES_HELD.set(true);
+        return WritesHeld(None);
+    }
     WRITES_HELD.set(true);
     WritesHeld(Some(held))
 }
