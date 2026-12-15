@@ -1344,6 +1344,41 @@ def existing_ground(root, ahn=False):
             run("CIV_WATER_DROP PUNTEN=155009,463002", "drop10", success=False)
             assert "Yard" in result("drop10")["message"] and send("query")["entities"] == before, result("drop10")
 
+    @case("L11: a drop that stops against a survey of another datum is refused: its height decided the stop")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('wallNap', grid('Helling', range(0, 11, 10), range(0, 11, 10), lambda x, y: 20 - x))}", "nap")
+            run(f"CIV_LANDXML {survey('wallYard', grid('Werf', range(10, 21, 10), range(0, 11, 10), lambda x, y: 30.0), datum='Yard')}", "yard")
+            # Down the NAP survey to the seam at 10 m; the Yard survey beyond
+            # is 30 m by its own numbers: whether that is a wall is not known.
+            before = send("query")["entities"]
+            run("CIV_WATER_DROP PUNTEN=155009,463005", "drop11", success=False)
+            assert "Yard" in result("drop11")["message"] and send("query")["entities"] == before, result("drop11")
+
+    @case("L12: a survey of another datum beside a road that no sight line reads does not stop the sight distance")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('sightNap', grid('Weg', range(-10, 111, 10), range(-20, 21, 10), lambda x, y: 1.0))}", "nap")
+            run(f"CIV_LANDXML {square('Werf', 40, 40, 10, 3.0, datum='Yard', file='sightYard')}", "yard")
+            run("CIV_ALIGNMENT PI=155000,463000;155100,463000 NAAM=Recht STATUS=N", "straight")
+            run(f"CIV_SIGHT_DISTANCE AS={result('straight')['data']['as']} NODIG=60 MAX=100", "sight12")
+            assert result("sight12")["data"]["terrein"] is True, result("sight12")
+
+    @case("L13: a survey of another datum between the grid points of a settlement map does not stop it")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {square('Vlak', 0, 0, 10, 1.0, file='settleNap')}", "nap")
+            run(f"CIV_LANDXML {survey('settleYard', grid('Werf', [1, 2], [1, 2], lambda x, y: 3.0), datum='Yard')}", "yard")
+            run("CIV_SETTLEMENT GEBIED=155000,463000;155010,463000;155010,463010;155000,463010 HOOGTE=1 CEL=5 MARGE=0 "
+                "LAGEN=1:klei_schoon_slap;-3:zand_schoon_vast BASIS=-15", "settle13")
+            # Cells of 1 m put grid points on it: then its height counts, and is refused.
+            run("CIV_SETTLEMENT GEBIED=155000,463000;155010,463000;155010,463010;155000,463010 HOOGTE=1 CEL=1 MARGE=0 "
+                "LAGEN=1:klei_schoon_slap;-3:zand_schoon_vast BASIS=-15", "settle13fine", success=False)
+            assert "Yard" in result("settle13fine")["message"], result("settle13fine")
+
     @case("D15: a catchment does not take a ground of another datum that only its box touches")
     def _():
         nap = triangles("NAP", ((0, 0, 1.0), (10, 0, 1.1), (0, 10, 1.2)))
