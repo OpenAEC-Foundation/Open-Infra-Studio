@@ -20,3 +20,14 @@ Dordrecht). Neither terrain records where its heights come from.
 the AHN terrain of such a drawing still lies under the survey. AHN4: Actueel
 Hoogtebestand Nederland, CC0. Source: OpenAEC Foundation, Open Infra Studio,
 2026. Licence: GPL-3.0-only, like [LICENSE](../../../LICENSE).
+
+`survey-names-7e3d794.dwg` was saved by Open Infra at commit `7e3d794` in
+Open CAD Studio 2026.51: `GIS_SITE RD 155060 463030 300 200 Proef`, then
+three synthetic LandXML surveys of the same 40 × 20 m plot, NAP, read in this
+order from files named `earlier.xml` (`Eerder`, 1.00 m),
+`CityGML-site-survey.xml` (`Stad`, 2.00 m) and `AHN4-puntenwolk-meting.xml`
+(`Wolk`, 3.00 m). Their `bron` is the file name, as that version wrote it,
+and they record no origin. `tests/e2e/uitwisseling_e2e.py
+--height-references` reopens it to check that all three stay surveys, the
+last read on top. Source: OpenAEC Foundation, Open Infra Studio, 2026.
+Licence: GPL-3.0-only, like [LICENSE](../../../LICENSE).

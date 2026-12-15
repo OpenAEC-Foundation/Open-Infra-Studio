@@ -320,8 +320,11 @@ between two numbers, or a copy still carries its original's number, all of
 them are numbered again, in the order they lie. A delivery without an order
 number (from before this rule, or drawn by other CAD) takes its place by the
 same rules, with the handle order as its arrival; a terrain from before
-origins were recorded is a model when its `bron` names what was downloaded
-(AHN, Terrain Tiles, an AHN point cloud) or a city model. 3D faces without
+origins were recorded is a model when its `bron` is what the importers of
+models wrote: `AHN4 maaiveld (DTM) om de 5 m` (or Terrain Tiles),
+`AHN4-puntenwolk, klassen 2, cel 0,5 m, tol 0,1 m` (or AHN5, or in English)
+or exactly `CityGML`. A survey's `bron` is its file name with its extension,
+so a file named `CityGML-survey.xml` stays a survey. 3D faces without
 any delivery data form one terrain per layer, read in handle order;
 `CIV_INFO` says they carry no delivery data.
 

@@ -1111,6 +1111,18 @@ def existing_ground(root, ahn=False):
             assert names == ["Inmeting", "Terrein 1"], names
             herkomst = {d["naam"]: d["herkomst"] for d in run_info(run)}
             assert herkomst == {"Inmeting": "meting", "Terrein 1": "model"}, herkomst
+        # Three LandXML surveys of that version, read in this order, from
+        # files whose names begin like what a model importer wrote:
+        # `earlier.xml`, `CityGML-site-survey.xml`, `AHN4-puntenwolk-meting.xml`.
+        # They are all surveys: the last read lies on top.
+        fixture = work / "survey-names.dwg"
+        shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "survey-names-7e3d794.dwg", fixture)
+        with drawing(root, fixture) as (send, run):
+            run("CIV_TERRAIN_ORDER", "legacyNames")
+            names = [d["naam"] for d in result("legacyNames")["data"]["volgorde"]]
+            assert names == ["Wolk", "Stad", "Eerder"], names
+            herkomst = {d["naam"]: d["herkomst"] for d in run_info(run)}
+            assert herkomst == {"Wolk": "meting", "Stad": "meting", "Eerder": "meting"}, herkomst
 
     @case("a 2024 survey exported today lies under a 2025 survey: the survey date travels with it, the export date does not count")
     def _():
