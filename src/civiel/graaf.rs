@@ -455,7 +455,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
         for i in order.into_iter().filter(|i| state[*i].as_deref() == Some("")) {
             let p = &products[i];
             let old: Vec<Handle> = p.gemaakt.iter().filter_map(|h| handle(h)).collect();
-            super::rerun::replace(tr("Profielen bijwerken", "Update profiles"), None, old, || Ok(()))?;
+            super::rerun::replace(tr("Profielen bijwerken", "Update profiles"), None, |_| Ok(old), || Ok(()))?;
             gone += 1;
             let mut all = read();
             all.retain(|q| !(q.soort == p.soort && q.as_handle == p.as_handle));

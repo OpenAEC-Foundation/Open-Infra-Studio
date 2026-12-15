@@ -1169,14 +1169,17 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
     // A feature line drawn again under its name takes the place of the
     // earlier one with that name, and of its labels.
     let run = super::rerun::key("kantlijn", &name);
-    let mut earlier = super::rerun::drawn(&run);
-    if earlier.is_empty() {
-        let index = bridge::index_read();
-        let lines: Vec<Handle> = index.iter().filter(|(k, n, _)| k == "kantlijn" && *n == name).flat_map(|(_, _, hs)| hs.clone()).collect();
-        let keys: Vec<String> = lines.iter().map(|h| api::handle_text(*h)).collect();
-        earlier.extend(index.into_iter().filter(|(k, n, _)| k == "kantlijnlabel" && keys.contains(n)).flat_map(|(_, _, hs)| hs));
-        earlier.extend(lines);
-    }
+    let earlier = |mut earlier: Vec<Handle>| {
+        if earlier.is_empty() {
+            // Drawn before its runs were kept: its index entries.
+            let index = bridge::index_read();
+            let lines: Vec<Handle> = index.iter().filter(|(k, n, _)| k == "kantlijn" && *n == name).flat_map(|(_, _, hs)| hs.clone()).collect();
+            let keys: Vec<String> = lines.iter().map(|h| api::handle_text(*h)).collect();
+            earlier.extend(index.into_iter().filter(|(k, n, _)| k == "kantlijnlabel" && keys.contains(n)).flat_map(|(_, _, hs)| hs));
+            earlier.extend(lines);
+        }
+        Ok(earlier)
+    };
     let (h, _) = super::rerun::replace(&name, Some(&run), earlier, || {
         let handles = out.write_handles(&name)?;
         let h = *handles.first().ok_or(tr("de kantlijn is niet getekend", "the feature line was not drawn"))?;
@@ -1388,7 +1391,7 @@ fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], lab
         out.put(&spec, mb.finish(&spec.name, None, Some(&d)));
     }
     // In place of the old one, as one delivery when it is existing ground.
-    let (handles, _) = super::rerun::replace(label, None, old.to_vec(), || out.write_handles(label))?;
+    let (handles, _) = super::rerun::replace(label, None, |_| Ok(old.to_vec()), || out.write_handles(label))?;
     bridge::index_add("bouwrijp", "N", &handles, true);
     let mut status_n: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, key, _)| k == "tin" && key == "N").flat_map(|(_, _, h)| h).filter(|h| !old.contains(h)).collect();
     status_n.extend(&handles);
@@ -1827,20 +1830,22 @@ fn m3(v: f64) -> String {
 /// in [`add_to_design`].
 fn drawn_again<R>(name: &str, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>), String> {
     let run = super::rerun::key("grading", name);
-    let mut earlier = super::rerun::drawn(&run);
-    if earlier.is_empty() {
-        // Drawn before its runs were kept: the grading's index entry, and
-        // its own surface (`SAMENVOEGEN=nee`).
-        earlier = bridge::index_read().into_iter().filter(|(k, n, _)| k == "grading" && n == name).flat_map(|(_, _, h)| h).collect();
-        let tins: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, n, _)| k == "tin" && n == "N").flat_map(|(_, _, h)| h).collect();
-        for chunk in tins.chunks(4) {
-            earlier.extend(bridge::entities(chunk)?.into_iter().flatten().filter(|e| super::data_value(e, "grading").as_deref() == Some(name) && super::data_value(e, "terrein").as_deref() == Some(name)).map(|e| e.common().handle));
+    let earlier = |mut earlier: Vec<Handle>| {
+        if earlier.is_empty() {
+            // Drawn before its runs were kept: the grading's index entry, and
+            // its own surface (`SAMENVOEGEN=nee`).
+            earlier = bridge::index_read().into_iter().filter(|(k, n, _)| k == "grading" && n == name).flat_map(|(_, _, h)| h).collect();
+            let tins: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, n, _)| k == "tin" && n == "N").flat_map(|(_, _, h)| h).collect();
+            for chunk in tins.chunks(4) {
+                earlier.extend(bridge::entities(chunk)?.into_iter().flatten().filter(|e| super::data_value(e, "grading").as_deref() == Some(name) && super::data_value(e, "terrein").as_deref() == Some(name)).map(|e| e.common().handle));
+            }
         }
-    }
-    // The design surface is every grading's: what replaces it is
-    // `add_to_design`, never the record of one grading's run.
-    let shared: std::collections::HashSet<Handle> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "bouwrijp").flat_map(|(_, _, h)| h).collect();
-    earlier.retain(|h| !shared.contains(h));
+        // The design surface is every grading's: what replaces it is
+        // `add_to_design`, never the record of one grading's run.
+        let shared: std::collections::HashSet<Handle> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "bouwrijp").flat_map(|(_, _, h)| h).collect();
+        earlier.retain(|h| !shared.contains(h));
+        Ok(earlier)
+    };
     super::rerun::replace(name, Some(&run), earlier, draw)
 }
 
@@ -2147,11 +2152,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     // Run again, the result replaces the one before it.
     let label = tr("Grondverzet TIN-TIN", "Earthwork TIN to TIN");
     let run = super::rerun::key("grondverzet-tin", "");
-    let mut earlier = super::rerun::drawn(&run);
-    if earlier.is_empty() {
-        earlier = volume_drawn_before(&text_l.name, k)?;
-    }
-    let n = super::rerun::replace(label, Some(&run), earlier, || out.write_handles(label))?.1.len();
+    let n = super::rerun::replace(label, Some(&run), |earlier| if earlier.is_empty() { volume_drawn_before(&text_l.name, k) } else { Ok(earlier) }, || out.write_handles(label))?.1.len();
     api::note("methode", "TIN-TIN (overlay, prismoïde)");
     api::note("vergelijking", what.clone());
     api::note("afgraven_m3", v.cut);

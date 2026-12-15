@@ -1566,6 +1566,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     // another status under the same name has its own corridor.
     let range = if whole { String::new() } else { format!(" {}-{}", station(al.start + lo), station(al.start + hi)) };
     let run = super::rerun::key("corridor", &format!("{corridor} {axis_hex}{range}"));
+    // Where the earlier run lies, to place the views; what replaces it is
+    // read again in the step (`rerun::replace`).
     let mut earlier = super::rerun::drawn(&run);
     let mut unknown = None;
     let mut before_runs = false;
@@ -1642,7 +1644,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     // Drawn in place of the corridor's earlier run on this axis and range:
     // its surfaces, lines, bodies and views, in one undo step. Each object
     // keeps its identity, and so its IFC GlobalId.
-    let ((handles, body_count, view_count), _) = super::rerun::replace(&corridor, Some(&run), earlier, || {
+    let ((handles, body_count, view_count), _) = super::rerun::replace(&corridor, Some(&run), |last| Ok(if last.is_empty() { earlier } else { last }), || {
         let handles = out.write_handles(&corridor)?;
         let body_count = if bout.is_empty() { 0 } else { bout.write(&trf!("Corridor {} in 3D", "Corridor {} in 3D", name))? };
         let view_count = if vout.is_empty() { 0 } else { vout.write(&trf!("Dwarsprofielen corridor {}", "Cross sections corridor {}", name))? };

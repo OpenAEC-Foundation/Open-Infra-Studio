@@ -1048,7 +1048,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         _ => false,
     };
     let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
-    let ((handles, axis_h), _) = super::rerun::replace(&al.name, Some(&run), earlier, || {
+    let ((handles, axis_h), _) = super::rerun::replace(&al.name, Some(&run), |_| Ok(earlier), || {
         if let Some(e) = update {
             // An imported axis lies on a locked layer: opened for this
             // change, and locked again after it.
@@ -1362,8 +1362,8 @@ impl PreparedProfile {
     pub(super) fn write(self) -> Result<String, String> {
         let PreparedProfile { out, doc, kind, axis, at, name, title, summary, suffix, cut_from, opt } = self;
         let expected: usize = out.layers.iter().map(|(_, entities)| entities.len()).sum();
-        let earlier = super::graaf::made(kind, axis);
-        let (handles, _) = super::rerun::replace(&title, None, earlier, || {
+        // The earlier one as the graph keeps it, read in the step.
+        let (handles, _) = super::rerun::replace(&title, None, |_| Ok(super::graaf::made(kind, axis)), || {
             let handles = out.write_handles(&title)?;
             if handles.len() != expected {
                 return Err(crate::lang::tr("Niet alle profielelementen zijn toegevoegd.", "Not all profile elements were added.").into());
@@ -2036,17 +2036,19 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let run = super::rerun::key("ontwerpprofiel", &key);
     let axis = as_handle.as_deref().and_then(|h| super::api::parse_handle(h).ok());
     let ours = |e: &EntityType| super::data_value(e, "ontwerpprofiel").is_some() && axis.map_or(super::data_value(e, "as").as_deref() == Some(as_name.as_str()), |h| made_for(e, h, &as_name));
-    let mut earlier = super::rerun::drawn(&run);
-    if earlier.is_empty() && as_handle.is_some() {
-        let by_name = super::rerun::drawn(&super::rerun::key("ontwerpprofiel", &as_name));
-        let named: Vec<EntityType> = crate::bridge::entities(&by_name).unwrap_or_default().into_iter().flatten().filter(|e| super::data_value(e, "ontwerpprofiel").is_some()).collect();
-        if !named.is_empty() && named.iter().all(ours) {
-            earlier = by_name;
+    let earlier = |mut earlier: Vec<Handle>| {
+        if earlier.is_empty() && as_handle.is_some() {
+            let by_name = super::rerun::drawn(&super::rerun::key("ontwerpprofiel", &as_name));
+            let named: Vec<EntityType> = crate::bridge::entities(&by_name).unwrap_or_default().into_iter().flatten().filter(|e| super::data_value(e, "ontwerpprofiel").is_some()).collect();
+            if !named.is_empty() && named.iter().all(ours) {
+                earlier = by_name;
+            }
         }
-    }
-    if earlier.is_empty() {
-        earlier = doc.model_space_entities().filter(|e| ours(e)).map(|e| e.common().handle).collect();
-    }
+        if earlier.is_empty() {
+            earlier = doc.model_space_entities().filter(|e| ours(e)).map(|e| e.common().handle).collect();
+        }
+        Ok(earlier)
+    };
     let (handles, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
         let handles = out.write_handles("Ontwerpprofiel")?;
         if let Some(h) = handles.first() {

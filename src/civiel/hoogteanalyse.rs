@@ -582,11 +582,7 @@ pub fn analysis(opt: &super::CivielOptions, which: Surface) -> Result<String, St
     super::api::note("open_randen", open);
     let label = tr("Hoogteanalyse", "Elevation analysis");
     let run = super::rerun::key("hoogteanalyse", "");
-    let mut earlier = super::rerun::drawn(&run);
-    if earlier.is_empty() {
-        earlier = drawn_before()?;
-    }
-    let (written, _) = super::rerun::replace(label, Some(&run), earlier, || out.write_handles(label))?;
+    let (written, _) = super::rerun::replace(label, Some(&run), |earlier| if earlier.is_empty() { drawn_before() } else { Ok(earlier) }, || out.write_handles(label))?;
     let written = written.len();
     let warning = if open > 0 {
         tr_format!(
