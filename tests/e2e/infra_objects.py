@@ -947,6 +947,12 @@ def corridor_drawn_again(root):
         (old_axis,) = axes_named(send)[("Weg", "B")]
         old_corridor = tagged(send, "corridor=Corridor Weg")
         old_all = {e["handle"] for e in send("query")["entities"]}
+        # Its corridor kept no section volumes: the mass haul says so and
+        # names the command, rather than measure something else.
+        no_sections = []
+        for n, source in enumerate(("", " BRON=CORRIDOR")):
+            command(f"CIV_MASS_HAUL AS={old_axis}{source}", f"old_haul{n}", success=False, part=None)
+            no_sections.append(json.loads((root / "OpenCADStudio" / "open-infra" / "api" / f"old_haul{n}.json").read_text(encoding="utf-8"))["message"])
         # Without STATUS=: the axis of the name, in the status it has.
         old_axis_again = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "old_axis", part=None)
         old_corridor_again = command(f"CIV_CORRIDOR AS={old_axis} SJABLOON=weg FREQUENTIE=10", "old_corridor", part=None)
@@ -958,8 +964,11 @@ def corridor_drawn_again(root):
         old_design = tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg")
         old_design_again = command(f"CIV_DESIGN_PROFILE AS={old_axis} PVI=0:10.6;50:10.6", "old_design", part=None)
         new_design = tagged(send, "ontwerpprofiel=Ontwerpprofiel Weg")
+        old_haul = command(f"CIV_MASS_HAUL AS={old_axis}", "old_haul", part=None)
     print("corridor_drawn_again (before runs):", {"axis": old_axis_again, "corridor": {k: v for k, v in old_corridor_again.items() if k in ("vervangen", "niet_vervangen", "dwarsprofielen_niet_herkend")}})
     assert len(old_design) == 1 and len(new_design) == 1 and old_design != new_design and old_design_again.get("vervangen"), (old_design, new_design, old_design_again)
+    assert all("CIV_CORRIDOR AS=" + old_axis in m and "BRON=TIN" in m for m in no_sections), no_sections
+    assert round(old_haul["ophogen_m3"], 1) == round(old_corridor_again["ophogen_m3"], 1), ("drawn again, the corridor gives the mass haul", old_haul.get("bron"))
     assert old_axes == {("Weg", "B"): [old_axis]} and old_axis_again.get("herzien") == old_axis and "niet_gevonden" not in old_axis_again, old_axis_again
     assert old_axis_again["verouderd"] == [], ("the same axis drawn again leaves nothing out of date", old_axis_again)
     assert old_corridor and not old_corridor & old_now and len(new_corridor) == len(old_corridor), (len(old_corridor), len(new_corridor))

@@ -596,6 +596,18 @@ pub fn sections_of(axis: Handle) -> Result<Option<(String, Vec<[f64; 3]>)>, Stri
     Ok(Some((name, rows)))
 }
 
+/// A corridor on `axis` (named `axis_name`) that keeps no section volumes
+/// in the drawing: drawn by a version before it kept them. Its name.
+pub fn without_sections(axis: Handle, axis_name: &str) -> Result<Option<String>, String> {
+    let lines: Vec<Handle> = crate::bridge::index_read().into_iter().filter(|(k, key, _)| k == "corridor" && from_index_key(key).1.is_none_or(|a| a == axis)).flat_map(|(_, _, hs)| hs).collect();
+    for part in lines.chunks(500) {
+        if let Some(e) = crate::bridge::entities(part)?.into_iter().flatten().find(|e| as_profiel::made_for(e, axis, axis_name)) {
+            return Ok(super::data_value(&e, "corridor"));
+        }
+    }
+    Ok(None)
+}
+
 /// The assembly the newest corridor on an axis was built with.
 pub fn assembly_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<String> {
     doc.model_space_entities()
