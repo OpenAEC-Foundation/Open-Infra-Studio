@@ -2,9 +2,10 @@
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::{
-    entities::{Mesh, MeshFace},
-    CadDocument, Circle, EntityType, LwPolyline, Vector2, Vector3,
+    entities::{Mesh, MeshFace, Polyline3D},
+    CadDocument, Circle, EntityType, Handle, LwPolyline, Vector2, Vector3,
 };
+use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 use open_infra::{gis::site::Site, ifc};
 
 fn add(doc: &mut CadDocument, mut entity: EntityType, layer: &str, data: &[(&str, &str)]) {
@@ -225,4 +226,126 @@ fn a_gwsw_shaft_keeps_its_own_ground_level_when_exported_with_local_terrain() {
     let (crs, warning) = export(&doc);
     assert!(!crs.contains("Pier") && !crs.contains("NAP"), "{crs}");
     assert!(warning.is_some_and(|s| s.contains("Pier") && s.contains("NAP")));
+}
+
+/// Give `handle` the identity record `oi.id` (and `oi.part`) Open Infra
+/// stamps when it draws an object.
+fn identify(doc: &mut CadDocument, handle: Handle, id: &str, part: u32) {
+    let mut record = ExtendedDataRecord::new(open_infra::identity::APP);
+    record.add_value(XDataValue::String(format!("oi.id={id}")));
+    if part != 0 {
+        record.add_value(XDataValue::String(format!("oi.part={part}")));
+    }
+    doc.get_entity_mut(handle).unwrap().common_mut().extended_data.upsert_record(record);
+}
+
+fn added(doc: &mut CadDocument, entity: EntityType, layer: &str, data: &[(&str, &str)]) -> Handle {
+    add(doc, entity, layer, data);
+    doc.model_space_entities().map(|e| e.common().handle).max_by_key(|h| h.value()).unwrap()
+}
+
+/// Export `doc` (only `only`, when given): the file and the report.
+fn exported(doc: &CadDocument, only: Option<&[Handle]>) -> (String, ifc::Report) {
+    let src = ifc::Source { doc, f: 1., site: None, name: "Deel".into(), drawing: Some(uuid::Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef)) };
+    let options = ifc::Options { only: only.map(|h| h.iter().copied().collect()), ..ifc::Options::default() };
+    let mut report = ifc::Report::default();
+    let bytes = ifc::export(&src, &options, Vec::new(), &mut report).unwrap();
+    (String::from_utf8(bytes).unwrap(), report)
+}
+
+/// The GlobalId of each product of `class`, by its name.
+fn products(ifc: &str, class: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for line in ifc.lines() {
+        let Some((_, rest)) = line.split_once(&format!("={class}('")) else { continue };
+        let (guid, rest) = rest.split_once('\'').unwrap();
+        let name = rest.split('\'').nth(1).unwrap_or_default();
+        out.entry(name.to_string()).or_default().push(guid.to_string());
+    }
+    out
+}
+
+/// A terrain in two tiles is one object. Exported alone, either tile is
+/// that object with its GlobalId, as in the whole export. So it is for a
+/// terrain from before identities, once the export has stamped it: then the
+/// next export, of either tile, still names the same object.
+#[test]
+fn a_terrain_tile_exported_alone_keeps_its_terrain_global_id() {
+    let tiles = |doc: &mut CadDocument| {
+        let data = [("terrein", "Meting 3"), ("driehoeken", "2")];
+        let a = added(doc, mesh(&[[0., 0., 1.], [10., 0., 1.], [10., 10., 1.]], &[[0, 1, 2]]), "B-XX-OG-TRIANGULATIE-G", &data);
+        let b = added(doc, mesh(&[[0., 0., 1.], [10., 10., 1.], [0., 10., 1.]], &[[0, 1, 2]]), "B-XX-OG-TRIANGULATIE-G", &data);
+        [a, b]
+    };
+    let mut doc = CadDocument::new();
+    let [a, b] = tiles(&mut doc);
+    identify(&mut doc, a, "6f0c1b8e-3f8a-4c55-9a3e-0d6e6f2b1a01", 0);
+    identify(&mut doc, b, "6f0c1b8e-3f8a-4c55-9a3e-0d6e6f2b1a01", 1);
+    let whole = products(&exported(&doc, None).0, "IFCGEOGRAPHICELEMENT");
+    assert_eq!(whole["Meting 3"].len(), 1, "{whole:?}");
+    for tile in [a, b] {
+        assert_eq!(products(&exported(&doc, Some(&[tile])).0, "IFCGEOGRAPHICELEMENT"), whole, "tile {tile:?}");
+    }
+
+    let mut old = CadDocument::new();
+    let [a, b] = tiles(&mut old);
+    let (first, report) = exported(&old, Some(&[b]));
+    let issued = products(&first, "IFCGEOGRAPHICELEMENT");
+    for (handle, _, record) in report.identities {
+        old.get_entity_mut(handle).unwrap().common_mut().extended_data.upsert_record(record);
+    }
+    assert_eq!(products(&exported(&old, None).0, "IFCGEOGRAPHICELEMENT"), issued);
+    assert_eq!(products(&exported(&old, Some(&[a])).0, "IFCGEOGRAPHICELEMENT"), issued);
+}
+
+/// A corridor's design surface and a second one 0.25 m lower, another
+/// object on the same road: each course keeps its GlobalId whether the
+/// lower surface is exported with the rest or alone.
+#[test]
+fn a_design_surface_exported_alone_keeps_its_course_global_ids() {
+    let mut doc = CadDocument::new();
+    let mut axis = LwPolyline::new();
+    for x in [0., 100.] {
+        axis.add_point_with_bulge(Vector2::new(x, 0.), 0.);
+    }
+    add(&mut doc, EntityType::LwPolyline(axis), "N-XX-AM-AS-G", &[("as", "A2"), ("beginstation", "0.000")]);
+    add(&mut doc, mesh(&[[-10., -20., 1.], [110., -20., 1.], [110., 20., 1.], [-10., 20., 1.]], &[[0, 1, 2], [0, 2, 3]]), "B-XX-OG-TRIANGULATIE-G", &[("terrein", "Terrein 1"), ("bron", "AHN")]);
+    // The "weg" assembly 1 m above the ground: toe, shoulder, lane, axis,
+    // lane, shoulder, toe.
+    let profile = [(-8.0, 1.0), (-4.75, 1.86), (-3.25, 1.92), (0.0, 2.0), (3.25, 1.92), (4.75, 1.86), (8.0, 1.0)];
+    let surface = |dz: f64| {
+        let verts: Vec<[f64; 3]> = [0., 50., 100.].iter().flat_map(|x| profile.iter().map(move |(o, z)| [*x, -o, z + dz])).collect();
+        let n = profile.len();
+        let faces: Vec<[usize; 3]> = (0..2).flat_map(|s| (0..n - 1).flat_map(move |j| {
+            let (a, b) = (s * n + j, (s + 1) * n + j);
+            [[a, a + 1, b + 1], [a, b + 1, b]]
+        })).collect();
+        mesh(&verts, &faces)
+    };
+    let data = [("corridor", "Corridor A2"), ("as", "A2"), ("sjabloon", "weg")];
+    let upper = added(&mut doc, surface(0.), "N-XX-OG-TRIANGULATIE-G", &data);
+    let lower = added(&mut doc, surface(-0.25), "N-XX-OG-TRIANGULATIE-G", &data);
+    identify(&mut doc, upper, "0b5e2a40-7c1d-4e8a-9f61-2d3c4b5a6e01", 0);
+    identify(&mut doc, lower, "0b5e2a40-7c1d-4e8a-9f61-2d3c4b5a6e02", 0);
+    for (j, (o, z)) in profile.iter().enumerate() {
+        let layer = match j {
+            0 | 6 => "N-XX-GW-TALUD_TEEN-G",
+            1 | 5 => "N-XX-GR-GRAS_BERM-G",
+            2 | 4 => "N-XX-VH-GESLOTENVERHARDING_ASFALT-G",
+            _ => "N-XX-AM-AS-G",
+        };
+        let mut line = Polyline3D::new();
+        for x in [0., 50., 100.] {
+            line.add_vertex(Vector3::new(x, -o, *z));
+        }
+        add(&mut doc, EntityType::Polyline3D(line), layer, if j == 3 { &data[..] } else { &[] });
+    }
+    let courses = |ifc: &str| products(ifc, "IFCCOURSE");
+    let whole = courses(&exported(&doc, None).0);
+    let alone = courses(&exported(&doc, Some(&[lower])).0);
+    assert!(whole.get("Talud").is_some_and(|ids| ids.len() == 2), "{whole:?}");
+    assert!(!alone.is_empty(), "{alone:?}");
+    for (name, ids) in &alone {
+        assert!(ids.iter().all(|id| whole[name].contains(id)), "{name}: {ids:?} not in {:?}", whole[name]);
+    }
 }

@@ -163,6 +163,19 @@ impl Identities {
         self.drawing
     }
 
+    /// Make an entity without an identity of its own a part of `object`,
+    /// the product an export puts it in with others. Its part number is its
+    /// handle: unique in the object, and the same in every export, so an
+    /// export of some of the product's entities and one of all of them stamp
+    /// and read them alike. An entity with an identity stays as it is.
+    pub fn adopt(&mut self, h: Handle, object: Uuid) {
+        if let Some((id, _)) = self.of.get_mut(&h) {
+            if id.state == State::Derived {
+                *id = Identity { object, part: h.value() as u32, state: State::Derived };
+            }
+        }
+    }
+
     pub fn get(&self, h: Handle) -> Identity {
         self.of.get(&h).map(|(id, _)| *id).unwrap_or_else(|| derived(self.drawing, h))
     }

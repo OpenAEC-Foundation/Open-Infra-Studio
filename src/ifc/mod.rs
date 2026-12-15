@@ -683,6 +683,8 @@ impl Merged {
 }
 
 struct Group {
+    /// The object the group exports as one product: its GlobalId.
+    object: Uuid,
     class: Class,
     name: String,
     handles: Vec<Handle>,
@@ -1252,6 +1254,24 @@ impl<'a, W: Write> Exporter<'a, W> {
                 _ if cl.ifc != "IfcAnnotation" && id.is_some() => format!("{}:{}", cl.ifc, id.clone().unwrap_or_default()),
                 _ => format!("entity:{}", handle_text(h)),
             };
+            // A product is one object of the drawing, whatever else the
+            // export holds: entities of different objects never share one,
+            // and its GlobalId is the object's. Entities without an identity
+            // of their own form one object per key, which the export stamps.
+            let own = self.ids.get(h);
+            let (key, object) = if key.starts_with("entity:") {
+                (key, own.element())
+            } else {
+                let object = match own.state {
+                    identity::State::Derived => {
+                        let object = identity::derive(self.ids.drawing(), &format!("group:{key}"));
+                        self.ids.adopt(h, object);
+                        object
+                    }
+                    _ => own.object,
+                };
+                (format!("{key}\u{1f}{object}"), object)
+            };
             let gi = match by_key.get(&key) {
                 Some(i) => *i,
                 None => {
@@ -1273,6 +1293,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                     };
                     let road = road_of(&data).map(str::to_string);
                     groups.push(Group {
+                        object,
                         class: cl.clone(),
                         name,
                         handles: Vec::new(),
@@ -1419,11 +1440,10 @@ impl<'a, W: Write> Exporter<'a, W> {
                 continue;
             }
             if let Some(tin) = Tin::read(g.handles.iter().filter_map(|&h| doc.get_entity(h))).map_err(io::Error::other)? {
-                grounds.push(Ground { index, handle: g.handles[0], bbox: g.bbox, tin });
+                grounds.push(Ground { index, object: g.object, bbox: g.bbox, tin });
             }
         }
-        // Each group is one object of the drawing: its first entity's.
-        let objects: Vec<Uuid> = groups.iter().map(|g| g.handles.first().map(|h| self.ids.get(*h).element()).unwrap_or_else(|| self.ids.drawing())).collect();
+        let objects: Vec<Uuid> = groups.iter().map(|g| g.object).collect();
         let mut road_parts: BTreeMap<String, RoadParts> = BTreeMap::new();
         for (gi, gr) in groups.iter_mut().enumerate() {
             if let (Role::Terrain, Some(road), Some(m)) = (gr.class.role, gr.road.clone(), gr.merged.as_ref()) {
@@ -1763,7 +1783,8 @@ impl<'a, W: Write> Exporter<'a, W> {
 /// One exported ground and its group in the IFC file.
 struct Ground {
     index: usize,
-    handle: Handle,
+    /// The ground's object ([`Group::object`]).
+    object: Uuid,
     bbox: [f64; 4],
     tin: Tin,
 }
@@ -1953,7 +1974,7 @@ impl<W: Write> Exporter<'_, W> {
         for ground in selected {
             // A body lies between this surface and one ground: both name it,
             // however many grounds the export holds.
-            let key = format!("{}:", self.ids.get(ground.handle).element());
+            let key = format!("{}:", ground.object);
             for (fill, b) in [true, false].into_iter().zip(corridor::earth_bodies(&design, &ground.tin, fr)) {
                 if b.triangles.is_empty() {
                     continue;
