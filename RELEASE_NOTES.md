@@ -1,3 +1,16 @@
+**New in 2026.51.1 — Open CAD Studio v2026.51**
+
+- **Loads in Open CAD Studio v2026.51.** That release was built with rustc 1.100.1 and loads only plugins built with the same compiler, so it refused v2026.51.0 (built with 1.99.1) and kept the older plugin. `rust-toolchain.toml` now holds the host's compiler, read from its released binary when a new host is pinned, and a release with another compiler stops before it is built.
+- Keep the selected WMS layers and WFS feature type from catalogue to drawing (#230).
+- Keep survey heights traceable from the drawing through terrain, sewer design and export (#232).
+- Read described survey deliveries as native survey points, only through transformations that can be vouched for (#233).
+- Give every object a persistent identity that survives a rename, a copy and a recalculation (#234).
+- AGENTS: the pull request rules live in the repository (#225).
+- Read the existing ground one way in every tool, as an ordered stack of survey deliveries (#235).
+- Write down what we are building, in what order, and when a step is done (#236).
+- Remove agent-facing text and code comments, and keep them out (#237).
+- Replace a tool's earlier result when it runs again, in one undo step (#238).
+
 **New in 2026.51.0 — Open CAD Studio v2026.51**
 
 - **Requires Open CAD Studio v2026.51** (plugin API 66), the release it is built and tested against; neither the GIS nor the Civiel plugin loads in older versions. For other versions, see the compatibility table in the [README](https://github.com/OpenAEC-Foundation/Open-Infra-Studio#readme). For Open CAD Studio v2026.49, download [Open Infra Studio v2026.49.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.1).
