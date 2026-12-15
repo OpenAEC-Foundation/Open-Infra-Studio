@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 AGENTS_MAX_LINES = 40
 USER_TEXT = re.compile(r'(docs/[^/]+|examples/.+)\.md')
-AGENT_FILE = re.compile(r'(AGENTS|CLAUDE)(\.[^/]+)?\.md')
+AGENT_FILE = re.compile(r'(AGENTS|CLAUDE)[^/]*\.md')
 
 
 def new_documents(raw):
