@@ -127,11 +127,11 @@ Each import puts its layers in a layer group of its source in Open CAD Studio's 
 
 **Remove import** (`GIS_IMPORT_REMOVE`, in *Output*) removes one import and only what it drew. Open Infra records each import in the drawing: per source and per undo step, the elements it drew. Pick an element of the import; or list the imports with `GIS_IMPORT_REMOVE LIST` and give one's id: `GIS_IMPORT_REMOVE 2A3F`. The command removes the elements of that record that are still in the drawing, also from a locked layer, and then each of their layers that is empty afterwards. Work drawn by hand on the same layers, a copy of an imported element, a design and other imports (also of the same source, such as a re-import) stay. It is one undo step.
 
-### Infrastructure library and drawing skills
+### Infrastructure library
 
 The infrastructure library covers paving, kerbs, sewers and fittings, drainage, utilities, lighting, green spaces, street furniture, signs, annotations and configurable sections. Connections check system, diameter, direction and socket occupancy. Kerbs can follow a surface edge; dependent objects are regenerated when parameters change. The geometry is custom and schematic, classified using NLCS 5.0.2.
 
-See the [library guide](docs/infra-bibliotheek.md), [complete item inventory](docs/infra-objecten.md) and [DWG/DXF examples](examples/infra-bibliotheek). Six repository skills in [`.agents/skills`](.agents/skills) support civil drawing workflows. MCP provides `infra_catalog`, `infra_place`, `infra_inspect` and `infra_update`.
+See the [library guide](docs/infra-bibliotheek.md), [complete item inventory](docs/infra-objecten.md) and [DWG/DXF examples](examples/infra-bibliotheek). MCP provides `infra_catalog`, `infra_place`, `infra_inspect` and `infra_update`.
 
 ### Language and Dutch modules
 
@@ -635,14 +635,12 @@ python3 tests/e2e/service_layers.py                 # offline WMS and WFS import
 
 For repeated clean builds, `./scripts/build.sh --locked -p open-infra` uses `sccache` when it is available on `PATH`. This also applies to `--release`; opt out with `RUSTC_WRAPPER= ./scripts/build.sh --release`. An explicit `RUSTC_WRAPPER` value, including an empty value, takes precedence. See the [local compiler-cache measurements](docs/lokale-compiler-cache.md) for the measured benefit, first-fill cost and scope.
 
-The test set ([`tests/`](tests/README.md)) covers 16 locations: Dutch cities, a polder, the Vaalserberg, the Wadden, and cities across the border and worldwide. It also covers 30 places around the Dutch border, real BGT attributes and a KLIC delivery. It found and fixed several problems:
+The test set in [`tests/`](tests) covers 16 locations: Dutch cities, a polder, the Vaalserberg, the Wadden, and cities across the border and worldwide. It also covers 30 places around the Dutch border, real BGT attributes and a KLIC delivery. It found and fixed several problems:
 - the coordinate system for Antwerp and Aachen;
 - search results in the wrong town;
 - units of mm drawings;
 - AHN5 gaps;
 - one IMKL colour.
-
-It also lists the host issues still open in Open CAD Studio.
 
 `Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.51 release tag. `scripts/check_host_api.py` checks this against the latest release.
 
