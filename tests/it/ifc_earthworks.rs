@@ -352,19 +352,22 @@ fn a_design_surface_exported_alone_keeps_its_course_global_ids() {
 
 /// Two tiles of one terrain, each copied on its own (200 m east, 200 m
 /// north): two copies, each its own product, beside the terrain itself.
+/// The whole terrain copied in one go and turned (30° about a point 150 m
+/// out) is one copy more, one product.
 #[test]
 fn tiles_copied_one_by_one_are_copies_of_their_own() {
     let mut doc = CadDocument::new();
     let data = [("terrein", "Meting 3"), ("driehoeken", "2")];
-    let tile = |dx: f64, dy: f64, second: bool| {
+    let (c, s) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+    let tile = |dx: f64, dy: f64, second: bool, turned: bool| {
         let pts = if second { [[0., 0., 1.], [10., 10., 1.], [0., 10., 1.]] } else { [[0., 0., 1.], [10., 0., 1.], [10., 10., 1.]] };
-        mesh(&pts.map(|[x, y, z]| [x + dx, y + dy, z]), &[[0, 1, 2]])
+        mesh(&pts.map(|[x, y, z]| if turned { [150. + x * c - y * s, 150. + x * s + y * c, z] } else { [x + dx, y + dy, z] }), &[[0, 1, 2]])
     };
     let id = "6f0c1b8e-3f8a-4c55-9a3e-0d6e6f2b1a01";
-    for (dx, dy, second) in [(0., 0., false), (0., 0., true), (200., 0., false), (0., 200., true)] {
-        let h = added(&mut doc, tile(dx, dy, second), "B-XX-OG-TRIANGULATIE-G", &data);
+    for (dx, dy, second, turned) in [(0., 0., false, false), (0., 0., true, false), (200., 0., false, false), (0., 200., true, false), (0., 0., false, true), (0., 0., true, true)] {
+        let h = added(&mut doc, tile(dx, dy, second, turned), "B-XX-OG-TRIANGULATIE-G", &data);
         identify(&mut doc, h, id, second as u32);
     }
     let terrains = products(&exported(&doc, None).0, "IFCGEOGRAPHICELEMENT");
-    assert_eq!(terrains["Meting 3"].len(), 3, "{terrains:?}");
+    assert_eq!(terrains["Meting 3"].len(), 4, "{terrains:?}");
 }

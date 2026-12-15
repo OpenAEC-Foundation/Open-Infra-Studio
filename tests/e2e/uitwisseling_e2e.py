@@ -368,7 +368,9 @@ def height_references(root, ahn=False):
     # second one is another terrain. Either original mesh still selects
     # the whole design of 31.9 x 31.9 m, 1 m above the ground. A copy of the
     # first one, made apart to another place, is a terrain of its own too:
-    # each copy alone gives its own part of the volume, not the whole.
+    # each copy alone gives its own part of the volume, not the whole. The
+    # whole design copied in one go and turned is one copy: either of its
+    # tiles selects all of it.
     n = 320
     nodes = "".join(f'<P id="{r * n + c + 1}">{r / 10} {c / 10} 11</P>' for r in range(n) for c in range(n))
     faces = "".join(f"<F>{a} {a + 1} {a + n}</F><F>{a + 1} {a + n + 1} {a + n}</F>"
@@ -386,6 +388,12 @@ def height_references(root, ahn=False):
             send("select", handles=[tile["handle"]])
             assert send("run", cmd=f"COPY 0,0 {to}  ")["added"] == 1
             copies += [e["handle"] for e in send("query")["entities"] if e["handle"] not in before]
+        before = {e["handle"] for e in send("query")["entities"]}
+        send("select", handles=[first["handle"], last["handle"]])
+        assert send("run", cmd="COPY 0,0 150,150  ")["added"] == 2
+        turned = [e["handle"] for e in send("query")["entities"] if e["handle"] not in before]
+        send("select", handles=turned)
+        assert send("run", cmd="ROTATE 150,150 30")["status"] == "completed"
         assert not send("save", path=str(root / "tiles.dwg")).get("dropped_on_save")
     with drawing(root, root / "tiles.dwg") as (send, run):
         send("select", handles=[first["handle"]])
@@ -397,6 +405,12 @@ def height_references(root, ahn=False):
             run("CIV_VOLUME_TIN KAART=nee", f"copyVolume{n}")
             apart.append(result(f"copyVolume{n}")["data"]["ophogen_m3"])
         assert all(0 < v < 31.9 ** 2 * 0.99 for v in apart) and math.isclose(sum(apart), 31.9 ** 2, rel_tol=1e-3), apart
+        whole = []
+        for n, copy in enumerate(turned):
+            send("select", handles=[copy])
+            run("CIV_VOLUME_TIN KAART=nee", f"turnedVolume{n}")
+            whole.append(result(f"turnedVolume{n}")["data"]["ophogen_m3"])
+        assert all(math.isclose(v, 31.9 ** 2, rel_tol=1e-6) for v in whole), ("a terrain copied whole and turned is one copy", whole)
 
     # A hand-drawn breakline contributes geometry, not a declaration.
     # The result must still remember the survey when compared with Yard.
