@@ -686,12 +686,26 @@ def existing_ground(root, ahn=False):
         return (f'<Surface name="{name}"{st}><Definition surfType="TIN"><Pnts>{"".join(pts)}</Pnts>'
                 f'<Faces>{"".join(faces)}</Faces></Definition></Surface>')
 
-    def survey(file, *surfaces, date=None, datum="NAP"):
+    def triangles(name, *tris, state=None):
+        """A surface of separate triangles of (x, y, z) corners."""
+        pts, faces = [], []
+        for t in tris:
+            for x, y, z in t:
+                pts.append(f'<P id="{len(pts) + 1}">{463000 + y} {155000 + x} {z:.3f}</P>')
+            faces.append(f"<F>{len(pts) - 2} {len(pts) - 1} {len(pts)}</F>")
+        st = f' state="{state}"' if state else ""
+        return (f'<Surface name="{name}"{st}><Definition surfType="TIN"><Pnts>{"".join(pts)}</Pnts>'
+                f'<Faces>{"".join(faces)}</Faces></Definition></Surface>')
+
+    def survey(file, *surfaces, date=None, measured=None, datum="NAP"):
+        """`date`: when the file was written (the LandXML date);
+        `measured`: the survey date (Survey date)."""
         path = work / (file + ".xml")
         stamp = f' date="{date}" time="12:00:00"' if date else ""
         system = ' verticalCoordinateSystemName="NAP height"' if datum == "NAP" else ""
+        field = f'<Survey date="{measured}"><SurveyHeader name="{file}"/></Survey>' if measured else ""
         path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2"{stamp}>
-          <Units><Metric linearUnit="meter"/></Units><CoordinateSystem verticalDatum="{datum}"{system}/>
+          <Units><Metric linearUnit="meter"/></Units><CoordinateSystem verticalDatum="{datum}"{system}/>{field}
           <Surfaces>{"".join(surfaces)}</Surfaces></LandXML>""", encoding="utf-8")
         return path
 
@@ -700,7 +714,7 @@ def existing_ground(root, ahn=False):
 
     def street(r, date=None, file=None, xs=xs):
         z = lambda x, y: 2 + 0.01 * x + (0.5 if r == 1 and 40 <= x <= 80 else 0) + (0.8 if r == 2 and 40 <= x <= 80 else 0)
-        return survey(file or f"r{r}{'d' if date else ''}", grid(f"Inmeting R{r}", xs, ys, z), date=date)
+        return survey(file or f"r{r}{'d' if date else ''}", grid(f"Inmeting R{r}", xs, ys, z), measured=date)
 
     site = "GIS_SITE RD 155060 463030 300 200 Proef"
     road = "CIV_ALIGNMENT PI=155000,463015;155120,463015 NAAM=Weg STATUS=N"
@@ -990,6 +1004,353 @@ def existing_ground(root, ahn=False):
             layers = {m["layer"][0] for m in meshes(send, "FG")} | {"EG:" + m["layer"][0] for m in meshes(send, "EG")}
             assert layers == {"N", "EG:B"}, layers
             assert not result("design")["data"].get("eigen_overlap"), result("design")
+
+    # ── Replacement links (review #235, decision A) ─────────────────────────
+
+    def square(name, x0, y0, size, z, step=10, file=None, **kw):
+        return survey(file or name.lower().replace(" ", ""), grid(name, range(x0, x0 + size + 1, step), range(y0, y0 + size + 1, step), lambda x, y: z), **kw)
+
+    def info_by(run, key):
+        return {d[key]: d for d in run_info(run)}
+
+    @case("R replaces A, then B: both stay replaced by R, and each restores on its own")
+    def _():
+        a, b = square("A", 0, 0, 40, 1.0), square("B", 30, 0, 40, 1.2)
+        r = survey("rab", grid("R", range(0, 71, 10), range(0, 41, 10), lambda x, y: 1.5))
+        with drawing(root) as (send, run):
+            run(site, "site")
+            for f in (a, b, r):
+                run(f"CIV_LANDXML {f}", f.stem)
+            run("CIV_TERRAIN_ORDER TERREIN=R VERVANGT=A", "rA")
+            run("CIV_TERRAIN_ORDER TERREIN=R VERVANGT=B", "rB")
+            info = info_by(run, "naam")
+            assert info["A"]["status"] == info["B"]["status"] == "vervangen", info
+            assert all("'R'" in info[n]["vervangen_door"] for n in "AB"), info
+            assert sorted(v.split("'")[1] for v in info["R"]["vervangt"]) == ["A", "B"], info["R"]
+            run("CIV_TERRAIN_ORDER HERSTEL=A", "restoreA")
+            info = info_by(run, "naam")
+            assert info["A"]["status"] == "actueel" and info["B"]["status"] == "vervangen", info
+            assert [v.split("'")[1] for v in info["R"]["vervangt"]] == ["B"], info["R"]
+
+    @case("a survey and its copy, each replaced by its own revision: restoring the copy leaves the original replaced")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {square('A', 0, 0, 20, 1.0, file='copyA')}", "a")
+            original, = meshes(send, "A")
+            send("run", cmd=f"-LAYER UNLOCK {original['layer']} ")
+            send("select", handles=[original["handle"]])
+            assert send("run", cmd="COPY 0,0 0,100  ")["added"] == 1
+            send("select", handles=[])
+            copy, = [m for m in meshes(send, "A") if m["handle"] != original["handle"]]
+            run(f"CIV_LANDXML {square('R', 0, 0, 20, 1.5, file='copyR')} VERVANGT={original['handle']}", "r")
+            run(f"CIV_LANDXML {square('S', 0, 100, 20, 1.6, file='copyS')} VERVANGT={copy['handle']}", "s")
+            info = info_by(run, "handle")
+            assert "'R'" in info[original["handle"]]["vervangen_door"] and "'S'" in info[copy["handle"]]["vervangen_door"], info
+            run(f"CIV_TERRAIN_ORDER HERSTEL={copy['handle']}", "restoreCopy")
+            info = info_by(run, "handle")
+            by_name = {d["naam"]: d for d in info.values()}
+            assert info[copy["handle"]]["status"] == "actueel", info
+            assert info[original["handle"]]["status"] == "vervangen" and "'R'" in info[original["handle"]]["vervangen_door"], info
+            assert [v.split(", ")[-1].rstrip(")") for v in by_name["R"]["vervangt"]] == [original["handle"]], by_name["R"]
+            assert "vervangt" not in by_name["S"], by_name["S"]
+
+    @case("one revision replaces eight surveys at once; restoring the last brings back that one only")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            for i in range(1, 9):
+                run(f"CIV_LANDXML {square(f'A{i}', 0, 0, 20, 1.0 + i / 100)}", f"a{i}")
+            run(f"CIV_LANDXML {square('R', 0, 0, 20, 2.0, file='r8')} VERVANGT={';'.join(f'A{i}' for i in range(1, 9))}", "r")
+            info = info_by(run, "naam")
+            assert sorted(v.split("'")[1] for v in info["R"]["vervangt"]) == [f"A{i}" for i in range(1, 9)], info["R"]
+            run("CIV_TERRAIN_ORDER HERSTEL=A8", "restoreA8")
+            info = info_by(run, "naam")
+            assert info["A8"]["status"] == "actueel" and info["A7"]["status"] == "vervangen", info
+            assert sorted(v.split("'")[1] for v in info["R"]["vervangt"]) == [f"A{i}" for i in range(1, 8)], info["R"]
+
+    @case("H8: replacing two surveys of one square by a survey of its left half leaves 50 m² without ground, not 100")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {square('A', 0, 0, 10, 1.0, file='halfA')}", "a")
+            run(f"CIV_LANDXML {square('B', 0, 0, 10, 1.1, file='halfB')}", "b")
+            left = survey("halfR", grid("R", range(0, 6, 5), range(0, 11, 10), lambda x, y: 1.2))
+            run(f"CIV_LANDXML {left} VERVANGT=A;B", "r")
+            assert math.isclose(result("r")["data"]["zonder_maaiveld_m2"], 50, rel_tol=1e-6), result("r")
+
+    # ── A strict order (decision B) ──────────────────────────────────────────
+
+    @case("a terrain put under a copy lies under it, and moving terrains into the same gap again and again keeps the order")
+    def _():
+        def order(run, key):
+            run("CIV_TERRAIN_ORDER", key)
+            return [(d["naam"], d["handle"]) for d in result(key)["data"]["volgorde"]]
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {square('A', 0, 0, 20, 1.0, file='orderA')}", "a")
+            original, = meshes(send, "A")
+            send("run", cmd=f"-LAYER UNLOCK {original['layer']} ")
+            send("select", handles=[original["handle"]])
+            assert send("run", cmd="COPY 0,0 0,100  ")["added"] == 1
+            send("select", handles=[])
+            copy, = [m for m in meshes(send, "A") if m["handle"] != original["handle"]]
+            run(f"CIV_LANDXML {square('C', 0, 100, 20, 1.5, file='orderC')}", "c")
+            c, = meshes(send, "C")
+            run(f"CIV_TERRAIN_ORDER TERREIN={c['handle']} ONDER={copy['handle']}", "under")
+            handles = [h for _, h in order(run, "afterUnder")]
+            assert handles.index(copy["handle"]) < handles.index(c["handle"]), handles
+            # Into the gap above X, over and over: a number between two
+            # runs out after some fifty halvings.
+            for name in ("X", "Y", "P", "Q"):
+                run(f"CIV_LANDXML {square(name, 0, 200, 20, 1.0, file='gap' + name)}", "gap" + name)
+            for i in range(60):
+                mover, other = ("P", "Q") if i % 2 == 0 else ("Q", "P")
+                run(f"CIV_TERRAIN_ORDER TERREIN={mover} BOVEN=X", f"gap{i}")
+                if i % 10 == 9 or i == 59:
+                    names = [n for n, _ in order(run, f"gapOrder{i}") if n in "XYPQ"]
+                    assert names == ["Y", other, mover, "X"], (i, names)
+
+    # ── Origin and dates (decision C) ────────────────────────────────────────
+
+    @case("a drawing saved before origins were recorded: its AHN terrain lies under its survey")
+    def _():
+        fixture = work / "ahn-under-survey.dwg"
+        shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "ahn-under-survey-7e3d794.dwg", fixture)
+        with drawing(root, fixture) as (send, run):
+            run("CIV_TERRAIN_ORDER", "legacy")
+            names = [d["naam"] for d in result("legacy")["data"]["volgorde"]]
+            assert names == ["Inmeting", "Terrein 1"], names
+            herkomst = {d["naam"]: d["herkomst"] for d in run_info(run)}
+            assert herkomst == {"Inmeting": "meting", "Terrein 1": "model"}, herkomst
+
+    @case("a 2024 survey exported today lies under a 2025 survey: the survey date travels with it, the export date does not count")
+    def _():
+        old = survey("s2024", grid("Meting 2024", range(0, 41, 10), range(0, 21, 10), lambda x, y: 1.0), date="2024-03-02", measured="2024-03-01")
+        new = survey("s2025", grid("Meting 2025", range(0, 41, 10), range(0, 21, 10), lambda x, y: 1.2), date="2025-06-02", measured="2025-06-01")
+        out = work / "s2024-export.xml"
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {old}", "old")
+            run(f"CIV_LANDXML_EXPORT PAD={out}", "export")
+        dates = {p.get("label"): p.get("value") for p in ET.parse(out).iterfind(".//{*}Surface/{*}Feature/{*}Property")}
+        assert dates == {"surveyDate": "2024-03-01", "deliveryDate": "2024-03-02"}, dates
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {new}", "new")
+            run(f"CIV_LANDXML {out}", "exported")
+            order, = result("exported")["data"]["volgorde"]
+            assert not order["boven"] and order["reden"] == "datum", order
+        # A file that states only when it was written lies under a survey
+        # that states when it was measured, whatever arrives last.
+        undated = survey("undated", grid("Zonder meetdatum", range(0, 41, 10), range(0, 21, 10), lambda x, y: 1.4), date="2026-01-01")
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {new}", "new")
+            run(f"CIV_LANDXML {undated}", "undated")
+            order, = result("undated")["data"]["volgorde"]
+            assert not order["boven"] and order["reden"] == "meetdatum", order
+
+    if ahn:
+        @case("a CityGML relief read after AHN lies above it and under the survey, and the import says where")
+        def _():
+            o = (104885, 425320)
+            detail = survey("dordrecht2", grid("Inmeting", range(0, 41, 10), range(-10, 11, 10), lambda x, y: 10.0, origin=o))
+            tri = lambda a, b, c: (f'<gml:Triangle><gml:exterior><gml:LinearRing><gml:posList>'
+                                   f'{" ".join(f"{o[0] + x} {o[1] + y} 1.0" for x, y in (a, b, c, a))}'
+                                   f'</gml:posList></gml:LinearRing></gml:exterior></gml:Triangle>')
+            relief = work / "relief.gml"
+            relief.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0" xmlns:dem="http://www.opengis.net/citygml/relief/2.0" xmlns:gml="http://www.opengis.net/gml">
+  <gml:boundedBy><gml:Envelope srsName="urn:ogc:def:crs:EPSG::28992" srsDimension="3"><gml:lowerCorner>{o[0] - 20} {o[1] - 20} 1</gml:lowerCorner><gml:upperCorner>{o[0] + 20} {o[1] + 20} 1</gml:upperCorner></gml:Envelope></gml:boundedBy>
+  <core:cityObjectMember><dem:ReliefFeature gml:id="relief"><dem:lod>2</dem:lod><dem:reliefComponent><dem:TINRelief gml:id="tin"><dem:lod>2</dem:lod><dem:tin><gml:TriangulatedSurface><gml:trianglePatches>
+    {tri((-20, -20), (20, -20), (20, 20))}{tri((-20, -20), (20, 20), (-20, 20))}
+  </gml:trianglePatches></gml:TriangulatedSurface></dem:tin></dem:TINRelief></dem:reliefComponent></dem:ReliefFeature></core:cityObjectMember>
+</core:CityModel>""", encoding="utf-8")
+            with drawing(root) as (send, run):
+                run("GIS_SITE RD 104885 425320 200 150 Dordrecht", "site")
+                run(f"CIV_LANDXML {detail}", "detail")
+                run("CIV_TIN BRON=AHN AFSTAND=5", "ahn")
+                run(f"CIV_CITYGML {relief}", "relief")
+                notes = {n["overlapt"]: n for n in result("relief")["data"]["volgorde"]}
+                assert notes["Terrein 1"]["boven"] and notes["Terrein 1"]["reden"] == "later", notes
+                assert not notes["Inmeting"]["boven"] and notes["Inmeting"]["reden"] == "soort", notes
+                run("CIV_TERRAIN_ORDER", "reliefOrder")
+                names = [d["naam"] for d in result("reliefOrder")["data"]["volgorde"]]
+                assert names == ["Inmeting", "Reliëf relief.gml", "Terrein 1"], names
+
+    # ── What a tool reads (decisions D and E) ────────────────────────────────
+
+    yard_under_nap = lambda: (square("Werf", 0, 0, 30, 3.0, datum="Yard", file="yardUnder"),
+                              survey("napOver", grid("NAP", range(0, 21, 10), range(0, 31, 10), lambda x, y: 1.0)))
+
+    @case("D12: the volume under a design reads only the ground that shows under it")
+    def _():
+        design = survey("design12", grid("Ontwerp", range(0, 11, 10), range(0, 11, 10), lambda x, y: 2.0, state="proposed"))
+        with drawing(root) as (send, run):
+            run(site, "site")
+            for i, f in enumerate(yard_under_nap()):
+                run(f"CIV_LANDXML {f}", f"ground{i}")
+            run(f"CIV_LANDXML {design}", "design")
+            run("CIV_VOLUME_TIN KAART=nee", "volume")
+            assert math.isclose(result("volume")["data"]["ophogen_m3"], 100, rel_tol=1e-6), result("volume")
+
+    @case("D16: a spot label reads the ground that gives its height")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            for i, f in enumerate(yard_under_nap()):
+                run(f"CIV_LANDXML {f}", f"ground{i}")
+            run("CIV_LABELS SOORT=HOOGTES PUNTEN=155005,463005", "spot")
+            run("CIV_LABELS_UPDATE", "spotUpdate")
+
+    slope = lambda: survey("dropNap", grid("Helling", range(0, 21, 10), range(0, 11, 10), lambda x, y: 20 - x))
+
+    @case("D13: a drop starts beside a ground of another datum")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {slope()}", "nap")
+            run(f"CIV_LANDXML {square('Werf', 100, 0, 20, 3.0, datum='Yard', file='dropYard')}", "yard")
+            run("CIV_WATER_DROP PUNTEN=155009,463002", "drop13")
+
+    @case("E14: a drop runs down the step where one survey ends on another")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {slope()}", "nap")
+            run(f"CIV_LANDXML {survey('dropUpper', grid('Bovenop', range(0, 11, 10), range(0, 11, 10), lambda x, y: 25 - x))}", "upper")
+            run("CIV_WATER_DROP PUNTEN=155009,463002", "drop14")
+            row, = result("drop14")["data"]["druppels"]
+            # From 16 m down to the seam at x=10 (15 m), down the step to the
+            # lower survey (10 m), on to its east edge (0 m).
+            assert row["eindpunt"][0] > 155019.9 and math.isclose(row["eindpunt"][2], 0.0, abs_tol=1e-6), row
+            assert math.isclose(row["verval_m"], 16, abs_tol=1e-6) and row["einde"] == "rand van het terrein", row
+
+    @case("D15: a catchment does not take a ground of another datum that only its box touches")
+    def _():
+        nap = triangles("NAP", ((0, 0, 1.0), (10, 0, 1.1), (0, 10, 1.2)))
+        yard = triangles("Werf", ((6, 10, 3.0), (10, 6, 3.0), (10, 10, 3.0)))
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('catchNap', nap)}", "nap")
+            run(f"CIV_LANDXML {survey('catchYard', yard, datum='Yard')}", "yard")
+            run("CIV_CATCHMENT BRON=TIN PUNTEN=155002,463002", "catchment")
+
+    @case("D17: a survey of another datum beside a length profile does not stop its update")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('along', grid('Langs', range(-10, 51, 10), range(0, 21, 10), lambda x, y: 1.0))}", "along")
+            run("CIV_ALIGNMENT PI=155000,463010;155040,463010 NAAM=Kort STATUS=N", "short")
+            run(f"CIV_LONG_PROFILE AS={result('short')['data']['as']} PLAATS=155000,462800", "profile17")
+            run(f"CIV_LANDXML {square('Werf', 0, 60, 20, 3.0, datum='Yard', file='beside')}", "beside")
+            run("CIV_PROFILES_UPDATE", "update17")
+            run("CIV_PROFILES_UPDATE CONTROLE", "check17")
+            assert result("check17")["data"]["verouderd"] == 0, result("check17")
+
+    @case("D18: wide cross sections are out of date when a survey they cut is replaced")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {survey('near', grid('Bij de as', range(-10, 31, 10), range(-20, 21, 10), lambda x, y: 1.0))}", "near")
+            run(f"CIV_LANDXML {survey('strip', grid('Strook', range(-10, 31, 10), range(120, 141, 10), lambda x, y: 2.0))}", "strip")
+            run("CIV_ALIGNMENT PI=155000,463000;155020,463000 NAAM=Breed STATUS=N", "wide")
+            run(f"CIV_CROSS_SECTIONS AS={result('wide')['data']['as']} PLAATS=155300,463000 OM=10 LINKS=160 RECHTS=160", "sections18")
+            run("CIV_PROFILES_UPDATE CONTROLE", "before18")
+            assert result("before18")["data"]["verouderd"] == 0, result("before18")
+            higher = survey("strip2", grid("Strook R1", range(-10, 31, 10), range(120, 141, 10), lambda x, y: 3.0))
+            run(f'CIV_LANDXML {higher} VERVANGT=Strook', "replaced")
+            run("CIV_PROFILES_UPDATE CONTROLE", "after18")
+            assert result("after18")["data"]["verouderd"] == 1, result("after18")
+
+    # ── Matching what was written (decision F) ───────────────────────────────
+
+    @case("F1: a file with existing ground, a design and a revision replaces the old survey by the revision")
+    def _():
+        mixed = survey("mixed",
+                       grid("West", range(0, 41, 10), range(0, 31, 10), lambda x, y: 1.2),
+                       grid("Oost ontwerp", range(50, 91, 10), range(0, 31, 10), lambda x, y: 2.0, state="proposed"),
+                       grid("Oost R1", range(50, 91, 10), range(0, 31, 10), lambda x, y: 1.1))
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {square('Oost', 50, 0, 40, 1.0, file='oost')}", "oost")
+            run(f"CIV_LANDXML {mixed} VERVANGT=Oost", "mixed")
+            info = info_by(run, "naam")
+            assert info["Oost"]["status"] == "vervangen" and "'Oost R1'" in info["Oost"]["vervangen_door"], info
+            assert {m["layer"][0] for m in meshes(send, "Oost ontwerp")} == {"N"}, meshes(send, "Oost ontwerp")
+            assert {m["layer"][0] for m in meshes(send, "Oost R1")} == {"B"}, meshes(send, "Oost R1")
+
+    @case("F22: a design surface goes on the N layers whatever STATUS= the import has")
+    def _():
+        proposed = survey("proposedT", grid("EG", xs, ys, lambda x, y: 2.0), grid("FG", range(20, 101, 10), ys, lambda x, y: 2.5, state="proposed"))
+        named = survey("namedT", grid("EG", xs, ys, lambda x, y: 2.0), grid("FG", range(20, 101, 10), ys, lambda x, y: 2.5))
+        for key, line in (("proposedT", f"CIV_LANDXML {proposed} STATUS=T"), ("namedT", f"CIV_LANDXML {named} STATUS=T ONTWERP=FG")):
+            with drawing(root) as (send, run):
+                run(site, "site")
+                run(line, key)
+                layers = {m["layer"][0] for m in meshes(send, "FG")} | {"EG:" + m["layer"][0] for m in meshes(send, "EG")}
+                assert layers == {"N", "EG:T"}, (key, layers)
+
+    # ── Plain faces (decision G) ─────────────────────────────────────────────
+
+    def face(send, layer, x0, z0, slope=0.0):
+        send("run", cmd=f"-LAYER M {layer} ")
+        before = {e["handle"] for e in send("query")["entities"]}
+        corners = [(x0, 0), (x0 + 20, 0), (x0 + 20, 20), (x0, 20)]
+        points = " ".join(f"{155000 + x},{463000 + y},{z0 + slope * (x - x0)}" for x, y in corners)
+        send("run", cmd=f"3DFACE {points}  ")
+        new, = [e["handle"] for e in send("query")["entities"] if e["handle"] not in before]
+        return new
+
+    revision = lambda: survey("plainR", grid("R", range(0, 21, 10), range(0, 21, 10), lambda x, y: 1.5 + 0.05 * x))
+
+    @case("G3: replacing a plain existing face leaves a plain design face on its own layer")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            b = face(send, "B-XX-OG-TRIANGULATIE-G", 0, 1.0)
+            n = face(send, "N-XX-OG-TRIANGULATIE-G", 0, 2.0, slope=0.1)
+            run(f"CIV_LANDXML {revision()} VERVANGT={b}", "replacePlain")
+            layers = {e["handle"]: e["layer"] for e in send("query")["entities"]}
+            assert layers[b].startswith("V-") and layers[n].startswith("N-"), layers
+
+    @case("G19: contours of a sloping 3D face on layer 0, selected")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            loose = face(send, "0", 100, 1.0, slope=0.1)
+            send("select", handles=[loose])
+            run("CIV_CONTOURS INTERVAL=1", "loose")
+            assert "+1,00" in result("loose")["message"] and "+3,00" in result("loose")["message"], result("loose")
+
+    @case("G20: OPPERVLAK=B with a design selected reads the existing ground")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {revision()}", "existing")
+            n = face(send, "N-XX-OG-TRIANGULATIE-G", 0, 2.0, slope=0.1)
+            # A design selected (2-4 m), OPPERVLAK=B: the existing ground
+            # (R, 1.5-2.5 m).
+            send("select", handles=[n])
+            run("CIV_CONTOURS OPPERVLAK=B INTERVAL=0.5", "statusB")
+            message = result("statusB")["message"]
+            assert "+2,50" in message and "+4,00" not in message, message
+            send("select", handles=[])
+
+    # ── What a result says (decision H) ──────────────────────────────────────
+
+    @case("H21: the corridor names the deliveries its ground came from")
+    def _():
+        west = survey("west21", grid("West", range(0, 61, 10), ys, lambda x, y: 2.0 + 0.01 * x))
+        east = survey("east21", grid("Oost", range(50, 121, 10), ys, lambda x, y: 2.1 + 0.01 * x))
+        with drawing(root) as (send, run):
+            axis = street_drawing(send, run, west)
+            run(f"CIV_LANDXML {east}", "east")
+            run(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=nee", "corridor21")
+            reply = result("corridor21")
+            assert sorted(reply["data"]["maaiveld_leveringen"]) == ["Oost", "West"], reply["data"]
+            assert "Oost" in reply["message"] and "West" in reply["message"], reply["message"]
 
     print("Existing ground per case: " + json.dumps(report, indent=1))
     assert all(v == "green" for v in report.values()), report

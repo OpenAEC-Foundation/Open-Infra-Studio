@@ -1642,12 +1642,19 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     };
     let views_t = if view_rows > 0 { trf!(", dwarsprofielen in {} rijen", ", cross sections in {} rows", view_rows) } else { String::new() };
     let balance = format!("{}{}", if fill >= cut { "+" } else { "-" }, super::terrein::m3((fill - cut).abs()));
+    // The ground it was laid on: which deliveries gave the heights.
+    let ground_t = ground.label();
+    super::api::note("maaiveld", ground_t.clone());
+    if let Maaiveld::Tin(g) = &ground {
+        super::api::note("maaiveld_leveringen", g.name_list());
+    }
     Ok(trf!(
-        "Corridor {} ({}, {:.0} m): {} dwarsprofielen{}, ontwerp {} tot {} m; afgraven {} m³, ophogen {} m³ (balans {} m³){}; {} driehoeken, {} kantlijnen{} — {} elementen. Lijst: {}",
-        "Corridor {} ({}, {:.0} m): {} cross sections{}, design {} to {} m; cut {} m³, fill {} m³ (balance {} m³){}; {} triangles, {} feature lines{} — {} entities. List: {}",
+        "Corridor {} ({}, {:.0} m) op {}: {} dwarsprofielen{}, ontwerp {} tot {} m; afgraven {} m³, ophogen {} m³ (balans {} m³){}; {} driehoeken, {} kantlijnen{} — {} elementen. Lijst: {}",
+        "Corridor {} ({}, {:.0} m) on {}: {} cross sections{}, design {} to {} m; cut {} m³, fill {} m³ (balance {} m³){}; {} triangles, {} feature lines{} — {} entities. List: {}",
         name,
         asm.name,
         sections[sections.len() - 1].s - sections[0].s,
+        ground_t,
         sections.len(),
         skipped_t,
         nap(zlo, 2),

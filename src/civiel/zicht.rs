@@ -443,7 +443,13 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     // The ground that can block a sight line: the surveys within reach.
     let b = al.bbox();
     let reach = max * f;
-    let tin = super::levering::surface(&doc, 'B', super::levering::Scope::Area([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]))?.map(|c| c.tin);
+    let tin = match super::levering::surface(&doc, 'B', super::levering::Scope::Area([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]))? {
+        Some(mut c) => {
+            c.check_all()?;
+            Some(c.tin)
+        }
+        None => None,
+    };
     let step = (max / 250.0).clamp(0.5, 2.0);
     let sg = Sight { al: &al, f, road: &*road, eye, object, lane: req.lane, tin: tin.as_ref(), clear: req.clear, obstacles: &grid, max, step };
     let every = req.every.max(1.0);
