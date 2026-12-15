@@ -311,7 +311,7 @@ impl Description {
         if !crs::in_metres(&site.crs)? {
             return Err(tr("Kies een projectstelsel in meters voor meetpunten.", "Choose a project CRS in metres for survey points.").into());
         }
-        let transform = crs::Transformer::verified(&source_crs, &site.crs)?;
+        let transform = crs::Transformer::within(&source_crs, &site.crs, crs::SURVEY_GRADE)?;
         let source = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         storable("bron", &source)?;
         let provenance = [

@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use super::crs::{self, Support};
+use super::crs::{self, Accuracy};
 use super::servers::{self, MapServer, ServerKind};
 
 pub type LonLat = [f64; 2];
@@ -481,7 +481,7 @@ pub fn group(services: &[Service], hits: &[usize]) -> Vec<(String, Vec<usize>)> 
 pub struct CrsPlan {
     pub request: String,
     pub native: bool,
-    pub support: Support,
+    pub accuracy: Option<Accuracy>,
 }
 
 pub fn crs_plan(kind: ServerKind, offered: &[String], site_crs: &str) -> CrsPlan {
@@ -499,8 +499,8 @@ pub fn crs_plan(kind: ServerKind, offered: &[String], site_crs: &str) -> CrsPlan
         }
     };
     let native = transform == site_crs;
-    let support = if native { Support::Builtin } else { crs::support(&transform) };
-    CrsPlan { request, native, support }
+    let accuracy = if native { Some(Accuracy::Exact) } else { crs::best(&transform, site_crs) };
+    CrsPlan { request, native, accuracy }
 }
 
 #[cfg(test)]
@@ -645,14 +645,17 @@ mod tests {
     #[test]
     fn crs_plans() {
         let v = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let p = crs_plan(ServerKind::Wms, &v(&["EPSG:25832", "EPSG:3857"]), "EPSG:28992");
-        assert_eq!((p.request.as_str(), p.native, p.support), ("EPSG:3857", false, Support::Builtin));
+        let p = crs_plan(ServerKind::Wms, &v(&["EPSG:3857", "EPSG:25832"]), "EPSG:28992");
+        assert_eq!((p.request.as_str(), p.native, p.accuracy), ("EPSG:25832", false, Some(Accuracy::Exact)));
+        let p = crs_plan(ServerKind::Wms, &v(&["EPSG:3857"]), "EPSG:28992");
+        assert_eq!(p.accuracy, Some(Accuracy::Within(1.0)));
         let p = crs_plan(ServerKind::Wfs, &v(&["urn:ogc:def:crs:EPSG::28992"]), "EPSG:28992");
         assert!(p.native);
         let p = crs_plan(ServerKind::Wms, &v(&["EPSG:2180"]), "EPSG:28992");
-        assert_eq!(p.support, Support::Online);
+        assert_eq!(p.request, "EPSG:2180");
+        assert!(p.accuracy.is_some());
         let p = crs_plan(ServerKind::Wms, &v(&["IGNF:LAMB93"]), "EPSG:28992");
-        assert_eq!(p.support, Support::Unsupported);
+        assert_eq!(p.accuracy, None);
         assert_eq!(crs_plan(ServerKind::Xyz, &[], "EPSG:28992").request, "EPSG:3857");
     }
 }

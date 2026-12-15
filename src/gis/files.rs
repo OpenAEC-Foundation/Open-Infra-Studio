@@ -137,39 +137,7 @@ pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
             }
         }
     }
-    let name = up.split('"').nth(1).unwrap_or("").replace(' ', "_");
-    let known: &[(&str, &str)] = &[
-        ("RD_NEW", "EPSG:28992"),
-        ("AMERSFOORT_RD_NEW", "EPSG:28992"),
-        ("BELGE_LAMBERT_1972", "EPSG:31370"),
-        ("BELGE_LAMBERT_2008", "EPSG:3812"),
-        ("BRITISH_NATIONAL_GRID", "EPSG:27700"),
-        ("OSGB_1936_BRITISH_NATIONAL_GRID", "EPSG:27700"),
-        ("CH1903+_LV95", "EPSG:2056"),
-        ("RGF93_LAMBERT_93", "EPSG:2154"),
-        ("RGF93_V1_LAMBERT-93", "EPSG:2154"),
-        ("GCS_WGS_1984", "EPSG:4326"),
-        ("WGS_84", "EPSG:4326"),
-        ("WGS_1984_WEB_MERCATOR_AUXILIARY_SPHERE", "EPSG:3857"),
-        ("ETRS89_/_LAEA_EUROPE", "EPSG:3035"),
-        ("GDA2020_MGA_ZONE_55", "EPSG:7855"),
-        ("GDA2020_MGA_ZONE_56", "EPSG:7856"),
-    ];
-    if let Some((_, c)) = known.iter().find(|(n, _)| *n == name) {
-        return Some((*c).into());
-    }
-    let utm = name.split("UTM_ZONE_").nth(1)?;
-    let zone: u32 = utm.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()?;
-    let north = !utm.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with('S');
-    if name.starts_with("ETRS") && north && (28..=38).contains(&zone) {
-        Some(format!("EPSG:{}", 25800 + zone))
-    } else if name.starts_with("NAD_1983") && north && (1..=23).contains(&zone) {
-        Some(format!("EPSG:{}", 26900 + zone))
-    } else if name.starts_with("WGS") || name.starts_with("ETRS") {
-        Some(format!("EPSG:{}", if north { 32600 } else { 32700 } + zone))
-    } else {
-        None
-    }
+    super::crs::code_for_name(wkt.split('"').nth(1)?)
 }
 
 pub(crate) fn geojson_crs(v: &Value) -> (Option<String>, Option<String>) {

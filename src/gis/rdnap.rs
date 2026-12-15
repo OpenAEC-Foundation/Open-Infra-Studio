@@ -222,7 +222,7 @@ fn unproject(x: f64, y: f64) -> (f64, f64) {
     (phi, lam)
 }
 
-pub fn etrs89_to_rd_with(grids: Option<&Grids>, lat: f64, lon: f64) -> [f64; 2] {
+fn etrs89_to_bessel_with(grids: Option<&Grids>, lat: f64, lon: f64) -> (f64, f64) {
     let g = to_geocentric(lat * DEG, lon * DEG, H0_ETRS, GRS80_A, GRS80_F);
     let rd = helmert(g, &TO_RD);
     let (ps, ls) = from_geocentric(rd, BESSEL_A, BESSEL_F);
@@ -238,18 +238,44 @@ pub fn etrs89_to_rd_with(grids: Option<&Grids>, lat: f64, lon: f64) -> [f64; 2] 
             break;
         }
     }
+    (phi, lam)
+}
+
+fn bessel_to_etrs89_with(grids: Option<&Grids>, phi: f64, lam: f64) -> (f64, f64) {
+    let (cp, cl) = correction(grids, phi, lam);
+    let g = to_geocentric((phi + cp) * DEG, (lam + cl) * DEG, H0_BESSEL, BESSEL_A, BESSEL_F);
+    let e = helmert(g, &TO_ETRS);
+    let (p, l) = from_geocentric(e, GRS80_A, GRS80_F);
+    (p / DEG, l / DEG)
+}
+
+pub fn rd_to_bessel(x: f64, y: f64) -> (f64, f64) {
+    let r4 = |v: f64| (v * 1e4).round() / 1e4;
+    let (phi, lam) = unproject(r4(x), r4(y));
+    (phi / DEG, lam / DEG)
+}
+
+pub fn bessel_to_rd(phi: f64, lam: f64) -> [f64; 2] {
     project(phi * DEG, lam * DEG)
 }
 
+pub fn etrs89_to_bessel(lat: f64, lon: f64) -> (f64, f64) {
+    etrs89_to_bessel_with(grids(), lat, lon)
+}
+
+pub fn bessel_to_etrs89(phi: f64, lam: f64) -> (f64, f64) {
+    bessel_to_etrs89_with(grids(), phi, lam)
+}
+
+pub fn etrs89_to_rd_with(grids: Option<&Grids>, lat: f64, lon: f64) -> [f64; 2] {
+    let (phi, lam) = etrs89_to_bessel_with(grids, lat, lon);
+    bessel_to_rd(phi, lam)
+}
+
 pub fn rd_to_etrs89_with(grids: Option<&Grids>, x: f64, y: f64) -> [f64; 2] {
-    let r4 = |v: f64| (v * 1e4).round() / 1e4;
-    let (phi, lam) = unproject(r4(x), r4(y));
-    let (cp, cl) = correction(grids, phi / DEG, lam / DEG);
-    let (ps, ls) = (phi + cp * DEG, lam + cl * DEG);
-    let g = to_geocentric(ps, ls, H0_BESSEL, BESSEL_A, BESSEL_F);
-    let e = helmert(g, &TO_ETRS);
-    let (p, l) = from_geocentric(e, GRS80_A, GRS80_F);
-    [p / DEG, l / DEG]
+    let (phi, lam) = rd_to_bessel(x, y);
+    let (lat, lon) = bessel_to_etrs89_with(grids, phi, lam);
+    [lat, lon]
 }
 
 pub fn nap_with(grids: &Grids, lat: f64, lon: f64, h: f64) -> Option<f64> {
@@ -314,14 +340,6 @@ pub fn prefetch() {
     std::thread::spawn(|| {
         let _ = ensure_grids(&|_| {});
     });
-}
-
-pub fn etrs89_to_rd(lat: f64, lon: f64) -> [f64; 2] {
-    etrs89_to_rd_with(grids(), lat, lon)
-}
-
-pub fn rd_to_etrs89(x: f64, y: f64) -> [f64; 2] {
-    rd_to_etrs89_with(grids(), x, y)
 }
 
 #[cfg(test)]

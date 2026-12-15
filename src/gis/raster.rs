@@ -52,14 +52,20 @@ pub(crate) fn wms_crs<'a>(offered: &'a [String], site_crs: &'a str) -> (&'a str,
     if offered.is_empty() || offered.iter().any(|c| c == site_crs) {
         return (site_crs, site);
     }
-    offered.iter().map(|c| (c.as_str(), wms_transform(c)))
-        .min_by_key(|(_, transform)| match transform.as_str() {
+    let rank = |transform: &str| {
+        let preference = match transform {
             c if c == site => 0,
             "EPSG:3857" => 1,
             "EPSG:4326" => 2,
-            c if super::crs::support(c) == super::crs::Support::Builtin => 3,
-            _ => 4,
-        })
+            _ => 3,
+        };
+        let metres = super::crs::best(transform, &site).map_or(f64::INFINITY, |a| a.metres());
+        (metres, preference)
+    };
+    offered.iter().map(|c| (c.as_str(), wms_transform(c)))
+        .map(|(c, transform)| (rank(&transform), c, transform))
+        .min_by(|a, b| a.0.0.total_cmp(&b.0.0).then(a.0.1.cmp(&b.0.1)))
+        .map(|(_, c, transform)| (c, transform))
         .unwrap_or((site_crs, site))
 }
 
@@ -873,10 +879,6 @@ mod map_resolution_tests {
 
     #[test]
     fn wms_scale_limits_measure_a_source_in_feet_in_metres() {
-        let lcc = "+proj=lcc +lat_0=40.1666666666667 +lon_0=-74 +lat_1=41.0333333333333 +lat_2=40.6666666666667 +x_0=300000 +y_0=0 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0";
-        for (code, units) in [("EPSG:32118", "+units=m"), ("EPSG:2263", "+units=us-ft")] {
-            super::super::crs::register(super::super::crs::CrsInfo { code: code.into(), name: code.into(), region: "test".into(), proj4: format!("{lcc} {units} +no_defs") });
-        }
         let mut area = Site { crs: "EPSG:32118".into(), lon: -73.98, lat: 40.75, width: 3000.0, height: 3000.0, ..Site::default() };
         area.reproject_origin();
         let xml = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"><Service><Title>K</Title></Service><Capability>
@@ -1495,7 +1497,8 @@ mod tests {
     fn wms_request_crs_prefers_transformable() {
         let layer = |crs: &[&str]| WmsLayer { name: "l".into(), title: "l".into(), crs: crs.iter().map(|c| c.to_string()).collect(), bbox: None };
         assert_eq!(request_crs(&layer(&["EPSG:28992", "EPSG:3857"]), "EPSG:28992"), "EPSG:28992");
-        assert_eq!(request_crs(&layer(&["EPSG:25832", "EPSG:900913"]), "EPSG:28992"), "EPSG:3857");
+        assert_eq!(request_crs(&layer(&["EPSG:25832", "EPSG:900913"]), "EPSG:28992"), "EPSG:25832");
+        assert_eq!(request_crs(&layer(&["EPSG:4326", "EPSG:900913"]), "EPSG:28992"), "EPSG:3857");
         assert_eq!(request_crs(&layer(&["EPSG:2180", "EPSG:25833"]), "EPSG:28992"), "EPSG:25833");
         assert_eq!(request_crs(&layer(&["EPSG:2180"]), "EPSG:28992"), "EPSG:2180");
     }

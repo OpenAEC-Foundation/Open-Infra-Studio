@@ -226,15 +226,6 @@ fn raster_limit(r: &RasterRequest) -> Option<RasterLimit> {
     Some(RasterLimit { size, fit, fit_size })
 }
 
-fn raster_sizing(r: &RasterRequest, ensure: impl Fn(&str) -> Result<(), String>) -> Result<Option<RasterLimit>, String> {
-    if let (Some(server), Some(layer)) = (&r.server, &r.layer) {
-        if server.kind != ServerKind::Xyz {
-            ensure(&raster::request_crs(layer, &r.site.crs))?;
-        }
-    }
-    Ok(raster_limit(r))
-}
-
 #[derive(Clone, Debug)]
 struct RasterImport {
     request: RasterRequest,
@@ -260,11 +251,10 @@ enum RasterRun {
     Ask(RasterImport, RasterLimit),
 }
 
-fn run_raster(job: RasterImport, ensure: impl Fn(&str) -> Result<(), String>, import: impl FnOnce(&RasterImport) -> Result<String, String>) -> Result<RasterRun, String> {
-    match raster_sizing(&job.request, ensure) {
-        Err(e) => Err(tr_format!("Coördinatenstelsel van de laag laden mislukt: {e}", "Loading the layer's coordinate system failed: {e}")),
-        Ok(Some(limit)) => Ok(RasterRun::Ask(job, limit)),
-        Ok(None) => import(&job).map(RasterRun::Done),
+fn run_raster(job: RasterImport, import: impl FnOnce(&RasterImport) -> Result<String, String>) -> Result<RasterRun, String> {
+    match raster_limit(&job.request) {
+        Some(limit) => Ok(RasterRun::Ask(job, limit)),
+        None => import(&job).map(RasterRun::Done),
     }
 }
 
@@ -1297,21 +1287,18 @@ mod raster_size_tests {
             Ok("geïmporteerd".to_string())
         };
         let wide = Site { width: 2000.1, height: 2000.0, ..Site::default() };
-        let done = run_raster(job(wms_request(&wide, 0.25)), |_| Ok(()), import);
+        let done = run_raster(job(wms_request(&wide, 0.25)), import);
         assert!(matches!(done, Ok(RasterRun::Done(_))), "{done:?}");
         assert_eq!(imported.get(), 1);
-        let asked = run_raster(job(wms_request(&wide, 0.24)), |_| Ok(()), import);
+        let asked = run_raster(job(wms_request(&wide, 0.24)), import);
         match asked {
             Ok(RasterRun::Ask(job, limit)) => assert_eq!((job.request, limit.fit), (wms_request(&wide, 0.24), 0.25)),
             other => panic!("{other:?}"),
         }
         assert_eq!(imported.get(), 1);
-        let failed = run_raster(job(wms_request(&wide, 0.25)), |code| Err(format!("{code}: geen netwerk")), import);
-        assert!(failed.is_err(), "{failed:?}");
-        assert_eq!(imported.get(), 1);
         let mut xyz = wms_request(&wide, 0.01);
         xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
-        let done = run_raster(job(xyz), |_| unreachable!(), import);
+        let done = run_raster(job(xyz), import);
         assert!(matches!(done, Ok(RasterRun::Done(_))), "{done:?}");
         assert_eq!(imported.get(), 2);
     }
@@ -1346,7 +1333,7 @@ mod raster_size_tests {
             let job = RasterImport { request: wms_request(&site, resolution), caps: None, fade: 0 };
             bridge::with_workbench_document(Some(a.clone()), Some(site.clone()), || {
                 Job::spawn("test", move |_| {
-                    run_raster(job, |_| Ok(()), |_| Ok(format!("{:?}", bridge::workbench_document().0.map(|t| t.tab_id))))
+                    run_raster(job, |_| Ok(format!("{:?}", bridge::workbench_document().0.map(|t| t.tab_id))))
                 })
             })
         };
@@ -1361,34 +1348,6 @@ mod raster_size_tests {
         }
         let (job, limit) = app.raster.question.take().expect("the popup asks in A");
         assert_eq!((job.request, limit.fit), (now, 0.25));
-    }
-
-    #[test]
-    fn a_first_import_loads_the_layer_crs_before_it_decides_to_ask() {
-        let site = Site { crs: "EPSG:3857".into(), origin_e: 2_700_000.0, origin_n: 8_000_000.0, width: 800.0, height: 800.0, ..Site::default() };
-        let mut r = wms_request(&site, 0.08);
-        layer_in(&mut r, "EPSG:3301");
-        assert_eq!(raster_limit(&r), None, "offline, the unloaded CRS cannot size it");
-        let offline = raster_sizing(&r, |code| Err(format!("{code}: geen netwerk")));
-        assert_eq!(offline, Err("EPSG:3301: geen netwerk".into()));
-        let asked = std::cell::RefCell::new(Vec::new());
-        let limit = raster_sizing(&r, |code| {
-            asked.borrow_mut().push(code.to_string());
-            crs::register(CrsInfo {
-                code: code.into(),
-                name: "Estonian Coordinate System of 1997".into(),
-                region: "epsg.io".into(),
-                proj4: "+proj=lcc +lat_0=57.5175539305556 +lon_0=24 +lat_1=59.3333333333333 +lat_2=58 +x_0=500000 +y_0=6375000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs".into(),
-            });
-            Ok(())
-        });
-        assert_eq!(asked.into_inner(), ["EPSG:3301"]);
-        let limit = limit.unwrap().expect("over the limit once the CRS is loaded: ask");
-        assert_eq!(limit.size.image, [10000, 10000]);
-        assert!(!limit.size.within_limit() && limit.fit_size.within_limit());
-        let mut xyz = r.clone();
-        xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
-        assert_eq!(raster_sizing(&xyz, |_| unreachable!()), Ok(None));
     }
 
     #[test]
@@ -1923,7 +1882,7 @@ impl App {
                         self.draft.reproject_origin();
                     }
                     ui.add(egui::TextEdit::singleline(&mut self.loc.custom_epsg).hint_text(tr("EPSG-code", "EPSG code")).desired_width(80.0));
-                    if ui.add_enabled(self.loc.crs_job.is_none() && !self.loc.custom_epsg.trim().is_empty(), egui::Button::new(tr("Laden", "Load"))).on_hover_text(tr("Definitie ophalen via epsg.io", "Fetch the definition from epsg.io")).clicked() {
+                    if ui.add_enabled(self.loc.crs_job.is_none() && !self.loc.custom_epsg.trim().is_empty(), egui::Button::new(tr("Laden", "Load"))).on_hover_text(tr("Zoek de code op in de ingebouwde EPSG- en ESRI-tabel", "Look the code up in the built-in EPSG and ESRI table")).clicked() {
                         let code = self.loc.custom_epsg.clone();
                         self.loc.crs_job = Some(Job::spawn(tr("Stelsel laden…", "Loading CRS…"), move |_| crs::ensure(&code)));
                     }
@@ -2627,7 +2586,7 @@ impl App {
             if ui.add_enabled(ready && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
                 let job = RasterImport { request: raster_request(&self.raster, &site), caps: self.raster.menu.as_ref().map(|m| m.caps.clone()), fade: self.raster.fade };
                 self.raster.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
-                    run_raster(job, |code| crs::ensure(code).map(drop), |job| job.import(job.request.resolution, false, p))
+                    run_raster(job, |job| job.import(job.request.resolution, false, p))
                 }));
             }
             if ui.add_enabled(ready && self.raster.preview_job.is_none(), egui::Button::new(tr("Test — voorbeeld op kaart", "Test — preview on map"))).clicked() {

@@ -10,19 +10,16 @@ pub struct WfsResult {
 }
 
 pub fn request_crs(ft: &WfsType, site_crs: &str) -> String {
-    use super::crs::{is_web_mercator, support, Support};
     if ft.crs.is_empty() || ft.crs.iter().any(|c| c == site_crs) {
         return site_crs.to_string();
     }
-    if ft.crs.iter().any(|c| c == "EPSG:4326") {
-        return "EPSG:4326".into();
-    }
-    for level in [Support::Builtin, Support::Online] {
-        if let Some(c) = ft.crs.iter().find(|c| support(c) == level && !is_web_mercator(c)) {
-            return c.clone();
-        }
-    }
-    "EPSG:4326".into()
+    let metres = |c: &str| super::crs::best(c, site_crs).map_or(f64::INFINITY, |a| a.metres());
+    ft.crs.iter()
+        .filter(|c| !super::crs::is_web_mercator(c))
+        .map(|c| (metres(c), c.as_str() != "EPSG:4326", c))
+        .filter(|(m, ..)| m.is_finite())
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        .map_or_else(|| "EPSG:4326".into(), |(.., c)| c.clone())
 }
 
 pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: &dyn Fn(String)) -> Result<WfsResult, String> {
@@ -95,9 +92,10 @@ mod tests {
     fn wfs_request_crs_choice() {
         assert_eq!(request_crs(&ft(&[]), "EPSG:28992"), "EPSG:28992");
         assert_eq!(request_crs(&ft(&["EPSG:25832", "EPSG:28992"]), "EPSG:28992"), "EPSG:28992");
-        assert_eq!(request_crs(&ft(&["EPSG:25832", "EPSG:4326"]), "EPSG:28992"), "EPSG:4326");
+        assert_eq!(request_crs(&ft(&["EPSG:4326", "EPSG:25832"]), "EPSG:28992"), "EPSG:25832");
+        assert_eq!(request_crs(&ft(&["EPSG:32631", "EPSG:4326"]), "EPSG:28992"), "EPSG:4326");
         assert_eq!(request_crs(&ft(&["EPSG:3857", "EPSG:2180", "EPSG:25833"]), "EPSG:28992"), "EPSG:25833");
-        assert_eq!(request_crs(&ft(&["EPSG:2180"]), "EPSG:28992"), "EPSG:2180");
+        assert_eq!(request_crs(&ft(&["EPSG:2180"]), "EPSG:28992"), "EPSG:4326");
         assert_eq!(request_crs(&ft(&["IGNF:LAMB93"]), "EPSG:2154"), "EPSG:4326");
     }
 }

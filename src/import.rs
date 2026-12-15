@@ -68,7 +68,8 @@ pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, op
     let label = format!("GIS WMS {}", layer.title);
     let layer_name = place_map(site, std::slice::from_ref(&result.image), destination, t.unit_factor, fade, &label)?;
     bridge::zoom_extents();
-    Ok(map_summary(site, false, &result.image, &wms_summary(server, &layer_name, &result)))
+    let summary = map_summary(site, false, &result.image, &wms_summary(server, &layer_name, &result));
+    Ok(with_note(summary, &raster::request_crs(layer, &site.crs), site))
 }
 
 fn map_summary(site: &Site, aerial: bool, image: &raster::PlacedImage, rest: &str) -> String {
@@ -101,7 +102,14 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
     let placed = raster::import_xyz(site, server, opt, &bridge::image_dir(), progress)?;
     let layer_name = place_map(site, &placed, MapDestination::xyz(server), t.unit_factor, fade, &format!("GIS {}", server.name))?;
     bridge::zoom_extents();
-    Ok(xyz_summary(site, server, &layer_name, &placed))
+    Ok(with_note(xyz_summary(site, server, &layer_name, &placed), "EPSG:3857", site))
+}
+
+fn with_note(message: String, data_crs: &str, site: &Site) -> String {
+    match crate::gis::crs::note(data_crs, &site.crs, site.lon, site.lat) {
+        Some(note) => format!("{message} {note}"),
+        None => message,
+    }
 }
 
 fn xyz_summary(site: &Site, server: &MapServer, layer: &str, images: &[raster::PlacedImage]) -> String {
@@ -186,7 +194,7 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let group = format!("WFS-{name}");
     let layer = bridge::gis_layer("GIS", name);
     let n = place_features(site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true)?;
-    Ok(format!("{n} objecten van {} op laag {layer}.", ft.title))
+    Ok(with_note(format!("{n} objecten van {} op laag {layer}.", ft.title), &result.data_crs, site))
 }
 
 #[allow(clippy::too_many_arguments)]
