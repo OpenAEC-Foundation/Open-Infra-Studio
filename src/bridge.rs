@@ -1864,11 +1864,13 @@ impl ImportLayers {
     }
 
     /// Why this write stopped: the locked layers it left as they were.
+    /// Who locked them is not said: in a drawing from before the record of
+    /// what imports locked, an import may have.
     fn locked_by_hand(&self) -> String {
         let names: Vec<&str> = self.kept_locked.values().map(String::as_str).collect();
         crate::lang::tr_format!(
-            "Laag {} is vergrendeld. Open Infra tekent niet op een laag die u hebt vergrendeld: ontgrendel hem en geef het commando opnieuw.",
-            "Layer {} is locked. Open Infra does not draw on a layer you locked: unlock it and give the command again.",
+            "Laag {} is vergrendeld: ontgrendel hem en geef het commando opnieuw.",
+            "Layer {} is locked: unlock it and give the command again.",
             names.join(", ")
         )
     }
