@@ -1,4 +1,3 @@
-//! Een puntenexport blijft bij zijn tekening wanneer het actieve tabblad wisselt.
 use super::*;
 use std::any::Any;
 use std::path::PathBuf;
@@ -136,7 +135,6 @@ fn a_civil_click_command_resumes_on_its_original_drawing() {
 
 #[test]
 fn native_save_as_cannot_move_a_managed_points_export_outside() {
-    // Environment changes must not affect the other library tests.
     if std::env::var("OI_NATIVE_PATH_TEST_CHILD").as_deref() != Ok("1") {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "job_tests::native_save_as_cannot_move_a_managed_points_export_outside", "--nocapture"])
@@ -161,8 +159,8 @@ fn native_save_as_cannot_move_a_managed_points_export_outside() {
     point.common.handle = Handle::from(1u64);
     let drawing = Drawing { entity: EntityType::Point(point), pause: Arc::new(Mutex::new(None)), done, messages: Arc::new(Mutex::new(Vec::new())) };
     let mut host = Host { tab: 103005, path: work.join("a.dwg"), drawing, interactive: None, errors: Vec::new() };
-    bridge::attach(&mut host); // The earlier MCP check observed allowed A.
-    host.path = outside.join("b.dwg"); // Native Save As keeps the same tab.
+    bridge::attach(&mut host);
+    host.path = outside.join("b.dwg");
     let reply = |id: &str| {
         let path = api::result_dir().join(format!("{id}.json"));
         for _ in 0..500 {
@@ -234,14 +232,11 @@ fn a_tool_job_never_waits_for_clicks() {
     let entity = EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(100.0, 0.0, 0.0)));
     let drawing = Drawing { entity, pause: Arc::new(Mutex::new(None)), done, messages: Arc::new(Mutex::new(Vec::new())) };
     let mut host = Host { tab: 103010, path: PathBuf::from("/werkmap/a.dwg"), drawing, interactive: None, errors: Vec::new() };
-    // From the ribbon, with one line selected, the command waits for clicks…
     assert!(OpenInfraCiviel.dispatch(&mut host, "CIV_FEATURE_LINE_POINT"));
     assert!(host.interactive.take().is_some(), "the ribbon command picks its points");
-    // …the run tool refuses that input before it reaches the command.
     let err = OpenInfraCiviel.call_tool(&mut host, "run", r#"{"command":"CIV_FEATURE_LINE_POINT","args":{"line":"1"}}"#).unwrap_err();
     assert!(err.contains("'at' is required"), "{err}");
     assert!(host.interactive.is_none(), "a tool job started a click command");
-    // With a point it is a job that answers through the real dispatch.
     let out: serde_json::Value = serde_json::from_str(&OpenInfraCiviel.call_tool(&mut host, "run", r#"{"command":"CIV_FEATURE_LINE_POINT","args":{"line":"1","at":[40,5]}}"#).unwrap()).unwrap();
     assert!(host.interactive.is_none(), "a tool job started a click command");
     let job = out["job"].as_str().unwrap_or_else(|| panic!("{out}")).to_string();
@@ -255,19 +250,15 @@ fn a_tool_job_never_waits_for_clicks() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(state["state"] == "done" || state["state"] == "failed", "{state}");
-    // Without arguments the ribbon command takes the selected line and asks
-    // for the side; a tool job has an answer to give and never asks.
     assert!(OpenInfraCiviel.dispatch(&mut host, "CIV_SLOPE"));
     assert!(host.interactive.take().is_some(), "the ribbon command asks for the side");
     let out: serde_json::Value = serde_json::from_str(&OpenInfraCiviel.call_tool(&mut host, "run", r#"{"command":"CIV_SLOPE"}"#).unwrap()).unwrap();
     assert!(host.interactive.is_none(), "a tool job started a click command: {out}");
 }
 
-// Managed writing is implemented on Linux only; elsewhere managed mode refuses to write.
 #[cfg(target_os = "linux")]
 #[test]
 fn in_managed_mode_scripts_replace_as_before_and_tool_jobs_write_fresh_files() {
-    // Environment changes must not affect the other library tests.
     if std::env::var("OI_WRITES_TEST_CHILD").as_deref() != Ok("1") {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "job_tests::in_managed_mode_scripts_replace_as_before_and_tool_jobs_write_fresh_files", "--nocapture"])
@@ -311,26 +302,20 @@ fn in_managed_mode_scripts_replace_as_before_and_tool_jobs_write_fresh_files() {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(state["state"], "done", "{state}");
-        // A job answers in memory, never in a file.
         assert!(!api::result_dir().join(format!("{job}.json")).exists());
         state
     };
-    // A script (the Python tools) exports twice to one path: the second
-    // export replaces the first, as it always did.
     script(&mut host, "writes-1");
     std::fs::write(work.join("script.csv"), "oud").unwrap();
     script(&mut host, "writes-2");
     assert_ne!(std::fs::read_to_string(work.join("script.csv")).unwrap(), "oud", "het tweede script verving het bestand niet");
     assert!(!work.join("script-2.csv").exists());
-    // A job of the AI tools never replaces: the second gets a free name, and
-    // its answer names it.
     let first = tool(&mut host);
     assert_eq!(first["data"]["bestand"], work.join("tool.csv").to_string_lossy().as_ref(), "{first}");
     std::fs::write(work.join("tool.csv"), "van een ander").unwrap();
     let second = tool(&mut host);
     assert_eq!(second["data"]["bestand"], work.join("tool-2.csv").to_string_lossy().as_ref(), "{second}");
     assert_eq!(std::fs::read_to_string(work.join("tool.csv")).unwrap(), "van een ander");
-    // A typed command after the jobs writes as typed commands do.
     script(&mut host, "writes-3");
     assert!(!work.join("script-2.csv").exists());
     std::fs::remove_dir_all(root).unwrap();

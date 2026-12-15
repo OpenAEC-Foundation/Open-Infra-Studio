@@ -1,29 +1,17 @@
-//! The layout of an IfcAlignment: horizontal segments from an Open Infra
-//! axis (lines, arcs and clothoids), vertical segments from its design profile (grades
-//! and parabolic curves), and the transition codes between them. Lengths in
-//! metres; the mapping to curve segments follows IFC 4.3 ADD2 as
-//! IfcOpenShell evaluates it.
-
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use crate::civiel::as_profiel::{clothoid_local, design_z, Alignment, Pvi, Seg};
 
-/// One horizontal segment (IfcAlignmentHorizontalSegment).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HSeg {
     pub start: [f64; 2],
-    /// Start direction, radians from the x axis (counter-clockwise).
     pub dir: f64,
-    /// Signed radius: > 0 turns left (counter-clockwise), 0 for a line.
     pub radius: f64,
-    /// Signed radius at the end: the same as `radius` for a line or an
-    /// arc, another for a clothoid (0 = straight).
     pub end_radius: f64,
     pub length: f64,
 }
 
 impl HSeg {
-    /// A straight or circular segment of this radius and length.
     pub fn new(start: [f64; 2], dir: f64, radius: f64, length: f64) -> HSeg {
         HSeg { start, dir, radius, end_radius: radius, length }
     }
@@ -50,7 +38,6 @@ impl HSeg {
         if radius == 0.0 { 0.0 } else { 1.0 / radius }
     }
 
-    /// Signed curvature at the start and at the end.
     pub fn start_curvature(&self) -> f64 {
         HSeg::curvature_of(self.radius)
     }
@@ -59,16 +46,12 @@ impl HSeg {
         HSeg::curvature_of(self.end_radius)
     }
 
-    /// A clothoid as the part of an IfcClothoid: its constant A (negative
-    /// turns clockwise, κ(t) = sign(A)·t/A²) and the parameter at the
-    /// segment's start.
     pub fn clothoid(&self) -> Option<(f64, f64)> {
         let (k0, k1) = (self.start_curvature(), self.end_curvature());
         let c = (k1 - k0) / self.length.max(1e-300);
         (self.is_clothoid() && c != 0.0).then(|| (c.signum() / c.abs().sqrt(), k0 / c))
     }
 
-    /// End point and direction.
     pub fn end(&self) -> ([f64; 2], f64) {
         if self.is_clothoid() {
             let (k0, k1) = (self.start_curvature(), self.end_curvature());
@@ -88,22 +71,6 @@ impl HSeg {
     }
 }
 
-/// The horizontal layout of an axis in drawing units, in metres from the
-/// drawing origin (`f` drawing units per metre).
-///
-/// ── CLOTHOID: the place for `Seg::Spiral` (as-spoor branch) ──────────────
-/// A clothoid has a start and an end radius, so `HSeg` needs an end radius
-/// next to `radius` (start), and `kind()` returns "CLOTHOID" for it. Then:
-/// - here, the `Seg::Spiral` arm: start point and direction, the signed
-///   start and end radii (left > 0, 0 for straight) and the length, all
-///   divided by `f` where they are lengths;
-/// - `end()` and `curvature()`: from the spiral's own end (`Seg::at`);
-/// - in `mod.rs` (`Exporter::alignment`): the parent curve is an
-///   `IFCCLOTHOID(<identity2>,A)` and the curve segment starts at
-///   `SegmentStart`, both from [`clothoid`] below; the
-///   IfcAlignmentHorizontalSegment gets StartRadiusOfCurvature and
-///   EndRadiusOfCurvature from the two radii, PredefinedType .CLOTHOID.;
-/// - the match below stays exhaustive (no wildcard), so the merge points here.
 pub fn horizontal(al: &Alignment, f: f64) -> Vec<HSeg> {
     al.segs
         .iter()
@@ -113,7 +80,6 @@ pub fn horizontal(al: &Alignment, f: f64) -> Vec<HSeg> {
                 let sign = sweep.signum();
                 HSeg::new([(c[0] + r * a0.cos()) / f, (c[1] + r * a0.sin()) / f], a0 + sign * FRAC_PI_2, sign * r / f, r * sweep.abs() / f)
             }
-            // Curvature per drawing unit → radius in metres (0 = straight).
             Seg::Spiral { a, dir, len, k0, k1 } => {
                 let radius = |k: f64| if k.abs() < 1e-300 { 0.0 } else { 1.0 / k / f };
                 HSeg { start: [a[0] / f, a[1] / f], dir: *dir, radius: radius(*k0), end_radius: radius(*k1), length: len / f }
@@ -123,10 +89,6 @@ pub fn horizontal(al: &Alignment, f: f64) -> Vec<HSeg> {
         .collect()
 }
 
-/// The IfcClothoid parent curve of a spiral from signed radius `r0` to `r1`
-/// (0 = straight) over `len` (m): the clothoid constant A and where the
-/// segment starts on it (SegmentStart). After ifcopenshell's `_map_clothoid`
-/// (IfcOpenShell alignment API, LGPL-3.0-or-later). For `Seg::Spiral`.
 pub fn clothoid(r0: f64, r1: f64, len: f64) -> (f64, f64) {
     let f = (if r1 == 0.0 { 0.0 } else { len / r1 }) - (if r0 == 0.0 { 0.0 } else { len / r0 });
     let a = len / f.abs().sqrt() * f.signum();
@@ -140,7 +102,6 @@ pub fn clothoid(r0: f64, r1: f64, len: f64) -> (f64, f64) {
     (a, start)
 }
 
-/// How segment `a` runs into segment `b` (IfcTransitionCode).
 pub fn transition(a: &HSeg, b: &HSeg) -> &'static str {
     let (p, d) = a.end();
     if (p[0] - b.start[0]).hypot(p[1] - b.start[1]) > 1e-4 {
@@ -159,11 +120,9 @@ pub enum VKind {
     Parabola,
 }
 
-/// One vertical segment (IfcAlignmentVerticalSegment).
 #[derive(Clone, Debug, PartialEq)]
 pub struct VSeg {
     pub kind: VKind,
-    /// Distance along the horizontal alignment (m).
     pub start: f64,
     pub length: f64,
     pub z: f64,
@@ -179,8 +138,6 @@ impl VSeg {
         }
     }
 
-    /// Radius of a parabolic curve at its apex: positive in a sag (the
-    /// grade increases), negative on a crest.
     pub fn radius(&self) -> Option<f64> {
         (self.kind == VKind::Parabola && (self.g1 - self.g0).abs() > 1e-12).then(|| self.length / (self.g1 - self.g0))
     }
@@ -194,8 +151,6 @@ fn grade(a: &Pvi, b: &Pvi) -> f64 {
     (b.z - a.z) / (b.s - a.s).max(1e-9)
 }
 
-/// The vertical layout of a design profile: grades between the curves and a
-/// parabolic curve of length `l` at every inner PVI.
 pub fn vertical(pvis: &[Pvi]) -> Vec<VSeg> {
     let n = pvis.len();
     if n < 2 {
@@ -221,7 +176,6 @@ pub fn vertical(pvis: &[Pvi]) -> Vec<VSeg> {
     out
 }
 
-/// How vertical segment `a` runs into `b`.
 pub fn vertical_transition(a: &VSeg, b: &VSeg) -> &'static str {
     if (a.start + a.length - b.start).abs() > 1e-4 || (a.end_z() - b.z).abs() > 1e-4 {
         return "DISCONTINUOUS";
@@ -233,12 +187,10 @@ pub fn vertical_transition(a: &VSeg, b: &VSeg) -> &'static str {
     if (k(a) - k(b)).abs() < 1e-12 { "CONTSAMEGRADIENTSAMECURVATURE" } else { "CONTSAMEGRADIENT" }
 }
 
-/// Length along a parabola `y = A + Bx + Cx²` from 0 to `l` (closed form).
 pub fn parabola_length(b: f64, c: f64, l: f64) -> f64 {
     if c.abs() < 1e-15 {
         return l * (1.0 + b * b).sqrt();
     }
-    // ∫ √(1 + (B + 2Cx)²) dx with u = B + 2Cx.
     let f = |u: f64| (u * (1.0 + u * u).sqrt() + (u + (1.0 + u * u).sqrt()).ln()) / 2.0;
     (f(b + 2.0 * c * l) - f(b)) / (2.0 * c)
 }
@@ -255,7 +207,6 @@ mod tests {
             start: 0.0,
             segs: vec![
                 Seg::Line { a: [0.0, 0.0], b: [100.0, 0.0] },
-                // Centre above the end of the line: turns left.
                 Seg::Arc { c: [100.0, 200.0], r: 200.0, a0: -FRAC_PI_2, sweep: 0.5 },
             ],
         };
@@ -274,10 +225,8 @@ mod tests {
 
     #[test]
     fn clothoid_parent_curves() {
-        // Straight into R 200 to the left over 60 m: A = sqrt(R L), from the origin.
         let (a, start) = clothoid(0.0, 200.0, 60.0);
         assert!((a - (200.0f64 * 60.0).sqrt()).abs() < 1e-9 && start.abs() < 1e-9);
-        // From R 200 out to straight: the 60 m before the origin, mirrored.
         let (a, start) = clothoid(200.0, 0.0, 60.0);
         assert!(a < 0.0 && (start + 60.0).abs() < 1e-9, "{a} {start}");
     }
@@ -305,7 +254,6 @@ mod tests {
         assert!((v[1].start - 80.0).abs() < 1e-9 && (v[1].length - 40.0).abs() < 1e-9);
         assert!((v[1].z - 11.6).abs() < 1e-9);
         assert!((v[1].g0 - 0.02).abs() < 1e-12 && (v[1].g1 + 0.01).abs() < 1e-12);
-        // Crest: the grade decreases, the radius is negative.
         assert!((v[1].radius().unwrap() + 40.0 / 0.03).abs() < 1e-6);
         for w in v.windows(2) {
             assert_eq!(vertical_transition(&w[0], &w[1]), "CONTSAMEGRADIENT");
@@ -334,20 +282,15 @@ mod tests {
         let h = horizontal(&al, 1.0);
         assert_eq!(h.iter().map(|s| s.kind()).collect::<Vec<_>>(), ["LINE", "CLOTHOID", "CIRCULARARC", "CLOTHOID", "LINE"]);
         assert_eq!((h[1].radius, h[1].end_radius, h[3].radius, h[3].end_radius), (0.0, 200.0, 200.0, 0.0));
-        // Each segment ends where the next starts, with the same direction and curvature.
         for w in h.windows(2) {
             let (p, d) = w[0].end();
             assert!((p[0] - w[1].start[0]).hypot(p[1] - w[1].start[1]) < 1e-9 && (d - w[1].dir).abs() < 1e-12);
             assert_eq!(transition(&w[0], &w[1]), "CONTSAMEGRADIENTSAMECURVATURE");
         }
-        // A = √(R L) = √12000. Into the curve the parent runs from its origin
-        // (t 0 → 60); out of it the clothoid turns the other way (A < 0) and
-        // runs from t = −60 to its origin.
         let (a, t0) = h[1].clothoid().unwrap();
         assert!((a - 12_000f64.sqrt()).abs() < 1e-9 && t0.abs() < 1e-12);
         let (a, t0) = h[3].clothoid().unwrap();
         assert!((a + 12_000f64.sqrt()).abs() < 1e-9 && (t0 + 60.0).abs() < 1e-9, "{a} {t0}");
-        // A right-hand clothoid from straight: negative A.
         let right = HSeg { start: [0.0, 0.0], dir: 0.0, radius: 0.0, end_radius: -100.0, length: 50.0 };
         assert!(right.clothoid().unwrap().0 < 0.0 && right.end().0[1] < 0.0);
     }

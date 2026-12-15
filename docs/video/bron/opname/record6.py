@@ -1,5 +1,3 @@
-"""Version 6: the program itself (full window, ribbon), and the 2D GIS
-sources stacked on one camera path."""
 import subprocess, sys, time
 import rec
 from shots import box, frame_bounds, layers, OUT
@@ -7,7 +5,6 @@ from record5 import CLUTTER
 
 
 def window_seq(name, view, style, a, b, seconds):
-    """Full-window frames (ribbon and panels) while the camera moves."""
     d = OUT / name
     d.mkdir(parents=True, exist_ok=True)
     rec.host(f"-VIEW {view}")
@@ -26,7 +23,6 @@ def ui():
     rec.cancel()
     subprocess.run(["wmctrl", "-i", "-r", rec.window(), "-b", "add,fullscreen"])
     time.sleep(2)
-    # The real program: ribbon and panels on, view cube on.
     if rec.OCS.request("state").get("viewport_size") == [1920.0, 1018.0]:
         rec.host("CLEANSCREEN")
         time.sleep(1.5)

@@ -1,4 +1,3 @@
-//! Overlappende opslag in een eigen proces en tijdelijke configuratiemap.
 use std::sync::{Arc, Barrier};
 
 use crate::gis::servers::{self, MapServer};
@@ -232,8 +231,6 @@ fn auth_credentials_storage_worker() {
     };
     let mut failures = Vec::new();
     for case in cases {
-        // Iedere invoer begint met een eigen lege lijst, zodat een eerder
-        // gelekte waarde de uitkomst van de volgende invoer niet bepaalt.
         servers::save_user(&[]).unwrap();
         let c = case.connection;
         let added = servers::update_user(|user| {

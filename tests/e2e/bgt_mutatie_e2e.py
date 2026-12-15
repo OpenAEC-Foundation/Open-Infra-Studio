@@ -40,9 +40,6 @@ IMGEO_XSD = "https://schemas.geonovum.nl/imgeo/2.1/imgeo-2.1.1.xsd"
 
 
 def install(cfg):
-    """Both plugins into the config folder `cfg`, built and stamped by scripts/install.sh."""
-    # install.sh honours XDG_CONFIG_HOME on Linux only; elsewhere it would
-    # replace the plugins of the everyday installation.
     if sys.platform != "linux":
         sys.exit("deze test draait alleen op Linux")
     shutil.rmtree(cfg, ignore_errors=True)
@@ -60,7 +57,6 @@ def area(e):
 
 
 def validate(gml):
-    """IMGeo 2.1.1 schema check; imported schemas cached in OUT/xsd."""
     from lxml import etree
     cache = OUT / "xsd"
     cache.mkdir(exist_ok=True)
@@ -95,7 +91,7 @@ def main():
     os.environ["XDG_CONFIG_HOME"] = str(cfg)
     ocs = subprocess.Popen([a.ocs or default_ocs(), str(dwg)], stdout=open(OUT / "ocs.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
     sys.path.insert(0, str(ROOT / "mcp"))
-    import open_infra_mcp as mcp  # after XDG_CONFIG_HOME
+    import open_infra_mcp as mcp
     failures = []
 
     def check(cond, what):

@@ -1,7 +1,3 @@
-//! AHN — Actueel Hoogtebestand Nederland. Height grids from the PDOK WCS
-//! (AHN4, 0.5 m DTM and DSM, float32 GeoTIFF in RD/NAP), with contours and
-//! profiles computed from them.
-
 use std::collections::HashMap;
 use std::io::Cursor;
 
@@ -9,19 +5,13 @@ use super::crs::XY;
 use super::http;
 
 pub const WCS: &str = "https://service.pdok.nl/rws/ahn/wcs/v1_0";
-/// Native cell size of the AHN WCS coverages (m).
 pub const NATIVE_CELL: f64 = 0.5;
-/// Largest grid one WCS request returns (cells per side).
 const MAX_REQUEST_CELLS: usize = 2000;
 
-/// Height model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Model {
-    /// Digital terrain model: the ground surface (maaiveld); holes under
-    /// buildings and water.
     #[default]
     Dtm,
-    /// Digital surface model: everything except water (buildings, trees).
     Dsm,
 }
 
@@ -40,16 +30,13 @@ impl Model {
     }
 }
 
-/// A height grid in RD: row 0 is the top (north) row.
 #[derive(Clone, Debug)]
 pub struct Grid {
-    /// Left edge (x) and top edge (y) of the grid.
     pub x0: f64,
     pub y1: f64,
     pub cell: f64,
     pub w: usize,
     pub h: usize,
-    /// Heights in m NAP, NaN where AHN has no value.
     pub z: Vec<f32>,
 }
 
@@ -58,7 +45,6 @@ impl Grid {
         Self { x0, y1, cell, w, h, z: vec![f32::NAN; w * h] }
     }
 
-    /// The value of cell (col, row), if any.
     pub fn at(&self, col: usize, row: usize) -> Option<f64> {
         if col >= self.w || row >= self.h {
             return None;
@@ -67,13 +53,10 @@ impl Grid {
         v.is_finite().then_some(v as f64)
     }
 
-    /// Centre of cell (col, row) in RD.
     pub fn centre(&self, col: usize, row: usize) -> XY {
         [self.x0 + (col as f64 + 0.5) * self.cell, self.y1 - (row as f64 + 0.5) * self.cell]
     }
 
-    /// Bilinear height at an RD position; the nearest cell where a
-    /// neighbour has no value.
     pub fn sample(&self, x: f64, y: f64) -> Option<f64> {
         let fx = (x - self.x0) / self.cell - 0.5;
         let fy = (self.y1 - y) / self.cell - 0.5;
@@ -97,7 +80,6 @@ impl Grid {
         }
     }
 
-    /// Lowest and highest height in the grid.
     pub fn range(&self) -> Option<(f64, f64)> {
         let mut r: Option<(f64, f64)> = None;
         for v in self.z.iter().filter(|v| v.is_finite()) {
@@ -107,7 +89,6 @@ impl Grid {
         r
     }
 
-    /// Share of cells with a value.
     pub fn coverage(&self) -> f64 {
         if self.z.is_empty() {
             return 0.0;
@@ -116,7 +97,6 @@ impl Grid {
     }
 }
 
-/// Decode a WCS GeoTIFF (float32, georeferenced by tie point and pixel scale).
 pub fn decode_geotiff(bytes: &[u8]) -> Result<Grid, String> {
     use tiff::decoder::{Decoder, DecodingResult};
     use tiff::tags::Tag;
@@ -138,7 +118,6 @@ pub fn decode_geotiff(bytes: &[u8]) -> Result<Grid, String> {
         .into_iter()
         .map(|v| if !v.is_finite() || nodata.is_some_and(|n| v == n) || v.abs() > 1.0e4 { f32::NAN } else { v })
         .collect();
-    // Tie point (i, j, k, x, y, z): raster (0, 0) is the top-left corner.
     Ok(Grid { x0: tie[3] - tie[0] * scale[0], y1: tie[4] + tie[1] * scale[1], cell: scale[0], w: w as usize, h: h as usize, z })
 }
 
@@ -159,9 +138,6 @@ fn request(bbox: [f64; 4], model: Model, cell: f64) -> Result<Grid, String> {
     decode_geotiff(&f.body)
 }
 
-/// Heights of `model` for an RD box at `cell` metres (0.5 = full AHN
-/// resolution), in tiles the WCS accepts, put together into one grid.
-/// The AHN coverage in RD (the Netherlands with a margin).
 pub const EXTENT: [f64; 4] = [-10_000.0, 290_000.0, 290_000.0, 630_000.0];
 
 pub fn fetch(bbox: [f64; 4], model: Model, cell: f64, progress: &dyn Fn(String)) -> Result<Grid, String> {
@@ -186,7 +162,6 @@ pub fn fetch(bbox: [f64; 4], model: Model, cell: f64, progress: &dyn Fn(String))
             progress(format!("AHN {} ophalen: tegel {}/{}…", model.coverage(), ty * nx + tx + 1, nx * ny));
             let b = [x0 + tx as f64 * step, y0 + ty as f64 * step, (x0 + (tx + 1) as f64 * step).min(x1), (y0 + (ty + 1) as f64 * step).min(y1)];
             let tile = request(b, model, cell)?;
-            // Copy by position: the WCS snaps to its own grid.
             for r in 0..tile.h {
                 for c in 0..tile.w {
                     let [x, y] = tile.centre(c, r);
@@ -201,8 +176,6 @@ pub fn fetch(bbox: [f64; 4], model: Model, cell: f64, progress: &dyn Fn(String))
     Ok(grid)
 }
 
-/// Heights along lines that may run far: AHN tiles of 250 m fetched on
-/// demand and kept.
 pub struct Sampler {
     pub model: Model,
     pub cell: f64,
@@ -220,7 +193,6 @@ impl Sampler {
     pub fn height(&mut self, x: f64, y: f64) -> Option<f64> {
         let key = ((x / SAMPLER_TILE).floor() as i64, (y / SAMPLER_TILE).floor() as i64);
         if !self.tiles.contains_key(&key) {
-            // A margin of a few cells keeps bilinear sampling at tile edges.
             let m = 4.0 * self.cell;
             let b = [key.0 as f64 * SAMPLER_TILE - m, key.1 as f64 * SAMPLER_TILE - m, (key.0 + 1) as f64 * SAMPLER_TILE + m, (key.1 + 1) as f64 * SAMPLER_TILE + m];
             let grid = match fetch(b, self.model, self.cell, &|_| {}) {
@@ -236,19 +208,14 @@ impl Sampler {
     }
 }
 
-// ── Profiles ────────────────────────────────────────────────────────────────
-
 #[derive(Clone, Debug)]
 pub struct Station {
-    /// Distance along the route (m).
     pub chainage: f64,
     pub at: XY,
     pub ground: Option<f64>,
     pub surface: Option<f64>,
 }
 
-/// Stations every `step` m along a route in RD (plus every vertex), with
-/// the DTM and, when asked, the DSM height.
 pub fn profile(route: &[XY], step: f64, surface: bool, cell: f64, progress: &dyn Fn(String)) -> Result<Vec<Station>, String> {
     let positions = stations(route, step);
     if positions.is_empty() {
@@ -267,8 +234,6 @@ pub fn profile(route: &[XY], step: f64, surface: bool, cell: f64, progress: &dyn
         out.push(Station { chainage, at, ground, surface });
     }
     if out.iter().all(|s| s.ground.is_none() && s.surface.is_none()) {
-        // The tiles came back, so the stations are inside the AHN area; the
-        // AHN has no points on water, and its DTM none under buildings.
         return Err(dtm.error.or(dsm.error).unwrap_or_else(|| {
             crate::lang::tr(
                 "AHN gaf geen hoogtes op de meetpunten van deze lijn. Waarschijnlijk liggen ze op water; het maaiveldmodel (DTM) heeft ook geen hoogtes onder gebouwen",
@@ -280,8 +245,6 @@ pub fn profile(route: &[XY], step: f64, surface: bool, cell: f64, progress: &dyn
     Ok(out)
 }
 
-/// Chainage and position of the stations: every `step` m from the start,
-/// and every vertex of the route.
 pub fn stations(route: &[XY], step: f64) -> Vec<(f64, XY)> {
     let step = step.max(0.1);
     let mut positions: Vec<(f64, XY)> = Vec::new();
@@ -295,7 +258,6 @@ pub fn stations(route: &[XY], step: f64) -> Vec<(f64, XY)> {
         if positions.is_empty() {
             positions.push((0.0, a));
         }
-        // Next multiple of the step after the start of this segment.
         let mut s = ((run / step).floor() + 1.0) * step - run;
         while s < len - 1e-9 {
             let t = s / len;
@@ -309,9 +271,6 @@ pub fn stations(route: &[XY], step: f64) -> Vec<(f64, XY)> {
     positions
 }
 
-// ── Contours ────────────────────────────────────────────────────────────────
-
-/// Contour levels between the grid's lowest and highest value.
 pub fn levels(range: (f64, f64), interval: f64) -> Vec<f64> {
     let interval = interval.max(0.01);
     let mut l = (range.0 / interval).ceil() * interval;
@@ -323,11 +282,6 @@ pub fn levels(range: (f64, f64), interval: f64) -> Vec<f64> {
     out
 }
 
-/// Contour lines of the grid (cell centres) for each level: polylines in
-/// RD, closed when they come round. Marching squares with the saddle cases
-/// decided by the cell average.
-/// Lines shorter than `min_length` (m) are left out: in built-up areas the
-/// AHN surface is full of tiny rings around kerbs and planters.
 pub fn contours(grid: &Grid, levels: &[f64], min_length: f64) -> Vec<(f64, Vec<(Vec<XY>, bool)>)> {
     levels
         .iter()
@@ -348,8 +302,6 @@ fn length(pts: &[XY], closed: bool) -> f64 {
 }
 
 impl Grid {
-    /// A 3 × 3 mean over the cells with a value; cells without one stay
-    /// empty. Gives calmer contours.
     pub fn smoothed(&self) -> Grid {
         let mut out = self.clone();
         for r in 0..self.h {
@@ -376,15 +328,12 @@ impl Grid {
     }
 }
 
-/// Edge key: (col, row, 0) the horizontal edge from centre (col,row) to
-/// (col+1,row); (col, row, 1) the vertical edge from (col,row) to (col,row+1).
 type Edge = (usize, usize, u8);
 
 fn contour_level(g: &Grid, level: f64) -> Vec<(Vec<XY>, bool)> {
     if g.w < 2 || g.h < 2 {
         return Vec::new();
     }
-    // Values exactly on the level count as above it.
     let above = |v: f64| v >= level;
     let cross = |e: Edge| -> XY {
         let (c, r, d) = e;
@@ -413,7 +362,6 @@ fn contour_level(g: &Grid, level: f64) -> Vec<(Vec<XY>, bool)> {
                 6 | 9 => segments.push((top, bottom)),
                 7 | 8 => segments.push((left, top)),
                 5 => {
-                    // tr and bl above.
                     if centre_above {
                         segments.push((left, top));
                         segments.push((bottom, right));
@@ -423,7 +371,6 @@ fn contour_level(g: &Grid, level: f64) -> Vec<(Vec<XY>, bool)> {
                     }
                 }
                 10 => {
-                    // tl and br above.
                     if centre_above {
                         segments.push((left, bottom));
                         segments.push((top, right));
@@ -436,7 +383,6 @@ fn contour_level(g: &Grid, level: f64) -> Vec<(Vec<XY>, bool)> {
             }
         }
     }
-    // Chain the segments through their shared edges.
     let mut at_edge: HashMap<Edge, Vec<usize>> = HashMap::new();
     for (i, (a, b)) in segments.iter().enumerate() {
         at_edge.entry(*a).or_default().push(i);
@@ -450,7 +396,6 @@ fn contour_level(g: &Grid, level: f64) -> Vec<(Vec<XY>, bool)> {
         }
         used[start] = true;
         let mut chain: std::collections::VecDeque<Edge> = [segments[start].0, segments[start].1].into_iter().collect();
-        // Grow forward from the back, then backward from the front.
         for forward in [true, false] {
             loop {
                 let end = if forward { *chain.back().unwrap() } else { *chain.front().unwrap() };
@@ -479,7 +424,6 @@ fn contour_level(g: &Grid, level: f64) -> Vec<(Vec<XY>, bool)> {
     lines
 }
 
-/// Douglas–Peucker simplification.
 pub fn simplify(pts: &[XY], tol: f64, closed: bool) -> Vec<XY> {
     if pts.len() < 3 {
         return pts.to_vec();
@@ -510,7 +454,6 @@ pub fn simplify(pts: &[XY], tol: f64, closed: bool) -> Vec<XY> {
     keep[0] = true;
     keep[n - 1] = true;
     if closed {
-        // Split a ring at its farthest point from the start.
         let far = (1..n).max_by(|i, j| {
             let d = |k: usize| (pts[k][0] - pts[0][0]).hypot(pts[k][1] - pts[0][1]);
             d(*i).total_cmp(&d(*j))
@@ -531,7 +474,6 @@ mod tests {
     use super::*;
 
     fn cone() -> Grid {
-        // A 21 × 21 grid with a 10 m high cone in the middle.
         let (w, h) = (21, 21);
         let mut g = Grid::blank(0.0, 21.0, 1.0, w, h);
         for r in 0..h {
@@ -552,7 +494,6 @@ mod tests {
         let c = contours(&g, &[5.0], 0.0);
         assert_eq!(c.len(), 1);
         let (_, lines) = &c[0];
-        // One closed ring of radius ~5 around the top.
         assert_eq!(lines.len(), 1);
         assert!(lines[0].1);
         for p in &lines[0].0 {
@@ -566,7 +507,6 @@ mod tests {
         let route = [[0.0, 0.0], [10.0, 0.0], [10.0, 5.0]];
         let st = stations(&route, 4.0);
         let ch: Vec<f64> = st.iter().map(|s| s.0).collect();
-        // Every 4 m, plus the bend at 10 m and the end at 15 m.
         assert_eq!(ch, vec![0.0, 4.0, 8.0, 10.0, 12.0, 15.0]);
         assert_eq!(st[4].1, [10.0, 2.0]);
         assert_eq!(levels((0.2, 1.1), 0.5), vec![0.5, 1.0]);
@@ -574,13 +514,11 @@ mod tests {
 
     #[test]
     fn profile_without_length_asks_for_two_points() {
-        // Twice the same point: no stations, and no AHN request.
         let e = profile(&[[100.0, 400.0], [100.0, 400.0]], 1.0, false, NATIVE_CELL, &|_| {}).unwrap_err();
         assert!(e.contains("twee verschillende punten") || e.contains("two distinct points"), "{e}");
         assert!(profile(&[[100.0, 400.0]], 1.0, false, NATIVE_CELL, &|_| {}).is_err());
     }
 
-    /// Against the PDOK WCS: the Grote Kerk square in Dordrecht.
     #[test]
     #[ignore]
     fn fetches_ahn_around_the_grote_kerk() {

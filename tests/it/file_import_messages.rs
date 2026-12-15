@@ -1,4 +1,3 @@
-//! De echte bestandsimport bewaart goede objecten en meldt overgeslagen invoer.
 use std::path::Path;
 use std::sync::Arc;
 
@@ -41,8 +40,6 @@ fn unreadable_gml_import_returns_the_object_and_reason_without_drawing() {
     assert_eq!(result.unwrap_err(), format!("{}\n{}", tr("geen tekenbare objecten in het bestand", "no drawable features in the file"), data.warnings[0]));
 }
 
-/// Older GIS software still writes the legacy URL form of an EPSG code.
-/// A GeoJSON with it lands where it says, and GML names the same system.
 #[test]
 fn a_legacy_epsg_url_still_names_the_system_of_geojson_and_gml() {
     let srs = "http://www.opengis.net/gml/srs/epsg.xml#3857";

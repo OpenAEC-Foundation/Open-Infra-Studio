@@ -1,7 +1,3 @@
-//! Host-free GIS engine: coordinate systems, services and geometry. Nothing in
-//! here knows about Open CAD Studio; `crate::emit` turns its output into
-//! drawing entities.
-
 pub mod ahn;
 pub mod arcgis;
 pub mod bag3d;

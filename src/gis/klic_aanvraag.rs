@@ -1,16 +1,3 @@
-//! A KLIC request (gebiedsinformatie-aanvraag: oriëntatieverzoek,
-//! graafmelding or calamiteitenmelding) from the drawing, as the GIA-POST
-//! message of the Kadaster's B2B REST API (kadaster/klic-win, "Aanvragen
-//! gebiedsinformatie", modelschema v0.89), checked locally with the
-//! Kadaster's own rules before anything is sent.
-//!
-//! Sending is a paid, legal act in the requester's name: Open Infra only
-//! prepares and checks the message (`GIS_KLIC_REQUEST`) and never sends it
-//! by itself. The message follows the API's Swagger description
-//! (service10.kadaster.nl/klic/api-docs, gia-post-api.json) and the
-//! examples of the specification. The requester's details stay in the local config folder
-//! (`klic-aanvrager.json`), never in the drawing.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -20,7 +7,6 @@ use crate::lang::tr;
 pub const VALUES: &str = "http://definities.geostandaarden.nl/imkl2015/id/waarde";
 const NLD: &str = "http://publications.europa.eu/resource/authority/country/NLD";
 
-/// The kinds of work of the code list SoortWerkzaamhedenValue (BMKL 2.1).
 pub const WERKZAAMHEDEN: &[&str] = &[
     "aardingSlaan", "archeologischOnderzoek", "baggerwerk", "bestratingswerk", "bodemonderzoekSonderingen", "bodemsanering", "bomenRooienOfPlanten",
     "bouwwerkzaamheden", "CAIkabelLeggen", "damwandBeschoeiingSlaan", "diepploegen", "drainage", "duikersLeggen", "funderingswerk", "gasleidingLeggen",
@@ -56,14 +42,11 @@ impl Soort {
         };
         format!("{VALUES}/AanvraagSoortValue/{v}")
     }
-    /// Largest box of the drawn area (m): 2500 for an oriëntatieverzoek, else 500.
     pub fn max_size(self) -> f64 {
         if self == Soort::Orientatie { 2500.0 } else { 500.0 }
     }
 }
 
-/// An address as the API takes it (BAGid: the adresseerbaar object for the
-/// work location, the nummeraanduiding for postal addresses).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Adres {
     #[serde(rename = "BAGid", default)]
@@ -95,7 +78,6 @@ impl Adres {
     }
 }
 
-/// A person and organisation (requester, client).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Partij {
     #[serde(default)]
@@ -110,17 +92,14 @@ pub struct Partij {
     pub kvk: String,
     #[serde(default)]
     pub adres: Adres,
-    /// The requester's Kadaster relation number (10 digits).
     #[serde(default)]
     pub relatienummer: String,
 }
 
-/// The requester's details, kept locally (`<config>/open-infra/klic-aanvrager.json`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Aanvrager {
     #[serde(default)]
     pub aanvrager: Partij,
-    /// The default client (opdrachtgever) of graafmeldingen.
     #[serde(default)]
     pub opdrachtgever: Partij,
     #[serde(default)]
@@ -131,7 +110,6 @@ pub fn aanvrager_file() -> std::path::PathBuf {
     super::servers::config_dir().join("klic-aanvrager.json")
 }
 
-/// The stored requester, or an empty template written on first use.
 pub fn aanvrager() -> Aanvrager {
     let p = aanvrager_file();
     match std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()) {
@@ -147,7 +125,6 @@ pub fn aanvrager() -> Aanvrager {
     }
 }
 
-/// One request.
 #[derive(Clone, Debug, Default)]
 pub struct Aanvraag {
     pub soort: Option<Soort>,
@@ -158,12 +135,10 @@ pub struct Aanvraag {
     pub omschrijving: String,
     pub locatie: Adres,
     pub locatie_omschrijving: String,
-    /// The drawn area in RD (outer ring, not closed).
     pub polygoon: Vec<XY>,
     pub informatiepolygoon: Option<Vec<XY>>,
 }
 
-/// A finding of the local check, with the Kadaster's code where it has one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Melding {
     pub fout: bool,
@@ -180,9 +155,6 @@ fn segments_cross(a: XY, b: XY, c: XY, d: XY) -> bool {
     o(a, b, c) * o(a, b, d) < 0.0 && o(c, d, a) * o(c, d, b) < 0.0
 }
 
-/// The Kadaster's geometric checks of a polygon (1.5.2): RD, 2D, simple, no
-/// repeated points, at most 3 decimals, at most `max_points`, within the
-/// Netherlands, within a `max_size` box.
 pub fn check_polygon(name: &str, ring: &[XY], max_points: usize, max_size: f64) -> Vec<Melding> {
     let mut out = Vec::new();
     let n = ring.len();
@@ -256,9 +228,6 @@ fn party_checks(who: &str, p: &Partij, address_code: &'static str, out: &mut Vec
     }
 }
 
-/// The local check of a request against the Kadaster's rules (modelschema
-/// cardinalities, lengths, code lists, dates, polygons). `today` is
-/// yyyy-mm-dd.
 pub fn check(a: &Aanvraag, who: &Aanvrager, today: &str) -> Vec<Melding> {
     let mut out = Vec::new();
     let Some(soort) = a.soort else {
@@ -335,7 +304,6 @@ fn party_json(p: &Partij, relatie: bool) -> Value {
     json!({"contactpersoon": {"naam": p.naam.trim(), "telefoon": p.telefoon.trim(), "email": p.email.trim()}, "organisatie": org})
 }
 
-/// The GIA-POST message (`postId`: a fresh UUID, so a retry is not processed twice).
 pub fn message(a: &Aanvraag, who: &Aanvrager, post_id: &str) -> Value {
     let soort = a.soort.unwrap_or(Soort::Orientatie);
     let mut g = json!({
@@ -373,8 +341,6 @@ pub fn message(a: &Aanvraag, who: &Aanvrager, post_id: &str) -> Value {
     json!({"bestelling": bestelling, "gebiedsinformatieAanvragen": [g]})
 }
 
-/// The nearest address of a point (RD) from the PDOK Locatieserver, with the
-/// BAG id of its adresseerbaar object (what the API wants for the work location).
 pub fn nearest_address(p: XY) -> Result<Adres, String> {
     let url = format!("https://api.pdok.nl/bzk/locatieserver/search/v3_1/reverse?X={:.2}&Y={:.2}&type=adres&rows=1&fl=*", p[0], p[1]);
     let text = super::http::get_text(&url)?;
@@ -384,7 +350,6 @@ pub fn nearest_address(p: XY) -> Result<Adres, String> {
     Ok(Adres { bag_id: s("adresseerbaarobject_id"), straat: s("straatnaam"), huisnummer: s("huisnummer"), huisletter: s("huisletter"), huisnummertoevoeging: s("huisnummertoevoeging"), woonplaats: s("woonplaatsnaam"), postcode: s("postcode") })
 }
 
-/// A UUID v4 from the system's randomness (for `postId`).
 pub fn uuid() -> String {
     let mut b = [0u8; 16];
     let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b)).is_ok();
@@ -398,9 +363,6 @@ pub fn uuid() -> String {
     format!("{}-{}-{}-{}-{}", h[0..4].concat(), h[4..6].concat(), h[6..8].concat(), h[8..10].concat(), h[10..16].concat())
 }
 
-/// The request from the command's arguments: `SOORT=orientatie|graaf|calamiteit
-/// REFERENTIE= START=jjjj-mm-dd EIND= WERK=a,b OMSCHRIJVING= LOCATIE=`, with
-/// the area (RD, outer ring) and the address nearest to its middle.
 pub fn from_args(args: &crate::civiel::api::Args, ring: Vec<XY>, fallback_ref: &str) -> Aanvraag {
     let s = |k: &str| args.str(k).unwrap_or("").trim().to_string();
     let soort = args.str("SOORT").map_or(Some(Soort::Orientatie), Soort::parse);
@@ -414,8 +376,6 @@ fn centroid(ring: &[XY]) -> XY {
     [ring.iter().map(|p| p[0]).sum::<f64>() / n, ring.iter().map(|p| p[1]).sum::<f64>() / n]
 }
 
-/// Prepares and checks a request and writes it to `path` (the GIA-POST
-/// message) and beside it the findings (`.md`). Nothing is sent.
 pub fn prepare(mut a: Aanvraag, path: &std::path::Path) -> Result<String, String> {
     if a.polygoon.len() >= 3 && a.locatie.bag_id.is_empty() {
         match nearest_address(centroid(&a.polygoon)) {
@@ -528,7 +488,6 @@ mod tests {
         assert!(check(&graaf(), &w, "2026-11-04").iter().any(|m| m.code == "COR0111"));
     }
 
-    /// The property names of the API's Swagger description (gia-post-api.json).
     #[test]
     fn only_properties_of_the_swagger_description() {
         let adres = ["BAGid", "openbareRuimteNaam", "huisnummer", "huisletter", "huisnummertoevoeging", "woonplaatsNaam", "postcode", "landcode"];

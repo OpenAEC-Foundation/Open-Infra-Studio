@@ -1,6 +1,3 @@
-//! Vehicle blocks in the drawing: define once per drawing, insert at a
-//! picked point and direction, or lay out a catalogue sheet.
-
 use std::collections::HashSet;
 use std::sync::Mutex;
 
@@ -16,7 +13,6 @@ use super::Vehicle;
 use crate::bridge;
 use crate::lang::tr;
 
-/// The layer vehicle inserts go on.
 pub fn layer() -> &'static str {
     tr("OI-VOERTUIGEN", "OI-VEHICLES")
 }
@@ -38,8 +34,6 @@ fn table(op: TableOperation) -> Result<(), String> {
     }
 }
 
-/// Block geometry: layer 0, colour and lineweight ByBlock, so an insert takes
-/// its layer's look.
 fn entities(shapes: &[Shape], scale: f64) -> Vec<EntityType> {
     shapes
         .iter()
@@ -64,13 +58,10 @@ fn entities(shapes: &[Shape], scale: f64) -> Vec<EntityType> {
         .collect()
 }
 
-/// Make sure the block exists in the active drawing; returns its name.
 pub fn ensure_block(v: &Vehicle, view: View) -> Result<String, String> {
     define(v, v.block_name(view), || draw::shapes(v, view))
 }
 
-/// The plan block of one unit (its own front at the base point), for the
-/// positions along a swept path where the units turn apart.
 pub fn ensure_unit_block(v: &Vehicle, i: usize) -> Result<String, String> {
     if v.units.len() == 1 {
         return ensure_block(v, View::Top);
@@ -86,7 +77,6 @@ fn define(v: &Vehicle, name: String, shapes: impl FnOnce() -> Vec<Shape>) -> Res
     if MADE.lock().unwrap().get_or_insert_with(HashSet::new).contains(&key) {
         return Ok(name);
     }
-    // Already in the drawing (an earlier session, a template)?
     let description = format!("{} — {} ({})", v.name_en, v.dimensions(), if v.standard.is_empty() { "Open Infra" } else { &v.standard });
     let exists = table(TableOperation::BlockModify { name: name.clone(), description: Some(description.clone()), explodable: Some(true), scale_uniformly: None }).is_ok();
     if !exists {
@@ -112,8 +102,6 @@ fn object_data(v: &Vehicle) -> ocs_plugin_api::host::ExtendedDataRecord {
     ])
 }
 
-/// One insert of a vehicle block. `at` in drawing units, `rotation` in radians;
-/// `mirror` flips a side view to drive to the left.
 pub fn insert_entity(v: &Vehicle, view: View, block: &str, at: [f64; 2], rotation: f64, mirror: bool) -> EntityType {
     let mut ins = Insert::new(block, Vector3::new(at[0], at[1], 0.0));
     ins.rotation = rotation;
@@ -129,7 +117,6 @@ pub fn insert_entity(v: &Vehicle, view: View, block: &str, at: [f64; 2], rotatio
     e
 }
 
-/// Define the block when needed and insert it.
 pub fn place(v: &Vehicle, view: View, at: [f64; 2], rotation: f64, mirror: bool) -> Result<String, String> {
     let block = ensure_block(v, view)?;
     ensure_layer();
@@ -140,15 +127,12 @@ pub fn place(v: &Vehicle, view: View, at: [f64; 2], rotation: f64, mirror: bool)
     Ok(format!("{} ({}) {} {} {}.", v.name(), v.dimensions(), tr("ingevoegd als blok", "inserted as block"), block, tr("op laag", "on layer").to_string() + " " + layer()))
 }
 
-/// Lay out vehicles in rows per category, plan view with name and
-/// dimensions under each, from `origin` (lower left, drawing units).
 pub fn catalogue(list: &[&'static Vehicle], view: View, origin: [f64; 2], progress: &dyn Fn(String)) -> Result<String, String> {
     let t = bridge::target().ok_or_else(|| tr("geen tekening actief", "no drawing active").to_string())?;
     let u = t.unit_factor;
     ensure_layer();
     let text_layer = tr("OI-VOERTUIGEN-TEKST", "OI-VEHICLES-TEXT");
     bridge::ensure_layer(text_layer, Color::from_index(7));
-    // Rows bottom-up in category order: the last category ends on top.
     let mut rows: Vec<(String, Vec<&'static Vehicle>)> = Vec::new();
     for v in list {
         match rows.last_mut() {
@@ -201,7 +185,6 @@ pub fn catalogue(list: &[&'static Vehicle], view: View, origin: [f64; 2], progre
     Ok(format!("{} {} ({} {}).", total, tr("voertuigen in het overzicht", "vehicles in the catalogue"), n, tr("objecten", "objects")))
 }
 
-/// Preview wires for an insert at `at` with `rotation` (drawing units).
 fn preview(shapes: &[Vec<[f64; 2]>], at: [f64; 2], rotation: f64, mirror: bool, unit: f64) -> Vec<PreviewWire> {
     let (s, c) = rotation.sin_cos();
     let m = if mirror { -1.0 } else { 1.0 };
@@ -220,8 +203,6 @@ fn preview(shapes: &[Vec<[f64; 2]>], at: [f64; 2], rotation: f64, mirror: bool, 
         .collect()
 }
 
-/// `GIS_VEHICLE <id> [ZIJ]`: pick the front of the vehicle, then the
-/// direction it drives to (Enter: to the east / to the right).
 pub struct InsertCmd {
     pub vehicle: &'static Vehicle,
     pub view: View,
@@ -249,7 +230,6 @@ impl InsertCmd {
 
     fn finish(&self, at: [f64; 2], rotation: f64, mirror: bool) -> CommandStep {
         let (v, view) = (self.vehicle, self.view);
-        // A worker: this callback runs inside the host's input handling.
         bridge::spawn_command(move || match place(v, view, at, rotation, mirror) {
             Ok(m) => bridge::info(&m),
             Err(e) => bridge::error(&format!("{}: {e}", v.name())),
@@ -297,7 +277,6 @@ impl InteractiveCommand for InsertCmd {
     }
 }
 
-/// `GIS_VEHICLE_CATALOG [categorie] [ZIJ]`: pick the lower-left corner.
 pub struct CatalogueCmd {
     pub list: Vec<&'static Vehicle>,
     pub view: View,
@@ -317,9 +296,6 @@ impl InteractiveCommand for CatalogueCmd {
     }
 }
 
-// ── Swept paths ─────────────────────────────────────────────────────────
-
-/// A message in the interface language (Dutch or English).
 macro_rules! t {
     ($nl:literal, $en:literal $(, $arg:expr)* $(,)?) => {
         if crate::lang::current() == crate::lang::Lang::Nl { format!($nl $(, $arg)*) } else { format!($en $(, $arg)*) }
@@ -330,15 +306,10 @@ pub fn swept_layers() -> (&'static str, &'static str, &'static str) {
     (tr("OI-VEEGPAD", "OI-SWEPT-PATH"), tr("OI-VEEGPAD-WIELEN", "OI-SWEPT-PATH-WHEELS"), tr("OI-VEEGPAD-VOERTUIG", "OI-SWEPT-PATH-VEHICLE"))
 }
 
-/// How a swept path is driven.
 #[derive(Clone, Copy, Debug)]
 pub struct SweptOptions {
-    /// Distance between the drawn vehicle positions (m).
     pub every: f64,
-    /// Reverse: the rear axle of the last unit follows the path backwards.
     pub reverse: bool,
-    /// Articulation limit (degrees); reversing without one, the vehicle's
-    /// jackknife angle, else 70° (an estimate, see docs/civiel-overig.md).
     pub limit: Option<f64>,
 }
 
@@ -348,7 +319,6 @@ impl Default for SweptOptions {
     }
 }
 
-/// The articulation limit a swept path is checked against, and where it comes from.
 pub fn articulation_limit(v: &Vehicle, o: &SweptOptions) -> (f64, String) {
     match (o.limit, o.reverse.then(|| super::swept::jackknife_angle(v)).flatten()) {
         (Some(l), _) => (l, tr("opgegeven", "given").to_string()),
@@ -357,7 +327,6 @@ pub fn articulation_limit(v: &Vehicle, o: &SweptOptions) -> (f64, String) {
     }
 }
 
-/// Drive `v` along `path` (metres) forward or in reverse.
 pub fn simulate(v: &Vehicle, metres: &[[f64; 2]], o: &SweptOptions) -> Result<super::swept::Swept, String> {
     if o.reverse {
         super::swept::drive_reverse(v, metres, 0.05, o.every)
@@ -366,8 +335,6 @@ pub fn simulate(v: &Vehicle, metres: &[[f64; 2]], o: &SweptOptions) -> Result<su
     }
 }
 
-/// The traces and vehicle positions of a computed swept path as entities
-/// (drawing units `u` per metre), the first one with the object data.
 pub fn swept_entities(v: &Vehicle, s: &super::swept::Swept, u: f64, data: &ocs_plugin_api::host::ExtendedDataRecord) -> Result<Vec<EntityType>, String> {
     let (body_l, wheel_l, ghost_l) = swept_layers();
     bridge::ensure_layer(body_l, Color::from_index(1));
@@ -375,7 +342,6 @@ pub fn swept_entities(v: &Vehicle, s: &super::swept::Swept, u: f64, data: &ocs_p
     bridge::ensure_layer(ghost_l, Color::from_index(8));
     let poly = |pts: &[[f64; 2]], layer: &str| {
         let mut lw = LwPolyline::new();
-        // Every 0.05 m is more than a drawing needs: keep about every 0.25 m.
         for (k, p) in pts.iter().enumerate() {
             if k % 5 == 0 || k + 1 == pts.len() {
                 lw.add_point_with_bulge(Vector2::new(p[0] * u, p[1] * u), 0.0);
@@ -402,7 +368,6 @@ pub fn swept_entities(v: &Vehicle, s: &super::swept::Swept, u: f64, data: &ocs_p
     Ok(out)
 }
 
-/// The object data of a swept path.
 fn swept_data(v: &Vehicle, s: &super::swept::Swept) -> ocs_plugin_api::host::ExtendedDataRecord {
     bridge::object_data([
         ("vehicle", v.id.clone()),
@@ -414,7 +379,6 @@ fn swept_data(v: &Vehicle, s: &super::swept::Swept) -> ocs_plugin_api::host::Ext
     ])
 }
 
-/// The message of a swept path: length, steering, radius, articulation and warnings.
 pub fn swept_message(v: &Vehicle, s: &super::swept::Swept, o: &SweptOptions) -> String {
     let mut msg = if s.reverse {
         t!("Veegpad (achteruit) van {} — {:.1} m, grootste stuurhoek {:.1}°", "Swept path (reversing) of {} — {:.1} m, largest steering angle {:.1}°", v.name(), s.length, s.max_steer_deg)
@@ -446,8 +410,6 @@ pub fn swept_message(v: &Vehicle, s: &super::swept::Swept, o: &SweptOptions) -> 
     msg + "."
 }
 
-/// Drive `v` along `path` (drawing units) and draw the body and wheel traces
-/// and the vehicle every `o.every` metres.
 pub fn swept_path(v: &Vehicle, path: &[[f64; 2]], o: &SweptOptions) -> Result<String, String> {
     let t = bridge::target().ok_or_else(|| tr("geen tekening actief", "no drawing active").to_string())?;
     let u = t.unit_factor;
@@ -470,8 +432,6 @@ pub fn swept_path(v: &Vehicle, path: &[[f64; 2]], o: &SweptOptions) -> Result<St
     Ok(swept_message(v, &s, o))
 }
 
-/// `GIS_SWEPT_PATH <id> [interval]`: the path is a selected polyline, or picked
-/// points ended with Enter.
 pub struct SweptCmd {
     pub vehicle: &'static Vehicle,
     pub every: f64,
@@ -526,13 +486,10 @@ impl InteractiveCommand for SweptCmd {
     }
 }
 
-/// Start a swept path straight away on a known path (a selected polyline).
 pub fn swept_now(cmd: &SweptCmd) {
     let _ = cmd.run();
 }
 
-/// The polyline or line of the selection, read by handle on a worker (the
-/// whole drawing may be too large to fetch), in drawing units.
 pub fn selected_line(handles: &[ocs_plugin_api::host::codec::Handle]) -> Result<Vec<[f64; 2]>, String> {
     let e = bridge::entities(handles)?.into_iter().flatten().next().ok_or_else(|| tr("de selectie is leeg", "the selection is empty").to_string())?;
     match e {
@@ -549,7 +506,6 @@ pub fn selected_line(handles: &[ocs_plugin_api::host::codec::Handle]) -> Result<
     }
 }
 
-/// Points "x,y;x,y" in project coordinates → drawing units.
 pub fn project_points(text: &str) -> Result<Vec<[f64; 2]>, String> {
     let u = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
     let site = bridge::site();
@@ -568,9 +524,6 @@ pub fn project_points(text: &str) -> Result<Vec<[f64; 2]>, String> {
         .collect()
 }
 
-/// `GIS_SWEPT_PATH <id> [interval] [ACHTERUIT|REVERSE]
-/// [KNIK=<graden>] [PAD=x,y;x,y;…]`: along `PAD=` (project coordinates), the
-/// selected line, or picked points.
 pub fn swept_command(host: &mut dyn ocs_plugin_api::host::HostApi, cmd: &str) {
     let words: Vec<&str> = cmd.split_whitespace().skip(1).collect();
     let mut id = None;
@@ -594,7 +547,6 @@ pub fn swept_command(host: &mut dyn ocs_plugin_api::host::HostApi, cmd: &str) {
         } else if up == "ACHTERUIT" || up == "REVERSE" {
             reverse = true;
         } else if w.contains(',') && w.split(',').all(|n| n.trim().parse::<f64>().is_ok()) {
-            // Coordinates answer the point prompts.
         } else if let Ok(x) = w.replace(',', ".").parse::<f64>() {
             every = x;
         } else if id.is_none() {

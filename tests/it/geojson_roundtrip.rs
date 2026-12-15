@@ -1,11 +1,9 @@
-//! Eigen GeoJSON via de echte bestandsimport opnieuw exporteren zonder attribuutverlies.
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use ocs_plugin_api::host::{codec::{CadDocument, EntityType, Handle}, PluginRequestError, PluginRequestSender, XRecordEntry};
 use ocs_plugin_api::ipc::protocol::{PluginRequest as Q, PluginResponse as A};
 use open_infra::{bestand, bridge, geoexport::{self, GeoFeature, Geom, Options}, gis::site::Site};
 
-/// The entities, and the records the import keeps (the layers it locked).
 #[derive(Default)]
 struct Drawing(Mutex<Vec<EntityType>>, Mutex<HashMap<String, Vec<XRecordEntry>>>);
 impl PluginRequestSender for Drawing {
@@ -13,7 +11,6 @@ impl PluginRequestSender for Drawing {
         Ok(match req {
             Q::AddLayer(_) => A::OptHandle(Some(Handle::from(1000u64))),
             Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
-            // The import's layer group (#143).
             Q::RunCommand { request: ocs_plugin_api::host::CommandRequest::RunQuiet { .. } } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
             Q::ModifyLayer(config) if config.locked == Some(true) => A::Bool(true),
             Q::AddEntities(entities) => {
@@ -27,8 +24,6 @@ impl PluginRequestSender for Drawing {
                 }
                 A::Handles(handles)
             }
-            // Imported entities already carry the same object data; this
-            // second write registers its application with the real host.
             Q::WriteRecord { handle, .. } => {
                 assert!(self.0.lock().unwrap().iter().any(|e| e.common().handle == handle));
                 A::Bool(true)
@@ -54,8 +49,6 @@ impl PluginRequestSender for Drawing {
     }
 }
 
-/// A GeoJSON with a height property but without the Open Infra marker goes
-/// through the plain GIS import: its heights stay object data.
 #[test]
 fn own_geojson_import_can_be_exported_again_without_replacing_its_source_heights() {
     let mut site = Site::default();
@@ -85,14 +78,10 @@ fn own_geojson_import_can_be_exported_again_without_replacing_its_source_heights
     let props = &second["features"][0]["properties"];
     assert_eq!(props["naam"], "originele lijn");
     assert_eq!(props["openaec:project_z"], "[-2.25,-2.15]", "eerdere hoogten blijven behouden");
-    // The existing reader imports XY geometry. Its current zero heights
-    // are distinct from the source height attribute, never substituted for it.
     assert_eq!(props["openaec:project_z_1"], serde_json::json!([0.0, 0.0]));
     assert!(second["features"][0]["geometry"]["coordinates"].as_array().unwrap().iter().all(|p| p.as_array().unwrap().len() == 2));
 }
 
-/// With the marker, the same file is put back as a drawing: the heights
-/// return to the geometry, and a second export carries them as heights.
 #[test]
 fn own_marked_geojson_comes_back_with_its_heights_in_the_geometry() {
     let mut site = Site::default();

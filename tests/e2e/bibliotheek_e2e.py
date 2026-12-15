@@ -1,24 +1,4 @@
 #!/usr/bin/env python3
-"""End-to-end test of the vehicle library and worldwide heights in Open CAD
-Studio.
-
-Runs its own Open CAD Studio with an isolated configuration folder
-(``XDG_CONFIG_HOME``), so the plugin installed for daily use is left alone.
-A window appears, as with ``ocs_e2e.py``.
-
-Checks
-  vehicle      ``GIS_VEHICLE <id> <point> <point>``: one INSERT of the block
-               ``OI_<ID>_TOP`` on the vehicle layer, rotated to the direction.
-  side view    ``GIS_VEHICLE <id> SIDE``, picked to the left: mirrored.
-  catalogue    ``GIS_VEHICLE_CATALOG``: one insert per vehicle, with texts.
-  heights      outside the Netherlands (Zürich): contour lines and spot
-               heights from the worldwide Terrain Tiles.
-
-Usage
-  python3 tests/e2e/bibliotheek_e2e.py [--ocs PATH] [--port 18760]
-
-The report goes to target/e2e-bibliotheek/rapport.md.
-"""
 
 import argparse
 import json
@@ -54,7 +34,6 @@ def main():
     xdg = OUT / "xdg"
     install(xdg)
     os.environ["XDG_CONFIG_HOME"] = str(xdg)
-    # English interface for this run.
     (xdg / "OpenCADStudio" / "open-infra").mkdir(parents=True, exist_ok=True)
     (xdg / "OpenCADStudio" / "open-infra" / "settings.json").write_text(json.dumps({"language": "en"}))
     ocs_e2e.OUT = OUT
@@ -150,8 +129,6 @@ def main():
         if len(hs) < 3:
             return False, f"too little BGT to test ({layer}: {len(hs)})"
         before = ocs.entities()
-        # Two objects deleted by hand, one moved: the update must draw the two
-        # again and redraw the moved one, and leave the rest alone.
         ocs.call("/entities", {"handles": hs[:2], "document_id": ocs.doc()}, method="DELETE")
         ocs.call("/entities/transform", {"handles": [hs[2]], "action": "move", "vector": [5.0, 0.0, 0.0], "document_id": ocs.doc()})
         time.sleep(1)

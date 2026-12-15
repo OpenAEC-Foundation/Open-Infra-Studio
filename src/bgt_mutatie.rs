@@ -1,29 +1,3 @@
-//! NLCS design → BGT mutation as IMGeo-GML 2.1.1 (issue #10).
-//!
-//! Reads the NLCS layers of the drawing, maps them back to BGT object types
-//! with the official NLCS-BGT 5.0 mapping, and writes the new, changed and
-//! ended objects as IMGeo-GML 2.1.1 (CityGML 2.0 ADE): the file a bronhouder's
-//! BGT package reads. The bronhouder delivers to the LV-BGT as StUF-Geo IMGeo
-//! (through BRAVO); that step is theirs.
-//!
-//! Status of the layer decides what an object is:
-//! - **N** (nieuw): plan topography (IMGeo plus-status `plan`), a new object;
-//!   with `as_built` it counts as built (status R);
-//! - **R** (revisie): as built: a changed object when it carries a BGT
-//!   identification (`lokaal_id` from the BGT import), else a new one;
-//! - **V** (te verwijderen): the BGT object ends (terminationDate);
-//! - **B** (bestaand): unchanged; it only serves to fill in attributes and
-//!   to check that the new objects fit;
-//! - **T** and **X**: not for the BGT.
-//!
-//! An NLCS layer often stands for several BGT types and functions (asphalt is
-//! a wegdeel, an ondersteunend wegdeel or an onbegroeid terreindeel). The
-//! attributes come from, in this order: the object data of the BGT import,
-//! object data given by hand (`objecttype`, `functie`, `fysiek_voorkomen`,
-//! `type`, …), the existing BGT object the new surface covers most, and the
-//! mapping itself where it is unambiguous. What stays ambiguous goes in the
-//! report, not in the file.
-
 use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::PI;
 use std::fmt::Write as _;
@@ -36,14 +10,10 @@ use crate::gis::site::Site;
 use crate::nlcs;
 
 pub struct Options {
-    /// Bronhouder code (`G0505`); empty: the one of the BGT objects in the drawing.
     pub bronhouder: String,
-    /// N layers are built (as R), not plan topography.
     pub as_built: bool,
     pub unit_factor: f64,
-    /// Only these entities (the selection).
     pub only: Option<std::collections::HashSet<Handle>>,
-    /// Date and time of the mutation: (`2026-10-28`, `2026-10-28T10:15:00`).
     pub now: (String, String),
 }
 
@@ -53,8 +23,6 @@ impl Options {
         (t.format("%Y-%m-%d").to_string(), t.format("%Y-%m-%dT%H:%M:%S").to_string())
     }
 }
-
-// ── IMGeo classes ───────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
 pub enum Class {
@@ -73,7 +41,6 @@ pub enum Class {
 enum Shape {
     Surface,
     Point,
-    /// Scheiding: a line under 30 cm wide, else a surface.
     LineOrSurface,
 }
 
@@ -104,7 +71,6 @@ impl Class {
         }
     }
 
-    /// The object name in the NLCS-BGT mapping.
     fn mapping(self) -> &'static str {
         match self {
             Class::Wegdeel => "WEGDEEL",
@@ -123,7 +89,6 @@ impl Class {
         Class::ALL.into_iter().find(|c| c.mapping() == name)
     }
 
-    /// From a PDOK collection (`wegdeel`, `scheiding_lijn`) or a class name.
     fn from_name(s: &str) -> Option<Class> {
         let base = s.split('_').next().unwrap_or(s).replace([' ', '-'], "").to_lowercase();
         Class::ALL.into_iter().find(|c| c.name().to_lowercase() == base)
@@ -137,13 +102,10 @@ impl Class {
         }
     }
 
-    /// Takes part in the level-0 partition of the BGT (vlakdekkend).
     fn partition(self) -> bool {
         matches!(self, Class::Wegdeel | Class::OndersteunendWegdeel | Class::BegroeidTerreindeel | Class::OnbegroeidTerreindeel | Class::Waterdeel | Class::OndersteunendWaterdeel | Class::Pand)
     }
 }
-
-// ── Value lists (IMGeo waardelijsten 2020-07-01) ────────────────────────────
 
 const FUNCTIE_WEG: &[&str] = &["OV-baan", "overweg", "spoorbaan", "baan voor vliegverkeer", "rijbaan autosnelweg", "rijbaan autoweg", "rijbaan regionale weg", "rijbaan lokale weg", "fietspad", "voetpad", "voetpad op trap", "ruiterpad", "parkeervlak", "voetgangersgebied", "inrit", "woonerf"];
 const FUNCTIE_WEG_PLUS: &[&str] = &["verbindingsweg", "calamiteitendoorsteek", "verkeersdrempel"];
@@ -162,7 +124,6 @@ const TYPE_SCHEIDING: &[&str] = &["muur", "kademuur", "geluidsscherm", "damwand"
 const TYPE_SCHEIDING_PLUS: &[&str] = &["draadraster", "faunaraster"];
 const TYPE_PAAL_PLUS: &[&str] = &["lichtmast", "telpaal", "portaal", "verkeersregelinstallatiepaal", "verkeersbordpaal", "poller", "haltepaal", "vlaggenmast", "afsluitpaal", "praatpaal", "hectometerpaal", "dijkpaal", "drukknoppaal", "grensmarkering", "sirene"];
 
-/// An attribute of an object, with its value lists.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
 enum Attr {
     Functie,
@@ -176,7 +137,6 @@ enum Attr {
 impl Attr {
     const ALL: [Attr; 6] = [Attr::Functie, Attr::PlusFunctie, Attr::Fysiek, Attr::PlusFysiek, Attr::Type, Attr::PlusType];
 
-    /// The object data key (as the BGT import writes it).
     fn key(self) -> &'static str {
         match self {
             Attr::Functie => "functie",
@@ -188,7 +148,6 @@ impl Attr {
         }
     }
 
-    /// The attribute a column of the NLCS-BGT mapping fills, per class.
     fn of_column(class: Class, column: &str) -> Option<Attr> {
         Some(match (class, column) {
             (_, "function") => Attr::Functie,
@@ -204,7 +163,6 @@ impl Attr {
         })
     }
 
-    /// The values the attribute may take for `class`; empty: not used there.
     fn values(self, class: Class) -> Vec<&'static str> {
         let join = |a: &[&'static str], b: &[&'static str]| a.iter().chain(b).copied().collect::<Vec<_>>();
         match (class, self) {
@@ -230,7 +188,6 @@ impl Attr {
         }
     }
 
-    /// Required in the BGT (a bgt attribute, not an IMGeo plus one).
     fn required(self, class: Class) -> bool {
         match class {
             Class::Wegdeel | Class::OndersteunendWegdeel => matches!(self, Attr::Functie | Attr::Fysiek),
@@ -240,7 +197,6 @@ impl Attr {
         }
     }
 
-    /// The code list (codeSpace fragment) of the attribute for `class`.
     fn list(self, class: Class) -> &'static str {
         match (class, self) {
             (Class::Wegdeel, Attr::Functie) => "FunctieWeg",
@@ -272,15 +228,10 @@ fn norm(v: &str) -> String {
     v.trim().to_lowercase().replace(['-', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The official spelling of `value` in the attribute's list (case, hyphens),
-/// or None when it is not in the list.
 fn canonical(class: Class, attr: Attr, value: &str) -> Option<&'static str> {
-    // A typo in the NLCS-BGT mapping.
     let value = if norm(value) == "gras en kruidachtingen" { "gras- en kruidachtigen" } else { value };
     attr.values(class).into_iter().find(|v| norm(v) == norm(value))
 }
-
-// ── What the drawing holds ──────────────────────────────────────────────────
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 pub enum Kind {
@@ -302,7 +253,6 @@ impl Kind {
 #[derive(Clone, Debug)]
 pub enum Geometry {
     Surface { outer: Vec<XY>, holes: Vec<Vec<XY>> },
-    /// Several surfaces (a pand of more parts).
     Surfaces(Vec<(Vec<XY>, Vec<Vec<XY>>)>),
     Line(Vec<XY>),
     Point(XY),
@@ -345,7 +295,6 @@ impl Geometry {
     }
 }
 
-/// One BGT object of the mutation.
 #[derive(Clone, Debug)]
 pub struct Feature {
     pub kind: Kind,
@@ -356,12 +305,10 @@ pub struct Feature {
     pub hoogteligging: i32,
     pub op_talud: bool,
     pub bag_pnd: Option<String>,
-    /// objectBeginTijd of an existing object (yyyy-mm-dd).
     pub creation: Option<String>,
     pub geometry: Geometry,
     pub handles: Vec<Handle>,
     pub layer: String,
-    /// Where the attributes came from.
     pub source: String,
 }
 
@@ -385,9 +332,7 @@ pub struct Mutation {
     pub features: Vec<Feature>,
     pub issues: Vec<Issue>,
     pub bronhouder: String,
-    /// Existing BGT objects left as they are (status B).
     pub unchanged: usize,
-    /// Entities not on an NLCS layer or not for the BGT (T, X, annotation).
     pub skipped: usize,
 }
 
@@ -404,7 +349,6 @@ impl Mutation {
     }
 }
 
-/// A piece of drawing: rings, a line or a point, with what it says about itself.
 struct Piece {
     handle: Handle,
     layer: String,
@@ -430,8 +374,6 @@ fn object_data(e: &EntityType) -> HashMap<String, String> {
     m
 }
 
-/// Status letter and NLCS object of a layer. NLCS 5 also has R (revisie)
-/// and X; the rest of the name is checked as usual.
 fn layer_object(layer: &str) -> Option<(char, u32, String)> {
     let status = layer.chars().next()?;
     if !"BNTVRX".contains(status) || layer.chars().nth(1) != Some('-') {
@@ -442,7 +384,6 @@ fn layer_object(layer: &str) -> Option<(char, u32, String)> {
     Some((status, obj.id, p.element))
 }
 
-/// Arc points of a bulge segment, without the start, with the end.
 fn bulge_points(a: XY, b: XY, bulge: f64, out: &mut Vec<XY>) {
     if bulge.abs() < 1e-9 {
         out.push(b);
@@ -456,7 +397,6 @@ fn bulge_points(a: XY, b: XY, bulge: f64, out: &mut Vec<XY>) {
     let (ux, uy) = ((b[0] - a[0]) / chord, (b[1] - a[1]) / chord);
     let c = [mid[0] - uy * d, mid[1] + ux * d];
     let a0 = (a[1] - c[1]).atan2(a[0] - c[0]);
-    // At most 1 cm off the arc.
     let step = 2.0 * (1.0 - 0.01 / r.abs().max(0.02)).clamp(-1.0, 1.0).acos();
     let n = ((theta.abs() / step.max(1e-3)).ceil() as usize).clamp(2, 256);
     for k in 1..n {
@@ -488,9 +428,6 @@ fn circle(c: XY, r: f64) -> Vec<XY> {
     }).collect()
 }
 
-/// The geometry of an entity, in drawing units. On a symbol layer (S) a
-/// circle is a point object (the BGT import draws those as small circles);
-/// elsewhere it is a round surface (a tree pit, a planter).
 fn shapes(e: &EntityType, symbol: bool) -> (Vec<Vec<XY>>, Vec<Vec<XY>>, Vec<XY>) {
     let (mut rings, mut lines, mut points) = (Vec::new(), Vec::new(), Vec::new());
     match e {
@@ -566,8 +503,6 @@ fn shapes(e: &EntityType, symbol: bool) -> (Vec<Vec<XY>>, Vec<Vec<XY>>, Vec<XY>)
     (rings, lines, points)
 }
 
-// ── Geometry helpers (RD metres) ────────────────────────────────────────────
-
 fn ring_area(r: &[XY]) -> f64 {
     let n = r.len();
     (0..n).map(|i| {
@@ -591,11 +526,9 @@ fn point_in_ring(p: XY, r: &[XY]) -> bool {
 }
 
 fn mm(v: f64) -> f64 {
-    // Rounded half up to the millimetre (catalogue §3.4).
     (v * 1000.0 + 0.5).floor() / 1000.0
 }
 
-/// Rounded to mm, repeated points out; closing point not repeated.
 fn clean(pts: &[XY], ring: bool) -> Vec<XY> {
     let mut out: Vec<XY> = Vec::with_capacity(pts.len());
     for p in pts {
@@ -616,7 +549,6 @@ fn segments_cross(a: XY, b: XY, c: XY, d: XY) -> bool {
     ((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) && ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9))
 }
 
-/// Where a ring or line crosses itself (the first crossing found).
 fn self_crossing(pts: &[XY], ring: bool) -> Option<XY> {
     let n = pts.len();
     let segs = if ring { n } else { n.saturating_sub(1) };
@@ -635,7 +567,6 @@ fn self_crossing(pts: &[XY], ring: bool) -> Option<XY> {
     None
 }
 
-/// Surface two geometries share, estimated on a grid.
 fn overlap(a: &Geometry, b: &Geometry) -> f64 {
     let (p, q) = (a.bbox(), b.bbox());
     let x0 = p[0].max(q[0]);
@@ -661,15 +592,11 @@ fn overlap(a: &Geometry, b: &Geometry) -> f64 {
     hits as f64 * step * step
 }
 
-/// Rings into surfaces, by index: a ring inside another (and not inside one
-/// of its holes) is a hole; an island in a hole is a surface again.
 fn nest_ids(rings: &[Vec<XY>]) -> Vec<(usize, Vec<usize>)> {
     let mut order: Vec<usize> = (0..rings.len()).filter(|&i| rings[i].len() >= 3).collect();
     order.sort_by(|&a, &b| ring_area(&rings[b]).abs().total_cmp(&ring_area(&rings[a]).abs()));
     let mut out: Vec<(usize, Vec<usize>)> = Vec::new();
     for i in order {
-        // A point of this ring that is not on the other's boundary: the
-        // middle of its first edge, nudged inward.
         let r = &rings[i];
         let probe = interior_point(r);
         let parent = out.iter().rposition(|(o, h)| point_in_ring(probe, &rings[*o]) && !h.iter().any(|x| point_in_ring(probe, &rings[*x])));
@@ -681,7 +608,6 @@ fn nest_ids(rings: &[Vec<XY>]) -> Vec<(usize, Vec<usize>)> {
     out
 }
 
-/// A point just inside a ring (near its first edge).
 fn interior_point(r: &[XY]) -> XY {
     let ccw = ring_area(r) > 0.0;
     for i in 0..r.len() {
@@ -690,7 +616,6 @@ fn interior_point(r: &[XY]) -> XY {
         if len < 1e-6 {
             continue;
         }
-        // Left of the edge is inside for a counter-clockwise ring.
         let (nx, ny) = if ccw { (-(b[1] - a[1]) / len, (b[0] - a[0]) / len) } else { ((b[1] - a[1]) / len, -(b[0] - a[0]) / len) };
         let d = (len * 1e-3).min(1e-3);
         let p = [(a[0] + b[0]) / 2.0 + nx * d, (a[1] + b[1]) / 2.0 + ny * d];
@@ -701,7 +626,6 @@ fn interior_point(r: &[XY]) -> XY {
     r[0]
 }
 
-/// Outer ring counter-clockwise, holes clockwise.
 fn oriented(mut outer: Vec<XY>, mut holes: Vec<Vec<XY>>) -> (Vec<XY>, Vec<Vec<XY>>) {
     if ring_area(&outer) < 0.0 {
         outer.reverse();
@@ -718,7 +642,6 @@ fn nest(rings: Vec<Vec<XY>>) -> Vec<(Vec<XY>, Vec<Vec<XY>>)> {
     nest_ids(&rings).into_iter().map(|(o, h)| oriented(rings[o].clone(), h.iter().map(|&i| rings[i].clone()).collect())).collect()
 }
 
-/// A new lokaalID: bronhouder code and 32 random hex digits (UUID v4).
 fn new_id(bronhouder: &str) -> String {
     use std::hash::{BuildHasher, Hasher};
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -735,10 +658,6 @@ fn new_id(bronhouder: &str) -> String {
     format!("{bronhouder}.{hex}")
 }
 
-// ── From drawing to mutation ────────────────────────────────────────────────
-
-/// What the mapping says about an NLCS object: per class, the value of each
-/// attribute when all rows of that class agree.
 struct Candidates {
     classes: Vec<Class>,
     rows: Vec<(Class, BTreeMap<Attr, String>)>,
@@ -764,8 +683,6 @@ fn candidates(nlcs_object: u32) -> Candidates {
 }
 
 impl Candidates {
-    /// The value of `attr` the rows of `class` (and, when given, with this
-    /// functie) agree on.
     fn agreed(&self, class: Class, functie: Option<&str>, attr: Attr) -> Result<Option<String>, Vec<String>> {
         let rows: Vec<&BTreeMap<Attr, String>> = self.rows.iter().filter(|(c, a)| *c == class && functie.is_none_or(|f| a.get(&Attr::Functie).is_none_or(|g| norm(g) == norm(f)))).map(|(_, a)| a).collect();
         let mut seen: Vec<String> = Vec::new();
@@ -779,7 +696,6 @@ impl Candidates {
         match seen.len() {
             0 => Ok(None),
             1 if rows.iter().all(|r| r.contains_key(&attr)) => Ok(seen.pop()),
-            // Some rows leave it open: a general rule beside specific ones.
             1 => Ok(None),
             _ => Err(seen),
         }
@@ -794,7 +710,6 @@ struct Existing {
     status: char,
 }
 
-/// Turn the drawing into a BGT mutation.
 pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
     let mut m = Mutation::default();
     let f = opt.unit_factor.max(1e-9);
@@ -803,10 +718,8 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
         if site.crs == "EPSG:28992" { Some(q) } else { crs::transform(&site.crs, "EPSG:28992", q).ok() }
     };
 
-    // 1. Pieces on NLCS layers.
     let mut pieces: Vec<Piece> = Vec::new();
     let mut outside: Vec<Handle> = Vec::new();
-    // The project area in RD, a little wider.
     let area: Vec<f64> = {
         let r = site.drawing_rect(f);
         let corners: Vec<XY> = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].iter().filter_map(|p| to_rd(*p)).collect();
@@ -835,8 +748,6 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
             m.skipped += 1;
             continue;
         }
-        // A legend sample of a drawing sheet: on the sheet's legend layer,
-        // or on its content layer in drawings from before #142.
         if crate::tekenblad::is_legend_sample(e) {
             m.skipped += 1;
             continue;
@@ -845,8 +756,6 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
         let (rings, lines, points) = shapes(e, element == "S");
         let conv = |v: Vec<Vec<XY>>| -> Vec<Vec<XY>> { v.into_iter().map(|r| r.into_iter().filter_map(|p| to_rd(p)).collect()).collect() };
         let (rings, lines, points) = (conv(rings), conv(lines), points.into_iter().filter_map(|p| to_rd(p)).collect::<Vec<XY>>());
-        // Without object data and wholly outside the project area: a legend
-        // sample of an older drawing sheet, a detail beside the plan.
         if data.is_empty() && !area.is_empty() {
             let all: Vec<XY> = rings.iter().chain(&lines).flatten().copied().chain(points.iter().copied()).collect();
             if !all.is_empty() && all.iter().all(|p| p[0] < area[0] || p[0] > area[2] || p[1] < area[1] || p[1] > area[3]) {
@@ -870,7 +779,6 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
         m.skipped += outside.len();
     }
 
-    // 2. Bronhouder.
     m.bronhouder = if opt.bronhouder.trim().is_empty() {
         let mut count: HashMap<String, usize> = HashMap::new();
         for p in &pieces {
@@ -895,7 +803,6 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
         });
     }
 
-    // 3. Existing BGT objects in the drawing (by lokaal_id).
     let mut by_id: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, p) in pieces.iter().enumerate() {
         if p.data.get("bron").is_some_and(|b| b == "BGT") {
@@ -921,7 +828,6 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
         existing.push(Existing { lokaal_id: id.clone(), class, data: first.data.clone(), geometry, status: first.status });
     }
 
-    // 4. Existing objects that change or end.
     let mut on_new: Vec<Handle> = Vec::new();
     for ex in &existing {
         let idx = &by_id[&ex.lokaal_id];
@@ -967,7 +873,6 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
         m.issues.push(Issue { severity: Severity::Melding, layer: String::new(), handles: on_new.clone(), message: format!("{} BGT-object(en) staan op lagen met status N; die blijven zoals ze zijn. Zet ze op R om ze te wijzigen of op V om ze te beëindigen.", on_new.len()) });
     }
 
-    // 5. New objects: everything on N/R layers without a BGT identification.
     let mut groups: BTreeMap<(String, char), Vec<usize>> = BTreeMap::new();
     for (i, p) in pieces.iter().enumerate() {
         if used[i] {
@@ -983,7 +888,6 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
         let nlcs_id = pieces[idx[0]].nlcs;
         let cand = candidates(nlcs_id);
         let plan = status == 'N' && !opt.as_built;
-        // One object per surface; lines and points one by one.
         let owners: Vec<(Handle, &HashMap<String, String>)> = idx.iter().flat_map(|&i| pieces[i].rings.iter().map(move |_| i)).map(|i| (pieces[i].handle, &pieces[i].data)).collect();
         let rings: Vec<Vec<XY>> = idx.iter().flat_map(|&i| pieces[i].rings.iter().cloned()).collect();
         let mut items: Vec<(Geometry, Vec<Handle>, HashMap<String, String>)> = Vec::new();
@@ -1008,12 +912,10 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
         }
     }
 
-    // 6. Checks.
     check(&mut m, &existing);
     m
 }
 
-/// The geometry of an existing object from its pieces.
 fn geometry_of<'a>(pieces: impl Iterator<Item = &'a Piece>, shape: Option<Shape>) -> Option<Geometry> {
     let (mut rings, mut lines, mut points) = (Vec::new(), Vec::new(), Vec::new());
     for p in pieces {
@@ -1055,7 +957,6 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
     };
     let classes: Vec<Class> = cand.classes.iter().copied().filter(fits).collect();
     if classes.is_empty() {
-        // An open line on a surface layer, a hatch symbol, …
         let what = match geometry {
             Geometry::Line(_) => "een open lijn",
             Geometry::Point(_) => "een punt of symbool",
@@ -1065,10 +966,8 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
         return None;
     }
 
-    // Attributes given by hand win.
     let given_class = data.get("objecttype").and_then(|t| Class::from_name(t)).filter(|c| classes.contains(c));
     let mut source = Vec::new();
-    // The existing BGT object this surface covers most.
     let area = geometry.area();
     let beneath = if is_surface && area > 0.0 {
         existing
@@ -1098,7 +997,6 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
 
     let mut attrs: BTreeMap<Attr, String> = BTreeMap::new();
     let mut open: Vec<String> = Vec::new();
-    // Functie first: the other values of a row may depend on it.
     let mut order = Attr::ALL.to_vec();
     order.sort_by_key(|a| *a != Attr::Functie);
     for a in order {
@@ -1163,7 +1061,6 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
     })
 }
 
-/// Geometry rules of the LV-BGT and the level-0 partition.
 fn check(m: &mut Mutation, existing: &[Existing]) {
     let mut issues = Vec::new();
     for f in &mut m.features {
@@ -1218,8 +1115,6 @@ fn check(m: &mut Mutation, existing: &[Existing]) {
     }
     m.issues.extend(issues);
 
-    // Level 0: no overlaps among the new and changed surfaces, nor with
-    // existing objects that stay. Plan topography stays outside.
     let live: Vec<&Feature> = m.features.iter().filter(|f| f.kind != Kind::Beeindigd && !f.plan && f.hoogteligging == 0 && f.class.partition()).collect();
     for (i, a) in live.iter().enumerate() {
         for b in &live[i + 1..] {
@@ -1241,9 +1136,6 @@ fn check(m: &mut Mutation, existing: &[Existing]) {
     m.issues.sort_by(|a, b| a.severity.cmp(&b.severity));
 }
 
-/// The date of a PDOK timestamp in Dutch legal time: objectBeginTijd
-/// "2013-12-15T23:00:00Z" is 16 December. Summer time from the last Sunday
-/// of March to the last Sunday of October, 01:00 UTC.
 fn dutch_date(utc: &str) -> String {
     use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Weekday};
     let Ok(t) = NaiveDateTime::parse_from_str(utc.trim_end_matches('Z'), "%Y-%m-%dT%H:%M:%S") else {
@@ -1266,8 +1158,6 @@ fn short(id: &str) -> String {
         _ => id.to_string(),
     }
 }
-
-// ── IMGeo-GML 2.1.1 ─────────────────────────────────────────────────────────
 
 const DEF: &str = "http://www.geostandaarden.nl/imgeo/def/2.1#";
 const SRS: &str = "urn:ogc:def:crs:EPSG::28992";
@@ -1309,7 +1199,6 @@ fn geometry_xml(g: &Geometry, multi: bool) -> String {
     }
 }
 
-/// A coded value, or the void value when it is not known.
 fn code(tag: &str, class: Class, attr: Attr, f: &Feature) -> String {
     match f.attrs.get(&attr) {
         Some(v) => format!("<{tag} codeSpace=\"{DEF}{}\">{}</{tag}>", attr.list(class), esc(v)),
@@ -1416,7 +1305,6 @@ fn member(f: &Feature, bronhouder: &str, now: &(String, String)) -> String {
     s
 }
 
-/// The mutation as one IMGeo-GML 2.1.1 file (CityModel with the objects).
 pub fn gml(m: &Mutation, now: &(String, String)) -> String {
     let mut s = String::from(concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
@@ -1435,10 +1323,6 @@ pub fn gml(m: &Mutation, now: &(String, String)) -> String {
     s
 }
 
-// ── Command ─────────────────────────────────────────────────────────────────
-
-/// Read the active drawing, write `<drawing>_bgt-mutatie.gml` and `.md`
-/// beside it, and say what is in them. For `GIS_BGT_MUTATION` and the window.
 pub fn export(bronhouder: &str, as_built: bool, only: Option<std::collections::HashSet<Handle>>) -> Result<String, String> {
     let site = crate::bridge::site().ok_or("stel eerst de projectlocatie in (GIS → Locatie)")?;
     let t = crate::bridge::target().ok_or("geen tekening actief")?;
@@ -1451,13 +1335,10 @@ pub fn export(bronhouder: &str, as_built: bool, only: Option<std::collections::H
     let mut gml_path = crate::bridge::beside_drawing("bgt-mutatie.gml");
     let md_path = crate::bridge::beside_drawing("bgt-mutatie.md");
     if m.features.is_empty() {
-        // Nothing to deliver: the previous delivery goes, unless this command
-        // never replaces or removes a file (a job in managed mode).
         if crate::output::replaces() {
             let _ = std::fs::remove_file(&gml_path);
         }
     } else {
-        // The name it got: the report names it.
         gml_path = crate::output::write(&gml_path, gml(&m, &opt.now))?;
     }
     let gml_name = gml_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1478,8 +1359,6 @@ pub fn export(bronhouder: &str, as_built: bool, only: Option<std::collections::H
     Ok(format!("BGT-mutatie: {}. GML: {} — rapport: {}", summary(&m), gml_path.display(), md_path.display()))
 }
 
-// ── Report ──────────────────────────────────────────────────────────────────
-
 pub fn summary(m: &Mutation) -> String {
     format!(
         "{} nieuw, {} gewijzigd, {} beëindigd; {} fout(en), {} waarschuwing(en)",
@@ -1496,7 +1375,6 @@ pub fn markdown(m: &Mutation, drawing: &str, gml_name: &str, now: &(String, Stri
     let _ = writeln!(s, "# BGT-mutatie — {drawing}\n");
     let _ = writeln!(s, "{} · bronhouder {} · {}\n", now.1.replace('T', " "), if m.bronhouder.is_empty() { "onbekend" } else { &m.bronhouder }, summary(m));
     if m.features.is_empty() {
-        // No file of this run: a GML of the name may be an earlier delivery.
         let _ = writeln!(s, "Geen GML: er is niets om te leveren.\n");
     } else {
         let _ = writeln!(s, "Bestand: `{gml_name}` (IMGeo-GML 2.1.1). Het BGT-pakket van de bronhouder leest dit in; aanleveren aan de LV-BGT gaat als StUF-Geo IMGeo via BRAVO.\n");
@@ -1548,7 +1426,6 @@ mod tests {
         e
     }
 
-    /// RD in the drawing, no project area (no filter on it).
     fn site() -> Site {
         let mut s = Site::default();
         s.crs = "EPSG:28992".into();
@@ -1568,7 +1445,6 @@ mod tests {
     fn mapping_backwards_is_ambiguous_for_asphalt() {
         let c = candidates(nlcs::object_by_name("VH", "GESLOTENVERHARDING_ASFALT").unwrap().id);
         assert!(c.classes.contains(&Class::Wegdeel) && c.classes.contains(&Class::OndersteunendWegdeel));
-        // The material is the same in every wegdeel row; the function is not.
         assert_eq!(c.agreed(Class::Wegdeel, None, Attr::PlusFysiek).unwrap().as_deref(), Some("ASFALT"));
         assert!(c.agreed(Class::Wegdeel, None, Attr::Functie).is_err());
         assert_eq!(canonical(Class::Wegdeel, Attr::Functie, "OV-BAAN"), Some("OV-baan"));
@@ -1590,7 +1466,6 @@ mod tests {
         assert_eq!(f.attrs.get(&Attr::PlusFysiek).map(String::as_str), Some("asfalt"));
         assert!(f.lokaal_id.starts_with("G0505.") && f.lokaal_id.len() == 38, "{}", f.lokaal_id);
         assert!(f.source.contains("overlap"), "{}", f.source);
-        // The old road part stays (status B) under the new one: the report says to take it along.
         assert!(m.issues.iter().any(|i| i.severity == Severity::Waarschuwing && i.message.contains("overlapt het bestaande")), "{:?}", m.issues);
     }
 
@@ -1624,14 +1499,11 @@ mod tests {
         let ids: Vec<&str> = doc.descendants().filter(|n| n.has_tag_name((ns, "lokaalID"))).filter_map(|n| n.text()).collect();
         assert!(ids.contains(&"G0505.047fc0f61802c003e0532b00500a66e1"));
         assert!(g.contains("<cit:terminationDate>2026-10-28</cit:terminationDate>"));
-        // The changed one keeps its objectBeginTijd (23:00 UTC is midnight in winter).
         assert!(g.contains("<cit:creationDate>2013-12-16</cit:creationDate>"), "{g}");
         assert_eq!(dutch_date("2014-07-20T22:00:00Z"), "2014-07-21");
         assert!(g.contains("codeSpace=\"http://www.geostandaarden.nl/imgeo/def/2.1#FunctieWeg\">rijbaan lokale weg</tra:function>"));
     }
 
-    /// Every class once; with OI_GML_OUT=<file> the GML is written there (for
-    /// a check against the IMGeo 2.1.1 schema).
     #[test]
     fn all_classes_to_gml() {
         let mut doc = CadDocument::new();
@@ -1683,10 +1555,7 @@ mod tests {
         let mut doc = CadDocument::new();
         let road = [("objecttype", "wegdeel"), ("functie", "fietspad")];
         let _ = doc.add_entity(rect("N-WE-VH-GESLOTENVERHARDING_ASFALT-G", 0.0, 0.0, 10.0, 10.0, &road));
-        // A legend sample an older drawing sheet put on the content layer,
-        // inside the area.
         let _ = doc.add_entity(rect("N-WE-VH-GESLOTENVERHARDING_ASFALT-G", 20.0, 0.0, 30.0, 10.0, &[("bron", "tekenblad")]));
-        // A legend sample of a sheet now, on its legend layer, outside the area.
         let mut sheet = crate::tekenblad::Parts::new([800.0, 800.0], 0.5, &crate::basisdata::NlcsOptions::default());
         let asphalt = nlcs::layer(nlcs::object_by_name("VH", "GESLOTENVERHARDING_ASFALT").unwrap(), nlcs::Status::N, "WE", nlcs::Element::G);
         sheet.legend(&[crate::tekenblad::as_drawn(asphalt, None)], 0.0, 170.0, 0.0, 200.0);
@@ -1695,7 +1564,6 @@ mod tests {
                 let _ = doc.add_entity(e);
             }
         }
-        // Something far outside the project area, without object data.
         let far = doc.add_entity(rect("N-WE-VH-GESLOTENVERHARDING_ASFALT-G", 900.0, 900.0, 910.0, 910.0, &[])).unwrap();
         let mut o = opt();
         o.bronhouder = "G0505".into();
@@ -1708,13 +1576,10 @@ mod tests {
 
     #[test]
     fn geometry_rules() {
-        // A bow tie crosses itself.
         let bow = [[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]];
         assert!(self_crossing(&bow, true).is_some());
         assert!(self_crossing(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], true).is_none());
-        // Rounded half up to mm, repeated points out.
         assert_eq!(clean(&[[1.0004, 2.0005], [1.0004, 2.0005], [3.0, 4.0], [1.0004, 2.0005]], true), vec![[1.0, 2.001], [3.0, 4.0]]);
-        // A ring inside another is a hole, oriented clockwise.
         let parts = nest(vec![vec![[2.0, 2.0], [4.0, 2.0], [4.0, 4.0], [2.0, 4.0]], vec![[0.0, 0.0], [0.0, 10.0], [10.0, 10.0], [10.0, 0.0]]]);
         assert_eq!(parts.len(), 1);
         assert!(ring_area(&parts[0].0) > 0.0 && ring_area(&parts[0].1[0]) < 0.0);

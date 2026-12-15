@@ -1,18 +1,10 @@
 #!/usr/bin/env python3
-"""Regenerate assets/nlcs/*.tsv from the official NLCS publication.
-
-Source: https://github.com/nl-digigo/NLCS (tabellen/publicatie), CC-BY-4.0,
-DigiGO / Stichting NLCS. Run with the downloaded tables in a directory:
-
-    tools/nlcs_tables.py <dir-with-csv-and-xls> assets/nlcs
-"""
 import csv, glob, os, sys
 
-import xlrd  # NLCS-BGT mapping is published as .xls
+import xlrd
 
 
 def rows(path):
-    """The publication CSVs quote every row as one field with doubled quotes."""
     out = []
     for line in open(path, encoding="utf-8", errors="replace"):
         line = line.rstrip("\n")
@@ -34,7 +26,6 @@ def write(path, header, data):
 
 def main(src, dst):
     os.makedirs(dst, exist_ok=True)
-    # Objects of all main groups: id, group, name, parent, element types, per-status style.
     objs = []
     for p in sorted(glob.glob(os.path.join(src, "obj", "*.csv"))):
         r = rows(p)
@@ -51,7 +42,6 @@ def main(src, dst):
     write(os.path.join(dst, "objects.tsv"),
           ["id", "group", "name", "parent", "element", "discipline",
            "lw_b", "kl_b", "lt_b", "lw_n", "kl_n", "lt_n", "lw_t", "kl_t", "lt_t", "lw_v", "kl_v", "lt_v"], objs)
-    # Colours: NLCS colour number (0-255) -> RGB.
     cols = [[x[3], x[4]] for x in rows(os.path.join(src, "lijnkleuren.csv"))[1:]]
     write(os.path.join(dst, "colors.tsv"), ["number", "hex"], cols)
     write(os.path.join(dst, "linetypes.tsv"), ["name", "group", "lin"],
@@ -62,7 +52,6 @@ def main(src, dst):
           [[x[2], x[4] or x[3]] for x in rows(os.path.join(src, "disciplines.csv"))[1:]])
     write(os.path.join(dst, "groups.tsv"), ["code", "description"],
           [[x[3], x[2]] for x in rows(os.path.join(src, "hoofdgroepen.csv"))[1:]])
-    # BGT -> NLCS mapping (IMGeo attribute values -> NLCS object/symbol).
     sh = xlrd.open_workbook(os.path.join(src, "NLCS-BGT-5.0.xls")).sheet_by_index(0)
     hdr = [str(sh.cell_value(0, c)).strip() for c in range(sh.ncols)]
     keep = hdr[:13] + ["NLCS ObjectID", "NLCS SymbolID", "layer(info)", "symbol(info)"]

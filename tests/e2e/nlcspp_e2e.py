@@ -1,14 +1,4 @@
 #!/usr/bin/env python3
-"""NLCS++ Netbeheer round trip, end to end in a real Open CAD Studio: the
-official Enexis example delivery (V11) imported, checked and delivered again
-as V12.1; the delivery must give back every object and, when xmlschema and
-the network are there, be valid against the Enexis XSD apart from the code
-values the example itself has wrong.
-
-    python3 tests/e2e/nlcspp_e2e.py [--ocs PATH] [--port 18824] [--no-install]
-
-The report goes to target/e2e-nlcspp/rapport.md.
-"""
 import argparse
 import json
 import os
@@ -91,7 +81,6 @@ def main():
     def check():
         r = cmd("GIS_NLCSPP_CHECK NETBEHEERDER=Enexis AANNEMER=OpenAEC", "check")
         d = r.get("data") or {}
-        # The example's own code-value errors (25 LSmof Functie, 7 LSkabel Kabelopbouw) and rule R.5.
         return r["ok"] and d.get("objecten") == n_source and d.get("fouten", 0) >= 32, r["message"][:200]
 
     def export():
@@ -101,7 +90,7 @@ def main():
             return False, r["message"][:200]
         text = path.read_text(encoding="utf-8")
         state["xml"] = path
-        n = len(re.findall(r"<Geometry>", text)) - 1  # minus the project reference
+        n = len(re.findall(r"<Geometry>", text)) - 1
         return n == n_source, f"{n}/{n_source} objects delivered → {path.name}"
 
     def xsd():

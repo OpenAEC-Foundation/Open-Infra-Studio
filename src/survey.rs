@@ -1,6 +1,3 @@
-//! A delivery describes the meaning of its fields. A transport supplies
-//! features in a known CRS, and the survey writer owns the drawing objects.
-
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -19,7 +16,6 @@ const CREDIT: &str = "oi.source.v1.attribution";
 pub(crate) const KIND: &str = "oi.source.v1.kind";
 pub(crate) const FIELD: &str = "oi.source.v1.field.";
 
-/// Take only a trailing option outside the filename's quotes.
 pub(crate) fn split_option(args: &str) -> (&str, Option<String>) {
     let mut quoted = false;
     for (i, c) in args.char_indices().rev() {
@@ -47,7 +43,6 @@ pub(crate) struct Description {
     identifier: String,
     code: Option<String>,
     keep: Option<Vec<String>>,
-    /// The CRS of the supplier's coordinates when a file declares none.
     default_crs: Option<String>,
     height: Height,
 }
@@ -82,8 +77,6 @@ pub(crate) fn catalogue() -> Result<&'static [Description], String> {
     SOURCES.as_deref().map_err(Clone::clone)
 }
 
-// OPENINFRA has one key=value per XDATA string. Refuse an ambiguous
-// delivery before writing instead of shortening identifiers or credits.
 fn storable(key: &str, value: &str) -> Result<(), String> {
     if key.contains('=') || key.chars().chain(value.chars()).any(char::is_control)
         || key.len() + 1 + value.len() > 255 || value.trim().is_empty()
@@ -105,9 +98,6 @@ fn text(value: &Value) -> Option<String> {
     }
 }
 
-/// Keep readable strings readable in the drawing. Other values and strings
-/// that look like JSON use the JSON representation so the exchange can
-/// distinguish, for example, the station code "002" from the number 2.
 pub(crate) fn stored_value(value: &Value) -> String {
     if let Value::String(s) = value {
         if !s.is_empty() && s.trim() == s && !s.chars().any(char::is_control) && serde_json::from_str::<Value>(s).is_err() {
@@ -117,8 +107,6 @@ pub(crate) fn stored_value(value: &Value) -> String {
     value.to_string()
 }
 
-/// Read what is still present in the drawing. A session cache would keep
-/// deleted points and would lose all credits on reopening a DWG.
 fn visit_recorded(mut visit: impl FnMut(&str, &str, &str) -> Result<(), String>) -> Result<(), String> {
     bridge::visit_query(serde_json::json!({"type": "POINT", "xdata_app": bridge::XDATA_APP}), |e| {
         if object_data::value(&e, KIND) != Some("survey") || !DrawingPoint::is_survey(&e) {
@@ -230,17 +218,10 @@ impl Description {
             tr("Hoogte", "Height"), h.field, h.unit, h.datum)
     }
 
-    /// The CRS of the coordinates ([`coordinate_crs`]), with the supplier's
-    /// from this description for a file that declares none.
     pub fn source_crs(&self, data: &FileData, chosen: Option<&str>) -> Result<String, String> {
         coordinate_crs(data, chosen, self.default_crs.as_deref())
     }
 
-    /// Whether this description fits the file: one Point per observation,
-    /// every field it names present on every observation, and coordinates
-    /// that can be in the source CRS. Answers with that CRS, else with the
-    /// first misfit. The dialog only offers descriptions that fit, and the
-    /// command refuses one that does not, with this reason.
     pub fn fits(&self, data: &FileData, chosen: Option<&str>) -> Result<String, String> {
         let fields: Vec<&String> = [&self.identifier, &self.height.field].into_iter()
             .chain(&self.code).chain(&self.height.datum_field).collect();
@@ -295,9 +276,6 @@ impl Description {
             }
         }
         let raw = property(&h.field)?;
-        // A marker matches only a value of its own JSON type: the text "0"
-        // as marker leaves a measured number 0 alone, and the number -9999
-        // matches -9999.0.
         let missing = |m: &Value| match (m, raw) {
             (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
             _ => m == raw,
@@ -325,9 +303,6 @@ impl Description {
         Ok(())
     }
 
-    /// Everything the import checks, before it draws anything. The dialog
-    /// runs it on the file worker to show the outcome before the designer
-    /// commits; the import runs it again on the drawing as it is then.
     pub fn check(&self, site: &Site, path: &Path, data: &FileData, chosen: Option<&str>) -> Result<Plan, String> {
         Self::complete(data)?;
         let source_crs = self.fits(data, chosen)?;
@@ -336,7 +311,6 @@ impl Description {
         if !crs::in_metres(&site.crs)? {
             return Err(tr("Kies een projectstelsel in meters voor meetpunten.", "Choose a project CRS in metres for survey points.").into());
         }
-        // A point may only land where the program can vouch for it.
         let transform = crs::Transformer::verified(&source_crs, &site.crs)?;
         let source = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         storable("bron", &source)?;
@@ -352,8 +326,6 @@ impl Description {
         for (key, value) in provenance {
             storable(key, value)?;
         }
-        // Validate the entire delivery before creating layers or entities.
-        // Supplier keys never enter the application's own key space.
         let mut names = HashSet::new();
         let mut rows = Vec::with_capacity(data.features.len());
         let mut heights = Heights::default();
@@ -388,9 +360,6 @@ impl Description {
                 })?;
                 fields.push((field, value));
             }
-            // A DWG cannot keep a larger record: the drawing could not be
-            // saved. Keep every native field and refuse rather than drop
-            // supplier attributes without notice.
             let bytes = bridge::object_data_bytes(&landmeten::survey_record(&point, &source, &reference, &fields));
             if bytes > bridge::OBJECT_DATA_MAX_BYTES {
                 return Err(format!("{} · {bytes} > {} bytes · {}", point.name, bridge::OBJECT_DATA_MAX_BYTES, tr(
@@ -399,8 +368,6 @@ impl Description {
             }
             rows.push((point, fields));
         }
-        // A survey can straddle the area or provide control points just
-        // beyond it. Do not silently transform a remote delivery as local.
         if nearest > site.width.hypot(site.height) {
             return Err(format!("{source_crs} → {} · {:.0} m · {}", site.crs, nearest,
                 tr("Het dichtstbijzijnde punt ligt ver buiten het projectgebied. Controleer X/Y, het bronstelsel en het gebied.",
@@ -419,8 +386,6 @@ impl Description {
         let count = landmeten::draw_observations(&ctx, plan.rows.iter().map(|(p, f)| (p, f.as_slice())), &plan.source, &plan.reference, &mut out)?;
         let label = format!("{} {}", tr("Meetpunten", "Survey points"), plan.source);
         bridge::with_import_undo(&label, || {
-            // Again under the write lock: another import may have placed
-            // the same points since the check.
             plan.unrecorded()?;
             let handles = out.write_import(&label, "Landmeten")?;
             landmeten::index_points(&handles, count);
@@ -436,9 +401,7 @@ impl Description {
     }
 }
 
-/// What an import would draw, after every check passed.
 pub(crate) struct Plan {
-    /// The description's ID, under which the points are recorded.
     id: String,
     source: String,
     pub source_crs: String,
@@ -453,7 +416,6 @@ impl Plan {
         self.rows.len()
     }
 
-    /// Refuse a point the drawing already has from the same description.
     fn unrecorded(&self) -> Result<(), String> {
         let names: HashSet<&str> = self.rows.iter().map(|(p, _)| p.name.as_str()).collect();
         visit_recorded(|id, number, _| {
@@ -465,15 +427,7 @@ impl Plan {
     }
 }
 
-/// `EPSG:nnnn` (or CRS:84) in its normal form, else nothing.
-/// The CRS of a file's survey coordinates: the designer's explicit choice,
-/// else the file's own declaration, else, when the file declares none,
-/// `supplier`'s or the format's default (longitude and latitude for
-/// GeoJSON). A declaration that cannot be read is not an absent one: then
-/// only the designer's choice counts. An export put back reads its edited
-/// survey points by the same rule, without choice or supplier.
 pub(crate) fn coordinate_crs(data: &FileData, chosen: Option<&str>, supplier: Option<&str>) -> Result<String, String> {
-    // The GeoJSON reader gives its default only to a file that declares nothing.
     let undeclared = data.source_crs.is_some();
     let declared = chosen.or(data.crs.as_deref())
         .or_else(|| supplier.or(data.source_crs.as_deref()).filter(|_| undeclared))
@@ -493,7 +447,6 @@ fn epsg(code: &str) -> Option<String> {
     (upper == "CRS:84" || (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))).then(|| crs::normalize(code))
 }
 
-/// The catalogue descriptions that fit a file, for a plain import's message.
 pub(crate) fn fitting(data: &FileData, chosen: Option<&str>) -> Vec<&'static str> {
     catalogue().map(|c| c.iter().filter(|d| d.fits(data, chosen).is_ok()).map(|d| d.id.as_str()).collect()).unwrap_or_default()
 }

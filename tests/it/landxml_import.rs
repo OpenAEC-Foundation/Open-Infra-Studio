@@ -1,4 +1,3 @@
-//! LandXML import, terrain and exchange with the drawing produced by the importer.
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Point};
 use open_infra::{
     bridge,
@@ -76,8 +75,6 @@ fn an_unnumbered_xy_observation_does_not_make_a_hole_in_the_terrain_after_reopen
     std::fs::remove_file(path).unwrap();
     let mut doc = CadDocument::new();
     for mut e in drawing.entities.lock().unwrap().drain(..) {
-        // The surveyor lowered the other unnumbered point to a measured
-        // zero. MOVE leaves its original 1.25 m in the drawing record.
         if let EntityType::Point(point) = &mut e {
             if point.location.y == 424990. {
                 assert_eq!(point.location.z, 1.25);
@@ -94,7 +91,6 @@ fn an_unnumbered_xy_observation_does_not_make_a_hole_in_the_terrain_after_reopen
     assert!(csv.lines().any(|row| row == "105003.000,425003.000,,KERB"), "{csv}");
     let tin = terrain_from_observations(doc, 73007, 1.0, &options);
     assert_eq!(tin.height([105000., 424990.]), Some(0.));
-    // At the kerb, 1 + 3/10 * (2 - 1) + 3/10 * (3 - 1) = 1.9 m.
     let height = tin.height([105003., 425003.]).unwrap();
     assert!((height - 1.9).abs() < 1e-8, "terrain at kerb is {height} m");
 }
@@ -104,9 +100,6 @@ fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer()
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/landxml/survey-feet.xml");
     check_survey(|options| { landxml::import(&path, options, &Choice::Default, &[], &|_| {}).unwrap(); });
 
-    // The same square delivered as GeoJSON. These are synthetic observations
-    // in the two published field layouts, not survey data from either site.
-    // Both must give precisely the same plane, sections and IFC coordinates.
     for (profile, number, field) in [
         ("ri-ninigret-2018", "ID", "Elevation_m"),
         ("bro-gmw-ground", "bro_id", "ground_level_position"),
@@ -150,13 +143,11 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
         }
         doc.add_entity(e).unwrap();
     }
-    // An older drawing also has an unnumbered survey point at zero.
     let mut legacy = Point::from_coords(-3048.0, 0.0, 0.0);
     legacy.common.layer = "B-OG-HOOGTEPUNT-S".into();
     doc.add_entity(EntityType::Point(legacy)).unwrap();
     let mut doc = dwg::reopen(doc);
 
-    // A gets the only zero label. D keeps its number and has no height label.
     let mut labels: Vec<_> = doc
         .model_space_entities()
         .filter_map(|e| match e {
@@ -167,7 +158,6 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
     labels.sort_unstable();
     assert_eq!(labels, ["+0,00", "+0,30", "+0,61", "A", "B", "C", "D"]);
 
-    // At D the measured plane gives (2 × 0.1 + 2 × 0.2) ft = 182.88 mm.
     let check_terrain = |tin: terrein::Tin| {
         let z = tin.height([609.6, 609.6]).unwrap();
         assert!((z - 182.88).abs() < 1e-6, "terrain at D is {z} mm");
@@ -181,7 +171,6 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
         .collect();
     check_terrain(terrein::Tin::build(&terrein::points_from(&doc, &selected), 0.0).unwrap());
 
-    // A point number alone does not turn an unrelated CAD point into a survey observation.
     let mut unrelated = Point::from_coords(300.0, 500.0, 8000.0);
     unrelated.common.layer = "Survey".into();
     unrelated.common.extended_data.add_record(bridge::object_data([("puntnummer", "X".into())]));
@@ -198,14 +187,10 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
     assert_eq!((point("D").e, point("D").n, point("D").z), (0.6096, 0.6096, None));
     assert!(points.iter().any(|p| p.e == -3.048 && p.z == Some(0.0)));
 
-    // Both exchange formats preserve the distinction. The text in the DWG
-    // is rounded to 0.305 m, while B was actually measured at 0.3048 m.
     let csv = landmeten::write(&model.points, landmeten::Format::Penzd);
     let restored = landmeten::parse(&csv, landmeten::Format::Penzd).unwrap();
     assert_eq!(restored.points.iter().find(|p| p.name == "A").unwrap().z, Some(0.0));
     assert_eq!(restored.points.iter().find(|p| p.name == "D").unwrap().z, None);
-    // A numeric point number in the five-column file must not shift the
-    // coordinates one column left when the surveyor left the Z cell empty.
     let mut numeric = model.points.iter().find(|p| p.name == "D").unwrap().clone();
     numeric.name = "105".into();
     numeric.code = "KERB".into();
@@ -213,15 +198,12 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
     let auto = landmeten::parse(&csv, landmeten::Format::Auto).unwrap();
     let p = &auto.points[0];
     assert_eq!((p.name.as_str(), p.e, p.n, p.z, p.code.as_str()), ("105", 0.610, 0.610, None, "KERB"));
-    // Blank spreadsheet columns are not evidence of a point number.
     let auto = landmeten::parse("155000,463000,1.25,,\n", landmeten::Format::Auto).unwrap();
     let p = &auto.points[0];
     assert_eq!((p.e, p.n, p.z), (155000., 463000., Some(1.25)));
     let numbered = landmeten::parse("104,155000,463000,1.25,BM\n105,155003,463004,,\n", landmeten::Format::Auto).unwrap();
     let p = &numbered.points[1];
     assert_eq!((p.name.as_str(), p.e, p.n, p.z), ("105", 155003., 463004., None));
-    // The surveyor's column labels settle both the number and the order,
-    // even when all observations have a blank elevation and description.
     for file in [
         "puntnr,X,Y,Z,code\n104,155000,463000,,\n",
         "\u{feff}# survey\nPoint Number;Northing;Easting;Elevation;Description\n104;463000;155000;;\n",
@@ -232,8 +214,6 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
     }
     let auto = landmeten::parse("X,Y,Z,code\n507000,100000,1.25,12\n", landmeten::Format::Auto).unwrap();
     assert_eq!(landmeten::write(&auto.points, landmeten::Format::Enzd).trim(), "507000.000,100000.000,1.250,12");
-    // N can be the point number or the northing. A blank number in a
-    // tab-separated file still occupies a column.
     for (file, expected) in [
         ("N,X,Y,Z,code\n104,155000,463000,1.25,BM\n", "104,155000.000,463000.000,1.250,BM"),
         ("N,X,Z,code\n463000,155000,1.25,104\n", "1,155000.000,463000.000,1.250,104"),
@@ -249,8 +229,6 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
     assert!(cuts.iter().any(|p| p.label == "A" && p.kind == doorsnede::Kind::Survey(0.0)));
     assert!(cuts.iter().any(|p| p.label == "B" && p.kind == doorsnede::Kind::Survey(0.3048)));
 
-    // The survey annotation of D must be two-dimensional in IFC. B retains
-    // its actual height and the recorded zero of A remains three-dimensional.
     let source = open_infra::ifc::Source {
         doc: &doc,
         f: ctx.f,
@@ -263,7 +241,6 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
     assert!(ifc.contains("IFCCARTESIANPOINT((0.6096,0.6096))"));
     assert!(ifc.contains("IFCCARTESIANPOINT((3.048,0.,0.3048))"));
 
-    // CIV_TIN BRON=PUNTEN must discover the same points without a selection.
     check_terrain(terrain_from_observations(doc, 73005, ctx.f, &options));
 }
 
@@ -292,7 +269,6 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
     let mut doc = CadDocument::new();
     let mut first = uitwisseling::Scope { all: false, selection: Default::default() };
     for (i, datum) in ["Yard &amp; quay", "Pier"].into_iter().enumerate() {
-        // Two deliveries can have identical file, layer and surface names.
         let path = std::env::temp_dir().join(format!("ois-yard-{}.xml", std::process::id()));
         let survey = source.replace("<CgPoints>", &format!(
             r#"<CoordinateSystem verticalDatum="{datum}" verticalCoordinateSystemName="{datum} heights"/><CgPoints>"#
@@ -323,8 +299,6 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
         landxml::write(&model, &landxml::Stamp::now())
     };
     let selected = export(&ctx, &first);
-    // A window selection also includes the two arms of each cross.
-    // B and C have non-zero heights, so unmarked arms add eight points.
     let symbols = doc.model_space_entities()
         .filter(|e| matches!(e, EntityType::Point(_) | EntityType::Line(_)) && first.selection.contains(&e.common().handle))
         .map(|e| e.common().handle).collect();
@@ -350,8 +324,6 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
     assert!(selected.contains(",'Yard & quay',"), "{selected}");
     let mixed = ifc(None);
     assert!(mixed.contains("'EPSG:28992'") && !mixed.contains("EPSG:5709") && !mixed.contains("Yard") && !mixed.contains("Pier"), "{mixed}");
-    // Where both lie, the later delivery lies on top and gives the height
-    // alone: a profile there takes its reference, never a mix of the two.
     let mut ground = open_infra::civiel::Maaiveld::find(&ctx, &doc).unwrap();
     let height = ground.height([500.0, 500.0], ctx.f).unwrap();
     assert!(height > 1.0, "the Pier survey (10 ft) lies on top of the Yard survey (0): {height}");
@@ -371,8 +343,6 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
     assert!(output.entities.lock().unwrap().is_empty());
 }
 
-/// The import dialog says, for each terrain a file overlaps, where the
-/// file's surfaces that overlap it will lie: as the import then puts them.
 #[test]
 fn the_import_dialog_says_where_each_overlapping_surface_will_lie() {
     let dir = std::env::temp_dir().join(format!("ois-dialog-{}", std::process::id()));

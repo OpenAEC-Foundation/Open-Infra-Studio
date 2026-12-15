@@ -1,19 +1,9 @@
-//! What a cross section cuts in plan: the BGT surfaces it crosses, drawn as a
-//! band along the ground in the colour of their layer, and the KLIC cables
-//! and pipes, drawn as a small circle at their (assumed) depth below the
-//! ground with a short label. The roadmap's "dwarsprofielen langs een lijn
-//! (AHN + gesneden BGT/KLIC-objecten)" and the trial trench (proefsleuf)
-//! picture: what to expect where you dig.
-//!
-//! Elements are recognised by their object data (`bron=BGT` / `bron=KLIC`).
-
 use ocs_plugin_api::host::codec::{CadDocument, EntityType};
 
 use super::as_profiel::{Outlines, SectionView};
 use crate::gis::crs::XY;
 use crate::nlcs::{self, LayerSpec};
 
-/// A BGT surface or a KLIC line in plan (drawing units), with its layer.
 pub struct Cuttable {
     pub layer: LayerSpec,
     pub kind: Kind,
@@ -23,15 +13,11 @@ pub struct Cuttable {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
-    /// A closed BGT outline.
     Surface,
-    /// A KLIC cable or pipe at this depth (m below ground).
     Utility(f64),
-    /// A survey point at this height (m): what the trial trench found.
     Survey(f64),
 }
 
-/// A short theme code for the label under a crossing.
 fn short_theme(thema: &str) -> &'static str {
     match thema {
         "laagspanning" => "LS",
@@ -48,7 +34,6 @@ fn short_theme(thema: &str) -> &'static str {
     }
 }
 
-/// The layer's spec from its name: the NLCS colours when it is an NLCS layer.
 fn spec_of(name: &str) -> LayerSpec {
     if let Ok(p) = nlcs::parse_layer(name) {
         if let Some(obj) = nlcs::object_by_name(&p.group, &p.object) {
@@ -67,13 +52,10 @@ fn spec_of(name: &str) -> LayerSpec {
     LayerSpec { name: name.to_string(), color: 7, rgb: (255, 255, 255), true_color: None, lineweight: None, linetype: "Continuous".into(), object_id: 0 }
 }
 
-/// The surfaces, utility lines and measured points in a full document.
 pub fn cuttables(doc: &CadDocument) -> Vec<Cuttable> {
     cuttables_in(doc, crate::gis::site::unit_factor_for_insunits(doc.header.insertion_units as i64))
 }
 
-/// Shared and spatial views may lack the document header. Use the same
-/// drawing units as the section and its saved calculation inputs.
 pub fn cuttables_in(doc: &CadDocument, units_per_metre: f64) -> Vec<Cuttable> {
     let mut out = Vec::new();
     for e in doc.model_space_entities() {
@@ -104,8 +86,6 @@ pub fn cuttables_in(doc: &CadDocument, units_per_metre: f64) -> Vec<Cuttable> {
         if source.eq_ignore_ascii_case("BGT") && closed && pts.len() >= 3 {
             out.push(Cuttable { layer: spec_of(&layer), kind: Kind::Surface, pts, label: object });
         } else if source.eq_ignore_ascii_case("KLIC") && !closed && !nlcs::is_klic_detail(&layer, &data) {
-            // Casings and cable beds wrap the cables: not a crossing of their own.
-            // A detail line of the delivery is no cable either.
             let kind = data.get("type").map(String::as_str).unwrap_or("");
             if matches!(kind, "Mantelbuis" | "Kabelbed") || layer.contains("MANTELBUIS") {
                 continue;
@@ -119,7 +99,6 @@ pub fn cuttables_in(doc: &CadDocument, units_per_metre: f64) -> Vec<Cuttable> {
     out
 }
 
-/// Where segment a–b crosses segment c–d: the parameter along a–b.
 fn cross(a: XY, b: XY, c: XY, d: XY) -> Option<f64> {
     let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
     let den = r[0] * s[1] - r[1] * s[0];
@@ -144,7 +123,6 @@ fn inside(p: XY, ring: &[XY]) -> bool {
     c
 }
 
-/// The parts of segment a–b inside a ring, as parameter intervals.
 pub fn inside_intervals(a: XY, b: XY, ring: &[XY]) -> Vec<(f64, f64)> {
     let n = ring.len();
     let mut ts = vec![0.0, 1.0];
@@ -164,13 +142,10 @@ pub fn inside_intervals(a: XY, b: XY, ring: &[XY]) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// Where a section line crosses a polyline: parameters along the section.
 pub fn crossings(a: XY, b: XY, line: &[XY]) -> Vec<f64> {
     line.windows(2).filter_map(|w| cross(a, b, w[0], w[1])).collect()
 }
 
-/// Where point p lies along section line a–b, if it is within `near` of it
-/// (drawing units): the parameter along a–b.
 fn near_point(a: XY, b: XY, p: XY, near: f64) -> Option<f64> {
     let (ab, ap) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
     let len2 = ab[0] * ab[0] + ab[1] * ab[1];
@@ -182,9 +157,6 @@ fn near_point(a: XY, b: XY, p: XY, near: f64) -> Option<f64> {
     ((0.0..=1.0).contains(&t) && off <= near).then_some(t)
 }
 
-/// Whether one of the section lines cuts this object: runs through the
-/// surface, crosses the line, or passes within `near` of the survey point.
-/// Only the plan counts, not the ground, as in [`section_cuts`].
 pub fn cut_by(c: &Cuttable, lines: &[(XY, XY)], near: f64) -> bool {
     lines.iter().any(|&(a, b)| match c.kind {
         Kind::Surface => !inside_intervals(a, b, &c.pts).is_empty(),
@@ -193,8 +165,6 @@ pub fn cut_by(c: &Cuttable, lines: &[(XY, XY)], near: f64) -> bool {
     })
 }
 
-/// Everything of an object that [`section_cuts`] draws from: its kind and
-/// depth or height, its plan points, its layer and its label.
 fn object_fingerprint(c: &Cuttable) -> String {
     let (kind, value) = match c.kind {
         Kind::Surface => ("vlak", 0.0),
@@ -205,10 +175,6 @@ fn object_fingerprint(c: &Cuttable) -> String {
     super::labels::fingerprint(&values, &[kind.to_string(), c.layer.name.clone(), c.label.clone()])
 }
 
-/// The fingerprints of what the section lines cut, per source: `bgt` (the
-/// surfaces), `klic` (the cables and pipes) and `meetpunten` (the survey
-/// points within `near`). The order of the objects in the drawing does not
-/// count.
 pub fn cut_fingerprints<'a>(things: impl IntoIterator<Item = &'a Cuttable>, lines: &[(XY, XY)], near: f64) -> Vec<(String, String)> {
     let mut per: [Vec<String>; 3] = Default::default();
     for c in things.into_iter().filter(|c| cut_by(c, lines, near)) {
@@ -229,7 +195,6 @@ pub fn cut_fingerprints<'a>(things: impl IntoIterator<Item = &'a Cuttable>, line
         .collect()
 }
 
-/// The ground height at an offset, between the sampled points.
 fn ground_at(v: &SectionView, d: f64) -> Option<f64> {
     let g: Vec<(f64, f64)> = v.ground.iter().filter_map(|(o, z)| z.map(|z| (*o, z))).collect();
     let i = g.iter().position(|p| p.0 >= d)?;
@@ -240,15 +205,8 @@ fn ground_at(v: &SectionView, d: f64) -> Option<f64> {
     Some(if (q.0 - p.0).abs() < 1e-12 { q.1 } else { p.1 + (q.1 - p.1) * (d - p.0) / (q.0 - p.0) })
 }
 
-/// Outlines per view for `draw_section_views`: bands for the BGT surfaces
-/// just above the ground, circles of `radius` m for the KLIC lines at their
-/// depth, crosses for survey points within `near` (drawing units) of the
-/// section line. Also returns per view the labels of the lines (one per
-/// `label_gap` m) and points. `left`/`right` are the offsets of the section ends (m).
-/// What the sections cut, counted: (BGT surface parts, KLIC crossings, survey points).
 pub type Counts = (usize, usize, usize);
 
-/// Labels per view: (offset m, height m, text, above the spot).
 pub type Labels = Vec<Vec<(f64, f64, String, bool)>>;
 
 pub fn section_cuts(things: &[Cuttable], views: &[SectionView], left: f64, right: f64, radius: f64, near: f64, label_gap: f64) -> (Outlines, Labels, Counts) {
@@ -302,8 +260,6 @@ pub fn section_cuts(things: &[Cuttable], views: &[SectionView], left: f64, right
                 }
             }
         }
-        // Cable labels side by side would overlap: one per `label_gap` m. The
-        // measured points keep theirs (they sit lower, at the found height).
         texts.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut kept: Vec<(f64, f64, String, bool)> = Vec::new();
         for t in texts {
@@ -326,8 +282,6 @@ mod tests {
         SectionView { s: 0.0, ground: (0..=20).map(|i| (-10.0 + i as f64, Some(2.0))).collect(), design: Vec::new(), axis_z: Some(2.0), cut: None, fill: None, plan }
     }
 
-    /// A KLIC detail line is reference geometry, no cable: it gives no
-    /// crossing, also with only its provenance (Feature attributes cleared).
     #[test]
     fn a_klic_detail_line_is_no_utility() {
         let mut doc = CadDocument::new();
@@ -346,7 +300,6 @@ mod tests {
         let spec = spec_of("B-XX-VH-GESLOTENVERHARDING_ASFALT-G");
         let road = Cuttable { layer: spec.clone(), kind: Kind::Surface, pts: vec![[-3.0, -50.0], [3.0, -50.0], [3.0, 50.0], [-3.0, 50.0]], label: "Asfalt".into() };
         let cable = Cuttable { layer: spec_of("B-OI-KL-ET_LS-G"), kind: Kind::Utility(0.6), pts: vec![[5.0, -50.0], [5.0, 50.0]], label: "Laagspanning".into() };
-        // Section from x = -10 to +10 at y = 0 (offsets −10 … +10).
         let v = view(([-10.0, 0.0], [10.0, 0.0]));
         let found = Cuttable { layer: spec_of("N-XX-MEETPUNT-S"), kind: Kind::Survey(1.25), pts: vec![[5.1, 0.4]], label: "12 KABEL".into() };
         let far = Cuttable { layer: spec_of("N-XX-MEETPUNT-S"), kind: Kind::Survey(1.0), pts: vec![[5.0, 3.0]], label: "13".into() };
@@ -367,7 +320,6 @@ mod tests {
 
     #[test]
     fn intervals_of_a_concave_surface() {
-        // A U shape: the section crosses both legs.
         let u = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [7.0, 10.0], [7.0, 3.0], [3.0, 3.0], [3.0, 10.0], [0.0, 10.0]];
         let iv = inside_intervals([-1.0, 5.0], [11.0, 5.0], &u);
         assert_eq!(iv.len(), 2, "{iv:?}");

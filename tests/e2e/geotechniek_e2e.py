@@ -55,9 +55,7 @@ import ocs_e2e  # noqa: E402
 
 REPO = ocs_e2e.REPO
 OUT = REPO / "target" / "e2e-geotechniek"
-# Wieldrecht, Dordrecht: the dike and the land behind it (RD New, m).
 SITE = (104720.0, 420820.0, 440.0, 340.0)
-# The polder at Moordrecht, near Gouda.
 POLDER = (105830.0, 444720.0, 300.0, 220.0)
 
 
@@ -74,7 +72,6 @@ class Run:
         self.results = []
 
     def cmd(self, cmd, timeout=900):
-        """An Open Infra command with ID=; its JSON result."""
         self.n += 1
         rid = f"geo{self.n}"
         p = self.api / f"{rid}.json"
@@ -118,8 +115,6 @@ class Run:
 
 
     def plot(self, name, window):
-        """A region of the model plotted to PDF (vector, no window chrome),
-        rendered to PNG with pdftoppm."""
         pdf = OUT / f"{name}.pdf"
         for p in (pdf, OUT / f"{name}-plot.png"):
             if p.exists():
@@ -173,8 +168,6 @@ def main():
             return len(cpts) >= 3, f"{len(cpts)} CPTs, {len(s['bhrs'])} boreholes: {', '.join(o['bro_id'] for o in cpts[:6])}…"
 
         def line():
-            # Across the dike: from the highest CPT (the crest) to the lowest
-            # surface, 30 m beyond the crest and 60 m beyond the last one.
             c = [o for o in s["cpts"] if o["maaiveld_m_nap"] is not None]
             hi = max(c, key=lambda o: o["maaiveld_m_nap"])
             lo = max(c, key=lambda o: math.dist((o["x"], o["y"]), (hi["x"], hi["y"])))
@@ -186,7 +179,6 @@ def main():
             s["axis"] = d["as"]
             s["line"] = (p0, p1)
             s["dir"] = (ux, uy)
-            # The stability section: the same line, 30 m before the crest to 90 m behind it.
             q0, q1 = p0, (ax + 90 * ux, ay + 90 * uy)
             e = run.cmd(f"CIV_ALIGNMENT PI={q0[0]:.2f},{q0[1]:.2f};{q1[0]:.2f},{q1[1]:.2f} NAAM=Dijkdoorsnede")
             s["section"] = e["as"]
@@ -202,7 +194,6 @@ def main():
             ok = len(cols) >= 2 and d["polygons"] >= len(d["units"]) and len(d["units"]) >= 2
             ok &= any("MO-BODEM_BOORPROFIEL-A" in l for l in layers) and any("ONDERZOEK_SONDERING-G" in l for l in layers)
             ok &= "grondprofiel=Dijkprofiel" in xd and m["base"] < m["columns"][0]["surface"]
-            # Every column's layers are contiguous and run from its surface down.
             for c in cols:
                 ok &= abs(c["layers"][0]["top"] - c["surface"]) < 1e-6
                 ok &= all(abs(a["bottom"] - b["top"]) < 1e-6 for a, b in zip(c["layers"], c["layers"][1:]))
@@ -227,11 +218,7 @@ def main():
                         f"{d['circles_tried']} circles; soil {d['soil']}; units {sorted(d['units'])}")
 
         def stability_water_load():
-            # A phreatic line falling from the outer side through the dike to
-            # the land behind it, and 13 kPa traffic on the crest: the
-            # factor must drop.
             surf = s["stab"]["surface"]
-            # The crest: the highest ground near the crest CPT (30 m into the section).
             crest_x, crest_z = max((p for p in surf if 10 <= p[0] <= 60), key=lambda p: p[1])
             x0, z0 = surf[0]
             x1, z1 = surf[-1]
@@ -244,7 +231,6 @@ def main():
             return 0.2 < f2 < f1 and max(us) > 0 and d["load"]["q"] == 13, f"Fellenius F = {f2:.3f} (without load and line {f1:.3f}); max u {max(us):.1f} kPa; phreatic {line}"
 
         def stability_layers():
-            # Layers given by hand: clay dike over soft clay, peat and Pleistocene sand.
             lay = "8:klei_zwak_zandig_matig;1:klei_schoon_slap;-2:veen_slap;-6:klei_zwak_zandig_slap;-12:zand_schoon_vast"
             d = run.cmd(f"CIV_SLOPE_STABILITY LIJN={s['section']} LAGEN={lay} BASIS=-25 GROND=veen_slap:c=2,phi=17 NAAM=Dijkvak_lagen")
             s["stab3"] = d
@@ -269,7 +255,6 @@ def main():
             d = run.cmd(f"CIV_SOIL_PROFILE AS={a['as']} STRAAL=30 NAAM=Polderprofiel")
             s["polder_profile"] = d
             cols = d["model"]["columns"]
-            # A 40 × 30 m fill on the middle of the CPT row.
             mx, my = (ax + bx) / 2, (ay + by) / 2
             nx, ny = uy, -ux
             s["fill"] = [(mx + p * ux + q * nx, my + p * uy + q * ny) for p, q in [(-20, -15), (20, -15), (20, 15), (-20, 15)]]
@@ -291,7 +276,6 @@ def main():
             ok &= abs(curve[-1] - pt["total_m"]) < 1e-6 and len(pt["layers"]) >= 2 and d["max_settlement_m"] >= pt["total_m"] - 1e-9
             ok &= any("HOOGTE_ZETTING-G" in l for l in layers)
             t90 = max((p["t90"] for p in pt["packages"]), default=0) / 365.25
-            # Under the middle of a wide fill the stress just below the ground is the full load.
             top = pt["layers"][0]
             ok &= abs(top["dsigma"] - 27.0) < 3.0
             return ok, (f"Koppejan, 30 years: {pt['total_m'] * 1000:.0f} mm at the centre (primary {pt['primary_m'] * 1000:.0f} mm), max {d['max_settlement_m'] * 1000:.0f} mm; "
@@ -304,7 +288,6 @@ def main():
             s["zet2"] = d
             k = s["zet"]["point"]["primary_m"]
             t = d["point"]["primary_m"]
-            # Both use one table: C'p and Cc/(1+e0) = ln 10 / C'p give the same primary settlement.
             same = d["point"]["x"] == s["zet"]["point"]["x"] and d["point"]["y"] == s["zet"]["point"]["y"]
             return same and abs(t - k) / max(k, 1e-6) < 0.05, f"Terzaghi total {d['point']['total_m'] * 1000:.0f} mm, primary {t * 1000:.0f} mm against Koppejan primary {k * 1000:.0f} mm (same table, ln 10/C'p = Cc/(1+e0))"
 
@@ -326,7 +309,6 @@ def main():
             return all(o for o, _ in shots), ", ".join(n + ("" if o else " (failed)") for o, n in shots)
 
         def captures_settlement():
-            # Before the Terzaghi run draws its map over this one.
             return views([("zettingskaart", s["zet"]["map_extent"]), ("zetting-tijd", s["zet"]["graph_extent"]), ("zetting-legenda", s["zet"]["extent"])])
 
         def captures():

@@ -1,4 +1,3 @@
-//! Vaste tekeningen door dezelfde IFC-schrijver als GIS_IFC en CIV_IFC.
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::{CadDocument, DwgReader, EntityType, LwPolyline, Vector2};

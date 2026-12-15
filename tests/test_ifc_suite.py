@@ -1,5 +1,3 @@
-"""Bewijs dat het lokale IDS-contract ontbrekende exportinformatie afkeurt."""
-
 import json
 import re
 import shutil
@@ -54,16 +52,12 @@ class SuiteExportTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tests = Path(__file__).resolve().parent
-        # cargo test --test it ifc_examples:: schrijft deze echte productie-export.
-        # Een ontbrekende fixture is een fout, geen overgeslagen controle.
         cls.export = (cls.tests.parent / "target/ifc-test/millimeters.ifc").read_text(encoding="utf-8")
         cls.expected = json.loads((cls.tests / "data/ifc43-cases.json").read_text(encoding="utf-8"))["millimeters.ifc"]
 
     def run_export(self, data):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            # De ongewijzigde CLI's met alleen de millimetercase in de manifest.
-            # Zo controleren we ook de proces-exitcode en het geschreven rapport.
             for script in ("ifc_suite.py", "ifc_validate.py"):
                 shutil.copyfile(self.tests / script, root / script)
             (root / "data").mkdir()
@@ -120,8 +114,6 @@ class SuiteExportTest(unittest.TestCase):
         self.assertEqual(check_ids(model, load_ids()), [], "IDS telt het maximumaantal projecten niet")
         result, report = self.run_export(model.to_string())
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        # De EXPRESS-regel IfcSingleProjectInstance keurt dit al af voordat
-        # de aanvullende telling uit het modellenoverzicht wordt uitgevoerd.
         self.assertEqual(report["schema_exitcode"], 1, report)
         self.assertIn("sizeof(IfcProject)", report["schema_uitvoer"])
 

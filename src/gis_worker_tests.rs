@@ -1,4 +1,3 @@
-//! Antwoord-ID van de gevraagde opdracht blijft buiten automatische GEODATA-adoptie.
 use super::*;
 use std::any::Any;
 use std::sync::{mpsc, Arc};
@@ -17,7 +16,6 @@ struct IdleHost {
     notification: Option<HostNotification>,
 }
 
-/// A drawing without content or GEODATA, for commands that only need a target.
 struct EmptyDrawing;
 impl PluginRequestSender for EmptyDrawing {
     fn request(&self, req: Q) -> Result<A, PluginRequestError> {
@@ -62,8 +60,6 @@ impl HostApi for IdleHost {
 #[test]
 fn live_units_take_precedence_over_the_tab_cache() {
     let _one = bridge::COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    // Reading the units never writes to the drawing: a write outside a
-    // command is an undo step of its own.
     struct NoWrites;
     impl PluginRequestSender for NoWrites {
         fn request(&self, req: Q) -> Result<A, PluginRequestError> {
@@ -121,7 +117,6 @@ fn geodata_adoption_keeps_the_first_commands_reply_id() {
     let (done, finished) = mpsc::channel();
     let target = bridge::Target { sender: Arc::new(NoGeodata(done)), tab_id: 120003, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, None, None, || {
-        // This is dispatch's ordering before the first GIS_SITE worker starts.
         bridge::expect_reply(Some(crate::civiel::api::Reply::Script("eerste".into())));
         adopt_geodata(&mut IdleHost::default());
         finished.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -169,7 +164,6 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
     let mut command = host.command.take().unwrap();
     assert!(matches!(command.on_point([0.0, 0.0, 0.0]), CommandStep::NeedPoint));
     bridge::with_command_context(drawing(120011, second.clone()), None, None, || {
-        // The host resumes A's retained command without another dispatch.
         assert!(matches!(command.on_point([100.0, 50.0, 0.0]), CommandStep::Done));
         finished.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(bridge::target().unwrap().tab_id, 120011, "callback herstelt de context van B");
@@ -186,7 +180,6 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
 fn an_old_command_name_starts_the_same_command_as_the_english_name() {
     let _one = bridge::COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let start = |line: &str| {
-        // Its own tab: GEODATA adoption is tried once per tab.
         let mut host = IdleHost { drawing: Some(120020), ..IdleHost::default() };
         assert!(OpenInfra.dispatch(&mut host, line));
         host.command.take().unwrap_or_else(|| panic!("{line} startte geen opdracht")).prompt()

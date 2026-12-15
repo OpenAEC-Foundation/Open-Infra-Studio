@@ -1,5 +1,3 @@
-"""Version 7 showcase drawing: as showcase.py, but plain facades (no
-windows), plus KLIC in 3D and the BRO CPT columns."""
 import subprocess, sys, time
 import rec
 from showcase import run

@@ -1,5 +1,3 @@
-"""Catch literal labels and tooltips passed directly to common workbench widgets."""
-
 import re
 import unittest
 from pathlib import Path
@@ -11,12 +9,9 @@ TEXT_CALL = re.compile(
     r'on_disabled_hover_text|selected_text|primary_button|'
     r'Button::new|RichText::new|CollapsingHeader::new)\s*\(\s*' + LITERAL
 )
-# The workbench's own page and group helpers take their labels after the UI
-# handle (and the icon identifier for a page).
 GROUP_TITLE = re.compile(r'\bgroup\(\s*(?:ui|col|&mut cols\[\d+\]),\s*' + LITERAL)
 PAGE_TITLE = re.compile(r'\bpage_header\(\s*ui,\s*"[^"]+",\s*' + LITERAL)
 PAGE_SUBTITLE = re.compile(r'\bpage_header\(\s*ui,\s*"[^"]+",\s*(?:tr\([^)]*\)|"[^"]*"),\s*' + LITERAL)
-# Technical identifiers, literal symbols and brand names are language neutral.
 UNCHANGED = {
     "CRS", "EPSG:28992", "G0505", "Interval", "Model", "OK", "PDOK", "Pixels", "Project", "URL",
     "WFS", "WMS", "XYZ", "in / out / branch / left / right", "x,y,z",

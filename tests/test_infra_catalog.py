@@ -1,4 +1,3 @@
-"""Independent checks of the distributable infra catalogue."""
 import csv
 import json
 from pathlib import Path

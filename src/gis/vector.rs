@@ -1,6 +1,3 @@
-//! Vector data: GeoJSON features → drawing geometry in the project CRS,
-//! clipped to the import extent.
-
 use serde_json::Value;
 
 use super::crs::{Transformer, XY};
@@ -8,23 +5,15 @@ use super::site::Site;
 
 #[derive(Clone, Debug, Default)]
 pub struct Feature {
-    /// GeoJSON Point, distinct from a collection with just one member.
-    /// Only a single observation may own a survey identifier and height.
     pub point_geometry: bool,
     pub lines: Vec<(Vec<XY>, bool)>,
     pub points: Vec<XY>,
     pub props: serde_json::Map<String, Value>,
-    /// The GeoPackage table it came from, when a file is read with several
-    /// tables: beside the attributes, never one of them.
     pub table: Option<String>,
-    /// The rings of one polygon each, as ranges of `lines`: its exterior
-    /// first, then its holes. Placement clips these rings together; any
-    /// other closed line is clipped on its own.
     pub areas: Vec<std::ops::Range<usize>>,
 }
 
 impl Feature {
-    /// Adds one polygon: its exterior, then its holes.
     pub fn push_area(&mut self, rings: impl IntoIterator<Item = Vec<XY>>) {
         let start = self.lines.len();
         self.lines.extend(rings.into_iter().map(|r| (r, true)));
@@ -33,9 +22,6 @@ impl Feature {
         }
     }
 
-    /// Drops the lines of fewer than two points, keeping `areas` on their
-    /// rings. A polygon that loses its exterior leaves its holes as rings
-    /// of their own.
     pub fn drop_short_lines(&mut self) {
         let keep: Vec<bool> = self.lines.iter().map(|(l, _)| l.len() >= 2).collect();
         let before = |i: usize| keep[..i.min(keep.len())].iter().filter(|k| **k).count();
@@ -77,8 +63,6 @@ fn add_geometry(g: &Value, f: &mut Feature) {
     }
 }
 
-/// A page of results can be drawn on its own, but cannot stand in for
-/// the entire survey when choosing the triangles of a surface.
 pub(crate) fn more_results(v: &Value, received: usize) -> bool {
     let total = |key: &str| v[key].as_u64().or_else(|| v[key].as_str()?.parse().ok());
     ["numberMatched", "totalFeatures"].iter().filter_map(|k| total(k)).any(|n| n > received as u64)
@@ -121,13 +105,10 @@ fn sample(features: &[Feature]) -> Vec<XY> {
     out
 }
 
-/// Data CRS → project CRS. Some servers answer EPSG:4326 in lat/lon order;
-/// pick whichever axis order lands near the site.
 pub fn data_to_site(site: &Site, data_crs: &str, features: &[Feature]) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
     data_to(site, data_crs, &site.crs, features)
 }
 
-/// Data CRS → any CRS, with the same axis-order detection (judged at the site).
 pub fn data_to(site: &Site, data_crs: &str, to: &str, features: &[Feature]) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
     let t = Transformer::new(data_crs, &site.crs)?;
     let out = Transformer::new(data_crs, to)?;
@@ -144,7 +125,6 @@ pub fn data_to(site: &Site, data_crs: &str, to: &str, features: &[Feature]) -> R
     Ok(Box::new(move |p: XY| out.apply(if swap { [p[1], p[0]] } else { p }).ok()))
 }
 
-/// Feature outlines in lon/lat, for the workbench map preview.
 pub fn preview_lines(site: &Site, data_crs: &str, features: &[Feature]) -> Result<Vec<Vec<XY>>, String> {
     let f = data_to(site, data_crs, "EPSG:4326", features)?;
     let mut out = Vec::new();
@@ -175,7 +155,6 @@ pub fn inside(p: XY, r: Rect) -> bool {
     p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]
 }
 
-/// Liang–Barsky: the visible pieces of a polyline inside `r`.
 pub fn clip_line(pts: &[XY], r: Rect) -> Vec<Vec<XY>> {
     let mut out = Vec::new();
     let mut cur: Vec<XY> = Vec::new();
@@ -221,7 +200,6 @@ pub fn clip_line(pts: &[XY], r: Rect) -> Vec<Vec<XY>> {
     out
 }
 
-/// Sutherland–Hodgman: a closed ring clipped to `r`.
 pub fn clip_ring(pts: &[XY], r: Rect) -> Vec<XY> {
     type Edge = (fn(XY, Rect) -> bool, fn(XY, XY, Rect) -> XY);
     let edges: [Edge; 4] = [
@@ -266,12 +244,6 @@ fn signed_area(r: &[XY]) -> f64 {
         / 2.0
 }
 
-/// The rings of one polygon (its exterior first, then its holes, in any
-/// orientation) clipped to `r` together: the boundary of the clipped area.
-/// Clipped one by one, an exterior around the site becomes the site's
-/// outline and a hole across it repeats part of that outline (and a concave
-/// ring leaves bridges along it); here edges along the outline of `r` that
-/// run both ways cancel.
 pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
     let tidy = |mut ring: Vec<XY>| {
         ring.dedup();
@@ -281,7 +253,6 @@ pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
         ring
     };
     let clipped: Vec<Vec<XY>> = rings.iter().map(|ring| tidy(clip_ring(ring, r))).collect();
-    // The exterior anticlockwise, the holes clockwise.
     let oriented: Vec<Vec<XY>> = rings
         .iter()
         .zip(&clipped)
@@ -295,15 +266,12 @@ pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
             c
         })
         .collect();
-    // The side of `r` an edge runs along: (vertical, its coordinate).
     let side = |a: XY, b: XY| -> Option<(bool, f64)> {
         [(true, r[0]), (true, r[2]), (false, r[1]), (false, r[3])].into_iter().find(|&(v, c)| {
             let k = usize::from(!v);
             a[k] == c && b[k] == c && a != b
         })
     };
-    // Every vertex on a side splits the edges along that side, so that
-    // overlapping edges consist of the same pieces.
     let mut stops: Vec<((bool, f64), f64)> = Vec::new();
     for p in oriented.iter().flatten() {
         for (v, c) in [(true, r[0]), (true, r[2]), (false, r[1]), (false, r[3])] {
@@ -354,15 +322,12 @@ pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
         }
     }
     if !used.contains(&true) {
-        // Nothing overlaps: the rings as clipped, in their own orientation.
         return clipped.into_iter().filter(|c| c.len() > 2).collect();
     }
     let mut from: std::collections::HashMap<K, Vec<usize>> = std::collections::HashMap::new();
     for i in (0..edges.len()).filter(|i| !used[*i]) {
         from.entry(key(edges[i].0)).or_default().push(i);
     }
-    // Where several edges leave one point, take the sharpest turn to the
-    // left (into the area): rings that touch there stay apart.
     let turn = |d: XY, j: usize| {
         let (a, b) = edges[j];
         let e = [b[0] - a[0], b[1] - a[1]];
@@ -389,7 +354,6 @@ pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
             let Some(n) = next else { break };
             cur = n;
         }
-        // The points where an edge along a side was split and runs on straight.
         let mut i = 0;
         while ring.len() > 3 && i < ring.len() {
             let n = ring.len();
@@ -421,15 +385,10 @@ pub(crate) fn prop_text(v: &Value) -> Option<String> {
     }
 }
 
-/// One feature in drawing coordinates: its (clipped) lines and rings, and
-/// its points inside the site.
 pub fn feature_to_drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Vec<(Vec<XY>, bool)>, Vec<XY>) {
     drawing(site, f, to_site, unit_factor, clip, true)
 }
 
-/// [`feature_to_drawing`] as versions up to 2026.49 clipped: every ring on
-/// its own, a polygon's holes apart from its exterior. A BGT update compares
-/// the vertices of objects drawn by those versions against this form.
 pub fn feature_to_drawing_by_ring(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Vec<(Vec<XY>, bool)>, Vec<XY>) {
     drawing(site, f, to_site, unit_factor, clip, false)
 }
@@ -448,7 +407,6 @@ fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_fa
             (pts.len() >= 2).then_some(pts)
         })
         .collect();
-    // The polygon each closed line belongs to, where the source says so.
     let mut area_of: Vec<Option<std::ops::Range<usize>>> = vec![None; f.lines.len()];
     for a in &f.areas {
         for i in a.clone().filter(|i| f.lines.get(*i).is_some_and(|l| l.1)) {
@@ -468,8 +426,6 @@ fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_fa
                 lines.push((r, true));
             }
         } else if let Some(a) = &area_of[i] {
-            // A polygon's rings are clipped together, at its exterior; its
-            // holes go with it (and are left out when it cannot be placed).
             if i == a.start {
                 let rings: Vec<Vec<XY>> = a.clone().filter(|j| area_of.get(*j).is_some_and(|b| b.as_ref() == Some(a))).filter_map(|j| converted[j].clone()).collect();
                 lines.extend(clip_area(&rings, rect).into_iter().map(|r| (r, true)));
@@ -482,14 +438,11 @@ fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_fa
     (lines, points)
 }
 
-/// A point inside a ring for its label: the centroid when it lies inside,
-/// otherwise the middle of the widest inside span through it.
 pub fn label_point(ring: &[XY]) -> Option<XY> {
     if ring.len() < 3 {
         return None;
     }
     let (mut a, mut cx, mut cy) = (0.0, 0.0, 0.0);
-    // Relative to the first vertex, for precision with RD coordinates.
     let o = ring[0];
     for i in 0..ring.len() {
         let p = [ring[i][0] - o[0], ring[i][1] - o[1]];
@@ -530,7 +483,6 @@ pub fn point_in_ring(p: XY, ring: &[XY]) -> bool {
     inside
 }
 
-/// Attribute names present on the features (for the label picker).
 pub fn property_names(features: &[Feature]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for f in features.iter().take(50) {
@@ -564,7 +516,6 @@ mod tests {
         assert_eq!(xs, vec![(0, 0), (0, 5), (5, 0), (5, 5)]);
     }
 
-    /// Twice the area of the ring and the length of its edges along `x = 10`.
     fn measure(r: &[XY]) -> (f64, f64) {
         let east = (0..r.len()).map(|i| (r[i], r[(i + 1) % r.len()])).filter(|(a, b)| a[0] == 10.0 && b[0] == 10.0).map(|(a, b)| (b[1] - a[1]).abs()).sum();
         (signed_area(r), east)
@@ -572,18 +523,14 @@ mod tests {
 
     #[test]
     fn an_area_with_a_hole_across_the_edge_is_clipped_as_one() {
-        // A lake around the rect, an island across its east side.
         let lake = vec![[-5.0, -5.0], [15.0, -5.0], [15.0, 15.0], [-5.0, 15.0]];
         let island = vec![[6.0, 3.0], [6.0, 7.0], [12.0, 7.0], [12.0, 3.0]];
         let out = clip_area(&[lake.clone(), island.clone()], R);
         assert_eq!(out.len(), 1, "{out:?}");
         assert_eq!(out[0].len(), 8, "{:?}", out[0]);
-        // Water only: 100 minus the island's 4 × 4; the east side only where there is water.
         assert_eq!(measure(&out[0]), (84.0, 6.0));
-        // In either orientation.
         let cw = |r: &Vec<XY>| r.iter().rev().copied().collect::<Vec<_>>();
         assert_eq!(measure(&clip_area(&[cw(&lake), cw(&island)], R)[0]).1, 6.0);
-        // An island inside the rect stays a hole of its own.
         let inner = vec![[3.0, 3.0], [3.0, 7.0], [7.0, 7.0], [7.0, 3.0]];
         let out = clip_area(&[lake, inner.clone()], R);
         assert_eq!(out.len(), 2);
@@ -601,8 +548,6 @@ mod tests {
 
     #[test]
     fn a_concave_ring_leaves_no_bridge_along_the_edge() {
-        // A U open to the north, its back below the rect: two arms inside,
-        // which a clip one ring at a time joins with a bridge along y = 0.
         let u = vec![[2.0, -5.0], [8.0, -5.0], [8.0, 8.0], [6.0, 8.0], [6.0, -2.0], [4.0, -2.0], [4.0, 8.0], [2.0, 8.0]];
         let mut out = clip_area(&[u], R);
         assert_eq!(out.len(), 2, "{out:?}");
@@ -622,7 +567,6 @@ mod tests {
         f.push_area([vec![[5.0, 5.0]], vec![[5.0, 5.0], [6.0, 5.0], [6.0, 6.0]]]);
         f.drop_short_lines();
         assert_eq!(f.lines.len(), 3);
-        // The second polygon lost its exterior: its hole is a ring of its own.
         assert_eq!(f.areas, vec![0..2]);
     }
 

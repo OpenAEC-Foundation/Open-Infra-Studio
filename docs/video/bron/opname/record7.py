@@ -1,6 +1,3 @@
-"""Version 7 shots: map services at other places in the world, zooming out
-over the Netherlands (Natura 2000, geomorphology, Topotijdreis, HisGIS),
-3D with plain facades, KLIC in 3D under a see-through ground."""
 import subprocess, sys, time
 import rec
 from shots import box, frame_bounds, layers, OUT
@@ -47,7 +44,6 @@ def rasters_off():
 
 
 PLACES = [
-    # name, lon, lat, crs, aerial, cadastre
     ("parijs", 2.3490, 48.8530, "EPSG:2154", "w-fr-ign-bdortho-2154", "w-fr-ign-parcellaireexpress-map-2154"),
     ("wenen", 16.3731, 48.2084, "EPSG:31256", "w-at-w-wien-orthofoto-3857", "w-at-bev-dkm-grundstuecke-31287"),
     ("keulen", 6.9583, 50.9413, "EPSG:25832", "w-de-nw-geobasisnrw-dop-25832", "w-de-nw-geobasisnrw-alkis-25832"),
@@ -89,7 +85,6 @@ def nl():
     time.sleep(1.5)
     clean()
     clear()
-    # Wide: Dordrecht, the Biesbosch and the rivers.
     run("GIS_SITE RD 109000 423500 32000 20000 Drechtsteden en Biesbosch")
     near, far = box(104900, 425330, 2600), box(109000, 423000, 30000)
     run("GIS_Q_AERIAL", 1800)
@@ -125,7 +120,6 @@ def ui_and_street():
     window_seq("u-civiel", "SWISO", "GOURAUDSHADED", box(104930, 425330, 700), box(104900, 425330, 430), 4.0)
     rec.action("ribbon_tab", "openaec.open-infra")
     window_seq("u-gis", "SWISO", "GOURAUDSHADED", box(104900, 425330, 430), box(104885, 425335, 260), 4.0)
-    # The street redesign, in the new model.
     rec.host("CLEANSCREEN")
     time.sleep(1.5)
     d = rec.OCS.document_id()
@@ -197,7 +191,6 @@ def klic():
     seq("k-dicht", "SWISO", "GOURAUDSHADED", a, b, 3.0)
     run("CIV_SEE_THROUGH PCT=78")
     seq("k-doorzicht", "SWISO", "GOURAUDSHADED", a, b, 3.0)
-    # Down and under: orbit from above to below the street, a few pixels a frame.
     d = OUT / "k-onder"
     d.mkdir(parents=True, exist_ok=True)
     doc = rec.OCS.document_id()

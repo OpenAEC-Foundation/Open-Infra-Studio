@@ -1,12 +1,3 @@
-//! Aerial and satellite photos for any project location, as one image over a
-//! box in any CRS: to colour a terrain surface or drape over a 3D model.
-//!
-//! - the Netherlands: PDOK's aerial photo (8 cm, CC BY 4.0);
-//! - the United States: the USGS National Map imagery (public domain);
-//! - elsewhere: Sentinel-2 cloudless by EOX (10 m). The 2016 mosaic is
-//!   CC BY 4.0; the later years are CC BY-NC-SA 4.0 (non-commercial) and only
-//!   used when asked for by year.
-
 use image::RgbaImage;
 
 use super::crs::{self, Transformer};
@@ -14,22 +5,16 @@ use super::http;
 use super::site::envelope;
 use crate::lang::tr;
 
-/// The largest photo assembled for one command (pixels).
 const MAX_PIXELS: f64 = 64e6;
-/// Pixels per GetMap request side.
 const TILE: u32 = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Photo {
     Pdok,
     Usgs,
-    /// EOX Sentinel-2 cloudless; `None` is the 2016 mosaic (CC BY 4.0).
     Sentinel2(Option<u32>),
 }
 
-/// The lower 48 by a coarse outline (lon, lat): the 49th parallel, the Great
-/// Lakes and Maine against Canada, the Rio Grande and the line to Tijuana
-/// against Mexico, out to sea elsewhere. A few km off along the borders.
 const LOWER_48: &[[f64; 2]] = &[
     [-124.8, 48.4], [-123.3, 49.0], [-95.2, 49.0], [-89.6, 48.0], [-84.6, 46.5], [-82.4, 45.3], [-82.5, 42.6],
     [-83.1, 42.0], [-78.9, 42.9], [-79.2, 43.4], [-76.4, 44.1], [-74.8, 45.0], [-71.5, 45.0], [-71.1, 45.3],
@@ -39,10 +24,8 @@ const LOWER_48: &[[f64; 2]] = &[
     [-114.8, 32.5], [-117.1, 32.5], [-118.0, 32.0], [-125.5, 40.0],
 ];
 
-/// The United States (lower 48, Alaska, Hawaii, Puerto Rico), coarsely.
 pub fn in_united_states(lon: f64, lat: f64) -> bool {
     const BOXES: [[f64; 4]; 4] = [
-        // Alaska west of the Yukon border, and the panhandle.
         [-170.0, 51.0, -141.0, 71.5],
         [-141.0, 54.6, -130.0, 60.3],
         [-160.5, 18.8, -154.7, 22.4],
@@ -52,7 +35,6 @@ pub fn in_united_states(lon: f64, lat: f64) -> bool {
 }
 
 impl Photo {
-    /// The best open photo for a location.
     pub fn for_location(lon: f64, lat: f64) -> Photo {
         if crs::in_netherlands(lon, lat) {
             Photo::Pdok
@@ -63,8 +45,6 @@ impl Photo {
         }
     }
 
-    /// `FOTO=` of a command: `auto` (or empty), `pdok`, `usgs`, `sentinel2`
-    /// or `sentinel2-<year>` (2017–2025).
     pub fn choose(choice: Option<&str>, lon: f64, lat: f64) -> Result<Photo, String> {
         let c = choice.unwrap_or("").trim().to_ascii_lowercase();
         let photo = match c.as_str() {
@@ -100,7 +80,6 @@ impl Photo {
         }
     }
 
-    /// For the title block's list of sources.
     pub fn attribution(&self) -> String {
         match self {
             Photo::Pdok => "Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)".into(),
@@ -110,7 +89,6 @@ impl Photo {
         }
     }
 
-    /// A warning that belongs with the result, if any.
     pub fn licence_note(&self) -> Option<&'static str> {
         matches!(self, Photo::Sentinel2(Some(_))).then(|| {
             tr(
@@ -120,7 +98,6 @@ impl Photo {
         })
     }
 
-    /// Finest useful pixel (m): finer requests only cost time.
     pub fn finest(&self) -> f64 {
         match self {
             Photo::Pdok => 0.08,
@@ -129,7 +106,6 @@ impl Photo {
         }
     }
 
-    /// The CRS the service is asked in.
     fn native_crs(&self) -> &'static str {
         match self {
             Photo::Pdok => "EPSG:28992",
@@ -137,7 +113,6 @@ impl Photo {
         }
     }
 
-    /// A GetMap URL for `bbox` (in [`Self::native_crs`]).
     pub fn get_map_url(&self, bbox: [f64; 4], w: u32, h: u32) -> String {
         let (base, layer) = match self {
             Photo::Pdok => ("https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0", "Actueel_orthoHR".to_string()),
@@ -162,9 +137,6 @@ impl Photo {
         )
     }
 
-    /// The photo over `bbox` in `crs` at about `px` m a pixel. Returns the
-    /// image (pixel (0, 0) at the top left of `bbox`) and the pixel size it
-    /// has, which is coarser than `px` when the area would be too large.
     pub fn image(&self, crs_code: &str, bbox: [f64; 4], px: f64, progress: &dyn Fn(String)) -> Result<(RgbaImage, f64), String> {
         let (bw, bh) = (bbox[2] - bbox[0], bbox[3] - bbox[1]);
         let mut px = px.max(self.finest() / 2.0);
@@ -179,7 +151,6 @@ impl Photo {
         crs::ensure(crs_code)?;
         let out_box = [bbox[0], bbox[3] - ph as f64 * px, bbox[0] + pw as f64 * px, bbox[3]];
         let env = envelope(out_box, &Transformer::new(crs_code, native)?)?;
-        // Same pixel count over the native box as over ours, a little margin.
         let scale = ((env[2] - env[0]) / (out_box[2] - out_box[0])).max((env[3] - env[1]) / (out_box[3] - out_box[1]));
         let npx = px * scale;
         let (nw, nh) = (((env[2] - env[0]) / npx).ceil().max(1.0) as u32, ((env[3] - env[1]) / npx).ceil().max(1.0) as u32);
@@ -189,7 +160,6 @@ impl Photo {
         Ok((super::raster::warp(&canvas, native, nbox, crs_code, out_box, pw, ph)?, px))
     }
 
-    /// `w`×`h` pixels over `bbox` (native CRS), in requests the service accepts.
     fn mosaic(&self, bbox: [f64; 4], w: u32, h: u32, progress: &dyn Fn(String)) -> Result<RgbaImage, String> {
         let (sx, sy) = ((bbox[2] - bbox[0]) / w as f64, (bbox[3] - bbox[1]) / h as f64);
         let mut photo = RgbaImage::new(w, h);

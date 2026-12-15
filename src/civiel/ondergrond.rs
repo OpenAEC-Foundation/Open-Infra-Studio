@@ -1,13 +1,3 @@
-//! The subsurface from the BRO: cone penetration tests and boreholes of the
-//! project area. In plan a symbol with its BRO id (`GIS_Q_CPT`); in
-//! 3D a column per test from the surface level (m NAP) down, one mesh per
-//! soil layer in its conventional colour, with the cone resistance and
-//! friction ratio as graphs beside it (`CIV_CPT3D`).
-//!
-//! Layers: NLCS MO-ONDERZOEK_SONDERING and MO-ONDERZOEK_BORING (main group
-//! "Milieu en Onderzoek", the NLCS objects for site investigation), G for
-//! the columns and graphs, S for the plan symbol, T for its labels.
-
 use ocs_plugin_api::host::codec::entities::Polyline3D;
 use ocs_plugin_api::host::codec::{Color, EntityType};
 
@@ -18,19 +8,13 @@ use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::nlcs::{Element, LayerSpec};
 
-/// What `CIV_CPT3D` draws.
 #[derive(Clone, Debug)]
 pub struct Request {
     pub kinds: Vec<Kind>,
-    /// At most this many of each kind, nearest to the project centre first.
     pub max: usize,
-    /// Column radius (m).
     pub radius: f64,
-    /// Thinnest CPT layer (m); thinner ones join their neighbour.
     pub min_layer: f64,
-    /// qc and Rf graphs beside each CPT column.
     pub graphs: bool,
-    /// Plan symbols and labels too.
     pub labels: bool,
 }
 
@@ -40,7 +24,6 @@ impl Default for Request {
     }
 }
 
-/// `BRON=`: sonderingen, boringen or alles.
 pub fn kinds(arg: Option<&str>) -> Result<Vec<Kind>, String> {
     match arg.map(|s| s.to_ascii_lowercase()) {
         None => Ok(vec![Kind::Cpt, Kind::Bhr]),
@@ -55,8 +38,6 @@ fn layer(ctx: &Ctx, kind: Kind, el: Element) -> Result<LayerSpec, String> {
     ctx.layer("MO", if kind == Kind::Cpt { "ONDERZOEK_SONDERING" } else { "ONDERZOEK_BORING" }, el)
 }
 
-/// The BRO objects of the project area with their drawing position, nearest
-/// to the centre first; the second value counts what `max` left out.
 fn find(ctx: &Ctx, kind: Kind, max: usize, progress: &dyn Fn(String)) -> Result<(Vec<(Point, XY)>, usize), String> {
     let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
     let rd = crate::basisdata::rd_bbox(&site)?;
@@ -92,13 +73,10 @@ fn point_data(p: &Point) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// "25.2" → "25,2".
 fn comma(v: f64, decimals: usize) -> String {
     format!("{v:.decimals$}").replace('.', ",")
 }
 
-/// The plan symbol: a circle with a cone (sondering) or a cross (boring),
-/// the BRO id above, surface level and end depth below.
 fn plan_symbol(ctx: &Ctx, p: &Point, at: XY, out: &mut Out) -> Result<(), String> {
     let kind = p.kind();
     let (s, t) = (layer(ctx, kind, Element::S)?, layer(ctx, kind, Element::T)?);
@@ -129,8 +107,6 @@ fn plan_symbol(ctx: &Ctx, p: &Point, at: XY, out: &mut Out) -> Result<(), String
     Ok(())
 }
 
-/// `GIS_Q_CPT`: the CPTs and boreholes of the project area in plan
-/// (from the search only, no measurements fetched).
 pub fn overview(opt: &CivielOptions, kinds: &[Kind], progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let mut out = Out::default();
@@ -154,8 +130,6 @@ pub fn overview(opt: &CivielOptions, kinds: &[Kind], progress: &dyn Fn(String)) 
     Ok(format!("BRO: {} — {n} elementen op MO-ONDERZOEK_SONDERING en _BORING.", counts.join(", ")))
 }
 
-/// A vertical prism of `sides` sides from `z_top` down to `z_bottom`
-/// (drawing units), smooth sides and flat caps.
 pub fn prism(mb: &mut MeshBuilder, c: XY, r: f64, sides: usize, z_top: f64, z_bottom: f64) {
     let at = |i: usize, z: f64| -> P3 {
         let a = std::f64::consts::TAU * (i % sides) as f64 / sides as f64;
@@ -180,7 +154,6 @@ fn rgb(g: Grond) -> Color {
     Color::Rgb { r, g: gg, b }
 }
 
-/// One column: a mesh per layer on the G layer, with object data.
 #[allow(clippy::too_many_arguments)]
 fn column(ctx: &Ctx, p: &Point, at: XY, z0: f64, layers: &[Interval], radius: f64, spec: &LayerSpec, out: &mut Out) -> usize {
     let f = ctx.f;
@@ -214,8 +187,6 @@ fn column(ctx: &Ctx, p: &Point, at: XY, z0: f64, layers: &[Interval], radius: f6
     n
 }
 
-/// qc (red, to the east, 0.1 m per MPa) and Rf (blue, to the west, 0.25 m
-/// per %) as 3D lines beside a CPT column, with a zero line for each.
 #[allow(clippy::too_many_arguments)]
 fn graphs(ctx: &Ctx, p: &Point, at: XY, z0: f64, samples: &[bro::Sample], radius: f64, spec: &LayerSpec, out: &mut Out) {
     let f = ctx.f;
@@ -245,11 +216,8 @@ fn graphs(ctx: &Ctx, p: &Point, at: XY, z0: f64, samples: &[bro::Sample], radius
     }
 }
 
-/// (head, layers, CPT samples) of one fetched object.
 type Fetched = Result<(Point, Vec<Interval>, Vec<bro::Sample>), String>;
 
-/// `CIV_CPT3D`: CPTs and boreholes of the project area as 3D
-/// columns of soil layers, from the surface level (m NAP) down.
 pub fn columns(opt: &CivielOptions, req: &Request, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let mut out = Out::default();
@@ -287,7 +255,6 @@ pub fn columns(opt: &CivielOptions, req: &Request, progress: &dyn Fn(String)) ->
                 failed.push(format!("{}: geen lagen", head.id));
                 continue;
             }
-            // The surface level of the test; without one, the AHN ground.
             let z0 = match full.surface.or(head.surface) {
                 Some(z) => z,
                 None => {

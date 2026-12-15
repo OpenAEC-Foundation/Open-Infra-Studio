@@ -1,49 +1,28 @@
-//! What a KLIC delivery holds besides the cables and pipes (read by
-//! `klic2geo`): the areas with an *eis voorzorgsmaatregel* (a precaution the
-//! network operator requires before digging there), the *extra detailinfo*
-//! areas, lines and points (a detail drawing or house-connection sketch for that
-//! spot) and the attachments (letters, conditions, sketches as PDF or image).
-//!
-//! Read with a generic pass over the IMKL 2.0 GML, so small differences
-//! between IMKL versions do not matter: any feature whose name holds
-//! `EisVoorzorgsmaatregel` with a surface is an EV area, any `ExtraDetailinfo`
-//! with a location a detail area, line or point, any `Bijlage` with a
-//! `bestandLocatie` an attachment.
-
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use super::crs::XY;
 use crate::lang::tr;
 
-/// The pseudo-themes under which these appear in the theme list.
 pub const THEME_EV: &str = "eisVoorzorgsmaatregel";
 pub const THEME_DETAIL: &str = "extraDetailinfo";
 
 #[derive(Clone, Debug, Default)]
 pub struct Area {
-    /// `eis_voorzorgsmaatregel` or `extra_detailinfo`.
     pub kind: &'static str,
-    /// The requirement or the detail type, e.g. `aanwezigheidNetbeheerder`, `huisaansluiting`.
     pub value: String,
-    /// Theme of the network it belongs to (from `inNetwork`), when known.
     pub thema: String,
-    /// The network operator code (KL1031, …) from the identifier.
     pub operator: String,
-    /// Polygons in RD: outer ring first, then holes; empty for a line or point.
     pub polygons: Vec<Vec<Vec<XY>>>,
     pub lines: Vec<Vec<XY>>,
     pub points: Vec<XY>,
-    /// Attachment of a detail, relative to the delivery root (`bronnen/…`).
     pub file: Option<String>,
     pub id: String,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Attachment {
-    /// `algemeen`, `eisVoorzorgsmaatregel`, `huisaansluitschets`, …
     pub kind: String,
-    /// Relative to the delivery root, e.g. `bronnen/KL1081/….pdf`.
     pub path: String,
     pub operator: String,
 }
@@ -60,12 +39,10 @@ impl Extras {
     }
 }
 
-/// The last path segment of a code-list URI (…/BijlageTypeValue/algemeen → algemeen).
 fn code(href: &str) -> String {
     href.rsplit('/').next().unwrap_or(href).to_string()
 }
 
-/// `KL1081` from `nl.imkl-KL1081.BijlagAlgemeen_…`.
 fn operator_of(id: &str) -> String {
     id.split(['-', '.']).find(|p| p.len() >= 4 && p.chars().take(2).all(|c| c.is_ascii_uppercase()) && p[2..].chars().all(|c| c.is_ascii_digit())).unwrap_or("").to_string()
 }
@@ -82,7 +59,6 @@ fn dimension(n: roxmltree::Node) -> usize {
         .unwrap_or(2)
 }
 
-/// Polygons below `n`: each `Polygon` or `PolygonPatch` with its rings.
 fn polygons(n: roxmltree::Node) -> Vec<Vec<Vec<XY>>> {
     let mut out = Vec::new();
     for p in n.descendants().filter(|d| d.is_element() && matches!(d.tag_name().name(), "Polygon" | "PolygonPatch")) {
@@ -137,11 +113,9 @@ fn child_href<'a>(n: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
         .and_then(|c| c.attributes().find(|a| a.name() == "href").map(|a| a.value()))
 }
 
-/// Reads the extras from the GI-xml text of a delivery.
 pub fn parse(xml: &str) -> Result<Extras, String> {
     let doc = crate::xmldoc::parse(xml, true).map_err(|e| format!("KLIC: {e}"))?;
     let id_of = |n: roxmltree::Node| n.attributes().find(|a| a.name() == "id").map(|a| a.value().to_string()).unwrap_or_default();
-    // Network id → theme, for the EV areas that point to their network.
     let mut themes = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Utiliteitsnet") {
         if let Some(t) = child_href(n, "thema") {
@@ -183,7 +157,6 @@ pub fn parse(xml: &str) -> Result<Extras, String> {
             file: child_text(n, "bestandLocatie").map(str::to_string),
             id,
         };
-        // Bestanden van details horen ook in de lijst die het venster opent.
         if let Some(path) = &area.file {
             x.attachments.push(Attachment { kind: if ev { THEME_EV } else { THEME_DETAIL }.into(), path: path.clone(), operator: area.operator.clone() });
         }
@@ -194,7 +167,6 @@ pub fn parse(xml: &str) -> Result<Extras, String> {
     Ok(x)
 }
 
-/// The GI-xml of a delivery (zip or extracted folder file) as text.
 fn gi_xml(path: &Path) -> Result<String, String> {
     let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     if matches!(ext.as_deref(), Some("xml") | Some("gml")) {
@@ -211,7 +183,6 @@ fn gi_xml(path: &Path) -> Result<String, String> {
     Ok(s)
 }
 
-/// Reads the extras of a delivery: the Kadaster zip or the extracted GI-xml.
 pub fn read(path: &Path) -> Result<Extras, String> {
     parse(&gi_xml(path)?)
 }
@@ -220,18 +191,12 @@ fn invalid_attachment_path(rel: &str) -> String {
     format!("{} {rel}", tr("ongeldig bijlagepad", "invalid attachment path"))
 }
 
-/// Toegestane bestandsextensies voor brieven, voorwaarden en schetsen.
-/// Dit controleert de naam, niet de inhoud. De viewer moet de inhoud lezen;
-/// op Windows wordt daarvoor expliciet de documentassociatie gebruikt.
 const OPENABLE: [&str; 8] = ["pdf", "png", "jpg", "jpeg", "gif", "tif", "tiff", "bmp"];
 
-/// De extensie staat in [`OPENABLE`]; dit is geen inhoudscontrole.
 fn openable(name: &str) -> bool {
     Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| OPENABLE.iter().any(|o| e.eq_ignore_ascii_case(o)))
 }
 
-/// Controleer ook bestaande mapdelen en een eventueel al uitgepakt bestand.
-/// Een ontbrekend eindbestand is toegestaan; links worden nooit gevolgd.
 fn attachment_target(root: &Path, relative: &Path, rel: &str, create_parents: bool) -> Result<PathBuf, String> {
     let root = if root.as_os_str().is_empty() { Path::new(".") } else { root };
     if std::fs::symlink_metadata(root).map_err(|e| e.to_string())?.file_type().is_symlink() {
@@ -250,7 +215,6 @@ fn attachment_target(root: &Path, relative: &Path, rel: &str, create_parents: bo
             Ok(meta) => meta,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 if !parent || !create_parents {
-                    // Het eerste ontbrekende deel kan geen bestaande link zijn.
                     target.extend(parts);
                     return Ok(target);
                 }
@@ -275,11 +239,7 @@ fn attachment_target(root: &Path, relative: &Path, rel: &str, create_parents: bo
     Ok(target)
 }
 
-/// An attachment as a file on disk: next to an extracted GI-xml it is already
-/// there; from a zip it is extracted to `out_dir` (once).
 pub fn attachment_file(delivery: &Path, rel: &str, out_dir: &Path) -> Result<PathBuf, String> {
-    // ZIP-paden gebruiken '/'. Weiger ook Windows-prefixen op Unix, zodat
-    // dezelfde levering op elk platform binnen de bedoelde map blijft.
     if rel.contains("..") || rel.contains(['\\', ':']) || rel.split('/').any(|part| part.is_empty() || part == ".") || !openable(rel) {
         return Err(invalid_attachment_path(rel));
     }
@@ -288,8 +248,6 @@ pub fn attachment_file(delivery: &Path, rel: &str, out_dir: &Path) -> Result<Pat
         let p = attachment_target(delivery.parent().unwrap_or(Path::new(".")), Path::new(rel), rel, false)?;
         return if p.exists() { Ok(p) } else { Err(format!("{} {}", tr("bijlage niet gevonden:", "attachment not found:"), p.display())) };
     }
-    // Het bronpad en de bestandsstaat scheiden ook gelijknamige leveringen
-    // en een opnieuw gedownloade levering van eerder uitgepakte bijlagen.
     use std::hash::{Hash, Hasher};
     let source = delivery.canonicalize().map_err(|e| format!("{}: {e}", delivery.display()))?;
     let file = std::fs::File::open(&source).map_err(|e| format!("{}: {e}", delivery.display()))?;
@@ -317,9 +275,6 @@ pub fn attachment_file(delivery: &Path, rel: &str, out_dir: &Path) -> Result<Pat
     Ok(target)
 }
 
-/// Open via de documentassociatie van de al gecontroleerde extensie.
-/// De expliciete klasse voorkomt dat Windows het bestand als programma kiest.
-/// Het pad is UTF-16-data; er is geen cmd, quoting of variabele-expansie.
 #[cfg(windows)]
 fn open_document(path: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
@@ -329,7 +284,6 @@ fn open_document(path: &Path) -> Result<(), String> {
     if file[..file.len() - 1].contains(&0) {
         return Err(invalid_attachment_path(&path.display().to_string()));
     }
-    // open_file heeft deze extensie al gecontroleerd.
     let class: Vec<u16> = Some(b'.' as u16).into_iter().chain(path.extension().unwrap().encode_wide()).chain(Some(0)).collect();
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -340,8 +294,6 @@ fn open_document(path: &Path) -> Result<(), String> {
         nShow: SW_SHOWNORMAL,
         ..Default::default()
     };
-    // Een bestaande COM-initialisatie in een ander model blijft geldig.
-    // De buffers blijven leven tot de synchrone ShellExecuteExW-aanroep terug is.
     let com = unsafe { CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) };
     if com < 0 && com != RPC_E_CHANGED_MODE {
         return Err(format!("{}: HRESULT {com:#x}", path.display()));
@@ -355,7 +307,6 @@ fn open_document(path: &Path) -> Result<(), String> {
     result
 }
 
-/// The system's viewer for `path`: `open` and `xdg-open` take it as one argument.
 #[cfg(not(windows))]
 fn viewer(path: &Path) -> Result<std::process::Command, String> {
     let mut command = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
@@ -363,7 +314,6 @@ fn viewer(path: &Path) -> Result<std::process::Command, String> {
     Ok(command)
 }
 
-/// Opens a file with the system's viewer (PDF reader, image viewer).
 pub fn open_file(path: &Path) -> Result<(), String> {
     if !path.file_name().and_then(|n| n.to_str()).is_some_and(openable) {
         return Err(invalid_attachment_path(&path.display().to_string()));
@@ -431,7 +381,7 @@ mod tests {
     fn the_gis2bim_sample_delivery() {
         let p = Path::new("/home/aia10/Documenten/GIS2BIM/supportfiles/Sandbox/KLIC/Levering_21O072584_1.zip");
         if !p.exists() {
-            return; // only on the development machine
+            return;
         }
         let x = read(p).unwrap();
         assert_eq!((x.attachments.iter().filter(|a| a.kind != THEME_DETAIL).count(), x.count("extra_detailinfo")), (14, 4));
@@ -446,7 +396,6 @@ mod tests {
         assert!(attachment_file(Path::new("x.zip"), "../../etc/passwd", Path::new("/tmp")).is_err());
     }
 
-    /// Deze extensies mogen niet worden uitgepakt of aan de viewer gegeven.
     const UNSAFE: [&str; 4] = ["bronnen/KL1081/run.bat", "bronnen/KL1081/setup.exe", "bronnen/KL1081/macro.docm", "bronnen/KL1081/geen-type"];
 
     #[test]
@@ -498,8 +447,6 @@ mod tests {
         }
     }
 
-    /// Controleert uitpakken en op Unix het argument van de vieweropdracht.
-    /// De daadwerkelijke Windows-associatie staat in tests/support/klic_windows.rs.
     #[test]
     fn a_pdf_in_an_ordinary_project_folder_opens() {
         let dir = std::env::temp_dir().join(format!("oi-klic-open-Infra & Water 100% (R&D)!-{}", std::process::id()));

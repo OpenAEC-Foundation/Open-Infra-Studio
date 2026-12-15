@@ -1,5 +1,3 @@
-"""Build the clean showcase drawing: BGT in 3D on calm ground, 3D BAG in the
-detailed style, and a road redesign along an existing street (NWB axis)."""
 import json, subprocess, sys, time
 import rec
 
@@ -26,7 +24,6 @@ if __name__ == "__main__":
     run("CIV_BAG3D")
     run("GIS_Q_NWB")
     d = rec.OCS.document_id()
-    # The NWB road section from (104909, 425541) to (105110, 425705).
     best = None
     es = rec.OCS.request("query", {"document_id": d, "layer": "GIS-WEGVAKKEN", "detail": "full", "limit": 2000}).get("entities", [])
     for e in es:

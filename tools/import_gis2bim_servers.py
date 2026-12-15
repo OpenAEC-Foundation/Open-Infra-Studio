@@ -1,29 +1,4 @@
 #!/usr/bin/env python3
-"""Turn the checked web service list of GIS2BIM into Open Infra presets.
-
-Source: GIS2BIM_Data.json (branch `worldwide-servers` of
-OpenAEC-Foundation/GIS2BIM). Every service in it was checked with
-GIS2BIM's supportfiles/check_servers.py: GetCapabilities answered and a sample
-request returned data. Only public services without an API key are listed.
-
-WMS, WFS and XYZ tile templates are kept (the service kinds Open Infra reads);
-WCS, ArcGIS REST, downloads and WFS with curves are left out. Dutch and Flemish
-services that Open Infra already has as built-in presets are skipped.
-
-Each preset carries what the service browser (GIS_SERVICES) searches and
-filters on: the coordinate systems (`crs`, the request CRS first), `provider`,
-`license`, the `coverage` text and a coverage bounding box `bbox` in WGS 84
-[west, south, east, north]. GIS2BIM's `testbbox` is only a small sample area,
-so the box comes from the tables below: the state, province or city the
-coverage text names, otherwise the whole country or region.
-
-Ids are made from GIS2BIM's titles and stay the same between runs.
-
-Usage:
-  git -C ../GIS2BIM show worldwide-servers:GIS2BIM_Data.json > /tmp/gis2bim.json
-  # or: curl -L -o /tmp/gis2bim.json https://raw.githubusercontent.com/OpenAEC-Foundation/GIS2BIM/worldwide-servers/GIS2BIM_Data.json
-  python3 tools/import_gis2bim_servers.py /tmp/gis2bim.json > assets/servers/world.json
-"""
 
 import json
 import re
@@ -31,7 +6,6 @@ import sys
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
-# Country / region code → (Dutch, English) name.
 NAMES = {
     "AR": ("Argentinië", "Argentina"), "AT": ("Oostenrijk", "Austria"), "AU": ("Australië", "Australia"),
     "BE": ("België", "Belgium"), "BG": ("Bulgarije", "Bulgaria"), "BR": ("Brazilië", "Brazil"),
@@ -52,9 +26,6 @@ NAMES = {
     "AFRICA": ("Afrika", "Africa"), "EU": ("Europa", "Europe"), "GLOBAL": ("Wereld", "World"),
 }
 
-# Country / region code → coverage in WGS 84 [west, south, east, north].
-# Mainland plus the islands national services usually cover; far overseas
-# territories are left out (one box per code).
 COUNTRY_BBOX = {
     "AR": [-73.6, -55.1, -53.6, -21.8], "AT": [9.5, 46.37, 17.17, 49.03], "AU": [112.9, -43.7, 153.7, -9.0],
     "BE": [2.54, 49.49, 6.41, 51.51], "BG": [22.35, 41.23, 28.61, 44.22], "BR": [-74.0, -33.8, -34.7, 5.3],
@@ -76,12 +47,7 @@ COUNTRY_BBOX = {
     "AFRICA": [-25.4, -35.0, 63.5, 37.6], "EU": [-31.3, 27.6, 44.8, 71.2], "GLOBAL": [-180.0, -90.0, 180.0, 90.0],
 }
 
-# Sub-national coverage: (words in the coverage text, bbox). The first match
-# wins, so cities come before their state, "South Tyrol" before "Tyrol" and
-# "New South Wales" before "Wales". Text after "except" is ignored
-# ("Spain (except Basque Country and Navarre)" is Spain).
 REGION_BBOX = [
-    # Germany: cities, then the Länder.
     (("munich", "munchen"), [11.36, 48.06, 11.72, 48.25]),
     (("cologne", "koln"), [6.77, 50.83, 7.16, 51.08]),
     (("city of bremen",), [8.48, 53.01, 8.99, 53.23]),
@@ -102,11 +68,9 @@ REGION_BBOX = [
     (("saxony", "sachsen"), [11.87, 50.17, 15.04, 51.68]),
     (("schleswig-holstein",), [7.87, 53.36, 11.31, 55.06]),
     (("thuringia", "thuringen"), [9.88, 50.2, 12.65, 51.65]),
-    # Italy before Austria: South Tyrol is not Tyrol.
     (("south tyrol", "bolzano"), [10.38, 46.22, 12.48, 47.09]),
     (("emilia-romagna",), [9.2, 43.73, 12.76, 45.14]),
     (("tuscany", "toscana"), [9.69, 42.24, 12.37, 44.47]),
-    # Austria.
     (("vienna", "wien"), [16.18, 48.12, 16.58, 48.32]),
     (("tyrol", "tirol"), [10.1, 46.65, 12.97, 47.75]),
     (("vorarlberg",), [9.53, 46.84, 10.24, 47.6]),
@@ -114,35 +78,28 @@ REGION_BBOX = [
     (("carinthia", "karnten"), [12.65, 46.37, 15.07, 47.13]),
     (("salzburg",), [12.08, 46.94, 13.99, 48.04]),
     (("lower austria", "niederosterreich"), [14.45, 47.42, 17.07, 49.02]),
-    # Switzerland.
     (("city of zurich",), [8.45, 47.32, 8.63, 47.44]),
     (("canton of zurich",), [8.36, 47.16, 8.99, 47.7]),
-    # Belgium.
     (("flanders", "vlaanderen"), [2.54, 50.68, 5.92, 51.51]),
     (("wallonia", "wallonie"), [2.84, 49.49, 6.41, 50.82]),
     (("brussels",), [4.24, 50.76, 4.48, 50.92]),
-    # Australia, before the United Kingdom (New South Wales).
     (("new south wales",), [140.99, -37.51, 153.64, -28.15]),
     (("western australia",), [112.9, -35.2, 129.0, -13.6]),
     (("queensland",), [137.99, -29.18, 153.55, -9.1]),
     (("tasmania",), [143.8, -43.7, 148.5, -39.5]),
     (("victoria, australia",), [140.96, -39.2, 150.0, -33.98]),
     (("australian capital territory",), [148.76, -35.92, 149.4, -35.12]),
-    # United Kingdom.
     (("northern ireland",), [-8.18, 54.02, -5.43, 55.31]),
     (("england",), [-6.42, 49.86, 1.77, 55.81]),
     (("scotland",), [-8.65, 54.63, -0.72, 60.86]),
     (("wales",), [-5.35, 51.37, -2.65, 53.44]),
-    # Spain.
     (("catalonia", "catalunya"), [0.16, 40.52, 3.33, 42.86]),
     (("andalusia", "andalucia"), [-7.52, 35.94, -1.63, 38.73]),
     (("basque country", "euskadi"), [-3.45, 42.47, -1.73, 43.46]),
     (("spain (peninsula",), [-9.3, 35.9, 4.33, 43.8]),
-    # Brazil.
     (("sao paulo",), [-46.83, -24.01, -46.36, -23.36]),
     (("rio de janeiro",), [-43.8, -23.08, -43.1, -22.75]),
     (("distrito federal", "brasilia"), [-48.29, -16.05, -47.31, -15.5]),
-    # North America.
     (("north america",), [-179.2, 14.5, -52.6, 83.1]),
     (("montreal",), [-73.98, 45.41, -73.47, 45.7]),
     (("toronto",), [-79.64, 43.58, -79.11, 43.86]),
@@ -155,16 +112,13 @@ REGION_BBOX = [
     (("los angeles county",), [-118.95, 32.8, -117.64, 34.82]),
     (("north carolina",), [-84.33, 33.84, -75.46, 36.59]),
     (("conterminous",), [-124.8, 24.4, -66.9, 49.4]),
-    # New Zealand.
     (("wellington",), [174.6, -41.37, 174.9, -41.14]),
     (("auckland",), [174.4, -37.3, 175.3, -36.1]),
     (("christchurch",), [172.39, -43.65, 172.82, -43.38]),
-    # South Africa.
     (("cape town",), [18.3, -34.36, 19.0, -33.47]),
     (("johannesburg",), [27.75, -26.53, 28.2, -25.9]),
     (("gauteng",), [27.14, -26.91, 28.84, -25.11]),
     (("western cape",), [17.75, -34.84, 24.22, -30.43]),
-    # Other cities and regions.
     (("prague",), [14.22, 49.94, 14.71, 50.18]),
     (("copenhagen",), [12.45, 55.61, 12.73, 55.73]),
     (("helsinki metropolitan",), [24.5, 60.05, 25.26, 60.41]),
@@ -183,13 +137,11 @@ REGION_BBOX = [
 
 
 def fold(text):
-    """Lower case without accents: "Baden-Württemberg" → "baden-wurttemberg"."""
     t = unicodedata.normalize("NFKD", text.lower())
     return "".join(c for c in t if not unicodedata.combining(c))
 
 
 def coverage_bbox(country, coverage):
-    """The region the coverage text names, else the country's box."""
     text = fold(coverage).split("except")[0]
     for words, box in REGION_BBOX:
         if any(w in text for w in words):
@@ -202,7 +154,6 @@ def inside(inner, outer, slack=0.5):
 
 
 def crs_list(entry, kind):
-    """Coordinate systems, the request CRS first, without repeats."""
     out = []
     for c in entry.get("crs") or []:
         c = str(c).strip()
@@ -213,7 +164,6 @@ def crs_list(entry, kind):
     return out
 
 
-# Built-in presets already cover these endpoints.
 SKIP_HOSTS = ("service.pdok.nl", "geo.api.vlaanderen.be/OMWRGBMRVL", "geo.api.vlaanderen.be/GRB/wfs", "tile.openstreetmap.org", "ows.terrestris.de/osm", "wms.gebco.net", "gibs.earthdata.nasa.gov/wms/epsg4326")
 
 
@@ -247,7 +197,6 @@ def main(path):
             parts = urlsplit(url)
             qs = parse_qs(parts.query, keep_blank_values=True)
             layer = param(qs, "layers") if kind == "wms" else param(qs, "typename", "typenames")
-            # Keep vendor parameters (map=...) that select the service.
             keep = {k: v[0] for k, v in qs.items() if k.lower() in ("map",)}
             base = f"{parts.scheme}://{parts.netloc}{parts.path}"
             if keep:
@@ -290,7 +239,6 @@ def main(path):
         })
     order = {c: i for i, c in enumerate(["GLOBAL", "EU"])}
     out.sort(key=lambda s: (order.get(s["country"], 2), s["region_en"], s["category"], s["name"]))
-    # One service per line: readable, and a changed service is a one-line diff.
     sys.stdout.write("[\n" + ",\n".join(json.dumps(s, ensure_ascii=False) for s in out) + "\n]\n")
     print(f"{len(out)} presets", file=sys.stderr)
 

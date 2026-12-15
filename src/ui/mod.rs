@@ -1,10 +1,3 @@
-//! The GIS workbench window. It runs on its own thread in the plugin process
-//! (Open CAD Studio has no plugin dialog API), next to the CAD window, and
-//! writes into the drawing through [`crate::bridge`].
-//!
-//! The thread and workbench state outlive each native window. eframe reuses
-//! the thread's winit event loop when a host command opens the next window.
-
 mod app;
 mod browse;
 mod files;
@@ -36,16 +29,11 @@ pub enum Tab {
     Coords,
     Library,
     Files,
-    /// Service browser: WMS/WFS/tile services worldwide.
     Services,
-    /// Legacy IMRO and TAM spatial planning data.
     Planning,
-    /// The Civiel plugin's settings and actions.
     Civiel,
 }
 
-/// Which plugin this window belongs to: the GIS tab or the Civiel tab (each
-/// plugin runs in its own process with its own window).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Product {
     Gis,
@@ -66,29 +54,20 @@ pub enum UiMsg {
     RegionalServices(crate::localisation::Region),
     InfraLibrary,
     Show(Tab),
-    /// A point picked in the drawing (project CRS), for the coordinate tab.
     Picked { point: [f64; 2], source_crs: String },
-    /// OCS closed or replaced the drawing in this tab.
     DrawingClosed(u64),
-    /// A KLIC delivery chosen in Open CAD Studio's file dialog.
     Klic(std::path::PathBuf),
-    /// A GIS file chosen in Open CAD Studio's file dialog.
     File(std::path::PathBuf),
-    /// Run the page's action (validation, quantities) right away.
     Run(Tab),
-    /// GIS_POINT_CLOUD from the ribbon counted more points than the limit:
-    /// ask what to do; the answer starts the import. Sent with [`ask`].
     AskPointCloud { site: crate::gis::site::Site, cloud: crate::gis::pointcloud::Options, plan: crate::gis::pointcloud::Plan },
 }
 
-/// What a question ([`ask`]) does instead when the window cannot show it.
 pub type Fallback = Box<dyn FnOnce() + Send>;
 
 struct Message {
     target: Option<crate::bridge::Target>,
     site: Option<crate::gis::site::Site>,
     action: UiMsg,
-    /// Set for a question: runs when no window shows it.
     fallback: Option<Fallback>,
 }
 
@@ -126,9 +105,6 @@ fn request_repaint(handle: &Handle) {
     }
 }
 
-/// Test builds only, with the bridge-trace marker in the config folder: let a
-/// debugger attach to this plugin process (Linux restricts ptrace to parents),
-/// to see where a window hangs.
 pub(crate) fn allow_debugger() {
     #[cfg(all(target_os = "linux", any(feature = "ui-test", debug_assertions)))]
     if crate::gis::servers::config_dir().join("bridge-trace").exists() {
@@ -136,37 +112,26 @@ pub(crate) fn allow_debugger() {
             fn prctl(option: i32, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> i32;
         }
         const PR_SET_PTRACER: i32 = 0x5961_6d61;
-        // SAFETY: prctl with PR_SET_PTRACER only changes who may trace this process.
         unsafe {
             prctl(PR_SET_PTRACER, u64::MAX, 0, 0, 0);
         }
     }
 }
 
-/// Show the workbench on `tab`, creating the window on first use.
 pub fn open(tab: Tab) -> Result<(), String> {
     deliver(Message::capture(UiMsg::Show(tab))).map_err(|(e, _)| e)
 }
 
-/// Whether the workbench can show its window: it runs, or it can start
-/// here. On macOS only the plugin's main thread runs it
-/// ([`run_macos_plugin`]), before any host command arrives.
 pub fn available() -> bool {
     HANDLE.lock().unwrap().tx.is_some() || !cfg!(target_os = "macos")
 }
 
-/// Put a question to the user as one workbench request: `msg` opens the
-/// window on its page. When the request cannot be queued, `Err` hands
-/// `fallback` back to run at once; once queued, the workbench runs it
-/// itself (on its own thread) when no window comes to show the question.
 pub fn ask(msg: UiMsg, fallback: Fallback) -> Result<(), Fallback> {
     let mut message = Message::capture(msg);
     message.fallback = Some(fallback);
     deliver(message).map_err(|(_, fallback)| fallback.expect("a question has a fallback"))
 }
 
-/// Queue a message for the workbench, starting it on first use. On failure
-/// a question's fallback comes back.
 fn deliver(mut message: Message) -> Result<(), (String, Option<Fallback>)> {
     let mut handle = HANDLE.lock().unwrap();
     if let Some(tx) = &handle.tx {
@@ -178,7 +143,6 @@ fn deliver(mut message: Message) -> Result<(), (String, Option<Fallback>)> {
             Err(mut e) => Err(("de GIS-workbench is gestopt".into(), e.0.fallback.take())),
         };
     }
-    // On macOS the GIS plugin starts the UI loop on its main thread.
     if cfg!(target_os = "macos") {
         return Err(("het venster is op macOS niet beschikbaar; gebruik de opdrachten".into(), message.fallback.take()));
     }
@@ -206,8 +170,6 @@ impl Workbench {
         run: impl FnOnce(&mut app::App, &mut Option<String>),
     ) {
         let tab = target.as_ref().map(|target| target.tab_id);
-        // Pin reads, writes and new jobs to the drawing whose state is shown
-        // even if a host command attaches another drawing mid-frame.
         crate::bridge::with_workbench_document(target, site, || {
             let app = self.drawings.entry(tab).or_insert_with(app::App::new);
             run(app, &mut self.civiel_offsets);
@@ -226,8 +188,6 @@ impl Workbench {
         });
     }
 
-    // A late reply can update its own drawing's page, but only a message for
-    // the current drawing may focus or open the native window.
     fn handle_message(&mut self, msg: Message) -> bool {
         if let UiMsg::DrawingClosed(tab_id) = msg.action {
             self.drawings.remove(&Some(tab_id));
@@ -257,8 +217,6 @@ impl Workbench {
 fn run_workbench(rx: Receiver<Message>) {
     let mut workbench = Workbench::default();
     while let Ok(msg) = rx.recv() {
-        // A question opens the window and is put there in its first frame,
-        // so that it is only taken as shown once a window shows it.
         let mut question = None;
         if msg.fallback.is_some() {
             question = Some(msg);
@@ -275,8 +233,6 @@ fn run_workbench(rx: Receiver<Message>) {
                 .with_icon(std::sync::Arc::new(app_icon())),
             run_and_return: true,
             event_loop_builder: Some(Box::new(|builder| {
-                // Linux and Windows run IPC on the main thread. Both Linux
-                // extension traits set the same platform-wide any_thread flag.
                 #[cfg(all(unix, not(target_os = "macos")))]
                 winit::platform::x11::EventLoopBuilderExtX11::with_any_thread(builder, true);
                 #[cfg(windows)]
@@ -303,7 +259,6 @@ fn run_workbench(rx: Receiver<Message>) {
         if let Err(e) = result {
             crate::bridge::error(&format!("GIS-venster kon niet starten: {e}"));
         }
-        // No frame showed the question: go on without the answer.
         if let Some(fallback) = question.and_then(|q| q.fallback) {
             fallback();
         }
@@ -313,18 +268,14 @@ fn run_workbench(rx: Receiver<Message>) {
 struct Window<'a> {
     workbench: &'a mut Workbench,
     rx: &'a Receiver<Message>,
-    /// The question this window was opened for, until its first frame.
     question: &'a mut Option<Message>,
 }
 
 impl eframe::App for Window<'_> {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Let eframe destroy the native window. Messages arriving during the
-        // close remain queued for the next window.
         if ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        // From here on every question is shown, so no fallback is needed.
         let opening = self.question.take();
         for mut msg in opening.into_iter().chain(self.rx.try_iter()) {
             msg.fallback = None;
@@ -340,8 +291,6 @@ impl eframe::App for Window<'_> {
     }
 }
 
-/// The host calls its self-hosted plugin entry point on the process main
-/// thread. AppKit also requires that thread, so serve host IPC on a worker.
 #[cfg(all(target_os = "macos", feature = "plugin"))]
 pub(crate) fn run_macos_plugin(socket: String) -> Result<(), String> {
     let (tx, rx) = channel();
@@ -356,8 +305,6 @@ pub(crate) fn run_macos_plugin(socket: String) -> Result<(), String> {
                     Box::new(crate::OpenInfra),
                 )
             });
-            // This is a dedicated plugin runner. The host normally exits
-            // the process with this same status when its entry point returns.
             std::process::exit(match result {
                 Ok(Ok(())) => 0,
                 Ok(Err(e)) => {
@@ -372,7 +319,6 @@ pub(crate) fn run_macos_plugin(socket: String) -> Result<(), String> {
     Ok(())
 }
 
-/// The window and taskbar icon: a map pin for GIS, a profile for Civiel.
 fn app_icon() -> egui::IconData {
     let png: &[u8] = if product() == Product::Civiel { include_bytes!("../../assets/app-icon-civiel.png") } else { include_bytes!("../../assets/app-icon-gis.png") };
     eframe::icon_data::from_png_bytes(png).unwrap_or_default()

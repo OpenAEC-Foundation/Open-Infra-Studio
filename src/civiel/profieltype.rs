@@ -1,24 +1,3 @@
-//! Assemblies (profieltypen) as JSON: a small cross-section composer.
-//! An assembly lists parameterised parts per side, outward from the axis,
-//! with simple conditions (only in cut, only in fill) and targets (a width to
-//! an offset or a line, a level to the ground, a height or a 3D line).
-//!
-//! Presets live in `assets/assemblies/*.json` (built into the plugin); the
-//! user's own in `<config>/OpenCADStudio/open-infra/assemblies/*.json`, where
-//! a file with a preset's name replaces that preset. Named pavement
-//! build-ups come from `assets/assemblies/opbouw.json`, and from an
-//! `opbouw.json` beside the user's assemblies.
-//!
-//! The format (all lengths in metres, slopes in %, negative running down
-//! away from the axis):
-//!
-//! ```json
-//! { "naam": "stadsstraat", "omschrijving": "…", "bronnen": ["…"],
-//!   "talud": 3, "ingraving": 2, "reikwijdte": 40, "verkanting": 0, "uitrol": 30,
-//!   "beide": [ {"type": "rijstrook", "breedte": 3.0, "helling": -2.5, "lagen": "asfalt-stad"} ],
-//!   "rechts": [ … ], "links": [ … ] }
-//! ```
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -31,7 +10,6 @@ use super::{Ctx, Out};
 use crate::gis::crs::XY;
 use crate::nlcs::{Element, Status};
 
-/// The preset files, built in.
 const PRESETS: &[&str] = &[
     include_str!("../../assets/assemblies/weg.json"),
     include_str!("../../assets/assemblies/fietspad.json"),
@@ -87,7 +65,6 @@ struct PartFile {
     hoogte_doel: Option<Value>,
     helling_min: Option<f64>,
     helling_max: Option<f64>,
-    /// Where the values come from (free text, kept for the reader).
     #[allow(dead_code)]
     bron: Option<String>,
 }
@@ -135,12 +112,10 @@ struct BuildUpFile {
     lagen: Vec<LaagFile>,
 }
 
-/// Where the user's assemblies are.
 pub fn user_dir() -> PathBuf {
     crate::gis::servers::config_dir().join("assemblies")
 }
 
-/// "VH-KANTOPSLUITING_OPSLUITBAND" or "VH KANTOPSLUITING_OPSLUITBAND".
 fn parse_nlcs(s: &str) -> Result<NlcsId, String> {
     let (g, n) = s.trim().split_once(['-', ' ']).ok_or_else(|| trf!("nlcs '{}': schrijf HOOFDGROEP-OBJECT, bijv. VH-KANTOPSLUITING_OPSLUITBAND", "nlcs '{}': write GROUP-OBJECT, e.g. VH-KANTOPSLUITING_OPSLUITBAND", s))?;
     match nlcs_id(&g.to_ascii_uppercase(), &n.trim().to_ascii_uppercase()) {
@@ -170,7 +145,6 @@ fn layers(l: &[LaagFile]) -> Result<Vec<Layer>, String> {
         .collect()
 }
 
-/// The named build-ups: built in, then the user's.
 pub fn build_ups() -> BTreeMap<String, (String, Vec<Layer>)> {
     let mut out = BTreeMap::new();
     let mut add = |text: &str| -> Result<(), String> {
@@ -217,8 +191,6 @@ fn target(v: &Value, level: bool) -> Result<Target, String> {
     }
 }
 
-/// Widths and slopes when a file leaves them out (see docs/civiel-corridor.md
-/// for their sources; estimates are marked there).
 fn defaults(kind: PartKind) -> (Option<f64>, f64) {
     match kind {
         PartKind::Lane => (None, -2.5),
@@ -246,7 +218,6 @@ fn part(p: &PartFile, ups: &BTreeMap<String, (String, Vec<Layer>)>, both: bool) 
     }
     let mut out = Part::new(kind, width, p.helling.unwrap_or(s0) / 100.0);
     if kind == PartKind::Median && both {
-        // In "beide" the central reserve's width is the whole: half a side.
         out.width = width / 2.0;
     }
     if let Some(n) = &p.naam {
@@ -301,7 +272,6 @@ fn part(p: &PartFile, ups: &BTreeMap<String, (String, Vec<Layer>)>, both: bool) 
             out.surface = material_nlcs(m);
         } else if let Some(l) = out.layers.first() {
             if !matches!(kind, PartKind::Shoulder | PartKind::Verge | PartKind::Median | PartKind::Crest) {
-                // The surface by its top layer; asphalt courses as asphalt.
                 let course = ["GESLOTENVERHARDING_ASFALT_DEKLAAG", "GESLOTENVERHARDING_ASFALT_TUSSENLAAG", "GESLOTENVERHARDING_ASFALT_ONDERLAAG"];
                 out.surface = if course.iter().any(|c| nlcs_id("VH", c) == l.nlcs) { nlcs_id("VH", "GESLOTENVERHARDING_ASFALT") } else { l.nlcs };
             }
@@ -324,7 +294,6 @@ fn part(p: &PartFile, ups: &BTreeMap<String, (String, Vec<Layer>)>, both: bool) 
     Ok(out)
 }
 
-/// An assembly from JSON text.
 pub fn parse(text: &str) -> Result<Assembly, String> {
     let f: AsmFile = serde_json::from_str(text).map_err(|e| format!("JSON: {e}"))?;
     let ups = build_ups();
@@ -359,10 +328,8 @@ pub fn parse(text: &str) -> Result<Assembly, String> {
     Ok(a)
 }
 
-/// One entry of the library.
 pub struct Entry {
     pub name: String,
-    /// None for a preset, else the user's file.
     pub file: Option<PathBuf>,
     pub assembly: Result<Assembly, String>,
     pub text: String,
@@ -380,8 +347,6 @@ fn preset_name(text: &str) -> String {
     serde_json::from_str::<Value>(text).ok().and_then(|v| v.get("naam").and_then(|n| n.as_str()).map(str::to_lowercase)).unwrap_or_default()
 }
 
-/// Every assembly: the user's (which replace presets of the same name), then
-/// the presets.
 pub fn list() -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
     for path in user_files() {
@@ -402,9 +367,6 @@ pub fn list() -> Vec<Entry> {
     out
 }
 
-/// An assembly by name (the user's first), or from a .json file. In the
-/// SuperCloud (`OPENAEC_BEHEERD=1`) only by name: a path, also one stored
-/// in a drawing, would reach files outside the work folder.
 pub fn find(name: &str) -> Result<Assembly, String> {
     find_in(name, std::env::var("OPENAEC_BEHEERD").as_deref() == Ok("1"))
 }
@@ -426,7 +388,6 @@ pub fn names() -> Vec<String> {
     list().into_iter().map(|e| e.name).collect()
 }
 
-/// The parts of one side as short text: "rijstrook 3,00 · goot 0,30 · band".
 pub fn summary(parts: &[Part]) -> String {
     parts
         .iter()
@@ -474,7 +435,6 @@ fn describe(a: &Assembly) -> Value {
     })
 }
 
-/// `CIV_ASSEMBLIES`: the library, for the command line and scripts.
 pub fn list_command() -> Result<String, String> {
     let all = list();
     let mut lines = Vec::new();
@@ -503,8 +463,6 @@ pub fn list_command() -> Result<String, String> {
     Ok(trf!("{} profieltypen ({} eigen in {}): {}", "{} assemblies ({} own in {}): {}", all.len(), all.iter().filter(|e| e.file.is_some()).count(), user_dir().display(), lines.join(" ¶ ")))
 }
 
-/// `CIV_ASSEMBLY NAAM=… [KOPIE=…] [PLAATS=x,y]`: one assembly in detail;
-/// copied as a start for the user's own; drawn as a template section.
 pub fn show(opt: &super::CivielOptions, name: &str, copy: Option<&str>, at: Option<XY>) -> Result<String, String> {
     let entry = list().into_iter().find(|e| e.name == name.trim().to_lowercase()).ok_or_else(|| trf!("profieltype '{}' bestaat niet; kies {}", "assembly '{}' does not exist; choose {}", name, names().join(", ")))?;
     let a = entry.assembly.clone()?;
@@ -534,9 +492,6 @@ pub fn show(opt: &super::CivielOptions, name: &str, copy: Option<&str>, at: Opti
     Ok(msg)
 }
 
-/// The assembly drawn as a template section on flat ground at `at` (drawing
-/// coordinates of the axis at design level): the top, the layers, the
-/// ground, labels per part. With conditions: once in fill, once in cut.
 pub fn draw(opt: &super::CivielOptions, a: &Assembly, at: XY) -> Result<usize, String> {
     let mut opt = opt.clone();
     opt.nlcs.status = Status::N;
@@ -565,10 +520,8 @@ pub fn draw(opt: &super::CivielOptions, a: &Assembly, at: XY) -> Result<usize, S
             let spec = super::corridor::nlcs_layer(&ctx, b.nlcs, Element::G)?;
             out.put(&spec, pl(b.poly.iter().map(|p| pt(p.0, p.1)).collect(), true, &spec.name));
         }
-        // Labels: each part's name, width and slope, upright above it.
         for (si, parts) in a.sides.iter().enumerate() {
             let dir = if si == 0 { -1.0 } else { 1.0 };
-            // This side's points, outward.
             let mut side_pts: Vec<&super::corridor::Pt> = s.pts.iter().filter(|p| p.o * dir > 0.0).collect();
             if si == 0 {
                 side_pts.reverse();
@@ -576,7 +529,6 @@ pub fn draw(opt: &super::CivielOptions, a: &Assembly, at: XY) -> Result<usize, S
             let mut start = 0.0;
             let mut k = 0;
             for p in parts.iter() {
-                // Parts a condition left out of this section have no points.
                 let (code, span) = match p.kind {
                     PartKind::Kerb => ("BV", 1),
                     PartKind::Ditch => ("SL", 2),
@@ -641,7 +593,6 @@ mod tests {
         for (name, (_, l)) in &ups {
             assert!(!l.is_empty() && l.iter().all(|l| l.nlcs != 0), "{name}");
         }
-        // The old templates keep their geometry.
         let weg = parse(PRESETS[0]).unwrap();
         assert_eq!(weg.name, "weg");
         assert!((weg.half_width() - 4.75).abs() < 1e-9 && (weg.superelevation - 0.04).abs() < 1e-12);
@@ -673,7 +624,6 @@ mod tests {
         assert_eq!(r[4].condition, Some(Condition { cut: true, min: 0.2, max: f64::INFINITY }));
         assert_eq!(r[4].ditch.unwrap().outer, 2.0);
         assert!(r[5].condition.is_some_and(|c| !c.cut));
-        // Mistakes are named in Dutch with where they are.
         let e = parse(r#"{"naam": "x", "beide": [{"type": "rijstrook", "breedte": 3}, {"type": "stoep"}]}"#).unwrap_err();
         assert!(e.contains("onderdeel 2") || e.contains("part 2"), "{e}");
         assert!(e.contains("stoep"), "{e}");

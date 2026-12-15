@@ -1,18 +1,7 @@
-//! The drawing's own geographic location: the GEODATA object that other CAD
-//! programs write (GEOGRAPHICLOCATION, GEOMAP). Open Infra
-//! reads it to set the project site of a drawing that has none yet.
-//!
-//! Open Infra keeps its site in the `OPENINFRA/SITE` XRecord and, from
-//! Open CAD Studio v2026.46 (plugin API 22+), also sets the open drawing's
-//! GEODATA object from it ([`location_for`]), so a plain save opens
-//! georeferenced in AutoCAD, Civil 3D and BricsCAD. `GIS_GEODATA` writes a
-//! copy of the drawing (DWG or DXF) with a GEODATA object, through the codec.
-
 use super::crs;
 use super::files::epsg_from_wkt;
 use super::site::Site;
 
-/// MapGuide coordinate system names in DWG GEODATA, with their EPSG codes.
 const MAPGUIDE: &[(&str, &str)] = &[
     ("LL84", "EPSG:4326"),
     ("WGS84.PSEUDOMERCATOR", "EPSG:3857"),
@@ -25,11 +14,8 @@ const MAPGUIDE: &[(&str, &str)] = &[
     ("RGF93.LAMBERT-93", "EPSG:2154"),
 ];
 
-/// The EPSG code a GEODATA coordinate system definition names: MapGuide XML
-/// (R2010+, an EPSG alias or a known name) or WKT (R2009).
 pub fn epsg_from_definition(def: &str) -> Option<String> {
     let up = def.to_ascii_uppercase();
-    // AutoCAD: <Alias id="28992" type="CoordinateSystem"><ObjectId>RD-New</ObjectId><Namespace>EPSG Code</Namespace>
     if let Some(i) = up.find("<NAMESPACE>EPSG CODE</NAMESPACE>") {
         if let Some(j) = up[..i].rfind("<ALIAS ID=\"") {
             let code: String = up[j + 11..].chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -38,7 +24,6 @@ pub fn epsg_from_definition(def: &str) -> Option<String> {
             }
         }
     }
-    // <Alias id="…"><ObjectId>28992</ObjectId><Namespace>EPSG Code</Namespace>
     if let Some(i) = up.find("<NAMESPACE>EPSG CODE</NAMESPACE>") {
         let before = &up[..i];
         if let Some(j) = before.rfind("<OBJECTID>") {
@@ -51,7 +36,6 @@ pub fn epsg_from_definition(def: &str) -> Option<String> {
     if up.contains("PROJCS[") || up.contains("GEOGCS[") || up.contains("PROJCRS[") {
         return epsg_from_wkt(def);
     }
-    // <CoordinateSystem id="UTM84-31N"> / ETRS89.UTM-31N
     let id = up.split("COORDINATESYSTEM ID=\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or(up.trim());
     if let Some((_, c)) = MAPGUIDE.iter().find(|(n, _)| *n == id) {
         return Some((*c).into());
@@ -65,7 +49,6 @@ pub fn epsg_from_definition(def: &str) -> Option<String> {
     utm("UTM84-", 32600).or_else(|| utm("ETRS89.UTM-", 25800))
 }
 
-/// The CS-Map (MapGuide) name AutoCAD uses for an EPSG code, when we know it.
 fn mapguide_name(code: &str) -> String {
     let n: u32 = code.trim_start_matches("EPSG:").parse().unwrap_or(0);
     match n {
@@ -83,9 +66,6 @@ fn mapguide_name(code: &str) -> String {
     }
 }
 
-/// The coordinate system definition of a GEODATA object (MapGuide XML, as
-/// AutoCAD writes it): the EPSG code as an alias of the CS-Map name. On one
-/// line: a DXF string turns line breaks into `\P`, which is no XML.
 pub fn definition_for(code: &str) -> String {
     let n = code.trim_start_matches("EPSG:");
     let name = mapguide_name(code);
@@ -94,10 +74,6 @@ pub fn definition_for(code: &str) -> String {
     )
 }
 
-/// The drawing's geographic location for a project site in a drawing of
-/// `unit_factor` drawing units per metre, the inverse of [`site_from`]: the
-/// reference point is the base point in the CRS, the design point the same
-/// point in the drawing (0,0 for a relative site); north is drawing +Y.
 pub fn location_for(site: &Site, unit_factor: f64) -> ocs_plugin_api::host::GeoLocation {
     let f = if unit_factor > 0.0 { unit_factor } else { 1.0 };
     ocs_plugin_api::host::GeoLocation {
@@ -108,22 +84,17 @@ pub fn location_for(site: &Site, unit_factor: f64) -> ocs_plugin_api::host::GeoL
     }
 }
 
-/// The GEODATA object for a project site, as [`location_for`] places it, for
-/// a copy of the drawing written through the codec.
 pub fn geodata_for(site: &Site, unit_factor: f64) -> ocs_plugin_api::host::codec::objects::GeoData {
     use ocs_plugin_api::host::codec::{Vector2, Vector3};
     let f = if unit_factor > 0.0 { unit_factor } else { 1.0 };
     let at = location_for(site, f);
     let mut g = ocs_plugin_api::host::codec::objects::GeoData::new();
     g.version = 2;
-    // Local grid: the reference point in the CRS's own coordinates, as
-    // AutoCAD writes it (and the configuration ezdxf has tested).
     g.coordinate_type = 1;
     g.design_point = Vector3::new(at.design_point[0], at.design_point[1], 0.0);
     g.reference_point = Vector3::new(at.reference_point[0], at.reference_point[1], 0.0);
     g.north_direction = Vector2::new(at.north_direction[0], at.north_direction[1]);
     g.up_direction = Vector3::new(0.0, 0.0, 1.0);
-    // Drawing units per metre; INSUNITS-style unit codes (6 metres, 4 millimetres).
     let units = if (f - 1000.0).abs() < 1e-9 { 4 } else if (f - 100.0).abs() < 1e-9 { 5 } else { 6 };
     g.horizontal_unit_scale = 1.0 / f;
     g.vertical_unit_scale = 1.0 / f;
@@ -134,9 +105,6 @@ pub fn geodata_for(site: &Site, unit_factor: f64) -> ocs_plugin_api::host::codec
     g
 }
 
-/// Adds (or replaces) the GEODATA object of the model space in `doc`, linked
-/// as AutoCAD does: the model space block record's extension dictionary
-/// holds it under `ACAD_GEOGRAPHICDATA`.
 pub fn set_geodata(doc: &mut ocs_plugin_api::host::codec::CadDocument, site: &Site, unit_factor: f64) -> Result<(), String> {
     use ocs_plugin_api::host::codec::objects::ObjectType;
     use ocs_plugin_api::host::codec::tables::TableEntry;
@@ -165,21 +133,16 @@ pub fn set_geodata(doc: &mut ocs_plugin_api::host::codec::CadDocument, site: &Si
     }
 }
 
-/// What a GEODATA object says about the drawing's location.
 #[derive(Clone, Debug)]
 pub struct GeoLocation {
-    /// 1 local grid, 2 projected grid (both: reference point in the CRS), 3 geographic.
     pub coordinate_type: i16,
     pub design_point: [f64; 2],
     pub reference_point: [f64; 2],
     pub definition: String,
-    /// Drawing units per CRS unit as the object states it (horizontal unit scale).
     pub unit_scale: f64,
     pub north: [f64; 2],
 }
 
-/// A project site from a GEODATA location, for a drawing in `unit_factor`
-/// drawing units per metre. Only a north-up drawing maps onto a site.
 pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
     let code = epsg_from_definition(&g.definition).ok_or("GEODATA: coordinate system not recognised")?;
     crs::ensure(&code)?;
@@ -189,20 +152,15 @@ pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
     }
     let f = if unit_factor > 0.0 { unit_factor } else { 1.0 };
     let mut site = Site::default();
-    // Local (1) and projected (2) grids give the reference point in the CRS;
-    // geographic (3) in longitude and latitude.
     let projected = matches!(g.coordinate_type, 1 | 2) && !crs::is_geographic(&code);
     if projected {
         site.crs = code;
         site.reproject_origin();
-        // CRS = reference + (drawing − design) / units per metre.
         let o = [g.reference_point[0] - g.design_point[0] / f, g.reference_point[1] - g.design_point[1] / f];
         site.absolute = o[0].abs() < 1e-3 && o[1].abs() < 1e-3;
         let at = if site.absolute { g.reference_point } else { o };
         site.set_origin(at[0], at[1]);
     } else {
-        // Geographic reference (lon, lat): a projected grid for the area,
-        // with the design point as the base point.
         let (lon, lat) = (g.reference_point[0], g.reference_point[1]);
         if !(-180.0..=180.0).contains(&lon) || !(-90.0..=90.0).contains(&lat) {
             return Err("GEODATA: geographic reference point out of range".into());
@@ -239,7 +197,6 @@ mod tests {
         for code in ["EPSG:28992", "EPSG:32631", "EPSG:25832", "EPSG:2056", "EPSG:3006"] {
             assert_eq!(epsg_from_definition(&definition_for(code)).as_deref(), Some(code), "{code}");
         }
-        // AutoCAD's own form: the EPSG code in the alias id, a CS-Map name as object id.
         let acad = r#"<Alias id="27700" type="CoordinateSystem"><ObjectId>OSGB-7P_2</ObjectId><Namespace>EPSG Code</Namespace></Alias>"#;
         assert_eq!(epsg_from_definition(acad).as_deref(), Some("EPSG:27700"));
     }
@@ -255,7 +212,7 @@ mod tests {
             site.absolute = absolute;
             let mut doc = CadDocument::new();
             set_geodata(&mut doc, &site, f).unwrap();
-            set_geodata(&mut doc, &site, f).unwrap(); // replaced, not doubled
+            set_geodata(&mut doc, &site, f).unwrap();
             let path = std::env::temp_dir().join(format!("oi-geodata-{}-{absolute}-{f}.dwg", std::process::id()));
             DwgWriter::write_to_file(&path, &doc).unwrap();
             let back = DwgReader::from_file(&path).unwrap().read().unwrap();

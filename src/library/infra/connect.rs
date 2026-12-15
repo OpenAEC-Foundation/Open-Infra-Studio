@@ -1,4 +1,3 @@
-//! Explicit connector alignment. No implicit reduction or mixing of utility systems.
 use super::{
     geometry::{self, Built},
     Item, Placement,
@@ -91,9 +90,6 @@ pub fn attach(
     Ok(out)
 }
 
-/// Only a placement's connected component can constrain an edit. Follow
-/// links both ways so siblings still compete for the same socket, and
-/// leave duplicate IDs and cycles within the component for the solver.
 pub(super) fn resolve_component(
     instances: &[Placement],
     id: &str,
@@ -123,7 +119,6 @@ pub(super) fn resolve_component(
     )
 }
 
-/// Re-resolve child placements topologically; invalid edits never alter the input network.
 pub fn resolve(instances: &[Placement]) -> Result<Vec<Placement>, String> {
     solve(instances.to_vec())
 }
@@ -166,7 +161,6 @@ fn solve(mut pending: Vec<Placement>) -> Result<Vec<Placement>, String> {
         }
         pending = next;
     }
-    // A physical socket can have at most one attached child.
     let mut occupied = std::collections::HashSet::new();
     for p in &ready {
         if let Some(l) = &p.link {

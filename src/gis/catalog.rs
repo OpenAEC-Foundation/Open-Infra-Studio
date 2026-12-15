@@ -1,12 +1,3 @@
-//! Service browser: every map service Open Infra knows — the built-in presets,
-//! the worldwide list from GIS2BIM (`assets/servers/world.json`) and the
-//! user's own servers — searchable by free text in Dutch and English, with
-//! filters on category, service type and coverage.
-//!
-//! Coverage is a bounding box in WGS 84 per service: the state, province, city
-//! or country its data covers (see `tools/import_gis2bim_servers.py`). "At
-//! this location" keeps the services whose box contains a point.
-
 use serde_json::{json, Value};
 
 use super::crs::{self, Support};
@@ -14,7 +5,6 @@ use super::servers::{self, MapServer, ServerKind};
 
 pub type LonLat = [f64; 2];
 
-/// Where an entry comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Builtin,
@@ -28,7 +18,6 @@ pub struct Service {
     pub kind: ServerKind,
     pub name: String,
     pub provider: String,
-    /// ISO country code, `EU`, `AFRICA`, `GLOBAL`; empty for user servers.
     pub country: String,
     pub region_nl: String,
     pub region_en: String,
@@ -40,16 +29,11 @@ pub struct Service {
     pub license: String,
     pub terms: String,
     pub attribution: String,
-    /// WGS 84 [west, south, east, north]; `None` = unknown (user servers).
     pub bbox: Option<[f64; 4]>,
     pub source: Source,
-    /// Folded text for the search (name, provider, coverage, layer, host).
     hay: String,
 }
 
-/// Categories with their Dutch and English labels and search words (folded:
-/// lower case, no accents). A query word that is one of these words asks
-/// for the category.
 pub const CATEGORIES: &[(&str, &str, &str, &[&str])] = &[
     ("cadastre", "Kadaster / percelen", "Cadastre / parcels", &[
         "kadaster", "kadastraal", "kadastrale", "perceel", "percelen", "perceelgrens", "brk", "cadastre", "cadastral", "cadaster",
@@ -105,7 +89,6 @@ pub const CATEGORIES: &[(&str, &str, &str, &[&str])] = &[
     ("utilities", "Kabels en leidingen", "Utilities", &["kabels", "leidingen", "nuts", "riolering", "riool", "energie", "utilities", "pipelines", "pipeline", "cables", "sewer", "power", "electricity", "leitungen"]),
 ];
 
-/// Search words per country or region code: Dutch, English, native names.
 const COUNTRY_WORDS: &[(&str, &str)] = &[
     ("AR", "argentinie argentina"), ("AT", "oostenrijk austria osterreich autriche"), ("AU", "australie australia"),
     ("BE", "belgie belgium belgique belgien"), ("BG", "bulgarije bulgaria"), ("BR", "brazilie brazil brasil"),
@@ -124,7 +107,6 @@ const COUNTRY_WORDS: &[(&str, &str)] = &[
     ("GLOBAL", "wereld world worldwide wereldwijd global globaal"),
 ];
 
-/// Place names in other languages → the English name in the coverage texts.
 const PLACE_WORDS: &[(&str, &str)] = &[
     ("beieren", "bavaria"), ("bayern", "bavaria"), ("noordrijn-westfalen", "north rhine-westphalia"), ("nordrhein-westfalen", "north rhine-westphalia"),
     ("nrw", "north rhine-westphalia"), ("hessen", "hesse"), ("sachsen", "saxony"), ("saksen", "saxony"), ("nedersaksen", "niedersachsen"),
@@ -141,13 +123,11 @@ const PLACE_WORDS: &[(&str, &str)] = &[
     ("tasmanie", "tasmania"), ("brits-columbia", "british columbia"), ("new york", "new york"), ("sao", "sao paulo"),
 ];
 
-/// Words that say nothing about what to find, dropped when others remain.
 const STOP_WORDS: &[&str] = &[
     "in", "de", "het", "een", "en", "van", "voor", "met", "op", "bij", "the", "of", "and", "for", "with", "at", "near", "all", "alle",
     "kaart", "kaarten", "map", "maps", "karte", "service", "services", "dienst", "diensten", "data", "layer", "layers", "laag", "lagen",
 ];
 
-/// Query words that ask for a service type.
 fn kind_for(word: &str) -> Option<ServerKind> {
     match word {
         "wms" | "wmts" => Some(ServerKind::Wms),
@@ -157,7 +137,6 @@ fn kind_for(word: &str) -> Option<ServerKind> {
     }
 }
 
-/// Lower case without accents: "Flurstücke" → "flurstucke".
 pub fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars().flat_map(char::to_lowercase) {
@@ -185,8 +164,6 @@ pub fn fold(text: &str) -> String {
     out
 }
 
-/// Query words: folded, split on spaces and punctuation (hyphens stay), stop
-/// words dropped when other words remain.
 pub fn words(text: &str) -> Vec<String> {
     let all: Vec<String> = fold(text)
         .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == ':'))
@@ -197,7 +174,6 @@ pub fn words(text: &str) -> Vec<String> {
     if kept.is_empty() { all } else { kept }
 }
 
-/// Dutch or English label of a category id.
 pub fn category_label(id: &str) -> String {
     CATEGORIES
         .iter()
@@ -210,12 +186,10 @@ fn synonym_match(word: &str, syn: &str) -> bool {
     word == syn || (word.len() >= 4 && syn.starts_with(word)) || (syn.len() >= 5 && word.starts_with(syn))
 }
 
-/// The categories a query word names ("percelen" → cadastre).
 pub fn categories_for(word: &str) -> Vec<&'static str> {
     CATEGORIES.iter().filter(|c| c.0 == word || c.3.iter().any(|s| synonym_match(word, s))).map(|c| c.0).collect()
 }
 
-/// The countries or regions a query word names ("duitsland" → DE).
 fn countries_for(word: &str) -> Vec<&'static str> {
     COUNTRY_WORDS
         .iter()
@@ -226,12 +200,10 @@ fn countries_for(word: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Coverage boxes for the built-in presets (not in world.json).
 const NL_BBOX: [f64; 4] = [3.2, 50.75, 7.23, 53.6];
 const FLANDERS_BBOX: [f64; 4] = [2.54, 50.68, 5.92, 51.51];
 const WORLD_BBOX: [f64; 4] = [-180.0, -90.0, 180.0, 90.0];
 
-/// Built-in presets: id → (category, licence, coordinate systems).
 fn builtin_meta(id: &str) -> (&'static str, &'static str, &'static [&'static str]) {
     const PDOK: &[&str] = &["EPSG:28992", "EPSG:3857", "EPSG:4258", "EPSG:4326", "EPSG:25831", "EPSG:25832"];
     const VL: &[&str] = &["EPSG:31370", "EPSG:3812", "EPSG:3857", "EPSG:4326"];
@@ -264,7 +236,6 @@ impl Service {
         self
     }
 
-    /// Country or region name in the interface language.
     pub fn region(&self) -> &str {
         crate::lang::tr(&self.region_nl, &self.region_en)
     }
@@ -273,14 +244,12 @@ impl Service {
         self.bbox.map(|b| covers(b, p))
     }
 
-    /// Area of the coverage box in square degrees (unknown = world).
     pub fn extent(&self) -> f64 {
         let b = self.bbox.unwrap_or(WORLD_BBOX);
         (b[2] - b[0]).abs() * (b[3] - b[1]).abs()
     }
 
     pub fn to_map_server(&self) -> MapServer {
-        // A stored user server keeps its own zoom limits (QGIS imports).
         if self.source == Source::User {
             if let Some(u) = servers::load_user().into_iter().find(|u| u.id == self.id) {
                 return u;
@@ -301,7 +270,6 @@ impl Service {
         }
     }
 
-    /// Match score for one query word, `None` when the word does not fit.
     fn word_score(&self, w: &str) -> Option<u32> {
         if let Some(k) = kind_for(w) {
             return (self.kind == k).then_some(1);
@@ -311,8 +279,6 @@ impl Service {
         let name = fold(&self.name);
         let in_name = w.len() >= 3 && name.contains(w);
         if !cats.is_empty() {
-            // A category word asks for the category (or a name that says it),
-            // not for every service of a provider called "Kadaster".
             if cats.contains(&self.category.as_str()) {
                 return Some(4 + in_name as u32);
             }
@@ -351,7 +317,6 @@ impl Service {
         None
     }
 
-    /// Search result as JSON, for the command and the MCP server.
     pub fn json(&self, at: Option<LonLat>) -> Value {
         json!({
             "id": self.id,
@@ -377,7 +342,6 @@ pub fn covers(b: [f64; 4], p: LonLat) -> bool {
     p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]
 }
 
-/// All services: built-in presets, the worldwide list, the user's servers.
 pub fn all() -> Vec<Service> {
     let mut out = Vec::new();
     for s in servers::builtin() {
@@ -439,7 +403,6 @@ pub fn all() -> Vec<Service> {
     out
 }
 
-/// A user server (or any URL) as a catalogue entry: coverage unknown.
 pub fn user_service(u: &MapServer) -> Service {
     Service {
         id: u.id.clone(),
@@ -464,24 +427,15 @@ pub fn user_service(u: &MapServer) -> Service {
     .finish()
 }
 
-/// What to look for.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Query {
-    /// ISO region codes; empty = all. Include GLOBAL explicitly when desired.
     pub countries: Vec<String>,
     pub text: String,
-    /// Category ids; empty = all.
     pub categories: Vec<String>,
-    /// Service types; empty = all.
     pub kinds: Vec<ServerKind>,
-    /// Only services whose coverage contains this point (lon, lat). Services
-    /// with unknown coverage (user servers) stay in.
     pub at: Option<LonLat>,
 }
 
-/// Indices into `services` of the matches, best first: the highest score,
-/// then (with a location) the smallest coverage, so local services come
-/// before national and worldwide ones.
 pub fn search(services: &[Service], q: &Query) -> Vec<usize> {
     let ws = words(&q.text);
     let mut hits: Vec<(usize, u32)> = services
@@ -511,7 +465,6 @@ pub fn search(services: &[Service], q: &Query) -> Vec<usize> {
     hits.into_iter().map(|(i, _)| i).collect()
 }
 
-/// Matches grouped by country or region, in order of their best match.
 pub fn group(services: &[Service], hits: &[usize]) -> Vec<(String, Vec<usize>)> {
     let mut out: Vec<(String, Vec<usize>)> = Vec::new();
     for &i in hits {
@@ -524,19 +477,13 @@ pub fn group(services: &[Service], hits: &[usize]) -> Vec<(String, Vec<usize>)> 
     out
 }
 
-/// Coordinate systems of a service against the project CRS: what will be
-/// requested and whether it transforms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CrsPlan {
-    /// The system the request will use.
     pub request: String,
-    /// Same as the project CRS: no reprojection.
     pub native: bool,
     pub support: Support,
 }
 
-/// The CRS the existing import paths will request for `offered` (as the
-/// service or layer lists them) in a project in `site_crs`.
 pub fn crs_plan(kind: ServerKind, offered: &[String], site_crs: &str) -> CrsPlan {
     let (request, transform) = match kind {
         ServerKind::Xyz => ("EPSG:3857".to_string(), "EPSG:3857".to_string()),
@@ -645,7 +592,6 @@ mod tests {
         let s = sample();
         let munich = [11.58, 48.14];
         let q = Query { at: Some(munich), ..Default::default() };
-        // Local first: Bavaria, then Germany, then the world.
         assert_eq!(ids(&s, &q), vec!["by-flur", "de-dop", "world-s2"]);
         let q = Query { text: "aerial".into(), at: Some([4.66, 51.81]), ..Default::default() };
         assert_eq!(ids(&s, &q), vec!["world-s2"]);
@@ -663,7 +609,6 @@ mod tests {
         let world: Vec<&Service> = all.iter().filter(|s| s.source == Source::World).collect();
         assert!(world.len() >= 600, "{}", world.len());
         assert!(world.iter().all(|s| s.bbox.is_some() && !s.crs.is_empty()), "every worldwide service has a box and a CRS");
-        // Cadastral parcels at a few places around the world.
         for (place, p) in [("Munich", [11.58, 48.14]), ("Sydney", [151.2, -33.87]), ("Dordrecht", [4.66, 51.81]), ("Vienna", [16.37, 48.21])] {
             let q = Query { text: "cadastral parcels".into(), at: Some(p), ..Default::default() };
             assert!(!search(&all, &q).is_empty(), "no cadastre at {place}");
@@ -673,8 +618,6 @@ mod tests {
         assert_eq!(unique.len(), presets.len(), "preset ids are unique");
     }
 
-    /// Online: GetCapabilities of one WMS or WFS in each of a dozen countries
-    /// parses with the existing reader. `cargo test --release -p open-infra --lib capabilities_online -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn capabilities_online() {

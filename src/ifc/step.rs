@@ -1,10 +1,6 @@
-//! ISO 10303-21 (STEP physical file) output: instance numbers, the value
-//! syntax of IFC files and IFC GlobalIds.
-
 use std::fmt::Write as _;
 use std::io::{self, Write};
 
-/// An instance number, written as `#n`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Id(pub u64);
 
@@ -14,14 +10,12 @@ impl std::fmt::Display for Id {
     }
 }
 
-/// The DATA section, written as instances are added.
 pub struct Step<W: Write> {
     out: W,
     next: u64,
 }
 
 impl<W: Write> Step<W> {
-    /// Header and the start of the DATA section.
     pub fn new(mut out: W, view: &str, name: &str, time: &str, author: &str, organisation: &str, system: &str, schema: &str) -> io::Result<Self> {
         writeln!(out, "ISO-10303-21;")?;
         writeln!(out, "HEADER;")?;
@@ -33,7 +27,6 @@ impl<W: Write> Step<W> {
         Ok(Step { out, next: 1 })
     }
 
-    /// `#n=ENTITY(args);` with `args` already in STEP syntax.
     pub fn add(&mut self, entity: &str, args: &str) -> io::Result<Id> {
         let id = Id(self.next);
         self.next += 1;
@@ -41,7 +34,6 @@ impl<W: Write> Step<W> {
         Ok(id)
     }
 
-    /// The number of instances written so far.
     pub fn count(&self) -> u64 {
         self.next - 1
     }
@@ -54,7 +46,6 @@ impl<W: Write> Step<W> {
     }
 }
 
-/// A REAL: the shortest form that reads back, always with a decimal point.
 pub fn real(x: f64) -> String {
     if !x.is_finite() || x == 0.0 {
         return "0.".into();
@@ -66,7 +57,6 @@ pub fn real(x: f64) -> String {
     s
 }
 
-/// A coordinate in metres, to the micrometre.
 pub fn coord(x: f64) -> String {
     if !x.is_finite() {
         return "0.".into();
@@ -79,8 +69,6 @@ pub fn coord(x: f64) -> String {
     }
 }
 
-/// A STRING: quotes and backslashes doubled, everything outside printable
-/// ASCII as UTF-16 in `\X2\…\X0\`.
 pub fn text(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('\'');
@@ -114,7 +102,6 @@ fn flush_wide(out: &mut String, wide: &mut Vec<u16>) {
     out.push_str("\\X0\\");
 }
 
-/// An optional STRING: `$` when absent or empty.
 pub fn opt_text(s: Option<&str>) -> String {
     match s {
         Some(s) if !s.is_empty() => text(s),
@@ -122,7 +109,6 @@ pub fn opt_text(s: Option<&str>) -> String {
     }
 }
 
-/// `(#1,#2,…)`.
 pub fn refs(ids: &[Id]) -> String {
     let mut s = String::with_capacity(ids.len() * 8 + 2);
     s.push('(');
@@ -136,13 +122,11 @@ pub fn refs(ids: &[Id]) -> String {
     s
 }
 
-/// `(a,b,…)` of reals.
 pub fn reals(v: &[f64]) -> String {
     let parts: Vec<String> = v.iter().map(|x| real(*x)).collect();
     format!("({})", parts.join(","))
 }
 
-/// `((x,y,z),…)` of coordinates.
 pub fn coord_list<const N: usize>(pts: &[[f64; N]]) -> String {
     let mut s = String::with_capacity(pts.len() * N * 12 + 2);
     s.push('(');
@@ -163,7 +147,6 @@ pub fn coord_list<const N: usize>(pts: &[[f64; N]]) -> String {
     s
 }
 
-/// `((1,2,3),…)` of indices (1-based in IFC).
 pub fn index_list<const N: usize>(v: &[[usize; N]]) -> String {
     let mut s = String::with_capacity(v.len() * N * 6 + 2);
     s.push('(');
@@ -184,12 +167,8 @@ pub fn index_list<const N: usize>(v: &[[usize; N]]) -> String {
     s
 }
 
-// ── GlobalId ─────────────────────────────────────────────────────────────────
-
-/// The IFC base-64 alphabet of a GlobalId.
 const B64: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
 
-/// 16 bytes → 22 characters: the first byte in 2, then 5 × 3 bytes in 4 each.
 pub fn compress(b: &[u8; 16]) -> String {
     let mut s = String::with_capacity(22);
     let mut put = |v: u32, n: u32| {
@@ -231,7 +210,6 @@ mod tests {
 
     #[test]
     fn guids_are_22_characters() {
-        // The ifcopenshell reference: 00000000-0000-0000-0000-000000000000 → 22 zeros.
         assert_eq!(compress(&[0; 16]), "0".repeat(22));
         assert_eq!(compress(&[255; 16]), format!("3{}", "$".repeat(21)));
     }
