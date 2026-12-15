@@ -600,7 +600,8 @@ fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
 }
 
 /// The whole terrain a tool works on: the selected faces (on any layer),
-/// else the current existing ground, else the design; with `OPPERVLAK=`,
+/// else the current existing ground, else the other terrains (a design,
+/// status T) but never a superseded one; with `OPPERVLAK=`,
 /// the selected faces of that status, else all of it. As one surface, the
 /// delivery on top counting where they overlap. With it, what it says
 /// about the deliveries when several show. Different height references
@@ -626,7 +627,10 @@ fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(Tin, String)
             }
             match surface(doc, 'B', Scope::All)? {
                 Some(c) => checked(Some(c)),
-                None => Ok(Tin::design(doc)?.map(|t| (t, String::new()))),
+                None => {
+                    let other = doc.model_space_entities().filter(|e| terrain_status(e).is_some() && super::levering::superseded_by(e).is_none());
+                    Ok(Tin::read(other)?.map(|t| (t, String::new())))
+                }
             }
         }
     }

@@ -1427,6 +1427,27 @@ def existing_ground(root, ahn=False):
             run("CIV_CONTOURS INTERVAL=1", "loose")
             assert "+1,00" in result("loose")["message"] and "+3,00" in result("loose")["message"], result("loose")
 
+    @case("contours and the height analysis without existing ground read a terrain of status T, never a superseded one")
+    def _():
+        with drawing(root) as (send, run):
+            run(site, "site")
+            run(f"CIV_LANDXML {square('Oud', 100, 0, 20, 10.0, file='oldV')}", "old")
+            run(f"CIV_LANDXML {square('Nieuw', 100, 0, 20, 11.0, file='newV')} VERVANGT=Oud", "new")
+            new = meshes(send, "Nieuw")
+            send("run", cmd=f"-LAYER UNLOCK {new[0]['layer']} ")
+            send("select", handles=[e["handle"] for e in new])
+            send("run", cmd="ERASE")
+            send("select", handles=[])
+            assert not meshes(send, "Nieuw")
+            sloped = survey("sloped", grid("Talud", range(0, 21, 10), range(0, 21, 10), lambda x, y: 1.0 + 0.1 * x))
+            run(f"CIV_LANDXML {sloped} STATUS=T", "sloped")
+            run("CIV_CONTOURS INTERVAL=1", "contoursT")
+            message = result("contoursT")["message"]
+            assert "+1,00" in message and "+3,00" in message and "+10,00" not in message, message
+            run("CIV_ELEVATION_ANALYSIS", "analysisT")
+            data = result("analysisT")["data"]
+            assert "Oud" not in json.dumps(data), data
+
     @case("G20: OPPERVLAK=B with a design selected reads the existing ground")
     def _():
         with drawing(root) as (send, run):
