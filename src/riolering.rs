@@ -45,8 +45,18 @@ fn record(f: &Feature) -> ExtendedDataRecord {
 
 const CUT: &str = "afgeknipt";
 
-fn as_cut<'a>(lines: impl Iterator<Item = &'a [XY]>, data: impl Iterator<Item = String>, unit: f64) -> String {
-    let mut parts: Vec<String> = lines.map(|l| l.iter().map(|p| format!("{} {}", (p[0] / unit).round() as i64, (p[1] / unit).round() as i64)).collect::<Vec<_>>().join(",")).collect();
+fn as_cut(lines: &[&EntityType], data: impl Iterator<Item = String>, unit: f64) -> String {
+    let at = |v: f64| (v / unit).round() as i64;
+    let mut parts: Vec<String> = lines
+        .iter()
+        .filter_map(|e| match e {
+            EntityType::LwPolyline(p) => Some(
+                format!("{} {} {} {} {:.6} {:.6} {:.6}|", at(p.elevation), at(p.thickness), at(p.constant_width), p.is_closed, p.normal.x, p.normal.y, p.normal.z)
+                    + &p.vertices.iter().map(|v| format!("{} {} {:.6} {} {}", at(v.location.x), at(v.location.y), v.bulge, at(v.start_width), at(v.end_width))).collect::<Vec<_>>().join(","),
+            ),
+            _ => None,
+        })
+        .collect();
     parts.sort();
     let mut data: Vec<String> = data.filter(|d| d.split_once('=').is_none_or(|(k, _)| k != CUT)).collect();
     data.sort();
@@ -81,8 +91,10 @@ fn reaches_further(drawn: &[&EntityType], now: &[(Vec<XY>, bool)], tol: f64) -> 
 }
 
 fn left_as_cut(drawn: &[&EntityType], layer: &str, unit: f64) -> bool {
-    let Some(lines) = polylines_of(drawn).filter(|_| drawn.iter().all(|e| e.common().layer == layer)) else { return false };
-    drawn.iter().all(|e| crate::object_data::value(e, CUT).is_some_and(|m| m == as_cut(lines.iter().map(Vec::as_slice), crate::object_data::fields(e).map(|(k, v)| format!("{k}={v}")), unit)))
+    if polylines_of(drawn).is_none() || drawn.iter().any(|e| e.common().layer != layer) {
+        return false;
+    }
+    drawn.iter().all(|e| crate::object_data::value(e, CUT).is_some_and(|m| m == as_cut(drawn, crate::object_data::fields(e).map(|(k, v)| format!("{k}={v}")), unit)))
 }
 
 pub fn import(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -148,12 +160,13 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             let total = |ls: &[(Vec<XY>, bool)]| ls.iter().map(|(l, _)| length(l)).sum::<f64>();
             let cut = opt.clip && !lines.is_empty() && total(&vector::feature_to_drawing(site, feat, &*to_site, f, false).0) > total(&lines) + 1e-3 * f;
             let mut d = opt.object_data.then(|| record(feat));
-            if let Some(d) = d.as_mut().filter(|_| cut) {
+            if let (Some(d), Some(g)) = (d.as_mut().filter(|_| cut), &line_layer) {
                 let stored = d.values.iter().filter_map(|v| match v {
                     XDataValue::String(s) => Some(s.clone()),
                     _ => None,
                 });
-                let mark = as_cut(lines.iter().map(|(l, _)| l.as_slice()), stored, 1e-3 * f);
+                let shapes = emit::polylines(&lines, &g.name, k, None);
+                let mark = as_cut(&shapes.iter().collect::<Vec<_>>(), stored, 1e-3 * f);
                 d.values.insert(0, XDataValue::String(format!("{CUT}={mark}")));
             }
             let first = entities.len();
