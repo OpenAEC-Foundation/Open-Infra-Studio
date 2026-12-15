@@ -30,9 +30,6 @@ defaults:
   run:
     shell: bash
 
-env:
-  RUST_TOOLCHAIN: "1.99.1"
-
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -69,10 +66,9 @@ jobs:
             echo "go=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - if: steps.todo.outputs.go == 'true'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Rust from rust-toolchain.toml
+        if: steps.todo.outputs.go == 'true'
+        run: rustup toolchain install --no-self-update
       # No rust-cache here: this job builds an unreviewed host, and a cache it
       # saved would be restored by the CI runs that gate merges.
       - name: Pin both plugins, set the version, write release notes and the PR body

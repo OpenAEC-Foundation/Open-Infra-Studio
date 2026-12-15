@@ -44,7 +44,7 @@ De validatie gebruikt geen live GIS- of validatiedienst. Het installeren van de 
 
 ## Zelf herhalen
 
-Gebruik de Rust-versie uit `.github/workflows/test.yml` (momenteel 1.99.1) en Python 3.12. Voer vanaf de repositoryroot uit:
+Gebruik Python 3.12; `rust-toolchain.toml` kiest de Rust-versie. Voer vanaf de repositoryroot uit:
 
 ```sh
 python3 -m venv /tmp/open-infra-ifc-venv

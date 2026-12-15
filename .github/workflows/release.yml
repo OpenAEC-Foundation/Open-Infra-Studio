@@ -12,9 +12,6 @@ permissions:
   contents: read
 
 env:
-  # Pinned for reproducible builds. Up to plugin API 13 this had to equal the
-  # host's rustc; from API 14 the host no longer compares compilers.
-  RUST_TOOLCHAIN: "1.99.1"
   RELEASE_TAG: ${{ github.ref_name }}
 
 jobs:
@@ -91,9 +88,8 @@ jobs:
             got=$(grep -m1 -E '^version = ' "$f" | cut -d'"' -f2)
             [ "$got" = "$want" ] || { echo "::error::$f has version $got, the tag is $RELEASE_TAG: run scripts/version.sh $want"; exit 1; }
           done
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Rust from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
       # Keep compiled dependencies separate from the offline test cache. The
       # workspace plugins are rebuilt before staging and signing as before.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2

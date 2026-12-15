@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ReleaseDependencyCacheTest(unittest.TestCase):
     def assert_release_workflow(self, workflow):
         steps = re.split(r'^      - ', workflow, flags=re.MULTILINE)[1:]
-        toolchains = [i for i, step in enumerate(steps) if 'uses: dtolnay/rust-toolchain@' in step]
+        toolchains = [i for i, step in enumerate(steps) if 'run: rustup toolchain install --no-self-update' in step]
         caches = [i for i, step in enumerate(steps) if 'uses: Swatinem/rust-cache@' in step]
         self.assertEqual(len(toolchains), 1)
         self.assertEqual(len(caches), 1, 'alle native matrixjobs moeten dependencies kunnen herstellen')
@@ -56,16 +56,15 @@ class ReleaseDependencyCacheTest(unittest.TestCase):
         self.assertRegex(workflow, r'(?m)^  push:\n    branches: \[main\]$')
         self.assertNotRegex(workflow, r'(?m)^  (pull_request|pull_request_target|schedule):')
         self.assertNotRegex(workflow, r'(?m)^    tags:')
-        for path in ['Cargo.toml', 'Cargo.lock', 'civiel/Cargo.toml',
+        for path in ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'civiel/Cargo.toml',
                      '.github/workflows/release.yml', '.github/workflows/native-cache.yml']:
             self.assertIn(f'      - "{path}"', workflow)
         self.assertIn('permissions:\n  contents: read', workflow)
         self.assertNotRegex(workflow, r'secrets\.|action-gh-release|signing-action|notarytool|codesign')
         release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
-        versions = [re.findall(r'^  RUST_TOOLCHAIN: "([^"]+)"$', text, re.MULTILINE)
-                    for text in [workflow, release]]
-        self.assertEqual(len(versions[0]), 1)
-        self.assertEqual(versions[0], versions[1])
+        for text in [workflow, release]:
+            self.assertNotIn('RUST_TOOLCHAIN', text, 'rust-toolchain.toml kiest de compiler van de host')
+            self.assertEqual(text.count('run: rustup toolchain install --no-self-update'), 1)
         self.assertEqual(set(re.findall(r'os: ([\w.-]+)', workflow)),
                          set(re.findall(r'os: ([\w.-]+)', release)))
         self.assertEqual(re.findall(r'^      - run: (cargo .+)$', workflow, re.MULTILINE),
@@ -79,7 +78,7 @@ class ReleaseDependencyCacheTest(unittest.TestCase):
         self.assertRegex(steps[cache[0]], r'Swatinem/rust-cache@[0-9a-f]{40}\b')
         self.assertRegex(steps[cache[0]], r'(?m)^\s+shared-key: release\s*$')
         self.assertNotRegex(steps[cache[0]], r'(cache-workspace-crates|cache-on-failure):\s*[\x22\x27]?true')
-        toolchain = next(i for i, step in enumerate(steps) if 'dtolnay/rust-toolchain@' in step)
+        toolchain = next(i for i, step in enumerate(steps) if 'run: rustup toolchain install --no-self-update' in step)
         self.assertLess(toolchain, cache[0])
         for i, step in enumerate(steps):
             if re.search(r'\bcargo (test|build)\b', step):

@@ -22,7 +22,7 @@ class CiDependencyCacheTest(unittest.TestCase):
 
     def assert_job_restores_dependencies(self, name, job):
         steps = re.split(r'^      - ', job, flags=re.MULTILINE)[1:]
-        toolchain = [i for i, step in enumerate(steps) if 'uses: dtolnay/rust-toolchain@' in step]
+        toolchain = [i for i, step in enumerate(steps) if 'run: rustup toolchain install --no-self-update' in step]
         caches = [i for i, step in enumerate(steps) if 'uses: Swatinem/rust-cache@' in step]
         self.assertEqual(len(caches), 1, f'{name}: iedere Rust-job moet dependencies hergebruiken')
         self.assertEqual(len(toolchain), 1)
