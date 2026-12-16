@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DxfReader, EntityType};
 
 use super::{api, rerun, CivielOptions, Ctx, Out};
@@ -161,7 +162,7 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
             let label = format!("{} {}{first}", compare::kind_label(&r.kind), r.name);
             let h = 2.0 * ctx.k;
             let (cx, top) = ((min[0] + max[0]) / 2.0 * f, max[1] * f);
-            let half = 0.31 * h * label.chars().count() as f64;
+            let half = 0.31 * h * label.chars().count() as f64 + h;
             let first_y = top + 2.5 * h;
             let mut y = first_y;
             while placed.iter().any(|b: &[f64; 4]| cx - half < b[2] && b[0] < cx + half && y - 0.7 * h < b[3] && b[1] < y + 0.7 * h) {
@@ -171,13 +172,23 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
             if y > first_y {
                 out.put(&text, crate::emit::polylines(&[(vec![[cx, y - 0.7 * h], [cx, top + 0.5 * h]], false)], &text.name, 1.0, None));
             }
-            out.put(&text, [ctx.text([cx, y], &label, 2.0, 0.0, &text, None)]);
+            out.put(&text, [left_text([cx - half + h, y - 0.35 * h], &label, h, &text.name)]);
         }
     }
     let key = overlay_key();
     let label = tr("Vergelijking", "Comparison");
     let (_, drawn, _) = rerun::replace(label, Some(&key), Ok, || if out.is_empty() { Ok(Vec::new()) } else { out.write_handles(label) })?;
     Ok(drawn.len())
+}
+
+fn left_text(at: [f64; 2], value: &str, height: f64, layer: &str) -> EntityType {
+    let mut e = crate::emit::text(at, value, height, 0.0, layer, None);
+    if let EntityType::Text(t) = &mut e {
+        t.horizontal_alignment = TextHorizontalAlignment::Left;
+        t.vertical_alignment = TextVerticalAlignment::Baseline;
+        t.alignment_point = None;
+    }
+    e
 }
 
 fn arrow(from: [f64; 2], to: [f64; 2], head: f64, layer: &str) -> Vec<EntityType> {
