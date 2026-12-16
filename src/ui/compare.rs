@@ -115,7 +115,7 @@ impl ComparePage {
                     badge(ui, &format!("{} {}", r.count(Role::Design, c), c.label()), colour(c));
                 }
             });
-            for line in r.summary().iter().skip(1) {
+            for line in [Role::Derived, Role::Plain].into_iter().filter_map(|role| r.count_line(role)).chain(r.outside_line()) {
                 ui.label(RichText::new(line).small());
             }
         });

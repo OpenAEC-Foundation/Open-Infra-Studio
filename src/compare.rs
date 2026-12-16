@@ -193,6 +193,7 @@ impl Side {
             s.described = described.contains(&id);
             states.push(s);
         }
+        states.extend(sheets(doc, f, namespace));
         let mut seen: HashMap<(String, String), usize> = HashMap::new();
         for st in states.iter().filter(|s| s.role != Role::Plain) {
             *seen.entry((st.kind.clone(), st.name.clone())).or_default() += 1;
@@ -206,6 +207,28 @@ impl Side {
         }
         Side { name: name.to_string(), drawing, states, carries: None }
     }
+}
+
+fn sheets(doc: &CadDocument, f: f64, namespace: Uuid) -> Vec<State> {
+    use ocs_plugin_api::host::codec::objects::ObjectType;
+    let mut out = Vec::new();
+    for record in doc.block_records.iter().filter(|r| r.name.to_ascii_uppercase().starts_with("*PAPER_SPACE")) {
+        let parts: Vec<&EntityType> = record.entity_handles.iter().filter_map(|h| doc.get_entity(*h)).filter(|e| crate::object_data::value(e, "bladen").is_some()).collect();
+        let Some(set) = parts.first().and_then(|e| crate::object_data::value(e, "bladen")) else { continue };
+        let layout = match doc.objects.get(&record.layout) {
+            Some(ObjectType::Layout(l)) => l.name.clone(),
+            _ => record.name.clone(),
+        };
+        let mut shapes: Vec<Shape> = parts.iter().map(|e| shape_of(e, f)).collect();
+        let at = |sh: &Shape| sh.points.first().map(|p| p.map(|v| (v * 1000.0).round() as i64)).unwrap_or_default();
+        shapes.sort_by(|a, b| (&a.layer, &a.entity, at(a), &a.texts).cmp(&(&b.layer, &b.entity, at(b), &b.texts)));
+        let fields = BTreeMap::from([("bladen".to_string(), set.to_string())]);
+        let id = crate::identity::derive(namespace, &format!("sheet:{layout}"));
+        let mut s = State::new(id, "bladen".into(), layout, set.to_string(), fields, shapes.into_iter().enumerate().map(|(i, sh)| (i as u32, sh)).collect());
+        s.handles = parts.iter().map(|e| e.common().handle).collect();
+        out.push(s);
+    }
+    out
 }
 
 fn described_id(e: &EntityType, namespace: Uuid) -> Option<Uuid> {
@@ -682,23 +705,32 @@ impl Report {
                 .into(),
             );
         }
-        for (role, label) in [(Role::Design, tr("Objecten", "Objects")), (Role::Derived, tr("Afgeleid (labels, profielen, analyses)", "Derived (labels, profiles, analyses)")), (Role::Plain, tr("Losse CAD-elementen", "Plain CAD entities"))] {
-            let parts: Vec<String> = Change::ALL.iter().filter_map(|c| {
-                let n = self.count(role, *c);
-                (n > 0).then(|| format!("{n} {}", c.label()))
-            }).collect();
-            if !parts.is_empty() {
-                out.push(format!("{label}: {}", parts.join(", ")));
-            }
-        }
-        if self.outside > 0 {
-            out.push(format!(
+        out.extend([Role::Design, Role::Derived, Role::Plain].into_iter().filter_map(|role| self.count_line(role)));
+        out.extend(self.outside_line());
+        out
+    }
+
+    pub fn count_line(&self, role: Role) -> Option<String> {
+        let label = match role {
+            Role::Design => tr("Objecten", "Objects"),
+            Role::Derived => tr("Afgeleid (labels, profielen, bladen, analyses)", "Derived (labels, profiles, sheets, analyses)"),
+            Role::Plain => tr("Losse CAD-elementen", "Plain CAD entities"),
+        };
+        let parts: Vec<String> = Change::ALL.iter().filter_map(|c| {
+            let n = self.count(role, *c);
+            (n > 0).then(|| format!("{n} {}", c.label()))
+        }).collect();
+        (!parts.is_empty()).then(|| format!("{label}: {}", parts.join(", ")))
+    }
+
+    pub fn outside_line(&self) -> Option<String> {
+        (self.outside > 0).then(|| {
+            format!(
                 "{}: {}",
                 tr("Niet vergeleken (een GWSW-bestand draagt alleen de putten en leidingen van CIV_SEWER-riolen)", "Not compared (a GWSW file carries only the manholes and pipes of CIV_SEWER sewers)"),
                 self.outside
-            ));
-        }
-        out
+            )
+        })
     }
 
     pub fn csv(&self) -> String {
