@@ -135,6 +135,7 @@ struct Table {
     areas: Vec<Area>,
     grids: HashMap<&'static str, &'static str>,
     aliases: Vec<(&'static str, &'static str)>,
+    preferred: Vec<(&'static str, &'static str, &'static str)>,
 }
 
 fn number(text: &str) -> f64 {
@@ -204,6 +205,7 @@ impl Table {
                     table.ops.push(Op { code: key, name, method, source, target, accuracy: optional(accuracy), areas, superseded: *flag == "s" });
                 }
                 ["N", key, alias] => table.aliases.push((alias, key)),
+                ["P", first, last, steps, _] => table.preferred.push((first, last, steps)),
                 ["F", file, url, _] => {
                     table.grids.insert(file, url);
                 }
@@ -1349,6 +1351,21 @@ fn paths_between(t: &Table, a: &'static str, b: &'static str, authorities: &[&st
             }
         }
     }
+    let preferred = t.preferred.iter().find_map(|&(first, last, steps)| {
+        let steps: Vec<usize> = steps.split(' ').map(|code| t.op_index.get(code).copied()).collect::<Option<_>>()?;
+        let steps: Vec<usize> = match (first, last) {
+            _ if (first, last) == (a, b) => steps,
+            _ if (first, last) == (b, a) => steps.into_iter().rev().collect(),
+            _ => return None,
+        };
+        let mut at = a;
+        let legs = steps.into_iter().map(|op| {
+            let (forward, next) = step(op, at)?;
+            at = next;
+            Some((op, forward))
+        }).collect::<Option<Vec<_>>>()?;
+        path(t, &legs).filter(|_| at == b)
+    });
     for paths in [&mut direct, &mut pivots] {
         paths.sort_by(|p, q| {
             p.accuracy.metres().total_cmp(&q.accuracy.metres())
@@ -1358,7 +1375,10 @@ fn paths_between(t: &Table, a: &'static str, b: &'static str, authorities: &[&st
         });
     }
     direct.extend(pivots);
-    direct
+    match preferred {
+        Some(route) => std::iter::once(route).chain(direct).collect(),
+        None => direct,
+    }
 }
 
 pub fn transform(from: &str, to: &str, p: XY) -> Result<XY, String> {
@@ -1453,6 +1473,19 @@ mod tests {
         let ll = pivot.apply([530000.0, 180000.0]).unwrap();
         assert!((ll[0] + 0.128353940).abs() < 1e-8 && (ll[1] - 51.503990829).abs() < 1e-8, "{ll:?}");
         assert_eq!(pivot.accuracy(), Accuracy::Within(3.0));
+    }
+
+    #[test]
+    #[ignore]
+    fn wgs84_lands_in_rd_where_the_pdok_wfs_puts_it() {
+        assert!(super::super::rdnap::grids().is_some(), "set NSGI_GRIDS");
+        let rd = [176045.786, 318008.648];
+        for (from, p) in [("EPSG:4326", [5.686040075060925, 50.851524740811286]), ("EPSG:3857", [632967.0857859292, 6595072.072622891])] {
+            let t = Transformer::new(from, "EPSG:28992").unwrap();
+            let got = t.apply(p).unwrap();
+            assert!((got[0] - rd[0]).abs() < 0.002 && (got[1] - rd[1]).abs() < 0.002, "{from}: {got:?}, PDOK {rd:?}");
+            assert_eq!(t.accuracy(), Accuracy::Within(1.0), "{from}");
+        }
     }
 
     #[test]

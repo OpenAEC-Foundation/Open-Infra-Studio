@@ -14,6 +14,14 @@ DROPPED = ("+type=", "+no_defs", "+towgs84=", "+nadgrids=", "+geoidgrids=", "+ge
 ELLIPSOID_TOKENS = ("+ellps=", "+a=", "+b=", "+rf=", "+f=", "+R=", "+es=", "+e=")
 ARCSEC_PER_RAD = 180 * 3600 / math.pi
 FORMAT = "1"
+PREFERRED = [
+    (
+        "EPSG:6326", "EPSG:6289", ("EPSG:1149", "EPSG:9282"),
+        "Dutch suppliers disagree on WGS 84: PDOK's OGC API uses Amersfoort to WGS 84 (4), its WFS takes WGS 84 as ETRS89 "
+        "with RDNAPTRANS. Operation (4) approximates the latter, and drawings placed before this table went that way, so WGS 84 "
+        "reaches RD as ETRS89 through RDNAPTRANS2018.",
+    ),
+]
 
 
 def number(value):
@@ -319,6 +327,19 @@ class Table:
                 seen.add((alias, key))
                 self.lines.append(["N", key, clean(alias)])
 
+    def preferred(self):
+        operations = {line[1]: (line[4], line[5]) for line in self.lines if line[0] == "O"}
+        for first, last, steps, reason in PREFERRED:
+            at = first
+            for step in steps:
+                source, target = operations[step]
+                if at not in (source, target):
+                    sys.exit(f"{step} does not continue from {at}")
+                at = target if source == at else source
+            if at != last:
+                sys.exit(f"the preferred route from {first} ends at {at}, not {last}")
+            self.lines.append(["P", first, last, " ".join(steps), reason])
+
     def build(self):
         self.geodetic_datums()
         self.crs()
@@ -326,6 +347,7 @@ class Table:
         self.grid_ops()
         self.other_ops()
         self.concatenated()
+        self.preferred()
         self.aliases()
         for file, (url, open_license) in sorted(self.grids.items()):
             self.lines.append(["F", file, url or "", "1" if open_license else "0"])

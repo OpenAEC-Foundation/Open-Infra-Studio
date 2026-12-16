@@ -285,18 +285,18 @@ pub fn nap_with(grids: &Grids, lat: f64, lon: f64, h: f64) -> Option<f64> {
 pub const PACKAGE_URL: &str = "https://www.nsgi.nl/documents/d/nsgi/rdnaptrans2018_v220627-zip";
 pub const ATTRIBUTION: &str = "RD correction grid and quasi-geoid: © NSGI. CC BY 4.0 according to the RDNAPTRANS2018 documentation (appendix 2 and 4); the package's license.txt names CC BY-ND 4.0. The files are kept unchanged.";
 
-fn grid_dir() -> PathBuf {
-    super::servers::config_dir().join("rdnap2018")
+fn grid_dir() -> Option<PathBuf> {
+    if cfg!(test) {
+        return std::env::var_os("NSGI_GRIDS").map(PathBuf::from);
+    }
+    Some(super::servers::config_dir().join("rdnap2018"))
 }
 
 fn loaded() -> &'static Mutex<Option<&'static Grids>> {
     static G: OnceLock<Mutex<Option<&'static Grids>>> = OnceLock::new();
     G.get_or_init(|| {
-        let dir = grid_dir();
-        let g = match (std::fs::read_to_string(dir.join("rdcorr2018.txt")), std::fs::read_to_string(dir.join("nlgeo2018.txt"))) {
-            (Ok(c), Ok(n)) => Grids::parse(&c, &n).ok().map(|g| &*Box::leak(Box::new(g))),
-            _ => None,
-        };
+        let read = |dir: PathBuf| Some((std::fs::read_to_string(dir.join("rdcorr2018.txt")).ok()?, std::fs::read_to_string(dir.join("nlgeo2018.txt")).ok()?));
+        let g = grid_dir().and_then(read).and_then(|(c, n)| Grids::parse(&c, &n).ok()).map(|g| &*Box::leak(Box::new(g)));
         Mutex::new(g)
     })
 }
@@ -311,6 +311,7 @@ pub fn ensure_grids(progress: &dyn Fn(String)) -> Result<&'static Grids, String>
     if let Some(g) = grids() {
         return Ok(g);
     }
+    let dir = grid_dir().ok_or("NSGI_GRIDS")?;
     progress("NSGI RD-correctiegrid en quasi-geoïde downloaden (7 MB)…".into());
     let zip_bytes = super::http::get(PACKAGE_URL)?.body;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|e| format!("NSGI package: {e}"))?;
@@ -322,7 +323,6 @@ pub fn ensure_grids(progress: &dyn Fn(String)) -> Result<&'static Grids, String>
     };
     let (rdcorr, nlgeo) = (take("rdcorr2018.txt")?, take("nlgeo2018.txt")?);
     let g = Grids::parse(&rdcorr, &nlgeo)?;
-    let dir = grid_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("rdcorr2018.txt"), rdcorr).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("nlgeo2018.txt"), nlgeo).map_err(|e| e.to_string())?;
