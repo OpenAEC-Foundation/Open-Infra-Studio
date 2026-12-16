@@ -332,16 +332,6 @@ pub fn ensure_grids(progress: &dyn Fn(String)) -> Result<&'static Grids, String>
     Ok(leaked)
 }
 
-pub fn prefetch() {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    if cfg!(test) || grids().is_some() || STARTED.set(()).is_err() {
-        return;
-    }
-    std::thread::spawn(|| {
-        let _ = ensure_grids(&|_| {});
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

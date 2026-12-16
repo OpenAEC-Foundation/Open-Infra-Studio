@@ -149,7 +149,7 @@ pub fn envelope(b: [f64; 4], t: &crs::Transformer) -> Result<[f64; 4], String> {
             [b[0], b[1] + (b[3] - b[1]) * f],
             [b[2], b[1] + (b[3] - b[1]) * f],
         ] {
-            let q = t.apply(p)?;
+            let q = t.probe(p)?;
             minx = minx.min(q[0]);
             miny = miny.min(q[1]);
             maxx = maxx.max(q[0]);

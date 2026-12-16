@@ -5,7 +5,7 @@ use image::{ImageFormat, Rgba, RgbaImage};
 use crate::lang::tr;
 
 use super::caps::{WmsCaps, WmsLayer};
-use super::crs::{is_geographic, Transformer};
+use super::crs::{is_geographic, Placement, Transformer};
 use super::http;
 use super::servers::MapServer;
 use super::site::{envelope, Site};
@@ -95,8 +95,7 @@ fn get_map_url(caps: &WmsCaps, layer: &str, crs: &str, b: [f64; 4], w: u32, h: u
     )
 }
 
-pub(crate) fn warp(src: &RgbaImage, src_crs: &str, src_bbox: [f64; 4], dst_crs: &str, dst_bbox: [f64; 4], w: u32, h: u32) -> Result<RgbaImage, String> {
-    let inv = Transformer::new(dst_crs, src_crs)?;
+pub(crate) fn warp(src: &RgbaImage, to_source: &Transformer, src_bbox: [f64; 4], dst_bbox: [f64; 4], w: u32, h: u32) -> Result<RgbaImage, String> {
     const G: usize = 32;
     let (sw, sh) = (src.width() as f64, src.height() as f64);
     let mut gu = vec![f64::NAN; (G + 1) * (G + 1)];
@@ -105,7 +104,7 @@ pub(crate) fn warp(src: &RgbaImage, src_crs: &str, src_bbox: [f64; 4], dst_crs: 
         for i in 0..=G {
             let x = dst_bbox[0] + (dst_bbox[2] - dst_bbox[0]) * (i as f64 / G as f64);
             let y = dst_bbox[3] - (dst_bbox[3] - dst_bbox[1]) * (j as f64 / G as f64);
-            if let Ok(p) = inv.apply([x, y]) {
+            if let Ok(p) = to_source.apply([x, y]) {
                 gu[j * (G + 1) + i] = (p[0] - src_bbox[0]) / (src_bbox[2] - src_bbox[0]) * sw;
                 gv[j * (G + 1) + i] = (src_bbox[3] - p[1]) / (src_bbox[3] - src_bbox[1]) * sh;
             }
@@ -237,9 +236,9 @@ struct WmsGrid {
 }
 
 impl WmsGrid {
-    fn new(site: &Site, crs: String) -> Result<Self, String> {
+    fn new(site: &Site, crs: String, placement: &Placement) -> Result<Self, String> {
         let (bbox, span) = wms_extent(site)?;
-        let (source_bbox, displacement) = wms_source(site, bbox, &crs)?;
+        let (source_bbox, displacement) = wms_source(site, bbox, &crs, placement)?;
         Ok(Self { bbox, span, crs, source_bbox, displacement })
     }
 
@@ -280,12 +279,12 @@ impl WmsGrid {
 
 pub fn wms_size(site: &Site, layer: &WmsLayer, resolution: f64) -> Result<WmsSize, String> {
     valid_resolution(resolution)?;
-    Ok(WmsGrid::new(site, request_crs(layer, &site.crs))?.at(resolution))
+    Ok(WmsGrid::new(site, request_crs(layer, &site.crs), &Placement::default())?.at(resolution))
 }
 
 pub fn wms_fit(site: &Site, layer: &WmsLayer, resolution: f64) -> Result<f64, String> {
     valid_resolution(resolution)?;
-    WmsGrid::new(site, request_crs(layer, &site.crs))?.fit(resolution)
+    WmsGrid::new(site, request_crs(layer, &site.crs), &Placement::default())?.fit(resolution)
 }
 
 fn valid_resolution(resolution: f64) -> Result<(), String> {
@@ -296,6 +295,7 @@ fn valid_resolution(resolution: f64) -> Result<(), String> {
 }
 
 pub fn import_wms(
+    placement: &Placement,
     site: &Site,
     caps: &WmsCaps,
     layer: &WmsLayer,
@@ -303,10 +303,11 @@ pub fn import_wms(
     out_dir: &Path,
     progress: &dyn Fn(String),
 ) -> Result<WmsImport, String> {
-    import_wms_mosaic(site, caps, layer, opt, false, out_dir, progress)
+    import_wms_mosaic(placement, site, caps, layer, opt, false, out_dir, progress)
 }
 
 pub(crate) fn import_aerial_wms(
+    placement: &Placement,
     site: &Site,
     caps: &WmsCaps,
     layer: &WmsLayer,
@@ -315,7 +316,7 @@ pub(crate) fn import_aerial_wms(
     progress: &dyn Fn(String),
 ) -> Result<WmsImport, String> {
     let opt = Options { resolution: finest, format: default_format(caps, &layer.name), confirmed_large: false };
-    import_wms_mosaic(site, caps, layer, &opt, true, out_dir, progress)
+    import_wms_mosaic(placement, site, caps, layer, &opt, true, out_dir, progress)
 }
 
 fn source_displacement(bbox: [f64; 4], to_project: &Transformer) -> Result<[[f64; 2]; 2], String> {
@@ -324,12 +325,12 @@ fn source_displacement(bbox: [f64; 4], to_project: &Transformer) -> Result<[[f64
     for y in [0.0, 0.5, 1.0] {
         for x in [0.0, 0.5, 1.0] {
             let p = [bbox[0] + x * span[0], bbox[1] + y * span[1]];
-            let q = to_project.apply(p)?;
+            let q = to_project.probe(p)?;
             for (axis, position) in [x, y].into_iter().enumerate() {
                 let mut neighbor = p;
                 let sign = if position == 1.0 { -1.0 } else { 1.0 };
                 neighbor[axis] += sign * span[axis] / 1024.0;
-                let r = to_project.apply(neighbor)?;
+                let r = to_project.probe(neighbor)?;
                 for (d, (a, b)) in displacement[axis].iter_mut().zip(q.into_iter().zip(r)) {
                     *d = d.max((a - b).abs() * 1024.0);
                 }
@@ -342,12 +343,12 @@ fn source_displacement(bbox: [f64; 4], to_project: &Transformer) -> Result<[[f64
     Ok(displacement)
 }
 
-fn wms_source(site: &Site, bbox: [f64; 4], crs: &str) -> Result<([f64; 4], Option<[[f64; 2]; 2]>), String> {
+fn wms_source(site: &Site, bbox: [f64; 4], crs: &str, placement: &Placement) -> Result<([f64; 4], Option<[[f64; 2]; 2]>), String> {
     if crs == site.crs {
         return Ok((bbox, None));
     }
-    let source = envelope(bbox, &Transformer::new(&site.crs, crs)?)?;
-    let measure = source_displacement(source, &Transformer::new(crs, &site.crs)?)?;
+    let source = envelope(bbox, &placement.transformer(&site.crs, crs)?)?;
+    let measure = source_displacement(source, &placement.transformer(crs, &site.crs)?)?;
     Ok((source, Some(measure)))
 }
 
@@ -476,7 +477,9 @@ fn fetch_wms_tile(url: &str, width: u32, height: u32, pdok_orthophoto: bool) -> 
     Ok(img)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn import_wms_mosaic(
+    placement: &Placement,
     site: &Site,
     caps: &WmsCaps,
     layer: &WmsLayer,
@@ -489,7 +492,7 @@ fn import_wms_mosaic(
     valid_resolution(opt.resolution)?;
     let (identifier, transform) = wms_crs(&layer.crs, &site.crs);
     super::crs::ensure(&transform)?;
-    let grid = WmsGrid::new(site, transform)?;
+    let grid = WmsGrid::new(site, transform, placement)?;
     let (bbox, span, source_bbox, direct) = (grid.bbox, grid.span, grid.source_bbox, grid.direct());
     let crs = grid.crs.clone();
     let budget = pixel_budget(automatic, opt.confirmed_large);
@@ -551,7 +554,7 @@ fn import_wms_mosaic(
     }
     if !direct {
         progress(format!("{} {}…", tr("Kaartbeeld herprojecteren naar", "Reprojecting map image to"), site.crs));
-        mosaic = warp(&mosaic, &crs, source_bbox, &site.crs, bbox, px[0], px[1])?;
+        mosaic = warp(&mosaic, &placement.transformer(&site.crs, &crs)?, source_bbox, bbox, px[0], px[1])?;
     }
     let jpeg = opt.format == "image/jpeg" && missing.is_empty() && px.iter().all(|&n| n <= u16::MAX.into());
     let path = save_wms_mosaic(&mosaic, &layer.name, out_dir, jpeg)?;
@@ -646,7 +649,7 @@ pub fn wms_map_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLayer) -> Resu
     wms_extent(site)?;
     let crs = request_crs(layer, &site.crs);
     super::crs::ensure(&crs)?;
-    let grid = WmsGrid::new(site, crs)?;
+    let grid = WmsGrid::new(site, crs, &Placement::default())?;
     let fits = |res: f64| grid.at(res).pixels() as f64 <= MAP_BUDGET_PX;
     let metre = super::crs::metres_per_unit(&grid.crs).ok_or_else(|| {
         crate::lang::tr_format!("onbekende eenheid van coördinatenstelsel {}.", "unknown unit of coordinate system {}.", grid.crs)
@@ -865,7 +868,7 @@ mod map_resolution_tests {
         let res = wms_map_resolution(&area, &caps, &layer(&caps, "utm")).unwrap();
         assert_eq!(res, 2.5);
         let (bbox, span) = wms_extent(&area).unwrap();
-        let (source_bbox, measure) = wms_source(&area, bbox, "EPSG:32631").unwrap();
+        let (source_bbox, measure) = wms_source(&area, bbox, "EPSG:32631", &Placement::default()).unwrap();
         let source = projected_source_size(measure.unwrap(), span, raster_size(span, res));
         for axis in 0..2 {
             let pitch = (source_bbox[axis + 2] - source_bbox[axis]) / f64::from(source[axis]);
@@ -888,7 +891,7 @@ mod map_resolution_tests {
         let caps = super::super::caps::parse_wms("https://example.org/wms", xml).unwrap();
         let res = wms_map_resolution(&area, &caps, &layer(&caps, "feet")).unwrap();
         let (bbox, span) = wms_extent(&area).unwrap();
-        let (source_bbox, measure) = wms_source(&area, bbox, "EPSG:2263").unwrap();
+        let (source_bbox, measure) = wms_source(&area, bbox, "EPSG:2263", &Placement::default()).unwrap();
         let source = projected_source_size(measure.unwrap(), span, raster_size(span, res));
         for axis in 0..2 {
             let feet = (source_bbox[axis + 2] - source_bbox[axis]) / f64::from(source[axis]);
@@ -922,7 +925,7 @@ mod map_resolution_tests {
         let mercator = WmsLayer { name: "kaart".into(), title: "kaart".into(), crs: vec!["EPSG:3857".into()], bbox: None };
         let res = wms_map_resolution(&corridor, &cadastre(), &mercator).unwrap();
         let (bbox, span) = wms_extent(&corridor).unwrap();
-        let (_, measure) = wms_source(&corridor, bbox, "EPSG:3857").unwrap();
+        let (_, measure) = wms_source(&corridor, bbox, "EPSG:3857", &Placement::default()).unwrap();
         let source = |res| pixel_count(projected_source_size(measure.unwrap(), span, raster_size(span, res))) as f64;
         assert!(pixels(span, FINEST_MAP) <= MAP_BUDGET_PX);
         assert!(source(FINEST_MAP) > MAP_BUDGET_PX);
@@ -1061,7 +1064,7 @@ mod map_resolution_tests {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0)], |_| true);
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&site(213.0, 278.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Placement::default(), &site(213.0, 278.0), &cache, &opt, &dir, &|_| {}).unwrap();
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [26, 34]);
@@ -1073,7 +1076,7 @@ mod map_resolution_tests {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0), (2, 0.5)], |_| true);
         let dir = import_dir();
         let opt = Options { resolution: 0.5, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&site(3000.0, 3000.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Placement::default(), &site(3000.0, 3000.0), &cache, &opt, &dir, &|_| {}).unwrap();
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [375, 375]);
@@ -1088,7 +1091,7 @@ mod map_resolution_tests {
         assert_eq!(res, 0.125);
         let dir = import_dir();
         let opt = Options { resolution: res, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&area, &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Placement::default(), &area, &cache, &opt, &dir, &|_| {}).unwrap();
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1102,7 +1105,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1116,7 +1119,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1130,7 +1133,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [800, 800]);
     }
@@ -1144,7 +1147,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.1, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1155,7 +1158,7 @@ mod map_resolution_tests {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 0.5), (2, 0.125)], |_| false);
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let result = import_xyz(&site(100.0, 100.0), &cache, &opt, &dir, &|_| {});
+        let result = import_xyz(&Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {});
         let _ = std::fs::remove_dir_all(&dir);
         assert!(result.is_err(), "{result:?}");
     }
@@ -1187,7 +1190,7 @@ mod map_resolution_tests {
         let (server, asked) = tile_server(18);
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&site(213.0, 278.0), &server, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         let asked = asked.lock().unwrap();
         assert_eq!(asked[0], 19);
@@ -1202,7 +1205,7 @@ mod map_resolution_tests {
         let (server, asked) = tile_server(-1);
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        assert!(import_xyz(&site(213.0, 278.0), &server, &opt, &dir, &|_| {}).is_err());
+        assert!(import_xyz(&Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).is_err());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(*asked.lock().unwrap(), vec![19, 18, 17, 16]);
     }
@@ -1217,7 +1220,7 @@ mod map_resolution_tests {
         let (server, asked) = tiles_answered_by(move |z, x, y| if z == 19 && (x, y) == last { "404 Not Found" } else { "200 OK" });
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&area, &server, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Placement::default(), &area, &server, &opt, &dir, &|_| {}).unwrap();
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         let asked = asked.lock().unwrap();
@@ -1233,7 +1236,7 @@ mod map_resolution_tests {
             let (server, asked) = tiles_answered_by(move |_, _, _| status);
             let dir = import_dir();
             let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-            let err = import_xyz(&site(213.0, 278.0), &server, &opt, &dir, &|_| {}).unwrap_err();
+            let err = import_xyz(&Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).unwrap_err();
             let _ = std::fs::remove_dir_all(&dir);
             assert!(err.starts_with(&format!("HTTP {}", &status[..3])), "{err}");
             assert_eq!(*asked.lock().unwrap(), vec![19], "{status}");
@@ -1255,11 +1258,11 @@ pub struct XyzPlan {
 }
 
 pub fn xyz_plan(site: &Site, server: &MapServer, resolution: f64) -> Result<XyzPlan, String> {
-    xyz_plan_upto(site, server, resolution, xyz_max_zoom(server))
+    xyz_plan_upto(&Placement::default(), site, server, resolution, xyz_max_zoom(server))
 }
 
-fn xyz_plan_upto(site: &Site, server: &MapServer, resolution: f64, max_zoom: i32) -> Result<XyzPlan, String> {
-    let merc = envelope(site.bbox(), &Transformer::new(&site.crs, "EPSG:3857")?)?;
+fn xyz_plan_upto(placement: &Placement, site: &Site, server: &MapServer, resolution: f64, max_zoom: i32) -> Result<XyzPlan, String> {
+    let merc = envelope(site.bbox(), &placement.transformer(&site.crs, "EPSG:3857")?)?;
     let z_ideal = f64::from(max_zoom) + (drawing_pitch(site, "EPSG:3857", mercator_pixel(max_zoom))? / resolution).log2();
     let min_zoom = (server.min_zoom.unwrap_or(0) as i32).min(max_zoom);
     let mut z = (z_ideal.ceil() as i32).clamp(min_zoom, max_zoom);
@@ -1308,18 +1311,18 @@ fn fetch_tiles(server: &MapServer, plan: &XyzPlan, progress: &dyn Fn(String)) ->
     Ok(canvas)
 }
 
-pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
+pub fn import_xyz(placement: &Placement, site: &Site, server: &MapServer, opt: &Options, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let bbox = site.bbox();
     if super::arcgis::is_tile_cache(&server.url) {
-        let (canvas, crs, src_bbox, pixel) = super::arcgis::fetch(site, &server.url, opt.resolution, MAX_TILES, progress)?;
+        let (canvas, crs, src_bbox, pixel) = super::arcgis::fetch(placement, site, &server.url, opt.resolution, MAX_TILES, progress)?;
         progress(format!("Herprojecteren naar {}…", site.crs));
         let [w, h] = tile_image_size(site, opt.resolution, drawing_pitch(site, &crs, pixel)?);
-        let img = warp(&canvas, &crs, src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
+        let img = warp(&canvas, &placement.transformer(&site.crs, &crs)?, src_bbox, bbox, w.max(1), h.max(1))?;
         let path = save(&img, &out_dir.join(format!("{}_{}.png", slug(&server.id), stamp())), false)?;
         return Ok(vec![PlacedImage { path, bbox, px: [w, h] }]);
     }
-    let mut plan = xyz_plan(site, server, opt.resolution)?;
+    let mut plan = xyz_plan_upto(placement, site, server, opt.resolution, xyz_max_zoom(server))?;
     let min_zoom = server.min_zoom.unwrap_or(0) as i32;
     let deepest = plan.z;
     let canvas = loop {
@@ -1327,7 +1330,7 @@ pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path
             Ok(canvas) => break canvas,
             Err((true, _)) if plan.z > min_zoom && deepest - plan.z < MISSING_LEVELS => {
                 progress(format!("Zoom {} {}…", plan.z, tr("niet beschikbaar, een niveau grover", "not available, one level coarser")));
-                plan = xyz_plan_upto(site, server, opt.resolution, plan.z - 1)?;
+                plan = xyz_plan_upto(placement, site, server, opt.resolution, plan.z - 1)?;
             }
             Err((_, e)) => return Err(e),
         }
@@ -1341,7 +1344,7 @@ pub fn import_xyz(site: &Site, server: &MapServer, opt: &Options, out_dir: &Path
         ORIGIN - y0 as f64 * size,
     ];
     progress(format!("Herprojecteren naar {}…", site.crs));
-    let img = warp(&canvas, "EPSG:3857", src_bbox, &site.crs, bbox, w.max(1), h.max(1))?;
+    let img = warp(&canvas, &placement.transformer(&site.crs, "EPSG:3857")?, src_bbox, bbox, w.max(1), h.max(1))?;
     let path = save(&img, &out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp())), false)?;
     Ok(vec![PlacedImage { path, bbox, px: [w, h] }])
 }
@@ -1590,7 +1593,7 @@ mod tests {
         caps.get_map_url = url;
         let opt = Options { resolution, format: format.into(), confirmed_large: false };
         let dir = std::env::temp_dir().join(format!("ois-wms-test-{}-{:?}-{}", std::process::id(), std::thread::current().id(), stamp()));
-        let result = import_wms(site, &caps, &caps.layers[0], &opt, &dir, &|_| {});
+        let result = import_wms(&Placement::default(), site, &caps, &caps.layers[0], &opt, &dir, &|_| {});
         if worker.is_finished() {
             worker.join().unwrap();
         }
@@ -1740,7 +1743,7 @@ pub fn preview_wms(site: &Site, caps: &WmsCaps, layer: &WmsLayer, format: &str, 
 pub fn preview_xyz(site: &Site, server: &MapServer) -> Result<Preview, String> {
     if super::arcgis::is_tile_cache(&server.url) {
         let res = site.width.max(site.height) / 768.0;
-        let (canvas, crs, b, _) = super::arcgis::fetch(site, &server.url, res, 9, &|_| {})?;
+        let (canvas, crs, b, _) = super::arcgis::fetch(&Placement::default(), site, &server.url, res, 9, &|_| {})?;
         return Ok(Preview { size: [canvas.width() as usize, canvas.height() as usize], rgba: canvas.into_raw(), corners: corners_lonlat(b, &crs)? });
     }
     let merc = envelope(site.bbox(), &Transformer::new(&site.crs, "EPSG:3857")?)?;

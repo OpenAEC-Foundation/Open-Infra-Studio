@@ -261,9 +261,10 @@ fn to_site(site: &Site, img: RgbaImage, bbox: [f64; 4], crs: &str) -> Result<(Rg
     if crs.eq_ignore_ascii_case(&site.crs) {
         return Ok((img, bbox));
     }
-    let dst = super::site::envelope(bbox, &super::crs::Transformer::new(crs, &site.crs)?)?;
+    let placement = super::crs::Placement::start();
+    let dst = super::site::envelope(bbox, &placement.transformer(crs, &site.crs)?)?;
     let (w, h) = (img.width(), img.height());
-    let out = super::raster::warp(&img, crs, bbox, &site.crs, dst, w, h)?;
+    let out = super::raster::warp(&img, &placement.transformer(&site.crs, crs)?, bbox, dst, w, h)?;
     Ok((out, dst))
 }
 

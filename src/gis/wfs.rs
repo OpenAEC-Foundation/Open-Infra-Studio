@@ -1,4 +1,5 @@
 use super::caps::{pick_geojson_format, WfsCaps, WfsType};
+use super::crs::Placement;
 use super::http;
 use super::site::Site;
 use super::vector::{parse_geojson, Feature};
@@ -7,6 +8,7 @@ pub struct WfsResult {
     pub features: Vec<Feature>,
     pub data_crs: String,
     pub truncated: bool,
+    pub placement: Placement,
 }
 
 pub fn request_crs(ft: &WfsType, site_crs: &str) -> String {
@@ -28,14 +30,15 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
     if data_crs != site.crs && data_crs != "EPSG:4326" && super::crs::ensure(&data_crs).is_err() {
         data_crs = "EPSG:4326".into();
     }
+    let placement = Placement::start();
     let bbox = if data_crs == site.crs {
         let b = site.bbox();
         format!("{},{},{},{},{}", b[0], b[1], b[2], b[3], site.crs)
     } else if data_crs == "EPSG:4326" {
-        let [w, s, e, n] = site.bbox_lonlat()?;
+        let [w, s, e, n] = super::site::envelope(site.bbox(), &placement.transformer(&site.crs, &data_crs)?)?;
         format!("{s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326")
     } else {
-        let b = super::site::envelope(site.bbox(), &super::crs::Transformer::new(&site.crs, &data_crs)?)?;
+        let b = super::site::envelope(site.bbox(), &placement.transformer(&site.crs, &data_crs)?)?;
         format!("{},{},{},{},{}", b[0], b[1], b[2], b[3], data_crs)
     };
     let format = pick_geojson_format(&caps.output_formats);
@@ -77,7 +80,7 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
             truncated = true;
         }
     }
-    Ok(WfsResult { features, data_crs, truncated })
+    Ok(WfsResult { features, data_crs, truncated, placement })
 }
 
 #[cfg(test)]

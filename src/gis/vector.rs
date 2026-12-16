@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::crs::{Transformer, XY};
+use super::crs::{Placement, XY};
 use super::site::Site;
 
 #[derive(Clone, Debug, Default)]
@@ -106,18 +106,26 @@ fn sample(features: &[Feature]) -> Vec<XY> {
 }
 
 pub fn data_to_site(site: &Site, data_crs: &str, features: &[Feature]) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
-    data_to(site, data_crs, &site.crs, features)
+    data_to_site_in(&Placement::default(), site, data_crs, features)
+}
+
+pub fn data_to_site_in(placement: &Placement, site: &Site, data_crs: &str, features: &[Feature]) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
+    data_to_in(placement, site, data_crs, &site.crs, features)
 }
 
 pub fn data_to(site: &Site, data_crs: &str, to: &str, features: &[Feature]) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
-    let t = Transformer::new(data_crs, &site.crs)?;
-    let out = Transformer::new(data_crs, to)?;
+    data_to_in(&Placement::default(), site, data_crs, to, features)
+}
+
+fn data_to_in(placement: &Placement, site: &Site, data_crs: &str, to: &str, features: &[Feature]) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
+    let t = placement.transformer(data_crs, &site.crs)?;
+    let out = placement.transformer(data_crs, to)?;
     let pts = sample(features);
     let near = |swap: bool| {
         pts.iter()
             .filter(|p| {
                 let q = if swap { [p[1], p[0]] } else { **p };
-                t.apply(q).is_ok_and(|r| (r[0] - site.origin_e).hypot(r[1] - site.origin_n) < 50_000.0)
+                t.probe(q).is_ok_and(|r| (r[0] - site.origin_e).hypot(r[1] - site.origin_n) < 50_000.0)
             })
             .count()
     };

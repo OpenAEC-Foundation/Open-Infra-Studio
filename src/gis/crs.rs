@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
 use proj4rs::proj::Proj;
 
@@ -678,6 +679,7 @@ struct Path {
     accuracy: Accuracy,
     size: f64,
     grids: Vec<&'static str>,
+    ready: bool,
 }
 
 impl Path {
@@ -698,10 +700,6 @@ impl Path {
 
     fn name(&self, t: &Table) -> Vec<&'static str> {
         self.named.iter().map(|&op| t.ops[op].name).collect()
-    }
-
-    fn ready(&self) -> bool {
-        self.grids.iter().all(|g| grid_ready(g))
     }
 }
 
@@ -771,24 +769,34 @@ fn grid_dir() -> PathBuf {
     super::servers::config_dir().join("proj-grids")
 }
 
-#[derive(Clone)]
-enum GridState {
-    Loaded(Arc<ShiftGrid>),
-    Missing,
-    Fetching,
+enum Download {
+    Running,
+    Failed { error: String, at: Instant },
+}
+
+enum GridNews {
+    Arrived,
+    Running,
     Failed(String),
 }
 
-fn grid_states() -> &'static Mutex<HashMap<&'static str, GridState>> {
-    static STATES: OnceLock<Mutex<HashMap<&'static str, GridState>>> = OnceLock::new();
-    STATES.get_or_init(|| Mutex::new(HashMap::new()))
+fn shift_grids() -> &'static Mutex<HashMap<&'static str, Arc<ShiftGrid>>> {
+    static GRIDS: OnceLock<Mutex<HashMap<&'static str, Arc<ShiftGrid>>>> = OnceLock::new();
+    GRIDS.get_or_init(Default::default)
+}
+
+fn downloads() -> &'static Mutex<HashMap<&'static str, Download>> {
+    static DOWNLOADS: OnceLock<Mutex<HashMap<&'static str, Download>>> = OnceLock::new();
+    DOWNLOADS.get_or_init(Default::default)
+}
+
+fn one_download_at_a_time(file: &'static str) -> Arc<Mutex<()>> {
+    static TURNS: OnceLock<Mutex<HashMap<&'static str, Arc<Mutex<()>>>>> = OnceLock::new();
+    TURNS.get_or_init(Default::default).lock().unwrap().entry(file).or_default().clone()
 }
 
 fn loaded_grid(file: &str) -> Option<Arc<ShiftGrid>> {
-    match grid_states().lock().unwrap().get(file) {
-        Some(GridState::Loaded(g)) => Some(g.clone()),
-        _ => None,
-    }
+    shift_grids().lock().unwrap().get(file).cloned()
 }
 
 fn load_grid_file(file: &'static str) -> Result<Arc<ShiftGrid>, String> {
@@ -799,78 +807,87 @@ fn load_grid_file(file: &'static str) -> Result<Arc<ShiftGrid>, String> {
         .map_err(|e| format!("{file}: {e}"))
 }
 
-fn grid_ready(file: &'static str) -> bool {
+fn grid_available(file: &'static str) -> bool {
     if file == RDNAP_GRID {
         return super::rdnap::grids().is_some();
     }
-    let mut states = grid_states().lock().unwrap();
-    match states.get(file) {
-        Some(GridState::Loaded(_)) => true,
-        Some(_) => false,
-        None => match (!cfg!(test)).then(|| load_grid_file(file).ok()).flatten() {
-            Some(g) => {
-                states.insert(file, GridState::Loaded(g));
-                true
-            }
-            None => {
-                states.insert(file, GridState::Missing);
-                false
-            }
-        },
+    if loaded_grid(file).is_some() {
+        return true;
+    }
+    match (!cfg!(test)).then(|| load_grid_file(file).ok()).flatten() {
+        Some(grid) => {
+            shift_grids().lock().unwrap().insert(file, grid);
+            true
+        }
+        None => false,
     }
 }
 
-fn fetch_grid(file: &'static str) -> Result<(), String> {
+fn failed_since(file: &'static str, since: Option<Instant>) -> Option<String> {
+    match downloads().lock().unwrap().get(file) {
+        Some(Download::Failed { error, at }) if since.is_none_or(|start| *at >= start) => Some(error.clone()),
+        _ => None,
+    }
+}
+
+fn fetch_grid(file: &'static str, since: Option<Instant>) -> Result<(), String> {
+    let turn = one_download_at_a_time(file);
+    let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+    if grid_available(file) {
+        downloads().lock().unwrap().remove(file);
+        return Ok(());
+    }
+    if let Some(error) = failed_since(file, since) {
+        return Err(error);
+    }
+    let result = download_grid(file);
+    let mut downloads = downloads().lock().unwrap();
+    match &result {
+        Ok(()) => downloads.remove(file),
+        Err(error) => downloads.insert(file, Download::Failed { error: error.clone(), at: Instant::now() }),
+    };
+    result
+}
+
+fn download_grid(file: &'static str) -> Result<(), String> {
     if file == RDNAP_GRID {
         return super::rdnap::ensure_grids(&|_| {}).map(|_| ());
     }
-    if grid_ready(file) {
-        return Ok(());
-    }
     let url = table().grids.get(file).ok_or_else(|| format!("{file}: {}", tr("geen bron bekend", "no known source")))?;
-    let result = super::http::get(url).and_then(|r| {
-        std::fs::create_dir_all(grid_dir()).map_err(|e| e.to_string())?;
-        let part = grid_dir().join(format!("{file}.part"));
-        std::fs::write(&part, r.body).map_err(|e| e.to_string())?;
-        std::fs::rename(&part, grid_dir().join(file)).map_err(|e| e.to_string())?;
-        load_grid_file(file)
-    });
-    let mut states = grid_states().lock().unwrap();
-    match result {
-        Ok(g) => {
-            states.insert(file, GridState::Loaded(g));
-            Ok(())
-        }
-        Err(e) => {
-            states.insert(file, GridState::Failed(e.clone()));
-            Err(e)
-        }
-    }
+    let response = super::http::get(url)?;
+    std::fs::create_dir_all(grid_dir()).map_err(|e| e.to_string())?;
+    let part = grid_dir().join(format!("{file}.part"));
+    std::fs::write(&part, response.body).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, grid_dir().join(file)).map_err(|e| e.to_string())?;
+    let grid = load_grid_file(file)?;
+    shift_grids().lock().unwrap().insert(file, grid);
+    Ok(())
 }
 
-fn prefetch_grid(file: &'static str) {
-    if cfg!(test) || grid_ready(file) {
+fn prefetch_grid(file: &'static str, since: Option<Instant>) {
+    if cfg!(test) {
         return;
     }
-    if file == RDNAP_GRID {
-        super::rdnap::prefetch();
-        return;
+    let mut downloads = downloads().lock().unwrap();
+    match downloads.get(file) {
+        Some(Download::Running) => return,
+        Some(Download::Failed { at, .. }) if since.is_none_or(|start| *at >= start) => return,
+        _ => {}
     }
-    let mut states = grid_states().lock().unwrap();
-    if !matches!(states.get(file), Some(GridState::Missing)) {
-        return;
-    }
-    states.insert(file, GridState::Fetching);
-    drop(states);
+    downloads.insert(file, Download::Running);
+    drop(downloads);
     std::thread::spawn(move || {
-        let _ = fetch_grid(file);
+        let _ = fetch_grid(file, None);
     });
 }
 
-fn grid_failure(file: &'static str) -> Option<String> {
-    match grid_states().lock().unwrap().get(file) {
-        Some(GridState::Failed(e)) => Some(e.clone()),
-        _ => None,
+fn grid_news(file: &'static str) -> GridNews {
+    if grid_available(file) {
+        return GridNews::Arrived;
+    }
+    match downloads().lock().unwrap().get(file) {
+        Some(Download::Failed { error, .. }) => GridNews::Failed(error.clone()),
+        _ => GridNews::Running,
     }
 }
 
@@ -908,7 +925,159 @@ impl Towgs84 {
     }
 }
 
-const UNUSED: u64 = 0;
+#[derive(Clone, Default)]
+pub struct Placement(Arc<Decisions>);
+
+#[derive(Default)]
+struct Decisions {
+    since: Option<Instant>,
+    grids: Mutex<HashMap<&'static str, bool>>,
+    tallies: Mutex<Vec<Arc<Tally>>>,
+    in_objects: AtomicBool,
+}
+
+impl Placement {
+    pub fn start() -> Self {
+        Self(Arc::new(Decisions { since: Some(Instant::now()), ..Decisions::default() }))
+    }
+
+    pub fn transformer(&self, from: &str, to: &str) -> Result<Transformer, String> {
+        Ok(Transformer::build(from, to)?.placed(self))
+    }
+
+    fn has(&self, file: &'static str) -> bool {
+        *self.0.grids.lock().unwrap().entry(file).or_insert_with(|| grid_available(file))
+    }
+
+    pub fn end_object(&self, placed: bool) {
+        self.0.in_objects.store(true, Ordering::Relaxed);
+        self.0.tallies.lock().unwrap().iter().for_each(|tally| tally.end_object(placed));
+    }
+
+    pub fn note(&self, site_crs: &str) -> Option<String> {
+        let to = normalize(site_crs);
+        let all: Vec<Arc<Tally>> = self.0.tallies.lock().unwrap().clone();
+        let from = all.iter()
+            .filter(|t| t.points.iter().any(|n| n.load(Ordering::Relaxed) > 0))
+            .find_map(|t| if t.to == to && t.from != to { Some(t.from.clone()) } else if t.from == to && t.to != to { Some(t.to.clone()) } else { None })?;
+        let tallies: Vec<Arc<Tally>> = all.into_iter()
+            .filter(|t| (t.from == from && t.to == to) || (t.from == to && t.to == from))
+            .collect();
+        let objects = self.0.in_objects.load(Ordering::Relaxed);
+        let mut used: Vec<(&Route, usize)> = Vec::new();
+        for t in &tallies {
+            for (route, n) in t.routes.iter().zip(if objects { &t.objects } else { &t.points }) {
+                let n = n.load(Ordering::Relaxed);
+                match used.iter_mut().find(|(r, _)| *r == route) {
+                    _ if n == 0 => {}
+                    Some((_, m)) => *m += n,
+                    None => used.push((route, n)),
+                }
+            }
+        }
+        let mut levels: Vec<(Accuracy, usize)> = Vec::new();
+        for (route, n) in &used {
+            match levels.iter_mut().find(|(a, _)| *a == route.accuracy) {
+                Some((_, m)) => *m += n,
+                None => levels.push((route.accuracy, *n)),
+            }
+        }
+        levels.sort_by(|a, b| b.0.metres().total_cmp(&a.0.metres()));
+        let &(worst, worst_count) = levels.first()?;
+        let mut text = format!("{} {from} → {to}: {}", tr("Omgerekend", "Converted"), worst.describe());
+        if let Some(&(next, _)) = levels.get(1) {
+            text += &if objects {
+                let total: usize = levels.iter().map(|(_, n)| n).sum();
+                format!(" {} {worst_count} {} {total} {}, {} {}", tr("voor", "for"), tr("van", "of"), tr("objecten", "objects"), tr("de andere", "the others"), next.describe())
+            } else {
+                format!(" {}, {} {}", tr("in een deel van het kaartbeeld", "in part of the map image"), tr("elders", "elsewhere"), next.describe())
+            };
+        }
+        let ensemble = tallies.iter().find_map(|t| t.ensemble.clone());
+        if let Some(note) = &ensemble {
+            text += &format!("; {note}");
+        }
+        let mut grids: Vec<&str> = used.iter().flat_map(|(r, _)| r.grids.iter().copied()).collect();
+        grids.sort_unstable();
+        grids.dedup();
+        if !grids.is_empty() {
+            text += &format!("; {} {}", tr("met correctiegrid", "with correction grid"), grids.iter().map(|g| g.trim_end_matches(".tif")).collect::<Vec<_>>().join(", "));
+        }
+        let later = tallies.iter().filter_map(|t| t.routes.get(t.waiting.load(Ordering::Relaxed)))
+            .filter(|r| r.accuracy.metres() < worst.metres())
+            .min_by(|a, b| a.accuracy.metres().total_cmp(&b.accuracy.metres()));
+        if let Some(route) = later {
+            let news = route.grids.iter().map(|g| grid_news(g)).fold(GridNews::Arrived, |held, news| match (held, news) {
+                (GridNews::Failed(e), _) | (_, GridNews::Failed(e)) => GridNews::Failed(e),
+                (GridNews::Running, _) | (_, GridNews::Running) => GridNews::Running,
+                _ => GridNews::Arrived,
+            });
+            text += &format!("; {}", match news {
+                GridNews::Arrived => tr("het correctiegrid is inmiddels opgehaald", "the correction grid has arrived meanwhile").to_string(),
+                GridNews::Running => tr("het correctiegrid wordt opgehaald", "the correction grid is being downloaded").to_string(),
+                GridNews::Failed(e) => format!("{} ({e}); {}", tr("het correctiegrid kon niet worden opgehaald", "the correction grid could not be downloaded"), tr("een volgende import probeert het opnieuw", "a next import tries again")),
+            });
+            text += &format!("; {} {}", tr("bij een volgende import", "with a next import"), route.accuracy.describe());
+            if worst.metres().is_finite() {
+                text += &format!(", {} {} {}", tr("tot ongeveer", "up to about"), length(worst.metres()), tr("naast wat nu is geplaatst", "away from what is placed now"));
+            }
+        }
+        (worst != Accuracy::Exact || ensemble.is_some() || later.is_some()).then(|| format!("{text}."))
+    }
+}
+
+#[derive(PartialEq)]
+struct Route {
+    accuracy: Accuracy,
+    grids: Vec<&'static str>,
+}
+
+#[derive(Default)]
+struct Tally {
+    from: String,
+    to: String,
+    routes: Vec<Route>,
+    ensemble: Option<String>,
+    points: Vec<AtomicUsize>,
+    objects: Vec<AtomicUsize>,
+    open: AtomicUsize,
+    waiting: AtomicUsize,
+}
+
+impl Tally {
+    fn of(t: &Transformer) -> Self {
+        let custom = t.custom();
+        let mut routes: Vec<Route> = t.paths.iter()
+            .map(|p| Route { accuracy: if custom { Accuracy::Unknown } else { p.accuracy }, grids: p.grids.clone() })
+            .collect();
+        routes.push(Route { accuracy: Accuracy::Unknown, grids: vec![] });
+        let counters = || routes.iter().map(|_| AtomicUsize::new(0)).collect::<Vec<_>>();
+        Tally {
+            from: t.from.clone(),
+            to: t.to.clone(),
+            ensemble: t.ensemble_note(),
+            points: counters(),
+            objects: counters(),
+            routes,
+            open: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(usize::MAX),
+        }
+    }
+
+    fn count(&self, route: usize) {
+        self.points[route].fetch_add(1, Ordering::Relaxed);
+        let metres = |i: usize| self.routes[i].accuracy.metres();
+        let _ = self.open.try_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
+            (held == 0 || metres(route) > metres(held - 1)).then_some(route + 1)
+        });
+    }
+
+    fn end_object(&self, placed: bool) {
+        if let Some(route) = self.open.swap(0, Ordering::Relaxed).checked_sub(1).filter(|_| placed) {
+            self.objects[route].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
 
 pub struct Transformer {
     from: String,
@@ -920,17 +1089,17 @@ pub struct Transformer {
     paths: Vec<Path>,
     strict: bool,
     ensemble: Option<(&'static str, f64)>,
-    worst: AtomicU64,
-    waiting: AtomicUsize,
-    used: AtomicUsize,
+    placement: Placement,
+    tally: Arc<Tally>,
 }
 
 impl Transformer {
     pub fn new(from: &str, to: &str) -> Result<Self, String> {
-        Self::build(from, to)
+        Placement::default().transformer(from, to)
     }
 
     pub fn within(from: &str, to: &str, metres: f64) -> Result<Self, String> {
+        let placement = Placement::start();
         let mut t = Self::build(from, to)?;
         t.strict = true;
         let (best, custom, spread) = (t.planned(), t.custom(), t.spread());
@@ -944,7 +1113,7 @@ impl Transformer {
                    "Ask for the points in the project CRS, or choose the CRS they were actually measured in.")));
         }
         let mut failures = Vec::new();
-        t.paths.retain(|p| p.grids.iter().all(|g| match fetch_grid(g) {
+        t.paths.retain(|p| p.grids.iter().all(|g| match fetch_grid(g, placement.0.since) {
             Ok(()) => true,
             Err(e) => {
                 failures.push(format!("{g}: {e}"));
@@ -956,7 +1125,17 @@ impl Transformer {
                 "Het correctiegrid voor deze omzetting ontbreekt en kan nu niet worden opgehaald. Maak verbinding met internet, of vraag de punten aan in het projectstelsel.",
                 "The correction grid for this conversion is missing and cannot be downloaded now. Connect to the internet, or ask for the points in the project CRS."), failures.join("; ")));
         }
-        Ok(t)
+        Ok(t.placed(&placement))
+    }
+
+    fn placed(mut self, placement: &Placement) -> Self {
+        for path in &mut self.paths {
+            path.ready = path.grids.iter().all(|g| placement.has(g));
+        }
+        self.placement = placement.clone();
+        self.tally = Arc::new(Tally::of(&self));
+        placement.0.tallies.lock().unwrap().push(self.tally.clone());
+        self
     }
 
     fn build(from: &str, to: &str) -> Result<Self, String> {
@@ -987,17 +1166,13 @@ impl Transformer {
         let (a, b) = (a.or(shifts[0].map(|_| WGS84_DATUM)), b.or(shifts[1].map(|_| WGS84_DATUM)));
         let authorities: Vec<&str> = [a, b].into_iter().flatten().map(|d| d.split(':').next().unwrap_or("")).collect();
         let paths = match (a, b) {
-            _ if from == to => vec![Path { legs: vec![], named: vec![], accuracy: Accuracy::Exact, size: 0.0, grids: vec![] }],
-            (Some(a), Some(b)) if a == b => vec![Path { legs: vec![], named: vec![], accuracy: Accuracy::Exact, size: 0.0, grids: vec![] }],
+            _ if from == to => vec![Path { legs: vec![], named: vec![], accuracy: Accuracy::Exact, size: 0.0, grids: vec![], ready: true }],
+            (Some(a), Some(b)) if a == b => vec![Path { legs: vec![], named: vec![], accuracy: Accuracy::Exact, size: 0.0, grids: vec![], ready: true }],
             (Some(a), Some(b)) => paths_between(t, a, b, &authorities),
             _ => vec![],
         };
         let ensemble = [a, b].into_iter().flatten().filter(|_| a != b).filter_map(|d| t.datums.get(d).map(|datum| (d, datum))).filter_map(|(d, datum)| datum.ensemble.map(|e| (if d == WGS84_DATUM { "WGS 84" } else { datum.name.trim_end_matches(" ensemble") }, e))).filter(|(_, e)| *e >= ENSEMBLE_WORTH_SAYING).max_by(|x, y| x.1.total_cmp(&y.1));
-        Ok(Self { from, to, route, shifts, src, dst, paths, strict: false, ensemble, worst: AtomicU64::new(UNUSED), waiting: AtomicUsize::new(usize::MAX), used: AtomicUsize::new(usize::MAX) })
-    }
-
-    fn record(&self, accuracy: Accuracy) {
-        self.worst.fetch_max(accuracy.metres().to_bits() + 1, Ordering::Relaxed);
+        Ok(Self { from, to, route, shifts, src, dst, paths, strict: false, ensemble, placement: Placement::default(), tally: Arc::default() })
     }
 
     fn custom(&self) -> bool {
@@ -1024,45 +1199,33 @@ impl Transformer {
     }
 
     pub fn accuracy(&self) -> Accuracy {
-        match self.worst.load(Ordering::Relaxed) {
-            UNUSED if self.custom() => Accuracy::Unknown,
-            UNUSED => self.paths.iter().find(|p| p.ready()).map_or(Accuracy::Unknown, |p| p.accuracy),
-            bits => Accuracy::of(Some(f64::from_bits(bits - 1))),
+        let used = self.tally.points.iter().zip(&self.tally.routes)
+            .filter(|(n, _)| n.load(Ordering::Relaxed) > 0)
+            .map(|(_, route)| route.accuracy)
+            .max_by(|a, b| a.metres().total_cmp(&b.metres()));
+        match used {
+            Some(accuracy) => accuracy,
+            None if self.custom() => Accuracy::Unknown,
+            None => self.paths.iter().find(|p| p.ready).map_or(Accuracy::Unknown, |p| p.accuracy),
         }
-    }
-
-    pub fn describe(&self) -> String {
-        let accuracy = self.accuracy();
-        let mut text = format!("{} → {}: {}", self.from, self.to, accuracy.describe());
-        if let Some(note) = self.ensemble_note() {
-            text += &format!("; {note}");
-        }
-        if let Some(p) = self.paths.get(self.used.load(Ordering::Relaxed)).filter(|p| !p.grids.is_empty()) {
-            text += &format!("; {} {}", tr("met correctiegrid", "with correction grid"), p.grids.iter().map(|g| g.trim_end_matches(".tif")).collect::<Vec<_>>().join(", "));
-        }
-        let waiting = self.paths.get(self.waiting.load(Ordering::Relaxed));
-        if let Some(p) = waiting.filter(|p| !p.ready() && p.accuracy.metres() < accuracy.metres()) {
-            let shift = if accuracy.metres().is_finite() {
-                format!(", {} {} {}", tr("tot ongeveer", "up to about"), length(accuracy.metres()), tr("naast wat nu is geplaatst", "away from what is placed now"))
-            } else {
-                String::new()
-            };
-            let later = format!("{} {}{shift}", tr("daarna", "then"), p.accuracy.describe());
-            text += &match p.grids.iter().find_map(|g| grid_failure(g)) {
-                Some(e) => format!("; {} ({e}); {later}", tr("het correctiegrid kon niet worden opgehaald", "the correction grid could not be downloaded")),
-                None => format!("; {}; {later}", tr("het correctiegrid wordt opgehaald", "the correction grid is being downloaded")),
-            };
-        }
-        text
     }
 
     pub fn apply(&self, p: XY) -> Result<XY, String> {
+        let (out, route) = self.convert(p)?;
+        self.tally.count(route);
+        Ok(out)
+    }
+
+    pub fn probe(&self, p: XY) -> Result<XY, String> {
+        self.convert(p).map(|(out, _)| out)
+    }
+
+    fn convert(&self, p: XY) -> Result<(XY, usize), String> {
         if !p[0].is_finite() || !p[1].is_finite() {
             return Err("coordinate is not a number".into());
         }
         if self.from == self.to {
-            self.record(Accuracy::Exact);
-            return Ok(p);
+            return Ok((p, 0));
         }
         let ll = self.src.inverse(p)?;
         let ll = self.shifts[0].map_or(ll, |s| s.apply(ll, true));
@@ -1072,20 +1235,16 @@ impl Transformer {
         let found = self.paths.iter().enumerate()
             .filter(|(_, path)| path.contains(t, ll[0], ll[1]))
             .find_map(|(i, path)| {
-                if !path.ready() {
+                if !path.ready {
                     waiting.get_or_insert(i);
                     return None;
                 }
-                through(path).ok().map(|out| {
-                    self.used.fetch_min(i, Ordering::Relaxed);
-                    (out, path.accuracy)
-                })
+                through(path).ok().map(|out| (out, i))
             });
         if let Some(i) = waiting {
-            self.waiting.fetch_min(i, Ordering::Relaxed);
-            self.paths[i].grids.iter().for_each(|g| prefetch_grid(g));
+            self.wait_for(i);
         }
-        let (out, accuracy) = match found {
+        let (out, route) = match found {
             Some(hit) => hit,
             None if self.strict => {
                 return Err(format!("{} · {:.5} {:.5} · {}", self.route, ll[0], ll[1], tr(
@@ -1093,12 +1252,17 @@ impl Transformer {
                     "This point lies outside the area where this conversion is accurate enough.")));
             }
             None => match self.paths.iter().find(|path| path.grids.is_empty()) {
-                Some(path) => (through(path)?, Accuracy::Unknown),
-                None => (ll, Accuracy::Unknown),
+                Some(path) => (through(path)?, self.paths.len()),
+                None => (ll, self.paths.len()),
             },
         };
-        self.record(if self.custom() { Accuracy::Unknown } else { accuracy });
-        self.dst.forward(self.shifts[1].map_or(out, |s| s.apply(out, false)))
+        Ok((self.dst.forward(self.shifts[1].map_or(out, |s| s.apply(out, false)))?, route))
+    }
+
+    fn wait_for(&self, route: usize) {
+        if self.tally.waiting.fetch_min(route, Ordering::Relaxed) > route {
+            self.paths[route].grids.iter().for_each(|g| prefetch_grid(g, self.placement.0.since));
+        }
     }
 }
 
@@ -1124,7 +1288,7 @@ fn path(t: &Table, ops: &[(usize, bool)]) -> Option<Path> {
     let size = ops.iter().map(|&(op, _)| {
         t.ops[op].areas.iter().filter_map(|&a| t.areas.get(a as usize)).map(Area::size).fold(0.0, f64::max)
     }).fold(0.0, f64::max);
-    Some(Path { legs, named: ops.iter().map(|&(op, _)| op).collect(), accuracy, size, grids })
+    Some(Path { legs, named: ops.iter().map(|&(op, _)| op).collect(), accuracy, size, grids, ready: false })
 }
 
 fn paths_between(t: &Table, a: &'static str, b: &'static str, authorities: &[&str]) -> Vec<Path> {
@@ -1165,13 +1329,6 @@ fn paths_between(t: &Table, a: &'static str, b: &'static str, authorities: &[&st
 
 pub fn transform(from: &str, to: &str, p: XY) -> Result<XY, String> {
     Transformer::new(from, to)?.apply(p)
-}
-
-pub fn note(from: &str, to: &str, lon: f64, lat: f64) -> Option<String> {
-    let at = Transformer::new("EPSG:4326", from).ok()?.apply([lon, lat]).ok()?;
-    let t = Transformer::new(from, to).ok()?;
-    t.apply(at).ok()?;
-    (t.accuracy() != Accuracy::Exact || t.ensemble.is_some()).then(|| format!("{} {}.", tr("Omgerekend", "Converted"), t.describe()))
 }
 
 pub fn best(from: &str, to: &str) -> Option<Accuracy> {
