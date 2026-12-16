@@ -311,11 +311,11 @@ class Table:
         seen = set()
         for auth, code, alias in self.db.execute(
             """select auth_name, code, alt_name from alias_name
-               where source = 'ESRI' and table_name in ('geodetic_crs', 'projected_crs', 'compound_crs')
-               order by auth_name, code"""
+               where table_name in ('geodetic_crs', 'projected_crs', 'compound_crs')
+               order by auth_name, code, source"""
         ):
             key = f"{auth}:{code}"
-            if key in known and (alias, key) not in seen:
+            if key in known and (alias, key) not in seen and "see alias remarks" not in alias:
                 seen.add((alias, key))
                 self.lines.append(["N", key, clean(alias)])
 

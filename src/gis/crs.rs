@@ -61,6 +61,8 @@ struct Crs {
     proj: &'static str,
     horizontal: &'static str,
     degrees_per_unit: f64,
+    deprecated: bool,
+    three: bool,
 }
 
 struct Datum {
@@ -162,18 +164,19 @@ impl Table {
                 ["V", key, name, _, _] => {
                     table.vertical_datums.insert(key, name);
                 }
-                ["C", key, kind, name, datum, areas, _, unit, _, proj] => {
-                    let kind = match *kind {
+                ["C", key, letter, name, datum, areas, _, unit, flag, proj] => {
+                    let kind = match *letter {
                         "g" | "g3" => Kind::Geographic,
                         "x" => Kind::Geocentric,
                         "v" => Kind::Vertical,
                         _ => Kind::Projected,
                     };
                     let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
-                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", degrees_per_unit });
+                    let three = *letter == "g3";
+                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", degrees_per_unit, deprecated: *flag == "d", three });
                 }
-                ["K", key, name, horizontal, _, areas, _] => {
-                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, degrees_per_unit: 1.0 });
+                ["K", key, name, horizontal, _, areas, flag] => {
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, degrees_per_unit: 1.0, deprecated: *flag == "d", three: false });
                 }
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
@@ -417,23 +420,35 @@ pub fn known_frame(code: &str) -> Option<String> {
     registry().lock().unwrap().get(&normalize(code)).and_then(|(_, frame)| frame.clone())
 }
 
+fn name_key(name: &str) -> String {
+    name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("_").to_uppercase()
+}
+
 pub fn code_for_name(name: &str) -> Option<String> {
     static INDEX: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
-    let key = |n: &str| n.trim().to_ascii_uppercase().replace(' ', "_");
     let index = INDEX.get_or_init(|| {
         let t = table();
-        let mut index = HashMap::new();
-        let mut crs: Vec<(&&'static str, &Crs)> = t.crs.iter().collect();
-        crs.sort_by_key(|(code, _)| (!code.starts_with("EPSG:"), **code));
-        for (code, c) in &crs {
-            index.entry(key(c.name)).or_insert(**code);
+        let rank = |code: &'static str, alias: bool| {
+            let crs = &t.crs[code];
+            let kind = match crs.kind {
+                Kind::Projected | Kind::Geographic if !crs.three => 0,
+                Kind::Projected | Kind::Geographic | Kind::Compound => 1,
+                Kind::Geocentric | Kind::Vertical => 2,
+            };
+            let number: u64 = code.rsplit(':').next().and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
+            (crs.deprecated, !code.starts_with("EPSG:"), kind, alias, number)
+        };
+        let names = t.crs.iter().map(|(code, crs)| (crs.name, *code, false));
+        let aliases = t.aliases.iter().filter(|(_, code)| t.crs.contains_key(code)).map(|(alias, code)| (*alias, *code, true));
+        let mut index: HashMap<String, (&'static str, (bool, bool, u8, bool, u64))> = HashMap::new();
+        for (name, code, alias) in names.chain(aliases) {
+            let candidate = (code, rank(code, alias));
+            index.entry(name_key(name)).and_modify(|best| if candidate.1 < best.1 { *best = candidate }).or_insert(candidate);
         }
-        for (alias, code) in &t.aliases {
-            index.entry(key(alias)).or_insert(*code);
-        }
-        index
+        index.into_iter().map(|(key, (code, _))| (key, code)).collect()
     });
-    index.get(&key(name)).map(|c| c.to_string())
+    let key = name_key(name);
+    index.get(&key).or_else(|| index.get(key.strip_prefix("GCS_")?)).map(|c| c.to_string())
 }
 
 pub fn is_web_mercator(code: &str) -> bool {
