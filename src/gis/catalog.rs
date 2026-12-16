@@ -492,10 +492,8 @@ pub fn crs_plan(kind: ServerKind, offered: &[String], site_crs: &str) -> CrsPlan
             (identifier.to_owned(), transform)
         }
         ServerKind::Wfs => {
-            let offered = offered.iter().map(|c| crs::normalize(c)).collect();
-            let t = super::caps::WfsType { name: String::new(), title: String::new(), crs: offered, bbox: None };
-            let request = super::wfs::request_crs(&t, site_crs);
-            (request.clone(), request)
+            let t = super::caps::WfsType { name: String::new(), title: String::new(), crs: offered.to_vec(), bbox: None };
+            super::wfs::request_crs(&t, site_crs)
         }
     };
     let native = transform == site_crs;

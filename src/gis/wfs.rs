@@ -1,5 +1,5 @@
 use super::caps::{pick_geojson_format, WfsCaps, WfsType};
-use super::crs::Placement;
+use super::crs::{normalize, Placement};
 use super::http;
 use super::site::Site;
 use super::vector::{parse_geojson, Feature};
@@ -11,32 +11,37 @@ pub struct WfsResult {
     pub placement: Placement,
 }
 
-pub fn request_crs(ft: &WfsType, site_crs: &str) -> String {
-    if ft.crs.is_empty() || ft.crs.iter().any(|c| c == site_crs) {
-        return site_crs.to_string();
+pub fn request_crs(ft: &WfsType, site_crs: &str) -> (String, String) {
+    let offered = || ft.crs.iter().map(|identifier| (identifier, normalize(identifier)));
+    if ft.crs.is_empty() {
+        return (site_crs.to_owned(), site_crs.to_owned());
     }
-    ft.crs.iter()
-        .filter_map(|c| super::crs::best(c, site_crs).map(|a| (a.metres(), super::crs::is_web_mercator(c), c.as_str() != "EPSG:4326", c)))
+    if let Some((identifier, code)) = offered().find(|(_, code)| code == site_crs) {
+        return (identifier.clone(), code);
+    }
+    offered()
+        .filter_map(|(identifier, code)| super::crs::best(&code, site_crs).map(|a| (a.metres(), super::crs::is_web_mercator(&code), code != "EPSG:4326", identifier, code)))
         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
-        .map_or_else(|| "EPSG:4326".into(), |(.., c)| c.clone())
+        .map_or_else(|| ("EPSG:4326".into(), "EPSG:4326".into()), |(.., identifier, code)| (identifier.clone(), code))
 }
 
-fn bbox_in(b: [f64; 4], crs: &str) -> String {
-    let [x0, y0, x1, y1] = if super::crs::northing_first(crs) { [b[1], b[0], b[3], b[2]] } else { b };
-    let code = super::crs::normalize(crs);
-    let name = match code.split_once(':') {
-        Some((authority @ ("EPSG" | "ESRI"), number)) => format!("urn:ogc:def:crs:{authority}::{number}"),
-        _ => code.clone(),
+fn bbox_in(b: [f64; 4], identifier: &str) -> String {
+    let [x0, y0, x1, y1] = if super::crs::northing_first(identifier) { [b[1], b[0], b[3], b[2]] } else { b };
+    let name = match identifier.split_once(':') {
+        Some((authority, number)) if ["EPSG", "ESRI"].iter().any(|a| a.eq_ignore_ascii_case(authority)) && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("urn:ogc:def:crs:{}::{number}", authority.to_ascii_uppercase())
+        }
+        _ => identifier.to_owned(),
     };
     format!("{x0},{y0},{x1},{y1},{name}")
 }
 
 pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: &dyn Fn(String)) -> Result<WfsResult, String> {
     let v2 = caps.version.starts_with('2');
-    let data_crs = request_crs(ft, &site.crs);
+    let (identifier, data_crs) = request_crs(ft, &site.crs);
     let placement = Placement::start();
     let extent = if data_crs == site.crs { site.bbox() } else { super::site::envelope(site.bbox(), &placement.transformer(&site.crs, &data_crs)?)? };
-    let bbox = bbox_in(extent, &data_crs);
+    let bbox = bbox_in(extent, &identifier);
     let format = pick_geojson_format(&caps.output_formats);
     let page = limit.min(1000);
     let mut features = Vec::new();
@@ -49,7 +54,7 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
             ("VERSION", if v2 { "2.0.0" } else { "1.1.0" }.into()),
             ("REQUEST", "GetFeature".into()),
             (if v2 { "TYPENAMES" } else { "TYPENAME" }, ft.name.clone()),
-            ("SRSNAME", data_crs.clone()),
+            ("SRSNAME", identifier.clone()),
             ("BBOX", bbox.clone()),
             ("OUTPUTFORMAT", format.clone()),
             (if v2 { "COUNT" } else { "MAXFEATURES" }, want.to_string()),
@@ -89,12 +94,12 @@ mod tests {
 
     #[test]
     fn wfs_request_crs_choice() {
-        assert_eq!(request_crs(&ft(&[]), "EPSG:28992"), "EPSG:28992");
-        assert_eq!(request_crs(&ft(&["EPSG:25832", "EPSG:28992"]), "EPSG:28992"), "EPSG:28992");
-        assert_eq!(request_crs(&ft(&["EPSG:4326", "EPSG:25832"]), "EPSG:28992"), "EPSG:25832");
-        assert_eq!(request_crs(&ft(&["EPSG:32631", "EPSG:4326"]), "EPSG:28992"), "EPSG:4326");
-        assert_eq!(request_crs(&ft(&["EPSG:3857", "EPSG:2180", "EPSG:25833"]), "EPSG:28992"), "EPSG:25833");
-        assert_eq!(request_crs(&ft(&["EPSG:2180"]), "EPSG:28992"), "EPSG:2180");
-        assert_eq!(request_crs(&ft(&["IGNF:LAMB93"]), "EPSG:2154"), "EPSG:4326");
+        assert_eq!(request_crs(&ft(&[]), "EPSG:28992").1, "EPSG:28992");
+        assert_eq!(request_crs(&ft(&["EPSG:25832", "EPSG:28992"]), "EPSG:28992").1, "EPSG:28992");
+        assert_eq!(request_crs(&ft(&["EPSG:4326", "EPSG:25832"]), "EPSG:28992").1, "EPSG:25832");
+        assert_eq!(request_crs(&ft(&["EPSG:32631", "EPSG:4326"]), "EPSG:28992").1, "EPSG:4326");
+        assert_eq!(request_crs(&ft(&["EPSG:3857", "EPSG:2180", "EPSG:25833"]), "EPSG:28992").1, "EPSG:25833");
+        assert_eq!(request_crs(&ft(&["EPSG:2180"]), "EPSG:28992").1, "EPSG:2180");
+        assert_eq!(request_crs(&ft(&["IGNF:LAMB93"]), "EPSG:2154").1, "EPSG:4326");
     }
 }
