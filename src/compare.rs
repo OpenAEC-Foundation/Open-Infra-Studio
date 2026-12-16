@@ -35,6 +35,7 @@ pub struct Shape {
     pub points: Vec<[f64; 3]>,
     pub texts: Vec<String>,
     pub counts: Vec<usize>,
+    pub bends: Vec<i64>,
     pub length: f64,
     pub area: f64,
     pub outline: Vec<Vec<[f64; 3]>>,
@@ -92,6 +93,9 @@ impl State {
             }
             for c in &s.counts {
                 h.u64(*c as u64);
+            }
+            for b in &s.bends {
+                h.u64(*b as u64);
             }
         }
         h.0
@@ -364,12 +368,15 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
         }
         EntityType::LwPolyline(l) => {
             s.points = l.vertices.iter().map(|v| [v.location.x / f, v.location.y / f, l.elevation / f]).collect();
-            s.outline = vec![ring(&s.points, l.is_closed)];
-            s.counts = vec![l.vertices.iter().filter(|v| v.bulge != 0.0).count()];
+            let bulges: Vec<f64> = l.vertices.iter().map(|v| v.bulge).collect();
+            s.outline = vec![bulged(&s.points, &bulges, l.is_closed)];
+            s.bends = bends(&bulges);
         }
         EntityType::Polyline2D(l) => {
             s.points = l.vertices.iter().map(|v| m(&v.location)).collect();
-            s.outline = vec![ring(&s.points, l.flags.is_closed())];
+            let bulges: Vec<f64> = l.vertices.iter().map(|v| v.bulge).collect();
+            s.outline = vec![bulged(&s.points, &bulges, l.flags.is_closed())];
+            s.bends = bends(&bulges);
         }
         EntityType::Polyline3D(l) => {
             s.points = l.vertices.iter().map(|v| m(&v.position)).collect();
@@ -490,8 +497,41 @@ fn box_of(b: &ocs_plugin_api::host::codec::BoundingBox3D, f: f64) -> Vec<[f64; 3
     vec![[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [x0, y0, z]]
 }
 
+fn bends(bulges: &[f64]) -> Vec<i64> {
+    if bulges.iter().all(|b| *b == 0.0) {
+        return Vec::new();
+    }
+    bulges.iter().map(|b| (b * 1e6).round() as i64).collect()
+}
+
+fn bulged(points: &[[f64; 3]], bulges: &[f64], closed: bool) -> Vec<[f64; 3]> {
+    let n = points.len();
+    let segments = if closed && n > 2 { n } else { n.saturating_sub(1) };
+    let mut out = points.first().map(|p| vec![*p]).unwrap_or_default();
+    for i in 0..segments {
+        let (a, b) = (points[i], points[(i + 1) % n]);
+        let bulge = bulges.get(i).copied().unwrap_or(0.0);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let chord = dx.hypot(dy);
+        if bulge == 0.0 || !bulge.is_finite() || chord == 0.0 {
+            out.push(b);
+            continue;
+        }
+        let sagitta = bulge * chord / 2.0;
+        let (nx, ny) = (dy / chord, -dx / chord);
+        let r = (chord * chord / 4.0 + sagitta * sagitta) / (2.0 * sagitta.abs());
+        let toward = sagitta.signum();
+        let mid = [(a[0] + b[0]) / 2.0 + nx * sagitta, (a[1] + b[1]) / 2.0 + ny * sagitta];
+        let c = [mid[0] - nx * toward * r, mid[1] - ny * toward * r, a[2]];
+        let start = (a[1] - c[1]).atan2(a[0] - c[0]);
+        let sweep = 4.0 * bulge.atan();
+        out.extend(arc(c, r, start, sweep).into_iter().skip(1));
+    }
+    out
+}
+
 fn arc(c: [f64; 3], r: f64, start: f64, sweep: f64) -> Vec<[f64; 3]> {
-    let n = ((sweep / std::f64::consts::TAU) * 32.0).ceil().max(4.0) as usize;
+    let n = ((sweep.abs() / std::f64::consts::TAU) * 32.0).ceil().max(4.0) as usize;
     (0..=n).map(|i| {
         let t = start + sweep * i as f64 / n as f64;
         [c[0] + r * t.cos(), c[1] + r * t.sin(), c[2]]
@@ -962,7 +1002,7 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
                     out.push((format!("{} {} m {})", tr("vorm gewijzigd (punten tot", "shape changed (points up to"), num(biggest, 2), tr("verplaatst", "moved")), false));
                 }
             }
-            let counts_differ = o.iter().zip(&t).any(|(a, b)| !a.counts.is_empty() && !b.counts.is_empty() && a.counts != b.counts);
+            let counts_differ = o.iter().zip(&t).any(|(a, b)| (!a.counts.is_empty() && !b.counts.is_empty() && a.counts != b.counts) || a.bends != b.bends);
             if biggest <= TOLERANCE_M && counts_differ {
                 out.push((tr("vorm gewijzigd", "shape changed").into(), false));
             }
