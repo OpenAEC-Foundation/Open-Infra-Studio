@@ -676,8 +676,17 @@ fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) ->
     super::gml_curve::curve(root, &|n| gml_coords(n, 2), &resolve, doc.metres)
 }
 
+fn gml_declared_srs<'a>(node: roxmltree::Node<'a, '_>) -> Option<&'a str> {
+    node.ancestors().find_map(|n| {
+        n.attribute("srsName").or_else(|| {
+            let bounds = n.children().find(|c| c.is_element() && c.tag_name().name() == "boundedBy")?;
+            bounds.children().find(|c| c.is_element() && c.tag_name().name() == "Envelope")?.attribute("srsName")
+        })
+    })
+}
+
 fn gml_east_north(node: roxmltree::Node, points: Vec<XY>) -> Vec<XY> {
-    let declared = node.ancestors().find_map(|n| n.attribute("srsName"));
+    let declared = gml_declared_srs(node);
     if declared.is_some_and(|name| names_axis_order(name) && super::crs::northing_first(name)) {
         points.into_iter().map(|p| [p[1], p[0]]).collect()
     } else {
