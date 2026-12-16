@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32, RichText, Vec2};
 
 use super::*;
 use crate::gis::catalog::{self, CrsPlan, Query, Service, Source};
-use crate::gis::crs::Support;
+use crate::gis::crs::Accuracy;
 use crate::lang::tr;
 
 #[derive(Clone)]
@@ -170,11 +170,14 @@ fn ring(b: [f64; 4]) -> Vec<LonLat> {
     vec![[b[0], s], [b[2], s], [b[2], n], [b[0], n], [b[0], s]]
 }
 
-fn support_text(s: Support) -> (&'static str, Color32) {
-    match s {
-        Support::Builtin => (tr("ingebouwd", "built in"), OK_GREEN),
-        Support::Online => (tr("via epsg.io", "via epsg.io"), WARN),
-        Support::Unsupported => (tr("niet om te rekenen", "cannot transform"), ERR_RED),
+fn accuracy_colour(a: Accuracy) -> Color32 {
+    if a.metres() < 0.5 { OK_GREEN } else { WARN }
+}
+
+fn support_text(code: &str, site_crs: &str) -> (String, Color32) {
+    match crs::best(code, site_crs) {
+        Some(a) => (a.describe(), accuracy_colour(a)),
+        None => (tr("niet om te rekenen", "cannot transform").into(), ERR_RED),
     }
 }
 
@@ -182,10 +185,9 @@ fn plan_text(plan: &CrsPlan, site_crs: &str) -> (String, Color32) {
     if plan.native {
         return (format!("{} {site_crs}: {}", tr("Levert het projectstelsel", "Serves the project CRS"), tr("geen herprojectie nodig.", "no reprojection needed.")), OK_GREEN);
     }
-    match plan.support {
-        Support::Builtin => (format!("{} {} {} {site_crs} ({}).", tr("Opgevraagd in", "Requested in"), plan.request, tr("en herprojecteerd naar", "and reprojected to"), tr("ingebouwd", "built in")), OK_GREEN),
-        Support::Online => (format!("{} {} {} {site_crs}; {}", tr("Opgevraagd in", "Requested in"), plan.request, tr("en herprojecteerd naar", "and reprojected to"), tr("de definitie komt eenmalig van epsg.io.", "its definition comes once from epsg.io.")), WARN),
-        Support::Unsupported => (format!("⚠ {} ({}).", tr("Geen van de coördinatenstelsels van deze dienst kan worden omgerekend", "None of this service's coordinate systems can be transformed"), plan.request), ERR_RED),
+    match plan.accuracy {
+        Some(a) => (format!("{} {} {} {site_crs}, {}.", tr("Opgevraagd in", "Requested in"), plan.request, tr("en omgerekend naar", "and converted to"), a.describe()), accuracy_colour(a)),
+        None => (format!("⚠ {} ({}).", tr("Geen van de coördinatenstelsels van deze dienst kan worden omgerekend", "None of this service's coordinate systems can be transformed"), plan.request), ERR_RED),
     }
 }
 
@@ -523,7 +525,7 @@ impl App {
                 egui::ScrollArea::vertical().id_salt("svc_crs").max_height(110.0).show(&mut cols[1], |ui| {
                     for c in list.iter().take(40) {
                         let code = if s.kind == ServerKind::Wms { raster::wms_transform(c) } else { crs::normalize(c) };
-                        let (txt, col) = support_text(crs::support(&code));
+                        let (txt, col) = support_text(&code, &site_crs);
                         ui.horizontal(|ui| {
                             let label = if s.kind == ServerKind::Wms { c } else { &code };
                             ui.label(RichText::new(label).monospace().color(if code == site_crs { OK_GREEN } else { ui.visuals().text_color() }));

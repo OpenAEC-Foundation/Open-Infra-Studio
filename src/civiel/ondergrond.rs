@@ -49,7 +49,7 @@ fn find(ctx: &Ctx, kind: Kind, max: usize, progress: &dyn Fn(String)) -> Result<
     let mut pts: Vec<(Point, XY)> = found.points
         .into_iter()
         .filter_map(|p| {
-            let at_rd = p.rd.or_else(|| p.lonlat.and_then(|l| crate::gis::crs::transform("EPSG:4326", "EPSG:28992", l).ok()))?;
+            let at_rd = p.rd.or_else(|| p.lonlat.and_then(|l| crate::gis::crs::transform("EPSG:4258", "EPSG:28992", l).ok()))?;
             let at = site.to_drawing(to(at_rd)?, ctx.f);
             crate::gis::vector::inside(at, rect).then_some((p, at))
         })

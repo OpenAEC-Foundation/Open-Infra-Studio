@@ -521,7 +521,7 @@ mod tests {
 
     fn ctx() -> Ctx {
         let mut site = crate::gis::site::Site::default();
-        site.set_origin(104_885.0, 425_320.0);
+        site.set_origin(104_885.0, 425_320.0).unwrap();
         site.absolute = false;
         Ctx { f: 1000.0, k: 1.0, site: Some(site), opt: super::super::CivielOptions::default() }
     }

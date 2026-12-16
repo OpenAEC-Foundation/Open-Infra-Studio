@@ -288,14 +288,14 @@ pub fn parse_wfs(url: &str, xml: &str) -> Result<WfsCaps, String> {
                 return None;
             }
             let mut crs: Vec<String> = Vec::new();
-            for code in ft
+            for identifier in ft
                 .children()
                 .filter(|c| c.is_element() && ["DefaultCRS", "OtherCRS", "DefaultSRS", "OtherSRS", "SRS"].contains(&c.tag_name().name()))
                 .filter_map(|c| c.text())
-                .map(normalize)
+                .map(str::trim)
             {
-                if !crs.contains(&code) {
-                    crs.push(code);
+                if !crs.iter().any(|known| normalize(known) == normalize(identifier)) {
+                    crs.push(identifier.to_owned());
                 }
             }
             let title = text_of(Some(ft), "Title");
@@ -409,7 +409,7 @@ mod tests {
             <ows:WGS84BoundingBox><ows:LowerCorner>14.1 49.0</ows:LowerCorner><ows:UpperCorner>24.2 54.8</ows:UpperCorner></ows:WGS84BoundingBox>
           </wfs:FeatureType></wfs:FeatureTypeList></wfs:WFS_Capabilities>"#;
         let c = parse_wfs("https://example.org/wfs", xml).unwrap();
-        assert_eq!(c.types[0].crs, vec!["EPSG:2180", "EPSG:4326"]);
+        assert_eq!(c.types[0].crs, vec!["urn:ogc:def:crs:EPSG::2180", "urn:ogc:def:crs:EPSG::4326"]);
         assert_eq!(c.types[0].bbox, Some([14.1, 49.0, 24.2, 54.8]));
         let v1 = r#"<WFS_Capabilities version="1.0.0"><FeatureTypeList><FeatureType><Name>roads</Name><SRS>EPSG:3006</SRS>
           <LatLongBoundingBox minx="10.9" miny="55.3" maxx="24.2" maxy="69.1"/></FeatureType></FeatureTypeList></WFS_Capabilities>"#;
@@ -463,7 +463,7 @@ mod tests {
                 assert_eq!(c.types.len(), 1, "WFS {version}, prefix {prefix:?}");
                 assert_eq!(c.types[0].name, "cad:parcels");
                 assert_eq!(c.types[0].title, "Parcels");
-                assert_eq!(c.types[0].crs, vec!["EPSG:28992", "EPSG:4326"]);
+                assert_eq!(c.types[0].crs, vec!["urn:ogc:def:crs:EPSG::28992", "EPSG:4326"]);
                 assert_eq!(c.types[0].bbox, Some([4.0, 51.0, 6.0, 53.0]));
             }
         }

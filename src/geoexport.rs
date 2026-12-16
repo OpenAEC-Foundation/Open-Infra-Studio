@@ -904,7 +904,7 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Style
         )
         .map_err(err)?;
         if epsg != 4326 {
-            let name = crs::builtin_list().into_iter().find(|i| i.code == site.crs).map(|i| i.name).unwrap_or_else(|| site.crs.clone());
+            let name = crs::known(&site.crs).map(|i| i.name).unwrap_or_else(|| site.crs.clone());
             db.execute("INSERT INTO gpkg_spatial_ref_sys VALUES (?1, ?2, 'EPSG', ?2, 'undefined', ?3)", rusqlite::params![name, epsg, "definition by EPSG code"]).map_err(err)?;
         }
         let mut renamed: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
@@ -994,7 +994,7 @@ mod tests {
     fn site() -> Site {
         let mut s = Site::default();
         s.crs = "EPSG:28992".into();
-        s.set_origin(104885.0, 425330.0);
+        s.set_origin(104885.0, 425330.0).unwrap();
         s.absolute = false;
         s.width = 300.0;
         s.height = 200.0;

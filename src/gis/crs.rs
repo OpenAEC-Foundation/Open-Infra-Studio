@@ -1,9 +1,15 @@
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
 use proj4rs::proj::Proj;
 
-use super::http;
+use super::shiftgrid::ShiftGrid;
+
+use crate::lang::tr;
 
 pub type XY = [f64; 2];
 
@@ -15,54 +21,319 @@ pub struct CrsInfo {
     pub proj4: String,
 }
 
-const WGS84_FRAME: &str = "World Geodetic System 1984 ensemble";
-const ETRS89_FRAME: &str = "European Terrestrial Reference System 1989 ensemble";
-
-const BUILTIN: &[(&str, &str, &str, &str, &str)] = &[
-    ("EPSG:28992", "Amersfoort / RD New", "Nederland", "Amersfoort",
-     "+proj=sterea +lat_0=52.15616055555555 +lon_0=5.38763888888889 +k=0.9999079 +x_0=155000 +y_0=463000 +ellps=bessel +towgs84=565.417,50.3319,465.552,-0.398957,0.343988,-1.8774,4.0725 +units=m +no_defs"),
-    ("EPSG:4326", "WGS 84 (lat/lon)", "Wereld", WGS84_FRAME, "+proj=longlat +datum=WGS84 +no_defs"),
-    ("EPSG:4258", "ETRS89 (lat/lon)", "Europa", ETRS89_FRAME, "+proj=longlat +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +no_defs"),
-    ("EPSG:3857", "WGS 84 / Pseudo-Mercator", "Wereld (webkaarten)", WGS84_FRAME,
-     "+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +no_defs"),
-    ("EPSG:25831", "ETRS89 / UTM zone 31N", "Europa (0°–6°O)", ETRS89_FRAME, "+proj=utm +zone=31 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
-    ("EPSG:25832", "ETRS89 / UTM zone 32N", "Europa (6°–12°O)", ETRS89_FRAME, "+proj=utm +zone=32 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
-    ("EPSG:25833", "ETRS89 / UTM zone 33N", "Europa (12°–18°O)", ETRS89_FRAME, "+proj=utm +zone=33 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
-    ("EPSG:31370", "Belge 1972 / Belgian Lambert 72", "België", "Reseau National Belge 1972",
-     "+proj=lcc +lat_0=90 +lon_0=4.36748666666667 +lat_1=51.1666672333333 +lat_2=49.8333339 +x_0=150000.013 +y_0=5400088.438 +ellps=intl +towgs84=-106.8686,52.2978,-103.7239,0.3366,-0.457,1.8422,-1.2747 +units=m +no_defs"),
-    ("EPSG:3812", "ETRS89 / Belgian Lambert 2008", "België", "Belgian Reference Frame 2002",
-     "+proj=lcc +lat_0=50.797815 +lon_0=4.35921583333333 +lat_1=49.8333333333333 +lat_2=51.1666666666667 +x_0=649328 +y_0=665262 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
-    ("EPSG:27700", "OSGB36 / British National Grid", "Verenigd Koninkrijk", "Ordnance Survey of Great Britain 1936",
-     "+proj=tmerc +lat_0=49 +lon_0=-2 +k=0.9996012717 +x_0=400000 +y_0=-100000 +ellps=airy +towgs84=446.448,-125.157,542.06,0.15,0.247,0.842,-20.489 +units=m +no_defs"),
-    ("EPSG:2056", "CH1903+ / LV95", "Zwitserland", "CH1903+",
-     "+proj=somerc +lat_0=46.9524055555556 +lon_0=7.43958333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +towgs84=674.374,15.056,405.346,0,0,0,0 +units=m +no_defs"),
-    ("EPSG:2154", "RGF93 / Lambert-93", "Frankrijk", "Reseau Geodesique Francais 1993 v1",
-     "+proj=lcc +lat_0=46.5 +lon_0=3 +lat_1=49 +lat_2=44 +x_0=700000 +y_0=6600000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"),
+const COMMON: &[(&str, &str)] = &[
+    ("EPSG:28992", "Nederland"),
+    ("EPSG:4326", "Wereld"),
+    ("EPSG:4258", "Europa"),
+    ("EPSG:3857", "Wereld (webkaarten)"),
+    ("EPSG:25831", "Europa (0°–6°O)"),
+    ("EPSG:25832", "Europa (6°–12°O)"),
+    ("EPSG:25833", "Europa (12°–18°O)"),
+    ("EPSG:31370", "België"),
+    ("EPSG:3812", "België"),
+    ("EPSG:27700", "Verenigd Koninkrijk"),
+    ("EPSG:2056", "Zwitserland"),
+    ("EPSG:2154", "Frankrijk"),
 ];
 
-fn registry() -> &'static Mutex<HashMap<String, CrsInfo>> {
-    static REG: OnceLock<Mutex<HashMap<String, CrsInfo>>> = OnceLock::new();
-    REG.get_or_init(|| {
-        let mut m = HashMap::new();
-        for (code, name, region, _, proj4) in BUILTIN {
-            m.insert(code.to_string(), CrsInfo { code: code.to_string(), name: name.to_string(), region: region.to_string(), proj4: proj4.to_string() });
-        }
-        Mutex::new(m)
-    })
+pub const SURVEY_GRADE: f64 = 0.05;
+
+const RD_NEW: &str = "EPSG:28992";
+const WGS84_DATUM: &str = "EPSG:6326";
+const RDNAP_GRID: &str = "NSGI RDNAPTRANS2018";
+const ENSEMBLE_WORTH_SAYING: f64 = 1.0;
+
+static TABLE_GZ: &[u8] = include_bytes!("../../assets/crs/crs.tsv.gz");
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Geographic,
+    Geocentric,
+    Projected,
+    Vertical,
+    Compound,
 }
 
-pub fn builtin_list() -> Vec<CrsInfo> {
-    let reg = registry().lock().unwrap();
-    BUILTIN.iter().filter_map(|(c, ..)| reg.get(*c).cloned()).collect()
+struct Crs {
+    kind: Kind,
+    name: &'static str,
+    datum: &'static str,
+    areas: &'static str,
+    proj: &'static str,
+    horizontal: &'static str,
+    axes: &'static str,
+    degrees_per_unit: f64,
+    deprecated: bool,
+    three: bool,
+}
+
+struct Datum {
+    name: &'static str,
+    a: f64,
+    rf: f64,
+    ensemble: Option<f64>,
+}
+
+enum Method {
+    Helmert { t: [f64; 3], r: [f64; 3], s: f64, pivot: Option<[f64; 3]> },
+    Grid { file: &'static str, inverse: bool },
+    Rdnap,
+    Identity,
+    Offsets { lat: f64, lon: f64 },
+    Chain(&'static str),
+}
+
+struct Op {
+    code: &'static str,
+    name: &'static str,
+    method: Method,
+    source: &'static str,
+    target: &'static str,
+    accuracy: Option<f64>,
+    areas: Vec<u32>,
+    superseded: bool,
+}
+
+struct Area {
+    w: f64,
+    s: f64,
+    e: f64,
+    n: f64,
+    name: &'static str,
+}
+
+impl Area {
+    fn contains(&self, lon: f64, lat: f64) -> bool {
+        let east = if self.w <= self.e { lon >= self.w && lon <= self.e } else { lon >= self.w || lon <= self.e };
+        east && lat >= self.s && lat <= self.n
+    }
+
+    fn spans(&self) -> Vec<(f64, f64)> {
+        if self.w <= self.e { vec![(self.w, self.e)] } else { vec![(self.w, 180.0), (-180.0, self.e)] }
+    }
+
+    fn meets(&self, other: &Area) -> bool {
+        let lon = self.spans().iter().any(|a| other.spans().iter().any(|b| a.0 <= b.1 && b.0 <= a.1));
+        lon && self.s <= other.n && other.s <= self.n
+    }
+
+    fn size(&self) -> f64 {
+        let width = if self.w <= self.e { self.e - self.w } else { 360.0 - self.w + self.e };
+        width * (self.n - self.s)
+    }
+}
+
+#[derive(Default)]
+struct Table {
+    version: &'static str,
+    crs: HashMap<&'static str, Crs>,
+    datums: HashMap<&'static str, Datum>,
+    vertical_datums: HashMap<&'static str, &'static str>,
+    ops: Vec<Op>,
+    op_index: HashMap<&'static str, usize>,
+    by_datum: HashMap<&'static str, Vec<usize>>,
+    areas: Vec<Area>,
+    grids: HashMap<&'static str, &'static str>,
+    aliases: Vec<(&'static str, &'static str)>,
+    preferred: Vec<(&'static str, &'static str, &'static str)>,
+}
+
+fn number(text: &str) -> f64 {
+    text.parse().unwrap_or(f64::NAN)
+}
+
+fn tidy(value: f64) -> f64 {
+    let rounded = (value * 1e9).round() / 1e9;
+    if (rounded - value).abs() <= 1e-12 { rounded } else { value }
+}
+
+fn optional(text: &str) -> Option<f64> {
+    text.parse().ok()
+}
+
+impl Table {
+    fn load() -> Table {
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(TABLE_GZ).read_to_string(&mut text).expect("the built-in CRS table is valid gzip");
+        let text: &'static str = Box::leak(text.into_boxed_str());
+        let mut table = Table::default();
+        for line in text.lines() {
+            let f: Vec<&'static str> = line.split('\t').collect();
+            match f.as_slice() {
+                [first, version, ..] if first.starts_with("#1") => table.version = version,
+                ["D", key, name, a, rf, ensemble, _] => {
+                    table.datums.insert(key, Datum { name, a: number(a), rf: number(rf), ensemble: optional(ensemble) });
+                }
+                ["V", key, name, _, _] => {
+                    table.vertical_datums.insert(key, name);
+                }
+                ["C", key, letter, name, datum, areas, axes, unit, flag, proj] => {
+                    let kind = match *letter {
+                        "g" | "g3" => Kind::Geographic,
+                        "x" => Kind::Geocentric,
+                        "v" => Kind::Vertical,
+                        _ => Kind::Projected,
+                    };
+                    let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
+                    let three = *letter == "g3";
+                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, deprecated: *flag == "d", three });
+                }
+                ["K", key, name, horizontal, _, areas, flag] => {
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, deprecated: *flag == "d", three: false });
+                }
+                ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
+                    let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
+                    let method = match *kind {
+                        "h" if values.len() >= 7 => Method::Helmert {
+                            t: [values[0], values[1], values[2]],
+                            r: [values[3], values[4], values[5]].map(|arcsec| (arcsec / 3600.0).to_radians()),
+                            s: values[6] * 1e-6,
+                            pivot: (values.len() >= 10).then(|| [values[7], values[8], values[9]]),
+                        },
+                        "g" => {
+                            let (file, inverse) = params.split_once(' ').unwrap_or((params, "0"));
+                            Method::Grid { file, inverse: inverse == "1" }
+                        }
+                        "r" => Method::Rdnap,
+                        "i" => Method::Identity,
+                        "o" if values.len() == 2 => Method::Offsets { lat: values[0] / 3600.0, lon: values[1] / 3600.0 },
+                        "c" => Method::Chain(params),
+                        _ => continue,
+                    };
+                    let areas = areas.split(',').filter_map(|a| a.parse().ok()).collect();
+                    table.op_index.insert(key, table.ops.len());
+                    table.ops.push(Op { code: key, name, method, source, target, accuracy: optional(accuracy), areas, superseded: *flag == "s" });
+                }
+                ["N", key, alias] => table.aliases.push((alias, key)),
+                ["P", first, last, steps, _] => table.preferred.push((first, last, steps)),
+                ["F", file, url, _] => {
+                    table.grids.insert(file, url);
+                }
+                ["A", _, w, s, e, n, name] => table.areas.push(Area { w: number(w), s: number(s), e: number(e), n: number(n), name }),
+                _ => {}
+            }
+        }
+        for (i, op) in table.ops.iter().enumerate() {
+            if !op.superseded {
+                table.by_datum.entry(op.source).or_default().push(i);
+                table.by_datum.entry(op.target).or_default().push(i);
+            }
+        }
+        table
+    }
+
+    fn crs(&self, key: &str) -> Option<(&'static str, &Crs)> {
+        self.crs.get_key_value(key).map(|(k, c)| (*k, c))
+    }
+
+    fn horizontal<'a>(&'a self, crs: &'a Crs) -> &'a Crs {
+        match crs.kind {
+            Kind::Compound => self.crs.get(crs.horizontal).unwrap_or(crs),
+            _ => crs,
+        }
+    }
+
+    fn area_name(&self, crs: &Crs) -> &'static str {
+        crs.areas.split(',').find_map(|a| a.parse::<usize>().ok()).and_then(|a| self.areas.get(a)).map_or("", |a| a.name)
+    }
+
+    fn primitives(&self, op: usize, forward: bool, out: &mut Vec<Leg>) -> bool {
+        let Method::Chain(steps) = &self.ops[op].method else {
+            out.push(Leg { op, forward });
+            return true;
+        };
+        let steps: Vec<&str> = if forward { steps.split(' ').collect() } else { steps.split(' ').rev().collect() };
+        steps.into_iter().all(|step| {
+            let (code, step_forward) = match step.strip_prefix('-') {
+                Some(code) => (code, false),
+                None => (step, true),
+            };
+            self.op_index.get(code).is_some_and(|&i| self.primitives(i, step_forward == forward, out))
+        })
+    }
+}
+
+fn table() -> &'static Table {
+    static TABLE: OnceLock<Table> = OnceLock::new();
+    TABLE.get_or_init(Table::load)
+}
+
+pub fn table_version() -> &'static str {
+    table().version
+}
+
+fn registry() -> &'static Mutex<HashMap<String, (CrsInfo, Option<String>)>> {
+    static REG: OnceLock<Mutex<HashMap<String, (CrsInfo, Option<String>)>>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn register(info: CrsInfo) {
+    if find(&info.code).is_none() {
+        registry().lock().unwrap().entry(normalize(&info.code)).or_insert((info, None));
+    }
+}
+
+pub fn register_wkt(wkt: &str) -> Option<String> {
+    let (name, proj4) = super::wkt::to_proj4(wkt)?;
+    Projection::from_proj4(&proj4, 1.0).ok()?;
+    let frame = if proj4.contains("+towgs84=") { None } else { Some(frame_of(wkt)?) };
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&proj4, &mut hasher);
+    let code = format!("{name} [{:08x}]", std::hash::Hasher::finish(&hasher) as u32);
+    register(CrsInfo { code: code.clone(), name, region: tr("bestand", "file").into(), proj4 });
+    if let Some(frame) = frame {
+        register_frame(&code, frame);
+    }
+    Some(normalize(&code))
+}
+
+fn frame_of(wkt: &str) -> Option<&'static str> {
+    let t = table();
+    let (system, datum) = super::wkt::datum_identity(wkt)?;
+    let of_system = |code: &str| t.datums.get(find(code).map(|(_, crs)| t.horizontal(crs).datum)?);
+    let datum_code = || datum.as_ref()?.code.as_deref().and_then(|code| t.datums.get(code));
+    let system_code = || system.code.as_deref().and_then(of_system);
+    let datum_name = || {
+        let name = name_key(datum.as_ref()?.name.as_deref()?);
+        t.datums.values().find(|d| name_key(d.name) == name)
+    };
+    let by_system_name = |name: Option<&str>| name.and_then(code_for_name).and_then(|code| of_system(&code));
+    let system_name = || by_system_name(system.name.as_deref());
+    let datum_as_system = || by_system_name(datum.as_ref()?.name.as_deref());
+    datum_code().or_else(system_code).or_else(datum_name).or_else(system_name).or_else(datum_as_system).map(|d| d.name)
+}
+
+pub fn register_frame(code: &str, frame: &str) {
+    if let Some((_, datum)) = registry().lock().unwrap().get_mut(&normalize(code)) {
+        datum.get_or_insert_with(|| frame.to_owned());
+    }
+}
+
+fn is_crs84(code: &str) -> bool {
+    let t = code.trim();
+    t.eq_ignore_ascii_case("CRS:84") || t.to_ascii_uppercase().ends_with("CRS84")
 }
 
 pub fn normalize(code: &str) -> String {
     let t = code.trim();
-    if t.eq_ignore_ascii_case("CRS:84") {
+    if is_crs84(t) {
         return "EPSG:4326".into();
     }
     let digits: String = t.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
-    if digits.len() >= 4 { format!("EPSG:{digits}") } else { t.to_ascii_uppercase() }
+    let authority = if t.to_ascii_uppercase().contains("ESRI") { "ESRI" } else { "EPSG" };
+    if digits.len() >= 4 { format!("{authority}:{digits}") } else { t.to_ascii_uppercase() }
+}
+
+fn find(code: &str) -> Option<(&'static str, &'static Crs)> {
+    let code = normalize(code);
+    let t = table();
+    t.crs(&code)
+        .or_else(|| code.strip_prefix("EPSG:").and_then(|n| t.crs(&format!("ESRI:{n}"))))
+        .or_else(|| is_web_mercator(&code).then(|| t.crs("EPSG:3857")).flatten())
+}
+
+pub fn builtin_list() -> Vec<CrsInfo> {
+    COMMON.iter().filter_map(|(code, _)| known(code)).collect()
 }
 
 pub fn utm_code_for(lon: f64, lat: f64) -> String {
@@ -81,21 +352,6 @@ pub fn utm_code_for(lon: f64, lat: f64) -> String {
     }
     let zone = zone.clamp(1, 60);
     format!("EPSG:{}{:02}", if lat >= 0.0 { 326 } else { 327 }, zone)
-}
-
-fn define_utm(code: &str) -> Option<CrsInfo> {
-    let n = code.strip_prefix("EPSG:")?;
-    if n.len() != 5 || !(n.starts_with("326") || n.starts_with("327")) {
-        return None;
-    }
-    let zone: u32 = n[3..].parse().ok().filter(|z| (1..=60).contains(z))?;
-    let south = n.starts_with("327");
-    Some(CrsInfo {
-        code: code.to_string(),
-        name: format!("WGS 84 / UTM zone {zone}{}", if south { "S" } else { "N" }),
-        region: "Wereld (UTM)".into(),
-        proj4: format!("+proj=utm +zone={zone}{} +datum=WGS84 +units=m +no_defs", if south { " +south" } else { "" }),
-    })
 }
 
 pub fn suggest_for(country: &str, lon: f64, lat: f64) -> String {
@@ -159,106 +415,77 @@ pub fn suggest(lon: f64, lat: f64) -> String {
 }
 
 pub fn known(code: &str) -> Option<CrsInfo> {
-    let code = normalize(code);
-    if let Some(i) = registry().lock().unwrap().get(&code) {
-        return Some(i.clone());
+    let normalized = normalize(code);
+    if let Some((key, crs)) = find(&normalized) {
+        let t = table();
+        let horizontal = t.horizontal(crs);
+        let region = COMMON.iter().find(|(c, _)| *c == key).map_or_else(|| t.area_name(crs).to_string(), |(_, r)| r.to_string());
+        let proj4 = match horizontal.kind {
+            Kind::Geocentric => "+proj=geocent".into(),
+            _ => horizontal.proj.to_string(),
+        };
+        return Some(CrsInfo { code: key.into(), name: crs.name.into(), region, proj4 });
     }
-    let utm = define_utm(&code)?;
-    registry().lock().unwrap().insert(code, utm.clone());
-    Some(utm)
+    registry().lock().unwrap().get(&normalized).map(|(info, _)| info.clone())
 }
 
 pub fn ensure(code: &str) -> Result<CrsInfo, String> {
-    let code = normalize(code);
-    if let Some(i) = known(&code) {
-        return Ok(i);
-    }
-    let num = code.strip_prefix("EPSG:").ok_or_else(|| format!("onbekend stelsel {code}"))?;
-    let def = http::get_text(&format!("https://epsg.io/{num}.proj4"))?.trim().to_string();
-    if !def.starts_with('+') {
-        return Err(format!("onbekend coördinatenstelsel {code}"));
-    }
-    Proj::from_proj_string(&def).map_err(|e| format!("{code}: {e}"))?;
-    let name = definition(num).ok().and_then(|(name, _)| name).unwrap_or_else(|| code.clone());
-    let info = CrsInfo { code: code.clone(), name, region: "epsg.io".into(), proj4: def };
-    registry().lock().unwrap().insert(code, info.clone());
-    Ok(info)
-}
-
-fn frames() -> &'static Mutex<HashMap<String, String>> {
-    static FRAMES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    FRAMES.get_or_init(|| Mutex::new(BUILTIN.iter().map(|(code, _, _, frame, _)| (code.to_string(), frame.to_string())).collect()))
-}
-
-fn definition(num: &str) -> Result<(Option<String>, Option<String>), String> {
-    let json = http::get_json(&format!("https://epsg.io/{num}.json"))?;
-    let mut crs = &json;
-    if crs["type"] == "BoundCRS" {
-        crs = &crs["source_crs"];
-    }
-    let id = &crs["id"];
-    if id["authority"] != "EPSG" || id["code"].as_u64().map(|c| c.to_string()).as_deref() != Some(num) {
-        return Ok((None, None));
-    }
-    let name = crs["name"].as_str().map(str::to_owned);
-    if crs["type"] == "CompoundCRS" {
-        crs = &crs["components"][0];
-    }
-    let geographic = crs.get("base_crs").unwrap_or(crs);
-    let frame = geographic.get("datum").or_else(|| geographic.get("datum_ensemble"))
-        .and_then(|d| d["name"].as_str()).map(str::to_owned);
-    if let Some(f) = &frame {
-        frames().lock().unwrap().insert(format!("EPSG:{num}"), f.clone());
-    }
-    Ok((name, frame))
-}
-
-pub fn frame(code: &str) -> Result<String, String> {
-    let code = normalize(code);
-    if let Some(f) = known_frame(&code) {
-        return Ok(f);
-    }
-    let num = code.strip_prefix("EPSG:").filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        .ok_or_else(|| format!("{code}: geen EPSG-code / not an EPSG code"))?;
-    definition(num)?.1.ok_or_else(|| format!("{code}: epsg.io noemt geen datum / epsg.io names no datum"))
+    known(code).ok_or_else(|| {
+        format!("{} · {}", normalize(code), tr(
+            "Dit coördinatenstelsel staat niet in de ingebouwde EPSG- en ESRI-tabel. Kies het stelsel met een EPSG-code.",
+            "This coordinate system is not in the built-in EPSG and ESRI table. Choose the system by its EPSG code."))
+    })
 }
 
 pub fn known_frame(code: &str) -> Option<String> {
-    let code = normalize(code);
-    if let Some(f) = frames().lock().unwrap().get(&code) {
-        return Some(f.clone());
+    if let Some((_, crs)) = find(code) {
+        let t = table();
+        let crs = t.horizontal(crs);
+        return match crs.kind {
+            Kind::Vertical => t.vertical_datums.get(crs.datum).map(|n| n.to_string()),
+            _ => t.datums.get(crs.datum).map(|d| d.name.to_string()),
+        };
     }
-    define_utm(&code).map(|_| WGS84_FRAME.into())
+    registry().lock().unwrap().get(&normalize(code)).and_then(|(_, frame)| frame.clone())
 }
 
-pub fn register_frame(code: &str, frame: &str) {
-    frames().lock().unwrap().entry(normalize(code)).or_insert_with(|| frame.to_owned());
+fn name_key(name: &str) -> String {
+    name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("_").to_uppercase()
 }
 
-pub fn register(info: CrsInfo) {
-    registry().lock().unwrap().entry(info.code.clone()).or_insert(info);
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Support {
-    Builtin,
-    Online,
-    Unsupported,
+pub fn code_for_name(name: &str) -> Option<String> {
+    static INDEX: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        let t = table();
+        let rank = |code: &'static str, alias: bool| {
+            let crs = &t.crs[code];
+            let kind = match crs.kind {
+                Kind::Projected | Kind::Geographic if !crs.three => 0,
+                Kind::Projected | Kind::Geographic | Kind::Compound => 1,
+                Kind::Geocentric | Kind::Vertical => 2,
+            };
+            let number: u64 = code.rsplit(':').next().and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
+            (crs.deprecated, !code.starts_with("EPSG:"), kind, alias, number)
+        };
+        let names = t.crs.iter().map(|(code, crs)| (crs.name, *code, false));
+        let aliases = t.aliases.iter().filter(|(_, code)| t.crs.contains_key(code)).map(|(alias, code)| (*alias, *code, true));
+        let mut index: HashMap<String, (&'static str, (bool, bool, u8, bool, u64))> = HashMap::new();
+        for (name, code, alias) in names.chain(aliases) {
+            let candidate = (code, rank(code, alias));
+            index.entry(name_key(name)).and_modify(|best| if candidate.1 < best.1 { *best = candidate }).or_insert(candidate);
+        }
+        index.into_iter().map(|(key, (code, _))| (key, code)).collect()
+    });
+    let key = name_key(name);
+    index.get(&key).or_else(|| index.get(key.strip_prefix("GCS_")?)).map(|c| c.to_string())
 }
 
 pub fn is_web_mercator(code: &str) -> bool {
-    matches!(normalize(code).as_str(), "EPSG:3857" | "EPSG:900913" | "EPSG:3785" | "EPSG:102100" | "EPSG:102113")
+    matches!(normalize(code).as_str(), "EPSG:3857" | "EPSG:900913" | "EPSG:3785" | "EPSG:102100" | "EPSG:102113" | "ESRI:102100" | "ESRI:102113")
 }
 
-pub fn support(code: &str) -> Support {
-    let c = normalize(code);
-    if known(&c).is_some() || is_web_mercator(&c) {
-        Support::Builtin
-    } else if c.strip_prefix("EPSG:").is_some_and(|n| !n.is_empty() && n.chars().all(|d| d.is_ascii_digit())) {
-        Support::Online
-    } else {
-        Support::Unsupported
-    }
+pub fn supported(code: &str) -> bool {
+    Projection::of(&normalize(code)).is_ok()
 }
 
 pub fn in_metres(code: &str) -> Result<bool, String> {
@@ -268,12 +495,22 @@ pub fn in_metres(code: &str) -> Result<bool, String> {
 fn proj4_in_metres(proj4: &str) -> bool {
     let mut units = None;
     for t in proj4.split_whitespace() {
-        if t == "+proj=longlat" || t == "+proj=latlong" || t.starts_with("+to_meter=") {
+        if t == "+proj=longlat" || t == "+proj=latlong" || t == "+proj=geocent" || t.starts_with("+to_meter=") {
             return false;
         }
         units = t.strip_prefix("+units=").or(units);
     }
-    units.is_none_or(|u| u == "m")
+    !proj4.is_empty() && units.is_none_or(|u| u == "m")
+}
+
+pub fn northing_first(code: &str) -> bool {
+    if is_crs84(code) {
+        return false;
+    }
+    let Some((_, crs)) = find(code) else { return is_geographic(code) };
+    let crs = table().horizontal(crs);
+    let mut axes = crs.axes.chars();
+    matches!(axes.next(), Some('n' | 's')) && matches!(axes.next(), Some('e' | 'w')) && !crs.proj.contains("+axis=")
 }
 
 pub fn is_geographic(code: &str) -> bool {
@@ -283,7 +520,8 @@ pub fn is_geographic(code: &str) -> bool {
 pub fn metres_per_unit(code: &str) -> Option<f64> {
     let info = known(code)?;
     if info.proj4.contains("+proj=longlat") || info.proj4.contains("+proj=latlong") {
-        return Some(6_378_137.0 * std::f64::consts::TAU / 360.0);
+        let degrees = find(code).map_or(1.0, |(_, crs)| table().horizontal(crs).degrees_per_unit);
+        return Some(6_378_137.0 * std::f64::consts::TAU / 360.0 * degrees);
     }
     let param = |key: &str| info.proj4.split_whitespace().find_map(|p| p.strip_prefix(key));
     if let Some(factor) = param("+to_meter=") {
@@ -316,156 +554,875 @@ pub fn metres_per_unit(code: &str) -> Option<f64> {
     })
 }
 
-fn proj(code: &str) -> Result<Proj, String> {
-    let info = known(code).ok_or_else(|| format!("coördinatenstelsel {code} niet geladen"))?;
-    Proj::from_proj_string(&info.proj4).map_err(|e| format!("{code}: {e}"))
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Accuracy {
+    Exact,
+    Within(f64),
+    Unknown,
 }
 
-const RD: &str = "EPSG:28992";
-const LL: &str = "EPSG:4326";
+impl Accuracy {
+    fn of(metres: Option<f64>) -> Self {
+        match metres {
+            Some(m) if m <= 0.0 => Accuracy::Exact,
+            Some(m) if m.is_finite() => Accuracy::Within(m),
+            _ => Accuracy::Unknown,
+        }
+    }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Rd {
-    None,
-    From,
-    To,
+    pub fn metres(self) -> f64 {
+        match self {
+            Accuracy::Exact => 0.0,
+            Accuracy::Within(m) => m,
+            Accuracy::Unknown => f64::INFINITY,
+        }
+    }
+
+    fn plus(self, other: Accuracy) -> Accuracy {
+        Accuracy::of(Some(self.metres() + other.metres()))
+    }
+
+    pub fn describe(self) -> String {
+        match self {
+            Accuracy::Exact => tr("exact", "exact").into(),
+            Accuracy::Within(m) => format!("{} {}", tr("binnen ongeveer", "within about"), length(m)),
+            Accuracy::Unknown => tr("nauwkeurigheid onbekend", "accuracy unknown").into(),
+        }
+    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Frames {
-    Map,
-    Same,
-    Rdnap,
+fn length(m: f64) -> String {
+    let trim = |v: f64| format!("{v:.1}").trim_end_matches(".0").to_string();
+    if m >= 1.0 {
+        format!("{} m", trim(m))
+    } else if m >= 0.01 {
+        format!("{} cm", trim(m * 100.0))
+    } else {
+        format!("{} mm", trim(m * 1000.0).max("1".into()))
+    }
+}
+
+enum Projection {
+    Geographic { degrees_per_unit: f64 },
+    Rd,
+    Proj { proj: Proj, geographic: Proj, degrees_per_unit: Option<f64> },
+}
+
+fn ellipsoid_of(proj: &str) -> String {
+    proj.split_whitespace()
+        .filter(|t| ["+ellps=", "+a=", "+b=", "+rf=", "+f=", "+R=", "+es=", "+e="].iter().any(|k| t.starts_with(k)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn without_datum(proj: &str) -> String {
+    proj.split_whitespace()
+        .filter(|t| !["+towgs84=", "+nadgrids=", "+datum=", "+no_defs", "+type="].iter().any(|k| t.starts_with(k)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+impl Projection {
+    fn of(code: &str) -> Result<Projection, String> {
+        let unsupported = |e: String| format!("{code} · {} · {e}", tr("Deze projectie kan nog niet worden omgerekend", "This projection cannot be converted yet"));
+        let proj4 = match find(code) {
+            Some((key, crs)) => {
+                let t = table();
+                let horizontal = t.horizontal(crs);
+                match horizontal.kind {
+                    Kind::Geocentric => return Err(format!("{code} · {}", tr(
+                        "Een geocentrisch stelsel (X, Y, Z vanaf het middelpunt van de aarde) geeft geen ligging met twee coördinaten. Vraag de punten aan in lengte- en breedtegraad of in het projectstelsel.",
+                        "A geocentric CRS (X, Y, Z from the centre of the earth) gives no position with two coordinates. Ask for the points in longitude and latitude or in the project CRS."))),
+                    Kind::Vertical => return Err(format!("{code} · {}", tr(
+                        "Een hoogtestelsel geeft alleen hoogten, geen ligging.",
+                        "A vertical CRS gives heights only, no position."))),
+                    _ => {}
+                }
+                if key == RD_NEW || horizontal.proj == t.crs.get(RD_NEW).map_or("", |c| c.proj) {
+                    return Ok(Projection::Rd);
+                }
+                if horizontal.proj.is_empty() {
+                    return Err(unsupported(tr("geen definitie", "no definition").into()));
+                }
+                return Projection::from_proj4(horizontal.proj, horizontal.degrees_per_unit).map_err(unsupported);
+            }
+            None => ensure(code)?.proj4,
+        };
+        Projection::from_proj4(&proj4, 1.0).map_err(unsupported)
+    }
+
+    fn from_proj4(proj4: &str, degrees_per_unit: f64) -> Result<Projection, String> {
+        let proj4 = without_datum(proj4);
+        let latlong = proj4.contains("+proj=longlat") || proj4.contains("+proj=latlong");
+        if !(degrees_per_unit.is_finite() && degrees_per_unit > 0.0) {
+            return Err(tr("onbekende hoekeenheid", "unknown angular unit").into());
+        }
+        if latlong && !proj4.contains("+pm=") && !proj4.contains("+axis=") {
+            return Ok(Projection::Geographic { degrees_per_unit });
+        }
+        if proj4.contains("+proj=eqc") && !proj4.contains("+R=") {
+            return Err(tr("de rechthoekige projectie op een ellipsoïde", "the equidistant cylindrical projection on an ellipsoid").into());
+        }
+        let proj = Proj::from_proj_string(&proj4).map_err(|e| e.to_string())?;
+        if !proj.has_inverse() || !proj.has_forward() {
+            return Err(tr("geen omkering", "no inverse").into());
+        }
+        let geographic = Proj::from_proj_string(&format!("+proj=longlat {}", ellipsoid_of(&proj4))).map_err(|e| e.to_string())?;
+        Ok(Projection::Proj { proj, geographic, degrees_per_unit: latlong.then_some(degrees_per_unit) })
+    }
+
+    fn inverse(&self, p: XY) -> Result<XY, String> {
+        match self {
+            Projection::Geographic { degrees_per_unit } => Ok(p.map(|v| v * degrees_per_unit)),
+            Projection::Rd => {
+                let (lat, lon) = super::rdnap::rd_to_bessel(p[0], p[1]);
+                Ok([lon, lat])
+            }
+            Projection::Proj { proj, geographic, degrees_per_unit } => {
+                let mut pt = match degrees_per_unit {
+                    Some(d) => ((p[0] * d).to_radians(), (p[1] * d).to_radians(), 0.0),
+                    None => (p[0], p[1], 0.0),
+                };
+                proj4rs::transform::transform(proj, geographic, &mut pt).map_err(|e| e.to_string())?;
+                Ok([pt.0.to_degrees(), pt.1.to_degrees()])
+            }
+        }
+    }
+
+    fn forward(&self, ll: XY) -> Result<XY, String> {
+        match self {
+            Projection::Geographic { degrees_per_unit } => Ok(ll.map(|v| v / degrees_per_unit)),
+            Projection::Rd => Ok(super::rdnap::bessel_to_rd(ll[1], ll[0])),
+            Projection::Proj { proj, geographic, degrees_per_unit } => {
+                let mut pt = (ll[0].to_radians(), ll[1].to_radians(), 0.0);
+                proj4rs::transform::transform(geographic, proj, &mut pt).map_err(|e| e.to_string())?;
+                Ok(match degrees_per_unit {
+                    Some(d) => [pt.0.to_degrees() / d, pt.1.to_degrees() / d],
+                    None => [pt.0, pt.1],
+                })
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Leg {
+    op: usize,
+    forward: bool,
+}
+
+struct Path {
+    legs: Vec<Leg>,
+    named: Vec<usize>,
+    accuracy: Accuracy,
+    size: f64,
+    grids: Vec<&'static str>,
+    ready: bool,
+}
+
+impl Path {
+    fn contains(&self, t: &Table, lon: f64, lat: f64) -> bool {
+        self.named.iter().all(|&op| {
+            let areas = &t.ops[op].areas;
+            areas.is_empty() || areas.iter().any(|&a| t.areas.get(a as usize).is_some_and(|a| a.contains(lon, lat)))
+        })
+    }
+
+    fn steps(&self, t: &Table) -> usize {
+        self.legs.iter().filter(|l| match t.ops[l.op].method {
+            Method::Identity => false,
+            Method::Helmert { t, r, s, .. } => t != [0.0; 3] || r != [0.0; 3] || s != 0.0,
+            _ => true,
+        }).count()
+    }
+
+    fn name(&self, t: &Table) -> Vec<&'static str> {
+        self.named.iter().map(|&op| t.ops[op].name).collect()
+    }
+}
+
+fn geocentric(lon: f64, lat: f64, a: f64, rf: f64) -> [f64; 3] {
+    let f = if rf == 0.0 { 0.0 } else { 1.0 / rf };
+    let e2 = f * (2.0 - f);
+    let (lam, phi) = (lon.to_radians(), lat.to_radians());
+    let n = a / (1.0 - e2 * phi.sin().powi(2)).sqrt();
+    [n * phi.cos() * lam.cos(), n * phi.cos() * lam.sin(), n * (1.0 - e2) * phi.sin()]
+}
+
+fn geodetic(p: [f64; 3], a: f64, rf: f64) -> XY {
+    let f = if rf == 0.0 { 0.0 } else { 1.0 / rf };
+    let (e2, b) = (f * (2.0 - f), a * (1.0 - f));
+    let ep2 = if b > 0.0 { (a * a - b * b) / (b * b) } else { 0.0 };
+    let r = p[0].hypot(p[1]);
+    let theta = (p[2] * a).atan2(r * b);
+    let lat = (p[2] + ep2 * b * theta.sin().powi(3)).atan2(r - e2 * a * theta.cos().powi(3));
+    [p[1].atan2(p[0]).to_degrees(), lat.to_degrees()]
+}
+
+fn helmert(p: [f64; 3], t: [f64; 3], r: [f64; 3], s: f64, pivot: [f64; 3], forward: bool) -> [f64; 3] {
+    let m = [[1.0, -r[2], r[1]], [r[2], 1.0, -r[0]], [-r[1], r[0], 1.0]];
+    let k = 1.0 + s;
+    if forward {
+        let q = [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]];
+        std::array::from_fn(|i| t[i] + pivot[i] + k * (m[i][0] * q[0] + m[i][1] * q[1] + m[i][2] * q[2]))
+    } else {
+        let q = [p[0] - t[0] - pivot[0], p[1] - t[1] - pivot[1], p[2] - t[2] - pivot[2]];
+        std::array::from_fn(|i| pivot[i] + (m[0][i] * q[0] + m[1][i] * q[1] + m[2][i] * q[2]) / k)
+    }
+}
+
+fn run(t: &Table, leg: Leg, ll: XY) -> Result<XY, String> {
+    let op = &t.ops[leg.op];
+    let (from, to) = if leg.forward { (op.source, op.target) } else { (op.target, op.source) };
+    match &op.method {
+        Method::Helmert { t: shift, r, s, pivot } => {
+            let (Some(a), Some(b)) = (t.datums.get(from), t.datums.get(to)) else { return Err(format!("{}: datum", op.code)) };
+            let p = geocentric(ll[0], ll[1], a.a, a.rf);
+            Ok(geodetic(helmert(p, *shift, *r, *s, pivot.unwrap_or_default(), leg.forward), b.a, b.rf))
+        }
+        Method::Grid { file, inverse } => {
+            let grid = loaded_grid(file).ok_or_else(|| format!("{file}: {}", tr("correctiegrid niet geladen", "correction grid not loaded")))?;
+            let shifted = if leg.forward != *inverse { grid.forward(ll) } else { grid.inverse(ll) };
+            shifted.ok_or_else(|| format!("{file}: {}", tr("punt buiten het correctiegrid", "point outside the correction grid")))
+        }
+        Method::Rdnap => {
+            if leg.forward {
+                let (lat, lon) = super::rdnap::bessel_to_etrs89(ll[1], ll[0]);
+                Ok([lon, lat])
+            } else {
+                let (lat, lon) = super::rdnap::etrs89_to_bessel(ll[1], ll[0]);
+                Ok([lon, lat])
+            }
+        }
+        Method::Identity => Ok(ll),
+        Method::Offsets { lat, lon } => {
+            let sign = if leg.forward { 1.0 } else { -1.0 };
+            Ok([ll[0] + sign * lon, ll[1] + sign * lat])
+        }
+        Method::Chain(_) => Err(format!("{}: chain", op.code)),
+    }
+}
+
+fn grid_dir() -> PathBuf {
+    super::servers::config_dir().join("proj-grids")
+}
+
+enum Download {
+    Running,
+    Failed { error: String, at: Instant },
+}
+
+enum GridNews {
+    Arrived,
+    Running,
+    Failed(String),
+}
+
+fn shift_grids() -> &'static Mutex<HashMap<&'static str, Arc<ShiftGrid>>> {
+    static GRIDS: OnceLock<Mutex<HashMap<&'static str, Arc<ShiftGrid>>>> = OnceLock::new();
+    GRIDS.get_or_init(Default::default)
+}
+
+fn downloads() -> &'static Mutex<HashMap<&'static str, Download>> {
+    static DOWNLOADS: OnceLock<Mutex<HashMap<&'static str, Download>>> = OnceLock::new();
+    DOWNLOADS.get_or_init(Default::default)
+}
+
+fn one_download_at_a_time(file: &'static str) -> Arc<Mutex<()>> {
+    static TURNS: OnceLock<Mutex<HashMap<&'static str, Arc<Mutex<()>>>>> = OnceLock::new();
+    TURNS.get_or_init(Default::default).lock().unwrap().entry(file).or_default().clone()
+}
+
+fn loaded_grid(file: &str) -> Option<Arc<ShiftGrid>> {
+    shift_grids().lock().unwrap().get(file).cloned()
+}
+
+fn load_grid_file(file: &'static str) -> Result<Arc<ShiftGrid>, String> {
+    let path = grid_dir().join(file);
+    std::panic::catch_unwind(|| ShiftGrid::open(&path))
+        .unwrap_or_else(|_| Err(tr("onleesbaar", "unreadable").to_string()))
+        .map(Arc::new)
+        .map_err(|e| format!("{file}: {e}"))
+}
+
+fn grid_available(file: &'static str) -> bool {
+    if file == RDNAP_GRID {
+        return super::rdnap::grids().is_some();
+    }
+    if loaded_grid(file).is_some() {
+        return true;
+    }
+    match (!cfg!(test)).then(|| load_grid_file(file).ok()).flatten() {
+        Some(grid) => {
+            shift_grids().lock().unwrap().insert(file, grid);
+            true
+        }
+        None => false,
+    }
+}
+
+fn failed_since(file: &'static str, since: Option<Instant>) -> Option<String> {
+    match downloads().lock().unwrap().get(file) {
+        Some(Download::Failed { error, at }) if since.is_none_or(|start| *at >= start) => Some(error.clone()),
+        _ => None,
+    }
+}
+
+fn fetch_grid(file: &'static str, since: Option<Instant>) -> Result<(), String> {
+    let turn = one_download_at_a_time(file);
+    let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+    if grid_available(file) {
+        downloads().lock().unwrap().remove(file);
+        return Ok(());
+    }
+    if let Some(error) = failed_since(file, since) {
+        return Err(error);
+    }
+    let result = download_grid(file);
+    let mut downloads = downloads().lock().unwrap();
+    match &result {
+        Ok(()) => downloads.remove(file),
+        Err(error) => downloads.insert(file, Download::Failed { error: error.clone(), at: Instant::now() }),
+    };
+    result
+}
+
+fn download_grid(file: &'static str) -> Result<(), String> {
+    if file == RDNAP_GRID {
+        return super::rdnap::ensure_grids(&|_| {}).map(|_| ());
+    }
+    let url = table().grids.get(file).ok_or_else(|| format!("{file}: {}", tr("geen bron bekend", "no known source")))?;
+    let response = super::http::get(url)?;
+    std::fs::create_dir_all(grid_dir()).map_err(|e| e.to_string())?;
+    let part = grid_dir().join(format!("{file}.part"));
+    std::fs::write(&part, response.body).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, grid_dir().join(file)).map_err(|e| e.to_string())?;
+    let grid = load_grid_file(file)?;
+    shift_grids().lock().unwrap().insert(file, grid);
+    Ok(())
+}
+
+fn prefetch_grid(file: &'static str, since: Option<Instant>) {
+    if cfg!(test) {
+        return;
+    }
+    let mut downloads = downloads().lock().unwrap();
+    match downloads.get(file) {
+        Some(Download::Running) => return,
+        Some(Download::Failed { at, .. }) if since.is_none_or(|start| *at >= start) => return,
+        _ => {}
+    }
+    downloads.insert(file, Download::Running);
+    drop(downloads);
+    std::thread::spawn(move || {
+        let _ = fetch_grid(file, None);
+    });
+}
+
+fn grid_news(file: &'static str) -> GridNews {
+    if grid_available(file) {
+        return GridNews::Arrived;
+    }
+    match downloads().lock().unwrap().get(file) {
+        Some(Download::Failed { error, .. }) => GridNews::Failed(error.clone()),
+        _ => GridNews::Running,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Towgs84 {
+    a: f64,
+    rf: f64,
+    t: [f64; 3],
+    r: [f64; 3],
+    s: f64,
+}
+
+impl Towgs84 {
+    fn of(proj4: &str) -> Option<Towgs84> {
+        let values: Vec<f64> = proj4.split_whitespace().find_map(|t| t.strip_prefix("+towgs84="))?
+            .split(',').map(|v| v.trim().parse().ok()).collect::<Option<_>>()?;
+        if values.len() != 3 && values.len() != 7 {
+            return None;
+        }
+        let (a, b) = Proj::from_proj_string(&format!("+proj=longlat {}", ellipsoid_of(proj4))).ok()?.ellipse_parameters();
+        let v = |i: usize| values.get(i).copied().unwrap_or(0.0);
+        Some(Towgs84 {
+            a,
+            rf: if a == b { 0.0 } else { a / (a - b) },
+            t: [v(0), v(1), v(2)],
+            r: [v(3), v(4), v(5)].map(|arcsec| (arcsec / 3600.0).to_radians()),
+            s: v(6) * 1e-6,
+        })
+    }
+
+    fn apply(&self, ll: XY, to_wgs84: bool) -> XY {
+        let wgs84 = table().datums.get(WGS84_DATUM).map_or((6_378_137.0, 298.257_223_563), |d| (d.a, d.rf));
+        let ((a, rf), (b, brf)) = if to_wgs84 { ((self.a, self.rf), wgs84) } else { (wgs84, (self.a, self.rf)) };
+        geodetic(helmert(geocentric(ll[0], ll[1], a, rf), self.t, self.r, self.s, [0.0; 3], to_wgs84), b, brf)
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Placement(Arc<Decisions>);
+
+#[derive(Default)]
+struct Decisions {
+    since: Option<Instant>,
+    grids: Mutex<HashMap<&'static str, bool>>,
+    asked: Mutex<HashSet<&'static str>>,
+    tallies: Mutex<Vec<Arc<Tally>>>,
+    in_objects: AtomicBool,
+}
+
+thread_local! { static COMMAND_PLACEMENT: std::cell::RefCell<Option<Placement>> = const { std::cell::RefCell::new(None) }; }
+
+impl Placement {
+    pub fn start() -> Self {
+        Self(Arc::new(Decisions { since: Some(Instant::now()), ..Decisions::default() }))
+    }
+
+    pub fn for_command<R>(f: impl FnOnce() -> R) -> R {
+        if COMMAND_PLACEMENT.with(|p| p.borrow().is_some()) {
+            return f();
+        }
+        struct End;
+        impl Drop for End {
+            fn drop(&mut self) {
+                COMMAND_PLACEMENT.with(|p| p.borrow_mut().take());
+            }
+        }
+        COMMAND_PLACEMENT.with(|p| *p.borrow_mut() = Some(Self::start()));
+        let _end = End;
+        f()
+    }
+
+    pub fn current() -> Self {
+        COMMAND_PLACEMENT.with(|p| p.borrow().clone()).unwrap_or_default()
+    }
+
+    pub fn transformer(&self, from: &str, to: &str) -> Result<Transformer, String> {
+        Ok(Transformer::build(from, to)?.placed(self))
+    }
+
+    fn has(&self, file: &'static str) -> bool {
+        *self.0.grids.lock().unwrap().entry(file).or_insert_with(|| grid_available(file))
+    }
+
+    pub fn end_object(&self, placed: bool) {
+        self.0.in_objects.store(true, Ordering::Relaxed);
+        self.0.tallies.lock().unwrap().iter().for_each(|tally| tally.end_object(placed));
+    }
+
+    pub fn note(&self, site_crs: &str) -> Option<String> {
+        let to = normalize(site_crs);
+        let all: Vec<Arc<Tally>> = self.0.tallies.lock().unwrap().clone();
+        let from = all.iter()
+            .filter(|t| t.points.iter().any(|n| n.load(Ordering::Relaxed) > 0))
+            .find_map(|t| if t.to == to && t.from != to { Some(t.from.clone()) } else if t.from == to && t.to != to { Some(t.to.clone()) } else { None })?;
+        let tallies: Vec<Arc<Tally>> = all.into_iter()
+            .filter(|t| (t.from == from && t.to == to) || (t.from == to && t.to == from))
+            .collect();
+        let objects = self.0.in_objects.load(Ordering::Relaxed);
+        let mut used: Vec<(&Route, usize)> = Vec::new();
+        for t in &tallies {
+            for (route, n) in t.routes.iter().zip(if objects { &t.objects } else { &t.points }) {
+                let n = n.load(Ordering::Relaxed);
+                match used.iter_mut().find(|(r, _)| *r == route) {
+                    _ if n == 0 => {}
+                    Some((_, m)) => *m += n,
+                    None => used.push((route, n)),
+                }
+            }
+        }
+        let mut levels: Vec<(Accuracy, usize)> = Vec::new();
+        for (route, n) in &used {
+            match levels.iter_mut().find(|(a, _)| *a == route.accuracy) {
+                Some((_, m)) => *m += n,
+                None => levels.push((route.accuracy, *n)),
+            }
+        }
+        levels.sort_by(|a, b| b.0.metres().total_cmp(&a.0.metres()));
+        let &(worst, worst_count) = levels.first()?;
+        let mut text = format!("{} {from} → {to}: {}", tr("Omgerekend", "Converted"), worst.describe());
+        if let Some(&(next, _)) = levels.get(1) {
+            let rest = if levels.len() > 2 { format!("{} {}", next.describe(), tr("of beter", "or better")) } else { next.describe() };
+            text += &if objects {
+                let total: usize = levels.iter().map(|(_, n)| n).sum();
+                format!(" {} {worst_count} {} {total} {}, {} {rest}", tr("voor", "for"), tr("van", "of"), tr("objecten", "objects"), tr("de andere", "the others"))
+            } else {
+                format!(" {}, {} {rest}", tr("in een deel van het kaartbeeld", "in part of the map image"), tr("elders", "elsewhere"))
+            };
+        }
+        let ensemble = tallies.iter().find_map(|t| t.ensemble.clone());
+        if let Some(note) = &ensemble {
+            text += &format!("; {note}");
+        }
+        let mut grids: Vec<&str> = used.iter().flat_map(|(r, _)| r.grids.iter().copied()).collect();
+        grids.sort_unstable();
+        grids.dedup();
+        if !grids.is_empty() {
+            text += &format!("; {} {}", tr("met correctiegrid", "with correction grid"), grids.iter().map(|g| g.trim_end_matches(".tif")).collect::<Vec<_>>().join(", "));
+        }
+        let later = tallies.iter().filter_map(|t| t.routes.get(t.waiting.load(Ordering::Relaxed)))
+            .filter(|r| r.accuracy.metres() < worst.metres())
+            .min_by(|a, b| a.accuracy.metres().total_cmp(&b.accuracy.metres()));
+        if let Some(route) = later {
+            let news = route.grids.iter().map(|g| grid_news(g)).fold(GridNews::Arrived, |held, news| match (held, news) {
+                (GridNews::Failed(e), _) | (_, GridNews::Failed(e)) => GridNews::Failed(e),
+                (GridNews::Running, _) | (_, GridNews::Running) => GridNews::Running,
+                _ => GridNews::Arrived,
+            });
+            text += &format!("; {}", match news {
+                GridNews::Arrived => tr("het correctiegrid is inmiddels opgehaald", "the correction grid has arrived meanwhile").to_string(),
+                GridNews::Running => tr("het correctiegrid wordt opgehaald", "the correction grid is being downloaded").to_string(),
+                GridNews::Failed(e) => format!("{} ({e}); {}", tr("het correctiegrid kon niet worden opgehaald", "the correction grid could not be downloaded"), tr("een volgende import probeert het opnieuw", "a next import tries again")),
+            });
+            text += &format!("; {} {}", tr("bij een volgende import", "with a next import"), route.accuracy.describe());
+            if worst.metres().is_finite() {
+                text += &format!(", {} {} {}", tr("tot ongeveer", "up to about"), length(worst.metres()), tr("naast wat nu is geplaatst", "away from what is placed now"));
+            }
+        }
+        (worst != Accuracy::Exact || ensemble.is_some() || later.is_some()).then(|| format!("{text}."))
+    }
+}
+
+#[derive(PartialEq)]
+struct Route {
+    accuracy: Accuracy,
+    grids: Vec<&'static str>,
+}
+
+#[derive(Default)]
+struct Tally {
+    from: String,
+    to: String,
+    routes: Vec<Route>,
+    ensemble: Option<String>,
+    points: Vec<AtomicUsize>,
+    objects: Vec<AtomicUsize>,
+    open: AtomicUsize,
+    waiting: AtomicUsize,
+}
+
+impl Tally {
+    fn of(t: &Transformer) -> Self {
+        let custom = t.custom();
+        let mut routes: Vec<Route> = t.paths.iter()
+            .map(|p| Route { accuracy: if custom { Accuracy::Unknown } else { p.accuracy }, grids: p.grids.clone() })
+            .collect();
+        routes.push(Route { accuracy: Accuracy::Unknown, grids: vec![] });
+        let counters = || routes.iter().map(|_| AtomicUsize::new(0)).collect::<Vec<_>>();
+        Tally {
+            from: t.from.clone(),
+            to: t.to.clone(),
+            ensemble: t.ensemble_note(),
+            points: counters(),
+            objects: counters(),
+            routes,
+            open: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(usize::MAX),
+        }
+    }
+
+    fn count(&self, route: usize) {
+        self.points[route].fetch_add(1, Ordering::Relaxed);
+        let metres = |i: usize| self.routes[i].accuracy.metres();
+        let _ = self.open.try_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
+            (held == 0 || metres(route) > metres(held - 1)).then_some(route + 1)
+        });
+    }
+
+    fn end_object(&self, placed: bool) {
+        if let Some(route) = self.open.swap(0, Ordering::Relaxed).checked_sub(1).filter(|_| placed) {
+            self.objects[route].fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 pub struct Transformer {
-    src: Proj,
-    dst: Proj,
-    src_geo: bool,
-    dst_geo: bool,
-    identity: bool,
-    rd: Rd,
-    frame: Option<(Proj, Proj)>,
-}
-
-fn geographic_of(code: &str) -> Result<Proj, String> {
-    let info = known(code).ok_or_else(|| format!("coördinatenstelsel {code} niet geladen"))?;
-    let datum: Vec<&str> = info.proj4.split_whitespace().filter(|t| {
-        ["+ellps=", "+datum=", "+a=", "+b=", "+rf=", "+f=", "+R=", "+es=", "+e=", "+towgs84=", "+nadgrids="]
-            .iter().any(|k| t.starts_with(k))
-    }).collect();
-    Proj::from_proj_string(&format!("+proj=longlat {} +no_defs", datum.join(" "))).map_err(|e| format!("{code}: {e}"))
+    from: String,
+    to: String,
+    src: Projection,
+    dst: Projection,
+    route: String,
+    shifts: [Option<Towgs84>; 2],
+    paths: Vec<Path>,
+    strict: bool,
+    ensemble: Option<(&'static str, f64)>,
+    placement: Placement,
+    tally: Arc<Tally>,
 }
 
 impl Transformer {
     pub fn new(from: &str, to: &str) -> Result<Self, String> {
-        Self::build(from, to, Frames::Map)
+        Placement::current().transformer(from, to)
     }
 
-    pub fn verified(from: &str, to: &str) -> Result<Self, String> {
-        use crate::lang::tr;
-        let (a, b) = (normalize(from), normalize(to));
-        for code in [&a, &b] {
-            let info = ensure(code).map_err(|e| format!("{code} · {} · {e}", tr("Kan het stelsel niet laden", "Cannot load the CRS")))?;
-            if info.proj4.split_whitespace().any(|t| t == "+proj=geocent" || t == "+proj=cart") {
-                return Err(format!("{code} · {}", tr(
-                    "Een geocentrisch stelsel (X, Y, Z vanaf het middelpunt van de aarde) geeft geen ligging met twee coördinaten. Vraag de punten aan in lengte- en breedtegraad of in het projectstelsel.",
-                    "A geocentric CRS (X, Y, Z from the centre of the earth) gives no position with two coordinates. Ask for the points in longitude and latitude or in the project CRS.")));
+    pub fn within(from: &str, to: &str, metres: f64) -> Result<Self, String> {
+        let placement = Placement::start();
+        let mut t = Self::build(from, to)?;
+        t.strict = true;
+        let (best, custom, spread) = (t.planned(), t.custom(), t.spread());
+        t.paths.retain(|p| p.accuracy.metres() + spread <= metres && !custom);
+        if t.paths.is_empty() {
+            let ensemble = t.ensemble_note().map(|note| format!(" {} {note}", tr("en", "and"))).unwrap_or_default();
+            return Err(format!("{} · {} {}{ensemble}; {} {}. {}", t.route,
+                tr("de beste omzetting is", "the best conversion is"), best.describe(),
+                tr("nodig is", "required is"), Accuracy::of(Some(metres)).describe(),
+                tr("Vraag de punten aan in het projectstelsel, of kies het stelsel waarin ze werkelijk zijn gemeten.",
+                   "Ask for the points in the project CRS, or choose the CRS they were actually measured in.")));
+        }
+        let mut failures = Vec::new();
+        t.paths.retain(|p| p.grids.iter().all(|g| match fetch_grid(g, placement.0.since) {
+            Ok(()) => true,
+            Err(e) => {
+                failures.push(format!("{g}: {e}"));
+                false
             }
+        }));
+        if t.paths.is_empty() {
+            return Err(format!("{} · {} {}", t.route, tr(
+                "Het correctiegrid voor deze omzetting ontbreekt en kan nu niet worden opgehaald. Maak verbinding met internet, of vraag de punten aan in het projectstelsel.",
+                "The correction grid for this conversion is missing and cannot be downloaded now. Connect to the internet, or ask for the points in the project CRS."), failures.join("; ")));
         }
-        if a == b {
-            return Self::new(&a, &b);
-        }
-        let frame = |code: &str| frame(code).map_err(|e| format!("{code} · {} · {e}",
-            tr("Kan het referentiestelsel niet vaststellen", "Cannot determine the reference frame")));
-        let (fa, fb) = (frame(&a)?, frame(&b)?);
-        if fa == fb {
-            return Self::build(&a, &b, Frames::Same);
-        }
-        if (b == RD && fa == ETRS89_FRAME) || (a == RD && fb == ETRS89_FRAME) {
-            super::rdnap::ensure_grids(&|_| {}).map_err(|e| format!("{a} → {b} · {} · {e}", tr(
-                "Het RD-correctiegrid van NSGI ontbreekt en kan nu niet worden opgehaald. Maak verbinding met internet, of vraag de punten aan in het projectstelsel.",
-                "The NSGI RD correction grid is missing and cannot be downloaded now. Connect to the internet, or ask for the points in the project CRS.")))?;
-            return Self::build(&a, &b, Frames::Rdnap);
-        }
-        Err(format!("{a} ({fa}) → {b} ({fb}) · {}", tr(
-            "Geen gecontroleerde omzetting tussen deze referentiestelsels. Vraag de punten aan in het projectstelsel, of kies het stelsel waarin ze werkelijk zijn gemeten.",
-            "No verified transformation between these reference frames. Ask for the points in the project CRS, or choose the CRS they were actually measured in.")))
+        Ok(t.placed(&placement))
     }
 
-    fn build(from: &str, to: &str, frames: Frames) -> Result<Self, String> {
+    fn placed(mut self, placement: &Placement) -> Self {
+        for path in &mut self.paths {
+            path.ready = path.grids.iter().all(|g| placement.has(g));
+        }
+        self.placement = placement.clone();
+        self.tally = Arc::new(Tally::of(&self));
+        placement.0.tallies.lock().unwrap().push(self.tally.clone());
+        self
+    }
+
+    fn build(from: &str, to: &str) -> Result<Self, String> {
         let (from, to) = (normalize(from), normalize(to));
-        let rd = if from == to || frames == Frames::Same {
-            Rd::None
-        } else if from == RD {
-            Rd::From
-        } else if to == RD {
-            Rd::To
-        } else {
-            Rd::None
-        };
-        if rd != Rd::None && frames == Frames::Map {
-            super::rdnap::prefetch();
-        }
-        let (pf, pt) = match rd {
-            Rd::From => (LL.to_string(), to.clone()),
-            Rd::To => (from.clone(), LL.to_string()),
-            Rd::None => (from.clone(), to.clone()),
-        };
-        let frame = match frames {
-            Frames::Map => None,
-            Frames::Same | Frames::Rdnap => Some((geographic_of(&pf)?, geographic_of(&pt)?)),
-        };
-        Ok(Self {
-            src: proj(&pf)?,
-            dst: proj(&pt)?,
-            src_geo: is_geographic(&pf),
-            dst_geo: is_geographic(&pt),
-            identity: pf == pt,
-            rd,
-            frame,
-        })
-    }
-
-    fn proj_step(&self, p: XY) -> Result<XY, String> {
-        if self.identity {
-            return Ok(p);
-        }
-        let mut pt = if self.src_geo { (p[0].to_radians(), p[1].to_radians(), 0.0) } else { (p[0], p[1], 0.0) };
-        match &self.frame {
-            None => proj4rs::transform::transform(&self.src, &self.dst, &mut pt).map_err(|e| e.to_string())?,
-            Some((src_ll, dst_ll)) => {
-                if !self.src_geo {
-                    proj4rs::transform::transform(&self.src, src_ll, &mut pt).map_err(|e| e.to_string())?;
-                }
-                if !self.dst_geo {
-                    proj4rs::transform::transform(dst_ll, &self.dst, &mut pt).map_err(|e| e.to_string())?;
+        let src = Projection::of(&from)?;
+        let dst = Projection::of(&to)?;
+        let t = table();
+        let datum = |code: &str| -> Option<&'static str> {
+            match find(code) {
+                Some((_, crs)) => Some(t.horizontal(crs).datum).filter(|d| !d.is_empty()),
+                None => {
+                    let frame = registry().lock().unwrap().get(code).and_then(|(_, f)| f.clone())?;
+                    t.datums.iter().find(|(_, d)| d.name == frame).map(|(k, _)| *k)
                 }
             }
+        };
+        let (a, b) = (datum(&from), datum(&to));
+        let shift = |code: &str, datum: Option<&str>| match datum {
+            Some(_) => None,
+            None => registry().lock().unwrap().get(code).and_then(|(info, _)| Towgs84::of(&info.proj4)),
+        };
+        let shifts = [shift(&from, a), shift(&to, b)];
+        let named = |code: &str, d: Option<&str>| match d.and_then(|d| t.datums.get(d)) {
+            Some(d) => format!("{code} ({})", d.name),
+            None => code.to_string(),
+        };
+        let route = format!("{} → {}", named(&from, a), named(&to, b));
+        let (a, b) = (a.or(shifts[0].map(|_| WGS84_DATUM)), b.or(shifts[1].map(|_| WGS84_DATUM)));
+        let authorities: Vec<&str> = [a, b].into_iter().flatten().map(|d| d.split(':').next().unwrap_or("")).collect();
+        let paths = match (a, b) {
+            _ if from == to => vec![Path { legs: vec![], named: vec![], accuracy: Accuracy::Exact, size: 0.0, grids: vec![], ready: true }],
+            (Some(a), Some(b)) if a == b => vec![Path { legs: vec![], named: vec![], accuracy: Accuracy::Exact, size: 0.0, grids: vec![], ready: true }],
+            (Some(a), Some(b)) => paths_between(t, a, b, &authorities),
+            _ => vec![],
+        };
+        let ensemble = [a, b].into_iter().flatten().filter(|_| a != b).filter_map(|d| t.datums.get(d).map(|datum| (d, datum))).filter_map(|(d, datum)| datum.ensemble.map(|e| (if d == WGS84_DATUM { "WGS 84" } else { datum.name.trim_end_matches(" ensemble") }, e))).filter(|(_, e)| *e >= ENSEMBLE_WORTH_SAYING).max_by(|x, y| x.1.total_cmp(&y.1));
+        Ok(Self { from, to, route, shifts, src, dst, paths, strict: false, ensemble, placement: Placement::default(), tally: Arc::default() })
+    }
+
+    fn custom(&self) -> bool {
+        self.shifts.iter().any(Option::is_some)
+    }
+
+    fn spread(&self) -> f64 {
+        self.ensemble.map_or(0.0, |(_, spread)| spread)
+    }
+
+    fn ensemble_note(&self) -> Option<String> {
+        self.ensemble.map(|(name, spread)| format!("{name} {} {}", tr("is zelf maar bepaald tot op", "itself is only defined to"), length(spread)))
+    }
+
+    pub fn certainty(&self) -> Accuracy {
+        self.planned().plus(Accuracy::of(Some(self.spread())))
+    }
+
+    fn planned(&self) -> Accuracy {
+        match self.paths.first() {
+            Some(p) if !self.custom() => p.accuracy,
+            _ => Accuracy::Unknown,
         }
-        Ok(if self.dst_geo { [pt.0.to_degrees(), pt.1.to_degrees()] } else { [pt.0, pt.1] })
+    }
+
+    pub fn accuracy(&self) -> Accuracy {
+        let used = self.tally.points.iter().zip(&self.tally.routes)
+            .filter(|(n, _)| n.load(Ordering::Relaxed) > 0)
+            .map(|(_, route)| route.accuracy)
+            .max_by(|a, b| a.metres().total_cmp(&b.metres()));
+        match used {
+            Some(accuracy) => accuracy,
+            None if self.custom() => Accuracy::Unknown,
+            None => self.paths.iter().find(|p| p.ready).map_or(Accuracy::Unknown, |p| p.accuracy),
+        }
     }
 
     pub fn apply(&self, p: XY) -> Result<XY, String> {
+        let (out, route) = self.convert(p)?;
+        self.tally.count(route);
+        Ok(out)
+    }
+
+    pub fn probe(&self, p: XY) -> Result<XY, String> {
+        self.convert(p).map(|(out, _)| out)
+    }
+
+    fn convert(&self, p: XY) -> Result<(XY, usize), String> {
         if !p[0].is_finite() || !p[1].is_finite() {
             return Err("coordinate is not a number".into());
         }
-        match self.rd {
-            Rd::None => self.proj_step(p),
-            Rd::From => {
-                let [lat, lon] = super::rdnap::rd_to_etrs89(p[0], p[1]);
-                self.proj_step([lon, lat])
+        if self.from == self.to {
+            return Ok((p, 0));
+        }
+        let ll = self.src.inverse(p)?;
+        let ll = self.shifts[0].map_or(ll, |s| s.apply(ll, true));
+        let t = table();
+        let through = |path: &Path| path.legs.iter().try_fold(ll, |ll, &leg| run(t, leg, ll));
+        let mut waiting = None;
+        let found = self.paths.iter().enumerate()
+            .filter(|(_, path)| path.contains(t, ll[0], ll[1]))
+            .find_map(|(i, path)| {
+                if !path.ready {
+                    waiting.get_or_insert(i);
+                    return None;
+                }
+                through(path).ok().map(|out| (out, i))
+            });
+        if let Some(i) = waiting {
+            self.wait_for(i);
+        }
+        let (out, route) = match found {
+            Some(hit) => hit,
+            None if self.strict => {
+                return Err(format!("{} · {:.5} {:.5} · {}", self.route, ll[0], ll[1], tr(
+                    "Dit punt ligt buiten het gebied waarvoor deze omzetting nauwkeurig genoeg is.",
+                    "This point lies outside the area where this conversion is accurate enough.")));
             }
-            Rd::To => {
-                let [lon, lat] = self.proj_step(p)?;
-                Ok(super::rdnap::etrs89_to_rd(lat, lon))
+            None => match self.paths.iter().find(|path| path.grids.is_empty()) {
+                Some(path) => (through(path)?, self.paths.len()),
+                None => (ll, self.paths.len()),
+            },
+        };
+        Ok((self.dst.forward(self.shifts[1].map_or(out, |s| s.apply(out, false)))?, route))
+    }
+
+    fn wait_for(&self, route: usize) {
+        self.tally.waiting.fetch_min(route, Ordering::Relaxed);
+        for &grid in &self.paths[route].grids {
+            if self.placement.0.asked.lock().unwrap().insert(grid) {
+                prefetch_grid(grid, self.placement.0.since);
             }
         }
+    }
+}
+
+fn path(t: &Table, ops: &[(usize, bool)]) -> Option<Path> {
+    let mut legs = Vec::new();
+    if !ops.iter().all(|&(op, forward)| t.primitives(op, forward, &mut legs)) {
+        return None;
+    }
+    let areas = |op: usize| t.ops[op].areas.iter().filter_map(|&a| t.areas.get(a as usize)).collect::<Vec<_>>();
+    let overlap = ops.windows(2).all(|pair| {
+        let (first, second) = (areas(pair[0].0), areas(pair[1].0));
+        first.is_empty() || second.is_empty() || first.iter().any(|a| second.iter().any(|b| a.meets(b)))
+    });
+    if !overlap {
+        return None;
+    }
+    let grids = legs.iter().filter_map(|l| match &t.ops[l.op].method {
+        Method::Grid { file, .. } => Some(*file),
+        Method::Rdnap => Some(RDNAP_GRID),
+        _ => None,
+    }).collect();
+    let accuracy = ops.iter().fold(Accuracy::Exact, |acc, &(op, _)| acc.plus(Accuracy::of(t.ops[op].accuracy)));
+    let size = ops.iter().map(|&(op, _)| {
+        t.ops[op].areas.iter().filter_map(|&a| t.areas.get(a as usize)).map(Area::size).fold(0.0, f64::max)
+    }).fold(0.0, f64::max);
+    Some(Path { legs, named: ops.iter().map(|&(op, _)| op).collect(), accuracy, size, grids, ready: false })
+}
+
+fn paths_between(t: &Table, a: &'static str, b: &'static str, authorities: &[&str]) -> Vec<Path> {
+    let allowed = |op: usize| authorities.iter().any(|auth| t.ops[op].code.split(':').next() == Some(*auth));
+    let step = |op: usize, from: &str| -> Option<(bool, &'static str)> {
+        let o = &t.ops[op];
+        if o.source == from { Some((true, o.target)) } else if o.target == from { Some((false, o.source)) } else { None }
+    };
+    let around = |d: &str| t.by_datum.get(d).map(|v| v.as_slice()).unwrap_or_default();
+    let mut direct: Vec<Path> = around(a).iter().filter(|&&op| allowed(op))
+        .filter_map(|&op| step(op, a).filter(|(_, other)| *other == b).and_then(|(fw, _)| path(t, &[(op, fw)])))
+        .collect();
+    let mut pivots = Vec::new();
+    for &first in around(a).iter().filter(|&&op| allowed(op)) {
+        let Some((fw1, mid)) = step(first, a) else { continue };
+        if mid == b {
+            continue;
+        }
+        for &second in around(mid).iter().filter(|&&op| allowed(op) && op != first) {
+            if let Some((fw2, end)) = step(second, mid) {
+                if end == b {
+                    pivots.extend(path(t, &[(first, fw1), (second, fw2)]));
+                }
+            }
+        }
+    }
+    let preferred = t.preferred.iter().find_map(|&(first, last, steps)| {
+        let steps: Vec<usize> = steps.split(' ').map(|code| t.op_index.get(code).copied()).collect::<Option<_>>()?;
+        let steps: Vec<usize> = match (first, last) {
+            _ if (first, last) == (a, b) => steps,
+            _ if (first, last) == (b, a) => steps.into_iter().rev().collect(),
+            _ => return None,
+        };
+        let mut at = a;
+        let legs = steps.into_iter().map(|op| {
+            let (forward, next) = step(op, at)?;
+            at = next;
+            Some((op, forward))
+        }).collect::<Option<Vec<_>>>()?;
+        path(t, &legs).filter(|_| at == b)
+    });
+    for paths in [&mut direct, &mut pivots] {
+        paths.sort_by(|p, q| {
+            p.accuracy.metres().total_cmp(&q.accuracy.metres())
+                .then(q.size.total_cmp(&p.size))
+                .then(p.steps(t).cmp(&q.steps(t)))
+                .then_with(|| q.name(t).cmp(&p.name(t)))
+        });
+    }
+    direct.extend(pivots);
+    match preferred {
+        Some(route) => std::iter::once(route).chain(direct).collect(),
+        None => direct,
     }
 }
 
 pub fn transform(from: &str, to: &str, p: XY) -> Result<XY, String> {
     Transformer::new(from, to)?.apply(p)
+}
+
+pub fn best(from: &str, to: &str) -> Option<Accuracy> {
+    static BEST: OnceLock<Mutex<HashMap<(String, String), Option<Accuracy>>>> = OnceLock::new();
+    let key = (normalize(from), normalize(to));
+    let cache = BEST.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(found) = cache.lock().unwrap().get(&key) {
+        return *found;
+    }
+    let found = Transformer::build(&key.0, &key.1).ok().map(|t| t.planned());
+    cache.lock().unwrap().insert(key, found);
+    found
 }
 
 #[cfg(test)]
@@ -495,42 +1452,97 @@ mod tests {
     }
 
     #[test]
-    fn crs_support_levels() {
-        assert_eq!(support("EPSG:28992"), Support::Builtin);
-        assert_eq!(support("CRS:84"), Support::Builtin);
-        assert_eq!(support("EPSG:32633"), Support::Builtin);
-        assert_eq!(support("EPSG:900913"), Support::Builtin);
-        assert_eq!(support("urn:ogc:def:crs:EPSG::2180"), Support::Online);
-        assert_eq!(support("IGNF:LAMB93"), Support::Unsupported);
-    }
-
-    #[test]
     fn units_in_metres() {
         assert_eq!(metres_per_unit("EPSG:28992"), Some(1.0));
+        assert_eq!(metres_per_unit("EPSG:2263"), Some(1200.0 / 3937.0));
+        assert_eq!(metres_per_unit("EPSG:2236"), Some(1200.0 / 3937.0));
         assert!((metres_per_unit("EPSG:4326").unwrap() - 111_319.49).abs() < 0.01);
-        let lcc = "+proj=lcc +lat_0=40.1666666666667 +lon_0=-74 +lat_1=41.0333333333333 +lat_2=40.6666666666667 +x_0=300000 +y_0=0 +ellps=GRS80";
-        for (code, unit, metres) in [
-            ("TEST:FT", "+units=us-ft", 1200.0 / 3937.0),
-            ("TEST:IFT", "+units=ft", 0.3048),
-            ("TEST:TOM", "+to_meter=1200/3937", 1200.0 / 3937.0),
-            ("TEST:NONE", "", 1.0),
-        ] {
-            register(CrsInfo { code: code.into(), name: code.into(), region: "test".into(), proj4: format!("{lcc} {unit} +no_defs") });
-            assert_eq!(metres_per_unit(code), Some(metres), "{code}");
-        }
     }
 
     #[test]
     fn metres_are_confirmed_from_the_definition_and_unknown_is_no_answer() {
         assert_eq!(in_metres("EPSG:28992"), Ok(true));
-        assert_eq!(in_metres("urn:ogc:def:crs:EPSG::32631"), Ok(true), "automatic UTM");
+        assert_eq!(in_metres("urn:ogc:def:crs:EPSG::32631"), Ok(true));
         assert_eq!(in_metres("EPSG:4326"), Ok(false));
-        assert!(in_metres("LOCAL:1").is_err(), "no definition is no answer");
-        assert!(proj4_in_metres("+proj=tmerc +lat_0=0 +ellps=GRS80 +no_defs"));
-        assert!(!proj4_in_metres("+proj=lcc +lat_1=33 +units=us-ft +no_defs"));
-        assert!(!proj4_in_metres("+proj=tmerc +to_meter=0.3048 +no_defs"));
-        register(CrsInfo { code: "EPSG:990025".into(), name: "test".into(), region: "test".into(), proj4: "+proj=utm +zone=30 +ellps=GRS80 +units=m +no_defs".into() });
-        assert_eq!(in_metres("EPSG:990025"), Ok(true));
+        assert_eq!(in_metres("EPSG:2263"), Ok(false));
+        assert_eq!(in_metres("EPSG:4978"), Ok(false));
+        assert!(in_metres("LOCAL:1").is_err());
+    }
+
+    #[test]
+    fn agrees_with_proj_on_every_continent_and_says_how_accurate() {
+        let w = Accuracy::Within;
+        let cases: &[(&str, &str, XY, XY, Accuracy)] = &[
+            ("EPSG:4326", "EPSG:28992", [4.9, 52.37], [121819.3652, 487013.7615], w(1.0)),
+            ("EPSG:4326", "EPSG:31370", [4.35, 50.85], [148679.4474, 171066.8103], w(1.0)),
+            ("EPSG:4326", "EPSG:27700", [-0.12, 51.5], [530591.1664, 179571.0654], w(2.0)),
+            ("EPSG:4326", "EPSG:5514", [14.42, 50.08], [-743011.7235, -1043823.1814], w(1.0)),
+            ("EPSG:4326", "EPSG:2065", [14.42, 50.08], [1043823.1814, 743011.7235], w(1.0)),
+            ("EPSG:4326", "EPSG:2263", [-73.98, 40.75], [989791.4573, 212522.5192], w(4.0)),
+            ("EPSG:4326", "EPSG:31983", [-46.63, -23.55], [333624.1812, 7394647.5221], w(1.0)),
+            ("EPSG:4326", "EPSG:7856", [151.21, -33.87], [334435.7061, 6250816.3979], w(3.0)),
+            ("EPSG:4326", "EPSG:6677", [139.69, 35.69], [-12972.5577, -34383.4945], w(1.0)),
+            ("EPSG:4326", "EPSG:4547", [114.06, 22.54], [506171.9992, 2493598.0441], Accuracy::Unknown),
+            ("EPSG:4326", "EPSG:2048", [18.42, -33.92], [53633.7035, 3754939.1989], w(1.0)),
+            ("EPSG:4326", "EPSG:3413", [-45.0, 72.0], [0.0, -1965440.6648], Accuracy::Exact),
+            ("EPSG:2263", "EPSG:26918", [987000.0, 212000.0], [585258.8449, 4511336.7403], Accuracy::Exact),
+            ("ESRI:102100", "EPSG:28992", [545000.0, 6868000.0], [121537.4539, 487439.9811], w(1.0)),
+        ];
+        for &(from, to, p, expected, accuracy) in cases {
+            let t = Transformer::new(from, to).unwrap();
+            let got = t.apply(p).unwrap();
+            assert!((got[0] - expected[0]).abs() < 0.002 && (got[1] - expected[1]).abs() < 0.002, "{from} → {to}: {got:?}, PROJ {expected:?}");
+            assert_eq!(t.accuracy(), accuracy, "{from} → {to}");
+            let back = Transformer::new(to, from).unwrap().apply(got).unwrap();
+            let tolerance = if is_geographic(from) { 1e-7 } else { 0.002 };
+            assert!((back[0] - p[0]).abs() < tolerance && (back[1] - p[1]).abs() < tolerance, "{to} → {from}: {back:?}");
+        }
+        let pivot = Transformer::new("EPSG:27700", "EPSG:4258").unwrap();
+        let ll = pivot.apply([530000.0, 180000.0]).unwrap();
+        assert!((ll[0] + 0.128353940).abs() < 1e-8 && (ll[1] - 51.503990829).abs() < 1e-8, "{ll:?}");
+        assert_eq!(pivot.accuracy(), Accuracy::Within(3.0));
+    }
+
+    #[test]
+    #[ignore]
+    fn wgs84_lands_in_rd_where_the_pdok_wfs_puts_it() {
+        assert!(super::super::rdnap::grids().is_some(), "set NSGI_GRIDS");
+        let rd = [176045.786, 318008.648];
+        for (from, p) in [("EPSG:4326", [5.686040075060925, 50.851524740811286]), ("EPSG:3857", [632967.0857859292, 6595072.072622891])] {
+            let t = Transformer::new(from, "EPSG:28992").unwrap();
+            let got = t.apply(p).unwrap();
+            assert!((got[0] - rd[0]).abs() < 0.002 && (got[1] - rd[1]).abs() < 0.002, "{from}: {got:?}, PDOK {rd:?}");
+            assert_eq!(t.accuracy(), Accuracy::Within(1.0), "{from}");
+        }
+    }
+
+    #[test]
+    fn a_system_defined_by_hand_keeps_its_datum_shift() {
+        register(CrsInfo {
+            code: "USER:RD-OUD".into(),
+            name: "RD van epsg.io".into(),
+            region: "tekening".into(),
+            proj4: "+proj=sterea +lat_0=52.15616055555555 +lon_0=5.38763888888889 +k=0.9999079 +x_0=155000 +y_0=463000 +ellps=bessel +towgs84=565.417,50.3319,465.552,-0.398957,0.343988,-1.8774,4.0725 +units=m +no_defs".into(),
+        });
+        let prj = r#"PROJCS["Bauvorhaben Nord",GEOGCS["GCS_Bauvorhaben",DATUM["D_Bauvorhaben",SPHEROID["Bessel_1841",6377397.155,299.1528128],TOWGS84[598.1,73.7,418.2,0.202,0.045,-2.455,6.7]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",3500000],PARAMETER["False_Northing",0],PARAMETER["Central_Meridian",9],PARAMETER["Scale_Factor",1],PARAMETER["Latitude_Of_Origin",0],UNIT["Meter",1]]"#;
+        let file = register_wkt(prj).unwrap();
+        for (code, p, proj) in [("USER:RD-OUD", [121000.0, 487000.0], [4.8879707652683635, 52.36982620830612]), (file.as_str(), [3456000.0, 5427000.0], [8.397899112299335, 48.97876149565276])] {
+            let t = Transformer::new(code, "EPSG:4326").unwrap();
+            let ll = t.apply(p).unwrap();
+            assert!((ll[0] - proj[0]).abs() < 1e-8 && (ll[1] - proj[1]).abs() < 1e-8, "{code}: {ll:?}, PROJ {proj:?}");
+            assert_eq!(t.accuracy(), Accuracy::Unknown, "{code}");
+            let back = Transformer::new("EPSG:4326", code).unwrap().apply(ll).unwrap();
+            assert!((back[0] - p[0]).abs() < 0.001 && (back[1] - p[1]).abs() < 0.001, "{code}: {back:?}");
+            assert!(Transformer::within(code, "EPSG:4326", SURVEY_GRADE).is_err());
+        }
+    }
+
+    #[test]
+    fn a_survey_asks_for_its_accuracy_and_is_told_what_there_is() {
+        assert!(Transformer::within("EPSG:4258", "EPSG:25831", SURVEY_GRADE).is_ok());
+        let refused = Transformer::within("EPSG:4326", "EPSG:28992", SURVEY_GRADE).err().unwrap();
+        assert!(refused.contains("1 m") && refused.contains("5 cm"), "{refused}");
+        assert!(Transformer::within("EPSG:4978", "EPSG:28992", SURVEY_GRADE).is_err());
     }
 
     #[test]
@@ -538,5 +1550,6 @@ mod tests {
         assert_eq!(normalize("urn:ogc:def:crs:EPSG::28992"), "EPSG:28992");
         assert_eq!(normalize("CRS:84"), "EPSG:4326");
         assert_eq!(normalize("3857"), "EPSG:3857");
+        assert_eq!(normalize("urn:ogc:def:crs:ESRI::102100"), "ESRI:102100");
     }
 }

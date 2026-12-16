@@ -29,11 +29,13 @@ pub struct FileOptions {
 }
 
 impl FileOptions {
-    pub fn for_file(path: &Path, data: &FileData, site: &Site) -> Self {
+    pub fn for_file(path: &Path, data: &FileData, site: &Site, given: Option<&str>) -> Self {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
         FileOptions {
-            crs: data.source_crs.clone().or_else(|| data.crs.clone()).unwrap_or_else(|| {
-                if data.format == "GeoJSON" { "EPSG:4326".into() } else { site.crs.clone() }
+            crs: given.map(crate::gis::crs::normalize).or_else(|| data.source_crs.clone()).or_else(|| data.crs.clone()).unwrap_or_else(|| match data.unread_crs {
+                Some(_) => String::new(),
+                None if data.format == "GeoJSON" => "EPSG:4326".into(),
+                None => site.crs.clone(),
             }),
             layer: emit::layer_name("GIS", stem),
             typed_layer: false,
@@ -63,10 +65,10 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
         }
     }
     let data = files::read_in(path, None, files::Source { chosen: crs, fallback: Some(&site.crs) })?;
-    let mut opt = FileOptions::for_file(path, &data, site);
-    if let Some(c) = crs {
-        opt.crs = crate::gis::crs::normalize(c);
+    if let (None, None, Some(name)) = (crs, survey, &data.unread_crs) {
+        return Err(format!("{} {}: GIS_FILE_IMPORT \"{}\" EPSG:code", files::unread_warning(data.format, name), tr("en geef het mee", "and give it"), path.display()));
     }
+    let opt = FileOptions::for_file(path, &data, site, crs);
     if let Some(description) = survey {
         return crate::survey::Description::load(description)?.place_file(site, path, &data, crs);
     }
@@ -101,7 +103,8 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     let t = bridge::target().ok_or_else(|| tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no drawing active — click a button of the GIS tab in Open CAD Studio").to_string())?;
     let f = t.unit_factor;
     crate::gis::crs::ensure(&opt.crs)?;
-    let to_site = vector::data_to_site(site, &opt.crs, &data.features)?;
+    let placement = crate::gis::crs::Placement::start();
+    let to_site = vector::data_to_site_in(&placement, site, &opt.crs, &data.features)?;
     let stem = Path::new(source).file_stem().and_then(|s| s.to_str()).unwrap_or("file");
     let typed = opt.layer.trim();
     let generated = !opt.typed_layer && typed == emit::layer_name("GIS", stem);
@@ -120,7 +123,9 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
             progress(format!("{} {}/{}…", tr("Omzetten", "Converting"), i, data.features.len()));
         }
         let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
-        if lines.is_empty() && points.is_empty() {
+        let placed = !lines.is_empty() || !points.is_empty();
+        placement.end_object(placed);
+        if !placed {
             continue;
         }
         n_features += 1;
@@ -181,7 +186,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     })?;
     bridge::note_source(source);
     bridge::zoom_extents();
-    Ok(data.report(format!(
+    let summary = format!(
         "{} {n_features} {} ({}, {}) — {} {} {}.",
         data.format,
         tr("objecten", "features"),
@@ -190,7 +195,8 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         handles.len(),
         tr("elementen op", "entities on"),
         if layers.len() == 1 { layers[0].clone() } else { format!("{} {}", layers.len(), tr("lagen", "layers")) }
-    )))
+    );
+    Ok(data.report(crate::import::with_note(summary, &placement, site)))
 }
 
 fn table_layer(feat: &vector::Feature, split_by: Option<&str>, table_layers: &HashMap<String, String>) -> Option<String> {
@@ -574,7 +580,7 @@ mod tests {
 
     fn import(drawing: &Arc<Drawing>, tab_id: u64, file: &str, data: &FileData, change: impl FnOnce(&mut FileOptions)) -> String {
         let site = Site { crs: "EPSG:2056".into(), origin_e: 2600000.0, origin_n: 1200000.0, ..Site::default() };
-        let mut opt = FileOptions::for_file(Path::new(file), data, &site);
+        let mut opt = FileOptions::for_file(Path::new(file), data, &site, None);
         change(&mut opt);
         let target = bridge::Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let mut message = String::new();

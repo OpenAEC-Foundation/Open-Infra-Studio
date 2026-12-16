@@ -16,7 +16,7 @@ Open Infra Studio brings GIS and civil design into one DWG through two free, ope
 
 **Worldwide:**
 
-- **GIS workbench**, modelled on the FreeCAD GIS(2BIM) workbench. Set the project location anywhere in the world, in a built-in coordinate system, automatic UTM or any EPSG code. Then pull aerial photos, WMS/WFS/XYZ layers and OpenStreetMap straight into the DWG.
+- **GIS workbench**, modelled on the FreeCAD GIS(2BIM) workbench. Set the project location anywhere in the world, in any EPSG or ESRI coordinate system, all built in. Then pull aerial photos, WMS/WFS/XYZ layers and OpenStreetMap straight into the DWG.
 - **Civil design (second ribbon tab "Civiel")**, after Hakan Seven's FreeCAD Road workbench. It covers:
   - survey points and LandXML;
   - terrain (TIN, contours, height analysis);
@@ -47,7 +47,7 @@ Open Infra Studio brings GIS and civil design into one DWG through two free, ope
 
 1. **GIS and civil design in one CAD drawing.** No export–import between a GIS program and a CAD program: map services, open data, terrain, alignments, corridors and drawing sheets all live in the DWG.
 2. **600+ map services in 45 countries, searchable.** A built-in catalogue of checked public WMS, WFS and tile services without API keys. Search by place or theme in several languages (*cadastre*, *kadaster*, *Flurstücke*, *cadastro*), see what covers the place on the map, and load it reprojected into the project's coordinate system.
-3. **Any coordinate system.** Built-in systems, automatic UTM worldwide, any EPSG code fetched from epsg.io once; WMS, WFS and tile data are reprojected on the fly.
+3. **Any coordinate system.** All of EPSG and ESRI built in, with the transformation that fits the place and how accurate it is; WMS, WFS and tile data are reprojected on the fly.
 4. **Open 3D city models from anywhere.** CityGML 1.0–3.0 and CityJSON 1.x/2.0, streamed object by object and filtered to the project area while reading: a 97 MB city tile loads in under two seconds.
 5. **Underground in 3D.** KLIC cables and pipes as tubes at their (assumed) depth, BRO cone penetration tests and boreholes as soil columns classified with Robertson (2010), and a see-through ground to look at it all from below.
 6. **History at the click of a button.** Every Dutch topographic map since 1815 (Topotijdreis) and the cadastral maps of 1832 (HisGIS) as underlays, next to Natura 2000, the geomorphological map and the soil map.
@@ -63,7 +63,7 @@ Open Infra Studio brings GIS and civil design into one DWG through two free, ope
 
 | | |
 |---|---|
-| **Coordinate systems** | 14 built in, automatic UTM worldwide, any EPSG code via epsg.io |
+| **Coordinate systems** | every EPSG and ESRI code (about 10,700) with about 2,200 datum transformations, built in, offline |
 | **Service catalogue** | 612 checked public services (430 WMS, 136 WFS, 46 XYZ) in 45 countries, Europe, Africa and worldwide, searchable by place, theme and coordinate system, plus built-in presets and your own servers |
 | **3D city models** | CityGML 1.0–3.0 and CityJSON 1.x/2.0 import, reprojected and filtered to the project area while reading |
 | **Historical maps** | Topotijdreis (every Dutch topographic map 1815–2014) and HisGIS 1832 cadastral maps, via map tile caches and XYZ tiles |
@@ -97,7 +97,7 @@ The ribbon tab **"Open Infra — GIS"** puts the worldwide tools first. Everythi
 
 | Group | Button | What it does |
 |---|---|---|
-| Location | **Geolocation** (Geo-locatie) | Set the project location. Click it on the map, or search an address, street, place, parcel, `lat, lon` or RD `x y`; worldwide via Nominatim, in the Netherlands also PDOK. Choose the coordinate system (built in, automatic UTM, or any EPSG code via epsg.io), draw or type the bounding box, and choose absolute or relative coordinates. The location is stored in the drawing (NOD XRecord `OPENINFRA/SITE`). |
+| Location | **Geolocation** (Geo-locatie) | Set the project location. Click it on the map, or search an address, street, place, parcel, `lat, lon` or RD `x y`; worldwide via Nominatim, in the Netherlands also PDOK. Choose the coordinate system (a list of common ones, or any EPSG or ESRI code), draw or type the bounding box, and choose absolute or relative coordinates. The location is stored in the drawing (NOD XRecord `OPENINFRA/SITE`). |
 | | **Area** · **Point info** · **Coordinates** | Pick the import area in the drawing, read a point's coordinates, convert coordinates. |
 | Maps & data | **Services worldwide** | The service browser: search 600+ WMS, WFS and tile services in 45 countries, see what covers a place, and load a layer (see below). |
 | | **WMS / TMS** · **WFS** | Any server: browse its layers or feature types, **Test** on the map, then import as image underlay or as vectors with attributes. Historical maps too: Topotijdreis (every Dutch topographic map 1815–2014, an ArcGIS tile cache in RD) and the HisGIS cadastral maps of 1832. |
@@ -153,7 +153,7 @@ What it offers:
 - **Results** are grouped by country. Each shows the name, provider, type, category, coordinate systems (the request CRS first) and licence.
 - **A chosen service** fetches its GetCapabilities in the background. The page then lists the layers or feature types, each with its WGS 84 extent and its coordinate systems, and says whether the location lies inside. The map shows the service's coverage (orange) and the layer's extent (green).
 - **Combination** in a WMS list draws the preset layers together in one image. Pick an individual layer to inspect it, then choose the combination again to restore the preset. If a layer disappears or the layers share no coordinate system, you can still choose an available layer. A connection without a preset starts on the first layer.
-- **Coordinate systems side by side:** the project CRS next to the service's. Each service CRS is marked *built in*, *via epsg.io* or *cannot transform*, and a line says how the data will reach the project CRS. When none of the service's systems can be transformed, the page warns.
+- **Coordinate systems side by side:** the project CRS next to the service's. Each service CRS is marked with how accurately it reaches the project CRS (*exact*, *within about 1 m*, *accuracy unknown*) or *cannot transform*; the request uses the most accurate one, and a line says how the data will reach the project CRS. When none of the service's systems can be transformed, the page warns.
 - **Load into the drawing** for the project area, through the same code as the WMS and WFS pages. WMS and tiles become image underlays, reprojected when the server lacks the project CRS. Select an imported WFS object and open **Properties → Extended Data** to see its source attributes, such as `bouwjaar` and `identificatie` for BAG buildings. As with local GIS files, the import stores up to 40 non-empty attributes per feature as `OPENINFRA` XDATA. **Add to my servers** keeps a copy among your own servers. **Open on the WMS/WFS page** gives all the import options.
 - **Other service (URL):** open any WMS, WFS or tile URL in the same view.
 - **QGIS connections:** on the page *Serverbeheer / Server management*, read a connections file exported from QGIS (Data Source Manager ▸ *Save connections*, for WMS/WMTS, WFS or XYZ tiles), or drop it on the window. A preview lists every connection with its type and address; tick the ones to add and they are stored in one save and appear in the service browser under *QGIS*. Names, addresses and the zoom range of XYZ tiles (`zmin`, `zmax`) come along; `{-y}` (TMS) and `{q}` (quadkey) tile addresses work. Connections that need a password, send their own HTTP headers or referer, invert the axis order, or use tiles Open Infra cannot draw (512 px, elevation tiles, other placeholders) are shown with the reason and are not added. Passwords are never read into Open Infra. Connections already among your servers or the presets are marked and skipped, so importing the same file twice adds nothing.
@@ -487,7 +487,7 @@ Import keeps at most 40 object attributes and truncates each `key=value` record 
 | **Vector tiles (MVT)** | OpenFreeMap z14 tiles, OpenMapTiles schema | OpenStreetMap themes |
 | **Overpass API** | OSM JSON | OpenStreetMap land use, cables, pipelines and fences, and the other themes when the tiles are unavailable |
 | **Geocoding** | PDOK Locatieserver and Nominatim (JSON) | address and place search |
-| **epsg.io** | PROJ strings | coordinate systems that are not built in |
+| **PROJ grid CDN** (cdn.proj.org) | GeoTIFF correction grids | the most accurate datum transformation where it needs a grid |
 
 ### Not yet
 
@@ -517,18 +517,10 @@ Command names are English. The older Dutch names of the same commands keep worki
 
 ## Coordinate systems and units
 
-- **Built in:**
-  - RD New (EPSG:28992)
-  - ETRS89 / UTM 31–33N
-  - Belgian Lambert 72 and 2008
-  - British National Grid
-  - CH1903+ / LV95
-  - Lambert-93
-  - WGS 84 and Web Mercator
-- **Automatic UTM** anywhere in the world.
-- **Any other EPSG code** is fetched once from epsg.io and stored with the drawing.
-- The address search proposes the national grid for the country it finds.
-- **RD accuracy:** RD uses the 7-parameter transformation, about 0.2 m from RDNAPTRANS. That is fine for underlays and context. For survey work, use data that is already in RD; PDOK, BGT, BRK and KLIC all supply it that way.
+- **Every EPSG and ESRI code is built in**, with its name, area of use, units and axes, and the datum transformations between them. No internet is needed to place data. See [every coordinate system](docs/internationaal.md#every-coordinate-system).
+- The address search proposes the national grid for the country it finds; the list shows the common ones, and any other code can be typed.
+- **How accurate:** every conversion knows how accurate it is: *exact*, *within about 1 m*, or *accuracy unknown*. The services page shows it before you load anything.
+- **RD accuracy:** ETRS89 ↔ RD New follows NSGI's 2018 procedure, exact once its grid is downloaded. WGS 84 ↔ RD New is within about 1 m: what a web service calls WGS 84 is usually ETRS89 or another national system, rounded off, and WGS 84 itself is only defined to about 2 m. For survey work, use data that is in RD or ETRS89; PDOK, BGT, BRK and KLIC all supply it that way.
 - **Units:** `INSUNITS` sets the drawing units: metres (default for civil drawings), mm or cm.
   - **Absolute:** CRS coordinates go straight into the drawing, as is usual in Dutch infra work.
   - **Relative:** the base point becomes 0,0.
@@ -567,7 +559,8 @@ If the tiles cannot be fetched, every theme comes from Overpass. A theme also co
 ## Architecture
 
 ```
-src/gis/          host-free engine: crs (proj4rs), site, servers, catalog (service search), caps (WMS/WFS GetCapabilities),
+src/gis/          host-free engine: crs (EPSG table, proj4rs projections), shiftgrid (PROJ grids), site,
+                  servers, catalog (service search), caps (WMS/WFS GetCapabilities),
                   geocode, raster (GetMap/XYZ + reprojection), wfs, osm (themes, Overpass), openfreemap + mvt
                   (OpenStreetMap vector tiles), vector (GeoJSON + clipping),
                   ogcapi (OGC API Features), bgt (PDOK BGT), klic (IMKL via klic2geo),

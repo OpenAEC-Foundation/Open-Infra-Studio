@@ -30,7 +30,8 @@ members = [".", "civiel", "nlcspp"]
 ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "ea0f51e65c546198bba333c95afff016d5f1866f", features = ["host"] }
 
 # GIS engine
-proj4rs = "0.2"
+proj4rs = "0.3.1"
+flate2 = "1"
 ureq = "3"
 # Store a service fingerprint in a drawing without copying private URLs.
 ring = "0.17"
@@ -56,6 +57,7 @@ tiff = "0.11"
 copc-rs = { git = "https://github.com/pka/copc-rs", rev = "1cff2a6be1f4d9a421610c22268af2a920cee1c8" }
 # Local GIS files: Shapefile, GeoPackage (SQLite, built in), KMZ (zip)
 shapefile = "0.9"
+encoding_rs = "0.8"
 rusqlite = { version = "0.41", features = ["bundled"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # Point cloud files (LAS/LAZ) and their CRS: the versions copc-rs uses

@@ -2012,14 +2012,10 @@ def survey_frames(root, online=False):
     before = root / "mercator before frame.dwg"
     shutil.copy(REPO / "tests" / "fixtures" / "dwg" / "mercator-site-2026-12-14.dwg", before)
     with drawing(root, before, offline=True) as (send, run):
-        refused(send, run, f'GIS_FILE_IMPORT "{plain}" SURVEY=ri-ninigret-2018', "beforeframe", "EPSG:3395")
-        assert "Amersfoort" not in reply("beforeframe")["message"], reply("beforeframe")
-    if online:
-        with drawing(root, before) as (send, run):
-            run(f'GIS_FILE_IMPORT "{plain}" SURVEY=ri-ninigret-2018', "beforeframeonline")
-            points = observations(send)
-            assert len(points) == 4, points
-            at(points["M1"], *mercator(lon, lat))
+        run(f'GIS_FILE_IMPORT "{plain}" SURVEY=ri-ninigret-2018', "beforeframe")
+        points = observations(send)
+        assert len(points) == 4, points
+        at(points["M1"], *mercator(lon, lat))
     profile = root / "pier.json"
     profile.write_text(json.dumps(dict(version=1, id="pier-7-survey", name="Pier 7 survey", attribution="Pier 7 field team",
                                        identifier="Station", height=dict(field="Level", unit="foot", datum="Pier 7"))))

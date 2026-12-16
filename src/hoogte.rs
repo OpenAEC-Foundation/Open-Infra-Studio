@@ -664,6 +664,7 @@ mod tests {
                     PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
                     PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
                     PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::new(2))),
+                    PluginRequest::GetSystemVariable { .. } => PluginResponse::SystemVariable(None),
                     other => panic!("unexpected request: {other:?}"),
                 })
             }

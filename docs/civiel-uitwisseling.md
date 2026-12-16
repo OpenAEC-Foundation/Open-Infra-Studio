@@ -158,8 +158,8 @@ catalogue descriptions that fit it in its message.
 ### Where survey points land
 
 A survey point is only placed when the program can vouch for its position
-in the project coordinate system. A map layer may be a few decimetres off.
-A survey point may not.
+in the project coordinate system to within 5 cm. A map layer may be a few
+decimetres off. A survey point may not.
 
 - The file and the project use the same coordinate system: the
   coordinates are kept.
@@ -169,20 +169,20 @@ A survey point may not.
   correction grid. The program downloads the grid once from NSGI. Without
   it the position would be several centimetres off, so the import stops
   when the grid cannot be downloaded.
-- Anything else is refused. That includes WGS 84 to RD and NAD83(2011) to
-  WGS 84. These look alike but differ by decimetres up to a metre.
+- Another transformation EPSG gives as accurate to 5 cm or better, such as
+  OSGB36 to ETRS89 with the OSTN15 grid. A grid is downloaded once from
+  cdn.proj.org; when that fails, the import stops.
+- Anything else is refused, with the best accuracy that was available. That
+  includes WGS 84 to RD and NAD83(2011) to WGS 84. These look alike but
+  differ by decimetres up to a metre.
 - A geocentric system, such as EPSG:4978, is refused. Its X and Y alone
   do not give a position on the ground.
 
-The message names both coordinate systems and their reference frames.
-Ask the surveyor for the points in the project coordinate system, or
-choose the coordinate system they were really measured in. Do not choose
-another system only to get past the check. A system outside the built-in
-list needs its definition from epsg.io once, so the first import in that
-system needs an internet connection. The drawing keeps the reference frame
-of its project coordinate system. After reopening, an import works
-offline. A drawing saved before this version does not have it yet and
-still needs the connection.
+The message names both coordinate systems, the accuracy available and the
+accuracy needed. Ask the surveyor for the points in the project coordinate
+system, or choose the coordinate system they were really measured in. Do
+not choose another system only to get past the check. Every EPSG and ESRI
+coordinate system is built in, so no definition is fetched.
 
 The same rule applies when you put an Open Infra GeoJSON or GeoPackage
 export back, in another project or in the same one. Its survey points are

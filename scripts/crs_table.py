@@ -1,0 +1,387 @@
+import argparse
+import gzip
+import math
+import re
+import sqlite3
+import sys
+import warnings
+from pathlib import Path
+
+import pyproj
+
+AUTHORITIES = ("EPSG", "ESRI")
+DROPPED = ("+type=", "+no_defs", "+towgs84=", "+nadgrids=", "+geoidgrids=", "+geoid_crs=", "+vunits=", "+wktext")
+ELLIPSOID_TOKENS = ("+ellps=", "+a=", "+b=", "+rf=", "+f=", "+R=", "+es=", "+e=")
+ARCSEC_PER_RAD = 180 * 3600 / math.pi
+FORMAT = "1"
+PREFERRED = [
+    (
+        "EPSG:6326", "EPSG:6289", ("EPSG:1149", "EPSG:9282"),
+        "Dutch suppliers disagree on WGS 84: PDOK's OGC API uses Amersfoort to WGS 84 (4), its WFS takes WGS 84 as ETRS89 "
+        "with RDNAPTRANS. Operation (4) approximates the latter, and drawings placed before this table went that way, so WGS 84 "
+        "reaches RD as ETRS89 through RDNAPTRANS2018.",
+    ),
+]
+
+
+def number(value):
+    text = f"{value:.12g}"
+    return "0" if text == "-0" else text
+
+
+def clean(text):
+    return re.sub(r"[\t\n\r]+", " ", text or "").strip()
+
+
+class Table:
+    def __init__(self, db):
+        self.db = db
+        self.units = {(a, c): f for a, c, f in db.execute("select auth_name, code, conv_factor from unit_of_measure")}
+        self.angles = {(a, c) for a, c in db.execute("select auth_name, code from unit_of_measure where type = 'angle'")}
+        self.extents = {
+            (a, c): (w, s, e, n, name)
+            for a, c, name, s, n, w, e in db.execute(
+                "select auth_name, code, name, south_lat, north_lat, west_lon, east_lon from extent"
+            )
+        }
+        self.usages = {}
+        for table, a, c, ea, ec in db.execute(
+            "select object_table_name, object_auth_name, object_code, extent_auth_name, extent_code from usage"
+        ):
+            self.usages.setdefault((table, a, str(c)), []).append((ea, ec))
+        self.superseded = {
+            (a, str(c))
+            for a, c in db.execute(
+                "select superseded_auth_name, superseded_code from supersession where same_source_target_crs = 1"
+            )
+        }
+        self.area_ids = {}
+        self.areas = []
+        self.lines = []
+        self.datums = {}
+        self.crs_datum = {}
+        self.grids = {}
+        self.ops = {}
+        self.op_datums = {}
+
+    def area(self, table, auth, code):
+        ids = []
+        for key in self.usages.get((table, auth, str(code)), []):
+            if key not in self.extents or None in self.extents[key][:4]:
+                continue
+            if key not in self.area_ids:
+                self.area_ids[key] = len(self.areas)
+                self.areas.append(self.extents[key])
+            if self.area_ids[key] not in ids:
+                ids.append(self.area_ids[key])
+        return ",".join(str(i) for i in ids)
+
+    def unit(self, auth, code, value):
+        return None if value is None else value * self.units[(auth, code)]
+
+    def geodetic_datums(self):
+        for auth, code, name, a, ua, uc, rf, b, ensemble, deprecated in self.db.execute(
+            """select d.auth_name, d.code, d.name, e.semi_major_axis, e.uom_auth_name, e.uom_code, e.inv_flattening,
+                      e.semi_minor_axis, d.ensemble_accuracy, d.deprecated
+               from geodetic_datum d join ellipsoid e on e.auth_name = d.ellipsoid_auth_name and e.code = d.ellipsoid_code
+               where d.auth_name in (?, ?)""",
+            AUTHORITIES,
+        ):
+            a = self.unit(ua, uc, a)
+            if not rf:
+                b = self.unit(ua, uc, b) if b else a
+                rf = 0.0 if abs(a - b) < 1e-9 else a / (a - b)
+            key = f"{auth}:{code}"
+            self.datums[key] = (a, rf)
+            self.lines.append(["D", key, clean(name), number(a), number(rf), number(ensemble) if ensemble else "", "d" if deprecated else ""])
+        for auth, code, name, ensemble, deprecated in self.db.execute(
+            "select auth_name, code, name, ensemble_accuracy, deprecated from vertical_datum where auth_name in (?, ?)",
+            AUTHORITIES,
+        ):
+            self.lines.append(["V", f"{auth}:{code}", clean(name), number(ensemble) if ensemble else "", "d" if deprecated else ""])
+
+    def axes(self, auth, code):
+        rows = self.db.execute(
+            """select orientation, uom_auth_name, uom_code from axis
+               where coordinate_system_auth_name = ? and coordinate_system_code = ? order by coordinate_system_order""",
+            (auth, code),
+        ).fetchall()
+        letters = "".join(r[0][0].lower() for r in rows[:2])
+        if not rows:
+            return letters, 1.0
+        key = (rows[0][1], rows[0][2])
+        unit = self.units.get(key) or (math.pi / 180 if key in self.angles else 1.0)
+        return letters, unit
+
+    def proj_string(self, auth, code, datum):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                text = pyproj.CRS.from_authority(auth, str(code)).to_proj4()
+            except pyproj.exceptions.CRSError:
+                return ""
+        if not text or "+proj=pipeline" in text:
+            return ""
+        tokens = [t for t in text.split() if not t.startswith(DROPPED)]
+        if any(t.startswith("+datum=") for t in tokens):
+            tokens = [t for t in tokens if not t.startswith("+datum=")]
+            if not any(t.startswith(ELLIPSOID_TOKENS) for t in tokens):
+                a, rf = self.datums[datum]
+                tokens.append(f"+a={number(a)}")
+                tokens.append(f"+rf={number(rf)}" if rf else f"+b={number(a)}")
+        return " ".join(tokens)
+
+    def crs(self):
+        kinds = {"geographic 2D": "g", "geographic 3D": "g3", "geocentric": "x"}
+        for auth, code, name, kind, csa, csc, da, dc, deprecated in self.db.execute(
+            """select auth_name, code, name, type, coordinate_system_auth_name, coordinate_system_code,
+                      datum_auth_name, datum_code, deprecated
+               from geodetic_crs where auth_name in (?, ?) and type in ('geographic 2D', 'geographic 3D', 'geocentric')""",
+            AUTHORITIES,
+        ).fetchall():
+            key, datum = f"{auth}:{code}", f"{da}:{dc}"
+            if datum not in self.datums:
+                continue
+            self.crs_datum[key] = datum
+            axis, unit = self.axes(csa, csc)
+            proj = self.proj_string(auth, code, datum) if kinds[kind] != "x" else ""
+            self.lines.append(["C", key, kinds[kind], clean(name), datum, self.area("geodetic_crs", auth, code), axis, number(unit), "d" if deprecated else "", proj])
+        for auth, code, name, csa, csc, ga, gc, deprecated in self.db.execute(
+            """select auth_name, code, name, coordinate_system_auth_name, coordinate_system_code,
+                      geodetic_crs_auth_name, geodetic_crs_code, deprecated
+               from projected_crs where auth_name in (?, ?)""",
+            AUTHORITIES,
+        ).fetchall():
+            key = f"{auth}:{code}"
+            datum = self.crs_datum.get(f"{ga}:{gc}")
+            if not datum:
+                continue
+            self.crs_datum[key] = datum
+            axis, unit = self.axes(csa, csc) if csa else ("", 1.0)
+            proj = self.proj_string(auth, code, datum)
+            self.lines.append(["C", key, "p", clean(name), datum, self.area("projected_crs", auth, code), axis, number(unit), "d" if deprecated else "", proj])
+        for auth, code, name, da, dc, deprecated in self.db.execute(
+            "select auth_name, code, name, datum_auth_name, datum_code, deprecated from vertical_crs where auth_name in (?, ?)",
+            AUTHORITIES,
+        ):
+            self.lines.append(["C", f"{auth}:{code}", "v", clean(name), f"{da}:{dc}" if da else "", self.area("vertical_crs", auth, code), "u", "1", "d" if deprecated else "", ""])
+        for auth, code, name, ha, hc, va, vc, deprecated in self.db.execute(
+            """select auth_name, code, name, horiz_crs_auth_name, horiz_crs_code, vertical_crs_auth_name, vertical_crs_code, deprecated
+               from compound_crs where auth_name in (?, ?)""",
+            AUTHORITIES,
+        ):
+            horizontal = f"{ha}:{hc}"
+            if horizontal not in self.crs_datum:
+                continue
+            self.lines.append(["K", f"{auth}:{code}", clean(name), horizontal, f"{va}:{vc}", self.area("compound_crs", auth, code), "d" if deprecated else ""])
+
+    def datum_pair(self, sa, sc, ta, tc):
+        source, target = self.crs_datum.get(f"{sa}:{sc}"), self.crs_datum.get(f"{ta}:{tc}")
+        if not source or not target or source == target:
+            return None
+        return source, target
+
+    def add_op(self, table, auth, code, name, pair, accuracy, kind, params):
+        key = f"{auth}:{code}"
+        self.ops[key] = pair
+        flag = "s" if (auth, str(code)) in self.superseded else ""
+        accuracy = number(accuracy) if accuracy is not None else ""
+        self.lines.append(["O", key, kind, clean(name), pair[0], pair[1], accuracy, self.area(table, auth, code), flag, params])
+
+    def helmert(self):
+        for row in self.db.execute(
+            """select h.auth_name, h.code, h.name, m.name, h.source_crs_auth_name, h.source_crs_code,
+                      h.target_crs_auth_name, h.target_crs_code, h.accuracy,
+                      h.tx, h.ty, h.tz, h.translation_uom_auth_name, h.translation_uom_code,
+                      h.rx, h.ry, h.rz, h.rotation_uom_auth_name, h.rotation_uom_code,
+                      h.scale_difference, h.scale_difference_uom_auth_name, h.scale_difference_uom_code,
+                      h.px, h.py, h.pz, h.pivot_uom_auth_name, h.pivot_uom_code
+               from helmert_transformation_table h
+               join coordinate_operation_method m on m.auth_name = h.method_auth_name and m.code = h.method_code
+               where h.deprecated = 0 and h.auth_name in (?, ?)""",
+            AUTHORITIES,
+        ).fetchall():
+            auth, code, name, method, sa, sc, ta, tc, accuracy = row[:9]
+            if "full matrix" in method or "compound" in method:
+                continue
+            pair = self.datum_pair(sa, sc, ta, tc)
+            if not pair:
+                continue
+            tx, ty, tz, tua, tuc, rx, ry, rz, rua, ruc, ds, sua, suc, px, py, pz, pua, puc = row[9:]
+            translation = [self.unit(tua, tuc, v) for v in (tx, ty, tz)]
+            rotation = [self.unit(rua, ruc, v) * ARCSEC_PER_RAD if v is not None else 0.0 for v in (rx, ry, rz)]
+            scale = self.unit(sua, suc, ds) * 1e6 if ds is not None else 0.0
+            if "Coordinate Frame" in method or "(CF" in method:
+                rotation = [-v for v in rotation]
+            params = [*translation, *rotation, scale]
+            if "Molodensky-Badekas" in method:
+                params += [self.unit(pua, puc, v) for v in (px, py, pz)]
+            self.add_op("helmert_transformation", auth, code, name, pair, accuracy, "h", " ".join(number(v) for v in params))
+
+    def grid_ops(self):
+        alternatives = {
+            row[0]: row[1:]
+            for row in self.db.execute(
+                """select original_grid_name, proj_grid_name, inverse_direction, url, open_license
+                   from grid_alternatives where proj_method = 'hgridshift' and proj_grid_format = 'GTiff'"""
+            )
+        }
+        for auth, code, name, sa, sc, ta, tc, accuracy, grid in self.db.execute(
+            """select auth_name, code, name, source_crs_auth_name, source_crs_code,
+                      target_crs_auth_name, target_crs_code, accuracy, grid_name
+               from grid_transformation where deprecated = 0 and auth_name in (?, ?)""",
+            AUTHORITIES,
+        ).fetchall():
+            if grid not in alternatives:
+                continue
+            pair = self.datum_pair(sa, sc, ta, tc)
+            if not pair:
+                continue
+            file, inverse, url, open_license = alternatives[grid]
+            if file.startswith("nl_nsgi_rdtrans"):
+                self.add_op("grid_transformation", auth, code, name, pair, accuracy, "r", "")
+                continue
+            self.grids[file] = (url, open_license)
+            self.add_op("grid_transformation", auth, code, name, pair, accuracy, "g", f"{file} {1 if inverse else 0}")
+
+    def other_ops(self):
+        for auth, code, name, method, sa, sc, ta, tc, accuracy, v1, u1a, u1c, v2, u2a, u2c in self.db.execute(
+            """select auth_name, code, name, method_code, source_crs_auth_name, source_crs_code,
+                      target_crs_auth_name, target_crs_code, accuracy,
+                      param1_value, param1_uom_auth_name, param1_uom_code, param2_value, param2_uom_auth_name, param2_uom_code
+               from other_transformation where deprecated = 0 and auth_name in (?, ?) and method_code in ('9601', '9618', '9619')""",
+            AUTHORITIES,
+        ).fetchall():
+            pair = self.datum_pair(sa, sc, ta, tc)
+            if not pair:
+                continue
+            if str(method) == "9601":
+                self.add_op("other_transformation", auth, code, name, pair, 0.0 if accuracy is None else accuracy, "i", "")
+            else:
+                latitude = self.unit(u1a, u1c, v1) * ARCSEC_PER_RAD
+                longitude = self.unit(u2a, u2c, v2) * ARCSEC_PER_RAD
+                self.add_op("other_transformation", auth, code, name, pair, accuracy, "o", f"{number(latitude)} {number(longitude)}")
+
+    def all_op_datums(self):
+        for auth, code, sa, sc, ta, tc in self.db.execute(
+            """select auth_name, code, source_crs_auth_name, source_crs_code, target_crs_auth_name, target_crs_code
+               from coordinate_operation_view"""
+        ):
+            self.op_datums[f"{auth}:{code}"] = (self.crs_datum.get(f"{sa}:{sc}"), self.crs_datum.get(f"{ta}:{tc}"))
+
+    def is_conversion(self, step):
+        auth, code = step.split(":", 1)
+        return self.db.execute("select 1 from conversion_table where auth_name = ? and code = ?", (auth, code)).fetchone() is not None
+
+    def keeps_datum(self, step):
+        if self.is_conversion(step):
+            return True
+        source, target = self.op_datums.get(step, (None, None))
+        return source is not None and source == target
+
+    def chain(self, steps, pair):
+        datum, legs = pair[0], []
+        for step in steps:
+            if step in self.ops:
+                source, target = self.ops[step]
+                if datum == source:
+                    legs.append(step)
+                    datum = target
+                elif datum == target:
+                    legs.append("-" + step)
+                    datum = source
+                else:
+                    return None
+            elif not self.keeps_datum(step):
+                return None
+        return legs if legs and datum == pair[1] else None
+
+    def concatenated(self):
+        self.all_op_datums()
+        steps = {}
+        for oa, oc, sa, sc in self.db.execute(
+            """select operation_auth_name, operation_code, step_auth_name, step_code
+               from concatenated_operation_step order by operation_auth_name, operation_code, step_number"""
+        ):
+            steps.setdefault(f"{oa}:{oc}", []).append(f"{sa}:{sc}")
+        for auth, code, name, sa, sc, ta, tc, accuracy in self.db.execute(
+            """select auth_name, code, name, source_crs_auth_name, source_crs_code, target_crs_auth_name, target_crs_code, accuracy
+               from concatenated_operation where deprecated = 0 and auth_name in (?, ?)""",
+            AUTHORITIES,
+        ).fetchall():
+            pair = self.datum_pair(sa, sc, ta, tc)
+            legs = pair and self.chain(steps.get(f"{auth}:{code}", []), pair)
+            if legs:
+                self.add_op("concatenated_operation", auth, code, name, pair, accuracy, "c", " ".join(legs))
+
+    def aliases(self):
+        known = {line[1] for line in self.lines if line[0] in "CK"}
+        seen = set()
+        for auth, code, alias in self.db.execute(
+            """select auth_name, code, alt_name from alias_name
+               where table_name in ('geodetic_crs', 'projected_crs', 'compound_crs')
+               order by auth_name, code, source"""
+        ):
+            key = f"{auth}:{code}"
+            if key in known and (alias, key) not in seen and "see alias remarks" not in alias:
+                seen.add((alias, key))
+                self.lines.append(["N", key, clean(alias)])
+
+    def preferred(self):
+        operations = {line[1]: (line[4], line[5]) for line in self.lines if line[0] == "O"}
+        for first, last, steps, reason in PREFERRED:
+            at = first
+            for step in steps:
+                source, target = operations[step]
+                if at not in (source, target):
+                    sys.exit(f"{step} does not continue from {at}")
+                at = target if source == at else source
+            if at != last:
+                sys.exit(f"the preferred route from {first} ends at {at}, not {last}")
+            self.lines.append(["P", first, last, " ".join(steps), reason])
+
+    def build(self):
+        self.geodetic_datums()
+        self.crs()
+        self.helmert()
+        self.grid_ops()
+        self.other_ops()
+        self.concatenated()
+        self.preferred()
+        self.aliases()
+        for file, (url, open_license) in sorted(self.grids.items()):
+            self.lines.append(["F", file, url or "", "1" if open_license else "0"])
+        for index, (w, s, e, n, name) in enumerate(self.areas):
+            self.lines.append(["A", str(index), number(w), number(s), number(e), number(n), clean(name)])
+
+    def header(self):
+        meta = dict(self.db.execute("select key, value from metadata"))
+        return [
+            f"#{FORMAT}\tEPSG {meta['EPSG.VERSION']}\tESRI {meta['ESRI.VERSION']}\tPROJ {meta['PROJ.VERSION']}",
+            f"# EPSG Geodetic Parameter Dataset {meta['EPSG.VERSION']} ({meta['EPSG.DATE']}), © International Association of Oil & Gas Producers (IOGP).",
+            "# A subset used under the EPSG Terms of Use, https://epsg.org/terms-of-use.html. Values are unchanged or in a numerically equivalent form.",
+            f"# Esri projection engine data, {meta['ESRI.VERSION']} ({meta['ESRI.DATE']}), © Esri, Apache License 2.0, https://github.com/Esri/projection-engine-db-doc.",
+            f"# Taken from the database of PROJ {meta['PROJ.VERSION']} (MIT licence, https://proj.org) by scripts/crs_table.py.",
+        ]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--db", default=str(Path(pyproj.datadir.get_data_dir()) / "proj.db"))
+    parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "assets" / "crs" / "crs.tsv.gz"))
+    args = parser.parse_args()
+    table = Table(sqlite3.connect(args.db))
+    table.build()
+    text = "\n".join(table.header() + ["\t".join(line) for line in table.lines]) + "\n"
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=9, mtime=0, filename="") as zipped:
+        zipped.write(text.encode())
+    counts = {}
+    for line in table.lines:
+        counts[line[0]] = counts.get(line[0], 0) + 1
+    print(out, len(text), out.stat().st_size, counts, file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

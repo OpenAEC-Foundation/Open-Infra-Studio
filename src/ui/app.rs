@@ -227,15 +227,6 @@ fn raster_limit(r: &RasterRequest) -> Option<RasterLimit> {
     Some(RasterLimit { size, fit, fit_size })
 }
 
-fn raster_sizing(r: &RasterRequest, ensure: impl Fn(&str) -> Result<(), String>) -> Result<Option<RasterLimit>, String> {
-    if let (Some(server), Some(layer)) = (&r.server, &r.layer) {
-        if server.kind != ServerKind::Xyz {
-            ensure(&raster::request_crs(layer, &r.site.crs))?;
-        }
-    }
-    Ok(raster_limit(r))
-}
-
 #[derive(Clone, Debug)]
 struct RasterImport {
     request: RasterRequest,
@@ -261,11 +252,10 @@ enum RasterRun {
     Ask(RasterImport, RasterLimit),
 }
 
-fn run_raster(job: RasterImport, ensure: impl Fn(&str) -> Result<(), String>, import: impl FnOnce(&RasterImport) -> Result<String, String>) -> Result<RasterRun, String> {
-    match raster_sizing(&job.request, ensure) {
-        Err(e) => Err(tr_format!("Coördinatenstelsel van de laag laden mislukt: {e}", "Loading the layer's coordinate system failed: {e}")),
-        Ok(Some(limit)) => Ok(RasterRun::Ask(job, limit)),
-        Ok(None) => import(&job).map(RasterRun::Done),
+fn run_raster(job: RasterImport, import: impl FnOnce(&RasterImport) -> Result<String, String>) -> Result<RasterRun, String> {
+    match raster_limit(&job.request) {
+        Some(limit) => Ok(RasterRun::Ask(job, limit)),
+        None => import(&job).map(RasterRun::Done),
     }
 }
 
@@ -1299,21 +1289,18 @@ mod raster_size_tests {
             Ok("geïmporteerd".to_string())
         };
         let wide = Site { width: 2000.1, height: 2000.0, ..Site::default() };
-        let done = run_raster(job(wms_request(&wide, 0.25)), |_| Ok(()), import);
+        let done = run_raster(job(wms_request(&wide, 0.25)), import);
         assert!(matches!(done, Ok(RasterRun::Done(_))), "{done:?}");
         assert_eq!(imported.get(), 1);
-        let asked = run_raster(job(wms_request(&wide, 0.24)), |_| Ok(()), import);
+        let asked = run_raster(job(wms_request(&wide, 0.24)), import);
         match asked {
             Ok(RasterRun::Ask(job, limit)) => assert_eq!((job.request, limit.fit), (wms_request(&wide, 0.24), 0.25)),
             other => panic!("{other:?}"),
         }
         assert_eq!(imported.get(), 1);
-        let failed = run_raster(job(wms_request(&wide, 0.25)), |code| Err(format!("{code}: geen netwerk")), import);
-        assert!(failed.is_err(), "{failed:?}");
-        assert_eq!(imported.get(), 1);
         let mut xyz = wms_request(&wide, 0.01);
         xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
-        let done = run_raster(job(xyz), |_| unreachable!(), import);
+        let done = run_raster(job(xyz), import);
         assert!(matches!(done, Ok(RasterRun::Done(_))), "{done:?}");
         assert_eq!(imported.get(), 2);
     }
@@ -1348,7 +1335,7 @@ mod raster_size_tests {
             let job = RasterImport { request: wms_request(&site, resolution), caps: None, fade: 0 };
             bridge::with_workbench_document(Some(a.clone()), Some(site.clone()), || {
                 Job::spawn("test", move |_| {
-                    run_raster(job, |_| Ok(()), |_| Ok(format!("{:?}", bridge::workbench_document().0.map(|t| t.tab_id))))
+                    run_raster(job, |_| Ok(format!("{:?}", bridge::workbench_document().0.map(|t| t.tab_id))))
                 })
             })
         };
@@ -1363,34 +1350,6 @@ mod raster_size_tests {
         }
         let (job, limit) = app.raster.question.take().expect("the popup asks in A");
         assert_eq!((job.request, limit.fit), (now, 0.25));
-    }
-
-    #[test]
-    fn a_first_import_loads_the_layer_crs_before_it_decides_to_ask() {
-        let site = Site { crs: "EPSG:3857".into(), origin_e: 2_700_000.0, origin_n: 8_000_000.0, width: 800.0, height: 800.0, ..Site::default() };
-        let mut r = wms_request(&site, 0.08);
-        layer_in(&mut r, "EPSG:3301");
-        assert_eq!(raster_limit(&r), None, "offline, the unloaded CRS cannot size it");
-        let offline = raster_sizing(&r, |code| Err(format!("{code}: geen netwerk")));
-        assert_eq!(offline, Err("EPSG:3301: geen netwerk".into()));
-        let asked = std::cell::RefCell::new(Vec::new());
-        let limit = raster_sizing(&r, |code| {
-            asked.borrow_mut().push(code.to_string());
-            crs::register(CrsInfo {
-                code: code.into(),
-                name: "Estonian Coordinate System of 1997".into(),
-                region: "epsg.io".into(),
-                proj4: "+proj=lcc +lat_0=57.5175539305556 +lon_0=24 +lat_1=59.3333333333333 +lat_2=58 +x_0=500000 +y_0=6375000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs".into(),
-            });
-            Ok(())
-        });
-        assert_eq!(asked.into_inner(), ["EPSG:3301"]);
-        let limit = limit.unwrap().expect("over the limit once the CRS is loaded: ask");
-        assert_eq!(limit.size.image, [10000, 10000]);
-        assert!(!limit.size.within_limit() && limit.fit_size.within_limit());
-        let mut xyz = r.clone();
-        xyz.server.as_mut().unwrap().kind = ServerKind::Xyz;
-        assert_eq!(raster_sizing(&xyz, |_| unreachable!()), Ok(None));
     }
 
     #[test]
@@ -1698,9 +1657,9 @@ impl App {
                 }
             }
             UiMsg::DrawingClosed(_) => unreachable!("handled by the workbench"),
-            UiMsg::File(path) => {
+            UiMsg::File(path, chosen) => {
                 self.tab = Tab::Files;
-                self.files.open(path);
+                self.files.open(path, chosen);
             }
             UiMsg::Run(tab) => {
                 self.tab = tab;
@@ -1818,8 +1777,9 @@ impl App {
             match r {
                 Ok(info) if info.proj4.contains("+proj=longlat") => self.err(tr("Kies een geprojecteerd stelsel (in meters) als projectstelsel.", "Choose a projected coordinate system (in metres) for the project.")),
                 Ok(info) => {
-                    self.draft.crs = info.code;
-                    self.draft.reproject_origin();
+                    if let Err(e) = self.draft.use_crs(&info.code) {
+                        self.err(e);
+                    }
                 }
                 Err(e) => self.err(e),
             }
@@ -1834,19 +1794,26 @@ impl App {
         page_header(ui, "location", tr("Geografische locatie instellen", "Set geographic location"), tr("Kies de projectlocatie op de kaart of zoek een adres; teken of typ de begrenzing van het importgebied.", "Pick the project location on the map or search for an address. Draw or enter the import area bounds."));
         let draft = self.draft.clone();
         match self.map_section(ui, Some(&draft), Some([draft.lon, draft.lat]), None, &[]) {
-            Some(MapEvent::Clicked(ll)) => {
-                self.draft.lon = ll[0];
-                self.draft.lat = ll[1];
-                self.draft.label = format!("Kaartpunt {:.5}, {:.5}", ll[1], ll[0]);
-                self.draft.reproject_origin();
-            }
+            Some(MapEvent::Clicked(ll)) => match self.draft.place_at(ll[0], ll[1]) {
+                Ok(()) => self.draft.label = format!("Kaartpunt {:.5}, {:.5}", ll[1], ll[0]),
+                Err(e) => self.err(e),
+            },
             Some(MapEvent::RectDrawn(a, b)) => {
-                if let (Ok(pa), Ok(pb)) = (crs::transform("EPSG:4326", &self.draft.crs, a), crs::transform("EPSG:4326", &self.draft.crs, b)) {
-                    self.draft.set_origin(((pa[0] + pb[0]) / 2.0).round(), ((pa[1] + pb[1]) / 2.0).round());
-                    self.draft.width = (pa[0] - pb[0]).abs().round().max(10.0);
-                    self.draft.height = (pa[1] - pb[1]).abs().round().max(10.0);
-                    self.draft.label = format!("Getekend gebied {} × {} m", self.draft.width, self.draft.height);
-                    self.map.area_mode = false;
+                let corners = crs::transform("EPSG:4326", &self.draft.crs, a).and_then(|pa| Ok((pa, crs::transform("EPSG:4326", &self.draft.crs, b)?)));
+                let mut next = self.draft.clone();
+                let drawn = corners.and_then(|(pa, pb)| {
+                    next.set_origin(((pa[0] + pb[0]) / 2.0).round(), ((pa[1] + pb[1]) / 2.0).round())?;
+                    next.width = (pa[0] - pb[0]).abs().round().max(10.0);
+                    next.height = (pa[1] - pb[1]).abs().round().max(10.0);
+                    Ok(())
+                });
+                match drawn {
+                    Ok(()) => {
+                        next.label = format!("Getekend gebied {} × {} m", next.width, next.height);
+                        self.draft = next;
+                        self.map.area_mode = false;
+                    }
+                    Err(e) => self.err(e),
                 }
             }
             None => {}
@@ -1926,11 +1893,12 @@ impl App {
                         }
                     });
                     if let Some(c) = chosen {
-                        self.draft.crs = c;
-                        self.draft.reproject_origin();
+                        if let Err(e) = self.draft.use_crs(&c) {
+                            self.err(e);
+                        }
                     }
                     ui.add(egui::TextEdit::singleline(&mut self.loc.custom_epsg).hint_text(tr("EPSG-code", "EPSG code")).desired_width(80.0));
-                    if ui.add_enabled(self.loc.crs_job.is_none() && !self.loc.custom_epsg.trim().is_empty(), egui::Button::new(tr("Laden", "Load"))).on_hover_text(tr("Definitie ophalen via epsg.io", "Fetch the definition from epsg.io")).clicked() {
+                    if ui.add_enabled(self.loc.crs_job.is_none() && !self.loc.custom_epsg.trim().is_empty(), egui::Button::new(tr("Laden", "Load"))).on_hover_text(tr("Zoek de code op in de ingebouwde EPSG- en ESRI-tabel", "Look the code up in the built-in EPSG and ESRI table")).clicked() {
                         let code = self.loc.custom_epsg.clone();
                         self.loc.crs_job = Some(Job::spawn(tr("Stelsel laden…", "Loading CRS…"), move |_| crs::ensure(&code)));
                     }
@@ -1939,10 +1907,13 @@ impl App {
 
                 ui.label(tr("Breedtegraad / lengtegraad", "Latitude / longitude"));
                 ui.horizontal(|ui| {
-                    let a = ui.add(egui::DragValue::new(&mut self.draft.lat).speed(0.0001).fixed_decimals(7).prefix("lat "));
-                    let b = ui.add(egui::DragValue::new(&mut self.draft.lon).speed(0.0001).fixed_decimals(7).prefix("lon "));
+                    let (mut lat, mut lon) = (self.draft.lat, self.draft.lon);
+                    let a = ui.add(egui::DragValue::new(&mut lat).speed(0.0001).fixed_decimals(7).prefix("lat "));
+                    let b = ui.add(egui::DragValue::new(&mut lon).speed(0.0001).fixed_decimals(7).prefix("lon "));
                     if a.changed() || b.changed() {
-                        self.draft.reproject_origin();
+                        if let Err(e) = self.draft.place_at(lon, lat) {
+                            self.err(e);
+                        }
                     }
                 });
                 ui.end_row();
@@ -1976,7 +1947,9 @@ impl App {
                     let a = ui.add(egui::DragValue::new(&mut e).speed(1.0).fixed_decimals(3).prefix("X "));
                     let b = ui.add(egui::DragValue::new(&mut n).speed(1.0).fixed_decimals(3).prefix("Y "));
                     if a.changed() || b.changed() {
-                        self.draft.set_origin(e, n);
+                        if let Err(e) = self.draft.set_origin(e, n) {
+                            self.err(e);
+                        }
                     }
                 });
                 ui.end_row();
@@ -2093,16 +2066,11 @@ impl App {
 
     fn pick_hit(&mut self, i: usize) {
         let Some(h) = self.loc.hits.get(i).cloned() else { return };
-        self.draft.label = h.label.clone();
-        self.draft.lon = h.lon;
-        self.draft.lat = h.lat;
         let code = crs::suggest_for(&h.country, h.lon, h.lat);
-        if crs::known(&code).is_some() {
-            self.draft.crs = code.clone();
-            self.draft.reproject_origin();
-        } else {
-            let c = code.clone();
-            self.loc.crs_job = Some(Job::spawn(tr("Stelsel laden…", "Loading CRS…"), move |_| crs::ensure(&c)));
+        let mut next = Site { label: h.label.clone(), lon: h.lon, lat: h.lat, ..self.draft.clone() };
+        match next.use_crs(&code) {
+            Ok(()) => self.draft = next,
+            Err(e) => self.err(e),
         }
         self.map.center = [h.lon, h.lat];
         self.fit_pending = true;
@@ -2634,7 +2602,7 @@ impl App {
             if ui.add_enabled(ready && self.raster.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
                 let job = RasterImport { request: raster_request(&self.raster, &site), caps: self.raster.menu.as_ref().map(|m| m.caps.clone()), fade: self.raster.fade };
                 self.raster.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
-                    run_raster(job, |code| crs::ensure(code).map(drop), |job| job.import(job.request.resolution, false, p))
+                    run_raster(job, |job| job.import(job.request.resolution, false, p))
                 }));
             }
             if ui.add_enabled(ready && self.raster.preview_job.is_none(), egui::Button::new(tr("Test — voorbeeld op kaart", "Test — preview on map"))).clicked() {
@@ -2925,8 +2893,10 @@ impl App {
                             let mut s = site.clone();
                             let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
                             let c = if s.crs == "EPSG:28992" { Ok(c) } else { crs::transform("EPSG:28992", &s.crs, c) };
-                            if let Ok(c) = c {
-                                s.set_origin((c[0] * 10.0).round() / 10.0, (c[1] * 10.0).round() / 10.0);
+                            let placed = c.and_then(|c| s.set_origin((c[0] * 10.0).round() / 10.0, (c[1] * 10.0).round() / 10.0));
+                            if let Err(e) = placed {
+                                self.err(e);
+                            } else {
                                 s.width = ((b[2] - b[0]) + 40.0).ceil();
                                 s.height = ((b[3] - b[1]) + 40.0).ceil();
                                 s.label = format!("KLIC {}", lev.meldnummer);
