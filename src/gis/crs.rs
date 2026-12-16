@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -970,6 +970,7 @@ pub struct Placement(Arc<Decisions>);
 struct Decisions {
     since: Option<Instant>,
     grids: Mutex<HashMap<&'static str, bool>>,
+    asked: Mutex<HashSet<&'static str>>,
     tallies: Mutex<Vec<Arc<Tally>>>,
     in_objects: AtomicBool,
 }
@@ -1298,8 +1299,11 @@ impl Transformer {
     }
 
     fn wait_for(&self, route: usize) {
-        if self.tally.waiting.fetch_min(route, Ordering::Relaxed) > route {
-            self.paths[route].grids.iter().for_each(|g| prefetch_grid(g, self.placement.0.since));
+        self.tally.waiting.fetch_min(route, Ordering::Relaxed);
+        for &grid in &self.paths[route].grids {
+            if self.placement.0.asked.lock().unwrap().insert(grid) {
+                prefetch_grid(grid, self.placement.0.since);
+            }
         }
     }
 }
