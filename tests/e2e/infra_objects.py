@@ -1430,7 +1430,8 @@ def compared_versions(root):
     p102, pipe = rows[("P102", "gewijzigd")], rows[("P101-P102", "gewijzigd")]
     assert abs(p102["verplaatst_m"] - 3.0) < 0.001 and len(p102["wijzigingen"]) == 1 and re.search(r"3[,.]00 m", p102["wijzigingen"][0]), p102
     assert any("315 → 400 mm" in w for w in pipe["wijzigingen"]) and any("PVC → " in w for w in pipe["wijzigingen"]), pipe
-    assert not [w for w in pipe["wijzigingen"] if "BOB" in w] and [w for w in pipe["gevolgd"] if "BOB" in w], ("a level that follows is not the specialist's change", pipe)
+    invert = re.compile(r"BOB|invert")
+    assert not [w for w in pipe["wijzigingen"] if invert.search(w)] and [w for w in pipe["gevolgd"] if invert.search(w)], ("a level that follows is not the specialist's change", pipe)
     assert dwg["telling"]["los"]["ongewijzigd"] > 0 and not any(dwg["telling"]["los"][k] for k in ("nieuw", "vervallen", "gewijzigd")), dwg["telling"]["los"]
     assert drawn and len(redrawn) == len(drawn) and not set(drawn) & set(redrawn), ("the next comparison replaces the overlay", len(drawn), len(redrawn))
     assert not re.search(r"VERGELIJKING|OI-COMPARE", ifc) and not any(re.match(r"OI-(VERGELIJKING|COMPARE)", layer.upper()) for layer in quantity_layers), "the overlay went into an export"

@@ -36,6 +36,8 @@ pub struct Shape {
     pub texts: Vec<String>,
     pub counts: Vec<usize>,
     pub bends: Vec<i64>,
+    pub closed: bool,
+    pub view: Vec<i64>,
     pub length: f64,
     pub area: f64,
     pub outline: Vec<Vec<[f64; 3]>>,
@@ -99,9 +101,10 @@ impl State {
             for c in &s.counts {
                 h.u64(*c as u64);
             }
-            for b in &s.bends {
+            for b in s.bends.iter().chain(&s.view) {
                 h.u64(*b as u64);
             }
+            h.u64(s.closed as u64);
         }
         h.0
     }
@@ -145,8 +148,9 @@ impl Side {
         let mut at: HashMap<Uuid, usize> = HashMap::new();
         let mut described = HashSet::new();
         let mut states = Vec::new();
+        let papers = paper_owners(doc);
         for e in doc.model_space_entities() {
-            if is_overlay(e) || matches!(e, EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) | EntityType::Viewport(_)) {
+            if papers.contains(&e.common().owner_handle) || is_overlay(e) || matches!(e, EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) | EntityType::Viewport(_)) {
                 continue;
             }
             let h = e.common().handle;
@@ -193,7 +197,7 @@ impl Side {
             s.described = described.contains(&id);
             states.push(s);
         }
-        states.extend(sheets(doc, f, namespace));
+        states.extend(sheets(doc, f, namespace, &papers));
         let mut seen: HashMap<(String, String), usize> = HashMap::new();
         for st in states.iter().filter(|s| s.role != Role::Plain) {
             *seen.entry((st.kind.clone(), st.name.clone())).or_default() += 1;
@@ -209,26 +213,79 @@ impl Side {
     }
 }
 
-fn sheets(doc: &CadDocument, f: f64, namespace: Uuid) -> Vec<State> {
+const SHEET: &str = "blad";
+
+fn paper_owners(doc: &CadDocument) -> HashSet<Handle> {
+    doc.entities().filter(|e| matches!(e, EntityType::Viewport(_))).map(|e| e.common().owner_handle).collect()
+}
+
+fn sheets(doc: &CadDocument, f: f64, namespace: Uuid, papers: &HashSet<Handle>) -> Vec<State> {
     use ocs_plugin_api::host::codec::objects::ObjectType;
+    let mut by_owner: BTreeMap<u64, Vec<&EntityType>> = BTreeMap::new();
+    for e in doc.entities().filter(|e| papers.contains(&e.common().owner_handle) && crate::object_data::value(e, "bladen").is_some()) {
+        by_owner.entry(e.common().owner_handle.value()).or_default().push(e);
+    }
     let mut out = Vec::new();
-    for record in doc.block_records.iter().filter(|r| r.name.to_ascii_uppercase().starts_with("*PAPER_SPACE")) {
-        let parts: Vec<&EntityType> = record.entity_handles.iter().filter_map(|h| doc.get_entity(*h)).filter(|e| crate::object_data::value(e, "bladen").is_some()).collect();
-        let Some(set) = parts.first().and_then(|e| crate::object_data::value(e, "bladen")) else { continue };
-        let layout = match doc.objects.get(&record.layout) {
-            Some(ObjectType::Layout(l)) => l.name.clone(),
-            _ => record.name.clone(),
-        };
+    for (owner, parts) in by_owner {
+        let Some((set, sheet)) = parts.iter().find_map(|e| Some((crate::object_data::value(e, "bladen")?, crate::object_data::value(e, "blad")?))) else { continue };
+        let Some(number) = sheet.split_whitespace().next() else { continue };
+        let layout = doc
+            .block_records
+            .iter()
+            .find(|r| r.handle.value() == owner)
+            .and_then(|r| match doc.objects.get(&r.layout) {
+                Some(ObjectType::Layout(l)) => Some(l.name.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| format!("{set} {number}"));
         let mut shapes: Vec<Shape> = parts.iter().map(|e| shape_of(e, f)).collect();
         let at = |sh: &Shape| sh.points.first().map(|p| p.map(|v| (v * 1000.0).round() as i64)).unwrap_or_default();
         shapes.sort_by(|a, b| (&a.layer, &a.entity, at(a), &a.texts).cmp(&(&b.layer, &b.entity, at(b), &b.texts)));
-        let fields = BTreeMap::from([("bladen".to_string(), set.to_string())]);
-        let id = crate::identity::derive(namespace, &format!("sheet:{layout}"));
-        let mut s = State::new(id, "bladen".into(), layout, set.to_string(), fields, shapes.into_iter().enumerate().map(|(i, sh)| (i as u32, sh)).collect());
+        let fields = BTreeMap::from([("bladen".to_string(), set.to_string()), ("blad".to_string(), sheet.to_string())]);
+        let id = crate::identity::derive(namespace, &format!("sheet:{set}|{number}"));
+        let mut s = State::new(id, SHEET.into(), layout, set.to_string(), fields, shapes.into_iter().enumerate().map(|(i, sh)| (i as u32, sh)).collect());
         s.handles = parts.iter().map(|e| e.common().handle).collect();
         out.push(s);
     }
     out
+}
+
+fn sheet_material(s: &State) -> bool {
+    s.fields.contains_key("bladen")
+}
+
+fn match_sheet_copies(before: &mut Side, after: &mut Side) {
+    let mut sheets: HashMap<Uuid, [Vec<&mut State>; 2]> = HashMap::new();
+    for (i, side) in [before, after].into_iter().enumerate() {
+        for s in side.states.iter_mut().filter(|s| s.kind == SHEET) {
+            sheets.entry(s.id).or_default()[i].push(s);
+        }
+    }
+    for (id, [mut here, mut there]) in sheets {
+        if here.len() <= 1 && there.len() <= 1 {
+            continue;
+        }
+        let mut paired = 0;
+        let same: [fn(&State, &State) -> bool; 3] = [
+            |a, b| a.name == b.name && a.fingerprint == b.fingerprint,
+            |a, b| a.name == b.name,
+            |a, b| a.fingerprint == b.fingerprint,
+        ];
+        for matches in same {
+            here.retain_mut(|a| {
+                let Some(i) = there.iter().position(|b| matches(a, b)) else { return true };
+                a.id = crate::identity::derive(id, &paired.to_string());
+                there.remove(i).id = a.id;
+                paired += 1;
+                false
+            });
+        }
+        for side in [here, there] {
+            for (i, s) in side.into_iter().enumerate() {
+                s.id = crate::identity::derive(id, &(paired + i).to_string());
+            }
+        }
+    }
 }
 
 fn described_id(e: &EntityType, namespace: Uuid) -> Option<Uuid> {
@@ -313,7 +370,7 @@ fn layer_group(layer: &str) -> String {
     }
 }
 
-const DERIVED: [&str; 16] = [
+const DERIVED: [&str; 17] = [
     "riool/label",
     "rol/profiel",
     "rol/kader",
@@ -326,6 +383,7 @@ const DERIVED: [&str; 16] = [
     "zichtafstand",
     "zichttekort",
     "bladen",
+    "blad",
     "label",
     "toets",
     "riooltoets",
@@ -386,7 +444,7 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
     };
     let ring = |pts: &[[f64; 3]], closed: bool| {
         let mut v = pts.to_vec();
-        if closed && v.len() > 2 {
+        if closed && v.len() >= 2 {
             v.push(v[0]);
         }
         v
@@ -403,22 +461,34 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
         EntityType::LwPolyline(l) => {
             s.points = l.vertices.iter().map(|v| [v.location.x / f, v.location.y / f, l.elevation / f]).collect();
             let bulges: Vec<f64> = l.vertices.iter().map(|v| v.bulge).collect();
-            s.outline = vec![bulged(&s.points, &bulges, l.is_closed)];
-            s.bends = bends(&bulges);
+            s.closed = l.is_closed;
+            s.outline = vec![bulged(&s.points, &bulges, s.closed)];
+            s.bends = bends(&bulges, s.closed);
         }
         EntityType::Polyline2D(l) => {
             s.points = l.vertices.iter().map(|v| m(&v.location)).collect();
             let bulges: Vec<f64> = l.vertices.iter().map(|v| v.bulge).collect();
-            s.outline = vec![bulged(&s.points, &bulges, l.flags.is_closed())];
-            s.bends = bends(&bulges);
+            s.closed = l.flags.is_closed();
+            s.outline = vec![bulged(&s.points, &bulges, s.closed)];
+            s.bends = bends(&bulges, s.closed);
         }
         EntityType::Polyline3D(l) => {
             s.points = l.vertices.iter().map(|v| m(&v.position)).collect();
-            s.outline = vec![ring(&s.points, l.flags.closed)];
+            s.closed = l.flags.closed;
+            s.outline = vec![ring(&s.points, s.closed)];
         }
         EntityType::Polyline(l) => {
             s.points = l.vertices.iter().map(|v| m(&v.location)).collect();
-            s.outline = vec![s.points.clone()];
+            s.closed = l.is_closed();
+            s.outline = vec![ring(&s.points, s.closed)];
+        }
+        EntityType::Viewport(v) => {
+            let c = m(&v.center);
+            let (w, h) = (v.width / f / 2.0, v.height / f / 2.0);
+            s.points = vec![c];
+            s.outline = vec![vec![[c[0] - w, c[1] - h, c[2]], [c[0] + w, c[1] - h, c[2]], [c[0] + w, c[1] + h, c[2]], [c[0] - w, c[1] + h, c[2]], [c[0] - w, c[1] - h, c[2]]]];
+            let mm = |x: f64| (x / f * 1000.0).round() as i64;
+            s.view = vec![mm(v.width), mm(v.height), mm(v.view_center.x), mm(v.view_center.y), mm(v.view_target.x), mm(v.view_target.y), mm(v.view_target.z), mm(v.view_height), (v.twist_angle * 1e6).round() as i64];
         }
         EntityType::Circle(ci) => {
             s.points = vec![m(&ci.center)];
@@ -531,16 +601,21 @@ fn box_of(b: &ocs_plugin_api::host::codec::BoundingBox3D, f: f64) -> Vec<[f64; 3
     vec![[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [x0, y0, z]]
 }
 
-fn bends(bulges: &[f64]) -> Vec<i64> {
-    if bulges.iter().all(|b| *b == 0.0) {
+fn bends(bulges: &[f64], closed: bool) -> Vec<i64> {
+    let segments = &bulges[..segment_count(bulges.len(), closed).min(bulges.len())];
+    if segments.iter().all(|b| *b == 0.0) {
         return Vec::new();
     }
-    bulges.iter().map(|b| (b * 1e6).round() as i64).collect()
+    segments.iter().map(|b| (b * 1e6).round() as i64).collect()
+}
+
+fn segment_count(points: usize, closed: bool) -> usize {
+    if closed && points >= 2 { points } else { points.saturating_sub(1) }
 }
 
 fn bulged(points: &[[f64; 3]], bulges: &[f64], closed: bool) -> Vec<[f64; 3]> {
     let n = points.len();
-    let segments = if closed && n > 2 { n } else { n.saturating_sub(1) };
+    let segments = segment_count(n, closed);
     let mut out = points.first().map(|p| vec![*p]).unwrap_or_default();
     for i in 0..segments {
         let (a, b) = (points[i], points[(i + 1) % n]);
@@ -822,6 +897,7 @@ fn adopt_ids(side: &mut Side, other: &Side) {
 }
 
 pub fn compare(mut before: Side, mut after: Side) -> Report {
+    match_sheet_copies(&mut before, &mut after);
     adopt_ids(&mut before, &after);
     adopt_ids(&mut after, &before);
     let mut rows = Vec::new();
@@ -837,7 +913,7 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     let carries_kind = |kinds: Carried, kind: &str| kinds.iter().any(|(k, _)| *k == kind);
     let by_id = |side: &Side| -> HashMap<Uuid, usize> { side.states.iter().enumerate().filter(|(_, s)| s.role != Role::Plain).map(|(i, s)| (s.id, i)).collect() };
     let (before_by_id, after_by_id) = (by_id(&before), by_id(&after));
-    let shared = before_by_id.keys().any(|id| after_by_id.contains_key(id));
+    let shared = before.states.iter().filter(|s| s.role != Role::Plain && !sheet_material(s)).any(|s| after_by_id.contains_key(&s.id));
     let same_drawing = before.drawing.is_some() && before.drawing == after.drawing;
     let mut group_of: HashMap<String, String> = HashMap::new();
     for (id, &i) in &before_by_id {
@@ -886,7 +962,7 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
         plain(&before, &after, same_drawing, &mut rows)
     };
     own_levels(&before, &after, &mut rows);
-    let matched = shared || rows.iter().any(|r| r.before.is_some() && r.after.is_some());
+    let matched = shared || rows.iter().any(|r| r.before.is_some_and(|i| !sheet_material(&before.states[i])) && r.after.is_some());
     let unrelated = !matched && !same_drawing && !before.states.is_empty() && !after.states.is_empty();
     rows.sort_by(|a, b| {
         (a.change, a.role, &a.group, kind_order(&a.kind), &a.kind, natural(&a.name)).cmp(&(b.change, b.role, &b.group, kind_order(&b.kind), &b.kind, natural(&b.name)))
@@ -957,34 +1033,35 @@ enum Fields<'a> {
 
 const LEVELS: [&str; 3] = ["bob_van", "bob_naar", "verhang"];
 
+const MANHOLE_LEVEL_INPUTS: [&str; 5] = ["maaiveld", "maaiveld_vast", "bob_vast", "bestaand", "referentie"];
+const PIPE_LEVEL_INPUTS: [&str; 8] = ["van", "naar", "diameter", "materiaal", "dekking_min", "verhang_min", "verhang_auto", "bestaand"];
+const INCOMING_LEVEL_INPUTS: [&str; 4] = ["naar", "diameter", "materiaal", "bob_naar"];
+
 fn own_levels(before: &Side, after: &Side, rows: &mut [Row]) {
-    let state = |r: &Row| r.before.map(|i| &before.states[i]).or(r.after.map(|j| &after.states[j]));
-    let end = |r: &Row, k: &str| state(r).and_then(|s| s.fields.get(k)).map(|n| (r.group.clone(), n.clone()));
-    let mut causes: HashSet<(String, String)> = HashSet::new();
-    for r in rows.iter().filter(|r| r.kind == "riool/put" && r.change != Change::Unchanged) {
-        if matches!(r.change, Change::New | Change::Removed) || r.moved.is_some() || r.words.iter().any(|w| !matches!(w.field.as_str(), "bob_laagst" | "diepte")) {
-            causes.insert((r.group.clone(), r.name.clone()));
-        }
+    if rows.iter().any(|r| r.kind == "terrein" && r.change != Change::Unchanged) {
+        return;
     }
-    let pipes: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].kind == "riool/leiding").collect();
-    let ground_moved = rows.iter().any(|r| r.kind == "terrein" && r.change != Change::Unchanged);
-    let follows: Vec<usize> = pipes.iter().copied().filter(|&i| !ground_moved && rows[i].words.iter().any(|w| w.followed && LEVELS.contains(&w.field.as_str()))).collect();
-    let mut caused: HashSet<usize> = pipes.iter().copied().filter(|&i| {
-        let r = &rows[i];
-        matches!(r.change, Change::New | Change::Removed) || r.words.iter().any(|w| !w.followed) || ["van", "naar"].iter().any(|k| end(r, k).is_some_and(|e| causes.contains(&e)))
-    }).collect();
-    loop {
-        let reached: Vec<usize> = follows.iter().copied().filter(|i| !caused.contains(i)).filter(|&i| {
-            let ends: Vec<_> = ["van", "naar"].iter().filter_map(|k| end(&rows[i], k)).collect();
-            caused.iter().any(|&j| ["van", "naar"].iter().filter_map(|k| end(&rows[j], k)).any(|e| ends.contains(&e)))
-        }).collect();
-        if reached.is_empty() {
-            break;
+    let states = |r: &Row| [r.before.map(|i| &before.states[i]), r.after.map(|j| &after.states[j])].into_iter().flatten();
+    let changes = |r: &Row, inputs: &[&str]| matches!(r.change, Change::New | Change::Removed) || r.words.iter().any(|w| inputs.contains(&w.field.as_str()));
+    let follows = |r: &Row| r.words.iter().any(|w| w.followed && LEVELS.contains(&w.field.as_str()));
+    let manholes: HashSet<(String, String)> = rows
+        .iter()
+        .filter(|r| r.kind == "riool/put" && (r.moved.is_some() || changes(r, &MANHOLE_LEVEL_INPUTS)))
+        .flat_map(|r| states(r).map(move |s| (r.group.clone(), s.fields.get("put").unwrap_or(&r.name).clone())))
+        .collect();
+    let incoming: HashSet<(String, String)> = rows
+        .iter()
+        .filter(|r| r.kind == "riool/leiding" && changes(r, &INCOMING_LEVEL_INPUTS))
+        .flat_map(|r| states(r).filter_map(move |s| s.fields.get("naar").map(|n| (r.group.clone(), n.clone()))))
+        .collect();
+    for r in rows.iter_mut().filter(|r| r.kind == "riool/leiding" && follows(r) && !changes(r, &PIPE_LEVEL_INPUTS)) {
+        let changed_input = |s: &State| {
+            let end = |key: &str| s.fields.get(key).map(|n| (r.group.clone(), n.clone()));
+            end("van").is_some_and(|p| manholes.contains(&p) || incoming.contains(&p)) || end("naar").is_some_and(|p| manholes.contains(&p))
+        };
+        if states(r).any(changed_input) {
+            continue;
         }
-        caused.extend(reached);
-    }
-    for i in follows.into_iter().filter(|i| !caused.contains(i)) {
-        let r = &mut rows[i];
         for w in r.words.iter_mut().filter(|w| LEVELS.contains(&w.field.as_str())) {
             w.followed = false;
         }
@@ -1011,7 +1088,8 @@ fn differ(before: &State, after: &State, fields: Fields<'_>) -> (Change, Vec<Wor
     for k in keys {
         let (old, new) = (before.fields.get(k), after.fields.get(k));
         let info = field_info(k);
-        let (o, n) = (old.map_or("", String::as_str), new.map_or("", String::as_str));
+        let absent = if fields == Fields::All && info.unit == Unit::YesNo { "nee" } else { "" };
+        let (o, n) = (old.map_or(absent, String::as_str), new.map_or(absent, String::as_str));
         if same_value(info.unit, o, n) {
             continue;
         }
@@ -1101,7 +1179,7 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
                     out.push((format!("{} {} m {})", tr("vorm gewijzigd (punten tot", "shape changed (points up to"), num(biggest, 2), tr("verplaatst", "moved")), false));
                 }
             }
-            let counts_differ = o.iter().zip(&t).any(|(a, b)| (!a.counts.is_empty() && !b.counts.is_empty() && a.counts != b.counts) || a.bends != b.bends);
+            let counts_differ = o.iter().zip(&t).any(|(a, b)| (!a.counts.is_empty() && !b.counts.is_empty() && a.counts != b.counts) || a.bends != b.bends || a.closed != b.closed);
             if biggest <= TOLERANCE_M && counts_differ {
                 out.push((tr("vorm gewijzigd", "shape changed").into(), false));
             }
@@ -1124,6 +1202,9 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
         if ao > 0.0 && at > 0.0 && (ao - at).abs() > 0.01 {
             out.push((format!("{} {} → {} m²", tr("oppervlak", "area"), num(at, 1), num(ao, 1)), false));
         }
+    }
+    if o.len() == t.len() && o.iter().zip(&t).any(|(a, b)| a.view != b.view) {
+        out.push((tr("venster of het beeld erin gewijzigd", "viewport or its view changed").into(), false));
     }
     if texts_differ {
         let changed: Vec<String> = tt.iter().zip(&to).filter(|(a, b)| a != b).take(3).map(|(a, b)| format!("'{a}' → '{b}'")).collect();
@@ -1202,8 +1283,8 @@ impl FieldInfo {
     }
 }
 
-const FIELD_ORDER: [&str; 30] = [
-    "riool", "put", "leiding", "as", "van", "naar", "stelsel", "diameter", "materiaal", "afmeting", "vorm", "bestaand", "bob_vast", "maaiveld_vast", "maaiveld", "dekking_min",
+const FIELD_ORDER: [&str; 32] = [
+    "riool", "put", "leiding", "as", "van", "naar", "stelsel", "diameter", "materiaal", "afmeting", "breedte_put", "lengte_put", "vorm", "bestaand", "bob_vast", "maaiveld_vast", "maaiveld", "dekking_min",
     "verhang_min", "verhang_auto", "bob_van", "bob_naar", "verhang", "bob_laagst", "diepte", "lengte", "lengte_m", "dekking_van", "dekking_naar", "dekking_berekend", "binnendiameter", "wanddikte",
 ];
 
@@ -1229,6 +1310,8 @@ fn field_info(key: &str) -> FieldInfo {
         "maaiveld_vast" => i("maaiveld vast", "ground level fixed", Unit::YesNo),
         "diepte" => i("diepte", "depth", Unit::Metre),
         "afmeting" => i("afmeting", "size", Unit::Text),
+        "breedte_put" => i("breedte", "width", Unit::Mm),
+        "lengte_put" => i("lengte", "length", Unit::Mm),
         "vorm" => i("vorm", "shape", Unit::Text),
         "lengte" | "lengte_m" => i("lengte", "length", Unit::Metre),
         "beginstation" => i("beginstation", "start station", Unit::Metre),
@@ -1281,7 +1364,7 @@ fn same_value(unit: Unit, a: &str, b: &str) -> bool {
             let m = |s: &str| crate::civiel::riool::Stelsel::parse(s).map(|m| m.code().to_string()).unwrap_or_else(|| s.to_ascii_uppercase());
             m(a) == m(b)
         }
-        Unit::YesNo => yes(a) == yes(b),
+        Unit::YesNo => a.is_empty() == b.is_empty() && yes(a) == yes(b),
         Unit::Number => match (n(a), n(b)) {
             (Some(x), Some(y)) => (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0),
             _ => a.to_lowercase() == b.to_lowercase(),
@@ -1299,7 +1382,7 @@ fn show(unit: Unit, v: &str) -> String {
     let n = v.replace(',', ".").parse::<f64>().ok().filter(|x| x.is_finite());
     let empty = || tr("leeg", "empty").to_string();
     match (unit, n) {
-        (_, _) if v.is_empty() && unit != Unit::YesNo => empty(),
+        (_, _) if v.is_empty() => empty(),
         (Unit::Level, Some(x)) => match crate::lang::current() {
             crate::lang::Lang::Nl => crate::hoogte::nap(x, 2),
             crate::lang::Lang::En => format!("{x:+.2}"),
@@ -1340,6 +1423,7 @@ pub fn kind_label(kind: &str) -> String {
         "terrein" => Some(tr("terrein", "terrain")),
         "bibliotheek" => Some(tr("bibliotheekobject", "library object")),
         "rol/profiel" => Some(tr("profieltekening", "profile drawing")),
+        "blad" => Some(tr("blad", "sheet")),
         _ => None,
     };
     if let Some(f) = fixed {
