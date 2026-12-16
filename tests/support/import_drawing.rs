@@ -148,6 +148,7 @@ impl PluginRequestSender for Drawing {
                 PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: found, count, next_offset: None }))
             }
             PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
+            PluginRequest::GetSystemVariable { .. } => PluginResponse::SystemVariable(None),
             PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::from(1002u64))),
             PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
             PluginRequest::RunCommand { request: ocs_plugin_api::host::CommandRequest::Run { line } } if line == "ZOOMEXTENTS" => {

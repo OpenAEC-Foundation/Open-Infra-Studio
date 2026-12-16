@@ -263,6 +263,7 @@ pub enum Reply {
 }
 
 pub fn write(reply: &Reply, ok: bool, message: &str, data: Map<String, Value>) {
+    crate::bridge::back_to_the_sheet();
     let body = serde_json::json!({ "ok": ok, "message": message, "data": Value::Object(data) });
     let id = match reply {
         Reply::Job(job) => return crate::agent::jobs::finish(job, body),
