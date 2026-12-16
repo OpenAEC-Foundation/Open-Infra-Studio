@@ -2992,7 +2992,9 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
             };
             let stelsel = Stelsel::from_gwsw(&prop(f, "type").unwrap_or_default(), &prop(f, "stelseltype").unwrap_or_default());
             fields.insert("stelsel".to_string(), stelsel.code().to_string());
-            fields.insert("bestaand".to_string(), if prop(f, "ontwerp").as_deref() == Some("ja") { String::new() } else { "ja".into() });
+            if let Some(designed) = prop(f, "ontwerp") {
+                fields.insert("bestaand".to_string(), if designed == "ja" { String::new() } else { "ja".into() });
+            }
             let mut shape = crate::compare::Shape::default();
             if pipe {
                 fields.insert("rol".into(), "leiding".into());
@@ -3025,7 +3027,10 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
                 }
                 let b = number(f, "breedte_put");
                 let l = number(f, "lengte_put");
-                let round = prop(f, "vorm_put").is_none_or(|v| v.to_ascii_lowercase().contains("rond"));
+                let round = match prop(f, "vorm_put") {
+                    Some(form) => form.to_ascii_lowercase().contains("rond"),
+                    None => !matches!((b, l), (Some(b), Some(l)) if (b - l).abs() > 0.5),
+                };
                 let size = match (b, l) {
                     (Some(b), Some(l)) if !round => Some(format!("{b:.0}x{l:.0}")),
                     (Some(b), _) => Some(format!("{b:.0}")),
