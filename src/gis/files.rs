@@ -676,6 +676,15 @@ fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) ->
     super::gml_curve::curve(root, &|n| gml_coords(n, 2), &resolve, doc.metres)
 }
 
+fn gml_east_north(node: roxmltree::Node, points: Vec<XY>) -> Vec<XY> {
+    let declared = node.ancestors().find_map(|n| n.attribute("srsName"));
+    if declared.is_some_and(|name| names_axis_order(name) && super::crs::northing_first(name)) {
+        points.into_iter().map(|p| [p[1], p[0]]).collect()
+    } else {
+        points
+    }
+}
+
 fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>, f: &mut Feature) -> Result<bool, String> {
     let mut pending = vec![node];
     let mut recognized = false;
@@ -683,13 +692,13 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>,
         let name = node.tag_name().name();
         match name {
             "Point" => {
-                let points = gml_coords(node, 2)?;
+                let points = gml_east_north(node, gml_coords(node, 2)?);
                 if points.len() != 1 { return Err(tr("GML: Point verwacht één coördinaat", "GML: Point expects one coordinate").into()); }
                 f.points.extend(points);
             }
             "LineString" | "Curve" | "LineStringSegment" | "LinearRing" | "Ring" | "CompositeCurve" | "OrientableCurve" => {
                 let ring = matches!(name, "LinearRing" | "Ring");
-                let points = gml_curve(node, doc)?;
+                let points = gml_east_north(node, gml_curve(node, doc)?);
                 if ring && points.len() < 3 { return Err(format!("GML: {} {name}", tr("te weinig coördinaten in", "too few coordinates in"))); }
                 if !points.is_empty() { f.lines.push((points, ring)); }
             }
@@ -718,7 +727,6 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     let root = doc.root_element();
     let srs_name = doc.descendants().find_map(|n| n.attribute("srsName"));
     let crs = srs_name.and_then(epsg_from_name);
-    let northing_first = srs_name.is_some_and(|name| names_axis_order(name) && super::crs::northing_first(name));
     let mut ids = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
         if let Some(id) = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| matches!(ns, "http://www.opengis.net/gml" | "http://www.opengis.net/gml/3.2"))) {
@@ -769,11 +777,6 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
         match parsed {
             Ok(f) => features.push(f),
             Err(error) => warnings.push(format!("GML: object {} {}: {}", id.filter(|id| !id.trim().is_empty()).unwrap_or_else(|| (index + 1).to_string()), tr("overgeslagen", "skipped"), error.strip_prefix("GML: ").unwrap_or(&error))),
-        }
-    }
-    if northing_first {
-        for f in &mut features {
-            f.lines.iter_mut().flat_map(|(line, _)| line.iter_mut()).chain(f.points.iter_mut()).for_each(|p| *p = [p[1], p[0]]);
         }
     }
     let skipped = warnings.len();
