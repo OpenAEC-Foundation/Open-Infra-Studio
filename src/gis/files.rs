@@ -641,24 +641,25 @@ fn gml_coords(node: roxmltree::Node, dim: usize) -> Result<Vec<XY>, String> {
         let d = gml_dimension(list, dim)?;
         let v = gml_numbers(gml_text(list).trim(), None)?;
         if v.len() % d != 0 { return Err(tr("GML: onvolledige coördinaat in posList", "GML: incomplete coordinate in posList").into()); }
-        return Ok(v.chunks_exact(d).map(|c| [c[0], c[1]]).collect());
+        return Ok(gml_east_north(list, v.chunks_exact(d).map(|c| [c[0], c[1]]).collect()));
     }
     let mut pos = Vec::new();
     for p in node.descendants().filter(|d| d.has_tag_name("pos")) {
         let v = gml_numbers(gml_text(p).trim(), None)?;
         let d = gml_dimension(p, v.len())?;
         if d < 2 || v.len() != d { return Err(tr("GML: onvolledige coördinaat in pos", "GML: incomplete coordinate in pos").into()); }
-        pos.push([v[0], v[1]]);
+        pos.extend(gml_east_north(p, vec![[v[0], v[1]]]));
     }
     if !pos.is_empty() { return Ok(pos); }
     if let Some(c) = node.descendants().find(|d| d.has_tag_name("coordinates")) {
         let mut dimension = None;
-        return gml_text(c).split_whitespace().map(|tuple| {
+        let points = gml_text(c).split_whitespace().map(|tuple| {
             let v = gml_numbers(tuple, Some(','))?;
             let d = *dimension.get_or_insert(gml_dimension(c, v.len())?);
             if d < 2 || v.len() != d { return Err(tr("GML: onvolledige coordinates-tuple", "GML: incomplete coordinates tuple").into()); }
             Ok([v[0], v[1]])
-        }).collect();
+        }).collect::<Result<_, String>>()?;
+        return Ok(gml_east_north(c, points));
     }
     Ok(Vec::new())
 }
@@ -705,13 +706,13 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>,
         let name = node.tag_name().name();
         match name {
             "Point" => {
-                let points = gml_east_north(node, gml_coords(node, 2)?);
+                let points = gml_coords(node, 2)?;
                 if points.len() != 1 { return Err(tr("GML: Point verwacht één coördinaat", "GML: Point expects one coordinate").into()); }
                 f.points.extend(points);
             }
             "LineString" | "Curve" | "LineStringSegment" | "LinearRing" | "Ring" | "CompositeCurve" | "OrientableCurve" => {
                 let ring = matches!(name, "LinearRing" | "Ring");
-                let points = gml_east_north(node, gml_curve(node, doc)?);
+                let points = gml_curve(node, doc)?;
                 if ring && points.len() < 3 { return Err(format!("GML: {} {name}", tr("te weinig coördinaten in", "too few coordinates in"))); }
                 if !points.is_empty() { f.lines.push((points, ring)); }
             }
