@@ -101,7 +101,7 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     }
     let old = COMMAND_CONTEXT.with(|c| c.replace(Some(CommandContext { target, site, reply })));
     let _restore = Restore(old);
-    crate::identity::in_command(f)
+    crate::identity::in_command(|| crate::gis::crs::Placement::for_command(f))
 }
 
 pub fn spawn_command(f: impl FnOnce() + Send + 'static) {

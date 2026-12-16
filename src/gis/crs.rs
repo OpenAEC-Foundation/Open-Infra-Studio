@@ -975,9 +975,30 @@ struct Decisions {
     in_objects: AtomicBool,
 }
 
+thread_local! { static COMMAND_PLACEMENT: std::cell::RefCell<Option<Placement>> = const { std::cell::RefCell::new(None) }; }
+
 impl Placement {
     pub fn start() -> Self {
         Self(Arc::new(Decisions { since: Some(Instant::now()), ..Decisions::default() }))
+    }
+
+    pub fn for_command<R>(f: impl FnOnce() -> R) -> R {
+        if COMMAND_PLACEMENT.with(|p| p.borrow().is_some()) {
+            return f();
+        }
+        struct End;
+        impl Drop for End {
+            fn drop(&mut self) {
+                COMMAND_PLACEMENT.with(|p| p.borrow_mut().take());
+            }
+        }
+        COMMAND_PLACEMENT.with(|p| *p.borrow_mut() = Some(Self::start()));
+        let _end = End;
+        f()
+    }
+
+    pub fn current() -> Self {
+        COMMAND_PLACEMENT.with(|p| p.borrow().clone()).unwrap_or_default()
     }
 
     pub fn transformer(&self, from: &str, to: &str) -> Result<Transformer, String> {
@@ -1134,7 +1155,7 @@ pub struct Transformer {
 
 impl Transformer {
     pub fn new(from: &str, to: &str) -> Result<Self, String> {
-        Placement::default().transformer(from, to)
+        Placement::current().transformer(from, to)
     }
 
     pub fn within(from: &str, to: &str, metres: f64) -> Result<Self, String> {

@@ -106,7 +106,7 @@ fn sample(features: &[Feature]) -> Vec<XY> {
 }
 
 pub fn data_to_site(site: &Site, data_crs: &str, features: &[Feature]) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
-    data_to_site_in(&Placement::default(), site, data_crs, features)
+    data_to_site_in(&Placement::current(), site, data_crs, features)
 }
 
 pub fn data_to_site_in(placement: &Placement, site: &Site, data_crs: &str, features: &[Feature]) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
@@ -114,7 +114,7 @@ pub fn data_to_site_in(placement: &Placement, site: &Site, data_crs: &str, featu
 }
 
 pub fn data_to(site: &Site, data_crs: &str, to: &str, features: &[Feature]) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
-    data_to_in(&Placement::default(), site, data_crs, to, features)
+    data_to_in(&Placement::current(), site, data_crs, to, features)
 }
 
 fn data_to_in(placement: &Placement, site: &Site, data_crs: &str, to: &str, features: &[Feature]) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
