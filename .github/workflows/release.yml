@@ -13,6 +13,7 @@ permissions:
 
 env:
   RELEASE_TAG: ${{ github.ref_name }}
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
 
 jobs:
   source:
