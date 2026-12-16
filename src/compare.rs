@@ -37,6 +37,7 @@ pub struct Shape {
     pub counts: Vec<usize>,
     pub bends: Vec<i64>,
     pub closed: bool,
+    pub view: Vec<i64>,
     pub length: f64,
     pub area: f64,
     pub outline: Vec<Vec<[f64; 3]>>,
@@ -100,7 +101,7 @@ impl State {
             for c in &s.counts {
                 h.u64(*c as u64);
             }
-            for b in &s.bends {
+            for b in s.bends.iter().chain(&s.view) {
                 h.u64(*b as u64);
             }
             h.u64(s.closed as u64);
@@ -425,6 +426,14 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
             s.points = l.vertices.iter().map(|v| m(&v.location)).collect();
             s.closed = l.is_closed();
             s.outline = vec![ring(&s.points, s.closed)];
+        }
+        EntityType::Viewport(v) => {
+            let c = m(&v.center);
+            let (w, h) = (v.width / f / 2.0, v.height / f / 2.0);
+            s.points = vec![c];
+            s.outline = vec![vec![[c[0] - w, c[1] - h, c[2]], [c[0] + w, c[1] - h, c[2]], [c[0] + w, c[1] + h, c[2]], [c[0] - w, c[1] + h, c[2]], [c[0] - w, c[1] - h, c[2]]]];
+            let mm = |x: f64| (x / f * 1000.0).round() as i64;
+            s.view = vec![mm(v.view_center.x), mm(v.view_center.y), mm(v.view_target.x), mm(v.view_target.y), mm(v.view_target.z), mm(v.view_height), (v.twist_angle * 1e6).round() as i64];
         }
         EntityType::Circle(ci) => {
             s.points = vec![m(&ci.center)];
@@ -1151,6 +1160,9 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
         if ao > 0.0 && at > 0.0 && (ao - at).abs() > 0.01 {
             out.push((format!("{} {} → {} m²", tr("oppervlak", "area"), num(at, 1), num(ao, 1)), false));
         }
+    }
+    if o.len() == t.len() && o.iter().zip(&t).any(|(a, b)| a.view != b.view) {
+        out.push((tr("beeld in het venster gewijzigd", "view in the viewport changed").into(), false));
     }
     if texts_differ {
         let changed: Vec<String> = tt.iter().zip(&to).filter(|(a, b)| a != b).take(3).map(|(a, b)| format!("'{a}' → '{b}'")).collect();
