@@ -479,7 +479,8 @@ def height_references(root, ahn=False):
         run("CIV_SEWER PUNTEN=1,2;8,2 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=survey", "build")
         run(f"CIV_SEWER_EXPORT RIOOL=survey FORMAAT=GWSW PAD={orox}", "deliver")
     flat = root / "flat.orox.ttl"
-    flat.write_text(re.sub(r"\n *\[ a gwsw:HoogtePut ; gwsw:hasValue \d+ \] ,", "", orox.read_text()))
+    flat.write_text(re.sub(r"<[^>]+> a gwsw:HoogtePut ;\n *gwsw:hasValue \d+ \.\n", "", orox.read_text()))
+    assert flat.read_text() != orox.read_text()
     for source in (orox, flat):
         with drawing(root) as (send, run):
             run("GIS_SITE RD 25 3 100 100 Existing", "site")

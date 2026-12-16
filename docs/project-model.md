@@ -183,8 +183,10 @@ object is first referenced or issued. A copied object has a new identity
 and may retain a reference to its origin.
 
 Open Infra stores an object's identity in XDATA `OPENINFRA_ID` when it
-draws the object, and when an IFC export first issues it. A copy keeps a
-reference to its origin in `oi.from` once it is issued. See
+draws the object, and when an IFC or GWSW export first issues it. A copy
+keeps a reference to its origin in `oi.from` once it is issued. An object
+read from a file that names it (a GWSW IRI, an IFC GlobalId) keeps that
+name in `oi.src`, and its UUID follows from it. See
 [object identity in the IFC export](civiel-uitwisseling.md#object-identity-in-the-ifc-export).
 
 The following checks concern [Open CAD Studio v2026.49, API 46](https://github.com/HakanSeven12/OpenCADStudio/tree/b261dd3cec12fae011c9560deeac9fa09ecbc1a7).

@@ -208,6 +208,7 @@ def main():
         x = xd(p3["handle"])
         changed = any("P103" in c for c in d["wijzigingen"])
         r2 = run_id("CIV_SEWER_UPDATE RIOOL=DWA1 LEIDING=P104-P105 DIAMETER=315", "riool_bijwerken2")
+        state["bijgewerkt"] = r2
         l = next(q for q in r2["data"]["leidingen"] if q["naam"] == "P104-P105")
         e = ocs.entity(l["handle"])
         bigger = l["diameter"] == 315 and e.get("layer") == "N-XX-RI-DWA_RIOOLLEIDING_PVC_315-G"
@@ -266,7 +267,7 @@ def main():
         r = run_id(f"CIV_SEWER_IMPORT {ttl}", "riool_import")
         if not r["ok"]:
             return False, r["message"]
-        pipes = ocs.handles("B-XX-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("B-XX-RI-DWA_RIOOLLEIDING_PVC_315-G")
+        pipes = ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_315-G")
         bobs = {}
         for h in pipes:
             x = xd(h)
@@ -279,15 +280,19 @@ def main():
     step("GWSW-OroX teruglezen (GWSW-import)", terug)
 
     def overnemen():
-        r = run_id("CIV_SEWER_GWSW NAAM=Bestaand", "riool_gwsw")
+        r = run_id("CIV_SEWER_GWSW NAAM=Terug", "riool_gwsw")
         if not r["ok"]:
             return False, r["message"]
-        left = ocs.handles("B-XX-RI-DWA_RIOOLLEIDING_PVC_250-G")
+        left = ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_315-G")
         data = [xd(h) for h in left]
-        ok = all(x.get("riool") == "Bestaand" and x.get("bestaand") == "ja" for x in data) and len(data) >= 3
-        return ok, f"{r['message'][:220]} | {len(data)} leidingen op de B-laag, allemaal riool=Bestaand/bestaand=ja: {ok}"
+        on_b = ocs.handles("B-XX-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("B-XX-RI-DWA_RIOOLLEIDING_PVC_315-G")
+        bobs = {x.get("leiding"): (float(x.get("bob_van", "nan")), float(x.get("bob_naar", "nan"))) for x in data}
+        want = {l["naam"]: (l["bob_van"], l["bob_naar"]) for l in state["bijgewerkt"]["data"]["leidingen"]}
+        kept = set(bobs) == set(want) and all(abs(bobs[n][0] - b[0]) < 0.002 and abs(bobs[n][1] - b[1]) < 0.002 for n, b in want.items())
+        ok = all(x.get("riool") == "Terug" and x.get("bestaand") != "ja" for x in data) and len(data) == 5 and not on_b and kept
+        return ok, f"{r['message'][:220]} | {len(data)} leidingen op de N-laag, allemaal riool=Terug en ontwerp: {ok}; BOB behouden: {kept}"
 
-    step("GWSW overnemen als bewerkbaar riool", overnemen)
+    step("GWSW overnemen als bewerkbaar ontwerp", overnemen)
 
     def uitbreiden():
         p103 = next(p for p in state["ontwerp"]["data"]["putten"] if p["naam"] == "P103")
@@ -296,9 +301,8 @@ def main():
         if not r["ok"]:
             return False, r["message"]
         d = r["data"]
-        new = [l for l in d["leidingen"] if not l["bestaand"]]
-        old = [l for l in d["leidingen"] if l["bestaand"]]
-        ok = d["aangesloten"] and d["riool"] == "Bestaand" and len(new) == 1 and new[0]["naar"] == "P103" and len(old) == 5
+        new = [l for l in d["leidingen"] if l["naar"] == "P103" and l["van"] not in {p["naam"] for p in state["ontwerp"]["data"]["putten"]}]
+        ok = d["aangesloten"] and d["riool"] == "Terug" and len(new) == 1 and len(d["leidingen"]) == 6 and not any(l["bestaand"] for l in d["leidingen"])
         return ok, f"{r['message'][:240]}"
 
     step("nieuw riool sluit aan op het bestaande", uitbreiden)

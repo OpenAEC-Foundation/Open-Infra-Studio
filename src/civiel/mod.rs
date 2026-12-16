@@ -144,8 +144,12 @@ impl Ctx {
     }
 
     pub fn layer(&self, group: &str, name: &str, el: Element) -> Result<LayerSpec, String> {
+        self.layer_in(self.opt.nlcs.status, group, name, el)
+    }
+
+    pub fn layer_in(&self, status: nlcs::Status, group: &str, name: &str, el: Element) -> Result<LayerSpec, String> {
         let obj = nlcs::object_by_name(group, name).ok_or_else(|| format!("NLCS-object {group} {name} ontbreekt"))?;
-        Ok(nlcs::layer(obj, self.opt.nlcs.status, &self.opt.nlcs.discipline, el))
+        Ok(nlcs::layer(obj, status, &self.opt.nlcs.discipline, el))
     }
 
     pub fn text(&self, at: XY, value: &str, mm: f64, rotation: f64, spec: &LayerSpec, data: Option<&ExtendedDataRecord>) -> EntityType {

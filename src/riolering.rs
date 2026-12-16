@@ -1,18 +1,22 @@
-use ocs_plugin_api::host::codec::EntityType;
-use ocs_plugin_api::host::ExtendedDataRecord;
+use std::collections::{HashMap, HashSet};
+
+use ocs_plugin_api::host::codec::{EntityType, Handle};
+use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 
 use crate::basisdata::NlcsOptions;
 use crate::bridge;
 use crate::emit;
 use crate::gis::gwsw;
+use crate::gis::crs::XY;
 use crate::gis::site::Site;
 use crate::gis::vector::{self, Feature};
-use crate::lang::tr;
+use crate::identity::{self, Identities};
+use crate::lang::{tr, tr_format as t};
 use crate::nlcs::{self, Element, LayerSpec};
 
-fn spec(name: &str, opt: &NlcsOptions, el: Element) -> Option<LayerSpec> {
+fn spec(name: &str, status: nlcs::Status, opt: &NlcsOptions, el: Element) -> Option<LayerSpec> {
     let obj = nlcs::object_by_name("RI", name)?;
-    Some(nlcs::layer(obj, opt.status, &opt.discipline, el))
+    Some(nlcs::layer(obj, status, &opt.discipline, el))
 }
 
 fn text(v: &serde_json::Value) -> Option<String> {
@@ -23,8 +27,74 @@ fn text(v: &serde_json::Value) -> Option<String> {
     }
 }
 
+fn qualified(f: &Feature, key: &str) -> Option<String> {
+    let id = f.props.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())?;
+    if gwsw::absolute(id) {
+        return Some(id.to_string());
+    }
+    let dataset = f.props.get("dataset").and_then(|v| v.as_str()).map(str::trim).filter(|d| gwsw::absolute(d))?;
+    Some(gwsw::resolve(dataset, &format!("#{id}")))
+}
+
 fn record(f: &Feature) -> ExtendedDataRecord {
-    bridge::object_data(f.props.iter().filter(|(k, _)| !matches!(k.as_str(), "dataset" | "uri")).filter_map(|(k, v)| text(v).map(|s| (k.as_str(), s))).take(40))
+    let value = |k: &str, v: &serde_json::Value| if matches!(k, "stelsel_uri" | "dataset") { v.as_str().map(str::to_string) } else { text(v) };
+    let ends = [("beginpunt_id", "uri_b"), ("eindpunt_id", "uri_e")].into_iter().filter_map(|(k, from)| qualified(f, from).map(|s| (k, identity::from_source(&s).to_string())));
+    let rest = f.props.iter().filter(|(k, _)| !matches!(k.as_str(), "uri" | "uri_b" | "uri_e")).filter_map(|(k, v)| value(k, v).map(|s| (k.as_str(), s)));
+    bridge::object_data(ends.chain(rest).take(40))
+}
+
+const CUT: &str = "afgeknipt";
+
+fn as_cut(lines: &[&EntityType], data: impl Iterator<Item = String>, unit: f64) -> String {
+    let at = |v: f64| (v / unit).round() as i64;
+    let mut parts: Vec<String> = lines
+        .iter()
+        .filter_map(|e| match e {
+            EntityType::LwPolyline(p) => Some(
+                format!("{} {} {} {} {:.6} {:.6} {:.6}|", at(p.elevation), at(p.thickness), at(p.constant_width), p.is_closed, p.normal.x, p.normal.y, p.normal.z)
+                    + &p.vertices.iter().map(|v| format!("{} {} {:.6} {} {}", at(v.location.x), at(v.location.y), v.bulge, at(v.start_width), at(v.end_width))).collect::<Vec<_>>().join(","),
+            ),
+            _ => None,
+        })
+        .collect();
+    parts.sort();
+    let mut data: Vec<String> = data.filter(|d| d.split_once('=').is_none_or(|(k, _)| k != CUT)).collect();
+    data.sort();
+    parts.extend(data);
+    identity::derive(uuid::Uuid::nil(), &parts.join(";")).simple().to_string()
+}
+
+fn polylines_of(drawn: &[&EntityType]) -> Option<Vec<Vec<XY>>> {
+    drawn
+        .iter()
+        .map(|e| match e {
+            EntityType::LwPolyline(p) if crate::object_data::value(e, "riool").is_none() => Some(p.vertices.iter().map(|v| [v.location.x, v.location.y]).collect()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn length(line: &[XY]) -> f64 {
+    line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
+}
+
+fn off(p: XY, a: XY, b: XY) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
+    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+}
+
+fn reaches_further(drawn: &[&EntityType], now: &[(Vec<XY>, bool)], tol: f64) -> bool {
+    let Some(before) = polylines_of(drawn) else { return false };
+    let on_now = |p: &XY| now.iter().any(|(l, _)| l.windows(2).any(|w| off(*p, w[0], w[1]) <= tol));
+    before.iter().flatten().all(on_now) && now.iter().map(|(l, _)| length(l)).sum::<f64>() > before.iter().map(|l| length(l)).sum::<f64>() + tol
+}
+
+fn left_as_cut(drawn: &[&EntityType], layer: &str, unit: f64) -> bool {
+    if polylines_of(drawn).is_none() || drawn.iter().any(|e| e.common().layer != layer) {
+        return false;
+    }
+    drawn.iter().all(|e| crate::object_data::value(e, CUT).is_some_and(|m| m == as_cut(drawn, crate::object_data::fields(e).map(|(k, v)| format!("{k}={v}")), unit)))
 }
 
 pub fn import(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -41,6 +111,14 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
     let mut entities: Vec<EntityType> = Vec::new();
     let mut layers: Vec<LayerSpec> = Vec::new();
     let mut counts: Vec<(String, usize)> = Vec::new();
+    let doc = bridge::snapshot().ok();
+    let held: HashMap<uuid::Uuid, Vec<&EntityType>> = doc
+        .as_ref()
+        .map(|doc| Identities::read(doc, uuid::Uuid::nil()).holders().into_iter().map(|(id, hs)| (id, hs.into_iter().filter_map(|h| doc.get_entity(h)).collect())).collect())
+        .unwrap_or_default();
+    let mut seen: HashSet<uuid::Uuid> = HashSet::new();
+    let mut outgrown: Vec<(Vec<(Handle, String)>, std::ops::Range<usize>)> = Vec::new();
+    let (mut skipped, mut unstated, mut kept_as_drawn) = (0usize, 0usize, 0usize);
     let ensure = |s: &LayerSpec, layers: &mut Vec<LayerSpec>| {
         if !layers.iter().any(|layer| layer.name == s.name) {
             layers.push(s.clone());
@@ -54,45 +132,142 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             if lines.is_empty() && points.is_empty() {
                 continue;
             }
-            let d = opt.object_data.then(|| record(feat));
+            let source = qualified(feat, "uri");
+            let id = source.as_deref().map(identity::from_source);
+            if id.is_some_and(|id| !seen.insert(id)) {
+                skipped += 1;
+                continue;
+            }
+            let there: &[&EntityType] = id.and_then(|id| held.get(&id)).map(Vec::as_slice).unwrap_or_default();
+            let label = |e: &&EntityType| matches!(e, EntityType::Text(_) | EntityType::MText(_));
+            let drawn: Vec<&EntityType> = there.iter().filter(|e| !label(e)).copied().collect();
+            let labelled = there.iter().any(label);
+            let stated = feat.props.get("ontwerp").and_then(|v| v.as_str());
+            let status = if stated == Some("ja") { nlcs::Status::N } else { opt.status };
+            let line_layer = spec(&name, status, opt, Element::G);
+            let further = !drawn.is_empty() && !lines.is_empty() && reaches_further(&drawn, &lines, 1e-3 * f);
+            let outgrows = further && line_layer.as_ref().is_some_and(|g| left_as_cut(&drawn, &g.name, 1e-3 * f));
+            if further && !outgrows {
+                kept_as_drawn += 1;
+            }
+            if !drawn.is_empty() && !outgrows {
+                skipped += 1;
+                continue;
+            }
+            if stated.is_none() && !outgrows {
+                unstated += 1;
+            }
+            let total = |ls: &[(Vec<XY>, bool)]| ls.iter().map(|(l, _)| length(l)).sum::<f64>();
+            let cut = opt.clip && !lines.is_empty() && total(&vector::feature_to_drawing(site, feat, &*to_site, f, false).0) > total(&lines) + 1e-3 * f;
+            let mut d = opt.object_data.then(|| record(feat));
+            if let (Some(d), Some(g)) = (d.as_mut().filter(|_| cut), &line_layer) {
+                let stored = d.values.iter().filter_map(|v| match v {
+                    XDataValue::String(s) => Some(s.clone()),
+                    _ => None,
+                });
+                let shapes = emit::polylines(&lines, &g.name, k, None);
+                let mark = as_cut(&shapes.iter().collect::<Vec<_>>(), stored, 1e-3 * f);
+                d.values.insert(0, XDataValue::String(format!("{CUT}={mark}")));
+            }
+            let first = entities.len();
             if !lines.is_empty() {
-                if let Some(g) = spec(&name, opt, Element::G) {
-                    ensure(&g, &mut layers);
+                if let Some(g) = &line_layer {
+                    ensure(g, &mut layers);
                     entities.extend(emit::polylines(&lines, &g.name, k, d.as_ref()));
                 }
             }
-            if !points.is_empty() {
-                if let Some(s) = spec(&name, opt, Element::S).or_else(|| spec(&name, opt, Element::G)) {
+            if !points.is_empty() && !outgrows {
+                if let Some(s) = spec(&name, status, opt, Element::S).or_else(|| spec(&name, status, opt, Element::G)) {
                     ensure(&s, &mut layers);
                     entities.extend(emit::markers(&points, &s.name, 0.6 * k, d.as_ref()));
                 }
             }
-            if opt.labels && collection == "beheerput" {
+            if opt.labels && collection == "beheerput" && !labelled && !outgrows {
                 let sys = gwsw::system(&gwsw::term(feat.props.get("type")), &gwsw::term(feat.props.get("stelseltype")));
                 if let (Some(label), Some(at)) = (feat.props.get("naam").and_then(text), points.first()) {
-                    if let Some(ts) = spec(&format!("{sys}_PUTNUMMER"), opt, Element::T) {
+                    if let Some(ts) = spec(&format!("{sys}_PUTNUMMER"), status, opt, Element::T) {
                         ensure(&ts, &mut layers);
                         entities.push(emit::text([at[0] + 1.2 * k, at[1] + 1.2 * k], &label, 1.8 * k, 0.0, &ts.name, d.as_ref()));
                     }
                 }
+            }
+            if let Some(source) = &source {
+                for (part, e) in entities[first..].iter_mut().enumerate() {
+                    e.common_mut().extended_data.add_record(identity::from_file(source, part as u32));
+                }
+            }
+            if outgrows {
+                outgrown.push((drawn.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect(), first..entities.len()));
             }
             n += 1;
         }
         let title = gwsw::COLLECTIONS.iter().find(|(c, _)| c == collection).map(|(_, t)| *t).unwrap_or(collection.as_str());
         counts.push((title.to_string(), n));
     }
+    crate::civiel::api::note("al_aanwezig", skipped);
+    crate::civiel::api::note("status_onbekend", unstated);
+    let kept_note = if kept_as_drawn > 0 {
+        t!(
+            " {} leidingen lopen in de bron verder dan in de tekening, maar hun getekende lijn is niet wat een eerder inlezen afknipte: die lijn is gehouden.",
+            " {} pipes run further in the source than in the drawing, but their drawn line is not what an earlier import cut off: that line is kept.",
+            kept_as_drawn
+        )
+    } else {
+        String::new()
+    };
+    crate::civiel::api::note("niet_aangevuld", kept_as_drawn);
+    if entities.is_empty() && skipped > 0 {
+        return Err(t!(
+            "alle {} GWSW-objecten staan al in de tekening (dezelfde identiteit): niets toegevoegd. Verwijder ze eerst of maak het eerdere inlezen ongedaan om ze opnieuw in te lezen.{}",
+            "all {} GWSW objects are in the drawing already (the same identity): nothing added. Erase them first or undo the earlier import to read them again.{}",
+            skipped,
+            kept_note
+        ));
+    }
     if entities.is_empty() {
         return Err(tr("geen GWSW-riolering in het importgebied (niet elke gemeente publiceert haar stelsel)", "no GWSW sewer data in the import area (not every municipality publishes its network)").into());
     }
     let label = tr("GWSW-riolering", "GWSW sewers");
-    let handles = bridge::with_import_undo(label, || {
+    let (handles, completed) = bridge::with_import_undo(label, || {
         for spec in &layers {
             bridge::ensure_nlcs_layer(spec);
         }
-        bridge::add_imported_entities(label, "GWSW", entities)
+        let old: Vec<(Handle, String)> = outgrown.iter().flat_map(|(old, _)| old.iter().cloned()).collect();
+        let removed: HashSet<Handle> = if old.is_empty() { HashSet::new() } else { bridge::remove_drawn(label, &old)?.into_iter().collect() };
+        let kept: Vec<&std::ops::Range<usize>> = outgrown.iter().filter(|(old, _)| !old.iter().all(|(h, _)| removed.contains(h))).map(|(_, new)| new).collect();
+        let completed = outgrown.len() - kept.len();
+        let entities: Vec<EntityType> = entities.into_iter().enumerate().filter(|(i, _)| !kept.iter().any(|r| r.contains(i))).map(|(_, e)| e).collect();
+        Ok((bridge::add_imported_entities(label, "GWSW", entities)?, completed))
     })?;
     bridge::note_source("GWSW (Stichting RIONED / PDOK, CC0)");
     bridge::zoom_extents();
+    crate::civiel::api::note("aangevuld", completed);
     let parts: Vec<String> = counts.iter().filter(|(_, n)| *n > 0).map(|(t, n)| format!("{t}: {n}")).collect();
-    Ok(format!("GWSW — {} — {} {} {} {}.", parts.join(", "), handles.len(), tr("elementen op", "entities on"), layers.len(), tr("NLCS-lagen", "NLCS layers")))
+    let mut msg = format!("GWSW — {} — {} {} {} {}.", parts.join(", "), handles.len(), tr("elementen op", "entities on"), layers.len(), tr("NLCS-lagen", "NLCS layers"));
+    if unstated > 0 {
+        msg.push_str(&t!(
+            " {} objecten zeggen niet of ze bestaand of ontwerp zijn (GWSW StatusFunctioneren of WijzeVanInwinning): getekend als bestaand.",
+            " {} objects do not say whether they are existing or design (GWSW StatusFunctioneren or WijzeVanInwinning): drawn as existing.",
+            unstated
+        ));
+    }
+    if completed > 0 {
+        msg.push_str(&t!(
+            " {} leidingen die eerder aan de rand van het importgebied waren afgeknipt, lopen nu zo ver als het gebied reikt.",
+            " {} pipes that were cut off at the edge of the import area before now run as far as the area reaches.",
+            completed
+        ));
+    }
+    if outgrown.len() > completed {
+        msg.push_str(&t!(
+            " {} afgeknipte leidingen liggen op een vergrendelde laag en zijn niet aangevuld.",
+            " {} cut-off pipes lie on a locked layer and were not completed.",
+            outgrown.len() - completed
+        ));
+    }
+    msg.push_str(&kept_note);
+    if skipped > 0 {
+        msg.push_str(&t!(" {} objecten stonden al in de tekening en zijn overgeslagen.", " {} objects were in the drawing already and were skipped.", skipped));
+    }
+    Ok(msg)
 }
