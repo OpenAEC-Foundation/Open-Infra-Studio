@@ -1352,6 +1352,26 @@ def axis_drawn_again(root):
     assert undone == before and back == first and abs(restored - placed) < 0.01, ("one undo brings back the earlier axis", len(before), len(undone), restored)
 
 
+def sheet_active_draws_in_model(root):
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        spaces = lambda: {e["handle"]: e["space"] for e in send("query")["entities"]}
+        send("run", cmd="-LAYOUT SET Layout1")
+        ahead = spaces()
+        axis = command("CIV_ALIGNMENT PI=5,10;55,10 NAAM=Blad", "axis", part=None)["as"]
+        command(SEWER, "sewer", part=None)
+        command("GIS_INFRA_PLACE ITEM=persleiding-pe75 INSTANCE=main AT=0,0,9 LENGTH=10 SLOPE=0.003 CONFIRM=true", "place")
+        drawn = {h: space for h, space in spaces().items() if h not in ahead}
+        stays = send("layouts")["current"]
+        send("select", handles=[axis])
+        sheets = command("CIV_SHEETS FORMAAT=A3 SCHAAL=1:100", "sheets", part=None)
+        on_sheets = {space for h, space in spaces().items() if h not in ahead and h not in drawn}
+    assert drawn and set(drawn.values()) == {"*Model_Space"}, ("a model command on a sheet draws in model space", drawn)
+    assert stays == "Layout1", ("the person stays on the sheet", stays)
+    assert len(sheets["layouts"]) > 1 and len(on_sheets - {"*Model_Space"}) == len(sheets["layouts"]), ("the sheet set draws on its sheets", sheets["layouts"], on_sheets)
+
+
+SHEETS = (sheet_active_draws_in_model,)
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
             failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
             gwsw_keeps_its_subjects, gwsw_return_keeps_identity, foreign_gwsw_keeps_its_iris,
@@ -1361,7 +1381,7 @@ LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_i
 
 if __name__ == "__main__":
     wanted = set(sys.argv[1:])
-    known = {"check"} | {s.__name__ for s in LIBRARY + IDENTITY}
+    known = {"check"} | {s.__name__ for s in LIBRARY + IDENTITY + SHEETS}
     if wanted - known:
         print("unknown scenario:", ", ".join(sorted(wanted - known)))
         print("available:", ", ".join(sorted(known)))
@@ -1371,7 +1391,7 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory() as work:
                 check(Path(work), destination, expected)
     failed = []
-    for scenario in LIBRARY + IDENTITY:
+    for scenario in LIBRARY + IDENTITY + SHEETS:
         if wanted and scenario.__name__ not in wanted:
             continue
         with tempfile.TemporaryDirectory() as work:

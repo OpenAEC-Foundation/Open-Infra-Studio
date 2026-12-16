@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use ocs_plugin_api::host::{
     codec::{Color, EntityType, Handle, LineWeight},
-    CommandRequest, CommandStep, ExtendedDataRecord, HostApi, HostNotification, InteractiveCommand, LayerConfig, PluginRequestError, PluginRequestSender, PreviewWire, TableOperation, XDataValue, XRecordEntry, XRecordValue,
+    CommandRequest, CommandStep, ExtendedDataRecord, HostApi, HostNotification, HostSettingValue, InteractiveCommand, LayerConfig, PluginRequestError, PluginRequestSender, PreviewWire, TableOperation, XDataValue, XRecordEntry, XRecordValue,
 };
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
@@ -101,7 +101,118 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     }
     let old = COMMAND_CONTEXT.with(|c| c.replace(Some(CommandContext { target, site, reply })));
     let _restore = Restore(old);
+    let _sheet = SheetKept::open();
     crate::identity::in_command(f)
+}
+
+#[derive(Default)]
+struct Sheet {
+    chosen: bool,
+    left: Option<String>,
+    in_model_space: bool,
+}
+
+thread_local! { static SHEET: std::cell::RefCell<Option<Sheet>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { static LAST_REQUEST_SENT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
+
+const A_PERSON_COULD_SWITCH_SHEETS: std::time::Duration = std::time::Duration::from_secs(1);
+
+struct SheetKept(bool);
+
+impl SheetKept {
+    fn open() -> SheetKept {
+        SheetKept(SHEET.with(|s| {
+            let mut s = s.borrow_mut();
+            let fresh = s.is_none();
+            if fresh {
+                *s = Some(Sheet::default());
+            }
+            fresh
+        }))
+    }
+}
+
+impl Drop for SheetKept {
+    fn drop(&mut self) {
+        if !self.0 {
+            return;
+        }
+        if let Some(Sheet { left: Some(sheet), .. }) = SHEET.with(|s| s.borrow_mut().take()) {
+            if let Some(t) = target() {
+                with_writes_held(|| back_to_sheet(&t, &sheet));
+            }
+        }
+    }
+}
+
+fn layout_set(t: &Target, name: &str) -> Result<(), String> {
+    match send_on(t, PluginRequest::TableOperation { operation: TableOperation::LayoutSetCurrent { name: name.into() } })? {
+        PluginResponse::TableResult(Ok(_)) => Ok(()),
+        PluginResponse::TableResult(Err(error)) => Err(error),
+        other => Err(format!("LayoutSetCurrent: {other:?}")),
+    }
+}
+
+fn back_to_sheet(t: &Target, sheet: &str) {
+    if layout_set(t, sheet).is_ok() {
+        let _ = send_on(t, PluginRequest::PushInfo(format!("[Open Infra] {}", crate::lang::tr_format!(
+            "Getekend in de modelruimte; u staat weer op blad {sheet}.",
+            "Drawn in model space; you are back on sheet {sheet}.",
+        ))));
+    }
+}
+
+fn sheet_in_paper_space(t: &Target) -> Option<String> {
+    let variable = |name: &str| match send_on(t, PluginRequest::GetSystemVariable { name: name.into() }) {
+        Ok(PluginResponse::SystemVariable(value)) => value,
+        _ => None,
+    };
+    let Some(HostSettingValue::Text(tab)) = variable("CTAB") else { return None };
+    if tab.eq_ignore_ascii_case("Model") {
+        return None;
+    }
+    match variable("CVPORT") {
+        Some(HostSettingValue::Number(n)) if n == 1.0 => Some(tab),
+        Some(HostSettingValue::Text(n)) if n.trim() == "1" => Some(tab),
+        _ => None,
+    }
+}
+
+fn forget_the_sheet_after_a_pause() {
+    let now = std::time::Instant::now();
+    if LAST_REQUEST_SENT.replace(Some(now)).is_some_and(|sent| now - sent > A_PERSON_COULD_SWITCH_SHEETS) {
+        SHEET.with(|s| {
+            if let Some(state) = s.borrow_mut().as_mut() {
+                state.in_model_space = false;
+            }
+        });
+    }
+}
+
+fn into_model_space(t: &Target) -> Result<Option<String>, String> {
+    let known = SHEET.with(|s| s.borrow().as_ref().is_some_and(|s| s.chosen || s.in_model_space));
+    if known {
+        return Ok(None);
+    }
+    let sheet = sheet_in_paper_space(t);
+    if sheet.is_some() {
+        layout_set(t, "Model")?;
+    }
+    Ok(SHEET.with(|s| match s.borrow_mut().as_mut() {
+        Some(state) => {
+            state.in_model_space = true;
+            if sheet.is_some() {
+                state.left = sheet;
+            }
+            None
+        }
+        None => sheet,
+    }))
+}
+
+pub(crate) fn drawing_in_model_space() -> Result<(), String> {
+    let t = target().ok_or("geen tekening actief")?;
+    with_writes_held(|| into_model_space(&t)).map(drop)
 }
 
 pub fn spawn_command(f: impl FnOnce() + Send + 'static) {
@@ -465,6 +576,29 @@ pub(crate) fn request(req: PluginRequest) -> Result<PluginResponse, String> {
 }
 
 fn request_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> {
+    match &req {
+        PluginRequest::AddEntity(_) | PluginRequest::AddEntities(_) => {
+            return with_writes_held(|| {
+                let left = into_model_space(t)?;
+                let sent = send_on(t, req);
+                if let Some(sheet) = left {
+                    back_to_sheet(t, &sheet);
+                }
+                sent
+            });
+        }
+        PluginRequest::TableOperation { operation: TableOperation::LayoutSetCurrent { .. } } => SHEET.with(|s| {
+            if let Some(state) = s.borrow_mut().as_mut() {
+                state.chosen = true;
+            }
+        }),
+        _ => {}
+    }
+    send_on(t, req)
+}
+
+fn send_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> {
+    forget_the_sheet_after_a_pause();
     match traced(trace_on().then(|| kind(&req)), || t.sender.request(req)) {
         Ok(PluginResponse::Error(e)) => Err(e),
         Ok(r) => Ok(r),
@@ -2773,6 +2907,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Res
                 }
             };
             current(layer)?;
+            drawing_in_model_space()?;
             let result = request(PluginRequest::RunCommand {
                 request: CommandRequest::RunQuiet { line: format!("-POINTCLOUDATTACH \"{path}\" 0,0,0 1 0") },
             });
@@ -3305,6 +3440,7 @@ mod tests {
                     }
                     PluginRequest::SetDirty | PluginRequest::BumpGeometry => return Ok(PluginResponse::Ok),
                     PluginRequest::ReadXRecord { .. } => return Ok(PluginResponse::XRecordEntries(Ok(Vec::new()))),
+                    PluginRequest::GetSystemVariable { .. } => return Ok(PluginResponse::SystemVariable(None)),
                     other => panic!("unexpected request: {other:?}"),
                 };
                 self.0.lock().unwrap().push(name);
@@ -3632,6 +3768,8 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     }
                     A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), added, ..Default::default() }))
                 }
+                Q::GetSystemVariable { name } if name == "CTAB" => A::SystemVariable(Some(HostSettingValue::Text(self.layout.lock().unwrap().clone()))),
+                Q::GetSystemVariable { name } if name == "CVPORT" => A::SystemVariable(Some(HostSettingValue::Number(if *self.layout.lock().unwrap() == "Model" { 2.0 } else { 1.0 }))),
                 Q::GetSystemVariable { name } if name == "CLAYER" => {
                     A::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Text(self.clayer.lock().unwrap().clone())))
                 }
