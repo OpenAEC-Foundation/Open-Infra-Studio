@@ -2923,7 +2923,7 @@ fn gwsw_naam<'a>(naam: &'a str, bron: Option<&'a str>) -> &'a str {
 }
 
 pub const GWSW_CARRIES: crate::compare::Carried = &[
-    ("riool/put", &["put", "stelsel", "maaiveld", "afmeting", "vorm", "bestaand"]),
+    ("riool/put", &["put", "stelsel", "maaiveld", "breedte_put", "lengte_put", "vorm", "bestaand"]),
     ("riool/leiding", &["leiding", "van", "naar", "stelsel", "diameter", "materiaal", "bob_van", "bob_naar", "bestaand"]),
 ];
 
@@ -2948,9 +2948,16 @@ pub fn as_written_to_gwsw(side: &mut crate::compare::Side) {
         for (k, v) in names {
             s.set(k, v);
         }
+        if matches!(s.kind.as_str(), "riool/put" | "riool/leiding") && !s.fields.contains_key("bestaand") {
+            s.set("bestaand", "nee".into());
+        }
         if s.kind == "riool/put" {
             if s.fields.contains_key("maaiveld_schatting_m") {
                 s.set("maaiveld", String::new());
+            }
+            if let Some([b, l]) = s.fields.get("afmeting").and_then(|a| parse_maat(a).ok()) {
+                s.set("breedte_put", format!("{b:.0}"));
+                s.set("lengte_put", format!("{:.0}", if l > 0.0 { l } else { b }));
             }
             s.reshape(|shape| {
                 let n = shape.points.len().max(1) as f64;
@@ -3001,7 +3008,7 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
             let stelsel = Stelsel::from_gwsw(&prop(f, "type").unwrap_or_default(), &prop(f, "stelseltype").unwrap_or_default());
             fields.insert("stelsel".to_string(), stelsel.code().to_string());
             if let Some(designed) = prop(f, "ontwerp") {
-                fields.insert("bestaand".to_string(), if designed == "ja" { String::new() } else { "ja".into() });
+                fields.insert("bestaand".to_string(), if designed == "ja" { "nee" } else { "ja" }.into());
             }
             let mut shape = crate::compare::Shape::default();
             if pipe {
@@ -3039,13 +3046,11 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
                     Some(form) => form.to_ascii_lowercase().contains("rond"),
                     None => !matches!((b, l), (Some(b), Some(l)) if (b - l).abs() > 0.5),
                 };
-                let size = match (b, l) {
-                    (Some(b), Some(l)) if !round => Some(format!("{b:.0}x{l:.0}")),
-                    (Some(b), _) => Some(format!("{b:.0}")),
-                    _ => None,
-                };
-                if let Some(s) = size {
-                    fields.insert("afmeting".into(), s);
+                if let Some(b) = b {
+                    fields.insert("breedte_put".into(), format!("{b:.0}"));
+                }
+                if let Some(l) = l {
+                    fields.insert("lengte_put".into(), format!("{l:.0}"));
                 }
                 if prop(f, "vorm_put").is_some() {
                     fields.insert("vorm".into(), if round { "rond" } else { "rechthoekig" }.into());

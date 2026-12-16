@@ -228,6 +228,7 @@ fn sheets(doc: &CadDocument, f: f64, namespace: Uuid, papers: &HashSet<Handle>) 
     let mut out = Vec::new();
     for (owner, parts) in by_owner {
         let Some((set, sheet)) = parts.iter().find_map(|e| Some((crate::object_data::value(e, "bladen")?, crate::object_data::value(e, "blad")?))) else { continue };
+        let Some(number) = sheet.split_whitespace().next() else { continue };
         let layout = doc
             .block_records
             .iter()
@@ -236,17 +237,55 @@ fn sheets(doc: &CadDocument, f: f64, namespace: Uuid, papers: &HashSet<Handle>) 
                 Some(ObjectType::Layout(l)) => Some(l.name.clone()),
                 _ => None,
             })
-            .unwrap_or_else(|| format!("{set} {sheet}"));
+            .unwrap_or_else(|| format!("{set} {number}"));
         let mut shapes: Vec<Shape> = parts.iter().map(|e| shape_of(e, f)).collect();
         let at = |sh: &Shape| sh.points.first().map(|p| p.map(|v| (v * 1000.0).round() as i64)).unwrap_or_default();
         shapes.sort_by(|a, b| (&a.layer, &a.entity, at(a), &a.texts).cmp(&(&b.layer, &b.entity, at(b), &b.texts)));
         let fields = BTreeMap::from([("bladen".to_string(), set.to_string()), ("blad".to_string(), sheet.to_string())]);
-        let id = crate::identity::derive(namespace, &format!("sheet:{set}|{sheet}"));
+        let id = crate::identity::derive(namespace, &format!("sheet:{set}|{number}"));
         let mut s = State::new(id, SHEET.into(), layout, set.to_string(), fields, shapes.into_iter().enumerate().map(|(i, sh)| (i as u32, sh)).collect());
         s.handles = parts.iter().map(|e| e.common().handle).collect();
         out.push(s);
     }
     out
+}
+
+fn sheet_material(s: &State) -> bool {
+    s.fields.contains_key("bladen")
+}
+
+fn match_sheet_copies(before: &mut Side, after: &mut Side) {
+    let mut sheets: HashMap<Uuid, [Vec<&mut State>; 2]> = HashMap::new();
+    for (i, side) in [before, after].into_iter().enumerate() {
+        for s in side.states.iter_mut().filter(|s| s.kind == SHEET) {
+            sheets.entry(s.id).or_default()[i].push(s);
+        }
+    }
+    for (id, [mut here, mut there]) in sheets {
+        if here.len() <= 1 && there.len() <= 1 {
+            continue;
+        }
+        let mut paired = 0;
+        let same: [fn(&State, &State) -> bool; 3] = [
+            |a, b| a.name == b.name && a.fingerprint == b.fingerprint,
+            |a, b| a.name == b.name,
+            |a, b| a.fingerprint == b.fingerprint,
+        ];
+        for matches in same {
+            here.retain_mut(|a| {
+                let Some(i) = there.iter().position(|b| matches(a, b)) else { return true };
+                a.id = crate::identity::derive(id, &paired.to_string());
+                there.remove(i).id = a.id;
+                paired += 1;
+                false
+            });
+        }
+        for side in [here, there] {
+            for (i, s) in side.into_iter().enumerate() {
+                s.id = crate::identity::derive(id, &(paired + i).to_string());
+            }
+        }
+    }
 }
 
 fn described_id(e: &EntityType, namespace: Uuid) -> Option<Uuid> {
@@ -449,7 +488,7 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
             s.points = vec![c];
             s.outline = vec![vec![[c[0] - w, c[1] - h, c[2]], [c[0] + w, c[1] - h, c[2]], [c[0] + w, c[1] + h, c[2]], [c[0] - w, c[1] + h, c[2]], [c[0] - w, c[1] - h, c[2]]]];
             let mm = |x: f64| (x / f * 1000.0).round() as i64;
-            s.view = vec![mm(v.view_center.x), mm(v.view_center.y), mm(v.view_target.x), mm(v.view_target.y), mm(v.view_target.z), mm(v.view_height), (v.twist_angle * 1e6).round() as i64];
+            s.view = vec![mm(v.width), mm(v.height), mm(v.view_center.x), mm(v.view_center.y), mm(v.view_target.x), mm(v.view_target.y), mm(v.view_target.z), mm(v.view_height), (v.twist_angle * 1e6).round() as i64];
         }
         EntityType::Circle(ci) => {
             s.points = vec![m(&ci.center)];
@@ -858,6 +897,7 @@ fn adopt_ids(side: &mut Side, other: &Side) {
 }
 
 pub fn compare(mut before: Side, mut after: Side) -> Report {
+    match_sheet_copies(&mut before, &mut after);
     adopt_ids(&mut before, &after);
     adopt_ids(&mut after, &before);
     let mut rows = Vec::new();
@@ -873,7 +913,7 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     let carries_kind = |kinds: Carried, kind: &str| kinds.iter().any(|(k, _)| *k == kind);
     let by_id = |side: &Side| -> HashMap<Uuid, usize> { side.states.iter().enumerate().filter(|(_, s)| s.role != Role::Plain).map(|(i, s)| (s.id, i)).collect() };
     let (before_by_id, after_by_id) = (by_id(&before), by_id(&after));
-    let shared = before.states.iter().filter(|s| s.role != Role::Plain && s.kind != SHEET).any(|s| after_by_id.contains_key(&s.id));
+    let shared = before.states.iter().filter(|s| s.role != Role::Plain && !sheet_material(s)).any(|s| after_by_id.contains_key(&s.id));
     let same_drawing = before.drawing.is_some() && before.drawing == after.drawing;
     let mut group_of: HashMap<String, String> = HashMap::new();
     for (id, &i) in &before_by_id {
@@ -922,7 +962,7 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
         plain(&before, &after, same_drawing, &mut rows)
     };
     own_levels(&before, &after, &mut rows);
-    let matched = shared || rows.iter().any(|r| r.kind != SHEET && r.before.is_some() && r.after.is_some());
+    let matched = shared || rows.iter().any(|r| r.before.is_some_and(|i| !sheet_material(&before.states[i])) && r.after.is_some());
     let unrelated = !matched && !same_drawing && !before.states.is_empty() && !after.states.is_empty();
     rows.sort_by(|a, b| {
         (a.change, a.role, &a.group, kind_order(&a.kind), &a.kind, natural(&a.name)).cmp(&(b.change, b.role, &b.group, kind_order(&b.kind), &b.kind, natural(&b.name)))
@@ -995,48 +1035,33 @@ const LEVELS: [&str; 3] = ["bob_van", "bob_naar", "verhang"];
 
 const MANHOLE_LEVEL_INPUTS: [&str; 5] = ["maaiveld", "maaiveld_vast", "bob_vast", "bestaand", "referentie"];
 const PIPE_LEVEL_INPUTS: [&str; 8] = ["van", "naar", "diameter", "materiaal", "dekking_min", "verhang_min", "verhang_auto", "bestaand"];
+const INCOMING_LEVEL_INPUTS: [&str; 4] = ["naar", "diameter", "materiaal", "bob_naar"];
 
 fn own_levels(before: &Side, after: &Side, rows: &mut [Row]) {
     if rows.iter().any(|r| r.kind == "terrein" && r.change != Change::Unchanged) {
         return;
     }
-    let state = |r: &Row| r.before.map(|i| &before.states[i]).or(r.after.map(|j| &after.states[j]));
-    let ends = |r: &Row| -> Vec<(String, String)> { ["van", "naar"].iter().filter_map(|k| state(r).and_then(|s| s.fields.get(*k)).map(|n| (r.group.clone(), n.clone()))).collect() };
-    let changes_levels = |r: &Row, inputs: &[&str]| {
-        matches!(r.change, Change::New | Change::Removed) || r.words.iter().any(|w| inputs.contains(&w.field.as_str()) || (!w.followed && LEVELS.contains(&w.field.as_str())))
-    };
+    let states = |r: &Row| [r.before.map(|i| &before.states[i]), r.after.map(|j| &after.states[j])].into_iter().flatten();
+    let changes = |r: &Row, inputs: &[&str]| matches!(r.change, Change::New | Change::Removed) || r.words.iter().any(|w| inputs.contains(&w.field.as_str()));
     let follows = |r: &Row| r.words.iter().any(|w| w.followed && LEVELS.contains(&w.field.as_str()));
     let manholes: HashSet<(String, String)> = rows
         .iter()
-        .filter(|r| r.kind == "riool/put" && r.change != Change::Unchanged && (r.moved.is_some() || changes_levels(r, &MANHOLE_LEVEL_INPUTS)))
-        .map(|r| (r.group.clone(), state(r).and_then(|s| s.fields.get("put")).unwrap_or(&r.name).clone()))
+        .filter(|r| r.kind == "riool/put" && (r.moved.is_some() || changes(r, &MANHOLE_LEVEL_INPUTS)))
+        .flat_map(|r| states(r).map(move |s| (r.group.clone(), s.fields.get("put").unwrap_or(&r.name).clone())))
         .collect();
-    let pipes: Vec<(usize, Vec<(String, String)>)> = (0..rows.len()).filter(|&i| rows[i].kind == "riool/leiding").map(|i| (i, ends(&rows[i]))).collect();
-    let mut at_end: HashMap<&(String, String), Vec<usize>> = HashMap::new();
-    for (i, pipe_ends) in &pipes {
-        for e in pipe_ends {
-            at_end.entry(e).or_default().push(*i);
+    let incoming: HashSet<(String, String)> = rows
+        .iter()
+        .filter(|r| r.kind == "riool/leiding" && changes(r, &INCOMING_LEVEL_INPUTS))
+        .flat_map(|r| states(r).filter_map(move |s| s.fields.get("naar").map(|n| (r.group.clone(), n.clone()))))
+        .collect();
+    for r in rows.iter_mut().filter(|r| r.kind == "riool/leiding" && follows(r) && !changes(r, &PIPE_LEVEL_INPUTS)) {
+        let changed_input = |s: &State| {
+            let end = |key: &str| s.fields.get(key).map(|n| (r.group.clone(), n.clone()));
+            end("van").is_some_and(|p| manholes.contains(&p) || incoming.contains(&p)) || end("naar").is_some_and(|p| manholes.contains(&p))
+        };
+        if states(r).any(changed_input) {
+            continue;
         }
-    }
-    let ends_of: HashMap<usize, &Vec<(String, String)>> = pipes.iter().map(|(i, e)| (*i, e)).collect();
-    let mut caused = vec![false; rows.len()];
-    let mut reached: Vec<usize> = pipes.iter().filter(|(i, e)| changes_levels(&rows[*i], &PIPE_LEVEL_INPUTS) || e.iter().any(|end| manholes.contains(end))).map(|(i, _)| *i).collect();
-    for &i in &reached {
-        caused[i] = true;
-    }
-    while let Some(i) = reached.pop() {
-        for end in ends_of[&i].iter() {
-            for &j in at_end.get(end).into_iter().flatten() {
-                if !caused[j] && follows(&rows[j]) {
-                    caused[j] = true;
-                    reached.push(j);
-                }
-            }
-        }
-    }
-    let own: Vec<usize> = pipes.iter().map(|(i, _)| *i).filter(|&i| !caused[i] && follows(&rows[i])).collect();
-    for i in own {
-        let r = &mut rows[i];
         for w in r.words.iter_mut().filter(|w| LEVELS.contains(&w.field.as_str())) {
             w.followed = false;
         }
@@ -1063,7 +1088,8 @@ fn differ(before: &State, after: &State, fields: Fields<'_>) -> (Change, Vec<Wor
     for k in keys {
         let (old, new) = (before.fields.get(k), after.fields.get(k));
         let info = field_info(k);
-        let (o, n) = (old.map_or("", String::as_str), new.map_or("", String::as_str));
+        let absent = if fields == Fields::All && info.unit == Unit::YesNo { "nee" } else { "" };
+        let (o, n) = (old.map_or(absent, String::as_str), new.map_or(absent, String::as_str));
         if same_value(info.unit, o, n) {
             continue;
         }
@@ -1178,7 +1204,7 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
         }
     }
     if o.len() == t.len() && o.iter().zip(&t).any(|(a, b)| a.view != b.view) {
-        out.push((tr("beeld in het venster gewijzigd", "view in the viewport changed").into(), false));
+        out.push((tr("venster of het beeld erin gewijzigd", "viewport or its view changed").into(), false));
     }
     if texts_differ {
         let changed: Vec<String> = tt.iter().zip(&to).filter(|(a, b)| a != b).take(3).map(|(a, b)| format!("'{a}' → '{b}'")).collect();
@@ -1257,8 +1283,8 @@ impl FieldInfo {
     }
 }
 
-const FIELD_ORDER: [&str; 30] = [
-    "riool", "put", "leiding", "as", "van", "naar", "stelsel", "diameter", "materiaal", "afmeting", "vorm", "bestaand", "bob_vast", "maaiveld_vast", "maaiveld", "dekking_min",
+const FIELD_ORDER: [&str; 32] = [
+    "riool", "put", "leiding", "as", "van", "naar", "stelsel", "diameter", "materiaal", "afmeting", "breedte_put", "lengte_put", "vorm", "bestaand", "bob_vast", "maaiveld_vast", "maaiveld", "dekking_min",
     "verhang_min", "verhang_auto", "bob_van", "bob_naar", "verhang", "bob_laagst", "diepte", "lengte", "lengte_m", "dekking_van", "dekking_naar", "dekking_berekend", "binnendiameter", "wanddikte",
 ];
 
@@ -1284,6 +1310,8 @@ fn field_info(key: &str) -> FieldInfo {
         "maaiveld_vast" => i("maaiveld vast", "ground level fixed", Unit::YesNo),
         "diepte" => i("diepte", "depth", Unit::Metre),
         "afmeting" => i("afmeting", "size", Unit::Text),
+        "breedte_put" => i("breedte", "width", Unit::Mm),
+        "lengte_put" => i("lengte", "length", Unit::Mm),
         "vorm" => i("vorm", "shape", Unit::Text),
         "lengte" | "lengte_m" => i("lengte", "length", Unit::Metre),
         "beginstation" => i("beginstation", "start station", Unit::Metre),
@@ -1336,7 +1364,7 @@ fn same_value(unit: Unit, a: &str, b: &str) -> bool {
             let m = |s: &str| crate::civiel::riool::Stelsel::parse(s).map(|m| m.code().to_string()).unwrap_or_else(|| s.to_ascii_uppercase());
             m(a) == m(b)
         }
-        Unit::YesNo => yes(a) == yes(b),
+        Unit::YesNo => a.is_empty() == b.is_empty() && yes(a) == yes(b),
         Unit::Number => match (n(a), n(b)) {
             (Some(x), Some(y)) => (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0),
             _ => a.to_lowercase() == b.to_lowercase(),
@@ -1354,7 +1382,7 @@ fn show(unit: Unit, v: &str) -> String {
     let n = v.replace(',', ".").parse::<f64>().ok().filter(|x| x.is_finite());
     let empty = || tr("leeg", "empty").to_string();
     match (unit, n) {
-        (_, _) if v.is_empty() && unit != Unit::YesNo => empty(),
+        (_, _) if v.is_empty() => empty(),
         (Unit::Level, Some(x)) => match crate::lang::current() {
             crate::lang::Lang::Nl => crate::hoogte::nap(x, 2),
             crate::lang::Lang::En => format!("{x:+.2}"),
