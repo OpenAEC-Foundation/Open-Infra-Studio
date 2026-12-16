@@ -12,9 +12,6 @@ on:
     - cron: "0 5 * * 1"
   workflow_dispatch:
 
-env:
-  RUST_TOOLCHAIN: "1.99.1"
-
 jobs:
   host-api:
     runs-on: ubuntu-22.04
@@ -32,9 +29,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Rust from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
       # Keyed by rustc, manifests, lockfile and compiler environment. Only
       # dependencies are cached; workspace crates and test output are rebuilt.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -72,9 +68,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Rust from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: test

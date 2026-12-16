@@ -5,7 +5,7 @@ host-pin.yml runs this in two jobs. The build job runs cargo against the new,
 unreviewed host, so it gets no write token; it only hands over a directory:
 
   pin_host.py status                 release=… and pinned=true|false, for $GITHUB_OUTPUT
-  pin_host.py pin OUT                pin manifests, Cargo.lock and README to the latest release,
+  pin_host.py pin OUT                pin manifests, Cargo.lock, rust-toolchain.toml and README to the latest release,
                                      set the next version, add release notes; write OUT/result.json
                                      with the PR body (no-op when already pinned)
   pin_host.py schema                 put the wire-schema hash this build reports into src/lib.rs
@@ -42,7 +42,7 @@ HOST = gate.HOST
 REPO = os.environ.get('GITHUB_REPOSITORY', 'OpenAEC-Foundation/Open-Infra-Studio')
 PATCH_BUDGET = 50000
 CONTRACT = ('src/manifest.rs', 'src/host.rs', 'src/version_info.rs', 'src/lib.rs', 'src/ipc/protocol.rs')
-ALLOWED = ('Cargo.toml', 'civiel/Cargo.toml', 'Cargo.lock', 'plugin.toml', 'civiel/plugin.toml',
+ALLOWED = ('Cargo.toml', 'civiel/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'plugin.toml', 'civiel/plugin.toml',
            'README.md', 'RELEASE_NOTES.md', 'src/lib.rs', 'mcp/open_infra_mcp.py')
 MAX_FILE = 1_000_000
 FIELDS = {
@@ -78,6 +78,10 @@ def set_manifest(text, revision, release, api, name):
 def set_plugin_toml(text, api, name):
     text = sub1(r'^api_version = \d+$', f'api_version = {api}', text, name)
     return re.sub(r'\bAPI \d+ checks\b', f'API {api} checks', text)
+
+
+def set_toolchain(text, rustc):
+    return sub1(r'^channel = "[^"]*"$', f'channel = "{rustc.split()[1]}"', text, 'rust-toolchain.toml')
 
 
 def set_readme(text, release, api, version):
@@ -232,11 +236,15 @@ def pin(out):
     for name in ('plugin.toml', 'civiel/plugin.toml'):
         p = ROOT / name
         p.write_text(set_plugin_toml(p.read_text(), api, name))
+    rustc = gate.host_rustc(release)
+    p = ROOT / 'rust-toolchain.toml'
+    p.write_text(set_toolchain(p.read_text(), rustc))
+    run('rustup', 'toolchain', 'install', '--no-self-update')
     run('cargo', 'update', '-p', 'ocs_plugin_api')
     ours = tomllib.loads((ROOT / 'Cargo.lock').read_text())['package']
     for args in codec_updates(ours, host['host_lock']['package']):
         run('cargo', 'update', *args)
-    gate.check(ROOT, revision, host['host_lock'], api)
+    gate.check(ROOT, revision, host['host_lock'], api, rustc)
 
     version = run('bash', 'scripts/version.sh').strip()
     previous = json.loads(run('gh', 'api', f'repos/{REPO}/releases/latest'))['tag_name']
@@ -255,6 +263,7 @@ def pin(out):
         f'- `ocs_plugin_api` in `Cargo.toml` and `civiel/Cargo.toml` → `{revision}`; `api_version = {api}` in both `plugin.toml` files.',
         '- `Cargo.lock`: `cargo update -p ocs_plugin_api`, with the codec packages that feed the wire schema moved to the host\'s lockfile:',
         *[f'  {l}' for l in lock_lines],
+        f'- `rust-toolchain.toml` → the compiler that built the host, `{rustc}`: the host loads no plugin built with another.',
         '- `src/lib.rs`: the wire-schema hash this build reports (see Checked).',
         f'- Version {version} (`scripts/version.sh`), a release-notes entry, the README badges, pin sentence and download table.',
         '',
@@ -324,7 +333,7 @@ def pr_text(result, run_url):
     if ok:
         checks = [
             f"- `pin_host.py` ran the check of `scripts/check_host_api.py` on the result, and the publishing job ran it "
-            f"again: both plugins match {result['release']}, including the locked codec sources.",
+            f"again: both plugins match {result['release']}, including the locked codec sources and the host's compiler.",
             f"- {result['schema']}.",
             '- `cargo test --lib --tests --locked -p open-infra -p nlcspp`, `cargo test --lib --locked -p open-infra-civiel` '
             f'and `tests.test_host_api` pass in [the run that opened this]({run_url}). The full CI runs on this pull request.']
@@ -343,7 +352,7 @@ def apply(out, body_path):
     host = gate.latest_host()
     if host['release'] != result['release']:
         sys.exit(f"The pin is for {result['release']}, but the latest host release is {host['release']}")
-    gate.check(ROOT, host['revision'], host['host_lock'], host['api_version'])
+    gate.check(ROOT, host['revision'], host['host_lock'], host['api_version'], gate.host_rustc(host['release']))
     version = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version']
     if version != result['version']:
         sys.exit(f"Cargo.toml has version {version}, the pin says {result['version']}")

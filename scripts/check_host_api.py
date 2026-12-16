@@ -5,16 +5,25 @@ from pathlib import Path
 import subprocess
 import sys
 import tomllib
+import urllib.request
 
 HOST = 'HakanSeven12/OpenCADStudio'
 CODEC = ('opencaddocument', 'acadrust', 'serde-reflection')
+BINARY = '-windows-x86_64-portable.exe'
+VERSION_INFO = re.compile(rb'\{"acadrust_source":"[^"]*"[^{}]{0,800}?"rustc_version":"([^"]+)"[^{}]{0,200}\}')
 
 
 def gh(path):
     return json.loads(subprocess.check_output(['gh', 'api', f'repos/{HOST}/{path}']))
 
 
-def check(root, revision, host_lock, api_version):
+def toolchain(root):
+    return tomllib.loads((root / 'rust-toolchain.toml').read_text())['toolchain']['channel']
+
+
+def check(root, revision, host_lock, api_version, rustc):
+    if rustc.split()[1:2] != [toolchain(root)]:
+        raise ValueError(f'rust-toolchain.toml: channel must be the host compiler, {rustc}')
     for name in ('Cargo.toml', 'civiel/Cargo.toml'):
         manifest = tomllib.loads((root / name).read_text())
         api = manifest['dependencies']['ocs_plugin_api']
@@ -38,6 +47,22 @@ def check(root, revision, host_lock, api_version):
             raise ValueError(f'Cargo.lock: {name} differs from released host')
 
 
+def version_info(chunks):
+    tail = b''
+    for chunk in chunks:
+        tail = tail[-2048:] + chunk
+        if m := VERSION_INFO.search(tail):
+            return json.loads(m[0])
+    raise ValueError('The host binary embeds no plugin version info')
+
+
+def host_rustc(release):
+    assets = gh(f'releases/tags/{release}')['assets']
+    url = next(a['browser_download_url'] for a in assets if a['name'].endswith(BINARY))
+    with urllib.request.urlopen(url, timeout=120) as response:
+        return version_info(iter(lambda: response.read(1 << 20), b''))['rustc_version']
+
+
 def latest_host():
     import base64
     release = gh('releases/latest')['tag_name']
@@ -53,8 +78,9 @@ def latest_host():
 def main():
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     host = latest_host()
-    check(root, host['revision'], host['host_lock'], host['api_version'])
-    print(f"Both plugins match {host['release']} ({host['revision']}), including locked codec sources")
+    rustc = host_rustc(host['release'])
+    check(root, host['revision'], host['host_lock'], host['api_version'], rustc)
+    print(f"Both plugins match {host['release']} ({host['revision']}), including locked codec sources and {rustc}")
 
 if __name__ == '__main__':
     main()
