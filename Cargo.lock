@@ -2817,6 +2817,7 @@ dependencies = [
  "earcutr 0.4.3",
  "eframe",
  "egui_extras",
+ "encoding_rs",
  "flate2",
  "hex",
  "image",

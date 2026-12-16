@@ -57,6 +57,7 @@ tiff = "0.11"
 copc-rs = { git = "https://github.com/pka/copc-rs", rev = "1cff2a6be1f4d9a421610c22268af2a920cee1c8" }
 # Local GIS files: Shapefile, GeoPackage (SQLite, built in), KMZ (zip)
 shapefile = "0.9"
+encoding_rs = "0.8"
 rusqlite = { version = "0.41", features = ["bundled"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # Point cloud files (LAS/LAZ) and their CRS: the versions copc-rs uses

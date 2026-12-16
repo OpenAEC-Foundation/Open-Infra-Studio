@@ -157,14 +157,10 @@ pub fn world_file(path: &Path, w: u32, h: u32) -> Option<[f64; 4]> {
 }
 
 pub fn prj_crs(path: &Path) -> Result<Option<String>, String> {
-    let Ok(wkt) = std::fs::read_to_string(path.with_extension("prj")) else { return Ok(None) };
-    match super::files::crs_from_wkt(&wkt) {
-        Some(code) => Ok(Some(code)),
-        None => {
-            let file = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-            Err(format!("{}: GIS_RASTER_IMPORT \"{}\" EPSG:code", super::files::unread_warning(&file, &super::files::wkt_name(&wkt)), path.display()))
-        }
-    }
+    super::files::prj_beside(path).map_err(|name| {
+        let file = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        format!("{}: GIS_RASTER_IMPORT \"{}\" EPSG:code", super::files::unread_warning(&file, &name), path.display())
+    })
 }
 
 fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {

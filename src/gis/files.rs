@@ -144,12 +144,23 @@ fn wkt_identity(wkt: &str) -> (Option<String>, Option<String>) {
     }
 }
 
-pub(crate) fn wkt_name(wkt: &str) -> String {
+fn wkt_name(wkt: &str) -> String {
     super::wkt::identity(wkt).and_then(|ids| ids.first()?.name.clone()).unwrap_or_else(|| ".prj".into())
 }
 
 pub(crate) fn unread_warning(format: &str, name: &str) -> String {
     format!("{format}: .prj {name} {}", tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
+}
+
+pub(crate) fn prj_beside(path: &Path) -> Result<Option<String>, String> {
+    let bytes = match std::fs::read(path.with_extension("prj")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(path.with_extension("prj").file_name().map_or_else(|| ".prj".into(), |n| n.to_string_lossy().into_owned())),
+    };
+    let wkt = String::from_utf8(bytes).unwrap_or_else(|e| encoding_rs::WINDOWS_1252.decode_without_bom_handling(e.as_bytes()).0.into_owned());
+    let wkt = wkt.trim_start_matches('\u{feff}');
+    crs_from_wkt(wkt).map(Some).ok_or_else(|| wkt_name(wkt))
 }
 
 pub(crate) fn crs_from_wkt(wkt: &str) -> Option<String> {
@@ -215,9 +226,10 @@ fn dbf_value(v: &shapefile::dbase::FieldValue) -> Value {
 pub fn shapefile(path: &Path) -> Result<FileData, String> {
     use shapefile::Shape;
     let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("Shapefile {}: {e}", path.display()))?;
-    let prj = std::fs::read_to_string(path.with_extension("prj")).ok();
-    let crs = prj.as_deref().and_then(crs_from_wkt);
-    let unread_crs = prj.filter(|_| crs.is_none()).map(|wkt| wkt_name(&wkt));
+    let (crs, unread_crs) = match prj_beside(path) {
+        Ok(crs) => (crs, None),
+        Err(name) => (None, Some(name)),
+    };
     let warnings = unread_crs.iter().map(|name| unread_warning("Shapefile", name)).collect();
     let mut features = Vec::new();
     for item in reader.iter_shapes_and_records() {
