@@ -35,6 +35,7 @@ pub struct Shape {
     pub points: Vec<[f64; 3]>,
     pub texts: Vec<String>,
     pub counts: Vec<usize>,
+    pub bends: Vec<i64>,
     pub length: f64,
     pub area: f64,
     pub outline: Vec<Vec<[f64; 3]>>,
@@ -68,6 +69,11 @@ impl State {
         self.fingerprint = self.make_fingerprint();
     }
 
+    pub fn reshape(&mut self, mut f: impl FnMut(&mut Shape)) {
+        self.shapes.values_mut().for_each(&mut f);
+        self.fingerprint = self.make_fingerprint();
+    }
+
     fn make_fingerprint(&self) -> u64 {
         let mut h = Fnv::new();
         h.text(&self.kind);
@@ -92,6 +98,9 @@ impl State {
             }
             for c in &s.counts {
                 h.u64(*c as u64);
+            }
+            for b in &s.bends {
+                h.u64(*b as u64);
             }
         }
         h.0
@@ -119,11 +128,13 @@ impl State {
     }
 }
 
+pub type Carried = &'static [(&'static str, &'static [&'static str])];
+
 pub struct Side {
     pub name: String,
     pub drawing: Option<Uuid>,
     pub states: Vec<State>,
-    pub carries: Option<Vec<&'static str>>,
+    pub carries: Option<Carried>,
 }
 
 impl Side {
@@ -182,6 +193,7 @@ impl Side {
             s.described = described.contains(&id);
             states.push(s);
         }
+        states.extend(sheets(doc, f, namespace));
         let mut seen: HashMap<(String, String), usize> = HashMap::new();
         for st in states.iter().filter(|s| s.role != Role::Plain) {
             *seen.entry((st.kind.clone(), st.name.clone())).or_default() += 1;
@@ -195,6 +207,28 @@ impl Side {
         }
         Side { name: name.to_string(), drawing, states, carries: None }
     }
+}
+
+fn sheets(doc: &CadDocument, f: f64, namespace: Uuid) -> Vec<State> {
+    use ocs_plugin_api::host::codec::objects::ObjectType;
+    let mut out = Vec::new();
+    for record in doc.block_records.iter().filter(|r| r.name.to_ascii_uppercase().starts_with("*PAPER_SPACE")) {
+        let parts: Vec<&EntityType> = record.entity_handles.iter().filter_map(|h| doc.get_entity(*h)).filter(|e| crate::object_data::value(e, "bladen").is_some()).collect();
+        let Some(set) = parts.first().and_then(|e| crate::object_data::value(e, "bladen")) else { continue };
+        let layout = match doc.objects.get(&record.layout) {
+            Some(ObjectType::Layout(l)) => l.name.clone(),
+            _ => record.name.clone(),
+        };
+        let mut shapes: Vec<Shape> = parts.iter().map(|e| shape_of(e, f)).collect();
+        let at = |sh: &Shape| sh.points.first().map(|p| p.map(|v| (v * 1000.0).round() as i64)).unwrap_or_default();
+        shapes.sort_by(|a, b| (&a.layer, &a.entity, at(a), &a.texts).cmp(&(&b.layer, &b.entity, at(b), &b.texts)));
+        let fields = BTreeMap::from([("bladen".to_string(), set.to_string())]);
+        let id = crate::identity::derive(namespace, &format!("sheet:{layout}"));
+        let mut s = State::new(id, "bladen".into(), layout, set.to_string(), fields, shapes.into_iter().enumerate().map(|(i, sh)| (i as u32, sh)).collect());
+        s.handles = parts.iter().map(|e| e.common().handle).collect();
+        out.push(s);
+    }
+    out
 }
 
 fn described_id(e: &EntityType, namespace: Uuid) -> Option<Uuid> {
@@ -259,8 +293,12 @@ fn describe(fields: &BTreeMap<String, String>, first: &str, layer: &str) -> (Str
         }
         _ => {
             let name = get("naam").or_else(|| get("name")).unwrap_or(if value.is_empty() { first } else { value });
+            let name = match get("oppervlak") {
+                Some(surface) => format!("{name} ({surface})"),
+                None => name.to_string(),
+            };
             let group = get("as").or(get("corridor")).map(str::to_string).unwrap_or_else(|| if value.is_empty() { layer_group(layer) } else { value.to_string() });
-            (if first.is_empty() { "object".into() } else { first.to_string() }, name.to_string(), group)
+            (if first.is_empty() { "object".into() } else { first.to_string() }, name, group)
         }
     }
 }
@@ -364,12 +402,15 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
         }
         EntityType::LwPolyline(l) => {
             s.points = l.vertices.iter().map(|v| [v.location.x / f, v.location.y / f, l.elevation / f]).collect();
-            s.outline = vec![ring(&s.points, l.is_closed)];
-            s.counts = vec![l.vertices.iter().filter(|v| v.bulge != 0.0).count()];
+            let bulges: Vec<f64> = l.vertices.iter().map(|v| v.bulge).collect();
+            s.outline = vec![bulged(&s.points, &bulges, l.is_closed)];
+            s.bends = bends(&bulges);
         }
         EntityType::Polyline2D(l) => {
             s.points = l.vertices.iter().map(|v| m(&v.location)).collect();
-            s.outline = vec![ring(&s.points, l.flags.is_closed())];
+            let bulges: Vec<f64> = l.vertices.iter().map(|v| v.bulge).collect();
+            s.outline = vec![bulged(&s.points, &bulges, l.flags.is_closed())];
+            s.bends = bends(&bulges);
         }
         EntityType::Polyline3D(l) => {
             s.points = l.vertices.iter().map(|v| m(&v.position)).collect();
@@ -490,8 +531,41 @@ fn box_of(b: &ocs_plugin_api::host::codec::BoundingBox3D, f: f64) -> Vec<[f64; 3
     vec![[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [x0, y0, z]]
 }
 
+fn bends(bulges: &[f64]) -> Vec<i64> {
+    if bulges.iter().all(|b| *b == 0.0) {
+        return Vec::new();
+    }
+    bulges.iter().map(|b| (b * 1e6).round() as i64).collect()
+}
+
+fn bulged(points: &[[f64; 3]], bulges: &[f64], closed: bool) -> Vec<[f64; 3]> {
+    let n = points.len();
+    let segments = if closed && n > 2 { n } else { n.saturating_sub(1) };
+    let mut out = points.first().map(|p| vec![*p]).unwrap_or_default();
+    for i in 0..segments {
+        let (a, b) = (points[i], points[(i + 1) % n]);
+        let bulge = bulges.get(i).copied().unwrap_or(0.0);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let chord = dx.hypot(dy);
+        if bulge == 0.0 || !bulge.is_finite() || chord == 0.0 {
+            out.push(b);
+            continue;
+        }
+        let sagitta = bulge * chord / 2.0;
+        let (nx, ny) = (dy / chord, -dx / chord);
+        let r = (chord * chord / 4.0 + sagitta * sagitta) / (2.0 * sagitta.abs());
+        let toward = sagitta.signum();
+        let mid = [(a[0] + b[0]) / 2.0 + nx * sagitta, (a[1] + b[1]) / 2.0 + ny * sagitta];
+        let c = [mid[0] - nx * toward * r, mid[1] - ny * toward * r, a[2]];
+        let start = (a[1] - c[1]).atan2(a[0] - c[0]);
+        let sweep = 4.0 * bulge.atan();
+        out.extend(arc(c, r, start, sweep).into_iter().skip(1));
+    }
+    out
+}
+
 fn arc(c: [f64; 3], r: f64, start: f64, sweep: f64) -> Vec<[f64; 3]> {
-    let n = ((sweep / std::f64::consts::TAU) * 32.0).ceil().max(4.0) as usize;
+    let n = ((sweep.abs() / std::f64::consts::TAU) * 32.0).ceil().max(4.0) as usize;
     (0..=n).map(|i| {
         let t = start + sweep * i as f64 / n as f64;
         [c[0] + r * t.cos(), c[1] + r * t.sin(), c[2]]
@@ -539,6 +613,7 @@ impl Change {
 pub struct Word {
     pub text: String,
     pub followed: bool,
+    pub field: String,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -630,23 +705,32 @@ impl Report {
                 .into(),
             );
         }
-        for (role, label) in [(Role::Design, tr("Objecten", "Objects")), (Role::Derived, tr("Afgeleid (labels, profielen, analyses)", "Derived (labels, profiles, analyses)")), (Role::Plain, tr("Losse CAD-elementen", "Plain CAD entities"))] {
-            let parts: Vec<String> = Change::ALL.iter().filter_map(|c| {
-                let n = self.count(role, *c);
-                (n > 0).then(|| format!("{n} {}", c.label()))
-            }).collect();
-            if !parts.is_empty() {
-                out.push(format!("{label}: {}", parts.join(", ")));
-            }
-        }
-        if self.outside > 0 {
-            out.push(format!(
+        out.extend([Role::Design, Role::Derived, Role::Plain].into_iter().filter_map(|role| self.count_line(role)));
+        out.extend(self.outside_line());
+        out
+    }
+
+    pub fn count_line(&self, role: Role) -> Option<String> {
+        let label = match role {
+            Role::Design => tr("Objecten", "Objects"),
+            Role::Derived => tr("Afgeleid (labels, profielen, bladen, analyses)", "Derived (labels, profiles, sheets, analyses)"),
+            Role::Plain => tr("Losse CAD-elementen", "Plain CAD entities"),
+        };
+        let parts: Vec<String> = Change::ALL.iter().filter_map(|c| {
+            let n = self.count(role, *c);
+            (n > 0).then(|| format!("{n} {}", c.label()))
+        }).collect();
+        (!parts.is_empty()).then(|| format!("{label}: {}", parts.join(", ")))
+    }
+
+    pub fn outside_line(&self) -> Option<String> {
+        (self.outside > 0).then(|| {
+            format!(
                 "{}: {}",
                 tr("Niet vergeleken (een GWSW-bestand draagt alleen de putten en leidingen van CIV_SEWER-riolen)", "Not compared (a GWSW file carries only the manholes and pipes of CIV_SEWER sewers)"),
                 self.outside
-            ));
-        }
-        out
+            )
+        })
     }
 
     pub fn csv(&self) -> String {
@@ -742,12 +826,19 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     adopt_ids(&mut after, &before);
     let mut rows = Vec::new();
     let mut outside = 0;
-    let fields = if before.carries.is_none() && after.carries.is_none() { Fields::All } else { Fields::Shared };
+    let written: Option<HashMap<&str, Vec<&str>>> = before.carries.or(after.carries).map(|kinds| {
+        let file: Vec<&State> = [&before, &after].into_iter().filter(|side| side.carries.is_some()).flat_map(|side| &side.states).collect();
+        kinds.iter().map(|(kind, list)| (*kind, list.iter().copied().filter(|f| file.iter().any(|s| s.kind == *kind && s.fields.contains_key(*f))).collect())).collect()
+    });
+    let fields = |kind: &str| match &written {
+        None => Fields::All,
+        Some(kinds) => Fields::Only(kinds.get(kind).map_or(&[][..], Vec::as_slice)),
+    };
+    let carries_kind = |kinds: Carried, kind: &str| kinds.iter().any(|(k, _)| *k == kind);
     let by_id = |side: &Side| -> HashMap<Uuid, usize> { side.states.iter().enumerate().filter(|(_, s)| s.role != Role::Plain).map(|(i, s)| (s.id, i)).collect() };
     let (before_by_id, after_by_id) = (by_id(&before), by_id(&after));
-    let shared = before_by_id.keys().filter(|id| after_by_id.contains_key(id)).count();
+    let shared = before_by_id.keys().any(|id| after_by_id.contains_key(id));
     let same_drawing = before.drawing.is_some() && before.drawing == after.drawing;
-    let unrelated = shared == 0 && !same_drawing && !(before_by_id.is_empty() && after_by_id.is_empty());
     let mut group_of: HashMap<String, String> = HashMap::new();
     for (id, &i) in &before_by_id {
         if let Some(&j) = after_by_id.get(id) {
@@ -756,21 +847,21 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     }
     let groups = |side: &Side| -> HashSet<String> { side.states.iter().map(|t| t.group.clone()).chain(group_of.values().cloned()).collect() };
     let (before_groups, after_groups) = (groups(&before), groups(&after));
-    let carries = |side: &Side, side_groups: &HashSet<String>, s: &State, other_group: &str| match &side.carries {
+    let carries = |side: &Side, side_groups: &HashSet<String>, s: &State, other_group: &str| match side.carries {
         None => true,
-        Some(kinds) => kinds.contains(&s.kind.as_str()) && side_groups.contains(other_group),
+        Some(kinds) => carries_kind(kinds, &s.kind) && side_groups.contains(other_group),
     };
     for (i, s) in before.states.iter().enumerate() {
         if s.role == Role::Plain {
             continue;
         }
-        if after.carries.as_ref().is_some_and(|kinds| !kinds.contains(&s.kind.as_str())) {
+        if after.carries.is_some_and(|kinds| !carries_kind(kinds, &s.kind)) {
             outside += 1;
             continue;
         }
         match after_by_id.get(&s.id) {
             Some(&j) => {
-                let (change, words, moved) = differ(s, &after.states[j], fields);
+                let (change, words, moved) = differ(s, &after.states[j], fields(&s.kind));
                 rows.push(Row { change, role: s.role, kind: s.kind.clone(), name: s.name.clone(), group: s.group.clone(), id: s.id, words, moved, before: Some(i), after: Some(j) });
             }
             None if !carries(&after, &after_groups, s, &s.group) => outside += 1,
@@ -794,6 +885,9 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     } else {
         plain(&before, &after, same_drawing, &mut rows)
     };
+    own_levels(&before, &after, &mut rows);
+    let matched = shared || rows.iter().any(|r| r.before.is_some() && r.after.is_some());
+    let unrelated = !matched && !same_drawing && !before.states.is_empty() && !after.states.is_empty();
     rows.sort_by(|a, b| {
         (a.change, a.role, &a.group, kind_order(&a.kind), &a.kind, natural(&a.name)).cmp(&(b.change, b.role, &b.group, kind_order(&b.kind), &b.kind, natural(&b.name)))
     });
@@ -856,12 +950,50 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Fields {
+enum Fields<'a> {
     All,
-    Shared,
+    Only(&'a [&'a str]),
 }
 
-fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, Option<Move>) {
+const LEVELS: [&str; 3] = ["bob_van", "bob_naar", "verhang"];
+
+fn own_levels(before: &Side, after: &Side, rows: &mut [Row]) {
+    let state = |r: &Row| r.before.map(|i| &before.states[i]).or(r.after.map(|j| &after.states[j]));
+    let end = |r: &Row, k: &str| state(r).and_then(|s| s.fields.get(k)).map(|n| (r.group.clone(), n.clone()));
+    let mut causes: HashSet<(String, String)> = HashSet::new();
+    for r in rows.iter().filter(|r| r.kind == "riool/put" && r.change != Change::Unchanged) {
+        if matches!(r.change, Change::New | Change::Removed) || r.moved.is_some() || r.words.iter().any(|w| !matches!(w.field.as_str(), "bob_laagst" | "diepte")) {
+            causes.insert((r.group.clone(), r.name.clone()));
+        }
+    }
+    let pipes: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].kind == "riool/leiding").collect();
+    let ground_moved = rows.iter().any(|r| r.kind == "terrein" && r.change != Change::Unchanged);
+    let follows: Vec<usize> = pipes.iter().copied().filter(|&i| !ground_moved && rows[i].words.iter().any(|w| w.followed && LEVELS.contains(&w.field.as_str()))).collect();
+    let mut caused: HashSet<usize> = pipes.iter().copied().filter(|&i| {
+        let r = &rows[i];
+        matches!(r.change, Change::New | Change::Removed) || r.words.iter().any(|w| !w.followed) || ["van", "naar"].iter().any(|k| end(r, k).is_some_and(|e| causes.contains(&e)))
+    }).collect();
+    loop {
+        let reached: Vec<usize> = follows.iter().copied().filter(|i| !caused.contains(i)).filter(|&i| {
+            let ends: Vec<_> = ["van", "naar"].iter().filter_map(|k| end(&rows[i], k)).collect();
+            caused.iter().any(|&j| ["van", "naar"].iter().filter_map(|k| end(&rows[j], k)).any(|e| ends.contains(&e)))
+        }).collect();
+        if reached.is_empty() {
+            break;
+        }
+        caused.extend(reached);
+    }
+    for i in follows.into_iter().filter(|i| !caused.contains(i)) {
+        let r = &mut rows[i];
+        for w in r.words.iter_mut().filter(|w| LEVELS.contains(&w.field.as_str())) {
+            w.followed = false;
+        }
+        r.words.sort_by_key(|w| w.followed);
+        r.change = Change::Changed;
+    }
+}
+
+fn differ(before: &State, after: &State, fields: Fields<'_>) -> (Change, Vec<Word>, Option<Move>) {
     if after.fingerprint == before.fingerprint {
         return (Change::Unchanged, Vec::new(), None);
     }
@@ -870,7 +1002,11 @@ fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, 
     }
     let mut words = Vec::new();
     let kind = after.kind.as_str();
-    let mut keys: Vec<&String> = after.fields.keys().chain(before.fields.keys().filter(|k| !after.fields.contains_key(*k))).filter(|k| compared_field(k)).collect();
+    let carried = |k: &str| match fields {
+        Fields::All => true,
+        Fields::Only(list) => list.contains(&k),
+    };
+    let mut keys: Vec<&String> = after.fields.keys().chain(before.fields.keys().filter(|k| !after.fields.contains_key(*k))).filter(|k| compared_field(k) && carried(k)).collect();
     keys.sort_by_key(|k| (FIELD_ORDER.iter().position(|f| f == k).unwrap_or(FIELD_ORDER.len()), k.as_str()));
     for k in keys {
         let (old, new) = (before.fields.get(k), after.fields.get(k));
@@ -879,17 +1015,20 @@ fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, 
         if same_value(info.unit, o, n) {
             continue;
         }
-        let followed = computed(kind, k, &after.fields);
-        if (old.is_none() || new.is_none()) && (fields == Fields::Shared || followed || computed(kind, k, &before.fields)) {
+        let followed = match fields {
+            Fields::All => computed(kind, k, &after.fields),
+            Fields::Only(_) => LEVELS.contains(&k.as_str()) && computed(kind, k, &before.fields),
+        };
+        if fields == Fields::All && (old.is_none() || new.is_none()) && (followed || computed(kind, k, &before.fields)) {
             continue;
         }
-        words.push(Word { text: format!("{} {} → {}", info.label(k), show(info.unit, o), show_unit(info.unit, n)), followed });
+        words.push(Word { text: format!("{} {} → {}", info.label(k), show(info.unit, o), show_unit(info.unit, n)), followed, field: k.to_string() });
     }
     let status = |s: &State| s.shapes.values().next().and_then(|sh| crate::nlcs::parse_layer(&sh.layer).ok()).map(|l| l.status);
     let (so, st) = (status(after), status(before));
     if let (Some(a), Some(b)) = (so, st) {
         if a != b {
-            words.push(Word { text: format!("status {} → {}", status_label(b), status_label(a)), followed: false });
+            words.push(Word { text: format!("status {} → {}", status_label(b), status_label(a)), followed: false, field: String::new() });
         }
     }
     let follows = shape_follows(kind) || after.role == Role::Derived;
@@ -899,18 +1038,18 @@ fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, 
         if has_length_field && w.1 {
             continue;
         }
-        words.push(Word { text: w.0, followed: follows });
+        words.push(Word { text: w.0, followed: follows, field: String::new() });
     }
     let layers = |s: &State| s.shapes.values().map(|sh| sh.layer.to_ascii_uppercase()).filter(|l| !l.is_empty()).collect::<std::collections::BTreeSet<_>>();
     let (lo, lt) = (layers(after), layers(before));
     if words.is_empty() && !lo.is_empty() && !lt.is_empty() && lo != lt {
         let only = |a: &std::collections::BTreeSet<String>, b: &std::collections::BTreeSet<String>| a.difference(b).cloned().collect::<Vec<_>>().join(", ");
-        words.push(Word { text: format!("{} {} → {}", tr("laag", "layer"), only(&lt, &lo), only(&lo, &lt)), followed: after.role == Role::Derived });
+        words.push(Word { text: format!("{} {} → {}", tr("laag", "layer"), only(&lt, &lo), only(&lo, &lt)), followed: after.role == Role::Derived, field: String::new() });
     }
     if words.is_empty() {
         let style = |s: &State| s.shapes.values().map(|sh| sh.style.clone()).collect::<Vec<_>>();
         if style(after) != style(before) && ![before, after].iter().any(|s| style(s).iter().all(String::is_empty)) {
-            words.push(Word { text: tr("kleur, lijntype of lijndikte gewijzigd", "colour, linetype or lineweight changed").into(), followed: false });
+            words.push(Word { text: tr("kleur, lijntype of lijndikte gewijzigd", "colour, linetype or lineweight changed").into(), followed: false, field: String::new() });
         } else {
             return (Change::Unchanged, Vec::new(), None);
         }
@@ -962,7 +1101,7 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
                     out.push((format!("{} {} m {})", tr("vorm gewijzigd (punten tot", "shape changed (points up to"), num(biggest, 2), tr("verplaatst", "moved")), false));
                 }
             }
-            let counts_differ = o.iter().zip(&t).any(|(a, b)| !a.counts.is_empty() && !b.counts.is_empty() && a.counts != b.counts);
+            let counts_differ = o.iter().zip(&t).any(|(a, b)| (!a.counts.is_empty() && !b.counts.is_empty() && a.counts != b.counts) || a.bends != b.bends);
             if biggest <= TOLERANCE_M && counts_differ {
                 out.push((tr("vorm gewijzigd", "shape changed").into(), false));
             }

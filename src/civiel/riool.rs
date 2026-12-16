@@ -2936,7 +2936,12 @@ fn gwsw_naam<'a>(naam: &'a str, bron: Option<&'a str>) -> &'a str {
     }
 }
 
-pub fn as_gwsw_names(side: &mut crate::compare::Side) {
+pub const GWSW_CARRIES: crate::compare::Carried = &[
+    ("riool/put", &["put", "stelsel", "maaiveld", "afmeting", "vorm", "bestaand"]),
+    ("riool/leiding", &["leiding", "van", "naar", "stelsel", "diameter", "materiaal", "bob_van", "bob_naar", "bestaand"]),
+];
+
+pub fn as_written_to_gwsw(side: &mut crate::compare::Side) {
     let mut names: HashMap<(String, String), String> = HashMap::new();
     for s in side.states.iter().filter(|s| s.kind == "riool/put") {
         if let (Some(net), Some(naam)) = (s.fields.get("riool"), s.fields.get("put")) {
@@ -2956,6 +2961,15 @@ pub fn as_gwsw_names(side: &mut crate::compare::Side) {
         };
         for (k, v) in names {
             s.set(k, v);
+        }
+        if s.kind == "riool/put" {
+            if s.fields.contains_key("maaiveld_schatting_m") {
+                s.set("maaiveld", String::new());
+            }
+            s.reshape(|shape| {
+                let n = shape.points.len().max(1) as f64;
+                shape.points = vec![shape.points.iter().fold([0.0; 3], |c, p| [c[0] + p[0] / n, c[1] + p[1] / n, c[2] + p[2] / n])];
+            });
         }
     }
 }
@@ -2992,9 +3006,7 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
             };
             let stelsel = Stelsel::from_gwsw(&prop(f, "type").unwrap_or_default(), &prop(f, "stelseltype").unwrap_or_default());
             fields.insert("stelsel".to_string(), stelsel.code().to_string());
-            if let Some(d) = prop(f, "ontwerp") {
-                fields.insert("bestaand".to_string(), if d == "nee" { "ja".into() } else { String::new() });
-            }
+            fields.insert("bestaand".to_string(), if prop(f, "ontwerp").as_deref() == Some("ja") { String::new() } else { "ja".into() });
             let mut shape = crate::compare::Shape::default();
             if pipe {
                 fields.insert("rol".into(), "leiding".into());
@@ -3029,20 +3041,26 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
                 let l = number(f, "lengte_put");
                 let round = prop(f, "vorm_put").is_none_or(|v| v.to_ascii_lowercase().contains("rond"));
                 let size = match (b, l) {
-                    (Some(b), Some(l)) if !round && (b - l).abs() > 1.0 => Some(format!("{b:.0}x{l:.0}")),
+                    (Some(b), Some(l)) if !round => Some(format!("{b:.0}x{l:.0}")),
                     (Some(b), _) => Some(format!("{b:.0}")),
                     _ => None,
                 };
                 if let Some(s) = size {
                     fields.insert("afmeting".into(), s);
                 }
+                if prop(f, "vorm_put").is_some() {
+                    fields.insert("vorm".into(), if round { "rond" } else { "rechthoekig" }.into());
+                }
                 let Some(p) = f.points.first().and_then(|p| at(*p)) else { continue };
                 shape.points = vec![p];
                 let r = b.unwrap_or(1000.0).max(l.unwrap_or(0.0)) / 2000.0;
-                shape.outline = vec![(0..=24).map(|i| {
-                    let t = std::f64::consts::TAU * f64::from(i) / 24.0;
-                    [p[0] + r * t.cos(), p[1] + r * t.sin(), 0.0]
-                }).collect()];
+                shape.outline = vec![match (round, b, l) {
+                    (false, Some(b), Some(l)) => vec![[-l, -b], [l, -b], [l, b], [-l, b], [-l, -b]].into_iter().map(|[x, y]| [p[0] + x / 2000.0, p[1] + y / 2000.0, 0.0]).collect(),
+                    _ => (0..=24).map(|i| {
+                        let t = std::f64::consts::TAU * f64::from(i) / 24.0;
+                        [p[0] + r * t.cos(), p[1] + r * t.sin(), 0.0]
+                    }).collect(),
+                }];
             }
             let kind = if pipe { "riool/leiding" } else { "riool/put" };
             let mut s = crate::compare::State::new(crate::identity::from_source(&uri), kind.into(), name, net, fields, std::collections::BTreeMap::from([(0, shape)]));
@@ -3051,7 +3069,33 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
         }
     }
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("GWSW").to_string();
-    Ok(crate::compare::Side { name, drawing: None, states, carries: Some(vec!["riool/put", "riool/leiding"]) })
+    turn_to_pipes(&mut states);
+    Ok(crate::compare::Side { name, drawing: None, states, carries: Some(GWSW_CARRIES) })
+}
+
+fn turn_to_pipes(states: &mut [crate::compare::State]) {
+    let along: HashMap<(String, String), f64> = ["naar", "van"]
+        .iter()
+        .flat_map(|end| states.iter().filter(|s| s.kind == "riool/leiding").map(move |s| (end, s)))
+        .filter_map(|(end, s)| {
+            let pts = &s.shapes.get(&0)?.points;
+            let (a, b) = (pts.first()?, pts.get(1)?);
+            Some(((s.group.clone(), s.fields.get(*end)?.clone()), (b[1] - a[1]).atan2(b[0] - a[0])))
+        })
+        .collect();
+    for s in states.iter_mut().filter(|s| s.fields.get("vorm").is_some_and(|v| v == "rechthoekig")) {
+        let Some(&dir) = along.get(&(s.group.clone(), s.name.clone())) else { continue };
+        let (cos, sin) = (dir.cos(), dir.sin());
+        s.reshape(|shape| {
+            let Some(c) = shape.points.first().copied() else { return };
+            for ring in &mut shape.outline {
+                for q in ring.iter_mut() {
+                    let (x, y) = (q[0] - c[0], q[1] - c[1]);
+                    *q = [c[0] + x * cos - y * sin, c[1] + x * sin + y * cos, q[2]];
+                }
+            }
+        });
+    }
 }
 
 type Who = (uuid::Uuid, Option<String>);

@@ -66,6 +66,12 @@ impl ComparePage {
             }
         }
         if let Some(r) = poll(&mut self.clearing) {
+            if r.is_ok() {
+                if let Some(o) = &mut self.outcome {
+                    o.overlay = 0;
+                    o.drawn.clear();
+                }
+            }
             self.message = Some(match r {
                 Ok(n) => (true, format!("{} {n} {}", tr("Overlay gewist:", "Overlay cleared:"), tr("elementen", "entities"))),
                 Err(e) => (false, e),
@@ -115,8 +121,11 @@ impl ComparePage {
                     badge(ui, &format!("{} {}", r.count(Role::Design, c), c.label()), colour(c));
                 }
             });
-            for line in r.summary().iter().skip(1) {
+            for line in [Role::Derived, Role::Plain].into_iter().filter_map(|role| r.count_line(role)).chain(r.outside_line()) {
                 ui.label(RichText::new(line).small());
+            }
+            if o.overlay > 0 {
+                ui.label(RichText::new(run::overlay_stays()).small());
             }
         });
         if r.unrelated {
@@ -165,17 +174,18 @@ impl ComparePage {
             }
         });
         if let Some(row) = clicked {
-            zoom_to(r, row, o.f);
+            let drawn = r.rows.iter().position(|x| std::ptr::eq(x, row)).and_then(|i| o.drawn.get(&i)).cloned().unwrap_or_default();
+            zoom_to(r, row, &drawn, o.f);
         }
     }
 
     pub fn actions(&mut self, ui: &mut egui::Ui) {
         button_bar(ui, |ui| {
-            let ready = !self.path.trim().is_empty() && self.job.is_none();
+            let ready = !self.path.trim().is_empty() && self.job.is_none() && self.clearing.is_none();
             if ui.add_enabled(ready, primary_button(tr("Vergelijken", "Compare"))).clicked() {
                 self.start();
             }
-            if ui.add_enabled(self.clearing.is_none(), egui::Button::new(tr("Overlay wissen", "Clear overlay"))).clicked() {
+            if ui.add_enabled(self.clearing.is_none() && self.job.is_none(), egui::Button::new(tr("Overlay wissen", "Clear overlay"))).clicked() {
                 self.clearing = Some(Job::spawn(tr("Overlay wissen…", "Clearing the overlay…"), |_| bridge::as_one_step(tr("Vergelijking wissen", "Clear comparison"), run::clear)));
             }
             job_status(ui, &self.job);
@@ -199,23 +209,25 @@ fn word(ui: &mut egui::Ui, text: &str, followed: bool) {
     ui.label(job);
 }
 
-fn zoom_to(r: &crate::compare::Report, row: &Row, f: f64) {
-    let handles = r.before_state(row).map(|s| s.handles.clone()).unwrap_or_default();
+fn zoom_to(r: &crate::compare::Report, row: &Row, drawn: &[ocs_plugin_api::host::codec::Handle], f: f64) {
+    let own = r.before_state(row).map(|s| s.handles.clone()).unwrap_or_default();
+    let handles = if own.is_empty() { drawn.to_vec() } else { own };
     let extents: Vec<([f64; 2], [f64; 2])> = [r.before_state(row), r.after_state(row)].into_iter().flatten().filter_map(|s| s.extent()).collect();
-    let Some(first) = extents.first() else { return };
-    let (mut min, mut max) = *first;
-    for (a, b) in &extents {
-        min = [min[0].min(a[0]), min[1].min(a[1])];
-        max = [max[0].max(b[0]), max[1].max(b[1])];
-    }
-    let pad = ((max[0] - min[0]).max(max[1] - min[1]) * 0.5).max(5.0);
-    let (min, max) = ([(min[0] - pad) * f, (min[1] - pad) * f], [(max[0] + pad) * f, (max[1] + pad) * f]);
+    let window = extents.split_first().map(|(first, rest)| {
+        let (mut min, mut max) = *first;
+        for (a, b) in rest {
+            min = [min[0].min(a[0]), min[1].min(a[1])];
+            max = [max[0].max(b[0]), max[1].max(b[1])];
+        }
+        let pad = ((max[0] - min[0]).max(max[1] - min[1]) * 0.5).max(5.0);
+        ([(min[0] - pad) * f, (min[1] - pad) * f], [(max[0] + pad) * f, (max[1] + pad) * f])
+    });
     bridge::spawn_command(move || {
-        if let Err(e) = bridge::zoom_window(min, max) {
-            bridge::error(&e);
+        if let Some((min, max)) = window {
+            if let Err(e) = bridge::zoom_window(min, max) {
+                bridge::error(&e);
+            }
         }
-        if !handles.is_empty() {
-            let _ = bridge::select(&handles);
-        }
+        let _ = bridge::select(&handles);
     });
 }
