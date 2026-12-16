@@ -309,7 +309,10 @@ impl InteractiveCommand for AreaCmd {
             return CommandStep::Cancel;
         }
         let mut site = self.site.clone();
-        site.set_origin((pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0);
+        if let Err(e) = site.set_origin((pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0) {
+            bridge::error(&format!("Gebied niet opgeslagen: {e}"));
+            return CommandStep::Cancel;
+        }
         site.width = (w * 10.0).round() / 10.0;
         site.height = (h * 10.0).round() / 10.0;
         bridge::spawn_command(move || match bridge::save_site(&site) {
@@ -856,6 +859,14 @@ fn server_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
+fn path_and_crs(rest: &str) -> (&str, Option<String>) {
+    let rest = rest.trim();
+    match rest.rsplit_once(char::is_whitespace) {
+        Some((path, code)) if ["EPSG:", "ESRI:"].iter().any(|a| code.to_ascii_uppercase().starts_with(a)) => (path.trim().trim_matches('"'), Some(code.to_string())),
+        _ => (rest.trim_matches('"'), None),
+    }
+}
+
 fn require_site(host: &mut dyn HostApi) -> Option<Site> {
     let s = bridge::site();
     if s.is_none() {
@@ -939,16 +950,15 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         format!("{b:.5} N {a:.5} E")
     };
     bridge::spawn_command(move || {
-        if let Err(e) = gis::crs::ensure(&site.crs) {
-            return bridge::error(&format!("GIS_SITE: {}: {e}", site.crs));
-        }
-        if rd {
-            site.reproject_origin();
-            site.set_origin(a, b);
+        let placed = if rd {
+            site.set_origin(a, b).and_then(|()| site.reproject_origin()).and_then(|()| site.set_origin(a, b))
         } else {
             site.lon = a;
             site.lat = b;
-            site.reproject_origin();
+            site.reproject_origin()
+        };
+        if let Err(e) = placed {
+            return bridge::error(&format!("GIS_SITE: {e}"));
         }
         save_site_reply(site)
     });
@@ -1480,14 +1490,15 @@ impl OpenInfra {
                 }
             }
             "GIS_RASTER_IMPORT" => {
-                let arg = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim().trim_matches('"').to_string()).unwrap_or_default();
+                let (arg, chosen) = path_and_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
+                let arg = arg.to_string();
                 let Some(site) = require_site(host) else { return true };
                 if arg.is_empty() {
-                    host.push_error(&format!("[Open Infra] GIS_RASTER_IMPORT <bestand> ({})", gis::rasterbestand::EXTENSIONS.join(", ")));
+                    host.push_error(&format!("[Open Infra] GIS_RASTER_IMPORT <bestand> [EPSG:code] ({})", gis::rasterbestand::EXTENSIONS.join(", ")));
                     bridge::reply(false, "geef een bestand");
                 } else {
                     host.push_info("[Open Infra] GIS_RASTER_IMPORT …");
-                    bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, std::path::Path::new(&arg), &|_| {}) {
+                    bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, std::path::Path::new(&arg), chosen.as_deref(), &|_| {}) {
                         Ok(m) => bridge::info(&m),
                         Err(e) => bridge::error(&format!("GIS_RASTER_IMPORT: {e}")),
                     });
@@ -1505,13 +1516,13 @@ impl OpenInfra {
             }
             "GIS_VEHICLES" | "GIS_LIBRARY" => open(host, ui::Tab::Library),
             "GIS_FILE" => {
-                let arg = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim().trim_matches('"')).unwrap_or("");
+                let (arg, chosen) = path_and_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
                 let kind = gis::files::kind(std::path::Path::new(arg));
                 if !arg.is_empty() && matches!(kind, gis::files::Kind::Raster | gis::files::Kind::PointCloud) {
                     let Some(site) = require_site(host) else { return true };
                     let path = std::path::PathBuf::from(arg);
                     host.push_info(&format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
-                    bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, &path, &|_| {}) {
+                    bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, &path, chosen.as_deref(), &|_| {}) {
                         Ok(m) => bridge::info(&m),
                         Err(e) => bridge::error(&format!("{}: {e}", path.display())),
                     });
@@ -1520,9 +1531,9 @@ impl OpenInfra {
                 } else if arg.is_empty() {
                     open(host, ui::Tab::Files);
                 } else if ui::open(ui::Tab::Files).is_ok() {
-                    ui::send(ui::UiMsg::File(arg.into()));
+                    ui::send(ui::UiMsg::File(arg.into(), chosen));
                 } else {
-                    file_import(host, arg, None, None);
+                    file_import(host, arg, chosen, None);
                 }
             }
             "GIS_BGT_UPDATE" => {
@@ -1566,11 +1577,8 @@ impl OpenInfra {
             "GIS_FILE_IMPORT" => {
                 let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim()).unwrap_or("");
                 let (rest, survey) = survey::split_option(rest);
-                let (path, crs) = match rest.rsplit_once(char::is_whitespace) {
-                    Some((p, c)) if c.to_ascii_uppercase().starts_with("EPSG:") => (p.trim(), Some(c.to_string())),
-                    _ => (rest, None),
-                };
-                file_import(host, path.trim_matches('"'), crs, survey);
+                let (path, crs) = path_and_crs(rest);
+                file_import(host, path, crs, survey);
             }
             "GIS_IMPORT_REMOVE" => import_remove_command(host, cmd),
             "GIS_VEHICLE" => vehicle_command(host, cmd),
@@ -1593,7 +1601,7 @@ impl OpenInfra {
                  GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=graden] [PAD=x,y;x,y] (geselecteerde lijn of punten); \
                  GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                  bestanden / files: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=description], \
-                 GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ>; \
+                 GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
                  import verwijderen / remove an import: GIS_IMPORT_REMOVE [<id> | LIST] (alleen wat die import tekende / only what that import drew); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
             ),
             v => match QUICK.iter().find(|(c, ..)| *c == v) {

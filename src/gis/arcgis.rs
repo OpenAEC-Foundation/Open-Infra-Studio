@@ -2,7 +2,7 @@ use image::RgbaImage;
 
 use super::http;
 use super::site::{envelope, Site};
-use crate::gis::crs::Transformer;
+use crate::gis::crs::Placement;
 
 pub fn is_tile_cache(url: &str) -> bool {
     (url.contains("/MapServer") || url.contains("/ImageServer")) && !url.contains("{z}")
@@ -54,9 +54,9 @@ const COARSER: f64 = 4.0;
 
 const SPARSE: f64 = 0.25;
 
-pub fn fetch(site: &Site, url: &str, resolution: f64, max_tiles: u32, progress: &dyn Fn(String)) -> Result<(RgbaImage, String, [f64; 4], f64), String> {
+pub fn fetch(placement: &Placement, site: &Site, url: &str, resolution: f64, max_tiles: u32, progress: &dyn Fn(String)) -> Result<(RgbaImage, String, [f64; 4], f64), String> {
     let c = cache(url)?;
-    let b = envelope(site.bbox(), &Transformer::new(&site.crs, &c.crs)?)?;
+    let b = envelope(site.bbox(), &placement.transformer(&site.crs, &c.crs)?)?;
     let finest = c.finest();
     let resolution = resolution * finest / super::raster::drawing_pitch(site, &c.crs, finest)?;
     let mut i = c.lods.iter().position(|(_, r)| *r <= resolution).unwrap_or(c.lods.len() - 1);

@@ -153,7 +153,7 @@ impl Bron {
                 let copc = pointcloud::is_copc(path);
                 match &ctx.site {
                     Some(site) => {
-                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path);
+                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, None)?;
                         let to = transformer(&crs, &site.crs)?;
                         Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, copc })
                     }
@@ -269,6 +269,7 @@ pub fn crs_source(from: &str) -> &'static str {
         "bestand" => tr("bestand", "file"),
         ".prj" => ".prj",
         "AHN" => "AHN",
+        "opdracht" => tr("opgegeven", "given"),
         _ => tr("project", "project"),
     }
 }

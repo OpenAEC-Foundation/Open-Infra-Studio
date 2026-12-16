@@ -1,0 +1,260 @@
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use tiff::decoder::{Decoder, DecodingResult};
+use tiff::tags::Tag;
+
+const ARC_SECONDS_PER_DEGREE: f64 = 3600.0;
+const PIXEL_IS_AREA: u16 = 1;
+const RASTER_TYPE_KEY: u16 = 1025;
+const GDAL_METADATA: u16 = 42112;
+const PLANAR: u16 = 2;
+const MAX_ITERATIONS: usize = 10;
+const ITERATION_TOLERANCE_DEGREES: f64 = 1e-12 * 180.0 / std::f64::consts::PI;
+
+pub struct ShiftGrid {
+    path: PathBuf,
+    subgrids: Vec<Subgrid>,
+}
+
+struct Subgrid {
+    name: String,
+    parent: Option<String>,
+    west: f64,
+    north: f64,
+    step_lon: f64,
+    step_lat: f64,
+    width: usize,
+    height: usize,
+    layout: Layout,
+    tiles: Mutex<HashMap<usize, Option<Arc<Tile>>>>,
+}
+
+struct Metadata {
+    name: String,
+    parent: Option<String>,
+    lat_band: usize,
+    lon_band: usize,
+    lon_sign: f64,
+}
+
+fn metadata_items(xml: &str) -> Vec<(&str, Option<&str>, &str)> {
+    xml.split("<Item ").skip(1).filter_map(|item| {
+        let (attributes, rest) = item.split_once('>')?;
+        let value = rest.split_once("</Item>")?.0.trim();
+        let attribute = |key: &str| attributes.split(&format!("{key}=\"")).nth(1).and_then(|s| s.split('"').next());
+        Some((attribute("name")?, attribute("sample"), value))
+    }).collect()
+}
+
+fn read_metadata(xml: &str, inherited: Option<&Metadata>) -> Result<Metadata, String> {
+    let items = metadata_items(xml);
+    let named = |key: &str| items.iter().find(|(n, s, _)| *n == key && s.is_none()).map(|(_, _, v)| v.to_string());
+    let band = |role: &str| items.iter().find(|(n, _, v)| *n == "DESCRIPTION" && *v == role).and_then(|(_, s, _)| s.and_then(|s| s.parse().ok()));
+    if let Some(unit) = items.iter().find(|(n, s, _)| *n == "UNITTYPE" && matches!(*s, Some("0") | Some("1"))).map(|(_, _, v)| *v) {
+        if unit != "arc-second" {
+            return Err(format!("unit {unit}"));
+        }
+    }
+    let west = items.iter().any(|(n, _, v)| *n == "positive_value" && *v == "west");
+    Ok(Metadata {
+        name: named("grid_name").unwrap_or_default(),
+        parent: named("parent_grid_name"),
+        lat_band: band("latitude_offset").or(inherited.map(|m| m.lat_band)).unwrap_or(0),
+        lon_band: band("longitude_offset").or(inherited.map(|m| m.lon_band)).unwrap_or(1),
+        lon_sign: if west { -1.0 } else { inherited.map_or(1.0, |m| m.lon_sign) },
+    })
+}
+
+fn floats(result: DecodingResult) -> Result<Vec<f32>, String> {
+    Ok(match result {
+        DecodingResult::F32(v) => v,
+        DecodingResult::F64(v) => v.into_iter().map(|x| x as f32).collect(),
+        DecodingResult::I16(v) => v.into_iter().map(f32::from).collect(),
+        DecodingResult::I32(v) => v.into_iter().map(|x| x as f32).collect(),
+        _ => return Err("sample type".into()),
+    })
+}
+
+struct Layout {
+    image: usize,
+    chunk_w: usize,
+    chunk_h: usize,
+    across: usize,
+    per_plane: usize,
+    planar: bool,
+    samples: usize,
+    bands: [usize; 2],
+    lon_sign: f64,
+}
+
+struct Tile {
+    width: usize,
+    lat: Vec<f32>,
+    lon: Vec<f32>,
+}
+
+fn open(path: &Path) -> Result<Decoder<BufReader<File>>, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    Ok(Decoder::new(BufReader::new(file)).map_err(|e| e.to_string())?.with_limits(tiff::decoder::Limits::unlimited()))
+}
+
+impl Layout {
+    fn read<R: std::io::Read + std::io::Seek>(dec: &mut Decoder<R>, image: usize, meta: &Metadata) -> Result<Layout, String> {
+        let err = |e: tiff::TiffError| e.to_string();
+        let (width, height) = dec.dimensions().map_err(err)?;
+        let samples = dec.find_tag_unsigned::<usize>(Tag::SamplesPerPixel).map_err(err)?.unwrap_or(1);
+        let planar = dec.find_tag_unsigned::<u16>(Tag::PlanarConfiguration).map_err(err)? == Some(PLANAR);
+        let bands = [meta.lat_band, meta.lon_band];
+        if bands.iter().any(|&b| b >= samples) {
+            return Err(format!("{samples} bands"));
+        }
+        let (chunk_w, chunk_h) = dec.chunk_dimensions();
+        let (chunk_w, chunk_h) = (chunk_w as usize, chunk_h as usize);
+        let across = (width as usize).div_ceil(chunk_w);
+        let per_plane = across * (height as usize).div_ceil(chunk_h);
+        Ok(Layout { image, chunk_w, chunk_h, across, per_plane, planar, samples, bands, lon_sign: meta.lon_sign })
+    }
+
+    fn tile(&self, path: &Path, chunk: usize) -> Result<Tile, String> {
+        let mut dec = open(path)?;
+        dec.seek_to_image(self.image).map_err(|e| e.to_string())?;
+        let mut read = |index: usize| -> Result<(usize, Vec<f32>), String> {
+            let (width, _) = dec.chunk_data_dimensions(index as u32);
+            Ok((width as usize, floats(dec.read_chunk(index as u32).map_err(|e| e.to_string())?)?))
+        };
+        let (width, lat, lon) = if self.planar {
+            let (width, lat) = read(self.bands[0] * self.per_plane + chunk)?;
+            let (_, lon) = read(self.bands[1] * self.per_plane + chunk)?;
+            (width, lat, lon)
+        } else {
+            let (width, data) = read(chunk)?;
+            let band = |b: usize| data.iter().skip(b).step_by(self.samples).copied().collect::<Vec<f32>>();
+            (width, band(self.bands[0]), band(self.bands[1]))
+        };
+        let lon = lon.into_iter().map(|v| v * self.lon_sign as f32).collect();
+        Ok(Tile { width, lat, lon })
+    }
+}
+
+impl ShiftGrid {
+    pub fn open(path: &Path) -> Result<ShiftGrid, String> {
+        let err = |e: tiff::TiffError| e.to_string();
+        let mut dec = open(path)?;
+        let mut subgrids = Vec::new();
+        let mut first: Option<Metadata> = None;
+        for image in 0.. {
+            let xml = dec.get_tag_ascii_string(Tag::Unknown(GDAL_METADATA)).unwrap_or_default();
+            let meta = read_metadata(&xml, first.as_ref())?;
+            let (width, height) = dec.dimensions().map_err(err)?;
+            let scale = dec.get_tag_f64_vec(Tag::ModelPixelScaleTag).map_err(err)?;
+            let tie = dec.get_tag_f64_vec(Tag::ModelTiepointTag).map_err(err)?;
+            let keys = dec.find_tag_unsigned_vec::<u16>(Tag::GeoKeyDirectoryTag).map_err(err)?.unwrap_or_default();
+            let area = keys.chunks(4).skip(1).any(|k| k.len() == 4 && k[0] == RASTER_TYPE_KEY && k[3] == PIXEL_IS_AREA);
+            if scale.len() < 2 || tie.len() < 6 || width < 2 || height < 2 {
+                return Err("georeference".into());
+            }
+            let half = if area { 0.5 } else { 0.0 };
+            subgrids.push(Subgrid {
+                name: meta.name.clone(),
+                parent: meta.parent.clone(),
+                west: tie[3] + (half - tie[0]) * scale[0],
+                north: tie[4] - (half - tie[1]) * scale[1],
+                step_lon: scale[0],
+                step_lat: scale[1],
+                width: width as usize,
+                height: height as usize,
+                layout: Layout::read(&mut dec, image, &meta)?,
+                tiles: Mutex::new(HashMap::new()),
+            });
+            first.get_or_insert(meta);
+            if !dec.more_images() {
+                break;
+            }
+            dec.next_image().map_err(err)?;
+        }
+        Ok(ShiftGrid { path: path.to_path_buf(), subgrids })
+    }
+
+    fn subgrid_at(&self, lon: f64, lat: f64) -> Option<(&Subgrid, f64)> {
+        let fits = |g: &&Subgrid| g.wrapped(lon, lat);
+        let mut found = self.subgrids.iter().filter(|g| g.parent.is_none()).find_map(|g| fits(&g).map(|x| (g, x)))?;
+        while let Some(child) = self.subgrids.iter().filter(|g| g.parent.as_deref() == Some(found.0.name.as_str())).find_map(|g| fits(&g).map(|x| (g, x))) {
+            found = child;
+        }
+        Some(found)
+    }
+
+    pub fn forward(&self, ll: [f64; 2]) -> Option<[f64; 2]> {
+        let (grid, lon) = self.subgrid_at(ll[0], ll[1])?;
+        let d = grid.offset(&self.path, lon, ll[1])?;
+        Some([ll[0] + d[0], ll[1] + d[1]])
+    }
+
+    pub fn inverse(&self, ll: [f64; 2]) -> Option<[f64; 2]> {
+        let (mut grid, lon) = self.subgrid_at(ll[0], ll[1])?;
+        let d = grid.offset(&self.path, lon, ll[1])?;
+        let mut shift = |p: [f64; 2]| -> Option<[f64; 2]> {
+            if let Some(lon) = grid.wrapped(p[0], p[1]) {
+                return grid.offset(&self.path, lon, p[1]);
+            }
+            let (better, lon) = self.subgrid_at(p[0], p[1])?;
+            grid = better;
+            grid.offset(&self.path, lon, p[1])
+        };
+        let mut guess = [ll[0] - d[0], ll[1] - d[1]];
+        for _ in 0..MAX_ITERATIONS {
+            let Some(d) = shift(guess) else { break };
+            let miss = [guess[0] + d[0] - ll[0], guess[1] + d[1] - ll[1]];
+            guess = [guess[0] - miss[0], guess[1] - miss[1]];
+            if miss[0].hypot(miss[1]) <= ITERATION_TOLERANCE_DEGREES {
+                break;
+            }
+        }
+        Some(guess)
+    }
+}
+
+impl Subgrid {
+    fn margin(&self) -> f64 {
+        (self.step_lon + self.step_lat) * 1e-10
+    }
+
+    fn wrapped(&self, lon: f64, lat: f64) -> Option<f64> {
+        [lon, lon - 360.0, lon + 360.0].into_iter().find(|&x| self.contains(x, lat))
+    }
+
+    fn contains(&self, lon: f64, lat: f64) -> bool {
+        let east = self.west + (self.width - 1) as f64 * self.step_lon;
+        let south = self.north - (self.height - 1) as f64 * self.step_lat;
+        let m = self.margin();
+        lon >= self.west - m && lon <= east + m && lat >= south - m && lat <= self.north + m
+    }
+
+    fn value(&self, path: &Path, row: usize, col: usize) -> Option<[f64; 2]> {
+        let l = &self.layout;
+        let chunk = (row / l.chunk_h) * l.across + col / l.chunk_w;
+        let tile = {
+            let mut tiles = self.tiles.lock().unwrap();
+            tiles.entry(chunk).or_insert_with(|| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| l.tile(path, chunk))).ok().and_then(Result::ok).map(Arc::new)
+            }).clone()?
+        };
+        let i = (row % l.chunk_h) * tile.width + col % l.chunk_w;
+        Some([f64::from(*tile.lon.get(i)?), f64::from(*tile.lat.get(i)?)])
+    }
+
+    fn offset(&self, path: &Path, lon: f64, lat: f64) -> Option<[f64; 2]> {
+        let x = ((lon - self.west) / self.step_lon).clamp(0.0, (self.width - 1) as f64);
+        let y = ((self.north - lat) / self.step_lat).clamp(0.0, (self.height - 1) as f64);
+        let (c, r) = ((x.floor() as usize).min(self.width - 2), (y.floor() as usize).min(self.height - 2));
+        let (fx, fy) = (x - c as f64, y - r as f64);
+        let [nw, ne, sw, se] = [(r, c), (r, c + 1), (r + 1, c), (r + 1, c + 1)].map(|(r, c)| self.value(path, r, c));
+        let (nw, ne, sw, se) = (nw?, ne?, sw?, se?);
+        let mix = |k: usize| (1.0 - fy) * ((1.0 - fx) * nw[k] + fx * ne[k]) + fy * ((1.0 - fx) * sw[k] + fx * se[k]);
+        Some([mix(0) / ARC_SECONDS_PER_DEGREE, mix(1) / ARC_SECONDS_PER_DEGREE])
+    }
+}

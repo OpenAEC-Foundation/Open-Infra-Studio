@@ -59,7 +59,7 @@ pub enum UiMsg {
     Picked { point: [f64; 2], source_crs: String },
     DrawingClosed(u64),
     Klic(std::path::PathBuf),
-    File(std::path::PathBuf),
+    File(std::path::PathBuf, Option<String>),
     Run(Tab),
     Compare { path: std::path::PathBuf, draw: bool },
     AskPointCloud { site: crate::gis::site::Site, cloud: crate::gis::pointcloud::Options, plan: crate::gis::pointcloud::Plan },

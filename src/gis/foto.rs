@@ -1,6 +1,6 @@
 use image::RgbaImage;
 
-use super::crs::{self, Transformer};
+use super::crs;
 use super::http;
 use super::site::envelope;
 use crate::lang::tr;
@@ -150,14 +150,15 @@ impl Photo {
         }
         crs::ensure(crs_code)?;
         let out_box = [bbox[0], bbox[3] - ph as f64 * px, bbox[0] + pw as f64 * px, bbox[3]];
-        let env = envelope(out_box, &Transformer::new(crs_code, native)?)?;
+        let placement = super::crs::Placement::start();
+        let env = envelope(out_box, &placement.transformer(crs_code, native)?)?;
         let scale = ((env[2] - env[0]) / (out_box[2] - out_box[0])).max((env[3] - env[1]) / (out_box[3] - out_box[1]));
         let npx = px * scale;
         let (nw, nh) = (((env[2] - env[0]) / npx).ceil().max(1.0) as u32, ((env[3] - env[1]) / npx).ceil().max(1.0) as u32);
         let nbox = [env[0], env[3] - nh as f64 * npx, env[0] + nw as f64 * npx, env[3]];
         let canvas = self.mosaic(nbox, nw, nh, progress)?;
         progress(tr("Luchtfoto herprojecteren…", "Reprojecting the photo…").into());
-        Ok((super::raster::warp(&canvas, native, nbox, crs_code, out_box, pw, ph)?, px))
+        Ok((super::raster::warp(&canvas, &placement.transformer(crs_code, native)?, nbox, out_box, pw, ph)?, px))
     }
 
     fn mosaic(&self, bbox: [f64; 4], w: u32, h: u32, progress: &dyn Fn(String)) -> Result<RgbaImage, String> {

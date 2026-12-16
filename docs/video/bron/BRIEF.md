@@ -12,7 +12,7 @@ in één CAD-tekening (DWG), overal ter wereld, met diepe integratie van de Nede
 2. **600+ kaartdiensten in 45 landen, doorzoekbaar.** Een eigen catalogus van gecontroleerde publieke WMS, WFS en
    tegeldiensten zonder sleutel. Zoeken op plaats of thema in meerdere talen, zien wat een plek dekt, en laden in het
    coördinatenstelsel van het project. Beelden: Parijs, Keulen, Zürich, Barcelona, Wenen.
-3. **Elk coördinatenstelsel.** Ingebouwd, automatisch UTM, of elke EPSG-code via epsg.io.
+3. **Elk coördinatenstelsel.** Elke EPSG- en ESRI-code ingebouwd, met de nauwkeurigheid erbij.
 4. **3D-stadsmodellen van overal.** CityGML 1.0–3.0 en CityJSON; een stadstegel van 97 MB laadt in minder dan twee
    seconden. Beeld: Keulen.
 5. **De ondergrond in 3D.** KLIC-kabels en leidingen als buizen op (aangenomen) diepte, BRO-sonderingen als
