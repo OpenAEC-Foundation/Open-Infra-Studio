@@ -43,7 +43,7 @@ fn record(f: &Feature) -> ExtendedDataRecord {
     bridge::object_data(ends.chain(rest).take(40))
 }
 
-const CUT: &str = "afgeknipt";
+pub(crate) const CUT: &str = "afgeknipt";
 
 fn as_cut(lines: &[&EntityType], data: impl Iterator<Item = String>, unit: f64) -> String {
     let at = |v: f64| (v / unit).round() as i64;

@@ -167,7 +167,7 @@ impl Side {
                 shapes.insert(part, shape_of(e, f));
             }
             let first = parts[0].1;
-            let key = crate::object_data::fields(first).map(|(k, _)| k).find(|k| !k.starts_with("oi.")).unwrap_or("").to_string();
+            let key = crate::object_data::fields(first).map(|(k, _)| k).find(|k| compared_field(k)).unwrap_or("").to_string();
             let (kind, name, group) = describe(&fields, &key, &first.common().layer);
             let mut s = State::new(id, kind, name, group, fields, shapes);
             s.handles = parts.iter().map(|(_, e)| e.common().handle).collect();
@@ -224,6 +224,10 @@ fn describe(fields: &BTreeMap<String, String>, first: &str, layer: &str) -> (Str
         let rol = get("rol").unwrap_or("riool");
         let name = get(rol).or_else(|| get("naam")).unwrap_or(rol);
         return (format!("riool/{rol}"), name.to_string(), net.to_string());
+    }
+    if let (Some(kind), Some(net)) = (get("type").filter(|_| fields.contains_key("stelseltype") || fields.contains_key("stelsel_uri")), get("stelsel")) {
+        let kind = kind.rsplit(['/', '#', ':']).next().unwrap_or(kind);
+        return (format!("gwsw/{kind}"), get("naam").unwrap_or(kind).to_string(), net.to_string());
     }
     if let Some(item) = get("infra_item") {
         return ("bibliotheek".into(), item.to_string(), tr("bibliotheek", "library").into());
@@ -314,6 +318,7 @@ fn shape_follows(kind: &str) -> bool {
 fn compared_field(k: &str) -> bool {
     !(k.contains("handle")
         || matches!(k, "x" | "y" | "x_nul" | "y_basis" | "basis" | "infra_instance" | "infra_part" | "infra_primary" | "infra_version" | "punt_handles")
+        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT)
         || (k.starts_with("oi.") && !k.starts_with("oi.height.v1.datum") && !k.starts_with("oi.height.v1.system")))
 }
 
