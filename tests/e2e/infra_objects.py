@@ -751,6 +751,219 @@ def unexported_sewer_keeps_its_ids(root):
     assert issued == {n: ifc_guid(oid) for n, oid in drawn.items()}, (drawn, issued)
 
 
+def on_nap_ground(root, command):
+    path = root / "nap.xml"
+    points = "".join(f'<P id="{i}">{y} {x} 1</P>' for i, (x, y) in enumerate(((155000, 463000), (155060, 463000), (155060, 463030), (155000, 463030)), 1))
+    path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+      <Units><Metric linearUnit="meter"/></Units><CoordinateSystem verticalDatum="NAP"/>
+      <Surfaces><Surface name="Ground" state="existing"><Definition surfType="TIN">
+      <Pnts>{points}</Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces></LandXML>""",
+                    encoding="utf-8")
+    command("GIS_SITE RD 155000 463000 100 100 Proef", "site", part=None)
+    command(f"CIV_LANDXML {path}", "ground", part=None)
+
+
+GWSW = "http://data.gwsw.nl/1.7/totaal/"
+SEWER_RD = "CIV_SEWER PUNTEN=155005,463005;155020,463005;155035,463005 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=net"
+
+
+def gwsw(path):
+    import rdflib
+    return set(rdflib.Graph().parse(str(path), format="turtle"))
+
+
+def gwsw_term(name):
+    import rdflib
+    return rdflib.URIRef(GWSW + name)
+
+
+def gwsw_objects(triples):
+    import rdflib
+    out = {}
+    for s in {s for s, p, _ in triples if p == gwsw_term("isPartOf")}:
+        name = next(str(o) for t, p, o in triples if t == s and p == rdflib.RDFS.label)
+        out.setdefault(name, set()).add(s)
+    return out
+
+
+def owned(triples, node):
+    import rdflib
+    ends = {s for s, p, o in triples if p == rdflib.RDF.type and o in (gwsw_term("BeginpuntLeiding"), gwsw_term("EindpuntLeiding"))}
+    edges = {}
+    for s, p, o in triples:
+        if p in (gwsw_term("hasAspect"), gwsw_term("hasPart")) or (p == gwsw_term("hasConnection") and s not in ends):
+            edges.setdefault(s, []).append(o)
+    seen, todo = {node}, [node]
+    while todo:
+        for o in edges.get(todo.pop(), []):
+            if o not in seen:
+                seen.add(o)
+                todo.append(o)
+    return seen
+
+
+def of_type(triples, *names):
+    import rdflib
+    return {s for s, p, o in triples if p == rdflib.RDF.type and o in {gwsw_term(n) for n in names}}
+
+
+def status_of(triples, node):
+    for a in {o for s, p, o in triples if s == node and p == gwsw_term("hasAspect")} & of_type(triples, "StatusFunctioneren"):
+        return next(str(o)[len(GWSW):] for s, p, o in triples if s == a and p == gwsw_term("hasReference"))
+    return None
+
+
+def sewer_export(command, path, name):
+    command(f"CIV_SEWER_EXPORT FORMAAT=GWSW PAD={path}", name, part=None)
+    return gwsw(path)
+
+
+def gwsw_keeps_its_subjects(root):
+    with drawing(root) as (send, command):
+        on_nap_ground(root, command)
+        command(SEWER_RD, "sewer", part=None)
+        first = sewer_export(command, root / "eerste.orox.ttl", "first")
+        renamed = sewer_export(command, root / "anders.orox.ttl", "renamed")
+        command("CIV_SEWER_UPDATE RIOOL=net LEIDING=P101-P102 DIAMETER=400", "enlarged", part=None)
+        enlarged = sewer_export(command, root / "groter.orox.ttl", "enlarged_out")
+        send("select", handles=[sewer_objects(send)["P102-P103"][1]])
+        assert send("run", cmd="COPY 0,0 0,0 ")["status"] == "completed"
+        copied = sewer_export(command, root / "kopie.orox.ttl", "copied")
+    assert first == renamed, ("another file name changed", len(first ^ renamed), "of", len(first), "triples")
+    before, after = gwsw_objects(first), gwsw_objects(enlarged)
+    assert set(before) == NETWORK and all(len(s) == 1 for s in before.values()), before
+    assert after == before, ("subjects changed", {n: (before[n], after.get(n)) for n in before if before[n] != after.get(n)})
+    pipe, = before["P101-P102"]
+    changed = first ^ enlarged
+    allowed = owned(first, pipe) | owned(enlarged, pipe) | of_type(first | enlarged, "BobBeginpuntLeiding", "BobEindpuntLeiding", "HoogtePut")
+    assert changed and {t[0] for t in changed} <= allowed, sorted(t for t in changed if t[0] not in allowed)[:8]
+    width = owned(enlarged, pipe) & of_type(enlarged, "BreedteLeiding")
+    assert {int(o) for s, p, o in enlarged if s in width and p == gwsw_term("hasValue")} == {400}, width
+    twice = gwsw_objects(copied)
+    assert len(twice["P102-P103"]) == 2 and before["P102-P103"] < twice["P102-P103"], twice["P102-P103"]
+    assert not (twice["P102-P103"] - before["P102-P103"]) & {s for s, _, _ in first}, "the copy took a subject the export had already"
+
+
+def gwsw_return_keeps_identity(root):
+    sent = root / "ontwerp.orox.ttl"
+    with drawing(root) as (send, command):
+        on_nap_ground(root, command)
+        command(SEWER_RD, "sewer", part=None)
+        issued = sewer_ids(export_ifc(command, root / "ontwerp.ifc", "source")[0])
+        drawn = {n: oid for n, (oid, _) in sewer_objects(send).items()}
+        subjects = gwsw_objects(sewer_export(command, sent, "out"))
+    with drawing(root) as (send, command):
+        on_nap_ground(root, command)
+        command(f"CIV_SEWER_IMPORT {sent}", "in", part=None)
+        sewer_layers = lambda: {e["layer"] for e in send("query")["entities"] if "-RI-" in e["layer"]}
+        assert sewer_layers() and all(layer.startswith("N-") for layer in sewer_layers()), sewer_layers()
+        count = len(send("query")["entities"])
+        again = command(f"CIV_SEWER_IMPORT {sent}", "again", success=False, part=None)
+        assert len(send("query")["entities"]) == count, "the file read twice added objects"
+        assert again.get("al_aanwezig") == len(NETWORK), again
+        command("CIV_SEWER_GWSW NAAM=net", "take", part=None)
+        taken = sewer_objects(send)
+        records = {n: fields(send, h, "OPENINFRA") for n, (_, h) in taken.items()}
+        layers = {e["handle"]: e["layer"] for e in send("query")["entities"]}
+        returned = sewer_ids(export_ifc(command, root / "terug.ifc", "return")[0])
+        back = gwsw_objects(sewer_export(command, root / "terug.orox.ttl", "back"))
+    assert {n: oid for n, (oid, _) in taken.items()} == drawn, (drawn, taken)
+    assert all(layers[h].startswith("N-") for _, h in taken.values()), layers
+    assert not [n for n, r in records.items() if "bestaand=ja" in r], records
+    assert returned == issued, (issued, returned)
+    assert back == subjects, (subjects, back)
+
+
+FOREIGN = """@prefix gwsw: <http://data.gwsw.nl/1.7/totaal/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix g: <https://example.org/gemeente/riool#> .
+g:S1 a gwsw:Vuilwaterstelsel ; rdfs:label "Stelsel 1" .
+""" + "".join(f"""
+g:{k} a gwsw:Inspectieput ; rdfs:label "{k}" ; gwsw:isPartOf g:{net} ;
+    gwsw:hasAspect g:{k}o , [ a gwsw:BreedtePut ; gwsw:hasValue 1000 ]{status} .
+g:{k}o a gwsw:Putorientatie ; gwsw:hasAspect [ a gwsw:Punt ; gwsw:hasValue "<gml:Point xmlns:gml='http://www.opengis.net/gml/3.2'><gml:pos>{x} 463010</gml:pos></gml:Point>"^^geo:gmlLiteral ] .
+""" for k, x, status, net in [("K1", 155005, " , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ]", "S1"), ("K2", 155015, "", "S1"),
+                              ("K3", 155025, " , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InOntwerp ]", "S1"), ("K4", 155035, "", "S2")]) + "".join(f"""
+g:{n} a gwsw:Vuilwaterriool ; rdfs:label "{a}-{b}" ; gwsw:isPartOf g:S1 ;
+    gwsw:hasAspect g:{n}o , [ a gwsw:BreedteLeiding ; gwsw:hasValue 300 ] , [ a gwsw:MateriaalLeiding ; gwsw:hasReference gwsw:Beton ]{status} .
+g:{n}o a gwsw:Leidingorientatie ; gwsw:hasPart g:{n}b , g:{n}e ;
+    gwsw:hasAspect [ a gwsw:Lijn ; gwsw:hasValue "<gml:LineString xmlns:gml='http://www.opengis.net/gml/3.2'><gml:posList>{xa} 463010 {xb} 463010</gml:posList></gml:LineString>"^^geo:gmlLiteral ] .
+g:{n}b a gwsw:BeginpuntLeiding ; gwsw:hasConnection g:{a}o ; gwsw:hasAspect [ a gwsw:BobBeginpuntLeiding ; gwsw:hasValue {za}{how} ] .
+g:{n}e a gwsw:EindpuntLeiding ; gwsw:hasConnection g:{b}o ; gwsw:hasAspect [ a gwsw:BobEindpuntLeiding ; gwsw:hasValue {zb}{how} ] .
+""" for n, a, b, xa, xb, za, zb, status, how in [
+    ("L1", "K1", "K2", 155005, 155015, -0.5, -0.55, " , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ]", ""),
+    ("L2", "K2", "K3", 155015, 155025, -0.6, -0.68, "", " ; gwsw:hasAspect [ a gwsw:Inwinning ; gwsw:hasAspect [ a gwsw:WijzeVanInwinning ; gwsw:hasReference gwsw:Plan_Ontwerp ] ]"),
+    ("L3", "K3", "K4", 155025, 155035, -0.7, -0.75, "", "")]) + """
+g:S2 a gwsw:Hemelwaterstelsel ; rdfs:label "Stelsel 2" .
+""" + "".join(f"""
+g:{n} a gwsw:Inspectieput ; rdfs:label "{k}" ; gwsw:isPartOf g:S2 ;
+    gwsw:hasAspect g:{n}o , [ a gwsw:BreedtePut ; gwsw:hasValue 1000 ] , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ] .
+g:{n}o a gwsw:Putorientatie ; gwsw:hasAspect [ a gwsw:Punt ; gwsw:hasValue "<gml:Point xmlns:gml='http://www.opengis.net/gml/3.2'><gml:pos>{x} 463025</gml:pos></gml:Point>"^^geo:gmlLiteral ] .
+""" for n, k, x in [("M1", "K1", 155005), ("M2", "K2", 155015)]) + """
+g:N1 a gwsw:Hemelwaterriool ; rdfs:label "K1-K2" ; gwsw:isPartOf g:S2 ;
+    gwsw:hasAspect g:N1o , [ a gwsw:BreedteLeiding ; gwsw:hasValue 300 ] , [ a gwsw:MateriaalLeiding ; gwsw:hasReference gwsw:Beton ] , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ] .
+g:N1o a gwsw:Leidingorientatie ; gwsw:hasPart g:N1b , g:N1e ;
+    gwsw:hasAspect [ a gwsw:Lijn ; gwsw:hasValue "<gml:LineString xmlns:gml='http://www.opengis.net/gml/3.2'><gml:posList>155005 463025 155015 463025</gml:posList></gml:LineString>"^^geo:gmlLiteral ] .
+g:N1b a gwsw:BeginpuntLeiding ; gwsw:hasConnection g:M1o ; gwsw:hasAspect [ a gwsw:BobBeginpuntLeiding ; gwsw:hasValue -0.5 ] .
+g:N1e a gwsw:EindpuntLeiding ; gwsw:hasConnection g:M2o ; gwsw:hasAspect [ a gwsw:BobEindpuntLeiding ; gwsw:hasValue -0.55 ] .
+g:N2 a gwsw:Hemelwaterriool ; rdfs:label "K2-K4" ; gwsw:isPartOf g:S2 ;
+    gwsw:hasAspect g:N2o , [ a gwsw:BreedteLeiding ; gwsw:hasValue 300 ] , [ a gwsw:MateriaalLeiding ; gwsw:hasReference gwsw:Beton ] , [ a gwsw:StatusFunctioneren ; gwsw:hasReference gwsw:InGebruik ] .
+g:N2o a gwsw:Leidingorientatie ; gwsw:hasPart g:N2b , g:N2e ;
+    gwsw:hasAspect [ a gwsw:Lijn ; gwsw:hasValue "<gml:LineString xmlns:gml='http://www.opengis.net/gml/3.2'><gml:posList>155015 463025 155035 463010</gml:posList></gml:LineString>"^^geo:gmlLiteral ] .
+g:N2b a gwsw:BeginpuntLeiding ; gwsw:hasConnection g:M2o ; gwsw:hasAspect [ a gwsw:BobBeginpuntLeiding ; gwsw:hasValue -0.6 ] .
+g:N2e a gwsw:EindpuntLeiding ; gwsw:hasConnection g:K4o ; gwsw:hasAspect [ a gwsw:BobEindpuntLeiding ; gwsw:hasValue -0.8 ] .
+"""
+
+
+def networks_and_ends(triples):
+    import rdflib
+    owner = {o: s for s, p, o in triples if p == gwsw_term("hasAspect")}
+    joined = {s: o for s, p, o in triples if p == gwsw_term("hasConnection")}
+    begins = of_type(triples, "BeginpuntLeiding")
+    ends = {}
+    for s, p, o in triples:
+        if p == gwsw_term("hasPart") and o in joined:
+            ends.setdefault(owner[s], {})[o in begins] = owner[joined[o]]
+    networks = {o for s, p, o in triples if p == gwsw_term("isPartOf")}
+    kinds = {(s, o) for s, p, o in triples if s in networks and p == rdflib.RDF.type}
+    return {(s, o) for s, p, o in triples if p == gwsw_term("isPartOf")}, {pipe: (e[True], e[False]) for pipe, e in ends.items()}, kinds
+
+
+def foreign_gwsw_keeps_its_iris(root):
+    path = root / "gemeente.orox.ttl"
+    path.write_text(FOREIGN, encoding="utf-8")
+    file = gwsw(path)
+    given = gwsw_objects(file)
+    with drawing(root) as (send, command):
+        on_nap_ground(root, command)
+        read = command(f"CIV_SEWER_IMPORT {path}", "in", part=None)
+        assert read.get("status_onbekend") == 1, read
+        def by_subject(taken):
+            out = {}
+            for e in send("query")["entities"]:
+                data = dict(v.split("=", 1) for v in fields(send, e["handle"], "OPENINFRA") if "=" in v)
+                source = next((v[7:] for v in fields(send, e["handle"], "OPENINFRA_ID") if v.startswith("oi.src=")), None)
+                if source and (data.get("rol") in ("put", "leiding") if taken else "-RI-" in e["layer"]):
+                    status, _ = out.setdefault(source.rsplit("#", 1)[-1], (set(), data))
+                    status.add((e["layer"][0], e["layer"].split("-RI-")[1].split("_")[0]))
+            return out
+        existing = {"K1", "K2", "K4", "L1", "L3", "M1", "M2", "N1", "N2"}
+        storm = {"K4", "M1", "M2", "N1", "N2"}
+        expected = {n: {("B" if n in existing else "N", "HWA" if n in storm else "DWA")} for n in existing | {"K3", "L2"}}
+        assert {n: s for n, (s, _) in by_subject(False).items()} == expected, by_subject(False)
+        command("CIV_SEWER_GWSW NAAM=gemeente", "take", part=None)
+        taken = by_subject(True)
+        assert {n: s for n, (s, _) in taken.items()} == expected, taken
+        assert {n for n, (_, r) in taken.items() if r.get("bestaand") == "ja"} == existing, taken
+        assert (float(taken["L2"][1]["bob_van"]), float(taken["L2"][1]["bob_naar"])) == (-0.6, -0.68), taken["L2"]
+        back = sewer_export(command, root / "terug.orox.ttl", "back")
+    assert gwsw_objects(back) == given, (given, gwsw_objects(back))
+    assert networks_and_ends(back) == networks_and_ends(file), (networks_and_ends(file), networks_and_ends(back))
+    stated = {n: {status_of(back, s) for s in subjects} for n, subjects in gwsw_objects(back).items()}
+    assert stated == {"K1": {"InGebruik"}, "K2": {"InGebruik"}, "K3": {"InOntwerp"}, "K4": {"InGebruik"}, "K1-K2": {"InGebruik"}, "K2-K3": {"InOntwerp"}, "K3-K4": {"InGebruik"}, "K2-K4": {"InGebruik"}}, stated
+
+
 def design_surface_keeps_its_ids(root):
     def parts(send):
         out = {}
@@ -1141,6 +1354,7 @@ def axis_drawn_again(root):
 
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
             failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
+            gwsw_keeps_its_subjects, gwsw_return_keeps_identity, foreign_gwsw_keeps_its_iris,
             design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 

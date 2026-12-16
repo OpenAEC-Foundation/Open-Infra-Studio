@@ -93,7 +93,7 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>, date: &str, 
                 bottom.map(|v| n(v, 2)).unwrap_or_default(),
                 p.maat[0],
                 if rect { p.maat[1] } else { p.maat[0] },
-                if p.bestaand { "ACT" } else { "" },
+                if p.bestaand { "ACT" } else { "ONT" },
                 field(&format!("{} {}", p.stelsel.code(), p.maat_text())),
             ));
         }
@@ -114,7 +114,7 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>, date: &str, 
                 n(net.lengte(i), 2),
                 sewage(l.stelsel),
                 pro,
-                if l.bestaand { "ACT" } else { "" },
+                if l.bestaand { "ACT" } else { "ONT" },
                 field(&l.label()),
             ));
         }

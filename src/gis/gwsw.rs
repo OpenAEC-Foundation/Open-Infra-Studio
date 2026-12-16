@@ -123,11 +123,25 @@ pub const OROX_NS: &str = "http://data.gwsw.nl/1.7/totaal/";
 const GML_NS: &str = "http://www.opengis.net/gml/3.2";
 
 pub struct OroxStelsel {
+    pub iri: String,
     pub klasse: String,
     pub label: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Subject {
+    pub iri: String,
+    pub id: uuid::Uuid,
+}
+
+impl Subject {
+    pub fn of(id: uuid::Uuid, source: Option<&str>) -> Subject {
+        Subject { iri: source.map(str::to_string).unwrap_or_else(|| format!("urn:uuid:{id}")), id }
+    }
+}
+
 pub struct OroxPut {
+    pub subject: Subject,
     pub naam: String,
     pub klasse: String,
     pub stelsel: usize,
@@ -138,9 +152,11 @@ pub struct OroxPut {
     pub hoogte: Option<f64>,
     pub rond: bool,
     pub materiaal: Option<String>,
+    pub ontwerp: bool,
 }
 
 pub struct OroxLeiding {
+    pub subject: Subject,
     pub naam: String,
     pub klasse: String,
     pub stelsel: usize,
@@ -153,10 +169,10 @@ pub struct OroxLeiding {
     pub bob_van: f64,
     pub bob_naar: f64,
     pub ontwerp: bool,
+    pub geschat: [bool; 2],
 }
 
 pub struct Orox {
-    pub naam: String,
     pub app: String,
     pub datum: String,
     pub stelsels: Vec<OroxStelsel>,
@@ -180,6 +196,23 @@ fn ttl_str(s: &str) -> String {
     o
 }
 
+fn ttl_iri(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('<');
+    for c in s.chars() {
+        if c <= ' ' || matches!(c, '<' | '>' | '"' | '{' | '}' | '|' | '^' | '`' | '\\') {
+            let mut b = [0u8; 4];
+            for byte in c.encode_utf8(&mut b).bytes() {
+                o.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            o.push(c);
+        }
+    }
+    o.push('>');
+    o
+}
+
 pub fn orox_local(s: &str) -> String {
     let v: String = s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     if v.is_empty() { "x".into() } else { v }
@@ -194,61 +227,111 @@ fn gml_line(pts: &[[f64; 2]]) -> String {
     ttl_str(&format!("<gml:LineString xmlns:gml=\"{GML_NS}\"><gml:posList srsDimension=\"2\">{}</gml:posList></gml:LineString>", list.join(" "))) + "^^geo:gmlLiteral"
 }
 
+fn part(of: &Subject, role: &str) -> String {
+    ttl_iri(&format!("urn:uuid:{}", crate::identity::derive(of.id, &format!("gwsw:{role}"))))
+}
+
+#[derive(Default)]
+struct Statements(String);
+
+impl Statements {
+    fn add(&mut self, node: &str, class: &str, pairs: &[(&str, String)]) {
+        self.0.push_str(&format!("{node} a gwsw:{class}"));
+        for (p, o) in pairs {
+            self.0.push_str(&format!(" ;\n    {p} {o}"));
+        }
+        self.0.push_str(" .\n");
+    }
+
+    fn aspect(&mut self, of: &Subject, class: &str, value: String) -> String {
+        let node = part(of, class);
+        let (p, v) = if value.starts_with("gwsw:") { ("gwsw:hasReference", value) } else { ("gwsw:hasValue", value) };
+        self.add(&node, class, &[(p, v)]);
+        node
+    }
+
+    fn status(&mut self, of: &Subject, design: bool) -> String {
+        self.aspect(of, "StatusFunctioneren", if design { "gwsw:InOntwerp" } else { "gwsw:InGebruik" }.into())
+    }
+}
+
 pub fn write_orox(o: &Orox) -> String {
-    let slug = orox_local(&o.naam);
     let mut t = String::new();
     t.push_str("@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n");
     t.push_str("@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n");
     t.push_str("@prefix owl: <http://www.w3.org/2002/07/owl#> .\n");
     t.push_str("@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n");
     t.push_str("@prefix geo: <http://www.opengis.net/ont/geosparql#> .\n");
-    t.push_str(&format!("@prefix gwsw: <{OROX_NS}> .\n"));
-    t.push_str(&format!("@prefix : <http://sparql.gwsw.nl/bim/{slug}#> .\n\n"));
-    t.push_str(&format!("<{}.orox.ttl> a owl:Ontology ;\n    owl:versionInfo {} .\n\n", o.naam, ttl_str(&format!("Export for GWSW {OROX_VERSIE} from {}, {}", o.app, o.datum))));
-    for (i, s) in o.stelsels.iter().enumerate() {
-        t.push_str(&format!(":Stelsel_{} a gwsw:{} ;\n    rdfs:label {} .\n\n", i + 1, s.klasse, ttl_str(&s.label)));
+    t.push_str(&format!("@prefix gwsw: <{OROX_NS}> .\n\n"));
+    let mut networks: Vec<&str> = o.stelsels.iter().map(|s| s.iri.as_str()).collect();
+    networks.sort_unstable();
+    let dataset = crate::identity::derive(crate::identity::derive(uuid::Uuid::nil(), "gwsw:dataset"), &networks.join(" "));
+    t.push_str(&format!("{} a owl:Ontology ;\n    owl:versionInfo {} .\n\n", ttl_iri(&format!("urn:uuid:{dataset}")), ttl_str(&format!("Export for GWSW {OROX_VERSIE} from {}, {}", o.app, o.datum))));
+    for s in &o.stelsels {
+        t.push_str(&format!("{} a gwsw:{} ;\n    rdfs:label {} .\n\n", ttl_iri(&s.iri), s.klasse, ttl_str(&s.label)));
     }
-    let design = "gwsw:hasAspect [ a gwsw:Inwinning ; gwsw:hasAspect [ a gwsw:WijzeVanInwinning ; gwsw:hasReference gwsw:Plan_Ontwerp ] ]";
-    for (i, p) in o.putten.iter().enumerate() {
-        let id = format!("{}_{}", p.klasse, i + 1);
-        let mut aspects = vec![
-            format!(":{id}_ori"),
-            format!("[ a gwsw:BreedtePut ; gwsw:hasValue {:.0} ]", p.breedte),
-            format!("[ a gwsw:LengtePut ; gwsw:hasValue {:.0} ]", p.lengte),
-        ];
+    for p in &o.putten {
+        let of = &p.subject;
+        let mut st = Statements::default();
+        let ori = part(of, "Putorientatie");
+        let mut aspects = vec![ori.clone(), st.aspect(of, "BreedtePut", format!("{:.0}", p.breedte)), st.aspect(of, "LengtePut", format!("{:.0}", p.lengte))];
         if p.rond {
-            aspects.push(format!("[ a gwsw:DiameterPut ; gwsw:hasValue {:.0} ]", p.breedte));
+            aspects.push(st.aspect(of, "DiameterPut", format!("{:.0}", p.breedte)));
         }
         if let Some(h) = p.hoogte {
-            aspects.push(format!("[ a gwsw:HoogtePut ; gwsw:hasValue {:.0} ]", h));
+            aspects.push(st.aspect(of, "HoogtePut", format!("{h:.0}")));
         }
-        aspects.push(format!("[ a gwsw:VormPut ; gwsw:hasReference gwsw:{} ]", if p.rond { "Rond" } else { "Rechthoekig" }));
+        aspects.push(st.aspect(of, "VormPut", format!("gwsw:{}", if p.rond { "Rond" } else { "Rechthoekig" })));
         if let Some(m) = &p.materiaal {
-            aspects.push(format!("[ a gwsw:MateriaalPut ; gwsw:hasReference gwsw:{m} ]"));
+            aspects.push(st.aspect(of, "MateriaalPut", format!("gwsw:{m}")));
         }
-        t.push_str(&format!(":{id} a gwsw:{} ;\n    rdfs:label {} ;\n    gwsw:isPartOf :Stelsel_{} ;\n    gwsw:hasAspect {} .\n", p.klasse, ttl_str(&p.naam), p.stelsel + 1, aspects.join(" ,\n        ")));
-        t.push_str(&format!(":{id}_ori a gwsw:Putorientatie ;\n    gwsw:hasAspect [ a gwsw:Punt ; gwsw:hasValue {} ]", gml_point(p.xy)));
+        aspects.push(st.status(of, p.ontwerp));
+        let mut orientation = vec![("gwsw:hasAspect", st.aspect(of, "Punt", gml_point(p.xy)))];
         if let Some(z) = p.maaiveld {
-            t.push_str(&format!(" ;\n    gwsw:hasConnection [ a gwsw:Maaiveldorientatie ; gwsw:hasAspect [ a gwsw:Maaiveldhoogte ; gwsw:hasValue {z:.3} ] ]"));
+            let ground = part(of, "Maaiveldorientatie");
+            let level = st.aspect(of, "Maaiveldhoogte", format!("{z:.3}"));
+            st.add(&ground, "Maaiveldorientatie", &[("gwsw:hasAspect", level)]);
+            orientation.push(("gwsw:hasConnection", ground));
         }
-        t.push_str(" .\n\n");
+        st.add(&ori, "Putorientatie", &orientation);
+        t.push_str(&format!(
+            "{} a gwsw:{} ;\n    rdfs:label {} ;\n    gwsw:isPartOf {} ;\n    gwsw:hasAspect {} .\n{}\n",
+            ttl_iri(&of.iri), p.klasse, ttl_str(&p.naam), ttl_iri(&o.stelsels[p.stelsel].iri), aspects.join(" ,\n        "), st.0
+        ));
     }
-    let put_id = |i: usize| format!("{}_{}", o.putten[i].klasse, i + 1);
-    for (i, l) in o.leidingen.iter().enumerate() {
-        let id = format!("{}_{}", l.klasse, i + 1);
-        let aspects = [
-            format!(":{id}_ori"),
-            format!("[ a gwsw:BreedteLeiding ; gwsw:hasValue {:.0} ]", l.breedte),
-            format!("[ a gwsw:HoogteLeiding ; gwsw:hasValue {:.0} ]", l.breedte),
-            "[ a gwsw:VormLeiding ; gwsw:hasReference gwsw:Rond ]".to_string(),
-            format!("[ a gwsw:MateriaalLeiding ; gwsw:hasReference gwsw:{} ]", l.materiaal),
-            format!("[ a gwsw:LengteLeiding ; gwsw:hasValue {:.2} ]", l.lengte),
+    for l in &o.leidingen {
+        let of = &l.subject;
+        let mut st = Statements::default();
+        let ori = part(of, "Leidingorientatie");
+        let mut aspects = vec![
+            ori.clone(),
+            st.aspect(of, "BreedteLeiding", format!("{:.0}", l.breedte)),
+            st.aspect(of, "HoogteLeiding", format!("{:.0}", l.breedte)),
+            st.aspect(of, "VormLeiding", "gwsw:Rond".into()),
+            st.aspect(of, "MateriaalLeiding", format!("gwsw:{}", l.materiaal)),
+            st.aspect(of, "LengteLeiding", format!("{:.2}", l.lengte)),
         ];
-        t.push_str(&format!(":{id} a gwsw:{} ;\n    rdfs:label {} ;\n    gwsw:isPartOf :Stelsel_{} ;\n    gwsw:hasAspect {} .\n", l.klasse, ttl_str(&l.naam), l.stelsel + 1, aspects.join(" ,\n        ")));
-        t.push_str(&format!(":{id}_ori a gwsw:Leidingorientatie ;\n    gwsw:hasAspect [ a gwsw:Lijn ; gwsw:hasValue {} ] ;\n    gwsw:hasPart :{id}_bgp , :{id}_enp .\n", gml_line(&l.punten)));
-        let how = if l.ontwerp { format!(" ;\n        {design}") } else { String::new() };
-        t.push_str(&format!(":{id}_bgp a gwsw:BeginpuntLeiding ;\n    gwsw:hasConnection :{}_ori ;\n    gwsw:hasAspect [ a gwsw:BobBeginpuntLeiding ; gwsw:hasValue {:.3}{how} ] .\n", put_id(l.van), l.bob_van));
-        t.push_str(&format!(":{id}_enp a gwsw:EindpuntLeiding ;\n    gwsw:hasConnection :{}_ori ;\n    gwsw:hasAspect [ a gwsw:BobEindpuntLeiding ; gwsw:hasValue {:.3}{how} ] .\n\n", put_id(l.naar), l.bob_naar));
+        aspects.push(st.status(of, l.ontwerp));
+        let (bgp, enp) = (part(of, "BeginpuntLeiding"), part(of, "EindpuntLeiding"));
+        let line = st.aspect(of, "Lijn", gml_line(&l.punten));
+        st.add(&ori, "Leidingorientatie", &[("gwsw:hasAspect", line), ("gwsw:hasPart", format!("{bgp} , {enp}"))]);
+        for (end, class, level, manhole, geschat) in [(&bgp, "BeginpuntLeiding", l.bob_van, l.van, l.geschat[0]), (&enp, "EindpuntLeiding", l.bob_naar, l.naar, l.geschat[1])] {
+            let bob = part(of, &format!("Bob{class}"));
+            let mut pairs = vec![("gwsw:hasValue", format!("{level:.3}"))];
+            let obtained = if l.ontwerp { Some("gwsw:Plan_Ontwerp") } else if geschat { Some("gwsw:Schatting") } else { None };
+            if let Some(obtained) = obtained {
+                let (how, way) = (part(of, &format!("Inwinning{class}")), part(of, &format!("WijzeVanInwinning{class}")));
+                st.add(&way, "WijzeVanInwinning", &[("gwsw:hasReference", obtained.into())]);
+                st.add(&how, "Inwinning", &[("gwsw:hasAspect", way)]);
+                pairs.push(("gwsw:hasAspect", how));
+            }
+            st.add(&bob, &format!("Bob{class}"), &pairs);
+            st.add(end, class, &[("gwsw:hasConnection", part(&o.putten[manhole].subject, "Putorientatie")), ("gwsw:hasAspect", bob)]);
+        }
+        t.push_str(&format!(
+            "{} a gwsw:{} ;\n    rdfs:label {} ;\n    gwsw:isPartOf {} ;\n    gwsw:hasAspect {} .\n{}\n",
+            ttl_iri(&of.iri), l.klasse, ttl_str(&l.naam), ttl_iri(&o.stelsels[l.stelsel].iri), aspects.join(" ,\n        "), st.0
+        ));
     }
     t
 }
@@ -264,6 +347,7 @@ struct Ttl<'a> {
     s: &'a [u8],
     i: usize,
     prefixes: std::collections::HashMap<String, String>,
+    base: Option<String>,
     blank: usize,
     triples: Vec<(Term, String, Term)>,
 }
@@ -326,7 +410,10 @@ impl<'a> Ttl<'a> {
         }
         let v = String::from_utf8_lossy(&self.s[start..self.i]).into_owned();
         self.eat(b'>')?;
-        Ok(v)
+        Ok(match &self.base {
+            Some(base) => resolve(base, &v),
+            None => v,
+        })
     }
 
     fn pname(&self, w: &str) -> Result<String, String> {
@@ -457,7 +544,7 @@ impl<'a> Ttl<'a> {
                     let ns = self.iri_ref()?;
                     self.prefixes.insert(p.trim_end_matches(':').to_string(), ns);
                 } else {
-                    self.iri_ref()?;
+                    self.base = Some(self.iri_ref()?).filter(|b| absolute(b));
                 }
                 if self.peek() == Some(b'.') {
                     self.i += 1;
@@ -478,7 +565,68 @@ const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const RDFS_LABEL: &str = "http://www.w3.org/2000/01/rdf-schema#label";
 
 fn parse_ttl(text: &str) -> Result<Vec<(Term, String, Term)>, String> {
-    Ttl { s: text.as_bytes(), i: 0, prefixes: Default::default(), blank: 0, triples: Vec::new() }.parse()
+    Ttl { s: text.as_bytes(), i: 0, prefixes: Default::default(), base: None, blank: 0, triples: Vec::new() }.parse()
+}
+
+pub fn absolute(iri: &str) -> bool {
+    iri.split_once(':').is_some_and(|(scheme, _)| scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+}
+
+pub fn resolve(base: &str, reference: &str) -> String {
+    if absolute(reference) || !absolute(base) {
+        return reference.to_string();
+    }
+    let base = base.split('#').next().unwrap_or(base);
+    if reference.is_empty() || reference.starts_with('#') {
+        return format!("{base}{reference}");
+    }
+    let (scheme, rest) = base.split_once(':').unwrap_or((base, ""));
+    if reference.starts_with("//") {
+        return format!("{scheme}:{reference}");
+    }
+    let (authority, path) = match rest.strip_prefix("//") {
+        Some(a) => {
+            let end = a.find(['/', '?']).unwrap_or(a.len());
+            (&rest[..end + 2], &a[end..])
+        }
+        None => ("", rest),
+    };
+    let path = path.split('?').next().unwrap_or(path);
+    if reference.starts_with('?') {
+        return format!("{scheme}:{authority}{path}{reference}");
+    }
+    let merged = if reference.starts_with('/') {
+        reference.to_string()
+    } else {
+        match path.rfind('/') {
+            Some(i) => format!("{}{reference}", &path[..=i]),
+            None if authority.is_empty() => reference.to_string(),
+            None => format!("/{reference}"),
+        }
+    };
+    format!("{scheme}:{authority}{}", without_dots(&merged))
+}
+
+fn without_dots(path: &str) -> String {
+    let (path, tail) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
+    let segments: Vec<&str> = path.split('/').collect();
+    let mut out: Vec<&str> = Vec::new();
+    for (i, segment) in segments.iter().enumerate() {
+        let last = i + 1 == segments.len();
+        match *segment {
+            "." => {}
+            ".." => {
+                if out.len() > 1 {
+                    out.pop();
+                }
+            }
+            s => out.push(s),
+        }
+        if last && matches!(*segment, "." | "..") {
+            out.push("");
+        }
+    }
+    format!("{}{tail}", out.join("/"))
 }
 
 fn gml_points(gml: &str) -> Vec<[f64; 2]> {
@@ -512,6 +660,14 @@ fn gml_points(gml: &str) -> Vec<[f64; 2]> {
         (None, false) => nums.len().clamp(2, 3),
     };
     nums.chunks(dim).filter(|c| c.len() >= 2).map(|c| [c[0], c[1]]).collect()
+}
+
+fn designed_by_status(status: &str) -> Option<bool> {
+    match status {
+        "InOntwerp" | "InAanleg" => Some(true),
+        "InGebruik" | "BuitenGebruik" => Some(false),
+        _ => None,
+    }
 }
 
 pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
@@ -561,7 +717,14 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
     }
     puts.sort();
     pipes.sort();
+    let subject = |n: &str| n.strip_prefix('<').and_then(|v| v.strip_suffix('>')).filter(|v| absolute(v)).map(str::to_string);
+    let status = |n: &str| refer(aspect(n, "StatusFunctioneren")).map(|r| local(&r));
+    let obtained = |level: &str| -> Option<String> {
+        objs(level, "hasAspect").into_iter().filter(|a| is(a, "Inwinning")).find_map(|a| refer(aspect(&a, "WijzeVanInwinning"))).map(|r| local(&r))
+    };
+    let mut pipes_of: HashMap<String, Vec<Option<bool>>> = HashMap::new();
     let mut features_put = Vec::new();
+    let mut put_keys = Vec::new();
     for (n, ori) in &puts {
         let gml = objs(ori, "hasAspect").into_iter().find(|a| is(a, "Punt")).and_then(|a| lit(&a, "hasValue"));
         let Some(p) = gml.as_deref().map(gml_points).and_then(|v| v.first().copied()) else { continue };
@@ -571,11 +734,20 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
         if let Some(t) = types(n).first() {
             props.insert("type".into(), json!(t));
         }
+        if let Some(uri) = subject(n) {
+            props.insert("uri".into(), json!(uri));
+        }
         if let Some(s) = stelsel(n) {
             props.insert("stelsel".into(), json!(label(&s).unwrap_or_default()));
             if let Some(t) = types(&s).first() {
                 props.insert("stelseltype".into(), json!(t));
             }
+            if let Some(uri) = subject(&s) {
+                props.insert("stelsel_uri".into(), json!(uri));
+            }
+        }
+        if let Some(v) = status(n) {
+            props.insert("status_functioneren".into(), json!(v));
         }
         let mv = objs(ori, "hasConnection").into_iter().find(|c| is(c, "Maaiveldorientatie")).and_then(|c| num(aspect(&c, "Maaiveldhoogte")));
         if let Some(z) = mv {
@@ -593,6 +765,7 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
         }
         f.props = props;
         features_put.push(f);
+        put_keys.push(n.clone());
     }
     let mut features_pipe = Vec::new();
     for (n, ori) in &pipes {
@@ -607,21 +780,56 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
         if let Some(t) = types(n).first() {
             props.insert("type".into(), json!(t));
         }
+        if let Some(uri) = subject(n) {
+            props.insert("uri".into(), json!(uri));
+        }
         if let Some(s) = stelsel(n) {
             props.insert("stelsel".into(), json!(label(&s).unwrap_or_default()));
             if let Some(t) = types(&s).first() {
                 props.insert("stelseltype".into(), json!(t));
             }
+            if let Some(uri) = subject(&s) {
+                props.insert("stelsel_uri".into(), json!(uri));
+            }
         }
+        let mut ways = Vec::new();
+        let mut manholes = Vec::new();
         for part in objs(ori, "hasPart") {
             let (end, bob) = if is(&part, "BeginpuntLeiding") { ("beginpunt", "bob_beginpunt_leiding") } else if is(&part, "EindpuntLeiding") { ("eindpunt", "bob_eindpunt_leiding") } else { continue };
             let class = if end == "beginpunt" { "BobBeginpuntLeiding" } else { "BobEindpuntLeiding" };
             if let Some(v) = num(aspect(&part, class)) {
                 props.insert(bob.into(), json!(v));
             }
-            if let Some(name) = objs(&part, "hasConnection").into_iter().find_map(|c| put_of_ori.get(&c).and_then(|p| label(p))) {
-                props.insert(end.into(), json!(name));
+            let here: Vec<String> = objs(&part, "hasAspect").into_iter().filter(|a| is(a, class)).filter_map(|a| obtained(&a)).collect();
+            if !here.is_empty() {
+                props.insert(if end == "beginpunt" { "wijze_inwinning_bob_begin" } else { "wijze_inwinning_bob_eind" }.into(), json!(here.join(",")));
             }
+            ways.extend(here);
+            if let Some(put) = objs(&part, "hasConnection").into_iter().find_map(|c| put_of_ori.get(&c).cloned()) {
+                if let Some(name) = label(&put) {
+                    props.insert(end.into(), json!(name));
+                }
+                if let Some(uri) = subject(&put) {
+                    props.insert(if end == "beginpunt" { "uri_b" } else { "uri_e" }.into(), json!(uri));
+                }
+                manholes.push(put);
+            }
+        }
+        ways.sort();
+        ways.dedup();
+        let own = status(n);
+        let design = own.as_deref().and_then(designed_by_status).or_else(|| (!ways.is_empty()).then(|| ways.iter().all(|w| w == "Plan_Ontwerp")));
+        if let Some(v) = own {
+            props.insert("status_functioneren".into(), json!(v));
+        }
+        if !ways.is_empty() {
+            props.insert("wijze_van_inwinning".into(), json!(ways.join(",")));
+        }
+        if let Some(d) = design {
+            props.insert("ontwerp".into(), json!(if d { "ja" } else { "nee" }));
+        }
+        for put in manholes {
+            pipes_of.entry(put).or_default().push(design);
         }
         for (k, class) in [("breedte_leiding", "BreedteLeiding"), ("hoogte_leiding", "HoogteLeiding"), ("lengte_leiding", "LengteLeiding")] {
             if let Some(v) = num(aspect(n, class)) {
@@ -640,6 +848,13 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
         }
         f.props = props;
         features_pipe.push(f);
+    }
+    for (f, n) in features_put.iter_mut().zip(&put_keys) {
+        let stated: Vec<bool> = pipes_of.get(n).into_iter().flatten().flatten().copied().collect();
+        let design = status(n).as_deref().and_then(designed_by_status).or_else(|| (!stated.is_empty()).then(|| stated.iter().all(|d| *d)));
+        if let Some(d) = design {
+            f.props.insert("ontwerp".into(), json!(if d { "ja" } else { "nee" }));
+        }
     }
     if features_put.is_empty() && features_pipe.is_empty() {
         return Err(crate::lang::tr("geen GWSW-putten of -leidingen in het bestand (verwacht GWSW-OroX: Putorientatie / Leidingorientatie)", "no GWSW manholes or pipes in the file (expected GWSW-OroX: Putorientatie / Leidingorientatie)").into());
@@ -675,19 +890,19 @@ mod tests {
 
     #[test]
     fn orox_round_trip() {
+        let id = |n: u128| Subject::of(uuid::Uuid::from_u128(n), None);
         let o = Orox {
-            naam: "riool_1".into(),
             app: "Open Infra test".into(),
             datum: "2026-10-29".into(),
-            stelsels: vec![OroxStelsel { klasse: "Vuilwaterstelsel".into(), label: "Riool 1".into() }],
+            stelsels: vec![OroxStelsel { iri: "urn:uuid:00000000-0000-0000-0000-000000000009".into(), klasse: "Vuilwaterstelsel".into(), label: "Riool 1".into() }],
             putten: vec![
-                OroxPut { naam: "P101".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104900.0, 425300.0], maaiveld: Some(1.25), breedte: 800.0, lengte: 800.0, hoogte: Some(2150.0), rond: true, materiaal: None },
-                OroxPut { naam: "P102".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104945.2, 425300.0], maaiveld: Some(1.1), breedte: 800.0, lengte: 800.0, hoogte: None, rond: true, materiaal: None },
+                OroxPut { subject: id(1), naam: "P101".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104900.0, 425300.0], maaiveld: Some(1.25), breedte: 800.0, lengte: 800.0, hoogte: Some(2150.0), rond: true, materiaal: None, ontwerp: true },
+                OroxPut { subject: id(2), naam: "P102".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104945.2, 425300.0], maaiveld: Some(1.1), breedte: 800.0, lengte: 800.0, hoogte: None, rond: true, materiaal: None, ontwerp: true },
             ],
-            leidingen: vec![OroxLeiding { naam: "P101-P102".into(), klasse: "Vuilwaterriool".into(), stelsel: 0, van: 0, naar: 1, punten: vec![[104900.0, 425300.0], [104945.2, 425300.0]], breedte: 250.0, materiaal: "PVC".into(), lengte: 45.2, bob_van: -0.9, bob_naar: -1.081, ontwerp: true }],
+            leidingen: vec![OroxLeiding { subject: id(3), naam: "P101-P102".into(), klasse: "Vuilwaterriool".into(), stelsel: 0, van: 0, naar: 1, punten: vec![[104900.0, 425300.0], [104945.2, 425300.0]], breedte: 250.0, materiaal: "PVC".into(), lengte: 45.2, bob_van: -0.9, bob_naar: -1.081, ontwerp: true, geschat: [false; 2] }],
         };
         let ttl = write_orox(&o);
-        assert!(ttl.contains("gwsw:BobBeginpuntLeiding ; gwsw:hasValue -0.900"), "{ttl}");
+        assert!(ttl.contains("a gwsw:BobBeginpuntLeiding ;\n    gwsw:hasValue -0.900"), "{ttl}");
         let data = read_orox(&ttl).unwrap();
         let pipes = &data.iter().find(|(c, _)| c == "beheerleiding").unwrap().1;
         let puts = &data.iter().find(|(c, _)| c == "beheerput").unwrap().1;
