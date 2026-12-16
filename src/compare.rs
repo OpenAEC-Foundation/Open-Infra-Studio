@@ -785,9 +785,8 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     let fields = if before.carries.is_none() && after.carries.is_none() { Fields::All } else { Fields::Shared };
     let by_id = |side: &Side| -> HashMap<Uuid, usize> { side.states.iter().enumerate().filter(|(_, s)| s.role != Role::Plain).map(|(i, s)| (s.id, i)).collect() };
     let (before_by_id, after_by_id) = (by_id(&before), by_id(&after));
-    let shared = before_by_id.keys().filter(|id| after_by_id.contains_key(id)).count();
+    let shared = before_by_id.keys().any(|id| after_by_id.contains_key(id));
     let same_drawing = before.drawing.is_some() && before.drawing == after.drawing;
-    let unrelated = shared == 0 && !same_drawing && !(before_by_id.is_empty() && after_by_id.is_empty());
     let mut group_of: HashMap<String, String> = HashMap::new();
     for (id, &i) in &before_by_id {
         if let Some(&j) = after_by_id.get(id) {
@@ -834,6 +833,8 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     } else {
         plain(&before, &after, same_drawing, &mut rows)
     };
+    let matched = shared || rows.iter().any(|r| r.before.is_some() && r.after.is_some());
+    let unrelated = !matched && !same_drawing && !before.states.is_empty() && !after.states.is_empty();
     rows.sort_by(|a, b| {
         (a.change, a.role, &a.group, kind_order(&a.kind), &a.kind, natural(&a.name)).cmp(&(b.change, b.role, &b.group, kind_order(&b.kind), &b.kind, natural(&b.name)))
     });
