@@ -108,7 +108,8 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
 #[derive(Default)]
 struct Sheet {
     chosen: bool,
-    left: Option<String>,
+    away_from: Option<String>,
+    back_on: Option<String>,
     drawn: bool,
     in_model_space: bool,
 }
@@ -143,16 +144,32 @@ impl Drop for SheetKept {
 }
 
 pub(crate) fn back_to_the_sheet() {
-    let left = SHEET.with(|s| {
+    back_to_the_sheet_before_the_step_ends();
+    let announced = SHEET.with(|s| {
         let mut s = s.borrow_mut();
         let state = s.as_mut()?;
-        let sheet = state.left.take()?;
-        state.in_model_space = false;
-        Some((sheet, std::mem::take(&mut state.drawn)))
+        let sheet = state.back_on.take()?;
+        std::mem::take(&mut state.drawn).then_some(sheet)
     });
-    if let (Some((sheet, drawn)), Some(t)) = (left, target()) {
-        with_writes_held(|| back_to_sheet(&t, &sheet, drawn));
+    if let (Some(sheet), Some(t)) = (announced, target()) {
+        announce_back_on(&t, &sheet);
     }
+}
+
+fn back_to_the_sheet_before_the_step_ends() {
+    let away_from = SHEET.with(|s| {
+        let mut s = s.borrow_mut();
+        let state = s.as_mut()?;
+        state.in_model_space = false;
+        state.away_from.take()
+    });
+    let (Some(sheet), Some(t)) = (away_from, target()) else { return };
+    let back = with_writes_held(|| back_from_model_space(&t, &sheet));
+    SHEET.with(|s| {
+        if let Some(state) = s.borrow_mut().as_mut() {
+            state.back_on = back.then_some(sheet);
+        }
+    });
 }
 
 pub(crate) fn drew_in_model_space() {
@@ -172,13 +189,21 @@ fn layout_set(t: &Target, name: &str) -> Result<(), String> {
 }
 
 fn back_to_sheet(t: &Target, sheet: &str, drawn: bool) {
-    let still_in_model_space = matches!(system_variable(t, "CTAB"), Some(HostSettingValue::Text(tab)) if tab.eq_ignore_ascii_case("Model"));
-    if still_in_model_space && layout_set(t, sheet).is_ok() && drawn {
-        let _ = send_on(t, PluginRequest::PushInfo(format!("[Open Infra] {}", crate::lang::tr_format!(
-            "Getekend in de modelruimte; u staat weer op blad {sheet}.",
-            "Drawn in model space; you are back on sheet {sheet}.",
-        ))));
+    if back_from_model_space(t, sheet) && drawn {
+        announce_back_on(t, sheet);
     }
+}
+
+fn back_from_model_space(t: &Target, sheet: &str) -> bool {
+    let still_in_model_space = matches!(system_variable(t, "CTAB"), Some(HostSettingValue::Text(tab)) if tab.eq_ignore_ascii_case("Model"));
+    still_in_model_space && layout_set(t, sheet).is_ok()
+}
+
+fn announce_back_on(t: &Target, sheet: &str) {
+    let _ = send_on(t, PluginRequest::PushInfo(format!("[Open Infra] {}", crate::lang::tr_format!(
+        "Getekend in de modelruimte; u staat weer op blad {sheet}.",
+        "Drawn in model space; you are back on sheet {sheet}.",
+    ))));
 }
 
 fn system_variable(t: &Target, name: &str) -> Option<HostSettingValue> {
@@ -224,8 +249,9 @@ fn into_model_space(t: &Target) -> Result<Option<String>, String> {
     Ok(SHEET.with(|s| match s.borrow_mut().as_mut() {
         Some(state) => {
             state.in_model_space = true;
+            state.back_on = None;
             if sheet.is_some() {
-                state.left = sheet;
+                state.away_from = sheet;
             }
             None
         }
@@ -1373,6 +1399,7 @@ fn finish_step() -> Result<(), String> {
         imports.finish();
     }
     flush_layer_groups(false);
+    back_to_the_sheet_before_the_step_ends();
     let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
         PluginResponse::Ok => Ok(()),
         other => Err(format!("EndUndoGroup: {other:?}")),
