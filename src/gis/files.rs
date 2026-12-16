@@ -126,22 +126,26 @@ fn epsg_from_name(name: &str) -> Option<String> {
         .then(|| format!("EPSG:{last}"))
 }
 
-fn crs_from_wkt(wkt: &str) -> Option<String> {
-    epsg_from_wkt(wkt).or_else(|| super::crs::register_wkt(wkt))
+fn wkt_identity(wkt: &str) -> (Option<String>, Option<String>) {
+    match super::wkt::identity(wkt) {
+        Some(parts) => {
+            let found = parts.iter().find_map(|id| {
+                id.code.clone().filter(|c| super::crs::known(c).is_some()).or_else(|| id.name.as_deref().and_then(super::crs::code_for_name))
+            });
+            (found, parts.first().and_then(|id| id.code.clone()))
+        }
+        None => (wkt.split('"').nth(1).and_then(super::crs::code_for_name), None),
+    }
+}
+
+pub(crate) fn crs_from_wkt(wkt: &str) -> Option<String> {
+    let (found, stated) = wkt_identity(wkt);
+    found.or_else(|| super::crs::register_wkt(wkt)).or(stated)
 }
 
 pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
-    let up = wkt.to_ascii_uppercase();
-    for key in ["AUTHORITY[\"EPSG\",", "ID[\"EPSG\","] {
-        if let Some(i) = up.rfind(key) {
-            let rest = &up[i + key.len()..];
-            let code: String = rest.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
-            if !code.is_empty() {
-                return Some(format!("EPSG:{code}"));
-            }
-        }
-    }
-    super::crs::code_for_name(wkt.split('"').nth(1)?)
+    let (found, stated) = wkt_identity(wkt);
+    found.or(stated)
 }
 
 pub(crate) fn geojson_crs(v: &Value) -> (Option<String>, Option<String>) {

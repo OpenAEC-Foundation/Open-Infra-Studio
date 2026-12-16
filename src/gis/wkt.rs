@@ -205,6 +205,50 @@ fn projected_terms(projcs: &Node) -> Option<Vec<String>> {
     Some(terms)
 }
 
+pub struct Identity {
+    pub name: Option<String>,
+    pub code: Option<String>,
+}
+
+fn first_node(node: &Node) -> Option<&Node> {
+    node.values.iter().find_map(|v| match v {
+        Value::Node(n) => Some(n),
+        _ => None,
+    })
+}
+
+fn identity_of(crs: &Node) -> Identity {
+    let code = crs.children("AUTHORITY").chain(crs.children("ID")).find_map(|id| {
+        let authority = id.text()?.to_ascii_uppercase();
+        let number = match id.values.get(1)? {
+            Value::Text(t) => t.trim().parse::<u64>().ok()?,
+            Value::Number(n) => *n as u64,
+            Value::Node(_) => return None,
+        };
+        matches!(authority.as_str(), "EPSG" | "ESRI").then(|| format!("{authority}:{number}"))
+    });
+    Identity { name: crs.text().map(str::to_string), code }
+}
+
+pub fn identity(wkt: &str) -> Option<Vec<Identity>> {
+    let root = parse(wkt.trim())?;
+    let mut crs = &root;
+    let mut found = Vec::new();
+    loop {
+        match crs.keyword.to_ascii_uppercase().as_str() {
+            "BOUNDCRS" => crs = first_node(crs.child("SOURCECRS")?)?,
+            "COMPD_CS" | "COMPOUNDCRS" => {
+                found.push(identity_of(crs));
+                crs = first_node(crs)?;
+            }
+            _ => {
+                found.push(identity_of(crs));
+                return Some(found);
+            }
+        }
+    }
+}
+
 pub fn to_proj4(wkt: &str) -> Option<(String, String)> {
     let root = parse(wkt.trim())?;
     let terms = match root.keyword.to_ascii_uppercase().as_str() {
