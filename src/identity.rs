@@ -567,7 +567,6 @@ impl Retiring {
             let old: Vec<&Described> = l.retired.iter().map(|r| &r.what).collect();
             let new: Vec<&Described> = l.fresh.iter().map(|f| &f.what).collect();
             let pairs = pair(&old, &new);
-            let mut handed: Vec<(usize, usize)> = pairs.clone();
             for &(n, o) in &pairs {
                 let (id, source) = (l.retired[o].id, l.retired[o].source.clone());
                 l.taken.insert(id);
@@ -575,8 +574,8 @@ impl Retiring {
                     rewrites.push((h, Identity { object: id, part, state: State::Stored }.record_from(source.as_deref())));
                 }
             }
-            drop_at(&mut l.retired, handed.iter().map(|p| p.1));
-            drop_at(&mut l.fresh, handed.iter().map(|p| p.0));
+            drop_at(&mut l.retired, pairs.iter().map(|p| p.1));
+            drop_at(&mut l.fresh, pairs.iter().map(|p| p.0));
         });
         for (handle, record) in rewrites {
             crate::bridge::register_object_data(handle, record);

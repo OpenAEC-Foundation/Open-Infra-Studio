@@ -1925,25 +1925,33 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     if let Some(layers) = layers {
         layers.unlock(found.iter().map(|(_, _, entity)| entity.common().layer.clone()))?;
     }
-    let retiring = crate::identity::Retiring::read(&found.iter().map(|(handle, ..)| *handle).collect::<Vec<_>>());
-    for (handle, print, _) in found {
-        let Some((expected, _)) = print else { continue };
-        let layer = match entities(&[handle]).map(|mut now| now.pop().flatten()) {
-            Ok(None) => continue,
-            Ok(Some(now)) if geometry_print(&now) != expected => {
-                erased.changed.push(handle);
-                continue;
+    let sized: Vec<(Handle, usize)> = found.iter().map(|(handle, print, _)| (*handle, print.map_or(0, |(_, size)| size))).collect();
+    let mut doomed: Vec<(Handle, Option<(u64, usize)>, String)> = Vec::new();
+    match entities_bounded(&sized) {
+        Ok(now) => {
+            for ((handle, print, _), now) in found.into_iter().zip(now) {
+                match now {
+                    None => {}
+                    Some(now) if print.map(|(expected, _)| expected) != Some(geometry_print(&now)) => erased.changed.push(handle),
+                    Some(now) => doomed.push((handle, print, now.common().layer.clone())),
+                }
             }
-            Ok(Some(now)) => now.common().layer.clone(),
-            Err(_) => {
-                erased.refused.push((handle, print));
-                continue;
-            }
-        };
-        match request(PluginRequest::RemoveEntity { handle })? {
-            PluginResponse::Bool(true) => erased.removed.push((handle, layer)),
-            _ if entities(&[handle]).is_ok_and(|now| now.first().is_some_and(Option::is_none)) => {}
-            _ => erased.refused.push((handle, print)),
+        }
+        Err(_) => erased.refused.extend(found.into_iter().map(|(handle, print, _)| (handle, print))),
+    }
+    let handles: Vec<Handle> = doomed.iter().map(|(handle, ..)| *handle).collect();
+    let retiring = crate::identity::Retiring::read(&handles);
+    let removed: HashSet<Handle> = remove_each(&handles).into_iter().collect();
+    let left: Vec<Handle> = handles.into_iter().filter(|handle| !removed.contains(handle)).collect();
+    let gone_anyway: HashSet<Handle> = match left.is_empty() {
+        true => HashSet::new(),
+        false => entities(&left).map_or_else(|_| HashSet::new(), |now| left.iter().zip(now).filter(|(_, now)| now.is_none()).map(|(handle, _)| *handle).collect()),
+    };
+    for (handle, print, layer) in doomed {
+        if removed.contains(&handle) {
+            erased.removed.push((handle, layer));
+        } else if !gone_anyway.contains(&handle) {
+            erased.refused.push((handle, print));
         }
     }
     retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
