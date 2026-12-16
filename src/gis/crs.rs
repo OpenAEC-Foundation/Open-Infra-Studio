@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use proj4rs::proj::Proj;
@@ -889,17 +889,13 @@ pub struct Transformer {
     strict: bool,
     ensemble: Option<(&'static str, f64)>,
     worst: AtomicU64,
+    waiting: AtomicUsize,
+    used: AtomicUsize,
 }
 
 impl Transformer {
     pub fn new(from: &str, to: &str) -> Result<Self, String> {
-        let t = Self::build(from, to)?;
-        if let Some(best) = t.paths.first() {
-            for g in &best.grids {
-                prefetch_grid(g);
-            }
-        }
-        Ok(t)
+        Self::build(from, to)
     }
 
     pub fn within(from: &str, to: &str, metres: f64) -> Result<Self, String> {
@@ -963,8 +959,8 @@ impl Transformer {
             (Some(a), Some(b)) => paths_between(t, a, b, &authorities),
             _ => vec![],
         };
-        let ensemble = [a, b].into_iter().flatten().filter(|_| a != b).filter_map(|d| t.datums.get(d)).filter_map(|d| d.ensemble.map(|e| (d.name, e))).filter(|(_, e)| *e >= ENSEMBLE_WORTH_SAYING).max_by(|x, y| x.1.total_cmp(&y.1));
-        Ok(Self { from, to, route, shifts, src, dst, paths, strict: false, ensemble, worst: AtomicU64::new(UNUSED) })
+        let ensemble = [a, b].into_iter().flatten().filter(|_| a != b).filter_map(|d| t.datums.get(d).map(|datum| (d, datum))).filter_map(|(d, datum)| datum.ensemble.map(|e| (if d == WGS84_DATUM { "WGS 84" } else { datum.name.trim_end_matches(" ensemble") }, e))).filter(|(_, e)| *e >= ENSEMBLE_WORTH_SAYING).max_by(|x, y| x.1.total_cmp(&y.1));
+        Ok(Self { from, to, route, shifts, src, dst, paths, strict: false, ensemble, worst: AtomicU64::new(UNUSED), waiting: AtomicUsize::new(usize::MAX), used: AtomicUsize::new(usize::MAX) })
     }
 
     fn record(&self, accuracy: Accuracy) {
@@ -996,12 +992,20 @@ impl Transformer {
         if let Some((name, spread)) = self.ensemble {
             text += &format!("; {name} {} {}", tr("is zelf maar bepaald tot op", "itself is only defined to"), length(spread));
         }
-        let best = self.paths.first();
-        if let Some(p) = best.filter(|p| !p.ready() && p.accuracy.metres() < accuracy.metres()) {
-            let failed = p.grids.iter().find_map(|g| grid_failure(g));
-            text += &match failed {
-                Some(e) => format!("; {} ({e})", tr("het correctiegrid kon niet worden opgehaald", "the correction grid could not be downloaded")),
-                None => format!("; {} {}", tr("het correctiegrid wordt opgehaald, daarna", "the correction grid is being downloaded, then"), p.accuracy.describe()),
+        if let Some(p) = self.paths.get(self.used.load(Ordering::Relaxed)).filter(|p| !p.grids.is_empty()) {
+            text += &format!("; {} {}", tr("met correctiegrid", "with correction grid"), p.grids.iter().map(|g| g.trim_end_matches(".tif")).collect::<Vec<_>>().join(", "));
+        }
+        let waiting = self.paths.get(self.waiting.load(Ordering::Relaxed));
+        if let Some(p) = waiting.filter(|p| !p.ready() && p.accuracy.metres() < accuracy.metres()) {
+            let shift = if accuracy.metres().is_finite() {
+                format!(", {} {} {}", tr("tot ongeveer", "up to about"), length(accuracy.metres()), tr("naast wat nu is geplaatst", "away from what is placed now"))
+            } else {
+                String::new()
+            };
+            let later = format!("{} {}{shift}", tr("daarna", "then"), p.accuracy.describe());
+            text += &match p.grids.iter().find_map(|g| grid_failure(g)) {
+                Some(e) => format!("; {} ({e}); {later}", tr("het correctiegrid kon niet worden opgehaald", "the correction grid could not be downloaded")),
+                None => format!("; {}; {later}", tr("het correctiegrid wordt opgehaald", "the correction grid is being downloaded")),
             };
         }
         text
@@ -1019,9 +1023,23 @@ impl Transformer {
         let ll = self.shifts[0].map_or(ll, |s| s.apply(ll, true));
         let t = table();
         let through = |path: &Path| path.legs.iter().try_fold(ll, |ll, &leg| run(t, leg, ll));
-        let found = self.paths.iter()
-            .filter(|path| path.contains(t, ll[0], ll[1]) && path.ready())
-            .find_map(|path| through(path).ok().map(|out| (out, path.accuracy)));
+        let mut waiting = None;
+        let found = self.paths.iter().enumerate()
+            .filter(|(_, path)| path.contains(t, ll[0], ll[1]))
+            .find_map(|(i, path)| {
+                if !path.ready() {
+                    waiting.get_or_insert(i);
+                    return None;
+                }
+                through(path).ok().map(|out| {
+                    self.used.fetch_min(i, Ordering::Relaxed);
+                    (out, path.accuracy)
+                })
+            });
+        if let Some(i) = waiting {
+            self.waiting.fetch_min(i, Ordering::Relaxed);
+            self.paths[i].grids.iter().for_each(|g| prefetch_grid(g));
+        }
         let (out, accuracy) = match found {
             Some(hit) => hit,
             None if self.strict => {
