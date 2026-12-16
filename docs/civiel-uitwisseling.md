@@ -585,7 +585,7 @@ An object that carries a name shared by other objects, and whose record changed,
 **What counts as a change.** Each object is read as its object data and the shape of its entities, in metres. Each change is told in the designer's words, with units: `diameter 315 → 400 mm`, `material PVC → concrete`, `moved 3.00 m (north)`, `lowest invert +0.97 → +0.84 m`. An object is:
 
 - **changed** when one of its own values changed: what a designer chose (a diameter, a material, a place, a name, a status);
-- **followed** when only what it computes from other objects changed: a pipe's invert levels, slope and length after its manhole moved, a manhole's lowest invert and depth, the shape of a corridor after its axis changed. A changed object lists its followed changes after its own, in grey italic in the window;
+- **followed** (meegewijzigd) when only what it computes from other objects changed: a pipe's invert levels, slope and length after its manhole moved, a manhole's lowest invert and depth, the shape of a corridor after its axis changed. A changed object lists its followed changes after its own, in grey italic in the window;
 - **new**, **removed** or **unchanged**.
 
 Derived objects (labels, profiles, sheets, analyses such as a sight distance or a sewer check) follow their object and are only counted. Plain CAD entities that Open Infra did not draw are only counted as well. They are matched by handle when both drawings keep the same drawing UUID, otherwise by identical geometry, so a moved line then counts as removed and new. The result says which rule it used.
@@ -595,7 +595,7 @@ Derived objects (labels, profiles, sheets, analyses such as a sight distance or 
 **What you get.**
 
 - **The window** shows the counts at the top (new, changed, followed, removed, unchanged; derived and plain entities on a line of their own), then the objects that differ, per kind of change and per network or axis. Clicking an object selects it and zooms to it.
-- **The overlay** shows the objects that differ in the drawing, on tool layers that the next comparison replaces: `OI-VERGELIJKING-NIEUW`, `-GEWIJZIGD`, `-GEVOLGD`, `-OUD` (the old place of a changed object, with an arrow for a move), `-VERVALLEN` and `-TEKST` (in English `OI-COMPARE-NEW`, `-CHANGED`, `-FOLLOWED`, `-OLD`, `-REMOVED`, `-TEXT`). It is never part of an IFC or GIS export or of the NLCS quantities. `TEKENEN=nee` draws none; `CIV_COMPARE WISSEN=ja` removes it.
+- **The overlay** shows the objects that differ in the drawing, on tool layers that the next comparison replaces: `OI-VERGELIJKING-NIEUW`, `-GEWIJZIGD`, `-MEEGEWIJZIGD`, `-OUD` (the old place of a changed object, with an arrow for a move), `-VERVALLEN` and `-TEKST` (in English `OI-COMPARE-NEW`, `-CHANGED`, `-FOLLOWED`, `-OLD`, `-REMOVED`, `-TEXT`). It is never part of an IFC or GIS export or of the NLCS quantities. `TEKENEN=nee` draws none; `CIV_COMPARE WISSEN=ja` removes it.
 - **The CSV** `<drawing>_vergelijking.csv`, beside the drawing, has one row per object that differs, separated by `;`: the change, the network, the kind, the name, its own changes, its followed changes, its `oi.id` and the handles in both versions.
 - **With `ID=`**, and for an agent through the plugin's `run` tool, the JSON result holds the same rows (`rijen`) and the counts (`telling`).
 

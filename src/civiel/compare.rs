@@ -106,7 +106,7 @@ fn tool_layer(nl: &str, en: &str, aci: u8) -> LayerSpec {
 fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
     let new = tool_layer("OI-VERGELIJKING-NIEUW", "OI-COMPARE-NEW", 3);
     let changed = tool_layer("OI-VERGELIJKING-GEWIJZIGD", "OI-COMPARE-CHANGED", 30);
-    let followed = tool_layer("OI-VERGELIJKING-GEVOLGD", "OI-COMPARE-FOLLOWED", 51);
+    let followed = tool_layer("OI-VERGELIJKING-MEEGEWIJZIGD", "OI-COMPARE-FOLLOWED", 51);
     let old = tool_layer("OI-VERGELIJKING-OUD", "OI-COMPARE-OLD", 8);
     let removed = tool_layer("OI-VERGELIJKING-VERVALLEN", "OI-COMPARE-REMOVED", 1);
     let text = tool_layer("OI-VERGELIJKING-TEKST", "OI-COMPARE-TEXT", 7);
@@ -244,7 +244,7 @@ pub fn words(row: &compare::Row) -> String {
         s = format!(": {}", own.join("; "));
     }
     if !followed.is_empty() {
-        s.push_str(&format!("{}{} {}", if s.is_empty() { ": " } else { "; " }, tr("gevolgd:", "followed:"), followed.join("; ")));
+        s.push_str(&format!("{}{} {}", if s.is_empty() { ": " } else { "; " }, tr("meegewijzigd:", "followed:"), followed.join("; ")));
     }
     s
 }

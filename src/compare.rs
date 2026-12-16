@@ -514,7 +514,7 @@ impl Change {
         match self {
             Change::New => tr("nieuw", "new"),
             Change::Changed => tr("gewijzigd", "changed"),
-            Change::Followed => tr("gevolgd", "followed"),
+            Change::Followed => tr("meegewijzigd", "followed"),
             Change::Removed => tr("vervallen", "removed"),
             Change::Unchanged => tr("ongewijzigd", "unchanged"),
         }
@@ -637,7 +637,7 @@ impl Report {
 
     pub fn csv(&self) -> String {
         let mut out = String::new();
-        let head = [tr("wijziging", "change"), tr("groep", "group"), tr("soort", "kind"), tr("naam", "name"), tr("wijzigingen", "changes"), tr("gevolgd", "followed"), "oi.id", tr("handles hier", "handles here"), tr("handles daar", "handles there")];
+        let head = [tr("wijziging", "change"), tr("groep", "group"), tr("soort", "kind"), tr("naam", "name"), tr("wijzigingen", "changes"), tr("meegewijzigd", "followed"), "oi.id", tr("handles hier", "handles here"), tr("handles daar", "handles there")];
         out.push_str(&head.join(";"));
         out.push('\n');
         let cell = |s: &str| {

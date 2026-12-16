@@ -155,7 +155,7 @@ impl ComparePage {
                     });
                 }
             });
-            ui.label(RichText::new(tr("Cursief: gevolgd (berekende hoogtes en lengtes, een vorm die een ander object volgt).", "Italic: followed (computed levels and lengths, a shape that follows another object).")).small().weak());
+            ui.label(RichText::new(tr("Cursief: meegewijzigd (hoogtes en lengtes die uit een ander object volgen, een vorm die een ander object volgt).", "Italic: followed (computed levels and lengths, a shape that follows another object).")).small().weak());
         });
         group(ui, tr("Hoe er vergeleken is", "How it was compared"), |ui| {
             ui.label(RichText::new(r.plain_text()).small().weak());
