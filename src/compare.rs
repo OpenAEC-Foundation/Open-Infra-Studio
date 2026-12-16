@@ -826,10 +826,13 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     adopt_ids(&mut after, &before);
     let mut rows = Vec::new();
     let mut outside = 0;
-    let carried = before.carries.or(after.carries);
-    let fields = |kind: &str| match carried {
+    let written: Option<HashMap<&str, Vec<&str>>> = before.carries.or(after.carries).map(|kinds| {
+        let file: Vec<&State> = [&before, &after].into_iter().filter(|side| side.carries.is_some()).flat_map(|side| &side.states).collect();
+        kinds.iter().map(|(kind, list)| (*kind, list.iter().copied().filter(|f| file.iter().any(|s| s.kind == *kind && s.fields.contains_key(*f))).collect())).collect()
+    });
+    let fields = |kind: &str| match &written {
         None => Fields::All,
-        Some(kinds) => Fields::Only(kinds.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, f)| *f)),
+        Some(kinds) => Fields::Only(kinds.get(kind).map_or(&[][..], Vec::as_slice)),
     };
     let carries_kind = |kinds: Carried, kind: &str| kinds.iter().any(|(k, _)| *k == kind);
     let by_id = |side: &Side| -> HashMap<Uuid, usize> { side.states.iter().enumerate().filter(|(_, s)| s.role != Role::Plain).map(|(i, s)| (s.id, i)).collect() };
@@ -947,9 +950,9 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Fields {
+enum Fields<'a> {
     All,
-    Only(&'static [&'static str]),
+    Only(&'a [&'a str]),
 }
 
 const LEVELS: [&str; 3] = ["bob_van", "bob_naar", "verhang"];
@@ -990,7 +993,7 @@ fn own_levels(before: &Side, after: &Side, rows: &mut [Row]) {
     }
 }
 
-fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, Option<Move>) {
+fn differ(before: &State, after: &State, fields: Fields<'_>) -> (Change, Vec<Word>, Option<Move>) {
     if after.fingerprint == before.fingerprint {
         return (Change::Unchanged, Vec::new(), None);
     }
