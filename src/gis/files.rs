@@ -19,6 +19,7 @@ pub struct FileData {
     pub warnings: Vec<String>,
     pub skipped: usize,
     pub source_crs: Option<String>,
+    pub unread_crs: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -143,6 +144,10 @@ fn wkt_identity(wkt: &str) -> (Option<String>, Option<String>) {
     }
 }
 
+pub(crate) fn unread_warning(format: &str, name: &str) -> String {
+    format!("{format}: .prj {name} {}", tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
+}
+
 pub(crate) fn crs_from_wkt(wkt: &str) -> Option<String> {
     let (found, stated) = wkt_identity(wkt);
     found.or_else(|| super::crs::register_wkt(wkt)).or(stated)
@@ -206,7 +211,10 @@ fn dbf_value(v: &shapefile::dbase::FieldValue) -> Value {
 pub fn shapefile(path: &Path) -> Result<FileData, String> {
     use shapefile::Shape;
     let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("Shapefile {}: {e}", path.display()))?;
-    let crs = std::fs::read_to_string(path.with_extension("prj")).ok().and_then(|w| crs_from_wkt(&w));
+    let prj = std::fs::read_to_string(path.with_extension("prj")).ok();
+    let crs = prj.as_deref().and_then(crs_from_wkt);
+    let unread_crs = prj.filter(|_| crs.is_none()).map(|wkt| super::wkt::identity(&wkt).and_then(|ids| ids.first()?.name.clone()).unwrap_or_else(|| ".prj".into()));
+    let warnings = unread_crs.iter().map(|name| unread_warning("Shapefile", name)).collect();
     let mut features = Vec::new();
     for item in reader.iter_shapes_and_records() {
         let (shape, record) = item.map_err(|e| format!("Shapefile: {e}"))?;
@@ -235,7 +243,7 @@ pub fn shapefile(path: &Path) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "Shapefile", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
+    Ok(FileData { format: "Shapefile", features, crs, warnings, unread_crs, ..Default::default() })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -495,7 +503,7 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
             features.push(f);
         }
     }
-    Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped, source_crs: None })
+    Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped, ..Default::default() })
 }
 
 fn kml_coords(text: &str) -> Vec<XY> {
@@ -554,7 +562,7 @@ pub fn kml(text: &str) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "KML", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
+    Ok(FileData { format: "KML", features, crs: Some("EPSG:4326".into()), ..Default::default() })
 }
 
 pub fn kmz(path: &Path) -> Result<FileData, String> {
@@ -599,7 +607,7 @@ pub fn gpx(text: &str) -> Result<FileData, String> {
         f.props.insert("gpx_type".into(), Value::String(n.tag_name().name().into()));
         features.push(f);
     }
-    Ok(FileData { format: "GPX", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
+    Ok(FileData { format: "GPX", features, crs: Some("EPSG:4326".into()), ..Default::default() })
 }
 
 fn gml_numbers(text: &str, separator: Option<char>) -> Result<Vec<f64>, String> {
@@ -769,7 +777,7 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
         }
     }
     let skipped = warnings.len();
-    Ok(FileData { format: "GML", features, crs, layers: Vec::new(), warnings, skipped, source_crs })
+    Ok(FileData { format: "GML", features, crs, warnings, skipped, source_crs, ..Default::default() })
 }
 
 struct CsvRecord {
@@ -899,7 +907,7 @@ pub fn csv(text: &str) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "CSV", features, crs: geographic.then(|| "EPSG:4326".to_string()), layers: Vec::new(), warnings, skipped, source_crs: None })
+    Ok(FileData { format: "CSV", features, crs: geographic.then(|| "EPSG:4326".to_string()), warnings, skipped, ..Default::default() })
 }
 
 #[cfg(test)]

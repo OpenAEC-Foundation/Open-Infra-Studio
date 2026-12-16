@@ -103,6 +103,7 @@ impl Data {
             warnings: self.warnings.clone(),
             skipped: self.skipped,
             source_crs: Some(self.crs.clone()),
+            unread_crs: None,
         }
     }
     pub fn from_file_data(data: &FileData) -> Result<Self, String> {

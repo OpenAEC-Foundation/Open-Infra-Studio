@@ -32,8 +32,10 @@ impl FileOptions {
     pub fn for_file(path: &Path, data: &FileData, site: &Site) -> Self {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
         FileOptions {
-            crs: data.source_crs.clone().or_else(|| data.crs.clone()).unwrap_or_else(|| {
-                if data.format == "GeoJSON" { "EPSG:4326".into() } else { site.crs.clone() }
+            crs: data.source_crs.clone().or_else(|| data.crs.clone()).unwrap_or_else(|| match data.unread_crs {
+                Some(_) => String::new(),
+                None if data.format == "GeoJSON" => "EPSG:4326".into(),
+                None => site.crs.clone(),
             }),
             layer: emit::layer_name("GIS", stem),
             typed_layer: false,
@@ -63,6 +65,9 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
         }
     }
     let data = files::read_in(path, None, files::Source { chosen: crs, fallback: Some(&site.crs) })?;
+    if let (None, None, Some(name)) = (crs, survey, &data.unread_crs) {
+        return Err(format!("{} {}: GIS_FILE_IMPORT \"{}\" EPSG:code", files::unread_warning(data.format, name), tr("en geef het mee", "and give it"), path.display()));
+    }
     let mut opt = FileOptions::for_file(path, &data, site);
     if let Some(c) = crs {
         opt.crs = crate::gis::crs::normalize(c);
