@@ -382,7 +382,7 @@ impl SurveyShifts {
                 "The file does not name the coordinate system of these points by an EPSG code. Restore them from an export that names it."))));
         }
         self.from.into_iter().map(|from| {
-            let shift = Transformer::verified(&from, to).map_err(refused)?;
+            let shift = Transformer::within(&from, to, crate::gis::crs::SURVEY_GRADE).map_err(refused)?;
             Ok((from, Shift(Some(shift))))
         }).collect()
     }

@@ -1,4 +1,5 @@
 use super::caps::{pick_geojson_format, WfsCaps, WfsType};
+use super::crs::{normalize, Placement};
 use super::http;
 use super::site::Site;
 use super::vector::{parse_geojson, Feature};
@@ -7,40 +8,40 @@ pub struct WfsResult {
     pub features: Vec<Feature>,
     pub data_crs: String,
     pub truncated: bool,
+    pub placement: Placement,
 }
 
-pub fn request_crs(ft: &WfsType, site_crs: &str) -> String {
-    use super::crs::{is_web_mercator, support, Support};
-    if ft.crs.is_empty() || ft.crs.iter().any(|c| c == site_crs) {
-        return site_crs.to_string();
+pub fn request_crs(ft: &WfsType, site_crs: &str) -> (String, String) {
+    let offered = || ft.crs.iter().map(|identifier| (identifier, normalize(identifier)));
+    if ft.crs.is_empty() {
+        return (site_crs.to_owned(), site_crs.to_owned());
     }
-    if ft.crs.iter().any(|c| c == "EPSG:4326") {
-        return "EPSG:4326".into();
+    if let Some((identifier, code)) = offered().find(|(_, code)| code == site_crs) {
+        return (identifier.clone(), code);
     }
-    for level in [Support::Builtin, Support::Online] {
-        if let Some(c) = ft.crs.iter().find(|c| support(c) == level && !is_web_mercator(c)) {
-            return c.clone();
+    offered()
+        .filter_map(|(identifier, code)| super::crs::best(&code, site_crs).map(|a| (a.metres(), super::crs::is_web_mercator(&code), code != "EPSG:4326", identifier, code)))
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
+        .map_or_else(|| ("EPSG:4326".into(), "EPSG:4326".into()), |(.., identifier, code)| (identifier.clone(), code))
+}
+
+fn bbox_in(b: [f64; 4], identifier: &str) -> String {
+    let [x0, y0, x1, y1] = if super::crs::northing_first(identifier) { [b[1], b[0], b[3], b[2]] } else { b };
+    let name = match identifier.split_once(':') {
+        Some((authority, number)) if ["EPSG", "ESRI"].iter().any(|a| a.eq_ignore_ascii_case(authority)) && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("urn:ogc:def:crs:{}::{number}", authority.to_ascii_uppercase())
         }
-    }
-    "EPSG:4326".into()
+        _ => identifier.to_owned(),
+    };
+    format!("{x0},{y0},{x1},{y1},{name}")
 }
 
 pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: &dyn Fn(String)) -> Result<WfsResult, String> {
     let v2 = caps.version.starts_with('2');
-    let mut data_crs = request_crs(ft, &site.crs);
-    if data_crs != site.crs && data_crs != "EPSG:4326" && super::crs::ensure(&data_crs).is_err() {
-        data_crs = "EPSG:4326".into();
-    }
-    let bbox = if data_crs == site.crs {
-        let b = site.bbox();
-        format!("{},{},{},{},{}", b[0], b[1], b[2], b[3], site.crs)
-    } else if data_crs == "EPSG:4326" {
-        let [w, s, e, n] = site.bbox_lonlat()?;
-        format!("{s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326")
-    } else {
-        let b = super::site::envelope(site.bbox(), &super::crs::Transformer::new(&site.crs, &data_crs)?)?;
-        format!("{},{},{},{},{}", b[0], b[1], b[2], b[3], data_crs)
-    };
+    let (identifier, data_crs) = request_crs(ft, &site.crs);
+    let placement = Placement::start();
+    let extent = if data_crs == site.crs { site.bbox() } else { super::site::envelope(site.bbox(), &placement.transformer(&site.crs, &data_crs)?)? };
+    let bbox = bbox_in(extent, &identifier);
     let format = pick_geojson_format(&caps.output_formats);
     let page = limit.min(1000);
     let mut features = Vec::new();
@@ -53,7 +54,7 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
             ("VERSION", if v2 { "2.0.0" } else { "1.1.0" }.into()),
             ("REQUEST", "GetFeature".into()),
             (if v2 { "TYPENAMES" } else { "TYPENAME" }, ft.name.clone()),
-            ("SRSNAME", data_crs.clone()),
+            ("SRSNAME", identifier.clone()),
             ("BBOX", bbox.clone()),
             ("OUTPUTFORMAT", format.clone()),
             (if v2 { "COUNT" } else { "MAXFEATURES" }, want.to_string()),
@@ -80,7 +81,7 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
             truncated = true;
         }
     }
-    Ok(WfsResult { features, data_crs, truncated })
+    Ok(WfsResult { features, data_crs, truncated, placement })
 }
 
 #[cfg(test)]
@@ -93,11 +94,12 @@ mod tests {
 
     #[test]
     fn wfs_request_crs_choice() {
-        assert_eq!(request_crs(&ft(&[]), "EPSG:28992"), "EPSG:28992");
-        assert_eq!(request_crs(&ft(&["EPSG:25832", "EPSG:28992"]), "EPSG:28992"), "EPSG:28992");
-        assert_eq!(request_crs(&ft(&["EPSG:25832", "EPSG:4326"]), "EPSG:28992"), "EPSG:4326");
-        assert_eq!(request_crs(&ft(&["EPSG:3857", "EPSG:2180", "EPSG:25833"]), "EPSG:28992"), "EPSG:25833");
-        assert_eq!(request_crs(&ft(&["EPSG:2180"]), "EPSG:28992"), "EPSG:2180");
-        assert_eq!(request_crs(&ft(&["IGNF:LAMB93"]), "EPSG:2154"), "EPSG:4326");
+        assert_eq!(request_crs(&ft(&[]), "EPSG:28992").1, "EPSG:28992");
+        assert_eq!(request_crs(&ft(&["EPSG:25832", "EPSG:28992"]), "EPSG:28992").1, "EPSG:28992");
+        assert_eq!(request_crs(&ft(&["EPSG:4326", "EPSG:25832"]), "EPSG:28992").1, "EPSG:25832");
+        assert_eq!(request_crs(&ft(&["EPSG:32631", "EPSG:4326"]), "EPSG:28992").1, "EPSG:4326");
+        assert_eq!(request_crs(&ft(&["EPSG:3857", "EPSG:2180", "EPSG:25833"]), "EPSG:28992").1, "EPSG:25833");
+        assert_eq!(request_crs(&ft(&["EPSG:2180"]), "EPSG:28992").1, "EPSG:2180");
+        assert_eq!(request_crs(&ft(&["IGNF:LAMB93"]), "EPSG:2154").1, "EPSG:4326");
     }
 }

@@ -23,6 +23,7 @@ struct Read {
     bounds: Option<[f64; 4]>,
     fields: Vec<String>,
     restore: Restore,
+    given: Option<String>,
 }
 
 struct Restore {
@@ -72,10 +73,14 @@ pub struct FilesPage {
 }
 
 impl FilesPage {
-    pub fn open(&mut self, path: PathBuf) {
+    pub fn open(&mut self, path: PathBuf, chosen: Option<String>) {
         self.path = path.to_string_lossy().into_owned();
         self.gpkg_layer = None;
-        self.load(false);
+        self.keep_mode = false;
+        if let Some(code) = &chosen {
+            self.source = code.clone();
+        }
+        self.read_as(chosen);
     }
 
     fn load(&mut self, keep_mode: bool) {
@@ -108,7 +113,7 @@ impl FilesPage {
         self.read = Some(Job::spawn(tr("Bestand lezen…", "Reading the file…"), move |_| {
             let data = files::read_in(&p, layer.as_deref(), files::Source { chosen: chosen.as_deref(), fallback: Some(&fallback) })?;
             let restore = Restore::check(&p, crs);
-            Ok(Read { bounds: data.bounds(), fields: data.fields(), data, restore })
+            Ok(Read { bounds: data.bounds(), fields: data.fields(), data, restore, given: chosen })
         }));
     }
 
@@ -241,10 +246,10 @@ impl FilesPage {
     pub fn page(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.read) {
             match r {
-                Ok(Read { data: d, bounds, fields, restore }) => {
+                Ok(Read { data: d, bounds, fields, restore, given }) => {
                     let site = bridge::site().unwrap_or_default();
                     let path = self.loaded.as_ref().map(|(p, _)| p.clone()).unwrap_or_default();
-                    self.opt = Some(FileOptions::for_file(&path, &d, &site));
+                    self.opt = Some(FileOptions::for_file(&path, &d, &site, given.as_deref()));
                     self.data = Some(Arc::new(d));
                     self.fields = fields;
                     self.bounds = bounds;
@@ -508,7 +513,7 @@ mod tests {
 
     fn load_page_path(path: PathBuf) -> FilesPage {
         let mut page = FilesPage::default();
-        page.open(path.clone());
+        page.open(path.clone(), None);
         wait(&mut page);
         std::fs::remove_file(path).unwrap();
         page
@@ -546,7 +551,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("oi-gpkg-mode-{}.gpkg", std::process::id()));
         geoexport::geopackage(&feats, &site, &path, &geoexport::Styles::default()).unwrap();
         let mut page = FilesPage::default();
-        page.open(path.clone());
+        page.open(path.clone(), None);
         wait(&mut page);
         assert!(page.export.is_some() && page.restore, "a new export opens in restore mode");
         page.restore = false;
@@ -573,7 +578,7 @@ mod tests {
         geoexport::geopackage(&[point.clone(), line], &site, &first, &geoexport::Styles::default()).unwrap();
         geoexport::geopackage(&[point], &site, &second, &geoexport::Styles::default()).unwrap();
         let mut page = FilesPage::default();
-        page.open(first.clone());
+        page.open(first.clone(), None);
         wait(&mut page);
         page.gpkg_layer = Some("lijnen".into());
         page.load(true);
@@ -608,7 +613,7 @@ mod tests {
         geoexport::geopackage(&[point], &utm, &path, &geoexport::Styles::default()).unwrap();
         let mut page = FilesPage::default();
         bridge::with_workbench_document(None, Some(Site::default()), || {
-            page.open(path.clone());
+            page.open(path.clone(), None);
             wait(&mut page);
         });
         assert!(page.export.is_none() && page.message.as_ref().is_some_and(|(_, m)| m.contains("Amersfoort")), "{:?}", page.message);
@@ -728,7 +733,7 @@ mod tests {
     fn a_failed_read_can_be_repeated_in_another_source_system() {
         let path = temp_gml(&imro_circle(" srsName=\"EPSG:4326\""), "imro-degrees");
         let mut page = FilesPage::default();
-        page.open(path.clone());
+        page.open(path.clone(), None);
         wait(&mut page);
         assert!(page.data.is_none() && matches!(page.message, Some((false, _))), "{:?}", page.message);
         page.source = "EPSG:28992".into();
@@ -759,7 +764,7 @@ mod tests {
         let a = temp_gml(&rd_arc_file(""), "previewed");
         let b = temp_gml(&GML_POINT.replace("SRS", "EPSG:28992"), "edited");
         let mut page = FilesPage::default();
-        page.open(a.clone());
+        page.open(a.clone(), None);
         wait(&mut page);
         page.path = b.display().to_string();
         let data = page.data.take().map(Arc::unwrap_or_clone).unwrap();

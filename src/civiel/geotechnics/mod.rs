@@ -64,7 +64,7 @@ pub fn collect_near(ctx: &Ctx, line: &[XY], kinds: &[Kind], radius: f64, max: us
             .into_iter()
             .filter(|p| !p.deregistered)
             .filter_map(|p| {
-                let at_rd = p.rd.or_else(|| p.lonlat.and_then(|l| crate::gis::crs::transform("EPSG:4326", "EPSG:28992", l).ok()))?;
+                let at_rd = p.rd.or_else(|| p.lonlat.and_then(|l| crate::gis::crs::transform("EPSG:4258", "EPSG:28992", l).ok()))?;
                 let q = to(at_rd)?;
                 let (s, off) = model::station_offset(line, q);
                 (off.abs() <= radius).then_some((p, q, s, off))

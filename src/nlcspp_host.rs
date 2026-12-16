@@ -333,7 +333,7 @@ mod tests {
     fn a_tagged_object_on_a_sheet_layer_is_found() {
         let mut site = Site::default();
         site.crs = "EPSG:28992".into();
-        site.set_origin(104885.0, 425330.0);
+        site.set_origin(104885.0, 425330.0).unwrap();
         site.absolute = false;
         site.width = 300.0;
         site.height = 200.0;

@@ -19,6 +19,7 @@ pub struct FileData {
     pub warnings: Vec<String>,
     pub skipped: usize,
     pub source_crs: Option<String>,
+    pub unread_crs: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -115,6 +116,11 @@ pub fn kind(path: &Path) -> Kind {
     }
 }
 
+fn names_axis_order(srs_name: &str) -> bool {
+    let name = srs_name.trim().to_ascii_lowercase();
+    name.starts_with("urn:ogc:def:crs") || name.contains("opengis.net/def/crs/")
+}
+
 fn epsg_from_name(name: &str) -> Option<String> {
     let name = name.trim().to_ascii_uppercase();
     let last = name.rsplit([':', '/', '#']).next()?;
@@ -126,50 +132,45 @@ fn epsg_from_name(name: &str) -> Option<String> {
         .then(|| format!("EPSG:{last}"))
 }
 
-pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
-    let up = wkt.to_ascii_uppercase();
-    for key in ["AUTHORITY[\"EPSG\",", "ID[\"EPSG\","] {
-        if let Some(i) = up.rfind(key) {
-            let rest = &up[i + key.len()..];
-            let code: String = rest.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
-            if !code.is_empty() {
-                return Some(format!("EPSG:{code}"));
-            }
+fn wkt_identity(wkt: &str) -> (Option<String>, Option<String>) {
+    match super::wkt::identity(wkt) {
+        Some(parts) => {
+            let found = parts.iter().find_map(|id| {
+                id.code.clone().filter(|c| super::crs::known(c).is_some()).or_else(|| id.name.as_deref().and_then(super::crs::code_for_name))
+            });
+            (found, parts.first().and_then(|id| id.code.clone()))
         }
+        None => (wkt.split('"').nth(1).and_then(super::crs::code_for_name), None),
     }
-    let name = up.split('"').nth(1).unwrap_or("").replace(' ', "_");
-    let known: &[(&str, &str)] = &[
-        ("RD_NEW", "EPSG:28992"),
-        ("AMERSFOORT_RD_NEW", "EPSG:28992"),
-        ("BELGE_LAMBERT_1972", "EPSG:31370"),
-        ("BELGE_LAMBERT_2008", "EPSG:3812"),
-        ("BRITISH_NATIONAL_GRID", "EPSG:27700"),
-        ("OSGB_1936_BRITISH_NATIONAL_GRID", "EPSG:27700"),
-        ("CH1903+_LV95", "EPSG:2056"),
-        ("RGF93_LAMBERT_93", "EPSG:2154"),
-        ("RGF93_V1_LAMBERT-93", "EPSG:2154"),
-        ("GCS_WGS_1984", "EPSG:4326"),
-        ("WGS_84", "EPSG:4326"),
-        ("WGS_1984_WEB_MERCATOR_AUXILIARY_SPHERE", "EPSG:3857"),
-        ("ETRS89_/_LAEA_EUROPE", "EPSG:3035"),
-        ("GDA2020_MGA_ZONE_55", "EPSG:7855"),
-        ("GDA2020_MGA_ZONE_56", "EPSG:7856"),
-    ];
-    if let Some((_, c)) = known.iter().find(|(n, _)| *n == name) {
-        return Some((*c).into());
-    }
-    let utm = name.split("UTM_ZONE_").nth(1)?;
-    let zone: u32 = utm.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()?;
-    let north = !utm.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with('S');
-    if name.starts_with("ETRS") && north && (28..=38).contains(&zone) {
-        Some(format!("EPSG:{}", 25800 + zone))
-    } else if name.starts_with("NAD_1983") && north && (1..=23).contains(&zone) {
-        Some(format!("EPSG:{}", 26900 + zone))
-    } else if name.starts_with("WGS") || name.starts_with("ETRS") {
-        Some(format!("EPSG:{}", if north { 32600 } else { 32700 } + zone))
-    } else {
-        None
-    }
+}
+
+fn wkt_name(wkt: &str) -> String {
+    super::wkt::identity(wkt).and_then(|ids| ids.first()?.name.clone()).unwrap_or_else(|| ".prj".into())
+}
+
+pub(crate) fn unread_warning(format: &str, name: &str) -> String {
+    format!("{format}: .prj {name} {}", tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
+}
+
+pub(crate) fn prj_beside(path: &Path) -> Result<Option<String>, String> {
+    let bytes = match std::fs::read(path.with_extension("prj")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(path.with_extension("prj").file_name().map_or_else(|| ".prj".into(), |n| n.to_string_lossy().into_owned())),
+    };
+    let wkt = String::from_utf8(bytes).unwrap_or_else(|e| encoding_rs::WINDOWS_1252.decode_without_bom_handling(e.as_bytes()).0.into_owned());
+    let wkt = wkt.trim_start_matches('\u{feff}');
+    crs_from_wkt(wkt).map(Some).ok_or_else(|| wkt_name(wkt))
+}
+
+pub(crate) fn crs_from_wkt(wkt: &str) -> Option<String> {
+    let (found, stated) = wkt_identity(wkt);
+    found.or_else(|| super::crs::register_wkt(wkt)).or(stated)
+}
+
+pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
+    let (found, stated) = wkt_identity(wkt);
+    found.or(stated)
 }
 
 pub(crate) fn geojson_crs(v: &Value) -> (Option<String>, Option<String>) {
@@ -225,7 +226,11 @@ fn dbf_value(v: &shapefile::dbase::FieldValue) -> Value {
 pub fn shapefile(path: &Path) -> Result<FileData, String> {
     use shapefile::Shape;
     let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("Shapefile {}: {e}", path.display()))?;
-    let crs = std::fs::read_to_string(path.with_extension("prj")).ok().and_then(|w| epsg_from_wkt(&w));
+    let (crs, unread_crs) = match prj_beside(path) {
+        Ok(crs) => (crs, None),
+        Err(name) => (None, Some(name)),
+    };
+    let warnings = unread_crs.iter().map(|name| unread_warning("Shapefile", name)).collect();
     let mut features = Vec::new();
     for item in reader.iter_shapes_and_records() {
         let (shape, record) = item.map_err(|e| format!("Shapefile: {e}"))?;
@@ -254,7 +259,7 @@ pub fn shapefile(path: &Path) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "Shapefile", features, crs, layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
+    Ok(FileData { format: "Shapefile", features, crs, warnings, unread_crs, ..Default::default() })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -421,7 +426,11 @@ pub fn gpkg_tables(db: &rusqlite::Connection) -> Result<Vec<(String, String, i64
 }
 
 pub fn gpkg_crs(db: &rusqlite::Connection, srs: i64) -> Option<String> {
-    gpkg_epsg(db, srs).or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")))
+    gpkg_epsg(db, srs)
+        .or_else(|| {
+            db.query_row("SELECT definition FROM gpkg_spatial_ref_sys WHERE srs_id = ?1", [srs], |r| r.get::<_, String>(0)).ok().and_then(|w| crs_from_wkt(&w))
+        })
+        .or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")))
 }
 
 pub fn gpkg_epsg(db: &rusqlite::Connection, srs: i64) -> Option<String> {
@@ -510,7 +519,7 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
             features.push(f);
         }
     }
-    Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped, source_crs: None })
+    Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped, ..Default::default() })
 }
 
 fn kml_coords(text: &str) -> Vec<XY> {
@@ -569,7 +578,7 @@ pub fn kml(text: &str) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "KML", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
+    Ok(FileData { format: "KML", features, crs: Some("EPSG:4326".into()), ..Default::default() })
 }
 
 pub fn kmz(path: &Path) -> Result<FileData, String> {
@@ -614,7 +623,7 @@ pub fn gpx(text: &str) -> Result<FileData, String> {
         f.props.insert("gpx_type".into(), Value::String(n.tag_name().name().into()));
         features.push(f);
     }
-    Ok(FileData { format: "GPX", features, crs: Some("EPSG:4326".into()), layers: Vec::new(), warnings: Vec::new(), skipped: 0, source_crs: None })
+    Ok(FileData { format: "GPX", features, crs: Some("EPSG:4326".into()), ..Default::default() })
 }
 
 fn gml_numbers(text: &str, separator: Option<char>) -> Result<Vec<f64>, String> {
@@ -644,24 +653,25 @@ fn gml_coords(node: roxmltree::Node, dim: usize) -> Result<Vec<XY>, String> {
         let d = gml_dimension(list, dim)?;
         let v = gml_numbers(gml_text(list).trim(), None)?;
         if v.len() % d != 0 { return Err(tr("GML: onvolledige coördinaat in posList", "GML: incomplete coordinate in posList").into()); }
-        return Ok(v.chunks_exact(d).map(|c| [c[0], c[1]]).collect());
+        return Ok(gml_east_north(list, v.chunks_exact(d).map(|c| [c[0], c[1]]).collect()));
     }
     let mut pos = Vec::new();
     for p in node.descendants().filter(|d| d.has_tag_name("pos")) {
         let v = gml_numbers(gml_text(p).trim(), None)?;
         let d = gml_dimension(p, v.len())?;
         if d < 2 || v.len() != d { return Err(tr("GML: onvolledige coördinaat in pos", "GML: incomplete coordinate in pos").into()); }
-        pos.push([v[0], v[1]]);
+        pos.extend(gml_east_north(p, vec![[v[0], v[1]]]));
     }
     if !pos.is_empty() { return Ok(pos); }
     if let Some(c) = node.descendants().find(|d| d.has_tag_name("coordinates")) {
         let mut dimension = None;
-        return gml_text(c).split_whitespace().map(|tuple| {
+        let points = gml_text(c).split_whitespace().map(|tuple| {
             let v = gml_numbers(tuple, Some(','))?;
             let d = *dimension.get_or_insert(gml_dimension(c, v.len())?);
             if d < 2 || v.len() != d { return Err(tr("GML: onvolledige coordinates-tuple", "GML: incomplete coordinates tuple").into()); }
             Ok([v[0], v[1]])
-        }).collect();
+        }).collect::<Result<_, String>>()?;
+        return Ok(gml_east_north(c, points));
     }
     Ok(Vec::new())
 }
@@ -681,6 +691,24 @@ fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) ->
         }
     };
     super::gml_curve::curve(root, &|n| gml_coords(n, 2), &resolve, doc.metres)
+}
+
+fn gml_declared_srs<'a>(node: roxmltree::Node<'a, '_>) -> Option<&'a str> {
+    node.ancestors().find_map(|n| {
+        n.attribute("srsName").or_else(|| {
+            let bounds = n.children().find(|c| c.is_element() && c.tag_name().name() == "boundedBy")?;
+            bounds.children().find(|c| c.is_element() && c.tag_name().name() == "Envelope")?.attribute("srsName")
+        })
+    })
+}
+
+fn gml_east_north(node: roxmltree::Node, points: Vec<XY>) -> Vec<XY> {
+    let declared = gml_declared_srs(node);
+    if declared.is_some_and(|name| names_axis_order(name) && super::crs::northing_first(name)) {
+        points.into_iter().map(|p| [p[1], p[0]]).collect()
+    } else {
+        points
+    }
 }
 
 fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>, f: &mut Feature) -> Result<bool, String> {
@@ -723,7 +751,8 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     if super::planning::gml::is_imro(text) { return Ok(super::planning::gml::parse_in(text, source)?.file_data()); }
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
-    let crs = doc.descendants().find_map(|n| n.attribute("srsName")).and_then(epsg_from_name);
+    let srs_name = doc.descendants().find_map(|n| n.attribute("srsName"));
+    let crs = srs_name.and_then(epsg_from_name);
     let mut ids = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
         if let Some(id) = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| matches!(ns, "http://www.opengis.net/gml" | "http://www.opengis.net/gml/3.2"))) {
@@ -777,7 +806,7 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
         }
     }
     let skipped = warnings.len();
-    Ok(FileData { format: "GML", features, crs, layers: Vec::new(), warnings, skipped, source_crs })
+    Ok(FileData { format: "GML", features, crs, warnings, skipped, source_crs, ..Default::default() })
 }
 
 struct CsvRecord {
@@ -907,7 +936,7 @@ pub fn csv(text: &str) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "CSV", features, crs: geographic.then(|| "EPSG:4326".to_string()), layers: Vec::new(), warnings, skipped, source_crs: None })
+    Ok(FileData { format: "CSV", features, crs: geographic.then(|| "EPSG:4326".to_string()), warnings, skipped, ..Default::default() })
 }
 
 #[cfg(test)]

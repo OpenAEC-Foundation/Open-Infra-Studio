@@ -65,7 +65,7 @@ fn locaties() -> Vec<Locatie> {
 
 fn site(l: &Locatie) -> Site {
     let mut s = Site { label: l.naam.clone(), lon: l.lon, lat: l.lat, crs: l.crs.clone(), width: l.breedte, height: l.hoogte, ..Site::default() };
-    s.reproject_origin();
+    s.reproject_origin().unwrap();
     s
 }
 
@@ -81,7 +81,7 @@ fn census_map_uses_the_scale_of_the_selected_boundaries() {
     </Capability></WMS_Capabilities>"#;
     let caps = open_infra::gis::caps::parse_wms("https://example.invalid/wms", xml).unwrap();
     let mut site = Site { lon: -77.03653, lat: 38.8977, crs: "EPSG:3857".into(), width: 20_000.0, height: 20_000.0, ..Site::default() };
-    site.reproject_origin();
+    site.reproject_origin().unwrap();
     let refusal = |choice| open_infra::import::service_layer(&site, &server, Some(&caps), None, choice, None, 0, &|_| {}).unwrap_err();
     for (choice, expected) in [(None, "1:6000"), (Some("67"), "1:2000"), (Some("67,lost_layer"), "lost_layer")] {
         let message = refusal(choice);
