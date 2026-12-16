@@ -109,6 +109,7 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
 struct Sheet {
     chosen: bool,
     left: Option<String>,
+    drawn: bool,
     in_model_space: bool,
 }
 
@@ -134,15 +135,32 @@ impl SheetKept {
 
 impl Drop for SheetKept {
     fn drop(&mut self) {
-        if !self.0 {
-            return;
-        }
-        if let Some(Sheet { left: Some(sheet), .. }) = SHEET.with(|s| s.borrow_mut().take()) {
-            if let Some(t) = target() {
-                with_writes_held(|| back_to_sheet(&t, &sheet));
-            }
+        if self.0 {
+            back_to_the_sheet();
+            SHEET.with(|s| s.borrow_mut().take());
         }
     }
+}
+
+pub(crate) fn back_to_the_sheet() {
+    let left = SHEET.with(|s| {
+        let mut s = s.borrow_mut();
+        let state = s.as_mut()?;
+        let sheet = state.left.take()?;
+        state.in_model_space = false;
+        Some((sheet, std::mem::take(&mut state.drawn)))
+    });
+    if let (Some((sheet, drawn)), Some(t)) = (left, target()) {
+        with_writes_held(|| back_to_sheet(&t, &sheet, drawn));
+    }
+}
+
+pub(crate) fn drew_in_model_space() {
+    SHEET.with(|s| {
+        if let Some(state) = s.borrow_mut().as_mut() {
+            state.drawn = true;
+        }
+    });
 }
 
 fn layout_set(t: &Target, name: &str) -> Result<(), String> {
@@ -153,8 +171,9 @@ fn layout_set(t: &Target, name: &str) -> Result<(), String> {
     }
 }
 
-fn back_to_sheet(t: &Target, sheet: &str) {
-    if layout_set(t, sheet).is_ok() {
+fn back_to_sheet(t: &Target, sheet: &str, drawn: bool) {
+    let still_in_model_space = matches!(system_variable(t, "CTAB"), Some(HostSettingValue::Text(tab)) if tab.eq_ignore_ascii_case("Model"));
+    if still_in_model_space && layout_set(t, sheet).is_ok() && drawn {
         let _ = send_on(t, PluginRequest::PushInfo(format!("[Open Infra] {}", crate::lang::tr_format!(
             "Getekend in de modelruimte; u staat weer op blad {sheet}.",
             "Drawn in model space; you are back on sheet {sheet}.",
@@ -162,16 +181,19 @@ fn back_to_sheet(t: &Target, sheet: &str) {
     }
 }
 
-fn sheet_in_paper_space(t: &Target) -> Option<String> {
-    let variable = |name: &str| match send_on(t, PluginRequest::GetSystemVariable { name: name.into() }) {
+fn system_variable(t: &Target, name: &str) -> Option<HostSettingValue> {
+    match send_on(t, PluginRequest::GetSystemVariable { name: name.into() }) {
         Ok(PluginResponse::SystemVariable(value)) => value,
         _ => None,
-    };
-    let Some(HostSettingValue::Text(tab)) = variable("CTAB") else { return None };
+    }
+}
+
+fn sheet_in_paper_space(t: &Target) -> Option<String> {
+    let Some(HostSettingValue::Text(tab)) = system_variable(t, "CTAB") else { return None };
     if tab.eq_ignore_ascii_case("Model") {
         return None;
     }
-    match variable("CVPORT") {
+    match system_variable(t, "CVPORT") {
         Some(HostSettingValue::Number(n)) if n == 1.0 => Some(tab),
         Some(HostSettingValue::Text(n)) if n.trim() == "1" => Some(tab),
         _ => None,
@@ -190,6 +212,7 @@ fn forget_the_sheet_after_a_pause() {
 }
 
 fn into_model_space(t: &Target) -> Result<Option<String>, String> {
+    forget_the_sheet_after_a_pause();
     let known = SHEET.with(|s| s.borrow().as_ref().is_some_and(|s| s.chosen || s.in_model_space));
     if known {
         return Ok(None);
@@ -581,8 +604,11 @@ fn request_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> 
             return with_writes_held(|| {
                 let left = into_model_space(t)?;
                 let sent = send_on(t, req);
-                if let Some(sheet) = left {
-                    back_to_sheet(t, &sheet);
+                let drawn = sent.as_ref().is_ok_and(added_something);
+                match left {
+                    Some(sheet) => back_to_sheet(t, &sheet, drawn),
+                    None if drawn => drew_in_model_space(),
+                    None => {}
                 }
                 sent
             });
@@ -595,6 +621,14 @@ fn request_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> 
         _ => {}
     }
     send_on(t, req)
+}
+
+fn added_something(response: &PluginResponse) -> bool {
+    match response {
+        PluginResponse::Handle(handle) => *handle != Handle::NULL,
+        PluginResponse::Handles(handles) => handles.iter().any(|handle| *handle != Handle::NULL),
+        _ => false,
+    }
 }
 
 fn send_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> {
@@ -2913,7 +2947,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Res
             });
             let restore = current(&previous);
             match result? {
-                PluginResponse::CommandResult(Ok(outcome)) if outcome.added == 1 && outcome.error.is_none() => {}
+                PluginResponse::CommandResult(Ok(outcome)) if outcome.added == 1 && outcome.error.is_none() => drew_in_model_space(),
                 PluginResponse::CommandResult(Ok(outcome)) => {
                     restore?;
                     return Err(outcome.error.unwrap_or_else(|| tr("OCS heeft de puntenwolk niet gekoppeld", "OCS did not attach the point cloud").into()));
