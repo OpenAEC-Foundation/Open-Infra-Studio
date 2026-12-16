@@ -49,8 +49,14 @@ pub fn epsg_from_definition(def: &str) -> Option<String> {
     utm("UTM84-", 32600).or_else(|| utm("ETRS89.UTM-", 25800))
 }
 
+fn epsg_number(code: &str) -> Option<u32> {
+    code.strip_prefix("EPSG:")?.parse().ok()
+}
+
 fn mapguide_name(code: &str) -> String {
-    let n: u32 = code.trim_start_matches("EPSG:").parse().unwrap_or(0);
+    let Some(n) = epsg_number(code) else {
+        return code.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '-' }).collect();
+    };
     match n {
         28992 => "Amersfoort.RD-New".into(),
         31370 => "Belge72.Lambert72".into(),
@@ -67,10 +73,16 @@ fn mapguide_name(code: &str) -> String {
 }
 
 pub fn definition_for(code: &str) -> String {
-    let n = code.trim_start_matches("EPSG:");
     let name = mapguide_name(code);
+    let (alias, authority) = match epsg_number(code) {
+        Some(n) => (
+            format!("<Alias id=\"{n}\" type=\"CoordinateSystem\"><ObjectId>{name}</ObjectId><Namespace>EPSG Code</Namespace></Alias>"),
+            format!("<Authority>EPSG:{n}</Authority>"),
+        ),
+        None => (String::new(), String::new()),
+    };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-16\" standalone=\"no\" ?><Dictionary version=\"1.0\" xmlns=\"http://www.osgeo.org/mapguide/coordinatesystem\"><Alias id=\"{n}\" type=\"CoordinateSystem\"><ObjectId>{name}</ObjectId><Namespace>EPSG Code</Namespace></Alias><CoordinateSystem id=\"{name}\"><Name>{name}</Name><Authority>EPSG:{n}</Authority><Axis uom=\"METER\"><CoordinateSystemAxis><AxisOrder>1</AxisOrder><AxisName>Easting</AxisName><AxisAbbreviation>E</AxisAbbreviation><AxisDirection>east</AxisDirection></CoordinateSystemAxis><CoordinateSystemAxis><AxisOrder>2</AxisOrder><AxisName>Northing</AxisName><AxisAbbreviation>N</AxisAbbreviation><AxisDirection>north</AxisDirection></CoordinateSystemAxis></Axis></CoordinateSystem></Dictionary>"
+        "<?xml version=\"1.0\" encoding=\"UTF-16\" standalone=\"no\" ?><Dictionary version=\"1.0\" xmlns=\"http://www.osgeo.org/mapguide/coordinatesystem\">{alias}<CoordinateSystem id=\"{name}\"><Name>{name}</Name>{authority}<Axis uom=\"METER\"><CoordinateSystemAxis><AxisOrder>1</AxisOrder><AxisName>Easting</AxisName><AxisAbbreviation>E</AxisAbbreviation><AxisDirection>east</AxisDirection></CoordinateSystemAxis><CoordinateSystemAxis><AxisOrder>2</AxisOrder><AxisName>Northing</AxisName><AxisAbbreviation>N</AxisAbbreviation><AxisDirection>north</AxisDirection></CoordinateSystemAxis></Axis></CoordinateSystem></Dictionary>"
     )
 }
 
