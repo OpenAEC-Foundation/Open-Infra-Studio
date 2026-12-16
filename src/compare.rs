@@ -263,8 +263,12 @@ fn describe(fields: &BTreeMap<String, String>, first: &str, layer: &str) -> (Str
         }
         _ => {
             let name = get("naam").or_else(|| get("name")).unwrap_or(if value.is_empty() { first } else { value });
+            let name = match get("oppervlak") {
+                Some(surface) => format!("{name} ({surface})"),
+                None => name.to_string(),
+            };
             let group = get("as").or(get("corridor")).map(str::to_string).unwrap_or_else(|| if value.is_empty() { layer_group(layer) } else { value.to_string() });
-            (if first.is_empty() { "object".into() } else { first.to_string() }, name.to_string(), group)
+            (if first.is_empty() { "object".into() } else { first.to_string() }, name, group)
         }
     }
 }
