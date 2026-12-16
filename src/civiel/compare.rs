@@ -162,7 +162,7 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
             let label = format!("{} {}{first}", compare::kind_label(&r.kind), r.name);
             let h = 2.0 * ctx.k;
             let (cx, top) = ((min[0] + max[0]) / 2.0 * f, max[1] * f);
-            let half = 0.31 * h * label.chars().count() as f64 + h;
+            let half = 0.4 * h * label.chars().count() as f64 + h;
             let first_y = top + 2.5 * h;
             let mut y = first_y;
             while placed.iter().any(|b: &[f64; 4]| cx - half < b[2] && b[0] < cx + half && y - 0.7 * h < b[3] && b[1] < y + 0.7 * h) {
