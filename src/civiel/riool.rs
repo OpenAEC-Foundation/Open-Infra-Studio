@@ -98,6 +98,10 @@ impl Stelsel {
         }
     }
 
+    pub fn receives(self, from: Stelsel) -> bool {
+        self == from || matches!((from, self), (Stelsel::Dwa | Stelsel::Hwa, Stelsel::Gwa) | (Stelsel::Hwa, Stelsel::Itr))
+    }
+
     pub fn gwsw_leiding(self) -> &'static str {
         match self {
             Stelsel::Dwa => "Vuilwaterriool",
@@ -587,7 +591,7 @@ impl Net {
             }
             up[i] = 0.0;
             let mut v = net.lengte(i);
-            let ins: Vec<usize> = net.incoming(net.leidingen[i].van).filter(|&j| net.leidingen[j].stelsel == net.leidingen[i].stelsel).collect();
+            let ins: Vec<usize> = net.incoming(net.leidingen[i].van).filter(|&j| net.leidingen[i].stelsel.receives(net.leidingen[j].stelsel)).collect();
             for j in ins {
                 v += visit(net, j, up, depth + 1);
             }
@@ -598,6 +602,31 @@ impl Net {
             visit(self, i, &mut up, 0);
         }
         up
+    }
+
+    pub fn aandeel(&self) -> Vec<f64> {
+        let up = self.bovenstrooms();
+        let mut group: Vec<usize> = (0..Stelsel::ALL.len()).collect();
+        let mut outlets = Vec::new();
+        for (i, l) in self.leidingen.iter().enumerate() {
+            let mut outlet = true;
+            for j in self.outgoing(l.naar) {
+                let next = self.leidingen[j].stelsel;
+                if next.receives(l.stelsel) {
+                    outlet = false;
+                    let (keep, merge) = (group[l.stelsel as usize], group[next as usize]);
+                    group.iter_mut().filter(|g| **g == merge).for_each(|g| *g = keep);
+                }
+            }
+            if outlet {
+                outlets.push(i);
+            }
+        }
+        let mut total = vec![0.0; Stelsel::ALL.len()];
+        for i in outlets {
+            total[group[self.leidingen[i].stelsel as usize]] += up[i];
+        }
+        self.leidingen.iter().zip(&up).map(|(l, u)| u / total[group[l.stelsel as usize]].max(1e-9)).collect()
     }
 
     pub fn pad(&self, from: Option<usize>, to: Option<usize>) -> Result<Vec<usize>, String> {
@@ -2390,10 +2419,8 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
             let xy = net.putten.first().map(|p| p.xy).unwrap_or([0.0, 0.0]);
             add(Bevinding { soort: "gewijzigd", ernst: "fout", object: net.naam.clone(), xy, tekst: t!("gewijzigd in de tekening ({}): voer CIV_SEWER_UPDATE uit", "changed in the drawing ({}): run CIV_SEWER_UPDATE", g.changes.join(", ")), kort: tr("gewijzigd: bijwerken", "changed: update").into() });
         }
-        let up = net.bovenstrooms();
-        let outlet = |i: usize| !net.outgoing(net.leidingen[i].naar).any(|j| net.leidingen[j].stelsel == net.leidingen[i].stelsel);
-        let total = |s: Stelsel| (0..net.leidingen.len()).filter(|&i| net.leidingen[i].stelsel == s && outlet(i)).map(|i| up[i]).sum::<f64>().max(1e-9);
-        for (i, up_i) in up.iter().copied().enumerate() {
+        let share = net.aandeel();
+        for (i, share_i) in share.iter().copied().enumerate() {
             let l = net.leidingen[i].clone();
             let name = net.naam_leiding(i);
             let (a, b) = (net.putten[l.van].xy, net.putten[l.naar].xy);
@@ -2419,7 +2446,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
             let kr = t.ruwheid.unwrap_or_else(|| l.materiaal.ruwheid()) / 1000.0;
             let v = snelheid_vol(l.d(), s.max(0.0), kr);
             let qv = capaciteit_vol(l.d(), s.max(0.0), kr) * 1000.0;
-            let q = flow.as_ref().map(|(q, _)| q * up_i / total(l.stelsel));
+            let q = flow.as_ref().map(|(q, _)| q * share_i);
             if let Some(q) = q {
                 if q > qv + 1e-9 {
                     add(Bevinding { soort: "capaciteit", ernst: "fout", object: name.clone(), xy: middle, tekst: t!("leiding {}: ontwerpdebiet {} l/s groter dan de capaciteit bij volle buis {} l/s", "pipe {}: design flow {} l/s exceeds the full-pipe capacity {} l/s", name, dec(q, 1), dec(qv, 1)), kort: format!("Q {} > {} l/s", dec(q, 1), dec(qv, 1)) });
