@@ -957,33 +957,49 @@ enum Fields<'a> {
 
 const LEVELS: [&str; 3] = ["bob_van", "bob_naar", "verhang"];
 
+const MANHOLE_LEVEL_INPUTS: [&str; 5] = ["maaiveld", "maaiveld_vast", "bob_vast", "bestaand", "referentie"];
+const PIPE_LEVEL_INPUTS: [&str; 8] = ["van", "naar", "diameter", "materiaal", "dekking_min", "verhang_min", "verhang_auto", "bestaand"];
+
 fn own_levels(before: &Side, after: &Side, rows: &mut [Row]) {
+    if rows.iter().any(|r| r.kind == "terrein" && r.change != Change::Unchanged) {
+        return;
+    }
     let state = |r: &Row| r.before.map(|i| &before.states[i]).or(r.after.map(|j| &after.states[j]));
-    let end = |r: &Row, k: &str| state(r).and_then(|s| s.fields.get(k)).map(|n| (r.group.clone(), n.clone()));
-    let mut causes: HashSet<(String, String)> = HashSet::new();
-    for r in rows.iter().filter(|r| r.kind == "riool/put" && r.change != Change::Unchanged) {
-        if matches!(r.change, Change::New | Change::Removed) || r.moved.is_some() || r.words.iter().any(|w| !matches!(w.field.as_str(), "bob_laagst" | "diepte")) {
-            causes.insert((r.group.clone(), r.name.clone()));
+    let ends = |r: &Row| -> Vec<(String, String)> { ["van", "naar"].iter().filter_map(|k| state(r).and_then(|s| s.fields.get(*k)).map(|n| (r.group.clone(), n.clone()))).collect() };
+    let changes_levels = |r: &Row, inputs: &[&str]| {
+        matches!(r.change, Change::New | Change::Removed) || r.words.iter().any(|w| inputs.contains(&w.field.as_str()) || (!w.followed && LEVELS.contains(&w.field.as_str())))
+    };
+    let follows = |r: &Row| r.words.iter().any(|w| w.followed && LEVELS.contains(&w.field.as_str()));
+    let manholes: HashSet<(String, String)> = rows
+        .iter()
+        .filter(|r| r.kind == "riool/put" && r.change != Change::Unchanged && (r.moved.is_some() || changes_levels(r, &MANHOLE_LEVEL_INPUTS)))
+        .map(|r| (r.group.clone(), state(r).and_then(|s| s.fields.get("put")).unwrap_or(&r.name).clone()))
+        .collect();
+    let pipes: Vec<(usize, Vec<(String, String)>)> = (0..rows.len()).filter(|&i| rows[i].kind == "riool/leiding").map(|i| (i, ends(&rows[i]))).collect();
+    let mut at_end: HashMap<&(String, String), Vec<usize>> = HashMap::new();
+    for (i, pipe_ends) in &pipes {
+        for e in pipe_ends {
+            at_end.entry(e).or_default().push(*i);
         }
     }
-    let pipes: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].kind == "riool/leiding").collect();
-    let ground_moved = rows.iter().any(|r| r.kind == "terrein" && r.change != Change::Unchanged);
-    let follows: Vec<usize> = pipes.iter().copied().filter(|&i| !ground_moved && rows[i].words.iter().any(|w| w.followed && LEVELS.contains(&w.field.as_str()))).collect();
-    let mut caused: HashSet<usize> = pipes.iter().copied().filter(|&i| {
-        let r = &rows[i];
-        matches!(r.change, Change::New | Change::Removed) || r.words.iter().any(|w| !w.followed) || ["van", "naar"].iter().any(|k| end(r, k).is_some_and(|e| causes.contains(&e)))
-    }).collect();
-    loop {
-        let reached: Vec<usize> = follows.iter().copied().filter(|i| !caused.contains(i)).filter(|&i| {
-            let ends: Vec<_> = ["van", "naar"].iter().filter_map(|k| end(&rows[i], k)).collect();
-            caused.iter().any(|&j| ["van", "naar"].iter().filter_map(|k| end(&rows[j], k)).any(|e| ends.contains(&e)))
-        }).collect();
-        if reached.is_empty() {
-            break;
-        }
-        caused.extend(reached);
+    let ends_of: HashMap<usize, &Vec<(String, String)>> = pipes.iter().map(|(i, e)| (*i, e)).collect();
+    let mut caused = vec![false; rows.len()];
+    let mut reached: Vec<usize> = pipes.iter().filter(|(i, e)| changes_levels(&rows[*i], &PIPE_LEVEL_INPUTS) || e.iter().any(|end| manholes.contains(end))).map(|(i, _)| *i).collect();
+    for &i in &reached {
+        caused[i] = true;
     }
-    for i in follows.into_iter().filter(|i| !caused.contains(i)) {
+    while let Some(i) = reached.pop() {
+        for end in ends_of[&i].iter() {
+            for &j in at_end.get(end).into_iter().flatten() {
+                if !caused[j] && follows(&rows[j]) {
+                    caused[j] = true;
+                    reached.push(j);
+                }
+            }
+        }
+    }
+    let own: Vec<usize> = pipes.iter().map(|(i, _)| *i).filter(|&i| !caused[i] && follows(&rows[i])).collect();
+    for i in own {
         let r = &mut rows[i];
         for w in r.words.iter_mut().filter(|w| LEVELS.contains(&w.field.as_str())) {
             w.followed = false;
