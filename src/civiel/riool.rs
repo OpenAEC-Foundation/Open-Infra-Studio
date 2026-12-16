@@ -2954,7 +2954,15 @@ pub fn as_written_to_gwsw(side: &mut crate::compare::Side) {
             }
             s.reshape(|shape| {
                 let n = shape.points.len().max(1) as f64;
-                shape.points = vec![shape.points.iter().fold([0.0; 3], |c, p| [c[0] + p[0] / n, c[1] + p[1] / n, c[2] + p[2] / n])];
+                let centre = shape.points.iter().fold([0.0; 3], |c, p| [c[0] + p[0] / n, c[1] + p[1] / n, c[2] + p[2] / n]);
+                *shape = crate::compare::Shape {
+                    entity: std::mem::take(&mut shape.entity),
+                    layer: std::mem::take(&mut shape.layer),
+                    style: std::mem::take(&mut shape.style),
+                    outline: std::mem::take(&mut shape.outline),
+                    points: vec![centre],
+                    ..Default::default()
+                };
             });
         }
     }
