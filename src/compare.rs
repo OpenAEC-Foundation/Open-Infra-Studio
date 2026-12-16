@@ -590,6 +590,7 @@ impl Change {
 pub struct Word {
     pub text: String,
     pub followed: bool,
+    pub field: String,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -849,6 +850,7 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     } else {
         plain(&before, &after, same_drawing, &mut rows)
     };
+    own_levels(&before, &after, &mut rows);
     let matched = shared || rows.iter().any(|r| r.before.is_some() && r.after.is_some());
     let unrelated = !matched && !same_drawing && !before.states.is_empty() && !after.states.is_empty();
     rows.sort_by(|a, b| {
@@ -920,6 +922,42 @@ enum Fields {
 
 const LEVELS: [&str; 3] = ["bob_van", "bob_naar", "verhang"];
 
+fn own_levels(before: &Side, after: &Side, rows: &mut [Row]) {
+    let state = |r: &Row| r.before.map(|i| &before.states[i]).or(r.after.map(|j| &after.states[j]));
+    let end = |r: &Row, k: &str| state(r).and_then(|s| s.fields.get(k)).map(|n| (r.group.clone(), n.clone()));
+    let mut causes: HashSet<(String, String)> = HashSet::new();
+    for r in rows.iter().filter(|r| r.kind == "riool/put" && r.change != Change::Unchanged) {
+        if matches!(r.change, Change::New | Change::Removed) || r.moved.is_some() || r.words.iter().any(|w| !matches!(w.field.as_str(), "bob_laagst" | "diepte")) {
+            causes.insert((r.group.clone(), r.name.clone()));
+        }
+    }
+    let pipes: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].kind == "riool/leiding").collect();
+    let ground_moved = rows.iter().any(|r| r.kind == "terrein" && r.change != Change::Unchanged);
+    let follows: Vec<usize> = pipes.iter().copied().filter(|&i| !ground_moved && rows[i].words.iter().any(|w| w.followed && LEVELS.contains(&w.field.as_str()))).collect();
+    let mut caused: HashSet<usize> = pipes.iter().copied().filter(|&i| {
+        let r = &rows[i];
+        matches!(r.change, Change::New | Change::Removed) || r.words.iter().any(|w| !w.followed) || ["van", "naar"].iter().any(|k| end(r, k).is_some_and(|e| causes.contains(&e)))
+    }).collect();
+    loop {
+        let reached: Vec<usize> = follows.iter().copied().filter(|i| !caused.contains(i)).filter(|&i| {
+            let ends: Vec<_> = ["van", "naar"].iter().filter_map(|k| end(&rows[i], k)).collect();
+            caused.iter().any(|&j| ["van", "naar"].iter().filter_map(|k| end(&rows[j], k)).any(|e| ends.contains(&e)))
+        }).collect();
+        if reached.is_empty() {
+            break;
+        }
+        caused.extend(reached);
+    }
+    for i in follows.into_iter().filter(|i| !caused.contains(i)) {
+        let r = &mut rows[i];
+        for w in r.words.iter_mut().filter(|w| LEVELS.contains(&w.field.as_str())) {
+            w.followed = false;
+        }
+        r.words.sort_by_key(|w| w.followed);
+        r.change = Change::Changed;
+    }
+}
+
 fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, Option<Move>) {
     if after.fingerprint == before.fingerprint {
         return (Change::Unchanged, Vec::new(), None);
@@ -949,13 +987,13 @@ fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, 
         if fields == Fields::All && (old.is_none() || new.is_none()) && (followed || computed(kind, k, &before.fields)) {
             continue;
         }
-        words.push(Word { text: format!("{} {} → {}", info.label(k), show(info.unit, o), show_unit(info.unit, n)), followed });
+        words.push(Word { text: format!("{} {} → {}", info.label(k), show(info.unit, o), show_unit(info.unit, n)), followed, field: k.to_string() });
     }
     let status = |s: &State| s.shapes.values().next().and_then(|sh| crate::nlcs::parse_layer(&sh.layer).ok()).map(|l| l.status);
     let (so, st) = (status(after), status(before));
     if let (Some(a), Some(b)) = (so, st) {
         if a != b {
-            words.push(Word { text: format!("status {} → {}", status_label(b), status_label(a)), followed: false });
+            words.push(Word { text: format!("status {} → {}", status_label(b), status_label(a)), followed: false, field: String::new() });
         }
     }
     let follows = shape_follows(kind) || after.role == Role::Derived;
@@ -965,18 +1003,18 @@ fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, 
         if has_length_field && w.1 {
             continue;
         }
-        words.push(Word { text: w.0, followed: follows });
+        words.push(Word { text: w.0, followed: follows, field: String::new() });
     }
     let layers = |s: &State| s.shapes.values().map(|sh| sh.layer.to_ascii_uppercase()).filter(|l| !l.is_empty()).collect::<std::collections::BTreeSet<_>>();
     let (lo, lt) = (layers(after), layers(before));
     if words.is_empty() && !lo.is_empty() && !lt.is_empty() && lo != lt {
         let only = |a: &std::collections::BTreeSet<String>, b: &std::collections::BTreeSet<String>| a.difference(b).cloned().collect::<Vec<_>>().join(", ");
-        words.push(Word { text: format!("{} {} → {}", tr("laag", "layer"), only(&lt, &lo), only(&lo, &lt)), followed: after.role == Role::Derived });
+        words.push(Word { text: format!("{} {} → {}", tr("laag", "layer"), only(&lt, &lo), only(&lo, &lt)), followed: after.role == Role::Derived, field: String::new() });
     }
     if words.is_empty() {
         let style = |s: &State| s.shapes.values().map(|sh| sh.style.clone()).collect::<Vec<_>>();
         if style(after) != style(before) && ![before, after].iter().any(|s| style(s).iter().all(String::is_empty)) {
-            words.push(Word { text: tr("kleur, lijntype of lijndikte gewijzigd", "colour, linetype or lineweight changed").into(), followed: false });
+            words.push(Word { text: tr("kleur, lijntype of lijndikte gewijzigd", "colour, linetype or lineweight changed").into(), followed: false, field: String::new() });
         } else {
             return (Change::Unchanged, Vec::new(), None);
         }
