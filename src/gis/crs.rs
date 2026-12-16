@@ -933,10 +933,11 @@ impl Transformer {
     pub fn within(from: &str, to: &str, metres: f64) -> Result<Self, String> {
         let mut t = Self::build(from, to)?;
         t.strict = true;
-        let (best, custom) = (t.planned(), t.custom());
-        t.paths.retain(|p| p.accuracy.metres() <= metres && !custom);
+        let (best, custom, spread) = (t.planned(), t.custom(), t.spread());
+        t.paths.retain(|p| p.accuracy.metres() + spread <= metres && !custom);
         if t.paths.is_empty() {
-            return Err(format!("{} · {} {}, {} {}. {}", t.route,
+            let ensemble = t.ensemble_note().map(|note| format!(" {} {note}", tr("en", "and"))).unwrap_or_default();
+            return Err(format!("{} · {} {}{ensemble}; {} {}. {}", t.route,
                 tr("de beste omzetting is", "the best conversion is"), best.describe(),
                 tr("nodig is", "required is"), Accuracy::of(Some(metres)).describe(),
                 tr("Vraag de punten aan in het projectstelsel, of kies het stelsel waarin ze werkelijk zijn gemeten.",
@@ -1003,6 +1004,18 @@ impl Transformer {
         self.shifts.iter().any(Option::is_some)
     }
 
+    fn spread(&self) -> f64 {
+        self.ensemble.map_or(0.0, |(_, spread)| spread)
+    }
+
+    fn ensemble_note(&self) -> Option<String> {
+        self.ensemble.map(|(name, spread)| format!("{name} {} {}", tr("is zelf maar bepaald tot op", "itself is only defined to"), length(spread)))
+    }
+
+    pub fn certainty(&self) -> Accuracy {
+        self.planned().plus(Accuracy::of(Some(self.spread())))
+    }
+
     fn planned(&self) -> Accuracy {
         match self.paths.first() {
             Some(p) if !self.custom() => p.accuracy,
@@ -1021,8 +1034,8 @@ impl Transformer {
     pub fn describe(&self) -> String {
         let accuracy = self.accuracy();
         let mut text = format!("{} → {}: {}", self.from, self.to, accuracy.describe());
-        if let Some((name, spread)) = self.ensemble {
-            text += &format!("; {name} {} {}", tr("is zelf maar bepaald tot op", "itself is only defined to"), length(spread));
+        if let Some(note) = self.ensemble_note() {
+            text += &format!("; {note}");
         }
         if let Some(p) = self.paths.get(self.used.load(Ordering::Relaxed)).filter(|p| !p.grids.is_empty()) {
             text += &format!("; {} {}", tr("met correctiegrid", "with correction grid"), p.grids.iter().map(|g| g.trim_end_matches(".tif")).collect::<Vec<_>>().join(", "));
