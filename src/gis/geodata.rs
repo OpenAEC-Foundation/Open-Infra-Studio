@@ -155,11 +155,11 @@ pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
     let projected = matches!(g.coordinate_type, 1 | 2) && !crs::is_geographic(&code);
     if projected {
         site.crs = code;
-        site.reproject_origin();
+        site.reproject_origin()?;
         let o = [g.reference_point[0] - g.design_point[0] / f, g.reference_point[1] - g.design_point[1] / f];
         site.absolute = o[0].abs() < 1e-3 && o[1].abs() < 1e-3;
         let at = if site.absolute { g.reference_point } else { o };
-        site.set_origin(at[0], at[1]);
+        site.set_origin(at[0], at[1])?;
     } else {
         let (lon, lat) = (g.reference_point[0], g.reference_point[1]);
         if !(-180.0..=180.0).contains(&lon) || !(-90.0..=90.0).contains(&lat) {
@@ -171,9 +171,8 @@ pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
         site.lon = lon;
         site.lat = lat;
         site.crs = crs::suggest(lon, lat);
-        crs::ensure(&site.crs)?;
         site.absolute = false;
-        site.reproject_origin();
+        site.reproject_origin()?;
     }
     site.label = format!("GEODATA ({})", site.crs);
     Ok(site)
@@ -208,7 +207,7 @@ mod tests {
         for (absolute, f) in [(false, 1.0), (true, 1.0), (false, 1000.0)] {
             let mut site = Site::default();
             site.crs = "EPSG:28992".into();
-            site.set_origin(104885.0, 425330.0);
+            site.set_origin(104885.0, 425330.0).unwrap();
             site.absolute = absolute;
             let mut doc = CadDocument::new();
             set_geodata(&mut doc, &site, f).unwrap();

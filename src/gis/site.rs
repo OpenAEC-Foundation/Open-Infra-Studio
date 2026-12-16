@@ -40,7 +40,7 @@ impl Default for Site {
             height: 500.0,
             absolute: true,
         };
-        s.reproject_origin();
+        s.reproject_origin().expect("RD New is built in");
         s
     }
 }
@@ -51,29 +51,42 @@ impl Site {
         if region!=crate::localisation::Region::Netherlands {
             let (lon,lat)=if region==crate::localisation::Region::UnitedStates {(-77.0365,38.8977)}else{(0.,0.)};
             site.lon=lon;site.lat=lat;site.label="Project location".into();
-            site.crs=super::crs::suggest(lon,lat);site.reproject_origin();
+            site.use_crs(&super::crs::suggest(lon,lat)).expect("a suggested system is built in");
         }
         site
     }
-    pub fn reproject_origin(&mut self) {
-        if let Some(info) = crs::known(&self.crs) {
-            self.crs_proj4 = info.proj4;
-            self.crs_name = info.name;
-        }
+    pub fn reproject_origin(&mut self) -> Result<(), String> {
+        let info = crs::ensure(&self.crs)?;
+        let [e, n] = crs::transform("EPSG:4326", &self.crs, [self.lon, self.lat])?;
+        self.crs_proj4 = info.proj4;
+        self.crs_name = info.name;
         self.crs_frame = crs::known_frame(&self.crs).unwrap_or_default();
-        if let Ok([e, n]) = crs::transform("EPSG:4326", &self.crs, [self.lon, self.lat]) {
-            self.origin_e = (e * 1000.0).round() / 1000.0;
-            self.origin_n = (n * 1000.0).round() / 1000.0;
-        }
+        self.origin_e = (e * 1000.0).round() / 1000.0;
+        self.origin_n = (n * 1000.0).round() / 1000.0;
+        Ok(())
     }
 
-    pub fn set_origin(&mut self, e: f64, n: f64) {
+    pub fn use_crs(&mut self, code: &str) -> Result<(), String> {
+        let mut next = Site { crs: code.to_string(), ..self.clone() };
+        next.reproject_origin()?;
+        *self = next;
+        Ok(())
+    }
+
+    pub fn place_at(&mut self, lon: f64, lat: f64) -> Result<(), String> {
+        let mut next = Site { lon, lat, ..self.clone() };
+        next.reproject_origin()?;
+        *self = next;
+        Ok(())
+    }
+
+    pub fn set_origin(&mut self, e: f64, n: f64) -> Result<(), String> {
+        let [lon, lat] = crs::transform(&self.crs, "EPSG:4326", [e, n])?;
         self.origin_e = e;
         self.origin_n = n;
-        if let Ok([lon, lat]) = crs::transform(&self.crs, "EPSG:4326", [e, n]) {
-            self.lon = lon;
-            self.lat = lat;
-        }
+        self.lon = lon;
+        self.lat = lat;
+        Ok(())
     }
 
     pub fn register_crs(&self) {
@@ -191,7 +204,7 @@ mod tests {
     #[test]
     fn relative_and_absolute_mapping() {
         let mut s = Site::default();
-        s.set_origin(136_100.0, 455_900.0);
+        s.set_origin(136_100.0, 455_900.0).unwrap();
         s.absolute = true;
         assert_eq!(s.to_drawing([136_110.0, 455_905.0], 1.0), [136_110.0, 455_905.0]);
         s.absolute = false;

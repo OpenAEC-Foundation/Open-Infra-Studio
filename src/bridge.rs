@@ -3980,7 +3980,7 @@ mod command_worker_tests {
     fn rd_site(absolute: bool) -> Site {
         let mut site = Site::default();
         site.crs = "EPSG:28992".into();
-        site.set_origin(104885.0, 425330.0);
+        site.set_origin(104885.0, 425330.0).unwrap();
         site.absolute = absolute;
         site
     }

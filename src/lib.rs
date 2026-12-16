@@ -308,7 +308,10 @@ impl InteractiveCommand for AreaCmd {
             return CommandStep::Cancel;
         }
         let mut site = self.site.clone();
-        site.set_origin((pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0);
+        if let Err(e) = site.set_origin((pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0) {
+            bridge::error(&format!("Gebied niet opgeslagen: {e}"));
+            return CommandStep::Cancel;
+        }
         site.width = (w * 10.0).round() / 10.0;
         site.height = (h * 10.0).round() / 10.0;
         bridge::spawn_command(move || match bridge::save_site(&site) {
@@ -938,16 +941,15 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         format!("{b:.5} N {a:.5} E")
     };
     bridge::spawn_command(move || {
-        if let Err(e) = gis::crs::ensure(&site.crs) {
-            return bridge::error(&format!("GIS_SITE: {}: {e}", site.crs));
-        }
-        if rd {
-            site.reproject_origin();
-            site.set_origin(a, b);
+        let placed = if rd {
+            site.set_origin(a, b).and_then(|()| site.reproject_origin()).and_then(|()| site.set_origin(a, b))
         } else {
             site.lon = a;
             site.lat = b;
-            site.reproject_origin();
+            site.reproject_origin()
+        };
+        if let Err(e) = placed {
+            return bridge::error(&format!("GIS_SITE: {e}"));
         }
         save_site_reply(site)
     });

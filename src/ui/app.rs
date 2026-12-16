@@ -1770,8 +1770,9 @@ impl App {
             match r {
                 Ok(info) if info.proj4.contains("+proj=longlat") => self.err(tr("Kies een geprojecteerd stelsel (in meters) als projectstelsel.", "Choose a projected coordinate system (in metres) for the project.")),
                 Ok(info) => {
-                    self.draft.crs = info.code;
-                    self.draft.reproject_origin();
+                    if let Err(e) = self.draft.use_crs(&info.code) {
+                        self.err(e);
+                    }
                 }
                 Err(e) => self.err(e),
             }
@@ -1786,19 +1787,26 @@ impl App {
         page_header(ui, "location", tr("Geografische locatie instellen", "Set geographic location"), tr("Kies de projectlocatie op de kaart of zoek een adres; teken of typ de begrenzing van het importgebied.", "Pick the project location on the map or search for an address. Draw or enter the import area bounds."));
         let draft = self.draft.clone();
         match self.map_section(ui, Some(&draft), Some([draft.lon, draft.lat]), None, &[]) {
-            Some(MapEvent::Clicked(ll)) => {
-                self.draft.lon = ll[0];
-                self.draft.lat = ll[1];
-                self.draft.label = format!("Kaartpunt {:.5}, {:.5}", ll[1], ll[0]);
-                self.draft.reproject_origin();
-            }
+            Some(MapEvent::Clicked(ll)) => match self.draft.place_at(ll[0], ll[1]) {
+                Ok(()) => self.draft.label = format!("Kaartpunt {:.5}, {:.5}", ll[1], ll[0]),
+                Err(e) => self.err(e),
+            },
             Some(MapEvent::RectDrawn(a, b)) => {
-                if let (Ok(pa), Ok(pb)) = (crs::transform("EPSG:4326", &self.draft.crs, a), crs::transform("EPSG:4326", &self.draft.crs, b)) {
-                    self.draft.set_origin(((pa[0] + pb[0]) / 2.0).round(), ((pa[1] + pb[1]) / 2.0).round());
-                    self.draft.width = (pa[0] - pb[0]).abs().round().max(10.0);
-                    self.draft.height = (pa[1] - pb[1]).abs().round().max(10.0);
-                    self.draft.label = format!("Getekend gebied {} × {} m", self.draft.width, self.draft.height);
-                    self.map.area_mode = false;
+                let corners = crs::transform("EPSG:4326", &self.draft.crs, a).and_then(|pa| Ok((pa, crs::transform("EPSG:4326", &self.draft.crs, b)?)));
+                let mut next = self.draft.clone();
+                let drawn = corners.and_then(|(pa, pb)| {
+                    next.set_origin(((pa[0] + pb[0]) / 2.0).round(), ((pa[1] + pb[1]) / 2.0).round())?;
+                    next.width = (pa[0] - pb[0]).abs().round().max(10.0);
+                    next.height = (pa[1] - pb[1]).abs().round().max(10.0);
+                    Ok(())
+                });
+                match drawn {
+                    Ok(()) => {
+                        next.label = format!("Getekend gebied {} × {} m", next.width, next.height);
+                        self.draft = next;
+                        self.map.area_mode = false;
+                    }
+                    Err(e) => self.err(e),
                 }
             }
             None => {}
@@ -1878,8 +1886,9 @@ impl App {
                         }
                     });
                     if let Some(c) = chosen {
-                        self.draft.crs = c;
-                        self.draft.reproject_origin();
+                        if let Err(e) = self.draft.use_crs(&c) {
+                            self.err(e);
+                        }
                     }
                     ui.add(egui::TextEdit::singleline(&mut self.loc.custom_epsg).hint_text(tr("EPSG-code", "EPSG code")).desired_width(80.0));
                     if ui.add_enabled(self.loc.crs_job.is_none() && !self.loc.custom_epsg.trim().is_empty(), egui::Button::new(tr("Laden", "Load"))).on_hover_text(tr("Zoek de code op in de ingebouwde EPSG- en ESRI-tabel", "Look the code up in the built-in EPSG and ESRI table")).clicked() {
@@ -1891,10 +1900,13 @@ impl App {
 
                 ui.label(tr("Breedtegraad / lengtegraad", "Latitude / longitude"));
                 ui.horizontal(|ui| {
-                    let a = ui.add(egui::DragValue::new(&mut self.draft.lat).speed(0.0001).fixed_decimals(7).prefix("lat "));
-                    let b = ui.add(egui::DragValue::new(&mut self.draft.lon).speed(0.0001).fixed_decimals(7).prefix("lon "));
+                    let (mut lat, mut lon) = (self.draft.lat, self.draft.lon);
+                    let a = ui.add(egui::DragValue::new(&mut lat).speed(0.0001).fixed_decimals(7).prefix("lat "));
+                    let b = ui.add(egui::DragValue::new(&mut lon).speed(0.0001).fixed_decimals(7).prefix("lon "));
                     if a.changed() || b.changed() {
-                        self.draft.reproject_origin();
+                        if let Err(e) = self.draft.place_at(lon, lat) {
+                            self.err(e);
+                        }
                     }
                 });
                 ui.end_row();
@@ -1928,7 +1940,9 @@ impl App {
                     let a = ui.add(egui::DragValue::new(&mut e).speed(1.0).fixed_decimals(3).prefix("X "));
                     let b = ui.add(egui::DragValue::new(&mut n).speed(1.0).fixed_decimals(3).prefix("Y "));
                     if a.changed() || b.changed() {
-                        self.draft.set_origin(e, n);
+                        if let Err(e) = self.draft.set_origin(e, n) {
+                            self.err(e);
+                        }
                     }
                 });
                 ui.end_row();
@@ -2045,16 +2059,11 @@ impl App {
 
     fn pick_hit(&mut self, i: usize) {
         let Some(h) = self.loc.hits.get(i).cloned() else { return };
-        self.draft.label = h.label.clone();
-        self.draft.lon = h.lon;
-        self.draft.lat = h.lat;
         let code = crs::suggest_for(&h.country, h.lon, h.lat);
-        if crs::known(&code).is_some() {
-            self.draft.crs = code.clone();
-            self.draft.reproject_origin();
-        } else {
-            let c = code.clone();
-            self.loc.crs_job = Some(Job::spawn(tr("Stelsel laden…", "Loading CRS…"), move |_| crs::ensure(&c)));
+        let mut next = Site { label: h.label.clone(), lon: h.lon, lat: h.lat, ..self.draft.clone() };
+        match next.use_crs(&code) {
+            Ok(()) => self.draft = next,
+            Err(e) => self.err(e),
         }
         self.map.center = [h.lon, h.lat];
         self.fit_pending = true;
@@ -2877,8 +2886,10 @@ impl App {
                             let mut s = site.clone();
                             let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
                             let c = if s.crs == "EPSG:28992" { Ok(c) } else { crs::transform("EPSG:28992", &s.crs, c) };
-                            if let Ok(c) = c {
-                                s.set_origin((c[0] * 10.0).round() / 10.0, (c[1] * 10.0).round() / 10.0);
+                            let placed = c.and_then(|c| s.set_origin((c[0] * 10.0).round() / 10.0, (c[1] * 10.0).round() / 10.0));
+                            if let Err(e) = placed {
+                                self.err(e);
+                            } else {
                                 s.width = ((b[2] - b[0]) + 40.0).ceil();
                                 s.height = ((b[3] - b[1]) + 40.0).ceil();
                                 s.label = format!("KLIC {}", lev.meldnummer);

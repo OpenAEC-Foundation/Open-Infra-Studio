@@ -856,7 +856,7 @@ mod map_resolution_tests {
     #[test]
     fn wms_scale_limits_count_the_pixels_of_the_request() {
         let mut area = Site { crs: "EPSG:3857".into(), lon: 3.0, lat: 52.0, width: 9000.0, height: 9000.0, ..Site::default() };
-        area.reproject_origin();
+        area.reproject_origin().unwrap();
         let xml = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"><Service><Title>K</Title></Service><Capability>
             <Layer><Title>Root</Title><CRS>EPSG:32631</CRS>
               <Layer><Name>utm</Name><Title>U</Title><MaxScaleDenominator>6001</MaxScaleDenominator></Layer>
@@ -880,7 +880,7 @@ mod map_resolution_tests {
     #[test]
     fn wms_scale_limits_measure_a_source_in_feet_in_metres() {
         let mut area = Site { crs: "EPSG:32118".into(), lon: -73.98, lat: 40.75, width: 3000.0, height: 3000.0, ..Site::default() };
-        area.reproject_origin();
+        area.reproject_origin().unwrap();
         let xml = r#"<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"><Service><Title>K</Title></Service><Capability>
             <Layer><Title>Root</Title><CRS>EPSG:2263</CRS>
               <Layer><Name>feet</Name><Title>F</Title><MaxScaleDenominator>6001</MaxScaleDenominator></Layer>
@@ -918,7 +918,7 @@ mod map_resolution_tests {
     #[test]
     fn wms_resolution_counts_the_reprojected_source_grid() {
         let mut corridor = site(8000.0, 30.0);
-        corridor.set_origin(107_729.0, 447_648.0);
+        corridor.set_origin(107_729.0, 447_648.0).unwrap();
         let mercator = WmsLayer { name: "kaart".into(), title: "kaart".into(), crs: vec!["EPSG:3857".into()], bbox: None };
         let res = wms_map_resolution(&corridor, &cadastre(), &mercator).unwrap();
         let (bbox, span) = wms_extent(&corridor).unwrap();
@@ -953,7 +953,7 @@ mod map_resolution_tests {
         let osm = MapServer { max_zoom: Some(19), ..super::super::servers::find("osm-tiles").unwrap() };
         let pixel = mercator_pixel(19);
         let mut mercator = Site { crs: "EPSG:3857".into(), ..Site::default() };
-        mercator.reproject_origin();
+        mercator.reproject_origin().unwrap();
         assert_eq!(drawing_pitch(&mercator, "EPSG:3857", pixel), Ok(pixel));
         let plan = xyz_plan(&mercator, &osm, 0.185).unwrap();
         assert_eq!(plan.z, 19);
@@ -1466,7 +1466,7 @@ mod tests {
             lon: 5.69, lat: 50.85, crs: "EPSG:31370".into(),
             width: 883.0, height: 30.0, ..Site::default()
         };
-        site.reproject_origin();
+        site.reproject_origin().unwrap();
         let (bbox, span) = wms_extent(&site).unwrap();
         let source_crs = "EPSG:3857";
         let source = envelope(bbox, &Transformer::new(&site.crs, source_crs).unwrap()).unwrap();

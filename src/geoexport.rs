@@ -994,7 +994,7 @@ mod tests {
     fn site() -> Site {
         let mut s = Site::default();
         s.crs = "EPSG:28992".into();
-        s.set_origin(104885.0, 425330.0);
+        s.set_origin(104885.0, 425330.0).unwrap();
         s.absolute = false;
         s.width = 300.0;
         s.height = 200.0;
