@@ -1,5 +1,6 @@
 mod app;
 mod browse;
+mod compare;
 mod files;
 mod jobs;
 mod library;
@@ -32,6 +33,7 @@ pub enum Tab {
     Services,
     Planning,
     Civiel,
+    Compare,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +61,7 @@ pub enum UiMsg {
     Klic(std::path::PathBuf),
     File(std::path::PathBuf, Option<String>),
     Run(Tab),
+    Compare { path: std::path::PathBuf, draw: bool },
     AskPointCloud { site: crate::gis::site::Site, cloud: crate::gis::pointcloud::Options, plan: crate::gis::pointcloud::Plan },
 }
 

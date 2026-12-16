@@ -569,6 +569,41 @@ For a sewer this means:
 
 An object that carries a name shared by other objects, and whose record changed, gets a new identity: several lines of one survey code without a line number, for example.
 
+## Comparing with another version
+
+`CIV_COMPARE MET=<file>` tells what is different in another version of the open drawing, object by object: a DWG or DXF that came back from a colleague, or a GWSW file (`.ttl`, `.orox`) that came back from a sewer specialist. The open drawing does not change; the comparison only reads the other file.
+
+| Command | Arguments | Gives |
+|---|---|---|
+| `CIV_COMPARE` | `MET=<file>`, `[TEKENEN=nee]`, `[WISSEN=ja]`, `[ID=<name>]` | the differences per object, an overlay, a CSV |
+
+- **Ribbon:** Civiel → Output and 3D (Uitvoer en 3D) → Export (Exporteren) → **Compare with version** (Vergelijken met versie) opens the comparison page in the Open Infra window: the file, a Browse button and whether to draw the overlay. `CIV_COMPARE MET=<file>` typed on the command line opens the same page with the result.
+- **An IFC file** is not read: the plugin cannot read an IFC without importing it. Import it into a new drawing with Open CAD Studio's IFC import, save that as a DWG and compare with the DWG. Each object keeps the GlobalId it had as its identity, so the objects are matched.
+
+**How objects are matched.** By identity (`oi.id`, [above](#object-identity-in-the-ifc-export)), never by name, layer or place: a manhole moved, renamed or put on another layer is the same manhole. An object in only one of the two is new or removed. A GWSW file carries only the manholes and pipes of CIV_SEWER sewers, designed or taken over (`CIV_SEWER_GWSW`); the other objects of the drawing, and GWSW that was only read in, are counted as not compared, not as removed. Against a GWSW file a manhole has the number the export gives it, so a manhole renamed `K1_2` on taking over is still `K1` there, and a network is known by its objects, not by its label. Two drawings in which nothing is the same, not one object and not one plain entity, are not two versions of one drawing: the comparison says so and lists nothing. A base drawing with only topography, in which somebody added a sewer, is a comparison: the sewer is new. Two copies of a drawing from before Open Infra stored a drawing UUID are still versions of one drawing: their library objects and terrains are matched. An object drawn before Open Infra gave its objects an identity is known by its kind, its network or axis and its name instead (a corridor surface by its role as well), so a sewer drawn with an older version is the same sewer after `CIV_SEWER_UPDATE` gives it an identity.
+
+**What counts as a change.** Each object is read as its object data and the shape of its entities, in metres. Each change is told in the designer's words, with units: `diameter 315 → 400 mm`, `material PVC → concrete`, `moved 3.00 m (north)`, `lowest invert +0.97 → +0.84 m`. An object is:
+
+- **changed** when one of its own values changed: what a designer chose (a diameter, a material, a place, a name, a status). A value set where there was none, or cleared, counts too: `fixed invert empty → +0.97 m`, `ground level fixed no → yes`;
+- **followed** (meegewijzigd) when only what it computes from other objects changed: a pipe's invert levels, slope and length after its manhole moved, a manhole's lowest invert and depth, the shape of a corridor after its axis changed. An invert follows only when something its level is computed from changed in the same comparison: a manhole's ground level, status or place, the terrain, or a neighbouring pipe's ends, diameter, material, cover, slope or invert. A new label on a neighbour is not such a change. An invert that changed by itself, such as one typed into a returned GWSW file, is the pipe's own change. A changed object lists its followed changes after its own, in grey italic in the window;
+- **new**, **removed** or **unchanged**.
+
+Derived objects (labels, profiles, sheets, analyses such as a sight distance or a sewer check) follow their object and are only counted. A sheet is what CIV_SHEETS placed on one layout, including what its viewports show, and is known by its sheet set and number. Sheets alone do not make two drawings versions of one drawing. Plain CAD entities that Open Infra did not draw are only counted as well. They are matched by handle when both drawings keep the same drawing UUID, otherwise by identical geometry, so a moved line then counts as removed and new. The result says which rule it used.
+
+**Tolerances.** A place, a level and a length within 1 mm, a diameter to the whole millimetre and a text regardless of case are the same: GWSW writes millimetres, and a smaller difference is rounding by the file format, not a change. Values the format cannot carry are no change either. Through GWSW only what GWSW carries is compared: of a manhole its number, system, ground level, size, form and whether it exists; of a pipe its ends, system, diameter, material, invert levels and whether it exists. Such a value gone from the returned file counts as cleared; a field the file holds for no object of that kind, such as the form of a manhole or the status in a file from another program, is not compared. A manhole without a form keeps both its width and its length. A ground level that was only estimated is not exported, so it is no change. A rectangular manhole is compared by its centre, form and size, and drawn as that rectangle. Nor is a computed value that a newer version of Open Infra writes where an older one did not.
+
+**What you get.**
+
+- **The window** shows the counts at the top (new, changed, followed, removed, unchanged; derived and plain entities on a line of their own), then the objects that differ, per kind of change and per network or axis. Clicking an object selects it and zooms to it; an object that is not in the open drawing selects its overlay, or nothing.
+- **The overlay** shows the objects that differ in the drawing, on tool layers that every comparison replaces, also one that draws nothing: `OI-VERGELIJKING-NIEUW`, `-GEWIJZIGD`, `-MEEGEWIJZIGD`, `-OUD` (the old place of a changed object, with an arrow for a move), `-VERVALLEN` and `-TEKST` (in English `OI-COMPARE-NEW`, `-CHANGED`, `-FOLLOWED`, `-OLD`, `-REMOVED`, `-TEXT`). It is never part of an IFC or GIS export or of the NLCS quantities. `TEKENEN=nee` draws none. The overlay stays in the drawing and is saved with it, until the next comparison or `CIV_COMPARE WISSEN=ja` (Clear overlay on the page) removes it.
+- **The CSV** `<drawing>_vergelijking.csv`, beside the drawing, has one row per object that differs, separated by `;`: the change, the network, the kind, the name, its own changes, its followed changes, its `oi.id` and the handles in both versions.
+- **With `ID=`**, and for an agent through the plugin's `run` tool, the JSON result holds the same rows (`rijen`) and the counts (`telling`).
+
+```
+CIV_COMPARE MET=/data/S1.dwg ID=cmp
+CIV_COMPARE MET=/data/riool-retour.orox.ttl TEKENEN=nee ID=cmp
+```
+
 ## Corridors in the IFC 4.3 export
 
 Main's IFC 4.3 export (`src/ifc/`) maps every object to its IFC class by its NLCS layer and object data. A corridor became an `IfcRoad` holding its design surface as terrain. Now the design surface is split into what it is:

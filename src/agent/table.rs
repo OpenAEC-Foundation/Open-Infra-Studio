@@ -502,6 +502,11 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd { name: "CIV_IFC", doc: "Export the drawing as IFC 4.3 (IFC4X3_ADD2), beside it as <drawing>_IFC4X3.ifc or to path: every object becomes its IFC class from its NLCS layer and object data, axes become IfcAlignments, georeferenced from the project location. Answers with the counts per IFC class.", args: &[EXPORT_FILE, f("selection", "SELECTIE", "Only the selection"), k("texts", "TEKST", Ty::Bool, "Include texts (default true)")] },
     Cmd {
+        name: "CIV_COMPARE",
+        doc: "Compare the open drawing with another version of it (a DWG or DXF, or a GWSW file that came back), object by object by identity (oi.id): new, changed (in words: field old → new, moved 3.00 m), followed (only computed levels, lengths or a shape that follows another object) and removed. Plain CAD entities are only counted. Draws an overlay on OI-COMPARE layers (replaced by the next run) and writes <drawing>_vergelijking.csv. Answers with the counts and the rows. The open drawing is not changed.",
+        args: &[k("with", "MET", Ty::Path, "The other version: .dwg, .dxf or a GWSW .ttl (an .ifc must first be imported into a drawing)"), k("draw", "TEKENEN", Ty::Bool, "Draw the overlay (default true)"), k("clear", "WISSEN", Ty::Bool, "Only remove the overlay of the last comparison")],
+    },
+    Cmd {
         name: "CIV_POINTS_IMPORT",
         doc: "Import a survey point file (PNEZD/PENZD/CSV; separator and decimal comma detected).",
         args: &[req(w("path", Ty::Path, "Point file")), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout"), k("datum", "DATUM", Ty::Datum, "Vertical datum of the supplied heights, only when known. Does not convert heights."), k("codes", "CODES", Ty::Bool, "Point codes become linework and symbols"), k("code_table", "CODETABEL", Ty::Path, "Own code table")],

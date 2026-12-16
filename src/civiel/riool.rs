@@ -267,10 +267,7 @@ impl Put {
     }
 
     pub fn gwsw_naam(&self) -> &str {
-        match &self.bron_naam {
-            Some(b) if self.naam.strip_prefix(b.as_str()).and_then(|r| r.strip_prefix('_')).is_some_and(|k| k.parse::<u32>().is_ok()) => b,
-            _ => &self.naam,
-        }
+        gwsw_naam(&self.naam, self.bron_naam.as_deref())
     }
 
     pub fn straal(&self) -> f64 {
@@ -2916,6 +2913,193 @@ pub fn import(opt: &super::CivielOptions, path: &std::path::Path) -> Result<Stri
     }
     let msg = crate::riolering::place(&site, &data, &opt.nlcs)?;
     Ok(format!("{} ({})", msg, path.file_name().and_then(|n| n.to_str()).unwrap_or("")))
+}
+
+fn gwsw_naam<'a>(naam: &'a str, bron: Option<&'a str>) -> &'a str {
+    match bron {
+        Some(b) if naam.strip_prefix(b).and_then(|r| r.strip_prefix('_')).is_some_and(|k| k.parse::<u32>().is_ok()) => b,
+        _ => naam,
+    }
+}
+
+pub const GWSW_CARRIES: crate::compare::Carried = &[
+    ("riool/put", &["put", "stelsel", "maaiveld", "breedte_put", "lengte_put", "vorm", "bestaand"]),
+    ("riool/leiding", &["leiding", "van", "naar", "stelsel", "diameter", "materiaal", "bob_van", "bob_naar", "bestaand"]),
+];
+
+pub fn as_written_to_gwsw(side: &mut crate::compare::Side) {
+    let mut names: HashMap<(String, String), String> = HashMap::new();
+    for s in side.states.iter().filter(|s| s.kind == "riool/put") {
+        if let (Some(net), Some(naam)) = (s.fields.get("riool"), s.fields.get("put")) {
+            names.insert((net.clone(), naam.clone()), gwsw_naam(naam, s.fields.get("bron_naam").map(String::as_str)).to_string());
+        }
+    }
+    for s in side.states.iter_mut() {
+        let Some(net) = s.fields.get("riool").cloned() else { continue };
+        let written = |k: &str| s.fields.get(k).and_then(|n| names.get(&(net.clone(), n.clone()))).cloned();
+        let names: Vec<(&str, String)> = match s.kind.as_str() {
+            "riool/put" => written("put").map(|n| ("put", n)).into_iter().collect(),
+            "riool/leiding" => match (written("van"), written("naar")) {
+                (Some(van), Some(naar)) => vec![("leiding", format!("{van}-{naar}")), ("van", van), ("naar", naar)],
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        for (k, v) in names {
+            s.set(k, v);
+        }
+        if matches!(s.kind.as_str(), "riool/put" | "riool/leiding") && !s.fields.contains_key("bestaand") {
+            s.set("bestaand", "nee".into());
+        }
+        if s.kind == "riool/put" {
+            if s.fields.contains_key("maaiveld_schatting_m") {
+                s.set("maaiveld", String::new());
+            }
+            if let Some([b, l]) = s.fields.get("afmeting").and_then(|a| parse_maat(a).ok()) {
+                s.set("breedte_put", format!("{b:.0}"));
+                s.set("lengte_put", format!("{:.0}", if l > 0.0 { l } else { b }));
+            }
+            s.reshape(|shape| {
+                let n = shape.points.len().max(1) as f64;
+                let centre = shape.points.iter().fold([0.0; 3], |c, p| [c[0] + p[0] / n, c[1] + p[1] / n, c[2] + p[2] / n]);
+                *shape = crate::compare::Shape {
+                    entity: std::mem::take(&mut shape.entity),
+                    layer: std::mem::take(&mut shape.layer),
+                    style: std::mem::take(&mut shape.style),
+                    outline: std::mem::take(&mut shape.outline),
+                    points: vec![centre],
+                    ..Default::default()
+                };
+            });
+        }
+    }
+}
+
+pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Side, String> {
+    use std::collections::BTreeMap;
+    let site = ctx.site.as_ref().ok_or(tr("stel eerst de projectlocatie in (GIS → Locatie): GWSW ligt in RD", "set the project location first (GIS → Location): GWSW data is in RD"))?;
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let data = gwsw::read_orox(&text)?;
+    let to_site = crate::gis::vector::data_to_site(site, "EPSG:28992", &[])?;
+    let at = |p: XY| -> Option<[f64; 3]> {
+        let d = ctx.to_drawing(to_site(p)?);
+        Some([d[0] / ctx.f, d[1] / ctx.f, f64::NAN])
+    };
+    let prop = |f: &Feature, k: &str| -> Option<String> {
+        f.props.get(k).and_then(|v| match v {
+            Value::String(s) => Some(s.trim().to_string()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }).filter(|s| !s.is_empty())
+    };
+    let number = |f: &Feature, k: &str| f.props.get(k).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().replace(',', ".").parse().ok())));
+    let mut states = Vec::new();
+    for (collection, features) in &data {
+        let pipe = collection == "beheerleiding";
+        for f in features {
+            let Some(uri) = prop(f, "uri") else { continue };
+            let name = prop(f, "naam").unwrap_or_default();
+            let mut fields = BTreeMap::new();
+            let label = prop(f, "stelsel").unwrap_or_default();
+            let net = match label.rsplit_once(' ') {
+                Some((n, code)) if Stelsel::parse(code).is_some() => n.to_string(),
+                _ => label.clone(),
+            };
+            let stelsel = Stelsel::from_gwsw(&prop(f, "type").unwrap_or_default(), &prop(f, "stelseltype").unwrap_or_default());
+            fields.insert("stelsel".to_string(), stelsel.code().to_string());
+            if let Some(designed) = prop(f, "ontwerp") {
+                fields.insert("bestaand".to_string(), if designed == "ja" { "nee" } else { "ja" }.into());
+            }
+            let mut shape = crate::compare::Shape::default();
+            if pipe {
+                fields.insert("rol".into(), "leiding".into());
+                fields.insert("leiding".into(), name.clone());
+                for (k, from) in [("van", "beginpunt"), ("naar", "eindpunt")] {
+                    if let Some(v) = prop(f, from) {
+                        fields.insert(k.into(), v);
+                    }
+                }
+                if let Some(v) = number(f, "breedte_leiding") {
+                    fields.insert("diameter".into(), format!("{v:.0}"));
+                }
+                if let Some(m) = prop(f, "materiaal_leiding").and_then(|m| Materiaal::parse(m.rsplit(['/', '#', ':']).next().unwrap_or(&m))) {
+                    fields.insert("materiaal".into(), m.code().into());
+                }
+                for (k, from) in [("bob_van", "bob_beginpunt_leiding"), ("bob_naar", "bob_eindpunt_leiding")] {
+                    if let Some(v) = number(f, from) {
+                        fields.insert(k.into(), format!("{v:.3}"));
+                    }
+                }
+                let Some((line, _)) = f.lines.first() else { continue };
+                shape.points = line.iter().filter_map(|p| at(*p)).collect();
+                shape.outline = vec![shape.points.iter().map(|p| [p[0], p[1], 0.0]).collect()];
+                shape.length = line.windows(2).map(|w| dist(w[0], w[1])).sum();
+            } else {
+                fields.insert("rol".into(), "put".into());
+                fields.insert("put".into(), name.clone());
+                if let Some(z) = number(f, "maaiveldhoogte") {
+                    fields.insert("maaiveld".into(), format!("{z:.3}"));
+                }
+                let b = number(f, "breedte_put");
+                let l = number(f, "lengte_put");
+                let round = match prop(f, "vorm_put") {
+                    Some(form) => form.to_ascii_lowercase().contains("rond"),
+                    None => !matches!((b, l), (Some(b), Some(l)) if (b - l).abs() > 0.5),
+                };
+                if let Some(b) = b {
+                    fields.insert("breedte_put".into(), format!("{b:.0}"));
+                }
+                if let Some(l) = l {
+                    fields.insert("lengte_put".into(), format!("{l:.0}"));
+                }
+                if prop(f, "vorm_put").is_some() {
+                    fields.insert("vorm".into(), if round { "rond" } else { "rechthoekig" }.into());
+                }
+                let Some(p) = f.points.first().and_then(|p| at(*p)) else { continue };
+                shape.points = vec![p];
+                let r = b.unwrap_or(1000.0).max(l.unwrap_or(0.0)) / 2000.0;
+                shape.outline = vec![match (round, b, l) {
+                    (false, Some(b), Some(l)) => vec![[-l, -b], [l, -b], [l, b], [-l, b], [-l, -b]].into_iter().map(|[x, y]| [p[0] + x / 2000.0, p[1] + y / 2000.0, 0.0]).collect(),
+                    _ => (0..=24).map(|i| {
+                        let t = std::f64::consts::TAU * f64::from(i) / 24.0;
+                        [p[0] + r * t.cos(), p[1] + r * t.sin(), 0.0]
+                    }).collect(),
+                }];
+            }
+            let kind = if pipe { "riool/leiding" } else { "riool/put" };
+            let mut s = crate::compare::State::new(crate::identity::from_source(&uri), kind.into(), name, net, fields, std::collections::BTreeMap::from([(0, shape)]));
+            s.source = Some(uri);
+            states.push(s);
+        }
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("GWSW").to_string();
+    turn_to_pipes(&mut states);
+    Ok(crate::compare::Side { name, drawing: None, states, carries: Some(GWSW_CARRIES) })
+}
+
+fn turn_to_pipes(states: &mut [crate::compare::State]) {
+    let along: HashMap<(String, String), f64> = ["naar", "van"]
+        .iter()
+        .flat_map(|end| states.iter().filter(|s| s.kind == "riool/leiding").map(move |s| (end, s)))
+        .filter_map(|(end, s)| {
+            let pts = &s.shapes.get(&0)?.points;
+            let (a, b) = (pts.first()?, pts.get(1)?);
+            Some(((s.group.clone(), s.fields.get(*end)?.clone()), (b[1] - a[1]).atan2(b[0] - a[0])))
+        })
+        .collect();
+    for s in states.iter_mut().filter(|s| s.fields.get("vorm").is_some_and(|v| v == "rechthoekig")) {
+        let Some(&dir) = along.get(&(s.group.clone(), s.name.clone())) else { continue };
+        let (cos, sin) = (dir.cos(), dir.sin());
+        s.reshape(|shape| {
+            let Some(c) = shape.points.first().copied() else { return };
+            for ring in &mut shape.outline {
+                for q in ring.iter_mut() {
+                    let (x, y) = (q[0] - c[0], q[1] - c[1]);
+                    *q = [c[0] + x * cos - y * sin, c[1] + x * sin + y * cos, q[2]];
+                }
+            }
+        });
+    }
 }
 
 type Who = (uuid::Uuid, Option<String>);

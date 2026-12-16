@@ -602,6 +602,10 @@ impl DrawingId {
         }
     }
 
+    pub fn stored(&self) -> Option<Uuid> {
+        self.kept.then_some(self.id)
+    }
+
     pub fn keep(&self) -> Result<bool, String> {
         if self.kept {
             return Ok(false);

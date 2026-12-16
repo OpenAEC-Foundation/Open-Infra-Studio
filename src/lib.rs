@@ -13,6 +13,7 @@ pub mod hoogte;
 pub mod klic_map;
 pub mod ifc;
 pub mod identity;
+pub mod compare;
 pub mod gis;
 pub mod import;
 pub mod basisdata;

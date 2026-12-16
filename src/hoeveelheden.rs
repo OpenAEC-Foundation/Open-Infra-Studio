@@ -333,7 +333,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         if selection.is_some_and(|s| !s.contains(&c.handle)) {
             continue;
         }
-        if crate::profielkader::is_profile_graphics(e) {
+        if crate::profielkader::is_profile_graphics(e) || crate::compare::is_overlay(e) {
             continue;
         }
         let fields = crate::object_data::data(e);

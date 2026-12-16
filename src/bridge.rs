@@ -3025,6 +3025,10 @@ pub fn zoom_extents() {
     let _ = run_on_target("ZOOMEXTENTS");
 }
 
+pub fn zoom_window(min: [f64; 2], max: [f64; 2]) -> Result<(), String> {
+    run_on_target(&format!("ZOOM W {},{} {},{}", min[0], min[1], max[0], max[1]))
+}
+
 pub fn beside_drawing(suffix: &str) -> PathBuf {
     file_beside(target().and_then(|t| t.doc_path), suffix)
 }

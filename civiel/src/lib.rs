@@ -76,6 +76,7 @@ const I_DROP: IconKind = icon!("waterdruppel.svg");
 const I_CATCHMENT: IconKind = icon!("stroomgebied.svg");
 const I_PONDS: IconKind = icon!("plassen.svg");
 const I_LANDXML_EXPORT: IconKind = icon!("landxml-export.svg");
+const I_COMPARE: IconKind = icon!("vergelijken.svg");
 const I_RIOOL: IconKind = icon!("riool.svg");
 const I_RIOOL_PROFIEL: IconKind = icon!("riool-profiel.svg");
 const I_RIOOL_TOETS: IconKind = icon!("riool-toets.svg");
@@ -277,6 +278,7 @@ impl CadModule for CivielModule {
                         menu("CIV_MENU_EXPORT", tr("Exporteren", "Export"), I_IFC, vec![
                             ("CIV_IFC", "IFC 4x3", I_IFC),
                             ("CIV_LANDXML_EXPORT", "LandXML", I_LANDXML_EXPORT),
+                            ("CIV_COMPARE", tr("Vergelijken met versie", "Compare with version"), I_COMPARE),
                         ], "CIV_IFC"),
                         menu("CIV_MENU_INSTELLINGEN", tr("Instellingen", "Settings"), I_SETTINGS, vec![
                             ("CIV_SETTINGS", tr("Instellingen", "Settings"), I_SETTINGS),
@@ -2022,6 +2024,36 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let naam = args.str("NAAM").map(str::to_string);
             job(host, open_infra::lang::tr("GWSW overnemen", "Take over GWSW"), id, move |p| riool::van_gwsw(&o, naam, p));
         }
+        "CIV_COMPARE" => {
+            let o = opt(&["MET", "TEKENEN", "WISSEN"])?;
+            let yes = |k: &str, default: bool| match args.str(k).map(|v| v.trim().to_ascii_lowercase()) {
+                None => Ok(default),
+                Some(v) if matches!(v.as_str(), "ja" | "1" | "true" | "aan") => Ok(true),
+                Some(v) if matches!(v.as_str(), "nee" | "0" | "false" | "uit") => Ok(false),
+                Some(_) => Err(format!("{k}: {}", tr("ja of nee", "ja (yes) or nee (no)"))),
+            };
+            let label = tr("Vergelijken", "Compare");
+            if yes("WISSEN", false)? {
+                job(host, label, id, move |_| civiel::compare::clear().map(|n| format!("{} {n} {}", tr("Vergelijking gewist:", "Comparison cleared:"), tr("elementen", "entities"))));
+                return Ok(());
+            }
+            let draw = yes("TEKENEN", true)?;
+            let Some(file) = args.str("MET").map(str::to_string).or_else(path) else {
+                if !scripted && open_infra::ui::open(open_infra::ui::Tab::Compare).is_ok() {
+                    return Ok(());
+                }
+                return Err(tr("geef de andere versie: CIV_COMPARE MET=<tekening.dwg | .dxf | GWSW .ttl>", "give the other version: CIV_COMPARE MET=<drawing.dwg | .dxf | GWSW .ttl>").into());
+            };
+            if id.is_none() && open_infra::ui::open(open_infra::ui::Tab::Compare).is_ok() {
+                open_infra::ui::send(open_infra::ui::UiMsg::Compare { path: std::path::PathBuf::from(&file), draw });
+                return Ok(());
+            }
+            job(host, label, id, move |p| {
+                let outcome = civiel::compare::run(&o, std::path::Path::new(&file), draw, p)?;
+                civiel::compare::note(&outcome);
+                Ok(civiel::compare::message(&outcome))
+            });
+        }
         "CIV_SEWER_HELP" => host.push_info(
             "[Open Infra — Riolering / Sewers] CIV_SEWER [LIJN=<handle> | PUNTEN=x,y;x,y;… | selectie | klikken] [STELSEL=DWA|HWA|GWA|ITR] [DIAMETER=mm] [MATERIAAL=beton|PVC|PP|PE|gres] \
              [DEKKING=m] [VERHANG=1:250|4 (‰)] [BOB=m NAP|AUTO] [PUT=800|800x1000] [PUTNR=P101] [NAAM=] [OMKEREN=ja] [MAAIVELD=AUTO|ONTWERP|AHN]; \
@@ -2127,7 +2159,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
              3D: CIV_BAG3D [LOD=1.2|1.3|2.2] [MAX=] [STIJL=mooi|maquette|realistisch|nlcs] [RAMEN=nee], CIV_AERIAL_TERRAIN [CEL=2|10] [FOTO=auto|pdok|usgs|sentinel2|sentinel2-<jaar>] (wereldwijd: AHN of Terrain Tiles met luchtfoto), CIV_BGT3D [GROEPEN=wegen;terrein;water;gebouwen;kunstwerken;scheidingen;spoor;inrichting;vegetatie] [PANDEN=nee], CIV_3DMODEL (alles), CIV_WATER_LEVEL PEIL=<m NAP>, CIV_CITYGML <pad> [STIJL=], CIV_KLIC3D [<levering>] [VERGROOT=], CIV_SEE_THROUGH [PCT=70] [ALLES] [UIT], CIV_CPT3D [BRON=sonderingen|boringen|alles] [MAX=100] [STRAAL=0.4] [MINLAAG=0.2] [QC=nee] [LABELS=nee] (BRO: kolommen met grondsoorten); \
              CIV_CORRIDOR AS= [PROFIELTYPE=<naam>|<pad.json>] [NIVEAU=|BOVEN=] [VAN=] [TOT=] [DOELEN=naam:handle;…] [RIJSTROOK=] [BERM=] [HELLING=] [TALUD=] [INGRAVING=] [KRUIN=] [VERKANTING=] [FREQUENTIE=] [DWARSPROFIELEN=ja|x,y] [KLEUR=nlcs]; \
              CIV_ASSEMBLIES, CIV_ASSEMBLY NAAM= [KOPIE=] [PLAATS=x,y]; CIV_JUNCTION HOOFD= ZIJ= [R=8;…] [PROFIELTYPE=] [NIVEAU=]; \
-             CIV_ROUNDABOUT ASSEN=h;h [MIDDEN=x,y] [TYPE=binnen|buiten] [D=] [RIJBAAN=] [OVERRIJDBAAR=] [IN=] [UIT=] [INBREEDTE=] [UITBREEDTE=] [MIDDENGELEIDER=] [LENGTE=] [HELLING=] [PROFIELTYPE=] [NIVEAU=]; CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee] (IFC 4x3); CIV_LANDXML_EXPORT [BESTAND=<pad>] [ALLES]; CIV_INFO; \
+             CIV_ROUNDABOUT ASSEN=h;h [MIDDEN=x,y] [TYPE=binnen|buiten] [D=] [RIJBAAN=] [OVERRIJDBAAR=] [IN=] [UIT=] [INBREEDTE=] [UITBREEDTE=] [MIDDENGELEIDER=] [LENGTE=] [HELLING=] [PROFIELTYPE=] [NIVEAU=]; CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee] (IFC 4x3); CIV_LANDXML_EXPORT [BESTAND=<pad>] [ALLES]; CIV_COMPARE MET=<pad.dwg|.dxf|GWSW .ttl> [TEKENEN=nee] | WISSEN=ja; CIV_INFO; \
              codes: CIV_POINTS_IMPORT <pad> CODES=JA [CODETABEL=], CIV_CODES_APPLY [CODETABEL=]; percelen: CIV_PARCELS KAVEL= [STRAAT=|RICHTING=graden] N=|OPP=|FRONT= [REST=laatste|apart|verdelen] [PREFIX=P] [START=1], CIV_PARCEL_INFO [PERCEEL=h;h] [STRAAT=]; \
              water: CIV_WATER_DROP x,y | PUNTEN=x,y;… [CEL=1], CIV_CATCHMENT PUNTEN=x,y;… | LAAG=*KOLK* [BRON=TIN|AHN] [CEL=1] [SNAP=2] [PLASSEN=ja] [MINDIEPTE=0.05] [MINOPP=2], CIV_PONDS [BRON=] [CEL=] [MINDIEPTE=] [MINOPP=]; \
              CIV_DESIGN_CRITERIA [RICHTLIJN=roa|noa|crow|aashto CATEGORIE= V=] [AS=]; CIV_ALIGNMENT_CHECK AS= [RICHTLIJN= CATEGORIE= V=] [VERKANTING=%]; \

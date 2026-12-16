@@ -1352,6 +1352,101 @@ def axis_drawn_again(root):
     assert undone == before and back == first and abs(restored - placed) < 0.01, ("one undo brings back the earlier axis", len(before), len(undone), restored)
 
 
+def sloping_ground(path):
+    xs, ys = range(0, 121, 10), range(0, 61, 10)
+    index = {(i, j): j * len(xs) + i + 1 for j in range(len(ys)) for i in range(len(xs))}
+    points = "".join(f'<P id="{index[i, j]}">{463000 + y} {155000 + x} {2.0 + 0.01 * x:.3f}</P>' for j, y in enumerate(ys) for i, x in enumerate(xs))
+    faces = "".join(f"<F>{index[i, j]} {index[i + 1, j]} {index[i + 1, j + 1]}</F><F>{index[i, j]} {index[i + 1, j + 1]} {index[i, j + 1]}</F>"
+                    for j in range(len(ys) - 1) for i in range(len(xs) - 1))
+    path.write_text(f"""<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+      <Units><Metric linearUnit="meter"/></Units><CoordinateSystem verticalDatum="NAP"/>
+      <Surfaces><Surface name="Inmeting R0" state="existing"><Definition surfType="TIN">
+      <Pnts>{points}</Pnts><Faces>{faces}</Faces></Definition></Surface></Surfaces></LandXML>""", encoding="utf-8")
+    return path
+
+
+def compared(root, name):
+    return json.loads((root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")).read_text(encoding="utf-8"))["data"]
+
+
+def overlay_entities(send):
+    return [e["handle"] for e in send("query")["entities"] if e["layer"].upper().startswith(("OI-VERGELIJKING", "OI-COMPARE"))]
+
+
+def rows_by_name(data):
+    return {(row["naam"], row["wijziging"]): row for row in data["rijen"]}
+
+
+def compared_versions(root):
+    issued, returned, returned_gwsw = root / "U1.dwg", root / "S1.dwg", root / "S1.orox.ttl"
+    P = lambda *pts: ";".join(f"{155000 + x},{463000 + y}" for x, y in pts)
+    with drawing(root) as (send, command):
+        command("GIS_SITE RD 155060 463030 300 200 Proef", "site", part=None)
+        command(f"CIV_LANDXML {sloping_ground(root / 'r0.xml')}", "ground", part=None)
+        command(f"CIV_SEWER PUNTEN={P((10, 30), (50, 30), (90, 30))} DIAMETER=400 MATERIAAL=beton STELSEL=GWA NAAM=Bestaand PUTNR=B01", "existing", part=None)
+        axis = command(f"CIV_ALIGNMENT PI={P((0, 15), (120, 15))} NAAM=Weg STATUS=N", "axis", part=None)["as"]
+        command(f"CIV_LONG_PROFILE AS={axis}", "long", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:2.40;120:3.60", "design", part=None)
+        command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10", "corridor", part=None)
+        command(f"CIV_SEWER PUNTEN={P((20, 15), (60, 15), (90, 15), (90, 30))} DIAMETER=315 MATERIAAL=PVC STELSEL=GWA", "sewer", part=None)
+        send("save", path=str(issued))
+    with drawing(root, issued) as (send, command):
+        move_manhole(send, sewer_objects(send), "P102", 0, 3)
+        command("CIV_SEWER_UPDATE RIOOL=Bestaand", "moved", part=None)
+        command("CIV_SEWER_UPDATE RIOOL=Bestaand LEIDING=P101-P102 DIAMETER=400 MATERIAAL=beton", "bigger", part=None)
+        command(f"CIV_SEWER PUNTEN={P((60, 2), (60, 18))} DIAMETER=250 MATERIAAL=PVC STELSEL=GWA", "joined", part=None)
+        send("save", path=str(returned))
+        command(f"CIV_SEWER_EXPORT FORMAAT=GWSW PAD={returned_gwsw}", "returned_gwsw", part=None)
+    with drawing(root, issued) as (send, command):
+        count = len(send("query")["entities"])
+        command(f"CIV_COMPARE MET={returned}", "dwg", part=None)
+        dwg, drawn = compared(root, "dwg"), overlay_entities(send)
+        command(f"CIV_COMPARE MET={returned}", "again", part=None)
+        redrawn = overlay_entities(send)
+        ifc = export_ifc(command, root / "U1.ifc", "ifc")[0]
+        quantity_layers = {row["Laag"] for row in quantities(command, issued, "q")}
+        command(f"CIV_COMPARE MET={returned_gwsw}", "gwsw", part=None)
+        via_gwsw = compared(root, "gwsw")
+        command("CIV_COMPARE WISSEN=ja", "clear", part=None)
+        cleared, count_after = overlay_entities(send), len(send("query")["entities"])
+        command(f"CIV_COMPARE MET={root / 'S1.ifc'}", "ifc_file", success=False, part=None)
+        command(f"CIV_COMPARE MET={issued} TEKENEN=nee", "itself", part=None)
+        itself = compared(root, "itself")
+        everything = [e["handle"] for e in send("query")["entities"]]
+        send("select", handles=everything)
+        assert send("run", cmd="MOVE 0,0 250,-40 ")["status"] == "completed"
+        send("select", handles=everything)
+        assert send("run", cmd="MOVE 250,-40 0,0 ")["status"] == "completed"
+        command(f"CIV_COMPARE MET={issued} TEKENEN=nee", "back", part=None)
+        back = compared(root, "back")
+        other = Path(__file__).resolve().parents[2] / "examples/infra-bibliotheek/aansluitvoorbeeld.dwg"
+        command(f"CIV_COMPARE MET={other} TEKENEN=nee", "other", part=None)
+        unrelated = compared(root, "other")
+    counts = dwg["telling"]["objecten"]
+    assert (counts["nieuw"], counts["gewijzigd"], counts["gevolgd"], counts["vervallen"], counts["ongewijzigd"]) == (2, 2, 4, 0, 16), counts
+    rows = rows_by_name(dwg)
+    assert set(rows) == {("P104", "nieuw"), ("P104-P102", "nieuw"), ("P102", "gewijzigd"), ("P101-P102", "gewijzigd"),
+                         ("P101", "gevolgd"), ("P103", "gevolgd"), ("P102-P103", "gevolgd"), ("P103-B03", "gevolgd")}, sorted(rows)
+    p102, pipe = rows[("P102", "gewijzigd")], rows[("P101-P102", "gewijzigd")]
+    assert abs(p102["verplaatst_m"] - 3.0) < 0.001 and len(p102["wijzigingen"]) == 1 and re.search(r"3[,.]00 m", p102["wijzigingen"][0]), p102
+    assert any("315 → 400 mm" in w for w in pipe["wijzigingen"]) and any("PVC → " in w for w in pipe["wijzigingen"]), pipe
+    invert = re.compile(r"BOB|invert")
+    assert not [w for w in pipe["wijzigingen"] if invert.search(w)] and [w for w in pipe["gevolgd"] if invert.search(w)], ("a level that follows is not the specialist's change", pipe)
+    assert dwg["telling"]["los"]["ongewijzigd"] > 0 and not any(dwg["telling"]["los"][k] for k in ("nieuw", "vervallen", "gewijzigd")), dwg["telling"]["los"]
+    assert drawn and len(redrawn) == len(drawn) and not set(drawn) & set(redrawn), ("the next comparison replaces the overlay", len(drawn), len(redrawn))
+    assert not re.search(r"VERGELIJKING|OI-COMPARE", ifc) and not any(re.match(r"OI-(VERGELIJKING|COMPARE)", layer.upper()) for layer in quantity_layers), "the overlay went into an export"
+    assert not cleared and count_after == count, ("WISSEN=ja leaves the drawing as it was", len(cleared), count, count_after)
+    counts = via_gwsw["telling"]["objecten"]
+    assert (counts["nieuw"], counts["gewijzigd"], counts["vervallen"]) == (2, 2, 0) and via_gwsw["buiten"] > 0, (counts, via_gwsw["buiten"])
+    rows = rows_by_name(via_gwsw)
+    assert abs(rows[("P102", "gewijzigd")]["verplaatst_m"] - 3.0) < 0.001, rows[("P102", "gewijzigd")]
+    assert any("315 → 400 mm" in w for w in rows[("P101-P102", "gewijzigd")]["wijzigingen"]) and any("PVC → " in w for w in rows[("P101-P102", "gewijzigd")]["wijzigingen"]), rows[("P101-P102", "gewijzigd")]
+    for name, data in (("itself", itself), ("back", back)):
+        changed = {role: {k: v for k, v in c.items() if k != "ongewijzigd" and v} for role, c in data["telling"].items()}
+        assert not any(changed.values()) and not data["rijen"], (name, changed, data["rijen"][:3])
+    assert unrelated["geen_gedeelde_identiteit"] and not unrelated["rijen"], unrelated["telling"]
+
+
 def sheet_active_draws_in_model(root):
     with drawing(root) as (send, command):
         on_local_ground(root, command)
@@ -1375,7 +1470,7 @@ SHEETS = (sheet_active_draws_in_model,)
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
             failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
             gwsw_keeps_its_subjects, gwsw_return_keeps_identity, foreign_gwsw_keeps_its_iris,
-            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again)
+            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again, compared_versions)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 
 

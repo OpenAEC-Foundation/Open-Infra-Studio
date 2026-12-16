@@ -1032,7 +1032,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let library_part = host::output_parts(doc, fr.f);
         for e in doc.model_space_entities() {
             let h = e.common().handle;
-            if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) {
+            if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) || crate::compare::is_overlay(e) {
                 continue;
             }
             if opt.only.is_none() && crate::civiel::levering::superseded_by(e).is_some() {
