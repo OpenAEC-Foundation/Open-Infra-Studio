@@ -144,6 +144,10 @@ fn wkt_identity(wkt: &str) -> (Option<String>, Option<String>) {
     }
 }
 
+pub(crate) fn wkt_name(wkt: &str) -> String {
+    super::wkt::identity(wkt).and_then(|ids| ids.first()?.name.clone()).unwrap_or_else(|| ".prj".into())
+}
+
 pub(crate) fn unread_warning(format: &str, name: &str) -> String {
     format!("{format}: .prj {name} {}", tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
 }
@@ -213,7 +217,7 @@ pub fn shapefile(path: &Path) -> Result<FileData, String> {
     let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("Shapefile {}: {e}", path.display()))?;
     let prj = std::fs::read_to_string(path.with_extension("prj")).ok();
     let crs = prj.as_deref().and_then(crs_from_wkt);
-    let unread_crs = prj.filter(|_| crs.is_none()).map(|wkt| super::wkt::identity(&wkt).and_then(|ids| ids.first()?.name.clone()).unwrap_or_else(|| ".prj".into()));
+    let unread_crs = prj.filter(|_| crs.is_none()).map(|wkt| wkt_name(&wkt));
     let warnings = unread_crs.iter().map(|name| unread_warning("Shapefile", name)).collect();
     let mut features = Vec::new();
     for item in reader.iter_shapes_and_records() {

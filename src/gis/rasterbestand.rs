@@ -156,45 +156,45 @@ pub fn world_file(path: &Path, w: u32, h: u32) -> Option<[f64; 4]> {
     Some([x0, y1 + e * h as f64, x0 + a * w as f64, y1])
 }
 
-pub fn prj_crs(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path.with_extension("prj")).ok()?;
-    if let Some(i) = text.rfind("AUTHORITY[\"EPSG\",\"") {
-        let code: String = text[i + 18..].chars().take_while(|c| c.is_ascii_digit()).collect();
-        if !code.is_empty() {
-            return Some(format!("EPSG:{code}"));
+pub fn prj_crs(path: &Path) -> Result<Option<String>, String> {
+    let Ok(wkt) = std::fs::read_to_string(path.with_extension("prj")) else { return Ok(None) };
+    match super::files::crs_from_wkt(&wkt) {
+        Some(code) => Ok(Some(code)),
+        None => {
+            let file = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+            Err(format!("{}: GIS_RASTER_IMPORT \"{}\" EPSG:code", super::files::unread_warning(&file, &super::files::wkt_name(&wkt)), path.display()))
         }
     }
-    let t = text.to_ascii_lowercase();
-    [("amersfoort", "EPSG:28992"), ("rd_new", "EPSG:28992"), ("belge_lambert_1972", "EPSG:31370"), ("british_national_grid", "EPSG:27700"), ("web_mercator", "EPSG:3857"), ("wgs_1984\"", "EPSG:4326")]
-        .iter()
-        .find(|(k, _)| t.contains(k))
-        .map(|(_, c)| c.to_string())
 }
 
-fn read(path: &Path) -> Result<Raster, String> {
+fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let side_crs = prj_crs(path);
+    let crs_of = |own: Option<String>| match (chosen, own) {
+        (Some(code), _) => Ok(Some(super::crs::normalize(code))),
+        (None, Some(code)) => Ok(Some(code)),
+        (None, None) => prj_crs(path),
+    };
     match ext.as_str() {
         "tif" | "tiff" => {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
             match read_geotiff(&bytes) {
-                Ok(Raster::Image { img, bbox, crs }) => Ok(Raster::Image { img, bbox, crs: crs.or(side_crs) }),
-                Ok(Raster::Heights { grid, crs }) => Ok(Raster::Heights { grid, crs: crs.or(side_crs) }),
+                Ok(Raster::Image { img, bbox, crs }) => Ok(Raster::Image { img, bbox, crs: crs_of(crs)? }),
+                Ok(Raster::Heights { grid, crs }) => Ok(Raster::Heights { grid, crs: crs_of(crs)? }),
                 Err(e) => {
                     let img = image_from_tiff(&bytes).map_err(|_| e.clone())?;
                     let bbox = world_file(path, img.width(), img.height()).ok_or(e)?;
-                    Ok(Raster::Image { img, bbox, crs: side_crs })
+                    Ok(Raster::Image { img, bbox, crs: crs_of(None)? })
                 }
             }
         }
         "asc" => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(Raster::Heights { grid: read_asc(&text)?, crs: side_crs })
+            Ok(Raster::Heights { grid: read_asc(&text)?, crs: crs_of(None)? })
         }
         "jpg" | "jpeg" | "png" => {
             let img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgba8();
             let bbox = world_file(path, img.width(), img.height()).ok_or("geen world file (.jgw/.pgw/.wld) naast de afbeelding: zonder kan het niet geplaatst worden")?;
-            Ok(Raster::Image { img, bbox, crs: side_crs })
+            Ok(Raster::Image { img, bbox, crs: crs_of(None)? })
         }
         _ => Err(format!("{ext}: geen rasterformaat")),
     }
@@ -226,15 +226,15 @@ pub fn hillshade(g: &Grid) -> RgbaImage {
     img
 }
 
-pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     if super::pointcloud::is_point_file(path) {
-        return point_cloud(site, path, progress);
+        return point_cloud(site, path, chosen, progress);
     }
     let t = bridge::target().ok_or("geen tekening actief")?;
     let f = t.unit_factor;
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("raster").to_string();
     progress(format!("{} lezen…", path.display()));
-    let raster = read(path)?;
+    let raster = read(path, chosen)?;
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     match raster {
@@ -323,20 +323,23 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
 
 const MAX_SCAN_POINTS: usize = 30_000_000;
 
-pub fn point_file_crs(site: &Site, path: &Path) -> (String, &'static str) {
-    match super::pointcloud::file_crs(path) {
+pub fn point_file_crs(site: &Site, path: &Path, chosen: Option<&str>) -> Result<(String, &'static str), String> {
+    if let Some(code) = chosen {
+        return Ok((super::crs::normalize(code), "opdracht"));
+    }
+    Ok(match super::pointcloud::file_crs(path) {
         Some(c) => (c, "bestand"),
-        None => match prj_crs(path) {
+        None => match prj_crs(path)? {
             Some(c) => (c, ".prj"),
             None => (site.crs.clone(), "project"),
         },
-    }
+    })
 }
 
-fn point_cloud(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<String, String> {
+fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = bridge::target().ok_or("geen tekening actief")?;
     let f = t.unit_factor;
-    let (crs, crs_from) = point_file_crs(site, path);
+    let (crs, crs_from) = point_file_crs(site, path, chosen)?;
     let placement = super::crs::Placement::start();
     let to = super::vector::data_to_site_in(&placement, site, &crs, &[])?;
     let mut stride = 1u64;
@@ -541,7 +544,7 @@ mod tests {
         std::fs::write(dir.join("foto.pgw"), "0.5\n0\n0\n-0.5\n100000.25\n400099.75\n").unwrap();
         assert_eq!(world_file(&img, 200, 100), Some([100000.0, 400050.0, 100100.0, 400100.0]));
         std::fs::write(dir.join("foto.prj"), "PROJCS[\"Amersfoort / RD New\",AUTHORITY[\"EPSG\",\"28992\"]]").unwrap();
-        assert_eq!(prj_crs(&img).as_deref(), Some("EPSG:28992"));
+        assert_eq!(prj_crs(&img), Ok(Some("EPSG:28992".into())));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(geokey_epsg(&[1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 28992]).as_deref(), Some("EPSG:28992"));
         let mut z = Vec::new();
