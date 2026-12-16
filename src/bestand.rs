@@ -29,10 +29,10 @@ pub struct FileOptions {
 }
 
 impl FileOptions {
-    pub fn for_file(path: &Path, data: &FileData, site: &Site) -> Self {
+    pub fn for_file(path: &Path, data: &FileData, site: &Site, given: Option<&str>) -> Self {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
         FileOptions {
-            crs: data.source_crs.clone().or_else(|| data.crs.clone()).unwrap_or_else(|| match data.unread_crs {
+            crs: given.map(crate::gis::crs::normalize).or_else(|| data.source_crs.clone()).or_else(|| data.crs.clone()).unwrap_or_else(|| match data.unread_crs {
                 Some(_) => String::new(),
                 None if data.format == "GeoJSON" => "EPSG:4326".into(),
                 None => site.crs.clone(),
@@ -68,10 +68,7 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
     if let (None, None, Some(name)) = (crs, survey, &data.unread_crs) {
         return Err(format!("{} {}: GIS_FILE_IMPORT \"{}\" EPSG:code", files::unread_warning(data.format, name), tr("en geef het mee", "and give it"), path.display()));
     }
-    let mut opt = FileOptions::for_file(path, &data, site);
-    if let Some(c) = crs {
-        opt.crs = crate::gis::crs::normalize(c);
-    }
+    let opt = FileOptions::for_file(path, &data, site, crs);
     if let Some(description) = survey {
         return crate::survey::Description::load(description)?.place_file(site, path, &data, crs);
     }
@@ -583,7 +580,7 @@ mod tests {
 
     fn import(drawing: &Arc<Drawing>, tab_id: u64, file: &str, data: &FileData, change: impl FnOnce(&mut FileOptions)) -> String {
         let site = Site { crs: "EPSG:2056".into(), origin_e: 2600000.0, origin_n: 1200000.0, ..Site::default() };
-        let mut opt = FileOptions::for_file(Path::new(file), data, &site);
+        let mut opt = FileOptions::for_file(Path::new(file), data, &site, None);
         change(&mut opt);
         let target = bridge::Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let mut message = String::new();

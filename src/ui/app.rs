@@ -1654,9 +1654,9 @@ impl App {
                 }
             }
             UiMsg::DrawingClosed(_) => unreachable!("handled by the workbench"),
-            UiMsg::File(path) => {
+            UiMsg::File(path, chosen) => {
                 self.tab = Tab::Files;
-                self.files.open(path);
+                self.files.open(path, chosen);
             }
             UiMsg::Run(tab) => {
                 self.tab = tab;

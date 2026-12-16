@@ -1530,9 +1530,9 @@ impl OpenInfra {
                 } else if arg.is_empty() {
                     open(host, ui::Tab::Files);
                 } else if ui::open(ui::Tab::Files).is_ok() {
-                    ui::send(ui::UiMsg::File(arg.into()));
+                    ui::send(ui::UiMsg::File(arg.into(), chosen));
                 } else {
-                    file_import(host, arg, None, None);
+                    file_import(host, arg, chosen, None);
                 }
             }
             "GIS_BGT_UPDATE" => {
