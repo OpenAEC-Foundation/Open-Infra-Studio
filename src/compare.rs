@@ -148,8 +148,9 @@ impl Side {
         let mut at: HashMap<Uuid, usize> = HashMap::new();
         let mut described = HashSet::new();
         let mut states = Vec::new();
+        let papers = paper_owners(doc);
         for e in doc.model_space_entities() {
-            if is_overlay(e) || matches!(e, EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) | EntityType::Viewport(_)) {
+            if papers.contains(&e.common().owner_handle) || is_overlay(e) || matches!(e, EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) | EntityType::Viewport(_)) {
                 continue;
             }
             let h = e.common().handle;
@@ -196,7 +197,7 @@ impl Side {
             s.described = described.contains(&id);
             states.push(s);
         }
-        states.extend(sheets(doc, f, namespace));
+        states.extend(sheets(doc, f, namespace, &papers));
         let mut seen: HashMap<(String, String), usize> = HashMap::new();
         for st in states.iter().filter(|s| s.role != Role::Plain) {
             *seen.entry((st.kind.clone(), st.name.clone())).or_default() += 1;
@@ -212,22 +213,36 @@ impl Side {
     }
 }
 
-fn sheets(doc: &CadDocument, f: f64, namespace: Uuid) -> Vec<State> {
+const SHEET: &str = "blad";
+
+fn paper_owners(doc: &CadDocument) -> HashSet<Handle> {
+    doc.entities().filter(|e| matches!(e, EntityType::Viewport(_))).map(|e| e.common().owner_handle).collect()
+}
+
+fn sheets(doc: &CadDocument, f: f64, namespace: Uuid, papers: &HashSet<Handle>) -> Vec<State> {
     use ocs_plugin_api::host::codec::objects::ObjectType;
+    let mut by_owner: BTreeMap<u64, Vec<&EntityType>> = BTreeMap::new();
+    for e in doc.entities().filter(|e| papers.contains(&e.common().owner_handle) && crate::object_data::value(e, "bladen").is_some()) {
+        by_owner.entry(e.common().owner_handle.value()).or_default().push(e);
+    }
     let mut out = Vec::new();
-    for record in doc.block_records.iter().filter(|r| r.name.to_ascii_uppercase().starts_with("*PAPER_SPACE")) {
-        let parts: Vec<&EntityType> = record.entity_handles.iter().filter_map(|h| doc.get_entity(*h)).filter(|e| crate::object_data::value(e, "bladen").is_some()).collect();
-        let Some(set) = parts.first().and_then(|e| crate::object_data::value(e, "bladen")) else { continue };
-        let layout = match doc.objects.get(&record.layout) {
-            Some(ObjectType::Layout(l)) => l.name.clone(),
-            _ => record.name.clone(),
-        };
+    for (owner, parts) in by_owner {
+        let Some((set, sheet)) = parts.iter().find_map(|e| Some((crate::object_data::value(e, "bladen")?, crate::object_data::value(e, "blad")?))) else { continue };
+        let layout = doc
+            .block_records
+            .iter()
+            .find(|r| r.handle.value() == owner)
+            .and_then(|r| match doc.objects.get(&r.layout) {
+                Some(ObjectType::Layout(l)) => Some(l.name.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| format!("{set} {sheet}"));
         let mut shapes: Vec<Shape> = parts.iter().map(|e| shape_of(e, f)).collect();
         let at = |sh: &Shape| sh.points.first().map(|p| p.map(|v| (v * 1000.0).round() as i64)).unwrap_or_default();
         shapes.sort_by(|a, b| (&a.layer, &a.entity, at(a), &a.texts).cmp(&(&b.layer, &b.entity, at(b), &b.texts)));
-        let fields = BTreeMap::from([("bladen".to_string(), set.to_string())]);
-        let id = crate::identity::derive(namespace, &format!("sheet:{layout}"));
-        let mut s = State::new(id, "bladen".into(), layout, set.to_string(), fields, shapes.into_iter().enumerate().map(|(i, sh)| (i as u32, sh)).collect());
+        let fields = BTreeMap::from([("bladen".to_string(), set.to_string()), ("blad".to_string(), sheet.to_string())]);
+        let id = crate::identity::derive(namespace, &format!("sheet:{set}|{sheet}"));
+        let mut s = State::new(id, SHEET.into(), layout, set.to_string(), fields, shapes.into_iter().enumerate().map(|(i, sh)| (i as u32, sh)).collect());
         s.handles = parts.iter().map(|e| e.common().handle).collect();
         out.push(s);
     }
@@ -316,7 +331,7 @@ fn layer_group(layer: &str) -> String {
     }
 }
 
-const DERIVED: [&str; 16] = [
+const DERIVED: [&str; 17] = [
     "riool/label",
     "rol/profiel",
     "rol/kader",
@@ -329,6 +344,7 @@ const DERIVED: [&str; 16] = [
     "zichtafstand",
     "zichttekort",
     "bladen",
+    "blad",
     "label",
     "toets",
     "riooltoets",
@@ -857,7 +873,7 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     let carries_kind = |kinds: Carried, kind: &str| kinds.iter().any(|(k, _)| *k == kind);
     let by_id = |side: &Side| -> HashMap<Uuid, usize> { side.states.iter().enumerate().filter(|(_, s)| s.role != Role::Plain).map(|(i, s)| (s.id, i)).collect() };
     let (before_by_id, after_by_id) = (by_id(&before), by_id(&after));
-    let shared = before_by_id.keys().any(|id| after_by_id.contains_key(id));
+    let shared = before.states.iter().filter(|s| s.role != Role::Plain && s.kind != SHEET).any(|s| after_by_id.contains_key(&s.id));
     let same_drawing = before.drawing.is_some() && before.drawing == after.drawing;
     let mut group_of: HashMap<String, String> = HashMap::new();
     for (id, &i) in &before_by_id {
@@ -906,7 +922,7 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
         plain(&before, &after, same_drawing, &mut rows)
     };
     own_levels(&before, &after, &mut rows);
-    let matched = shared || rows.iter().any(|r| r.before.is_some() && r.after.is_some());
+    let matched = shared || rows.iter().any(|r| r.kind != SHEET && r.before.is_some() && r.after.is_some());
     let unrelated = !matched && !same_drawing && !before.states.is_empty() && !after.states.is_empty();
     rows.sort_by(|a, b| {
         (a.change, a.role, &a.group, kind_order(&a.kind), &a.kind, natural(&a.name)).cmp(&(b.change, b.role, &b.group, kind_order(&b.kind), &b.kind, natural(&b.name)))
@@ -1379,6 +1395,7 @@ pub fn kind_label(kind: &str) -> String {
         "terrein" => Some(tr("terrein", "terrain")),
         "bibliotheek" => Some(tr("bibliotheekobject", "library object")),
         "rol/profiel" => Some(tr("profieltekening", "profile drawing")),
+        "blad" => Some(tr("blad", "sheet")),
         _ => None,
     };
     if let Some(f) = fixed {
