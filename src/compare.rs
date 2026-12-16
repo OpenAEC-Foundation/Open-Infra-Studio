@@ -52,12 +52,13 @@ pub struct State {
     pub handles: Vec<Handle>,
     pub source: Option<String>,
     pub fingerprint: u64,
+    pub described: bool,
 }
 
 impl State {
     pub fn new(id: Uuid, kind: String, name: String, group: String, fields: BTreeMap<String, String>, shapes: BTreeMap<u32, Shape>) -> State {
         let role = role_of(&kind, shapes.values().next().map(|s| s.layer.as_str()).unwrap_or(""));
-        let mut s = State { id, role, kind, name, group, fields, shapes, handles: Vec::new(), source: None, fingerprint: 0 };
+        let mut s = State { id, role, kind, name, group, fields, shapes, handles: Vec::new(), source: None, fingerprint: 0, described: false };
         s.fingerprint = s.make_fingerprint();
         s
     }
@@ -131,16 +132,21 @@ impl Side {
         let ids = Identities::read(doc, namespace);
         let mut objects: Vec<(Uuid, Vec<(u32, &EntityType)>)> = Vec::new();
         let mut at: HashMap<Uuid, usize> = HashMap::new();
+        let mut described = HashSet::new();
         let mut states = Vec::new();
         for e in doc.model_space_entities() {
             if is_overlay(e) || matches!(e, EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) | EntityType::Viewport(_)) {
                 continue;
             }
             let h = e.common().handle;
-            let id = ids.get(h);
+            let mut id = ids.get(h);
             if id.state == IdState::Derived {
-                states.push(plain_state(e, f));
-                continue;
+                let Some(object) = described_id(e, namespace) else {
+                    states.push(plain_state(e, f));
+                    continue;
+                };
+                described.insert(object);
+                id.object = object;
             }
             match at.get(&id.object) {
                 Some(&i) => objects[i].1.push((id.part, e)),
@@ -173,6 +179,7 @@ impl Side {
             let mut s = State::new(id, kind, name, group, fields, shapes);
             s.handles = parts.iter().map(|(_, e)| e.common().handle).collect();
             s.source = parts.iter().find_map(|(_, e)| ids.source(e.common().handle).map(str::to_string));
+            s.described = described.contains(&id);
             states.push(s);
         }
         let mut seen: HashMap<(String, String), usize> = HashMap::new();
@@ -188,6 +195,13 @@ impl Side {
         }
         Side { name: name.to_string(), drawing, states, carries: None }
     }
+}
+
+fn described_id(e: &EntityType, namespace: Uuid) -> Option<Uuid> {
+    let fields: BTreeMap<String, String> = crate::object_data::fields(e).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let key = crate::object_data::fields(e).map(|(k, _)| k).find(|k| compared_field(k))?;
+    let (kind, name, group) = describe(&fields, key, &e.common().layer);
+    Some(crate::identity::derive(namespace, &format!("described:{kind}|{group}|{name}")))
 }
 
 fn plain_state(e: &EntityType, f: f64) -> State {
@@ -700,7 +714,32 @@ fn handles_text(hs: &[Handle]) -> String {
     hs.iter().map(|h| format!("{:X}", h.value())).collect::<Vec<_>>().join(" ")
 }
 
-pub fn compare(before: Side, after: Side) -> Report {
+fn adopt_ids(side: &mut Side, other: &Side) {
+    type Key = (String, String, String);
+    let key = |s: &State| -> Key { (s.kind.clone(), s.group.clone(), s.name.clone()) };
+    let theirs: HashSet<Uuid> = other.states.iter().map(|s| s.id).collect();
+    let ours: HashSet<Uuid> = side.states.iter().map(|s| s.id).collect();
+    let mut known: HashMap<Key, Vec<Uuid>> = HashMap::new();
+    for s in other.states.iter().filter(|s| s.role != Role::Plain && !s.described) {
+        known.entry(key(s)).or_default().push(s.id);
+    }
+    let mut asking: HashMap<Key, usize> = HashMap::new();
+    for s in side.states.iter().filter(|s| s.described) {
+        *asking.entry(key(s)).or_default() += 1;
+    }
+    for s in side.states.iter_mut().filter(|s| s.described && !theirs.contains(&s.id)) {
+        let k = key(s);
+        if let (Some([id]), Some(1)) = (known.get(&k).map(Vec::as_slice), asking.get(&k)) {
+            if !ours.contains(id) {
+                s.id = *id;
+            }
+        }
+    }
+}
+
+pub fn compare(mut before: Side, mut after: Side) -> Report {
+    adopt_ids(&mut before, &after);
+    adopt_ids(&mut after, &before);
     let mut rows = Vec::new();
     let mut outside = 0;
     let by_id = |side: &Side| -> HashMap<Uuid, usize> { side.states.iter().enumerate().filter(|(_, s)| s.role != Role::Plain).map(|(i, s)| (s.id, i)).collect() };
@@ -819,6 +858,9 @@ fn differ(before: &State, after: &State) -> (Change, Vec<Word>, Option<Move>) {
     if after.fingerprint == before.fingerprint {
         return (Change::Unchanged, Vec::new(), None);
     }
+    if before.described != after.described {
+        return differ(&in_drawing_order(before), &in_drawing_order(after));
+    }
     let mut words = Vec::new();
     let kind = after.kind.as_str();
     let mut keys: Vec<&String> = after.fields.keys().collect();
@@ -869,6 +911,16 @@ fn differ(before: &State, after: &State) -> (Change, Vec<Word>, Option<Move>) {
     words.sort_by_key(|w| w.followed);
     let change = if after.role == Role::Derived || words.iter().all(|w| w.followed) { Change::Followed } else { Change::Changed };
     (change, words, moved)
+}
+
+fn in_drawing_order(s: &State) -> State {
+    let at = |sh: &Shape| sh.points.first().map(|p| p.map(|v| (v * 1000.0).round() as i64)).unwrap_or_default();
+    let mut shapes: Vec<Shape> = s.shapes.values().cloned().collect();
+    shapes.sort_by(|a, b| (&a.layer, &a.entity, at(a), &a.texts).cmp(&(&b.layer, &b.entity, at(b), &b.texts)));
+    let mut out = s.clone();
+    out.described = false;
+    out.shapes = shapes.into_iter().enumerate().map(|(i, sh)| (i as u32, sh)).collect();
+    out
 }
 
 fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Move>) {
