@@ -60,6 +60,7 @@ struct Crs {
     areas: &'static str,
     proj: &'static str,
     horizontal: &'static str,
+    degrees_per_unit: f64,
 }
 
 struct Datum {
@@ -136,6 +137,11 @@ fn number(text: &str) -> f64 {
     text.parse().unwrap_or(f64::NAN)
 }
 
+fn tidy(value: f64) -> f64 {
+    let rounded = (value * 1e9).round() / 1e9;
+    if (rounded - value).abs() <= 1e-12 { rounded } else { value }
+}
+
 fn optional(text: &str) -> Option<f64> {
     text.parse().ok()
 }
@@ -156,17 +162,18 @@ impl Table {
                 ["V", key, name, _, _] => {
                     table.vertical_datums.insert(key, name);
                 }
-                ["C", key, kind, name, datum, areas, _, _, _, proj] => {
+                ["C", key, kind, name, datum, areas, _, unit, _, proj] => {
                     let kind = match *kind {
                         "g" | "g3" => Kind::Geographic,
                         "x" => Kind::Geocentric,
                         "v" => Kind::Vertical,
                         _ => Kind::Projected,
                     };
-                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "" });
+                    let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
+                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", degrees_per_unit });
                 }
                 ["K", key, name, horizontal, _, areas, _] => {
-                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal });
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, degrees_per_unit: 1.0 });
                 }
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
@@ -261,7 +268,7 @@ pub fn register(info: CrsInfo) {
 
 pub fn register_wkt(wkt: &str) -> Option<String> {
     let (name, proj4) = super::wkt::to_proj4(wkt)?;
-    Projection::from_proj4(&proj4).ok()?;
+    Projection::from_proj4(&proj4, 1.0).ok()?;
     let mut hasher = std::hash::DefaultHasher::new();
     std::hash::Hash::hash(&proj4, &mut hasher);
     let code = format!("{name} [{:08x}]", std::hash::Hasher::finish(&hasher) as u32);
@@ -459,7 +466,8 @@ pub fn is_geographic(code: &str) -> bool {
 pub fn metres_per_unit(code: &str) -> Option<f64> {
     let info = known(code)?;
     if info.proj4.contains("+proj=longlat") || info.proj4.contains("+proj=latlong") {
-        return Some(6_378_137.0 * std::f64::consts::TAU / 360.0);
+        let degrees = find(code).map_or(1.0, |(_, crs)| table().horizontal(crs).degrees_per_unit);
+        return Some(6_378_137.0 * std::f64::consts::TAU / 360.0 * degrees);
     }
     let param = |key: &str| info.proj4.split_whitespace().find_map(|p| p.strip_prefix(key));
     if let Some(factor) = param("+to_meter=") {
@@ -541,9 +549,9 @@ fn length(m: f64) -> String {
 }
 
 enum Projection {
-    Geographic,
+    Geographic { degrees_per_unit: f64 },
     Rd,
-    Proj { proj: Proj, geographic: Proj, latlong: bool },
+    Proj { proj: Proj, geographic: Proj, degrees_per_unit: Option<f64> },
 }
 
 fn ellipsoid_of(proj: &str) -> String {
@@ -582,18 +590,21 @@ impl Projection {
                 if horizontal.proj.is_empty() {
                     return Err(unsupported(tr("geen definitie", "no definition").into()));
                 }
-                horizontal.proj.to_string()
+                return Projection::from_proj4(horizontal.proj, horizontal.degrees_per_unit).map_err(unsupported);
             }
             None => ensure(code)?.proj4,
         };
-        Projection::from_proj4(&proj4).map_err(unsupported)
+        Projection::from_proj4(&proj4, 1.0).map_err(unsupported)
     }
 
-    fn from_proj4(proj4: &str) -> Result<Projection, String> {
+    fn from_proj4(proj4: &str, degrees_per_unit: f64) -> Result<Projection, String> {
         let proj4 = without_datum(proj4);
         let latlong = proj4.contains("+proj=longlat") || proj4.contains("+proj=latlong");
+        if !(degrees_per_unit.is_finite() && degrees_per_unit > 0.0) {
+            return Err(tr("onbekende hoekeenheid", "unknown angular unit").into());
+        }
         if latlong && !proj4.contains("+pm=") && !proj4.contains("+axis=") {
-            return Ok(Projection::Geographic);
+            return Ok(Projection::Geographic { degrees_per_unit });
         }
         if proj4.contains("+proj=eqc") && !proj4.contains("+R=") {
             return Err(tr("de rechthoekige projectie op een ellipsoïde", "the equidistant cylindrical projection on an ellipsoid").into());
@@ -603,18 +614,21 @@ impl Projection {
             return Err(tr("geen omkering", "no inverse").into());
         }
         let geographic = Proj::from_proj_string(&format!("+proj=longlat {}", ellipsoid_of(&proj4))).map_err(|e| e.to_string())?;
-        Ok(Projection::Proj { proj, geographic, latlong })
+        Ok(Projection::Proj { proj, geographic, degrees_per_unit: latlong.then_some(degrees_per_unit) })
     }
 
     fn inverse(&self, p: XY) -> Result<XY, String> {
         match self {
-            Projection::Geographic => Ok(p),
+            Projection::Geographic { degrees_per_unit } => Ok(p.map(|v| v * degrees_per_unit)),
             Projection::Rd => {
                 let (lat, lon) = super::rdnap::rd_to_bessel(p[0], p[1]);
                 Ok([lon, lat])
             }
-            Projection::Proj { proj, geographic, latlong } => {
-                let mut pt = if *latlong { (p[0].to_radians(), p[1].to_radians(), 0.0) } else { (p[0], p[1], 0.0) };
+            Projection::Proj { proj, geographic, degrees_per_unit } => {
+                let mut pt = match degrees_per_unit {
+                    Some(d) => ((p[0] * d).to_radians(), (p[1] * d).to_radians(), 0.0),
+                    None => (p[0], p[1], 0.0),
+                };
                 proj4rs::transform::transform(proj, geographic, &mut pt).map_err(|e| e.to_string())?;
                 Ok([pt.0.to_degrees(), pt.1.to_degrees()])
             }
@@ -623,12 +637,15 @@ impl Projection {
 
     fn forward(&self, ll: XY) -> Result<XY, String> {
         match self {
-            Projection::Geographic => Ok(ll),
+            Projection::Geographic { degrees_per_unit } => Ok(ll.map(|v| v / degrees_per_unit)),
             Projection::Rd => Ok(super::rdnap::bessel_to_rd(ll[1], ll[0])),
-            Projection::Proj { proj, geographic, latlong } => {
+            Projection::Proj { proj, geographic, degrees_per_unit } => {
                 let mut pt = (ll[0].to_radians(), ll[1].to_radians(), 0.0);
                 proj4rs::transform::transform(geographic, proj, &mut pt).map_err(|e| e.to_string())?;
-                Ok(if *latlong { [pt.0.to_degrees(), pt.1.to_degrees()] } else { [pt.0, pt.1] })
+                Ok(match degrees_per_unit {
+                    Some(d) => [pt.0.to_degrees() / d, pt.1.to_degrees() / d],
+                    None => [pt.0, pt.1],
+                })
             }
         }
     }

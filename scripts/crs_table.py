@@ -29,6 +29,7 @@ class Table:
     def __init__(self, db):
         self.db = db
         self.units = {(a, c): f for a, c, f in db.execute("select auth_name, code, conv_factor from unit_of_measure")}
+        self.angles = {(a, c) for a, c in db.execute("select auth_name, code from unit_of_measure where type = 'angle'")}
         self.extents = {
             (a, c): (w, s, e, n, name)
             for a, c, name, s, n, w, e in db.execute(
@@ -98,7 +99,10 @@ class Table:
             (auth, code),
         ).fetchall()
         letters = "".join(r[0][0].lower() for r in rows[:2])
-        unit = (self.units.get((rows[0][1], rows[0][2])) or 1.0) if rows else 1.0
+        if not rows:
+            return letters, 1.0
+        key = (rows[0][1], rows[0][2])
+        unit = self.units.get(key) or (math.pi / 180 if key in self.angles else 1.0)
         return letters, unit
 
     def proj_string(self, auth, code, datum):

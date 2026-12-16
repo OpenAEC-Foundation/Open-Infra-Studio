@@ -129,6 +129,10 @@ fn key(name: &str) -> String {
     name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
 }
 
+fn degrees_per_unit(geogcs: &Node) -> f64 {
+    geogcs.child("UNIT").and_then(Node::number).unwrap_or(DEGREE) / DEGREE
+}
+
 fn geographic_terms(geogcs: &Node) -> Option<Vec<String>> {
     let datum = geogcs.child("DATUM")?;
     let spheroid = datum.child("SPHEROID").or_else(|| datum.child("ELLIPSOID"))?.numbers();
@@ -137,11 +141,7 @@ fn geographic_terms(geogcs: &Node) -> Option<Vec<String>> {
     if let Some(shift) = datum.child("TOWGS84").map(Node::numbers).filter(|v| v.len() == 3 || v.len() == 7) {
         terms.push(format!("+towgs84={}", shift.iter().map(f64::to_string).collect::<Vec<_>>().join(",")));
     }
-    let unit = geogcs.child("UNIT").and_then(Node::number).unwrap_or(DEGREE);
-    if (unit - DEGREE).abs() > 1e-12 {
-        return None;
-    }
-    let meridian = geogcs.child("PRIMEM").and_then(Node::number).unwrap_or(0.0);
+    let meridian = geogcs.child("PRIMEM").and_then(Node::number).unwrap_or(0.0) * degrees_per_unit(geogcs);
     if meridian != 0.0 {
         terms.push(format!("+pm={meridian}"));
     }
@@ -169,21 +169,24 @@ fn projected_terms(projcs: &Node) -> Option<Vec<String>> {
     let method = projcs.child("PROJECTION")?.text()?;
     let proj = projection(method)?;
     let unit = projcs.child("UNIT").and_then(Node::number).unwrap_or(1.0);
+    let geogcs = projcs.child("GEOGCS")?;
+    let angle = degrees_per_unit(geogcs);
     let mut terms = vec![format!("+proj={proj}")];
     let mut origin = None;
     for parameter in projcs.children("PARAMETER") {
         let (Some(name), Some(value)) = (parameter.text(), parameter.number()) else { return None };
+        let degrees = value * angle;
         let term = match key(name).as_str() {
             "latitudeoforigin" | "latitudeofcenter" => {
-                origin = Some(value);
-                format!("+lat_0={value}")
+                origin = Some(degrees);
+                format!("+lat_0={degrees}")
             }
-            "centralmeridian" | "longitudeoforigin" | "longitudeofcenter" => format!("+lon_0={value}"),
+            "centralmeridian" | "longitudeoforigin" | "longitudeofcenter" => format!("+lon_0={degrees}"),
             "scalefactor" => format!("+k_0={value}"),
             "falseeasting" => format!("+x_0={}", value * unit),
             "falsenorthing" => format!("+y_0={}", value * unit),
-            "standardparallel1" => format!("+lat_1={value}"),
-            "standardparallel2" => format!("+lat_2={value}"),
+            "standardparallel1" => format!("+lat_1={degrees}"),
+            "standardparallel2" => format!("+lat_2={degrees}"),
             _ if value == 0.0 => continue,
             _ => return None,
         };
@@ -198,7 +201,7 @@ fn projected_terms(projcs: &Node) -> Option<Vec<String>> {
         }
     }
     terms.push(if unit == 1.0 { "+units=m".into() } else { format!("+to_meter={unit}") });
-    terms.extend(geographic_terms(projcs.child("GEOGCS")?)?);
+    terms.extend(geographic_terms(geogcs)?);
     Some(terms)
 }
 
@@ -206,7 +209,7 @@ pub fn to_proj4(wkt: &str) -> Option<(String, String)> {
     let root = parse(wkt.trim())?;
     let terms = match root.keyword.to_ascii_uppercase().as_str() {
         "PROJCS" => projected_terms(&root)?,
-        "GEOGCS" => {
+        "GEOGCS" if (degrees_per_unit(&root) - 1.0).abs() < 1e-12 => {
             let mut terms = vec!["+proj=longlat".to_string()];
             terms.extend(geographic_terms(&root)?);
             terms
