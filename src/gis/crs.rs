@@ -424,7 +424,7 @@ pub fn known(code: &str) -> Option<CrsInfo> {
             Kind::Geocentric => "+proj=geocent".into(),
             _ => horizontal.proj.to_string(),
         };
-        return Some(CrsInfo { code: normalized, name: crs.name.into(), region, proj4 });
+        return Some(CrsInfo { code: key.into(), name: crs.name.into(), region, proj4 });
     }
     registry().lock().unwrap().get(&normalized).map(|(info, _)| info.clone())
 }

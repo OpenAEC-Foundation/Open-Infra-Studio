@@ -9,6 +9,7 @@ pub struct Site {
     pub label: String,
     pub lon: f64,
     pub lat: f64,
+    #[serde(deserialize_with = "catalogue_code")]
     pub crs: String,
     #[serde(default)]
     pub crs_proj4: String,
@@ -21,6 +22,11 @@ pub struct Site {
     pub width: f64,
     pub height: f64,
     pub absolute: bool,
+}
+
+fn catalogue_code<'de, D: serde::Deserializer<'de>>(stored: D) -> Result<String, D::Error> {
+    let code = String::deserialize(stored)?;
+    Ok(crs::known(&code).map_or(code, |info| info.code))
 }
 
 impl Default for Site {
@@ -57,6 +63,7 @@ impl Site {
     }
     pub fn reproject_origin(&mut self) -> Result<(), String> {
         let info = crs::ensure(&self.crs)?;
+        self.crs = info.code;
         let [e, n] = crs::transform("EPSG:4326", &self.crs, [self.lon, self.lat])?;
         self.crs_proj4 = info.proj4;
         self.crs_name = info.name;
