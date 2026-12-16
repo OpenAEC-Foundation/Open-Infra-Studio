@@ -5,7 +5,7 @@ use ocs_plugin_api::host::codec::{EntityType, Vector3};
 fn drawing_with_geodata_for_ezdxf() {
     let mut site = open_infra::gis::site::Site::default();
     site.crs = "EPSG:28992".into();
-    site.set_origin(104885.0, 425330.0);
+    site.set_origin(104885.0, 425330.0).unwrap();
     site.absolute = false;
     let mut doc = CadDocument::new();
     let _ = doc.add_entity(EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 10.0, 0.0))));

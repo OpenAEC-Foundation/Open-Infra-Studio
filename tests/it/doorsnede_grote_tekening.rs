@@ -255,7 +255,7 @@ fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
     let _ = doc.add_entity(shaft);
     let mut site = open_infra::gis::site::Site::default();
     site.crs = "EPSG:28992".into();
-    site.set_origin(155000.0, 463000.0);
+    site.set_origin(155000.0, 463000.0).unwrap();
     site.absolute = false;
     site.width = 300.0;
     site.height = 120.0;
