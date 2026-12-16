@@ -61,6 +61,11 @@ impl State {
         s
     }
 
+    pub fn set(&mut self, key: &str, value: String) {
+        self.fields.insert(key.to_string(), value);
+        self.fingerprint = self.make_fingerprint();
+    }
+
     fn make_fingerprint(&self) -> u64 {
         let mut h = Fnv::new();
         h.text(&self.kind);
@@ -120,9 +125,9 @@ pub struct Side {
 }
 
 impl Side {
-    pub fn read(name: &str, doc: &CadDocument, f: f64, drawing: Option<Uuid>) -> Side {
+    pub fn read(name: &str, doc: &CadDocument, f: f64, drawing: Option<Uuid>, namespace: Uuid) -> Side {
         let f = if f > 0.0 && f.is_finite() { f } else { 1.0 };
-        let ids = Identities::read(doc, drawing.unwrap_or_else(|| crate::identity::file_drawing(name)));
+        let ids = Identities::read(doc, namespace);
         let mut objects: Vec<(Uuid, Vec<(u32, &EntityType)>)> = Vec::new();
         let mut at: HashMap<Uuid, usize> = HashMap::new();
         let mut states = Vec::new();
@@ -616,7 +621,7 @@ impl Report {
         if self.outside > 0 {
             out.push(format!(
                 "{}: {}",
-                tr("Buiten de andere versie (dit formaat draagt ze niet)", "Outside the other version (this format does not carry them)"),
+                tr("Niet vergeleken (een GWSW-bestand draagt alleen de putten en leidingen van CIV_SEWER-riolen)", "Not compared (a GWSW file carries only the manholes and pipes of CIV_SEWER sewers)"),
                 self.outside
             ));
         }
@@ -702,12 +707,18 @@ pub fn compare(before: Side, after: Side) -> Report {
             group_of.entry(after.states[j].group.clone()).or_insert_with(|| before.states[i].group.clone());
         }
     }
-    let carries = |side: &Side, s: &State, other_group: &str| match &side.carries {
+    let groups = |side: &Side| -> HashSet<String> { side.states.iter().map(|t| t.group.clone()).chain(group_of.values().cloned()).collect() };
+    let (before_groups, after_groups) = (groups(&before), groups(&after));
+    let carries = |side: &Side, side_groups: &HashSet<String>, s: &State, other_group: &str| match &side.carries {
         None => true,
-        Some(kinds) => kinds.contains(&s.kind.as_str()) && (side.states.iter().any(|t| t.group == other_group) || group_of.values().any(|g| g == other_group)),
+        Some(kinds) => kinds.contains(&s.kind.as_str()) && side_groups.contains(other_group),
     };
     for (i, s) in before.states.iter().enumerate() {
         if s.role == Role::Plain {
+            continue;
+        }
+        if after.carries.as_ref().is_some_and(|kinds| !kinds.contains(&s.kind.as_str())) {
+            outside += 1;
             continue;
         }
         match after_by_id.get(&s.id) {
@@ -715,7 +726,7 @@ pub fn compare(before: Side, after: Side) -> Report {
                 let (change, words, moved) = differ(s, &after.states[j]);
                 rows.push(Row { change, role: s.role, kind: s.kind.clone(), name: s.name.clone(), group: s.group.clone(), id: s.id, words, moved, before: Some(i), after: Some(j) });
             }
-            None if !carries(&after, s, &s.group) => outside += 1,
+            None if !carries(&after, &after_groups, s, &s.group) => outside += 1,
             None => rows.push(Row { change: Change::Removed, role: s.role, kind: s.kind.clone(), name: s.name.clone(), group: s.group.clone(), id: s.id, words: Vec::new(), moved: None, before: Some(i), after: None }),
         }
     }
@@ -724,7 +735,7 @@ pub fn compare(before: Side, after: Side) -> Report {
             continue;
         }
         let group = group_of.get(&s.group).cloned().unwrap_or_else(|| s.group.clone());
-        if !carries(&before, s, &group) {
+        if !carries(&before, &before_groups, s, &group) {
             outside += 1;
             continue;
         }

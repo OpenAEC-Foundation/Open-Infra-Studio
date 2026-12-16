@@ -41,15 +41,23 @@ pub fn run(opt: &CivielOptions, path: &Path, draw: bool, progress: &dyn Fn(Strin
         return Err(format!("{}: {}", tr("bestand niet gevonden", "file not found"), path.display()));
     }
     progress(tr("Tekening lezen…", "Reading the drawing…").into());
-    let open = read_open(&ctx)?;
+    let doc = bridge::snapshot()?;
+    let own = bridge::target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| tr("deze tekening", "this drawing").into());
+    let drawing = crate::identity::DrawingId::read().stored();
     progress(format!("{} {name}…", tr("Lezen:", "Reading:")));
-    let other = match ext.as_str() {
+    let (open, other) = match ext.as_str() {
         "dwg" | "dxf" => {
-            let doc = read_file(path, &ext)?;
-            let f = crate::gis::site::unit_factor_for_insunits(doc.header.insertion_units as i64);
-            Side::read(&name, &doc, f, crate::identity::drawing_of(&doc))
+            let other = read_file(path, &ext)?;
+            let other_drawing = crate::identity::drawing_of(&other);
+            let namespace = drawing.or(other_drawing).unwrap_or_else(|| crate::identity::file_drawing(&own));
+            let f = crate::gis::site::unit_factor_for_insunits(other.header.insertion_units as i64);
+            (Side::read(&own, &doc, ctx.f, drawing, namespace), Side::read(&name, &other, f, other_drawing, namespace))
         }
-        "ttl" | "orox" => super::riool::gwsw_side(path, &ctx)?,
+        "ttl" | "orox" => {
+            let mut open = Side::read(&own, &doc, ctx.f, drawing, drawing.unwrap_or_else(|| crate::identity::file_drawing(&own)));
+            super::riool::as_gwsw_names(&mut open);
+            (open, super::riool::gwsw_side(path, &ctx)?)
+        }
         _ => return Err(format!("{} {name}: {}", tr("Kan niet vergelijken met", "Cannot compare with"), tr("verwacht een DWG, DXF of GWSW-bestand (.ttl)", "expected a DWG, DXF or GWSW file (.ttl)"))),
     };
     progress(tr("Vergelijken…", "Comparing…").into());
@@ -69,12 +77,6 @@ pub fn run(opt: &CivielOptions, path: &Path, draw: bool, progress: &dyn Fn(Strin
         0
     };
     Ok(Outcome { report, csv, overlay, f: ctx.f, seconds })
-}
-
-fn read_open(ctx: &Ctx) -> Result<Side, String> {
-    let doc = bridge::snapshot()?;
-    let name = bridge::target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| tr("deze tekening", "this drawing").into());
-    Ok(Side::read(&name, &doc, ctx.f, crate::identity::DrawingId::read().stored()))
 }
 
 fn read_file(path: &Path, ext: &str) -> Result<CadDocument, String> {

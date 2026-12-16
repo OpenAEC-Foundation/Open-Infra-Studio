@@ -267,10 +267,7 @@ impl Put {
     }
 
     pub fn gwsw_naam(&self) -> &str {
-        match &self.bron_naam {
-            Some(b) if self.naam.strip_prefix(b.as_str()).and_then(|r| r.strip_prefix('_')).is_some_and(|k| k.parse::<u32>().is_ok()) => b,
-            _ => &self.naam,
-        }
+        gwsw_naam(&self.naam, self.bron_naam.as_deref())
     }
 
     pub fn straal(&self) -> f64 {
@@ -2918,6 +2915,37 @@ pub fn import(opt: &super::CivielOptions, path: &std::path::Path) -> Result<Stri
     Ok(format!("{} ({})", msg, path.file_name().and_then(|n| n.to_str()).unwrap_or("")))
 }
 
+fn gwsw_naam<'a>(naam: &'a str, bron: Option<&'a str>) -> &'a str {
+    match bron {
+        Some(b) if naam.strip_prefix(b).and_then(|r| r.strip_prefix('_')).is_some_and(|k| k.parse::<u32>().is_ok()) => b,
+        _ => naam,
+    }
+}
+
+pub fn as_gwsw_names(side: &mut crate::compare::Side) {
+    let mut names: HashMap<(String, String), String> = HashMap::new();
+    for s in side.states.iter().filter(|s| s.kind == "riool/put") {
+        if let (Some(net), Some(naam)) = (s.fields.get("riool"), s.fields.get("put")) {
+            names.insert((net.clone(), naam.clone()), gwsw_naam(naam, s.fields.get("bron_naam").map(String::as_str)).to_string());
+        }
+    }
+    for s in side.states.iter_mut() {
+        let Some(net) = s.fields.get("riool").cloned() else { continue };
+        let written = |k: &str| s.fields.get(k).and_then(|n| names.get(&(net.clone(), n.clone()))).cloned();
+        let names: Vec<(&str, String)> = match s.kind.as_str() {
+            "riool/put" => written("put").map(|n| ("put", n)).into_iter().collect(),
+            "riool/leiding" => match (written("van"), written("naar")) {
+                (Some(van), Some(naar)) => vec![("leiding", format!("{van}-{naar}")), ("van", van), ("naar", naar)],
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        for (k, v) in names {
+            s.set(k, v);
+        }
+    }
+}
+
 pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Side, String> {
     use std::collections::BTreeMap;
     let site = ctx.site.as_ref().ok_or(tr("stel eerst de projectlocatie in (GIS → Locatie): GWSW ligt in RD", "set the project location first (GIS → Location): GWSW data is in RD"))?;
@@ -2949,7 +2977,6 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
                 _ => label.clone(),
             };
             let stelsel = Stelsel::from_gwsw(&prop(f, "type").unwrap_or_default(), &prop(f, "stelseltype").unwrap_or_default());
-            fields.insert("riool".to_string(), net.clone());
             fields.insert("stelsel".to_string(), stelsel.code().to_string());
             if let Some(d) = prop(f, "ontwerp") {
                 fields.insert("bestaand".to_string(), if d == "nee" { "ja".into() } else { String::new() });
