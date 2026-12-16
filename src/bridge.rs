@@ -658,6 +658,14 @@ pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: E
     }
 }
 
+pub(crate) fn view_of(handles: &[Handle]) -> Option<Vec<Option<EntityType>>> {
+    let reader = document_reader()?;
+    let p = reader.payload()?;
+    let wanted: HashSet<u64> = handles.iter().map(|h| h.value()).collect();
+    let found: HashMap<u64, EntityType> = p.entities.iter().filter(|e| wanted.contains(&e.handle)).filter_map(|e| Some((e.handle, bincode::deserialize::<EntityType>(e.data.as_slice()).ok()?))).collect();
+    Some(handles.iter().map(|h| found.get(&h.value()).cloned()).collect())
+}
+
 pub fn view() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     let (entities, layers, _) = view_entities(|_| true)?;
     Some(document_of(entities, &layers))
@@ -1415,7 +1423,14 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
 }
 
 fn remove_each(handles: &[Handle]) -> Vec<Handle> {
-    handles.iter().copied().filter(|h| matches!(request(PluginRequest::RemoveEntity { handle: *h }), Ok(PluginResponse::Bool(true)))).collect()
+    let mut removed = Vec::with_capacity(handles.len());
+    for chunk in handles.chunks(5000) {
+        match request(PluginRequest::RemoveEntities { handles: chunk.to_vec() }) {
+            Ok(PluginResponse::Bools(done)) if done.len() == chunk.len() => removed.extend(chunk.iter().zip(done).filter(|(_, done)| *done).map(|(h, _)| *h)),
+            _ => removed.extend(chunk.iter().copied().filter(|h| matches!(request(PluginRequest::RemoveEntity { handle: *h }), Ok(PluginResponse::Bool(true))))),
+        }
+    }
+    removed
 }
 
 fn entity_batches(
@@ -2418,6 +2433,7 @@ pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<Enti
 
 pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<EntityType>, originals: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
     with_layer_writes(label, false, Locks::Open, group, |layers| {
+        crate::identity::Retiring::read(&originals.iter().map(|(handle, _)| *handle).collect::<Vec<_>>()).announce();
         let handles = layers.write_entities_inner(entities, Some(label))?;
         layers.remove_originals(originals)?;
         Ok(handles)
@@ -2514,17 +2530,15 @@ impl ImportLayers {
         self.unlock(originals.iter().map(|(_, layer)| layer.clone()))?;
         let handles: Vec<Handle> = originals.iter().map(|(handle, _)| *handle).collect();
         let retiring = crate::identity::Retiring::read(&handles);
-        let mut removed = Vec::new();
+        let removed = remove_each(&handles);
         let result = (|| -> Result<(), String> {
-            for handle in &handles {
-                match request(PluginRequest::RemoveEntity { handle: *handle })? {
-                    PluginResponse::Bool(true) => removed.push(*handle),
-                    _ if entities(&[*handle])?.first().is_some_and(Option::is_none) => {}
-                    _ => return Err(crate::lang::tr(
-                        "OCS kon een origineel object niet verwijderen.",
-                        "OCS could not remove an original entity.",
-                    ).into()),
-                }
+            let gone: HashSet<Handle> = removed.iter().copied().collect();
+            let left: Vec<Handle> = handles.iter().copied().filter(|h| !gone.contains(h)).collect();
+            if !left.is_empty() && entities(&left)?.iter().any(Option::is_some) {
+                return Err(crate::lang::tr(
+                    "OCS kon een origineel object niet verwijderen.",
+                    "OCS could not remove an original entity.",
+                ).into());
             }
             Ok(())
         })();
@@ -2993,6 +3007,9 @@ mod tests {
         }
         impl PluginRequestSender for Host {
             fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+                if let PluginRequest::RemoveEntities { handles } = req {
+                    return Ok(PluginResponse::Bools(handles.into_iter().map(|handle| matches!(self.request(PluginRequest::RemoveEntity { handle }), Ok(PluginResponse::Bool(true)))).collect()));
+                }
                 Ok(match req {
                     PluginRequest::RunCommand { request: CommandRequest::RunQuiet { line } } => {
                         self.lines.lock().unwrap().push(line);
@@ -3107,6 +3124,9 @@ mod tests {
         }
         impl PluginRequestSender for Host {
             fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+                if let PluginRequest::RemoveEntities { handles } = req {
+                    return Ok(PluginResponse::Bools(handles.into_iter().map(|handle| matches!(self.request(PluginRequest::RemoveEntity { handle }), Ok(PluginResponse::Bool(true)))).collect()));
+                }
                 let me = std::thread::current().name().unwrap_or_default().to_string();
                 Ok(match req {
                     PluginRequest::RunCommand { request: CommandRequest::RunQuiet { line } } => {
@@ -3456,6 +3476,9 @@ pub(crate) mod replacement_test_host {
 
     impl PluginRequestSender for Drawing {
         fn request(&self, req: PluginRequest) -> Result<PluginResponse, ocs_plugin_api::host::PluginRequestError> {
+            if let PluginRequest::RemoveEntities { handles } = req {
+                return Ok(PluginResponse::Bools(handles.into_iter().map(|handle| matches!(self.request(PluginRequest::RemoveEntity { handle }), Ok(PluginResponse::Bool(true)))).collect()));
+            }
             use PluginRequest as Q;
             use PluginResponse as A;
 

@@ -369,11 +369,7 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
         let pairs = pair(&old, &new);
         let ids: Vec<(usize, (Uuid, Option<String>))> = pairs.iter().map(|&(n, o)| (open[n], (l.retired[o].id, l.retired[o].source.clone()))).collect();
         l.taken.extend(ids.iter().map(|x| x.1 .0));
-        let mut gone: Vec<usize> = pairs.iter().map(|p| p.1).collect();
-        gone.sort_unstable();
-        for o in gone.into_iter().rev() {
-            l.retired.remove(o);
-        }
+        drop_at(&mut l.retired, pairs.iter().map(|p| p.1));
         ids.into_iter().collect()
     });
     let mut stamped = Stamped { first, fresh: Vec::new() };
@@ -461,30 +457,44 @@ impl Described {
 }
 
 fn pair(old: &[&Described], new: &[&Described]) -> Vec<(usize, usize)> {
+    let mut by_record: HashMap<&str, std::collections::VecDeque<usize>> = HashMap::new();
+    for (o, d) in old.iter().enumerate() {
+        by_record.entry(d.record.as_str()).or_default().push_back(o);
+    }
     let mut old_free = vec![true; old.len()];
     let mut new_free = vec![true; new.len()];
     let mut out = Vec::new();
     for n in 0..new.len() {
-        if let Some(o) = (0..old.len()).find(|&o| old_free[o] && old[o].record == new[n].record) {
+        if let Some(o) = by_record.get_mut(new[n].record.as_str()).and_then(|q| q.pop_front()) {
             old_free[o] = false;
             new_free[n] = false;
             out.push((n, o));
         }
     }
-    for n in 0..new.len() {
-        if !new_free[n] {
-            continue;
-        }
-        let name = &new[n].name;
-        let olds: Vec<usize> = (0..old.len()).filter(|&o| old_free[o] && old[o].name == *name).collect();
-        let news = (0..new.len()).filter(|&m| new_free[m] && new[m].name == *name).count();
-        if let ([o], 1) = (olds.as_slice(), news) {
-            old_free[*o] = false;
-            new_free[n] = false;
+    let mut olds: HashMap<&str, Vec<usize>> = HashMap::new();
+    for o in (0..old.len()).filter(|&o| old_free[o]) {
+        olds.entry(old[o].name.as_str()).or_default().push(o);
+    }
+    let mut news: HashMap<&str, usize> = HashMap::new();
+    for n in (0..new.len()).filter(|&n| new_free[n]) {
+        *news.entry(new[n].name.as_str()).or_default() += 1;
+    }
+    for n in (0..new.len()).filter(|&n| new_free[n]) {
+        let name = new[n].name.as_str();
+        if let (Some([o]), Some(1)) = (olds.get(name).map(Vec::as_slice), news.get(name)) {
             out.push((n, *o));
         }
     }
     out
+}
+
+fn drop_at<T>(items: &mut Vec<T>, at: impl IntoIterator<Item = usize>) {
+    let gone: std::collections::HashSet<usize> = at.into_iter().collect();
+    let mut i = 0;
+    items.retain(|_| {
+        i += 1;
+        !gone.contains(&(i - 1))
+    });
 }
 
 #[derive(Default)]
@@ -522,27 +532,29 @@ pub fn in_command<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-pub struct Retiring(Vec<(Handle, Uuid, u32, Option<String>, Described)>);
+pub struct Retiring(Vec<Leaving>);
 
 impl Retiring {
     pub fn read(handles: &[Handle]) -> Retiring {
-        use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
         if LINEAGE.with(|l| l.borrow().is_none()) {
             return Retiring(Vec::new());
         }
-        let read = |handle: Handle, app: &str| match crate::bridge::request(PluginRequest::ReadRecord { handle, app_name: app.into() }) {
-            Ok(PluginResponse::Record(r)) => r,
-            _ => None,
-        };
         let mut out = Vec::new();
-        for &h in handles {
-            let Some(identity) = read(h, APP) else { continue };
+        for (&h, records) in handles.iter().zip(records_of(handles)) {
+            let Some((identity, data)) = records else { continue };
             let Some((id, part)) = stored_in(&identity) else { continue };
-            let Some(data) = read(h, crate::bridge::XDATA_APP) else { continue };
             let source = source_in(&identity).filter(|s| from_source(s) == id);
             out.push((h, id, part, source, Described::of(&data)));
         }
         Retiring(out)
+    }
+
+    pub fn announce(&self) {
+        LINEAGE.with(|l| {
+            if let Some(l) = l.borrow_mut().as_mut() {
+                retire(l, self.0.iter());
+            }
+        });
     }
 
     pub fn done(self, removed: impl IntoIterator<Item = Handle>) {
@@ -551,18 +563,7 @@ impl Retiring {
         LINEAGE.with(|l| {
             let mut l = l.borrow_mut();
             let Some(l) = l.as_mut() else { return };
-            let mut objects: BTreeMap<Uuid, (u32, Option<String>, Described)> = BTreeMap::new();
-            for (h, id, part, source, what) in self.0 {
-                if removed.contains(&h) && !l.taken.contains(&id) && !l.retired.iter().any(|r| r.id == id) {
-                    match objects.get(&id) {
-                        Some((p, ..)) if *p <= part => {}
-                        _ => {
-                            objects.insert(id, (part, source, what));
-                        }
-                    }
-                }
-            }
-            l.retired.extend(objects.into_iter().map(|(id, (_, source, what))| Retired { id, source, what }));
+            retire(l, self.0.iter().filter(|r| removed.contains(&r.0)));
             let old: Vec<&Described> = l.retired.iter().map(|r| &r.what).collect();
             let new: Vec<&Described> = l.fresh.iter().map(|f| &f.what).collect();
             let pairs = pair(&old, &new);
@@ -574,18 +575,45 @@ impl Retiring {
                     rewrites.push((h, Identity { object: id, part, state: State::Stored }.record_from(source.as_deref())));
                 }
             }
-            handed.sort_unstable_by_key(|p| std::cmp::Reverse(p.1));
-            for (_, o) in &handed {
-                l.retired.remove(*o);
-            }
-            handed.sort_unstable_by_key(|p| std::cmp::Reverse(p.0));
-            for (n, _) in handed {
-                l.fresh.remove(n);
-            }
+            drop_at(&mut l.retired, handed.iter().map(|p| p.1));
+            drop_at(&mut l.fresh, handed.iter().map(|p| p.0));
         });
         for (handle, record) in rewrites {
             crate::bridge::register_object_data(handle, record);
         }
+    }
+}
+
+type Leaving = (Handle, Uuid, u32, Option<String>, Described);
+
+fn retire<'a>(l: &mut Lineage, leaving: impl Iterator<Item = &'a Leaving>) {
+    let known: std::collections::HashSet<Uuid> = l.retired.iter().map(|r| r.id).collect();
+    let mut objects: BTreeMap<Uuid, (u32, Option<String>, Described)> = BTreeMap::new();
+    for (_, id, part, source, what) in leaving {
+        if l.taken.contains(id) || known.contains(id) || objects.get(id).is_some_and(|(p, ..)| p <= part) {
+            continue;
+        }
+        objects.insert(*id, (*part, source.clone(), what.clone()));
+    }
+    l.retired.extend(objects.into_iter().map(|(id, (_, source, what))| Retired { id, source, what }));
+}
+
+fn records_of(handles: &[Handle]) -> Vec<Option<(ExtendedDataRecord, ExtendedDataRecord)>> {
+    use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
+    let read = |handle: Handle, app: &str| match crate::bridge::request(PluginRequest::ReadRecord { handle, app_name: app.into() }) {
+        Ok(PluginResponse::Record(r)) => r,
+        _ => None,
+    };
+    match crate::bridge::view_of(handles) {
+        Some(found) => handles
+            .iter()
+            .zip(found)
+            .map(|(&h, e)| match e {
+                Some(e) => Some((e.common().extended_data.get_record(APP)?.clone(), e.common().extended_data.get_record(crate::bridge::XDATA_APP)?.clone())),
+                None => Some((read(h, APP)?, read(h, crate::bridge::XDATA_APP)?)),
+            })
+            .collect(),
+        None => handles.iter().map(|&h| Some((read(h, APP)?, read(h, crate::bridge::XDATA_APP)?))).collect(),
     }
 }
 
