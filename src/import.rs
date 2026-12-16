@@ -540,6 +540,7 @@ mod import_layer_tests {
                     A::TableResult(Err(if doc.layers.contains(&from) { "the new layer name is the same as the current one".into() } else { format!("layer {from:?} does not exist") }))
                 }
                 Q::PushInfo(_) => A::Ok,
+                Q::GetSystemVariable { .. } => A::SystemVariable(None),
                 other => panic!("unexpected host request: {other:?}"),
             })
         }
