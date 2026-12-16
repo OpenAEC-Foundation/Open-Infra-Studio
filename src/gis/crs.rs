@@ -1046,11 +1046,12 @@ impl Placement {
         let &(worst, worst_count) = levels.first()?;
         let mut text = format!("{} {from} → {to}: {}", tr("Omgerekend", "Converted"), worst.describe());
         if let Some(&(next, _)) = levels.get(1) {
+            let rest = if levels.len() > 2 { format!("{} {}", next.describe(), tr("of beter", "or better")) } else { next.describe() };
             text += &if objects {
                 let total: usize = levels.iter().map(|(_, n)| n).sum();
-                format!(" {} {worst_count} {} {total} {}, {} {}", tr("voor", "for"), tr("van", "of"), tr("objecten", "objects"), tr("de andere", "the others"), next.describe())
+                format!(" {} {worst_count} {} {total} {}, {} {rest}", tr("voor", "for"), tr("van", "of"), tr("objecten", "objects"), tr("de andere", "the others"))
             } else {
-                format!(" {}, {} {}", tr("in een deel van het kaartbeeld", "in part of the map image"), tr("elders", "elsewhere"), next.describe())
+                format!(" {}, {} {rest}", tr("in een deel van het kaartbeeld", "in part of the map image"), tr("elders", "elsewhere"))
             };
         }
         let ensemble = tallies.iter().find_map(|t| t.ensemble.clone());
