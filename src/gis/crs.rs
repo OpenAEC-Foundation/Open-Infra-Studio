@@ -289,16 +289,18 @@ pub fn register_wkt(wkt: &str) -> Option<String> {
 
 fn frame_of(wkt: &str) -> Option<&'static str> {
     let t = table();
-    let datum_of = |code: &str| t.datums.get(code).or_else(|| t.datums.get(find(code).map(|(_, crs)| t.horizontal(crs).datum)?));
-    super::wkt::datum_identity(wkt)?.iter().find_map(|id| {
-        let by_code = id.code.as_deref().and_then(datum_of);
-        let by_name = || {
-            let name = id.name.as_deref()?;
-            code_for_name(name).and_then(|code| datum_of(&code))
-                .or_else(|| t.datums.values().find(|d| name_key(d.name) == name_key(name)))
-        };
-        by_code.or_else(by_name)
-    }).map(|datum| datum.name)
+    let (system, datum) = super::wkt::datum_identity(wkt)?;
+    let of_system = |code: &str| t.datums.get(find(code).map(|(_, crs)| t.horizontal(crs).datum)?);
+    let datum_code = || datum.as_ref()?.code.as_deref().and_then(|code| t.datums.get(code));
+    let system_code = || system.code.as_deref().and_then(of_system);
+    let datum_name = || {
+        let name = name_key(datum.as_ref()?.name.as_deref()?);
+        t.datums.values().find(|d| name_key(d.name) == name)
+    };
+    let by_system_name = |name: Option<&str>| name.and_then(code_for_name).and_then(|code| of_system(&code));
+    let system_name = || by_system_name(system.name.as_deref());
+    let datum_as_system = || by_system_name(datum.as_ref()?.name.as_deref());
+    datum_code().or_else(system_code).or_else(datum_name).or_else(system_name).or_else(datum_as_system).map(|d| d.name)
 }
 
 pub fn register_frame(code: &str, frame: &str) {
