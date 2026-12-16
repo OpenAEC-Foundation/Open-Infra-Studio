@@ -61,6 +61,7 @@ struct Crs {
     areas: &'static str,
     proj: &'static str,
     horizontal: &'static str,
+    axes: &'static str,
     degrees_per_unit: f64,
     deprecated: bool,
     three: bool,
@@ -165,7 +166,7 @@ impl Table {
                 ["V", key, name, _, _] => {
                     table.vertical_datums.insert(key, name);
                 }
-                ["C", key, letter, name, datum, areas, _, unit, flag, proj] => {
+                ["C", key, letter, name, datum, areas, axes, unit, flag, proj] => {
                     let kind = match *letter {
                         "g" | "g3" => Kind::Geographic,
                         "x" => Kind::Geocentric,
@@ -174,10 +175,10 @@ impl Table {
                     };
                     let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
                     let three = *letter == "g3";
-                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", degrees_per_unit, deprecated: *flag == "d", three });
+                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, deprecated: *flag == "d", three });
                 }
                 ["K", key, name, horizontal, _, areas, flag] => {
-                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, degrees_per_unit: 1.0, deprecated: *flag == "d", three: false });
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, deprecated: *flag == "d", three: false });
                 }
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
@@ -473,6 +474,13 @@ fn proj4_in_metres(proj4: &str) -> bool {
         units = t.strip_prefix("+units=").or(units);
     }
     !proj4.is_empty() && units.is_none_or(|u| u == "m")
+}
+
+pub fn northing_first(code: &str) -> bool {
+    let Some((_, crs)) = find(code) else { return is_geographic(code) };
+    let crs = table().horizontal(crs);
+    let mut axes = crs.axes.chars();
+    matches!(axes.next(), Some('n' | 's')) && matches!(axes.next(), Some('e' | 'w')) && !crs.proj.contains("+axis=")
 }
 
 pub fn is_geographic(code: &str) -> bool {

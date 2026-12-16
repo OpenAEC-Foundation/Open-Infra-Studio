@@ -15,32 +15,28 @@ pub fn request_crs(ft: &WfsType, site_crs: &str) -> String {
     if ft.crs.is_empty() || ft.crs.iter().any(|c| c == site_crs) {
         return site_crs.to_string();
     }
-    let metres = |c: &str| super::crs::best(c, site_crs).map_or(f64::INFINITY, |a| a.metres());
     ft.crs.iter()
-        .filter(|c| !super::crs::is_web_mercator(c))
-        .map(|c| (metres(c), c.as_str() != "EPSG:4326", c))
-        .filter(|(m, ..)| m.is_finite())
-        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        .filter_map(|c| super::crs::best(c, site_crs).map(|a| (a.metres(), super::crs::is_web_mercator(c), c.as_str() != "EPSG:4326", c)))
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
         .map_or_else(|| "EPSG:4326".into(), |(.., c)| c.clone())
+}
+
+fn bbox_in(b: [f64; 4], crs: &str) -> String {
+    let [x0, y0, x1, y1] = if super::crs::northing_first(crs) { [b[1], b[0], b[3], b[2]] } else { b };
+    let code = super::crs::normalize(crs);
+    let name = match code.split_once(':') {
+        Some((authority @ ("EPSG" | "ESRI"), number)) => format!("urn:ogc:def:crs:{authority}::{number}"),
+        _ => code.clone(),
+    };
+    format!("{x0},{y0},{x1},{y1},{name}")
 }
 
 pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: &dyn Fn(String)) -> Result<WfsResult, String> {
     let v2 = caps.version.starts_with('2');
-    let mut data_crs = request_crs(ft, &site.crs);
-    if data_crs != site.crs && data_crs != "EPSG:4326" && super::crs::ensure(&data_crs).is_err() {
-        data_crs = "EPSG:4326".into();
-    }
+    let data_crs = request_crs(ft, &site.crs);
     let placement = Placement::start();
-    let bbox = if data_crs == site.crs {
-        let b = site.bbox();
-        format!("{},{},{},{},{}", b[0], b[1], b[2], b[3], site.crs)
-    } else if data_crs == "EPSG:4326" {
-        let [w, s, e, n] = super::site::envelope(site.bbox(), &placement.transformer(&site.crs, &data_crs)?)?;
-        format!("{s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326")
-    } else {
-        let b = super::site::envelope(site.bbox(), &placement.transformer(&site.crs, &data_crs)?)?;
-        format!("{},{},{},{},{}", b[0], b[1], b[2], b[3], data_crs)
-    };
+    let extent = if data_crs == site.crs { site.bbox() } else { super::site::envelope(site.bbox(), &placement.transformer(&site.crs, &data_crs)?)? };
+    let bbox = bbox_in(extent, &data_crs);
     let format = pick_geojson_format(&caps.output_formats);
     let page = limit.min(1000);
     let mut features = Vec::new();
@@ -98,7 +94,7 @@ mod tests {
         assert_eq!(request_crs(&ft(&["EPSG:4326", "EPSG:25832"]), "EPSG:28992"), "EPSG:25832");
         assert_eq!(request_crs(&ft(&["EPSG:32631", "EPSG:4326"]), "EPSG:28992"), "EPSG:4326");
         assert_eq!(request_crs(&ft(&["EPSG:3857", "EPSG:2180", "EPSG:25833"]), "EPSG:28992"), "EPSG:25833");
-        assert_eq!(request_crs(&ft(&["EPSG:2180"]), "EPSG:28992"), "EPSG:4326");
+        assert_eq!(request_crs(&ft(&["EPSG:2180"]), "EPSG:28992"), "EPSG:2180");
         assert_eq!(request_crs(&ft(&["IGNF:LAMB93"]), "EPSG:2154"), "EPSG:4326");
     }
 }

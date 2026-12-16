@@ -5,7 +5,7 @@ use image::{ImageFormat, Rgba, RgbaImage};
 use crate::lang::tr;
 
 use super::caps::{WmsCaps, WmsLayer};
-use super::crs::{is_geographic, Placement, Transformer};
+use super::crs::{northing_first, Placement, Transformer};
 use super::http;
 use super::servers::MapServer;
 use super::site::{envelope, Site};
@@ -52,21 +52,17 @@ pub(crate) fn wms_crs<'a>(offered: &'a [String], site_crs: &'a str) -> (&'a str,
     if offered.is_empty() || offered.iter().any(|c| c == site_crs) {
         return (site_crs, site);
     }
-    let rank = |transform: &str| {
-        let preference = match transform {
-            c if c == site => 0,
-            "EPSG:3857" => 1,
-            "EPSG:4326" => 2,
-            _ => 3,
-        };
-        let metres = super::crs::best(transform, &site).map_or(f64::INFINITY, |a| a.metres());
-        (metres, preference)
+    let preference = |transform: &str| match transform {
+        c if c == site => 0,
+        "EPSG:3857" => 1,
+        "EPSG:4326" => 2,
+        _ => 3,
     };
-    offered.iter().map(|c| (c.as_str(), wms_transform(c)))
-        .map(|(c, transform)| (rank(&transform), c, transform))
+    let usable = offered.iter().map(|c| (c.as_str(), wms_transform(c)))
+        .filter_map(|(c, transform)| super::crs::best(&transform, &site).map(|a| ((a.metres(), preference(&transform)), c, transform)))
         .min_by(|a, b| a.0.0.total_cmp(&b.0.0).then(a.0.1.cmp(&b.0.1)))
-        .map(|(_, c, transform)| (c, transform))
-        .unwrap_or((site_crs, site))
+        .map(|(_, c, transform)| (c, transform));
+    usable.unwrap_or_else(|| (offered[0].as_str(), wms_transform(&offered[0])))
 }
 
 pub fn request_crs(layer: &WmsLayer, site_crs: &str) -> String {
@@ -75,7 +71,7 @@ pub fn request_crs(layer: &WmsLayer, site_crs: &str) -> String {
 
 fn get_map_url(caps: &WmsCaps, layer: &str, crs: &str, b: [f64; 4], w: u32, h: u32, format: &str) -> String {
     let v13 = caps.version.starts_with("1.3");
-    let bb = if v13 && !crs.eq_ignore_ascii_case("CRS:84") && is_geographic(crs) { [b[1], b[0], b[3], b[2]] } else { b };
+    let bb = if v13 && !crs.eq_ignore_ascii_case("CRS:84") && northing_first(crs) { [b[1], b[0], b[3], b[2]] } else { b };
     http::with_params(
         &caps.get_map_url,
         &[

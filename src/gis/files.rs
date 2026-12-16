@@ -115,6 +115,11 @@ pub fn kind(path: &Path) -> Kind {
     }
 }
 
+fn names_axis_order(srs_name: &str) -> bool {
+    let name = srs_name.trim().to_ascii_lowercase();
+    name.starts_with("urn:ogc:def:crs") || name.contains("opengis.net/def/crs/")
+}
+
 fn epsg_from_name(name: &str) -> Option<String> {
     let name = name.trim().to_ascii_uppercase();
     let last = name.rsplit([':', '/', '#']).next()?;
@@ -703,7 +708,9 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     if super::planning::gml::is_imro(text) { return Ok(super::planning::gml::parse_in(text, source)?.file_data()); }
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
-    let crs = doc.descendants().find_map(|n| n.attribute("srsName")).and_then(epsg_from_name);
+    let srs_name = doc.descendants().find_map(|n| n.attribute("srsName"));
+    let crs = srs_name.and_then(epsg_from_name);
+    let northing_first = srs_name.is_some_and(names_axis_order) && crs.as_deref().is_some_and(super::crs::northing_first);
     let mut ids = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
         if let Some(id) = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| matches!(ns, "http://www.opengis.net/gml" | "http://www.opengis.net/gml/3.2"))) {
@@ -754,6 +761,11 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
         match parsed {
             Ok(f) => features.push(f),
             Err(error) => warnings.push(format!("GML: object {} {}: {}", id.filter(|id| !id.trim().is_empty()).unwrap_or_else(|| (index + 1).to_string()), tr("overgeslagen", "skipped"), error.strip_prefix("GML: ").unwrap_or(&error))),
+        }
+    }
+    if northing_first {
+        for f in &mut features {
+            f.lines.iter_mut().flat_map(|(line, _)| line.iter_mut()).chain(f.points.iter_mut()).for_each(|p| *p = [p[1], p[0]]);
         }
     }
     let skipped = warnings.len();
