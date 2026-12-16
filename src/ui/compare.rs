@@ -211,11 +211,11 @@ fn zoom_to(r: &crate::compare::Report, row: &Row, f: f64) {
     let pad = ((max[0] - min[0]).max(max[1] - min[1]) * 0.5).max(5.0);
     let (min, max) = ([(min[0] - pad) * f, (min[1] - pad) * f], [(max[0] + pad) * f, (max[1] + pad) * f]);
     bridge::spawn_command(move || {
-        if !handles.is_empty() {
-            let _ = bridge::select(&handles);
-        }
         if let Err(e) = bridge::zoom_window(min, max) {
             bridge::error(&e);
+        }
+        if !handles.is_empty() {
+            let _ = bridge::select(&handles);
         }
     });
 }
