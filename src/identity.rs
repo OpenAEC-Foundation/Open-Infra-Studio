@@ -372,7 +372,7 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
         drop_at(&mut l.retired, pairs.iter().map(|p| p.1));
         ids.into_iter().collect()
     });
-    let mut stamped = Stamped { first, fresh: Vec::new() };
+    let mut stamped = Stamped { first, fresh: Vec::new(), continued: Vec::new() };
     for (o, (terrain, what, members)) in objects.into_iter().enumerate() {
         let (object, source) = match (terrain, continued.get(&o)) {
             (Some(t), _) => (t, None),
@@ -389,8 +389,10 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
                 stamped.first = Some((i, record));
             }
         }
-        if terrain.is_none() && !continued.contains_key(&o) {
-            stamped.fresh.push((what, parts));
+        match (terrain, continued.contains_key(&o)) {
+            (Some(_), _) => {}
+            (None, true) => stamped.continued.push((object, parts)),
+            (None, false) => stamped.fresh.push((what, parts)),
         }
     }
     stamped
@@ -399,6 +401,7 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
 pub struct Stamped {
     first: Option<(usize, ExtendedDataRecord)>,
     fresh: Vec<(Described, Vec<(usize, u32)>)>,
+    continued: Vec<(Uuid, Vec<(usize, u32)>)>,
 }
 
 impl Stamped {
@@ -410,6 +413,9 @@ impl Stamped {
         }
         LINEAGE.with(|l| {
             if let Some(l) = l.borrow_mut().as_mut() {
+                for (id, parts) in self.continued {
+                    l.lent.entry(id).or_default().extend(parts.into_iter().filter_map(|(i, part)| handles.get(i).map(|h| (*h, part))));
+                }
                 for (what, parts) in self.fresh {
                     let parts: Vec<(Handle, u32)> = parts.into_iter().filter_map(|(i, part)| handles.get(i).map(|h| (*h, part))).collect();
                     if !parts.is_empty() {
@@ -502,6 +508,7 @@ struct Lineage {
     retired: Vec<Retired>,
     fresh: Vec<Fresh>,
     taken: std::collections::HashSet<Uuid>,
+    lent: HashMap<Uuid, Vec<(Handle, u32)>>,
 }
 
 struct Fresh {
@@ -563,6 +570,11 @@ impl Retiring {
         LINEAGE.with(|l| {
             let mut l = l.borrow_mut();
             let Some(l) = l.as_mut() else { return };
+            for (_, id, ..) in self.0.iter().filter(|r| !removed.contains(&r.0)) {
+                let Some(copies) = l.lent.remove(id) else { continue };
+                let object = Uuid::new_v4();
+                rewrites.extend(copies.into_iter().map(|(h, part)| (h, Identity { object, part, state: State::Stored }.record_from(None))));
+            }
             retire(l, self.0.iter().filter(|r| removed.contains(&r.0)));
             let old: Vec<&Described> = l.retired.iter().map(|r| &r.what).collect();
             let new: Vec<&Described> = l.fresh.iter().map(|f| &f.what).collect();
