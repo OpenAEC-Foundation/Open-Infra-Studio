@@ -274,11 +274,29 @@ pub fn register(info: CrsInfo) {
 pub fn register_wkt(wkt: &str) -> Option<String> {
     let (name, proj4) = super::wkt::to_proj4(wkt)?;
     Projection::from_proj4(&proj4, 1.0).ok()?;
+    let frame = if proj4.contains("+towgs84=") { None } else { Some(frame_of(wkt)?) };
     let mut hasher = std::hash::DefaultHasher::new();
     std::hash::Hash::hash(&proj4, &mut hasher);
     let code = format!("{name} [{:08x}]", std::hash::Hasher::finish(&hasher) as u32);
     register(CrsInfo { code: code.clone(), name, region: tr("bestand", "file").into(), proj4 });
+    if let Some(frame) = frame {
+        register_frame(&code, frame);
+    }
     Some(normalize(&code))
+}
+
+fn frame_of(wkt: &str) -> Option<&'static str> {
+    let t = table();
+    let datum_of = |code: &str| t.datums.get(code).or_else(|| t.datums.get(find(code).map(|(_, crs)| t.horizontal(crs).datum)?));
+    super::wkt::datum_identity(wkt)?.iter().find_map(|id| {
+        let by_code = id.code.as_deref().and_then(datum_of);
+        let by_name = || {
+            let name = id.name.as_deref()?;
+            code_for_name(name).and_then(|code| datum_of(&code))
+                .or_else(|| t.datums.values().find(|d| name_key(d.name) == name_key(name)))
+        };
+        by_code.or_else(by_name)
+    }).map(|datum| datum.name)
 }
 
 pub fn register_frame(code: &str, frame: &str) {

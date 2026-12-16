@@ -120,7 +120,7 @@ impl Parser<'_> {
 }
 
 fn parse(wkt: &str) -> Option<Node> {
-    let mut parser = Parser { rest: wkt };
+    let mut parser = Parser { rest: wkt.trim_start_matches('\u{feff}').trim() };
     let keyword = parser.word()?;
     parser.node(keyword)
 }
@@ -247,6 +247,13 @@ pub fn identity(wkt: &str) -> Option<Vec<Identity>> {
             }
         }
     }
+}
+
+pub fn datum_identity(wkt: &str) -> Option<Vec<Identity>> {
+    let root = parse(wkt)?;
+    let geogcs = if root.keyword.eq_ignore_ascii_case("GEOGCS") { &root } else { root.child("GEOGCS")? };
+    let datum = geogcs.child("DATUM").map(identity_of).map(|Identity { name, code }| Identity { name: name.map(|n| n.strip_prefix("D_").unwrap_or(&n).to_string()), code });
+    Some(std::iter::once(identity_of(geogcs)).chain(datum).collect())
 }
 
 pub fn to_proj4(wkt: &str) -> Option<(String, String)> {
