@@ -87,7 +87,7 @@ The check uses the saved pipe levels. It flags estimated manhole levels and plac
 - `OPPERVLAK=` (connected paved area, m², or ha with `ha`) × `REGEN=` (l/s/ha, default 60); and/or
 - `INWONERS=` × 12 l/h (dry weather peak).
 
-The flow is spread over the pipes in proportion to the pipe length upstream of each pipe, per system: in a network that holds two systems (a storm sewer meeting a combined one in a manhole), each system gets the flow over its own pipes, and pipes of the two systems that cross are checked like pipes of two networks. Other arguments: `PUTAFSTAND=` (maximum spacing), `VRIJ=` (clearance), `RUWHEID=` (wall roughness in mm for every pipe).
+The flow is spread over the pipes in proportion to the pipe length upstream of each pipe. Water runs on into a pipe of the same system or one that receives it: a combined sewer receives foul and storm water, an infiltration sewer storm water, and foul and storm water never mix. Systems that run into each other in a network share the flow over their outlets; a system that stands apart gets the whole flow, as a network of its own would. Pipes of two systems that cross are checked like pipes of two networks. Other arguments: `PUTAFSTAND=` (maximum spacing), `VRIJ=` (clearance), `RUWHEID=` (wall roughness in mm for every pipe).
 
 What it checks:
 
