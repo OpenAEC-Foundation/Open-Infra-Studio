@@ -710,7 +710,7 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     let root = doc.root_element();
     let srs_name = doc.descendants().find_map(|n| n.attribute("srsName"));
     let crs = srs_name.and_then(epsg_from_name);
-    let northing_first = srs_name.is_some_and(names_axis_order) && crs.as_deref().is_some_and(super::crs::northing_first);
+    let northing_first = srs_name.is_some_and(|name| names_axis_order(name) && super::crs::northing_first(name));
     let mut ids = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
         if let Some(id) = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| matches!(ns, "http://www.opengis.net/gml" | "http://www.opengis.net/gml/3.2"))) {

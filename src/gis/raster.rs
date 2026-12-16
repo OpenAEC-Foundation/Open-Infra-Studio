@@ -71,7 +71,7 @@ pub fn request_crs(layer: &WmsLayer, site_crs: &str) -> String {
 
 fn get_map_url(caps: &WmsCaps, layer: &str, crs: &str, b: [f64; 4], w: u32, h: u32, format: &str) -> String {
     let v13 = caps.version.starts_with("1.3");
-    let bb = if v13 && !crs.eq_ignore_ascii_case("CRS:84") && northing_first(crs) { [b[1], b[0], b[3], b[2]] } else { b };
+    let bb = if v13 && northing_first(crs) { [b[1], b[0], b[3], b[2]] } else { b };
     http::with_params(
         &caps.get_map_url,
         &[

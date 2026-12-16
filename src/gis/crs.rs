@@ -287,9 +287,14 @@ pub fn register_frame(code: &str, frame: &str) {
     }
 }
 
+fn is_crs84(code: &str) -> bool {
+    let t = code.trim();
+    t.eq_ignore_ascii_case("CRS:84") || t.to_ascii_uppercase().ends_with("CRS84")
+}
+
 pub fn normalize(code: &str) -> String {
     let t = code.trim();
-    if t.eq_ignore_ascii_case("CRS:84") || t.eq_ignore_ascii_case("OGC:CRS84") || t.to_ascii_uppercase().ends_with("CRS84") {
+    if is_crs84(t) {
         return "EPSG:4326".into();
     }
     let digits: String = t.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
@@ -477,6 +482,9 @@ fn proj4_in_metres(proj4: &str) -> bool {
 }
 
 pub fn northing_first(code: &str) -> bool {
+    if is_crs84(code) {
+        return false;
+    }
     let Some((_, crs)) = find(code) else { return is_geographic(code) };
     let crs = table().horizontal(crs);
     let mut axes = crs.axes.chars();
