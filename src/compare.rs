@@ -742,6 +742,7 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     adopt_ids(&mut after, &before);
     let mut rows = Vec::new();
     let mut outside = 0;
+    let fields = if before.carries.is_none() && after.carries.is_none() { Fields::All } else { Fields::Shared };
     let by_id = |side: &Side| -> HashMap<Uuid, usize> { side.states.iter().enumerate().filter(|(_, s)| s.role != Role::Plain).map(|(i, s)| (s.id, i)).collect() };
     let (before_by_id, after_by_id) = (by_id(&before), by_id(&after));
     let shared = before_by_id.keys().filter(|id| after_by_id.contains_key(id)).count();
@@ -769,7 +770,7 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
         }
         match after_by_id.get(&s.id) {
             Some(&j) => {
-                let (change, words, moved) = differ(s, &after.states[j]);
+                let (change, words, moved) = differ(s, &after.states[j], fields);
                 rows.push(Row { change, role: s.role, kind: s.kind.clone(), name: s.name.clone(), group: s.group.clone(), id: s.id, words, moved, before: Some(i), after: Some(j) });
             }
             None if !carries(&after, &after_groups, s, &s.group) => outside += 1,
@@ -812,7 +813,7 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
             match by_handle.get(&s.handles[0].value()) {
                 Some(&j) if after.states[j].kind == s.kind => {
                     taken.insert(j);
-                    let (change, words, moved) = differ(s, &after.states[j]);
+                    let (change, words, moved) = differ(s, &after.states[j], Fields::All);
                     let mut r = row(change, s, Some(i), Some(j));
                     r.words = words;
                     r.moved = moved;
@@ -854,29 +855,35 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
     }
 }
 
-fn differ(before: &State, after: &State) -> (Change, Vec<Word>, Option<Move>) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fields {
+    All,
+    Shared,
+}
+
+fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, Option<Move>) {
     if after.fingerprint == before.fingerprint {
         return (Change::Unchanged, Vec::new(), None);
     }
     if before.described != after.described {
-        return differ(&in_drawing_order(before), &in_drawing_order(after));
+        return differ(&in_drawing_order(before), &in_drawing_order(after), fields);
     }
     let mut words = Vec::new();
     let kind = after.kind.as_str();
-    let mut keys: Vec<&String> = after.fields.keys().collect();
+    let mut keys: Vec<&String> = after.fields.keys().chain(before.fields.keys().filter(|k| !after.fields.contains_key(*k))).filter(|k| compared_field(k)).collect();
     keys.sort_by_key(|k| (FIELD_ORDER.iter().position(|f| f == k).unwrap_or(FIELD_ORDER.len()), k.as_str()));
     for k in keys {
-        let new = &after.fields[k];
-        if !compared_field(k) {
-            continue;
-        }
-        let Some(old) = before.fields.get(k) else { continue };
+        let (old, new) = (before.fields.get(k), after.fields.get(k));
         let info = field_info(k);
-        if same_value(info.unit, old, new) {
+        let (o, n) = (old.map_or("", String::as_str), new.map_or("", String::as_str));
+        if same_value(info.unit, o, n) {
             continue;
         }
-        let followed = computed(kind, k, &after.fields) || computed(kind, k, &before.fields);
-        words.push(Word { text: format!("{} {} → {}", info.label(k), show(info.unit, old), show_unit(info.unit, new)), followed });
+        let followed = computed(kind, k, &after.fields);
+        if (old.is_none() || new.is_none()) && (fields == Fields::Shared || followed || computed(kind, k, &before.fields)) {
+            continue;
+        }
+        words.push(Word { text: format!("{} {} → {}", info.label(k), show(info.unit, o), show_unit(info.unit, n)), followed });
     }
     let status = |s: &State| s.shapes.values().next().and_then(|sh| crate::nlcs::parse_layer(&sh.layer).ok()).map(|l| l.status);
     let (so, st) = (status(after), status(before));

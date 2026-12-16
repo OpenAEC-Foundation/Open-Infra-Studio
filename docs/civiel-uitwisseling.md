@@ -584,13 +584,13 @@ An object that carries a name shared by other objects, and whose record changed,
 
 **What counts as a change.** Each object is read as its object data and the shape of its entities, in metres. Each change is told in the designer's words, with units: `diameter 315 → 400 mm`, `material PVC → concrete`, `moved 3.00 m (north)`, `lowest invert +0.97 → +0.84 m`. An object is:
 
-- **changed** when one of its own values changed: what a designer chose (a diameter, a material, a place, a name, a status);
+- **changed** when one of its own values changed: what a designer chose (a diameter, a material, a place, a name, a status). A value set where there was none, or cleared, counts too: `fixed invert empty → +0.97 m`, `ground level fixed no → yes`;
 - **followed** (meegewijzigd) when only what it computes from other objects changed: a pipe's invert levels, slope and length after its manhole moved, a manhole's lowest invert and depth, the shape of a corridor after its axis changed. A changed object lists its followed changes after its own, in grey italic in the window;
 - **new**, **removed** or **unchanged**.
 
 Derived objects (labels, profiles, sheets, analyses such as a sight distance or a sewer check) follow their object and are only counted. Plain CAD entities that Open Infra did not draw are only counted as well. They are matched by handle when both drawings keep the same drawing UUID, otherwise by identical geometry, so a moved line then counts as removed and new. The result says which rule it used.
 
-**Tolerances.** A place, a level and a length within 1 mm, a diameter to the whole millimetre and a text regardless of case are the same: GWSW writes millimetres, and a smaller difference is rounding by the file format, not a change. Values the format cannot carry are no change either: through GWSW a manhole's lowest invert and depth are not compared.
+**Tolerances.** A place, a level and a length within 1 mm, a diameter to the whole millimetre and a text regardless of case are the same: GWSW writes millimetres, and a smaller difference is rounding by the file format, not a change. Values the format cannot carry are no change either: through GWSW a manhole's lowest invert and depth are not compared, nor a value only the drawing holds. Nor is a computed value that a newer version of Open Infra writes where an older one did not.
 
 **What you get.**
 
