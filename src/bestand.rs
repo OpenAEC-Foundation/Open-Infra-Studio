@@ -101,7 +101,8 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     let t = bridge::target().ok_or_else(|| tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no drawing active — click a button of the GIS tab in Open CAD Studio").to_string())?;
     let f = t.unit_factor;
     crate::gis::crs::ensure(&opt.crs)?;
-    let to_site = vector::data_to_site(site, &opt.crs, &data.features)?;
+    let placement = crate::gis::crs::Placement::start();
+    let to_site = vector::data_to_site_in(&placement, site, &opt.crs, &data.features)?;
     let stem = Path::new(source).file_stem().and_then(|s| s.to_str()).unwrap_or("file");
     let typed = opt.layer.trim();
     let generated = !opt.typed_layer && typed == emit::layer_name("GIS", stem);
@@ -120,7 +121,9 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
             progress(format!("{} {}/{}…", tr("Omzetten", "Converting"), i, data.features.len()));
         }
         let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
-        if lines.is_empty() && points.is_empty() {
+        let placed = !lines.is_empty() || !points.is_empty();
+        placement.end_object(placed);
+        if !placed {
             continue;
         }
         n_features += 1;
@@ -181,7 +184,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     })?;
     bridge::note_source(source);
     bridge::zoom_extents();
-    Ok(data.report(format!(
+    let summary = format!(
         "{} {n_features} {} ({}, {}) — {} {} {}.",
         data.format,
         tr("objecten", "features"),
@@ -190,7 +193,8 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         handles.len(),
         tr("elementen op", "entities on"),
         if layers.len() == 1 { layers[0].clone() } else { format!("{} {}", layers.len(), tr("lagen", "layers")) }
-    )))
+    );
+    Ok(data.report(crate::import::with_note(summary, &placement, site)))
 }
 
 fn table_layer(feat: &vector::Feature, split_by: Option<&str>, table_layers: &HashMap<String, String>) -> Option<String> {

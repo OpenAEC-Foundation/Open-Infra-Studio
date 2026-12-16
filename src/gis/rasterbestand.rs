@@ -240,7 +240,8 @@ pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Resul
     match raster {
         Raster::Image { img, bbox, crs } => {
             let crs = crs.unwrap_or_else(|| site.crs.clone());
-            let (img, bbox) = to_site(site, img, bbox, &crs)?;
+            let placement = super::crs::Placement::start();
+            let (img, bbox) = to_site(&placement, site, img, bbox, &crs)?;
             let file = dir.join(format!("{name}.png"));
             let file = super::raster::save(&img, &file, false)?;
             let placed = PlacedImage { path: file.clone(), bbox, px: [img.width(), img.height()] };
@@ -251,17 +252,17 @@ pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Resul
                 bridge::ensure_layer(&layer, ocs_plugin_api::host::codec::Color::ByLayer);
                 Ok(bridge::add_imported_entities(&label, &group, emit::images(site, &[placed], &layer, f, 0))?.len())
             })?;
-            Ok(format!("{name}: {}×{} px geplaatst ({crs}) — {n} element op {layer}.", img.width(), img.height()))
+            let summary = format!("{name}: {}×{} px geplaatst ({crs}) — {n} element op {layer}.", img.width(), img.height());
+            Ok(crate::import::with_note(summary, &placement, site))
         }
         Raster::Heights { grid, crs } => heights(site, &grid, &crs.unwrap_or_else(|| site.crs.clone()), &name, &bridge::file_source(path), &dir, f, progress),
     }
 }
 
-fn to_site(site: &Site, img: RgbaImage, bbox: [f64; 4], crs: &str) -> Result<(RgbaImage, [f64; 4]), String> {
+fn to_site(placement: &super::crs::Placement, site: &Site, img: RgbaImage, bbox: [f64; 4], crs: &str) -> Result<(RgbaImage, [f64; 4]), String> {
     if crs.eq_ignore_ascii_case(&site.crs) {
         return Ok((img, bbox));
     }
-    let placement = super::crs::Placement::start();
     let dst = super::site::envelope(bbox, &placement.transformer(crs, &site.crs)?)?;
     let (w, h) = (img.width(), img.height());
     let out = super::raster::warp(&img, &placement.transformer(&site.crs, crs)?, bbox, dst, w, h)?;
@@ -273,7 +274,8 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
     progress("Reliëf en hoogtelijnen…".into());
     let shade = hillshade(grid);
     let bbox = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
-    let (shade, sbbox) = to_site(site, shade, bbox, crs)?;
+    let placement = super::crs::Placement::start();
+    let (shade, sbbox) = to_site(&placement, site, shade, bbox, crs)?;
     let file = dir.join(format!("{name}_relief.png"));
     let file = super::raster::save(&shade, &file, false)?;
     let relief_layer = bridge::gis_layer("GIS", &format!("{name} relief"));
@@ -281,7 +283,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
     let interval = crate::civiel::nice_step(((hi - lo) / 20.0).max(0.01));
     let levels = ahn::levels((lo, hi), interval);
     let lines = ahn::contours(grid, &levels, 4.0 * grid.cell);
-    let to = super::vector::data_to_site(site, crs, &[])?;
+    let to = super::vector::data_to_site_in(&placement, site, crs, &[])?;
     let opt = crate::basisdata::NlcsOptions::default();
     let spec = nlcs::layer(nlcs::object_by_name("OG", "HOOGTELIJN").ok_or("NLCS OG-HOOGTELIJN ontbreekt")?, opt.status, &opt.discipline, Element::G);
     let k = opt.scale / 1000.0 * f;
@@ -307,7 +309,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
         bridge::ensure_nlcs_layer(&spec);
         Ok(bridge::add_imported_entities(&label, &group, ents)?.len())
     })?;
-    Ok(format!(
+    let summary = format!(
         "{name}: hoogtemodel {}×{} cellen van {} m, {} tot {} m — reliëf en {count} hoogtelijnen om de {} m ({n} elementen).",
         grid.w,
         grid.h,
@@ -315,7 +317,8 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
         crate::hoogte::nap(lo, 2),
         crate::hoogte::nap(hi, 2),
         format!("{interval}").replace('.', ",")
-    ))
+    );
+    Ok(crate::import::with_note(summary, &placement, site))
 }
 
 const MAX_SCAN_POINTS: usize = 30_000_000;
@@ -334,7 +337,8 @@ fn point_cloud(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<St
     let t = bridge::target().ok_or("geen tekening actief")?;
     let f = t.unit_factor;
     let (crs, crs_from) = point_file_crs(site, path);
-    let to = super::vector::data_to_site(site, &crs, &[])?;
+    let placement = super::crs::Placement::start();
+    let to = super::vector::data_to_site_in(&placement, site, &crs, &[])?;
     let mut stride = 1u64;
     let mut seen = 0u64;
     let (mut xyz, mut rgb, mut class, mut inten) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -389,7 +393,7 @@ fn point_cloud(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<St
     let p = file.to_string_lossy().into_owned();
     bridge::attach_imported_cloud(&p, &bridge::gis_layer("GIS", stem), &bridge::file_source(path))?;
     let thinned = if stride > 1 { crate::civiel::puntenwolk::trf!(", elke {}e", ", every {}th", stride) } else { String::new() };
-    Ok(crate::civiel::puntenwolk::trf!(
+    let summary = crate::civiel::puntenwolk::trf!(
         "{}: {} van {} punten ({} uit {}{}) gekoppeld als {}.",
         "{}: {} of {} points ({} from {}{}) attached as {}.",
         stem,
@@ -399,7 +403,8 @@ fn point_cloud(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<St
         crate::civiel::puntenwolk::crs_source(crs_from),
         thinned,
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-    ))
+    );
+    Ok(crate::import::with_note(summary, &placement, site))
 }
 
 fn halve<T>(v: &mut Vec<T>) {

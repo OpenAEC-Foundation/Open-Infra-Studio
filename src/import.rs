@@ -107,7 +107,7 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
     Ok(with_note(xyz_summary(site, server, &layer_name, &placed), &placement, site))
 }
 
-fn with_note(message: String, placement: &crs::Placement, site: &Site) -> String {
+pub(crate) fn with_note(message: String, placement: &crs::Placement, site: &Site) -> String {
     match placement.note(&site.crs) {
         Some(note) => format!("{message} {note}"),
         None => message,
