@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
-use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DxfReader, EntityType};
+use std::collections::HashMap;
+
+use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DxfReader, EntityType, Handle};
 
 use super::{api, rerun, CivielOptions, Ctx, Out};
 use crate::bridge;
@@ -13,6 +15,7 @@ pub struct Outcome {
     pub report: Report,
     pub csv: Option<PathBuf>,
     pub overlay: usize,
+    pub drawn: HashMap<usize, Vec<Handle>>,
     pub f: f64,
     pub seconds: f64,
 }
@@ -71,13 +74,14 @@ pub fn run(opt: &CivielOptions, path: &Path, draw: bool, progress: &dyn Fn(Strin
             None
         }
     };
-    let overlay = if draw && !report.unrelated {
+    let (overlay, drawn) = if draw && !report.unrelated {
         progress(tr("Overlay tekenen…", "Drawing the overlay…").into());
         draw_overlay(&ctx, &report)?
     } else {
-        0
+        clear()?;
+        (0, HashMap::new())
     };
-    Ok(Outcome { report, csv, overlay, f: ctx.f, seconds })
+    Ok(Outcome { report, csv, overlay, drawn, f: ctx.f, seconds })
 }
 
 fn read_file(path: &Path, ext: &str) -> Result<CadDocument, String> {
@@ -91,6 +95,9 @@ fn read_file(path: &Path, ext: &str) -> Result<CadDocument, String> {
 
 pub fn clear() -> Result<usize, String> {
     let key = overlay_key();
+    if rerun::drawn(&key).is_empty() {
+        return Ok(0);
+    }
     let mut n = 0;
     rerun::replace(tr("Vergelijking wissen", "Clear comparison"), Some(&key), |last| {
         n = last.len();
@@ -103,7 +110,44 @@ fn tool_layer(nl: &str, en: &str, aci: u8) -> LayerSpec {
     LayerSpec { name: tr(nl, en).to_string(), color: aci, rgb: crate::nlcs::color_rgb(aci), true_color: None, lineweight: None, linetype: "CONTINUOUS".into(), object_id: 0 }
 }
 
-fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
+struct Drawn {
+    out: Out,
+    owners: Vec<(String, usize, usize)>,
+}
+
+impl Drawn {
+    fn put(&mut self, row: usize, layer: &LayerSpec, entities: impl IntoIterator<Item = EntityType>) {
+        let entities: Vec<EntityType> = entities.into_iter().collect();
+        self.owners.push((layer.name.clone(), row, entities.len()));
+        self.out.put(layer, entities);
+    }
+
+    fn write(self, label: &str) -> Result<(usize, HashMap<usize, Vec<Handle>>), String> {
+        let key = overlay_key();
+        let Drawn { out, owners } = self;
+        let (handles, _, _) = rerun::replace(label, Some(&key), Ok, || if out.is_empty() { Ok(Vec::new()) } else { out.write_handles(label) })?;
+        let mut layers: Vec<&str> = Vec::new();
+        for (layer, ..) in &owners {
+            if !layers.contains(&layer.as_str()) {
+                layers.push(layer);
+            }
+        }
+        let mut by_row: HashMap<usize, Vec<Handle>> = HashMap::new();
+        let count = handles.len();
+        if owners.iter().map(|o| o.2).sum::<usize>() != count {
+            return Ok((count, by_row));
+        }
+        let mut next = handles.into_iter();
+        for layer in layers {
+            for (_, row, n) in owners.iter().filter(|o| o.0 == layer) {
+                by_row.entry(*row).or_default().extend(next.by_ref().take(*n));
+            }
+        }
+        Ok((count, by_row))
+    }
+}
+
+fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<(usize, HashMap<usize, Vec<Handle>>), String> {
     let new = tool_layer("OI-VERGELIJKING-NIEUW", "OI-COMPARE-NEW", 3);
     let changed = tool_layer("OI-VERGELIJKING-GEWIJZIGD", "OI-COMPARE-CHANGED", 30);
     let followed = tool_layer("OI-VERGELIJKING-MEEGEWIJZIGD", "OI-COMPARE-FOLLOWED", 51);
@@ -111,14 +155,14 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
     let removed = tool_layer("OI-VERGELIJKING-VERVALLEN", "OI-COMPARE-REMOVED", 1);
     let text = tool_layer("OI-VERGELIJKING-TEKST", "OI-COMPARE-TEXT", 7);
     let f = ctx.f;
-    let mut out = Out::default();
+    let mut out = Drawn { out: Out::default(), owners: Vec::new() };
     let lines = |s: &State, layer: &LayerSpec| -> Vec<EntityType> {
         let rings: Vec<(Vec<[f64; 2]>, bool)> = s.shapes.values().flat_map(|sh| sh.outline.iter()).filter(|l| l.len() >= 2).map(|l| (l.iter().map(|p| [p[0] * f, p[1] * f]).collect(), false)).collect();
         crate::emit::polylines(&rings, &layer.name, ctx.k, None)
     };
     let mut plain = 0;
     let mut placed: Vec<[f64; 4]> = Vec::new();
-    for r in &report.rows {
+    for (i, r) in report.rows.iter().enumerate() {
         if r.change == Change::Unchanged || r.role == Role::Derived {
             continue;
         }
@@ -132,25 +176,25 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
         match r.change {
             Change::New => {
                 if let Some(s) = after {
-                    out.put(&new, lines(s, &new));
+                    out.put(i, &new, lines(s, &new));
                 }
             }
             Change::Removed => {
                 if let Some(s) = before {
-                    out.put(&removed, lines(s, &removed));
+                    out.put(i, &removed, lines(s, &removed));
                 }
             }
             Change::Changed | Change::Followed => {
                 let layer = if r.change == Change::Changed { &changed } else { &followed };
                 if let Some(s) = after {
-                    out.put(layer, lines(s, layer));
+                    out.put(i, layer, lines(s, layer));
                 }
                 if let Some(s) = before {
-                    out.put(&old, lines(s, &old));
+                    out.put(i, &old, lines(s, &old));
                 }
                 if let (Some(m), Some(s)) = (r.moved, before) {
                     if let Some(c) = s.centre() {
-                        out.put(layer, arrow([c[0] * f, c[1] * f], [(c[0] + m.dx) * f, (c[1] + m.dy) * f], 2.5 * ctx.k, &layer.name));
+                        out.put(i, layer, arrow([c[0] * f, c[1] * f], [(c[0] + m.dx) * f, (c[1] + m.dy) * f], 2.5 * ctx.k, &layer.name));
                     }
                 }
             }
@@ -170,15 +214,12 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<usize, String> {
             }
             placed.push([cx - half, y - 0.7 * h, cx + half, y + 0.7 * h]);
             if y > first_y {
-                out.put(&text, crate::emit::polylines(&[(vec![[cx, y - 0.7 * h], [cx, top + 0.5 * h]], false)], &text.name, 1.0, None));
+                out.put(i, &text, crate::emit::polylines(&[(vec![[cx, y - 0.7 * h], [cx, top + 0.5 * h]], false)], &text.name, 1.0, None));
             }
-            out.put(&text, [left_text([cx - half + h, y - 0.35 * h], &label, h, &text.name)]);
+            out.put(i, &text, [left_text([cx - half + h, y - 0.35 * h], &label, h, &text.name)]);
         }
     }
-    let key = overlay_key();
-    let label = tr("Vergelijking", "Comparison");
-    let (_, drawn, _) = rerun::replace(label, Some(&key), Ok, || if out.is_empty() { Ok(Vec::new()) } else { out.write_handles(label) })?;
-    Ok(drawn.len())
+    out.write(tr("Vergelijking", "Comparison"))
 }
 
 fn left_text(at: [f64; 2], value: &str, height: f64, layer: &str) -> EntityType {
@@ -231,9 +272,16 @@ pub fn message(o: &Outcome) -> String {
         lines.push(format!("CSV: {}", p.display()));
     }
     if o.overlay > 0 {
-        lines.push(format!("{} {} {}", tr("Overlay:", "Overlay:"), o.overlay, tr("elementen op de lagen OI-VERGELIJKING-* (wissen: CIV_COMPARE WISSEN=ja)", "entities on the layers OI-COMPARE-* (clear: CIV_COMPARE WISSEN=ja)")));
+        lines.push(format!("{} {} {} {}", tr("Overlay:", "Overlay:"), o.overlay, tr("elementen op de lagen OI-VERGELIJKING-*.", "entities on the layers OI-COMPARE-*."), overlay_stays()));
     }
     lines.join("\n")
+}
+
+pub fn overlay_stays() -> &'static str {
+    tr(
+        "De overlay blijft in de tekening en wordt mee opgeslagen, tot de volgende vergelijking of Overlay wissen (CIV_COMPARE WISSEN=ja).",
+        "The overlay stays in the drawing and is saved with it, until the next comparison or Clear overlay (CIV_COMPARE WISSEN=ja).",
+    )
 }
 
 pub fn words(row: &compare::Row) -> String {
