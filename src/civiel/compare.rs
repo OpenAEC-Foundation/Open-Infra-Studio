@@ -56,7 +56,7 @@ pub fn run(opt: &CivielOptions, path: &Path, draw: bool, progress: &dyn Fn(Strin
         }
         "ttl" | "orox" => {
             let mut open = Side::read(&own, &doc, ctx.f, drawing, drawing.unwrap_or_else(|| crate::identity::file_drawing(&own)));
-            super::riool::as_gwsw_names(&mut open);
+            super::riool::as_written_to_gwsw(&mut open);
             (open, super::riool::gwsw_side(path, &ctx)?)
         }
         _ => return Err(format!("{} {name}: {}", tr("Kan niet vergelijken met", "Cannot compare with"), tr("verwacht een DWG, DXF of GWSW-bestand (.ttl)", "expected a DWG, DXF or GWSW file (.ttl)"))),

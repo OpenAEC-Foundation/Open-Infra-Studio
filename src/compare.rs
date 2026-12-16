@@ -69,6 +69,11 @@ impl State {
         self.fingerprint = self.make_fingerprint();
     }
 
+    pub fn reshape(&mut self, mut f: impl FnMut(&mut Shape)) {
+        self.shapes.values_mut().for_each(&mut f);
+        self.fingerprint = self.make_fingerprint();
+    }
+
     fn make_fingerprint(&self) -> u64 {
         let mut h = Fnv::new();
         h.text(&self.kind);
@@ -123,11 +128,13 @@ impl State {
     }
 }
 
+pub type Carried = &'static [(&'static str, &'static [&'static str])];
+
 pub struct Side {
     pub name: String,
     pub drawing: Option<Uuid>,
     pub states: Vec<State>,
-    pub carries: Option<Vec<&'static str>>,
+    pub carries: Option<Carried>,
 }
 
 impl Side {
@@ -786,7 +793,12 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     adopt_ids(&mut after, &before);
     let mut rows = Vec::new();
     let mut outside = 0;
-    let fields = if before.carries.is_none() && after.carries.is_none() { Fields::All } else { Fields::Shared };
+    let carried = before.carries.or(after.carries);
+    let fields = |kind: &str| match carried {
+        None => Fields::All,
+        Some(kinds) => Fields::Only(kinds.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, f)| *f)),
+    };
+    let carries_kind = |kinds: Carried, kind: &str| kinds.iter().any(|(k, _)| *k == kind);
     let by_id = |side: &Side| -> HashMap<Uuid, usize> { side.states.iter().enumerate().filter(|(_, s)| s.role != Role::Plain).map(|(i, s)| (s.id, i)).collect() };
     let (before_by_id, after_by_id) = (by_id(&before), by_id(&after));
     let shared = before_by_id.keys().any(|id| after_by_id.contains_key(id));
@@ -799,21 +811,21 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
     }
     let groups = |side: &Side| -> HashSet<String> { side.states.iter().map(|t| t.group.clone()).chain(group_of.values().cloned()).collect() };
     let (before_groups, after_groups) = (groups(&before), groups(&after));
-    let carries = |side: &Side, side_groups: &HashSet<String>, s: &State, other_group: &str| match &side.carries {
+    let carries = |side: &Side, side_groups: &HashSet<String>, s: &State, other_group: &str| match side.carries {
         None => true,
-        Some(kinds) => kinds.contains(&s.kind.as_str()) && side_groups.contains(other_group),
+        Some(kinds) => carries_kind(kinds, &s.kind) && side_groups.contains(other_group),
     };
     for (i, s) in before.states.iter().enumerate() {
         if s.role == Role::Plain {
             continue;
         }
-        if after.carries.as_ref().is_some_and(|kinds| !kinds.contains(&s.kind.as_str())) {
+        if after.carries.is_some_and(|kinds| !carries_kind(kinds, &s.kind)) {
             outside += 1;
             continue;
         }
         match after_by_id.get(&s.id) {
             Some(&j) => {
-                let (change, words, moved) = differ(s, &after.states[j], fields);
+                let (change, words, moved) = differ(s, &after.states[j], fields(&s.kind));
                 rows.push(Row { change, role: s.role, kind: s.kind.clone(), name: s.name.clone(), group: s.group.clone(), id: s.id, words, moved, before: Some(i), after: Some(j) });
             }
             None if !carries(&after, &after_groups, s, &s.group) => outside += 1,
@@ -903,8 +915,10 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fields {
     All,
-    Shared,
+    Only(&'static [&'static str]),
 }
+
+const LEVELS: [&str; 3] = ["bob_van", "bob_naar", "verhang"];
 
 fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, Option<Move>) {
     if after.fingerprint == before.fingerprint {
@@ -915,7 +929,11 @@ fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, 
     }
     let mut words = Vec::new();
     let kind = after.kind.as_str();
-    let mut keys: Vec<&String> = after.fields.keys().chain(before.fields.keys().filter(|k| !after.fields.contains_key(*k))).filter(|k| compared_field(k)).collect();
+    let carried = |k: &str| match fields {
+        Fields::All => true,
+        Fields::Only(list) => list.contains(&k),
+    };
+    let mut keys: Vec<&String> = after.fields.keys().chain(before.fields.keys().filter(|k| !after.fields.contains_key(*k))).filter(|k| compared_field(k) && carried(k)).collect();
     keys.sort_by_key(|k| (FIELD_ORDER.iter().position(|f| f == k).unwrap_or(FIELD_ORDER.len()), k.as_str()));
     for k in keys {
         let (old, new) = (before.fields.get(k), after.fields.get(k));
@@ -924,8 +942,11 @@ fn differ(before: &State, after: &State, fields: Fields) -> (Change, Vec<Word>, 
         if same_value(info.unit, o, n) {
             continue;
         }
-        let followed = computed(kind, k, &after.fields);
-        if (old.is_none() || new.is_none()) && (fields == Fields::Shared || followed || computed(kind, k, &before.fields)) {
+        let followed = match fields {
+            Fields::All => computed(kind, k, &after.fields),
+            Fields::Only(_) => LEVELS.contains(&k.as_str()) && computed(kind, k, &before.fields),
+        };
+        if fields == Fields::All && (old.is_none() || new.is_none()) && (followed || computed(kind, k, &before.fields)) {
             continue;
         }
         words.push(Word { text: format!("{} {} → {}", info.label(k), show(info.unit, o), show_unit(info.unit, n)), followed });
