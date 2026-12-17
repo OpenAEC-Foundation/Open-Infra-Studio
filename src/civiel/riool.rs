@@ -522,16 +522,13 @@ impl Net {
             let lim0 = lim.iter().find(|(x, _)| *x < 1e-6).map(|(_, v)| *v).or_else(|| lim.iter().map(|(_, v)| *v).reduce(f64::min));
             let start = lim0.or_else(|| [van, naar].iter().filter_map(|&p| self.putten[p].maaiveld)
                 .reduce(f64::min).map(|z| z - l.dekking_min - h));
-            let mut b = match (start, from_in) {
-                (Some(a), Some(c)) => a.min(c),
-                (Some(a), None) => a,
-                (None, Some(c)) => c,
-                (None, None) => match self.putten[van].bob_vast {
-                    Some(v) => v,
-                    None => return Err(t!("geen maaiveld langs leiding {}: geef de put een maaiveld (MAAIVELD=) of een BOB", "no ground level along pipe {}: give the manhole a ground level (MAAIVELD=) or an invert level (BOB)", name)),
-                },
-            };
-            if let Some(v) = self.putten[van].bob_vast {
+            let slope = l.verhang_min.max(0.0);
+            let [given_start, given_end] = l.bob_gegeven;
+            let b = if let Some(v) = given_start {
+                v
+            } else if let Some(w) = given_end {
+                w + slope * len
+            } else if let Some(v) = self.putten[van].bob_vast {
                 if let Some(c) = from_in {
                     if v > c + 1e-4 {
                         warn.push(t!("BOB {} in put {} ligt hoger dan de inkomende leiding ({})", "invert {} in manhole {} is above the incoming pipe ({})", nap(v, 2), self.putten[van].naam, nap(c, 2)));
@@ -542,30 +539,16 @@ impl Net {
                         warn.push(t!("BOB {} in put {} geeft {} m te weinig dekking", "invert {} in manhole {} leaves {} m too little cover", nap(v, 2), self.putten[van].naam, dec(v - a, 2)));
                     }
                 }
-                b = v;
-            }
-            let mut s = l.verhang_min.max(0.0);
-            match l.bob_gegeven {
-                [Some(v), _] => {
-                    b = v;
-                    for (x, v) in &lim {
-                        if *x > 1e-6 {
-                            s = s.max((b - v) / x);
-                        }
-                    }
-                }
-                [None, Some(w)] => b = w + s * len,
-                [None, None] => {
-                    for (x, v) in &lim {
-                        if *x > 1e-6 {
-                            s = s.max((b - v) / x);
-                        }
-                    }
-                }
-            }
+                v
+            } else {
+                start.into_iter().chain(from_in).reduce(f64::min).ok_or_else(|| t!("geen maaiveld langs leiding {}: geef de put een maaiveld (MAAIVELD=) of een BOB", "no ground level along pipe {}: give the manhole a ground level (MAAIVELD=) or an invert level (BOB)", name))?
+            };
             let l = &mut self.leidingen[i];
             l.bob_van = b;
-            l.bob_naar = l.bob_gegeven[1].unwrap_or(b - s * len);
+            l.bob_naar = given_end.unwrap_or_else(|| {
+                let s = lim.into_iter().filter(|(x, _)| *x > 1e-6).map(|(x, v)| (b - v) / x).fold(slope, f64::max);
+                b - s * len
+            });
             let arrive = l.bob_naar;
             for k in self.outgoing(naar).collect::<Vec<_>>() {
                 let o = &self.leidingen[k];
@@ -3193,25 +3176,34 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         Old(usize, usize),
     }
     #[derive(Default)]
-    struct Places {
+    struct Places<'a> {
         by_id: HashMap<uuid::Uuid, End>,
-        by_name: HashMap<(String, Option<String>), End>,
-        cells: HashMap<(i64, i64), Vec<(End, XY)>>,
+        by_name: HashMap<(&'a str, Option<&'a str>), End>,
+        cells: HashMap<(i64, i64), Vec<(End, XY, Option<&'a str>)>>,
     }
-    impl Places {
-        fn add(&mut self, end: End, id: Option<uuid::Uuid>, name: &str, network: &Option<String>, xy: XY) {
+    impl<'a> Places<'a> {
+        fn add(&mut self, end: End, id: Option<uuid::Uuid>, name: &'a str, network: Option<&'a str>, xy: XY) {
             if let Some(id) = id {
                 self.by_id.entry(id).or_insert(end);
             }
-            self.by_name.entry((name.to_string(), network.clone())).or_insert(end);
-            self.cells.entry((xy[0].floor() as i64, xy[1].floor() as i64)).or_default().push((end, xy));
+            self.by_name.entry((name, network)).or_insert(end);
+            self.cells.entry((xy[0].floor() as i64, xy[1].floor() as i64)).or_default().push((end, xy, network));
         }
 
-        fn near(&self, at: XY) -> Option<End> {
+        fn locate(&self, name: Option<&str>, id: Option<uuid::Uuid>, at: XY, network: Option<&str>) -> Option<End> {
+            if let Some(id) = id {
+                return self.by_id.get(&id).copied();
+            }
+            if let Some(end) = name.and_then(|n| self.by_name.get(&(n, network)).copied()) {
+                return Some(end);
+            }
             let (cx, cy) = (at[0].floor() as i64, at[1].floor() as i64);
             let mut best: Option<(f64, End)> = None;
             for cell in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))) {
-                for (end, xy) in self.cells.get(&cell).into_iter().flatten() {
+                for (end, xy, home) in self.cells.get(&cell).into_iter().flatten() {
+                    if network.zip(*home).is_some_and(|(a, b)| a != b) {
+                        continue;
+                    }
                     let d = dist(*xy, at);
                     if d < 1.0 && best.is_none_or(|b| d < b.0) {
                         best = Some((d, *end));
@@ -3240,22 +3232,32 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
     let existing = lees(&doc, &ctx);
     let who_of = |h: Option<Handle>| h.map(|h| (ids.get(h).object, ids.source(h).map(str::to_string)));
     let mut places = Places::default();
+    let mut networks_at: HashMap<End, HashSet<String>> = HashMap::new();
+    let mut connect = |end: End, network: &Option<String>| {
+        let Some(network) = network else { return };
+        let home = match end {
+            End::Raw(i) => &raw_puts[i].network,
+            End::Old(n, k) => &existing[n].net.putten[k].stelsel_iri,
+        };
+        if home.is_none() {
+            networks_at.entry(end).or_default().insert(network.clone());
+        }
+    };
     for (i, p) in raw_puts.iter().enumerate() {
-        places.add(End::Raw(i), Some(p.who.0), &p.naam, &p.network, p.xy);
+        places.add(End::Raw(i), Some(p.who.0), &p.naam, p.network.as_deref(), p.xy);
     }
     for (n, g) in existing.iter().enumerate() {
         for (k, p) in g.net.putten.iter().enumerate() {
-            places.add(End::Old(n, k), who_of(g.put_handles[k]).map(|w| w.0), p.gwsw_naam(), &p.stelsel_iri, p.xy);
+            places.add(End::Old(n, k), who_of(g.put_handles[k]).map(|w| w.0), p.gwsw_naam(), p.stelsel_iri.as_deref(), p.xy);
+        }
+        for l in &g.net.leidingen {
+            connect(End::Old(n, l.van), &l.stelsel_iri);
+            connect(End::Old(n, l.naar), &l.stelsel_iri);
         }
     }
-    let locate = |name: Option<&str>, id: Option<uuid::Uuid>, at: XY, network: &Option<String>| -> Option<End> {
-        id.and_then(|id| places.by_id.get(&id).copied())
-            .or_else(|| name.and_then(|n| places.by_name.get(&(n.to_string(), network.clone())).copied()))
-            .or_else(|| places.near(at))
-    };
     let stelsel_of = |e: &EntityType| Stelsel::from_gwsw(&data_value(e, "type").unwrap_or_default(), &data_value(e, "stelseltype").unwrap_or_default());
     let end_id = |e: &EntityType, key: &str| data_value(e, key).and_then(|v| uuid::Uuid::parse_str(&v).ok());
-    let mut groups: Vec<((Stelsel, Option<String>), usize)> = Vec::new();
+    let mut groups: Vec<(Stelsel, Option<String>)> = Vec::new();
     let mut earlier_groups: Vec<(usize, usize)> = Vec::new();
     let mut joined: Vec<usize> = Vec::new();
     fn root(joined: &mut [usize], mut i: usize) -> usize {
@@ -3274,18 +3276,29 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
     for e in &pipe_ents {
         let v = vertices(e);
         let key = (stelsel_of(e), network(e));
-        let group = groups.iter().find(|(g, _)| *g == key).map(|(_, i)| *i).unwrap_or_else(|| {
+        let group = groups.iter().position(|g| *g == key).unwrap_or_else(|| {
             joined.push(joined.len());
-            groups.push((key.clone(), joined.len() - 1));
-            joined.len() - 1
+            groups.push(key.clone());
+            groups.len() - 1
         });
         let ids = [end_id(e, "beginpunt_id"), end_id(e, "eindpunt_id")];
-        let ends = [("beginpunt", ids[0], v[0].0), ("eindpunt", ids[1], v[v.len() - 1].0)].map(|(name, id, at)| locate(data_value(e, name).as_deref(), id, ctx.from_drawing(at), &key.1));
-        for node in ends.iter().zip(ids).filter_map(|(r, id)| match (r, id) {
-            (Some(r), _) => Some((Some(*r), None)),
-            (None, Some(id)) => Some((None, Some(id))),
-            _ => None,
-        }) {
+        let ends = [("beginpunt", ids[0], v[0].0), ("eindpunt", ids[1], v[v.len() - 1].0)].map(|(name, id, at)| places.locate(data_value(e, name).as_deref(), id, ctx.from_drawing(at), key.1.as_deref()));
+        for &end in ends.iter().flatten() {
+            connect(end, &key.1);
+        }
+        pipe_ends.push((group, ends, ids));
+    }
+    for (group, ends, ids) in &mut pipe_ends {
+        let group = *group;
+        for (end, id) in ends.iter_mut().zip(*ids) {
+            if id.is_none() && end.is_some_and(|e| networks_at.get(&e).is_some_and(|nets| nets.len() > 1)) {
+                *end = None;
+            }
+            let node = match (*end, id) {
+                (Some(e), _) => (Some(e), None),
+                (None, Some(id)) => (None, Some(id)),
+                _ => continue,
+            };
             let other = *first_at.entry(node).or_insert(group);
             join(&mut joined, group, other);
         }
@@ -3299,7 +3312,6 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
                 join(&mut joined, group, other);
             }
         }
-        pipe_ends.push((group, ends, ids));
     }
     let mut nets: Vec<Taken> = Vec::new();
     let mut used: HashSet<Handle> = HashSet::new();
