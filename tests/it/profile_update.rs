@@ -27,6 +27,9 @@ struct Drawing {
 
 impl PluginRequestSender for Drawing {
     fn request(&self, request: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+        if let PluginRequest::RemoveEntities { handles } = request {
+            return Ok(PluginResponse::Bools(handles.into_iter().map(|handle| matches!(self.request(PluginRequest::RemoveEntity { handle }), Ok(PluginResponse::Bool(true)))).collect()));
+        }
         let mut state = self.state.lock().unwrap();
         Ok(match request {
             PluginRequest::ReadXRecord { name, .. } => PluginResponse::XRecordEntries(Ok(state

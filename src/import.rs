@@ -499,6 +499,9 @@ mod import_layer_tests {
 
     impl PluginRequestSender for Drawing {
         fn request(&self, req: Q) -> Result<A, PluginRequestError> {
+            if let Q::RemoveEntities { handles } = req {
+                return Ok(A::Bools(handles.into_iter().map(|handle| matches!(self.request(Q::RemoveEntity { handle }), Ok(A::Bool(true)))).collect()));
+            }
             let mut doc = self.0.lock().unwrap();
             Ok(match req {
                 Q::AddLayer(config) => {
