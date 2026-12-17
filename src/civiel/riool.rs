@@ -3206,10 +3206,20 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         Raw(usize),
         Old(usize, usize),
     }
+    type PipeScope<'a> = (Stelsel, &'a str);
+    fn pipe_scope<'a>(system: Stelsel, network: Option<&'a str>, source: Option<&'a str>) -> Option<PipeScope<'a>> {
+        let uri = source?;
+        let scope = network.or_else(|| {
+            let separator = uri.find('#').or_else(|| uri.rfind('/'))?;
+            let base = &uri[..=separator];
+            (!base.ends_with("://")).then_some(base)
+        })?;
+        Some((system, scope))
+    }
     #[derive(Default)]
     struct Places<'a> {
         by_id: HashMap<uuid::Uuid, End>,
-        by_name: HashMap<(&'a str, Option<&'a str>), End>,
+        by_name: HashMap<(&'a str, Option<&'a str>), Vec<(End, Option<PipeScope<'a>>)>>,
         cells: HashMap<(i64, i64), Vec<(End, XY, Option<&'a str>)>>,
     }
     impl<'a> Places<'a> {
@@ -3217,16 +3227,34 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             if let Some(id) = id {
                 self.by_id.entry(id).or_insert(end);
             }
-            self.by_name.entry((name, network)).or_insert(end);
+            self.by_name.entry((name, network)).or_default().push((end, None));
             self.cells.entry((xy[0].floor() as i64, xy[1].floor() as i64)).or_default().push((end, xy, network));
         }
 
-        fn locate(&self, name: Option<&str>, id: Option<uuid::Uuid>, at: XY, network: Option<&str>) -> Option<End> {
-            if let Some(id) = id {
-                return self.by_id.get(&id).copied();
+        fn named(&self, name: &str, network: Option<&str>, pipe: Option<PipeScope<'_>>) -> Result<Option<End>, String> {
+            let mut found = None;
+            for &(end, scope) in self.by_name.get(&(name, network)).into_iter().flatten() {
+                if scope.is_some() && scope != pipe {
+                    continue;
+                }
+                if found.is_some_and(|other| other != end) {
+                    return Err(t!(
+                        "Meer dan één put heet {}. Geef in de bron aan op welke put de leiding aansluit.",
+                        "More than one manhole is named {}. Specify the connected manhole in the source.",
+                        name
+                    ));
+                }
+                found = Some(end);
             }
-            if let Some(end) = name.and_then(|n| self.by_name.get(&(n, network)).copied()) {
-                return Some(end);
+            Ok(found)
+        }
+
+        fn locate(&self, name: Option<&str>, id: Option<uuid::Uuid>, at: XY, network: Option<&str>, pipe: Option<PipeScope<'_>>) -> Result<Option<End>, String> {
+            if let Some(id) = id {
+                return Ok(self.by_id.get(&id).copied());
+            }
+            if let Some(name) = name {
+                return self.named(name, network, pipe);
             }
             let (cx, cy) = (at[0].floor() as i64, at[1].floor() as i64);
             let mut best: Option<(f64, End)> = None;
@@ -3241,7 +3269,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
                     }
                 }
             }
-            best.map(|b| b.1)
+            Ok(best.map(|b| b.1))
         }
     }
     struct Taken {
@@ -3287,9 +3315,19 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
                 places.by_id.entry(id).or_insert(End::Old(n, k));
             }
         }
-        for l in &g.net.leidingen {
-            connect(End::Old(n, l.van), &l.stelsel_iri);
-            connect(End::Old(n, l.naar), &l.stelsel_iri);
+        for (l, h) in g.net.leidingen.iter().zip(&g.leiding_handles) {
+            let network = l.stelsel_iri.as_deref();
+            let scope = pipe_scope(l.stelsel, network, h.and_then(|h| ids.source(h)));
+            for k in [l.van, l.naar] {
+                let end = End::Old(n, k);
+                connect(end, &l.stelsel_iri);
+                let p = &g.net.putten[k];
+                if p.stelsel_iri.is_none() && g.put_handles[k].and_then(|h| ids.source(h)).is_none() {
+                    if let (Some(name), Some(scope)) = (p.bron_naam.as_deref(), scope) {
+                        places.by_name.entry((name, network)).or_default().push((end, Some(scope)));
+                    }
+                }
+            }
         }
     }
     let stelsel_of = |e: &EntityType| Stelsel::from_gwsw(&data_value(e, "type").unwrap_or_default(), &data_value(e, "stelseltype").unwrap_or_default());
@@ -3318,8 +3356,10 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             groups.push(key.clone());
             groups.len() - 1
         });
+        let scope = pipe_scope(key.0, key.1.as_deref(), ids.source(e.common().handle));
         let ids = [end_id(e, "beginpunt_id"), end_id(e, "eindpunt_id")];
-        let ends = [("beginpunt", ids[0], v[0].0), ("eindpunt", ids[1], v[v.len() - 1].0)].map(|(name, id, at)| places.locate(data_value(e, name).as_deref(), id, ctx.from_drawing(at), key.1.as_deref()));
+        let locate = |name, id, at| places.locate(data_value(e, name).as_deref(), id, ctx.from_drawing(at), key.1.as_deref(), scope);
+        let ends = [locate("beginpunt", ids[0], v[0].0)?, locate("eindpunt", ids[1], v[v.len() - 1].0)?];
         for &end in ends.iter().flatten() {
             connect(end, &key.1);
         }
@@ -3387,12 +3427,15 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
                     let offset = t.net.putten.len();
                     for (k, p) in g.net.putten.iter().enumerate() {
                         let mut p = p.clone();
+                        let who = who_of(g.put_handles[k]);
                         let naam = unique(&t.net, &p.naam);
                         if naam != p.naam {
-                            p.bron_naam.get_or_insert(std::mem::replace(&mut p.naam, naam));
+                            let previous = std::mem::replace(&mut p.naam, naam);
+                            if who.as_ref().is_some_and(|w| w.1.is_some()) {
+                                p.bron_naam.get_or_insert(previous);
+                            }
                             suffixed += 1;
                         }
-                        let who = who_of(g.put_handles[k]);
                         t.at_earlier.insert((n, k), t.net.putten.len());
                         t.raw.push(None);
                         t.homes.push(p.stelsel_iri.clone());
@@ -3435,7 +3478,8 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             }
             let rebuilt = |i: usize| match (id, t.ends[i].0) {
                 (Some(a), Some(b)) => a == b,
-                _ => {
+                (Some(_), None) | (None, Some(_)) => false,
+                (None, None) => {
                     t.homes[i] == key
                         && match (&name, &t.ends[i].1) {
                             (Some(a), Some(b)) => a == b,
@@ -3459,7 +3503,10 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             let renamed = unique != naam;
             suffixed += usize::from(renamed);
             let mut p = Put::new(unique, xy, system, maat);
-            p.bron_naam = renamed.then_some(naam);
+            let supplied = !naam.is_empty() && (raw.is_some() || name.is_some());
+            if supplied && (renamed || put_who.as_ref().is_none_or(|w| w.1.is_none())) {
+                p.bron_naam = Some(naam);
+            }
             p.maaiveld = mv;
             p.bestaand = !put_design;
             p.maaiveld_vast = mv.is_some() && p.bestaand;
@@ -3530,7 +3577,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         let id = ids.get(e.common().handle).object;
         let end = places.by_id.get(&id).copied().or_else(|| {
             let naam = data_value(e, "naam")?;
-            places.by_name.get(&(naam.as_str(), network(e).as_deref())).copied()
+            places.named(&naam, network(e).as_deref(), None).ok().flatten()
         });
         match end {
             Some(End::Raw(i)) => Some(&raw_puts[i]),
