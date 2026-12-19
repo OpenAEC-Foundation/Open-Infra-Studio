@@ -3194,10 +3194,7 @@ pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<Enti
 
 pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<EntityType>, originals: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
     with_layer_writes(label, false, Locks::Open, group, |layers| {
-        crate::identity::Retiring::read(&originals.iter().map(|(handle, _)| *handle).collect::<Vec<_>>()).announce();
-        let handles = layers.write_entities_inner(entities, Some(label))?;
-        layers.remove_originals(originals)?;
-        Ok(handles)
+        layers.replace_originals(originals, |layers| layers.write_entities_inner(entities, Some(label)))
     })
 }
 
@@ -3288,28 +3285,41 @@ fn write_import(label: &str, group: &str, entities: Vec<EntityType>, map: bool) 
 
 impl ImportLayers {
     pub(crate) fn remove_originals(&mut self, originals: &[(Handle, String)]) -> Result<(), String> {
-        self.unlock(originals.iter().map(|(_, layer)| layer.clone()))?;
+        self.replace_originals(originals, |_| Ok(()))
+    }
+
+    fn replace_originals<R>(&mut self, originals: &[(Handle, String)], add: impl FnOnce(&mut Self) -> Result<R, String>) -> Result<R, String> {
         let handles: Vec<Handle> = originals.iter().map(|(handle, _)| *handle).collect();
         let retiring = crate::identity::Retiring::read(&handles);
-        let removed = remove_each(&handles);
-        let result = (|| -> Result<(), String> {
+        retiring.announce();
+        let mut removed = Vec::new();
+        let result = (|| -> Result<R, String> {
+            let added = add(self)?;
+            self.unlock(originals.iter().map(|(_, layer)| layer.clone()))?;
+            removed = remove_each(&handles);
             let gone: HashSet<Handle> = removed.iter().copied().collect();
             let left: Vec<Handle> = handles.iter().copied().filter(|h| !gone.contains(h)).collect();
-            if !left.is_empty() && entities(&left)?.iter().any(Option::is_some) {
-                return Err(crate::lang::tr(
-                    "OCS kon een origineel object niet verwijderen.",
-                    "OCS could not remove an original entity.",
-                ).into());
+            if !left.is_empty() {
+                let remaining = entities(&left)?;
+                if remaining.len() == left.len() {
+                    removed.extend(left.iter().zip(&remaining).filter(|(_, e)| e.is_none()).map(|(&h, _)| h));
+                }
+                if remaining.len() != left.len() || remaining.iter().any(Option::is_some) {
+                    return Err(crate::lang::tr(
+                        "OCS kon een origineel object niet verwijderen.",
+                        "OCS could not remove an original entity.",
+                    ).into());
+                }
             }
-            Ok(())
+            Ok(added)
         })();
         retiring.done(removed);
-        result?;
+        let added = result?;
         if !originals.is_empty() {
             let _ = request(PluginRequest::SetDirty);
             let _ = request(PluginRequest::BumpGeometry);
         }
-        Ok(())
+        Ok(added)
     }
 
     pub(crate) fn write_entities(&mut self, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
