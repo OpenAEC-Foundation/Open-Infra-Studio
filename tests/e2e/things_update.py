@@ -505,6 +505,62 @@ def lines_updated_stay_cut_at_the_area(root):
         replay.close()
 
 
+def placements_keep_their_own_area(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        saved = root / "two.dwg"
+        with drawing(root) as (send, command):
+            site = command(AREAS["lyon-trees"]["site"], "site", part=None)["projectlocatie"]
+            x, y = site["x"], site["y"]
+            path = replay.form(EDGES, "edges", edges([[[x - 2, y + 3], [x + 8, y + 3]], [[x + 12, y + 7], [x + 22, y + 7]]]), root / "forms")
+            place(command, path, "first", area=area_text([x, y, x + 10, y + 10], "EPSG:2154"))
+            place(command, path, "second", area=area_text([x + 10, y, x + 20, y + 10], "EPSG:2154"))
+            replay.sources["edges"] = edges([[[x - 2, y + 4], [x + 8, y + 4]], [[x + 12, y + 8], [x + 22, y + 8]]])
+            command("GIS_UPDATE", "look", part="things", wait=120)
+            command("GIS_UPDATE TAKE=all", "take", part="things", wait=120)
+            send("save", path=str(saved))
+        with drawing(root, saved) as (send, command):
+            replay.sources["edges"] = edges([[[x - 2, y + 4], [x + 16, y + 4]], [[x + 12, y + 8], [x + 22, y + 8]]])
+            command("GIS_UPDATE", "longer", part="things", wait=120)
+            command("GIS_UPDATE TAKE=all", "take_longer", part="things", wait=120)
+            now = originals_by_source(inspect_things(command, "now"))
+            lengths = {s: round(sum(path_length(points(e)) for e in drawn(send, handles(t))), 6) for s, t in now.items()}
+            assert lengths == {"1": 10.0, "2": 8.0}, ("an edge taken over together with one of another placement stays cut at its own area", lengths)
+    finally:
+        replay.close()
+
+
+def a_property_taken_while_the_shape_stays(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        form = copy.deepcopy(EDGES)
+        form["meaning"] = {**form["meaning"], "properties": {"edge": {"from": "edge_type", "map": {"carriageway": "carriageway", "shoulder": "shoulder"}}},
+                           "evidence": {**form["meaning"]["evidence"], "properties.edge": {"says": "made for this test", "at": "layer"}}}
+        typed = lambda edge, line: Arcgis.of({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"edge_id": 1, "edge_type": edge}, "geometry": {"type": "LineString", "coordinates": line}}]}, 2154)
+        saved = root / "typed.dwg"
+        with drawing(root) as (send, command):
+            site = command(AREAS["lyon-trees"]["site"], "site", part=None)["projectlocatie"]
+            x, y = site["x"], site["y"]
+            path = replay.form(form, "edges", typed("carriageway", [[x + 7, y + 10], [x + 10, y + 7]]), root / "forms")
+            place(command, path, area=area_text([x, y, x + 10, y + 10], "EPSG:2154"))
+            before = [points(e) for e in drawn(send, handles(originals_by_source(inspect_things(command, "placed"))["1"]))]
+            replay.sources["edges"] = typed("shoulder", [[x + 8, y + 13], [x + 13, y + 8]])
+            looked = command("GIS_UPDATE", "look", part="things", wait=120)
+            assert looked["changed"] == 1, ("a changed property stays on offer when the new shape falls outside the area", looked["says"])
+            command("GIS_UPDATE TAKE=property:edge", "take", part="things", wait=120)
+            send("save", path=str(saved))
+        with drawing(root, saved) as (send, command):
+            edge = originals_by_source(inspect_things(command, "reopened"))["1"]
+            values = {layer: v["value"] for layer, v in edge["record"]["properties"]["edge"]}
+            assert values == {"supplied": "shoulder"} and [points(e) for e in drawn(send, handles(edge))] == before, ("a property is taken while a new shape outside the area leaves the shape as it is", values)
+    finally:
+        replay.close()
+
+
 class ByLayer(Arcgis):
     def __init__(self, layers):
         self.layers = layers
@@ -519,18 +575,18 @@ def erased_object_drawn_again_as_what_it_was(root):
     replay = Replay()
     try:
         form = copy.deepcopy(EDGES)
-        form["layers"].append({"name": "1", "meaning": {**form["meaning"], "kind": "kerb", "identifier": ["kerb_id"]}})
+        form["layers"].append({"name": "1", "meaning": {**form["meaning"], "identifier": ["kerb_id"]}})
         with drawing(root) as (send, command):
             site = command(AREAS["lyon-trees"]["site"], "site", part=None)["projectlocatie"]
             x, y = site["x"], site["y"]
-            kerbs = Arcgis.of({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"kerb_id": 7}, "geometry": {"type": "LineString", "coordinates": [[x + 1, y + 5], [x + 4, y + 5]]}}]}, 2154)
+            kerbs = Arcgis.of({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"edge_id": 700, "kerb_id": 7}, "geometry": {"type": "LineString", "coordinates": [[x + 1, y + 5], [x + 4, y + 5]]}}]}, 2154)
             path = replay.form(form, "edges", ByLayer({"0": edges([[[x + 1, y + 1], [x + 4, y + 1]]]), "1": kerbs}), root / "forms")
             place(command, path, area=area_text([x, y, x + 10, y + 10], "EPSG:2154"))
             kerb = originals_by_source(inspect_things(command, "placed"))["7"]
             run_on(send, handles(kerb), "ERASE")
             command(f"GIS_CHANGES QUESTION=gone ANSWER=redraw THING={kerb['id']}", "redraw", part="things")
             back = {t["id"]: t["record"] for t in inspect_things(command, "back")["things"] if t.get("record")}[kerb["id"]]
-            assert (back["kind"], back["origin"]["source"]) == (kerb["record"]["kind"], "7"), ("an erased object is drawn again as what it was", back["kind"], back["origin"]["source"])
+            assert (back["kind"], back["origin"]["layer"], back["origin"]["source"]) == (kerb["record"]["kind"], "1", "7"), ("an erased object is drawn again from its own layer", back["origin"])
     finally:
         replay.close()
 
@@ -572,7 +628,7 @@ def pipe_links_updated_from_the_source(root):
 
 
 SCENARIOS = (lyon_updated_from_the_source, buildings_updated_from_the_source, pipes_updated_without_lasting_identifiers, overlapping_deliveries_updated_once, refused_when_the_source_can_no_longer_answer,
-             two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, erased_object_drawn_again_as_what_it_was, pipe_links_updated_from_the_source)
+             two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, placements_keep_their_own_area, a_property_taken_while_the_shape_stays, erased_object_drawn_again_as_what_it_was, pipe_links_updated_from_the_source)
 
 
 if __name__ == "__main__":
