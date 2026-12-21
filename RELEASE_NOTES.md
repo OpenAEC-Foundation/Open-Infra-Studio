@@ -3,7 +3,7 @@
 - **Requires Open CAD Studio v2026.52** (plugin API 81), the release it is built and tested against; neither the GIS nor the Civiel plugin loads in older versions. For other versions, see the compatibility table in the [README](https://github.com/OpenAEC-Foundation/Open-Infra-Studio#readme). For Open CAD Studio v2026.51, download [Open Infra Studio v2026.51.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.51.1).
 - Keep the identity of sewer objects through GWSW and back (#239).
 - Draw in model space while a sheet is active, and bring the person back to the sheet (#243).
-- Convert between the geographic and projected EPSG and Esri systems, and say how accurate each result is. The most accurate route can need a correction grid, which is downloaded once and kept; until it has arrived the result says so. A geocentric or a vertical system gives no position on the map and is refused with that reason (#241).
+- Know the EPSG and Esri coordinate systems (about 10,700) without a connection, and convert between those the converter supports; a system it cannot convert is refused with the reason (#241).
 - Load the Windows plugins without Microsoft's runtime installed (#244).
 - Compare the drawing with another version or a returned GWSW file (#242).
 
