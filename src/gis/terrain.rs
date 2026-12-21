@@ -247,7 +247,11 @@ impl Source {
     }
 
     pub fn sampler(&self, cell: f64) -> Result<Sampler, String> {
-        heights::Sampler::new(self.ground.clone(), &self.crs, cell.max(self.native))
+        self.sampler_in(&self.crs, cell)
+    }
+
+    pub fn sampler_in(&self, crs: &str, cell: f64) -> Result<Sampler, String> {
+        heights::Sampler::new(self.ground.clone(), crs, cell.max(self.native))
     }
 
     pub fn profile(&self, route: &[XY], step: f64, surface: Option<&Source>, progress: &dyn Fn(String)) -> Result<Vec<Station>, String> {
@@ -256,7 +260,7 @@ impl Source {
             return Err(tr("een profiel heeft twee verschillende punten nodig", "a profile needs two distinct points").into());
         }
         let mut ground = self.sampler(self.native)?;
-        let mut top = surface.map(|s| s.sampler(s.native)).transpose()?;
+        let mut top = surface.map(|s| s.sampler_in(&self.crs, s.native)).transpose()?;
         let n = positions.len();
         let mut out = Vec::with_capacity(n);
         for (k, (chainage, at)) in positions.into_iter().enumerate() {

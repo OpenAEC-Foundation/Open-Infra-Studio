@@ -392,7 +392,7 @@ pub fn hoogtebron(ctx: &Ctx) -> Result<Hoogtebron, String> {
     let site = ctx.site.clone().ok_or_else(|| crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie): daar hangen de hoogtes aan", "set the project location first (GIS → Location): the heights depend on it").to_string())?;
     let src = Source::for_site(&site, Model::Ground)?;
     let ground = src.sampler(1.0)?;
-    let surface = Source::surface_for(&site, &src).map(|s| s.sampler(1.0)).transpose()?;
+    let surface = Source::surface_for(&site, &src).map(|s| s.sampler_in(&src.crs, 1.0)).transpose()?;
     Ok(Hoogtebron { src, ground, surface, site, f: ctx.f })
 }
 
