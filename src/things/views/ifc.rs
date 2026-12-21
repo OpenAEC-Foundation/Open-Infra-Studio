@@ -321,20 +321,6 @@ fn paths(shapes: &[&EntityType], to_map: &dyn Fn(f64, f64) -> [f64; 2]) -> Vec<V
     out
 }
 
-fn along(parts: &[Vec<[f64; 2]>]) -> Vec<Vec<f64>> {
-    let length = |w: &[[f64; 2]]| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
-    let total: f64 = parts.iter().flat_map(|part| part.windows(2)).map(length).sum();
-    let mut run = 0.0;
-    parts.iter().map(|part| {
-        part.iter().enumerate().map(|(i, _)| {
-            if i > 0 {
-                run += length(&part[i - 1..=i]);
-            }
-            if total > 0.0 { run / total } else { 0.0 }
-        }).collect()
-    }).collect()
-}
-
 fn centre(shapes: &[&EntityType], to_map: &dyn Fn(f64, f64) -> [f64; 2]) -> Option<[f64; 2]> {
     shapes.iter().find_map(|e| match e {
         EntityType::Circle(c) => Some(to_map(c.center.x, c.center.y)),
@@ -467,7 +453,7 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
                     (Some([first, last]), _) => {
                         let start = known(kind, first, language, known_level(kind, r, first, cx.datum))?;
                         let end = known(kind, last, language, known_level(kind, r, last, cx.datum))?;
-                        along(&drawn).into_iter().map(|part| part.into_iter().map(|t| start + (end - start) * t).collect()).collect()
+                        super::fractions(&drawn).into_iter().map(|part| part.into_iter().map(|t| start + (end - start) * t).collect()).collect()
                     }
                     (None, Some(cover)) => {
                         let c = known(kind, cover, language, known_length(kind, r, cover))?;
@@ -496,7 +482,7 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
                     Some(w) => known(kind, w, language, known_length(kind, r, w))?,
                     None => return Ok(Vec::new()),
                 };
-                let fractions: Vec<f64> = along(&drawn).concat();
+                let fractions: Vec<f64> = super::fractions(&drawn).concat();
                 let segment_ends: Vec<usize> = drawn.iter().scan(0, |start, part| {
                     let first = *start;
                     *start += part.len();

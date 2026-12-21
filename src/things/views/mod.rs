@@ -378,6 +378,20 @@ pub fn counted(doc: &CadDocument) -> Vec<(Uuid, Shown)> {
     groups.into_iter().filter_map(|(id, (base, mut parts))| Some((base, shown(id, &mut parts)?))).collect()
 }
 
+pub(super) fn fractions(parts: &[Vec<XY>]) -> Vec<Vec<f64>> {
+    let length = |a: &XY, b: &XY| (b[0] - a[0]).hypot(b[1] - a[1]);
+    let total: f64 = parts.iter().flat_map(|part| part.windows(2)).map(|w| length(&w[0], &w[1])).sum();
+    let mut run = 0.0;
+    parts.iter().map(|part| {
+        part.iter().enumerate().map(|(i, p)| {
+            if i > 0 {
+                run += length(&part[i - 1], p);
+            }
+            if total > 0.0 { run / total } else { 0.0 }
+        }).collect()
+    }).collect()
+}
+
 pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) -> Option<Shown> {
     let record = parts.iter().find_map(|(_, _, e)| match Record::decode(e.common().extended_data.get_record(record::APP)?) {
         Read::Thing(r) => Some(r),

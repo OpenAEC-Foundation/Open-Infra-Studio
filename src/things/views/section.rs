@@ -207,17 +207,16 @@ impl Cut {
         Some(Vertical { d, spans: vec![(d - half, d + half)], projected: true })
     }
 
-    pub fn crossings(&self, line: &[XY]) -> Vec<(f64, f64)> {
-        let total: f64 = line.windows(2).map(|w| distance(w[0], w[1])).sum();
+    pub fn crossings(&self, parts: &[Vec<XY>]) -> Vec<(f64, f64)> {
+        let fractions = super::fractions(parts);
         let mut out = Vec::new();
         for (a, b, start, len) in self.segments() {
-            let mut along = 0.0;
-            for w in line.windows(2) {
-                let piece = distance(w[0], w[1]);
-                if let Some((t, u)) = cross(a, b, w[0], w[1]) {
-                    out.push((start + t * len, if total > 0.0 { (along + u * piece) / total } else { 0.0 }));
+            for (part, at) in parts.iter().zip(&fractions) {
+                for (w, f) in part.windows(2).zip(at.windows(2)) {
+                    if let Some((t, u)) = cross(a, b, w[0], w[1]) {
+                        out.push((start + t * len, f[0] + u * (f[1] - f[0])));
+                    }
                 }
-                along += piece;
             }
         }
         out.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -724,9 +723,9 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
         Crossing(Crossing),
         Reach(Reach),
     }
-    let crossing = |l: &Vec<[f64; 3]>| -> Vec<Crossing> {
-        let xy: Vec<XY> = l.iter().map(|p| [p[0], p[1]]).collect();
-        line.crossings(&xy).into_iter().map(|(d, along)| Crossing { d, along, at: line.at(d) }).collect()
+    let crossing = |lines: &[Vec<[f64; 3]>]| -> Vec<Crossing> {
+        let parts: Vec<Vec<XY>> = lines.iter().map(|l| l.iter().map(|p| [p[0], p[1]]).collect()).collect();
+        line.crossings(&parts).into_iter().map(|(d, along)| Crossing { d, along, at: line.at(d) }).collect()
     };
     let mut hits: Vec<(&Shown, &Kind, &Section, Hit)> = Vec::new();
     for s in shown {
@@ -747,7 +746,7 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
                 }
             }
             (Geometry::Lines(lines), Section::LineCircle { .. } | Section::LineBox { .. }) => {
-                for c in lines.iter().flat_map(crossing) {
+                for c in crossing(lines) {
                     hits.push((s, kind, section, Hit::Crossing(c)));
                 }
             }
@@ -757,7 +756,7 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
                 }
             }
             (Geometry::Lines(lines), Section::Mark { .. }) => {
-                for c in lines.iter().flat_map(crossing) {
+                for c in crossing(lines) {
                     hits.push((s, kind, section, Hit::Reach(Reach::Crossing(c))));
                 }
             }
@@ -1029,7 +1028,7 @@ mod tests {
         let (d, off) = line.project([11.0, 4.0]).unwrap();
         assert!((d - 14.0).abs() < 1e-9 && (off - 1.0).abs() < 1e-9);
         assert!(line.project([-1.0, 0.0]).is_none());
-        let crossed = line.crossings(&[[5.0, -1.0], [5.0, 1.0], [15.0, 5.0]]);
+        let crossed = line.crossings(&[vec![[5.0, -1.0], [5.0, 1.0], [15.0, 5.0]]]);
         assert_eq!(crossed.len(), 2, "{crossed:?}");
         assert!((crossed[0].0 - 5.0).abs() < 1e-9);
     }
