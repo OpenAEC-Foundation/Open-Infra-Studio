@@ -34,6 +34,7 @@ proj4rs = "0.3.1"
 flate2 = "1"
 pdf-extract = "0.9"
 ureq = "3.5"
+url = "2.5"
 # Store a service fingerprint in a drawing without copying private URLs.
 ring = "0.17"
 roxmltree = "0.21"

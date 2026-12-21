@@ -31,24 +31,6 @@ struct Item {
 
 const FETCHERS: usize = 16;
 
-fn joined(base: &str, href: &str) -> String {
-    if href.contains("://") {
-        return href.to_owned();
-    }
-    let mut folder: Vec<&str> = base.split('?').next().unwrap_or(base).split('/').collect();
-    folder.pop();
-    for part in href.split('/') {
-        match part {
-            "." => {}
-            ".." => {
-                folder.pop();
-            }
-            p => folder.push(p),
-        }
-    }
-    folder.join("/")
-}
-
 fn chosen<'a>(item: &'a Json, asset: &std::collections::BTreeMap<String, Json>) -> Option<&'a str> {
     let assets = item["assets"].as_object()?;
     let found = match asset.get("key").and_then(Json::as_str) {
@@ -64,7 +46,7 @@ fn when(item: &Json) -> String {
 }
 
 fn catalogued(collection: &Json, url: &str, asset: &std::collections::BTreeMap<String, Json>) -> Result<Vec<Item>, String> {
-    let links: Vec<String> = collection["links"].as_array().into_iter().flatten().filter(|l| l["rel"] == "item").filter_map(|l| l["href"].as_str()).map(|h| joined(url, h)).collect();
+    let links: Vec<String> = collection["links"].as_array().into_iter().flatten().filter(|l| l["rel"] == "item").filter_map(|l| l["href"].as_str()).filter_map(|h| http::joined(url, h)).collect();
     let store = crate::gis::servers::config_dir().join("catalogues");
     let stamp = format!("{}|{}|{}|{}", url, collection["updated"].as_str().unwrap_or_default(), links.len(), serde_json::to_string(asset).unwrap_or_default());
     let file = store.join(format!("{:016x}.json", {
@@ -87,9 +69,9 @@ fn catalogued(collection: &Json, url: &str, asset: &std::collections::BTreeMap<S
                 match http::get_json(link) {
                     Ok(item) => {
                         let bbox = item["bbox"].as_array().map(|b| b.iter().filter_map(Json::as_f64).collect::<Vec<_>>()).filter(|b| b.len() >= 4);
-                        if let (Some(b), Some(href)) = (bbox, chosen(&item, asset)) {
+                        if let (Some(b), Some(href)) = (bbox, chosen(&item, asset).and_then(|h| http::joined(link, h))) {
                             let (west, south, east, north) = if b.len() >= 6 { (b[0], b[1], b[3], b[4]) } else { (b[0], b[1], b[2], b[3]) };
-                            found.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Item { bbox: [west, south, east, north], when: when(&item), href: joined(link, href) });
+                            found.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Item { bbox: [west, south, east, north], when: when(&item), href });
                         }
                     }
                     Err(e) => {

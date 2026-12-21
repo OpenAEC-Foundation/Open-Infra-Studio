@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value as Json};
 
 use open_infra::gis::crs::{self, CrsInfo};
+use open_infra::gis::http::{self, Credential};
 use open_infra::sources::fetch::{self, Area, Delivery, Request};
 use open_infra::sources::form::{AxisOrder, Filter, Form, Key, KeyIn, Op};
 use open_infra::things::kinds::Kinds;
@@ -492,4 +493,32 @@ fn a_form_field_is_followed_or_refused() {
     let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, cancelled: &stop }).unwrap();
     let short: Vec<String> = cancelled.short.iter().map(|s| serde_json::to_value(s).unwrap()["reason"].as_str().unwrap().to_owned()).collect();
     assert!(!cancelled.complete && short == ["cancelled", "fewer"] && cancelled.features.len() == 40, "{:?}", cancelled.short);
+}
+
+#[test]
+fn a_key_follows_a_redirect_only_to_the_origin_it_was_given_for() {
+    let given = "HTTPS://Data.Example.TEST:443/api/v1/roads";
+    let key = Credential { name: "X-Api-Key", value: "dummy", in_query: false, origins: http::origin(given).into_iter().collect() };
+    let from = "https://data.example.test/api/v1/roads?f=json#top";
+    let cases = [
+        ("/published/roads.geojson?format_uri=https://example.test/geojson", "https://data.example.test/published/roads.geojson?format_uri=https://example.test/geojson", true),
+        ("roads.geojson", "https://data.example.test/api/v1/roads.geojson", true),
+        ("../v2/roads", "https://data.example.test/api/v2/roads", true),
+        ("../../../../roads", "https://data.example.test/roads", true),
+        ("?page=2#https://cdn.example.test/roads", "https://data.example.test/api/v1/roads?page=2", true),
+        ("https://DATA.example.test/roads", "https://data.example.test/roads", true),
+        ("https://data.example.test:443/roads", "https://data.example.test/roads", true),
+        ("https://reader:secret@data.example.test/roads", "https://reader:secret@data.example.test/roads", true),
+        ("https://data.example.test\\@cdn.example.test/roads", "https://data.example.test/@cdn.example.test/roads", true),
+        ("//cdn.example.test/roads", "https://cdn.example.test/roads", false),
+        ("https://data.example.test@cdn.example.test/roads", "https://data.example.test@cdn.example.test/roads", false),
+        ("https://data.example.test:8443/roads", "https://data.example.test:8443/roads", false),
+        ("http://data.example.test/roads", "http://data.example.test/roads", false),
+        ("https://data.example.test.cdn.example.test/roads", "https://data.example.test.cdn.example.test/roads", false),
+        ("ftp://data.example.test/roads", "ftp://data.example.test/roads", false),
+    ];
+    for (location, lands, keyed) in cases {
+        let to = http::joined(from, location).unwrap_or_else(|| panic!("{location} does not resolve"));
+        assert_eq!((to.as_str(), key.reaches(&to)), (lands, keyed), "{location}");
+    }
 }

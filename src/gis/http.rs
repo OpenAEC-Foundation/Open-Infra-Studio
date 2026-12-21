@@ -201,36 +201,15 @@ impl<'a> Credential<'a> {
 }
 
 pub fn origin(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    let authority = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) if !port.contains(']') => (host, port.parse::<u16>().ok()?),
-        _ => (authority, match scheme.as_str() {
-            "http" => 80,
-            "https" => 443,
-            _ => return None,
-        }),
-    };
-    (!host.is_empty()).then(|| format!("{scheme}://{}:{port}", host.to_ascii_lowercase()))
+    let url = url::Url::parse(url).ok()?;
+    matches!(url.scheme(), "http" | "https").then_some(())?;
+    Some(format!("{}://{}:{}", url.scheme(), url.host_str()?, url.port_or_known_default()?))
 }
 
-pub fn joined(base: &str, link: &str) -> String {
-    let path = base.split(['?', '#']).next().unwrap_or(base);
-    let scheme_end = path.find("://").map_or(0, |i| i + 3);
-    let site = &path[..path[scheme_end..].find('/').map_or(path.len(), |i| scheme_end + i)];
-    if link.contains("://") {
-        link.to_owned()
-    } else if let Some(rest) = link.strip_prefix("//") {
-        format!("{}//{rest}", &path[..scheme_end.saturating_sub(2)])
-    } else if link.starts_with('/') {
-        format!("{site}{link}")
-    } else if link.starts_with('?') {
-        format!("{path}{link}")
-    } else {
-        let folder = if path.len() > site.len() { path.rsplit_once('/').map_or(path, |(folder, _)| folder) } else { path };
-        format!("{folder}/{link}")
-    }
+pub fn joined(base: &str, link: &str) -> Option<String> {
+    let mut to = url::Url::parse(base).ok()?.join(link).ok()?;
+    to.set_fragment(None);
+    Some(to.into())
 }
 
 const HOPS: usize = 10;
@@ -239,7 +218,8 @@ fn called(url: &str, credential: Option<&Credential>, request: impl Fn(&str) -> 
     let Some(credential) = credential else {
         return request(url).call().map_err(|e| format!("{}: {e}", host_of(url)));
     };
-    let mut at = url.to_owned();
+    let unreadable = |at: &str| format!("{}: {}", host_of(at), crate::lang::tr("geen leesbaar adres", "not a readable address"));
+    let mut at = joined(url, "").ok_or_else(|| unreadable(url))?;
     for _ in 0..=HOPS {
         let (sent, header) = credential.on(&at);
         let asked = match header {
@@ -251,7 +231,7 @@ fn called(url: &str, credential: Option<&Credential>, request: impl Fn(&str) -> 
             .then(|| response.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_owned))
             .flatten();
         match onward {
-            Some(location) => at = joined(&at, &location),
+            Some(location) => at = joined(&at, &location).ok_or_else(|| unreadable(&at))?,
             None => return Ok(response),
         }
     }

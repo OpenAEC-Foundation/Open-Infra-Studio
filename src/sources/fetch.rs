@@ -419,7 +419,7 @@ impl<'a> Server<'a> {
     }
 
     pub fn next(&self, from: &str, link: &str) -> Result<String, Fault> {
-        let to = http::joined(from, link);
+        let to = http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.redact(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))?;
         if http::origin(&to) != http::origin(from) {
             return Err(Fault::Failed(format!("{} · {}", origin(&self.redact(&to)), tr("de server stuurt de volgende pagina naar een andere host; niet gevolgd", "the server sends the next page to another host; not followed"))));
         }
