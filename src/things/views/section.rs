@@ -209,18 +209,20 @@ impl Cut {
 
     pub fn crossings(&self, parts: &[Vec<XY>]) -> Vec<(f64, f64)> {
         let fractions = super::fractions(parts);
-        let mut out = Vec::new();
+        let mut out: Vec<(f64, f64)> = Vec::new();
         for (a, b, start, len) in self.segments() {
             for (part, at) in parts.iter().zip(&fractions) {
                 for (w, f) in part.windows(2).zip(at.windows(2)) {
                     if let Some((t, u)) = cross(a, b, w[0], w[1]) {
-                        out.push((start + t * len, f[0] + u * (f[1] - f[0])));
+                        let found = (start + t * len, f[0] + u * (f[1] - f[0]));
+                        if !out.iter().any(|seen| (seen.0 - found.0).abs() < 1e-9 && (seen.1 - found.1).abs() < 1e-9) {
+                            out.push(found);
+                        }
                     }
                 }
             }
         }
-        out.sort_by(|x, y| x.0.total_cmp(&y.0));
-        out.dedup_by(|x, y| (x.0 - y.0).abs() < 1e-9);
+        out.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.total_cmp(&y.1)));
         out
     }
 }
