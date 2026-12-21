@@ -105,7 +105,7 @@ pub fn fetch(placement: &Placement, site: &Site, grid: TileGrid, resolution: f64
         let range = level.range(b);
         let (nx, ny) = ((range.columns[1] - range.columns[0] + 1) as u32, (range.rows[1] - range.rows[0] + 1) as u32);
         let mut canvas = RgbaImage::new(nx * level.tile[0], ny * level.tile[1]);
-        let mut filled = vec![false; (nx * ny) as usize];
+        let mut delivered = vec![false; (nx * ny) as usize];
         let total = nx * ny;
         let mut done = 0;
         for row in range.rows[0]..=range.rows[1] {
@@ -121,14 +121,16 @@ pub fn fetch(placement: &Placement, site: &Site, grid: TileGrid, resolution: f64
                     Err(_) => continue,
                 };
                 if let Ok(t) = image::load_from_memory(&bytes) {
-                    let t = t.to_rgba8();
-                    filled[((row - range.rows[0]) as u32 * nx + (col - range.columns[0]) as u32) as usize] = !grid.blank_is_missing || t.pixels().any(|p| p[3] > 0);
-                    image::imageops::overlay(&mut canvas, &t, (col - range.columns[0]) * level.tile[0] as i64, (row - range.rows[0]) * level.tile[1] as i64);
+                    delivered[((row - range.rows[0]) as u32 * nx + (col - range.columns[0]) as u32) as usize] = true;
+                    image::imageops::overlay(&mut canvas, &t.to_rgba8(), (col - range.columns[0]) * level.tile[0] as i64, (row - range.rows[0]) * level.tile[1] as i64);
                 }
             }
         }
         let bbox = level.bbox(&range);
-        let covered = coverage(canvas.dimensions(), bbox, b, |x, y| filled[(y / level.tile[1] * nx + x / level.tile[0]) as usize]);
+        let covered = coverage(canvas.dimensions(), bbox, b, |x, y| match grid.blank_is_missing {
+            true => canvas.get_pixel(x, y)[3] > 0,
+            false => delivered[(y / level.tile[1] * nx + x / level.tile[0]) as usize],
+        });
         let tiled = Tiled { canvas, crs: grid.crs.clone(), bbox, pixel: level.resolution };
         if covered >= 1.0 {
             return Ok(tiled);
