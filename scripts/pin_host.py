@@ -8,6 +8,8 @@ unreviewed host, so it gets no write token; it only hands over a directory:
   pin_host.py pin OUT                pin manifests, Cargo.lock, rust-toolchain.toml and README to the latest release,
                                      set the next version, add release notes; write OUT/result.json
                                      with the PR body (no-op when already pinned)
+  pin_host.py ahead                  move only ocs_plugin_api and the codec packages to the head of the host's
+                                     default branch, for host-ahead.yml; prints revision=
   pin_host.py schema                 put the wire-schema hash this build reports into src/lib.rs
   pin_host.py package OUT LOG BUILD TESTS
                                      copy the changed files (only those in ALLOWED) to OUT/files and
@@ -275,6 +277,18 @@ def pin(out):
     print(f'release={release}\napi={api}\nversion={version}')
 
 
+def ahead():
+    host = gate.host_at('HEAD')
+    for name in ('Cargo.toml', 'civiel/Cargo.toml'):
+        p = ROOT / name
+        p.write_text(sub1(r'^(ocs_plugin_api = \{.*\brev = ")[0-9a-f]{40}"', rf'\g<1>{host["revision"]}"', p.read_text(), name))
+    run('cargo', 'update', '-p', 'ocs_plugin_api')
+    ours = tomllib.loads((ROOT / 'Cargo.lock').read_text())['package']
+    for args in codec_updates(ours, host['host_lock']['package']):
+        run('cargo', 'update', *args)
+    print(f"revision={host['revision']}\napi={host['api_version']}")
+
+
 def schema():
     lib = ROOT / 'src/lib.rs'
     proc = subprocess.run(['cargo', 'test', '--lib', '--locked', '-p', 'open-infra', 'released_host_wire_schema'],
@@ -368,6 +382,8 @@ def main():
         status()
     elif cmd == 'pin' and len(args) == 1:
         pin(args[0])
+    elif cmd == 'ahead':
+        ahead()
     elif cmd == 'schema':
         schema()
     elif cmd == 'package' and len(args) == 4:

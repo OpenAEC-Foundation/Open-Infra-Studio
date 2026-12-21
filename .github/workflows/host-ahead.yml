@@ -1,0 +1,75 @@
+name: host-ahead
+
+# Nightly: build and test both plugins against the head of Open CAD Studio's
+# default branch, days before its next release. host-pin.yml moves the plugins
+# to a release by itself when they build and pass; this run finds the releases
+# where they will not, while there is still time to change the plugins. A new
+# wire schema alone is no failure: the pin handles it.
+#
+# The build runs code from an unreviewed host, so it gets a read-only token and
+# no secret, and saves no cache; the issue is opened by a job that ran none of it.
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: host-ahead
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      revision: ${{ steps.ahead.outputs.revision }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Rust from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - name: Move both plugins to the head of the host
+        id: ahead
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/pin_host.py ahead | tee -a "$GITHUB_OUTPUT"
+      - name: Wire-schema hash of this build
+        run: python3 scripts/pin_host.py schema | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Tests against the head of the host
+        run: |
+          cargo test --lib --tests --locked -p open-infra -p nlcspp
+          cargo test --lib --locked -p open-infra-civiel
+
+  issue:
+    needs: build
+    if: failure() && needs.build.outputs.revision != ''
+    runs-on: ubuntu-22.04
+    permissions:
+      issues: write
+    steps:
+      - name: Say that the next host release needs work in the plugins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "host-ahead: the plugins do not build or pass against Open CAD Studio's main"
+          REVISION: ${{ needs.build.outputs.revision }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="Both plugins were moved to Open CAD Studio \`$REVISION\`, the head of its default branch, and did not build or pass their tests. See [the run]($RUN). The next Open CAD Studio release will refuse the released plugins until this is fixed, and host-pin will open its pull request as a draft."
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number -q '.[0].number')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$body"
+          fi
