@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from infra_objects import drawing
 from things_objects import (AREAS, FORMS, Arcgis, Ogc, Replay, as_if_proven, all_handles, area_text, by_source, drawn, extent, handles, ifc_things, inner, localized,
-                            inspect_things, originals_by_source, place, rows_of, run_on, served_features, settings, things_on, value, xy)
+                            inspect_things, originals_by_source, path_length, place, points, rows_of, run_on, served_features, settings, things_on, value, xy)
 
 
 def promised(form, **meaning):
@@ -214,11 +214,15 @@ def buildings_updated_from_the_source(root):
             placed = place(command, path, area=area_text(box, area["area"]))
             buildings = originals_by_source(inspect_things(command, "buildings"))
             ids = sorted(s for s in buildings if s != "500304")
-            outline, gone = ids[0], ids[1]
+            outline, gone, unreadable = ids[0], ids[1], ids[2]
             v2 = copy.deepcopy(served)
             by = {str(f["attributes"]["structure_no"]): f for f in v2["features"]}
             ring = by[outline]["geometry"]["rings"][0]
             ring[1] = [ring[1][0] + 3.0, ring[1][1] + 2.0]
+            flat = by[unreadable]["geometry"]["rings"][0]
+            x0, x1 = max(min(p[0] for p in flat), box[0]), min(max(p[0] for p in flat), box[2])
+            y0 = min(max(sum(p[1] for p in flat) / len(flat), box[1]), box[3])
+            by[unreadable]["geometry"]["rings"] = [[[x0, y0], [(x0 + x1) / 2, y0], [x1, y0], [x0, y0]]]
             court = by["500304"]["geometry"]["rings"]
             by["500304"]["geometry"]["rings"] = [rotated(court[0], 5), rotated(court[1], 2)]
             v2["features"] = [f for f in v2["features"] if f is not by[gone]]
@@ -228,7 +232,8 @@ def buildings_updated_from_the_source(root):
             print(looked["says"])
             items = {i["source"]: i for g_ in looked["forms"] for i in g_["items"]}
             assert (looked["new"], looked["changed"], looked["gone"]) == (0, 1, 1), looked["says"]
-            assert items[outline]["moved"]["how"] == "reshaped" and "500304" not in items, items
+            assert items[outline]["moved"]["how"] == "reshaped" and "500304" not in items and unreadable not in items, items
+            assert any(unreadable in n for n in looked["notes"]), ("a building still delivered with an unreadable outline is not gone", looked["notes"])
             took = command("GIS_UPDATE TAKE=alle", "take", part="things", wait=120)
             print(took["says"])
             after = snapshot(send, command)
@@ -237,7 +242,7 @@ def buildings_updated_from_the_source(root):
             send("run", cmd="REDO")
             assert not differs(after, snapshot(send, command))
             now = originals_by_source(inspect_things(command, "now"))
-            assert gone not in now and outline in now and "500304" in now
+            assert gone not in now and outline in now and "500304" in now and unreadable in now
             assert sorted((p["ring"] or {}).get("ring") for p in now["500304"]["parts"]) == ["hole", "outer"]
             send("save", path=str(saved))
             final = snapshot(send, command)
@@ -246,7 +251,7 @@ def buildings_updated_from_the_source(root):
             command(f"GIS_IFC BESTAND={root / 'buildings.ifc'}", "ifc", part=None, wait=120)
             ifc, _ = ifc_things(root / "buildings.ifc")
             sources = {s_ for _, s_ in ifc}
-            assert gone not in sources and outline in sources and "500304" in sources and len(ifc) == placed["placed"] - 1, len(ifc)
+            assert gone not in sources and outline in sources and "500304" in sources and unreadable in sources and len(ifc) == placed["placed"] - 1, len(ifc)
             assert ifc[("invented-buildings@1", "500304")]["body"]["voids"] >= 1
             replay.sources["buildings"] = Arcgis(v2["layer"], v2["features"][1:])
             capped = json.loads(path.read_text())
@@ -387,11 +392,132 @@ def refused_when_the_source_can_no_longer_answer(root):
                 command("GIS_UPDATE", name.replace(" ", "_"), success=False, part=None, wait=120)
                 message = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / (name.replace(" ", "_") + ".json")).read_text())["message"]
                 assert message.count(localized("Nothing was updated.", "Er is niets bijgewerkt.")) == 1 and snapshot(send, command) == before, (name, message)
+            moved = copy.deepcopy(served)
+            pick = sorted(originals_by_source(inspect_things(command, "trees")))[0]
+            first = next(f for f in moved["features"] if str(f["properties"]["identifiant"]) == pick)
+            first["geometry"]["coordinates"] = [first["geometry"]["coordinates"][0] + 1.5, first["geometry"]["coordinates"][1]]
+            lon, lat = moved["lonlat"][first["id"]]
+            moved["lonlat"][first["id"]] = [lon + 1.5 / (111320 * math.cos(math.radians(lat))), lat]
+            replay.sources["lyon"] = Ogc(moved, form["request_crs"])
+            assert command("GIS_UPDATE", "look_in_2154", part="things", wait=120)["changed"] == 1
+            command(AREAS["lyon-trees"]["site"].replace("EPSG:2154", "EPSG:3857"), "site_3857", part=None)
+            command("GIS_UPDATE TAKE=all", "take_in_3857", success=False, part=None, wait=120)
+            message = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / "take_in_3857.json").read_text())["message"]
+            assert message.count(localized("Nothing was updated.", "Er is niets bijgewerkt.")) == 1 and snapshot(send, command) == before, ("what was looked at in one coordinate system is not written in another", message)
     finally:
         replay.close()
 
 
-SCENARIOS = (lyon_updated_from_the_source, buildings_updated_from_the_source, pipes_updated_without_lasting_identifiers, overlapping_deliveries_updated_once, refused_when_the_source_can_no_longer_answer)
+def two_forms_updated_each_from_its_own_delivery(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        area = AREAS["invented-buildings"]
+        recorded = json.loads((FORMS / "invented-buildings.json").read_text())
+        served = json.loads((FORMS / "served" / "invented-buildings.json").read_text())
+        north = promised(recorded, identity="stable_across_deliveries", complete="yes")
+        north.update(id="north-buildings", attribution="North")
+        south = copy.deepcopy(north)
+        south.update(id="south-buildings", attribution="South", layers=[{"name": "7"}])
+        box = inner(extent([c for _, c in served_features("invented-buildings", "structure_no").values()]))
+        paths = {name: replay.form(f, name, Arcgis(served["layer"], served["features"]), root / "forms") for name, f in (("north", north), ("south", south))}
+        saved = root / "two.dwg"
+        with drawing(root) as (send, command):
+            send("run", cmd=f"INSUNITS {area['insunits']}")
+            command(area["site"], "site", part=None)
+            for name, path in paths.items():
+                place(command, path, name, area=area_text(box, area["area"]))
+            pick = sorted(s for s in originals_by_source(inspect_things(command, "placed")) if s != "500304")[0]
+            v2 = copy.deepcopy(served)
+            next(f for f in v2["features"] if str(f["attributes"]["structure_no"]) == pick)["attributes"]["top_above_ground_ft"] += 10
+            for name in paths:
+                replay.sources[name] = Arcgis(v2["layer"], v2["features"])
+            assert command("GIS_UPDATE", "look", part="things", wait=120)["changed"] == 2
+            command("GIS_UPDATE TAKE=all", "take", part="things", wait=120)
+            send("save", path=str(saved))
+        with drawing(root, saved) as (send, command):
+            again = command("GIS_UPDATE", "again", part="things", wait=120)
+            assert (again["new"], again["changed"], again["gone"]) == (0, 0, 0), again["says"]
+            command(f"GIS_IFC BESTAND={root / 'two.ifc'}", "ifc", part=None, wait=120)
+        ifc, _ = ifc_things(root / "two.ifc")
+        credit = {f.split("@")[0]: t["source"].get("Attribution", "").split(" · ")[0] for (f, s), t in ifc.items() if s == pick}
+        assert credit == {"north-buildings": "North", "south-buildings": "South"}, credit
+    finally:
+        replay.close()
+
+
+EDGES = {
+    "form": 1, "id": "invented-road-edges", "revision": 1, "name": {"en": "Invented road edges"}, "provider": "Open Infra Studio tests", "subject": "roads",
+    "attribution": "Invented test data", "use_answered_by": "the tester who invented this data", "technique": "arcgis_layer",
+    "url": "https://example.invalid/arcgis/rest/services/Invented/FeatureServer", "layers": [{"name": "0"}], "delivery": "objects",
+    "meaning": {"kind": "road_edge", "identifier": ["edge_id"], "identity": "stable_across_deliveries", "complete": "yes",
+                "evidence": {c: {"says": "made for this test", "at": "layer"} for c in ("kind", "identifier", "identity", "complete", "geometry")}},
+}
+
+
+def edges(lines):
+    return Arcgis.of({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"edge_id": i + 1}, "geometry": {"type": "LineString", "coordinates": line}} for i, line in enumerate(lines)]}, 2154)
+
+
+def lines_updated_stay_cut_at_the_area(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        with drawing(root) as (send, command):
+            site = command(AREAS["lyon-trees"]["site"], "site", part=None)["projectlocatie"]
+            x, y = site["x"], site["y"]
+            path = replay.form(EDGES, "edges", edges([[[x - 10, y + 5], [x + 20, y + 5]]]), root / "forms")
+            place(command, path, area=area_text([x, y, x + 10, y + 10], "EPSG:2154"))
+            replay.sources["edges"] = edges([[[x - 10, y + 6], [x + 20, y + 6]], [[x + 5, y - 10], [x + 5, y + 20]]])
+            command("GIS_UPDATE", "look", part="things", wait=120)
+            command("GIS_UPDATE TAKE=all", "take", part="things", wait=120)
+            now = originals_by_source(inspect_things(command, "now"))
+            lengths = {s: round(sum(path_length(points(e)) for e in drawn(send, handles(t))), 6) for s, t in now.items()}
+            assert lengths == {"1": 10.0, "2": 10.0}, ("a line taken from the source is cut at the area as when it was placed", lengths)
+    finally:
+        replay.close()
+
+
+class AllPipes(Arcgis):
+    def answer(self, replay, base, path, query):
+        return super().answer(replay, base, path, {**query, "where": "1=1"})
+
+
+def pipe(pid, a, b, up, down):
+    return {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [a, b]}, "properties": {
+        "WwPipeID": pid, "ServiceStatus": "In Service", "Type": "Gravity", "DiameterDescription": "225", "Construction": "PVC", "UpstreamInvert": 10.0,
+        "DownstreamInvert": 9.8, "LocationCertainty": "Accurate", "UpstreamFeature": "WwAccess", "UpstreamFeatureID": up, "DownstreamFeature": "WwAccess", "DownstreamFeatureID": down}}
+
+
+def pipe_links_updated_from_the_source(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        form = json.loads((FORMS / "christchurch-wastewater-pipes.json").read_text())
+        saved = root / "links.dwg"
+        with drawing(root) as (send, command):
+            site = command("GIS_SITE 172.63 -43.53 400 400 EPSG:2193", "site", part=None)["projectlocatie"]
+            x, y = site["x"], site["y"]
+            served = lambda up: AllPipes.of({"type": "FeatureCollection", "features": [pipe(70001, [x, y], [x + 30, y], up, 5002)]}, 2193)
+            path = replay.form(form, "pipes", served(5001), root / "forms")
+            place(command, path, area=area_text([x - 20, y - 20, x + 80, y + 20], "EPSG:2193"))
+            replay.sources["pipes"] = served(5009)
+            looked = command("GIS_UPDATE", "look", part="things", wait=120)
+            assert looked["changed"] == 1, ("a supplier's new pipe-to-manhole link is a change", looked["says"])
+            command("GIS_UPDATE TAKE=all", "take", part="things", wait=120)
+            send("save", path=str(saved))
+        with drawing(root, saved) as (send, command):
+            links = originals_by_source(inspect_things(command, "reopened"))["70001"]["record"]["relations"]
+            assert sorted((role, t["to"]) for role, t in links) == [("from", "5009"), ("to", "5002")], links
+    finally:
+        replay.close()
+
+
+SCENARIOS = (lyon_updated_from_the_source, buildings_updated_from_the_source, pipes_updated_without_lasting_identifiers, overlapping_deliveries_updated_once, refused_when_the_source_can_no_longer_answer,
+             two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, pipe_links_updated_from_the_source)
 
 
 if __name__ == "__main__":
