@@ -69,11 +69,16 @@ pub fn path_of(id: &str) -> Result<PathBuf, String> {
     Err(format!("{id} · {}", tr("geen eigen bron met deze naam", "no own source with this name")))
 }
 
+fn finished(saved: bool, form: &Form, text: &str) -> bool {
+    saved && crate::sources::forms::checked(form, text)
+}
+
 pub fn open(id: &str) -> Result<(Form, bool), String> {
-    for finished in [true, false] {
-        let path = file(id, finished)?;
+    for saved in [true, false] {
+        let path = file(id, saved)?;
         if let Ok(text) = std::fs::read_to_string(&path) {
             let form: Form = serde_json::from_str(&text).map_err(|e| format!("{} · {e}", path.display()))?;
+            let finished = finished(saved, &form, &text);
             return Ok((form, finished));
         }
     }
@@ -112,14 +117,15 @@ pub fn delete(id: &str) -> Result<(), String> {
 
 pub fn list() -> Vec<Kept> {
     let mut kept = Vec::new();
-    for finished in [true, false] {
-        let Ok(entries) = std::fs::read_dir(folder(finished)) else { continue };
+    for saved in [true, false] {
+        let Ok(entries) = std::fs::read_dir(folder(saved)) else { continue };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
             }
-            let Some(form) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Form>(&t).ok()) else { continue };
+            let Some((form, text)) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Form>(&t).ok().map(|f| (f, t))) else { continue };
+            let finished = finished(saved, &form, &text);
             let name = form.name.get(if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" }).or_else(|| form.name.get("en")).cloned().unwrap_or_else(|| form.id.clone());
             let provider = form.provider.clone().unwrap_or_else(|| form.attribution.clone());
             let words = [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter().map(str::to_owned).chain(form.name.values().cloned()).collect::<Vec<_>>().join(" ").to_lowercase();
