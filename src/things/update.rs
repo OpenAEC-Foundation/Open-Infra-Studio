@@ -11,13 +11,14 @@ use super::journal::{self, Cause, Journal, Patch};
 use super::kinds::{Kind, Kinds, Quantity};
 use super::reconcile::{self, Finding, Thing};
 use super::record::{Layer, Origin, Record, Status, Value};
-use super::shape::{self, Geometry, Ring};
+use super::shape::{self, Ring};
 use super::views::plan::{self, Placed};
 use super::views::{self, Looks};
 use super::{change, copies, originals, place};
 use crate::bridge;
 use crate::gis::crs::{self, Placement, Transformer};
 use crate::gis::site::Site;
+use crate::gis::vector::Rect;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::fetch::{self, Area};
@@ -77,6 +78,7 @@ struct Group {
     features: Vec<Json>,
     things: Vec<meaning::Thing>,
     shapes: Vec<Shape>,
+    rects: Vec<Rect>,
     items: Vec<Item>,
 }
 
@@ -227,6 +229,16 @@ fn boxes(areas: &[Area], site: &Site) -> Result<Vec<[f64; 4]>, String> {
             let [x0, y0, x1, y1] = a.bbox;
             let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].iter().map(|p| t.apply(*p)).collect::<Result<Vec<_>, _>>()?;
             Ok(corners.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |e, p| [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])]))
+        })
+        .collect()
+}
+
+fn drawing_rects(boxes: &[[f64; 4]], site: &Site, unit: f64) -> Vec<Rect> {
+    boxes
+        .iter()
+        .map(|[x0, y0, x1, y1]| {
+            let (a, b) = (site.to_drawing([*x0, *y0], unit), site.to_drawing([*x1, *y1], unit));
+            [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
         })
         .collect()
 }
@@ -518,7 +530,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
         if c.repeated > 0 {
             notes.push(format!("{form_id}: {} {}", c.repeated, tr("objecten delen hun kenmerk met een ander; ze zijn op inhoud en plaats gevolgd, niet op dat kenmerk", "objects share their identifier with another; they were followed by content and place, not by it")));
         }
-        groups.push(Group { form, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features: kept_features, things: outcome.things, shapes, items });
+        let rects = drawing_rects(&fetched, &site, here.unit_factor);
+        groups.push(Group { form, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features: kept_features, things: outcome.things, shapes, rects, items });
     }
     if groups.is_empty() {
         return Err(format!("{} · {}", wanted.unwrap_or_default(), tr("geen objecten uit dit formulier in de tekening", "no objects from this form in the drawing")));
@@ -861,26 +874,29 @@ impl Write {
     }
 }
 
-fn geometry_of(shape: &Shape, site: &Site, unit: f64) -> (Geometry, Placed) {
+fn placed_of(shape: &Shape, site: &Site, unit: f64) -> Placed {
     let d = |p: &[f64; 2]| site.to_drawing(*p, unit);
     match shape {
-        Shape::Point(p) => {
-            let q = d(p);
-            (Geometry::Point([q[0], q[1], 0.0]), Placed::Point { at: q, radius: 0.0 })
-        }
-        Shape::Lines(lines) => {
-            let l: Vec<Vec<[f64; 2]>> = lines.iter().map(|l| l.iter().map(d).collect()).collect();
-            (Geometry::Lines(l.iter().map(|l| l.iter().map(|p| [p[0], p[1], 0.0]).collect()).collect()), Placed::Lines(l))
-        }
-        Shape::Areas(polygons) => {
-            let a: Vec<Vec<Vec<[f64; 2]>>> = polygons.iter().map(|rings| rings.iter().map(|r| r.iter().map(d).collect()).collect()).collect();
-            (Geometry::Areas(a.clone()), Placed::Areas(a))
-        }
+        Shape::Point(p) => Placed::Point { at: d(p), radius: 0.0 },
+        Shape::Lines(lines) => Placed::Lines(lines.iter().map(|l| l.iter().map(d).collect()).collect()),
+        Shape::Areas(polygons) => Placed::Areas(polygons.iter().map(|rings| rings.iter().map(|r| r.iter().map(d).collect()).collect()).collect()),
     }
 }
 
-fn build(kind: &Kind, id: Uuid, r: &mut Record, shape: &Shape, looks: &Looks, site: &Site, unit: f64) -> Result<place::Built, String> {
-    let (geometry, placed) = geometry_of(shape, site, unit);
+fn reached(placed: &Placed, rects: &[Rect]) -> Option<Rect> {
+    let points: Vec<[f64; 2]> = match placed {
+        Placed::Point { at, .. } => vec![*at],
+        Placed::Lines(lines) => lines.iter().flatten().copied().collect(),
+        Placed::Areas(polygons) => polygons.iter().flatten().flatten().copied().collect(),
+    };
+    let e = points.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |e, p| [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])]);
+    rects.iter().filter(|r| in_any(e, std::slice::from_ref(*r))).copied().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+}
+
+fn build(kind: &Kind, id: Uuid, r: &mut Record, g: &Group, j: usize, looks: &Looks, site: &Site, unit: f64) -> Result<place::Built, String> {
+    let placed = placed_of(&g.shapes[j], site, unit);
+    let area = reached(&placed, &g.rects);
+    let (geometry, placed, _) = place::fitted(placed, area, kind.cut_at_area)?;
     place::build(kind, id, r, geometry, placed, looks, unit)
 }
 
@@ -1007,7 +1023,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     let drawn: Vec<(u32, Option<Ring>, EntityType)> = t.parts.iter().filter_map(|p| here.entity(&p.handle).map(|e| (p.part, p.ring, e.clone()))).collect();
     let (mut updates, mut adds, mut removes, mut layers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let placed = if reshape {
-        let built = build(&kind, id, &mut r, &g.shapes[j], looks, site, here.unit_factor)?;
+        let built = build(&kind, id, &mut r, g, j, looks, site, here.unit_factor)?;
         let fits = built.shapes.len() == drawn.len() && built.shapes.iter().zip(&drawn).all(|(a, b)| a.0 == b.0 && a.1 == b.1 && same_variant(&a.2, &b.2));
         layers.push(built.layer.clone());
         if fits {
@@ -1082,7 +1098,7 @@ fn placed_new(here: &Here, g: &Group, j: usize, id: Uuid, origin: Origin, looks:
     let t = &g.things[j];
     let kind = here.kinds.get(&t.kind).cloned().ok_or_else(|| format!("{} · {}", t.kind, tr("de soort staat niet in de tekening", "the kind is not in the drawing")))?;
     let mut r = place::record_of(&kind, t, origin);
-    let built = build(&kind, id, &mut r, &g.shapes[j], looks, site, here.unit_factor)?;
+    let built = build(&kind, id, &mut r, g, j, looks, site, here.unit_factor)?;
     let mut layers = vec![built.layer];
     let mut adds: Vec<EntityType> = built.shapes.into_iter().map(|(_, _, e)| e).collect();
     if !view.1 {
@@ -1306,7 +1322,9 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         let crs = if header.crs.is_empty() { site.crs.clone() } else { header.crs.clone() };
         let transform = form.placing(&layer, &Placement::default(), &crs, &site.crs)?;
         let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
-        let g = Group { form: form.clone(), layer, crs, position: header.position.clone(), areas: Vec::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new() };
+        let areas = areas_of(&header.area);
+        let rects = drawing_rects(&boxes(&areas, &site)?, &site, here.unit_factor);
+        let g = Group { form: form.clone(), layer, crs, position: header.position.clone(), areas, rects, at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new() };
         let mut origin = origin_of(&g, 0, delivery, row as usize);
         origin.form = header.form.clone();
         let mut w = placed_new(&here, &g, 0, t.id, origin, &looks, &site, view)?;
@@ -1344,7 +1362,7 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             }
         }
         r.rev = here.journal.checkpoint.things.get(&t.id).map_or(1, |(rev, _)| rev + 1);
-        let built = build(&kind, t.id, &mut r, &g.shapes[0], &looks, &site, here.unit_factor)?;
+        let built = build(&kind, t.id, &mut r, &g, 0, &looks, &site, here.unit_factor)?;
         w.adds = built.shapes.into_iter().map(|(_, _, e)| e).collect();
         w.layers = vec![built.layer];
         if !t.views.is_empty() {

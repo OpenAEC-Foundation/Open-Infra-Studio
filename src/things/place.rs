@@ -116,12 +116,8 @@ fn reach_of<'a>(mut points: impl Iterator<Item = &'a [f64; 2]>, area: Option<Rec
 
 fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, area: Option<Rect>, cut: bool) -> Result<(Geometry, Placed, Reach), String> {
     use meaning::Geometry as G;
-    let outside = || -> String { tr("ligt buiten het projectgebied", "lies outside the project area").into() };
-    match parts.first().map(|p| &p.geometry) {
-        Some(G::Point(v)) => {
-            let p = to(v.x, v.y)?;
-            Ok((Geometry::Point([p[0], p[1], 0.0]), Placed::Point { at: p, radius: 0.0 }, reach_of(std::iter::once(&p), area, cut)))
-        }
+    let placed = match parts.first().map(|p| &p.geometry) {
+        Some(G::Point(v)) => Placed::Point { at: to(v.x, v.y)?, radius: 0.0 },
         Some(G::Line(_)) => {
             let mut lines = Vec::new();
             for part in parts {
@@ -129,14 +125,7 @@ fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, a
                     lines.push(vs.iter().map(|v| to(v.x, v.y)).collect::<Result<Vec<_>, _>>()?);
                 }
             }
-            let reach = reach_of(lines.iter().flatten(), area, cut);
-            if let (Reach::Cut, Some(r)) = (reach, area) {
-                lines = lines.iter().flat_map(|l| vector::clip_line(l, r)).filter(|l| l.len() > 1).collect();
-                if lines.is_empty() {
-                    return Err(outside());
-                }
-            }
-            Ok((Geometry::Lines(lines.iter().map(|l| l.iter().map(|p| [p[0], p[1], 0.0]).collect()).collect()), Placed::Lines(lines), reach))
+            Placed::Lines(lines)
         }
         Some(G::Ring(_)) => {
             let mut polygons: Vec<Vec<Vec<[f64; 2]>>> = Vec::new();
@@ -152,6 +141,28 @@ fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, a
                     }
                 }
             }
+            Placed::Areas(polygons)
+        }
+        None => return Err(tr("geen geometrie", "no geometry").into()),
+    };
+    fitted(placed, area, cut)
+}
+
+pub(crate) fn fitted(placed: Placed, area: Option<Rect>, cut: bool) -> Result<(Geometry, Placed, Reach), String> {
+    let outside = || -> String { tr("ligt buiten het projectgebied", "lies outside the project area").into() };
+    match placed {
+        Placed::Point { at, radius } => Ok((Geometry::Point([at[0], at[1], 0.0]), Placed::Point { at, radius }, reach_of(std::iter::once(&at), area, cut))),
+        Placed::Lines(mut lines) => {
+            let reach = reach_of(lines.iter().flatten(), area, cut);
+            if let (Reach::Cut, Some(r)) = (reach, area) {
+                lines = lines.iter().flat_map(|l| vector::clip_line(l, r)).filter(|l| l.len() > 1).collect();
+                if lines.is_empty() {
+                    return Err(outside());
+                }
+            }
+            Ok((Geometry::Lines(lines.iter().map(|l| l.iter().map(|p| [p[0], p[1], 0.0]).collect()).collect()), Placed::Lines(lines), reach))
+        }
+        Placed::Areas(mut polygons) => {
             let reach = reach_of(polygons.iter().flatten().flatten(), area, cut);
             if let (Reach::Cut, Some(r)) = (reach, area) {
                 polygons = polygons.iter().map(|rings| vector::clip_area(rings, r)).filter(|rings| !rings.is_empty()).collect();
@@ -161,7 +172,6 @@ fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, a
             }
             Ok((Geometry::Areas(polygons.clone()), Placed::Areas(polygons), reach))
         }
-        None => Err(tr("geen geometrie", "no geometry").into()),
     }
 }
 
@@ -305,7 +315,7 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Reach {
+pub(crate) enum Reach {
     Inside,
     Cut,
     Outside,
