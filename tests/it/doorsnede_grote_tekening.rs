@@ -116,6 +116,7 @@ impl PluginRequestSender for Drawing {
             }
             PluginRequest::AddEntity(_) => PluginResponse::Handle(Handle::from(0x2000u64)),
             PluginRequest::RemoveEntity { .. } | PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+            PluginRequest::RemoveEntities { handles } => PluginResponse::Bools(vec![true; handles.len()]),
             PluginRequest::BeginUndoGroup { .. }
             | PluginRequest::EndUndoGroup
             | PluginRequest::WriteRecord { .. }

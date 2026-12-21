@@ -1,0 +1,185 @@
+{
+  "form": 1,
+  "id": "ahn4",
+  "revision": 1,
+  "name": {
+    "en": "AHN4 elevation model",
+    "nl": "AHN4 hoogtemodel"
+  },
+  "provider": "Rijkswaterstaat, provincies en waterschappen (PDOK)",
+  "subject": "height",
+  "coverage": {
+    "box": [
+      3.2,
+      50.72,
+      7.28,
+      53.55
+    ]
+  },
+  "attribution": "AHN4 (PDOK, CC0)",
+  "terms": {
+    "read": [
+      "https://service.pdok.nl/rws/ahn/wcs/v1_0?request=GetCapabilities&service=WCS",
+      "https://creativecommons.org/publicdomain/zero/1.0/legalcode"
+    ],
+    "commercial": "yes",
+    "automated": "yes",
+    "copies": "yes",
+    "public_sample": "yes",
+    "applies": [
+      {
+        "says": "Geen beperkingen; http://creativecommons.org/publicdomain/zero/1.0/deed.nl",
+        "at": "page https://service.pdok.nl/rws/ahn/wcs/v1_0?request=GetCapabilities&service=WCS"
+      }
+    ],
+    "evidence": {
+      "automated": {
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes",
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode"
+      },
+      "commercial": {
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes",
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode"
+      },
+      "copies": {
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes",
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode"
+      },
+      "public_sample": {
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes",
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode"
+      }
+    }
+  },
+  "technique": "wcs",
+  "url": "https://service.pdok.nl/rws/ahn/wcs/v1_0",
+  "layers": [
+    {
+      "name": "dtm_05m",
+      "meaning": {
+        "identity": "unknown",
+        "complete": "unknown",
+        "properties": {
+          "height": {
+            "band": 1,
+            "unit": "m",
+            "datum": "EPSG:5709"
+          }
+        },
+        "position": null,
+        "evidence": {
+          "accuracy": {
+            "says": "Minimaal 68,2% van de punten heeft een hoogtenauwkeurigheid van: 5 + 1 * 15 = 20 cm",
+            "at": "page https://www.ahn.nl/kwaliteitsbeschrijving"
+          },
+          "model": {
+            "says": "Het DTM is bedoeld als maaiveldbestand",
+            "at": "page https://service.pdok.nl/rws/ahn/wcs/v1_0?SERVICE=WCS&REQUEST=GetCapabilities&VERSION=2.0.1"
+          },
+          "properties.height": {
+            "says": "hoogte t.o.v Normaal Amsterdams Peil (NAP) in meter",
+            "at": "layer"
+          },
+          "properties.height.datum": {
+            "says": "hoogte t.o.v Normaal Amsterdams Peil (NAP) in meter",
+            "at": "layer"
+          },
+          "properties.height.unit": {
+            "says": "code=m",
+            "at": "layer"
+          }
+        },
+        "model": "ground",
+        "accuracy": {
+          "vertical": 0.2,
+          "horizontal": 0.13
+        }
+      }
+    },
+    {
+      "name": "dsm_05m",
+      "meaning": {
+        "identity": "unknown",
+        "complete": "unknown",
+        "properties": {
+          "height": {
+            "band": 1,
+            "unit": "m",
+            "datum": "EPSG:5709"
+          }
+        },
+        "position": null,
+        "evidence": {
+          "accuracy": {
+            "says": "Minimaal 68,2% van de punten heeft een hoogtenauwkeurigheid van: 5 + 1 * 15 = 20 cm",
+            "at": "page https://www.ahn.nl/kwaliteitsbeschrijving"
+          },
+          "model": {
+            "says": "Het DSM is bedoeld als ruw bestand, waarbij alle punten behalve die geclassificeerd als 'water' tot een raster zijn herbemonsterd",
+            "at": "page https://service.pdok.nl/rws/ahn/wcs/v1_0?SERVICE=WCS&REQUEST=GetCapabilities&VERSION=2.0.1"
+          },
+          "properties.height": {
+            "says": "hoogte t.o.v Normaal Amsterdams Peil (NAP) in meter",
+            "at": "layer"
+          },
+          "properties.height.datum": {
+            "says": "hoogte t.o.v Normaal Amsterdams Peil (NAP) in meter",
+            "at": "layer"
+          },
+          "properties.height.unit": {
+            "says": "code=m",
+            "at": "layer"
+          }
+        },
+        "model": "surface",
+        "accuracy": {
+          "vertical": 0.2,
+          "horizontal": 0.13
+        }
+      }
+    }
+  ],
+  "axis_order": "auto",
+  "limits": {
+    "max_pixels": 4000000
+  },
+  "crs": "EPSG:28992",
+  "cell": 0.5,
+  "delivery": "heights",
+  "filled_by": "filler",
+  "check": {
+    "sample": {
+      "area": [
+        104650.0,
+        425000.0,
+        105050.0,
+        425350.0
+      ],
+      "crs": "EPSG:28992"
+    },
+    "expect": {
+      "values": [
+        {
+          "layer": "dtm_05m",
+          "id": "104967 425293",
+          "property": "height",
+          "equals": 4.0795,
+          "tolerance": 1.5,
+          "datum": "EPSG:5709"
+        },
+        {
+          "layer": "dtm_05m",
+          "id": "104916 425281",
+          "property": "height",
+          "equals": 2.6942,
+          "tolerance": 1.5,
+          "datum": "EPSG:5709"
+        }
+      ]
+    },
+    "checked": "2026-12-16T13:20:16.212141777+01:00",
+    "result": "70000 objects, 10 pieces of evidence found",
+    "by": "checker",
+    "digest": "116e358cb8f20f7d"
+  }
+}

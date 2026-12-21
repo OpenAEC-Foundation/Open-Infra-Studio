@@ -1,0 +1,958 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
+use serde::Serialize;
+use serde_json::{json, Value as Json};
+use uuid::Uuid;
+
+use super::journal::{self, Cause, Change, Journal, Patch, ThingChange};
+use super::kinds::{Kind, Kinds, Quantity, ValueType};
+use super::reconcile::{self, Finding, Thing};
+use super::record::{self, Layer, Record, Status, Target, Value};
+use super::views::{self, Looks};
+use super::{copies, place, shape};
+use crate::bridge;
+use crate::lang::tr;
+use crate::nlcs::LayerSpec;
+
+pub const SHAPE: &str = "shape";
+pub const STATUS: &str = "status";
+const EDITED: &str = "edited";
+const COPY_OF: &str = "copy_of";
+const BROKEN_OFF: &str = "broken_off_from";
+
+fn path(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|s| s.to_string()).collect()
+}
+
+fn journal_of(ids: &HashSet<Uuid>, history: bool) -> Result<Journal, String> {
+    let next = journal::read(&bridge::xrecords_read(&path(journal::PATH), &["HEAD"])?)?.next;
+    let mut names: Vec<String> = vec!["HEAD".into(), "KINDS".into()];
+    names.extend(ids.iter().map(journal::bucket_of).collect::<std::collections::BTreeSet<_>>());
+    if history {
+        names.extend((0..next).map(journal::change_name));
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    journal::read(&bridge::xrecords_read(&path(journal::PATH), &names)?)
+}
+
+fn joined<T>(r: std::thread::Result<Result<T, String>>) -> Result<T, String> {
+    r.unwrap_or_else(|_| Err(tr("het lezen van de tekening brak af", "reading the drawing broke off").to_string()))
+}
+
+pub struct Drawing {
+    doc: CadDocument,
+    journal: Journal,
+    kinds: Kinds,
+    things: Vec<Thing>,
+    people: Vec<String>,
+    unit_factor: f64,
+    frozen: HashSet<Uuid>,
+}
+
+impl Drawing {
+    pub fn read(only: Option<&HashSet<Uuid>>) -> Result<Drawing, String> {
+        Self::read_with(only, true)
+    }
+
+    pub fn read_with(only: Option<&HashSet<Uuid>>, history: bool) -> Result<Drawing, String> {
+        Self::read_around(None, only, history)
+    }
+
+    pub fn of(doc: CadDocument) -> Result<Drawing, String> {
+        Self::read_around(Some(doc), None, false)
+    }
+
+    fn read_around(drawn: Option<CadDocument>, only: Option<&HashSet<Uuid>>, history: bool) -> Result<Drawing, String> {
+        let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
+        let doc = bridge::carried(|| match (drawn, only) {
+            (Some(doc), _) => Ok(doc),
+            (None, Some(ids)) => super::follow::drawn_of(ids),
+            (None, None) => bridge::view().ok_or_else(|| tr("De tekening is nu niet te lezen; probeer het zo opnieuw.", "The drawing cannot be read right now; try again shortly.").to_string()),
+        });
+        let journal = bridge::carried(|| match only {
+            Some(ids) => journal_of(ids, history),
+            None => journal::read(&bridge::xrecords_list(&path(journal::PATH))?),
+        });
+        let kinds = bridge::carried(copies::kinds);
+        let deliveries = bridge::carried(super::deliveries);
+        let people = bridge::carried(|| -> Result<Vec<String>, String> {
+            Ok(bridge::xrecords_read(&path(&["OPENINFRA"]), &["PEOPLE"])?
+                .into_iter()
+                .next()
+                .map(|(_, e)| e.iter().filter_map(|e| e.value.as_string().map(str::to_string)).collect())
+                .unwrap_or_default())
+        });
+        let frozen = bridge::carried(|| -> Result<HashSet<Uuid>, String> {
+            Ok(bridge::xrecords_list(&path(place::VIEW_PATH))?
+                .into_iter()
+                .filter(|(_, e)| e.get(1).and_then(|v| v.value.as_bool()) == Some(true))
+                .filter_map(|(n, _)| Uuid::parse_str(&n).ok())
+                .collect())
+        });
+        let (doc, journal, kinds, deliveries, people, frozen) = std::thread::scope(|s| {
+            let doc = s.spawn(doc);
+            let journal = s.spawn(journal);
+            let kinds = s.spawn(kinds);
+            let deliveries = s.spawn(deliveries);
+            let people = s.spawn(people);
+            let frozen = s.spawn(frozen);
+            (joined(doc.join()), joined(journal.join()), joined(kinds.join()), joined(deliveries.join()), joined(people.join()), joined(frozen.join()))
+        });
+        let (doc, journal, kinds) = (doc?, journal?, kinds?);
+        let mut report = reconcile::reconcile_only(&doc, &journal.checkpoint, &super::binds(&kinds, unit_factor), &deliveries?, only);
+        if only.is_none() {
+            super::levels::mark(&mut report, &doc, &kinds, unit_factor);
+        }
+        Ok(Drawing { doc, journal, kinds, things: report.things, people: people?, unit_factor, frozen: frozen? })
+    }
+
+    pub fn record(&self, id: &Uuid) -> Option<&Record> {
+        self.things.iter().find(|t| t.id == *id).and_then(|t| t.record.as_ref())
+    }
+
+    pub fn kinds(&self) -> &Kinds {
+        &self.kinds
+    }
+
+    pub fn things(&self) -> &[Thing] {
+        &self.things
+    }
+
+    pub fn doc(&self) -> &CadDocument {
+        &self.doc
+    }
+
+    fn thing(&self, id: &Uuid) -> Result<&Thing, String> {
+        self.things.iter().find(|t| t.id == *id).ok_or_else(|| format!("{id} · {}", tr("dit object staat niet in de tekening", "this object is not in the drawing")))
+    }
+
+    fn entity(&self, handle: &str) -> Option<&EntityType> {
+        u64::from_str_radix(handle, 16).ok().and_then(|h| self.doc.get_entity(Handle::from(h)))
+    }
+
+    fn who(&self, person: u16) -> String {
+        self.people.get(person as usize - 1).cloned().unwrap_or_else(|| "?".into())
+    }
+
+    fn kind(&self, r: &Record) -> Result<Kind, String> {
+        self.kinds.get(&r.kind).cloned().ok_or_else(|| format!("{} · {}", r.kind, tr("de soort staat niet in de tekening", "the kind is not in the drawing")))
+    }
+}
+
+pub fn chosen(things: Option<&str>) -> Result<HashSet<Uuid>, String> {
+    if let Some(list) = things.filter(|t| !t.eq_ignore_ascii_case("all") && !t.eq_ignore_ascii_case("alle")) {
+        return list.split([';', ',']).map(|t| Uuid::parse_str(t.trim()).map_err(|_| format!("{t} · {}", tr("geen object-id", "not an object id")))).collect();
+    }
+    let selected = bridge::selection()?;
+    if selected.is_empty() {
+        return Ok(HashSet::new());
+    }
+    super::follow::things_at(&selected)
+}
+
+pub fn one(ids: &HashSet<Uuid>) -> Result<Uuid, String> {
+    match ids.iter().collect::<Vec<_>>().as_slice() {
+        [id] => Ok(**id),
+        [] => Err(tr("Kies één object: selecteer het in de tekening of geef THING=<id>.", "Choose one object: select it in the drawing or give THING=<id>.").to_string()),
+        _ => Err(tr("Kies één object, niet meer.", "Choose one object, not more.").to_string()),
+    }
+}
+
+fn layer_word(l: Layer) -> &'static str {
+    match l {
+        Layer::Supplied => tr("geleverd", "supplied"),
+        Layer::Corrected => tr("correctie", "correction"),
+        Layer::Designed => tr("ontwerp", "design"),
+    }
+}
+
+fn status_word(s: Status) -> &'static str {
+    match s {
+        Status::Existing => tr("bestaand", "existing"),
+        Status::Planned => tr("nieuw", "planned"),
+        Status::UnderConstruction => tr("in aanbouw", "under construction"),
+        Status::Removed => tr("te verwijderen", "to be removed"),
+        Status::Disused => tr("buiten gebruik", "out of use"),
+        Status::Temporary => tr("tijdelijk", "temporary"),
+        Status::Unknown => tr("onbekend", "unknown"),
+    }
+}
+
+pub fn layer_named(word: &str) -> Result<Layer, String> {
+    match word.to_ascii_lowercase().as_str() {
+        "ontwerp" | "design" | "designed" => Ok(Layer::Designed),
+        "correctie" | "correction" | "corrected" => Ok(Layer::Corrected),
+        "geleverd" | "supplied" => Ok(Layer::Supplied),
+        other => Err(format!("{other} · {}", tr("kies ontwerp of correctie", "choose design or correction"))),
+    }
+}
+
+fn status_named(word: &str) -> Result<Status, String> {
+    match word.to_ascii_lowercase().as_str() {
+        "bestaand" | "existing" => Ok(Status::Existing),
+        "nieuw" | "gepland" | "planned" => Ok(Status::Planned),
+        "in_aanbouw" | "under_construction" => Ok(Status::UnderConstruction),
+        "verwijderd" | "removed" | "te_verwijderen" | "to_be_removed" => Ok(Status::Removed),
+        "buiten_gebruik" | "disused" => Ok(Status::Disused),
+        "tijdelijk" | "temporary" => Ok(Status::Temporary),
+        "onbekend" | "unknown" => Ok(Status::Unknown),
+        other => Err(format!("{other} · {}", tr("kies bestaand, nieuw, in_aanbouw, te_verwijderen, buiten_gebruik, tijdelijk of onbekend", "choose existing, planned, under_construction, removed, disused, temporary or unknown"))),
+    }
+}
+
+fn time_text(t: &str) -> String {
+    chrono::DateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%z").map(|d| d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_else(|_| t.to_string())
+}
+
+fn language() -> &'static str {
+    if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" }
+}
+
+fn say(kind: Option<&Kind>, property: &str, v: &Option<Value>) -> String {
+    let Some(v) = v else { return tr("leeg", "empty").into() };
+    let unit = match kind.and_then(|k| k.property(property)).and_then(|p| p.quantity) {
+        Some(Quantity::Length) => " m",
+        Some(Quantity::Area) => " m²",
+        _ => "",
+    };
+    match v {
+        Value::Number(n) => format!("{}{unit}", views::number(*n, language())),
+        Value::Elevation(e) => e.to_string(),
+        Value::Text(t) => t.clone(),
+        Value::Term(t) if property == STATUS => status_named(t).map(status_word).map(str::to_string).unwrap_or_else(|_| t.replace('_', " ")),
+        Value::Term(t) if property == SHAPE && t == "source" => tr("zoals de bron levert", "as the source delivers").into(),
+        Value::Term(t) if property == SHAPE => tr("in de tekening veranderd", "changed in the drawing").into(),
+        Value::Term(t) => kind.and_then(|k| k.property(property)).map_or_else(|| t.replace('_', " "), |p| p.term_name(t, language())),
+        Value::Table(rows) => format!("{} {}", rows.len(), tr("rijen", "rows")),
+        Value::Unknown(reason) => format!("{} ({})", tr("onbekend", "unknown"), serde_json::to_value(reason).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()),
+    }
+}
+
+fn property_word(kind: Option<&Kind>, property: &str) -> String {
+    match (property, kind) {
+        (SHAPE, _) => tr("vorm", "shape").into(),
+        (STATUS, _) => tr("status", "status").into(),
+        (COPY_OF, _) => tr("kopie van", "copy of").into(),
+        (BROKEN_OFF, _) => tr("afgebroken van", "broken off from").into(),
+        (other, Some(kind)) => kind.property_name(other, language()).to_lowercase(),
+        (other, None) => other.replace('_', " "),
+    }
+}
+
+fn kind_word(kinds: &Kinds, kind: &str) -> String {
+    kinds.get(kind).and_then(|k| k.name.get(language()).or_else(|| k.name.get("en")).cloned()).unwrap_or_else(|| kind.to_string())
+}
+
+pub fn typed(kind: &Kind, property: &str, raw: &str, datum: Option<u32>) -> Result<Value, String> {
+    let p = kind.property(property).ok_or_else(|| format!("{property} · {} {}", tr("geen eigenschap van", "not a property of"), kind.id()))?;
+    let number = || raw.replace(',', ".").parse::<f64>().map_err(|_| format!("{property} = {raw} · {}", tr("geen getal", "not a number")));
+    Ok(match p.value_type() {
+        ValueType::Number if p.quantity == Some(Quantity::Elevation) => Value::Elevation(record::Elevation::new(number()?, datum)),
+        ValueType::Number => Value::Number(number()?),
+        ValueType::Term if p.terms.iter().any(|t| t == raw) => Value::Term(raw.to_string()),
+        ValueType::Term => return Err(format!("{property} = {raw} · {} {}", tr("kies uit", "choose from"), p.terms.join(", "))),
+        ValueType::Text => Value::Text(raw.to_string()),
+        ValueType::Table => return Err(format!("{property} · {}", tr("een tabel wordt hier niet bewerkt", "a table is not edited here"))),
+    })
+}
+
+fn unset(r: &mut Record, property: &str, layer: Layer) -> Option<Value> {
+    let values = r.properties.get_mut(property)?;
+    let at = values.iter().position(|(l, _)| *l == layer)?;
+    let (_, old) = values.remove(at);
+    if values.is_empty() {
+        r.properties.remove(property);
+    }
+    Some(old)
+}
+
+fn status_value(s: Status) -> Value {
+    Value::Term(serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())
+}
+
+fn set_status(r: &mut Record, layer: Layer, status: Option<Status>) -> Option<Value> {
+    let old = r.status.iter().position(|(l, _)| *l == layer).map(|at| r.status.remove(at).1);
+    if let Some(s) = status {
+        r.status.push((layer, s));
+        r.status.sort_by_key(|(l, _)| *l);
+    }
+    old.map(status_value)
+}
+
+fn status_term(v: &Option<Value>) -> Option<Status> {
+    match v {
+        Some(Value::Term(t)) => status_named(t).ok(),
+        _ => None,
+    }
+}
+
+pub(crate) struct Write {
+    pub id: Uuid,
+    pub base_rev: u32,
+    pub record: Option<Record>,
+    pub entities: Vec<EntityType>,
+    pub adds: Vec<EntityType>,
+    pub removes: Vec<Handle>,
+    pub layers: Vec<LayerSpec>,
+    pub patch: Vec<Patch>,
+    pub views: usize,
+}
+
+fn absorb(t: &Thing, r: &mut Record) -> Vec<Patch> {
+    let mut patch = Vec::new();
+    for f in &t.findings {
+        match f {
+            Finding::BoundEdited { property, new, layer, ask: false, .. } => {
+                let old = r.set(property, *layer, Value::Number(*new));
+                patch.push(Patch { property: property.clone(), layer: *layer, old, new: Some(Value::Number(*new)) });
+            }
+            Finding::ShapeEdited { layer, ask: false } => {
+                let old = r.set(SHAPE, *layer, Value::Term(EDITED.into()));
+                patch.push(Patch { property: SHAPE.into(), layer: *layer, old, new: Some(Value::Term(EDITED.into())) });
+            }
+            _ => {}
+        }
+    }
+    patch
+}
+
+fn handles(list: &[String]) -> Vec<Handle> {
+    list.iter().filter_map(|h| u64::from_str_radix(h, 16).ok().map(Handle::from)).collect()
+}
+
+fn adoption(t: &Thing) -> Option<(&'static str, Uuid)> {
+    t.findings.iter().find_map(|f| match f {
+        Finding::Copy { from } => Some((COPY_OF, *from)),
+        Finding::Split { from } => Some((BROKEN_OFF, *from)),
+        _ => None,
+    })
+}
+
+fn adopted_says(adopted: &[(&'static str, Uuid)]) -> String {
+    let each: Vec<String> = adopted.iter().map(|(role, from)| format!("{} {from}", property_word(None, role))).collect();
+    format!("{}: {}", tr("Eerst opgenomen als nieuw object", "First taken in as a new object"), each.join(", "))
+}
+
+fn went_with_copy(d: &Drawing, from: Uuid, placed: &views::plan::Placed) -> Vec<Handle> {
+    let theirs: Vec<&EntityType> = match d.thing(&from) {
+        Ok(o) => o.views.iter().filter_map(|h| d.entity(h)).collect(),
+        Err(_) => d.doc.entities().filter(|e| crate::identity::view_of(e).is_some_and(|(of, _)| of == from)).collect(),
+    };
+    theirs.into_iter().filter(|e| plan_view(e) && views::plan::went_with(e, placed)).map(|e| e.common().handle).collect()
+}
+
+fn plan_view(e: &EntityType) -> bool {
+    crate::identity::view_of(e).is_some_and(|(_, tag)| views::plan::followed(&tag))
+}
+
+fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Result<Vec<Patch>, String>) -> Result<Write, String> {
+    let mut r = match &t.record {
+        Some(r) => r.clone(),
+        None => return Err(format!("{} · {}", t.id, tr("dit object kan hier alleen gelezen worden", "this object can only be read here"))),
+    };
+    if t.findings.iter().any(|f| matches!(f, Finding::LooseHole { .. })) {
+        return Err(format!("{} · {}", t.id, tr("dit is een los gekopieerd gat, geen object", "this is a hole copied on its own, not an object")));
+    }
+    let adopted = adoption(t);
+    let kind = d.kind(&r)?;
+    let base_rev = if adopted.is_some() { 0 } else { r.rev };
+    let mut patch = match adopted {
+        Some((role, from)) => {
+            r.rev = 0;
+            r.origin = None;
+            r.relations.retain(|(n, _)| n != COPY_OF && n != BROKEN_OFF);
+            r.relations.push((role.into(), Target::Thing(from)));
+            let mut patch = vec![Patch { property: role.into(), layer: Layer::Corrected, old: None, new: Some(Value::Text(from.to_string())) }];
+            patch.extend(absorb(t, &mut r));
+            patch
+        }
+        None => absorb(t, &mut r),
+    };
+    patch.extend(change(&mut r, &kind)?);
+    let mut drawn: Vec<(u32, Option<shape::Ring>, EntityType)> = t.parts.iter().filter_map(|p| d.entity(&p.handle).map(|e| (p.part, p.ring, e.clone()))).collect();
+    if adopted.is_some() {
+        for (_, _, e) in &mut drawn {
+            crate::identity::renamed(e, t.id);
+        }
+    }
+    if let (Some(bind), [(_, _, EntityType::Circle(c))]) = (&kind.bind, drawn.as_mut_slice()) {
+        if patch.iter().any(|p| p.property == bind.radius.half_of) {
+            c.radius = match r.effective(&bind.radius.half_of) {
+                Some(Value::Number(n)) if *n > 0.0 => n / 2.0,
+                _ => bind.radius.placeholder,
+            } * d.unit_factor;
+        }
+    }
+    let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
+    let looks = Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, d.unit_factor);
+    let status = place::status_of(&r);
+    let mut layers = Vec::new();
+    let look = place::shape_look(&kind, &r, &looks);
+    for (_, _, e) in &mut drawn {
+        if !e.common().layer.eq_ignore_ascii_case(&look.layer.name) {
+            layers.push(look.layer.clone());
+        }
+        place::wear(e, &look);
+    }
+    let (views_now, adds, removes) = match adopted {
+        Some((_, from)) => {
+            let (plan, frozen) = place::plan_view()?;
+            match views::plan::placed_of(&drawn).filter(|_| !frozen) {
+                Some(placed) => {
+                    let mut removes: Vec<Handle> = t.views.iter().filter_map(|h| d.entity(h)).filter(|e| plan_view(e)).map(|e| e.common().handle).collect();
+                    removes.extend(went_with_copy(d, from, &placed));
+                    let fresh = views::plan::views(&kind, &looks, t.id, plan, status, &placed, &|n| r.value(&kind, n));
+                    layers.extend(fresh.iter().map(|v| v.layer.clone()));
+                    (Vec::new(), fresh.into_iter().map(|v| v.entity).collect(), removes)
+                }
+                None => (Vec::new(), Vec::new(), Vec::new()),
+            }
+        }
+        None => {
+            let shown: Vec<EntityType> = t.views.iter().filter_map(|h| d.entity(h)).filter(|v| plan_view(v) && !crate::identity::view_record_of(v).is_some_and(|w| d.frozen.contains(&w))).cloned().collect();
+            let followed = views::plan::follow(&kind, &looks, t.id, status, &|n| r.value(&kind, n), &drawn, &shown, &|_| false);
+            layers.extend(followed.layers);
+            (followed.update, followed.add, followed.remove)
+        }
+    };
+    let shapes: Vec<EntityType> = drawn.into_iter().map(|(_, _, e)| e).collect();
+    r.rev += 1;
+    r.fp = shape::fingerprint(shapes.iter());
+    let data = r.encode()?;
+    let mut shapes = shapes;
+    for e in &mut shapes {
+        e.common_mut().extended_data.upsert_record(data.clone());
+    }
+    let views = views_now.len() + adds.len();
+    let mut entities = shapes;
+    entities.extend(views_now);
+    Ok(Write { id: t.id, base_rev, record: Some(r), entities, adds, removes, layers, patch, views })
+}
+
+fn commit(label: &str, cause: Cause, writes: Vec<Write>) -> Result<(u32, Vec<Json>), String> {
+    commit_with(label, cause, writes, || Ok(()))
+}
+
+pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: impl FnOnce() -> Result<(), String>) -> Result<(u32, Vec<Json>), String> {
+    bridge::as_one_step(label, || {
+        let mut made = HashSet::new();
+        for spec in writes.iter().flat_map(|w| &w.layers) {
+            if made.insert(spec.name.to_ascii_uppercase()) {
+                bridge::ensure_styled_layer(spec);
+            }
+        }
+        let ids: Vec<Uuid> = writes.iter().map(|w| w.id).collect();
+        let names: Vec<String> = ids.iter().map(journal::bucket_of).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let mut wanted: Vec<&str> = vec!["HEAD", "KINDS"];
+        wanted.extend(names.iter().map(String::as_str));
+        let mut j = journal::read(&bridge::xrecords_read(&path(journal::PATH), &wanted)?)?;
+        let person = super::person()?;
+        let in_place: Vec<EntityType> = writes.iter().flat_map(|w| w.entities.iter().cloned()).collect();
+        let removes: Vec<Handle> = writes.iter().flat_map(|w| w.removes.iter().copied()).collect();
+        super::follow::reindex(&in_place);
+        super::follow::expect(in_place.iter().map(|e| (e.common().handle, e)), removes.iter().copied());
+        bridge::update_drawn_in_place(label, in_place)?;
+        let adds: Vec<EntityType> = writes.iter().flat_map(|w| w.adds.iter().cloned()).collect();
+        let added: Vec<EntityType> = bridge::add_entities_handles(label, adds.clone())?
+            .into_iter()
+            .zip(adds)
+            .map(|(h, mut e)| {
+                e.common_mut().handle = h;
+                e
+            })
+            .collect();
+        super::follow::expect(added.iter().map(|e| (e.common().handle, e)), []);
+        bridge::remove_entities(label, &removes)?;
+        also()?;
+        for w in &writes {
+            match &w.record {
+                Some(r) => j.checkpoint.set(w.id, r.rev, &r.kind),
+                None => {
+                    j.checkpoint.things.remove(&w.id);
+                }
+            }
+        }
+        let things = writes.iter().map(|w| ThingChange { id: w.id, base_rev: w.base_rev, rev: w.record.as_ref().map_or(w.base_rev + 1, |r| r.rev), patch: w.patch.clone() }).collect::<Vec<_>>();
+        let change = Change { seq: j.next, time: super::now(), person, cause, count: things.len() as u32, things };
+        let mut records = journal::buckets(&j.checkpoint, &ids);
+        records.push(journal::kinds(&j.checkpoint));
+        records.push(journal::change_record(&change)?);
+        records.push(journal::head(change.seq + 1));
+        bridge::xrecords_write(&path(journal::PATH), records)?;
+        let kinds: Option<std::collections::BTreeSet<String>> = writes.iter().map(|w| w.record.as_ref().map(|r| r.kind.clone())).collect();
+        let due: std::collections::BTreeSet<Uuid> = writes.iter().map(|w| w.id).collect();
+        let fresh: Vec<EntityType> = writes.into_iter().flat_map(|w| w.entities).chain(added).collect();
+        let followed = super::follow::redraw_written(label, kinds.as_ref(), &due, || Ok(fresh))?;
+        Ok((change.seq, followed))
+    })
+}
+
+#[derive(Serialize)]
+struct Said {
+    layer: Layer,
+    value: String,
+    who: Option<String>,
+    when: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Step {
+    change: u32,
+    when: String,
+    who: String,
+    says: String,
+}
+
+fn steps_of(d: &Drawing, id: &Uuid, kind: Option<&Kind>, delivery: Option<Uuid>) -> (Vec<Step>, HashMap<(String, Layer), (String, String)>) {
+    let mut steps = Vec::new();
+    let mut by: HashMap<(String, Layer), (String, String)> = HashMap::new();
+    for c in &d.journal.changes {
+        let who = d.who(c.person);
+        let when = time_text(&c.time);
+        if matches!(c.cause, Cause::Import(of) if Some(of) == delivery) {
+            steps.push(Step { change: c.seq, when: when.clone(), who: who.clone(), says: tr("geplaatst uit de bron", "placed from the source").into() });
+            continue;
+        }
+        for tc in c.things.iter().filter(|t| t.id == *id) {
+            let cause = match c.cause {
+                Cause::Answer => tr("antwoord", "answer"),
+                Cause::Outside => tr("buiten Open Infra", "outside Open Infra"),
+                Cause::Update(_) => tr("bijgewerkt uit de bron", "updated from the source"),
+                _ => tr("wijziging", "change"),
+            };
+            let parts: Vec<String> = tc
+                .patch
+                .iter()
+                .map(|p| {
+                    let name = property_word(kind, &p.property);
+                    match (p.property.as_str(), &p.old, &p.new) {
+                        (COPY_OF | BROKEN_OFF, _, _) => format!("{name} {}", say(kind, &p.property, &p.new)),
+                        (_, None, Some(_)) => format!("{name} {} ({})", say(kind, &p.property, &p.new), layer_word(p.layer)),
+                        (_, Some(_), None) => format!("{name} {} {} ({})", say(kind, &p.property, &p.old), tr("losgelaten", "let go"), layer_word(p.layer)),
+                        _ => format!("{name} {} → {} ({})", say(kind, &p.property, &p.old), say(kind, &p.property, &p.new), layer_word(p.layer)),
+                    }
+                })
+                .collect();
+            for p in &tc.patch {
+                by.insert((p.property.clone(), p.layer), (who.clone(), when.clone()));
+            }
+            steps.push(Step { change: c.seq, when: when.clone(), who: who.clone(), says: format!("{cause}: {}", if parts.is_empty() { tr("vorm vastgelegd", "shape recorded").to_string() } else { parts.join("; ") }) });
+        }
+    }
+    (steps, by)
+}
+
+fn question_of(f: &Finding) -> Option<&'static str> {
+    match f {
+        Finding::ShapeEdited { ask: true, .. } => Some("shape"),
+        Finding::BoundEdited { ask: true, .. } => Some("size"),
+        Finding::Removed => Some("gone"),
+        Finding::Exploded { .. } => Some("exploded"),
+        Finding::InvalidShape { .. } => Some("holes"),
+        Finding::Copy { .. } => Some("copy"),
+        Finding::Split { .. } => Some("split"),
+        _ => None,
+    }
+}
+
+pub fn show(id: Uuid) -> Result<(Json, String), String> {
+    let only: HashSet<Uuid> = [id].into();
+    show_in(&Drawing::read(Some(&only))?, id)
+}
+
+pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
+    let t = d.thing(&id)?;
+    let kind = t.record.as_ref().and_then(|r| d.kind(r).ok());
+    let delivery = t.record.as_ref().and_then(|r| r.origin.as_ref()).map(|o| o.delivery);
+    let (steps, by) = steps_of(d, &id, kind.as_ref(), super::update::placed_in(&d.journal, &id).or(delivery));
+    let supplier = steps.first().filter(|_| delivery.is_some()).map(|s| (s.who.clone(), s.when.clone()));
+    let said = |property: &str, layer: Layer, value: String| {
+        let (who, when) = by.get(&(property.to_string(), layer)).cloned().or_else(|| (layer == Layer::Supplied).then(|| supplier.clone()).flatten()).unzip();
+        let origin = t.record.as_ref().filter(|r| layer == Layer::Supplied && r.measured(property).is_some()).and_then(|r| r.origin_of(property));
+        Said { layer, value, who, when, origin }
+    };
+    let mut properties = BTreeMap::new();
+    let mut status = Vec::new();
+    if let Some(r) = &t.record {
+        for (name, values) in &r.properties {
+            properties.insert(name.clone(), values.iter().map(|(l, v)| said(name, *l, say(kind.as_ref(), name, &Some(v.clone())))).collect::<Vec<_>>());
+        }
+        status = r.status.iter().map(|(l, s)| said(STATUS, *l, status_word(*s).into())).collect();
+    }
+    let open: Vec<&str> = t.findings.iter().filter_map(question_of).collect();
+    let conflicts = match kind.as_ref().filter(|k| k.kind == super::levels::CHAMBER) {
+        Some(_) => {
+            let doc = views::drawing(Vec::new())?;
+            super::levels::conflicts(&doc, &views::things(&doc), &d.kinds, d.unit_factor).remove(&id).map(|m| m.conflicts).unwrap_or_default()
+        }
+        None => Vec::new(),
+    };
+    let mut lines = vec![format!("{} · {}", kind_word(&d.kinds, &t.kind), id)];
+    for (role, target) in t.record.iter().flat_map(|r| &r.relations) {
+        if let (COPY_OF | BROKEN_OFF, Target::Thing(from)) = (role.as_str(), target) {
+            lines.push(format!("{} {from}", property_word(None, role)));
+        }
+    }
+    let each = |values: &[Said]| values.iter().map(|s| format!("{} {}{}{}", layer_word(s.layer), s.value, s.origin.as_ref().map(|o| format!(" ({o})")).unwrap_or_default(), s.who.as_ref().filter(|_| s.layer != Layer::Supplied).map(|w| format!(" ({w}, {})", s.when.clone().unwrap_or_default())).unwrap_or_default())).collect::<Vec<_>>().join(" · ");
+    if !status.is_empty() {
+        lines.push(format!("{}: {}", property_word(None, STATUS), each(&status)));
+    }
+    for (name, values) in &properties {
+        lines.push(format!("{}: {}", property_word(kind.as_ref(), name), each(values)));
+    }
+    lines.extend(conflicts.iter().map(|c| format!("{}: {}", tr("hoogtes spreken elkaar tegen", "levels contradict each other"), c.says())));
+    for s in &steps {
+        lines.push(format!("{} {} · {} · {}", tr("wijziging", "change"), s.change, s.when, s.who).to_string() + " · " + &s.says);
+    }
+    if !open.is_empty() {
+        lines.push(format!("{} GIS_CHANGES", tr("Open vragen over dit object; zie", "Open questions about this object; see")));
+    }
+    Ok((json!({"thing": id, "kind": t.kind, "rev": t.rev, "status": status, "properties": properties, "history": steps, "questions": open, "levels_conflict": conflicts}), lines.join("\n")))
+}
+
+pub enum Set {
+    Property(String, String),
+    Status(String),
+    Supplied(String),
+}
+
+pub fn set(ids: &HashSet<Uuid>, what: Set, layer: Layer) -> Result<(Json, String), String> {
+    if ids.is_empty() {
+        return Err(tr("Kies een object: selecteer het in de tekening of geef THING=<id>.", "Choose an object: select it in the drawing or give THING=<id>.").into());
+    }
+    if layer == Layer::Supplied {
+        return Err(tr("Een geleverde waarde verandert alleen met een nieuwe levering. Kies ontwerp of correctie.", "A supplied value changes only with a new delivery. Choose design or correction.").into());
+    }
+    let d = Drawing::read_with(Some(ids), false)?;
+    let mut writes = Vec::new();
+    let mut adopted = Vec::new();
+    for id in ids {
+        let t = d.thing(id)?;
+        adopted.extend(adoption(t));
+        writes.push(rewrite(&d, t, |r, kind| {
+            Ok(match &what {
+                Set::Property(property, raw) => {
+                    let value = typed(kind, property, raw, r.datum)?;
+                    let old = r.set(property, layer, value.clone());
+                    vec![Patch { property: property.clone(), layer, old, new: Some(value) }]
+                }
+                Set::Status(word) => {
+                    let status = status_named(word)?;
+                    let old = set_status(r, layer, Some(status));
+                    vec![Patch { property: STATUS.into(), layer, old, new: Some(status_value(status)) }]
+                }
+                Set::Supplied(property) => [Layer::Designed, Layer::Corrected].into_iter().filter_map(|own| {
+                    let old = if property == STATUS { set_status(r, own, None) } else { unset(r, property, own) };
+                    old.map(|old| Patch { property: property.clone(), layer: own, old: Some(old), new: None })
+                }).collect(),
+            })
+        })?);
+    }
+    let views: usize = writes.iter().map(|w| w.views).sum::<usize>();
+    let n = writes.len();
+    let rev = writes.first().and_then(|w| w.record.as_ref()).map(|r| r.rev).filter(|_| n == 1);
+    let (seq, followed) = commit(tr("Open Infra: object wijzigen", "Open Infra: change object"), Cause::Edit, writes)?;
+    let mut says = format!("{} {} ({} {seq})", tr("Gewijzigd:", "Changed:"), count(n), tr("wijziging", "change"));
+    if !adopted.is_empty() {
+        says = format!("{}. {says}", adopted_says(&adopted));
+    }
+    Ok((json!({"things": n, "change": seq, "seq": seq, "rev": rev, "views": views, "adopted": adopted.len(), "followed": followed}), says))
+}
+
+pub fn back(id: Uuid, to: u32) -> Result<(Json, String), String> {
+    let only: HashSet<Uuid> = [id].into();
+    let d = Drawing::read(Some(&only))?;
+    let t = d.thing(&id)?;
+    let change = d.journal.changes.iter().find(|c| c.seq == to).ok_or_else(|| format!("{} {to} · {}", tr("wijziging", "change"), tr("bestaat niet", "does not exist")))?;
+    let earlier = change.things.iter().find(|c| c.id == id).ok_or_else(|| format!("{} {to} · {}", tr("wijziging", "change"), tr("raakte dit object niet", "did not touch this object")))?.patch.clone();
+    let mut skipped = Vec::new();
+    let w = rewrite(&d, t, |r, _| {
+        let mut patch = Vec::new();
+        for p in earlier.iter().rev() {
+            if p.property == SHAPE {
+                skipped.push(SHAPE);
+                continue;
+            }
+            let old = if p.property == STATUS {
+                set_status(r, p.layer, status_term(&p.old))
+            } else {
+                match &p.old {
+                    Some(v) => r.set(&p.property, p.layer, v.clone()),
+                    None => unset(r, &p.property, p.layer),
+                }
+            };
+            patch.push(Patch { property: p.property.clone(), layer: p.layer, old, new: p.old.clone() });
+        }
+        Ok(patch)
+    })?;
+    let (seq, followed) = commit(tr("Open Infra: waarde terugzetten", "Open Infra: return to a value"), Cause::Edit, vec![w])?;
+    let mut says = format!("{} {to} {} ({} {seq})", tr("Teruggezet naar vóór wijziging", "Returned to before change"), tr("als nieuwe wijziging", "as a new change"), tr("wijziging", "change"));
+    if !skipped.is_empty() {
+        says.push_str(&format!(". {}", tr("De vorm gaat niet vanzelf terug: verplaats hem zelf.", "The shape does not return by itself: move it yourself.")));
+    }
+    Ok((json!({"thing": id, "change": seq, "returned_from": to, "followed": followed}), says))
+}
+
+#[derive(Serialize)]
+pub struct Question {
+    pub question: &'static str,
+    pub asks: String,
+    pub answers: Vec<(&'static str, String)>,
+    pub things: Vec<Json>,
+}
+
+fn count(n: usize) -> String {
+    match n {
+        1 => tr("1 object", "1 object").into(),
+        n => format!("{n} {}", tr("objecten", "objects")),
+    }
+}
+
+fn asks(code: &str, n: usize, detail: &str) -> String {
+    let n = count(n);
+    match code {
+        "shape" => format!("{}: {n}. {}", tr("Buiten Open Infra verschoven of vervormd", "Moved or reshaped outside Open Infra"), tr("Is dat een correctie van de bestaande toestand, of een ontwerp?", "Is that a correction of the existing situation, or a design?")),
+        "size" => format!("{} ({detail}): {n}. {}", tr("In de tekening van maat veranderd", "Resized in the drawing"), tr("Is de nieuwe maat een correctie van de bestaande toestand, of een ontwerp?", "Is the new size a correction of the existing situation, or a design?")),
+        "gone" => format!("{}: {n}. {}", tr("Niet meer in de tekening", "No longer in the drawing"), tr("Zijn ze in werkelijkheid verwijderd, of hebben ze nooit bestaan? Zijn ze alleen uit de tekening verdwenen, maak het wissen dan ongedaan.", "Were they removed in reality, or did they never exist? If they only went from the drawing, undo the erase.")),
+        "copy" => format!("{}: {n}. {}", tr("Gekopieerd", "Copied"), tr("Als nieuw object opnemen, met een eigen identiteit, of loslaten?", "Take them in as new objects, each with its own identity, or let them go?")),
+        "split" => format!("{}: {n}. {}", tr("Van een object afgebroken", "Broken off an object"), tr("Elk stuk als nieuw object opnemen, of loslaten?", "Take each piece in as a new object, or let them go?")),
+        "exploded" => format!("{}: {n}. {}", tr("Uit elkaar gehaald in losse lijnen", "Exploded into loose lines"), tr("Weer samenvoegen, of loslaten?", "Join them back, or let them go?")),
+        _ => format!("{}: {n}. {}", tr("Een gat zonder buitenrand", "A hole without an outer edge"), tr("Loslaten?", "Let them go?")),
+    }
+}
+
+fn answers(code: &str) -> Vec<(&'static str, String)> {
+    let a = |c: &'static str, nl: &str, en: &str| (c, tr(nl, en).to_string());
+    match code {
+        "shape" | "size" => vec![a("correction", "correctie", "correction"), a("design", "ontwerp", "design")],
+        "gone" => vec![a("removed", "verwijderd in werkelijkheid", "removed in reality"), a("never", "heeft nooit bestaan", "never existed"), a("redraw", "opnieuw tekenen", "draw again")],
+        "exploded" => vec![a("join", "samenvoegen", "join back"), a("let_go", "loslaten", "let go")],
+        "copy" | "split" => vec![a("adopt", "als nieuw object opnemen", "take in as a new object"), a("let_go", "loslaten", "let go")],
+        _ => vec![a("let_go", "loslaten", "let go")],
+    }
+}
+
+fn decided_word(f: &Finding) -> Option<&'static str> {
+    Some(match f {
+        Finding::ShapeEdited { ask: false, .. } | Finding::BoundEdited { ask: false, .. } => tr("ontwerp gewijzigd in de tekening; telt als ontwerp", "design changed in the drawing; counts as design"),
+        Finding::LooseHole { .. } => tr("een gat los gekopieerd; telt niet als object", "a hole copied on its own; not an object"),
+        Finding::Unfinished { .. } => tr("een onafgemaakte wijziging; telt als wijziging", "an unfinished change; counts as a change"),
+        Finding::Arrived { .. } => tr("uit een andere tekening gekomen", "came from another drawing"),
+        Finding::Newer { .. } => tr("van een nieuwere versie; alleen te lezen", "from a newer version; read only"),
+        Finding::LevelsConflict { .. } => tr("put met hoogtes die elkaar tegenspreken; de getallen van de leverancier zijn niet veranderd", "manhole with levels that contradict each other; the supplier's numbers are unchanged"),
+        Finding::GroundUnderPart => tr("staat op maaiveld dat maar onder een deel ervan bekend is", "stands on ground known under part of it"),
+        _ => return None,
+    })
+}
+
+pub fn open(d: &Drawing) -> (Vec<Question>, BTreeMap<&'static str, usize>) {
+    open_of(d.things.iter().map(|t| (t.id, t.kind.as_str(), t.findings.as_slice())), &d.kinds)
+}
+
+pub fn open_of<'a>(things: impl Iterator<Item = (Uuid, &'a str, &'a [Finding])>, kinds: &Kinds) -> (Vec<Question>, BTreeMap<&'static str, usize>) {
+    let mut grouped: BTreeMap<(&'static str, String), Vec<Json>> = BTreeMap::new();
+    let mut decided: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for (id, kind, findings) in things {
+        for f in findings {
+            if let Some(word) = decided_word(f) {
+                *decided.entry(word).or_default() += 1;
+            }
+            let Some(code) = question_of(f) else { continue };
+            let (detail, item) = match f {
+                Finding::BoundEdited { property, old, new, .. } => (property_word(kinds.get(kind), property), json!({"thing": id, "kind": kind, "property": property, "old": old, "new": new})),
+                _ => (String::new(), json!({"thing": id, "kind": kind})),
+            };
+            grouped.entry((code, detail)).or_default().push(item);
+        }
+    }
+    let questions = grouped.into_iter().map(|((code, detail), things)| Question { question: code, asks: asks(code, things.len(), &detail), answers: answers(code), things }).collect();
+    (questions, decided)
+}
+
+pub fn list() -> Result<(Json, String), String> {
+    let d = Drawing::read(None)?;
+    let (questions, decided) = open(&d);
+    let mut lines = Vec::new();
+    for q in &questions {
+        let options: Vec<String> = q.answers.iter().map(|(c, w)| format!("{c} = {w}")).collect();
+        lines.push(format!("{} · GIS_CHANGES QUESTION={} ANSWER=… · {}", q.asks, q.question, options.join(", ")));
+    }
+    for (word, n) in &decided {
+        lines.push(format!("{}: {word}", count(*n)));
+    }
+    if lines.is_empty() {
+        lines.push(tr("Geen open vragen: de tekening en Open Infra zijn het eens.", "No open questions: the drawing and Open Infra agree.").into());
+    }
+    let in_views = open_in_views(&d);
+    lines.extend(in_views.iter().cloned());
+    let open: usize = questions.iter().map(|q| q.things.len()).sum();
+    Ok((json!({"open": open, "questions": questions, "decided": decided, "views": in_views}), lines.join("\n")))
+}
+
+fn open_in_views(d: &Drawing) -> Vec<String> {
+    let mut out = Vec::new();
+    for view in views::stored().unwrap_or_default() {
+        let name = view.spec["name"].as_str().unwrap_or_default();
+        let title = if view.what == views::section::WHAT { format!("{} {name}", tr("Doorsnede", "Section")) } else { format!("{} {name}", tr("Hoeveelhedenstaat", "Quantity table")) };
+        let title = title.trim_end().to_string();
+        if view.frozen {
+            out.push(format!("{title}: {}", tr("bevroren; volgt de tekening niet", "frozen; does not follow the drawing")));
+            continue;
+        }
+        let Ok(drawn) = views::draw(&view, &d.doc, &d.kinds) else { continue };
+        let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+        for listed in drawn.report["listed"].as_array().into_iter().flatten() {
+            let reason = listed["reason"].as_str().unwrap_or_default().to_string();
+            let reason = if listed["drawn"].as_bool() == Some(false) { format!("{reason}, {}", tr("niet getekend", "not drawn")) } else { reason };
+            *reasons.entry(reason).or_default() += 1;
+        }
+        for row in drawn.report["rows"].as_array().into_iter().flatten() {
+            let unknown: Vec<String> = row["unknown"].as_array().into_iter().flatten().filter_map(|p| p.as_str()).map(|p| property_word(row["kind"].as_str().and_then(|k| d.kinds.get(k)), p)).collect();
+            if !unknown.is_empty() {
+                let kind = kind_word(&d.kinds, row["kind"].as_str().unwrap_or_default()).to_lowercase();
+                *reasons.entry(format!("{kind}: {} {}", unknown.join(", "), tr("onbekend", "unknown"))).or_default() += row["count"].as_u64().unwrap_or(0) as usize;
+            }
+        }
+        if !reasons.is_empty() {
+            let said: Vec<String> = reasons.into_iter().map(|(reason, n)| format!("{reason} ({})", count(n))).collect();
+            out.push(format!("{title}: {}", said.join("; ")));
+        }
+    }
+    out
+}
+
+fn chain(lines: &[[[f64; 2]; 2]]) -> Option<(Vec<[f64; 2]>, bool)> {
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 1e-6;
+    let mut left: Vec<[[f64; 2]; 2]> = lines.to_vec();
+    let first = left.remove(0);
+    let mut pts = vec![first[0], first[1]];
+    while !left.is_empty() {
+        let end = *pts.last()?;
+        let at = left.iter().position(|l| near(l[0], end) || near(l[1], end))?;
+        let l = left.remove(at);
+        pts.push(if near(l[0], end) { l[1] } else { l[0] });
+    }
+    let closed = pts.len() > 2 && near(pts[0], *pts.last()?);
+    if closed {
+        pts.pop();
+    }
+    Some((pts, closed))
+}
+
+fn join(d: &Drawing, t: &Thing) -> Result<Write, String> {
+    let mut by_part: BTreeMap<u32, Vec<&EntityType>> = BTreeMap::new();
+    for p in &t.parts {
+        if let Some(e) = d.entity(&p.handle) {
+            by_part.entry(p.part).or_default().push(e);
+        }
+    }
+    let mut shapes = Vec::new();
+    let mut removes = Vec::new();
+    let mut adds = Vec::new();
+    for (_, pieces) in by_part {
+        if pieces.len() == 1 && !shape::is_fragment(pieces[0]) {
+            shapes.push(pieces[0].clone());
+            continue;
+        }
+        let lines: Option<Vec<[[f64; 2]; 2]>> = pieces.iter().map(|e| match e {
+            EntityType::Line(l) => Some([[l.start.x, l.start.y], [l.end.x, l.end.y]]),
+            _ => None,
+        }).collect();
+        let (pts, closed) = lines.as_deref().and_then(chain).ok_or_else(|| format!("{} · {}", t.id, tr("de stukken sluiten niet op elkaar aan of bevatten bogen; teken de vorm opnieuw", "the pieces do not connect or hold arcs; draw the shape again")))?;
+        let first = pieces[0];
+        let mut joined = crate::emit::polyline(&pts, closed, false, &first.common().layer, first.common().linetype_scale, None);
+        joined.common_mut().extended_data = first.common().extended_data.clone();
+        removes.extend(pieces.iter().map(|e| e.common().handle));
+        adds.push(joined);
+    }
+    let mut r = t.record.clone().ok_or_else(|| format!("{} · {}", t.id, tr("dit object kan hier alleen gelezen worden", "this object can only be read here")))?;
+    let base_rev = r.rev;
+    r.rev += 1;
+    r.fp = shape::fingerprint(shapes.iter().chain(adds.iter()));
+    let data = r.encode()?;
+    for e in shapes.iter_mut().chain(adds.iter_mut()) {
+        e.common_mut().extended_data.upsert_record(data.clone());
+    }
+    let patch = vec![Patch { property: SHAPE.into(), layer: r.layer_of(SHAPE).unwrap_or(Layer::Supplied), old: None, new: Some(Value::Term("joined".into())) }];
+    Ok(Write { id: t.id, base_rev, record: Some(r), entities: shapes, adds, removes, layers: Vec::new(), patch, views: 0 })
+}
+
+fn let_go(d: &Drawing, t: &Thing) -> Write {
+    let mut removes = handles(&t.views);
+    let mut base_rev = t.rev;
+    if let Some((_, from)) = adoption(t) {
+        base_rev = 0;
+        let drawn: Vec<(u32, Option<shape::Ring>, EntityType)> = t.parts.iter().filter_map(|p| d.entity(&p.handle).map(|e| (p.part, p.ring, e.clone()))).collect();
+        if let Some(placed) = views::plan::placed_of(&drawn) {
+            removes.extend(went_with_copy(d, from, &placed));
+        }
+    }
+    let entities = t
+        .parts
+        .iter()
+        .filter_map(|p| d.entity(&p.handle))
+        .map(|e| {
+            let mut e = e.clone();
+            let x = &mut e.common_mut().extended_data;
+            x.remove_record(record::APP);
+            x.remove_record(crate::identity::APP);
+            e
+        })
+        .collect();
+    Write { id: t.id, base_rev, record: None, entities, adds: Vec::new(), removes, layers: Vec::new(), patch: vec![Patch { property: SHAPE.into(), layer: Layer::Corrected, old: None, new: Some(Value::Term("let_go".into())) }], views: 0 }
+}
+
+pub fn answer(question: &str, answer: &str, ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
+    let d = Drawing::read_with(if ids.is_empty() { None } else { Some(ids) }, false)?;
+    let wanted = |t: &&Thing| t.findings.iter().any(|f| question_of(f) == Some(question));
+    let things: Vec<&Thing> = d.things.iter().filter(wanted).collect();
+    if !answers(question).iter().any(|(c, _)| *c == answer) {
+        let options: Vec<String> = answers(question).into_iter().map(|(c, w)| format!("{c} ({w})")).collect();
+        return Err(format!("ANSWER={answer} · {} {}", tr("kies uit", "choose from"), options.join(", ")));
+    }
+    if things.is_empty() {
+        return Ok((json!({"answered": 0}), tr("Geen objecten met deze vraag.", "No objects with this question.").into()));
+    }
+    if (question, answer) == ("gone", "redraw") {
+        return super::update::redraw(&things.iter().map(|t| t.id).collect());
+    }
+    let layer = if answer == "design" { Layer::Designed } else { Layer::Corrected };
+    let mut writes = Vec::with_capacity(things.len());
+    for t in &things {
+        writes.push(match (question, answer) {
+            ("shape" | "size", _) => {
+                let bound = t.findings.iter().find_map(|f| match f {
+                    Finding::BoundEdited { property, new, ask: true, .. } => Some((property.clone(), *new)),
+                    _ => None,
+                });
+                let reshaped = t.findings.iter().any(|f| matches!(f, Finding::ShapeEdited { ask: true, .. }));
+                rewrite(&d, t, |r, _| {
+                    let mut patch = Vec::new();
+                    if reshaped {
+                        let old = r.set(SHAPE, layer, Value::Term(EDITED.into()));
+                        patch.push(Patch { property: SHAPE.into(), layer, old, new: Some(Value::Term(EDITED.into())) });
+                    }
+                    if let Some((property, new)) = &bound {
+                        let old = r.set(property, layer, Value::Number(*new));
+                        patch.push(Patch { property: property.clone(), layer, old, new: Some(Value::Number(*new)) });
+                    }
+                    Ok(patch)
+                })?
+            }
+            ("gone", _) => {
+                let status = if answer == "removed" { "removed" } else { "never_existed" };
+                Write { id: t.id, base_rev: d.journal.checkpoint.things.get(&t.id).map_or(0, |(rev, _)| *rev), record: None, entities: Vec::new(), adds: Vec::new(), removes: handles(&t.views), layers: Vec::new(), patch: vec![Patch { property: STATUS.into(), layer: Layer::Corrected, old: None, new: Some(Value::Term(status.into())) }], views: 0 }
+            }
+            ("exploded", "join") => join(&d, t)?,
+            ("copy" | "split", "adopt") => rewrite(&d, t, |_, _| Ok(Vec::new()))?,
+            _ => let_go(&d, t),
+        });
+    }
+    let n = writes.len();
+    let (seq, followed) = commit(tr("Open Infra: vraag beantwoorden", "Open Infra: answer a question"), Cause::Answer, writes)?;
+    let word = answers(question).into_iter().find(|(c, _)| *c == answer).map(|(_, w)| w).unwrap_or_default();
+    Ok((json!({"answered": n, "change": seq, "followed": followed}), format!("{} {}: {word} ({} {seq})", tr("Beantwoord voor", "Answered for"), count(n), tr("wijziging", "change"))))
+}

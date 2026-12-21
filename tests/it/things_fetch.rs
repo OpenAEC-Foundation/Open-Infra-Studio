@@ -1,0 +1,495 @@
+use std::collections::BTreeSet;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value as Json};
+
+use open_infra::gis::crs::{self, CrsInfo};
+use open_infra::sources::fetch::{self, Area, Delivery, Request};
+use open_infra::sources::form::{AxisOrder, Filter, Form, Key, KeyIn, Op};
+use open_infra::things::kinds::Kinds;
+
+const KEY: &str = "synthetic-key-7f3a";
+
+#[derive(Clone, Copy, Default)]
+struct Quirks {
+    cap: usize,
+    paging: bool,
+    count: bool,
+    silent: bool,
+    ignore_offset: bool,
+    ignore_bbox: bool,
+    ignore_filter: bool,
+    fail_deep: bool,
+    fail_from: usize,
+    overlap: bool,
+    conflict: bool,
+    foreign: bool,
+    geographic: bool,
+    swapped: bool,
+    key: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Ogc,
+    Arcgis,
+}
+
+struct Record {
+    id: Json,
+    served: Json,
+    lonlat: Option<Json>,
+    extent: [f64; 4],
+    lonlat_extent: [f64; 4],
+}
+
+fn read(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/forms").join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn grow(coordinates: &Json, e: &mut [f64; 4]) {
+    match coordinates.as_array().map(Vec::as_slice) {
+        Some([x, y, ..]) if x.is_number() => {
+            let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
+            *e = [e[0].min(x), e[1].min(y), e[2].max(x), e[3].max(y)];
+        }
+        Some(items) => items.iter().for_each(|i| grow(i, e)),
+        None => {}
+    }
+}
+
+fn extent_of(coordinates: &Json) -> [f64; 4] {
+    let mut e = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    grow(coordinates, &mut e);
+    e
+}
+
+fn esri_coordinates(g: &Json) -> Json {
+    match (&g["x"], &g["paths"], &g["rings"]) {
+        (x, _, _) if x.is_number() => json!([g["x"], g["y"]]),
+        (_, p, _) if p.is_array() => p.clone(),
+        (_, _, r) => r.clone(),
+    }
+}
+
+fn records(source: &str) -> (Kind, Vec<Record>, Json) {
+    let data: Json = serde_json::from_str(&read(&format!("served/{source}.json"))).unwrap();
+    match data.get("lonlat") {
+        Some(lonlat) => {
+            let records = data["features"].as_array().unwrap().iter().map(|f| Record {
+                id: f["id"].clone(),
+                served: f.clone(),
+                lonlat: Some(lonlat[f["id"].as_str().unwrap()].clone()),
+                extent: extent_of(&f["geometry"]["coordinates"]),
+                lonlat_extent: extent_of(&lonlat[f["id"].as_str().unwrap()]),
+            }).collect();
+            (Kind::Ogc, records, Json::Null)
+        }
+        None => {
+            let oid = data["layer"]["objectIdField"].as_str().map(str::to_owned).unwrap_or_else(|| {
+                data["layer"]["fields"].as_array().unwrap().iter().find(|f| f["type"] == "esriFieldTypeOID").unwrap()["name"].as_str().unwrap().to_owned()
+            });
+            let records = data["features"].as_array().unwrap().iter().map(|f| Record {
+                id: f["attributes"][&oid].clone(),
+                served: f.clone(),
+                lonlat: None,
+                extent: extent_of(&esri_coordinates(&f["geometry"])),
+                lonlat_extent: [0.0; 4],
+            }).collect();
+            (Kind::Arcgis, records, data["layer"].clone())
+        }
+    }
+}
+
+fn decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
+fn param<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    query.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+}
+
+fn numbers(text: &str) -> [f64; 4] {
+    let v: Vec<f64> = text.split(',').map(|n| n.trim().parse().unwrap()).collect();
+    [v[0], v[1], v[2], v[3]]
+}
+
+fn meets(e: [f64; 4], b: [f64; 4]) -> bool {
+    e[0] <= b[2] && e[2] >= b[0] && e[1] <= b[3] && e[3] >= b[1]
+}
+
+const URI_2154: &str = "http://www.opengis.net/def/crs/EPSG/0/2154";
+const URI_4326: &str = "http://www.opengis.net/def/crs/EPSG/0/4326";
+const URI_CRS84: &str = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
+
+struct Simulator {
+    kind: Kind,
+    records: Vec<Record>,
+    layer: Json,
+    quirks: Quirks,
+    host: String,
+    requests: Mutex<Vec<String>>,
+    pages: AtomicUsize,
+}
+
+impl Simulator {
+    fn failing(&self, offset: usize) -> bool {
+        let page = self.pages.fetch_add(1, Ordering::SeqCst) + 1;
+        (self.quirks.fail_deep && offset > 0) || (self.quirks.fail_from > 0 && page >= self.quirks.fail_from)
+    }
+
+    fn answer(&self, path: &str, query: &[(String, String)]) -> (u16, Json, Option<String>) {
+        if self.quirks.key && param(query, "token") != Some(KEY) {
+            return (401, json!({"error": {"code": 499, "message": "Token Required"}}), None);
+        }
+        match self.kind {
+            Kind::Ogc => self.ogc(path, query),
+            Kind::Arcgis => self.arcgis(path, query),
+        }
+    }
+
+    fn ogc(&self, path: &str, query: &[(String, String)]) -> (u16, Json, Option<String>) {
+        let own = if self.quirks.geographic { URI_4326 } else { URI_2154 };
+        if path.ends_with("/conformance") {
+            return (200, json!({"conformsTo": ["http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core"]}), None);
+        }
+        let Some((collection, rest)) = path.split_once("/collections/").map(|(_, r)| r.split_once("/items").unwrap_or((r, ""))) else {
+            return (404, json!({}), None);
+        };
+        if rest.is_empty() && !path.ends_with("/items") {
+            let items = format!("http://{}/ogc/collections/{collection}/items?f=geojson", self.host);
+            return (200, json!({"id": collection, "crs": [URI_CRS84, own], "storageCrs": own, "links": [{"rel": "items", "type": "application/geo+json", "href": items}]}), None);
+        }
+        let crs = param(query, "crs").unwrap_or(URI_CRS84);
+        let place = |r: &Record| -> Json {
+            let mut f = r.served.clone();
+            if crs != URI_2154 {
+                let lonlat = r.lonlat.clone().unwrap();
+                let swapped = self.quirks.swapped && crs != URI_CRS84;
+                f["geometry"]["coordinates"] = if swapped { json!([lonlat[1], lonlat[0]]) } else { lonlat };
+            }
+            f
+        };
+        let header = Some(format!("<{crs}>"));
+        if let Some(id) = rest.strip_prefix('/') {
+            return match self.records.iter().find(|r| r.id.as_str() == Some(id)) {
+                Some(r) => (200, place(r), header),
+                None => (404, json!({}), None),
+            };
+        }
+        let mut chosen: Vec<&Record> = self.records.iter().filter(|r| {
+            let Some(b) = param(query, "bbox").map(numbers) else { return true };
+            if self.quirks.ignore_bbox {
+                return true;
+            }
+            match param(query, "bbox-crs") {
+                Some(URI_2154) => meets(r.extent, b),
+                Some(URI_4326) => meets(r.lonlat_extent, [b[1], b[0], b[3], b[2]]),
+                _ => meets(r.lonlat_extent, b),
+            }
+        }).collect();
+        chosen.sort_by_key(|r| r.id.to_string());
+        let total = chosen.len();
+        let start = if self.quirks.ignore_offset { 0 } else { param(query, "startIndex").map_or(0, |s| s.parse().unwrap()) };
+        if self.failing(start) {
+            return (500, json!({"error": "page failed"}), None);
+        }
+        let limit: usize = param(query, "limit").map_or(10, |l| l.parse().unwrap());
+        let size = limit.min(self.quirks.cap);
+        let page: Vec<Json> = chosen.iter().skip(start).take(size).map(|r| place(r)).collect();
+        let mut body = json!({"type": "FeatureCollection", "features": page, "numberReturned": page.len(), "links": []});
+        if self.quirks.count {
+            body["numberMatched"] = json!(total);
+        }
+        let more = start + page.len() < total;
+        if more && self.quirks.paging && !self.quirks.silent {
+            let host = if self.quirks.foreign { "198.51.100.7:9" } else { self.host.as_str() };
+            let kept: Vec<String> = query.iter().filter(|(k, _)| k != "startIndex").map(|(k, v)| format!("{k}={}", open_infra::gis::http::encode(v))).collect();
+            let next = format!("http://{host}{path}?{}&startIndex={}", kept.join("&"), start + page.len());
+            body["links"] = json!([{"rel": "next", "type": "application/geo+json", "href": next}]);
+        }
+        (200, body, header)
+    }
+
+    fn arcgis(&self, path: &str, query: &[(String, String)]) -> (u16, Json, Option<String>) {
+        if !path.ends_with("/query") {
+            let mut layer = self.layer.clone();
+            layer["maxRecordCount"] = json!(self.quirks.cap);
+            layer["advancedQueryCapabilities"]["supportsPagination"] = json!(self.quirks.paging);
+            return (200, layer, None);
+        }
+        let where_clause = param(query, "where").unwrap_or("1=1");
+        let field_test = |r: &Record| -> bool {
+            if self.quirks.ignore_filter || where_clause == "1=1" {
+                return true;
+            }
+            let (field, value) = where_clause.split_once(" > ").unwrap();
+            r.served["attributes"][field].as_f64().is_some_and(|v| v > value.parse::<f64>().unwrap())
+        };
+        let b = numbers(param(query, "geometry").unwrap());
+        let mut chosen: Vec<&Record> = self.records.iter().filter(|r| (self.quirks.ignore_bbox || meets(r.extent, b)) && field_test(r)).collect();
+        chosen.sort_by_key(|r| r.id.as_u64());
+        if param(query, "returnCountOnly") == Some("true") {
+            return (200, json!({"count": chosen.len()}), None);
+        }
+        let offset: usize = if self.quirks.ignore_offset { 0 } else { param(query, "resultOffset").map_or(0, |o| o.parse().unwrap()) };
+        if self.failing(offset) {
+            return (500, json!({"error": "page failed"}), None);
+        }
+        let asked: usize = param(query, "resultRecordCount").map_or(self.quirks.cap, |c| c.parse().unwrap());
+        let size = if self.quirks.paging { asked.min(self.quirks.cap) } else { self.quirks.cap };
+        let from = if (self.quirks.overlap || self.quirks.conflict) && offset > 0 { offset - 1 } else { offset };
+        let mut page: Vec<Json> = chosen.iter().skip(from).take(size).map(|r| r.served.clone()).collect();
+        if self.quirks.conflict && offset > 0 {
+            page[0]["attributes"]["top_above_ground_ft"] = json!(-1.0);
+        }
+        let more = offset + size < chosen.len();
+        (200, json!({"features": page, "exceededTransferLimit": more && !self.quirks.silent}), None)
+    }
+}
+
+fn serve(source: &str, quirks: Quirks) -> (Arc<Simulator>, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let (kind, records, layer) = records(source);
+    let simulator = Arc::new(Simulator { kind, records, layer, quirks, host: host.clone(), requests: Mutex::new(Vec::new()), pages: AtomicUsize::new(0) });
+    let shared = simulator.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0; 8192];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..n]);
+            }
+            let text = String::from_utf8_lossy(&request).to_string();
+            let target = text.split_whitespace().nth(1).unwrap_or("/").to_owned();
+            shared.requests.lock().unwrap().push(text);
+            let (path, raw) = target.split_once('?').unwrap_or((&target, ""));
+            let query: Vec<(String, String)> = raw.split('&').filter(|p| !p.is_empty()).map(|p| {
+                let (k, v) = p.split_once('=').unwrap_or((p, ""));
+                (decode(k), decode(v))
+            }).collect();
+            let (status, body, crs) = shared.answer(&decode(path), &query);
+            let body = body.to_string();
+            let crs = crs.map(|c| format!("Content-Crs: {c}\r\n")).unwrap_or_default();
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{crs}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    (simulator, host)
+}
+
+fn form(source: &str, host: &str) -> Form {
+    let mut form = Form::parse(&read(&format!("{source}.json")), &Kinds::shipped().unwrap()).unwrap();
+    form.url = match form.technique.as_str() {
+        "ogcapi_features" => format!("http://{host}/ogc"),
+        _ => format!("http://{host}/arcgis/rest/services/x/FeatureServer"),
+    };
+    form
+}
+
+fn register_gda2020() {
+    crs::register(CrsInfo { code: "EPSG:7844".into(), name: "GDA2020".into(), region: "test".into(), proj4: "+proj=longlat +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +no_defs".into() });
+    crs::register_frame("EPSG:7844", "Geocentric Datum of Australia 2020");
+}
+
+struct Case {
+    name: &'static str,
+    source: &'static str,
+    quirks: Quirks,
+    change: fn(&mut Form),
+    most: Option<u64>,
+    complete: bool,
+    short: &'static [&'static str],
+    notes: &'static [&'static str],
+}
+
+fn served_box(simulator: &Simulator) -> [f64; 4] {
+    let lonlat = simulator.quirks.geographic;
+    let e = simulator.records.iter().map(|r| if lonlat { r.lonlat_extent } else { r.extent })
+        .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, e| [a[0].min(e[0]), a[1].min(e[1]), a[2].max(e[2]), a[3].max(e[3])]);
+    let (w, h) = (e[2] - e[0], e[3] - e[1]);
+    [e[0] + 0.2 * w, e[1] + 0.2 * h, e[2] - 0.2 * w, e[3] - 0.2 * h]
+}
+
+fn lonlat_of([x, y]: [f64; 2]) -> [f64; 2] {
+    let r = 6_378_137.0;
+    [(x / r).to_degrees(), (2.0 * (y / r).exp().atan() - std::f64::consts::FRAC_PI_2).to_degrees()]
+}
+
+fn area(simulator: &Simulator, source: &str) -> Area {
+    let b = served_box(simulator);
+    match source {
+        "lyon-trees" if simulator.quirks.geographic => Area { crs: "EPSG:4326".into(), bbox: b },
+        "lyon-trees" => Area { crs: "EPSG:2154".into(), bbox: b },
+        "invented-buildings" => {
+            let (lo, hi) = (lonlat_of([b[0], b[1]]), lonlat_of([b[2], b[3]]));
+            Area { crs: "EPSG:4326".into(), bbox: [lo[0], lo[1], hi[0], hi[1]] }
+        }
+        _ => Area { crs: "EPSG:7844".into(), bbox: b },
+    }
+}
+
+fn expected(simulator: &Simulator, keep: fn(&Json) -> bool) -> BTreeSet<String> {
+    let b = served_box(simulator);
+    let lonlat = simulator.quirks.geographic;
+    simulator.records.iter().filter(|r| meets(if lonlat { r.lonlat_extent } else { r.extent }, b) && keep(&r.served))
+        .map(|r| r.id.as_str().map_or_else(|| r.id.to_string(), str::to_owned)).collect()
+}
+
+fn first_vertex(coordinates: &Json) -> [f64; 2] {
+    let mut c = coordinates;
+    while c[0].is_array() {
+        c = &c[0];
+    }
+    [c[0].as_f64().unwrap(), c[1].as_f64().unwrap()]
+}
+
+fn reasons<T: serde::Serialize>(items: &[T], tag: &str) -> Vec<String> {
+    items.iter().map(|i| serde_json::to_value(i).unwrap()[tag].as_str().unwrap().to_owned()).collect()
+}
+
+fn run(case: &Case) -> (Result<Delivery, String>, Arc<Simulator>) {
+    let (simulator, host) = serve(case.source, case.quirks);
+    let mut form = form(case.source, &host);
+    (case.change)(&mut form);
+    let never = || false;
+    let key = case.quirks.key.then_some(KEY);
+    let layer = form.layers[0].name.clone();
+    let delivery = fetch::fetch(Request { form: &form, layer: &layer, area: area(&simulator, case.source), key, most: case.most, cancelled: &never });
+    (delivery, simulator)
+}
+
+fn tall(record: &Json) -> bool {
+    record["attributes"]["top_above_ground_ft"].as_f64().is_some_and(|h| h > 100.0)
+}
+
+fn a_tree(record: &Json) -> bool {
+    !matches!(record["properties"]["genre"].as_str(), Some("Souche" | "Emplacement libre"))
+}
+
+#[test]
+fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() {
+    register_gda2020();
+    let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
+    let none = |_: &mut Form| {};
+    let cases = [
+        Case { name: "ogc pages", source: "lyon-trees", quirks: paged, change: none, most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "arcgis pages", source: "invented-buildings", quirks: paged, change: none, most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "page limit splits the area", source: "invented-sewer-pipes", quirks: Quirks { cap: 20, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
+        Case { name: "silent cap with a count", source: "lyon-trees", quirks: Quirks { cap: 20, count: true, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
+        Case { name: "silent cap on arcgis", source: "invented-buildings", quirks: Quirks { silent: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
+        Case { name: "offset ignored", source: "invented-buildings", quirks: Quirks { ignore_offset: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
+        Case { name: "next link ignored offset", source: "lyon-trees", quirks: Quirks { ignore_offset: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
+        Case { name: "deep page fails, smaller areas do not", source: "invented-sewer-pipes", quirks: Quirks { fail_deep: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["page-failed", "split"] },
+        Case { name: "server fails halfway", source: "invented-sewer-pipes", quirks: Quirks { fail_from: 2, ..paged }, change: none, most: None, complete: false, short: &["failed", "fewer"], notes: &["page-failed"] },
+        Case { name: "pages overlap", source: "invented-buildings", quirks: Quirks { overlap: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["duplicates"] },
+        Case { name: "same id differs", source: "invented-buildings", quirks: Quirks { conflict: true, ..paged }, change: none, most: None, complete: false, short: &["conflict"], notes: &[] },
+        Case { name: "next page on another host", source: "lyon-trees", quirks: Quirks { foreign: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["page-failed", "split"] },
+        Case { name: "bbox ignored", source: "invented-buildings", quirks: Quirks { ignore_bbox: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["outside"] },
+        Case { name: "filter ignored", source: "invented-buildings", quirks: Quirks { ignore_filter: true, ..paged }, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &["filtered-here"] },
+        Case { name: "filter honoured", source: "invented-buildings", quirks: paged, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "limit", source: "invented-sewer-pipes", quirks: paged, change: none, most: Some(30), complete: false, short: &["limit", "fewer"], notes: &[] },
+        Case { name: "lat-first bbox, lon-first answer", source: "lyon-trees", quirks: Quirks { geographic: true, ..paged }, change: |f| f.request_crs = Some("EPSG:4326".into()), most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "key", source: "invented-buildings", quirks: Quirks { key: true, ..paged }, change: |f| f.key = Some(Key { name: "token".into(), place: KeyIn::Query }), most: None, complete: true, short: &[], notes: &[] },
+    ];
+    for case in &cases {
+        let (delivery, simulator) = run(case);
+        let delivery = delivery.unwrap_or_else(|e| panic!("{}: {e}", case.name));
+        let says = format!("{}: {:?} {:?}", case.name, delivery.short, delivery.notes);
+        assert_eq!(delivery.complete, case.complete, "{says}");
+        assert_eq!(reasons(&delivery.short, "reason"), case.short, "{says}");
+        let notes = reasons(&delivery.notes, "note");
+        assert!(case.notes.iter().all(|n| notes.iter().any(|m| m == n)), "{says}");
+        let ids: Vec<String> = delivery.features.iter().map(|f| f["id"].as_str().map_or_else(|| f["id"].to_string(), str::to_owned)).collect();
+        let unique: BTreeSet<String> = ids.iter().cloned().collect();
+        assert_eq!(unique.len(), ids.len(), "{says}: an object came twice");
+        let keep = match (case.name.starts_with("filter"), case.source) {
+            (true, _) => tall,
+            (false, "lyon-trees") => a_tree,
+            _ => |_: &Json| true,
+        };
+        let wanted = expected(&simulator, keep);
+        assert!(!wanted.is_empty(), "{says}");
+        if case.complete {
+            assert_eq!(unique, wanted, "{says}");
+        } else {
+            assert!(unique.is_subset(&wanted), "{says}");
+        }
+        for feature in &delivery.features {
+            let record = simulator.records.iter().find(|r| r.id == feature["id"]).unwrap();
+            let truth = match (&record.lonlat, delivery.crs.as_str()) {
+                (Some(lonlat), "EPSG:4326") => first_vertex(lonlat),
+                (Some(_), _) => first_vertex(&record.served["geometry"]["coordinates"]),
+                (None, _) => first_vertex(&esri_coordinates(&record.served["geometry"])),
+            };
+            assert_eq!(first_vertex(&feature["geometry"]["coordinates"]), truth, "{says}: {} moved", feature["id"]);
+        }
+        if case.quirks.key {
+            let requests = simulator.requests.lock().unwrap();
+            assert!(requests.iter().all(|r| r.contains(KEY)), "{says}");
+            assert!(!serde_json::to_string(&delivery).unwrap().contains(KEY), "{says}: the key is in the delivery");
+        }
+    }
+}
+
+#[test]
+fn a_form_field_is_followed_or_refused() {
+    let never = || false;
+    let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
+    let (simulator, host) = serve("invented-buildings", Quirks { key: true, ..paged });
+    let here = area(&simulator, "invented-buildings");
+    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", area: here.clone(), key, most: None, cancelled: &never });
+    let mut base = form("invented-buildings", &host);
+    base.key = Some(Key { name: "token".into(), place: KeyIn::Query });
+    let mut unknown = base.clone();
+    unknown.technique = "wfs_two".into();
+    let refused = ask(&unknown, Some(KEY)).unwrap_err();
+    assert!(refused.contains("ogcapi_features") && refused.contains("arcgis_layer"), "{refused}");
+    let mut asset = base.clone();
+    asset.layers[0].asset.insert("gsd".into(), json!(0.5));
+    assert!(ask(&asset, Some(KEY)).unwrap_err().contains("asset"));
+    let mut field = base.clone();
+    field.filter = vec![Filter { field: "ROOF".into(), op: Op::Null, value: None }];
+    let refused = ask(&field, Some(KEY)).unwrap_err();
+    assert!(refused.contains("ROOF") && refused.contains("top_above_ground_ft") && !refused.contains(KEY), "{refused}");
+    let refused = ask(&base, Some("not-the-key-9c1d")).unwrap_err();
+    assert!(!refused.contains("not-the-key-9c1d"), "{refused}");
+    let swapped = Case { name: "stated axis order is wrong", source: "lyon-trees", quirks: paged, change: |f| f.axis_order = AxisOrder::NorthEast, most: None, complete: false, short: &[], notes: &[] };
+    let refused = run(&swapped).0.unwrap_err();
+    assert!(refused.contains("axis_order"), "{refused}");
+    let (simulator, host) = serve("invented-sewer-pipes", paged);
+    let pipes = form("invented-sewer-pipes", &host);
+    let stop = || simulator.requests.lock().unwrap().len() >= 4;
+    let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, cancelled: &stop }).unwrap();
+    let short: Vec<String> = cancelled.short.iter().map(|s| serde_json::to_value(s).unwrap()["reason"].as_str().unwrap().to_owned()).collect();
+    assert!(!cancelled.complete && short == ["cancelled", "fewer"] && cancelled.features.len() == 40, "{:?}", cancelled.short);
+}

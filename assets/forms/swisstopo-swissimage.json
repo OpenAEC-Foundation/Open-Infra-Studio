@@ -1,0 +1,94 @@
+{
+  "form": 1,
+  "id": "swisstopo-swissimage",
+  "revision": 2,
+  "name": {
+    "en": "swisstopo SWISSIMAGE 10 cm (Switzerland, LV95)"
+  },
+  "provider": "swisstopo",
+  "subject": "aerial",
+  "coverage": {
+    "box": [
+      5.9,
+      45.8,
+      10.5,
+      47.9
+    ]
+  },
+  "attribution": "©swisstopo; Includes material © (2016-2018) Planet. All rights reserved",
+  "terms": {
+    "read": [
+      "https://www.swisstopo.admin.ch/de/zeitreise-luftbilder",
+      "https://www.swisstopo.admin.ch/de/orthobilder-swissimage-10-cm",
+      "https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste"
+    ],
+    "commercial": "yes",
+    "automated": "unclear",
+    "copies": "yes",
+    "public_sample": "yes",
+    "applies": [
+      {
+        "says": "Die Zeitreise Luftbilder ist im Kartenviewer des Geoportals des Bundes map.geo.admin.ch integriert (Layer SWISSIMAGE Zeitreise).",
+        "at": "page https://www.swisstopo.admin.ch/de/zeitreise-luftbilder"
+      },
+      {
+        "says": "Das Orthofotomosaik SWISSIMAGE 10 cm ist eine Zusammensetzung der neuen digitalen Farbluftbilder über die ganze Schweiz",
+        "at": "page https://www.swisstopo.admin.ch/de/orthobilder-swissimage-10-cm"
+      },
+      {
+        "says": "Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden.",
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste"
+      }
+    ],
+    "evidence": {
+      "commercial": {
+        "says": "Weiter dürfen sie angereichert, bearbeitet sowie auch kommerziell genutzt werden.",
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste"
+      },
+      "copies": {
+        "says": "Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden.",
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste"
+      },
+      "public_sample": {
+        "says": "Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden.",
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste"
+      }
+    }
+  },
+  "technique": "wmts",
+  "url": "https://wmts.geo.admin.ch/EPSG/2056/1.0.0/WMTSCapabilities.xml",
+  "layers": [
+    {
+      "name": "ch.swisstopo.swissimage-product"
+    }
+  ],
+  "axis_order": "auto",
+  "limits": {},
+  "delivery": "image",
+  "filled_by": "filler",
+  "check": {
+    "sample": {
+      "area": [
+        2600000.0,
+        1199600.0,
+        2600256.0,
+        1199856.0
+      ],
+      "crs": "EPSG:2056"
+    },
+    "expect": {
+      "values": [
+        {
+          "id": "2600000 1199600 2600256 1199856",
+          "property": "image",
+          "equals": "https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ch.swisstopo.swissimage-product&STYLES=&CRS=EPSG:2056&BBOX=2600000,1199600,2600256,1199856&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "checked": "2026-12-16T14:26:43.954410579+01:00",
+    "result": "1 objects, 0 pieces of evidence found",
+    "by": "checker",
+    "digest": "007bb359af4db794"
+  }
+}

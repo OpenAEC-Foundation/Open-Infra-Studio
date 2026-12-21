@@ -1,0 +1,313 @@
+standard	kind	when	view	layer	paper	color	lineweight	linetype
+nlcs	*	existing	status	B
+nlcs	*	planned	status	N
+nlcs	*	under_construction	status	N
+nlcs	*	removed	status	V
+nlcs	*	unknown	status	B
+nlcs	*	disused	status	B				DISUSED
+nlcs	*	temporary	status	T
+neutral	*	existing	status	EXST
+neutral	*	planned	status	NEWW			0.5	
+neutral	*	under_construction	status	UNDER_CONSTRUCTION
+neutral	*	removed	status	DEMO				OI-DASHED
+neutral	*	unknown	status	UNKN				OI-DOTTED
+neutral	*	disused	status	DISU				DISUSED
+neutral	*	temporary	status	TEMP
+nlcs	tree		shape	GR/BOOM_KROON
+nlcs	tree		label	GR/BOOM	1.8
+nlcs	building		shape	OG/BEBOUWING
+nlcs	building		hatch	OG/BEBOUWING	2.5
+nlcs	sewer_pipe	system=foul	shape	RI/DWA_RIOOLLEIDING
+nlcs	sewer_pipe	system=storm	shape	RI/HWA_RIOOLLEIDING
+nlcs	sewer_pipe	system=combined	shape	RI/GWA_RIOOLLEIDING
+nlcs	sewer_pipe		shape	RI/OVERIG_RIOOLLEIDING
+nlcs	sewer_pipe	system=foul	label	RI/DWA_RIOOLLEIDING	1.8
+nlcs	sewer_pipe	system=storm	label	RI/HWA_RIOOLLEIDING	1.8
+nlcs	sewer_pipe	system=combined	label	RI/GWA_RIOOLLEIDING	1.8
+nlcs	sewer_pipe		label	RI/OVERIG_RIOOLLEIDING	1.8
+nlcs	manhole		shape	RI/OVERIG_RIOOLPUT
+nlcs	manhole		label	RI/OVERIG_RIOOLPUT	1.8
+neutral	tree		shape	TREE		3	0.18	CONTINUOUS
+neutral	tree		label	TREE	1.8	3	0.13	CONTINUOUS
+neutral	building		shape	BUILDING		7	0.35	CONTINUOUS
+neutral	building		hatch	BUILDING	2.5	8	0.09	CONTINUOUS
+neutral	sewer_pipe	system=foul	shape	SEWER-FOUL		30	0.35	CONTINUOUS
+neutral	sewer_pipe	system=storm	shape	SEWER-STORM		150	0.35	CONTINUOUS
+neutral	sewer_pipe	system=combined	shape	SEWER-COMBINED		210	0.35	CONTINUOUS
+neutral	sewer_pipe		shape	SEWER		30	0.35	CONTINUOUS
+neutral	sewer_pipe	system=foul	label	SEWER-FOUL	1.8	30	0.18	CONTINUOUS
+neutral	sewer_pipe	system=storm	label	SEWER-STORM	1.8	150	0.18	CONTINUOUS
+neutral	sewer_pipe	system=combined	label	SEWER-COMBINED	1.8	210	0.18	CONTINUOUS
+neutral	sewer_pipe		label	SEWER	1.8	30	0.18	CONTINUOUS
+nlcs	parcel		shape	KG/GRENS_PERCEEL	
+nlcs	parcel		label	KG/GRENS_PERCEEL	1.8
+nlcs	road_surface	surface=asphalt	shape	VH/GESLOTENVERHARDING_ASFALT	
+nlcs	road_surface	surface=concrete	shape	VH/GESLOTENVERHARDING_BETON	
+nlcs	road_surface	surface=block_paving	shape	VH/OPENVERHARDING_BETONSTRAATSTEEN	
+nlcs	road_surface	surface=tiles	shape	VH/OPENVERHARDING_TEGEL	
+nlcs	road_surface	surface=brick	shape	VH/OPENVERHARDING_STRAATBAKSTEEN	
+nlcs	road_surface	surface=natural_stone	shape	VH/OPENVERHARDING_NATUURSTEEN	
+nlcs	road_surface	surface=gravel	shape	VH/HALFVERHARDING_GRAVEL	
+nlcs	road_surface	surface=semi_paved	shape	VH/HALFVERHARDING	
+nlcs	road_surface	surface=unpaved	shape	VH/ONVERHARD	
+nlcs	road_surface		shape	VH/GESLOTENVERHARDING	
+nlcs	road_surface		hatch	VH/GESLOTENVERHARDING	4.0
+nlcs	road_edge		shape	VH/MATERIAALGRENS	
+nlcs	kerb		shape	VH/KANTOPSLUITING	
+nlcs	kerb		label	VH/KANTOPSLUITING	1.8
+nlcs	footway	surface=asphalt	shape	VH/GESLOTENVERHARDING_ASFALT	
+nlcs	footway	surface=concrete	shape	VH/GESLOTENVERHARDING_BETON	
+nlcs	footway	surface=block_paving	shape	VH/OPENVERHARDING_BETONSTRAATSTEEN	
+nlcs	footway	surface=tiles	shape	VH/OPENVERHARDING_TEGEL	
+nlcs	footway	surface=brick	shape	VH/OPENVERHARDING_STRAATBAKSTEEN	
+nlcs	footway	surface=natural_stone	shape	VH/OPENVERHARDING_NATUURSTEEN	
+nlcs	footway	surface=gravel	shape	VH/HALFVERHARDING_GRAVEL	
+nlcs	footway	surface=semi_paved	shape	VH/HALFVERHARDING	
+nlcs	footway	surface=unpaved	shape	VH/ONVERHARD	
+nlcs	footway		shape	VH/OPENVERHARDING_TEGEL	
+nlcs	footway		hatch	VH/OPENVERHARDING_TEGEL	2.0
+nlcs	water_course	water_type=ditch	shape	OG/WATER_SLOOT	
+nlcs	water_course	water_type=canal	shape	OG/WATER_KANAAL	
+nlcs	water_course	water_type=river	shape	OG/WATER_RIVIER	
+nlcs	water_course	water_type=stream	shape	OG/WATER_BEEK	
+nlcs	water_course		shape	OG/WATER	
+nlcs	water_course		label	OG/WATER	1.8
+nlcs	water_body	water_type=sea	shape	OG/WATER_ZEE	
+nlcs	water_body	water_type=lake	shape	OG/WATER_MEER	
+nlcs	water_body	water_type=pond	shape	OG/WATER_VIJVER	
+nlcs	water_body	water_type=river	shape	OG/WATER_RIVIER	
+nlcs	water_body	water_type=canal	shape	OG/WATER_KANAAL	
+nlcs	water_body	water_type=ditch	shape	OG/WATER_SLOOT	
+nlcs	water_body	water_type=stream	shape	OG/WATER_BEEK	
+nlcs	water_body	water_type=harbour	shape	OG/WATER_HAVEN	
+nlcs	water_body		shape	OG/WATER	
+nlcs	water_body		hatch	OG/WATER	2.0
+nlcs	water_body		label	OG/WATER	1.8
+nlcs	bank		shape	GW/TALUD	
+nlcs	bank		hatch	GW/TALUDARCERING	3.0
+nlcs	rail_track	rail_type=tram	shape	AM/AS_SPOOR_TRAM	
+nlcs	rail_track	rail_type=light_rail	shape	AM/AS_SPOOR_METRO	
+nlcs	rail_track	rail_type=metro	shape	AM/AS_SPOOR_METRO	
+nlcs	rail_track	rail_type=train	shape	AM/AS_SPOOR_TREIN	
+nlcs	rail_track		shape	AM/AS_SPOOR	
+nlcs	rail_track		label	AM/AS_SPOOR	1.8
+nlcs	water_main		shape	KL/WATER_TRANSPORTLEIDING	
+nlcs	water_main		label	KL/WATER_TRANSPORTLEIDING	1.8
+nlcs	gas_main	pressure=low	shape	KL/GAS_LD_HOOFDLEIDING	
+nlcs	gas_main	pressure=high	shape	KL/GAS_HD_HOOFDLEIDING	
+nlcs	gas_main		shape	KL/GAS	
+nlcs	gas_main		label	KL/GAS	1.8
+nlcs	power_cable	voltage=low	shape	KL/ET_LS	
+nlcs	power_cable	voltage=lighting	shape	KL/ET_LS	
+nlcs	power_cable	voltage=medium	shape	KL/ET_MS	
+nlcs	power_cable	voltage=high	shape	KL/ET_HS	
+nlcs	power_cable	voltage=extra_high	shape	KL/ET_ZHS	
+nlcs	power_cable		shape	KL/ET	
+nlcs	power_cable		label	KL/ET	1.8
+nlcs	telecom_cable	cable_type=fibre	shape	KL/DATA_TELECOM_GLASVEZEL	
+nlcs	telecom_cable	cable_type=copper	shape	KL/DATA_TELECOM_KOPER	
+nlcs	telecom_cable	cable_type=duct	shape	KL/DATA_TELECOM_MANTELBUIS	
+nlcs	telecom_cable		shape	KL/DATA_TELECOM	
+nlcs	telecom_cable		label	KL/DATA_TELECOM	1.8
+nlcs	heat_pipe	flow=supply	shape	KL/WARMTENET_TRANSPORTLEIDING_AANVOER	
+nlcs	heat_pipe	flow=return	shape	KL/WARMTENET_TRANSPORTLEIDING_RETOUR	
+nlcs	heat_pipe		shape	KL/WARMTENET_TRANSPORTLEIDING	
+nlcs	heat_pipe		label	KL/WARMTENET_TRANSPORTLEIDING	1.8
+nlcs	hydrant	hydrant_type=pillar	shape	KL/WATER_BRANDLEIDING_BRANDHYDRANT_BOVENGRONDS	
+nlcs	hydrant	hydrant_type=underground	shape	KL/WATER_BRANDLEIDING_BRANDHYDRANT_ONDERGRONDS	
+nlcs	hydrant		shape	KL/WATER_BRANDLEIDING_BRANDHYDRANT	
+nlcs	hydrant		label	KL/WATER_BRANDLEIDING_BRANDHYDRANT	1.8
+nlcs	valve	network=gas	shape	KL/GAS_HULPSTUK_AFSLUITER	
+nlcs	valve	network=heat	shape	KL/WARMTENET_HULPSTUK_AFSLUITER	
+nlcs	valve		shape	KL/WATER_HULPSTUK_AFSLUITER	
+nlcs	valve		label	KL/WATER_HULPSTUK_AFSLUITER	1.8
+nlcs	street_light		shape	OV/LICHTMAST	
+nlcs	street_light		label	OV/LICHTMAST	1.8
+nlcs	sign		shape	VW/VERKEERSTEKEN_BORD	
+nlcs	sign		label	VW/VERKEERSTEKEN_BORD	1.8
+nlcs	gully		shape	RI/HWA_KOLK_STRAATKOLK	
+nlcs	furniture	furniture_type=bench	shape	IE/MEUBILAIR_WEGMEUBILAIR_ZITBANK	
+nlcs	furniture	furniture_type=bin	shape	IE/MEUBILAIR_WEGMEUBILAIR_AFVALBAK	
+nlcs	furniture	furniture_type=bollard	shape	IE/MEUBILAIR_WEGMEUBILAIR_PAAL	
+nlcs	furniture	furniture_type=bicycle_rack	shape	IE/MEUBILAIR_WEGMEUBILAIR_FIETSENREK	
+nlcs	furniture	furniture_type=shelter	shape	IE/MEUBILAIR_WEGMEUBILAIR_ABRI	
+nlcs	furniture	furniture_type=fountain	shape	IE/MEUBILAIR_WEGMEUBILAIR_FONTEIN	
+nlcs	furniture	furniture_type=play_equipment	shape	IE/MEUBILAIR_WEGMEUBILAIR_SPEELTOESTEL	
+nlcs	furniture	furniture_type=post_box	shape	IE/MEUBILAIR_WEGMEUBILAIR_BRIEVENBUS	
+nlcs	furniture		shape	IE/MEUBILAIR_WEGMEUBILAIR	
+nlcs	furniture		label	IE/MEUBILAIR_WEGMEUBILAIR	1.8
+nlcs	hedge		shape	GR/HAAG	
+nlcs	hedge		label	GR/HAAG	1.8
+nlcs	green_area	cover=grass	shape	GR/GRAS	
+nlcs	green_area	cover=shrubs	shape	GR/BEPLANTING_CULTUUR_HEESTERS	
+nlcs	green_area	cover=flower_bed	shape	GR/PERK	
+nlcs	green_area	cover=woodland	shape	GR/BEPLANTING_NATUUR_BOS	
+nlcs	green_area		shape	GR/GROENVOORZIENING	
+nlcs	green_area		hatch	GR/GROENVOORZIENING	3.0
+nlcs	fence		shape	IE/TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK	
+nlcs	wall	wall_type=retaining	shape	GK/KEERWAND	
+nlcs	wall	wall_type=sheet_pile	shape	GK/KEERWAND_DAMWAND	
+nlcs	wall	wall_type=noise_barrier	shape	KW/KUNSTWERK_GELUIDSWERING_SCHERM	
+nlcs	wall		shape	IE/TERREINAFSCHEIDING_KUNSTMATIG_MUUR	
+nlcs	bridge		shape	KW/KUNSTWERK_BRUG	
+nlcs	bridge		hatch	KW/KUNSTWERK_BRUG	2.0
+nlcs	bridge		label	KW/KUNSTWERK_BRUG	2.5
+nlcs	culvert		shape	KW/KUNSTWERK_DUIKER	
+nlcs	culvert		label	KW/KUNSTWERK_DUIKER	1.8
+nlcs	contour	interval=major	shape	OG/HOOGTELIJN_MAJOR	
+nlcs	contour	interval=minor	shape	OG/HOOGTELIJN_MINOR	
+nlcs	contour		shape	OG/HOOGTELIJN	
+nlcs	contour		label	OG/HOOGTELIJN	1.8
+nlcs	spot_height		shape	OG/HOOGTEPUNT	
+nlcs	spot_height		label	OG/HOOGTEPUNT	1.8
+nlcs	boundary	level=municipality	shape	KG/GRENS_GEMEENTE	
+nlcs	boundary	level=region	shape	KG/GRENS_PROVINCIE	
+nlcs	boundary	level=country	shape	KG/GRENS_LAND	
+nlcs	boundary	level=district	shape	KG/GRENS_WIJK	
+nlcs	boundary	level=neighbourhood	shape	KG/GRENS_WIJK	
+nlcs	boundary	level=zoning	shape	KG/GRENS_BESTEMMINGSPLAN	
+nlcs	boundary	level=water_board	shape	KG/GRENS_WATERSCHAP	
+nlcs	boundary		shape	KG/GRENS	
+nlcs	boundary		label	KG/GRENS	2.5
+nlcs	borehole		shape	MO/ONDERZOEK_BORING	
+nlcs	borehole		label	MO/ONDERZOEK_BORING	1.8
+neutral	parcel		shape	PARCEL		1	0.18	CONTINUOUS
+neutral	parcel		label	PARCEL	1.8	1	0.13	CONTINUOUS
+neutral	road_surface	surface=asphalt	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
+neutral	road_surface	surface=concrete	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
+neutral	road_surface	surface=block_paving	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
+neutral	road_surface	surface=tiles	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
+neutral	road_surface	surface=brick	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
+neutral	road_surface	surface=natural_stone	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
+neutral	road_surface	surface=gravel	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
+neutral	road_surface	surface=semi_paved	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
+neutral	road_surface	surface=unpaved	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
+neutral	road_surface		shape	ROAD-SURFACE		8	0.18	CONTINUOUS
+neutral	road_surface		hatch	ROAD-SURFACE	4.0	9	0.09	CONTINUOUS
+neutral	road_edge		shape	ROAD-EDGE		7	0.25	CONTINUOUS
+neutral	kerb		shape	KERB		7	0.35	CONTINUOUS
+neutral	kerb		label	KERB	1.8	7	0.13	CONTINUOUS
+neutral	footway	surface=asphalt	shape	FOOTWAY		8	0.18	CONTINUOUS
+neutral	footway	surface=concrete	shape	FOOTWAY		8	0.18	CONTINUOUS
+neutral	footway	surface=block_paving	shape	FOOTWAY		8	0.18	CONTINUOUS
+neutral	footway	surface=tiles	shape	FOOTWAY		8	0.18	CONTINUOUS
+neutral	footway	surface=brick	shape	FOOTWAY		8	0.18	CONTINUOUS
+neutral	footway	surface=natural_stone	shape	FOOTWAY		8	0.18	CONTINUOUS
+neutral	footway	surface=gravel	shape	FOOTWAY		8	0.18	CONTINUOUS
+neutral	footway	surface=semi_paved	shape	FOOTWAY		8	0.18	CONTINUOUS
+neutral	footway	surface=unpaved	shape	FOOTWAY		8	0.18	CONTINUOUS
+neutral	footway		shape	FOOTWAY		8	0.18	CONTINUOUS
+neutral	footway		hatch	FOOTWAY	2.0	9	0.09	CONTINUOUS
+neutral	water_course	water_type=ditch	shape	WATERCOURSE		5	0.25	CONTINUOUS
+neutral	water_course	water_type=canal	shape	WATERCOURSE		5	0.25	CONTINUOUS
+neutral	water_course	water_type=river	shape	WATERCOURSE		5	0.25	CONTINUOUS
+neutral	water_course	water_type=stream	shape	WATERCOURSE		5	0.25	CONTINUOUS
+neutral	water_course		shape	WATERCOURSE		5	0.25	CONTINUOUS
+neutral	water_course		label	WATERCOURSE	1.8	5	0.13	CONTINUOUS
+neutral	water_body	water_type=sea	shape	WATER		5	0.18	CONTINUOUS
+neutral	water_body	water_type=lake	shape	WATER		5	0.18	CONTINUOUS
+neutral	water_body	water_type=pond	shape	WATER		5	0.18	CONTINUOUS
+neutral	water_body	water_type=river	shape	WATER		5	0.18	CONTINUOUS
+neutral	water_body	water_type=canal	shape	WATER		5	0.18	CONTINUOUS
+neutral	water_body	water_type=ditch	shape	WATER		5	0.18	CONTINUOUS
+neutral	water_body	water_type=stream	shape	WATER		5	0.18	CONTINUOUS
+neutral	water_body	water_type=harbour	shape	WATER		5	0.18	CONTINUOUS
+neutral	water_body		shape	WATER		5	0.18	CONTINUOUS
+neutral	water_body		hatch	WATER	2.0	151	0.09	CONTINUOUS
+neutral	water_body		label	WATER	1.8	5	0.13	CONTINUOUS
+neutral	bank		shape	BANK		32	0.18	CONTINUOUS
+neutral	bank		hatch	BANK	3.0	33	0.09	CONTINUOUS
+neutral	rail_track	rail_type=tram	shape	RAIL		6	0.35	CONTINUOUS
+neutral	rail_track	rail_type=light_rail	shape	RAIL		6	0.35	CONTINUOUS
+neutral	rail_track	rail_type=metro	shape	RAIL		6	0.35	CONTINUOUS
+neutral	rail_track	rail_type=train	shape	RAIL		6	0.35	CONTINUOUS
+neutral	rail_track		shape	RAIL		6	0.35	CONTINUOUS
+neutral	rail_track		label	RAIL	1.8	6	0.13	CONTINUOUS
+neutral	water_main		shape	WATER-MAIN		4	0.35	CONTINUOUS
+neutral	water_main		label	WATER-MAIN	1.8	4	0.13	CONTINUOUS
+neutral	gas_main	pressure=low	shape	GAS		2	0.35	CONTINUOUS
+neutral	gas_main	pressure=high	shape	GAS		2	0.35	CONTINUOUS
+neutral	gas_main		shape	GAS		2	0.35	CONTINUOUS
+neutral	gas_main		label	GAS	1.8	2	0.13	CONTINUOUS
+neutral	power_cable	voltage=low	shape	POWER		1	0.35	CONTINUOUS
+neutral	power_cable	voltage=lighting	shape	POWER		1	0.35	CONTINUOUS
+neutral	power_cable	voltage=medium	shape	POWER		1	0.35	CONTINUOUS
+neutral	power_cable	voltage=high	shape	POWER		1	0.35	CONTINUOUS
+neutral	power_cable	voltage=extra_high	shape	POWER		1	0.35	CONTINUOUS
+neutral	power_cable		shape	POWER		1	0.35	CONTINUOUS
+neutral	power_cable		label	POWER	1.8	1	0.13	CONTINUOUS
+neutral	telecom_cable	cable_type=fibre	shape	TELECOM		3	0.25	CONTINUOUS
+neutral	telecom_cable	cable_type=copper	shape	TELECOM		3	0.25	CONTINUOUS
+neutral	telecom_cable	cable_type=duct	shape	TELECOM		3	0.25	CONTINUOUS
+neutral	telecom_cable		shape	TELECOM		3	0.25	CONTINUOUS
+neutral	telecom_cable		label	TELECOM	1.8	3	0.13	CONTINUOUS
+neutral	heat_pipe	flow=supply	shape	DISTRICT-HEAT		200	0.35	CONTINUOUS
+neutral	heat_pipe	flow=return	shape	DISTRICT-HEAT		200	0.35	CONTINUOUS
+neutral	heat_pipe		shape	DISTRICT-HEAT		200	0.35	CONTINUOUS
+neutral	heat_pipe		label	DISTRICT-HEAT	1.8	200	0.13	CONTINUOUS
+neutral	hydrant	hydrant_type=pillar	shape	HYDRANT		1	0.25	CONTINUOUS
+neutral	hydrant	hydrant_type=underground	shape	HYDRANT		1	0.25	CONTINUOUS
+neutral	hydrant		shape	HYDRANT		1	0.25	CONTINUOUS
+neutral	hydrant		label	HYDRANT	1.8	1	0.13	CONTINUOUS
+neutral	valve	network=gas	shape	VALVE		2	0.25	CONTINUOUS
+neutral	valve	network=heat	shape	VALVE		200	0.25	CONTINUOUS
+neutral	valve		shape	VALVE		4	0.25	CONTINUOUS
+neutral	valve		label	VALVE	1.8	4	0.13	CONTINUOUS
+neutral	street_light		shape	STREET-LIGHT		40	0.25	CONTINUOUS
+neutral	street_light		label	STREET-LIGHT	1.8	40	0.13	CONTINUOUS
+neutral	sign		shape	SIGN		1	0.25	CONTINUOUS
+neutral	sign		label	SIGN	1.8	1	0.13	CONTINUOUS
+neutral	gully		shape	GULLY		150	0.25	CONTINUOUS
+neutral	furniture	furniture_type=bench	shape	FURNITURE		7	0.25	CONTINUOUS
+neutral	furniture	furniture_type=bin	shape	FURNITURE		7	0.25	CONTINUOUS
+neutral	furniture	furniture_type=bollard	shape	FURNITURE		7	0.25	CONTINUOUS
+neutral	furniture	furniture_type=bicycle_rack	shape	FURNITURE		7	0.25	CONTINUOUS
+neutral	furniture	furniture_type=shelter	shape	FURNITURE		7	0.25	CONTINUOUS
+neutral	furniture	furniture_type=fountain	shape	FURNITURE		7	0.25	CONTINUOUS
+neutral	furniture	furniture_type=play_equipment	shape	FURNITURE		7	0.25	CONTINUOUS
+neutral	furniture	furniture_type=post_box	shape	FURNITURE		7	0.25	CONTINUOUS
+neutral	furniture		shape	FURNITURE		7	0.25	CONTINUOUS
+neutral	furniture		label	FURNITURE	1.8	7	0.13	CONTINUOUS
+neutral	hedge		shape	HEDGE		3	0.35	CONTINUOUS
+neutral	hedge		label	HEDGE	1.8	3	0.13	CONTINUOUS
+neutral	green_area	cover=grass	shape	GREEN		3	0.18	CONTINUOUS
+neutral	green_area	cover=shrubs	shape	GREEN		3	0.18	CONTINUOUS
+neutral	green_area	cover=flower_bed	shape	GREEN		3	0.18	CONTINUOUS
+neutral	green_area	cover=woodland	shape	GREEN		3	0.18	CONTINUOUS
+neutral	green_area		shape	GREEN		3	0.18	CONTINUOUS
+neutral	green_area		hatch	GREEN	3.0	83	0.09	CONTINUOUS
+neutral	fence		shape	FENCE		7	0.25	CONTINUOUS
+neutral	wall	wall_type=retaining	shape	WALL		7	0.5	CONTINUOUS
+neutral	wall	wall_type=sheet_pile	shape	WALL		7	0.5	CONTINUOUS
+neutral	wall	wall_type=noise_barrier	shape	WALL		7	0.5	CONTINUOUS
+neutral	wall		shape	WALL		7	0.5	CONTINUOUS
+neutral	bridge		shape	BRIDGE		7	0.35	CONTINUOUS
+neutral	bridge		hatch	BRIDGE	2.0	8	0.09	CONTINUOUS
+neutral	bridge		label	BRIDGE	2.5	7	0.13	CONTINUOUS
+neutral	culvert		shape	CULVERT		5	0.35	CONTINUOUS
+neutral	culvert		label	CULVERT	1.8	5	0.13	CONTINUOUS
+neutral	contour	interval=major	shape	CONTOUR-MAJOR		32	0.25	CONTINUOUS
+neutral	contour	interval=minor	shape	CONTOUR		32	0.13	CONTINUOUS
+neutral	contour		shape	CONTOUR		32	0.13	CONTINUOUS
+neutral	contour		label	CONTOUR	1.8	32	0.13	CONTINUOUS
+neutral	spot_height		shape	SPOT-HEIGHT		32	0.18	CONTINUOUS
+neutral	spot_height		label	SPOT-HEIGHT	1.8	32	0.13	CONTINUOUS
+neutral	boundary	level=municipality	shape	BOUNDARY		6	0.35	CONTINUOUS
+neutral	boundary	level=region	shape	BOUNDARY		6	0.35	CONTINUOUS
+neutral	boundary	level=country	shape	BOUNDARY		6	0.5	CONTINUOUS
+neutral	boundary	level=district	shape	BOUNDARY		6	0.25	CONTINUOUS
+neutral	boundary	level=neighbourhood	shape	BOUNDARY		6	0.25	CONTINUOUS
+neutral	boundary	level=zoning	shape	ZONING		6	0.25	CONTINUOUS
+neutral	boundary	level=water_board	shape	BOUNDARY		6	0.35	CONTINUOUS
+neutral	boundary		shape	BOUNDARY		6	0.25	CONTINUOUS
+neutral	boundary		label	BOUNDARY	2.5	6	0.13	CONTINUOUS
+neutral	borehole		shape	BOREHOLE		1	0.25	CONTINUOUS
+neutral	borehole		label	BOREHOLE	1.8	1	0.13	CONTINUOUS
+nlcs	*		frame	AL/PROFIELBALK	2.0
+nlcs	*		cut	AL/VERWIJZING_DOORSNEDE	3.5
+nlcs	*		ground	GW/MAAIVELD	2.0
+nlcs	*		table	AL/TEKENBLAD_VERKLARING	2.0
+neutral	*		frame	SECTION	2.0	7	0.18	CONTINUOUS
+neutral	*		cut	SECTION-CUT	3.5	1	0.35	CONTINUOUS
+neutral	*		ground	SECTION-GROUND	2.0	32	0.35	CONTINUOUS
+neutral	*		table	QUANTITIES	2.0	7	0.18	CONTINUOUS

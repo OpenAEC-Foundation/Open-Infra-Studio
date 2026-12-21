@@ -1,0 +1,19 @@
+{
+  "kind": "tree",
+  "revision": 2,
+  "name": {"en": "Tree", "nl": "Boom", "fr": "Arbre"},
+  "shape": "point",
+  "subject": "vegetation",
+  "properties": {
+    "height": {"quantity": "length", "name": {"en": "Height", "nl": "Hoogte"}, "words": [["height", "hauteur", "hoogte", "hohe", "hoehe", "altura", "altezza", "vyska", "total", "totale", "totaal"]]},
+    "crown_diameter": {"quantity": "length", "name": {"en": "Crown diameter", "nl": "Kroondiameter"}, "words": [["crown", "couronne", "kroon", "krone", "copa", "chioma", "korun", "canopy"], ["diameter", "diametre", "diam", "dia", "durchmesser", "diametro", "priemer", "sirka", "width", "spread", "breedte"]]},
+    "trunk_circumference": {"quantity": "length", "times": ["trunk_diameter", 3.141592653589793], "name": {"en": "Trunk circumference", "nl": "Stamomtrek"}, "words": [["trunk", "tronc", "stam", "stamm", "tronco", "kmen", "stem"], ["circumference", "circonference", "omtrek", "umfang", "circunferencia", "girth", "obvod", "circ"]]},
+    "trunk_diameter": {"quantity": "length", "name": {"en": "Trunk diameter", "nl": "Stamdiameter"}, "words": [["trunk", "tronc", "stam", "stamm", "tronco", "kmen", "stem", "dbh", "bhd", "dhp"], ["diameter", "diametre", "diam", "durchmesser", "diametro", "priemer", "dbh", "bhd", "dhp"]]},
+    "species": {"type": "text", "name": {"en": "Species", "nl": "Boomsoort"}, "words": [["species", "essence", "soort", "art", "especie", "specie", "taxon", "botanical", "latin"]]}
+  },
+  "bind": {"entity": "circle", "radius": {"half_of": "crown_diameter", "placeholder": 1.0}},
+  "plan": [{"recipe": "label", "text": "{species}"}],
+  "section": {"recipe": "point_vertical", "top": "height", "crown": "crown_diameter", "size": "trunk_diameter", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["status", "species"]}],
+  "ifc": {"class": "IfcGeographicElement", "predefined": "VEGETATION", "body": "point_vertical"}
+}

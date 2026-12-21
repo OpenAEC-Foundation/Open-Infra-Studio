@@ -37,10 +37,10 @@ def drawing(root, path=None, offline=False, disk=None):
             assert allow_error or reply.get("ok"), reply
             return reply
 
-        def command(line, name, success=True, part="infra", warned=False):
+        def command(line, name, success=True, part="infra", warned=False, wait=30):
             result = root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")
             result.unlink(missing_ok=True)
-            stop = time.monotonic() + 30
+            stop = time.monotonic() + wait
             current = line + " ID=" + name
             while not result.exists():
                 if time.monotonic() > stop:

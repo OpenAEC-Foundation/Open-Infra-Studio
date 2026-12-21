@@ -282,12 +282,16 @@ impl Arg {
     }
 }
 
+fn offered(cmd: &Cmd) -> bool {
+    !cmd.name.starts_with("GIS_FORM_") || crate::settings::things()
+}
+
 pub fn find(name: &str) -> Option<&'static Cmd> {
-    COMMANDS.iter().find(|c| c.name.eq_ignore_ascii_case(name))
+    COMMANDS.iter().filter(|c| offered(c)).find(|c| c.name.eq_ignore_ascii_case(name))
 }
 
 pub fn of(prefix: &str) -> impl Iterator<Item = &'static Cmd> + '_ {
-    COMMANDS.iter().filter(move |c| c.name.starts_with(prefix))
+    COMMANDS.iter().filter(move |c| c.name.starts_with(prefix) && offered(c))
 }
 
 const AXIS: Arg = k("axis", "AS", Ty::Handle, "Handle of the axis (alignment); empty: the selection");
@@ -398,6 +402,54 @@ pub static COMMANDS: &[Cmd] = &[
             sw("relative", "RELATIEF", "ABSOLUUT", "true: the centre becomes 0,0 in the drawing; false: CRS coordinates. Empty: a new location uses CRS coordinates, a location already set keeps its choice"),
             w("name", Ty::Text, "Name of the location (title block): words after the numbers, so no word may read as a number, an EPSG code, RELATIEF or ABSOLUUT"),
         ],
+    },
+    Cmd {
+        name: "GIS_FORM_KINDS",
+        doc: "What a source form can say: the kinds of things with their properties, units and terms, the subjects, statuses, techniques, how evidence is written, and the steps from address to saved form.",
+        args: &[],
+    },
+    Cmd {
+        name: "GIS_FORM_FIND",
+        doc: "What a web address is: the technique that reads it, its layers, and how many objects each has in the project area. The first step of a new source.",
+        args: &[req(k("address", "ADDRESS", Ty::Text, "Address of the service, a layer or a page that links to it")), k("search", "SEARCH", Ty::Text, "Words that a layer's name or title contains; a service with many layers lists only those, and counts them when few"), k("key", "KEY", Ty::Text, "Key, only when the service asks for one; it is never written in a form")],
+    },
+    Cmd {
+        name: "GIS_FORM_DRAFT",
+        doc: "Write a new form for one layer: technique, layer, proposed meaning with the supplier's own words as evidence, a sample, and open questions. Answers the file to edit, the fields with their descriptions and sample values, and the layer's links.",
+        args: &[
+            req(k("address", "ADDRESS", Ty::Text, "Address, as GIS_FORM_FIND recognised it")),
+            k("layer", "LAYER", Ty::Text, "Layer, as GIS_FORM_FIND names it"),
+            req(k("kind", "KIND", Ty::Text, "Kind of thing, from GIS_FORM_KINDS")),
+            req(k("by", "BY", Ty::Text, "Who fills in the form; somebody else checks it")),
+            k("form", "FORM", Ty::Text, "Id of the new form; default from the layer's title"),
+            k("area", "AREA", Ty::Text, "Sample area minx,miny,maxx,maxy[,EPSG:code]; default the project area, else a small area in the middle of the layer"),
+            k("key", "KEY", Ty::Text, "Key, only when the service asks for one"),
+        ],
+    },
+    Cmd {
+        name: "GIS_FORM_PAGE",
+        doc: "The text and links of a supplier's web page, to quote as evidence (page <url>).",
+        args: &[req(k("url", "URL", Ty::Text, "Address of the page")), k("from", "FROM", Ty::Int, "Character to start at, for a long page; the answer says where the next part starts")],
+    },
+    Cmd {
+        name: "GIS_FORM_TERMS",
+        doc: "The owner's terms behind a form's layer, before any row: the portal item's licence and description with the address to cite, and the licence documents linked. Fetches no data.",
+        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file"))],
+    },
+    Cmd {
+        name: "GIS_FORM_CHECK",
+        doc: "Check a form as somebody who did not fill it in: every piece of evidence is read again where it says it stands, the sample is fetched and read, and every expected value compared. A passed check is written into the form. All faults come at once.",
+        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file")), req(k("by", "BY", Ty::Text, "Who checks; not who filled it in"))],
+    },
+    Cmd {
+        name: "GIS_FORM_SAVE",
+        doc: "Save a checked form, unchanged since its check, to the own sources; from then on the Sources panel offers it to be placed.",
+        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file"))],
+    },
+    Cmd {
+        name: "GIS_FORM_LIST",
+        doc: "The own sources: id, name, subject, coverage, who filled each in and who checked it, open questions, file.",
+        args: &[],
     },
     Cmd { name: "GIS_Q_BGT", doc: "Import the BGT (Dutch large-scale topography) of the project area on NLCS layers.", args: &[] },
     Cmd { name: "GIS_Q_BRK", doc: "Import the BRK cadastral parcels of the project area.", args: &[] },

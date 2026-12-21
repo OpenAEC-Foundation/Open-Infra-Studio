@@ -1,0 +1,589 @@
+{
+  "form": 1,
+  "id": "nyc-buildings",
+  "revision": 4,
+  "name": {"en": "Building footprints, New York City"},
+  "provider": "City of New York, Office of Technology and Innovation (OTI)",
+  "subject": "buildings",
+  "attribution": "City of New York, Office of Technology and Innovation (OTI), NYC Open Data",
+  "terms": {
+    "read": [
+      "https://data.cityofnewyork.us/api/views/5zhs-2jue.json",
+      "https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+      "https://opendata.cityofnewyork.us/overview/#termsofuse",
+      "https://www.nyc.gov/opendata/get-started/FAQs"
+    ],
+    "commercial": "yes",
+    "automated": "yes",
+    "copies": "yes",
+    "public_sample": "yes",
+    "applies": [
+      {
+        "says": "Please see the following link for additional documentation: https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "at": "page https://data.cityofnewyork.us/api/views/5zhs-2jue.json"
+      },
+      {
+        "says": "Open Data policies and restrictions apply. See Terms of Use",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      {
+        "says": "New York City’s Open Data Law requires that data created by government agencies be ‘open by default.’",
+        "at": "page https://opendata.cityofnewyork.us/overview/#termsofuse"
+      },
+      {
+        "says": "Open Data belongs to all New Yorkers. There are no restrictions on the use of Open Data.",
+        "at": "page https://www.nyc.gov/opendata/get-started/FAQs"
+      }
+    ],
+    "evidence": {
+      "automated": {
+        "says": "Open Data belongs to all New Yorkers. There are no restrictions on the use of Open Data.",
+        "at": "page https://www.nyc.gov/opendata/get-started/FAQs"
+      },
+      "commercial": {
+        "says": "Open Data belongs to all New Yorkers. There are no restrictions on the use of Open Data.",
+        "at": "page https://www.nyc.gov/opendata/get-started/FAQs"
+      },
+      "copies": {
+        "says": "Open Data belongs to all New Yorkers. There are no restrictions on the use of Open Data.",
+        "at": "page https://www.nyc.gov/opendata/get-started/FAQs"
+      },
+      "public_sample": {
+        "says": "Open Data belongs to all New Yorkers. There are no restrictions on the use of Open Data.",
+        "at": "page https://www.nyc.gov/opendata/get-started/FAQs"
+      }
+    }
+  },
+  "technique": "socrata",
+  "url": "https://data.cityofnewyork.us",
+  "layers": [
+    {
+      "name": "5zhs-2jue",
+      "filter": [{"field": "feature_code", "op": "in", "value": [2100, 1006, 5100, 5110]}, {"field": "last_status_type", "op": "!=", "value": "Demolition"}]
+    }
+  ],
+  "axis_order": "auto",
+  "limits": {},
+  "delivery": "objects",
+  "meaning": {
+    "kind": "building",
+    "identifier": ["doitt_id"],
+    "identity": "stable_across_deliveries",
+    "complete": "unknown",
+    "status": [
+      {
+        "field": "last_status_type",
+        "optional": true,
+        "map": {"Marked for Demolition": "removed", "Marked For Demolition": "removed"}
+      },
+      {
+        "field": "feature_code",
+        "map": {"5100": "under_construction"}
+      },
+      {
+        "field": "last_status_type",
+        "optional": true,
+        "map": {
+          "Alteration": "existing",
+          "Constructed": "existing",
+          "Correction": "existing",
+          "Geometry": "existing",
+          "Initialization": "existing",
+          "Marked for Construction": "planned"
+        }
+      }
+    ],
+    "properties": {
+      "ground_level": {"from": "ground_elevation", "unit": "ft", "datum": "EPSG:5703", "missing": [0]},
+      "roof_height": {"from": "height_roof", "unit": "ft", "missing": [0]}
+    },
+    "quality": {
+      "says": [
+        {
+          "says": "Estimated positional accuracy for photogrammetrically updated features (those with GEOM_SOURCE = Photogrammetric) is +/- 2 feet and meets ASPRS Class 1 horizontal mapping standards and ASPRS vertical Class 2 accuracy specifications.",
+          "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+        },
+        {
+          "says": "Features with GEOM_SOURCE = Other (Manual) are captured by heads-up digitizing using the most current orthophotography available. These will be somewhat less accurate than the photogrammetrically updated features.",
+          "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+        }
+      ],
+      "from": "geom_source"
+    },
+    "position": {"kept_in": "EPSG:2263", "published_by": "ESRI:108190"},
+    "evidence": {
+      "identifier": {"says": "Consistent unique identifier assigned by OTI (formerly DOITT).", "at": "field doitt_id"},
+      "identity": {
+        "says": "Use DOITT_ID instead for a consistent key identifying a building.",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      "kind": {
+        "says": "Building footprints represent the full perimeter outline of each building as viewed from directly above.",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      "position": {
+        "measured": {
+          "accuracy": 0.05,
+          "first": {
+            "by": "lead",
+            "on": "2026-12-16",
+            "against": {
+              "address": "https://s-media.nyc.gov/agencies/oti/DA_WISE_GML.zip",
+              "said": {
+                "says": "New York State Plane Coordinates, Long Island East Zone, NAD83, US foot",
+                "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+              }
+            },
+            "sample": {"area": [-73.8525, 40.6477, -73.79, 40.6753], "crs": "EPSG:4326"},
+            "objects": 30,
+            "result": "Of 30 footprints in delivery area 4 of the city's CityGML (south-east Queens), the first portal vertex lies within 5 cm of the city's own ground vertex for 28 after undoing Esri 108190 (median 0.1 mm), and for 0 under a plain conversion (median 0.92 m). The same comparison over 4,342 vertices in delivery area 4 and 10,603 in delivery area 13 gave 4,281 and 10,462 within 1 cm.",
+            "points": [
+              {"id": "1003510", "value": [-73.808192079327, 40.668896748499], "reference": [1037459.819, 183028.77]},
+              {"id": "100426", "value": [-73.830160132358, 40.65322723416], "reference": [1031376.74, 177307.359]},
+              {"id": "1037113", "value": [-73.800214090096, 40.648679365604], "reference": [1039689.788, 175667.981]},
+              {"id": "1089977", "value": [-73.791028777511, 40.67201661564], "reference": [1042218.369, 184176.315]},
+              {"id": "1107008", "value": [-73.816194579093, 40.667626659144], "reference": [1035240.821, 182561.282]},
+              {"id": "1107291", "value": [-73.831962842492, 40.651971553348], "reference": [1030877.411, 176848.916]},
+              {"id": "1115020", "value": [-73.851168502374, 40.664944737553], "reference": [1025540.193, 181565.763]},
+              {"id": "1154461", "value": [-73.819722877344, 40.668816351003], "reference": [1034261.127, 182992.686]},
+              {"id": "1174698", "value": [-73.837235803791, 40.669614757303], "reference": [1029402.326, 183274.054]},
+              {"id": "1174709", "value": [-73.820317707957, 40.670895871415], "reference": [1034094.561, 183749.973]},
+              {"id": "1176356", "value": [-73.821082530283, 40.671628601343], "reference": [1033878.541, 184008.012]},
+              {"id": "1179093", "value": [-73.821588501003, 40.672999248482], "reference": [1033740.48, 184515.571]},
+              {"id": "1194848", "value": [-73.825245615654, 40.667721623376], "reference": [1032729.86, 182590.741]},
+              {"id": "1203407", "value": [-73.79523658743, 40.672977020344], "reference": [1041050.32, 184523.46]},
+              {"id": "1203641", "value": [-73.834452695968, 40.658708616574], "reference": [1030181.888, 179302.095]},
+              {"id": "1208068", "value": [-73.804995847647, 40.67100109398], "reference": [1038344.778, 183797.399]},
+              {"id": "1213052", "value": [-73.823642542761, 40.672641379132], "reference": [1033170.967, 184384.035]},
+              {"id": "1217524", "value": [-73.824968889151, 40.67430799591], "reference": [1032801.833, 184990.492]},
+              {"id": "1219201", "value": [-73.851466120288, 40.673015786182], "reference": [1025452.64, 184506.13]},
+              {"id": "1233378", "value": [-73.803155455822, 40.67290551561], "reference": [1038853.744, 184492.374]},
+              {"id": "1235318", "value": [-73.823104739677, 40.671242369018], "reference": [1033321.18, 183874.638]},
+              {"id": "1238010", "value": [-73.822364127926, 40.673634306414], "reference": [1033522.977, 184746.985]},
+              {"id": "124144", "value": [-73.842540368211, 40.660251986683], "reference": [1027936.936, 179860.25]},
+              {"id": "1246382", "value": [-73.79179502669, 40.670820826525], "reference": [1042006.85, 183740.15]},
+              {"id": "1255927", "value": [-73.850347507497, 40.656903865011], "reference": [1025772.963, 178636.641]},
+              {"id": "132913", "value": [-73.822929810445, 40.673883495081], "reference": [1033367.76, 184836.972]},
+              {"id": "13329", "value": [-73.837057306151, 40.664358362368], "reference": [1029455.405, 181359.097]},
+              {"id": "152420", "value": [-73.840862059784, 40.662045209171], "reference": [1028401.389, 180514.411]},
+              {"id": "156000", "value": [-73.832868497846, 40.651911235109], "reference": [1030626.152, 176826.46]},
+              {"id": "187953", "value": [-73.820519599994, 40.673760661671], "reference": [1034036.417, 184793.581]}
+            ],
+            "expect": [0.0, 0.05]
+          },
+          "repeated": {
+            "by": "checker-nyc",
+            "on": "2026-12-16",
+            "against": {
+              "address": "https://s-media.nyc.gov/agencies/oti/DA_WISE_GML.zip",
+              "said": {
+                "says": "New York State Plane Coordinates, Long Island East Zone, NAD83, US foot",
+                "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+              }
+            },
+            "sample": {"area": [-73.9281, 40.5537, -73.7423, 40.7576], "crs": "EPSG:4326"},
+            "objects": 60,
+            "result": "Random footprints from delivery areas 1 and 9 of the city CityGML, matched on DOITT_ID. Of 60 points (30 per area) the first portal vertex lies within 5 cm of the city ground vertex for 58 after undoing Esri 108190 and for 0 under a plain conversion. Of all 390 matched footprints: 383 and 0 within 5 cm; median under plain conversion 0.92 m.",
+            "points": [
+              {"id": "998061", "value": [-73.747332749092, 40.611695967494], "reference": [1054402.87, 162231.895]},
+              {"id": "420554", "value": [-73.853793850048, 40.579696758673], "reference": [1024863.69, 150506.49]},
+              {"id": "1202190", "value": [-73.850297770286, 40.579431495802], "reference": [1025834.999, 150411.489]},
+              {"id": "624606", "value": [-73.743262025322, 40.602469619348], "reference": [1055542.945, 158873.799]},
+              {"id": "1061784", "value": [-73.812868193251, 40.587875022167], "reference": [1036225.68, 153507.659]},
+              {"id": "1230445", "value": [-73.759135133959, 40.599145665549], "reference": [1051138.546, 157650.283]},
+              {"id": "998457", "value": [-73.783641127418, 40.593369370334], "reference": [1044338.447, 155528.078]},
+              {"id": "873080", "value": [-73.755779958862, 40.601855271271], "reference": [1052067.523, 158640.038]},
+              {"id": "86938", "value": [-73.755485173892, 40.59842243212], "reference": [1052152.873, 157389.6]},
+              {"id": "794134", "value": [-73.88848206152, 40.566580962331], "reference": [1015234.053, 145713.912]},
+              {"id": "407600", "value": [-73.855301043675, 40.573919207543], "reference": [1024448.498, 148400.893]},
+              {"id": "1205723", "value": [-73.8522614197, 40.577349046307], "reference": [1025290.812, 149651.876]},
+              {"id": "146665", "value": [-73.848298970755, 40.577179342884], "reference": [1026391.65, 149591.93]},
+              {"id": "272060", "value": [-73.775724510027, 40.598301658264], "reference": [1046532.476, 157330.56]},
+              {"id": "216380", "value": [-73.744953188389, 40.597309621223], "reference": [1055078.808, 156992.516]},
+              {"id": "667950", "value": [-73.920920053562, 40.558955888261], "reference": [1006224.135, 142926.109]},
+              {"id": "806962", "value": [-73.771116011226, 40.611669561513], "reference": [1047799.544, 162204.124]},
+              {"id": "1175544", "value": [-73.755081603211, 40.606588383115], "reference": [1052256.627, 160364.967]},
+              {"id": "681865", "value": [-73.856217895227, 40.57723867718], "reference": [1024191.807, 149609.837]},
+              {"id": "898557", "value": [-73.759939409729, 40.5971605188], "reference": [1050917.182, 156926.433]},
+              {"id": "208057", "value": [-73.922433736077, 40.557645937072], "reference": [1005803.955, 142448.486]},
+              {"id": "942764", "value": [-73.796940562812, 40.595427704361], "reference": [1040643.143, 156269.137]},
+              {"id": "1101580", "value": [-73.79809711837, 40.587488366367], "reference": [1040328.617, 153375.901]},
+              {"id": "25163", "value": [-73.927139849632, 40.554749070072], "reference": [1004497.132, 141391.965]},
+              {"id": "341832", "value": [-73.857178086034, 40.573720985034], "reference": [1023927.164, 148327.82]},
+              {"id": "720023", "value": [-73.844892034629, 40.580724714452], "reference": [1027335.78, 150885.252]},
+              {"id": "461146", "value": [-73.849454702103, 40.578703434116], "reference": [1026067.56, 150145.72]},
+              {"id": "304699", "value": [-73.770241796225, 40.5966929906], "reference": [1048056.578, 156748.429]},
+              {"id": "687984", "value": [-73.802504300708, 40.591036509259], "reference": [1039101.617, 154665.785]},
+              {"id": "1159407", "value": [-73.770869438531, 40.594799731749], "reference": [1047885.003, 156058.362]},
+              {"id": "909549", "value": [-73.86673926495, 40.726438617607], "reference": [1021186.373, 203962.815]},
+              {"id": "416748", "value": [-73.855628464171, 40.721031117909], "reference": [1024269.206, 201997.579]},
+              {"id": "1242989", "value": [-73.826549858324, 40.740841677213], "reference": [1032315.296, 209229.792]},
+              {"id": "553410", "value": [-73.894424269282, 40.735246314094], "reference": [1013509.038, 207161.27]},
+              {"id": "1169146", "value": [-73.848810933908, 40.71196021959], "reference": [1026164.681, 198695.968]},
+              {"id": "959626", "value": [-73.870196672151, 40.741945930486], "reference": [1020219.71, 209611.17]},
+              {"id": "782535", "value": [-73.838367040721, 40.715866094216], "reference": [1029057.422, 200124.164]},
+              {"id": "24180", "value": [-73.896182894, 40.741227773244], "reference": [1013019.08, 209339.921]},
+              {"id": "676027", "value": [-73.861525262826, 40.754990658015], "reference": [1022615.096, 214367.456]},
+              {"id": "390803", "value": [-73.871288933631, 40.738322757782], "reference": [1019918.977, 208290.688]},
+              {"id": "1230597", "value": [-73.868148749074, 40.720329210219], "reference": [1020799.056, 201736.381]},
+              {"id": "53382", "value": [-73.828577463383, 40.737651622499], "reference": [1031755.7, 208066.45]},
+              {"id": "197574", "value": [-73.868883495809, 40.721404499165], "reference": [1020594.801, 202127.836]},
+              {"id": "141642", "value": [-73.870912553436, 40.721298989115], "reference": [1020032.42, 202088.56]},
+              {"id": "570905", "value": [-73.864120658401, 40.709950152724], "reference": [1021921.492, 197956.686]},
+              {"id": "676356", "value": [-73.882869766758, 40.724348475277], "reference": [1016716.491, 203194.923]},
+              {"id": "1196655", "value": [-73.889012875499, 40.718280670645], "reference": [1015016.55, 200982.02]},
+              {"id": "581393", "value": [-73.883092198681, 40.714533987666], "reference": [1016659.61, 199619.125]},
+              {"id": "809026", "value": [-73.860147876183, 40.727036076716], "reference": [1023012.964, 204183.336]},
+              {"id": "130009", "value": [-73.854882265215, 40.749392994735], "reference": [1024458.929, 212331.029]},
+              {"id": "831581", "value": [-73.867805111158, 40.748431175294], "reference": [1020878.86, 211974.94]},
+              {"id": "1237682", "value": [-73.880232906155, 40.747022904854], "reference": [1017436.08, 211456.91]},
+              {"id": "15510", "value": [-73.873931717183, 40.710653017394], "reference": [1019201.114, 198208.694]},
+              {"id": "310668", "value": [-73.880164686058, 40.75121450755], "reference": [1017452.853, 212984.076]},
+              {"id": "630512", "value": [-73.859467976458, 40.745234568653], "reference": [1023190.773, 210813.911]},
+              {"id": "447487", "value": [-73.891676116919, 40.727331173943], "reference": [1014274.21, 204278.47]},
+              {"id": "223485", "value": [-73.840357388177, 40.713882210405], "reference": [1028506.986, 199400.364]},
+              {"id": "588385", "value": [-73.871083925539, 40.73731405422], "reference": [1019976.33, 207923.27]},
+              {"id": "1190654", "value": [-73.878478983323, 40.746253712942], "reference": [1017922.454, 211177.339]},
+              {"id": "84971", "value": [-73.871462018555, 40.756571632596], "reference": [1019861.256, 214939.26]}
+            ],
+            "expect": [0.0, 0.05]
+          }
+        }
+      },
+      "properties.ground_level": {
+        "says": "Lowest elevation at the building ground level, in feet.",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      "properties.ground_level.datum": {
+        "says": "when collected photogrammetrically or from modern sources this value is based on the North American Vertical Datum of 1988",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      "properties.ground_level.missing": {
+        "measured": {
+          "first": {
+            "by": "checker-nyc",
+            "on": "2026-12-16",
+            "against": {
+              "address": "https://epqs.nationalmap.gov/v1/json",
+              "unit": "m",
+              "datum": "EPSG:5703",
+              "said": {
+                "says": "Typically the North American Vertical Datum of 1988 (NAVD88)",
+                "at": "page https://www.usgs.gov/faqs/what-are-projection-horizontal-and-vertical-datum-and-resolution-3d-elevation-program-3dep"
+              }
+            },
+            "sample": {"area": [-74.26, 40.49, -73.7, 40.92], "crs": "EPSG:4326"},
+            "objects": 120,
+            "result": "All 198 footprints whose ground_elevation is 0 and 400 random others, against USGS 3DEP terrain at each footprint's centroid: of the 198 zeros, 135 lie on terrain above 10 ft, 74 above 50 ft and 36 above 100 ft (up to 360 ft); the 400 others differ from the terrain by a median of -0.02 ft. The rows are 60 zeros and 60 others drawn at random from these.",
+            "rows": [
+              {"id": "945053", "value": 0.0, "reference": 9.75},
+              {"id": "1087042", "value": 0.0, "reference": 5.82},
+              {"id": "404770", "value": 0.0, "reference": 42.01},
+              {"id": "1117035", "value": 0.0, "reference": 26.48},
+              {"id": "1116865", "value": 0.0, "reference": 5.7},
+              {"id": "1118511", "value": 0.0, "reference": 43.689},
+              {"id": "1264340", "value": 0.0, "reference": 3.2},
+              {"id": "313939", "value": 0.0, "reference": 0.15},
+              {"id": "652534", "value": 0.0, "reference": 106.64},
+              {"id": "1255929", "value": 0.0, "reference": 0.17},
+              {"id": "1263004", "value": 0.0, "reference": 4.21},
+              {"id": "382639", "value": 0.0, "reference": 25.63},
+              {"id": "1262342", "value": 0.0, "reference": 26.17},
+              {"id": "841595", "value": 0.0, "reference": -1.62},
+              {"id": "1266753", "value": 0.0, "reference": -1.62},
+              {"id": "1116903", "value": 0.0, "reference": 16.92},
+              {"id": "852037", "value": 0.0, "reference": -1.62},
+              {"id": "1262043", "value": 0.0, "reference": 16.2},
+              {"id": "1262341", "value": 0.0, "reference": 26.45},
+              {"id": "1254471", "value": 0.0, "reference": 16.2},
+              {"id": "1262345", "value": 0.0, "reference": 26.2},
+              {"id": "1264287", "value": 0.0, "reference": 18.59},
+              {"id": "904186", "value": 0.0, "reference": 22.4},
+              {"id": "873810", "value": 0.0, "reference": 5.73},
+              {"id": "436085", "value": 0.0, "reference": 100.53},
+              {"id": "1268081", "value": 0.0, "reference": 6.03},
+              {"id": "90998", "value": 0.0, "reference": 26.94},
+              {"id": "928751", "value": 0.0, "reference": 5.08},
+              {"id": "1271115", "value": 0.0, "reference": -1.62},
+              {"id": "618850", "value": 0.0, "reference": 0.528},
+              {"id": "1207080", "value": 0.0, "reference": 1.02},
+              {"id": "168598", "value": 0.0, "reference": -1.62},
+              {"id": "1303195", "value": 0.0, "reference": -1.62},
+              {"id": "1303194", "value": 0.0, "reference": -1.62},
+              {"id": "1190395", "value": 0.0, "reference": 2.184},
+              {"id": "727988", "value": 0.0, "reference": 2.395},
+              {"id": "1254413", "value": 0.0, "reference": 5.57},
+              {"id": "1117196", "value": 0.0, "reference": 7.1},
+              {"id": "54322", "value": 0.0, "reference": -1.62},
+              {"id": "250955", "value": 0.0, "reference": 102.19},
+              {"id": "1119455", "value": 0.0, "reference": 5.44},
+              {"id": "1117299", "value": 0.0, "reference": 44.036},
+              {"id": "1116877", "value": 0.0, "reference": 9.0},
+              {"id": "806171", "value": 0.0, "reference": -0.01},
+              {"id": "1117727", "value": 0.0, "reference": 5.85},
+              {"id": "1257121", "value": 0.0, "reference": 16.08},
+              {"id": "972597", "value": 0.0, "reference": 43.609},
+              {"id": "1264316", "value": 0.0, "reference": 16.59},
+              {"id": "1307503", "value": 0.0, "reference": 8.05},
+              {"id": "1262667", "value": 0.0, "reference": 13.2},
+              {"id": "1119604", "value": 0.0, "reference": 104.36},
+              {"id": "855581", "value": 0.0, "reference": 7.76},
+              {"id": "972971", "value": 0.0, "reference": 16.54},
+              {"id": "12180", "value": 0.0, "reference": -1.62},
+              {"id": "1261134", "value": 0.0, "reference": 3.16},
+              {"id": "814486", "value": 0.0, "reference": 0.32},
+              {"id": "839709", "value": 0.0, "reference": 22.03},
+              {"id": "597163", "value": 0.0, "reference": 10.58},
+              {"id": "93690", "value": 0.0, "reference": 56.41},
+              {"id": "1264125", "value": 0.0, "reference": 1.29},
+              {"id": "800330", "value": 36.0, "reference": 10.95},
+              {"id": "819881", "value": 110.0, "reference": 33.64},
+              {"id": "941274", "value": 23.0, "reference": 6.92},
+              {"id": "551020", "value": 16.0, "reference": 4.9},
+              {"id": "1222634", "value": 72.0, "reference": 21.951},
+              {"id": "252365", "value": 36.0, "reference": 10.01},
+              {"id": "57775", "value": 88.0, "reference": 26.78},
+              {"id": "828005", "value": 205.0, "reference": 62.57},
+              {"id": "38091", "value": 8.0, "reference": 2.44},
+              {"id": "1104321", "value": 35.0, "reference": 10.79},
+              {"id": "1255730", "value": 104.0, "reference": 32.67},
+              {"id": "1159860", "value": 64.0, "reference": 19.43},
+              {"id": "1222196", "value": 35.0, "reference": 10.725},
+              {"id": "994257", "value": 56.0, "reference": 17.193},
+              {"id": "222889", "value": 120.0, "reference": 37.73},
+              {"id": "463643", "value": 15.0, "reference": 4.58},
+              {"id": "287155", "value": 19.0, "reference": 5.79},
+              {"id": "878734", "value": 85.0, "reference": 25.45},
+              {"id": "839790", "value": 81.0, "reference": 25.1},
+              {"id": "1079578", "value": 30.0, "reference": 9.32},
+              {"id": "460510", "value": 57.0, "reference": 17.53},
+              {"id": "1113014", "value": 69.0, "reference": 21.27},
+              {"id": "1204654", "value": 14.0, "reference": 4.32},
+              {"id": "536020", "value": 68.0, "reference": 21.79},
+              {"id": "83023", "value": 34.0, "reference": 10.204},
+              {"id": "570259", "value": 85.0, "reference": 25.9},
+              {"id": "437809", "value": 10.0, "reference": 4.11},
+              {"id": "40859", "value": 9.0, "reference": 2.58},
+              {"id": "937544", "value": 48.0, "reference": 14.73},
+              {"id": "313447", "value": 154.0, "reference": 47.14},
+              {"id": "35299", "value": 65.0, "reference": 19.87},
+              {"id": "171663", "value": 128.0, "reference": 38.58},
+              {"id": "511908", "value": 65.0, "reference": 18.88},
+              {"id": "58708", "value": 23.0, "reference": 7.06},
+              {"id": "645468", "value": 59.0, "reference": 18.2},
+              {"id": "1239024", "value": 114.0, "reference": 34.86},
+              {"id": "441889", "value": 10.0, "reference": 2.99},
+              {"id": "39227", "value": 81.0, "reference": 25.49},
+              {"id": "168901", "value": 69.0, "reference": 21.73},
+              {"id": "383691", "value": 13.0, "reference": 4.07},
+              {"id": "504657", "value": 7.0, "reference": 2.08},
+              {"id": "127216", "value": 51.0, "reference": 15.69},
+              {"id": "882122", "value": 38.0, "reference": 11.77},
+              {"id": "72241", "value": 59.0, "reference": 17.84},
+              {"id": "1230611", "value": 98.0, "reference": 30.0},
+              {"id": "903329", "value": 29.0, "reference": 8.672},
+              {"id": "317296", "value": 118.0, "reference": 35.95},
+              {"id": "1115318", "value": 108.0, "reference": 33.03},
+              {"id": "1062598", "value": 29.0, "reference": 8.69},
+              {"id": "732996", "value": 8.0, "reference": 2.42},
+              {"id": "923708", "value": 12.0, "reference": 3.64},
+              {"id": "318735", "value": 29.0, "reference": 8.86},
+              {"id": "873752", "value": 74.0, "reference": 22.49},
+              {"id": "323899", "value": 73.0, "reference": 22.36},
+              {"id": "567167", "value": 27.0, "reference": 8.13},
+              {"id": "654296", "value": 47.0, "reference": 14.56},
+              {"id": "1107526", "value": 12.0, "reference": 3.83},
+              {"id": "174032", "value": 9.0, "reference": 2.78},
+              {"id": "564211", "value": 100.0, "reference": 29.38},
+              {"id": "301708", "value": 66.0, "reference": 19.79}
+            ],
+            "expect": [-1.5, 1.5]
+          },
+          "repeated": {
+            "by": "lead",
+            "on": "2026-12-16",
+            "against": {
+              "address": "https://epqs.nationalmap.gov/v1/json",
+              "unit": "m",
+              "datum": "EPSG:5703",
+              "said": {
+                "says": "Typically the North American Vertical Datum of 1988 (NAVD88)",
+                "at": "page https://www.usgs.gov/faqs/what-are-projection-horizontal-and-vertical-datum-and-resolution-3d-elevation-program-3dep"
+              }
+            },
+            "sample": {"area": [-74.26, 40.49, -73.7, 40.92], "crs": "EPSG:4326"},
+            "objects": 120,
+            "result": "60 other footprints with ground_elevation 0 and 60 other non-zero ones, against the same USGS terrain in metres: 18% of the zeros and 100% of the others lie within 1.5 m of it.",
+            "rows": [
+              {"id": "1267806", "value": 0.0, "reference": 3.45},
+              {"id": "1264289", "value": 0.0, "reference": 5.48},
+              {"id": "268062", "value": 0.0, "reference": -0.7},
+              {"id": "457676", "value": 0.0, "reference": 0.04},
+              {"id": "571320", "value": 0.0, "reference": -0.07},
+              {"id": "1256077", "value": 0.0, "reference": 2.699},
+              {"id": "1208448", "value": 0.0, "reference": 2.073},
+              {"id": "70237", "value": 0.0, "reference": 108.86},
+              {"id": "1118580", "value": 0.0, "reference": 7.57},
+              {"id": "1119487", "value": 0.0, "reference": 103.53},
+              {"id": "1119517", "value": 0.0, "reference": 100.87},
+              {"id": "1263914", "value": 0.0, "reference": 4.34},
+              {"id": "1117353", "value": 0.0, "reference": 30.35},
+              {"id": "1117308", "value": 0.0, "reference": 10.38},
+              {"id": "1118303", "value": 0.0, "reference": 16.52},
+              {"id": "1262490", "value": 0.0, "reference": 6.22},
+              {"id": "1118194", "value": 0.0, "reference": 22.38},
+              {"id": "1266436", "value": 0.0, "reference": 3.45},
+              {"id": "251807", "value": 0.0, "reference": -1.62},
+              {"id": "428032", "value": 0.0, "reference": -1.16},
+              {"id": "753984", "value": 0.0, "reference": 17.26},
+              {"id": "1119459", "value": 0.0, "reference": 104.86},
+              {"id": "843932", "value": 0.0, "reference": -0.36},
+              {"id": "749169", "value": 0.0, "reference": -0.63},
+              {"id": "679980", "value": 0.0, "reference": 105.86},
+              {"id": "1117704", "value": 0.0, "reference": 52.246},
+              {"id": "1106852", "value": 0.0, "reference": -0.639},
+              {"id": "1114833", "value": 0.0, "reference": 1.97},
+              {"id": "1260814", "value": 0.0, "reference": 13.57},
+              {"id": "1254234", "value": 0.0, "reference": 1.07},
+              {"id": "1264278", "value": 0.0, "reference": 25.22},
+              {"id": "1261700", "value": 0.0, "reference": -1.62},
+              {"id": "1118651", "value": 0.0, "reference": 7.32},
+              {"id": "1259810", "value": 0.0, "reference": 4.47},
+              {"id": "201309", "value": 0.0, "reference": 100.64},
+              {"id": "291575", "value": 0.0, "reference": -1.38},
+              {"id": "1298457", "value": 0.0, "reference": 9.654},
+              {"id": "1118092", "value": 0.0, "reference": 14.64},
+              {"id": "555816", "value": 0.0, "reference": -1.62},
+              {"id": "1119617", "value": 0.0, "reference": 103.26},
+              {"id": "1250490", "value": 0.0, "reference": 95.79},
+              {"id": "1271843", "value": 0.0, "reference": -1.62},
+              {"id": "528716", "value": 0.0, "reference": 4.36},
+              {"id": "1263006", "value": 0.0, "reference": 4.56},
+              {"id": "1119503", "value": 0.0, "reference": 106.35},
+              {"id": "369852", "value": 0.0, "reference": 0.788},
+              {"id": "1261940", "value": 0.0, "reference": 44.603},
+              {"id": "1256485", "value": 0.0, "reference": -1.62},
+              {"id": "717915", "value": 0.0, "reference": 17.59},
+              {"id": "149124", "value": 0.0, "reference": 0.28},
+              {"id": "1303196", "value": 0.0, "reference": -1.62},
+              {"id": "1224763", "value": 0.0, "reference": 2.538},
+              {"id": "1119505", "value": 0.0, "reference": 108.76},
+              {"id": "553482", "value": 0.0, "reference": 9.18},
+              {"id": "1262645", "value": 0.0, "reference": 13.3},
+              {"id": "151629", "value": 0.0, "reference": -1.62},
+              {"id": "991951", "value": 0.0, "reference": 8.75},
+              {"id": "1264275", "value": 0.0, "reference": 6.89},
+              {"id": "1264276", "value": 0.0, "reference": 3.764},
+              {"id": "956476", "value": 0.0, "reference": 14.75},
+              {"id": "766906", "value": 62.0, "reference": 18.68},
+              {"id": "1017041", "value": 32.0, "reference": 8.26},
+              {"id": "697340", "value": 79.0, "reference": 23.35},
+              {"id": "708287", "value": 12.0, "reference": 3.56},
+              {"id": "711179", "value": 73.0, "reference": 22.28},
+              {"id": "1295186", "value": 10.0, "reference": 2.87},
+              {"id": "156133", "value": 83.0, "reference": 25.38},
+              {"id": "841770", "value": 87.0, "reference": 26.561},
+              {"id": "1257674", "value": 13.0, "reference": 4.04},
+              {"id": "114062", "value": 17.0, "reference": 5.09},
+              {"id": "325588", "value": 71.0, "reference": 21.57},
+              {"id": "123637", "value": 47.0, "reference": 14.23},
+              {"id": "376999", "value": 117.0, "reference": 35.53},
+              {"id": "758650", "value": 20.0, "reference": 6.01},
+              {"id": "271698", "value": 39.0, "reference": 11.7},
+              {"id": "168992", "value": 45.0, "reference": 13.83},
+              {"id": "603850", "value": 111.0, "reference": 33.8},
+              {"id": "105654", "value": 75.0, "reference": 22.9},
+              {"id": "1228058", "value": 32.0, "reference": 9.92},
+              {"id": "2242", "value": 22.0, "reference": 7.37},
+              {"id": "1097873", "value": 74.0, "reference": 22.5},
+              {"id": "245568", "value": 77.0, "reference": 23.32},
+              {"id": "956732", "value": 16.0, "reference": 4.7},
+              {"id": "151910", "value": 40.0, "reference": 12.12},
+              {"id": "654002", "value": 14.0, "reference": 4.07},
+              {"id": "77489", "value": 36.0, "reference": 11.64},
+              {"id": "136315", "value": 57.0, "reference": 17.27},
+              {"id": "1183567", "value": 52.0, "reference": 15.93},
+              {"id": "683650", "value": 98.0, "reference": 30.01},
+              {"id": "1099046", "value": 15.0, "reference": 4.57},
+              {"id": "446232", "value": 39.0, "reference": 11.75},
+              {"id": "614589", "value": 22.0, "reference": 7.86},
+              {"id": "995646", "value": 21.0, "reference": 5.66},
+              {"id": "837836", "value": 20.0, "reference": 5.89},
+              {"id": "181928", "value": 50.0, "reference": 15.22},
+              {"id": "176290", "value": 32.0, "reference": 9.66},
+              {"id": "842310", "value": 48.0, "reference": 14.43},
+              {"id": "826530", "value": 60.0, "reference": 18.372},
+              {"id": "840297", "value": 27.0, "reference": 7.98},
+              {"id": "1227970", "value": 77.0, "reference": 23.521},
+              {"id": "255060", "value": 63.0, "reference": 19.2},
+              {"id": "90609", "value": 51.0, "reference": 15.77},
+              {"id": "977985", "value": 70.0, "reference": 20.1},
+              {"id": "1153895", "value": 17.0, "reference": 5.25},
+              {"id": "662658", "value": 174.0, "reference": 52.87},
+              {"id": "293012", "value": 12.0, "reference": 3.556},
+              {"id": "657977", "value": 75.0, "reference": 22.77},
+              {"id": "187616", "value": 12.0, "reference": 3.68},
+              {"id": "430373", "value": 156.0, "reference": 47.476},
+              {"id": "728529", "value": 29.0, "reference": 8.81},
+              {"id": "938535", "value": 28.0, "reference": 9.42},
+              {"id": "139718", "value": 16.0, "reference": 4.7},
+              {"id": "457615", "value": 69.0, "reference": 20.95},
+              {"id": "38659", "value": 50.0, "reference": 15.7},
+              {"id": "1116928", "value": 67.0, "reference": 20.25},
+              {"id": "475508", "value": 27.0, "reference": 8.016},
+              {"id": "316986", "value": 71.0, "reference": 21.79},
+              {"id": "904967", "value": 77.0, "reference": 24.32},
+              {"id": "1298350", "value": 231.0, "reference": 70.095},
+              {"id": "485247", "value": 51.0, "reference": 16.07}
+            ],
+            "expect": [-1.5, 1.5]
+          }
+        }
+      },
+      "properties.ground_level.unit": {
+        "says": "Lowest elevation at the building ground level, in feet.",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      "properties.roof_height": {
+        "says": "Roof height above ground elevation, in feet (not above sea level).",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      "properties.roof_height.missing": {
+        "says": "Records where this is zero or NULL mean that this information was not available.",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      "properties.roof_height.unit": {
+        "says": "Roof height above ground elevation, in feet (not above sea level).",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      "quality": {
+        "says": "(those with GEOM_SOURCE = Photogrammetric)",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      "status.feature_code": {
+        "says": "5100 = Building Under Construction",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      "status.last_status_type": {
+        "says": "Feature last status type (Demolition, Alteration, Geometry, Initialization, Correction, Marked for Construction, Marked For Demolition, Constructed)",
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      }
+    }
+  },
+  "filled_by": "OpenAI GPT-6",
+  "check": {
+    "sample": {"area": [-74.0125, 40.7035, -74.0085, 40.7065], "crs": "EPSG:4326"},
+    "expect": {
+      "count": [91, 91],
+      "values": [
+        {"id": "416984", "property": "roof_height", "equals": 105.7656, "tolerance": 0.001},
+        {"id": "416984", "property": "ground_level", "equals": 5.4864, "tolerance": 0.001, "datum": "EPSG:5703"},
+        {"id": "416984", "property": "status", "equals": "existing", "tolerance": 0.0}
+      ]
+    },
+    "checked": "2026-12-17T08:41:06.052598507+01:00",
+    "result": "91 objects, 16 pieces of evidence found",
+    "by": "nyc-independent-17",
+    "digest": "24272297ee4554f0"
+  }
+}

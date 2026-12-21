@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -42,18 +42,99 @@ pub fn with_call_writes<R>(writes: Writes, f: impl FnOnce() -> R) -> R {
 struct DrawingSender {
     sender: Box<dyn PluginRequestSender>,
     closed: AtomicBool,
+    tab: u64,
+}
+
+fn leaves_drawing_alone(req: &PluginRequest) -> bool {
+    use PluginRequest as Q;
+    matches!(
+        req,
+        Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::PushInfo(..) | Q::PushOutput { .. } | Q::PushError(..) | Q::ReadRecord { .. } | Q::DocumentSnapshot | Q::OpenDocumentView { .. }
+            | Q::OpenDocumentViewV4 { .. } | Q::CloseDocumentViewV4 { .. } | Q::GetTabId | Q::DocumentPath { .. } | Q::GetSystemVariable { .. }
+            | Q::GetSelection | Q::SetSelection { .. } | Q::ReadXRecord { .. } | Q::ListXRecords { .. } | Q::GetEntitiesBatch { .. }
+            | Q::ReadXRecords { .. } | Q::ListXRecordsWithEntries { .. } | Q::QueryEntities { .. } | Q::RegisterPanel(..) | Q::UpdatePanel { .. }
+            | Q::TogglePanel { .. } | Q::PanelSnapshot { .. } | Q::SetStatusText { .. } | Q::UpdatePanelValues { .. } | Q::RefreshPanelTable { .. }
+    )
 }
 
 impl PluginRequestSender for DrawingSender {
     fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
         if self.closed.load(Ordering::Acquire) {
             return Err(PluginRequestError(crate::lang::tr(
-                "de doeltekening is gesloten",
-                "the target drawing is closed",
+                "de tekening is gesloten voordat het werk klaar was",
+                "the drawing was closed before the work was done",
             ).into()));
         }
-        self.sender.request(req)
+        if leaves_drawing_alone(&req) {
+            return self.sender.request(req);
+        }
+        forget_reads(self.tab);
+        let answer = self.sender.request(req);
+        forget_reads(self.tab);
+        answer
     }
+
+    fn post(&self, req: PluginRequest) -> Result<(), PluginRequestError> {
+        if self.closed.load(Ordering::Acquire) {
+            return self.request(req).map(|_| ());
+        }
+        if !leaves_drawing_alone(&req) {
+            forget_reads(self.tab);
+        }
+        self.sender.post(req)
+    }
+}
+
+#[derive(Default)]
+struct Reads {
+    generation: u64,
+    lists: HashMap<Vec<String>, Vec<(String, Vec<XRecordEntry>)>>,
+    records: HashMap<(Vec<String>, String), Option<Vec<XRecordEntry>>>,
+    entities: HashMap<Handle, Option<EntityType>>,
+}
+
+const KEPT_ENTITIES: usize = 20_000;
+
+fn reads() -> &'static Mutex<HashMap<u64, Reads>> {
+    static READS: OnceLock<Mutex<HashMap<u64, Reads>>> = OnceLock::new();
+    READS.get_or_init(Default::default)
+}
+
+pub(crate) fn forget_reads(tab: u64) {
+    let mut all = reads().lock().unwrap();
+    let r = all.entry(tab).or_default();
+    *r = Reads { generation: r.generation + 1, ..Reads::default() };
+}
+
+thread_local! { static KEEPING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+pub fn keeping_reads<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore { fn drop(&mut self) { KEEPING.with(|k| k.set(self.0)); } }
+    let _restore = Restore(KEEPING.with(|k| k.replace(true)));
+    f()
+}
+
+fn kept_tab() -> Option<u64> {
+    KEEPING.with(|k| k.get()).then(target).flatten().map(|t| t.tab_id)
+}
+
+fn read_through<V: Clone>(look: impl Fn(&Reads) -> Option<V>, fetch: impl FnOnce() -> Result<V, String>, keep: impl FnOnce(&mut Reads, &V)) -> Result<V, String> {
+    let Some(tab) = kept_tab() else { return fetch() };
+    let generation = {
+        let all = reads().lock().unwrap();
+        if let Some(found) = all.get(&tab).and_then(&look) {
+            return Ok(found);
+        }
+        all.get(&tab).map_or(0, |r| r.generation)
+    };
+    let fetched = fetch()?;
+    let mut all = reads().lock().unwrap();
+    let r = all.entry(tab).or_default();
+    if r.generation == generation {
+        keep(r, &fetched);
+    }
+    Ok(fetched)
 }
 
 #[cfg(test)]
@@ -67,7 +148,7 @@ fn closed_drawing_sender_refuses_and_does_not_forward_a_request() {
     }
 
     let closed = AtomicBool::new(true);
-    let sender = DrawingSender { sender: Box::new(NeverSend), closed };
+    let sender = DrawingSender { sender: Box::new(NeverSend), closed, tab: 1 };
     assert!(sender.request(PluginRequest::PushInfo("probe".into())).is_err());
 }
 
@@ -103,6 +184,12 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     let _restore = Restore(old);
     let _sheet = SheetKept::open();
     crate::identity::in_command(|| crate::gis::crs::Placement::for_command(f))
+}
+
+pub fn carried<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
+    let (target, site) = workbench_document();
+    let keeping = KEEPING.with(|k| k.get());
+    move || with_context(target, site, None, || if keeping { keeping_reads(f) } else { f() })
 }
 
 #[derive(Default)]
@@ -233,6 +320,16 @@ fn into_model_space(t: &Target) -> Result<Option<String>, String> {
     }))
 }
 
+pub(crate) fn known_in_model_space<R>(f: impl FnOnce() -> R) -> R {
+    let _kept = SheetKept::open();
+    SHEET.with(|s| {
+        if let Some(state) = s.borrow_mut().as_mut() {
+            state.in_model_space = true;
+        }
+    });
+    f()
+}
+
 pub(crate) fn drawing_in_model_space() -> Result<(), String> {
     let t = target().ok_or("geen tekening actief")?;
     with_writes_held(|| into_model_space(&t)).map(drop)
@@ -265,7 +362,8 @@ struct BoundInteractive {
 
 impl BoundInteractive {
     fn call<R>(&mut self, f: impl FnOnce(&mut dyn InteractiveCommand) -> R) -> R {
-        with_context(self.context.target.clone(), self.context.site.clone(), self.context.reply.take(), || {
+        let (target, site, reply) = (self.context.target.clone(), self.context.site.clone(), self.context.reply.take());
+        crate::gis::crs::Placement::for_interactive_step(|| with_context(target, site, reply, || {
             let out = f(self.command.as_mut());
             COMMAND_CONTEXT.with(|c| {
                 let mut c = c.borrow_mut();
@@ -274,7 +372,7 @@ impl BoundInteractive {
                 self.context.reply = active.reply.take();
             });
             out
-        })
+        }))
     }
 }
 
@@ -306,6 +404,7 @@ struct Shared {
     sources: Vec<(u64, String)>,
     layer_groups: Vec<WaitingGroup>,
     group_retries: HashSet<usize>,
+    unsettled: Option<u64>,
 }
 
 fn shared() -> &'static Mutex<Shared> {
@@ -324,30 +423,35 @@ pub fn attach(host: &mut dyn HostApi) {
         .ok()
         .and_then(|entries| {
             entries.into_iter().find_map(|e| match e.value {
-                XRecordValue::String(s) if e.code == 1 => serde_json::from_str::<Site>(&s).ok(),
+                XRecordValue::String(s) if e.code == 1 => Site::from_record(&s),
                 _ => None,
             })
         });
     let doc_path = host.document_path(tab_id);
     while let Some((_, notification)) = host.try_recv_notification() {
-        handle_document_notification(notification);
+        match LISTENER.get() {
+            Some(now) => {
+                now(&notification);
+                HELD.lock().unwrap().push_back(notification);
+            }
+            None => handle_document_notification(&notification),
+        }
     }
-    {
+    let scale_notice = {
         let mut s = shared().lock().unwrap();
         let same_tab = s.target.as_ref().is_some_and(|t| t.tab_id == tab_id);
         let unit_factor = s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor).unwrap_or(1.0);
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
-            Arc::new(DrawingSender { sender, closed: AtomicBool::new(false) })
+            Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id })
         }).clone();
         s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
-        match stored {
-            Some(site) => {
-                site.register_crs();
-                s.site = Some(site);
-            }
-            None if !same_tab => s.site = None,
-            None => {}
-        }
+        let notice = stored.as_ref().and_then(Site::scale_notice)
+            .filter(|_| !same_tab || s.site.as_ref().and_then(Site::scale_notice).is_none());
+        if stored.is_some() || !same_tab { s.site = stored; }
+        notice
+    };
+    if let Some(notice) = scale_notice {
+        host.push_info(&format!("[Open Infra] {notice}"));
     }
     if require_work_folder().is_err() { return; }
     let f = units(host, tab_id);
@@ -356,9 +460,72 @@ pub fn attach(host: &mut dyn HostApi) {
     }
 }
 
-pub fn handle_document_notification(notification: HostNotification) {
+pub fn front(host: &mut dyn HostApi) {
+    let Some(sender) = host.plugin_request_sender() else { return };
+    let tab_id = host.tab_id();
+    let mut s = shared().lock().unwrap();
+    if s.target.as_ref().is_some_and(|t| t.tab_id == tab_id) {
+        return;
+    }
+    let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id })).clone();
+    s.target = Some(Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace });
+    s.site = None;
+    s.unsettled = Some(tab_id);
+}
+
+pub fn settle() {
+    let unsettled = || shared().lock().unwrap().unsettled.take();
+    while let Some(tab) = unsettled() {
+        settle_tab(tab);
+    }
+}
+
+fn settle_tab(tab: u64) {
+    let Some(t) = target().filter(|t| t.tab_id == tab) else { return };
+    let (site, unit_factor) = with_command_context(t, None, None, || {
+        let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
+        let site = xrecords_read(&path, &[SITE_RECORD]).ok().into_iter().flatten().flat_map(|(_, entries)| entries).find_map(|e| match e.value {
+            XRecordValue::String(s) if e.code == 1 => serde_json::from_str::<Site>(&s).ok(),
+            _ => None,
+        });
+        let unit_factor = match request(PluginRequest::GetSystemVariable { name: "INSUNITS".into() }) {
+            Ok(PluginResponse::SystemVariable(value)) => value.and_then(unit_factor_from_variable),
+            _ => None,
+        };
+        (site, unit_factor)
+    });
+    if let Some(site) = &site {
+        site.register_crs();
+    }
+    let mut s = shared().lock().unwrap();
+    if s.target.as_ref().is_none_or(|t| t.tab_id != tab) {
+        return;
+    }
+    if let (Some(f), Some(t)) = (unit_factor, s.target.as_mut()) {
+        t.unit_factor = f;
+    }
+    if site.is_some() {
+        s.site = site;
+    }
+}
+
+static LISTENER: OnceLock<fn(&HostNotification)> = OnceLock::new();
+static HELD: Mutex<VecDeque<HostNotification>> = Mutex::new(VecDeque::new());
+
+pub fn listen(now: fn(&HostNotification)) {
+    let _ = LISTENER.set(now);
+}
+
+pub fn held() -> Option<HostNotification> {
+    HELD.lock().unwrap().pop_front()
+}
+
+pub fn handle_document_notification(notification: &HostNotification) {
+    if let HostNotification::DocumentChangedDelta { tab_id, .. } | HostNotification::DocumentTabClosed { tab_id } | HostNotification::DocumentOpened { tab_id } = notification {
+        forget_reads(*tab_id);
+    }
     if let HostNotification::DocumentTabClosed { tab_id } | HostNotification::DocumentOpened { tab_id } = notification {
-        drawing_closed(tab_id);
+        drawing_closed(*tab_id);
     }
 }
 
@@ -395,7 +562,7 @@ pub(crate) fn workbench_target_is_open(target: &Target) -> bool {
 
 #[cfg(test)]
 pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSender>) -> Target {
-    let sender = Arc::new(DrawingSender { sender, closed: AtomicBool::new(false) });
+    let sender = Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id });
     shared().lock().unwrap().drawing_senders.insert(tab_id, sender.clone());
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
@@ -640,6 +807,13 @@ fn send_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> {
     }
 }
 
+pub fn variable(name: &str) -> Option<ocs_plugin_api::host::HostSettingValue> {
+    match request(PluginRequest::GetSystemVariable { name: name.to_string() }) {
+        Ok(PluginResponse::SystemVariable(value)) => value,
+        _ => None,
+    }
+}
+
 pub fn info(msg: &str) {
     push_info(msg);
     reply(true, msg);
@@ -647,6 +821,12 @@ pub fn info(msg: &str) {
 
 pub(crate) fn push_info(msg: &str) {
     let _ = request(PluginRequest::PushInfo(format!("[Open Infra] {msg}")));
+}
+
+pub(crate) fn post_info(msg: &str) {
+    if let Some(t) = target() {
+        let _ = t.sender.post(PluginRequest::PushInfo(format!("[Open Infra] {msg}")));
+    }
 }
 
 pub fn error(msg: &str) {
@@ -673,6 +853,7 @@ pub fn reply(ok: bool, msg: &str) {
     if let Some(reply) = bound.unwrap_or_else(|| pending_reply().lock().unwrap().take()) {
         crate::civiel::api::write(&reply, ok, msg, data);
     }
+    crate::memory::give_back_when_quiet();
 }
 
 pub fn split_id(cmd: &str) -> (String, Option<String>) {
@@ -715,6 +896,27 @@ pub fn ensure_nlcs_layer(spec: &crate::nlcs::LayerSpec) -> bool {
         }
     }
     ensure_styled_layer(spec)
+}
+
+pub(crate) fn layer_to_add(spec: &crate::nlcs::LayerSpec) -> (Option<TableOperation>, LayerConfig) {
+    if spec.object_id != 0 {
+        if let Some(tab) = target().map(|t| t.tab_id) {
+            let mut s = shared().lock().unwrap();
+            if !s.nlcs_layers.iter().any(|(t, layer)| *t == tab && layer.name == spec.name) {
+                s.nlcs_layers.push((tab, spec.clone()));
+            }
+        }
+    }
+    let linetype = linetype_create(&spec.linetype);
+    let config = LayerConfig {
+        name: spec.name.clone(),
+        color: Some(nlcs_color(spec)),
+        linetype: linetype.is_some().then(|| spec.linetype.clone()),
+        lineweight: spec.lineweight.map(LineWeight::from_value),
+        description: (spec.object_id != 0).then(|| format!("NLCS object {}", spec.object_id)),
+        ..Default::default()
+    };
+    (linetype, config)
 }
 
 pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) -> bool {
@@ -761,10 +963,16 @@ pub fn nlcs_color(spec: &crate::nlcs::LayerSpec) -> Color {
     }
 }
 
+pub(crate) fn linetype_create(name: &str) -> Option<TableOperation> {
+    let (pattern, description) = match crate::nlcs::linetype_pattern(name) {
+        Some(pattern) => (pattern, crate::nlcs::linetype_description(name)),
+        None => (crate::things::views::linetype_pattern(name)?, name.to_string()),
+    };
+    Some(TableOperation::LinetypeCreate { name: name.to_string(), description, pattern })
+}
+
 pub(crate) fn ensure_linetype(name: &str) -> Option<String> {
-    let pattern = crate::nlcs::linetype_pattern(name)?;
-    let description = if crate::nlcs::linetype_is_complex(name) { format!("NLCS {name} (vereenvoudigd, zonder symbolen)") } else { format!("NLCS {name}") };
-    let op = TableOperation::LinetypeCreate { name: name.to_string(), description, pattern };
+    let op = linetype_create(name)?;
     match request(PluginRequest::TableOperation { operation: op }) {
         Ok(PluginResponse::TableResult(Ok(_))) => Some(name.to_string()),
         Ok(PluginResponse::TableResult(Err(e))) if e.contains("already exists") => Some(name.to_string()),
@@ -790,6 +998,25 @@ fn document_reader() -> Option<SharedDocumentReader<DocumentViewDataV4>> {
     }
 }
 
+pub(crate) type ViewReader = SharedDocumentReader<DocumentViewDataV4>;
+
+pub(crate) fn view_reader() -> Option<ViewReader> {
+    document_reader()
+}
+
+pub(crate) fn view_count(reader: &ViewReader) -> usize {
+    reader.payload().map_or(0, |p| p.entities.len())
+}
+
+pub(crate) fn view_printed(reader: &ViewReader) -> Option<Vec<(EntityType, u64)>> {
+    use crate::civiel::terrein::{TERRAIN_ID, TRIANGULATION};
+    let terrain: [&[u8]; 3] = [TRIANGULATION.as_bytes(), b"driehoeken=", TERRAIN_ID.as_bytes()];
+    let ours = |bytes: &[u8]| bytes.windows(OURS.len()).any(|w| w == OURS) || terrain.iter().any(|m| bytes.windows(m.len()).any(|w| w == *m));
+    Some(printed_where(&reader.payload()?.entities.iter().map(|e| e.data.as_slice()).collect::<Vec<_>>(), ours))
+}
+
+const OURS: &[u8] = b"OPENINFRA_";
+
 fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>, Vec<String>, usize)> {
     let reader = document_reader()?;
     let p = reader.payload()?;
@@ -798,11 +1025,32 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
         return Some((Vec::new(), Vec::new(), size));
     }
     let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
-    let entities = p.entities.iter().filter_map(|e| bincode::deserialize::<EntityType>(e.data.as_slice()).ok()).collect();
-    Some((entities, layers, size))
+    Some((printed(&p.entities.iter().map(|e| e.data.as_slice()).collect::<Vec<_>>()).into_iter().map(|(e, _)| e).collect(), layers, size))
 }
 
-fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::host::codec::CadDocument {
+fn print(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ u64::from(*x)).wrapping_mul(0x0100_0000_01b3))
+}
+
+pub(crate) fn print_of(e: &EntityType) -> u64 {
+    print(&bincode::serialize(e).unwrap_or_default())
+}
+
+fn printed(all: &[&[u8]]) -> Vec<(EntityType, u64)> {
+    printed_where(all, |_| true)
+}
+
+fn printed_where(all: &[&[u8]], wanted: impl Fn(&[u8]) -> bool + Sync) -> Vec<(EntityType, u64)> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let part = all.len().div_ceil(threads).max(4096);
+    let wanted = &wanted;
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = all.chunks(part).map(|chunk| scope.spawn(move || chunk.iter().filter(|b| wanted(b)).filter_map(|b| bincode::deserialize::<EntityType>(b).ok().map(|e| (e, print(b)))).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
+    })
+}
+
+pub(crate) fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::host::codec::CadDocument {
     use ocs_plugin_api::host::codec::{tables::Layer, CadDocument};
     let mut doc = CadDocument::new();
     for l in layers {
@@ -824,6 +1072,10 @@ pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: E
             e.common_mut().owner_handle = owner;
         }
     }
+}
+
+pub fn view_list() -> Option<Vec<EntityType>> {
+    view_entities(|_| true).map(|(entities, _, _)| entities)
 }
 
 pub fn view() -> Option<ocs_plugin_api::host::codec::CadDocument> {
@@ -1048,6 +1300,203 @@ fn json_record_write_held(name: &str, json: &str) -> Result<(), String> {
     }
 }
 
+pub(crate) fn xrecords_list(path: &[String]) -> Result<Vec<(String, Vec<XRecordEntry>)>, String> {
+    read_through(
+        |r| r.lists.get(path).cloned(),
+        || match request(PluginRequest::ListXRecordsWithEntries { dictionary_path: path.to_vec() })? {
+            PluginResponse::ListXRecordsWithEntriesResult(Ok(all)) => Ok(all),
+            PluginResponse::ListXRecordsWithEntriesResult(Err(_)) => Ok(Vec::new()),
+            other => Err(format!("ListXRecordsWithEntries: {other:?}")),
+        },
+        |r, all| {
+            r.lists.insert(path.to_vec(), all.clone());
+        },
+    )
+}
+
+pub(crate) fn xrecords_read(path: &[String], names: &[&str]) -> Result<Vec<(String, Vec<XRecordEntry>)>, String> {
+    let key = |name: &str| (path.to_vec(), name.to_string());
+    let known: HashMap<String, Option<Vec<XRecordEntry>>> = match kept_tab() {
+        Some(tab) => reads().lock().unwrap().get(&tab).map(|r| names.iter().filter_map(|n| r.records.get(&key(n)).map(|v| (n.to_string(), v.clone()))).collect()).unwrap_or_default(),
+        None => HashMap::new(),
+    };
+    let missing: Vec<&str> = names.iter().copied().filter(|n| !known.contains_key(*n)).collect::<BTreeSet<_>>().into_iter().collect();
+    let fetched = if missing.is_empty() {
+        HashMap::new()
+    } else {
+        read_through(|_| None, || xrecords_fetch(path, &missing), |r, got: &HashMap<String, Option<Vec<XRecordEntry>>>| {
+            for (name, entries) in got {
+                r.records.insert(key(name), entries.clone());
+            }
+        })?
+    };
+    Ok(names.iter().filter_map(|n| known.get(*n).or_else(|| fetched.get(*n)).cloned().flatten().map(|entries| (n.to_string(), entries))).collect())
+}
+
+fn xrecords_fetch(path: &[String], names: &[&str]) -> Result<HashMap<String, Option<Vec<XRecordEntry>>>, String> {
+    let reads = names.iter().map(|name| ocs_plugin_api::host::XRecordRead { dictionary_path: path.to_vec(), name: name.to_string() }).collect();
+    match request(PluginRequest::ReadXRecords { reads })? {
+        PluginResponse::ReadXRecordsResult(Ok(each)) => Ok(names.iter().zip(each).map(|(name, read)| (name.to_string(), read.ok())).collect()),
+        PluginResponse::ReadXRecordsResult(Err(e)) => Err(e),
+        other => Err(format!("ReadXRecords: {other:?}")),
+    }
+}
+
+pub(crate) fn xrecord_names(path: &[String]) -> Vec<String> {
+    match request(PluginRequest::ListXRecords { dictionary_path: path.to_vec() }) {
+        Ok(PluginResponse::XRecordNames(Ok(names))) => names,
+        _ => Vec::new(),
+    }
+}
+
+pub(crate) fn xrecords_write(path: &[String], records: Vec<(String, Vec<XRecordEntry>)>) -> Result<(), String> {
+    in_step(|| {
+        let updates = records.iter().map(|(name, entries)| ocs_plugin_api::host::XRecordUpdate { dictionary_path: path.to_vec(), name: name.clone(), entries: entries.clone() }).collect();
+        let create: Vec<(String, Vec<XRecordEntry>)> = match request(PluginRequest::UpdateXRecords { updates })? {
+            PluginResponse::UpdateXRecordsResult(Ok(each)) => records.into_iter().zip(each).filter(|(_, done)| done.is_err()).map(|(record, _)| record).collect(),
+            PluginResponse::UpdateXRecordsResult(Err(e)) => return Err(e),
+            other => return Err(format!("UpdateXRecords: {other:?}")),
+        };
+        for (name, entries) in create {
+            match request(PluginRequest::CreateXRecord { dictionary_path: path.to_vec(), name, entries })? {
+                PluginResponse::XRecordCreateResult(Ok(_)) => {}
+                PluginResponse::XRecordCreateResult(Err(e)) => return Err(e),
+                other => return Err(format!("CreateXRecord: {other:?}")),
+            }
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn xrecords_delete(path: &[String], names: &[String]) -> Result<(), String> {
+    in_step(|| {
+        for name in names {
+            match request(PluginRequest::DeleteXRecord { dictionary_path: path.to_vec(), name: name.clone() })? {
+                PluginResponse::XRecordDeleteResult(Err(e)) => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    })
+}
+
+pub(crate) type Put = (Vec<String>, String, Vec<XRecordEntry>);
+
+pub(crate) fn xrecords_present(records: &[(Vec<String>, String)]) -> Result<Vec<Option<Vec<XRecordEntry>>>, String> {
+    if records.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reads = records.iter().map(|(path, name)| ocs_plugin_api::host::XRecordRead { dictionary_path: path.clone(), name: name.clone() }).collect();
+    match request(PluginRequest::ReadXRecords { reads })? {
+        PluginResponse::ReadXRecordsResult(Ok(each)) => Ok(each.into_iter().map(Result::ok).collect()),
+        PluginResponse::ReadXRecordsResult(Err(e)) => Err(e),
+        other => Err(format!("ReadXRecords: {other:?}")),
+    }
+}
+
+pub(crate) fn xrecords_put(records: Vec<Put>) -> Result<(), String> {
+    if records.is_empty() {
+        return Ok(());
+    }
+    in_step(|| {
+        let t = target().ok_or("geen tekening actief")?;
+        for (path, name, _) in &records {
+            t.sender.post(PluginRequest::CreateXRecord { dictionary_path: path.clone(), name: name.clone(), entries: Vec::new() }).map_err(|e| e.to_string())?;
+        }
+        let updates = records.into_iter().map(|(dictionary_path, name, entries)| ocs_plugin_api::host::XRecordUpdate { dictionary_path, name, entries }).collect();
+        match request(PluginRequest::UpdateXRecords { updates })? {
+            PluginResponse::UpdateXRecordsResult(Ok(each)) => each.into_iter().find_map(Result::err).map_or(Ok(()), Err),
+            PluginResponse::UpdateXRecordsResult(Err(e)) => Err(e),
+            other => Err(format!("UpdateXRecords: {other:?}")),
+        }
+    })
+}
+
+#[derive(Default)]
+pub(crate) struct Burst {
+    pub label: String,
+    pub linetypes: Vec<TableOperation>,
+    pub layers: Vec<LayerConfig>,
+    pub entities: Vec<EntityType>,
+    pub replaced: Vec<EntityType>,
+    pub removes: Vec<Handle>,
+    pub creates: Vec<Put>,
+    pub updates: Vec<Put>,
+    pub deletes: Vec<(Vec<String>, String)>,
+}
+
+const HOST_ENTITY_BATCH: usize = 100_000;
+const HOST_XRECORD_BATCH: usize = 10_000;
+const HOST_HANDLE_BATCH: usize = 1_000_000;
+
+fn burst_batches(entities: Vec<EntityType>) -> Vec<Vec<EntityType>> {
+    let mut batches = Vec::new();
+    let mut chunk = Vec::new();
+    let mut bytes = 0;
+    for e in entities {
+        let size = estimated_size(&e);
+        if !chunk.is_empty() && (bytes + size > BATCH_BYTES || chunk.len() == HOST_ENTITY_BATCH) {
+            batches.push(std::mem::take(&mut chunk));
+            bytes = 0;
+        }
+        bytes += size;
+        chunk.push(e);
+    }
+    if !chunk.is_empty() {
+        batches.push(chunk);
+    }
+    batches
+}
+
+fn burst_posts(b: Burst) -> Vec<PluginRequest> {
+    let mut posts: Vec<PluginRequest> = b.linetypes.into_iter().map(|operation| PluginRequest::TableOperation { operation }).collect();
+    posts.extend(b.layers.into_iter().map(PluginRequest::AddLayer));
+    posts.extend(burst_batches(b.entities).into_iter().map(PluginRequest::AddEntities));
+    posts.extend(burst_batches(b.replaced).into_iter().map(|entities| PluginRequest::UpdateEntitiesTransaction { label: b.label.clone(), entities }));
+    posts.extend(b.removes.chunks(HOST_HANDLE_BATCH).map(|handles| PluginRequest::RemoveEntities { handles: handles.to_vec() }));
+    posts.extend(b.deletes.into_iter().map(|(dictionary_path, name)| PluginRequest::DeleteXRecord { dictionary_path, name }));
+    posts.extend(b.creates.into_iter().map(|(dictionary_path, name, entries)| PluginRequest::CreateXRecord { dictionary_path, name, entries }));
+    let mut updates: Vec<ocs_plugin_api::host::XRecordUpdate> = b.updates.into_iter().map(|(dictionary_path, name, entries)| ocs_plugin_api::host::XRecordUpdate { dictionary_path, name, entries }).collect();
+    while !updates.is_empty() {
+        let rest = updates.split_off(updates.len().min(HOST_XRECORD_BATCH));
+        posts.push(PluginRequest::UpdateXRecords { updates: std::mem::replace(&mut updates, rest) });
+    }
+    posts.push(PluginRequest::SetDirty);
+    posts
+}
+
+pub(crate) fn burst(b: Burst) -> Result<(), String> {
+    burst_checked(b, || Ok(None))
+}
+
+pub(crate) fn burst_checked(b: Burst, take_back_unless_whole: impl FnOnce() -> Result<Option<Burst>, String>) -> Result<(), String> {
+    let t = target().ok_or("geen tekening actief")?;
+    let label = b.label.clone();
+    let posts = burst_posts(b);
+    let draws = posts.iter().any(|p| matches!(p, PluginRequest::AddEntities(_)));
+    let post = |p: PluginRequest| t.sender.post(p).map_err(|e| e.0);
+    with_writes_held(|| {
+        post(PluginRequest::BeginUndoGroup { label })?;
+        let sent = (|| {
+            let left = if draws { into_model_space(&t)? } else { None };
+            let written = posts.into_iter().try_for_each(post)
+                .and_then(|()| take_back_unless_whole())
+                .and_then(|back| back.map_or(Ok(()), |back| burst_posts(back).into_iter().try_for_each(post)));
+            match left {
+                Some(sheet) => back_to_sheet(&t, &sheet, true),
+                None if draws => {
+                    drew_in_model_space();
+                    back_to_the_sheet();
+                }
+                None => {}
+            }
+            written
+        })();
+        let ended = post(PluginRequest::EndUndoGroup);
+        sent.and(ended)
+    })
+}
+
 pub fn json_record_delete(name: &str) -> Result<(), String> {
     in_step(|| json_record_delete_held(name))
 }
@@ -1202,10 +1651,28 @@ fn index_store(all: &[(String, String, Vec<Handle>)]) {
 }
 
 pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
-    match request(PluginRequest::GetEntitiesBatch { handles: handles.to_vec() })? {
-        PluginResponse::GetEntitiesBatchResult(r) => r,
-        other => Err(format!("onverwacht antwoord: {other:?}")),
-    }
+    let known: HashMap<Handle, Option<EntityType>> = match kept_tab() {
+        Some(tab) => reads().lock().unwrap().get(&tab).map(|r| handles.iter().filter_map(|h| r.entities.get(h).map(|e| (*h, e.clone()))).collect()).unwrap_or_default(),
+        None => HashMap::new(),
+    };
+    let missing: Vec<Handle> = handles.iter().copied().filter(|h| !known.contains_key(h)).collect();
+    let fetched: HashMap<Handle, Option<EntityType>> = if missing.is_empty() {
+        HashMap::new()
+    } else {
+        read_through(
+            |_| None,
+            || match request(PluginRequest::GetEntitiesBatch { handles: missing.clone() })? {
+                PluginResponse::GetEntitiesBatchResult(r) => Ok(missing.iter().copied().zip(r?).collect()),
+                other => Err(format!("onverwacht antwoord: {other:?}")),
+            },
+            |r, got: &HashMap<Handle, Option<EntityType>>| {
+                if r.entities.len() + got.len() <= KEPT_ENTITIES {
+                    r.entities.extend(got.iter().map(|(h, e)| (*h, e.clone())));
+                }
+            },
+        )?
+    };
+    Ok(handles.iter().map(|h| known.get(h).or_else(|| fetched.get(h)).cloned().flatten()).collect())
 }
 
 pub fn selection() -> Result<Vec<Handle>, String> {
@@ -1237,6 +1704,74 @@ pub fn remove_entities(label: &str, handles: &[Handle]) -> Result<usize, String>
     remove_entities_as(label, handles, true)
 }
 
+pub(crate) fn follow_views(update: Vec<EntityType>, add: Vec<EntityType>, remove: &[Handle]) -> Result<Vec<Handle>, String> {
+    let restore: Vec<_> = add.iter().map(|e| e.common().handle).filter(|h| !h.is_null()).collect();
+    if restore.iter().collect::<HashSet<_>>().len() != restore.len() {
+        return Err(crate::lang::tr("dubbele weergave", "duplicate view").into());
+    }
+    for handles in restore.chunks(10_000) {
+        let present = entities(handles)?;
+        if present.len() != handles.len() || present.iter().any(Option::is_some) {
+            return Err(crate::lang::tr("de tekening veranderde tijdens het tekenen van de weergaven", "the drawing changed while the views were drawn").into());
+        }
+    }
+    let updating = carried(move || entity_batches(update, |batch| {
+        let n = batch.len();
+        match request(PluginRequest::UpdateEntities(batch))? {
+            PluginResponse::Bools(done) if done.len() == n && done.iter().all(|applied| *applied) => Ok(()),
+            _ => Err(crate::lang::tr("OCS kon niet alle weergaven bijwerken.", "OCS could not update all views.").into()),
+        }
+    }));
+    let removing = carried(|| remove_view_parts(remove));
+    let mut added = Vec::new();
+    let adding = || entity_batches(add, |batch| {
+        let restore: Vec<_> = batch.iter().map(|e| e.common().handle).filter(|h| !h.is_null()).collect();
+        if !restore.is_empty() && entities(&restore)?.iter().any(Option::is_some) {
+            return Err(crate::lang::tr("de tekening veranderde tijdens het tekenen van de weergaven", "the drawing changed while the views were drawn").into());
+        }
+        added.extend(confirmed_entities(send_entities(batch)?)?);
+        Ok(())
+    });
+    let broken = || Err(crate::lang::tr("het bijwerken van de weergaven brak af", "updating the views broke off").to_string());
+    std::thread::scope(|s| {
+        let (updated, removed) = (s.spawn(updating), s.spawn(removing));
+        let made = adding();
+        updated.join().unwrap_or_else(|_| broken()).and(removed.join().unwrap_or_else(|_| broken())).and(made)
+    })?;
+    target().ok_or("geen tekening actief")?.sender.post(PluginRequest::SetDirty).map_err(|e| e.0)?;
+    Ok(added)
+}
+
+fn remove_view_parts(remove: &[Handle]) -> Result<(), String> {
+    for handles in remove.chunks(10_000) {
+        if remove_each(handles).len() != handles.len() {
+            return Err(crate::lang::tr("OCS kon niet alle oude weergaven verwijderen.", "OCS could not remove all previous views.").into());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn replace_view_parts(label: &str, remove: &[Handle], add: Vec<EntityType>) -> Result<Vec<Handle>, String> {
+    if remove.is_empty() && add.is_empty() {
+        return Ok(Vec::new());
+    }
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.registered = true;
+        let result = remove_view_parts(remove).and_then(|_| layers.add_batches(add, Some(label)));
+        if !remove.is_empty() || result.is_ok() {
+            let _ = request(PluginRequest::SetDirty);
+        }
+        result
+    })
+}
+
+pub(crate) fn remove_views(label: &str, handles: &[Handle]) -> Result<(), String> {
+    if remove_entities_as(label, handles, false)? == handles.len() {
+        return Ok(());
+    }
+    Err(crate::lang::tr("OCS kon niet alle oude weergaven verwijderen.", "OCS could not remove all previous views.").into())
+}
+
 fn remove_entities_as(label: &str, handles: &[Handle], retire: bool) -> Result<usize, String> {
     remove_listed(label, handles, retire).map(|removed| removed.len())
 }
@@ -1256,6 +1791,14 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
 }
 
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
+    let n = update_in_place(label, entities)?;
+    if n > 0 {
+        let _ = request(PluginRequest::BumpGeometry);
+    }
+    Ok(n)
+}
+
+fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     let n = entities.len();
     if n == 0 {
         return Ok(0);
@@ -1263,7 +1806,6 @@ pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, 
     match request(PluginRequest::UpdateEntitiesTransaction { label: label.into(), entities })? {
         PluginResponse::EntityTransactionResult(Ok(())) => {
             let _ = request(PluginRequest::SetDirty);
-            let _ = request(PluginRequest::BumpGeometry);
             Ok(n)
         }
         PluginResponse::EntityTransactionResult(Err(e)) => Err(e),
@@ -1519,12 +2061,27 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
 }
 
 pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
+    update_drawn_with(label, entities, update_entities)
+}
+
+pub(crate) fn update_drawn_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
+    update_drawn_with(label, entities, update_in_place)
+}
+
+fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Vec<EntityType>) -> Result<usize, String>) -> Result<usize, String> {
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        let refused = match update(label, entities.clone()) {
+            Ok(n) => return Ok(n),
+            Err(e) => e,
+        };
         layers.unlock(entities.iter().map(|e| e.common().layer.clone()))?;
         if !layers.kept_locked.is_empty() {
             return Err(layers.locked_by_hand());
         }
-        update_entities(label, entities)
+        if layers.relock.is_empty() {
+            return Err(refused);
+        }
+        update(label, entities)
     })
 }
 
@@ -1583,10 +2140,16 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
 }
 
 fn remove_each(handles: &[Handle]) -> Vec<Handle> {
-    handles.iter().copied().filter(|h| matches!(request(PluginRequest::RemoveEntity { handle: *h }), Ok(PluginResponse::Bool(true)))).collect()
+    if handles.is_empty() {
+        return Vec::new();
+    }
+    match request(PluginRequest::RemoveEntities { handles: handles.to_vec() }) {
+        Ok(PluginResponse::Bools(done)) => handles.iter().zip(done).filter(|(_, d)| *d).map(|(h, _)| *h).collect(),
+        _ => Vec::new(),
+    }
 }
 
-fn entity_batches(
+pub(crate) fn entity_batches(
     entities: Vec<EntityType>,
     mut send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -2570,7 +3133,7 @@ fn still_drawn(layers: &[(String, Handle)]) -> bool {
     entities(&handles).map_or(true, |found| found.iter().any(Option::is_some))
 }
 
-fn run_quiet(line: String) -> Result<(), String> {
+pub(crate) fn run_quiet(line: String) -> Result<(), String> {
     use ocs_plugin_api::host::CommandRequest;
     match request(PluginRequest::RunCommand { request: CommandRequest::RunQuiet { line } }) {
         Ok(PluginResponse::CommandResult(Ok(outcome))) if outcome.error.is_none() && outcome.status == "completed" => Ok(()),
@@ -2710,17 +3273,22 @@ impl ImportLayers {
     }
 
     fn write_entities_inner(&mut self, mut entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
-        let mut handles = Vec::with_capacity(entities.len());
         let stamped = crate::identity::stamp_new(&mut entities);
+        let handles = self.add_batches(entities, rollback_label)?;
+        stamped.written(&handles);
+        let _ = request(PluginRequest::SetDirty);
+        let _ = request(PluginRequest::BumpGeometry);
+        Ok(handles)
+    }
+
+    fn add_batches(&mut self, entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
+        let mut handles = Vec::with_capacity(entities.len());
         if let Err(error) = entity_batches(entities, |chunk| self.add(chunk, &mut handles)) {
             return Err(match rollback_label {
                 Some(label) => take_back(label, &handles, error),
                 None => error,
             });
         }
-        stamped.written(&handles);
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
         Ok(handles)
     }
 }
@@ -3022,11 +3590,39 @@ pub fn execute(command: &str) -> Result<(), String> {
 }
 
 pub fn zoom_extents() {
-    let _ = run_on_target("ZOOMEXTENTS");
+    let _ = zoom_keeping_selection("ZOOMEXTENTS");
 }
 
 pub fn zoom_window(min: [f64; 2], max: [f64; 2]) -> Result<(), String> {
-    run_on_target(&format!("ZOOM W {},{} {},{}", min[0], min[1], max[0], max[1]))
+    zoom_keeping_selection(&format!("ZOOM W {},{} {},{}", min[0], min[1], max[0], max[1]))
+}
+
+fn zoom_keeping_selection(line: &str) -> Result<(), String> {
+    let kept = selection().unwrap_or_default();
+    run_on_target(line)?;
+    if !kept.is_empty() {
+        let _ = select(&kept);
+    }
+    Ok(())
+}
+
+pub fn view_rect() -> Option<[f64; 4]> {
+    let get = |name: &str| match request(PluginRequest::GetSystemVariable { name: name.into() }) {
+        Ok(PluginResponse::SystemVariable(value)) => value,
+        _ => None,
+    };
+    let numbers = |value: Option<ocs_plugin_api::host::HostSettingValue>| -> Vec<f64> {
+        match value {
+            Some(ocs_plugin_api::host::HostSettingValue::Text(t)) => t.split(',').filter_map(|p| p.trim().parse().ok()).collect(),
+            Some(ocs_plugin_api::host::HostSettingValue::Number(n)) => vec![n],
+            _ => Vec::new(),
+        }
+    };
+    let [height] = numbers(get("VIEWSIZE"))[..] else { return None };
+    let [x, y, ..] = numbers(get("VIEWCTR"))[..] else { return None };
+    let [w, h] = numbers(get("SCREENSIZE"))[..] else { return None };
+    let width = height * w / h;
+    (height > 0.0 && width.is_finite() && width > 0.0).then(|| [x - width / 2.0, y - height / 2.0, x + width / 2.0, y + height / 2.0])
 }
 
 pub fn beside_drawing(suffix: &str) -> PathBuf {
@@ -3652,6 +4248,9 @@ pub(crate) mod replacement_test_host {
                 }
                 return Ok(A::TableResult(Ok(Handle::NULL)));
             }
+            if let Q::RemoveEntities { handles } = req {
+                return Ok(A::Bools(handles.into_iter().map(|handle| matches!(self.request(Q::RemoveEntity { handle }), Ok(A::Bool(true)))).collect()));
+            }
             let mut doc = self.doc.lock().unwrap();
             let locked = |doc: &CadDocument, entity: &EntityType| {
                 doc.layers.get(&entity.common().layer).is_some_and(|layer| layer.is_locked())
@@ -3758,6 +4357,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                 Q::TableOperation { .. } => A::TableResult(Ok(Handle::new(1001))),
                 Q::OpenDocumentViewV4 { .. } => A::Error("no shared view in the test host".into()),
                 Q::GetSelection => A::Selection(doc.model_space_entities().map(|e| e.common().handle).collect()),
+                Q::SetSelection { .. } => A::SelectionResult(Ok(())),
                 Q::GetEntitiesBatch { .. } if *self.unreadable.lock().unwrap() => A::GetEntitiesBatchResult(Err("the answer is too large".into())),
                 Q::GetEntitiesBatch { handles } => {
                     let answer: Vec<Option<EntityType>> = handles.iter().map(|h| doc.get_entity(*h).cloned()).collect();

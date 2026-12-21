@@ -1,0 +1,17 @@
+{
+  "kind": "fence",
+  "revision": 1,
+  "name": {"en": "Fence", "nl": "Hekwerk", "fr": "Clôture", "de": "Zaun", "es": "Valla"},
+  "shape": "line",
+  "subject": "structures",
+  "properties": {
+    "fence_type": {"type": "term", "terms": ["fence", "mesh", "railing", "palisade", "wooden", "barrier", "guard_rail"], "names": {"en": {"fence": "fence", "mesh": "mesh", "railing": "railing", "palisade": "palisade", "wooden": "wooden fence", "barrier": "barrier", "guard_rail": "guard rail"}, "nl": {"fence": "hek", "mesh": "gaashek", "railing": "leuning", "palisade": "spijlenhek", "wooden": "schutting", "barrier": "afzetting", "guard_rail": "geleiderail"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use"]]},
+    "height": {"quantity": "length", "name": {"en": "Height", "nl": "Hoogte"}, "words": [["height", "hauteur", "hoogte", "hohe", "hoehe", "altura", "altezza", "hgt", "ht"]], "defined": {"en": "Height above the ground"}},
+    "material": {"type": "term", "terms": ["concrete", "steel", "timber", "masonry", "natural_stone", "plastic", "aluminium", "cast_iron", "granite", "wire_mesh"], "names": {"en": {"concrete": "concrete", "steel": "steel", "timber": "timber", "masonry": "masonry", "natural_stone": "natural stone", "plastic": "plastic", "aluminium": "aluminium", "cast_iron": "cast iron", "granite": "granite", "wire_mesh": "wire mesh"}, "nl": {"concrete": "beton", "steel": "staal", "timber": "hout", "masonry": "metselwerk", "natural_stone": "natuursteen", "plastic": "kunststof", "aluminium": "aluminium", "cast_iron": "gietijzer", "granite": "graniet", "wire_mesh": "gaas"}}, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale", "mat", "matl", "construction"]]}
+  },
+  "plan": [],
+  "section": {"recipe": "line_box", "height": "height", "base": "existing_ground"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["fence_type", "status"]}],
+  "ifc": {"class": "IfcRailing", "predefined": "FENCE", "body": "line_box"},
+  "geometry_defined": {"en": "The fence's centre line"}
+}

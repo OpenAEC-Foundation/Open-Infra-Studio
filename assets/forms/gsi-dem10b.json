@@ -1,0 +1,94 @@
+{
+  "form": 1,
+  "revision": 1,
+  "provider": "Geospatial Information Authority of Japan (国土地理院)",
+  "subject": "height",
+  "coverage": {
+    "box": [
+      122.9,
+      24.0,
+      154.0,
+      45.6
+    ]
+  },
+  "attribution": "GSI Japan elevation tiles (国土地理院)",
+  "delivery": "heights",
+  "technique": "height_tiles",
+  "id": "gsi-dem10b",
+  "name": {
+    "en": "GSI DEM10B elevation tiles (10 m, all Japan)",
+    "nl": "GSI DEM10B hoogtetegels (10 m, heel Japan)"
+  },
+  "url": "https://cyberjapandata.gsi.go.jp/xyz/dem_png/{z}/{x}/{y}.png",
+  "cell": 9.554628535647032,
+  "layers": [
+    {
+      "name": "tiles",
+      "meaning": {
+        "properties": {
+          "height": {
+            "band": 1,
+            "unit": "m"
+          }
+        },
+        "model": "ground",
+        "evidence": {
+          "properties.height": {
+            "says": "ピクセルの画素値（RGB値）から、当該ピクセル座標の標高値が算出できます。",
+            "at": "page https://maps.gsi.go.jp/development/demtile.html"
+          },
+          "properties.height.unit": {
+            "says": "標高データは小数点第二位までデータとして入っている（単位はm）。",
+            "at": "page https://maps.gsi.go.jp/development/demtile.html"
+          },
+          "model": {
+            "says": "元となる標高モデルデータ標高点の値は、地表面の測定値に基づいているため、構造物（建物、高架橋等）の高さを反映したものではありません。",
+            "at": "page https://maps.gsi.go.jp/development/hyokochi.html"
+          }
+        }
+      }
+    }
+  ],
+  "tiles": {
+    "min_zoom": 0,
+    "max_zoom": 14
+  },
+  "encoding": {
+    "rgb24": {
+      "signed": true,
+      "scale": 0.01,
+      "offset": 0.0,
+      "nodata": 8388608
+    }
+  },
+  "filled_by": "filler",
+  "check": {
+    "sample": {
+      "area": [
+        139.7434,
+        35.6576,
+        139.7474,
+        35.6596
+      ],
+      "crs": "EPSG:4326"
+    },
+    "expect": {
+      "values": []
+    }
+  },
+  "terms": {
+    "read": [
+      "https://maps.gsi.go.jp/development/ichiran.html"
+    ],
+    "commercial": "unclear",
+    "automated": "unclear",
+    "copies": "unclear",
+    "public_sample": "unclear",
+    "applies": [
+      {
+        "says": "地理院タイルは、 国土地理院コンテンツ利用規約 に従って利用できます。",
+        "at": "page https://maps.gsi.go.jp/development/ichiran.html"
+      }
+    ]
+  }
+}

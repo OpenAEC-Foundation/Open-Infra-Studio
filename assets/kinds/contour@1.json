@@ -1,0 +1,16 @@
+{
+  "kind": "contour",
+  "revision": 1,
+  "name": {"en": "Contour line", "nl": "Hoogtelijn", "fr": "Courbe de niveau", "de": "Höhenlinie", "es": "Curva de nivel"},
+  "shape": "line",
+  "subject": "height",
+  "properties": {
+    "elevation": {"quantity": "elevation", "name": {"en": "Elevation", "nl": "Hoogte"}, "words": [["elevation", "elev", "hoogte", "altitude", "alt", "cote", "hohe", "elevacion", "level", "z", "height"]]},
+    "interval": {"type": "term", "terms": ["major", "minor", "auxiliary"], "names": {"en": {"major": "major", "minor": "minor", "auxiliary": "auxiliary"}, "nl": {"major": "hoofdlijn", "minor": "tussenlijn", "auxiliary": "hulplijn"}}, "name": {"en": "Interval", "nl": "Soort"}, "words": [["interval", "index", "major", "minor", "type", "class"]], "against": ["elevation", "elev"]}
+  },
+  "plan": [{"recipe": "label", "text": "{elevation:m}"}],
+  "section": {"recipe": "mark", "level": "elevation"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["interval", "status"]}],
+  "ifc": {"class": "IfcAnnotation", "predefined": "CONTOURLINE", "body": "mark"},
+  "cut_at_area": true
+}

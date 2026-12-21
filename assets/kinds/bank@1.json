@@ -1,0 +1,18 @@
+{
+  "kind": "bank",
+  "revision": 1,
+  "name": {"en": "Bank", "nl": "Talud", "fr": "Talus", "de": "Böschung", "es": "Talud"},
+  "shape": "area",
+  "subject": "water",
+  "properties": {
+    "bank_type": {"type": "term", "terms": ["water_bank", "embankment", "cutting", "slope"], "names": {"en": {"water_bank": "water bank", "embankment": "embankment", "cutting": "cutting", "slope": "slope"}, "nl": {"water_bank": "oever", "embankment": "dijk of ophoging", "cutting": "ingraving", "slope": "talud"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use"]]},
+    "top_level": {"quantity": "elevation", "name": {"en": "Top level", "nl": "Kruinhoogte"}, "words": [["top", "kruin", "crete", "krone", "corona", "crest"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "defined": {"en": "Level of the top edge of the slope"}},
+    "toe_level": {"quantity": "elevation", "name": {"en": "Toe level", "nl": "Teenhoogte"}, "words": [["toe", "teen", "pied", "fuss", "pie", "bottom"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "defined": {"en": "Level of the foot of the slope"}}
+  },
+  "plan": [{"recipe": "hatch"}],
+  "section": {"recipe": "mark", "base": "existing_ground"},
+  "count": [{"rule": "area", "by": ["bank_type", "status"]}],
+  "ifc": {"class": "IfcGeographicElement", "predefined": "USERDEFINED", "body": "mark"},
+  "geometry_defined": {"en": "The sloping surface between toe and top, seen from above"},
+  "cut_at_area": true
+}

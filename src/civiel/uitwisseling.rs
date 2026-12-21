@@ -151,12 +151,39 @@ impl Model {
     }
 }
 
-pub fn seg_to_project(ctx: &Ctx, s: &Seg) -> Seg {
-    match s {
-        Seg::Line { a, b } => Seg::Line { a: ctx.from_drawing(*a), b: ctx.from_drawing(*b) },
-        Seg::Arc { c, r, a0, sweep } => Seg::Arc { c: ctx.from_drawing(*c), r: r / ctx.f, a0: *a0, sweep: *sweep },
-        Seg::Spiral { a, dir, len, k0, k1 } => Seg::Spiral { a: ctx.from_drawing(*a), dir: *dir, len: len / ctx.f, k0: k0 * ctx.f, k1: k1 * ctx.f },
+pub(super) struct ProjectMetres {
+    origin: XY,
+    drawing_units: f64,
+    pub crs_unit: f64,
+}
+
+impl ProjectMetres {
+    pub fn new(ctx: &Ctx) -> Self {
+        let crs_unit = ctx.site.as_ref().map_or(1.0, |s| s.drawing_metres_per_unit());
+        let origin = ctx.from_drawing([0.0, 0.0]).map(|v| v * crs_unit);
+        Self { origin, drawing_units: ctx.f, crs_unit }
     }
+
+    pub fn to_drawing(&self, p: XY) -> XY {
+        std::array::from_fn(|i| (p[i] - self.origin[i]) * self.drawing_units)
+    }
+
+    fn from_drawing(&self, p: XY) -> XY {
+        std::array::from_fn(|i| p[i] / self.drawing_units + self.origin[i])
+    }
+}
+
+pub(super) fn map_segment(s: &Seg, point: impl Fn(XY) -> XY, scale: f64) -> Seg {
+    match *s {
+        Seg::Line { a, b } => Seg::Line { a: point(a), b: point(b) },
+        Seg::Arc { c, r, a0, sweep } => Seg::Arc { c: point(c), r: r * scale, a0, sweep },
+        Seg::Spiral { a, dir, len, k0, k1 } => Seg::Spiral { a: point(a), dir, len: len * scale, k0: k0 / scale, k1: k1 / scale },
+    }
+}
+
+pub fn seg_to_project(ctx: &Ctx, s: &Seg) -> Seg {
+    let metres = ProjectMetres::new(ctx);
+    map_segment(s, |p| metres.from_drawing(p), 1.0 / ctx.f)
 }
 
 pub struct Scope {
@@ -249,9 +276,10 @@ pub fn gather_from(
     progress: &dyn Fn(String),
 ) -> Result<Model, String> {
     let f = ctx.f;
+    let metres = ProjectMetres::new(ctx);
     let mut model = Model { crs: ctx.site.as_ref().map(Crs::of_site), ..Default::default() };
     let to_project = |p: P3| -> P3 {
-        let q = ctx.from_drawing([p[0], p[1]]);
+        let q = metres.from_drawing([p[0], p[1]]);
         [q[0], q[1], p[2] / f]
     };
 
@@ -268,6 +296,10 @@ pub fn gather_from(
         .collect();
     if !survey.is_empty() {
         model.points = super::landmeten::collect(doc, ctx, &survey);
+        for p in &mut model.points {
+            p.e *= metres.crs_unit;
+            p.n *= metres.crs_unit;
+        }
     }
 
     progress(tr("Oppervlakken lezen…", "Reading surfaces…").into());

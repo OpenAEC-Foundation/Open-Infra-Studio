@@ -1,0 +1,19 @@
+{
+  "kind": "gas_main",
+  "revision": 1,
+  "name": {"en": "Gas main", "nl": "Gasleiding", "fr": "Conduite de gaz", "de": "Gasleitung", "es": "Tubería de gas"},
+  "shape": "line",
+  "subject": "utilities",
+  "properties": {
+    "diameter": {"quantity": "length", "name": {"en": "Diameter", "nl": "Diameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "nominal", "nomdia", "pipesize", "bore", "size"]], "against": ["cover", "depth", "diepte"], "defined": {"en": "Nominal size (DN) of the pipe"}, "plausible": [0.02, 3.0], "possible": [0.005, 15.0]},
+    "material": {"type": "term", "terms": ["pvc", "pe", "ductile_iron", "cast_iron", "steel", "asbestos_cement", "concrete", "copper", "grp", "pp", "lead", "galvanised_iron"], "names": {"en": {"pvc": "PVC", "pe": "PE", "ductile_iron": "DI", "cast_iron": "CI", "steel": "steel", "asbestos_cement": "AC", "concrete": "concrete", "copper": "copper", "grp": "GRP", "pp": "PP", "lead": "lead", "galvanised_iron": "GI"}, "nl": {"pvc": "PVC", "pe": "PE", "ductile_iron": "nodulair gietijzer", "cast_iron": "gietijzer", "steel": "staal", "asbestos_cement": "asbestcement", "concrete": "beton", "copper": "koper", "grp": "GVK", "pp": "PP", "lead": "lood", "galvanised_iron": "verzinkt staal"}}, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale", "mat", "matl", "construction"]]},
+    "pressure": {"type": "term", "terms": ["low", "medium", "high"], "names": {"en": {"low": "low pressure", "medium": "medium pressure", "high": "high pressure"}, "nl": {"low": "lage druk", "medium": "middendruk", "high": "hoge druk"}}, "name": {"en": "Pressure", "nl": "Druk"}, "words": [["pressure", "druk", "pression", "druck", "presion", "mop", "class", "pn"]]},
+    "cover": {"quantity": "length", "name": {"en": "Depth of cover", "nl": "Gronddekking"}, "words": [["cover", "dekking", "depth", "diepte", "profondeur", "tiefe", "uberdeckung", "profundidad", "profondita", "recouvrement"]], "against": ["diameter", "dia"], "defined": {"en": "Depth from the ground surface to the top of the pipe"}, "plausible": [0.1, 6.0]},
+    "installed": {"type": "text", "name": {"en": "Installed", "nl": "Aangelegd"}, "words": [["installed", "install", "installation", "aanleg", "aangelegd", "construction", "constructed", "built", "pose", "jaar", "year", "annee", "jahr", "ano", "anno", "date"]], "against": ["diameter", "material"]}
+  },
+  "plan": [{"recipe": "label", "text": "{diameter:mm} {material}"}],
+  "section": {"recipe": "line_circle", "cover": "cover", "size": "diameter", "base": "existing_ground"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["pressure", "diameter", "material", "status"]}],
+  "ifc": {"class": "IfcPipeSegment", "predefined": "RIGIDSEGMENT", "body": "line_circle"},
+  "geometry_defined": {"en": "The pipe's centre line"}
+}

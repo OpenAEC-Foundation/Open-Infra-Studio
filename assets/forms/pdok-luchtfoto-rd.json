@@ -1,0 +1,97 @@
+{
+  "form": 1,
+  "id": "pdok-luchtfoto-rd",
+  "revision": 1,
+  "name": {
+    "en": "PDOK aerial photo, current (Netherlands, RD)"
+  },
+  "provider": "Beeldmateriaal Nederland / PDOK",
+  "subject": "aerial",
+  "coverage": {
+    "box": [
+      3.2,
+      50.7,
+      7.3,
+      53.6
+    ]
+  },
+  "attribution": "Beeldmateriaal.nl / PDOK",
+  "terms": {
+    "read": [
+      "https://www.nationaalgeoregister.nl/geonetwork/srv/dut/csw?service=CSW&request=GetRecordById&version=2.0.2&outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full&id=bc9b2d88-9d6b-46c9-ad0e-23f0b7da657c",
+      "http://creativecommons.org/licenses/by/4.0/deed.nl",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ],
+    "commercial": "yes",
+    "automated": "yes",
+    "copies": "yes",
+    "public_sample": "yes",
+    "applies": [
+      {
+        "says": "Naamsvermelding verplicht, Beeldmateriaal.nl",
+        "at": "page https://www.nationaalgeoregister.nl/geonetwork/srv/dut/csw?service=CSW&request=GetRecordById&version=2.0.2&outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full&id=bc9b2d88-9d6b-46c9-ad0e-23f0b7da657c"
+      },
+      {
+        "says": "Naamsvermelding 4.0 Internationaal",
+        "at": "page http://creativecommons.org/licenses/by/4.0/deed.nl"
+      }
+    ],
+    "evidence": {
+      "automated": {
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so.",
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en"
+      },
+      "commercial": {
+        "says": "voor alle doeleinden, inclusief commerciële doeleinden",
+        "at": "page http://creativecommons.org/licenses/by/4.0/deed.nl"
+      },
+      "copies": {
+        "says": "het materiaal te kopiëren, te verspreiden en door te geven via elk medium of bestandsformaat",
+        "at": "page http://creativecommons.org/licenses/by/4.0/deed.nl"
+      },
+      "public_sample": {
+        "says": "het materiaal te kopiëren, te verspreiden en door te geven via elk medium of bestandsformaat",
+        "at": "page http://creativecommons.org/licenses/by/4.0/deed.nl"
+      }
+    }
+  },
+  "technique": "wmts",
+  "url": "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0",
+  "layers": [
+    {
+      "name": "Actueel_orthoHR"
+    }
+  ],
+  "axis_order": "auto",
+  "limits": {},
+  "tiles": {
+    "matrix_set": "EPSG:28992"
+  },
+  "delivery": "image",
+  "filled_by": "filler",
+  "check": {
+    "sample": {
+      "area": [
+        104800.0,
+        425200.0,
+        104928.0,
+        425328.0
+      ],
+      "crs": "EPSG:28992"
+    },
+    "expect": {
+      "values": [
+        {
+          "id": "104800 425200 104928 425328",
+          "property": "image",
+          "equals": "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Actueel_orthoHR&STYLES=&CRS=EPSG:28992&BBOX=104800,425200,104928,425328&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "checked": "2026-12-16T13:22:29.393840596+01:00",
+    "result": "1 objects, 0 pieces of evidence found",
+    "by": "checker",
+    "digest": "588e76c6106b8bbe"
+  }
+}

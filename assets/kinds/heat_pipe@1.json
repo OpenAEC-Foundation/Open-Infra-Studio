@@ -1,0 +1,19 @@
+{
+  "kind": "heat_pipe",
+  "revision": 1,
+  "name": {"en": "District heat pipe", "nl": "Warmteleiding", "fr": "Conduite de chauffage urbain", "de": "Fernwärmeleitung", "es": "Tubería de calefacción urbana"},
+  "shape": "line",
+  "subject": "utilities",
+  "properties": {
+    "diameter": {"quantity": "length", "name": {"en": "Diameter", "nl": "Diameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "nominal", "nomdia", "pipesize", "bore", "size"]], "against": ["cover", "depth", "diepte"], "defined": {"en": "Nominal size (DN) of the carrier pipe"}, "plausible": [0.02, 3.0], "possible": [0.005, 15.0]},
+    "material": {"type": "term", "terms": ["pvc", "pe", "ductile_iron", "cast_iron", "steel", "asbestos_cement", "concrete", "copper", "grp", "pp", "lead", "galvanised_iron"], "names": {"en": {"pvc": "PVC", "pe": "PE", "ductile_iron": "DI", "cast_iron": "CI", "steel": "steel", "asbestos_cement": "AC", "concrete": "concrete", "copper": "copper", "grp": "GRP", "pp": "PP", "lead": "lead", "galvanised_iron": "GI"}, "nl": {"pvc": "PVC", "pe": "PE", "ductile_iron": "nodulair gietijzer", "cast_iron": "gietijzer", "steel": "staal", "asbestos_cement": "asbestcement", "concrete": "beton", "copper": "koper", "grp": "GVK", "pp": "PP", "lead": "lood", "galvanised_iron": "verzinkt staal"}}, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale", "mat", "matl", "construction"]]},
+    "medium": {"type": "term", "terms": ["hot_water", "steam", "chilled_water"], "names": {"en": {"hot_water": "hot water", "steam": "steam", "chilled_water": "chilled water"}, "nl": {"hot_water": "warm water", "steam": "stoom", "chilled_water": "koud water"}}, "name": {"en": "Medium", "nl": "Medium"}, "words": [["medium", "fluid", "fluide", "medien", "heat", "type"]]},
+    "flow": {"type": "term", "terms": ["supply", "return", "pair"], "names": {"en": {"supply": "supply", "return": "return", "pair": "supply and return"}, "nl": {"supply": "aanvoer", "return": "retour", "pair": "aanvoer en retour"}}, "name": {"en": "Flow", "nl": "Stroming"}, "words": [["flow", "supply", "return", "aanvoer", "retour", "aller", "vorlauf", "rucklauf", "direction"]]},
+    "cover": {"quantity": "length", "name": {"en": "Depth of cover", "nl": "Gronddekking"}, "words": [["cover", "dekking", "depth", "diepte", "profondeur", "tiefe", "uberdeckung", "profundidad", "profondita", "recouvrement"]], "against": ["diameter", "dia"], "defined": {"en": "Depth from the ground surface to the top of the pipe or casing"}, "plausible": [0.1, 6.0]}
+  },
+  "plan": [{"recipe": "label", "text": "{diameter:mm} {flow}"}],
+  "section": {"recipe": "line_circle", "cover": "cover", "size": "diameter", "base": "existing_ground"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["diameter", "status"]}],
+  "ifc": {"class": "IfcPipeSegment", "predefined": "RIGIDSEGMENT", "body": "line_circle"},
+  "geometry_defined": {"en": "The centre line of the pipe pair or casing"}
+}

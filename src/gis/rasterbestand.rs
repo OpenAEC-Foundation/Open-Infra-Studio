@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use image::{Rgba, RgbaImage};
 
-use super::ahn::{self, Grid};
+use super::terrain::{self, Grid};
 use super::crs::XY;
 use super::raster::PlacedImage;
 use super::site::Site;
@@ -277,8 +277,8 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
     let relief_layer = bridge::gis_layer("GIS", &format!("{name} relief"));
     let mut ents = emit::images(site, &[PlacedImage { path: file, bbox: sbbox, px: [shade.width(), shade.height()] }], &relief_layer, f, 0);
     let interval = crate::civiel::nice_step(((hi - lo) / 20.0).max(0.01));
-    let levels = ahn::levels((lo, hi), interval);
-    let lines = ahn::contours(grid, &levels, 4.0 * grid.cell);
+    let levels = terrain::levels((lo, hi), interval);
+    let lines = terrain::contours(grid, &levels, 4.0 * grid.cell);
     let to = super::vector::data_to_site_in(&placement, site, crs, &[])?;
     let opt = crate::basisdata::NlcsOptions::default();
     let spec = nlcs::layer(nlcs::object_by_name("OG", "HOOGTELIJN").ok_or("NLCS OG-HOOGTELIJN ontbreekt")?, opt.status, &opt.discipline, Element::G);

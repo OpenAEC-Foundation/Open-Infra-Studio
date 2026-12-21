@@ -74,15 +74,29 @@ fn mapguide_name(code: &str) -> String {
 
 pub fn definition_for(code: &str) -> String {
     let name = mapguide_name(code);
-    let (alias, authority) = match epsg_number(code) {
-        Some(n) => (
-            format!("<Alias id=\"{n}\" type=\"CoordinateSystem\"><ObjectId>{name}</ObjectId><Namespace>EPSG Code</Namespace></Alias>"),
-            format!("<Authority>EPSG:{n}</Authority>"),
-        ),
-        None => (String::new(), String::new()),
+    let id = epsg_number(code).map_or_else(|| name.clone(), |n| format!("EPSG:{n}"));
+    let alias = epsg_number(code).map_or_else(String::new, |n| {
+        format!(r#"<Alias id="{n}" type="CoordinateSystem"><ObjectId>{id}</ObjectId><Namespace>EPSG Code</Namespace></Alias>"#)
+    });
+    let proj = crs::known(code).and_then(|info| proj4rs::proj::Proj::from_proj_string(&info.proj4).ok());
+    let root = if crs::is_geographic(code) { "GeographicCoordinateSystem" } else { "ProjectedCoordinateSystem" };
+    let unit = proj.as_ref().map(|p| p.units()).filter(|u| !u.is_empty()).map_or_else(String::new, |u| format!(r#" uom="{u}""#));
+    let axes = proj.as_ref().map_or(*b"enu", |p| *p.axis());
+    let axis = |index: usize| {
+        let (name, direction) = match axes[index] {
+            b'e' => ("Easting", "East"),
+            b'w' => ("Westing", "West"),
+            b'n' => ("Northing", "North"),
+            b's' => ("Southing", "South"),
+            _ => ("Unknown", "Unknown"),
+        };
+        let order = index + 1;
+        let abbreviation = axes[index].to_ascii_uppercase() as char;
+        format!("<CoordinateSystemAxis><AxisOrder>{order}</AxisOrder><AxisName>{name}</AxisName><AxisAbbreviation>{abbreviation}</AxisAbbreviation><AxisDirection>{direction}</AxisDirection></CoordinateSystemAxis>")
     };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-16\" standalone=\"no\" ?><Dictionary version=\"1.0\" xmlns=\"http://www.osgeo.org/mapguide/coordinatesystem\">{alias}<CoordinateSystem id=\"{name}\"><Name>{name}</Name>{authority}<Axis uom=\"METER\"><CoordinateSystemAxis><AxisOrder>1</AxisOrder><AxisName>Easting</AxisName><AxisAbbreviation>E</AxisAbbreviation><AxisDirection>east</AxisDirection></CoordinateSystemAxis><CoordinateSystemAxis><AxisOrder>2</AxisOrder><AxisName>Northing</AxisName><AxisAbbreviation>N</AxisAbbreviation><AxisDirection>north</AxisDirection></CoordinateSystemAxis></Axis></CoordinateSystem></Dictionary>"
+        r#"<?xml version="1.0" encoding="UTF-16" standalone="no" ?><Dictionary version="1.0" xmlns="http://www.osgeo.org/mapguide/coordinatesystem"><{root} id="{id}"><Name>{name}</Name><Axis{unit}>{}{}</Axis></{root}>{alias}</Dictionary>"#,
+        axis(0), axis(1)
     )
 }
 
@@ -90,7 +104,7 @@ pub fn location_for(site: &Site, unit_factor: f64) -> ocs_plugin_api::host::GeoL
     let f = if unit_factor > 0.0 { unit_factor } else { 1.0 };
     ocs_plugin_api::host::GeoLocation {
         coordinate_system: site.crs.clone(),
-        design_point: if site.absolute { [site.origin_e * f, site.origin_n * f, 0.0] } else { [0.0; 3] },
+        design_point: { let [x, y] = site.to_drawing([site.origin_e, site.origin_n], f); [x, y, 0.0] },
         reference_point: [site.origin_e, site.origin_n, 0.0],
         north_direction: [0.0, 1.0],
     }
@@ -107,7 +121,8 @@ pub fn geodata_for(site: &Site, unit_factor: f64) -> ocs_plugin_api::host::codec
     g.reference_point = Vector3::new(at.reference_point[0], at.reference_point[1], 0.0);
     g.north_direction = Vector2::new(at.north_direction[0], at.north_direction[1]);
     g.up_direction = Vector3::new(0.0, 0.0, 1.0);
-    let units = if (f - 1000.0).abs() < 1e-9 { 4 } else if (f - 100.0).abs() < 1e-9 { 5 } else { 6 };
+    const INSUNITS: [(i32, f64); 10] = [(1, 0.0254), (2, 0.3048), (3, 1609.344), (4, 0.001), (5, 0.01), (6, 1.0), (7, 1000.0), (10, 0.9144), (14, 0.1), (21, 1200.0 / 3937.0)];
+    let units = INSUNITS.iter().find(|(_, metres)| (metres * f - 1.0).abs() < 1e-9).map_or(0, |(code, _)| *code);
     g.horizontal_unit_scale = 1.0 / f;
     g.vertical_unit_scale = 1.0 / f;
     g.horizontal_units = units;
@@ -166,9 +181,9 @@ pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
     let mut site = Site::default();
     let projected = matches!(g.coordinate_type, 1 | 2) && !crs::is_geographic(&code);
     if projected {
-        site.crs = code;
-        site.reproject_origin()?;
-        let o = [g.reference_point[0] - g.design_point[0] / f, g.reference_point[1] - g.design_point[1] / f];
+        site.use_crs(&code)?;
+        let per = f * site.crs_unit_in_metres();
+        let o = [g.reference_point[0] - g.design_point[0] / per, g.reference_point[1] - g.design_point[1] / per];
         site.absolute = o[0].abs() < 1e-3 && o[1].abs() < 1e-3;
         let at = if site.absolute { g.reference_point } else { o };
         site.set_origin(at[0], at[1])?;
@@ -182,9 +197,8 @@ pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
         }
         site.lon = lon;
         site.lat = lat;
-        site.crs = crs::suggest(lon, lat);
         site.absolute = false;
-        site.reproject_origin()?;
+        site.use_crs(&crs::suggest(lon, lat))?;
     }
     site.label = format!("GEODATA ({})", site.crs);
     Ok(site)

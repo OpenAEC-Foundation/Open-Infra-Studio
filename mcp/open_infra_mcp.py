@@ -456,6 +456,14 @@ def t_infra_update(a):
     return OCS.run("GIS_INFRA_UPDATE " + _kv(INSTANCE=a['instance'], PATH=_pts(a['path']) if 'path' in a else None) + ' ' + parameters)
 
 
+if os.environ.get("OIS_THINGS") == "1":
+    @tool("things_inspect", "Reconcile the things in the active drawing against their journal: per thing its record, parts, views and findings (copy, split, shape or bound value edited, exploded, removed, arrived). counts_only returns the totals alone.",
+          {"thing": STR, "source": STR, "originals": {"type": "boolean"}, "counts_only": {"type": "boolean"}})
+    def t_things_inspect(a):
+        return OCS.run("GIS_THINGS_INSPECT " + _kv(THING=a.get("thing"), SOURCE=a.get("source"), ORIGINALS=True if a.get("originals") else None,
+                                                    DETAIL="counts" if a.get("counts_only") else None))
+
+
 @tool("oi_sessions", "List the running Open CAD Studio windows; `select` picks one by session id, pid or drawing name.",
       {"select": STR})
 def t_sessions(a):

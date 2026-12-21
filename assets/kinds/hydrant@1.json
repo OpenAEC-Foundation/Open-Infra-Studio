@@ -1,0 +1,16 @@
+{
+  "kind": "hydrant",
+  "revision": 1,
+  "name": {"en": "Fire hydrant", "nl": "Brandkraan", "fr": "Borne d'incendie", "de": "Hydrant", "es": "Hidrante"},
+  "shape": "point",
+  "subject": "utilities",
+  "properties": {
+    "hydrant_type": {"type": "term", "terms": ["pillar", "underground", "wall"], "names": {"en": {"pillar": "pillar", "underground": "underground", "wall": "wall"}, "nl": {"pillar": "bovengronds", "underground": "ondergronds", "wall": "wandbrandkraan"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use", "style", "design"]]},
+    "diameter": {"quantity": "length", "name": {"en": "Connection diameter", "nl": "Aansluitdiameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "nominal", "nomdia", "pipesize", "bore", "size"]], "against": ["main", "leiding", "flow"], "defined": {"en": "Nominal size (DN) of the hydrant's connection to the main"}, "plausible": [0.02, 3.0], "possible": [0.005, 15.0]},
+    "owner": {"type": "text", "name": {"en": "Owner", "nl": "Eigenaar"}, "words": [["owner", "eigenaar", "beheerder", "proprietaire", "gestionnaire", "eigentumer", "betreiber", "propietario", "operator", "owned", "manager", "agency"]]}
+  },
+  "plan": [{"recipe": "label", "text": "{hydrant_type}"}],
+  "section": {"recipe": "mark", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["hydrant_type", "status"]}],
+  "ifc": {"class": "IfcFireSuppressionTerminal", "predefined": "FIREHYDRANT", "body": "mark"}
+}

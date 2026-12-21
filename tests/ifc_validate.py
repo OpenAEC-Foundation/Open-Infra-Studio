@@ -7,6 +7,8 @@ import sys
 import ifcopenshell
 import ifcopenshell.geom
 import ifcopenshell.ifcopenshell_wrapper as wrapper
+import ifcopenshell.util.element
+import ifcopenshell.util.shape
 import ifcopenshell.validate
 
 
@@ -73,10 +75,50 @@ def check_alignment(settings, al):
     return bad
 
 
+def bodies(f):
+    settings = ifcopenshell.geom.settings()
+    settings.set("use-world-coords", True)
+    empty, things = 0, []
+    for p in f.by_type("IfcProduct"):
+        reps = p.Representation.Representations if p.Representation else []
+        if not any(r.RepresentationIdentifier == "Body" for r in reps):
+            shape = None
+        else:
+            try:
+                shape = ifcopenshell.geom.create_shape(settings, p)
+            except RuntimeError as error:
+                print(f"  {p.is_a()} {p.GlobalId} {p.Name}: body without geometry ({error})")
+                empty += 1
+                continue
+        psets = ifcopenshell.util.element.get_psets(p)
+        source = psets.get("OpenInfra_Source")
+        if source is None:
+            continue
+        thing = {"class": p.is_a(), "guid": p.GlobalId, "name": p.Name, "object_type": p.ObjectType,
+                 "predefined": getattr(p, "PredefinedType", None), "source": source, "psets": sorted(psets),
+                 "values": next((v for k, v in psets.items() if k != "OpenInfra_Source"), {}),
+                 "plan": sorted({(r.RepresentationIdentifier, r.ContextOfItems.ContextType, r.ContextOfItems.ParentContext.CoordinateSpaceDimension
+                                  if r.ContextOfItems.is_a("IfcGeometricRepresentationSubContext") else r.ContextOfItems.CoordinateSpaceDimension)
+                                 for r in reps if r.RepresentationIdentifier != "Body"})}
+        kind = ifcopenshell.util.element.get_type(p)
+        standing = [m.MappedRepresentation for m in (kind.RepresentationMaps or []) if m.MappedRepresentation.RepresentationIdentifier == "Body"] if kind else []
+        if standing:
+            z = ifcopenshell.geom.create_shape(settings, standing[0]).verts[2::3]
+            thing["type_body"] = {"bottom": min(z), "top": max(z)}
+        if shape is not None:
+            z = shape.geometry.verts[2::3]
+            thing["body"] = {"bottom": min(z), "top": max(z), "volume": ifcopenshell.util.shape.get_volume(shape.geometry),
+                             "voids": sum(len(i.SweptArea.InnerCurves) for r in reps for i in r.Items
+                                          if i.is_a("IfcExtrudedAreaSolid") and i.SweptArea.is_a("IfcArbitraryProfileDefWithVoids"))}
+        things.append(thing)
+    return empty, things
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("path")
     ap.add_argument("--max-errors", type=int, default=20)
+    ap.add_argument("--things", help="write the things with their bodies to this JSON file")
     a = ap.parse_args()
     wrapper.set_log_format_json()
     ifcopenshell.get_log()
@@ -100,6 +142,12 @@ def main():
     print("products:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
     for mc in f.by_type("IfcMapConversion"):
         print(f"georeference: {mc.TargetCRS.Name}, base point {mc.Eastings:.3f} {mc.Northings:.3f}")
+    empty, things = bodies(f)
+    print(f"bodies: {empty} without geometry; things: {len(things)}")
+    failures += empty
+    if a.things:
+        with open(a.things, "w", encoding="utf-8") as out:
+            json.dump(things, out)
     psets = collections.Counter(p.Name for p in f.by_type("IfcPropertySet"))
     print("property sets:", ", ".join(f"{k} {v}" for k, v in sorted(psets.items())))
     sys.exit(1 if failures else 0)

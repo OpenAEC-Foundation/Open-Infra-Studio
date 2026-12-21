@@ -296,7 +296,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                 weight.push(c.handle);
                 bad = true;
             }
-            if !sample && !(c.linetype.is_empty() || c.linetype.eq_ignore_ascii_case("ByLayer")) {
+            if !sample && !(c.linetype.is_empty() || c.linetype.eq_ignore_ascii_case("ByLayer")) && !crate::things::marked_disused(e) {
                 ltype.push(c.handle);
                 bad = true;
             }

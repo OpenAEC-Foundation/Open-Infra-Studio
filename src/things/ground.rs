@@ -1,0 +1,233 @@
+use std::cell::RefCell;
+
+use ocs_plugin_api::host::codec::CadDocument;
+
+use crate::civiel::heights::HeightReference;
+use crate::civiel::levering;
+use crate::civiel::terrein::{clip_to_triangle, Plane};
+use crate::gis::crs::XY;
+use crate::lang::tr;
+use crate::things::kinds::{Base, Kind};
+use crate::things::record::{Record, Value};
+use crate::things::shape::Geometry;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Level {
+    At(f64),
+    Unknown,
+    Unreferenced,
+    Other(u32),
+}
+
+pub fn level_of(r: &Record, kind: &Kind, name: &str, datum: Option<u32>) -> Level {
+    match r.value(kind, name) {
+        Value::Elevation(e) => match (e.datum(), datum) {
+            (None, _) => Level::Unreferenced,
+            (Some(d), Some(s)) if d == s => Level::At(e.metres()),
+            (Some(d), _) => Level::Other(d),
+        },
+        _ => Level::Unknown,
+    }
+}
+
+pub fn rise(kind: &Kind, r: &Record, bottom: &str, top: &str) -> Option<f64> {
+    let known = |n: &str| r.value(kind, n).number();
+    if let (Some((b, db)), Some((t, dt))) = (known(bottom), known(top)) {
+        if db == dt {
+            return Some(t - b);
+        }
+    }
+    let length = |n: &str| match r.value(kind, n) {
+        Value::Number(v) => Some(v),
+        _ => None,
+    };
+    kind.sums().find_map(|(sum, a, b)| match (sum == top, a == bottom, b == bottom) {
+        (true, true, _) => length(b),
+        (true, _, true) => length(a),
+        _ => None,
+    })
+}
+
+pub struct Ground {
+    surface: RefCell<levering::Ground>,
+    unit: f64,
+    pub datum: Option<u32>,
+    pub names: String,
+}
+
+impl Ground {
+    pub fn read(doc: &CadDocument, unit: f64) -> Result<Option<Ground>, String> {
+        let surface = levering::Ground::read(doc, &['B'])?;
+        if surface.is_empty() {
+            return Ok(None);
+        }
+        let datum = surface.reference().ok().as_ref().and_then(epsg);
+        let names = surface.names();
+        Ok(Some(Ground { surface: RefCell::new(surface), unit, datum, names }))
+    }
+
+    pub fn at(&self, p: XY) -> Option<f64> {
+        self.surface.borrow_mut().sample(p).map(|(_, z)| z / self.unit)
+    }
+
+    pub fn level(&self, datum: Option<u32>) -> Level {
+        match (self.datum, datum) {
+            (None, _) => Level::Unreferenced,
+            (Some(g), Some(d)) if g == d => Level::At(0.0),
+            (Some(g), _) => Level::Other(g),
+        }
+    }
+
+    fn lowest(&self, plan: &[Piece]) -> Option<(f64, Under)> {
+        let mut low = f64::INFINITY;
+        let mut bare = false;
+        for p in plan.iter().flat_map(Piece::corners) {
+            match self.at(*p) {
+                Some(z) => low = low.min(z),
+                None => bare = true,
+            }
+        }
+        let rings: Vec<&[XY]> = plan.iter().filter_map(|p| match p {
+            Piece::Area(ring) => Some(ring.as_slice()),
+            Piece::Point(_) => None,
+        }).collect();
+        if let Some((lo, hi)) = extent(rings.iter().flat_map(|r| r.iter())) {
+            let faces = self.surface.borrow().faces_near(lo, hi);
+            for face in faces {
+                if lowest_corner(&face, self.unit) >= low {
+                    continue;
+                }
+                let plane = Plane::of(face);
+                for ring in &rings {
+                    for q in clip_to_triangle(ring, face.map(|c| [c[0], c[1]]), 0.0) {
+                        low = low.min(self.at(q).unwrap_or_else(|| plane.z(q) / self.unit));
+                    }
+                }
+            }
+        }
+        low.is_finite().then_some((low, if bare { Under::Part } else { Under::Whole }))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Piece {
+    Point(XY),
+    Area(Vec<XY>),
+}
+
+impl Piece {
+    fn corners(&self) -> std::slice::Iter<'_, XY> {
+        match self {
+            Piece::Point(p) => std::slice::from_ref(p).iter(),
+            Piece::Area(ring) => ring.iter(),
+        }
+    }
+}
+
+pub fn plan_of(geometry: &Geometry) -> Vec<Piece> {
+    match geometry {
+        Geometry::Point(p) => vec![Piece::Point([p[0], p[1]])],
+        Geometry::Areas(polygons) => polygons.iter().filter_map(|rings| rings.first()).map(|outer| Piece::Area(outer.clone())).collect(),
+        Geometry::Lines(lines) => lines.iter().flatten().map(|p| Piece::Point([p[0], p[1]])).collect(),
+    }
+}
+
+fn lowest_corner(face: &[[f64; 3]; 3], unit: f64) -> f64 {
+    face.iter().map(|c| c[2] / unit).fold(f64::INFINITY, f64::min)
+}
+
+fn extent<'a>(points: impl Iterator<Item = &'a XY>) -> Option<(XY, XY)> {
+    points.fold(None, |b, p| match b {
+        None => Some((*p, *p)),
+        Some((lo, hi)) => Some(([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])),
+    })
+}
+
+fn epsg(r: &HeightReference) -> Option<u32> {
+    let named = [r.datum.trim(), r.system.trim()];
+    for text in named {
+        let upper = text.to_ascii_uppercase();
+        if let Some(code) = upper.split("EPSG:").nth(1).map(|t| t.chars().take_while(char::is_ascii_digit).collect::<String>()).and_then(|c| c.parse().ok()) {
+            return Some(code);
+        }
+    }
+    include_str!("../../assets/kinds/datums.tsv")
+        .lines()
+        .skip(1)
+        .filter_map(|l| l.split_once('\t'))
+        .find(|(_, name)| named.iter().any(|t| t.eq_ignore_ascii_case(name.trim())))
+        .and_then(|(code, _)| code.parse().ok())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Foot {
+    Own(f64),
+    Ground(f64, Under),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Under {
+    Whole,
+    Part,
+}
+
+impl Foot {
+    pub fn level(self) -> f64 {
+        match self {
+            Foot::Own(z) | Foot::Ground(z, _) => z,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lacking {
+    Property(String, Level),
+    Ground(Level),
+}
+
+pub fn foot(kind: &Kind, r: &Record, bottom: Option<&str>, top: Option<&str>, base: Option<Base>, datum: Option<u32>, ground: Option<&Ground>, plan: &[Piece]) -> Result<Foot, Lacking> {
+    let own = bottom.map(|b| (b, level_of(r, kind, b, datum)));
+    match own {
+        Some((_, Level::At(z))) => return Ok(Foot::Own(z)),
+        Some((b, level @ (Level::Other(_) | Level::Unreferenced))) => return Err(Lacking::Property(b.to_string(), level)),
+        _ => {}
+    }
+    match (base, ground) {
+        (Some(base), Some(g)) => match g.level(datum) {
+            Level::At(_) => {
+                let (z, under) = g.lowest(plan).ok_or(Lacking::Ground(Level::Unknown))?;
+                let depth = match (base, bottom, top) {
+                    (Base::UnderExistingGround, Some(b), Some(t)) => rise(kind, r, b, t).unwrap_or(0.0),
+                    _ => 0.0,
+                };
+                Ok(Foot::Ground(z - depth, under))
+            }
+            other => Err(Lacking::Ground(other)),
+        },
+        (Some(_), None) | (None, _) => Err(match own {
+            Some((b, level)) if base.is_none() => Lacking::Property(b.to_string(), level),
+            _ => Lacking::Ground(Level::Unknown),
+        }),
+    }
+}
+
+pub fn at_ground(base: Option<Base>, ground: Option<&Ground>, datum: Option<u32>, p: XY) -> Result<f64, Lacking> {
+    match (base, ground) {
+        (Some(_), Some(g)) => match g.level(datum) {
+            Level::At(_) => g.at(p).ok_or(Lacking::Ground(Level::Unknown)),
+            other => Err(Lacking::Ground(other)),
+        },
+        _ => Err(Lacking::Ground(Level::Unknown)),
+    }
+}
+
+pub fn needed(kind: &Kind, bottom: Option<&str>, base: Option<Base>, language: &str) -> String {
+    let property = bottom.map(|b| kind.property_name(b, language));
+    let surface = base.map(|_| tr("een bestaand maaiveld in de tekening", "an existing ground surface in the drawing").to_string());
+    match (property, surface) {
+        (Some(p), Some(s)) => format!("{p} {} {s}", tr("of", "or")),
+        (Some(p), None) => p,
+        (None, Some(s)) => s,
+        (None, None) => tr("een voethoogte in de soort", "a base level in the kind").into(),
+    }
+}

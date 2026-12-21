@@ -36,6 +36,9 @@ report a change back to the register it came from, as BGT mutation does.
 5. **Agents fill in and check the forms.** A field has a meaning only with the
    supplier's own words for it and a sample that agrees, checked by an agent
    that did not fill it in. Without proof it stays unknown. Never a guess.
+   Where the supplier is silent, a measurement against another source may prove
+   it, once a second agent repeats it and the check recomputes it; the drawing
+   then says "measured", never "stated by the supplier".
 6. **Narrow first, then broad**, behind a switch until it is better than what
    it replaces. Every release keeps working and nobody loses work.
 
@@ -51,7 +54,7 @@ the first two steps.
 
 | Step | Done when |
 |---|---|
-| 1. Foundation, with trees in Lyon, buildings in New York and sewers in Perth, each entered through the form | The three are right in plan, section, quantities and IFC after saving and reopening; things survive a round trip through AutoCAD; with 100,000 things on an office PC the drawing opens within 10 seconds, and within half a second after one tree is made taller its label and section are right, and after one is removed the count is |
+| 1. Foundation, with trees in Lyon, buildings in New York and sewers in Christchurch, each entered through the form | The three are right in plan, section, quantities and IFC after saving and reopening; things survive a round trip through AutoCAD; with 100,000 things on an office PC the drawing opens within 10 seconds, and within half a second after one tree is made taller its label and section are right, and after one is removed the count is |
 | 2. Every source, and the new GIS tab | Somebody outside the team adds ten sources of their own choice, from at least five countries, on a build that does not change, and what they bring is right in every function that can use it: drawing, terrain, section, quantities, export; BGT, BRK, AHN and GWSW are forms |
 | 3. One street, completely done: survey, road, sewer, cables, trees, earthworks, quantities, drawings | A designer who knows both prefers making a real street here over Civil 3D, measured on the same street |
 | 4. Everything Civil 3D does, worldwide | An office can move over without missing a function |

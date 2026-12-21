@@ -1,12 +1,14 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use ocs_plugin_api::host::codec::DwgReader;
+use ocs_plugin_api::host::codec::{CadDocument, DwgReader};
 
 use open_infra::gis::site::unit_factor_for_insunits;
 use open_infra::ifc;
 
 use crate::ifc_drawing::site_of;
+use crate::things_dwg::{draw, save_and_read, VERSIONS};
 
 #[test]
 #[ignore = "reads a DWG from disk; run with --ignored"]
@@ -35,6 +37,31 @@ fn unrelated_drawings_are_other_projects() {
     };
     let (a, b) = (ids("aansluitvoorbeeld.dwg"), ids("catalogus.dwg"));
     assert!(a.iter().all(|g| !b.contains(g)), "{a:?} {b:?}");
+}
+
+#[test]
+fn things_keep_their_globalid_in_every_dwg_version() {
+    let ids = |doc: &CadDocument| -> BTreeMap<String, String> {
+        let src = ifc::Source { doc, f: 1.0, site: None, name: "things.dwg".into(), drawing: open_infra::identity::drawing_of(doc) };
+        let out = ifc::export(&src, &ifc::Options { things: true, ..ifc::Options::default() }, Vec::new(), &mut ifc::Report::default()).expect("export");
+        let ifc = String::from_utf8(out).unwrap();
+        ["IFCBUILDING(", "IFCGEOGRAPHICELEMENT(", "IFCPIPESEGMENT("]
+            .iter()
+            .flat_map(|class| ifc.lines().filter(move |l| l.contains(&format!("={class}"))))
+            .map(|l| {
+                let fields: Vec<&str> = l.split('\'').collect();
+                (fields[3].rsplit(' ').next().unwrap().to_string(), fields[1].to_string())
+            })
+            .collect()
+    };
+    let mut doc = CadDocument::new();
+    let drawn = draw(&mut doc);
+    let from_thing: BTreeMap<String, String> = drawn.things.iter().map(|t| (t.record.origin.as_ref().unwrap().source.clone().unwrap(), ifc::step::compress(t.id.as_bytes()))).collect();
+    assert_eq!(ids(&doc), from_thing);
+    for version in VERSIONS {
+        let back = save_and_read(&doc, *version, "ifc-things");
+        assert_eq!(ids(&back), from_thing, "{version:?}");
+    }
 }
 
 fn export<R>(dwg: &Path, write: impl FnOnce(&ifc::Source) -> R) -> R {

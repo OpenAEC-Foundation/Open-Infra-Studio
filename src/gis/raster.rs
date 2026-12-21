@@ -9,6 +9,7 @@ use super::crs::{northing_first, Placement, Transformer};
 use super::http;
 use super::servers::MapServer;
 use super::site::{envelope, Site};
+use super::tilegrid::{TileGrid, Tiled};
 
 #[derive(Clone, Debug)]
 pub struct PlacedImage {
@@ -69,7 +70,7 @@ pub fn request_crs(layer: &WmsLayer, site_crs: &str) -> String {
     wms_crs(&layer.crs, site_crs).1
 }
 
-fn get_map_url(caps: &WmsCaps, layer: &str, crs: &str, b: [f64; 4], w: u32, h: u32, format: &str) -> String {
+pub(crate) fn get_map_url(caps: &WmsCaps, layer: &str, crs: &str, b: [f64; 4], w: u32, h: u32, format: &str) -> String {
     let v13 = caps.version.starts_with("1.3");
     let bb = if v13 && northing_first(crs) { [b[1], b[0], b[3], b[2]] } else { b };
     http::with_params(
@@ -160,8 +161,8 @@ pub struct WmsImport {
     pub missing: Vec<u32>,
 }
 
-fn raster_size(span: [f64; 2], resolution: f64) -> [u32; 2] {
-    span.map(|length| ((length / resolution) as u32).max(1))
+pub(crate) fn raster_size(span: [f64; 2], resolution: f64) -> [u32; 2] {
+    span.map(|length| (exact_pixel_edge(length / resolution) as u32).max(1))
 }
 
 fn pixel_count([width, height]: [u32; 2]) -> u64 {
@@ -200,7 +201,7 @@ fn wms_extent(site: &Site) -> Result<([f64; 4], [f64; 2]), String> {
     if span.iter().any(|&n| !n.is_finite() || n <= 0.0) {
         return Err(tr("Ongeldig gebied voor WMS.", "Invalid WMS extent.").into());
     }
-    Ok((bbox, span))
+    Ok((bbox, [site.width, site.height]))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,13 +252,14 @@ impl WmsGrid {
         self.size(raster_size(self.span, resolution))
     }
 
-    fn fit(&self, resolution: f64) -> Result<f64, String> {
+    fn fit(&self, resolution: f64, unit: f64) -> Result<f64, String> {
         if self.at(resolution).within_limit() {
             return Ok(resolution);
         }
-        let fits = |cm: u64| self.at(cm as f64 / 100.0).within_limit();
-        let mut lo = (resolution * 100.0).floor() as u64;
-        let mut hi = ((self.span[0].max(self.span[1]) * 100.0).ceil() as u64).max(lo + 1);
+        let native = |cm: u64| cm as f64 / 100.0 / unit;
+        let fits = |cm| self.at(native(cm)).within_limit();
+        let mut lo = (resolution * unit * 100.0).floor() as u64;
+        let mut hi = ((self.span[0].max(self.span[1]) * unit * 100.0).ceil() as u64).max(lo + 1);
         if !fits(hi) {
             return Err(tr("Het WMS-bronbeeld past bij geen enkele resolutie.", "The WMS source image fits at no resolution.").into());
         }
@@ -269,7 +271,7 @@ impl WmsGrid {
                 lo = mid;
             }
         }
-        Ok(hi as f64 / 100.0)
+        Ok(native(hi))
     }
 }
 
@@ -280,7 +282,7 @@ pub fn wms_size(site: &Site, layer: &WmsLayer, resolution: f64) -> Result<WmsSiz
 
 pub fn wms_fit(site: &Site, layer: &WmsLayer, resolution: f64) -> Result<f64, String> {
     valid_resolution(resolution)?;
-    WmsGrid::new(site, request_crs(layer, &site.crs), &Placement::default())?.fit(resolution)
+    WmsGrid::new(site, request_crs(layer, &site.crs), &Placement::default())?.fit(resolution, site.crs_unit_in_metres())
 }
 
 fn valid_resolution(resolution: f64) -> Result<(), String> {
@@ -529,6 +531,9 @@ fn import_wms_mosaic(
             height = request_limit[1].min(2);
         }
         let url = get_map_url(caps, &layer.name, identifier, request_bbox, width, height, &opt.format);
+        if crate::things::stopping() {
+            return Err(tr("Afgebroken.", "Cancelled.").into());
+        }
         progress(format!("{} {part}/{parts}…", tr("Kaartdeel ophalen", "Fetching map part")));
         let raster = fetch_wms_tile(&url, width, height, pdok_orthophoto).or_else(|_| {
             progress(format!("{} {part}/{parts}…", tr("Kaartdeel opnieuw ophalen", "Retrying map part")));
@@ -646,16 +651,17 @@ pub fn wms_map_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLayer) -> Resu
     let crs = request_crs(layer, &site.crs);
     super::crs::ensure(&crs)?;
     let grid = WmsGrid::new(site, crs, &Placement::default())?;
-    let fits = |res: f64| grid.at(res).pixels() as f64 <= MAP_BUDGET_PX;
+    let unit = site.crs_unit_in_metres();
+    let fits = |res: f64| grid.at(res / unit).pixels() as f64 <= MAP_BUDGET_PX;
     let metre = super::crs::metres_per_unit(&grid.crs).ok_or_else(|| {
         crate::lang::tr_format!("onbekende eenheid van coördinatenstelsel {}.", "unknown unit of coordinate system {}.", grid.crs)
     })?;
     let pitch = |res: f64| {
-        let source = grid.at(res).source;
+        let source = grid.at(res / unit).source;
         let [x, y] = [0, 1].map(|axis| (grid.source_bbox[axis + 2] - grid.source_bbox[axis]) / f64::from(source[axis]) * metre);
         [x.min(y), x.max(y)]
     };
-    let at = |range| scaled_map_resolution(grid.span, range, &fits, &pitch);
+    let at = |range| scaled_map_resolution(site.size_in_metres(), range, &fits, &pitch).map(|res| res / unit);
     let names: Vec<&str> = layer.name.split(',').map(str::trim).collect();
     match at(caps.scale_range(&layer.name)) {
         Err(_) if names.len() > 1 => {
@@ -714,7 +720,8 @@ pub fn xyz_map_resolution(site: &Site, server: &MapServer) -> Result<f64, String
     } else {
         drawing_pitch(site, "EPSG:3857", mercator_pixel(xyz_max_zoom(server)))?
     };
-    Ok(map_resolution([site.width, site.height], finest))
+    let unit = site.crs_unit_in_metres();
+    Ok(map_resolution(site.size_in_metres(), finest * unit) / unit)
 }
 
 fn xyz_max_zoom(server: &MapServer) -> i32 {
@@ -1296,6 +1303,9 @@ fn fetch_tiles(server: &MapServer, plan: &XyzPlan, progress: &dyn Fn(String)) ->
     let mut done = 0;
     for ty in y0..=y1 {
         for tx in x0..=x1 {
+            if crate::things::stopping() {
+                return Err((false, tr("Afgebroken.", "Cancelled.").into()));
+            }
             done += 1;
             progress(format!("Tegels ophalen {done}/{total} (zoom {z})…"));
             let url = tile_url(&server.url, z, tx, ty);
@@ -1307,16 +1317,39 @@ fn fetch_tiles(server: &MapServer, plan: &XyzPlan, progress: &dyn Fn(String)) ->
     Ok(canvas)
 }
 
+pub fn import_tiles(placement: &Placement, site: &Site, grid: TileGrid, opt: &Options, name: &str, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
+    std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+    let bbox = site.bbox();
+    let Tiled { canvas, crs, bbox: src_bbox, pixel } = super::tilegrid::fetch(placement, site, grid, opt.resolution, MAX_TILES, progress)?;
+    let path = out_dir.join(format!("{}_{}.png", slug(name), stamp()));
+    if crate::settings::things() && super::crs::normalize(&crs) == super::crs::normalize(&site.crs) && pixel * 1.001 >= opt.resolution {
+        let (img, bbox) = crop_on_pixels(&canvas, src_bbox, bbox);
+        let px = [img.width(), img.height()];
+        return Ok(vec![PlacedImage { path: save(&img, &path, false)?, bbox, px }]);
+    }
+    progress(format!("{} {}…", tr("Herprojecteren naar", "Reprojecting to"), site.crs));
+    let [w, h] = tile_image_size(site, opt.resolution, drawing_pitch(site, &crs, pixel)?);
+    let img = warp(&canvas, &placement.transformer(&site.crs, &crs)?, src_bbox, bbox, w.max(1), h.max(1))?;
+    Ok(vec![PlacedImage { path: save(&img, &path, false)?, bbox, px: [w, h] }])
+}
+
+fn crop_on_pixels(canvas: &RgbaImage, src: [f64; 4], area: [f64; 4]) -> (RgbaImage, [f64; 4]) {
+    let (w, h) = canvas.dimensions();
+    let (sx, sy) = ((src[2] - src[0]) / f64::from(w), (src[3] - src[1]) / f64::from(h));
+    let edge = |v: f64, n: u32, up: bool| ((if up { v.ceil() } else { v.floor() }).max(0.0) as u32).min(n);
+    let x0 = edge((area[0] - src[0]) / sx - 1e-9, w, false);
+    let x1 = edge((area[2] - src[0]) / sx + 1e-9, w, true).max(x0 + 1).min(w);
+    let y0 = edge((src[3] - area[3]) / sy - 1e-9, h, false);
+    let y1 = edge((src[3] - area[1]) / sy + 1e-9, h, true).max(y0 + 1).min(h);
+    let img = image::imageops::crop_imm(canvas, x0, y0, x1 - x0, y1 - y0).to_image();
+    (img, [src[0] + f64::from(x0) * sx, src[3] - f64::from(y1) * sy, src[0] + f64::from(x1) * sx, src[3] - f64::from(y0) * sy])
+}
+
 pub fn import_xyz(placement: &Placement, site: &Site, server: &MapServer, opt: &Options, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let bbox = site.bbox();
     if super::arcgis::is_tile_cache(&server.url) {
-        let (canvas, crs, src_bbox, pixel) = super::arcgis::fetch(placement, site, &server.url, opt.resolution, MAX_TILES, progress)?;
-        progress(format!("Herprojecteren naar {}…", site.crs));
-        let [w, h] = tile_image_size(site, opt.resolution, drawing_pitch(site, &crs, pixel)?);
-        let img = warp(&canvas, &placement.transformer(&site.crs, &crs)?, src_bbox, bbox, w.max(1), h.max(1))?;
-        let path = save(&img, &out_dir.join(format!("{}_{}.png", slug(&server.id), stamp())), false)?;
-        return Ok(vec![PlacedImage { path, bbox, px: [w, h] }]);
+        return import_tiles(placement, site, super::arcgis::grid(&server.url)?, opt, &server.id, out_dir, progress);
     }
     let mut plan = xyz_plan_upto(placement, site, server, opt.resolution, xyz_max_zoom(server))?;
     let min_zoom = server.min_zoom.unwrap_or(0) as i32;
@@ -1739,8 +1772,8 @@ pub fn preview_wms(site: &Site, caps: &WmsCaps, layer: &WmsLayer, format: &str, 
 pub fn preview_xyz(site: &Site, server: &MapServer) -> Result<Preview, String> {
     if super::arcgis::is_tile_cache(&server.url) {
         let res = site.width.max(site.height) / 768.0;
-        let (canvas, crs, b, _) = super::arcgis::fetch(&Placement::default(), site, &server.url, res, 9, &|_| {})?;
-        return Ok(Preview { size: [canvas.width() as usize, canvas.height() as usize], rgba: canvas.into_raw(), corners: corners_lonlat(b, &crs)? });
+        let Tiled { canvas, crs, bbox, .. } = super::tilegrid::fetch(&Placement::default(), site, super::arcgis::grid(&server.url)?, res, 9, &|_| {})?;
+        return Ok(Preview { size: [canvas.width() as usize, canvas.height() as usize], rgba: canvas.into_raw(), corners: corners_lonlat(bbox, &crs)? });
     }
     let merc = envelope(site.bbox(), &Transformer::new(&site.crs, "EPSG:3857")?)?;
     let mut z = (server.max_zoom.unwrap_or(19) as i32).min(19);

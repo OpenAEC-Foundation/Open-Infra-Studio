@@ -1,0 +1,415 @@
+import copy
+import json
+import math
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from infra_objects import drawing
+from things_objects import (AREAS, FORMS, Arcgis, Ogc, Replay, as_if_proven, all_handles, area_text, by_source, drawn, extent, handles, ifc_things, inner, localized,
+                            inspect_things, originals_by_source, place, rows_of, run_on, served_features, settings, things_on, value, xy)
+
+
+def promised(form, **meaning):
+    form = copy.deepcopy(form)
+    form["meaning"].update(meaning)
+    form["meaning"].setdefault("evidence", {}).update({claim: {"says": "made for this test", "at": "layer"} for claim in meaning})
+    return form
+
+
+def snapshot(send, command):
+    report = inspect_things(command, "snap")
+    entities = sorted((json.dumps(e, sort_keys=True) for e in drawn(send, all_handles(send))))
+    return {"things": sorted(json.dumps({k: t[k] for k in ("id", "rev", "record", "findings")}, sort_keys=True) for t in report["things"]),
+            "entities": entities, "journal": len(report["journal"]), "deliveries": sorted(json.dumps(d, sort_keys=True) for d in report["deliveries"])}
+
+
+def differs(a, b):
+    for k in a:
+        if a[k] != b[k]:
+            if isinstance(a[k], list):
+                only_a = [x for x in a[k] if x not in b[k]][:2]
+                only_b = [x for x in b[k] if x not in a[k]][:2]
+                return f"{k}: {len(a[k])} vs {len(b[k])}; before {only_a}; after {only_b}"
+            return f"{k}: {a[k]} vs {b[k]}"
+    return None
+
+
+def lyon_v2(served, picks, d_new):
+    v2 = copy.deepcopy(served)
+    by_ident = {str(f["properties"]["identifiant"]): f for f in v2["features"]}
+    a, b, c, e, f, g, i, j = (by_ident[picks[k]] for k in "abcefgij")
+    if "k" in picks:
+        k = by_ident[picks["k"]]
+        k["geometry"]["coordinates"] = [k["geometry"]["coordinates"][0] + 1.0, k["geometry"]["coordinates"][1]]
+        lon, la = v2["lonlat"][k["id"]]
+        v2["lonlat"][k["id"]] = [lon + 1.0 / (111320 * math.cos(math.radians(45.75))), la]
+    i["properties"]["essence"] = "Celtis australis"
+    j["properties"]["hauteurtotale_m"] = j["properties"]["hauteurtotale_m"] + 4
+    a["properties"]["hauteurtotale_m"] = a["properties"]["hauteurtotale_m"] + 3
+    f["properties"]["hauteurtotale_m"] = f["properties"]["hauteurtotale_m"] + 2
+    lat = math.radians(45.75)
+    b["geometry"]["coordinates"] = [b["geometry"]["coordinates"][0] + 1.5, b["geometry"]["coordinates"][1]]
+    lon, la = v2["lonlat"][b["id"]]
+    v2["lonlat"][b["id"]] = [lon + 1.5 / (111320 * math.cos(lat)), la]
+    e["properties"].update(genre="Souche", codegenre=1)
+    v2["features"] = [x for x in v2["features"] if x not in (c, g)]
+    new = copy.deepcopy(a)
+    new["id"] = "abr_arbres_alignement.abrarbre.999999"
+    new["properties"]["identifiant"] = 999999
+    new["properties"]["hauteurtotale_m"] = 11
+    new["geometry"]["coordinates"] = [a["geometry"]["coordinates"][0] + d_new[0], a["geometry"]["coordinates"][1] + d_new[1]]
+    lon, la = v2["lonlat"][a["id"]]
+    v2["lonlat"][new["id"]] = [lon + d_new[0] / (111320 * math.cos(lat)), la + d_new[1] / 111320]
+    v2["features"].append(new)
+    return v2
+
+
+def center(send, thing):
+    return drawn(send, handles(thing))[0]["center"][:2]
+
+
+def rotated(ring, k):
+    open_ = ring[:-1]
+    open_ = open_[k:] + open_[:k]
+    return open_ + [open_[0]]
+
+
+def lyon_updated_from_the_source(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        recorded = json.loads((FORMS / "lyon-trees.json").read_text())
+        served = json.loads((FORMS / "served" / "lyon-trees.json").read_text())
+        form = promised(recorded, identity="stable_across_deliveries", complete="yes")
+        path = replay.form(form, "lyon", Ogc(served, form["request_crs"]), root / "forms")
+        saved = root / "lyon.dwg"
+        with drawing(root) as (send, command):
+            command(AREAS["lyon-trees"]["site"], "site", part=None)
+            placed = place(command, path)
+            trees = originals_by_source(inspect_things(command, "trees"))
+            tall = sorted(s for s, t in trees.items() if (value(t, "height") or {}).get("type") == "number")
+            picks = dict(zip("abcefghijk", tall[:10]))
+            a, f, g, h = (trees[picks[k]] for k in "afgh")
+            ha = value(a, "height")["value"]
+            hf = value(f, "height")["value"]
+            command(f"GIS_THINGS_EDIT THING={a['id']} PROPERTY=height VALUE=14 LAYER=corrected", "edit_a", part="things")
+            command(f"GIS_THINGS_EDIT THING={f['id']} PROPERTY=height VALUE={hf + 2:g} LAYER=corrected", "edit_f", part="things")
+            command(f"GIS_THINGS_EDIT THING={g['id']} PROPERTY=species VALUE=Quercus LAYER=designed", "edit_g", part="things")
+            command(f"GIS_THINGS_EDIT THING={h['id']} PROPERTY=species VALUE=Tilia LAYER=corrected", "edit_h", part="things")
+            send("select", handles=handles(h))
+            send("run", cmd="ERASE")
+            b_before = center(send, trees[picks["b"]])
+            run_on(send, handles(trees[picks["k"]]), "MOVE 0,0 0,3 ")
+            k_by_hand = center(send, trees[picks["k"]])
+            label_b, = [e for e in drawn(send, trees[picks["b"]]["views"]) if e["layer"].startswith("TREE")]
+            i_label, = drawn(send, trees[picks["i"]]["views"])
+            run_on(send, [i_label["handle"]], "MOVE 0,0 5,5 ")
+            i_label, = drawn(send, trees[picks["i"]]["views"])
+            jx, jy = center(send, trees[picks["j"]])
+            hj = value(trees[picks["j"]], "height")["value"]
+            line = f"LINE={xy([jx - 12, jy])};{xy([jx + 12, jy])} WIDTH=2"
+            live = command(f"GIS_THINGS_SECTION {line}", "section_a", part="things")
+            frozen = command(f"GIS_THINGS_SECTION {line}", "section_b", part="things")
+            command(f"GIS_THINGS_VIEW VIEW={frozen['name']} FROZEN=yes", "freeze", part="things")
+            assert by_source(live)[0][picks["j"]][0]["top"] == hj
+            frozen_before = drawn(send, frozen["entities"])
+            command("GIS_THINGS_QUANTITIES", "quantities", part="things")
+            replay.sources["lyon"] = Ogc(lyon_v2(served, picks, (4.0, 3.0)), form["request_crs"])
+            before = snapshot(send, command)
+            looked = command("GIS_UPDATE", "look", part="things", wait=120)
+            print(looked["says"])
+            assert not (d := differs(before, snapshot(send, command))), ("looking changes nothing", d)
+            assert (looked["new"], looked["changed"], looked["gone"], looked["own"]) == (1, 6, 2, 4), {k: looked[k] for k in ("new", "changed", "gone", "own")}
+            items = {i["source"]: i for g_ in looked["forms"] for i in g_["items"]}
+            assert items[picks["e"]]["what"] == "left_out" and items[picks["h"]]["what"] == "erased", items
+            assert items[picks["b"]]["moved"] == {"how": "by", "metres": items[picks["b"]]["moved"]["metres"]} and abs(items[picks["b"]]["moved"]["metres"] - 1.5) < 0.002, items[picks["b"]]
+            conflict, = items[picks["a"]]["conflicts"]
+            assert conflict["needed"] and "14" in conflict["says"], conflict
+            moved_by_hand, = items[picks["k"]]["conflicts"]
+            assert moved_by_hand["property"] == "shape" and items[picks["k"]]["own"], items[picks["k"]]
+            loose, = items[picks["f"]]["conflicts"]
+            assert not loose["needed"], loose
+            took = command("GIS_UPDATE TAKE=alle LET_GO=ja", "take", part="things", wait=120)
+            print(took["says"])
+            assert (took["new"], took["changed"], took["gone"], took["asked"]) == (1, 6, 1, 1), took
+            followed = {v.get("name"): v for v in took["followed"]}
+            assert by_source(followed[live["name"]])[0][picks["j"]][0]["top"] == hj + 4, followed[live["name"]].get("drawn")
+            frozen_after = drawn(send, frozen["entities"])
+            key = lambda e: json.dumps(e, sort_keys=True)
+            assert frozen["name"] not in followed and sorted(map(key, frozen_after)) == sorted(map(key, frozen_before)), ("a frozen section stays as it was", frozen["name"], len(frozen_before), len(frozen_after), [e for e in frozen_before if e not in frozen_after][:3], [e for e in frozen_after if e not in frozen_before][:3])
+            sources = {s for r in rows_of(followed["quantities"] if "quantities" in followed else next(v for v in took["followed"] if "rows" in v), "tree") for s in r["sources"]}
+            assert "999999" in sources and picks["c"] not in sources and picks["g"] in sources, sorted(sources)[:5]
+            after = snapshot(send, command)
+            send("run", cmd="U")
+            undone = snapshot(send, command)
+            assert not (d := differs(before, undone)), d
+            send("run", cmd="REDO")
+            assert not (d := differs(after, snapshot(send, command))), d
+            now = originals_by_source(inspect_things(command, "now"))
+            layers = lambda t: {l: v["value"] for l, v in t["record"]["properties"]["height"]}
+            assert layers(now[picks["a"]]) == {"supplied": ha + 3, "corrected": 14}, layers(now[picks["a"]])
+            assert layers(now[picks["f"]]) == {"supplied": hf + 2}, layers(now[picks["f"]])
+            assert picks["c"] not in now and picks["g"] in now and "999999" in now, sorted(now)[:5]
+            moved = center(send, now[picks["b"]])
+            label_b_now, = [e for e in drawn(send, now[picks["b"]]["views"]) if e["layer"].startswith("TREE")]
+            pos = lambda e: (e.get("insertion_point") or e.get("position"))[:2]
+            assert abs(pos(label_b_now)[0] - pos(label_b)[0] - 1.5) < 0.002, ("an unmoved label follows its tree", pos(label_b), pos(label_b_now))
+            i_now, = [e for e in drawn(send, now[picks["i"]]["views"]) if e["layer"].startswith("TREE")]
+            assert i_now["value"] == "Celtis australis" and pos(i_now) == pos(i_label), ("a label moved by hand keeps its place and gets the new text", i_label, i_now)
+            assert abs(moved[0] - b_before[0] - 1.5) < 0.002 and abs(moved[1] - b_before[1]) < 0.002, (b_before, moved)
+            assert center(send, now[picks["k"]]) == k_by_hand and "shape_edited" in [f_["what"] for f_ in now[picks["k"]]["findings"]], ("a tree moved by hand stays where the person put it, and the question stays", now[picks["k"]]["findings"])
+            assert now[picks["a"]]["id"] == a["id"] and now[picks["b"]]["rev"] > trees[picks["b"]]["rev"]
+            changes = command("GIS_CHANGES", "changes", part="things")
+            gone_q = next(q for q in changes["questions"] if q["question"] == "gone")
+            assert any(code == "redraw" for code, _ in gone_q["answers"]), gone_q["answers"]
+            back = command(f"GIS_CHANGES QUESTION=gone ANSWER=redraw THING={h['id']}", "redraw", part="things")
+            again = originals_by_source(inspect_things(command, "again"))[picks["h"]]
+            plan_labels = [e for e in drawn(send, again["views"]) if e["layer"].startswith("TREE")]
+            assert [e["value"] for e in plan_labels] == ["Tilia"], plan_labels
+            assert again["id"] == h["id"] and {l: v["value"] for l, v in again["record"]["properties"]["species"]}["corrected"] == "Tilia", again["record"]
+            shown = command(f"GIS_THING THING={a['id']}", "show", part="things")
+            assert [h_["says"].split(": ")[-1] for h_ in shown["history"]][0] == localized("placed from the source", "geplaatst uit de bron"), shown["history"]
+            send("save", path=str(saved))
+            final = snapshot(send, command)
+        with drawing(root, saved) as (send, command):
+            reopened = inspect_things(command, "reopened")
+            assert (reopened["count"], reopened["unchanged"]) == (len(now) + 1, len(now)), ("the question about the tree moved by hand stays open", {k: reopened[k] for k in ("count", "unchanged")})
+            assert snapshot(send, command)["things"] == final["things"]
+            again = command("GIS_UPDATE", "again", part="things", wait=120)
+            assert (again["new"], again["changed"]) == (0, 0) and again["gone"] == 1, again
+            redrawn = command(f"GIS_THINGS_VIEW VIEW={live['name']}", "redraw_a", part="things")["redrawn"][0]
+            assert by_source(redrawn)[0][picks["j"]][0]["top"] == hj + 4, "the section drawn again from the reopened drawing says the same"
+            rows = command("GIS_THINGS_QUANTITIES", "quantities_again", part="things")
+            counted = {s_ for r in rows_of(rows, "tree") for s_ in r["sources"]}
+            assert "999999" in counted and picks["c"] not in counted and len(counted) == reopened["count"], (len(counted), reopened["count"])
+            command(f"GIS_IFC BESTAND={root / 'lyon.ifc'}", "ifc", part=None, wait=120)
+        ifc, _ = ifc_things(root / "lyon.ifc")
+        sources = {s for f_, s in ifc}
+        assert "999999" in sources and picks["c"] not in sources and picks["h"] in sources and len(ifc) == reopened["count"], (len(ifc), reopened["count"])
+        v = lambda s_: ifc[("lyon-trees@9", s_)]["values"]
+        assert (v(picks["a"])["height"], v(picks["j"])["height"], v(picks["i"])["species"], v("999999")["height"], v(picks["h"])["species"]) == (14, hj + 4, "Celtis australis", 11, "Tilia"), [v(picks[k]) for k in "aj"]
+        print("lyon: plan, section, quantities and IFC agree after reopening")
+    finally:
+        replay.close()
+
+
+def buildings_updated_from_the_source(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        area = AREAS["invented-buildings"]
+        recorded = json.loads((FORMS / "invented-buildings.json").read_text())
+        served = json.loads((FORMS / "served" / "invented-buildings.json").read_text())
+        form = promised(recorded, identity="stable_across_deliveries", complete="yes")
+        path = replay.form(form, "buildings", Arcgis(served["layer"], served["features"]), root / "forms")
+        box = inner(extent([c for _, c in served_features("invented-buildings", "structure_no").values()]))
+        saved = root / "buildings.dwg"
+        with drawing(root) as (send, command):
+            send("run", cmd=f"INSUNITS {area['insunits']}")
+            command(area["site"], "site", part=None)
+            placed = place(command, path, area=area_text(box, area["area"]))
+            buildings = originals_by_source(inspect_things(command, "buildings"))
+            ids = sorted(s for s in buildings if s != "500304")
+            outline, gone = ids[0], ids[1]
+            v2 = copy.deepcopy(served)
+            by = {str(f["attributes"]["structure_no"]): f for f in v2["features"]}
+            ring = by[outline]["geometry"]["rings"][0]
+            ring[1] = [ring[1][0] + 3.0, ring[1][1] + 2.0]
+            court = by["500304"]["geometry"]["rings"]
+            by["500304"]["geometry"]["rings"] = [rotated(court[0], 5), rotated(court[1], 2)]
+            v2["features"] = [f for f in v2["features"] if f is not by[gone]]
+            replay.sources["buildings"] = Arcgis(v2["layer"], v2["features"])
+            before = snapshot(send, command)
+            looked = command("GIS_UPDATE", "look", part="things", wait=120)
+            print(looked["says"])
+            items = {i["source"]: i for g_ in looked["forms"] for i in g_["items"]}
+            assert (looked["new"], looked["changed"], looked["gone"]) == (0, 1, 1), looked["says"]
+            assert items[outline]["moved"]["how"] == "reshaped" and "500304" not in items, items
+            took = command("GIS_UPDATE TAKE=alle", "take", part="things", wait=120)
+            print(took["says"])
+            after = snapshot(send, command)
+            send("run", cmd="U")
+            assert not (d := differs(before, snapshot(send, command))), d
+            send("run", cmd="REDO")
+            assert not differs(after, snapshot(send, command))
+            now = originals_by_source(inspect_things(command, "now"))
+            assert gone not in now and outline in now and "500304" in now
+            assert sorted((p["ring"] or {}).get("ring") for p in now["500304"]["parts"]) == ["hole", "outer"]
+            send("save", path=str(saved))
+            final = snapshot(send, command)
+        with drawing(root, saved) as (send, command):
+            assert snapshot(send, command)["things"] == final["things"]
+            command(f"GIS_IFC BESTAND={root / 'buildings.ifc'}", "ifc", part=None, wait=120)
+            ifc, _ = ifc_things(root / "buildings.ifc")
+            sources = {s_ for _, s_ in ifc}
+            assert gone not in sources and outline in sources and "500304" in sources and len(ifc) == placed["placed"] - 1, len(ifc)
+            assert ifc[("invented-buildings@1", "500304")]["body"]["voids"] >= 1
+            replay.sources["buildings"] = Arcgis(v2["layer"], v2["features"][1:])
+            capped = json.loads(path.read_text())
+            capped["limits"] = {**capped.get("limits", {}), "max_objects": 10}
+            (root / "capped").mkdir()
+            (root / "capped" / "buildings.json").write_text(json.dumps(capped))
+            short = command(f"GIS_UPDATE FORM={root / 'capped' / 'buildings.json'}", "short", part="things", wait=120)
+            print("incomplete answer:", short["says"])
+            assert short["gone"] == 0 and any(localized("not complete", "niet compleet") in n for n in short["notes"]), short["notes"]
+    finally:
+        replay.close()
+
+
+def pipes_updated_without_lasting_identifiers(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        area = AREAS["invented-sewer-pipes"]
+        recorded = as_if_proven(json.loads((FORMS / "invented-sewer-pipes.json").read_text()))
+        served = json.loads((FORMS / "served" / "invented-sewer-pipes.json").read_text())
+        path = replay.form(recorded, "pipes", Arcgis(served["layer"], served["features"]), root / "forms")
+        box = inner(extent([c for _, c in served_features("invented-sewer-pipes", "id").values()]))
+        saved = root / "pipes.dwg"
+        with drawing(root) as (send, command):
+            command(area["site"], "site", part=None)
+            placed = place(command, path, area=area_text(box, area["area"]))
+            pipes = originals_by_source(inspect_things(command, "pipes"))
+            attrs = {s: a for s, (a, _) in served_features("invented-sewer-pipes", "id").items()}
+            sentinel = sorted(s for s in pipes if attrs[s]["invert_level_upstream"] in (-99.9, -99.89999))[0]
+            mine = sorted(s for s in pipes if attrs[s]["size_height"] == "225" and s != sentinel)[0]
+            gone = sorted(s for s in pipes if s not in (sentinel, mine))[0]
+            command(f"GIS_THINGS_EDIT THING={pipes[mine]['id']} PROPERTY=diameter VALUE=0.3 LAYER=corrected", "edit", part="things")
+            v2 = copy.deepcopy(served)
+            by = {f["attributes"]["id"]: f for f in v2["features"]}
+            by[sentinel]["attributes"]["invert_level_upstream"] = 1.23
+            by[mine]["attributes"]["size_height"] = "150"
+            v2["features"] = [f for f in v2["features"] if f is not by[gone]]
+            replay.sources["pipes"] = Arcgis(v2["layer"], v2["features"])
+            looked = command("GIS_UPDATE", "look", part="things", wait=120)
+            print(looked["says"])
+            items = {i["source"]: i for g_ in looked["forms"] for i in g_["items"]}
+            assert (looked["new"], looked["changed"], looked["gone"]) == (0, 2, 0), looked["says"]
+            conflict, = items[mine]["conflicts"]
+            assert conflict["needed"] and all(d in conflict["says"] for d in localized(("0.15", "0.3"), ("0,15", "0,3"))), conflict
+            took = command("GIS_UPDATE TAKE=alle", "take", part="things", wait=120)
+            print(took["says"])
+            now = originals_by_source(inspect_things(command, "now"))
+            got = {l: v["value"] for l, v in now[sentinel]["record"]["properties"]["invert_start"]}["supplied"]
+            assert abs(got["metres"] - 1.23) < 1e-9, got
+            d = {l: v["value"] for l, v in now[mine]["record"]["properties"]["diameter"]}
+            assert d == {"supplied": 0.15, "corrected": 0.3}, d
+            send("save", path=str(saved))
+        with drawing(root, saved) as (send, command):
+            again = command("GIS_UPDATE", "again", part="things", wait=120)
+            assert (again["new"], again["changed"], again["gone"]) == (0, 0, 0)
+            command(f"GIS_IFC BESTAND={root / 'pipes.ifc'}", "ifc", part=None, wait=120)
+        ifc, _ = ifc_things(root / "pipes.ifc")
+        values = {s_: t["values"] for (_, s_), t in ifc.items()}
+        assert abs(values[sentinel]["invert_start"] - 1.23) < 1e-9 and values[mine]["diameter"] == 0.3 and gone in values, (values[sentinel], values[mine])
+    finally:
+        replay.close()
+
+
+def overlapping_deliveries_updated_once(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        recorded = json.loads((FORMS / "lyon-trees.json").read_text())
+        served = json.loads((FORMS / "served" / "lyon-trees.json").read_text())
+        form = promised(recorded, identity="stable_across_deliveries", complete="yes")
+        path = replay.form(form, "lyon", Ogc(served, form["request_crs"]), root / "forms")
+        with drawing(root) as (send, command):
+            site = command(AREAS["lyon-trees"]["site"], "site", part=None)["projectlocatie"]
+            x, y = site["x"], site["y"]
+            xs = sorted(f["geometry"]["coordinates"][0] for f in served["features"] if abs(f["geometry"]["coordinates"][0] - x) < 100 and abs(f["geometry"]["coordinates"][1] - y) < 100)
+            m = xs[len(xs) // 2]
+            west = place(command, path, "west", area=area_text([x - 100, y - 100, m + 15, y + 100], "EPSG:2154"))
+            east = place(command, path, "east", area=area_text([m - 15, y - 100, x + 100, y + 100], "EPSG:2154"))
+            assert east["already"] > 0
+            trees = originals_by_source(inspect_things(command, "trees"))
+            both = sorted(s_ for s_, t in trees.items() if abs(center(send, t)[0] - m) < 15 and (value(t, "height") or {}).get("type") == "number")
+            assert len(both) >= 3, both
+            v2 = copy.deepcopy(served)
+            for f in v2["features"]:
+                if str(f["properties"]["identifiant"]) in both[:2]:
+                    f["properties"]["hauteurtotale_m"] += 1
+            v2["features"] = [f for f in v2["features"] if str(f["properties"]["identifiant"]) != both[2]]
+            replay.sources["lyon"] = Ogc(v2, form["request_crs"])
+            looked = command("GIS_UPDATE", "look", part="things", wait=120)
+            print(looked["says"])
+            assert (looked["new"], looked["changed"], looked["gone"]) == (0, 2, 1), looked["says"]
+            took = command("GIS_UPDATE TAKE=alle", "take", part="things", wait=120)
+            print(took["says"])
+            now = originals_by_source(inspect_things(command, "now"))
+            assert [now[s_]["rev"] - trees[s_]["rev"] for s_ in both[:2]] == [1, 1] and both[2] not in now
+            assert len(inspect_things(command, "deliveries")["deliveries"]) == 3
+    finally:
+        replay.close()
+
+
+class Locked(Ogc):
+    def answer(self, replay, base, path, query):
+        return 401, {}, {}
+
+
+def refused_when_the_source_can_no_longer_answer(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        recorded = json.loads((FORMS / "lyon-trees.json").read_text())
+        served = json.loads((FORMS / "served" / "lyon-trees.json").read_text())
+        form = promised(recorded, identity="stable_across_deliveries", complete="yes")
+        path = replay.form(form, "lyon", Ogc(served, form["request_crs"]), root / "forms")
+        with drawing(root) as (send, command):
+            command(AREAS["lyon-trees"]["site"], "site", part=None)
+            place(command, path)
+            before = snapshot(send, command)
+            renamed = copy.deepcopy(served)
+            for f in renamed["features"]:
+                f["properties"]["hauteur_m"] = f["properties"].pop("hauteurtotale_m")
+            shifted = copy.deepcopy(served)
+            for f in shifted["features"]:
+                x, y = f["geometry"]["coordinates"]
+                f["geometry"]["coordinates"] = [x + 300.0, y]
+            moved_far = copy.deepcopy(shifted)
+            for f in moved_far["features"]:
+                lon, lat = moved_far["lonlat"][f["id"]]
+                moved_far["lonlat"][f["id"]] = [lon + 300.0 / (111320 * math.cos(math.radians(lat))), lat]
+            cases = {"axis or system": Ogc(shifted, form["request_crs"]), "everything far away": Ogc(moved_far, form["request_crs"]), "address gone": None, "login asked": Locked(served, form["request_crs"]), "other fields": Ogc(renamed, form["request_crs"])}
+            for name, source in cases.items():
+                if source is None:
+                    replay.sources.pop("lyon", None)
+                else:
+                    replay.sources["lyon"] = source
+                command("GIS_UPDATE", name.replace(" ", "_"), success=False, part=None, wait=120)
+                message = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / (name.replace(" ", "_") + ".json")).read_text())["message"]
+                assert message.count(localized("Nothing was updated.", "Er is niets bijgewerkt.")) == 1 and snapshot(send, command) == before, (name, message)
+    finally:
+        replay.close()
+
+
+SCENARIOS = (lyon_updated_from_the_source, buildings_updated_from_the_source, pipes_updated_without_lasting_identifiers, overlapping_deliveries_updated_once, refused_when_the_source_can_no_longer_answer)
+
+
+if __name__ == "__main__":
+    wanted_names = set(sys.argv[1:])
+    known = {s.__name__ for s in SCENARIOS}
+    if wanted_names - known:
+        print("available:", ", ".join(sorted(known)))
+        sys.exit(2)
+    failed = []
+    for scenario in SCENARIOS:
+        if wanted_names and scenario.__name__ not in wanted_names:
+            continue
+        with tempfile.TemporaryDirectory() as work:
+            try:
+                scenario(Path(work))
+            except AssertionError as error:
+                failed.append(scenario.__name__)
+                print(scenario.__name__, "FAILED:", str(error)[:600])
+                continue
+            print(scenario.__name__, "passed")
+    sys.exit(1 if failed else 0)

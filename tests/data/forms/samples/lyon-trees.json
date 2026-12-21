@@ -1,0 +1,315 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "abr_arbres_alignement.abrarbre.1",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     4.95562913,
+     45.71210108
+    ]
+   },
+   "geometry_name": "the_geom",
+   "properties": {
+    "essencefrancais": "Poirier à fleurs 'Chanticleer'",
+    "circonference_cm": 42,
+    "hauteurtotale_m": 6,
+    "hauteurfut_m": 2,
+    "diametrecouronne_m": 3,
+    "rayoncouronne_m": 1.5,
+    "dateplantation": "2009-01-19",
+    "genre": "Pirus",
+    "espece": "calleryana",
+    "variete": "Chanticleer",
+    "essence": "Pirus calleryana Chanticleer",
+    "architecture": "Libre",
+    "localisation": "Espace vert",
+    "naturerevetement": null,
+    "surfacecadre_m2": null,
+    "mobilierurbain": "Rien",
+    "anneeplantation": 2009,
+    "commune": "Saint-Priest",
+    "codeinsee": 69290,
+    "nomvoie": "RUE DU PROGRES",
+    "codefuv": 32937,
+    "identifiant": 209181,
+    "numero": 71,
+    "codegenre": 2,
+    "datereleve": "2017-02-01",
+    "gid": 1
+   },
+   "bbox": [
+    4.95562913,
+    45.71210108,
+    4.95562913,
+    45.71210108
+   ]
+  },
+  {
+   "type": "Feature",
+   "id": "abr_arbres_alignement.abrarbre.211",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     4.8273089,
+     45.74554601
+    ]
+   },
+   "geometry_name": "the_geom",
+   "properties": {
+    "essencefrancais": "Platane à feuilles d'érable",
+    "circonference_cm": 0,
+    "hauteurtotale_m": 25,
+    "hauteurfut_m": 7,
+    "diametrecouronne_m": 14,
+    "rayoncouronne_m": 7,
+    "dateplantation": null,
+    "genre": "Platanus",
+    "espece": "acerifolia",
+    "variete": null,
+    "essence": "Platanus acerifolia",
+    "architecture": "Semi-Libre",
+    "localisation": "Lieu de stationnement",
+    "naturerevetement": null,
+    "surfacecadre_m2": 1,
+    "mobilierurbain": "Rien",
+    "anneeplantation": null,
+    "commune": "Lyon 2e Arrondissement",
+    "codeinsee": 69382,
+    "nomvoie": "COURS SUCHET",
+    "codefuv": 27485,
+    "identifiant": 103091,
+    "numero": 34,
+    "codegenre": 2,
+    "datereleve": "2016-04-11",
+    "gid": 211
+   },
+   "bbox": [
+    4.8273089,
+    45.74554601,
+    4.8273089,
+    45.74554601
+   ]
+  },
+  {
+   "type": "Feature",
+   "id": "abr_arbres_alignement.abrarbre.14483",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     4.82617302,
+     45.74602289
+    ]
+   },
+   "geometry_name": "the_geom",
+   "properties": {
+    "essencefrancais": "Érable rouge 'October Glory'",
+    "circonference_cm": 25,
+    "hauteurtotale_m": 5,
+    "hauteurfut_m": 2,
+    "diametrecouronne_m": 2,
+    "rayoncouronne_m": 1,
+    "dateplantation": "2023-03-06",
+    "genre": "Acer",
+    "espece": "rubrum",
+    "variete": "October Glory",
+    "essence": "Acer rubrum October Glory",
+    "architecture": "Libre",
+    "localisation": "Trottoir ou domaine piétonnier",
+    "naturerevetement": "Mulch",
+    "surfacecadre_m2": 10,
+    "mobilierurbain": "Rien",
+    "anneeplantation": 2023,
+    "commune": "Lyon 2e Arrondissement",
+    "codeinsee": 69382,
+    "nomvoie": "COURS SUCHET",
+    "codefuv": 27485,
+    "identifiant": 74943,
+    "numero": 46,
+    "codegenre": 2,
+    "datereleve": "2023-03-06",
+    "gid": 14483
+   },
+   "bbox": [
+    4.82617302,
+    45.74602289,
+    4.82617302,
+    45.74602289
+   ]
+  },
+  {
+   "type": "Feature",
+   "id": "abr_arbres_alignement.abrarbre.50872",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     4.90552275,
+     45.81548734
+    ]
+   },
+   "geometry_name": "the_geom",
+   "properties": {
+    "essencefrancais": "Sophora du Japon",
+    "circonference_cm": 5,
+    "hauteurtotale_m": 8,
+    "hauteurfut_m": 3,
+    "diametrecouronne_m": 7,
+    "rayoncouronne_m": 3.5,
+    "dateplantation": "1998-02-15",
+    "genre": "Sophora",
+    "espece": "japonica",
+    "variete": null,
+    "essence": "Sophora japonica",
+    "architecture": "Semi-Libre",
+    "localisation": "Lieu de stationnement",
+    "naturerevetement": null,
+    "surfacecadre_m2": 4,
+    "mobilierurbain": "Rien",
+    "anneeplantation": 1998,
+    "commune": "Rillieux-la-Pape",
+    "codeinsee": 69286,
+    "nomvoie": "AVENUE GENERAL LECLERC",
+    "codefuv": 24876,
+    "identifiant": 123279,
+    "numero": 172,
+    "codegenre": 2,
+    "datereleve": "2018-05-18",
+    "gid": 50872
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "abr_arbres_alignement.abrarbre.195443",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     4.78334058,
+     45.78636387
+    ]
+   },
+   "geometry_name": "the_geom",
+   "properties": {
+    "essencefrancais": "Cèdre de l'Himalaya",
+    "circonference_cm": 2,
+    "hauteurtotale_m": 15,
+    "hauteurfut_m": 2,
+    "diametrecouronne_m": 17,
+    "rayoncouronne_m": 8.5,
+    "dateplantation": "1990-01-01",
+    "genre": "Cedrus",
+    "espece": "deodara",
+    "variete": null,
+    "essence": "Cedrus deodara",
+    "architecture": "Libre",
+    "localisation": "TPC ou rond-point",
+    "naturerevetement": "Végétation spontanée",
+    "surfacecadre_m2": null,
+    "mobilierurbain": "Rien",
+    "anneeplantation": 1990,
+    "commune": "Écully",
+    "codeinsee": 69081,
+    "nomvoie": "AVENUE DU BON PASTEUR",
+    "codefuv": 33742,
+    "identifiant": 547546,
+    "numero": 109,
+    "codegenre": 2,
+    "datereleve": "2026-11-12",
+    "gid": 195443
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "abr_arbres_alignement.abrarbre.51837",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     4.8447164,
+     45.74630332
+    ]
+   },
+   "geometry_name": "the_geom",
+   "properties": {
+    "essencefrancais": "Arbre de Judée",
+    "circonference_cm": 250,
+    "hauteurtotale_m": 3,
+    "hauteurfut_m": 0,
+    "diametrecouronne_m": 2,
+    "rayoncouronne_m": 1,
+    "dateplantation": "2023-12-22",
+    "genre": "Cercis",
+    "espece": "siliquastrum",
+    "variete": null,
+    "essence": "Cercis siliquastrum",
+    "architecture": "Libre",
+    "localisation": "Espace vert",
+    "naturerevetement": null,
+    "surfacecadre_m2": null,
+    "mobilierurbain": "Rien",
+    "anneeplantation": 2023,
+    "commune": "Lyon 7e Arrondissement",
+    "codeinsee": 69387,
+    "nomvoie": "RUE SAINT LAZARE",
+    "codefuv": 28698,
+    "identifiant": 106128,
+    "numero": 14,
+    "codegenre": 2,
+    "datereleve": "2023-12-22",
+    "gid": 51837
+   },
+   "bbox": [
+    4.8447164,
+    45.74630332,
+    4.8447164,
+    45.74630332
+   ]
+  },
+  {
+   "type": "Feature",
+   "id": "abr_arbres_alignement.abrarbre.1867",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     4.92293211,
+     45.75752569
+    ]
+   },
+   "geometry_name": "the_geom",
+   "properties": {
+    "essencefrancais": "Platane à feuilles d'érable",
+    "circonference_cm": 184,
+    "hauteurtotale_m": 18,
+    "hauteurfut_m": 3,
+    "diametrecouronne_m": 14,
+    "rayoncouronne_m": 7,
+    "dateplantation": "2025-01-01",
+    "genre": "Platanus",
+    "espece": "acerifolia",
+    "variete": null,
+    "essence": "Platanus acerifolia",
+    "architecture": "Semi-Libre",
+    "localisation": "Trottoir ou domaine piétonnier",
+    "naturerevetement": null,
+    "surfacecadre_m2": null,
+    "mobilierurbain": "Rien",
+    "anneeplantation": 2025,
+    "commune": "Vaulx-en-Velin",
+    "codeinsee": 69256,
+    "nomvoie": "RUE MAXIME TEYSSIER",
+    "codefuv": 20031,
+    "identifiant": 69028,
+    "numero": 2,
+    "codegenre": 2,
+    "datereleve": "2023-07-13",
+    "gid": 1867
+   },
+   "bbox": [
+    4.92293211,
+    45.75752569,
+    4.92293211,
+    45.75752569
+   ]
+  }
+ ]
+}

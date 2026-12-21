@@ -1,0 +1,470 @@
+use std::collections::BTreeMap;
+use std::io::{Cursor, Read, Seek, SeekFrom};
+
+use tiff::decoder::{ifd::Value as TiffValue, ChunkType, Decoder, DecodingResult, Limits};
+use tiff::tags::Tag;
+
+use crate::gis::http;
+use crate::lang::tr;
+use crate::sources::heights::{Lattice, Raw};
+
+const GEO_KEYS: u16 = 34735;
+const TRANSFORMATION: u16 = 34264;
+const GDAL_METADATA: u16 = 42112;
+const RASTER_TYPE: u64 = 1025;
+const PIXEL_IS_POINT: u64 = 2;
+const GEOGRAPHIC: u64 = 2048;
+const PROJECTED: u64 = 3072;
+const VERTICAL: u64 = 4096;
+const BLOCK: u64 = 64 * 1024;
+const LZW: u32 = 5;
+const LERC: u32 = 34887;
+const LERC_PARAMETERS: u16 = 50674;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Georef {
+    pub lattice: Lattice,
+    pub crs: Option<String>,
+    pub vertical: Option<u32>,
+    pub nodata: Option<f64>,
+    pub scale: f64,
+    pub offset: f64,
+    pub bands: u16,
+}
+
+fn keys_of(keys: &[u64]) -> BTreeMap<u64, u64> {
+    let count = keys.get(3).copied().unwrap_or(0) as usize;
+    (0..count).filter_map(|i| {
+        let k = keys.get(4 + i * 4..8 + i * 4)?;
+        (k[1] == 0).then_some((k[0], k[3]))
+    }).collect()
+}
+
+fn metadata_item(xml: &str, name: &str) -> Option<f64> {
+    let at = xml.find(&format!("name=\"{name}\""))?;
+    let rest = &xml[at..];
+    let value = &rest[rest.find('>')? + 1..];
+    value[..value.find('<')?].trim().parse().ok()
+}
+
+fn ascii(value: TiffValue) -> Option<String> {
+    match value {
+        TiffValue::Ascii(s) => Some(s),
+        TiffValue::List(items) => {
+            let bytes: Vec<u8> = items.into_iter().filter_map(|v| match v {
+                TiffValue::Byte(b) => Some(b),
+                TiffValue::Ascii(s) => s.bytes().next(),
+                _ => None,
+            }).collect();
+            String::from_utf8(bytes).ok()
+        }
+        _ => None,
+    }
+}
+
+fn georef<R: Read + Seek>(dec: &mut Decoder<R>, asked: Option<Lattice>) -> Result<Georef, String> {
+    let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
+    let (w, h) = dec.dimensions().map_err(fault)?;
+    let scale = dec.get_tag_f64_vec(Tag::ModelPixelScaleTag).ok();
+    let tie = dec.get_tag_f64_vec(Tag::ModelTiepointTag).ok();
+    let transform = dec.get_tag_f64_vec(Tag::Unknown(TRANSFORMATION)).ok();
+    let keys = dec.get_tag_u64_vec(Tag::Unknown(GEO_KEYS)).map(|k| keys_of(&k)).unwrap_or_default();
+    let (mut x0, mut y1, dx, dy) = match (scale, tie, transform) {
+        _ if asked.is_some() => asked.map(|a| (a.x0, a.y1, a.dx, a.dy)).unwrap_or_default(),
+        (Some(s), Some(t), _) if s.len() >= 2 && t.len() >= 6 => (t[3] - t[0] * s[0], t[4] + t[1] * s[1], s[0], s[1]),
+        (_, _, Some(m)) if m.len() >= 8 && m[1] == 0.0 && m[4] == 0.0 => (m[3], m[7], m[0], -m[5]),
+        _ => return Err(tr("GeoTIFF zonder georeferentie: geen tiepoint en geen rechte transformatie", "GeoTIFF without georeference: no tiepoint and no straight transformation").into()),
+    };
+    if asked.is_none() && keys.get(&RASTER_TYPE) == Some(&PIXEL_IS_POINT) {
+        x0 -= dx / 2.0;
+        y1 += dy / 2.0;
+    }
+    let crs = keys.get(&PROJECTED).or(keys.get(&GEOGRAPHIC)).filter(|c| (1..32767).contains(*c)).map(|c| format!("EPSG:{c}"));
+    let vertical = keys.get(&VERTICAL).filter(|c| (1..32767).contains(*c)).map(|c| *c as u32);
+    let nodata = dec.find_tag(Tag::GdalNodata).ok().flatten().and_then(ascii).and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
+    let metadata = dec.find_tag(Tag::Unknown(GDAL_METADATA)).ok().flatten().and_then(ascii).unwrap_or_default();
+    let bands = dec.find_tag_unsigned::<u16>(Tag::SamplesPerPixel).ok().flatten().unwrap_or(1);
+    Ok(Georef {
+        lattice: Lattice { x0, y1, dx, dy, w: w as usize, h: h as usize },
+        crs,
+        vertical,
+        nodata,
+        scale: metadata_item(&metadata, "SCALE").unwrap_or(1.0),
+        offset: metadata_item(&metadata, "OFFSET").unwrap_or(0.0),
+        bands,
+    })
+}
+
+fn values(result: DecodingResult) -> Result<Vec<f64>, String> {
+    Ok(match result {
+        DecodingResult::F32(v) => v.into_iter().map(f64::from).collect(),
+        DecodingResult::F64(v) => v,
+        DecodingResult::F16(v) => v.into_iter().map(f64::from).collect(),
+        DecodingResult::I8(v) => v.into_iter().map(f64::from).collect(),
+        DecodingResult::I16(v) => v.into_iter().map(f64::from).collect(),
+        DecodingResult::I32(v) => v.into_iter().map(f64::from).collect(),
+        DecodingResult::I64(v) => v.into_iter().map(|x| x as f64).collect(),
+        DecodingResult::U8(v) => v.into_iter().map(f64::from).collect(),
+        DecodingResult::U16(v) => v.into_iter().map(f64::from).collect(),
+        DecodingResult::U32(v) => v.into_iter().map(f64::from).collect(),
+        DecodingResult::U64(v) => v.into_iter().map(|x| x as f64).collect(),
+    })
+}
+
+impl Georef {
+    fn height(&self, raw: f64, nodata: Option<f64>) -> f32 {
+        let missing = nodata.or(self.nodata).is_some_and(|n| raw == n || (n.abs() > 1e30 && (raw - n).abs() <= n.abs() * 1e-6));
+        if !raw.is_finite() || missing { f32::NAN } else { (raw * self.scale + self.offset) as f32 }
+    }
+
+    fn band_of(&self, samples: Vec<f64>, band: u32, nodata: Option<f64>) -> Result<Vec<f32>, String> {
+        let n = usize::from(self.bands.max(1));
+        let band = band.max(1) as usize;
+        if band > n {
+            return Err(format!("{} {band}, {} {n}", tr("band", "band"), tr("het bestand heeft er", "the file has")));
+        }
+        Ok(samples.into_iter().skip(band - 1).step_by(n).map(|v| self.height(v, nodata)).collect())
+    }
+}
+
+pub fn decode(bytes: &[u8], band: u32, nodata: Option<f64>) -> Result<(Raw, Georef), String> {
+    let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
+    let mut dec = Decoder::new(Cursor::new(bytes)).map_err(fault)?.with_limits(Limits::unlimited());
+    let georef = georef(&mut dec, None)?;
+    let samples = values(dec.read_image().map_err(fault)?)?;
+    let z = georef.band_of(samples, band, nodata)?;
+    Ok((Raw { at: georef.lattice, z }, georef))
+}
+
+pub fn decode_on(bytes: &[u8], band: u32, nodata: Option<f64>, asked: Lattice) -> Result<Raw, String> {
+    let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
+    let mut dec = Decoder::new(Cursor::new(bytes)).map_err(fault)?.with_limits(Limits::unlimited());
+    let georef = georef(&mut dec, Some(asked))?;
+    if (georef.lattice.w, georef.lattice.h) != (asked.w, asked.h) {
+        return Err(format!("GeoTIFF {}×{} · {} {}×{}", georef.lattice.w, georef.lattice.h, tr("gevraagd was", "asked was"), asked.w, asked.h));
+    }
+    let samples = values(dec.read_image().map_err(fault)?)?;
+    let z = georef.band_of(samples, band, nodata)?;
+    Ok(Raw { at: georef.lattice, z })
+}
+
+pub fn is_tiff(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") || bytes.starts_with(b"II+\0") || bytes.starts_with(b"MM\0+")
+}
+
+struct Remote {
+    url: String,
+    length: u64,
+    at: u64,
+    blocks: BTreeMap<u64, Vec<u8>>,
+}
+
+impl Remote {
+    fn open(url: &str) -> Result<Remote, String> {
+        let head = http::get_range(url, 0, BLOCK - 1)?;
+        let length = match http::content_length(url) {
+            Ok(n) => n,
+            Err(_) if (head.len() as u64) < BLOCK => head.len() as u64,
+            Err(e) => return Err(e),
+        };
+        let mut remote = Remote { url: url.to_owned(), length, at: 0, blocks: BTreeMap::new() };
+        remote.blocks.insert(0, head);
+        Ok(remote)
+    }
+
+    fn load(&mut self, from: u64, to: u64) -> std::io::Result<()> {
+        let missing: Vec<u64> = (from / BLOCK..=to / BLOCK).filter(|b| !self.blocks.contains_key(b)).collect();
+        let Some((&first, &last)) = missing.first().zip(missing.last()) else { return Ok(()) };
+        let end = ((last + 1) * BLOCK).min(self.length) - 1;
+        let bytes = http::get_range(&self.url, first * BLOCK, end).map_err(std::io::Error::other)?;
+        for (i, chunk) in bytes.chunks(BLOCK as usize).enumerate() {
+            self.blocks.entry(first + i as u64).or_insert_with(|| chunk.to_vec());
+        }
+        Ok(())
+    }
+}
+
+impl Read for Remote {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.at >= self.length || buf.is_empty() {
+            return Ok(0);
+        }
+        let to = (self.at + buf.len() as u64).min(self.length) - 1;
+        self.load(self.at, to)?;
+        let mut done = 0;
+        while self.at <= to {
+            let (block, inside) = (self.at / BLOCK, (self.at % BLOCK) as usize);
+            let Some(bytes) = self.blocks.get(&block) else { break };
+            if inside >= bytes.len() {
+                break;
+            }
+            let n = (bytes.len() - inside).min((to - self.at + 1) as usize);
+            buf[done..done + n].copy_from_slice(&bytes[inside..inside + n]);
+            done += n;
+            self.at += n as u64;
+        }
+        Ok(done)
+    }
+}
+
+impl Seek for Remote {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let at = match to {
+            SeekFrom::Start(n) => n as i64,
+            SeekFrom::End(n) => self.length as i64 + n,
+            SeekFrom::Current(n) => self.at as i64 + n,
+        };
+        self.at = u64::try_from(at).map_err(|_| std::io::Error::other("seek before start"))?;
+        Ok(self.at)
+    }
+}
+
+struct Level {
+    image: usize,
+    lattice: Lattice,
+    tile: (u32, u32),
+    across: u32,
+}
+
+pub struct Cog {
+    decoder: Decoder<Remote>,
+    pub georef: Georef,
+    levels: Vec<Level>,
+    current: usize,
+}
+
+impl Cog {
+    pub fn open(url: &str) -> Result<Cog, String> {
+        let fault = |e: tiff::TiffError| format!("{url} · GeoTIFF: {e}");
+        let remote = Remote::open(url)?;
+        if !remote.blocks.get(&0).is_some_and(|b| is_tiff(b)) {
+            return Err(format!("{url} · {}", tr("geen GeoTIFF", "not a GeoTIFF")));
+        }
+        let mut decoder = Decoder::new(remote).map_err(fault)?.with_limits(Limits::unlimited());
+        let georef = georef(&mut decoder, None)?;
+        let full = georef.lattice;
+        let mut levels = Vec::new();
+        let mut image = 0;
+        loop {
+            let subfile = decoder.find_tag_unsigned::<u32>(Tag::NewSubfileType).ok().flatten().unwrap_or(0);
+            if subfile & 4 == 0 {
+                if decoder.get_chunk_type() != ChunkType::Tile {
+                    return Err(format!("{url} · {}", tr("geen cloud-optimised GeoTIFF: het beeld is niet in tegels opgeslagen", "not a cloud-optimised GeoTIFF: the image is not stored in tiles")));
+                }
+                let (w, h) = decoder.dimensions().map_err(fault)?;
+                let tile = decoder.chunk_dimensions();
+                let lattice = Lattice { x0: full.x0, y1: full.y1, dx: full.dx * full.w as f64 / w as f64, dy: full.dy * full.h as f64 / h as f64, w: w as usize, h: h as usize };
+                levels.push(Level { image, lattice, tile, across: w.div_ceil(tile.0) });
+            }
+            if !decoder.more_images() {
+                break;
+            }
+            decoder.next_image().map_err(fault)?;
+            image += 1;
+        }
+        decoder.seek_to_image(0).map_err(fault)?;
+        Ok(Cog { decoder, georef, levels, current: 0 })
+    }
+
+    fn packed(&mut self, index: u32) -> Result<Vec<u8>, String> {
+        let at = |d: &mut Decoder<Remote>, tag| d.get_tag_u64_vec(tag).ok().and_then(|v| v.get(index as usize).copied()).ok_or_else(|| format!("GeoTIFF · {} {index}", tr("geen plaats voor tegel", "no place for tile")));
+        let offset = at(&mut self.decoder, Tag::TileOffsets)?;
+        let length = at(&mut self.decoder, Tag::TileByteCounts)?;
+        let mut packed = vec![0; length as usize];
+        if length > 0 {
+            let inner = self.decoder.inner();
+            inner.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+            inner.read_exact(&mut packed).map_err(|e| e.to_string())?;
+        }
+        Ok(packed)
+    }
+
+    fn unsigned(&mut self, tag: Tag) -> Option<u32> {
+        self.decoder.find_tag_unsigned::<u32>(tag).ok().flatten()
+    }
+
+    fn own(&mut self, index: u32) -> Option<Result<Vec<f64>, String>> {
+        let compression = self.unsigned(Tag::Compression).unwrap_or(1);
+        let samples = self.unsigned(Tag::SamplesPerPixel).unwrap_or(1) as usize;
+        let (tw, th) = self.decoder.chunk_dimensions();
+        let size = tw as usize * th as usize * samples;
+        let empty = self.decoder.get_tag_u64_vec(Tag::TileByteCounts).ok().and_then(|v| v.get(index as usize).copied()) == Some(0);
+        if empty {
+            return Some(Ok(vec![f64::NAN; size]));
+        }
+        match compression {
+            LERC => Some(self.lerc(index, samples, size)),
+            LZW => self.without_end_code(index, samples, size).map(Ok),
+            _ => None,
+        }
+    }
+
+    fn lerc(&mut self, index: u32, samples: usize, size: usize) -> Result<Vec<f64>, String> {
+        let parameters = self.decoder.get_tag_u32_vec(Tag::Unknown(LERC_PARAMETERS)).unwrap_or_default();
+        let packed = self.packed(index)?;
+        let blob = match parameters.get(1).copied().unwrap_or(0) {
+            0 => packed,
+            1 => {
+                let mut out = Vec::new();
+                flate2::read::ZlibDecoder::new(packed.as_slice()).read_to_end(&mut out).map_err(|e| format!("LERC deflate · {e}"))?;
+                out
+            }
+            other => return Err(format!("LERC · {} {other}", tr("onbekende extra compressie", "unknown extra compression"))),
+        };
+        let image = lerc::decode(&blob).map_err(|e| format!("LERC · {e}"))?;
+        let values: Vec<f64> = match image.data {
+            lerc::SampleData::I8(v) => v.into_iter().map(f64::from).collect(),
+            lerc::SampleData::U8(v) => v.into_iter().map(f64::from).collect(),
+            lerc::SampleData::I16(v) => v.into_iter().map(f64::from).collect(),
+            lerc::SampleData::U16(v) => v.into_iter().map(f64::from).collect(),
+            lerc::SampleData::I32(v) => v.into_iter().map(f64::from).collect(),
+            lerc::SampleData::U32(v) => v.into_iter().map(f64::from).collect(),
+            lerc::SampleData::F32(v) => v.into_iter().map(f64::from).collect(),
+            lerc::SampleData::F64(v) => v,
+        };
+        if values.len() != size {
+            return Err(format!("LERC · {} {}, {} {size}", values.len(), tr("waarden", "values"), tr("verwacht", "expected")));
+        }
+        let mut values = values;
+        if let Some(mask) = image.valid_masks.first().filter(|m| !m.is_all_valid()) {
+            for (k, pixel) in values.chunks_mut(samples).enumerate() {
+                if !mask.is_valid(k) {
+                    pixel.fill(f64::NAN);
+                }
+            }
+        }
+        Ok(values)
+    }
+
+    fn without_end_code(&mut self, index: u32, samples: usize, size: usize) -> Option<Vec<f64>> {
+        let float32 = self.unsigned(Tag::SampleFormat) == Some(3) && self.unsigned(Tag::BitsPerSample) == Some(32);
+        let predictor = self.unsigned(Tag::Predictor).unwrap_or(1);
+        if !float32 || ![1, 3].contains(&predictor) {
+            return None;
+        }
+        let packed = self.packed(index).ok()?;
+        let width = self.decoder.chunk_dimensions().0 as usize * samples * 4;
+        let little = matches!(self.decoder.byte_order(), tiff::tags::ByteOrder::LittleEndian);
+        let size = size * 4;
+        let mut bytes = lzw(&packed, size);
+        bytes.resize(size, 0);
+        if predictor == 3 {
+            let pixels = width / 4;
+            for row in bytes.chunks_mut(width) {
+                for i in samples..row.len() {
+                    row[i] = row[i].wrapping_add(row[i - samples]);
+                }
+                let planes = row.to_vec();
+                for p in 0..pixels {
+                    let be = [planes[p], planes[pixels + p], planes[2 * pixels + p], planes[3 * pixels + p]];
+                    row[p * 4..p * 4 + 4].copy_from_slice(&if little { [be[3], be[2], be[1], be[0]] } else { be });
+                }
+            }
+        }
+        Some(bytes.chunks_exact(4).map(|b| f64::from(if little { f32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { f32::from_be_bytes([b[0], b[1], b[2], b[3]]) })).collect())
+    }
+
+    pub fn read(&mut self, bbox: [f64; 4], cell: f64, band: u32, nodata: Option<f64>) -> Result<Raw, String> {
+        let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
+        let chosen = self.levels.iter().enumerate().filter(|(_, l)| l.lattice.dx <= cell * 1.0001).max_by(|a, b| a.1.lattice.dx.total_cmp(&b.1.lattice.dx)).map_or(0, |(i, _)| i);
+        let level = &self.levels[chosen];
+        let l = level.lattice;
+        let col = |x: f64| ((x - l.x0) / l.dx).floor();
+        let row = |y: f64| ((l.y1 - y) / l.dy).floor();
+        let (c0, c1) = (col(bbox[0]).max(0.0) as usize, (col(bbox[2]).min(l.w as f64 - 1.0)).max(-1.0));
+        let (r0, r1) = (row(bbox[3]).max(0.0) as usize, (row(bbox[1]).min(l.h as f64 - 1.0)).max(-1.0));
+        if c1 < c0 as f64 || r1 < r0 as f64 {
+            return Ok(Raw { at: Lattice { w: 0, h: 0, ..l }, z: Vec::new() });
+        }
+        let (c1, r1) = (c1 as usize, r1 as usize);
+        let (w, h) = (c1 - c0 + 1, r1 - r0 + 1);
+        let at = Lattice { x0: l.x0 + c0 as f64 * l.dx, y1: l.y1 - r0 as f64 * l.dy, dx: l.dx, dy: l.dy, w, h };
+        let mut z = vec![f32::NAN; w * h];
+        if self.current != level.image {
+            self.decoder.seek_to_image(level.image).map_err(fault)?;
+            self.current = level.image;
+        }
+        let (tw, th) = (level.tile.0 as usize, level.tile.1 as usize);
+        let across = level.across as usize;
+        let georef = self.georef.clone();
+        for ty in r0 / th..=r1 / th {
+            for tx in c0 / tw..=c1 / tw {
+                let index = (ty * across + tx) as u32;
+                let samples = match self.unsigned(Tag::Compression) {
+                    Some(LERC) => self.own(index).unwrap_or_else(|| Err("LERC".into()))?,
+                    _ => match self.decoder.read_chunk(index) {
+                        Ok(chunk) => values(chunk)?,
+                        Err(e) => self.own(index).ok_or_else(|| fault(e))??,
+                    },
+                };
+                let (cw, ch) = self.decoder.chunk_data_dimensions(index);
+                let heights = georef.band_of(samples, band, nodata)?;
+                let stride = if heights.len() == tw * th { tw } else { heights.len() / (ch as usize).max(1) };
+                for r in 0..ch as usize {
+                    let gr = ty * th + r;
+                    if gr < r0 || gr > r1 {
+                        continue;
+                    }
+                    for c in 0..cw as usize {
+                        let gc = tx * tw + c;
+                        if gc >= c0 && gc <= c1 {
+                            z[(gr - r0) * w + (gc - c0)] = heights[r * stride + c];
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Raw { at, z })
+    }
+}
+
+fn lzw(packed: &[u8], size: usize) -> Vec<u8> {
+    const CLEAR: usize = 256;
+    const END: usize = 257;
+    let mut out = Vec::with_capacity(size);
+    let mut table: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).chain([Vec::new(), Vec::new()]).collect();
+    let (mut width, mut buffer, mut held, mut at) = (9u32, 0u64, 0u32, 0usize);
+    let mut previous: Option<usize> = None;
+    while out.len() < size {
+        while held < width && at < packed.len() {
+            buffer = (buffer << 8) | u64::from(packed[at]);
+            held += 8;
+            at += 1;
+        }
+        if held < width {
+            break;
+        }
+        let code = ((buffer >> (held - width)) & ((1 << width) - 1)) as usize;
+        held -= width;
+        if code == CLEAR {
+            table.truncate(END + 1);
+            width = 9;
+            previous = None;
+            continue;
+        }
+        if code == END {
+            break;
+        }
+        let entry = match (table.get(code), previous) {
+            (Some(e), _) if code != CLEAR && code != END => e.clone(),
+            (None, Some(p)) if code == table.len() => {
+                let mut e = table[p].clone();
+                e.push(table[p][0]);
+                e
+            }
+            _ => break,
+        };
+        out.extend_from_slice(&entry);
+        if let Some(p) = previous {
+            let mut grown = table[p].clone();
+            grown.push(entry[0]);
+            table.push(grown);
+        }
+        previous = Some(code);
+        if table.len() + 1 >= 1 << width && width < 12 {
+            width += 1;
+        }
+    }
+    out
+}
+

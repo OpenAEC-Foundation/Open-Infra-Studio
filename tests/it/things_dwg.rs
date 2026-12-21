@@ -1,0 +1,230 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+
+use ocs_plugin_api::host::codec::{tables::AppId, CadDocument, DwgReader, DwgWriter, DxfVersion, EntityType, Handle};
+use uuid::Uuid;
+
+use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingChange};
+use open_infra::things::originals;
+use open_infra::things::reconcile::{reconcile, Binding};
+use open_infra::things::record::{Cell, Layer, Origin, Read, Reason, Record, Status, Target, Value};
+use open_infra::things::shape::{self, Geometry};
+
+pub(crate) const VERSIONS: &[DxfVersion] = &[DxfVersion::AC1015, DxfVersion::AC1018, DxfVersion::AC1021, DxfVersion::AC1024, DxfVersion::AC1027, DxfVersion::AC1032];
+
+pub(crate) struct Placed {
+    pub(crate) id: Uuid,
+    pub(crate) record: Record,
+    handles: Vec<Handle>,
+}
+
+fn register(doc: &mut CadDocument, app: &str) {
+    if doc.app_ids.iter().any(|a| a.name.eq_ignore_ascii_case(app)) {
+        return;
+    }
+    let mut a = AppId::new(app);
+    a.handle = doc.allocate_handle();
+    doc.app_ids.add(a).unwrap();
+}
+
+fn layer(doc: &mut CadDocument, name: &str) {
+    if doc.layers.get(name).is_none() {
+        let mut l = ocs_plugin_api::host::codec::tables::Layer::new(name);
+        l.handle = doc.allocate_handle();
+        doc.layers.add(l).unwrap();
+    }
+}
+
+fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record, radius: Option<f64>, label: Option<&str>) -> Placed {
+    let id = Uuid::new_v4();
+    layer(doc, "OIS-THINGS");
+    let parts = shape::parts(geometry, "OIS-THINGS", radius);
+    record.fp = shape::fingerprint(parts.iter().map(|p| &p.entity));
+    let data = record.encode().expect("record fits");
+    let mut handles = Vec::new();
+    for p in parts {
+        let mut e = p.entity;
+        e.common_mut().extended_data.add_record(open_infra::identity::thing_part(id, p.part, p.ring, p.path));
+        e.common_mut().extended_data.add_record(data.clone());
+        handles.push(doc.add_entity(e).unwrap());
+    }
+    if let Some(text) = label {
+        let mut t = open_infra::emit::text(shape::anchor(geometry), text, 1.0, 0.0, "OIS-THINGS", None);
+        t.common_mut().extended_data.add_record(open_infra::identity::thing_view(id, "label", uuid::Uuid::nil()));
+        handles.push(doc.add_entity(t).unwrap());
+    }
+    Placed { id, record, handles }
+}
+
+fn every_kind_of_value(delivery: Uuid) -> Record {
+    let mut r = Record::new("tree@1");
+    r.status = vec![(Layer::Supplied, Status::Existing), (Layer::Designed, Status::Removed)];
+    r.datum = Some(5709);
+    r.origin = Some(Origin { form: "lyon-trees@9".into(), layer: "metropole-de-lyon:abr_arbres_alignement.abrarbre".into(), delivery, row: 0, content: 0x0123_4567_89ab_cdef, source: Some("209181".into()), version: Some("2017-02-01".into()), quality: Some("Survey Accurate Z and Accurate XY".into()) });
+    r.owner = Some((Uuid::new_v4(), 7));
+    r.set("height", Layer::Supplied, Value::Number(6.0));
+    r.set("height", Layer::Corrected, Value::Number(6.5));
+    r.set("height", Layer::Designed, Value::Number(0.0));
+    r.set("crown_diameter", Layer::Supplied, Value::Number(3.0));
+    r.set("trunk_circumference", Layer::Supplied, Value::Number(0.42));
+    r.set("species", Layer::Supplied, Value::Text("Poirier à fleurs 'Chanticleer'".into()));
+    r.set("health", Layer::Supplied, Value::Term("good".into()));
+    r.set("planted", Layer::Supplied, Value::Unknown(Reason::Sentinel));
+    r.set("pit", Layer::Supplied, Value::Unknown(Reason::DeclaredEmpty));
+    r.set("roots", Layer::Supplied, Value::Unknown(Reason::Conflict));
+    r.set("guard", Layer::Supplied, Value::Unknown(Reason::Absent));
+    r.set("layers", Layer::Corrected, Value::Table(vec![vec![Cell::Number(0.0), Cell::Number(-1.2), Cell::Text("zand".into())], vec![Cell::Number(-1.2), Cell::Number(-3.5), Cell::Text("klei".into())]]));
+    r.relations = vec![("pit".into(), Target::Thing(Uuid::new_v4())), ("manhole".into(), Target::Source("src:S0037321".into()))];
+    r
+}
+
+fn plain(kind: &str, delivery: Uuid, source: &str) -> Record {
+    let mut r = Record::new(kind);
+    r.status = vec![(Layer::Supplied, Status::Existing)];
+    r.origin = Some(Origin { form: "recorded@0".into(), layer: "0".into(), delivery, row: 0, content: 7, source: Some(source.into()), version: None, quality: None });
+    r
+}
+
+pub(crate) struct Drawn {
+    pub(crate) things: Vec<Placed>,
+    journal: journal::Journal,
+    rows: Vec<(Option<String>, String)>,
+    delivery: Uuid,
+}
+
+pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
+    for app in [open_infra::identity::APP, open_infra::things::record::APP] {
+        register(doc, app);
+    }
+    let delivery = Uuid::new_v4();
+    let mut things = Vec::new();
+    let tree = every_kind_of_value(delivery);
+    things.push(put(doc, &Geometry::Point([852128.17193845, 6514386.46496959, 0.0]), tree, Some(1.5), Some("Pirus calleryana")));
+    let mut placeholder = plain("tree@1", delivery, "87762");
+    placeholder.set("crown_diameter", Layer::Supplied, Value::Unknown(Reason::Placeholder));
+    things.push(put(doc, &Geometry::Point([852246.23766377, 6514353.94678998, 0.0]), placeholder, Some(1.0), None));
+    let courtyard = vec![vec![[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0], [0.0, 0.0]], vec![[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0], [10.0, 10.0]]];
+    let mut building = plain("building@1", delivery, "700101");
+    building.set("roof_height", Layer::Supplied, Value::Number(42.5));
+    things.push(put(doc, &Geometry::Areas(vec![courtyard.clone(), vec![vec![[100.0, 0.0], [110.0, 0.0], [110.0, 5.0], [100.0, 0.0]]]]), building, None, Some("B1")));
+    let mut pipe = plain("sewer_pipe@1", delivery, "P01011");
+    pipe.set("diameter", Layer::Supplied, Value::Number(0.15));
+    pipe.set("invert_start", Layer::Supplied, Value::Unknown(Reason::Sentinel));
+    things.push(put(doc, &Geometry::Lines(vec![vec![[391882.14, 6464250.41, 0.0], [391870.0, 6464252.0, 0.0]]]), pipe, None, None));
+    let mut bent = plain("sewer_pipe@1", delivery, "P01012");
+    bent.set("diameter", Layer::Supplied, Value::Number(0.15));
+    things.push(put(doc, &Geometry::Lines(vec![vec![[0.0, 50.0, 0.0], [5.0, 52.0, 0.0], [9.0, 51.0, 0.0], [14.0, 55.0, 0.0]]]), bent, None, Some("150 VC")));
+    let mut cp = Checkpoint::default();
+    for t in &things {
+        cp.set(t.id, t.record.rev, &t.record.kind);
+    }
+    let import = Change { seq: 0, time: "2026-12-15T10:00:00+0100".into(), person: 1, cause: Cause::Import(delivery), count: things.len() as u32, things: Vec::new() };
+    let edit = Change {
+        seq: 1,
+        time: "2026-12-15T10:05:00+0100".into(),
+        person: 1,
+        cause: Cause::Edit,
+        count: 1,
+        things: vec![ThingChange {
+            id: things[0].id,
+            base_rev: 1,
+            rev: 1,
+            patch: vec![
+                Patch { property: "height".into(), layer: Layer::Designed, old: None, new: Some(Value::Number(0.0)) },
+                Patch { property: "layers".into(), layer: Layer::Corrected, old: Some(Value::Unknown(Reason::Absent)), new: things[0].record.effective("layers").cloned() },
+                Patch { property: "species".into(), layer: Layer::Supplied, old: Some(Value::Text("x".into())), new: Some(Value::Term("y".into())) },
+            ],
+        }],
+    };
+    let mut records = journal::all_buckets(&cp);
+    records.push(journal::kinds(&cp));
+    records.push(journal::change_record(&import).unwrap());
+    records.push(journal::change_record(&edit).unwrap());
+    records.push(journal::head(2));
+    journal::put_in(doc, journal::PATH, records).unwrap();
+    let rows: Vec<(Option<String>, String)> = things.iter().map(|t| (t.record.origin.as_ref().unwrap().source.clone(), format!("{{\"identifiant\":{},\"essence\":\"Pirus calleryana\",\"hauteurtotale_m\":6,\"dateplantation\":\"9999-12-31\",\"naturerevetement\":null}}", serde_json::to_string(&t.record.origin.as_ref().unwrap().source).unwrap()))).collect();
+    let header = originals::Header { form: "lyon-trees@9".into(), address: "https://data.grandlyon.com/geoserver/ogc/features/v1".into(), area: "852000,6514300,852260,6514480".into(), time: "2026-12-15T10:00:00+0100".into(), count: rows.len() as u32, licence: "Licence Ouverte".into(), attribution: "Métropole de Lyon".into(), complete: true, fields: vec![("identifiant".into(), "number".into()), ("essence".into(), "text".into())], crs: "EPSG:2154".into(), quality: vec!["Les positions sont relevées au GPS".into()], position: "Converted EPSG:4326 → EPSG:2154: within about 2 m".into(), updated: "2022-08-24".into(), said: vec![
+        originals::Said { property: "planted".into(), field: "dateplantation".into(), unit: String::new() },
+        originals::Said { property: "roots".into(), field: "hauteurtotale_m".into(), unit: "m".into() },
+        originals::Said { property: "guard".into(), field: "naturerevetement".into(), unit: String::new() },
+    ] };
+    let store: Vec<String> = originals::path(&delivery);
+    let store: Vec<&str> = store.iter().map(String::as_str).collect();
+    journal::put_in(doc, &store, vec![originals::header(&header), originals::row(0, &rows).unwrap()]).unwrap();
+    journal::put_in(doc, &["OPENINFRA", "DELIVERY"], vec![("LIST".into(), vec![ocs_plugin_api::host::XRecordEntry::string(1, delivery.to_string())])]).unwrap();
+    Drawn { things, journal: journal::Journal { next: 2, checkpoint: cp, changes: vec![import, edit] }, rows, delivery }
+}
+
+pub(crate) fn save_and_read(doc: &CadDocument, version: DxfVersion, name: &str) -> CadDocument {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/things-dwg");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}-{version:?}.dwg"));
+    let mut doc = doc.clone();
+    doc.version = version;
+    DwgWriter::write_to_file(&path, &doc).unwrap_or_else(|e| panic!("{version:?}: {e}"));
+    let back: CadDocument = DwgReader::from_file(&path).unwrap().read().unwrap_or_else(|e| panic!("{version:?}: {e}")).into();
+    assert_eq!(back.version, version);
+    back
+}
+
+fn check(back: &CadDocument, drawn: &Drawn, version: DxfVersion) {
+    let by_handle: HashMap<Handle, &EntityType> = back.entities().map(|e| (e.common().handle, e)).collect();
+    for t in &drawn.things {
+        for h in &t.handles {
+            let e = by_handle.get(h).unwrap_or_else(|| panic!("{version:?}: entity {h:?} of {} lost", t.id));
+            if let Some((view, tag)) = open_infra::identity::view_of(e) {
+                assert_eq!((view, tag.as_str()), (t.id, "label"), "{version:?}");
+                continue;
+            }
+            let r = e.common().extended_data.get_record(open_infra::things::record::APP).unwrap_or_else(|| panic!("{version:?}: record of {} lost", t.id));
+            assert_eq!(Record::decode(r), Read::Thing(t.record.clone()), "{version:?}");
+            assert_eq!(open_infra::identity::part_of(e).map(|p| p.0), Some(t.id), "{version:?}");
+        }
+    }
+    let records = journal::records_in(back, journal::PATH);
+    assert_eq!(journal::read(&records).unwrap(), drawn.journal, "{version:?}");
+    let store = originals::path(&drawn.delivery);
+    let store: Vec<&str> = store.iter().map(String::as_str).collect();
+    let rows = journal::records_in(back, &store);
+    let row = rows.iter().find(|(n, _)| n == "R00000").unwrap_or_else(|| panic!("{version:?}: originals lost"));
+    assert_eq!(originals::read_row(&row.1).unwrap(), drawn.rows, "{version:?}");
+    let header = rows.iter().find(|(n, _)| n == "HEADER").and_then(|(_, e)| originals::read_header(e)).unwrap();
+    assert_eq!((header.count, header.complete, header.attribution.as_str(), header.position.as_str()), (drawn.rows.len() as u32, true, "Métropole de Lyon", "Converted EPSG:4326 → EPSG:2154: within about 2 m"), "{version:?}");
+    assert_eq!(header.quality, ["Les positions sont relevées au GPS"], "{version:?}: the supplier's quality statement is lost");
+    assert!(header.credit().ends_with(" 2022-08-24"), "{version:?}: the licence asks for the date of the data's last update: {}", header.credit());
+    let said = originals::Sayings::new(open_infra::things::store::of(back)).of(&drawn.things[0].record);
+    assert_eq!(said, BTreeMap::from([("planted".to_string(), "9999-12-31".to_string()), ("roots".to_string(), "6 m".to_string())]), "{version:?}: what the supplier wrote beside an unknown value is lost");
+    let binds = HashMap::from([("tree@1".to_string(), Binding { property: "crown_diameter".into(), placeholder: 1.0, scale: 1.0 })]);
+    let report = reconcile(back, &drawn.journal.checkpoint, &binds, &HashSet::from([drawn.delivery]));
+    let findings: Vec<_> = report.things.iter().filter(|t| !t.findings.is_empty()).map(|t| (t.id, &t.findings)).collect();
+    assert!(findings.is_empty(), "{version:?}: {findings:?}");
+    assert_eq!(report.unchanged, drawn.things.len(), "{version:?}");
+    let building = report.things.iter().find(|t| t.kind == "building@1").unwrap();
+    let rings: Vec<_> = building.parts.iter().map(|p| p.ring).collect();
+    assert_eq!(rings, vec![Some(shape::Ring::Outer), Some(shape::Ring::Hole(0)), Some(shape::Ring::Outer)], "{version:?}");
+}
+
+#[test]
+fn things_survive_every_dwg_version() {
+    let mut doc = CadDocument::new();
+    let drawn = draw(&mut doc);
+    for &version in VERSIONS {
+        let back = save_and_read(&doc, version, "new");
+        check(&back, &drawn, version);
+        let again = save_and_read(&back, DxfVersion::AC1032, &format!("via-{version:?}"));
+        check(&again, &drawn, version);
+    }
+}
+
+#[test]
+fn things_survive_in_an_autocad_drawing() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dwg/autocad-2025-lines.dwg");
+    let mut doc: CadDocument = DwgReader::from_file(&fixture).unwrap().read().unwrap().into();
+    let lines_before = doc.entities().count();
+    let drawn = draw(&mut doc);
+    for &version in VERSIONS {
+        let back = save_and_read(&doc, version, "autocad");
+        assert_eq!(back.entities().count(), lines_before + drawn.things.iter().map(|t| t.handles.len()).sum::<usize>(), "{version:?}");
+        check(&back, &drawn, version);
+    }
+}
