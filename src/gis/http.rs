@@ -36,9 +36,9 @@ fn host_of(url: &str) -> &str {
     url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or(url)
 }
 
-fn finish(url: &str, resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Fetched, String> {
+fn finish(url: &str, resp: Result<ureq::http::Response<ureq::Body>, String>) -> Result<Fetched, String> {
     use ureq::ResponseExt;
-    let mut resp = resp.map_err(|e| format!("{}: {e}", host_of(url)))?;
+    let mut resp = resp?;
     let reached = resp.get_uri().to_string();
     let status = resp.status().as_u16();
     let content_type = resp
@@ -85,16 +85,18 @@ fn download_agent() -> &'static Agent {
     })
 }
 
-pub fn download_to(url: &str, headers: &[(&str, &str)], to: &std::path::Path, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, String> {
+pub fn download_to(url: &str, headers: &[(&str, &str)], credential: Option<&Credential>, to: &std::path::Path, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, String> {
     use std::io::{Read, Write};
     use ureq::ResponseExt;
     const RESUMES: usize = 5;
     let asked = |range: Option<String>| {
-        let request = headers.iter().fold(download_agent().get(url).header("Accept-Encoding", "identity"), |r, (name, value)| r.header(*name, *value));
-        match range {
-            Some(range) => request.header("Range", range),
-            None => request,
-        }.call().map_err(|e| format!("{}: {e}", host_of(url)))
+        called(url, credential, |at| {
+            let request = headers.iter().fold(download_agent().get(at).header("Accept-Encoding", "identity"), |r, (name, value)| r.header(*name, *value));
+            match &range {
+                Some(range) => request.header("Range", range),
+                None => request,
+            }
+        })
     };
     let mut resp = asked(None)?;
     let status = resp.status().as_u16();
@@ -169,8 +171,91 @@ pub fn get(url: &str) -> Result<Fetched, String> {
 }
 
 pub fn get_with(url: &str, headers: &[(&str, &str)]) -> Result<Fetched, String> {
-    let request = headers.iter().fold(default_agent().get(url).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
-    finish(url, request.call())
+    get_signed(url, headers, None)
+}
+
+pub fn get_signed(url: &str, headers: &[(&str, &str)], credential: Option<&Credential>) -> Result<Fetched, String> {
+    let response = called(url, credential, |at| headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value)));
+    finish(url, response)
+}
+
+pub struct Credential<'a> {
+    pub name: &'a str,
+    pub value: &'a str,
+    pub in_query: bool,
+    pub origins: Vec<String>,
+}
+
+impl<'a> Credential<'a> {
+    pub fn reaches(&self, url: &str) -> bool {
+        origin(url).is_some_and(|o| self.origins.contains(&o))
+    }
+
+    fn on(&self, url: &str) -> (String, Option<(&'a str, &'a str)>) {
+        match (self.reaches(url), self.in_query) {
+            (false, _) => (url.to_owned(), None),
+            (true, true) => (with_params(url, &[(self.name, self.value.to_owned())]), None),
+            (true, false) => (url.to_owned(), Some((self.name, self.value))),
+        }
+    }
+}
+
+pub fn origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let authority = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !port.contains(']') => (host, port.parse::<u16>().ok()?),
+        _ => (authority, match scheme.as_str() {
+            "http" => 80,
+            "https" => 443,
+            _ => return None,
+        }),
+    };
+    (!host.is_empty()).then(|| format!("{scheme}://{}:{port}", host.to_ascii_lowercase()))
+}
+
+pub fn joined(base: &str, link: &str) -> String {
+    let path = base.split(['?', '#']).next().unwrap_or(base);
+    let scheme_end = path.find("://").map_or(0, |i| i + 3);
+    let site = &path[..path[scheme_end..].find('/').map_or(path.len(), |i| scheme_end + i)];
+    if link.contains("://") {
+        link.to_owned()
+    } else if let Some(rest) = link.strip_prefix("//") {
+        format!("{}//{rest}", &path[..scheme_end.saturating_sub(2)])
+    } else if link.starts_with('/') {
+        format!("{site}{link}")
+    } else if link.starts_with('?') {
+        format!("{path}{link}")
+    } else {
+        let folder = if path.len() > site.len() { path.rsplit_once('/').map_or(path, |(folder, _)| folder) } else { path };
+        format!("{folder}/{link}")
+    }
+}
+
+const HOPS: usize = 10;
+
+fn called(url: &str, credential: Option<&Credential>, request: impl Fn(&str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody>) -> Result<ureq::http::Response<ureq::Body>, String> {
+    let Some(credential) = credential else {
+        return request(url).call().map_err(|e| format!("{}: {e}", host_of(url)));
+    };
+    let mut at = url.to_owned();
+    for _ in 0..=HOPS {
+        let (sent, header) = credential.on(&at);
+        let asked = match header {
+            Some((name, value)) => request(&sent).header(name, value),
+            None => request(&sent),
+        };
+        let response = asked.config().max_redirects(0).build().call().map_err(|e| format!("{}: {e}", host_of(&at)))?;
+        let onward = matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308)
+            .then(|| response.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_owned))
+            .flatten();
+        match onward {
+            Some(location) => at = joined(&at, &location),
+            None => return Ok(response),
+        }
+    }
+    Err(format!("{}: {}", host_of(url), crate::lang::tr("te vaak doorgestuurd", "redirected too often")))
 }
 
 pub fn get_start(url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, String> {
@@ -260,7 +345,7 @@ pub fn get_range(url: &str, start: u64, end: u64) -> Result<Vec<u8>, String> {
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(500 * attempt));
         }
-        match finish(url, default_agent().get(url).header("Range", &range).call()) {
+        match finish(url, default_agent().get(url).header("Range", &range).call().map_err(|e| format!("{}: {e}", host_of(url)))) {
             Ok(f) => return Ok(f.body),
             Err(e) => last = e,
         }
@@ -324,7 +409,7 @@ pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Ans
 }
 
 pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<Fetched, String> {
-    finish(url, agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string()))
+    finish(url, agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string()).map_err(|e| format!("{}: {e}", host_of(url))))
 }
 
 pub fn get_image(url: &str) -> Result<Vec<u8>, String> {

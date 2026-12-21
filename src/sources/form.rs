@@ -107,6 +107,8 @@ pub struct Key {
     pub name: String,
     #[serde(rename = "in")]
     pub place: KeyIn,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub origins: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -1081,6 +1083,9 @@ impl Form {
         }
         if self.key.as_ref().is_some_and(|k| !named(&k.name)) {
             p.add("key.name", tr("leeg", "empty"), tr("de naam van de parameter of header die de sleutel draagt", "the name of the parameter or header that carries the key"));
+        }
+        for origin in self.key.iter().flat_map(|k| &k.origins).filter(|o| crate::gis::http::origin(o).is_none()) {
+            p.add("key.origins", format!("«{origin}»"), tr("een adres met https://, waarvan de host ook de sleutel krijgt", "an address with https://, whose host also receives the key"));
         }
         for (at, code) in [("crs", &self.crs), ("request_crs", &self.request_crs)] {
             if let Some(code) = code.as_ref().filter(|c| !horizontal(c)) {

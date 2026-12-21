@@ -419,7 +419,7 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
         Case { name: "filter honoured", source: "invented-buildings", quirks: paged, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &[] },
         Case { name: "limit", source: "invented-sewer-pipes", quirks: paged, change: none, most: Some(30), complete: false, short: &["limit", "fewer"], notes: &[] },
         Case { name: "lat-first bbox, lon-first answer", source: "lyon-trees", quirks: Quirks { geographic: true, ..paged }, change: |f| f.request_crs = Some("EPSG:4326".into()), most: None, complete: true, short: &[], notes: &[] },
-        Case { name: "key", source: "invented-buildings", quirks: Quirks { key: true, ..paged }, change: |f| f.key = Some(Key { name: "token".into(), place: KeyIn::Query }), most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "key", source: "invented-buildings", quirks: Quirks { key: true, ..paged }, change: |f| f.key = Some(Key { name: "token".into(), place: KeyIn::Query, origins: Vec::new() }), most: None, complete: true, short: &[], notes: &[] },
     ];
     for case in &cases {
         let (delivery, simulator) = run(case);
@@ -469,7 +469,7 @@ fn a_form_field_is_followed_or_refused() {
     let here = area(&simulator, "invented-buildings");
     let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", area: here.clone(), key, most: None, cancelled: &never });
     let mut base = form("invented-buildings", &host);
-    base.key = Some(Key { name: "token".into(), place: KeyIn::Query });
+    base.key = Some(Key { name: "token".into(), place: KeyIn::Query, origins: Vec::new() });
     let mut unknown = base.clone();
     unknown.technique = "wfs_two".into();
     let refused = ask(&unknown, Some(KEY)).unwrap_err();

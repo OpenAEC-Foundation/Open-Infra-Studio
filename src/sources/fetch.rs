@@ -355,20 +355,16 @@ impl<'a> Server<'a> {
         Ok(())
     }
 
-    fn keyed<'h>(&'h self, url: &str, headers: &[(&'h str, &'h str)]) -> (String, Vec<(&'h str, &'h str)>) {
-        let (mut url, mut headers) = (url.to_owned(), headers.to_vec());
-        if let (Some(value), Some(key)) = (self.key, &self.form.key) {
-            match key.place {
-                KeyIn::Query => url = http::with_params(&url, &[(key.name.as_str(), value.to_owned())]),
-                KeyIn::Header => headers.push((key.name.as_str(), value)),
-            }
-        }
-        (url, headers)
+    fn credential(&self) -> Option<http::Credential<'_>> {
+        let (value, key) = (self.key?, self.form.key.as_ref()?);
+        let origins = std::iter::once(&self.form.url).chain(&key.origins).filter_map(|address| http::origin(address)).collect();
+        Some(http::Credential { name: &key.name, value, in_query: key.place == KeyIn::Query, origins })
     }
 
     pub fn get(&self, url: &str) -> Result<http::Fetched, Fault> {
         self.urls.borrow_mut().push(self.redact(url));
-        let (url, headers) = self.keyed(url, &[("Accept", "application/geo+json, application/json;q=0.9, */*;q=0.1")]);
+        let credential = self.credential();
+        let headers = [("Accept", "application/geo+json, application/json;q=0.9, */*;q=0.1")];
         let mut last = String::new();
         for attempt in 0..ATTEMPTS {
             if attempt > 0 {
@@ -379,11 +375,8 @@ impl<'a> Server<'a> {
                 return Err(Fault::Cancelled);
             }
             self.requests.set(self.requests.get() + 1);
-            let answered = match http::get_with(&url, &headers) {
-                Err(e) if e.starts_with("HTTP 404 ") || e.starts_with("HTTP 406 ") => {
-                    let plain: Vec<(&str, &str)> = headers.iter().map(|(name, value)| if *name == "Accept" { (*name, "application/json") } else { (*name, *value) }).collect();
-                    http::get_with(&url, &plain).map_err(|_| e)
-                }
+            let answered = match http::get_signed(url, &headers, credential.as_ref()) {
+                Err(e) if e.starts_with("HTTP 404 ") || e.starts_with("HTTP 406 ") => http::get_signed(url, &[("Accept", "application/json")], credential.as_ref()).map_err(|_| e),
                 other => other,
             };
             match answered {
@@ -398,8 +391,7 @@ impl<'a> Server<'a> {
 
     pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path) -> Result<http::Downloaded, Fault> {
         self.urls.borrow_mut().push(self.redact(url));
-        let (url, headers) = self.keyed(url, headers);
-        let url = url.as_str();
+        let credential = self.credential();
         let mut last = String::new();
         for attempt in 0..ATTEMPTS {
             if attempt > 0 {
@@ -410,7 +402,7 @@ impl<'a> Server<'a> {
                 return Err(Fault::Cancelled);
             }
             self.requests.set(self.requests.get() + 1);
-            match http::download_to(url, &headers, to, self.cancelled) {
+            match http::download_to(url, headers, credential.as_ref(), to, self.cancelled) {
                 Ok(got) => return Ok(got),
                 Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
                 Err(e) if e.starts_with("HTTP 401 ") || e.starts_with("HTTP 403 ") => return Err(Fault::Locked),
@@ -427,17 +419,8 @@ impl<'a> Server<'a> {
     }
 
     pub fn next(&self, from: &str, link: &str) -> Result<String, Fault> {
-        let path = from.split('?').next().unwrap_or(from);
-        let to = if link.contains("://") {
-            link.to_owned()
-        } else if link.starts_with('/') {
-            format!("{}{link}", origin(from))
-        } else if link.starts_with('?') {
-            format!("{path}{link}")
-        } else {
-            format!("{}/{link}", path.rsplit_once('/').map_or(path, |(folder, _)| folder))
-        };
-        if origin(&to) != origin(from) {
+        let to = http::joined(from, link);
+        if http::origin(&to) != http::origin(from) {
             return Err(Fault::Failed(format!("{} · {}", origin(&self.redact(&to)), tr("de server stuurt de volgende pagina naar een andere host; niet gevolgd", "the server sends the next page to another host; not followed"))));
         }
         Ok(to)

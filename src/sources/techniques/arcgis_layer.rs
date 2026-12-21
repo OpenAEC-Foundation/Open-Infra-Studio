@@ -228,7 +228,7 @@ impl Technique for Reader {
     }
 
     fn key(&self) -> Option<form::Key> {
-        Some(form::Key { name: "token".into(), place: form::KeyIn::Query })
+        Some(form::Key { name: "token".into(), place: form::KeyIn::Query, origins: Vec::new() })
     }
 
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
