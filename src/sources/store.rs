@@ -15,6 +15,7 @@ pub struct Kept {
     pub key: Option<String>,
     pub provider: String,
     pub words: String,
+    pub terms: Option<String>,
 }
 
 fn folder(finished: bool) -> PathBuf {
@@ -129,7 +130,8 @@ pub fn list() -> Vec<Kept> {
             let name = form.name.get(if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" }).or_else(|| form.name.get("en")).cloned().unwrap_or_else(|| form.id.clone());
             let provider = form.provider.clone().unwrap_or_else(|| form.attribution.clone());
             let words = [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter().map(str::to_owned).chain(form.name.values().cloned()).collect::<Vec<_>>().join(" ").to_lowercase();
-            kept.push(Kept { id: form.id, name, finished, subject: form.subject, coverage: form.coverage.map(|c| c.bbox), key: form.key.map(|k| k.name), provider, words });
+            let terms = form.terms_note();
+            kept.push(Kept { id: form.id, name, finished, subject: form.subject, coverage: form.coverage.map(|c| c.bbox), key: form.key.map(|k| k.name), provider, words, terms });
         }
     }
     kept.sort_by(|a, b| (!a.finished, a.name.to_lowercase(), &a.id).cmp(&(!b.finished, b.name.to_lowercase(), &b.id)));

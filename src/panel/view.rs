@@ -354,6 +354,9 @@ fn home(panel: &Panel, out: &mut Out) {
         if !about.is_empty() {
             out.controls.push(said(TextStyle::Muted, about.join(" · ")));
         }
+        if let Some(terms) = &kept.terms {
+            out.controls.push(said(TextStyle::Warning, terms.clone()));
+        }
         let needs_key = kept.key.is_some() && store::key(&kept.id).is_none();
         if !kept.finished {
             out.controls.push(said(TextStyle::Warning, tr("Deze bron is nog niet af en nog niet gecontroleerd; plaatsen kan pas daarna.", "This source is not finished and not checked yet; it can be placed only then.")));

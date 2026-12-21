@@ -1410,6 +1410,7 @@ fn list() -> Json {
             "form": k.id,
             "name": k.name,
             "finished": k.finished,
+            "terms": k.terms,
             "subject": form.as_ref().and_then(|f| f.subject),
             "coverage": form.as_ref().and_then(|f| f.coverage.clone()),
             "filled_by": form.as_ref().and_then(|f| f.filled_by.clone()),
