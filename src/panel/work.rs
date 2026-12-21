@@ -148,10 +148,8 @@ pub fn look(host: &mut dyn HostApi) {
             Ok((json, _)) => {
                 let review = Review::of(&form, &name, &json);
                 if review.items.is_empty() && review.confirmed == 0 {
-                    panel.message = Some((TextStyle::Success, format!("{} {}", tr("Niets veranderd bij de bron sinds je", "Nothing changed at the source since you placed"), tr("het plaatste.", "it."))));
-                    for note in &review.notes {
-                        panel.message.as_mut().unwrap().1.push_str(&format!(" {note}"));
-                    }
+                    let head = if review.notes.is_empty() { tr("Niets veranderd bij de bron sinds je het plaatste.", "Nothing changed at the source since you placed it.") } else { tr("Niets om over te nemen van de bron.", "Nothing to take over from the source.") };
+                    panel.message = Some((TextStyle::Success, std::iter::once(head.to_string()).chain(review.notes.iter().cloned()).collect::<Vec<_>>().join(" ")));
                 } else {
                     panel.review = Some(review);
                 }
@@ -168,8 +166,10 @@ pub fn take(host: &mut dyn HostApi) {
             Some(0) => says,
             _ => {
                 let n = |key: &str| json[key].as_u64().unwrap_or(0);
+                let failed: Vec<&str> = json["failed"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str).collect();
+                let failed = if failed.is_empty() { String::new() } else { format!(" {}: {}", tr("Niet overgenomen", "Not taken over"), failed.join("; ")) };
                 format!(
-                    "{}: {} {}, {} {}, {} {}. {}",
+                    "{}: {} {}, {} {}, {} {}. {}{failed}",
                     tr("Overgenomen", "Taken over"),
                     n("new"),
                     tr("nieuw", "new"),

@@ -798,8 +798,10 @@ fn report(here: &Here, groups: &[Group], notes: &[String], ms: u64) -> (Json, St
         lines.push(format!("… {} {}", shown - 60, tr("meer", "more")));
     }
     lines.extend(notes.iter().cloned());
-    if shown == 0 && groups.iter().all(|g| g.complete) {
+    if shown == 0 && groups.iter().all(|g| g.complete) && notes.is_empty() {
         lines.push(tr("Niets veranderd bij de bron sinds je levering.", "Nothing changed at the source since your delivery.").into());
+    } else if shown == 0 && groups.iter().all(|g| g.complete) {
+        lines.push(tr("Niets om over te nemen van de bron.", "Nothing to take over from the source.").into());
     } else if shown == 0 {
         lines.push(tr("Niets gevonden dat veranderd is, maar het antwoord van de bron was niet compleet; kijk opnieuw als de bron alles kan leveren.", "Nothing found that changed, but the source's answer was not complete; look again when the source can deliver everything.").into());
     } else {

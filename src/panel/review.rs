@@ -132,6 +132,7 @@ impl Review {
         if !complete {
             notes.push(tr("Het antwoord van de bron was niet compleet: wat ontbreekt, telt niet als weg.", "The source's answer was not complete: what is missing does not count as gone.").into());
         }
+        notes.extend(looked["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)));
         Review { form: form.into(), name: name.into(), items, on: [true, true, true, false], picks: HashMap::new(), conflicts, confirmed, let_go: true, notes, complete, pointed: None }
     }
 
