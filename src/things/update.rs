@@ -410,6 +410,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
         if outcome.things.is_empty() && left.is_empty() {
             return Err(format!("{form_id} · {} {} {}", tr("de bron leverde niets in dit gebied, terwijl de tekening er", "the source delivered nothing in this area, while the drawing holds"), objects(list.len()), tr("van heeft. Dat wijst op een ander adres, stelsel of gebied, niet op verdwenen objecten; controleer het formulier. Er is niets bijgewerkt.", "of it. That points to another address, coordinate system or area, not to things that are gone; check the form. Nothing was updated.")));
         }
+        let unreadable: HashMap<&str, &str> = outcome.refused.iter().filter_map(|r| Some((r.identifier.as_deref()?, r.reason.as_str()))).collect();
+        let unnamed = outcome.refused.iter().filter(|r| r.identifier.is_none()).count();
         let left_ids: HashSet<String> = meaning::objects(&form, layer, &here.kinds, &left).map(|o| o.things.into_iter().filter_map(|t| t.identifier).collect()).unwrap_or_default();
         let placement = Placement::start();
         let transform = form.placing(layer, &placement, &crs_new, &site.crs).map_err(|e| format!("{form_id} · {crs_new} · {e}"))?;
@@ -464,6 +466,10 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
         if !complete {
             why_not.push(tr("het antwoord van de bron was niet compleet", "the source's answer was not complete"));
         }
+        if unnamed > 0 {
+            why_not.push(tr("de bron leverde objecten die niet te lezen zijn en geen kenmerk hebben", "the source delivered objects that cannot be read and have no identifier"));
+        }
+        let mut unread: Vec<String> = Vec::new();
         let mut absent = c.unmatched_old.iter().filter(|&&i| in_any(compare::extent(&old_list[i].supplied.shape), &fetched)).count();
         for &i in &c.missing {
             let t = &here.things[old_list[i].index];
@@ -472,7 +478,9 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             if !in_any(compare::extent(&old_list[i].supplied.shape), &fetched) {
                 continue;
             }
-            if source.as_ref().is_some_and(|s| left_ids.contains(s)) {
+            if let Some((s, reason)) = source.as_deref().and_then(|s| unreadable.get(s).map(|reason| (s, reason))) {
+                unread.push(format!("{s} ({reason})"));
+            } else if source.as_ref().is_some_and(|s| left_ids.contains(s)) {
                 items.push(Item { what: What::LeftOut, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r), conflicts: Vec::new(), designed: Vec::new() });
             } else if why_not.is_empty() {
                 items.push(Item { what: What::Gone, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r) || edited_unanswered(t), conflicts: Vec::new(), designed: Vec::new() });
@@ -487,6 +495,10 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 Some(id) => items.push(Item { what: What::Erased, thing: Some(*id), new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new() }),
                 None => items.push(Item { what: What::New, thing: None, new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new() }),
             }
+        }
+        if !unread.is_empty() {
+            let shown: Vec<&str> = unread.iter().take(5).map(String::as_str).collect();
+            notes.push(format!("{form_id}: {}: {}: {}{}", tr("nog geleverd maar nu niet te lezen, dus niet als weg geteld en blijven staan zoals ze zijn", "still delivered but now unreadable, so not counted as gone and kept as they are"), objects(unread.len()), shown.join("; "), if unread.len() > shown.len() { " …" } else { "" }));
         }
         if absent > 0 {
             let reason = if why_not.is_empty() { vec![tr("ze hebben geen kenmerk van de bron", "they have no identifier from the source")] } else { why_not.clone() };

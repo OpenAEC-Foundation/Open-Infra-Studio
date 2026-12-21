@@ -47,6 +47,7 @@ pub struct Thing {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refused {
     pub row: usize,
+    pub identifier: Option<String>,
     pub reason: String,
     pub supplier_fault: bool,
 }
@@ -379,6 +380,14 @@ fn status(meaning: &Meaning, unproven: &BTreeSet<String>, reader: &mut Reader, u
     None
 }
 
+fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMut(&str) -> Json) -> Option<String> {
+    let parts: Vec<Option<String>> = meaning.identifier.iter().map(|field| text(&get(field))).collect();
+    if parts.is_empty() || parts.iter().any(Option::is_none) || unproven.contains("identifier") {
+        return None;
+    }
+    Some(parts.into_iter().flatten().collect::<Vec<_>>().join("/"))
+}
+
 fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, String> {
     let Outcome { absent_fields: absent, unmapped, .. } = outcome;
     let props = feature["properties"].as_object().ok_or_else(|| tr("object zonder eigenschappen", "object without properties").to_owned())?;
@@ -400,15 +409,7 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     if start == Some(StartAt::LastVertex) {
         start_at_last_vertex(&mut parts);
     }
-    let mut identifier = Vec::new();
-    for field in &meaning.identifier {
-        identifier.push(text(reader.get(field)));
-    }
-    let identifier = if identifier.is_empty() || identifier.iter().any(Option::is_none) || unproven.contains("identifier") {
-        None
-    } else {
-        Some(identifier.into_iter().flatten().collect::<Vec<_>>().join("/"))
-    };
+    let identifier = identifier(meaning, unproven, |field| reader.get(field).clone());
     let version = meaning.version.as_ref().and_then(|f| text(reader.get(f)));
     let status = status(meaning, unproven, &mut reader, unmapped, on_layer).unwrap_or(Status::Unknown);
     let mut properties = BTreeMap::new();
@@ -491,7 +492,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
                 }
                 outcome.things.push(thing);
             }
-            Err(reason) => outcome.refused.push(Refused { row, reason, supplier_fault: feature["geometry"].is_null() }),
+            Err(reason) => outcome.refused.push(Refused { row, identifier: identifier(meaning, &unproven, |field| feature["properties"][field].clone()), reason, supplier_fault: feature["geometry"].is_null() }),
         }
     }
     let possible = meaning.kind.iter().chain(meaning.kind_from.iter().flat_map(|f| f.map.values())).filter_map(|k| kinds.get(k));
