@@ -1,13 +1,5 @@
 name: host-ahead
 
-# Nightly: build and test both plugins against the head of Open CAD Studio's
-# default branch, days before its next release. host-pin.yml moves the plugins
-# to a release by itself when they build and pass; this run finds the releases
-# where they will not, while there is still time to change the plugins. A new
-# wire schema alone is no failure: the pin handles it.
-#
-# The build runs code from an unreviewed host, so it gets a read-only token and
-# no secret, and saves no cache; the issue is opened by a job that ran none of it.
 on:
   schedule:
     - cron: "41 2 * * *"

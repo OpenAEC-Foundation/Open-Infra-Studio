@@ -279,6 +279,7 @@ def pin(out):
 
 def ahead():
     host = gate.host_at('HEAD')
+    print(f"revision={host['revision']}\napi={host['api_version']}", flush=True)
     for name in ('Cargo.toml', 'civiel/Cargo.toml'):
         p = ROOT / name
         p.write_text(sub1(r'^(ocs_plugin_api = \{.*\brev = ")[0-9a-f]{40}"', rf'\g<1>{host["revision"]}"', p.read_text(), name))
@@ -286,7 +287,6 @@ def ahead():
     ours = tomllib.loads((ROOT / 'Cargo.lock').read_text())['package']
     for args in codec_updates(ours, host['host_lock']['package']):
         run('cargo', 'update', *args)
-    print(f"revision={host['revision']}\napi={host['api_version']}")
 
 
 def schema():
