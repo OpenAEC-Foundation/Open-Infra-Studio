@@ -355,16 +355,20 @@ impl<'a> Server<'a> {
         Ok(())
     }
 
-    pub fn get(&self, url: &str) -> Result<http::Fetched, Fault> {
-        self.urls.borrow_mut().push(self.redact(url));
-        let mut url = url.to_owned();
-        let mut headers = vec![("Accept", "application/geo+json, application/json;q=0.9, */*;q=0.1")];
+    fn keyed<'h>(&'h self, url: &str, headers: &[(&'h str, &'h str)]) -> (String, Vec<(&'h str, &'h str)>) {
+        let (mut url, mut headers) = (url.to_owned(), headers.to_vec());
         if let (Some(value), Some(key)) = (self.key, &self.form.key) {
             match key.place {
                 KeyIn::Query => url = http::with_params(&url, &[(key.name.as_str(), value.to_owned())]),
                 KeyIn::Header => headers.push((key.name.as_str(), value)),
             }
         }
+        (url, headers)
+    }
+
+    pub fn get(&self, url: &str) -> Result<http::Fetched, Fault> {
+        self.urls.borrow_mut().push(self.redact(url));
+        let (url, headers) = self.keyed(url, &[("Accept", "application/geo+json, application/json;q=0.9, */*;q=0.1")]);
         let mut last = String::new();
         for attempt in 0..ATTEMPTS {
             if attempt > 0 {
@@ -394,6 +398,8 @@ impl<'a> Server<'a> {
 
     pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path) -> Result<http::Downloaded, Fault> {
         self.urls.borrow_mut().push(self.redact(url));
+        let (url, headers) = self.keyed(url, headers);
+        let url = url.as_str();
         let mut last = String::new();
         for attempt in 0..ATTEMPTS {
             if attempt > 0 {
@@ -404,7 +410,7 @@ impl<'a> Server<'a> {
                 return Err(Fault::Cancelled);
             }
             self.requests.set(self.requests.get() + 1);
-            match http::download_to(url, headers, to, self.cancelled) {
+            match http::download_to(url, &headers, to, self.cancelled) {
                 Ok(got) => return Ok(got),
                 Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
                 Err(e) if e.starts_with("HTTP 401 ") || e.starts_with("HTTP 403 ") => return Err(Fault::Locked),
