@@ -78,8 +78,14 @@ struct Group {
     features: Vec<Json>,
     things: Vec<meaning::Thing>,
     shapes: Vec<Shape>,
-    rects: Vec<Rect>,
+    bounds: HashMap<Uuid, Vec<Area>>,
     items: Vec<Item>,
+}
+
+impl Group {
+    fn bounds_of(&self, thing: Uuid) -> &[Area] {
+        self.bounds.get(&thing).map_or(&self.areas, Vec::as_slice)
+    }
 }
 
 struct Look {
@@ -545,8 +551,16 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
         if c.repeated > 0 {
             notes.push(format!("{form_id}: {} {}", c.repeated, tr("objecten delen hun kenmerk met een ander; ze zijn op inhoud en plaats gevolgd, niet op dat kenmerk", "objects share their identifier with another; they were followed by content and place, not by it")));
         }
-        let rects = drawing_rects(&fetched, &site, here.unit_factor);
-        groups.push(Group { form, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features: kept_features, things: outcome.things, shapes, rects, items });
+        let bounds = c
+            .pairs
+            .iter()
+            .filter_map(|(i, _, _)| {
+                let t = &here.things[old_list[*i].index];
+                let placed_in = here.headers.get(&t.record.as_ref()?.origin.as_ref()?.delivery).map(|h| areas_of(&h.area)).filter(|a| !a.is_empty())?;
+                Some((t.id, placed_in))
+            })
+            .collect();
+        groups.push(Group { form, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features: kept_features, things: outcome.things, shapes, bounds, items });
     }
     if groups.is_empty() {
         return Err(format!("{} · {}", wanted.unwrap_or_default(), tr("geen objecten uit dit formulier in de tekening", "no objects from this form in the drawing")));
@@ -915,7 +929,7 @@ fn reached(placed: &Placed, rects: &[Rect]) -> Option<Rect> {
 
 fn build(kind: &Kind, id: Uuid, r: &mut Record, g: &Group, j: usize, looks: &Looks, site: &Site, unit: f64) -> Result<place::Built, String> {
     let placed = placed_of(&g.shapes[j], site, unit);
-    let area = reached(&placed, &g.rects);
+    let area = reached(&placed, &drawing_rects(&boxes(g.bounds_of(id), site)?, site, unit));
     let (geometry, placed, _) = place::fitted(placed, area, kind.cut_at_area)?;
     place::build(kind, id, r, geometry, placed, looks, unit)
 }
@@ -959,12 +973,17 @@ fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
 
 #[derive(Default)]
 struct Rows {
-    of_group: BTreeMap<usize, (Uuid, Vec<usize>)>,
+    of_group: BTreeMap<usize, (Uuid, Vec<usize>, Vec<Area>)>,
 }
 
 impl Rows {
-    fn row(&mut self, group: usize, j: usize) -> (Uuid, usize) {
-        let (delivery, taken) = self.of_group.entry(group).or_insert_with(|| (Uuid::new_v4(), Vec::new()));
+    fn row(&mut self, group: usize, j: usize, bounds: &[Area]) -> (Uuid, usize) {
+        let (delivery, taken, areas) = self.of_group.entry(group).or_insert_with(|| (Uuid::new_v4(), Vec::new(), Vec::new()));
+        for a in bounds {
+            if !areas.contains(a) {
+                areas.push(a.clone());
+            }
+        }
         match taken.iter().position(|x| *x == j) {
             Some(at) => (*delivery, at),
             None => {
@@ -975,7 +994,7 @@ impl Rows {
     }
 
     fn deliveries(&self) -> Vec<Uuid> {
-        self.of_group.values().map(|(d, _)| *d).collect()
+        self.of_group.values().map(|(d, _, _)| *d).collect()
     }
 }
 
@@ -1033,7 +1052,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     }
     let whole = !choice.aspects_only();
     if reshape || whole {
-        let (delivery, row) = rows.row(gi, j);
+        let (delivery, row) = rows.row(gi, j, g.bounds_of(id));
         r.origin = Some(origin_of(g, j, delivery, row));
         r.datum = place::datum_of(&g.things[j]).0.or(r.datum);
     }
@@ -1188,7 +1207,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
                 What::New if !choice.aspects_only() || choice.all => {
                     let j = it.new.ok_or("new")?;
                     let id = Uuid::new_v4();
-                    let (delivery, row) = rows.row(gi, j);
+                    let (delivery, row) = rows.row(gi, j, &g.areas);
                     let mut w = placed_new(&here, g, j, id, origin_of(g, j, delivery, row), &looks, &site, view)?;
                     w.row = Some((gi, j));
                     writes.push(w);
@@ -1211,13 +1230,13 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let mut puts: Vec<(Vec<String>, journal::Named)> = Vec::new();
     let mut added_bytes = 0usize;
     let ids: HashMap<(usize, usize), Uuid> = writes.iter().filter_map(|w| w.row.map(|r| (r, w.id))).collect();
-    for (gi, (delivery, taken)) in &rows.of_group {
+    for (gi, (delivery, taken, bounds)) in &rows.of_group {
         let store = originals::path(delivery);
         let g = &look.groups[*gi];
         let header = originals::Header {
             form: format!("{}@{}", g.form.id, g.form.revision),
             address: g.form.url.clone(),
-            area: serde_json::to_string(&g.areas).unwrap_or_default(),
+            area: serde_json::to_string(bounds).unwrap_or_default(),
             time: g.at.clone(),
             count: taken.len() as u32,
             licence: g.form.licence_said(),
@@ -1349,9 +1368,7 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         let crs = if header.crs.is_empty() { site.crs.clone() } else { header.crs.clone() };
         let transform = form.placing(&layer, &Placement::default(), &crs, &site.crs)?;
         let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
-        let areas = areas_of(&header.area);
-        let rects = drawing_rects(&boxes(&areas, &site)?, &site, here.unit_factor);
-        let g = Group { form: form.clone(), layer, crs, position: header.position.clone(), areas, rects, at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new() };
+        let g = Group { form: form.clone(), layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new() };
         let mut origin = origin_of(&g, 0, delivery, row as usize);
         origin.form = header.form.clone();
         let mut w = placed_new(&here, &g, 0, t.id, origin, &looks, &site, view)?;
