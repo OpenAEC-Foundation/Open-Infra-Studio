@@ -1414,12 +1414,17 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             continue;
         };
         let feature: Json = serde_json::from_str(&feature).map_err(|e| e.to_string())?;
-        let layer = form.layers.iter().map(|l| l.name.clone()).find(|l| form.meaning(l).is_some()).unwrap_or_default();
-        let outcome = meaning::objects(form, &layer, &here.kinds, std::slice::from_ref(&feature))?;
-        let Some(thing) = outcome.things.into_iter().next() else {
+        let mut read_as = Vec::new();
+        for layer in form.layers.iter().map(|l| &l.name).filter(|l| form.meaning(l).is_some()) {
+            if let Some(thing) = meaning::objects(form, layer, &here.kinds, std::slice::from_ref(&feature))?.things.into_iter().next() {
+                read_as.push((layer.clone(), thing));
+            }
+        }
+        let Some(at) = read_as.iter().position(|(_, thing)| thing.kind == t.kind).or((!read_as.is_empty()).then_some(0)) else {
             without += 1;
             continue;
         };
+        let (layer, thing) = read_as.swap_remove(at);
         let crs = if header.crs.is_empty() { site.crs.clone() } else { header.crs.clone() };
         let transform = form.placing(&layer, &Placement::default(), &crs, &site.crs)?;
         let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
