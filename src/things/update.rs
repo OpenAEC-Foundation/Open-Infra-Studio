@@ -64,6 +64,7 @@ struct Item {
     own: bool,
     conflicts: Vec<Conflict>,
     designed: Vec<(String, Value)>,
+    shape_stays: bool,
 }
 
 struct Group {
@@ -490,7 +491,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 }
                 let t = &here.things[old_list[*i].index];
                 let r = t.record.as_ref().ok_or("record")?;
-                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind: r.kind.clone(), source: news[*j].identifier.clone(), conflicts: conflicts(t, r, d), own: own_work(r) || edited_unanswered(t), designed: designed(r, d), difference: d.clone() });
+                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind: r.kind.clone(), source: news[*j].identifier.clone(), conflicts: conflicts(t, r, d), own: own_work(r) || edited_unanswered(t), designed: designed(r, d), difference: d.clone(), shape_stays: false });
             }
             let mut why_not: Vec<&str> = Vec::new();
             if !stable {
@@ -515,11 +516,11 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     continue;
                 }
                 if source.as_ref().is_some_and(|s| left_ids.contains(s)) {
-                    items.push(Item { what: What::LeftOut, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r), conflicts: Vec::new(), designed: Vec::new() });
+                    items.push(Item { what: What::LeftOut, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r), conflicts: Vec::new(), designed: Vec::new(), shape_stays: false });
                 } else if let Some((s, reason)) = source.as_deref().and_then(|s| unreadable.get(s).map(|reason| (s, reason))) {
                     unread.push(format!("{s} ({reason})"));
                 } else if why_not.is_empty() {
-                    items.push(Item { what: What::Gone, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r) || edited_unanswered(t), conflicts: Vec::new(), designed: Vec::new() });
+                    items.push(Item { what: What::Gone, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r) || edited_unanswered(t), conflicts: Vec::new(), designed: Vec::new(), shape_stays: false });
                 } else {
                     absent += 1;
                 }
@@ -528,8 +529,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             for &j in &c.added {
                 let source = news[j].identifier.clone();
                 match source.as_ref().and_then(|s| erased_sources.get(s)) {
-                    Some(id) => items.push(Item { what: What::Erased, thing: Some(*id), new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new() }),
-                    None => items.push(Item { what: What::New, thing: None, new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new() }),
+                    Some(id) => items.push(Item { what: What::Erased, thing: Some(*id), new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false }),
+                    None => items.push(Item { what: What::New, thing: None, new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false }),
                 }
             }
             if !unread.is_empty() {
@@ -582,6 +583,10 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 }
                 if it.what == What::New {
                     beyond.push(j);
+                } else if !it.difference.properties.is_empty() || !it.difference.relations.is_empty() || it.difference.status.is_some() {
+                    it.difference.moved = None;
+                    it.conflicts.retain(|c| c.property != change::SHAPE);
+                    it.shape_stays = true;
                 } else {
                     *it = Item { what: What::LeftOut, new: None, difference: Difference::default(), conflicts: Vec::new(), designed: Vec::new(), ..it.clone() };
                 }
@@ -769,6 +774,9 @@ fn item_line(here: &Here, it: &Item) -> String {
                 Some(Moved::By(m)) => parts.push(format!("{} {}", tr("verplaatst", "moved"), metres(m))),
                 Some(Moved::Reshaped(m)) => parts.push(format!("{} {})", tr("vorm veranderd (tot", "shape changed (up to"), metres(m))),
                 None => {}
+            }
+            if it.shape_stays {
+                parts.push(tr("de nieuwe vorm valt buiten wat je van de bron neemt, dus de vorm blijft zoals hij is", "the new shape falls outside what you take from the source, so the shape stays as it is").into());
             }
             parts.join("; ")
         }
@@ -1107,7 +1115,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Corrected, old: Some(old), new: None });
     }
     let whole = !choice.aspects_only();
-    if reshape || whole {
+    if reshape || (whole && !it.shape_stays) {
         let (delivery, row) = rows.row(gi, j, g.bounds_of(id));
         r.origin = Some(origin_of(g, j, delivery, row));
         r.datum = place::datum_of(&g.things[j]).0.or(r.datum);
