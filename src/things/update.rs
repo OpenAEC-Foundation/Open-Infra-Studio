@@ -1019,28 +1019,38 @@ fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
 
 #[derive(Clone, Default)]
 struct Rows {
-    of_group: BTreeMap<usize, (Uuid, Vec<usize>, Vec<Area>)>,
+    deliveries: Vec<NewDelivery>,
+}
+
+#[derive(Clone)]
+struct NewDelivery {
+    group: usize,
+    bounds: Vec<Area>,
+    id: Uuid,
+    taken: Vec<usize>,
 }
 
 impl Rows {
     fn row(&mut self, group: usize, j: usize, bounds: &[Area]) -> (Uuid, usize) {
-        let (delivery, taken, areas) = self.of_group.entry(group).or_insert_with(|| (Uuid::new_v4(), Vec::new(), Vec::new()));
-        for a in bounds {
-            if !areas.contains(a) {
-                areas.push(a.clone());
-            }
-        }
-        match taken.iter().position(|x| *x == j) {
-            Some(at) => (*delivery, at),
+        let at = match self.deliveries.iter().position(|d| d.group == group && d.bounds == bounds) {
+            Some(at) => at,
             None => {
-                taken.push(j);
-                (*delivery, taken.len() - 1)
+                self.deliveries.push(NewDelivery { group, bounds: bounds.to_vec(), id: Uuid::new_v4(), taken: Vec::new() });
+                self.deliveries.len() - 1
+            }
+        };
+        let d = &mut self.deliveries[at];
+        match d.taken.iter().position(|x| *x == j) {
+            Some(row) => (d.id, row),
+            None => {
+                d.taken.push(j);
+                (d.id, d.taken.len() - 1)
             }
         }
     }
 
     fn deliveries(&self) -> Vec<Uuid> {
-        self.of_group.values().map(|(d, _, _)| *d).collect()
+        self.deliveries.iter().map(|d| d.id).collect()
     }
 }
 
@@ -1284,7 +1294,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let mut puts: Vec<(Vec<String>, journal::Named)> = Vec::new();
     let mut added_bytes = 0usize;
     let ids: HashMap<(usize, usize), Uuid> = writes.iter().filter_map(|w| w.row.map(|r| (r, w.id))).collect();
-    for (gi, (delivery, taken, bounds)) in &rows.of_group {
+    for NewDelivery { group: gi, bounds, id: delivery, taken } in &rows.deliveries {
         let store = originals::path(delivery);
         let g = &look.groups[*gi];
         let header = originals::Header {
