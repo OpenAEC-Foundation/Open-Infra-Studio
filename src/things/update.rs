@@ -84,7 +84,22 @@ struct Group {
 
 struct Look {
     head: u32,
+    frame: Frame,
     groups: Vec<Group>,
+}
+
+#[derive(PartialEq)]
+struct Frame {
+    crs: String,
+    proj4: String,
+    origin: [f64; 2],
+    unit: [f64; 2],
+}
+
+impl Frame {
+    fn of(site: &Site, unit_factor: f64) -> Frame {
+        Frame { crs: crs::normalize(&site.crs), proj4: site.crs_proj4.clone(), origin: site.to_drawing([0.0, 0.0], unit_factor), unit: site.to_drawing([1.0, 1.0], unit_factor) }
+    }
 }
 
 static LOOKED: LazyLock<Mutex<HashMap<u64, Look>>> = LazyLock::new(Default::default);
@@ -540,7 +555,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
     json["timings"] = json!(timings);
     json["says"] = json!(text);
     if let Some(tab) = bridge::target().map(|t| t.tab_id) {
-        LOOKED.lock().unwrap().insert(tab, Look { head: here.journal.next, groups });
+        LOOKED.lock().unwrap().insert(tab, Look { head: here.journal.next, frame: Frame::of(&site, here.unit_factor), groups });
     }
     Ok((json, text))
 }
@@ -1140,6 +1155,9 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         return Err(tr("De tekening is veranderd sinds je keek; kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The drawing changed since you looked; look again with GIS_UPDATE. Nothing was updated.").into());
     }
     let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
+    if Frame::of(&site, here.unit_factor) != look.frame {
+        return Err(tr("De projectlocatie, het coördinatenstelsel of de tekeneenheid is veranderd sinds je keek; kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The project location, coordinate system or drawing unit changed since you looked; look again with GIS_UPDATE. Nothing was updated.").into());
+    }
     let looks = Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, here.unit_factor);
     let choice = Choice::parse(a.str("TAKE").or(a.str("OVERNEMEN")).unwrap_or("all"))?;
     let word = |k: &str, n: &str| a.str(k).or(a.str(n)).map(str::to_lowercase);
