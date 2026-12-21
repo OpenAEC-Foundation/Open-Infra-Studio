@@ -921,20 +921,25 @@ fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
     }
 }
 
+#[derive(Default)]
 struct Rows {
-    delivery: Uuid,
-    taken: Vec<(usize, usize)>,
+    of_group: BTreeMap<usize, (Uuid, Vec<usize>)>,
 }
 
 impl Rows {
-    fn row(&mut self, group: usize, j: usize) -> usize {
-        match self.taken.iter().position(|x| *x == (group, j)) {
-            Some(at) => at,
+    fn row(&mut self, group: usize, j: usize) -> (Uuid, usize) {
+        let (delivery, taken) = self.of_group.entry(group).or_insert_with(|| (Uuid::new_v4(), Vec::new()));
+        match taken.iter().position(|x| *x == j) {
+            Some(at) => (*delivery, at),
             None => {
-                self.taken.push((group, j));
-                self.taken.len() - 1
+                taken.push(j);
+                (*delivery, taken.len() - 1)
             }
         }
+    }
+
+    fn deliveries(&self) -> Vec<Uuid> {
+        self.of_group.values().map(|(d, _)| *d).collect()
     }
 }
 
@@ -988,8 +993,8 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     }
     let whole = !choice.aspects_only();
     if reshape || whole {
-        let row = rows.row(gi, j);
-        r.origin = Some(origin_of(g, j, rows.delivery, row));
+        let (delivery, row) = rows.row(gi, j);
+        r.origin = Some(origin_of(g, j, delivery, row));
         r.datum = place::datum_of(&g.things[j]).0.or(r.datum);
     }
     if reshape {
@@ -1126,8 +1131,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let let_go = word("LET_GO", "LOSLATEN").is_some_and(|w| matches!(w.as_str(), "yes" | "ja" | "true" | "1"));
     let gone_too = word("GONE", "WEG").is_some_and(|w| matches!(w.as_str(), "remove" | "verwijderen" | "yes" | "ja"));
     let view = place::plan_view()?;
-    let delivery = Uuid::new_v4();
-    let mut rows = Rows { delivery, taken: Vec::new() };
+    let mut rows = Rows::default();
     let mut writes = Vec::new();
     let mut asked = 0usize;
     for (gi, g) in look.groups.iter().enumerate() {
@@ -1141,7 +1145,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
                 What::New if !choice.aspects_only() || choice.all => {
                     let j = it.new.ok_or("new")?;
                     let id = Uuid::new_v4();
-                    let row = rows.row(gi, j);
+                    let (delivery, row) = rows.row(gi, j);
                     let mut w = placed_new(&here, g, j, id, origin_of(g, j, delivery, row), &looks, &site, view)?;
                     w.row = Some((gi, j));
                     writes.push(w);
@@ -1163,37 +1167,30 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     }
     let mut puts: Vec<(Vec<String>, journal::Named)> = Vec::new();
     let mut added_bytes = 0usize;
-    if !rows.taken.is_empty() {
-        let store = originals::path(&delivery);
-        let g0 = &look.groups[rows.taken[0].0];
-        let areas: Vec<&Area> = rows.taken.iter().map(|(gi, _)| &look.groups[*gi].areas).flatten().collect::<Vec<_>>().into_iter().fold(Vec::new(), |mut v, a| {
-            if !v.contains(&a) {
-                v.push(a);
-            }
-            v
-        });
+    let ids: HashMap<(usize, usize), Uuid> = writes.iter().filter_map(|w| w.row.map(|r| (r, w.id))).collect();
+    for (gi, (delivery, taken)) in &rows.of_group {
+        let store = originals::path(delivery);
+        let g = &look.groups[*gi];
         let header = originals::Header {
-            form: format!("{}@{}", g0.form.id, g0.form.revision),
-            address: g0.form.url.clone(),
-            area: serde_json::to_string(&areas).unwrap_or_default(),
-            time: g0.at.clone(),
-            count: rows.taken.len() as u32,
-            licence: g0.form.licence_said(),
-            attribution: g0.form.attribution.clone(),
-            complete: rows.taken.iter().all(|(gi, _)| look.groups[*gi].complete),
+            form: format!("{}@{}", g.form.id, g.form.revision),
+            address: g.form.url.clone(),
+            area: serde_json::to_string(&g.areas).unwrap_or_default(),
+            time: g.at.clone(),
+            count: taken.len() as u32,
+            licence: g.form.licence_said(),
+            attribution: g.form.attribution.clone(),
+            complete: g.complete,
             fields: Vec::new(),
-            crs: g0.crs.clone(),
-            position: g0.position.clone(),
-            quality: g0.form.meaning(&g0.layer).and_then(|m| m.quality.as_ref()).map(|q| q.statements()).unwrap_or_default(),
-            updated: g0.updated.clone().unwrap_or_default(),
-            said: originals::Said::of(g0.form.meaning(&g0.layer)),
+            crs: g.crs.clone(),
+            position: g.position.clone(),
+            quality: g.form.meaning(&g.layer).and_then(|m| m.quality.as_ref()).map(|q| q.statements()).unwrap_or_default(),
+            updated: g.updated.clone().unwrap_or_default(),
+            said: originals::Said::of(g.form.meaning(&g.layer)),
         };
         puts.push((store.clone(), originals::header(&header)));
-        let ids: HashMap<(usize, usize), Uuid> = writes.iter().filter_map(|w| w.row.map(|r| (r, w.id))).collect();
         let mut objects = Vec::new();
-        let last = rows.taken.len() - 1;
-        for (n, (gi, j)) in rows.taken.iter().enumerate() {
-            let g = &look.groups[*gi];
+        let last = taken.len() - 1;
+        for (n, j) in taken.iter().enumerate() {
             let t = &g.things[*j];
             objects.push((t.identifier.clone(), g.features[t.row].to_string()));
             if objects.len() == originals::ROWS || n == last {
@@ -1203,7 +1200,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
                 objects.clear();
             }
         }
-        let things = originals::things(rows.taken.iter().map(|r| ids.get(r).copied().unwrap_or_default()));
+        let things = originals::things(taken.iter().map(|j| ids.get(&(*gi, *j)).copied().unwrap_or_default()));
         added_bytes += size(&things.1);
         puts.push((store, things));
     }
@@ -1231,9 +1228,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
             }
         }
     }
-    if !rows.taken.is_empty() {
-        referenced.insert(delivery);
-    }
+    referenced.extend(rows.deliveries());
     let present = super::deliveries()?;
     let released: Vec<Uuid> = present.iter().filter(|d| !referenced.contains(d)).copied().collect();
     let mut released_bytes = 0usize;
@@ -1244,9 +1239,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         deletes.push((originals::path(d), records.into_iter().map(|(n, _)| n).collect()));
     }
     let mut list: Vec<String> = present.iter().filter(|d| !released.contains(d)).map(Uuid::to_string).collect();
-    if !rows.taken.is_empty() {
-        list.push(delivery.to_string());
-    }
+    list.extend(rows.deliveries().iter().map(Uuid::to_string));
     puts.push((path(place::DELIVERY_PATH), ("LIST".into(), list.into_iter().map(|d| ocs_plugin_api::host::XRecordEntry::string(1, d)).collect())));
     let n = writes.len();
     let counts = |p: &dyn Fn(&Write) -> bool| writes.iter().filter(|w| p(w)).count();
@@ -1255,7 +1248,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let label = tr("Open Infra: bijwerken uit de bron", "Open Infra: update from the source");
     let built_ms = started.elapsed().as_millis() as u64;
     let writes: Vec<change::Write> = writes.into_iter().map(Write::into_change).collect();
-    let (seq, followed) = change::commit_with(label, Cause::Update(delivery), writes, || {
+    let (seq, followed) = change::commit_with(label, Cause::Update(rows.deliveries().first().copied().unwrap_or_else(Uuid::new_v4)), writes, || {
         let mut by_path: BTreeMap<Vec<String>, Vec<journal::Named>> = BTreeMap::new();
         for (p, named) in puts {
             by_path.entry(p).or_default().push(named);
@@ -1278,7 +1271,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     } else {
         says.push('.');
     }
-    Ok((json!({"taken": n, "new": new_n, "changed": changed_n, "gone": gone_n, "asked": asked, "change": seq, "delivery": (!rows.taken.is_empty()).then_some(delivery), "released": released, "added_bytes": added_bytes, "released_bytes": released_bytes, "followed": followed, "ms": started.elapsed().as_millis() as u64, "timings": {"read_ms": read_ms, "build_ms": built_ms - read_ms, "write_ms": started.elapsed().as_millis() as u64 - built_ms}, "says": says}), says))
+    Ok((json!({"taken": n, "new": new_n, "changed": changed_n, "gone": gone_n, "asked": asked, "change": seq, "deliveries": rows.deliveries(), "released": released, "added_bytes": added_bytes, "released_bytes": released_bytes, "followed": followed, "ms": started.elapsed().as_millis() as u64, "timings": {"read_ms": read_ms, "build_ms": built_ms - read_ms, "write_ms": started.elapsed().as_millis() as u64 - built_ms}, "says": says}), says))
 }
 
 pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
