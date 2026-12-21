@@ -33,6 +33,7 @@ pub struct Header {
     pub position: String,
     pub updated: String,
     pub said: Vec<Said>,
+    pub layer: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -80,6 +81,9 @@ pub fn header(h: &Header) -> Named {
         e.push(XRecordEntry::string(303, h.updated.clone()));
     }
     e.extend(h.said.iter().map(|s| XRecordEntry::string(304, format!("{}\t{}\t{}", s.property, s.field, s.unit))));
+    if !h.layer.is_empty() {
+        e.push(XRecordEntry::string(305, h.layer.clone()));
+    }
     ("HEADER".into(), e)
 }
 
@@ -99,6 +103,7 @@ pub fn read_header(entries: &[XRecordEntry]) -> Option<Header> {
         quality: entries[8..].iter().filter(|e| e.code == 302).filter_map(|e| e.value.as_string().map(str::to_string)).collect(),
         position: entries[8..].iter().find(|e| e.code == 3).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         updated: entries[8..].iter().find(|e| e.code == 303).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
+        layer: entries[8..].iter().find(|e| e.code == 305).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         said: entries[8..]
             .iter()
             .filter(|e| e.code == 304)

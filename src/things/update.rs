@@ -1312,6 +1312,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
             quality: g.form.meaning(&g.layer).and_then(|m| m.quality.as_ref()).map(|q| q.statements()).unwrap_or_default(),
             updated: g.updated.clone().unwrap_or_default(),
             said: originals::Said::of(g.form.meaning(&g.layer)),
+            layer: g.layer.clone(),
         };
         puts.push((store.clone(), originals::header(&header)));
         let mut objects = Vec::new();
@@ -1408,6 +1409,7 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     let view = place::plan_view()?;
     let mut writes = Vec::new();
     let mut without = 0usize;
+    let mut unclear: Vec<String> = Vec::new();
     for t in here.things.iter().filter(|t| erased(t) && (ids.is_empty() || ids.contains(&t.id))) {
         let Some((delivery, row)) = here.rows_of.get(&t.id).copied() else {
             without += 1;
@@ -1419,22 +1421,34 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         };
         let form = here.form(&header.form).ok_or_else(|| format!("{} · {}", header.form, tr("het formulier staat niet in de tekening", "the form is not in the drawing")))?;
         let entries = bridge::xrecords_read(&originals::path(&delivery), &[&originals::row_name(originals::row_of(row))])?.into_iter().next().map(|(_, e)| e).unwrap_or_default();
-        let Some((_, feature)) = originals::read_row(&entries)?.into_iter().nth(row as usize % originals::ROWS) else {
+        let Some((source, feature)) = originals::read_row(&entries)?.into_iter().nth(row as usize % originals::ROWS) else {
             without += 1;
             continue;
         };
         let feature: Json = serde_json::from_str(&feature).map_err(|e| e.to_string())?;
-        let mut read_as = Vec::new();
-        for layer in form.layers.iter().map(|l| &l.name).filter(|l| form.meaning(l).is_some()) {
-            if let Some(thing) = meaning::objects(form, layer, &here.kinds, std::slice::from_ref(&feature))?.things.into_iter().next() {
-                read_as.push((layer.clone(), thing));
+        let read = |layer: &str| -> Result<Option<meaning::Thing>, String> { Ok(meaning::objects(form, layer, &here.kinds, std::slice::from_ref(&feature))?.things.into_iter().next()) };
+        let recorded = Some(header.layer.clone()).filter(|l| !l.is_empty()).or_else(|| here.things.iter().filter_map(|o| o.record.as_ref()?.origin.as_ref()).find(|o| o.delivery == delivery).map(|o| o.layer.clone()));
+        let read_as = match recorded {
+            Some(layer) => read(&layer)?.map(|thing| (layer, thing)),
+            None => {
+                let mut fitting = Vec::new();
+                for layer in form.layers.iter().map(|l| &l.name).filter(|l| form.meaning(l).is_some()) {
+                    if let Some(thing) = read(layer)?.filter(|thing| thing.kind == t.kind) {
+                        fitting.push((layer.clone(), thing));
+                    }
+                }
+                if fitting.len() > 1 {
+                    let layers: Vec<&str> = fitting.iter().map(|(l, _)| l.as_str()).collect();
+                    unclear.push(format!("{} ({} {})", source.unwrap_or_else(|| t.id.to_string()), tr("lagen", "layers"), layers.join(", ")));
+                    continue;
+                }
+                fitting.pop()
             }
-        }
-        let Some(at) = read_as.iter().position(|(_, thing)| thing.kind == t.kind).or((!read_as.is_empty()).then_some(0)) else {
+        };
+        let Some((layer, thing)) = read_as else {
             without += 1;
             continue;
         };
-        let (layer, thing) = read_as.swap_remove(at);
         let crs = if header.crs.is_empty() { site.crs.clone() } else { header.crs.clone() };
         let transform = form.placing(&layer, &Placement::default(), &crs, &site.crs)?;
         let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
@@ -1496,9 +1510,14 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         w.record = Some(r);
         writes.push((w, shape_lost));
     }
+    let unclear_says = (!unclear.is_empty()).then(|| format!("{}: {}: {}.", tr("Niet opnieuw getekend omdat de levering niet zegt uit welke laag van het formulier ze kwamen en meer dan één laag past", "Not drawn again because the delivery does not say which layer of the form they came from and more than one layer fits"), objects(unclear.len()), unclear.join("; ")));
     if writes.is_empty() {
-        let says = if without > 0 { tr("Voor deze objecten is de levering niet meer te vinden; ze kunnen niet opnieuw getekend worden.", "The delivery of these objects cannot be found anymore; they cannot be drawn again.") } else { tr("Geen gewiste objecten om opnieuw te tekenen.", "No erased objects to draw again.") };
-        return Ok((json!({"redrawn": 0, "without": without, "says": says}), says.into()));
+        let says = match &unclear_says {
+            Some(says) => says.clone(),
+            None if without > 0 => tr("Voor deze objecten is de levering niet meer te vinden; ze kunnen niet opnieuw getekend worden.", "The delivery of these objects cannot be found anymore; they cannot be drawn again.").to_string(),
+            None => tr("Geen gewiste objecten om opnieuw te tekenen.", "No erased objects to draw again.").to_string(),
+        };
+        return Ok((json!({"redrawn": 0, "without": without, "unclear": unclear, "says": says}), says));
     }
     let lost = writes.iter().filter(|(_, l)| *l).count();
     let writes: Vec<Write> = writes.into_iter().map(|(w, _)| w).collect();
@@ -1512,5 +1531,8 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     if without > 0 {
         says.push_str(&format!(". {without} {}", tr("konden niet: hun levering is niet meer te vinden", "could not: their delivery cannot be found anymore")));
     }
-    Ok((json!({"redrawn": n, "shape_as_supplied": lost, "without": without, "change": seq, "says": says}), says))
+    if let Some(unclear_says) = unclear_says {
+        says.push_str(&format!(". {unclear_says}"));
+    }
+    Ok((json!({"redrawn": n, "shape_as_supplied": lost, "without": without, "unclear": unclear, "change": seq, "says": says}), says))
 }

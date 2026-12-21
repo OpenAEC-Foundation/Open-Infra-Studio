@@ -508,6 +508,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             position,
             updated: delivery.updated.clone().unwrap_or_default(),
             said: originals::Said::of(request.form.meaning(layer)),
+            layer: layer.to_string(),
         };
         deliveries.push(Delivered { delivery: id, header, things, report });
     }
