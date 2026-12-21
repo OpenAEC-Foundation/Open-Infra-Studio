@@ -127,6 +127,7 @@ fn export_fixed_models() {
         &ifc::Options {
             only: Some(Default::default()),
             no_texts: true,
+            ..Default::default()
         },
     );
 }

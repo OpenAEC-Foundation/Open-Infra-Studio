@@ -1,0 +1,271 @@
+use std::collections::BTreeMap;
+
+use serde_json::Value as Json;
+
+use crate::lang::tr;
+use crate::sources::fetch::Field;
+use crate::things::record::Status;
+use crate::sources::meaning;
+use crate::things::kinds::{tokens, Kind, Property, Unit};
+
+const UNITS: &[(&str, Unit)] = &[
+    ("m", Unit::Metre), ("metre", Unit::Metre), ("metres", Unit::Metre), ("meter", Unit::Metre), ("meters", Unit::Metre),
+    ("cm", Unit::Centimetre), ("centimetres", Unit::Centimetre), ("centimeters", Unit::Centimetre),
+    ("mm", Unit::Millimetre), ("millimetres", Unit::Millimetre), ("millimeters", Unit::Millimetre),
+    ("km", Unit::Kilometre),
+    ("ft", Unit::Foot), ("feet", Unit::Foot), ("foot", Unit::Foot),
+];
+
+struct Said {
+    parts: Vec<String>,
+    joined: String,
+}
+
+impl Said {
+    fn of(field: &Field, shared: &[String]) -> Said {
+        let parts: Vec<String> = tokens(&format!("{} {}", field.name, field.alias.clone().unwrap_or_default())).into_iter().filter(|t| !shared.contains(t)).collect();
+        let joined = parts.join("");
+        Said { parts, joined }
+    }
+
+    fn meets(&self, group: &[String]) -> Vec<(String, u32)> {
+        let found: Vec<(String, u32)> = group.iter().filter_map(|s| {
+            if self.parts.iter().any(|p| p == s) {
+                Some((s.clone(), 2))
+            } else if s.chars().count() >= 4 && self.joined.contains(s.as_str()) {
+                Some((s.clone(), 1))
+            } else {
+                None
+            }
+        }).collect();
+        found.iter().filter(|(s, _)| !found.iter().any(|(o, _)| o != s && o.contains(s.as_str()))).cloned().collect()
+    }
+}
+
+fn score(own: &[Vec<String>], others: &[Vec<Vec<String>>], against: &[String], said: &Said, strict: bool) -> (u32, Vec<String>) {
+    let heads: Vec<&String> = own.iter().filter_map(|g| g.first()).collect();
+    let rival = others.iter().any(|other| {
+        let theirs: Vec<&Vec<String>> = other.iter().filter(|g| g.first().is_some_and(|h| !heads.contains(&h))).collect();
+        !theirs.is_empty() && theirs.iter().all(|g| !said.meets(g).is_empty())
+    });
+    if rival || !said.meets(against).is_empty() {
+        return (0, Vec::new());
+    }
+    let mut total: u32 = 0;
+    let mut why = Vec::new();
+    let mut met = 0;
+    for group in own {
+        let kept = said.meets(group);
+        met += usize::from(!kept.is_empty());
+        for (s, points) in kept {
+            total += points;
+            why.push(s);
+        }
+    }
+    if met < own.len() {
+        total = if strict { 0 } else { total.saturating_sub(1) };
+    }
+    (total, why)
+}
+
+fn property_score(kind: &Kind, name: &str, field: &Field, shared: &[String]) -> (u32, Vec<String>) {
+    let Some(property) = kind.property(name) else { return (0, Vec::new()) };
+    let others: Vec<Vec<Vec<String>>> = kind.properties.iter().filter(|(n, _)| n.as_str() != name).map(|(n, p)| p.groups(n)).collect();
+    score(&property.groups(name), &others, &property.against, &Said::of(field, shared), false)
+}
+
+fn shared_words(fields: &[Field]) -> Vec<String> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for field in fields {
+        let mut own = tokens(&field.name);
+        own.sort();
+        own.dedup();
+        for token in own {
+            *counts.entry(token).or_default() += 1;
+        }
+    }
+    counts.into_iter().filter(|(_, n)| *n >= 3 && *n * 5 >= fields.len() * 2).map(|(t, _)| t).collect()
+}
+
+fn whose(field: &Field, words: &[String]) -> &'static str {
+    let name = tokens(&field.name).join("");
+    match words.iter().filter(|w| name.contains(w.as_str())).count() {
+        n if n == words.len() => tr("de veldnaam bevat", "the field name contains"),
+        0 => tr("het label van de leverancier bevat", "the supplier's label contains"),
+        _ => tr("de veldnaam en het label bevatten", "the field name and label contain"),
+    }
+}
+
+fn best(ranked: &mut Vec<(u32, usize, &Field, Vec<String>)>) -> Option<Proposal> {
+    ranked.retain(|(s, ..)| *s > 0);
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let best = ranked.first()?;
+    if ranked.get(1).is_some_and(|second| second.0 == best.0) {
+        return None;
+    }
+    Some(Proposal {
+        field: best.2.name.clone(),
+        why: format!("{} «{}»", whose(best.2, &best.3), best.3.join("», «")),
+    })
+}
+
+pub struct Proposal {
+    pub field: String,
+    pub why: String,
+}
+
+fn ranked<'a>(kind: &Kind, property: &str, number: bool, fields: &'a [Field], taken: &[&str]) -> Vec<(u32, usize, &'a Field, Vec<String>)> {
+    let shared = shared_words(fields);
+    fields.iter()
+        .filter(|f| !taken.contains(&f.name.as_str()))
+        .filter(|f| !number || f.number || f.values.is_empty())
+        .map(|f| {
+            let (s, why) = property_score(kind, property, f, &shared);
+            (s, f.name.len(), f, why)
+        })
+        .collect()
+}
+
+pub fn field(kind: &Kind, property: &str, number: bool, fields: &[Field], taken: &[&str]) -> Option<Proposal> {
+    best(&mut ranked(kind, property, number, fields, taken))
+}
+
+pub fn tied(kind: &Kind, property: &str, number: bool, fields: &[Field], taken: &[&str]) -> Vec<String> {
+    let ranked = ranked(kind, property, number, fields, taken);
+    let top = ranked.iter().map(|r| r.0).max().unwrap_or(0);
+    let names: Vec<String> = ranked.iter().filter(|r| top > 0 && r.0 == top).map(|r| r.2.name.clone()).collect();
+    if names.len() > 1 { names } else { Vec::new() }
+}
+
+pub fn relation(kind: &Kind, role: &str, fields: &[Field], taken: &[&str]) -> Option<Proposal> {
+    let said = kind.roles.get(role).cloned().unwrap_or_default();
+    let others: Vec<Vec<Vec<String>>> = kind.relations.keys().filter(|r| r.as_str() != role).map(|r| kind.roles.get(r).cloned().unwrap_or_default().groups(r)).collect();
+    let own = said.groups(role);
+    let shared = shared_words(fields);
+    let mut ranked: Vec<(u32, usize, &Field, Vec<String>)> = fields.iter()
+        .filter(|f| !taken.contains(&f.name.as_str()))
+        .map(|f| {
+            let (s, why) = score(&own, &others, &[], &Said::of(f, &shared), true);
+            (s, f.name.len(), f, why)
+        })
+        .collect();
+    best(&mut ranked)
+}
+
+pub fn unit(field: &Field) -> Option<(Unit, String)> {
+    let parts = tokens(&field.name);
+    let named = parts.last().filter(|_| parts.len() > 1).and_then(|last| UNITS.iter().find(|(w, _)| w == last))
+        .map(|(word, unit)| (*unit, format!("{} «_{word}»", tr("de veldnaam eindigt op", "the field name ends in"))));
+    let written = [&field.alias, &field.description].into_iter().flatten().filter_map(|text| {
+        let lower = text.to_lowercase();
+        let parts = tokens(&lower);
+        let bracketed = UNITS.iter().find(|(w, _)| lower.contains(&format!("({w})")) || lower.contains(&format!("[{w}]")));
+        let spelled = UNITS.iter().filter(|(w, _)| w.len() > 1).find(|(w, _)| parts.iter().any(|p| p == w));
+        bracketed.or(spelled).map(|(_, unit)| (*unit, format!("{} «{}»", tr("de leverancier schrijft", "the supplier writes"), text.chars().take(60).collect::<String>())))
+    });
+    let mut said = named.into_iter().chain(written);
+    let first = said.next()?;
+    said.all(|(unit, _)| unit == first.0).then_some(first)
+}
+
+fn marker(text: &str) -> Json {
+    text.parse::<f64>().ok().and_then(serde_json::Number::from_f64).map_or_else(|| Json::String(text.to_owned()), Json::Number)
+}
+
+pub fn empties(features: &[Json], field: &str) -> Vec<(String, usize)> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for feature in features {
+        let raw = &feature["properties"][field];
+        let Some(text) = meaning::text(raw) else { continue };
+        let lowered = text.trim().to_lowercase();
+        let number = lowered.parse::<f64>().ok();
+        let looks_empty = matches!(lowered.as_str(), "" | "-" | "--" | "?" | "n/a" | "na" | "nb" | "none" | "null" | "unknown" | "onbekend" | "inconnu" | "unbekannt" | "not applicable")
+            || number.is_some_and(|n| n <= -99.0 || n == 0.0 || n >= 9999.0);
+        if looks_empty {
+            let key = counts.keys().find(|k| meaning::same(&marker(k), raw)).cloned().unwrap_or(text);
+            *counts.entry(key).or_default() += 1;
+        }
+    }
+    let mut found: Vec<(String, usize)> = counts.into_iter().collect();
+    found.sort_by(|a, b| b.1.cmp(&a.1));
+    found
+}
+
+pub fn identifier(fields: &[Field], features: &[Json], own: Option<&str>) -> Option<Proposal> {
+    let unique = |name: &str| {
+        let values: Vec<String> = features.iter().filter_map(|f| meaning::text(&f["properties"][name])).collect();
+        let mut sorted = values.clone();
+        sorted.sort();
+        sorted.dedup();
+        !values.is_empty() && values.len() == features.len() && sorted.len() == values.len()
+    };
+    let named = |f: &&Field| tokens(&f.name).iter().any(|t| matches!(t.as_str(), "id" | "identifiant" | "identifier" | "identificador" | "guid" | "uuid" | "gml"));
+    let suffixed = |f: &&Field| tokens(&f.name).iter().any(|t| t.len() > 2 && t.ends_with("id") && !matches!(t.as_str(), "objectid" | "oid" | "fid"));
+    let counter = |f: &&Field| tokens(&f.name).iter().any(|t| matches!(t.as_str(), "fid" | "objectid" | "oid")) || own == Some(f.name.as_str());
+    let found = fields.iter().filter(|f| named(f) && !counter(f)).find(|f| unique(&f.name)).or_else(|| fields.iter().filter(|f| suffixed(f) && !counter(f)).find(|f| unique(&f.name)));
+    if let Some(found) = found {
+        return Some(Proposal {
+            field: found.name.clone(),
+            why: tr("de naam zegt dat het een nummer is en elke waarde komt één keer voor in het voorbeeld", "the name says it is an identifier and each value occurs once in the sample").into(),
+        });
+    }
+    let counted = own.filter(|o| unique(o)).map(str::to_owned).or_else(|| fields.iter().filter(counter).find(|f| unique(&f.name)).map(|f| f.name.clone()))?;
+    Some(Proposal {
+        field: counted,
+        why: tr("het objectnummer van de dienst, uniek in het voorbeeld; of het blijvend is, is een aparte bewering (identity)", "the service's object number, unique in the sample; whether it lasts is a separate claim (identity)").into(),
+    })
+}
+
+pub fn term(value: &str, property: &Property) -> Option<String> {
+    let parts = tokens(value);
+    let hit = |words: &[String]| !words.is_empty() && words.iter().all(|w| parts.iter().any(|p| p == w || (w.len() >= 4 && p.starts_with(w.as_str()))));
+    let mut ranked: Vec<(usize, &String)> = property.terms.iter().filter_map(|t| {
+        let named = property.names.values().filter_map(|n| n.get(t)).map(|n| tokens(n));
+        let spelled = std::iter::once(t.split('_').map(str::to_owned).collect::<Vec<_>>());
+        spelled.chain(named).filter(|w| hit(w)).map(|w| w.len()).max().map(|n| (n, t))
+    }).collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+    match ranked.as_slice() {
+        [(n, _), (m, _), ..] if n == m => None,
+        [(_, t), ..] => Some((*t).clone()),
+        [] => None,
+    }
+}
+
+const STATUS_FIELDS: &[&str] = &["status", "state", "condition", "etat", "statut", "toestand", "staat", "zustand", "estado", "stato", "lifecycle", "levensfase"];
+
+const STATUS_WORDS: &[(Status, &[&str])] = &[
+    (Status::Existing, &["actual", "existing", "exists", "current", "active", "operational", "built", "constructed", "service", "bestaand", "bestaande", "aanwezig", "existant", "existante", "vorhanden", "bestand", "betrieb", "existente", "esistente"]),
+    (Status::Planned, &["planned", "proposed", "design", "future", "projected", "gepland", "ontwerp", "projet", "prevu", "geplant", "planung", "proyectado", "previsto", "progetto"]),
+    (Status::Removed, &["removed", "demolished", "demolition", "gesloopt", "verwijderd", "supprime", "demoli", "entfernt", "abgebrochen", "rueckgebaut", "eliminado", "rimosso"]),
+    (Status::Temporary, &["temporary", "temp", "provisional", "interim", "tijdelijk", "tijdelijke", "temporaire", "provisoire", "temporaer", "voruebergehend", "provisorisch", "temporal", "provisional", "temporaneo", "provvisorio"]),
+];
+
+const DOUBT: &[&str] = &["not", "no", "non", "niet", "geen", "nicht", "kein", "pas", "hors", "out", "dead", "abandoned", "disused", "inactive", "decommissioned", "retired", "verlaten", "buiten", "stillgelegt", "abandonne", "fuera"];
+
+const OUT_OF_USE: &[&[&str]] = &[
+    &["not", "in", "use"], &["out", "of", "use"], &["not", "in", "service"], &["out", "of", "service"], &["disused"], &["abandoned"], &["decommissioned"],
+    &["buiten", "gebruik"], &["buitengebruik"], &["buiten", "dienst"], &["stillgelegt"], &["ausser", "betrieb"], &["hors", "service"], &["abandonne"], &["fuera", "de", "servicio"],
+];
+
+pub fn status(value: &str) -> Option<Status> {
+    let parts = tokens(value);
+    if OUT_OF_USE.iter().any(|phrase| parts.windows(phrase.len()).any(|w| w == *phrase)) {
+        return Some(Status::Disused);
+    }
+    if parts.iter().any(|p| DOUBT.contains(&p.as_str())) {
+        return None;
+    }
+    let found: Vec<Status> = STATUS_WORDS.iter().filter(|(_, words)| words.iter().any(|w| parts.iter().any(|p| p == w))).map(|(s, _)| *s).collect();
+    match found.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+pub fn status_field(fields: &[Field], sample: &[Json]) -> Option<Proposal> {
+    fields.iter()
+        .filter(|f| tokens(&f.name).iter().any(|t| STATUS_FIELDS.contains(&t.as_str())))
+        .find(|f| super::draft::distinct(sample, &f.name, &f.values).iter().any(|v| status(v).is_some()))
+        .map(|f| Proposal { field: f.name.clone(), why: format!("{} «{}»", tr("de veldnaam is", "the field name is"), f.name) })
+}

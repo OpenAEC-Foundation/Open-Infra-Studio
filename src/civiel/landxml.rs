@@ -6,6 +6,7 @@ use ocs_plugin_api::host::codec::EntityType;
 use super::as_profiel::{Alignment, Seg};
 use super::landmeten::SurveyPoint;
 use super::terrein::{Tin, P3};
+use super::uitwisseling::{map_segment, ProjectMetres};
 use super::{record, Ctx, Out};
 use ocs_plugin_api::host::codec::Handle;
 use crate::gis::crs::XY;
@@ -262,22 +263,15 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     Ok(out)
 }
 
-fn seg_to_drawing(ctx: &Ctx, s: &Seg) -> Seg {
-    match s {
-        Seg::Line { a, b } => Seg::Line { a: ctx.to_drawing(*a), b: ctx.to_drawing(*b) },
-        Seg::Arc { c, r, a0, sweep } => Seg::Arc { c: ctx.to_drawing(*c), r: r * ctx.f, a0: *a0, sweep: *sweep },
-        Seg::Spiral { a, dir, len, k0, k1 } => Seg::Spiral { a: ctx.to_drawing(*a), dir: *dir, len: len * ctx.f, k0: k0 / ctx.f, k1: k1 / ctx.f },
-    }
-}
-
 fn surfaces_of(ctx: &Ctx, x: &LandXml, design: &[String]) -> Vec<(String, Tin, bool, super::levering::Dates)> {
     let f = ctx.f;
+    let metres = ProjectMetres::new(ctx);
     x.surfaces
         .iter()
         .enumerate()
         .filter_map(|(i, (name, faces))| {
             let d: Vec<[P3; 3]> = faces.iter().map(|t| t.map(|p| {
-                let q = ctx.to_drawing([p[0], p[1]]);
+                let q = metres.to_drawing([p[0], p[1]]);
                 [q[0], q[1], p[2] * f]
             })).collect();
             let is_design = design.iter().any(|n| n.eq_ignore_ascii_case(name)) || x.proposed.contains(name);
@@ -291,7 +285,8 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let ctx = Ctx::new(opt)?;
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     progress("LandXML lezen…".into());
-    let x = parse(&text)?;
+    let mut x = parse(&text)?;
+    let metres = ProjectMetres::new(&ctx);
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if let Some(n) = design.iter().find(|n| !x.surfaces.iter().any(|(s, _)| s.eq_ignore_ascii_case(n))) {
         return Err(trf!(
@@ -329,6 +324,10 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let mut parts = Vec::new();
     let mut n_points = 0;
     if !x.points.is_empty() {
+        for p in &mut x.points {
+            p.e /= metres.crs_unit;
+            p.n /= metres.crs_unit;
+        }
         n_points = super::landmeten::draw_referenced(&ctx, &x.points, &file, &x.vertical, &mut out)?;
         parts.push(format!("{} punten", x.points.len()));
     }
@@ -352,7 +351,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let mut revised: Vec<((Handle, Alignment), EntityType, EntityType, String, Out)> = Vec::new();
     let mut axis_handles: Vec<Option<Handle>> = Vec::new();
     for a in &x.alignments {
-        let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| seg_to_drawing(&ctx, s)).collect() };
+        let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| map_segment(s, |p| metres.to_drawing(p), ctx.f)).collect() };
         let (poly, spiral_data) = al.to_polyline_data(0.001 * ctx.f);
         let mut pairs = vec![("as", a.name.clone()), ("beginstation", format!("{:.3}", a.start)), ("lengte_m", format!("{:.3}", al.length() / ctx.f)), ("bron", file.clone())];
         pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));

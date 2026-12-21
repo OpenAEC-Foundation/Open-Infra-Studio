@@ -1,0 +1,162 @@
+{
+  "form": 1,
+  "id": "usgs-3dep",
+  "revision": 1,
+  "name": {
+    "en": "USGS 3DEP bare earth elevation (conterminous US)",
+    "nl": "USGS 3DEP maaiveld (Verenigde Staten zonder Alaska en Hawaï)"
+  },
+  "provider": "U.S. Geological Survey, 3D Elevation Program",
+  "subject": "height",
+  "coverage": {
+    "box": [
+      -125.0,
+      24.4,
+      -66.9,
+      49.4
+    ]
+  },
+  "attribution": "USGS 3DEP. Data available from U.S. Geological Survey, National Geospatial Program.",
+  "terms": {
+    "read": [
+      "https://elevation.nationalmap.gov/arcgis/rest/services",
+      "https://www.usgs.gov/the-national-map-data-delivery/",
+      "https://www.usgs.gov/3d-elevation-program",
+      "https://www.usgs.gov/3d-elevation-program/about-3dep-products-services",
+      "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+      "https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+    ],
+    "commercial": "yes",
+    "automated": "yes",
+    "copies": "yes",
+    "public_sample": "yes",
+    "applies": [
+      {
+        "says": "3DEPElevation (ImageServer)",
+        "at": "page https://elevation.nationalmap.gov/arcgis/rest/services"
+      },
+      {
+        "says": "Explore the 3DEP elevation service",
+        "at": "page https://www.usgs.gov/the-national-map-data-delivery/"
+      },
+      {
+        "says": "All 3DEP products are available free of charge and without use restrictions.",
+        "at": "page https://www.usgs.gov/3d-elevation-program"
+      },
+      {
+        "says": "available through The National Map consist of lidar point clouds and digital elevation models (DEMs) at various horizontal resolutions. All 3DEP products are available, free of charge and without use restrictions.",
+        "at": "page https://www.usgs.gov/3d-elevation-program/about-3dep-products-services"
+      },
+      {
+        "says": "Information Policies and Instructions",
+        "at": "page https://www.usgs.gov/legal"
+      },
+      {
+        "says": "Copyrights and Credits",
+        "at": "page https://www.usgs.gov/information-policies-and-instructions"
+      },
+      {
+        "says": "USGS-authored or produced data and information are considered to be in the U.S. public domain",
+        "at": "page https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits"
+      }
+    ],
+    "evidence": {
+      "automated": {
+        "says": "Map services and data downloaded from The National Map are free and in the public domain. There are no restrictions",
+        "at": "page https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+      },
+      "commercial": {
+        "says": "Map services and data downloaded from The National Map are free and in the public domain. There are no restrictions",
+        "at": "page https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+      },
+      "copies": {
+        "says": "Map services and data downloaded from The National Map are free and in the public domain. There are no restrictions",
+        "at": "page https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+      },
+      "public_sample": {
+        "says": "Map services and data downloaded from The National Map are free and in the public domain. There are no restrictions",
+        "at": "page https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+      }
+    }
+  },
+  "technique": "arcgis_image",
+  "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer",
+  "layers": [
+    {
+      "name": "image",
+      "meaning": {
+        "identity": "unknown",
+        "complete": "unknown",
+        "properties": {
+          "height": {
+            "band": 1,
+            "unit": "m",
+            "datum": "EPSG:5703"
+          }
+        },
+        "position": null,
+        "evidence": {
+          "model": {
+            "says": "Bare Earth DEM",
+            "at": "layer"
+          },
+          "properties.height": {
+            "says": "The USGS 3D Elevation Program (3DEP) Bare Earth DEM Dynamic service is based on multi-resolution USGS DEM sources",
+            "at": "layer"
+          },
+          "properties.height.datum": {
+            "says": "All elevation values are in meters and, over the conterminous United States, are referenced to the North American Vertical Datum of 1988 (NAVD 88).",
+            "at": "page https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n41w106/USGS_13_n41w106.xml"
+          },
+          "properties.height.unit": {
+            "says": "All elevation values are in meters and, over the conterminous United States, are referenced to the North American Vertical Datum of 1988 (NAVD 88).",
+            "at": "page https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n41w106/USGS_13_n41w106.xml"
+          }
+        },
+        "model": "ground"
+      }
+    }
+  ],
+  "axis_order": "auto",
+  "limits": {
+    "max_pixels": 4000000
+  },
+  "cell": 1.0,
+  "delivery": "heights",
+  "filled_by": "filler",
+  "check": {
+    "sample": {
+      "area": [
+        -105.275,
+        40.003,
+        -105.26,
+        40.018
+      ],
+      "crs": "EPSG:4326"
+    },
+    "expect": {
+      "values": [
+        {
+          "layer": "image",
+          "id": "-105.266778 40.006417",
+          "property": "height",
+          "equals": 1643.171,
+          "tolerance": 2.0,
+          "datum": "EPSG:5703"
+        },
+        {
+          "layer": "image",
+          "id": "-105.266944 40.014417",
+          "property": "height",
+          "equals": 1618.678,
+          "tolerance": 2.0,
+          "datum": "EPSG:5703"
+        }
+      ]
+    },
+    "checked": "2026-12-16T13:22:41.761461024+01:00",
+    "result": "25 objects, 4 pieces of evidence found",
+    "by": "checker",
+    "digest": "1b1bdcb009f8083d"
+  }
+}

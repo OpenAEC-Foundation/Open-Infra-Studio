@@ -1,0 +1,189 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": 13396,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     172.63665007955603,
+     -43.52824145597069
+    ]
+   },
+   "properties": {
+    "WwAccessID": 13396,
+    "Type": "Standard Manhole",
+    "ServiceStatus": "In Service",
+    "Ownership": "CCC",
+    "Responsibility": "City Water and Waste",
+    "Maintenance": "City Water and Waste",
+    "LocationCertainty": "Survey Accurate",
+    "InstallationCompany": null,
+    "Manufacturer": null,
+    "Construction": "Brick",
+    "WwAccessShape": "Square",
+    "LidStyle": "Solid",
+    "LidShape": "Rectangular",
+    "Security": "Unsecured",
+    "TreatmentType": null,
+    "FloodProtectionType": null,
+    "VentPlugConstruction": null,
+    "SurveyDate": 1430740800000,
+    "CommissionDate": -2777023800000,
+    "DecommissionDate": null,
+    "LidLevel": 3.92000008,
+    "BaseLevel": 2.52099991,
+    "PitDepth": 1.39900005,
+    "PitWidth": 1360,
+    "PitLength": 1360,
+    "Bearing": 0,
+    "Comment": null,
+    "Project": "EP12",
+    "ContractorExternalReference": "WWMH-13396",
+    "SAPInternalReference": "IE000000000010685829",
+    "Rotation": null,
+    "CreateDate": null,
+    "LastEditDate": 1529231022000
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 13499,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     172.63421093018002,
+     -43.53095245783092
+    ]
+   },
+   "properties": {
+    "WwAccessID": 13499,
+    "Type": "Standard Manhole",
+    "ServiceStatus": "Abandoned",
+    "Ownership": "CCC",
+    "Responsibility": "City Water and Waste",
+    "Maintenance": "City Water and Waste",
+    "LocationCertainty": "Non Verified",
+    "InstallationCompany": null,
+    "Manufacturer": null,
+    "Construction": "Brick",
+    "WwAccessShape": "Square",
+    "LidStyle": "Solid",
+    "LidShape": "Rectangular",
+    "Security": null,
+    "TreatmentType": null,
+    "FloodProtectionType": null,
+    "VentPlugConstruction": null,
+    "SurveyDate": null,
+    "CommissionDate": -2777023800000,
+    "DecommissionDate": null,
+    "LidLevel": null,
+    "BaseLevel": null,
+    "PitDepth": null,
+    "PitWidth": null,
+    "PitLength": null,
+    "Bearing": null,
+    "Comment": null,
+    "Project": "EP17",
+    "ContractorExternalReference": null,
+    "SAPInternalReference": "IE000000000010686237",
+    "Rotation": null,
+    "CreateDate": null,
+    "LastEditDate": 1343238215000
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 42838,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     172.6336141048093,
+     -43.5283102990578
+    ]
+   },
+   "properties": {
+    "WwAccessID": 42838,
+    "Type": "Standard Manhole",
+    "ServiceStatus": "In Service",
+    "Ownership": "CCC",
+    "Responsibility": "City Water and Waste",
+    "Maintenance": "City Water and Waste",
+    "LocationCertainty": "Survey Accurate",
+    "InstallationCompany": "Fletcher Construction Company Ltd",
+    "Manufacturer": "Humes Pipeline Systems",
+    "Construction": "Concrete",
+    "WwAccessShape": "Circular",
+    "LidStyle": "Solid",
+    "LidShape": "Circular",
+    "Security": "Unsecured",
+    "TreatmentType": null,
+    "FloodProtectionType": null,
+    "VentPlugConstruction": null,
+    "SurveyDate": 1369915200000,
+    "CommissionDate": 1404129600000,
+    "DecommissionDate": null,
+    "LidLevel": 6.00899982,
+    "BaseLevel": 2.7249999,
+    "PitDepth": 3.28399992,
+    "PitWidth": 1050,
+    "PitLength": null,
+    "Bearing": null,
+    "Comment": null,
+    "Project": "SCIRT 11098",
+    "ContractorExternalReference": "WWMH-G146576",
+    "SAPInternalReference": "IE000000000011143516",
+    "Rotation": null,
+    "CreateDate": 1431044154000,
+    "LastEditDate": 1437692085000
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 42911,
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     172.63291142979438,
+     -43.53082853119578
+    ]
+   },
+   "properties": {
+    "WwAccessID": 42911,
+    "Type": "Non-Standard Manhole",
+    "ServiceStatus": "In Service",
+    "Ownership": "CCC",
+    "Responsibility": "City Water and Waste",
+    "Maintenance": "City Water and Waste",
+    "LocationCertainty": "Non Verified",
+    "InstallationCompany": "Fletcher Construction Company Ltd",
+    "Manufacturer": "Humes Pipeline Systems",
+    "Construction": "Concrete",
+    "WwAccessShape": "Rectangular",
+    "LidStyle": "Solid",
+    "LidShape": "Double Rectangular",
+    "Security": "Unsecured",
+    "TreatmentType": null,
+    "FloodProtectionType": null,
+    "VentPlugConstruction": null,
+    "SurveyDate": 1369915200000,
+    "CommissionDate": 1403697600000,
+    "DecommissionDate": null,
+    "LidLevel": 4.51000023,
+    "BaseLevel": 2.87800002,
+    "PitDepth": 1.63199997,
+    "PitWidth": 1200,
+    "PitLength": 2000,
+    "Bearing": 85,
+    "Comment": null,
+    "Project": "SCIRT 11098",
+    "ContractorExternalReference": "WWMH-G146585",
+    "SAPInternalReference": "IE000000000011143589",
+    "Rotation": null,
+    "CreateDate": 1431044242000,
+    "LastEditDate": 1777930736000
+   }
+  }
+ ]
+}

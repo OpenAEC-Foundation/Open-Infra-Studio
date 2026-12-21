@@ -104,6 +104,13 @@ impl PluginRequestSender for Drawing {
                 state.entities.retain(|e| e.common().handle != handle);
                 PluginResponse::Bool(true)
             }
+            PluginRequest::RemoveEntities { handles } => {
+                for handle in &handles {
+                    self.writes.lock().unwrap().push("remove");
+                    state.entities.retain(|e| e.common().handle != *handle);
+                }
+                PluginResponse::Bools(vec![true; handles.len()])
+            }
             PluginRequest::AddLayer(_) => PluginResponse::OptHandle(Some(Handle::from(9001u64))),
             PluginRequest::TableOperation { .. } => {
                 PluginResponse::TableResult(Ok(Handle::from(9002u64)))

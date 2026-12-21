@@ -23,4 +23,8 @@ mod planning_render;
 mod planning;
 mod pr57_regressions;
 mod profile_update;
+mod things_dwg;
+mod things_fetch;
+mod things_levels;
+mod things_meaning;
 mod xml_depth;

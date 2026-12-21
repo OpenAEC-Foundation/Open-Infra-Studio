@@ -1,0 +1,18 @@
+{
+  "kind": "power_cable",
+  "revision": 1,
+  "name": {"en": "Electricity cable", "nl": "Elektriciteitskabel", "fr": "Câble électrique", "de": "Stromkabel", "es": "Cable eléctrico"},
+  "shape": "line",
+  "subject": "utilities",
+  "properties": {
+    "voltage": {"type": "term", "terms": ["low", "medium", "high", "extra_high", "lighting"], "names": {"en": {"low": "low voltage", "medium": "medium voltage", "high": "high voltage", "extra_high": "extra high voltage", "lighting": "street lighting"}, "nl": {"low": "laagspanning", "medium": "middenspanning", "high": "hoogspanning", "extra_high": "zeer hoge spanning", "lighting": "openbare verlichting"}}, "name": {"en": "Voltage", "nl": "Spanning"}, "words": [["voltage", "spanning", "tension", "spannung", "tension", "kv", "level", "class"]]},
+    "diameter": {"quantity": "length", "name": {"en": "Diameter", "nl": "Diameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "nominal", "nomdia", "pipesize", "bore", "size", "size"]], "against": ["cover", "depth", "diepte"], "defined": {"en": "Outside diameter of the cable or its duct"}, "plausible": [0.02, 3.0], "possible": [0.005, 15.0]},
+    "cover": {"quantity": "length", "name": {"en": "Depth of cover", "nl": "Gronddekking"}, "words": [["cover", "dekking", "depth", "diepte", "profondeur", "tiefe", "uberdeckung", "profundidad", "profondita", "recouvrement"]], "against": ["diameter", "dia"], "defined": {"en": "Depth from the ground surface to the top of the cable or duct"}, "plausible": [0.1, 6.0]},
+    "laid": {"type": "term", "terms": ["underground", "overhead", "duct"], "names": {"en": {"underground": "underground", "overhead": "overhead", "duct": "in duct"}, "nl": {"underground": "ondergronds", "overhead": "bovengronds", "duct": "in mantelbuis"}}, "name": {"en": "Laid", "nl": "Ligging"}, "words": [["laid", "ligging", "pose", "verlegung", "installation", "position", "overhead", "underground", "type"]]}
+  },
+  "plan": [{"recipe": "label", "text": "{voltage}"}],
+  "section": {"recipe": "line_circle", "cover": "cover", "size": "diameter", "base": "existing_ground"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["voltage", "status"]}],
+  "ifc": {"class": "IfcCableSegment", "predefined": "CABLESEGMENT", "body": "line_circle"},
+  "geometry_defined": {"en": "The cable's or duct's centre line"}
+}

@@ -1,0 +1,48 @@
+{
+  "form": 1,
+  "id": "invented-buildings",
+  "revision": 1,
+  "name": {"en": "Invented buildings"},
+  "provider": "Open Infra Studio tests",
+  "subject": "buildings",
+  "attribution": "Invented test data",
+  "use_answered_by": "the tester who invented this data",
+  "technique": "arcgis_layer",
+  "url": "https://example.invalid/arcgis/rest/services/Invented/FeatureServer",
+  "layers": [{"name": "0"}],
+  "limits": {"page_size": 2000},
+  "delivery": "objects",
+  "meaning": {
+    "kind": "building",
+    "identifier": ["structure_no"],
+    "identity": "unique_in_delivery",
+    "status": {"field": "record_state", "map": {"Built": "existing"}},
+    "properties": {
+      "ground_level": {"from": "base_elev_ft", "unit": "ft", "datum": "EPSG:5703"},
+      "roof_height": {"from": "top_above_ground_ft", "unit": "ft", "missing": [0]}
+    },
+    "evidence": {
+      "kind": {"says": "Invented buildings", "at": "layer"},
+      "identifier": {"says": "Structure Number", "at": "field structure_no"},
+      "status": {"says": "Record State", "at": "field record_state"},
+      "properties.ground_level": {"says": "Base Elevation (ft, NAVD88)", "at": "field base_elev_ft"},
+      "properties.ground_level.unit": {"says": "Base Elevation (ft, NAVD88)", "at": "field base_elev_ft"},
+      "properties.ground_level.datum": {"says": "Base Elevation (ft, NAVD88)", "at": "field base_elev_ft"},
+      "properties.roof_height": {"says": "Top Above Ground (ft, 0 = no roof height)", "at": "field top_above_ground_ft"},
+      "properties.roof_height.unit": {"says": "Top Above Ground (ft, 0 = no roof height)", "at": "field top_above_ground_ft"},
+      "properties.roof_height.missing": {"says": "Top Above Ground (ft, 0 = no roof height)", "at": "field top_above_ground_ft"}
+    }
+  },
+  "check": {
+    "expect": {
+      "count": [3, 3],
+      "values": [
+        {"id": "900101", "property": "roof_height", "equals": 125.60, "tolerance": 0.005},
+        {"id": "900101", "property": "ground_level", "equals": 16.1544, "tolerance": 0.0005, "datum": "EPSG:5703"},
+        {"id": "900101", "property": "roof_level", "equals": 141.7503, "tolerance": 0.0005, "datum": "EPSG:5703"},
+        {"id": "900303", "property": "roof_height", "equals": {"unknown": "sentinel"}},
+        {"id": "900303", "property": "roof_level", "equals": {"unknown": "absent"}}
+      ]
+    }
+  }
+}

@@ -3,6 +3,13 @@ use serde::{Deserialize, Serialize};
 use super::crs::{self, XY};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawingScale {
+    Crs,
+    Legacy(String),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Site {
     pub region: crate::localisation::Region,
@@ -22,6 +29,8 @@ pub struct Site {
     pub width: f64,
     pub height: f64,
     pub absolute: bool,
+    #[serde(default)]
+    pub drawing_scale: Option<DrawingScale>,
 }
 
 fn catalogue_code<'de, D: serde::Deserializer<'de>>(stored: D) -> Result<String, D::Error> {
@@ -45,6 +54,7 @@ impl Default for Site {
             width: 500.0,
             height: 500.0,
             absolute: true,
+            drawing_scale: Some(DrawingScale::Crs),
         };
         s.reproject_origin().expect("RD New is built in");
         s
@@ -52,6 +62,19 @@ impl Default for Site {
 }
 
 impl Site {
+    pub fn from_record(json: &str) -> Option<Self> {
+        let mut site: Self = serde_json::from_str(json).ok()?;
+        site.register_crs();
+        if site.drawing_scale.is_none() {
+            site.drawing_scale = Some(if site.crs_unit_in_metres() == 1.0 {
+                DrawingScale::Crs
+            } else {
+                DrawingScale::Legacy(site.crs.clone())
+            });
+        }
+        Some(site)
+    }
+
     pub fn for_region(region:crate::localisation::Region)->Self {
         let mut site=Self::default();site.region=region;
         if region!=crate::localisation::Region::Netherlands {
@@ -76,6 +99,10 @@ impl Site {
     pub fn use_crs(&mut self, code: &str) -> Result<(), String> {
         let mut next = Site { crs: code.to_string(), ..self.clone() };
         next.reproject_origin()?;
+        if self.crs_unit_in_metres() != next.crs_unit_in_metres() {
+            let [width, height] = self.size_in_metres();
+            next.set_size_in_metres(width, height);
+        }
         *self = next;
         Ok(())
     }
@@ -127,14 +154,57 @@ impl Site {
         if self.absolute { [0.0, 0.0] } else { [self.origin_e, self.origin_n] }
     }
 
+    pub fn crs_unit_in_metres(&self) -> f64 {
+        crs::metres_per_unit(&self.crs).filter(|m| *m > 0.0 && !crs::is_geographic(&self.crs)).unwrap_or(1.0)
+    }
+
+    fn legacy_scale(&self) -> bool {
+        matches!(&self.drawing_scale, Some(DrawingScale::Legacy(code)) if code == &self.crs)
+    }
+
+    pub fn scale_notice(&self) -> Option<&'static str> {
+        self.legacy_scale().then(|| crate::lang::tr(
+            "Oude schaal. Eén stelseleenheid is één meter in de tekening. Gebruik een nieuwe tekening voor de werkelijke maat.",
+            "Legacy scale. One CRS unit is one metre in the drawing. Use a new drawing for true scale.",
+        ))
+    }
+
+    pub fn drawing_metres_per_unit(&self) -> f64 {
+        if self.legacy_scale() { 1.0 } else { self.crs_unit_in_metres() }
+    }
+
+    pub fn drawing_size_in_metres(&self) -> [f64; 2] {
+        let unit = self.drawing_metres_per_unit();
+        [self.width * unit, self.height * unit]
+    }
+
+    pub fn metres_to_crs(&self, metres: f64) -> f64 {
+        metres / self.crs_unit_in_metres()
+    }
+
+    pub fn size_in_metres(&self) -> [f64; 2] {
+        let unit = self.crs_unit_in_metres();
+        [self.width * unit, self.height * unit]
+    }
+
+    pub fn rounded_size_in_metres(&self) -> [f64; 2] {
+        self.size_in_metres().map(|m| (m * 1000.0).round() / 1000.0)
+    }
+
+    pub fn set_size_in_metres(&mut self, width: f64, height: f64) {
+        let unit = self.crs_unit_in_metres();
+        self.width = width / unit;
+        self.height = height / unit;
+    }
+
     pub fn to_drawing(&self, p: XY, unit_factor: f64) -> XY {
-        let o = self.offset();
-        [(p[0] - o[0]) * unit_factor, (p[1] - o[1]) * unit_factor]
+        let (o, f) = (self.offset(), unit_factor * self.drawing_metres_per_unit());
+        [(p[0] - o[0]) * f, (p[1] - o[1]) * f]
     }
 
     pub fn from_drawing(&self, p: XY, unit_factor: f64) -> XY {
-        let o = self.offset();
-        [p[0] / unit_factor + o[0], p[1] / unit_factor + o[1]]
+        let (o, f) = (self.offset(), unit_factor * self.drawing_metres_per_unit());
+        [p[0] / f + o[0], p[1] / f + o[1]]
     }
 
     pub fn drawing_rect(&self, unit_factor: f64) -> [f64; 4] {

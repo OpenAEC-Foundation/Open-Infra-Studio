@@ -1,0 +1,19 @@
+{
+  "kind": "footway",
+  "revision": 1,
+  "name": {"en": "Footway", "nl": "Voetpad", "fr": "Trottoir", "de": "Gehweg", "es": "Acera"},
+  "shape": "area",
+  "subject": "roads",
+  "properties": {
+    "surface": {"type": "term", "terms": ["asphalt", "concrete", "block_paving", "tiles", "brick", "natural_stone", "gravel", "semi_paved", "unpaved", "paved"], "names": {"en": {"asphalt": "asphalt", "concrete": "concrete", "block_paving": "block paving", "tiles": "tiles", "brick": "brick", "natural_stone": "natural stone", "gravel": "gravel", "semi_paved": "semi-paved", "unpaved": "unpaved", "paved": "paved"}, "nl": {"asphalt": "asfalt", "concrete": "beton", "block_paving": "betonstraatstenen", "tiles": "tegels", "brick": "klinkers", "natural_stone": "natuursteen", "gravel": "grind", "semi_paved": "halfverharding", "unpaved": "onverhard", "paved": "verhard"}}, "name": {"en": "Surface", "nl": "Verharding"}, "words": [["surface", "verharding", "revetement", "belag", "oberflache", "superficie", "pavement", "paving", "material", "fysiek", "voorkomen", "materiau"]]},
+    "width": {"quantity": "length", "name": {"en": "Width", "nl": "Breedte"}, "words": [["width", "breedte", "largeur", "breite", "ancho", "anchura", "larghezza", "largura", "wdth"]], "defined": {"en": "Width of the walking surface"}},
+    "thickness": {"quantity": "length", "name": {"en": "Pavement thickness", "nl": "Verhardingsdikte"}, "words": [["thickness", "dikte", "epaisseur", "dicke", "espesor"]], "defined": {"en": "Thickness of the paving construction"}, "plausible": [0.02, 1.5]},
+    "surface_level": {"quantity": "elevation", "name": {"en": "Surface level", "nl": "Hoogte bovenkant"}, "words": [["surface", "top", "bovenkant", "dessus", "oberkante", "finished"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "sum_of": ["bottom_level", "thickness"]},
+    "bottom_level": {"quantity": "elevation", "name": {"en": "Level of the underside", "nl": "Hoogte onderkant"}, "words": [["bottom", "onderkant", "underside", "dessous", "unterkante", "base"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "against": ["surface", "top"]}
+  },
+  "plan": [{"recipe": "hatch"}],
+  "section": {"recipe": "area_extrusion", "bottom": "bottom_level", "top": "surface_level", "base": "under_existing_ground"},
+  "count": [{"rule": "area", "by": ["surface", "status"]}],
+  "ifc": {"class": "IfcPavement", "predefined": "NOTDEFINED", "body": "area_extrusion"},
+  "cut_at_area": true
+}

@@ -1,0 +1,17 @@
+{
+  "kind": "road_edge",
+  "revision": 1,
+  "name": {"en": "Road edge", "nl": "Verhardingsrand", "fr": "Bord de chaussée", "de": "Fahrbahnrand", "es": "Borde de calzada"},
+  "shape": "line",
+  "subject": "roads",
+  "properties": {
+    "edge": {"type": "term", "terms": ["carriageway", "shoulder", "driveway", "parking", "unpaved", "footway"], "names": {"en": {"carriageway": "carriageway", "shoulder": "shoulder", "driveway": "driveway", "parking": "parking", "unpaved": "unpaved road", "footway": "footway"}, "nl": {"carriageway": "rijbaan", "shoulder": "berm", "driveway": "inrit", "parking": "parkeervlak", "unpaved": "onverharde weg", "footway": "voetpad"}}, "name": {"en": "Edge of", "nl": "Rand van"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use"]]},
+    "level": {"quantity": "elevation", "name": {"en": "Level", "nl": "Hoogte"}, "words": [["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "defined": {"en": "Level of the road surface at the edge"}}
+  },
+  "plan": [],
+  "section": {"recipe": "mark", "level": "level", "base": "existing_ground"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["edge", "status"]}],
+  "ifc": {"class": "IfcAnnotation", "predefined": "USERDEFINED", "body": "mark"},
+  "geometry_defined": {"en": "The edge of the paved carriageway"},
+  "cut_at_area": true
+}

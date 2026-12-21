@@ -1,0 +1,812 @@
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value as Json};
+
+use crate::gis::crs::{self, Transformer};
+use crate::gis::files;
+use crate::gis::http;
+use crate::gis::vector::Feature;
+use crate::lang::tr;
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique};
+use crate::sources::{gml, recognise};
+
+pub struct Reader;
+
+const SUFFIXES: &[&str] = &["geojson", "gpkg", "zip", "kmz", "kml", "gml", "csv", "shp", "gpx"];
+const READABLE: &[&str] = &["geojson", "json", "gpkg", "shp", "kml", "kmz", "gml", "csv", "gpx"];
+const SAID: &[&str] = &["txt", "xml", "md", "html", "htm"];
+const READ_WHOLE: u64 = 256 * 1024 * 1024;
+const LISTED_UNASKED: u64 = 200 * 1024 * 1024;
+const SAMPLED: usize = 500;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct About {
+    url: String,
+    from: String,
+    at: String,
+    size: u64,
+    file: String,
+    etag: Option<String>,
+    modified: Option<String>,
+    content_type: String,
+}
+
+struct Copy {
+    folder: PathBuf,
+    about: About,
+    fresh: bool,
+}
+
+impl Copy {
+    fn data(&self) -> PathBuf {
+        self.folder.join(&self.about.file)
+    }
+
+    fn note(&self) -> Note {
+        Note::Copy { from: self.about.from.clone(), at: self.about.at.clone(), size: self.about.size, fresh: self.fresh }
+    }
+}
+
+fn path_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let path = rest.find('/').map_or("", |i| &rest[i..]);
+    recognise::decoded(path.split(['?', '#']).next().unwrap_or(""))
+}
+
+fn suffix(name: &str) -> Option<String> {
+    let last = name.rsplit('/').next()?;
+    let (_, ext) = last.rsplit_once('.')?;
+    Some(ext.to_ascii_lowercase())
+}
+
+fn kind_of(path: &Path) -> String {
+    let ext = suffix(&path.to_string_lossy()).unwrap_or_default();
+    if ext != "xml" {
+        return ext;
+    }
+    let mut head = [0u8; 4096];
+    let read = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    let text = String::from_utf8_lossy(&head[..read]);
+    let features = ["FeatureCollection", "SpatialDataSet", "featureMember", ":member>"].iter().any(|t| text.contains(t));
+    if text.contains("http://www.opengis.net/gml") && features { "gml".into() } else { ext }
+}
+
+fn file_name(url: &str) -> String {
+    path_of(url).rsplit('/').find(|s| !s.is_empty()).unwrap_or("data").to_owned()
+}
+
+fn sniffed(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(b"PK\x03\x04") {
+        return Some("zip");
+    }
+    if head.starts_with(b"SQLite format 3") {
+        return Some("gpkg");
+    }
+    let text = String::from_utf8_lossy(&head[..head.len().min(4096)]).to_ascii_lowercase();
+    if text.contains("<kml") {
+        return Some("kml");
+    }
+    if text.contains("<gpx") {
+        return Some("gpx");
+    }
+    if text.contains("featurecollection") && text.trim_start().starts_with('<') {
+        return Some("gml");
+    }
+    if text.trim_start().starts_with('{') && text.contains("\"type\"") && text.contains("feature") {
+        return Some("geojson");
+    }
+    text.lines().next().filter(|header| files::csv_with_coordinates(header)).map(|_| "csv")
+}
+
+fn unreadable(head: &[u8]) -> Option<String> {
+    let lower = String::from_utf8_lossy(&head[..head.len().min(512)]).to_ascii_lowercase();
+    let what = match head {
+        [b'R', b'a', b'r', b'!', ..] => tr("een RAR-archief", "a RAR archive"),
+        [b'7', b'z', 0xbc, 0xaf, ..] => tr("een 7z-archief", "a 7z archive"),
+        [b'%', b'P', b'D', b'F', ..] => tr("een PDF", "a PDF"),
+        _ if lower.contains("<html") || lower.contains("<!doctype html") => tr("een webpagina", "a web page"),
+        _ => return None,
+    };
+    Some(what.to_owned())
+}
+
+fn folder_for(url: &str) -> PathBuf {
+    let digest = ring::digest::digest(&ring::digest::SHA256, url.as_bytes());
+    crate::gis::servers::config_dir().join("downloads").join(hex::encode(&digest.as_ref()[..12]))
+}
+
+fn fault(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn copy(server: &Server, url: &str) -> Result<Copy, String> {
+    let url = url.to_owned();
+    let folder = folder_for(&url);
+    std::fs::create_dir_all(&folder).map_err(fault)?;
+    let about_path = folder.join("about.json");
+    let known: Option<About> = std::fs::read(&about_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|a: &About| folder.join(&a.file).exists());
+    let mut headers = Vec::new();
+    if let Some(about) = &known {
+        if let Some(etag) = &about.etag {
+            headers.push(("If-None-Match", etag.as_str()));
+        }
+        if let Some(modified) = &about.modified {
+            headers.push(("If-Modified-Since", modified.as_str()));
+        }
+    }
+    let partial = folder.join("download.part");
+    let got = server.download(&url, &headers, &partial).map_err(Fault::message)?;
+    if let (true, Some(about)) = (got.unchanged, known.clone()) {
+        return Ok(Copy { folder, about, fresh: false });
+    }
+    let mut head = [0u8; 4096];
+    let head_of = |head: &mut [u8]| std::fs::File::open(&partial).and_then(|mut f| f.read(head)).unwrap_or(0);
+    let mut read = head_of(&mut head);
+    let packed = head[..read].starts_with(&[0x1f, 0x8b]);
+    if packed {
+        let unpacking = folder.join("download.unpacking");
+        let mut from = flate2::read::MultiGzDecoder::new(std::io::BufReader::new(std::fs::File::open(&partial).map_err(fault)?));
+        std::io::copy(&mut from, &mut std::fs::File::create(&unpacking).map_err(fault)?).map_err(|e| format!("{} · gzip: {e}", file_name(&url)))?;
+        std::fs::rename(&unpacking, &partial).map_err(fault)?;
+        read = head_of(&mut head);
+    }
+    let inner = |address: &str| {
+        let path = path_of(address);
+        suffix(path.strip_suffix(".gz").filter(|_| packed).unwrap_or(&path))
+    };
+    let named = [inner(&got.from), inner(&url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || e == "json");
+    let kind = match (sniffed(&head[..read]), named, unreadable(&head[..read])) {
+        (Some("zip"), Some(named), _) if named == "kmz" => named,
+        (Some(found), _, _) => found.to_owned(),
+        (None, _, Some(what)) => return Err(format!("{} · {} {what}{}", file_name(&url), tr("het bestand is", "the file is"), tr("; dat lezen we niet.", ", which we do not read."))),
+        (None, Some(named), None) => named,
+        (None, None, None) => return Err(format!("{} · {}", file_name(&url), tr("geen bestand dat we kunnen lezen", "not a file we can read"))),
+    };
+    if let Some(old) = known {
+        let _ = std::fs::remove_file(folder.join(&old.file));
+    }
+    let _ = std::fs::remove_dir_all(folder.join("unpacked"));
+    let file = format!("data.{kind}");
+    std::fs::rename(&partial, folder.join(&file)).map_err(fault)?;
+    if kind == "shp" {
+        for sibling in ["dbf", "shx", "prj", "cpg"] {
+            let address = match url.rsplit_once('.') {
+                Some((stem, _)) => format!("{stem}.{sibling}"),
+                None => continue,
+            };
+            let _ = server.download(&address, &[], &folder.join(format!("data.{sibling}")));
+        }
+    }
+    let from = if got.from == url { got.from } else { got.from.split(['?', '#']).next().unwrap_or_default().to_owned() };
+    let about = About {
+        url,
+        from,
+        at: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        size: got.size,
+        file,
+        etag: got.etag,
+        modified: got.modified,
+        content_type: got.content_type,
+    };
+    std::fs::write(&about_path, serde_json::to_vec_pretty(&about).map_err(fault)?).map_err(fault)?;
+    Ok(Copy { folder, about, fresh: true })
+}
+
+fn unpacked(copy: &Copy) -> Result<PathBuf, String> {
+    let to = copy.folder.join("unpacked");
+    if to.exists() {
+        return Ok(to);
+    }
+    let partial = copy.folder.join("unpacked.part");
+    let _ = std::fs::remove_dir_all(&partial);
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(copy.data()).map_err(fault)?).map_err(|e| format!("zip: {e}"))?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| format!("zip: {e}"))?;
+        let Some(name) = entry.enclosed_name() else { continue };
+        let out = partial.join(name);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out).map_err(fault)?;
+            continue;
+        }
+        std::fs::create_dir_all(out.parent().unwrap_or(&partial)).map_err(fault)?;
+        let mut file = std::fs::File::create(&out).map_err(fault)?;
+        std::io::copy(&mut entry, &mut file).map_err(fault)?;
+    }
+    std::fs::rename(&partial, &to).map_err(fault)?;
+    Ok(to)
+}
+
+fn walk(root: &Path, at: &Path, into: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(at) else { return };
+    let mut entries: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            walk(root, &path, into);
+        } else if let Ok(relative) = path.strip_prefix(root) {
+            into.push(relative.to_path_buf());
+        }
+    }
+}
+
+struct Layer {
+    name: String,
+    path: PathBuf,
+    table: Option<String>,
+}
+
+fn tables(path: &Path) -> Result<Vec<(String, String, i64)>, String> {
+    let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("GeoPackage: {e}"))?;
+    files::gpkg_tables(&db)
+}
+
+fn layers(copy: &Copy) -> Result<(Vec<Layer>, String), String> {
+    let data = copy.data();
+    let kind = suffix(&copy.about.file).unwrap_or_default();
+    let mut found = Vec::new();
+    let mut said = Vec::new();
+    let add = |name: String, path: PathBuf, found: &mut Vec<Layer>| -> Result<(), String> {
+        if suffix(&path.to_string_lossy()).as_deref() == Some("gpkg") {
+            for (table, _, _) in tables(&path)? {
+                let name = if name.is_empty() { table.clone() } else { format!("{name}/{table}") };
+                found.push(Layer { name, path: path.clone(), table: Some(table) });
+            }
+        } else {
+            found.push(Layer { name, path, table: None });
+        }
+        Ok(())
+    };
+    match kind.as_str() {
+        "zip" => {
+            let root = unpacked(copy)?;
+            let mut members = Vec::new();
+            walk(&root, &root, &mut members);
+            for member in members {
+                let name = member.to_string_lossy().replace('\\', "/");
+                let path = root.join(&member);
+                let ext = kind_of(&path);
+                if READABLE.contains(&ext.as_str()) {
+                    add(name, path, &mut found)?;
+                } else if SAID.contains(&ext.as_str()) && std::fs::metadata(&path).is_ok_and(|m| m.len() < 256 * 1024) {
+                    said.push(http::decode_text(std::fs::read(&path).unwrap_or_default()));
+                }
+            }
+        }
+        "gpkg" => add(String::new(), data, &mut found)?,
+        _ => found.push(Layer { name: file_name(&copy.about.url), path: data, table: None }),
+    }
+    if found.is_empty() {
+        return Err(format!("{} · {}", file_name(&copy.about.url), tr("bevat geen bestand met objecten dat we kunnen lezen", "holds no file of objects we can read")));
+    }
+    Ok((found, said.join("\n")))
+}
+
+fn layer(copy: &Copy, name: &str) -> Result<(Layer, String), String> {
+    let (found, said) = layers(copy)?;
+    let names: Vec<String> = found.iter().map(|l| l.name.clone()).collect();
+    let alone = !matches!(suffix(&copy.about.file).as_deref(), Some("zip" | "gpkg"));
+    match found.into_iter().find(|l| alone || l.name == name || pattern(&l.name) == name) {
+        Some(layer) => Ok((layer, said)),
+        None if names.len() == 1 => Err(format!("{name} · {} {}", tr("niet in dit bestand; het heet", "not in this file; it is called"), names[0])),
+        None => Err(format!("{name} · {} {}", tr("niet in dit bestand; het bevat", "not in this file; it holds"), names.join(", "))),
+    }
+}
+
+pub(super) fn pattern(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        match (c.is_ascii_digit(), out.ends_with('#')) {
+            (true, true) => {}
+            (true, false) => out.push('#'),
+            (false, _) => out.push(c),
+        }
+    }
+    out
+}
+
+fn number(v: f64) -> Json {
+    serde_json::Number::from_f64(v).map_or(Json::Null, Json::Number)
+}
+
+fn position(p: &[f64]) -> Json {
+    Json::Array(p.iter().copied().map(number).collect())
+}
+
+fn shape_json(points: Vec<Json>, lines: Vec<Json>, polygons: Vec<Json>) -> Json {
+    let count = points.len() + lines.len() + polygons.len();
+    let one = |kind: &str, many: &str, mut items: Vec<Json>| {
+        if items.len() == 1 { json!({"type": kind, "coordinates": items.remove(0)}) } else { json!({"type": many, "coordinates": items}) }
+    };
+    match (points.is_empty(), lines.is_empty(), polygons.is_empty()) {
+        _ if count == 0 => Json::Null,
+        (false, true, true) => one("Point", "MultiPoint", points),
+        (true, false, true) => one("LineString", "MultiLineString", lines),
+        (true, true, false) => one("Polygon", "MultiPolygon", polygons),
+        _ => {
+            let mut geometries: Vec<Json> = points.into_iter().map(|c| json!({"type": "Point", "coordinates": c})).collect();
+            geometries.extend(lines.into_iter().map(|c| json!({"type": "LineString", "coordinates": c})));
+            geometries.extend(polygons.into_iter().map(|c| json!({"type": "Polygon", "coordinates": c})));
+            json!({"type": "GeometryCollection", "geometries": geometries})
+        }
+    }
+}
+
+fn feature_json(f: Feature) -> Json {
+    let ring = |r: &[[f64; 2]]| Json::Array(r.iter().map(|p| position(p)).collect());
+    let in_area: Vec<bool> = (0..f.lines.len()).map(|i| f.areas.iter().any(|a| a.contains(&i))).collect();
+    let points = f.points.iter().map(|p| position(p)).collect();
+    let lines = f.lines.iter().zip(&in_area).filter(|(_, a)| !**a).map(|((l, _), _)| ring(l)).collect();
+    let polygons = f.areas.iter().map(|a| Json::Array(f.lines[a.clone()].iter().map(|(l, _)| ring(l)).collect())).collect();
+    json!({"type": "Feature", "properties": Json::Object(f.props), "geometry": shape_json(points, lines, polygons)})
+}
+
+fn meets(e: Option<[f64; 4]>, b: [f64; 4]) -> bool {
+    e.is_some_and(|e| e[0] <= b[2] && e[2] >= b[0] && e[1] <= b[3] && e[3] >= b[1])
+}
+
+fn extent(coordinates: &Json, into: &mut Option<[f64; 4]>) {
+    let Some(items) = coordinates.as_array() else { return };
+    if let Some((x, y)) = items.first().and_then(Json::as_f64).zip(items.get(1).and_then(Json::as_f64)) {
+        let e = into.get_or_insert([x, y, x, y]);
+        *e = [e[0].min(x), e[1].min(y), e[2].max(x), e[3].max(y)];
+        return;
+    }
+    items.iter().for_each(|item| extent(item, into));
+}
+
+fn bounds(geometry: &Json) -> Option<[f64; 4]> {
+    let mut e = None;
+    extent(&geometry["coordinates"], &mut e);
+    for g in geometry["geometries"].as_array().into_iter().flatten() {
+        if let Some(b) = bounds(g) {
+            let a = e.get_or_insert(b);
+            *a = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+        }
+    }
+    e
+}
+
+enum Source {
+    Package { path: PathBuf, table: String, geometry: String },
+    Shapes { path: PathBuf },
+    Stream { path: PathBuf },
+    Whole { features: Vec<Json> },
+}
+
+struct Opened {
+    source: Source,
+    crs: Option<String>,
+    north_first: bool,
+}
+
+fn whole(path: &Path, size: u64) -> Result<String, String> {
+    if size > READ_WHOLE {
+        return Err(format!("{} · {} MB: {}", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), size / (1024 * 1024),
+            tr("te groot om in één keer te lezen; vraag de leverancier om GeoPackage of GeoJSON", "too large to read at once; ask the supplier for GeoPackage or GeoJSON")));
+    }
+    Ok(http::decode_text(std::fs::read(path).map_err(fault)?))
+}
+
+fn open_layer(layer: &Layer, form_crs: Option<&str>) -> Result<Opened, String> {
+    let ext = kind_of(&layer.path);
+    let size = std::fs::metadata(&layer.path).map(|m| m.len()).unwrap_or(0);
+    let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false });
+    match (ext.as_str(), &layer.table) {
+        ("gpkg", Some(table)) => {
+            let db = rusqlite::Connection::open_with_flags(&layer.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("GeoPackage: {e}"))?;
+            let (_, geometry, srs) = files::gpkg_tables(&db)?.into_iter().find(|t| &t.0 == table).ok_or_else(|| format!("GeoPackage: {table}"))?;
+            plain(Source::Package { path: layer.path.clone(), table: table.clone(), geometry }, files::gpkg_crs(&db, srs))
+        }
+        ("shp", _) => {
+            let crs = std::fs::read_to_string(layer.path.with_extension("prj")).ok().as_deref().and_then(files::crs_from_wkt);
+            plain(Source::Shapes { path: layer.path.clone() }, crs)
+        }
+        ("geojson" | "json", _) => {
+            let mut crs = None;
+            scan(&layer.path, &mut |_| false, &mut crs)?;
+            plain(Source::Stream { path: layer.path.clone() }, Some(crs.unwrap_or_else(|| "EPSG:4326".into())))
+        }
+        ("gml", _) => {
+            let text = whole(&layer.path, size)?;
+            let named = text.find("srsName=\"").map(|i| &text[i + 9..]).and_then(|t| t.split('"').next()).map(str::to_owned);
+            let code = named.as_deref().map(crs::normalize);
+            let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
+            let page = gml::read(&text, &metres)?;
+            let north_first = named.as_deref().is_some_and(|n| (n.starts_with("urn:") || n.contains("opengis.net/def/crs")) && crs::northing_first(n));
+            Ok(Opened { source: Source::Whole { features: page.features }, crs: code, north_first })
+        }
+        _ => {
+            let data = match ext.as_str() {
+                "kmz" => files::kmz(&layer.path)?,
+                "kml" => files::kml(&whole(&layer.path, size)?)?,
+                "gpx" => files::gpx(&whole(&layer.path, size)?)?,
+                "csv" => files::csv_preferring(&whole(&layer.path, size)?, form_crs.is_some_and(|c| !crs::is_geographic(c)))?,
+                other => return Err(format!(".{other} · {}", tr("dit soort bestand lezen we niet", "we do not read this kind of file"))),
+            };
+            let crs = data.crs.clone().or(data.source_crs.clone());
+            plain(Source::Whole { features: data.features.into_iter().map(feature_json).collect() }, crs)
+        }
+    }
+}
+
+fn scan(path: &Path, each: &mut dyn FnMut(Json) -> bool, crs: &mut Option<String>) -> Result<bool, String> {
+    let mut reader = std::io::BufReader::with_capacity(1 << 16, std::fs::File::open(path).map_err(fault)?);
+    let (mut depth, mut in_string, mut escape, mut in_features, mut found) = (0usize, false, false, false, false);
+    let (mut text, mut last, mut key): (Vec<u8>, Option<String>, Option<String>) = (Vec::new(), None, None);
+    let mut capture: Option<(Vec<u8>, bool)> = None;
+    let mut buffer = vec![0u8; 1 << 16];
+    loop {
+        let n = reader.read(&mut buffer).map_err(fault)?;
+        if n == 0 {
+            break;
+        }
+        for &b in &buffer[..n] {
+            if let Some((bytes, _)) = capture.as_mut() {
+                bytes.push(b);
+            }
+            if in_string {
+                if escape {
+                    escape = false;
+                } else if b == b'\\' {
+                    escape = true;
+                } else if b == b'"' {
+                    in_string = false;
+                    if depth == 1 {
+                        last = Some(String::from_utf8_lossy(&text).into_owned());
+                    }
+                } else if depth == 1 {
+                    text.push(b);
+                }
+                continue;
+            }
+            match b {
+                b'"' => {
+                    in_string = true;
+                    text.clear();
+                }
+                b':' if depth == 1 => key = last.take(),
+                b',' if depth == 1 => key = None,
+                b'{' | b'[' => {
+                    if depth == 1 && b == b'[' && key.as_deref() == Some("features") {
+                        in_features = true;
+                        found = true;
+                    } else if depth == 1 && b == b'{' && key.as_deref() == Some("crs") {
+                        capture = Some((vec![b], false));
+                    } else if depth == 2 && in_features && b == b'{' {
+                        capture = Some((vec![b], true));
+                    }
+                    depth += 1;
+                }
+                b'}' | b']' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 1 && in_features && b == b']' {
+                        in_features = false;
+                    }
+                    let closes = capture.as_ref().is_some_and(|(_, feature)| depth == if *feature { 2 } else { 1 });
+                    if let Some((bytes, feature)) = capture.take_if(|_| closes) {
+                        let value: Json = serde_json::from_slice(&bytes).map_err(|e| format!("GeoJSON: {e}"))?;
+                        if !feature {
+                            *crs = value["properties"]["name"].as_str().map(crs::normalize);
+                        } else if !each(value) {
+                            return Ok(true);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if depth != 0 || in_string {
+        return Err(tr("GeoJSON: het bestand houdt halverwege op", "GeoJSON: the file stops halfway").into());
+    }
+    Ok(found)
+}
+
+fn stream(path: &Path, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
+    let mut crs = None;
+    if !scan(path, each, &mut crs)? {
+        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let value: Json = serde_json::from_str(&whole(path, size)?).map_err(|e| format!("GeoJSON: {e}"))?;
+        if value["type"] == "Feature" {
+            each(value);
+        }
+    }
+    Ok(())
+}
+
+fn sql_value(v: rusqlite::types::ValueRef) -> Option<Json> {
+    use rusqlite::types::ValueRef;
+    Some(match v {
+        ValueRef::Null => Json::Null,
+        ValueRef::Integer(x) => Json::from(x),
+        ValueRef::Real(x) => number(x),
+        ValueRef::Text(t) => Json::String(String::from_utf8_lossy(t).into_owned()),
+        ValueRef::Blob(_) => return None,
+    })
+}
+
+fn package_shape(blob: &[u8]) -> Result<Json, String> {
+    let shapes = files::gpkg_shapes(blob)?;
+    let line = |l: &Vec<[f64; 3]>| Json::Array(l.iter().map(|p| position(p)).collect());
+    Ok(shape_json(
+        shapes.points.iter().map(|p| position(p)).collect(),
+        shapes.lines.iter().map(line).collect(),
+        shapes.polygons.iter().map(|rings| Json::Array(rings.iter().map(line).collect())).collect(),
+    ))
+}
+
+fn package(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
+    let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
+    let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
+    let index = format!("rtree_{table}_{geometry}");
+    let indexed = db.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?1", [&index], |r| r.get::<_, i64>(0)).map_err(err)? > 0;
+    let mut sql = format!("SELECT * FROM {}", files::sql_name(table));
+    if let (Some(_), true) = (area, indexed) {
+        sql.push_str(&format!(" WHERE rowid IN (SELECT id FROM {} WHERE maxx >= ?1 AND minx <= ?3 AND maxy >= ?2 AND miny <= ?4)", files::sql_name(&index)));
+    }
+    let mut statement = db.prepare(&sql).map_err(err)?;
+    let names: Vec<String> = statement.column_names().into_iter().map(str::to_owned).collect();
+    let mut rows = match area.filter(|_| indexed) {
+        Some(b) => statement.query(b),
+        None => statement.query([]),
+    }.map_err(err)?;
+    while let Some(row) = rows.next().map_err(err)? {
+        let mut properties = Map::new();
+        let mut shape = Json::Null;
+        for (i, name) in names.iter().enumerate() {
+            let value = row.get_ref(i).map_err(err)?;
+            if name.eq_ignore_ascii_case(geometry) {
+                if let rusqlite::types::ValueRef::Blob(blob) = value {
+                    shape = package_shape(blob).unwrap_or_else(|e| {
+                        properties.insert(gml::UNREAD.into(), Json::String(e));
+                        Json::Null
+                    });
+                }
+            } else if let Some(value) = sql_value(value) {
+                properties.insert(name.clone(), value);
+            }
+        }
+        if !each(json!({"type": "Feature", "properties": properties, "geometry": shape})) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn clockwise(ring: &[Json]) -> bool {
+    let xy = |p: &Json| (p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0));
+    ring.windows(2).map(|w| {
+        let ((x0, y0), (x1, y1)) = (xy(&w[0]), xy(&w[1]));
+        (x1 - x0) * (y1 + y0)
+    }).sum::<f64>() > 0.0
+}
+
+fn shapes(path: &Path, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
+    use shapefile::Shape;
+    let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("Shapefile: {e}"))?;
+    for item in reader.iter_shapes_and_records() {
+        let (shape, record) = item.map_err(|e| format!("Shapefile: {e}"))?;
+        let properties: Map<String, Json> = record.into_iter().map(|(k, v)| (k, files::dbf_value(&v))).collect();
+        let xy = |x: f64, y: f64| position(&[x, y]);
+        let xyz = |x: f64, y: f64, z: f64| position(&[x, y, z]);
+        let polygons = |rings: Vec<Vec<Json>>| {
+            let mut out: Vec<Vec<Json>> = Vec::new();
+            for ring in rings {
+                match out.last_mut() {
+                    Some(polygon) if !clockwise(&ring) => polygon.push(Json::Array(ring)),
+                    _ => out.push(vec![Json::Array(ring)]),
+                }
+            }
+            out.into_iter().map(Json::Array).collect()
+        };
+        let geometry = match shape {
+            Shape::NullShape | Shape::Multipatch(_) => Json::Null,
+            Shape::Point(p) => shape_json(vec![xy(p.x, p.y)], vec![], vec![]),
+            Shape::PointM(p) => shape_json(vec![xy(p.x, p.y)], vec![], vec![]),
+            Shape::PointZ(p) => shape_json(vec![xyz(p.x, p.y, p.z)], vec![], vec![]),
+            Shape::Multipoint(m) => shape_json(m.points().iter().map(|p| xy(p.x, p.y)).collect(), vec![], vec![]),
+            Shape::MultipointM(m) => shape_json(m.points().iter().map(|p| xy(p.x, p.y)).collect(), vec![], vec![]),
+            Shape::MultipointZ(m) => shape_json(m.points().iter().map(|p| xyz(p.x, p.y, p.z)).collect(), vec![], vec![]),
+            Shape::Polyline(l) => shape_json(vec![], l.parts().iter().map(|part| Json::Array(part.iter().map(|p| xy(p.x, p.y)).collect())).collect(), vec![]),
+            Shape::PolylineM(l) => shape_json(vec![], l.parts().iter().map(|part| Json::Array(part.iter().map(|p| xy(p.x, p.y)).collect())).collect(), vec![]),
+            Shape::PolylineZ(l) => shape_json(vec![], l.parts().iter().map(|part| Json::Array(part.iter().map(|p| xyz(p.x, p.y, p.z)).collect())).collect(), vec![]),
+            Shape::Polygon(g) => shape_json(vec![], vec![], polygons(g.rings().iter().map(|r| r.points().iter().map(|p| xy(p.x, p.y)).collect()).collect())),
+            Shape::PolygonM(g) => shape_json(vec![], vec![], polygons(g.rings().iter().map(|r| r.points().iter().map(|p| xy(p.x, p.y)).collect()).collect())),
+            Shape::PolygonZ(g) => shape_json(vec![], vec![], polygons(g.rings().iter().map(|r| r.points().iter().map(|p| xyz(p.x, p.y, p.z)).collect()).collect())),
+        };
+        if !each(json!({"type": "Feature", "properties": properties, "geometry": geometry})) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn read(source: &Source, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
+    let mut within = |feature: Json| if area.is_none_or(|b| meets(bounds(&feature["geometry"]), b)) { each(feature) } else { true };
+    match source {
+        Source::Package { path, table, geometry } => package(path, table, geometry, area, &mut within),
+        Source::Shapes { path } => shapes(path, &mut within),
+        Source::Stream { path } => stream(path, &mut within),
+        Source::Whole { features } => {
+            for feature in features {
+                if !within(feature.clone()) {
+                    break;
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn fields(sample: &[Json]) -> Vec<Field> {
+    let mut fields: Vec<Field> = Vec::new();
+    for feature in sample {
+        for (name, value) in feature["properties"].as_object().into_iter().flatten() {
+            let at = match fields.iter().position(|f| &f.name == name) {
+                Some(at) => at,
+                None => {
+                    fields.push(Field { name: name.clone(), number: true, ..Field::default() });
+                    fields.len() - 1
+                }
+            };
+            if !value.is_null() && !value.is_number() {
+                fields[at].number = false;
+            }
+        }
+    }
+    fields
+}
+
+struct Opening<'a> {
+    copy: Copy,
+    layer: Layer,
+    opened: Opened,
+    said: String,
+    form_crs: Option<&'a str>,
+}
+
+fn opening<'a>(server: &'a Server, url: &str) -> Result<Opening<'a>, String> {
+    let copy = copy(server, url)?;
+    let (layer, said) = layer(&copy, &server.layer.name)?;
+    let form_crs = server.form.crs.as_deref();
+    let opened = open_layer(&layer, form_crs)?;
+    Ok(Opening { copy, layer, opened, said, form_crs })
+}
+
+impl Opening<'_> {
+    fn crs(&self) -> Result<String, String> {
+        let code = self.form_crs.map(str::to_owned).or_else(|| self.opened.crs.clone()).ok_or_else(|| format!("{} · {}", self.layer.name,
+            tr("het bestand zegt niet in welk coördinatenstelsel het staat; zet crs in het formulier met de woorden van de leverancier",
+               "the file does not say which coordinate system it is in; set crs in the form with the supplier's words")))?;
+        crs::ensure(&code)?;
+        Ok(code)
+    }
+}
+
+pub(super) struct Download<'a> {
+    opening: Opening<'a>,
+    crs: String,
+}
+
+impl Technique for Reader {
+    fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
+        let plain = address.split('#').next().unwrap_or(address).to_owned();
+        let path = path_of(address);
+        if suffix(path.strip_suffix(".gz").unwrap_or(&path)).is_some_and(|e| SUFFIXES.contains(&e.as_str())) {
+            return Some((plain, None));
+        }
+        let answer = answer?;
+        let typed = matches!(answer.json["type"].as_str(), Some("FeatureCollection" | "Feature")) && answer.json["links"].is_null();
+        (typed || sniffed(answer.text.as_bytes()).is_some()).then_some((plain, None))
+    }
+
+    fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
+        let url = &server.form.url;
+        let size = http::content_length(url).ok();
+        let cached = std::fs::read(folder_for(url).join("about.json")).is_ok();
+        if size.is_some_and(|s| s > LISTED_UNASKED) && !cached {
+            let mb = size.unwrap_or(0) / (1024 * 1024);
+            return Ok(vec![Offered {
+                name: file_name(url),
+                title: file_name(url),
+                size,
+                said: format!("{mb} MB. {}", tr("Pas bij GIS_FORM_DRAFT wordt het binnengehaald; dan blijkt welke lagen erin zitten.", "It is downloaded only by GIS_FORM_DRAFT; that shows which layers it holds.")),
+                ..Offered::default()
+            }]);
+        }
+        offered(server, url, |name| name.to_owned()).map_err(Fault::Failed)
+    }
+
+    fn describe(&self, server: &Server) -> Result<Offered, String> {
+        described(server, &server.form.url)
+    }
+
+    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
+        server.objects_only()?;
+        Ok(Box::new(downloaded(server, &server.form.url)?))
+    }
+}
+
+pub(super) fn offered(server: &Server, url: &str, named: impl Fn(&str) -> String) -> Result<Vec<Offered>, String> {
+    let copy = copy(server, url)?;
+    let (found, said) = layers(&copy)?;
+    Ok(found.into_iter().map(|l| Offered { title: named(&l.name), name: named(&l.name), size: Some(copy.about.size), said: said.clone(), ..Offered::default() }).collect())
+}
+
+pub(super) fn downloaded<'a>(server: &'a Server, url: &str) -> Result<Download<'a>, String> {
+    let opening = opening(server, url)?;
+    let crs = opening.crs()?;
+    Ok(Download { opening, crs })
+}
+
+pub(super) fn described(server: &Server, url: &str) -> Result<Offered, String> {
+    let opening = opening(server, url)?;
+    let code = opening.crs()?;
+    let (mut sample, mut count, mut bbox) = (Vec::new(), 0u64, None);
+    read(&opening.opened.source, None, &mut |feature| {
+        count += 1;
+        if let Some(b) = bounds(&feature["geometry"]) {
+            let a = bbox.get_or_insert(b);
+            *a = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+        }
+        if sample.len() < SAMPLED {
+            sample.push(feature);
+        }
+        true
+    })?;
+    let lonlat = bbox.and_then(|b| {
+        let t = Transformer::new(&code, "EPSG:4326").ok()?;
+        let flip = |p: [f64; 2]| if opening.opened.north_first { [p[1], p[0]] } else { p };
+        let corners: Vec<[f64; 2]> = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].into_iter().filter_map(|p| t.probe(flip(p)).ok()).collect();
+        (corners.len() == 4).then(|| [
+            corners.iter().map(|p| p[0]).fold(f64::MAX, f64::min), corners.iter().map(|p| p[1]).fold(f64::MAX, f64::min),
+            corners.iter().map(|p| p[0]).fold(f64::MIN, f64::max), corners.iter().map(|p| p[1]).fold(f64::MIN, f64::max),
+        ])
+    });
+    Ok(Offered {
+        name: opening.layer.name.clone(),
+        title: opening.layer.name.clone(),
+        crs: vec![code.clone()],
+        storage: Some(code),
+        extent: lonlat,
+        fields: fields(&sample),
+        count: Some(count),
+        size: Some(opening.copy.about.size),
+        said: opening.said.clone(),
+        ..Offered::default()
+    })
+}
+
+impl Session for Download<'_> {
+    fn crs(&self) -> &str {
+        &self.crs
+    }
+
+    fn north_first(&self) -> bool {
+        self.opening.opened.north_first
+    }
+
+    fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
+        let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
+        let (mut features, mut matched) = (Vec::new(), 0u64);
+        let read = read(&self.opening.opened.source, Some(bbox), &mut |feature| {
+            matched += 1;
+            if (features.len() as u64) < room {
+                features.push(feature);
+            }
+            true
+        });
+        let end = match read {
+            Err(error) => End::Failed(error),
+            Ok(()) if matched > room => End::Capped,
+            Ok(()) => End::All,
+        };
+        Part { features, matched: Some(matched), end }
+    }
+
+    fn notes(&self) -> Vec<Note> {
+        vec![self.opening.copy.note()]
+    }
+}

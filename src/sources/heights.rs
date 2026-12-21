@@ -1,0 +1,673 @@
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+
+use serde::Serialize;
+
+use crate::gis::terrain::Grid;
+use crate::gis::crs::{self, Transformer, XY};
+use crate::gis::site::envelope;
+use crate::lang::tr;
+use crate::sources::fetch::{Fault, Server};
+use crate::sources::form::{self, Delivery, Form, Layer, Meaning, Model};
+use crate::sources::{store, techniques};
+
+const SHIPPED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/forms.rs"));
+pub(crate) const SIDE: usize = 2000;
+const READS: usize = 3;
+const EARTH: [f32; 2] = [-11_000.0, 9_000.0];
+const SAMPLER_CELLS: f64 = 500.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Lattice {
+    pub x0: f64,
+    pub y1: f64,
+    pub dx: f64,
+    pub dy: f64,
+    pub w: usize,
+    pub h: usize,
+}
+
+impl Lattice {
+    pub fn bbox(&self) -> [f64; 4] {
+        [self.x0, self.y1 - self.h as f64 * self.dy, self.x0 + self.w as f64 * self.dx, self.y1]
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Raw {
+    pub at: Lattice,
+    pub z: Vec<f32>,
+}
+
+impl Raw {
+    fn value(&self, c: i64, r: i64) -> Option<f64> {
+        if c < 0 || r < 0 || c as usize >= self.at.w || r as usize >= self.at.h {
+            return None;
+        }
+        let v = self.z[r as usize * self.at.w + c as usize];
+        v.is_finite().then_some(f64::from(v))
+    }
+
+    fn holds(&self, x: f64, y: f64) -> bool {
+        let b = self.at.bbox();
+        self.at.w > 0 && x >= b[0] && x < b[2] && y > b[1] && y <= b[3]
+    }
+
+    pub fn nearest(&self, x: f64, y: f64) -> Option<f64> {
+        if !self.holds(x, y) {
+            return None;
+        }
+        self.value(((x - self.at.x0) / self.at.dx).floor() as i64, ((self.at.y1 - y) / self.at.dy).floor() as i64)
+    }
+
+    pub fn bilinear(&self, x: f64, y: f64) -> Option<f64> {
+        if !self.holds(x, y) {
+            return None;
+        }
+        let fx = (x - self.at.x0) / self.at.dx - 0.5;
+        let fy = (self.at.y1 - y) / self.at.dy - 0.5;
+        let (c0, r0) = (fx.floor() as i64, fy.floor() as i64);
+        let (tx, ty) = (fx - c0 as f64, fy - r0 as f64);
+        match (self.value(c0, r0), self.value(c0 + 1, r0), self.value(c0, r0 + 1), self.value(c0 + 1, r0 + 1)) {
+            (Some(a), Some(b), Some(c), Some(d)) => {
+                let top = a + (b - a) * tx;
+                Some(top + (c + (d - c) * tx - top) * ty)
+            }
+            _ => self.nearest(x, y),
+        }
+    }
+}
+
+pub trait Grids: Sync {
+    fn coverage(&self, server: &Server) -> Result<Box<dyn Coverage>, Fault>;
+}
+
+pub trait Coverage: Send {
+    fn crs(&self) -> String;
+    fn cell(&self) -> Option<f64>;
+    fn most(&self) -> usize {
+        SIDE * SIDE
+    }
+    fn said(&self) -> String {
+        String::new()
+    }
+    fn extent(&self) -> Option<[f64; 4]> {
+        None
+    }
+    fn read(&mut self, server: &Server, bbox: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault>;
+}
+
+pub fn band(form: &Form, layer: &Layer) -> u32 {
+    form.meaning(&layer.name).and_then(|m| m.properties.get("height")).and_then(|p| p.band).unwrap_or(1)
+}
+
+pub fn nodata(form: &Form) -> Option<f64> {
+    match &form.encoding {
+        Some(form::Encoding::Band(b)) => b.nodata,
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "note", rename_all = "kebab-case")]
+pub enum Note {
+    Thinned { asked: f64, used: f64, points: u64, budget: u64 },
+    Gaps { share: f64 },
+    Unproven { claims: Vec<String> },
+    Measured { claims: Vec<String> },
+    Coarser { native: f64, used: f64 },
+}
+
+impl Note {
+    pub fn says(&self) -> String {
+        match self {
+            Note::Thinned { asked, used, points, budget } => format!("{} {asked} m {} {used} m: {points} {} {budget}.", tr("Uitgedund van", "Thinned out from"), tr("naar", "to"), tr("punten binnen de grens van", "points within the limit of")),
+            Note::Gaps { share } => format!("{:.0} % {}", share * 100.0, tr("van het gebied zonder hoogte (water, gebouwen of buiten de dekking).", "of the area without a height (water, buildings or outside the coverage).")),
+            Note::Unproven { claims } => format!("{} {}", tr("Niet bewezen, dus onbekend:", "Not proven, so unknown:"), claims.join(", ")),
+            Note::Measured { claims } => format!("{} {}", tr("Gemeten, niet door de leverancier gezegd:", "Measured, not stated by the supplier:"), claims.join(", ")),
+            Note::Coarser { native, used } => format!("{} {native} m, {} {used} m.", tr("De bron heeft cellen van", "The source has cells of"), tr("gelezen op", "read at")),
+        }
+    }
+}
+
+pub struct Ground {
+    form: Form,
+    layer: String,
+    key: Option<String>,
+    coverage: Box<dyn Coverage>,
+    pub crs: String,
+    pub native: f64,
+    factor: f64,
+    pub datum: Option<u32>,
+    pub model: Option<Model>,
+    pub unproven: BTreeSet<String>,
+    pub measured: BTreeSet<String>,
+}
+
+fn never() -> bool {
+    false
+}
+
+impl Ground {
+    pub fn open(form: &Form, layer: Option<&str>, key: Option<&str>) -> Result<Ground, String> {
+        if form.delivery != Delivery::Heights {
+            return Err(format!("{} · {}", form.id, tr("levert geen hoogtes", "delivers no heights")));
+        }
+        let layer = match layer {
+            Some(name) => form.layer(name).ok_or_else(|| format!("{name} · {}", tr("geen laag van dit formulier", "not a layer of this form")))?,
+            None => form.layers.first().ok_or_else(|| tr("het formulier heeft geen laag", "the form has no layer").to_string())?,
+        };
+        let technique = techniques::find(&form.technique)?;
+        let grids = technique.grids().ok_or_else(|| format!("{} · {}", form.technique, tr("levert geen hoogtes", "delivers no heights")))?;
+        let key = key.map(str::to_owned).or_else(|| store::key(&form.id));
+        if form.key.is_some() && key.is_none() {
+            return Err(format!("{} · {}", form.key.as_ref().map_or("", |k| k.name.as_str()), tr("deze bron vraagt een sleutel", "this source needs a key")));
+        }
+        let server = Server::new(form, layer, key.as_deref(), &never);
+        let coverage = grids.coverage(&server).map_err(|f| server.redact(&f.message()))?;
+        let crs = form.crs.clone().unwrap_or_else(|| coverage.crs());
+        crs::ensure(&crs)?;
+        let meaning = form.meaning(&layer.name);
+        let unproven = meaning.map(Meaning::unproven).unwrap_or_default();
+        let measured = meaning.map(|m| m.evidence.iter().filter(|(c, e)| e.measured.is_some() && !unproven.contains(*c)).map(|(c, _)| c.clone()).collect()).unwrap_or_default();
+        let height = meaning.and_then(|m| m.properties.get("height"));
+        let unit_known = !unproven.contains("properties.height.unit");
+        let factor = match height.and_then(|h| h.unit) {
+            Some(unit) if unit_known => unit.to_si(),
+            _ => return Err(format!("{} · {}", form.id, tr("de eenheid van de hoogtes is niet bewezen: geef properties.height.unit met het bewijs van de leverancier", "the unit of the heights is not proven: give properties.height.unit with the supplier's evidence"))),
+        };
+        let datum = height.and_then(|h| h.datum.as_deref()).and_then(form::epsg).filter(|_| !unproven.contains("properties.height.datum"));
+        let model = meaning.and_then(|m| m.model).filter(|_| !unproven.contains("model"));
+        let native = form.cell.or(coverage.cell()).filter(|c| *c > 0.0).unwrap_or(1.0);
+        Ok(Ground { form: form.clone(), layer: layer.name.clone(), key, coverage, crs, native, factor, datum, model, unproven, measured })
+    }
+
+    pub fn form(&self) -> &Form {
+        &self.form
+    }
+
+    pub fn layer(&self) -> &str {
+        &self.layer
+    }
+
+    pub fn said(&self) -> String {
+        self.coverage.said()
+    }
+
+    pub fn declared_cell(&self) -> Option<f64> {
+        self.coverage.cell()
+    }
+
+    pub fn reference(&self) -> String {
+        format!("{}@{}", self.form.id, self.form.revision)
+    }
+
+    pub fn name(&self) -> String {
+        form_name(&self.form)
+    }
+
+    pub fn attribution(&self) -> &str {
+        &self.form.attribution
+    }
+
+    pub fn datum_name(&self) -> Option<String> {
+        self.datum.map(|d| datum_name(d).unwrap_or_else(|| format!("EPSG:{d}")))
+    }
+
+    fn read(&mut self, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool) -> Result<Vec<Raw>, String> {
+        let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
+        let server = Server::new(&self.form, &layer, self.key.as_deref(), cancelled);
+        let mut impossible = 0.0;
+        for _ in 0..READS {
+            let mut pieces = self.coverage.read(&server, bbox, cell).map_err(|f| server.redact(&f.message()))?;
+            if self.factor != 1.0 {
+                for piece in &mut pieces {
+                    piece.z.iter_mut().for_each(|v| *v = (f64::from(*v) * self.factor) as f32);
+                }
+            }
+            match pieces.iter().flat_map(|p| &p.z).find(|z| z.is_finite() && !(EARTH[0]..=EARTH[1]).contains(*z)) {
+                Some(z) => impossible = *z,
+                None => return Ok(pieces),
+            }
+        }
+        Err(format!("{} · {} {impossible} m", self.form.id, tr("de leverancier stuurde steeds een onmogelijke hoogte, zoals", "the supplier kept sending an impossible height, such as")))
+    }
+
+    pub fn grid(&mut self, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<Grid, String> {
+        let cell = cell.max(self.native);
+        let snap = |v: f64, up: bool| if up { (v / cell).ceil() * cell } else { (v / cell).floor() * cell };
+        let (x0, y0, x1, y1) = (snap(bbox[0], false), snap(bbox[1], false), snap(bbox[2], true), snap(bbox[3], true));
+        let (w, h) = (((x1 - x0) / cell).round() as usize, ((y1 - y0) / cell).round() as usize);
+        if w == 0 || h == 0 || !bbox.iter().all(|v| v.is_finite()) {
+            return Err(tr("leeg gebied", "empty area").into());
+        }
+        if w * h > 36_000_000 {
+            return Err(format!("{w} × {h} {}", tr("cellen is te veel; kies een grovere celgrootte of een kleiner gebied", "cells is too many; choose a coarser cell or a smaller area")));
+        }
+        let mut grid = Grid { x0, y1, cell, w, h, z: vec![f32::NAN; w * h] };
+        let side = ((self.coverage.most() as f64).sqrt().floor() as usize).max(1);
+        let step = side as f64 * cell;
+        let (nx, ny) = (((x1 - x0) / step).ceil() as usize, ((y1 - y0) / step).ceil() as usize);
+        let name = self.name();
+        for ty in 0..ny {
+            for tx in 0..nx {
+                if cancelled() {
+                    return Err(tr("Afgebroken.", "Cancelled.").into());
+                }
+                progress(format!("{name}: {} {}/{}…", tr("tegel", "tile"), ty * nx + tx + 1, nx * ny));
+                let b = [x0 + tx as f64 * step, y0 + ty as f64 * step, (x0 + (tx + 1) as f64 * step).min(x1), (y0 + (ty + 1) as f64 * step).min(y1)];
+                let pieces = self.read(b, cell, cancelled)?;
+                let (c0, c1) = (((b[0] - x0) / cell).round() as usize, ((b[2] - x0) / cell).round() as usize);
+                let (r0, r1) = (((y1 - b[3]) / cell).round() as usize, ((y1 - b[1]) / cell).round() as usize);
+                for r in r0..r1.min(h) {
+                    for c in c0..c1.min(w) {
+                        let [x, y] = grid.centre(c, r);
+                        if let Some(v) = pieces.iter().find_map(|p| p.nearest(x, y)) {
+                            grid.z[r * w + c] = v as f32;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(grid)
+    }
+
+    pub fn grid_in(&mut self, target: &str, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<Grid, String> {
+        if crs::normalize(target) == crs::normalize(&self.crs) {
+            return self.grid(bbox, cell, cancelled, progress);
+        }
+        crs::ensure(target)?;
+        let to_native = Transformer::new(target, &self.crs)?;
+        let snap = |v: f64, up: bool| if up { (v / cell).ceil() * cell } else { (v / cell).floor() * cell };
+        let (x0, y0, x1, y1) = (snap(bbox[0], false), snap(bbox[1], false), snap(bbox[2], true), snap(bbox[3], true));
+        let (w, h) = (((x1 - x0) / cell).round() as usize, ((y1 - y0) / cell).round() as usize);
+        if w == 0 || h == 0 {
+            return Err(tr("leeg gebied", "empty area").into());
+        }
+        if w * h > 36_000_000 {
+            return Err(format!("{w} × {h} {}", tr("cellen is te veel; kies een grovere celgrootte of een kleiner gebied", "cells is too many; choose a coarser cell or a smaller area")));
+        }
+        let native_box = envelope([x0, y0, x1, y1], &to_native)?;
+        let middle = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+        let scale = {
+            let a = to_native.apply(middle)?;
+            let b = to_native.apply([middle[0] + cell, middle[1]])?;
+            let c = to_native.apply([middle[0], middle[1] + cell])?;
+            ((b[0] - a[0]).hypot(b[1] - a[1]).min((c[0] - a[0]).hypot(c[1] - a[1]))) / cell
+        };
+        let native_cell = (cell * scale).max(self.native_in_crs());
+        let margin = 2.0 * native_cell;
+        let native_box = [native_box[0] - margin, native_box[1] - margin, native_box[2] + margin, native_box[3] + margin];
+        let side = ((self.coverage.most() as f64).sqrt().floor() as usize).max(1) as f64 * native_cell;
+        let (nx, ny) = (((native_box[2] - native_box[0]) / side).ceil().max(1.0) as usize, ((native_box[3] - native_box[1]) / side).ceil().max(1.0) as usize);
+        let name = self.name();
+        let mut pieces = Vec::new();
+        for ty in 0..ny {
+            for tx in 0..nx {
+                if cancelled() {
+                    return Err(tr("Afgebroken.", "Cancelled.").into());
+                }
+                progress(format!("{name}: {} {}/{}…", tr("tegel", "tile"), ty * nx + tx + 1, nx * ny));
+                let b = [native_box[0] + tx as f64 * side, native_box[1] + ty as f64 * side, (native_box[0] + (tx + 1) as f64 * side).min(native_box[2]), (native_box[1] + (ty + 1) as f64 * side).min(native_box[3])];
+                pieces.extend(self.read(b, native_cell, cancelled)?);
+            }
+        }
+        progress(tr("Hoogtes herbemonsteren…", "Resampling heights…").into());
+        let mut grid = Grid { x0, y1, cell, w, h, z: vec![f32::NAN; w * h] };
+        for r in 0..h {
+            for c in 0..w {
+                if let Ok([x, y]) = to_native.apply(grid.centre(c, r)) {
+                    if let Some(v) = pieces.iter().find_map(|p| p.bilinear(x, y)) {
+                        grid.z[r * w + c] = v as f32;
+                    }
+                }
+            }
+        }
+        Ok(grid)
+    }
+
+    fn native_in_crs(&self) -> f64 {
+        match self.coverage.cell() {
+            Some(c) => c,
+            None if crs::in_metres(&self.crs).unwrap_or(false) => self.native,
+            None => 0.0,
+        }
+    }
+
+    pub fn notes(&self, grid: &Grid) -> Vec<Note> {
+        let mut notes = Vec::new();
+        let gaps = 1.0 - grid.coverage();
+        if gaps > 0.005 {
+            notes.push(Note::Gaps { share: gaps });
+        }
+        notes.extend(self.claims_said());
+        notes
+    }
+
+    pub fn claims_said(&self) -> Vec<Note> {
+        let mut notes = Vec::new();
+        if !self.unproven.is_empty() {
+            notes.push(Note::Unproven { claims: self.unproven.iter().cloned().collect() });
+        }
+        if !self.measured.is_empty() {
+            notes.push(Note::Measured { claims: self.measured.iter().cloned().collect() });
+        }
+        notes
+    }
+}
+
+pub struct Sampler {
+    ground: Arc<Mutex<Ground>>,
+    to_native: Option<Transformer>,
+    cell: f64,
+    blocks: HashMap<(i64, i64), Vec<Raw>>,
+    pub error: Option<String>,
+}
+
+impl Sampler {
+    pub fn new(ground: Arc<Mutex<Ground>>, crs: &str, cell: f64) -> Result<Sampler, String> {
+        crs::ensure(crs)?;
+        let (to_native, cell) = {
+            let g = ground.lock().unwrap();
+            let to_native = (crs::normalize(crs) != crs::normalize(&g.crs)).then(|| Transformer::new(crs, &g.crs)).transpose()?;
+            let cell = if to_native.is_none() { cell.max(g.native) } else { g.native_in_crs().max(f64::MIN_POSITIVE) };
+            (to_native, cell)
+        };
+        Ok(Sampler { ground, to_native, cell, blocks: HashMap::new(), error: None })
+    }
+
+    pub fn error(&self) -> Option<String> {
+        self.error.clone()
+    }
+
+    pub fn height(&mut self, x: f64, y: f64) -> Option<f64> {
+        let [x, y] = match &self.to_native {
+            Some(t) => t.apply([x, y]).ok()?,
+            None => [x, y],
+        };
+        let span = SAMPLER_CELLS * self.cell;
+        let key = ((x / span).floor() as i64, (y / span).floor() as i64);
+        if !self.blocks.contains_key(&key) {
+            let m = 4.0 * self.cell;
+            let b = [key.0 as f64 * span - m, key.1 as f64 * span - m, (key.0 + 1) as f64 * span + m, (key.1 + 1) as f64 * span + m];
+            let pieces = match self.ground.lock().unwrap().read(b, self.cell, &never) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.error.get_or_insert(e);
+                    Vec::new()
+                }
+            };
+            self.blocks.insert(key, pieces);
+        }
+        self.blocks.get(&key)?.iter().find_map(|p| p.bilinear(x, y))
+    }
+}
+
+pub fn form_name(form: &Form) -> String {
+    let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
+    form.name.get(language).or_else(|| form.name.get("en")).cloned().unwrap_or_else(|| form.id.clone())
+}
+
+pub fn datum_name(code: u32) -> Option<String> {
+    include_str!("../../assets/kinds/datums.tsv").lines().skip(1).filter_map(|l| l.split_once('\t')).find(|(c, _)| c.parse() == Ok(code)).map(|(_, n)| n.trim().to_owned())
+}
+
+pub fn shipped() -> Vec<Form> {
+    SHIPPED
+        .iter()
+        .filter_map(|(_, json)| Form::parse(json, crate::sources::forms::kinds()).ok().map(|f| (f, json)))
+        .filter(|(f, json)| if any_form() { crate::sources::forms::checked(f, json) } else { BEFORE_THINGS.contains(&f.id.as_str()) })
+        .map(|(f, _)| f)
+        .collect()
+}
+
+pub fn delivers(name: &str) -> bool {
+    named(name).is_ok_and(|f| f.is_some())
+}
+
+pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site::Site>, reply: Option<crate::civiel::api::Reply>, a: &crate::civiel::api::Args) {
+    use crate::civiel::{levering::Choice, terrein};
+    let Some(site) = site else {
+        return crate::bridge::with_command_context(target, None, reply, || {
+            crate::bridge::error(tr("Stel eerst de projectlocatie in (GIS_SITE): de hoogtes worden naar het stelsel van de tekening omgezet.", "Set the project location first (GIS_SITE): the heights are transformed to the drawing's CRS."))
+        });
+    };
+    let Some(placing) = crate::things::placing() else {
+        return crate::bridge::with_command_context(target, Some(site), reply, || crate::bridge::error(tr("Er wordt al een bron geplaatst; GIS_SOURCE STOP breekt die af.", "A source is already being placed; GIS_SOURCE STOP cancels it.")));
+    };
+    let asked = (|| -> Result<_, String> {
+        let form = named(a.str("FORM").unwrap_or_default())?.ok_or_else(|| tr("geen hoogteformulier", "no heights form").to_string())?;
+        let area = crate::things::area(a, &site)?;
+        let area = if crs::normalize(&area.crs) == crs::normalize(&site.crs) { area.bbox } else { envelope(area.bbox, &Transformer::new(&area.crs, &site.crs)?)? };
+        let choice = Choice::from_args(a.str("VERVANGT").or(a.str("REPLACES")), a.str("BOVEN").or(a.str("ABOVE")), a.str("ONDER").or(a.str("BELOW")))?;
+        let mut opt = crate::civiel::CivielOptions::default();
+        if let Some(spacing) = a.str("SPACING").or(a.str("AFSTAND")) {
+            opt.ahn_spacing = spacing.replace(',', ".").parse().map_err(|_| format!("SPACING={spacing}: {}", tr("een afstand in meter", "a distance in metres")))?;
+        }
+        let heights = terrein::Heights { form, layer: a.str("LAYER").map(str::to_owned), area: Some(area) };
+        Ok((opt, heights, choice))
+    })();
+    let (opt, heights, choice) = match asked {
+        Ok(asked) => asked,
+        Err(e) => {
+            drop(placing);
+            return crate::bridge::with_command_context(target, Some(site), reply, || crate::bridge::error(&e));
+        }
+    };
+    std::thread::spawn(move || {
+        crate::bridge::with_command_context(target, Some(site), reply, || {
+            let outcome = terrein::create(&opt, terrein::TinSource::Form(Box::new(heights)), &choice, &|m| crate::bridge::post_info(&m));
+            drop(placing);
+            match outcome {
+                Ok(says) => crate::bridge::info(&says),
+                Err(e) => crate::bridge::error(&e),
+            }
+        });
+    });
+}
+
+const BEFORE_THINGS: [&str; 2] = ["ahn4", "terrain-tiles"];
+
+pub fn any_form() -> bool {
+    crate::settings::things()
+}
+
+pub fn named(name: &str) -> Result<Option<Form>, String> {
+    let file = std::path::Path::new(name);
+    if file.is_file() && any_form() {
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{name}: {e}"))?;
+        let form = Form::parse(&text, crate::sources::forms::kinds())?;
+        return Ok((form.delivery == Delivery::Heights).then_some(form));
+    }
+    Ok(forms().into_iter().find(|f| f.id == name))
+}
+
+pub fn forms() -> Vec<Form> {
+    let own: Vec<Form> = store::list().into_iter().filter(|k| k.finished).filter_map(|k| store::open(&k.id).ok().map(|(f, _)| f)).collect();
+    let mut all: Vec<Form> = own.into_iter().chain(shipped()).filter(|f| f.delivery == Delivery::Heights).collect();
+    let mut seen = BTreeSet::new();
+    all.retain(|f| seen.insert(f.id.clone()) && if any_form() { true } else { BEFORE_THINGS.contains(&f.id.as_str()) });
+    all
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Offer {
+    pub form: String,
+    pub layer: String,
+    pub name: String,
+    pub cell: Option<f64>,
+    pub model: Option<Model>,
+    pub datum: Option<String>,
+    pub covers: bool,
+    pub own: bool,
+}
+
+fn inside(outer: [f64; 4], inner: [f64; 4]) -> bool {
+    outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3]
+}
+
+pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
+    let own: BTreeSet<String> = store::list().into_iter().map(|k| k.id).collect();
+    let mut found: Vec<(Form, Offer)> = Vec::new();
+    for form in forms() {
+        let covers = match &form.coverage {
+            Some(c) => inside(c.bbox, lonlat),
+            None => false,
+        };
+        if form.coverage.as_ref().is_some_and(|c| !(c.bbox[0] <= lonlat[2] && c.bbox[2] >= lonlat[0] && c.bbox[1] <= lonlat[3] && c.bbox[3] >= lonlat[1])) {
+            continue;
+        }
+        for layer in &form.layers {
+            let meaning = form.meaning(&layer.name);
+            let layer_model = meaning.and_then(|m| m.model);
+            if model.is_some() && layer_model.is_some() && layer_model != model {
+                continue;
+            }
+            let datum = meaning.and_then(|m| m.properties.get("height")).and_then(|h| h.datum.clone());
+            let name = form.name.get("en").cloned().unwrap_or_else(|| form.id.clone());
+            let cell = form.cell.map(|c| if form.crs.as_deref().is_some_and(crs::is_geographic) { c * 111_320.0 * ((lonlat[1] + lonlat[3]) / 2.0).to_radians().cos().abs() } else { c });
+            found.push((form.clone(), Offer { form: form.id.clone(), layer: layer.name.clone(), name, cell, model: layer_model, datum, covers, own: own.contains(&form.id) }));
+        }
+    }
+    found.sort_by(|a, b| {
+        let rank = |o: &Offer| (!o.covers, o.model.is_none(), o.cell.unwrap_or(f64::MAX));
+        let (ra, rb) = (rank(&a.1), rank(&b.1));
+        ra.0.cmp(&rb.0).then(ra.1.cmp(&rb.1)).then(ra.2.total_cmp(&rb.2)).then(b.1.own.cmp(&a.1.own))
+    });
+    found
+}
+
+pub fn chosen(lonlat: [f64; 4], model: Model) -> Vec<(Form, String)> {
+    covering(lonlat, Some(model)).into_iter().map(|(f, o)| (f, o.layer)).collect()
+}
+
+#[derive(Debug, Serialize)]
+pub struct Verdict {
+    pub green: bool,
+    pub lines: Vec<String>,
+    pub failures: Vec<String>,
+    pub cells: usize,
+    pub known: usize,
+    pub range: Option<(f64, f64)>,
+    pub values: Vec<serde_json::Value>,
+}
+
+fn point_of(id: &str) -> Option<XY> {
+    let parts: Vec<f64> = id.split([' ', ',', ';']).filter(|p| !p.is_empty()).map(str::parse).collect::<Result<_, _>>().ok()?;
+    match parts[..] {
+        [x, y] => Some([x, y]),
+        _ => None,
+    }
+}
+
+pub fn verdict(form: &Form, area: [f64; 4], area_crs: &str, key: Option<&str>) -> Verdict {
+    let mut v = Verdict { green: false, lines: Vec::new(), failures: Vec::new(), cells: 0, known: 0, range: None, values: Vec::new() };
+    let mut failures = Vec::new();
+    for layer in &form.layers {
+        let mut ground = match Ground::open(form, Some(&layer.name), key) {
+            Ok(g) => g,
+            Err(e) => {
+                failures.push(format!("{} · {e}", layer.name));
+                continue;
+            }
+        };
+        if let (Some(said), Some(form_cell)) = (ground.declared_cell(), form.cell) {
+            if (said - form_cell).abs() > form_cell * 0.01 && crs::in_metres(&ground.crs).unwrap_or(false) {
+                failures.push(format!("cell · {} {said}; {} {form_cell}", tr("de dienst zegt", "the service says"), tr("het formulier", "the form")));
+            }
+        }
+        let span = (area[2] - area[0]).max(area[3] - area[1]);
+        let cell = (span / 200.0).max(ground.native.min(span / 4.0));
+        let grid = match ground.grid_in(area_crs, area, cell, &never, &|_| {}) {
+            Ok(g) => g,
+            Err(e) => {
+                failures.push(format!("{} · {e}", layer.name));
+                continue;
+            }
+        };
+        v.cells += grid.w * grid.h;
+        v.known += grid.z.iter().filter(|z| z.is_finite()).count();
+        v.range = grid.range();
+        for note in ground.notes(&grid) {
+            v.lines.push(note.says());
+        }
+        let datum = ground.datum;
+        let expected: Vec<&form::Expected> = form.check.iter().flat_map(|c| &c.expect.values).filter(|e| e.layer.as_deref().is_none_or(|l| l == layer.name)).collect();
+        let Ok(mut sampler) = Sampler::new(Arc::new(Mutex::new(ground)), area_crs, 0.0) else { continue };
+        for e in expected {
+            let Some([x, y]) = point_of(&e.id) else {
+                failures.push(format!("check.expect · id «{}» · {}", e.id, tr("geef de plek als \"x y\" in het stelsel van check.sample", "give the place as \"x y\" in the CRS of check.sample")));
+                continue;
+            };
+            let found = sampler.height(x, y);
+            let wanted = match &e.equals {
+                form::Expectation::Number(n) => Some(*n),
+                _ => None,
+            };
+            let datum_ok = e.datum.as_deref().and_then(form::epsg).is_none_or(|d| Some(d) == datum);
+            let ok = match (found, wanted) {
+                (Some(f), Some(w)) => (f - w).abs() <= e.tolerance && datum_ok,
+                (None, None) => true,
+                _ => false,
+            };
+            v.values.push(serde_json::json!({"layer": layer.name, "at": [x, y], "expected": wanted, "found": found, "tolerance": e.tolerance, "datum": datum, "ok": ok}));
+            if !ok {
+                failures.push(format!("{} {} · {} {:?}, {} {:?} ± {}{}", tr("hoogte bij", "height at"), e.id, tr("gelezen", "read"), found, tr("verwacht", "expected"), wanted, e.tolerance, if datum_ok { String::new() } else { format!(" ({} {:?})", tr("ander peil", "other datum"), datum) }));
+            }
+        }
+        if let Some(e) = sampler.error.take() {
+            failures.push(e);
+        }
+    }
+    if v.known == 0 && failures.is_empty() {
+        failures.push(tr("Geen enkele hoogte in het voorbeeldgebied.", "Not one height in the sample area.").into());
+    }
+    v.green = failures.is_empty();
+    if v.green {
+        v.lines.insert(0, format!("✓ {} {} {}", v.known, tr("hoogtes gelezen met dezelfde stappen als later in de tekening, van", "heights read with the same steps as later in the drawing, of"), v.cells));
+    }
+    v.failures = failures;
+    v
+}
+
+const REREAD: f64 = 0.01;
+
+pub fn reread(form: &Form, layer: &str, m: &form::Measurement, key: Option<&str>) -> Result<String, String> {
+    if m.rows.is_empty() {
+        return Ok(String::new());
+    }
+    let ground = Ground::open(form, Some(layer), key)?;
+    let mut sampler = Sampler::new(Arc::new(Mutex::new(ground)), &m.sample.crs, 0.0)?;
+    let mut worst: (f64, &str) = (0.0, "");
+    for row in &m.rows {
+        let Some([x, y]) = point_of(&row.id) else {
+            return Err(format!("{} «{}» · {}", m.by, row.id, tr("geef de plek als \"x y\" in het stelsel van sample", "give the place as \"x y\" in the CRS of sample")));
+        };
+        let Some(read) = sampler.height(x, y) else {
+            return Err(format!("{} {} · {}", m.by, row.id, sampler.error.clone().unwrap_or_else(|| tr("hier geeft het formulier geen hoogte", "the form gives no height here").into())));
+        };
+        let off = (read - row.value).abs();
+        if off > worst.0 {
+            worst = (off, &row.id);
+        }
+    }
+    if worst.0 > REREAD {
+        return Err(format!("{}: {} {} {:.3} m {} {REREAD} m", m.by, tr("de rij bij", "the row at"), worst.1, worst.0, tr("verschilt van wat het formulier daar leest; de rijen moeten de waarden van deze bron zijn, binnen", "differs from what the form reads there; the rows must be this source's values, within")));
+    }
+    Ok(format!("{}: {} {} {:.3} m", m.by, m.rows.len(), tr("rijen opnieuw gelezen uit het formulier, grootste verschil", "rows read again from the form, largest difference"), worst.0))
+}
+
+impl From<Verdict> for crate::sources::forms::Verdict {
+    fn from(v: Verdict) -> Self {
+        use ocs_plugin_api::dialog::TextStyle;
+        let mut lines: Vec<(TextStyle, String)> = v.lines.into_iter().map(|l| (if l.starts_with('✓') { TextStyle::Success } else { TextStyle::Warning }, l)).collect();
+        lines.extend(v.failures.into_iter().map(|f| (TextStyle::Danger, f)));
+        if let Some((lo, hi)) = v.range {
+            lines.push((TextStyle::Muted, format!("{} {lo:.2} … {hi:.2} m", tr("Hoogtes", "Heights"))));
+        }
+        crate::sources::forms::Verdict { green: v.green, lines, things: v.values, count: v.cells, known: std::collections::BTreeMap::from([("height".to_owned(), v.known)]) }
+    }
+}
+
+
+

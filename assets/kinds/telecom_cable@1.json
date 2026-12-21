@@ -1,0 +1,18 @@
+{
+  "kind": "telecom_cable",
+  "revision": 1,
+  "name": {"en": "Telecom cable", "nl": "Telecomkabel", "fr": "Câble de télécommunication", "de": "Telekommunikationskabel", "es": "Cable de telecomunicaciones"},
+  "shape": "line",
+  "subject": "utilities",
+  "properties": {
+    "cable_type": {"type": "term", "terms": ["fibre", "copper", "coax", "duct"], "names": {"en": {"fibre": "fibre", "copper": "copper", "coax": "coax", "duct": "duct"}, "nl": {"fibre": "glasvezel", "copper": "koper", "coax": "coax", "duct": "mantelbuis"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use", "medium", "cable", "kabel"]]},
+    "diameter": {"quantity": "length", "name": {"en": "Diameter", "nl": "Diameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "nominal", "nomdia", "pipesize", "bore", "size", "size"]], "against": ["cover", "depth", "diepte"], "defined": {"en": "Outside diameter of the cable or its duct"}, "plausible": [0.02, 3.0], "possible": [0.005, 15.0]},
+    "cover": {"quantity": "length", "name": {"en": "Depth of cover", "nl": "Gronddekking"}, "words": [["cover", "dekking", "depth", "diepte", "profondeur", "tiefe", "uberdeckung", "profundidad", "profondita", "recouvrement"]], "against": ["diameter", "dia"], "defined": {"en": "Depth from the ground surface to the top of the cable or duct"}, "plausible": [0.1, 6.0]},
+    "owner": {"type": "text", "name": {"en": "Owner", "nl": "Eigenaar"}, "words": [["owner", "eigenaar", "beheerder", "proprietaire", "gestionnaire", "eigentumer", "betreiber", "propietario", "operator", "owned", "manager", "agency"]]}
+  },
+  "plan": [{"recipe": "label", "text": "{cable_type}"}],
+  "section": {"recipe": "line_circle", "cover": "cover", "size": "diameter", "base": "existing_ground"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["cable_type", "status"]}],
+  "ifc": {"class": "IfcCableSegment", "predefined": "NOTDEFINED", "body": "line_circle"},
+  "geometry_defined": {"en": "The cable's or duct's centre line"}
+}

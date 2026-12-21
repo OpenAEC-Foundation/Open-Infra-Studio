@@ -1,0 +1,150 @@
+use serde_json::Value as Json;
+
+use super::geotiff;
+use crate::gis::http;
+use crate::lang::tr;
+use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
+use crate::sources::heights::{self, Coverage, Grids, Raw};
+
+pub struct Reader;
+
+fn service_of(address: &str) -> Option<String> {
+    let plain = address.split('?').next().unwrap_or(address).trim_end_matches('/');
+    let lower = plain.to_ascii_lowercase();
+    let end = lower.find("/imageserver").map(|i| i + "/imageserver".len())?;
+    Some(plain[..end].to_owned())
+}
+
+fn wkid(sr: &Json) -> Option<u32> {
+    let w = sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64())?;
+    match w {
+        102100 | 102113 => Some(3857),
+        other => u32::try_from(other).ok(),
+    }
+}
+
+fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
+    let json = server.json(url)?;
+    match json.get("error") {
+        Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked),
+        Some(error) => Err(Fault::Failed(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
+        None => Ok(json),
+    }
+}
+
+struct Image {
+    url: String,
+    wkid: u32,
+    cell: Option<f64>,
+    most: usize,
+    extent: Option<[f64; 4]>,
+    nodata: Option<f64>,
+    band: u32,
+    said: String,
+}
+
+impl Coverage for Image {
+    fn crs(&self) -> String {
+        format!("EPSG:{}", self.wkid)
+    }
+
+    fn cell(&self) -> Option<f64> {
+        self.cell
+    }
+
+    fn most(&self) -> usize {
+        self.most
+    }
+
+    fn said(&self) -> String {
+        self.said.clone()
+    }
+
+    fn extent(&self) -> Option<[f64; 4]> {
+        self.extent
+    }
+
+    fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
+        let (w, h) = (((b[2] - b[0]) / cell).round().max(1.0) as usize, ((b[3] - b[1]) / cell).round().max(1.0) as usize);
+        let interpolation = if self.cell.is_some_and(|n| cell > n * 1.01) { "RSP_BilinearInterpolation" } else { "RSP_NearestNeighbor" };
+        let mut params = vec![
+            ("bbox", format!("{},{},{},{}", b[0], b[1], b[2], b[3])),
+            ("bboxSR", self.wkid.to_string()),
+            ("imageSR", self.wkid.to_string()),
+            ("size", format!("{w},{h}")),
+            ("format", "tiff".into()),
+            ("pixelType", "F32".into()),
+            ("interpolation", interpolation.into()),
+            ("f", "image".into()),
+        ];
+        if self.band > 1 {
+            params.push(("bandIds", (self.band - 1).to_string()));
+        }
+        let fetched = server.get(&http::with_params(&format!("{}/exportImage", self.url), &params))?;
+        if !geotiff::is_tiff(&fetched.body) {
+            let body = http::decode_text(fetched.body);
+            let said = serde_json::from_str::<Json>(&body).ok().and_then(|j| j["error"]["message"].as_str().map(str::to_owned));
+            return Err(Fault::Failed(said.unwrap_or_else(|| format!("ImageServer · {}", tr("gaf geen GeoTIFF terug", "returned no GeoTIFF")))));
+        }
+        let (raw, _) = geotiff::decode(&fetched.body, 1, self.nodata).map_err(Fault::Failed)?;
+        Ok(vec![raw])
+    }
+}
+
+fn describe(server: &Server) -> Result<(Image, Json), Fault> {
+    let url = service_of(&server.form.url).ok_or_else(|| Fault::Failed(format!("url · {}", tr("een adres dat eindigt op /ImageServer", "an address ending in /ImageServer"))))?;
+    let json = answer(server, &http::with_params(&url, &[("f", "json".into())]))?;
+    let wkid = wkid(&json["spatialReference"]).or_else(|| wkid(&json["extent"]["spatialReference"])).ok_or_else(|| Fault::Failed(tr("de dienst noemt geen stelsel", "the service names no CRS").into()))?;
+    let e = &json["extent"];
+    let extent = (|| Some([e["xmin"].as_f64()?, e["ymin"].as_f64()?, e["xmax"].as_f64()?, e["ymax"].as_f64()?]))();
+    let side = |k: &str| json[k].as_u64().unwrap_or(4000) as usize;
+    let image = Image {
+        url,
+        wkid,
+        cell: json["pixelSizeX"].as_f64().filter(|c| *c > 0.0),
+        most: side("maxImageWidth").min(side("maxImageHeight")).pow(2),
+        extent,
+        nodata: heights::nodata(server.form).or_else(|| json["noDataValue"].as_f64()).or_else(|| json["noDataValues"][0].as_f64()),
+        band: heights::band(server.form, server.layer),
+        said: crate::sources::fetch::said(&json),
+    };
+    Ok((image, json))
+}
+
+impl Grids for Reader {
+    fn coverage(&self, server: &Server) -> Result<Box<dyn Coverage>, Fault> {
+        Ok(Box::new(describe(server)?.0))
+    }
+}
+
+impl Technique for Reader {
+    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
+        Err(format!("arcgis_image · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")))
+    }
+
+    fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
+        service_of(address).map(|s| (s, Some("image".to_owned())))
+    }
+
+    fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
+        let (image, json) = describe(server)?;
+        Ok(vec![Offered {
+            name: "image".into(),
+            title: json["name"].as_str().unwrap_or_default().to_owned(),
+            description: json["description"].as_str().unwrap_or_default().to_owned(),
+            crs: vec![image.crs()],
+            storage: Some(image.crs()),
+            said: image.said,
+            ..Offered::default()
+        }])
+    }
+
+    fn describe(&self, server: &Server) -> Result<Offered, String> {
+        let (image, json) = describe(server).map_err(Fault::message)?;
+        Ok(Offered { name: server.layer.name.clone(), title: json["name"].as_str().unwrap_or_default().to_owned(), crs: vec![image.crs()], storage: Some(image.crs()), said: image.said, ..Offered::default() })
+    }
+
+    fn grids(&self) -> Option<&dyn Grids> {
+        Some(self)
+    }
+}

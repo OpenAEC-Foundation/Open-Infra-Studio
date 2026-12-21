@@ -1,0 +1,21 @@
+{
+  "kind": "manhole",
+  "revision": 1,
+  "name": {"en": "Manhole", "nl": "Put", "fr": "Regard"},
+  "shape": "point",
+  "subject": "utilities",
+  "properties": {
+    "cover_level": {"quantity": "elevation", "name": {"en": "Cover level", "nl": "Dekselhoogte"}, "words": [["cover", "lid", "deksel", "toplev", "top", "rim", "tampon", "deckel", "tapa"], ["level", "lev", "niveau", "peil", "elevation", "elev", "cote", "rl", "hoogte", "height"]], "against": ["accuracy", "precision", "nauwkeurigheid", "quality", "kwaliteit", "type", "shape"]},
+    "invert_level": {"quantity": "elevation", "name": {"en": "Invert level", "nl": "Binnenonderkant"}, "words": [["invert", "radier", "fil", "bob", "binnenonderkant", "sohle", "rasante", "il", "bottom", "bodem"], ["level", "lev", "niveau", "peil", "elevation", "elev", "cote", "rl", "hoogte", "height"]], "against": ["accuracy", "precision", "nauwkeurigheid", "quality", "kwaliteit"]},
+    "depth": {"quantity": "length", "name": {"en": "Depth", "nl": "Diepte"}, "words": [["depth", "diepte", "profondeur", "tiefe", "profundidad", "profondita"]], "against": ["accuracy", "precision", "nauwkeurigheid"]},
+    "diameter": {"quantity": "length", "name": {"en": "Diameter", "nl": "Diameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "size", "width", "breedte"]], "against": ["cover", "deksel", "lid", "pipe", "leiding"]},
+    "material": {"type": "term", "terms": ["concrete", "reinforced_concrete", "masonry", "pe", "pp", "grp", "pvc", "cast_iron", "steel"], "names": {
+      "en": {"concrete": "concrete", "reinforced_concrete": "RC", "masonry": "brick or masonry", "pe": "PE", "pp": "PP", "grp": "GRP", "pvc": "PVC", "cast_iron": "cast iron", "steel": "steel"},
+      "nl": {"concrete": "beton", "reinforced_concrete": "gewapend beton", "masonry": "metselwerk", "pe": "PE", "pp": "PP", "grp": "GVK", "pvc": "PVC", "cast_iron": "gietijzer", "steel": "staal"}
+    }, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale"]]}
+  },
+  "plan": [{"recipe": "label", "text": "{cover_level:m}"}],
+  "section": {"recipe": "point_vertical", "top": "cover_level", "bottom": "invert_level", "size": "diameter"},
+  "count": [{"rule": "count", "by": ["status", "material"]}],
+  "ifc": {"class": "IfcDistributionChamberElement", "predefined": "MANHOLE", "body": "point_vertical"}
+}

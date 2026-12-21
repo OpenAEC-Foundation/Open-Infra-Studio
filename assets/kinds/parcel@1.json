@@ -1,0 +1,17 @@
+{
+  "kind": "parcel",
+  "revision": 1,
+  "name": {"en": "Parcel", "nl": "Perceel", "fr": "Parcelle", "de": "Flurstück", "es": "Parcela"},
+  "shape": "area",
+  "subject": "parcels",
+  "properties": {
+    "number": {"type": "text", "name": {"en": "Parcel number", "nl": "Perceelnummer"}, "words": [["parcel", "perceel", "parcelle", "flurstuck", "lot", "predio", "parcela", "kadastraal", "cadastral", "title", "number", "nummer", "numero", "nr", "no", "num"]], "against": ["area", "oppervlakte", "surface", "municipality", "gemeente", "section", "sectie"]},
+    "district": {"type": "text", "name": {"en": "Cadastral district", "nl": "Kadastrale gemeente en sectie"}, "words": [["municipality", "gemeente", "commune", "gemarkung", "district", "section", "sectie", "township", "parish", "suburb", "locality"]]},
+    "official_area": {"quantity": "area", "name": {"en": "Official area", "nl": "Kadastrale grootte"}, "words": [["area", "oppervlakte", "grootte", "contenance", "flache", "superficie", "size", "acreage"]], "defined": {"en": "Area as registered by the cadastre, not measured from the drawing"}}
+  },
+  "plan": [{"recipe": "label", "text": "{number}"}],
+  "section": {"recipe": "mark", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["status"]}, {"rule": "area", "by": ["status"]}],
+  "ifc": {"class": "IfcGeographicElement", "predefined": "USERDEFINED", "body": "mark"},
+  "geometry_defined": {"en": "The parcel's legal boundary"}
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "spot_height",
+  "revision": 1,
+  "name": {"en": "Spot height", "nl": "Hoogtepunt", "fr": "Point coté", "de": "Höhenpunkt", "es": "Punto acotado"},
+  "shape": "point",
+  "subject": "height",
+  "properties": {
+    "elevation": {"quantity": "elevation", "name": {"en": "Elevation", "nl": "Hoogte"}, "words": [["elevation", "elev", "hoogte", "altitude", "alt", "cote", "hohe", "elevacion", "spot", "level", "z", "height", "rl"]], "defined": {"en": "Level of the ground or the paving at the point"}},
+    "point_type": {"type": "term", "terms": ["benchmark", "survey", "spot"], "names": {"en": {"benchmark": "benchmark", "survey": "survey point", "spot": "spot height"}, "nl": {"benchmark": "peilmerk", "survey": "meetpunt", "spot": "hoogtepunt"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use"]], "against": ["elevation", "elev"]}
+  },
+  "plan": [{"recipe": "label", "text": "{elevation:m}"}],
+  "section": {"recipe": "mark", "level": "elevation"},
+  "count": [{"rule": "count", "by": ["point_type", "status"]}],
+  "ifc": {"class": "IfcAnnotation", "predefined": "SURVEY", "body": "mark"}
+}

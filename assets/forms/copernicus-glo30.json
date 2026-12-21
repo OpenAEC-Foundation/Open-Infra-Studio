@@ -1,0 +1,124 @@
+{
+  "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+  "axis_order": "auto",
+  "cell": 0.000277777777778,
+  "check": {
+    "by": "joiner",
+    "checked": "2026-12-21T16:29:02.156059931+01:00",
+    "digest": "f7f0a92dc40f856c",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:3855",
+          "equals": 167.0,
+          "id": "14.521733 51.192344",
+          "layer": "COP-DEM_GLO-30-DGED",
+          "property": "height",
+          "tolerance": 4.0
+        }
+      ]
+    },
+    "result": "1632 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        14.515,
+        51.188,
+        14.528,
+        51.197
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "crs": "EPSG:4326",
+  "delivery": "heights",
+  "filled_by": "filler",
+  "form": 1,
+  "id": "copernicus-glo30",
+  "layers": [
+    {
+      "meaning": {
+        "accuracy": {
+          "vertical": 4.0
+        },
+        "complete": "unknown",
+        "evidence": {
+          "accuracy": {
+            "at": "page https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
+            "says": "Absolute vertical accuracy < 4m (90% linear error)"
+          },
+          "model": {
+            "at": "page https://registry.opendata.aws/copernicus-dem/",
+            "says": "The Copernicus DEM is a Digital Surface Model (DSM) which represents the surface of the Earth including buildings, infrastructure and vegetation."
+          },
+          "properties.height": {
+            "at": "page https://registry.opendata.aws/copernicus-dem/",
+            "says": "The Copernicus DEM is a Digital Surface Model (DSM) which represents the surface of the Earth including buildings, infrastructure and vegetation."
+          },
+          "properties.height.datum": {
+            "at": "page https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
+            "says": "Vertical EGM2008 (EPSG 3855) Vertical Unit: meters"
+          },
+          "properties.height.unit": {
+            "at": "page https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
+            "says": "Vertical EGM2008 (EPSG 3855) Vertical Unit: meters"
+          }
+        },
+        "identity": "unknown",
+        "model": "surface",
+        "position": null,
+        "properties": {
+          "height": {
+            "band": 1,
+            "datum": "EPSG:3855",
+            "unit": "m"
+          }
+        }
+      },
+      "name": "COP-DEM_GLO-30-DGED"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Copernicus DEM GLO-30 surface model (world)",
+    "nl": "Copernicus DEM GLO-30 oppervlaktemodel (wereld)"
+  },
+  "provider": "European Space Agency, Copernicus programme (data hosted on AWS Open Data)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "cog",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
+        "says": "The GLO-30 and GLO-90 datasets are available worldwide with a free license."
+      },
+      {
+        "at": "page https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf",
+        "says": "Licence for Copernicus DEM instance COP-DEM-GLO-30-F Global 30m Full, Free & Open"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "unclear",
+    "copies": "yes",
+    "evidence": {
+      "copies": {
+        "at": "page https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf",
+        "says": "The Licensor grants to the User the following non-exclusive rights of use regarding the Copernicus WorldDEM-30: (a) reproduction; (b) distribution;"
+      },
+      "public_sample": {
+        "at": "page https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf",
+        "says": "(c) communication to the General Public;"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://copernicus-dem-30m.s3.amazonaws.com/readme.html",
+      "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
+      "https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf"
+    ]
+  },
+  "tiles": {
+    "span": 1.0
+  },
+  "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{south:NS2}_00_{west:EW3}_00_DEM/Copernicus_DSM_COG_10_{south:NS2}_00_{west:EW3}_00_DEM.tif"
+}

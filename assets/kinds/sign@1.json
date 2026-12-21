@@ -1,0 +1,18 @@
+{
+  "kind": "sign",
+  "revision": 1,
+  "name": {"en": "Traffic sign", "nl": "Verkeersbord", "fr": "Panneau de signalisation", "de": "Verkehrszeichen", "es": "Señal de tráfico"},
+  "shape": "point",
+  "subject": "roads",
+  "properties": {
+    "code": {"type": "text", "name": {"en": "Sign code", "nl": "Bordcode"}, "words": [["code", "sign", "bord", "panneau", "zeichen", "senal", "mutcd", "rvv", "type", "number", "cod", "codigo", "codice"]], "against": ["post", "pole", "mast", "height"]},
+    "meaning": {"type": "text", "name": {"en": "Meaning", "nl": "Betekenis"}, "words": [["description", "omschrijving", "betekenis", "meaning", "text", "tekst", "libelle", "legend", "message"]]},
+    "facing": {"quantity": "angle", "name": {"en": "Facing direction", "nl": "Kijkrichting"}, "words": [["facing", "direction", "richting", "orientation", "bearing", "azimuth", "rotation", "angle", "hoek"]], "defined": {"en": "Direction the sign face looks toward; a reader of the sign looks the opposite way"}},
+    "height": {"quantity": "length", "name": {"en": "Height", "nl": "Hoogte"}, "words": [["height", "hauteur", "hoogte", "hohe", "hoehe", "altura", "altezza", "hgt", "ht"]], "defined": {"en": "Height of the sign's top above the ground"}}
+  },
+  "plan": [{"recipe": "label", "text": "{code}"}],
+  "section": {"recipe": "mark", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["code", "status"]}],
+  "ifc": {"class": "IfcSign", "predefined": "NOTDEFINED", "body": "mark"},
+  "geometry_defined": {"en": "The foot of the sign post"}
+}

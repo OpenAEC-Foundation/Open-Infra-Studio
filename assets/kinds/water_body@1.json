@@ -1,0 +1,18 @@
+{
+  "kind": "water_body",
+  "revision": 1,
+  "name": {"en": "Water body", "nl": "Waterdeel", "fr": "Plan d'eau", "de": "Wasserfläche", "es": "Masa de agua"},
+  "shape": "area",
+  "subject": "water",
+  "properties": {
+    "name": {"type": "text", "name": {"en": "Name", "nl": "Naam"}, "words": [["name", "naam", "nom", "nombre", "nome", "label", "bezeichnung"]], "against": ["type", "code"]},
+    "water_type": {"type": "term", "terms": ["sea", "lake", "pond", "river", "canal", "ditch", "stream", "harbour", "reservoir"], "names": {"en": {"sea": "sea", "lake": "lake", "pond": "pond", "river": "river", "canal": "canal", "ditch": "ditch", "stream": "stream", "harbour": "harbour", "reservoir": "reservoir"}, "nl": {"sea": "zee", "lake": "meer", "pond": "vijver", "river": "rivier", "canal": "kanaal", "ditch": "sloot", "stream": "beek", "harbour": "haven", "reservoir": "spaarbekken"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use", "waterway", "water"]]},
+    "water_level": {"quantity": "elevation", "name": {"en": "Water level", "nl": "Waterpeil"}, "words": [["water", "peil", "plan", "wasser", "agua", "surface", "stage"], ["level", "niveau", "peil", "elevation", "elev", "spiegel", "stand", "nivel"]], "defined": {"en": "Level of the normal water surface"}}
+  },
+  "plan": [{"recipe": "hatch"}, {"recipe": "label", "text": "{name}"}],
+  "section": {"recipe": "mark", "level": "water_level", "base": "existing_ground"},
+  "count": [{"rule": "area", "by": ["water_type", "status"]}],
+  "ifc": {"class": "IfcGeographicElement", "predefined": "USERDEFINED", "body": "mark"},
+  "geometry_defined": {"en": "The water's edge at normal level"},
+  "cut_at_area": true
+}

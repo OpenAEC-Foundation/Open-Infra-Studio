@@ -1,0 +1,584 @@
+pub mod change;
+pub mod check;
+pub mod copies;
+pub mod follow;
+pub mod ground;
+pub mod issue;
+pub mod journal;
+pub mod kinds;
+pub mod levels;
+pub mod originals;
+pub mod overview;
+pub mod place;
+pub mod present;
+pub mod reconcile;
+pub mod record;
+pub mod shape;
+pub mod store;
+pub mod update;
+pub mod views;
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
+
+use ocs_plugin_api::host::codec::{EntityType, Handle};
+use ocs_plugin_api::dialog::TextStyle;
+use ocs_plugin_api::host::{HostApi, HostNotification, XRecordEntry};
+use serde_json::{json, Value as Json};
+use uuid::Uuid;
+
+use crate::bridge::{self, Target};
+use crate::civiel::api::{self, Args, Reply};
+use crate::gis::site::Site;
+use crate::lang::tr;
+use crate::sources::fetch::Area;
+use crate::sources::form::Form;
+
+use kinds::{Kind, Kinds};
+
+use reconcile::Binding;
+
+pub fn handles(verb: &str) -> bool {
+    (verb.starts_with("GIS_THINGS_") || matches!(verb, "GIS_SOURCE" | "GIS_THING" | "GIS_CHANGES" | "GIS_ISSUE" | "GIS_UPDATE")) && crate::settings::things()
+}
+
+fn path(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|s| s.to_string()).collect()
+}
+
+#[derive(Default)]
+struct Index {
+    things: HashMap<Uuid, Vec<Handle>>,
+    known: HashSet<Handle>,
+}
+
+impl Index {
+    fn add(&mut self, id: Uuid, handles: Vec<Handle>) {
+        self.known.extend(handles.iter().copied());
+        self.things.entry(id).or_default().extend(handles);
+    }
+}
+
+static INDEX: LazyLock<Mutex<HashMap<u64, Index>>> = LazyLock::new(Default::default);
+
+static BUSY: AtomicBool = AtomicBool::new(false);
+static CANCEL: AtomicBool = AtomicBool::new(false);
+
+pub fn notice(notification: &HostNotification) {
+    overview::notice(notification);
+    follow::notice(notification);
+    match notification {
+        HostNotification::DocumentTabClosed { tab_id } | HostNotification::DocumentOpened { tab_id } => {
+            INDEX.lock().unwrap().remove(tab_id);
+        }
+        HostNotification::DocumentChangedDelta { tab_id, added, full_refresh_required, .. } => {
+            let mut index = INDEX.lock().unwrap();
+            if index.get(tab_id).is_some_and(|i| *full_refresh_required || added.iter().any(|h| !i.known.contains(h))) {
+                index.remove(tab_id);
+            }
+        }
+        HostNotification::Cancel if BUSY.load(Ordering::SeqCst) => CANCEL.store(true, Ordering::SeqCst),
+        _ => {}
+    }
+}
+
+pub fn busy() -> bool {
+    BUSY.load(Ordering::SeqCst)
+}
+
+pub fn dispatch(host: &mut dyn HostApi, cmd: &str) {
+    let (verb, text) = cmd.split_once(char::is_whitespace).unwrap_or((cmd, ""));
+    let a = Args::parse(text);
+    let verb = verb.to_ascii_uppercase();
+    let Some(target) = bridge::target() else {
+        bridge::error("geen tekening actief");
+        return;
+    };
+    let site = bridge::site();
+    let reply = bridge::take_reply_id();
+    if verb == "GIS_SOURCE" && text.split_whitespace().any(|w| w.eq_ignore_ascii_case("STOP")) {
+        return stop(target, site, reply);
+    }
+    let _following = match bridge::with_command_context(target.clone(), site.clone(), None, follow::caught_up) {
+        Ok(guard) => guard,
+        Err(e) => return bridge::with_command_context(target, site, reply, || bridge::error(&e)),
+    };
+    match verb.as_str() {
+        "GIS_SOURCE" if text.split_whitespace().any(|w| w.eq_ignore_ascii_case("COVERING")) => return crate::sources::image::list_covering(target, site, reply),
+        "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::heights::delivers) => return crate::sources::heights::place(target, site, reply, &a),
+        "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::image::delivers) => return crate::sources::image::place(target, site, reply, &a),
+        "GIS_SOURCE" => return source(target, site, reply, &a),
+        "GIS_ISSUE" => return issue::command(host, &a, target, site, reply),
+        "GIS_UPDATE" if a.str("TAKE").or(a.str("OVERNEMEN")).is_none() => return look(target, site, reply, a),
+        "GIS_UPDATE" => return bridge::with_command_context(target, site, reply, || answer(update::take(&a))),
+        "GIS_THINGS_SECTION" if a.str("LINE").is_none() && reply.is_none() => {
+            crate::panel::made(Some(&mut *host), TextStyle::Normal, tr("Wijs in de tekening het begin en het eind van de snijlijn aan.", "Point at the start and the end of the cut line in the drawing.").into());
+            return bridge::with_command_context(target, site, None, || bridge::start_interactive(host, Box::new(Cut { first: None, args: a })));
+        }
+        _ => {}
+    }
+    bridge::with_command_context(target, site, reply, || {
+        let started = Instant::now();
+        let outcome = match verb.as_str() {
+            "GIS_THINGS_INSPECT" => inspect(&a),
+            "GIS_THINGS_EDIT" | "GIS_THING" | "GIS_CHANGES" => {
+                let said = command(&verb, &a);
+                answer(said.map(|(mut v, says)| {
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert("ms".into(), json!(started.elapsed().as_millis() as u64));
+                        o.insert("says".into(), json!(says));
+                    }
+                    (v, says)
+                }));
+                return;
+            }
+            "GIS_THINGS_SECTION" => {
+                let out = bridge::as_one_step(tr("Open Infra: doorsnede", "Open Infra: section"), || section(&a));
+                follow::forget_here();
+                out
+            }
+            "GIS_THINGS_QUANTITIES" => {
+                let out = bridge::as_one_step(tr("Open Infra: hoeveelheden", "Open Infra: quantities"), || quantities(&a));
+                follow::forget_here();
+                out
+            }
+            "GIS_THINGS_VIEW" => {
+                let out = bridge::as_one_step(tr("Open Infra: weergave", "Open Infra: view"), || view(&a));
+                follow::forget_here();
+                out
+            }
+            other => Err(format!("{other}: unknown")),
+        };
+        answer(outcome.map(|mut v| {
+            if let Some(o) = v.as_object_mut() {
+                o.insert("ms".into(), json!(started.elapsed().as_millis() as u64));
+            }
+            (v, "things".to_string())
+        }));
+    });
+}
+
+fn command(verb: &str, a: &Args) -> Result<(Json, String), String> {
+    let ids = change::chosen(a.str("THING").or(a.str("THINGS")))?;
+    let layer = change::layer_named(a.str("AS").or(a.str("LAYER")).unwrap_or("design"))?;
+    match verb {
+        "GIS_CHANGES" => match (a.str("QUESTION"), a.str("ANSWER")) {
+            (Some(q), Some(answer)) => change::answer(&q.to_ascii_lowercase(), &answer.to_ascii_lowercase(), &if a.str("THINGS").or(a.str("THING")).is_some() { ids } else { HashSet::new() }),
+            (None, None) => change::list(),
+            _ => Err(tr("Geef QUESTION= en ANSWER= samen; GIS_CHANGES zonder iets toont de vragen.", "Give QUESTION= and ANSWER= together; GIS_CHANGES alone lists the questions.").into()),
+        },
+        _ if a.str("SOURCE").or(a.str("BRON")).is_some() => change::set(&ids, change::Set::Supplied(a.str("SOURCE").or(a.str("BRON")).unwrap_or_default().to_string()), layer),
+        _ => match (a.str("PROPERTY").or(a.str("SET")), a.str("STATUS"), a.str("BACK")) {
+            (Some(property), _, _) => change::set(&ids, change::Set::Property(property.to_string(), a.str("VALUE").ok_or_else(|| tr("VALUE ontbreekt", "VALUE missing").to_string())?.to_string()), layer),
+            (None, Some(status), _) => change::set(&ids, change::Set::Status(status.to_string()), layer),
+            (None, None, Some(seq)) => change::back(change::one(&ids)?, seq.parse().map_err(|_| format!("BACK={seq} · {}", tr("geef het nummer van een wijziging", "give the number of a change")))?),
+            (None, None, None) => change::show(change::one(&ids)?),
+        },
+    }
+}
+
+fn answer(outcome: Result<(Json, String), String>) {
+    match outcome {
+        Ok((v, says)) => {
+            api::note("things", v);
+            bridge::info(&says);
+        }
+        Err(e) => bridge::error(&e),
+    }
+}
+
+fn yes(a: &Args, key: &str) -> bool {
+    a.str(key).is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "ja" | "yes" | "true" | "1"))
+}
+
+pub(crate) fn area(a: &Args, site: &Site) -> Result<Area, String> {
+    let Some(text) = a.str("AREA") else { return Ok(Area { crs: site.crs.clone(), bbox: site.bbox() }) };
+    let wrong = || format!("AREA={text}: minx,miny,maxx,maxy[,EPSG:code]");
+    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+    let numbers: Vec<f64> = parts.iter().take(4).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| wrong())?;
+    let [x0, y0, x1, y1] = numbers[..] else { return Err(wrong()) };
+    Ok(Area { crs: parts.get(4).map_or_else(|| site.crs.clone(), |c| c.to_ascii_uppercase()), bbox: [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)] })
+}
+
+fn kinds_beside(file: &Path, mut known: Kinds) -> Result<Kinds, String> {
+    let Some(dir) = file.parent().map(|d| d.join("kinds")) else { return Ok(known) };
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(known) };
+    let mut files: Vec<_> = entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    files.sort();
+    for f in files {
+        let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+        known = known.with(vec![Kind::parse(&text).map_err(|e| format!("{}: {e}", f.display()))?])?;
+    }
+    Ok(known)
+}
+
+fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
+    let named = a.str("FORM").ok_or_else(|| tr("FORM ontbreekt: een formulierbestand of de id van een formulier in deze tekening", "FORM missing: a form file or the id of a form in this drawing").to_string())?;
+    let file = Path::new(named);
+    let (form, kinds) = if file.is_file() {
+        let kinds = kinds_beside(file, copies::kinds()?)?;
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{named}: {e}"))?;
+        (Form::parse(&text, &kinds)?, kinds)
+    } else {
+        let kinds = copies::kinds()?;
+        let form = copies::form_here(named, &kinds)?.ok_or_else(|| format!("{named} · {}", tr("geen formulierbestand en geen formulier in deze tekening", "no form file and no form in this drawing")))?;
+        (form, kinds)
+    };
+    let layers: Vec<String> = match a.str("LAYER") {
+        Some(l) => l.split(';').map(str::to_string).collect(),
+        None => form.layers.iter().filter(|l| form.meaning(&l.name).is_some()).map(|l| l.name.clone()).collect(),
+    };
+    if layers.is_empty() {
+        return Err(format!("{} · {}", form.id, tr("geen laag met een betekenis", "no layer with a meaning")));
+    }
+    Ok(place::Request { area: area(a, site)?, key: a.str("KEY").map(str::to_string), incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), form, kinds, layers })
+}
+
+fn stop(target: Target, site: Option<Site>, reply: Option<Reply>) {
+    let running = BUSY.load(Ordering::SeqCst);
+    CANCEL.store(running, Ordering::SeqCst);
+    bridge::with_command_context(target, site, reply, || {
+        api::note("things", json!({"stopping": running}));
+        bridge::info(if running { tr("GIS_SOURCE wordt afgebroken.", "GIS_SOURCE is being cancelled.") } else { tr("Er wordt geen bron geplaatst.", "No source is being placed.") });
+    });
+}
+
+pub(crate) struct Placing;
+
+impl Drop for Placing {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn placing() -> Option<Placing> {
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return None;
+    }
+    CANCEL.store(false, Ordering::SeqCst);
+    Some(Placing)
+}
+
+pub(crate) fn stopped() -> bool {
+    CANCEL.load(Ordering::SeqCst)
+}
+
+pub(crate) fn stopping() -> bool {
+    BUSY.load(Ordering::SeqCst) && CANCEL.load(Ordering::SeqCst)
+}
+
+pub(crate) fn setting(target: &Target, site: &Site) -> Result<place::Setting, String> {
+    let looks = views::Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, target.unit_factor);
+    Ok(place::Setting { site: site.clone(), unit_factor: target.unit_factor, looks, datum: place::project_datum(site), plan_view: place::plan_view()? })
+}
+
+pub(crate) fn write(tab: u64, prepared: place::Prepared) -> Result<Json, String> {
+    let started = Instant::now();
+    let (mut report, drawn) = place::write(prepared)?;
+    let handles: Vec<Handle> = drawn.iter().flat_map(|(_, h)| h.iter().copied()).collect();
+    follow::placed(tab);
+    let fresh = || -> Result<Vec<EntityType>, String> {
+        let mut all = Vec::with_capacity(handles.len());
+        for part in handles.chunks(10_000) {
+            all.extend(bridge::entities(part)?.into_iter().flatten());
+        }
+        Ok(all)
+    };
+    let label = tr("Open Infra: weergave bijwerken", "Open Infra: update view");
+    let due = drawn.iter().map(|(id, _)| *id).collect();
+    report["followed"] = json!(bridge::as_one_step(label, || follow::redraw_written(label, None, &due, fresh))?);
+    let mut index = INDEX.lock().unwrap();
+    let index = index.entry(tab).or_default();
+    for (id, handles) in drawn {
+        index.add(id, handles);
+    }
+    report["write_ms"] = json!(started.elapsed().as_millis() as u64);
+    report["shown"] = json!(bring_into_view(&report));
+    Ok(report)
+}
+
+fn bring_into_view(report: &Json) -> bool {
+    let Some(placed) = serde_json::from_value::<[f64; 4]>(report["extent"].clone()).ok() else { return false };
+    let apart = |v: [f64; 4]| placed[2] < v[0] || placed[0] > v[2] || placed[3] < v[1] || placed[1] > v[3];
+    let wanted = report["first"] == true || bridge::view_rect().is_some_and(apart);
+    wanted && present::zoom_to(placed).is_ok()
+}
+
+fn look(target: Target, site: Option<Site>, reply: Option<Reply>, a: Args) {
+    let Some(placing) = placing() else {
+        return bridge::with_command_context(target, site, reply, || bridge::error(tr("Er wordt al een bron opgehaald; GIS_SOURCE STOP breekt die af.", "A source is already being fetched; GIS_SOURCE STOP cancels it.")));
+    };
+    std::thread::spawn(move || {
+        bridge::with_command_context(target, site, reply, || {
+            let outcome = update::look(&a, &stopped, &|m| bridge::post_info(&m));
+            drop(placing);
+            answer(outcome);
+        });
+    });
+}
+
+fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args) {
+    let Some(site) = site else {
+        return bridge::with_command_context(target, None, reply, || {
+            bridge::error(tr("Stel eerst de projectlocatie in (GIS_SITE): de bron wordt naar het stelsel van de tekening omgezet.", "Set the project location first (GIS_SITE): the source is transformed to the drawing's CRS."))
+        });
+    };
+    let Some(placing) = placing() else {
+        return bridge::with_command_context(target, Some(site), reply, || bridge::error(tr("Er wordt al een bron geplaatst; GIS_SOURCE STOP breekt die af.", "A source is already being placed; GIS_SOURCE STOP cancels it.")));
+    };
+    let begun = Instant::now();
+    let asked = bridge::with_command_context(target.clone(), Some(site.clone()), None, || {
+        let request = request(a, &site)?;
+        let mut setting = setting(&target, &site)?;
+        if let Some(d) = a.str("DATUM") {
+            setting.datum = crate::sources::form::epsg(d);
+        }
+        Ok::<_, String>((request, setting))
+    });
+    let (request, setting) = match asked {
+        Ok(r) => r,
+        Err(e) => {
+            drop(placing);
+            return bridge::with_command_context(target, Some(site), reply, || bridge::error(&e));
+        }
+    };
+    std::thread::spawn(move || {
+        bridge::with_command_context(target.clone(), Some(site), reply, || {
+            let outcome = place::prepare(request, setting, &stopped, &|m| bridge::post_info(&m)).and_then(|prepared| {
+                if stopped() {
+                    return Err(place::cancelled_text());
+                }
+                let mut report = write(target.tab_id, prepared)?;
+                report["ms"] = json!(begun.elapsed().as_millis() as u64);
+                let says = place::says(&report);
+                report["says"] = json!(says);
+                Ok((report, says))
+            });
+            drop(placing);
+            answer(outcome);
+        });
+    });
+}
+
+pub(crate) fn now() -> String {
+    chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%z").to_string()
+}
+
+pub(crate) fn who() -> Result<(u16, Option<bridge::Put>), String> {
+    let me = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_else(|_| "?".into());
+    let records = bridge::xrecords_read(&path(&["OPENINFRA"]), &["PEOPLE"])?;
+    let mut people: Vec<String> = records.first().map(|(_, e)| e.iter().filter_map(|e| e.value.as_string().map(str::to_string)).collect()).unwrap_or_default();
+    if let Some(i) = people.iter().position(|p| *p == me) {
+        return Ok((i as u16 + 1, None));
+    }
+    people.push(me);
+    Ok((people.len() as u16, Some((path(&["OPENINFRA"]), "PEOPLE".into(), people.iter().map(|p| XRecordEntry::string(1, p.clone())).collect()))))
+}
+
+pub(crate) fn person() -> Result<u16, String> {
+    let (n, put) = who()?;
+    if let Some((at, name, entries)) = put {
+        bridge::xrecords_write(&at, vec![(name, entries)])?;
+    }
+    Ok(n)
+}
+
+fn read_journal() -> Result<journal::Journal, String> {
+    journal::read(&bridge::xrecords_list(&path(journal::PATH))?)
+}
+
+pub(crate) fn binds(kinds: &Kinds, unit_factor: f64) -> HashMap<String, Binding> {
+    kinds.iter().filter_map(|k| k.bind.as_ref().map(|b| (k.id(), Binding { property: b.radius.half_of.clone(), placeholder: b.radius.placeholder, scale: unit_factor }))).collect()
+}
+
+pub(crate) fn deliveries() -> Result<HashSet<Uuid>, String> {
+    Ok(bridge::xrecords_list(&path(place::DELIVERY_PATH))?
+        .into_iter()
+        .filter(|(n, _)| n.eq_ignore_ascii_case("LIST"))
+        .flat_map(|(_, e)| e.into_iter().filter_map(|e| e.value.as_string().and_then(|s| Uuid::parse_str(s).ok())))
+        .collect())
+}
+
+fn inspect(a: &Args) -> Result<Json, String> {
+    let t0 = Instant::now();
+    let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
+    let doc = bridge::view().ok_or("de gedeelde weergave van de tekening is niet beschikbaar")?;
+    let view_ms = t0.elapsed().as_millis() as u64;
+    let j = read_journal()?;
+    let kinds = copies::kinds()?;
+    let present = deliveries()?;
+    let records_ms = t0.elapsed().as_millis() as u64 - view_ms;
+    let mut report = reconcile::reconcile(&doc, &j.checkpoint, &binds(&kinds, unit_factor), &present);
+    levels::mark(&mut report, &doc, &kinds, unit_factor);
+    let reconcile_ms = t0.elapsed().as_millis() as u64 - view_ms - records_ms;
+    if let Some(tab) = bridge::target().map(|t| t.tab_id) {
+        let mut index = Index::default();
+        for t in &report.things {
+            let hs = t.parts.iter().map(|p| &p.handle).chain(t.views.iter()).filter_map(|h| u64::from_str_radix(h, 16).ok().map(Handle::from)).collect();
+            index.add(t.id, hs);
+        }
+        INDEX.lock().unwrap().insert(tab, index);
+    }
+    let detail = a.str("DETAIL").unwrap_or("all").to_ascii_lowercase();
+    let mut headers = Vec::new();
+    for d in &present {
+        let header = bridge::xrecords_read(&originals::path(d), &["HEADER"])?.into_iter().next().and_then(|(_, e)| originals::read_header(&e));
+        headers.push(json!({"id": d, "header": header}));
+    }
+    let views: Vec<Json> = bridge::xrecords_list(&path(place::VIEW_PATH))?
+        .into_iter()
+        .map(|(name, e)| json!({"id": name, "type": e.first().and_then(|v| v.value.as_string()), "frozen": e.get(1).and_then(|v| v.value.as_bool())}))
+        .collect();
+    let mut out = json!({
+        "count": report.things.len(),
+        "checkpoint": report.checkpoint,
+        "unchanged": report.unchanged,
+        "asks": report.asks,
+        "counts": report.counts,
+        "changes": j.changes.len(),
+        "journal": j.changes.iter().rev().take(20).collect::<Vec<_>>(),
+        "deliveries": headers,
+        "views": views,
+        "kinds": copies::kinds_here()?.iter().map(Kind::id).collect::<Vec<_>>(),
+        "entities": doc.entities().count(),
+        "timings": {"view_ms": view_ms, "records_ms": records_ms, "reconcile_ms": reconcile_ms},
+        "followed": follow::last(),
+    });
+    if detail != "counts" {
+        let wanted = a.str("THING").and_then(|t| Uuid::parse_str(t).ok());
+        let mut things = Vec::new();
+        let mut sayings = originals::Sayings::new(store::of(&doc));
+        let originals_wanted = yes(a, "ORIGINALS");
+        let mut rows: HashMap<(Uuid, u32), Vec<XRecordEntry>> = HashMap::new();
+        let source = a.str("SOURCE");
+        let from_source = |t: &&reconcile::Thing| source.is_none_or(|s| t.record.as_ref().and_then(|r| r.origin.as_ref()).is_some_and(|o| o.source.as_deref() == Some(s)));
+        for t in report.things.iter().filter(|t| wanted.is_none_or(|w| w == t.id)).filter(from_source) {
+            let mut v = serde_json::to_value(t).map_err(|e| e.to_string())?;
+            if let Some(said) = t.record.as_ref().map(|r| sayings.of(r)).filter(|s| !s.is_empty()) {
+                v["said"] = json!(said);
+            }
+            if originals_wanted {
+                if let Some(o) = t.record.as_ref().and_then(|r| r.origin.as_ref()) {
+                    let key = (o.delivery, originals::row_of(o.row));
+                    if !rows.contains_key(&key) {
+                        let found = bridge::xrecords_read(&originals::path(&o.delivery), &[&originals::row_name(key.1)])?.into_iter().next().map(|(_, e)| e).unwrap_or_default();
+                        rows.insert(key, found);
+                    }
+                    let fields = rows.get(&key).filter(|e| !e.is_empty()).map(|e| originals::find(e, o.row)).transpose()?.flatten();
+                    v["originals"] = fields.and_then(|f| serde_json::from_str::<Json>(&f).ok()).unwrap_or(Json::Null);
+                }
+            }
+            things.push(v);
+        }
+        out["things"] = Json::Array(things);
+    }
+    Ok(out)
+}
+
+fn listed(a: &Args, key: &str) -> Vec<String> {
+    a.str(key).map(|v| v.split(';').map(str::trim).filter(|k| !k.is_empty()).map(str::to_string).collect()).unwrap_or_default()
+}
+
+fn section(a: &Args) -> Result<Json, String> {
+    let unit_factor = bridge::target().ok_or("geen tekening actief")?.unit_factor;
+    let line = a.points("LINE")?.ok_or_else(|| tr("LINE ontbreekt: de snijlijn als x,y;x,y in tekeningcoördinaten", "LINE missing: the cut line as x,y;x,y in drawing coordinates").to_string())?;
+    let spec = views::section::Spec {
+        name: a.str("NAME").unwrap_or("").to_string(),
+        line,
+        width: a.f64("WIDTH")?.unwrap_or(2.0) * unit_factor,
+        kinds: listed(a, "KINDS"),
+        scale: a.f64("SCALE")?.unwrap_or(200.0),
+        at: a.points("AT")?.and_then(|p| p.first().copied()),
+        datum: a.str("DATUM").and_then(crate::sources::form::epsg),
+    };
+    views::section::Spec::of(&spec.json())?;
+    views::create_section(spec, a.f64("SCALE")?.is_none())
+}
+
+struct Cut {
+    first: Option<[f64; 2]>,
+    args: Args,
+}
+
+impl ocs_plugin_api::host::InteractiveCommand for Cut {
+    fn prompt(&self) -> String {
+        match self.first {
+            None => tr("Doorsnede: begin van de snijlijn", "Section: start of the cut line").into(),
+            Some(_) => tr("Doorsnede: eind van de snijlijn", "Section: end of the cut line").into(),
+        }
+    }
+
+    fn on_point(&mut self, pt: [f64; 3]) -> ocs_plugin_api::host::CommandStep {
+        let Some(a) = self.first else {
+            self.first = Some([pt[0], pt[1]]);
+            return ocs_plugin_api::host::CommandStep::NeedPoint;
+        };
+        let mut pairs: Vec<(&str, String)> = ["NAME", "WIDTH", "KINDS", "SCALE", "AT", "DATUM"].into_iter().filter_map(|k| self.args.str(k).map(|v| (k, v.to_string()))).collect();
+        pairs.push(("LINE", format!("{},{};{},{}", a[0], a[1], pt[0], pt[1])));
+        let args = Args::of(&pairs);
+        bridge::spawn_command(move || match bridge::as_one_step(tr("Open Infra: doorsnede", "Open Infra: section"), || section(&args)) {
+            Ok(v) => {
+                let cut = v["drawn"].as_array().map_or(0, Vec::len) + v["listed"].as_array().map_or(0, |l| l.iter().filter(|l| l["drawn"] != true).count());
+                let what = match cut {
+                    0 => tr("de snijlijn raakt geen objecten.", "the cut line meets no objects.").to_string(),
+                    1 => tr("1 object gesneden.", "1 object cut.").to_string(),
+                    n => format!("{n} {}", tr("objecten gesneden.", "objects cut.")),
+                };
+                let mut says = format!("{} {} {}; {what}", tr("Doorsnede", "Section"), v["name"].as_str().unwrap_or_default(), tr("getekend onder de kaart", "drawn below the map"));
+                let unknown_ground = v["relative"] == true && cut > 0;
+                if unknown_ground {
+                    says.push(' ');
+                    says.push_str(tr(
+                        "Maaiveldhoogte onbekend: de onderkant staat op een aangenomen 0. Een maaiveld (Civiel → TIN maken, of LandXML) zet ze op hun echte hoogte.",
+                        "Ground level unknown: the bottom stands on an assumed 0. A ground surface (Civil → Create TIN, or LandXML) puts them at their real level.",
+                    ));
+                }
+                api::note("things", v);
+                bridge::info(&says);
+                bridge::zoom_extents();
+                crate::panel::made(None, if unknown_ground { TextStyle::Warning } else { TextStyle::Success }, says);
+            }
+            Err(e) => {
+                bridge::error(&e);
+                crate::panel::made(None, TextStyle::Danger, e);
+            }
+        });
+        ocs_plugin_api::host::CommandStep::Done
+    }
+
+    fn on_cursor_move(&mut self, pt: [f64; 3]) -> Vec<ocs_plugin_api::host::PreviewWire> {
+        let Some(a) = self.first else { return Vec::new() };
+        vec![ocs_plugin_api::host::PreviewWire::with_color(vec![[a[0], a[1], 0.0], pt], [0.95, 0.6, 0.15, 1.0])]
+    }
+}
+
+fn quantities(a: &Args) -> Result<Json, String> {
+    let at = a.points("AT")?.and_then(|p| p.first().copied());
+    views::create_quantities(listed(a, "KINDS"), at, a.f64("SCALE")?.unwrap_or(crate::basisdata::NlcsOptions::default().scale), a.str("CSV").map(std::path::PathBuf::from))
+}
+
+fn view(a: &Args) -> Result<Json, String> {
+    let which = a.str("VIEW");
+    match (which, a.str("FROZEN")) {
+        (Some(id), Some(_)) => {
+            let frozen = yes(a, "FROZEN");
+            let mut out = views::freeze(id, frozen)?;
+            match (frozen, views::is_plan(id)) {
+                (true, _) => {}
+                (false, true) => follow::thaw(),
+                (false, false) => out["redrawn"] = json!(views::redraw(Some(id))?),
+            }
+            Ok(out)
+        }
+        (None, Some(_)) => Err(tr("VIEW ontbreekt: de naam van de doorsnede of hoeveelhedenstaat", "VIEW missing: the name of the section or quantity table").into()),
+        _ => Ok(json!({"redrawn": views::redraw(which)?})),
+    }
+}
+
+pub fn marked_disused(e: &EntityType) -> bool {
+    e.common().linetype.eq_ignore_ascii_case(views::DISUSED)
+        && e.common().extended_data.get_record(record::APP).is_some_and(|r| matches!(record::Record::decode(r), record::Read::Thing(t) if place::status_of(&t) == record::Status::Disused))
+}

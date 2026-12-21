@@ -170,7 +170,7 @@ fn label_text(object: &Object) -> String {
     }
 }
 
-fn label_point(rings: &[Vec<XY>]) -> Option<XY> {
+pub(crate) fn label_point(rings: &[Vec<XY>]) -> Option<XY> {
     let exterior = rings.first()?;
     let inside = |p: XY| {
         vector::point_in_ring(p, exterior)

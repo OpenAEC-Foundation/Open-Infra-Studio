@@ -1044,7 +1044,7 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(St
         }
     }
     let site = ctx.site.clone().ok_or_else(|| tr("stel eerst de projectlocatie in (GIS_SITE): daar hangen de hoogtes aan", "set the project location first (GIS_SITE): the heights depend on it"))?;
-    let src = crate::gis::terrain::Source::for_site(&site, crate::gis::ahn::Model::Dtm);
+    let src = crate::gis::terrain::Source::for_site(&site, crate::gis::terrain::Model::Ground)?;
     let b = src.bbox(&site)?;
     let cells = ((b[2] - b[0]) / req.cell) * ((b[3] - b[1]) / req.cell);
     if cells > 4.0e6 {
@@ -1153,7 +1153,7 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
             let dat = record(&[("stroomgebied", sg.clone()), ("afvoerpunt", name.clone()), ("oppervlakte_m2", format!("{area:.1}")), ("cellen", count[i].to_string()), ("bron", m.source.clone())]);
             let mut biggest: Option<(f64, Vec<XY>)> = None;
             for ring in rings.get(&(i as i32)).into_iter().flatten() {
-                let simple = crate::gis::ahn::simplify(ring, g.cell * 0.75, true);
+                let simple = crate::gis::terrain::simplify(ring, g.cell * 0.75, true);
                 let pts: Vec<XY> = simple.iter().filter_map(|p| (m.to_drawing)(*p)).collect();
                 if pts.len() < 3 {
                     continue;
@@ -1207,7 +1207,7 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
                 ("bron", m.source.clone()),
             ]);
             for ring in rings.get(&(i as i32)).into_iter().flatten() {
-                let simple = crate::gis::ahn::simplify(ring, g.cell * 0.5, true);
+                let simple = crate::gis::terrain::simplify(ring, g.cell * 0.5, true);
                 let pts: Vec<XY> = simple.iter().filter_map(|q| (m.to_drawing)(*q)).collect();
                 if pts.len() >= 3 {
                     out.put(&pond_l, crate::emit::polylines(&[(pts, true)], &pond_l.name, k, Some(&dat)));

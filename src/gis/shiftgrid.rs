@@ -4,7 +4,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use tiff::decoder::{Decoder, DecodingResult};
+use tiff::decoder::{ChunkType, Decoder, DecodingResult};
 use tiff::tags::Tag;
 
 const ARC_SECONDS_PER_DEGREE: f64 = 3600.0;
@@ -144,9 +144,19 @@ impl ShiftGrid {
     pub fn open(path: &Path) -> Result<ShiftGrid, String> {
         let err = |e: tiff::TiffError| e.to_string();
         let mut dec = open(path)?;
+        let bytes = dec.inner().get_ref().metadata().map_err(|e| e.to_string())?.len();
         let mut subgrids = Vec::new();
         let mut first: Option<Metadata> = None;
         for image in 0.. {
+            let (offsets, counts) = match dec.get_chunk_type() {
+                ChunkType::Strip => (Tag::StripOffsets, Tag::StripByteCounts),
+                ChunkType::Tile => (Tag::TileOffsets, Tag::TileByteCounts),
+            };
+            let offsets = dec.get_tag_u64_vec(offsets).map_err(err)?;
+            let counts = dec.get_tag_u64_vec(counts).map_err(err)?;
+            if offsets.len() != counts.len() || offsets.iter().zip(counts).any(|(offset, n)| offset.saturating_add(n) > bytes) {
+                return Err(std::io::ErrorKind::UnexpectedEof.to_string());
+            }
             let xml = dec.get_tag_ascii_string(Tag::Unknown(GDAL_METADATA)).unwrap_or_default();
             let meta = read_metadata(&xml, first.as_ref())?;
             let (width, height) = dec.dimensions().map_err(err)?;
@@ -177,6 +187,19 @@ impl ShiftGrid {
             dec.next_image().map_err(err)?;
         }
         Ok(ShiftGrid { path: path.to_path_buf(), subgrids })
+    }
+
+    pub(super) fn install(mut self, path: PathBuf) -> Result<Self, String> {
+        if let Err(error) = std::fs::rename(&self.path, &path) {
+            self.discard();
+            return Err(error.to_string());
+        }
+        self.path = path;
+        Ok(self)
+    }
+
+    pub(super) fn discard(self) {
+        let _ = std::fs::remove_file(self.path);
     }
 
     fn subgrid_at(&self, lon: f64, lat: f64) -> Option<(&Subgrid, f64)> {

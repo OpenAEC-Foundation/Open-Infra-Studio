@@ -1,0 +1,1316 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, Once};
+use std::time::{Duration, Instant};
+
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
+use ocs_plugin_api::host::{HostNotification, HostSettingValue};
+use serde_json::{json, Value as Json};
+use uuid::Uuid;
+
+use super::record::{self, Read, Record};
+use super::shape::{self, Ring};
+use super::views;
+use super::kinds::Kinds;
+use super::{copies, journal, place};
+use crate::bridge;
+use crate::lang::tr;
+
+#[derive(Clone)]
+struct Setup {
+    things: bool,
+    kinds: Kinds,
+    frozen: bool,
+    views: Vec<views::Stored>,
+    credits: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+struct Revision {
+    instance: Arc<()>,
+    changes: u64,
+    setup: u64,
+}
+
+impl Revision {
+    fn same_tab(&self, t: &Tab) -> bool {
+        Arc::ptr_eq(&self.instance, &t.revision.instance)
+    }
+
+    fn matches(&self, t: &Tab) -> bool {
+        self.same_tab(t) && self.changes == t.revision.changes && self.setup == t.revision.setup
+    }
+}
+
+#[derive(Default)]
+struct Tab {
+    busy: bool,
+    things: Option<bool>,
+    setup: Option<Setup>,
+    index: Option<Index>,
+    changed: BTreeSet<Handle>,
+    deleted: BTreeSet<Handle>,
+    everything: bool,
+    terrain_changed: bool,
+    layers: HashSet<String>,
+    expected: HashMap<Handle, Option<u64>>,
+    refresh: bool,
+    revision: Revision,
+    lost: BTreeSet<Uuid>,
+    arrived: Vec<Handle>,
+    pasted: bool,
+    count: Option<Arc<Count>>,
+    removed: RemovedViews,
+}
+
+#[derive(Default)]
+struct RemovedViews {
+    plan: HashMap<Uuid, Vec<EntityType>>,
+    parts: HashMap<views::ViewPrint, Vec<Handle>>,
+    detached: HashMap<Handle, Uuid>,
+}
+
+impl RemovedViews {
+    fn keep(&mut self, e: &EntityType) {
+        if let Some((thing, tag)) = crate::identity::view_of(e) {
+            if tag == "label" || tag == "hatch" {
+                self.plan.entry(thing).or_default().push(e.clone());
+            } else {
+                self.parts.entry(views::view_print(e)).or_default().push(e.common().handle);
+            }
+        }
+    }
+
+    fn restore(&self, add: &mut [EntityType]) {
+        let mut used: HashSet<_> = add.iter().map(|e| e.common().handle).filter(|h| !h.is_null()).collect();
+        for e in add.iter_mut().filter(|e| e.common().handle.is_null()) {
+            if let Some(handles) = self.parts.get(&views::view_print(e)) {
+                if let Some(h) = handles.iter().find(|h| used.insert(**h)) {
+                    e.common_mut().handle = *h;
+                }
+            }
+        }
+    }
+
+    fn added(&mut self, e: &EntityType) {
+        if let Some((thing, tag)) = crate::identity::view_of(e) {
+            if tag == "label" || tag == "hatch" {
+                self.plan.remove(&thing);
+            } else if !self.parts.is_empty() {
+                let key = views::view_print(e);
+                if let Some(handles) = self.parts.get_mut(&key) {
+                    handles.retain(|h| *h != e.common().handle);
+                    if handles.is_empty() {
+                        self.parts.remove(&key);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Tab {
+    fn indexed(&self) -> bool {
+        self.index.is_some() && !self.refresh
+    }
+
+    fn forget(&mut self) {
+        self.setup = None;
+        self.revision.setup += 1;
+    }
+}
+
+#[derive(Default, Clone)]
+struct Count {
+    shown: BTreeMap<Uuid, views::Shown>,
+    copy_of: HashMap<Uuid, Uuid>,
+}
+
+impl Count {
+    fn of<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> Count {
+        let mut count = Count::default();
+        count.read(entities);
+        count
+    }
+
+    fn put(&mut self, counted: Vec<(Uuid, views::Shown)>) {
+        for (thing, shown) in counted {
+            if thing != shown.id {
+                self.copy_of.insert(shown.id, thing);
+            }
+            self.shown.insert(shown.id, shown);
+        }
+    }
+
+    fn read<'a>(&mut self, entities: impl IntoIterator<Item = &'a EntityType>) {
+        let mut families = HashMap::new();
+        let mut handles = HashSet::new();
+        let mut valid = true;
+        let mut parts = Vec::new();
+        for e in entities {
+            let Some((thing, part)) = crate::identity::part_of(e) else { continue };
+            let h = e.common().handle;
+            valid &= !h.is_null() && handles.insert(h);
+            *families.entry(thing).or_insert(0usize) += 1;
+            parts.push((thing, part, e));
+        }
+        let mut grouped = None;
+        for (thing, part, e) in parts {
+            if !valid || families[&thing] > 1 {
+                bridge::adopt(grouped.get_or_insert_with(CadDocument::new), e.clone());
+            } else if let Some(shown) = views::shown(thing, &mut [(part, crate::identity::ring_of(e), e)]) {
+                self.shown.insert(thing, shown);
+            }
+        }
+        if let Some(doc) = grouped {
+            self.put(views::counted(&doc));
+        }
+    }
+
+    fn recount<'a>(&mut self, due: &BTreeSet<Uuid>, entities: impl IntoIterator<Item = &'a EntityType>) {
+        if due.is_empty() {
+            return;
+        }
+        for thing in due {
+            self.shown.remove(thing);
+            self.copy_of.remove(thing);
+        }
+        self.copy_of.retain(|id, owner| {
+            if !due.contains(owner) {
+                return true;
+            }
+            self.shown.remove(id);
+            false
+        });
+        self.read(entities);
+    }
+}
+
+#[derive(Default)]
+struct Index {
+    of: HashMap<Handle, (Uuid, bool)>,
+    by: HashMap<Uuid, BTreeSet<Handle>>,
+    in_view: HashMap<Handle, Uuid>,
+    drawing: HashMap<Uuid, BTreeSet<Handle>>,
+    print: HashMap<Handle, u64>,
+    terrain: BTreeMap<Handle, (u64, Arc<EntityType>)>,
+}
+
+impl Index {
+    fn add(&mut self, e: &EntityType) -> Option<(Uuid, bool)> {
+        self.add_printed(e, None)
+    }
+
+    fn add_printed(&mut self, e: &EntityType, print: Option<u64>) -> Option<(Uuid, bool)> {
+        let h = e.common().handle;
+        self.print.remove(&h);
+        if terrain_input(e) {
+            self.terrain.insert(h, (print.unwrap_or_else(|| bridge::print_of(e)), Arc::new(e.clone())));
+        } else {
+            self.terrain.remove(&h);
+        }
+        if let Some(v) = crate::identity::view_record_of(e) {
+            self.in_view.insert(h, v);
+            self.drawing.entry(v).or_default().insert(h);
+        }
+        let (thing, view) = thing_of(e)?;
+        self.of.insert(h, (thing, view));
+        self.by.entry(thing).or_default().insert(h);
+        if !view {
+            self.print.insert(h, print.unwrap_or_else(|| bridge::print_of(e)));
+        }
+        Some((thing, view))
+    }
+
+    fn forget(&mut self, h: Handle) {
+        self.print.remove(&h);
+        self.terrain.remove(&h);
+        if let Some((thing, _)) = self.of.remove(&h) {
+            if let Some(set) = self.by.get_mut(&thing) {
+                set.remove(&h);
+            }
+        }
+        if let Some(v) = self.in_view.remove(&h) {
+            if let Some(set) = self.drawing.get_mut(&v) {
+                set.remove(&h);
+            }
+        }
+    }
+
+    fn band(&self, view: Uuid, due: &BTreeSet<Uuid>) -> Vec<Handle> {
+        let drawn = self.drawing.get(&view).into_iter().flatten();
+        let members: BTreeSet<Uuid> = drawn.clone().filter_map(|h| self.of.get(h)).map(|(thing, _)| *thing).chain(due.iter().copied()).collect();
+        let mut handles: BTreeSet<Handle> = drawn.copied().collect();
+        for thing in members {
+            handles.extend(self.by.get(&thing).into_iter().flatten().filter(|h| !self.in_view.contains_key(h) || self.in_view.get(h) == Some(&view)));
+        }
+        handles.into_iter().collect()
+    }
+}
+
+static TABS: LazyLock<Mutex<HashMap<u64, Tab>>> = LazyLock::new(Default::default);
+static WAKE: LazyLock<(Mutex<bool>, Condvar)> = LazyLock::new(Default::default);
+static LAST: LazyLock<Mutex<Option<Json>>> = LazyLock::new(Default::default);
+static START: Once = Once::new();
+static BUILDING: Mutex<()> = Mutex::new(());
+static PASSING: Mutex<()> = Mutex::new(());
+const LARGE: usize = 50_000;
+
+fn thing_of(e: &EntityType) -> Option<(Uuid, bool)> {
+    if let Some((thing, _)) = crate::identity::view_of(e) {
+        return Some((thing, true));
+    }
+    if crate::identity::view_record_of(e).is_some() {
+        return None;
+    }
+    e.common().extended_data.get_record(record::APP).and(crate::identity::part_of(e)).map(|(thing, _)| (thing, false))
+}
+
+fn terrain_input(e: &EntityType) -> bool {
+    use crate::civiel::terrein::{terrain_status, TERRAIN_ID};
+    matches!(e, EntityType::Mesh(_) | EntityType::Face3D(_)) && terrain_status(e) == Some('B')
+        || crate::object_data::fields(e).any(|(key, _)| matches!(key, "driehoeken" | TERRAIN_ID))
+}
+
+fn terrain(tab: u64) -> Option<CadDocument> {
+    let parts: Vec<_> = {
+        let tabs = TABS.lock().unwrap();
+        let t = tabs.get(&tab)?;
+        let index = t.index.as_ref()?;
+        index.terrain.iter().filter(|(h, _)| !t.deleted.contains(h)).map(|(_, (_, e))| e.clone()).collect()
+    };
+    Some(bridge::document_of(parts.into_iter().map(|e| (*e).clone()).collect(), &[]))
+}
+
+fn plan_view(e: &EntityType) -> bool {
+    crate::identity::view_of(e).is_some_and(|(_, tag)| crate::things::views::plan::followed(&tag))
+}
+
+fn wake() {
+    START.call_once(|| {
+        std::thread::Builder::new().name("open-infra-follow".into()).spawn(run).ok();
+    });
+    let (lock, signal) = &*WAKE;
+    *lock.lock().unwrap() = true;
+    signal.notify_one();
+}
+
+pub fn notice(notification: &HostNotification) {
+    match notification {
+        HostNotification::DocumentTabClosed { tab_id } => {
+            TABS.lock().unwrap().remove(tab_id);
+        }
+        HostNotification::DocumentOpened { tab_id } => {
+            TABS.lock().unwrap().remove(tab_id);
+            wake();
+        }
+        HostNotification::CommandStateChanged { tab_id, command } => {
+            let mut tabs = TABS.lock().unwrap();
+            let tab = tabs.entry(*tab_id).or_default();
+            tab.busy = command.is_some();
+            let due = !tab.busy && (tab.refresh || tab.index.is_none() || !tab.changed.is_empty() || !tab.deleted.is_empty());
+            drop(tabs);
+            if due {
+                wake();
+            }
+        }
+        HostNotification::DocumentChangedDelta { tab_id, added, modified, deleted, records, full_refresh_required, .. } => {
+            let mut tabs = TABS.lock().unwrap();
+            let tab = tabs.entry(*tab_id).or_default();
+            tab.revision.changes += 1;
+            if tab.things == Some(false) && (!records.is_empty() || *full_refresh_required) {
+                tab.things = None;
+                tab.refresh = tab.index.is_some();
+            } else if tab.things == Some(false) {
+                tab.arrived.extend(added);
+                let due = !added.is_empty();
+                drop(tabs);
+                if due {
+                    wake();
+                }
+                return;
+            }
+            if !crate::settings::things() {
+                tab.index = None;
+                return;
+            }
+            if !records.is_empty() || *full_refresh_required {
+                tab.forget();
+            }
+            if *full_refresh_required {
+                tab.layers.clear();
+                tab.expected.clear();
+                tab.refresh = tab.index.is_some();
+            }
+            if let Some(index) = &tab.index {
+                tab.terrain_changed |= modified.iter().chain(deleted).any(|h| index.terrain.contains_key(h));
+            }
+            for h in added.iter().chain(modified) {
+                tab.deleted.remove(h);
+                tab.changed.insert(*h);
+            }
+            for h in deleted {
+                tab.changed.remove(h);
+                tab.deleted.insert(*h);
+            }
+            let due = tab.refresh || !(tab.changed.is_empty() && tab.deleted.is_empty());
+            drop(tabs);
+            if due {
+                wake();
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn placed(tab: u64) {
+    let mut tabs = TABS.lock().unwrap();
+    let t = tabs.entry(tab).or_default();
+    t.things = Some(true);
+    t.forget();
+    t.index = None;
+    t.expected.clear();
+}
+
+pub fn forget_here() {
+    let Some(target) = bridge::target() else { return };
+    if let Some(t) = TABS.lock().unwrap().get_mut(&target.tab_id) {
+        t.forget();
+    }
+}
+
+pub fn thaw() {
+    let Some(target) = bridge::target() else { return };
+    let mut tabs = TABS.lock().unwrap();
+    let t = tabs.entry(target.tab_id).or_default();
+    t.forget();
+    t.everything = true;
+    drop(tabs);
+    wake();
+}
+
+pub fn expect<'a>(written: impl IntoIterator<Item = (Handle, &'a EntityType)>, gone: impl IntoIterator<Item = Handle>) {
+    let Some(target) = bridge::target() else { return };
+    let mut tabs = TABS.lock().unwrap();
+    let expected = &mut tabs.entry(target.tab_id).or_default().expected;
+    expected.extend(written.into_iter().map(|(h, e)| (h, Some(bridge::print_of(e)))));
+    expected.extend(gone.into_iter().map(|h| (h, None)));
+}
+
+pub fn last() -> Json {
+    LAST.lock().unwrap().clone().unwrap_or(Json::Null)
+}
+
+fn run() {
+    loop {
+        {
+            let (lock, signal) = &*WAKE;
+            let mut woken = lock.lock().unwrap();
+            if !*woken {
+                woken = signal.wait_timeout(woken, Duration::from_millis(500)).unwrap().0;
+            }
+            *woken = false;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+        bridge::settle();
+        let Some(target) = bridge::target() else { continue };
+        let tab = target.tab_id;
+        let site = bridge::site();
+        let _one = PASSING.lock().unwrap_or_else(|e| e.into_inner());
+        warm(&target, &site);
+        let outcome = bridge::with_command_context(target, site, None, || pass(tab));
+        if let Ok(Some(report)) = outcome {
+            *LAST.lock().unwrap() = Some(report);
+        }
+    }
+}
+
+fn on_sheet() -> bool {
+    matches!(bridge::variable("TILEMODE"), Some(HostSettingValue::Number(n)) if n == 0.0)
+}
+
+fn retry(tab: u64, revision: &Revision, changed: BTreeSet<Handle>, deleted: BTreeSet<Handle>, everything: bool, terrain_changed: bool, due: BTreeSet<Uuid>) {
+    let mut tabs = TABS.lock().unwrap();
+    let Some(t) = tabs.get_mut(&tab).filter(|t| revision.same_tab(t)) else { return };
+    t.everything |= everything;
+    t.terrain_changed |= terrain_changed;
+    t.lost.extend(due);
+    t.changed.extend(changed.into_iter().filter(|h| !t.deleted.contains(h)));
+    t.deleted.extend(deleted.into_iter().filter(|h| !t.changed.contains(h)));
+}
+
+fn unavailable() -> String {
+    tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_string()
+}
+
+fn setup(tab: u64) -> Result<Setup, String> {
+    let (mut pasted, mut read_at) = {
+        let mut tabs = TABS.lock().unwrap();
+        let t = tabs.entry(tab).or_default();
+        if let Some(s) = &t.setup {
+            return Ok(s.clone());
+        }
+        (t.pasted, t.revision.clone())
+    };
+    for _ in 0..2 {
+        let s = read_setup(pasted)?;
+        let mut tabs = TABS.lock().unwrap();
+        let t = tabs.get_mut(&tab).filter(|t| read_at.same_tab(t)).ok_or_else(unavailable)?;
+        if t.revision.setup == read_at.setup {
+            t.things = Some(s.things);
+            t.setup = Some(s.clone());
+            return Ok(s);
+        }
+        pasted = t.pasted;
+        read_at = t.revision.clone();
+    }
+    Err(unavailable())
+}
+
+fn read_setup(pasted: bool) -> Result<Setup, String> {
+    let path = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let head = bridge::carried(|| bridge::xrecords_read(&path(journal::PATH), &["HEAD"]));
+    let listed = bridge::carried(|| bridge::xrecords_list(&path(place::VIEW_PATH)));
+    let kinds = bridge::carried(copies::kinds);
+    let credits = bridge::carried(views::quantity::sources_credited);
+    let (head, listed, kinds, credits) = std::thread::scope(|s| {
+        let (head, listed, kinds, credits) = (s.spawn(head), s.spawn(listed), s.spawn(kinds), s.spawn(credits));
+        (head.join(), listed.join(), kinds.join(), credits.join())
+    });
+    let credits = credits.map_err(|_| unavailable())?;
+    let things = pasted || !head.map_err(|_| unavailable())??.is_empty();
+    if !things {
+        return Ok(Setup { things, kinds: Kinds::default(), frozen: false, views: Vec::new(), credits });
+    }
+    let (listed, kinds) = (listed.map_err(|_| unavailable())??, kinds.map_err(|_| unavailable())??);
+    let frozen = listed.iter().any(|(_, entries)| entries.first().and_then(|e| e.value.as_string()) == Some("plan") && entries.get(1).and_then(|e| e.value.as_bool()).unwrap_or(false));
+    Ok(Setup { things, kinds, frozen, views: views::listed(&listed), credits })
+}
+
+fn arrived(tab: u64) -> Result<bool, String> {
+    let handles: Vec<Handle> = TABS.lock().unwrap().get_mut(&tab).map(|t| {
+        t.deleted.clear();
+        let changed = std::mem::take(&mut t.changed);
+        std::mem::take(&mut t.arrived).into_iter().chain(changed).collect()
+    }).unwrap_or_default();
+    if handles.is_empty() || !crate::settings::things() {
+        return Ok(false);
+    }
+    let mut got = HashMap::new();
+    read(&handles, &mut got)?;
+    if !got.values().any(|e| thing_of(e).is_some()) {
+        return Ok(false);
+    }
+    let mut tabs = TABS.lock().unwrap();
+    let t = tabs.entry(tab).or_default();
+    t.pasted = true;
+    t.things = None;
+    t.forget();
+    t.changed.extend(handles);
+    drop(tabs);
+    Ok(setup(tab)?.things)
+}
+
+fn counts(setup: Option<&Setup>) -> bool {
+    setup.is_some_and(|s| s.views.iter().any(|v| !v.frozen && v.what == views::quantity::WHAT))
+}
+
+pub fn recounted(counted: Vec<(Uuid, views::Shown)>) {
+    let Some(target) = bridge::target() else { return };
+    let mut count = Count::default();
+    count.put(counted);
+    if let Some(t) = TABS.lock().unwrap().get_mut(&target.tab_id) {
+        t.count = Some(Arc::new(count));
+    }
+}
+
+fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
+    let wanted = {
+        let tabs = TABS.lock().unwrap();
+        let Some(t) = tabs.get(&tab).filter(|t| read_at.same_tab(t)) else { return false };
+        if !read_at.matches(t) && t.index.is_some() {
+            return false;
+        }
+        read_at.matches(t) && t.count.is_none() && counts(t.setup.as_ref())
+    };
+    let count = wanted.then(|| Arc::new(Count::of(entities.iter().map(|(e, _)| e))));
+    let mut index = Index::default();
+    for (e, print) in entities {
+        index.add_printed(e, Some(*print));
+    }
+    let mut tabs = TABS.lock().unwrap();
+    let Some(t) = tabs.get_mut(&tab).filter(|t| read_at.same_tab(t)) else { return false };
+    if !read_at.matches(t) {
+        if t.index.is_none() {
+            t.lost.extend(t.deleted.iter().filter_map(|h| index.of.get(h).and_then(|(id, view)| (!view).then_some(*id))));
+            t.terrain_changed |= t.deleted.iter().any(|h| index.terrain.contains_key(h));
+        }
+        return false;
+    }
+    if let Some(old) = t.index.take().filter(|_| t.refresh) {
+        t.terrain_changed |= old.terrain.len() != index.terrain.len()
+            || index.terrain.iter().any(|(h, (print, _))| old.terrain.get(h).is_none_or(|(before, _)| before != print));
+        t.deleted.retain(|h| !index.of.contains_key(h) && !index.in_view.contains_key(h) && !index.terrain.contains_key(h));
+        if let Some(setup) = &t.setup {
+            for view in setup.views.iter().filter(|v| !v.frozen) {
+                let previous = old.drawing.get(&view.id).into_iter().flatten();
+                t.removed.detached.extend(previous.filter(|h| !index.in_view.contains_key(h)).map(|h| (*h, view.id)));
+            }
+        }
+        t.changed.extend(t.removed.detached.iter().filter_map(|(h, id)| (index.in_view.get(h) == Some(id)).then_some(*h)));
+        for (h, (_, view)) in &index.of {
+            if !view && old.print.get(h) != index.print.get(h) {
+                t.changed.insert(*h);
+            }
+        }
+        for (h, (thing, view)) in &old.of {
+            if !view && !index.of.contains_key(h) {
+                t.lost.insert(*thing);
+                t.deleted.insert(*h);
+            }
+        }
+    }
+    t.refresh = false;
+    t.index = Some(index);
+    if t.count.is_none() {
+        t.count = count;
+    }
+    true
+}
+
+fn warm(target: &bridge::Target, site: &Option<crate::gis::site::Site>) {
+    let tab = target.tab_id;
+    if super::busy() || !crate::settings::things() {
+        return;
+    }
+    let Ok(_building) = BUILDING.try_lock() else { return };
+    let read_at = {
+        let mut tabs = TABS.lock().unwrap();
+        let t = tabs.entry(tab).or_default();
+        if t.busy || t.things == Some(false) || t.indexed() {
+            return;
+        }
+        t.revision.clone()
+    };
+    let started = Instant::now();
+    let Some(reader) = bridge::with_command_context(target.clone(), site.clone(), None, || {
+        if !setup(tab).ok()?.things || !TABS.lock().unwrap().get(&tab).is_some_and(|t| !t.busy && read_at.matches(t)) {
+            return None;
+        }
+        bridge::view_reader()
+    }) else { return };
+    let count = bridge::view_count(&reader);
+    if count >= LARGE {
+        bridge::post_info(&format!("{} {count} {}", tr("Open Infra leest de", "Open Infra reads the"), tr("tekeningobjecten in om wijzigingen te volgen; je kunt doorwerken.", "drawing objects to follow changes; you can go on working.")));
+    }
+    let Some(entities) = bridge::view_printed(&reader) else { return };
+    drop(reader);
+    if !built(tab, &read_at, &entities) {
+        return;
+    }
+    let (target, site) = (target.clone(), site.clone());
+    std::thread::spawn(move || {
+        let entities = entities.into_iter().map(|(e, _)| e).collect();
+        if current(tab, &read_at) {
+            bridge::with_command_context(target, site, None, || super::overview::seed(tab, entities));
+        }
+    });
+    if count >= LARGE {
+        bridge::post_info(&format!("{} ({:.1} s).", tr("Open Infra volgt de wijzigingen", "Open Infra follows the changes"), started.elapsed().as_secs_f64()));
+    }
+}
+
+fn index(tab: u64) -> Result<(), String> {
+    let mut read_at = {
+        let mut tabs = TABS.lock().unwrap();
+        let t = tabs.entry(tab).or_default();
+        if t.indexed() {
+            return Ok(());
+        }
+        t.revision.clone()
+    };
+    let _building = match BUILDING.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            bridge::post_info(tr("Open Infra leest de tekening nog in; dit gebeurt één keer na het openen.", "Open Infra is still reading the drawing; this happens once after opening."));
+            BUILDING.lock().unwrap_or_else(|e| e.into_inner())
+        }
+    };
+    for _ in 0..2 {
+        let needs_setup = {
+            let tabs = TABS.lock().unwrap();
+            let t = tabs.get(&tab).filter(|t| read_at.same_tab(t)).ok_or_else(unavailable)?;
+            if t.indexed() {
+                return Ok(());
+            }
+            if t.busy && !read_at.matches(t) {
+                return Err(unavailable());
+            }
+            read_at = t.revision.clone();
+            t.refresh && t.setup.is_none()
+        };
+        if needs_setup {
+            setup(tab)?;
+        }
+        let reader = bridge::view_reader().ok_or_else(unavailable)?;
+        let entities = bridge::view_printed(&reader).ok_or_else(unavailable)?;
+        if built(tab, &read_at, &entities) {
+            return Ok(());
+        }
+    }
+    Err(unavailable())
+}
+
+fn read(handles: &[Handle], into: &mut HashMap<Handle, EntityType>) -> Result<(), String> {
+    for part in handles.chunks(10_000) {
+        for e in bridge::entities(part)?.into_iter().flatten() {
+            into.insert(e.common().handle, e);
+        }
+    }
+    Ok(())
+}
+
+fn here() -> Result<u64, String> {
+    bridge::target().map(|t| t.tab_id).ok_or_else(|| tr("geen tekening actief", "no drawing active").to_string())
+}
+
+fn absorb(tab: u64) -> Result<(), String> {
+    index(tab)?;
+    let pending: Vec<Handle> = {
+        let tabs = TABS.lock().unwrap();
+        let Some(t) = tabs.get(&tab) else { return Ok(()) };
+        let Some(index) = t.index.as_ref() else { return Ok(()) };
+        t.changed.iter().filter(|h| !index.of.contains_key(h) && !index.in_view.contains_key(h)).copied().collect()
+    };
+    let mut got = HashMap::new();
+    read(&pending, &mut got)?;
+    if let Some(index) = TABS.lock().unwrap().get_mut(&tab).and_then(|t| t.index.as_mut()) {
+        for e in got.values() {
+            index.add(e);
+        }
+    }
+    Ok(())
+}
+
+fn correct(tab: u64, drawn: &HashMap<Handle, EntityType>, due: &mut BTreeSet<Uuid>) -> Vec<Handle> {
+    let mut tabs = TABS.lock().unwrap();
+    let Some(index) = tabs.get_mut(&tab).and_then(|t| t.index.as_mut()) else { return Vec::new() };
+    let mut moved = BTreeSet::new();
+    for (h, e) in drawn {
+        let now = thing_of(e);
+        if index.of.get(h).copied() == now {
+            continue;
+        }
+        index.forget(*h);
+        index.add(e);
+        if let Some((thing, false)) = now {
+            if due.insert(thing) {
+                moved.insert(thing);
+            }
+        }
+    }
+    moved.iter().flat_map(|t| index.by.get(t).into_iter().flatten()).filter(|h| !drawn.contains_key(h)).copied().collect()
+}
+
+pub fn reindex(entities: &[EntityType]) {
+    let Some(target) = bridge::target() else { return };
+    if let Some(index) = TABS.lock().unwrap().get_mut(&target.tab_id).and_then(|t| t.index.as_mut()) {
+        for e in entities {
+            index.forget(e.common().handle);
+            index.add(e);
+        }
+    }
+}
+
+fn instances(thing: Uuid, shapes: Vec<&EntityType>) -> (Vec<&EntityType>, Vec<(Uuid, Vec<(u32, Option<Ring>, EntityType)>)>) {
+    let mut seen = HashSet::new();
+    if shapes.iter().all(|e| crate::identity::part_of(e).is_none_or(|(_, part)| seen.insert(part))) {
+        return (shapes, Vec::new());
+    }
+    let mut doc = CadDocument::new();
+    for e in &shapes {
+        bridge::adopt(&mut doc, (*e).clone());
+    }
+    let ids = crate::identity::Identities::read(&doc, Uuid::nil());
+    let mut own = Vec::new();
+    let mut copies: BTreeMap<Uuid, Vec<(u32, Option<Ring>, EntityType)>> = BTreeMap::new();
+    for e in shapes {
+        let id = ids.get(e.common().handle);
+        if id.object == thing {
+            own.push(e);
+        } else {
+            copies.entry(id.object).or_default().push((id.part, crate::identity::ring_of(e), e.clone()));
+        }
+    }
+    for parts in copies.values_mut() {
+        parts.sort_by_key(|(part, ..)| *part);
+    }
+    (own, copies.into_iter().collect())
+}
+
+fn copied_from(index: &Index, id: &Uuid) -> Option<Uuid> {
+    index.by.iter().find_map(|(from, hs)| hs.iter().any(|h| index.of.get(h).is_some_and(|(_, view)| !view) && crate::identity::derive(*from, &format!("{:X}", h.value())) == *id).then_some(*from))
+}
+
+pub fn drawn_of(ids: &HashSet<Uuid>) -> Result<CadDocument, String> {
+    let tab = here()?;
+    absorb(tab)?;
+    let handles: Vec<Handle> = TABS
+        .lock()
+        .unwrap()
+        .get(&tab)
+        .and_then(|t| t.index.as_ref())
+        .map(|i| {
+            let mut wanted: BTreeSet<Uuid> = ids.clone().into_iter().collect();
+            for id in ids {
+                let shaped = i.by.get(id).is_some_and(|hs| hs.iter().any(|h| i.of.get(h).is_some_and(|(_, view)| !view)));
+                if !shaped {
+                    wanted.extend(copied_from(i, id));
+                }
+            }
+            wanted.iter().flat_map(|id| i.by.get(id).into_iter().flatten().copied()).collect::<BTreeSet<_>>().into_iter().collect()
+        })
+        .unwrap_or_default();
+    let mut got = HashMap::new();
+    read(&handles, &mut got)?;
+    let mut doc = CadDocument::new();
+    for h in handles {
+        if let Some(e) = got.remove(&h) {
+            bridge::adopt(&mut doc, e);
+        }
+    }
+    Ok(doc)
+}
+
+pub fn things_at(handles: &[Handle]) -> Result<HashSet<Uuid>, String> {
+    let tab = here()?;
+    absorb(tab)?;
+    let picked: Vec<(Handle, Uuid, bool)> = TABS.lock().unwrap().get(&tab).and_then(|t| t.index.as_ref()).map(|i| handles.iter().filter_map(|h| i.of.get(h).map(|(thing, view)| (*h, *thing, *view))).collect()).unwrap_or_default();
+    let shaped: HashSet<Uuid> = picked.iter().filter(|(_, _, view)| !view).map(|(_, thing, _)| *thing).collect();
+    let doc = if shaped.is_empty() { CadDocument::new() } else { drawn_of(&shaped)? };
+    let ids = crate::identity::Identities::read(&doc, Uuid::nil());
+    Ok(picked.into_iter().map(|(h, thing, view)| if view || doc.get_entity(h).is_none() { thing } else { ids.get(h).object }).collect())
+}
+
+pub fn owners_known(tab: u64, handles: &[Handle]) -> HashSet<Uuid> {
+    TABS.lock().unwrap().get(&tab).and_then(|t| t.index.as_ref()).map(|i| handles.iter().filter_map(|h| i.of.get(h).map(|(thing, _)| *thing)).collect()).unwrap_or_default()
+}
+
+pub fn owners(handles: &[Handle]) -> Result<HashSet<Uuid>, String> {
+    let tab = here()?;
+    absorb(tab)?;
+    let unknown: Vec<Handle> = TABS.lock().unwrap().get(&tab).and_then(|t| t.index.as_ref()).map(|i| handles.iter().filter(|h| !i.of.contains_key(h) && !i.in_view.contains_key(h)).copied().collect()).unwrap_or_default();
+    let mut got = HashMap::new();
+    read(&unknown, &mut got)?;
+    if let Some(index) = TABS.lock().unwrap().get_mut(&tab).and_then(|t| t.index.as_mut()) {
+        for e in got.values() {
+            index.add(e);
+        }
+    }
+    things_at(handles)
+}
+
+fn stale(tab: u64) {
+    if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
+        t.revision.changes += 1;
+        t.refresh = t.index.is_some();
+        t.layers.clear();
+        t.expected.clear();
+    }
+}
+
+fn write_views(tab: u64, label: Option<&str>, layers: Vec<crate::nlcs::LayerSpec>, update: Vec<EntityType>, mut add: Vec<EntityType>, remove: &[Handle]) -> Result<(), String> {
+    if update.is_empty() && add.is_empty() && remove.is_empty() {
+        return Ok(());
+    }
+    let mut made = TABS.lock().unwrap().get(&tab).map(|t| t.layers.clone()).unwrap_or_default();
+    for spec in layers.iter().filter(|spec| made.insert(spec.name.to_ascii_uppercase())) {
+        if spec.object_id != 0 {
+            bridge::ensure_nlcs_layer(spec);
+        } else {
+            bridge::ensure_styled_layer(spec);
+        }
+    }
+    let added = match label {
+        Some(label) => bridge::with_import_undo(label, || {
+            bridge::entity_batches(update.clone(), |batch| bridge::update_drawn_in_place(label, batch).map(|_| ()))?;
+            bridge::replace_view_parts(label, remove, add.clone())
+        }),
+        None => bridge::follow_views(update.clone(), add.clone(), remove),
+    }.inspect_err(|_| stale(tab))?;
+    if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
+        t.layers = made;
+    }
+    reindex(&update);
+    views_written(remove, &mut add, &added);
+    Ok(())
+}
+
+pub fn views_written(remove: &[Handle], add: &mut [EntityType], handles: &[Handle]) {
+    let Some(target) = bridge::target() else { return };
+    for (e, h) in add.iter_mut().zip(handles) {
+        e.common_mut().handle = *h;
+    }
+    if let Some(t) = TABS.lock().unwrap().get_mut(&target.tab_id) {
+        if let Some(index) = &mut t.index {
+            for h in remove {
+                index.forget(*h);
+            }
+            for e in add {
+                t.removed.added(e);
+                index.add(e);
+            }
+        }
+    }
+}
+
+pub fn redraw_written(label: &str, kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, fresh: impl FnOnce() -> Result<Vec<EntityType>, String>) -> Result<Vec<Json>, String> {
+    let tab = here()?;
+    if setup(tab)?.views.is_empty() {
+        return Ok(Vec::new());
+    }
+    let redraw = redraw_now(tab, kinds, due, &fresh()?)?;
+    write_views(tab, Some(label), redraw.layers, redraw.update, redraw.add, &redraw.remove)?;
+    Ok(redraw.reports)
+}
+
+fn redraw_now(tab: u64, kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, fresh: &[EntityType]) -> Result<views::Redraw, String> {
+    let setup = setup(tab)?;
+    for _ in 0..2 {
+        absorb(tab)?;
+        reindex(fresh);
+        if let Some(done) = redraw(tab, &setup, kinds, due, &mut HashMap::new(), fresh, Redraw::Command)? {
+            return Ok(done);
+        }
+        stale(tab);
+    }
+    Err(tr("de tekening veranderde tijdens het tekenen van de weergaven", "the drawing changed while the views were drawn").into())
+}
+
+enum Redraw {
+    Command,
+    Objects,
+    Terrain,
+}
+
+fn section_things(tab: u64, view: Option<Uuid>, due: &BTreeSet<Uuid>, drawn: &mut HashMap<Handle, EntityType>, fresh: &[EntityType]) -> Result<Vec<views::Shown>, String> {
+    let handles: Vec<Handle> = {
+        let tabs = TABS.lock().unwrap();
+        let Some(index) = tabs.get(&tab).and_then(|t| t.index.as_ref()) else { return Ok(Vec::new()) };
+        match view {
+            Some(id) => index.band(id, due),
+            None => index.of.iter().filter_map(|(h, (_, view))| (!view).then_some(*h)).collect(),
+        }
+    };
+    let written: HashMap<Handle, _> = fresh.iter().map(|e| (e.common().handle, e)).collect();
+    read(&handles.iter().filter(|h| !written.contains_key(h) && !drawn.contains_key(h)).copied().collect::<Vec<_>>(), drawn)?;
+    let mut doc = CadDocument::new();
+    for h in handles {
+        if let Some(e) = written.get(&h).copied().or_else(|| drawn.get(&h)) {
+            bridge::adopt(&mut doc, e.clone());
+        }
+    }
+    Ok(views::things(&doc))
+}
+
+fn redraw(tab: u64, setup: &Setup, kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, drawn: &mut HashMap<Handle, EntityType>, fresh: &[EntityType], cause: Redraw) -> Result<Option<views::Redraw>, String> {
+    let reports = matches!(cause, Redraw::Command);
+    let mut out = views::Redraw::default();
+    let mut tables = None;
+    let active = setup.views.iter().filter(|v| !v.frozen && kinds.is_none_or(|ks| ks.iter().any(|k| v.shows(k))));
+    let sections = active.clone().any(|v| v.what == views::section::WHAT);
+    let levels = active.clone().any(|v| v.what == views::quantity::WHAT && views::quantity::needs_levels(v, &setup.kinds));
+    let terrain = if sections || levels {
+        let Some(doc) = terrain(tab) else { return Ok(None) };
+        Some(doc)
+    } else {
+        None
+    };
+    let ground = terrain.as_ref().filter(|_| sections).map(views::ground).transpose()?.flatten();
+    let all = (sections && matches!(cause, Redraw::Terrain)).then(|| section_things(tab, None, due, drawn, fresh)).transpose()?;
+    for view in active {
+        let old: Vec<Handle> = TABS.lock().unwrap().get(&tab).and_then(|t| t.index.as_ref()).and_then(|i| i.drawing.get(&view.id)).into_iter().flatten().copied().collect();
+        read(&old.iter().filter(|h| !drawn.contains_key(h)).copied().collect::<Vec<_>>(), drawn)?;
+        if old.iter().any(|h| drawn.get(h).and_then(crate::identity::view_record_of) != Some(view.id)) {
+            return Ok(None);
+        }
+        let (made, table) = if view.what == views::quantity::WHAT {
+            if tables.is_none() {
+                let count = counted(tab, due, drawn, fresh)?;
+                let marked = terrain.as_ref().filter(|_| levels).map_or_else(HashSet::new, |doc| levels_marked(&count, &setup.kinds, doc));
+                tables = Some((count, marked, setup.credits.clone()));
+            }
+            let (count, marked, credits) = tables.as_ref().unwrap();
+            let (rows, looks) = views::quantity::prepare(view, count.shown.values(), &setup.kinds, marked, reports)?;
+            (views::quantity::layout(view, &rows, &looks, credits), reports.then_some((rows, looks)))
+        } else {
+            let band;
+            let shown = match &all {
+                Some(all) => all,
+                None => {
+                    band = section_things(tab, Some(view.id), due, drawn, fresh)?;
+                    &band
+                }
+            };
+            (views::section::draw(view, shown, &setup.kinds, ground.as_ref())?, None)
+        };
+        let next = out.reports.len();
+        views::replace(view, old.iter().filter_map(|h| drawn.get(h)), made, &mut out);
+        if let (Some(report), Some((rows, looks))) = (out.reports.get_mut(next), table) {
+            report["rows"] = views::quantity::report(&rows.entries, &looks);
+        }
+    }
+    Ok(Some(out))
+}
+
+fn levels_marked(count: &Count, kinds: &Kinds, terrain: &CadDocument) -> HashSet<Uuid> {
+    if !count.shown.values().any(|s| kinds.get(&s.record.kind).is_some_and(|k| k.kind == super::levels::CHAMBER)) {
+        return HashSet::new();
+    }
+    let shown: Vec<views::Shown> = count.shown.values().cloned().collect();
+    let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
+    super::levels::conflicts(terrain, &shown, kinds, unit_factor).into_keys().collect()
+}
+
+fn counted(tab: u64, due: &BTreeSet<Uuid>, drawn: &HashMap<Handle, EntityType>, fresh: &[EntityType]) -> Result<Arc<Count>, String> {
+    let kept = TABS.lock().unwrap().get_mut(&tab).and_then(|t| t.count.take());
+    let Some(mut count) = kept else {
+        let count = Arc::new(Count::of(views::drawing(fresh.to_vec())?.entities()));
+        if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
+            t.count = Some(count.clone());
+        }
+        return Ok(count);
+    };
+    let members: Vec<(Uuid, Vec<Handle>)> = {
+        let tabs = TABS.lock().unwrap();
+        let index = tabs.get(&tab).and_then(|t| t.index.as_ref());
+        due.iter().map(|thing| (*thing, index.and_then(|i| i.by.get(thing)).into_iter().flatten().filter(|h| index.is_some_and(|i| i.of.get(h).is_some_and(|(_, view)| !view))).copied().collect())).collect()
+    };
+    let written: HashMap<Handle, &EntityType> = fresh.iter().map(|e| (e.common().handle, e)).collect();
+    let mut more = HashMap::new();
+    read(&members.iter().flat_map(|(_, hs)| hs).filter(|h| !written.contains_key(h) && !drawn.contains_key(h)).copied().collect::<Vec<_>>(), &mut more)?;
+    let entities = members.iter().flat_map(|(thing, handles)| {
+        handles.iter()
+            .filter_map(|h| written.get(h).copied().or_else(|| drawn.get(h)).or_else(|| more.get(h)))
+            .filter(move |e| crate::identity::stored_id(e) == Some(*thing))
+    });
+    Arc::make_mut(&mut count).recount(due, entities);
+    if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
+        t.count = Some(count.clone());
+    }
+    Ok(count)
+}
+
+fn current(tab: u64, revision: &Revision) -> bool {
+    TABS.lock().unwrap().get(&tab).is_some_and(|t| revision.matches(t) && !t.refresh)
+}
+
+pub fn caught_up() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    let one = PASSING.lock().unwrap_or_else(|e| e.into_inner());
+    let tab = here()?;
+    let mut revision = TABS.lock().unwrap().entry(tab).or_default().revision.clone();
+    for _ in 0..2 {
+        if let Some(report) = pass(tab)? {
+            *LAST.lock().unwrap() = Some(report);
+            break;
+        }
+        let tabs = TABS.lock().unwrap();
+        let t = tabs.get(&tab).filter(|t| revision.same_tab(t)).ok_or_else(unavailable)?;
+        if revision.matches(t) && !t.refresh {
+            break;
+        }
+        revision = t.revision.clone();
+    }
+    Ok(one)
+}
+
+fn pass(tab: u64) -> Result<Option<Json>, String> {
+    let waiting = |t: &Tab| t.busy || super::busy() || (t.changed.is_empty() && t.deleted.is_empty() && t.lost.is_empty() && t.arrived.is_empty() && !t.everything && !t.terrain_changed && !t.refresh);
+    if TABS.lock().unwrap().get(&tab).is_none_or(waiting) || !crate::settings::things() {
+        return Ok(None);
+    }
+    if !setup(tab)?.things && !arrived(tab)? {
+        return Ok(None);
+    }
+    index(tab)?;
+    if !crate::settings::things() {
+        return Ok(None);
+    }
+    let (mut setup, changed, deleted, everything, mut terrain_changed, expected, lost, revision) = {
+        let mut tabs = TABS.lock().unwrap();
+        let Some(t) = tabs.get_mut(&tab) else { return Ok(None) };
+        if waiting(t) || !t.indexed() {
+            return Ok(None);
+        }
+        let Some(setup) = t.setup.clone().filter(|s| s.things) else { return Ok(None) };
+        let (changed, deleted) = (std::mem::take(&mut t.changed), std::mem::take(&mut t.deleted));
+        let expected: HashMap<Handle, Option<u64>> = changed.iter().chain(&deleted).filter_map(|h| t.expected.remove(h).map(|p| (*h, p))).collect();
+        (setup, changed, deleted, std::mem::take(&mut t.everything), std::mem::take(&mut t.terrain_changed), expected, std::mem::take(&mut t.lost), t.revision.clone())
+    };
+    let ours = |h: &Handle, e: Option<&EntityType>| match (expected.get(h), e) {
+        (Some(None), None) => true,
+        (Some(Some(print)), Some(e)) => bridge::print_of(e) == *print,
+        _ => false,
+    };
+    let mut verify: Vec<(Handle, Uuid)> = Vec::new();
+    let started = Instant::now();
+    let mut due = lost;
+    let mut wanted: BTreeSet<Handle> = BTreeSet::new();
+    let mut unknown: Vec<Handle> = Vec::new();
+    {
+        let mut tabs = TABS.lock().unwrap();
+        let Some(t) = tabs.get_mut(&tab) else { return Ok(None) };
+        let Some(index) = t.index.as_mut() else { return Ok(None) };
+        for h in &deleted {
+            if let Some(id) = index.in_view.get(h).copied().filter(|id| setup.views.iter().any(|v| !v.frozen && v.id == *id)) {
+                t.removed.detached.insert(*h, id);
+            }
+            if let Some((thing, false)) = index.of.get(h).copied().filter(|_| !ours(h, None)) {
+                due.insert(thing);
+            }
+            index.forget(*h);
+        }
+        if everything {
+            due.extend(index.of.values().filter(|(_, view)| !view).map(|(thing, _)| *thing));
+        }
+        for h in &changed {
+            match index.of.get(h) {
+                Some((thing, false)) if expected.contains_key(h) => verify.push((*h, *thing)),
+                Some((thing, false)) => {
+                    due.insert(*thing);
+                }
+                Some((_, true)) => {}
+                None if index.in_view.contains_key(h) => {}
+                None => unknown.push(*h),
+            }
+        }
+    }
+    let mut drawn: HashMap<Handle, EntityType> = HashMap::new();
+    unknown.extend(verify.iter().map(|(h, _)| *h));
+    read(&unknown, &mut drawn)?;
+    for (h, thing) in &verify {
+        if !ours(h, drawn.get(h)) {
+            due.insert(*thing);
+        }
+    }
+    let returned: HashMap<_, _> = {
+        let mut tabs = TABS.lock().unwrap();
+        let Some(t) = tabs.get_mut(&tab) else { return Ok(None) };
+        let Some(index) = t.index.as_mut() else { return Ok(None) };
+        for h in &unknown {
+            let Some(e) = drawn.get(h) else { continue };
+            let owner = index.add(e);
+            terrain_changed |= index.terrain.contains_key(h);
+            let Some((thing, view)) = owner else { continue };
+            if !view && !ours(h, drawn.get(h)) {
+                due.insert(thing);
+            }
+        }
+        for thing in &due {
+            wanted.extend(index.by.get(thing).into_iter().flatten().filter(|h| !drawn.contains_key(h)).copied());
+        }
+        for view in setup.views.iter().filter(|v| !v.frozen && v.what == views::section::WHAT) {
+            wanted.extend(index.band(view.id, &due).into_iter().filter(|h| !drawn.contains_key(h)));
+        }
+        changed.iter().filter_map(|h| {
+            let id = t.removed.detached.get(h)?;
+            (index.in_view.get(h) == Some(id)).then_some((*h, *id))
+        }).collect()
+    };
+    if due.is_empty() {
+        setup.views.retain(|v| {
+            returned.values().any(|id| *id == v.id)
+                || terrain_changed && (v.what == views::section::WHAT || views::quantity::needs_levels(v, &setup.kinds))
+        });
+        if setup.views.is_empty() {
+            return Ok(None);
+        }
+    }
+    if let Some(index) = TABS.lock().unwrap().get(&tab).and_then(|t| t.index.as_ref()) {
+        for view in setup.views.iter().filter(|v| !v.frozen) {
+            wanted.extend(index.drawing.get(&view.id).into_iter().flatten().filter(|h| !drawn.contains_key(h)));
+        }
+    }
+    let wanted: Vec<Handle> = wanted.into_iter().collect();
+    let (wanted_read, sheet) = std::thread::scope(|s| {
+        let sheet = s.spawn(bridge::carried(on_sheet));
+        (read(&wanted, &mut drawn), sheet.join().unwrap_or(true))
+    });
+    wanted_read?;
+    let behind = correct(tab, &drawn, &mut due);
+    read(&behind, &mut drawn)?;
+    if let Some(index) = TABS.lock().unwrap().get_mut(&tab).and_then(|t| t.index.as_mut()) {
+        for (h, e) in &drawn {
+            if index.of.get(h).is_some_and(|(_, view)| !view) {
+                index.print.insert(*h, bridge::print_of(e));
+            }
+        }
+    }
+    let views_changed: HashSet<Handle> = changed.iter().filter(|h| drawn.get(h).is_some_and(|e| crate::identity::view_of(e).is_some())).copied().collect();
+    let mut handles: BTreeMap<Uuid, Vec<Handle>> = BTreeMap::new();
+    {
+        let tabs = TABS.lock().unwrap();
+        let Some(index) = tabs.get(&tab).and_then(|t| t.index.as_ref()) else { return Ok(None) };
+        for thing in &due {
+            handles.insert(*thing, index.by.get(thing).into_iter().flatten().copied().collect());
+        }
+    }
+    let read_ms = started.elapsed().as_millis() as u64;
+    let looks = views::looks(crate::basisdata::NlcsOptions::default().scale)?;
+    let mut update = Vec::new();
+    let mut add = Vec::new();
+    let mut remove = Vec::new();
+    let mut layers = Vec::new();
+    let mut kinds_touched: BTreeSet<String> = BTreeSet::new();
+    let mut followed = 0usize;
+    let mut handed = Vec::new();
+    let mut gone = false;
+    for (thing, hs) in &handles {
+        let entities: Vec<&EntityType> = hs.iter().filter_map(|h| drawn.get(h)).filter(|e| thing_of(e).is_some_and(|(t, _)| t == *thing)).collect();
+        let (own, copies) = instances(*thing, entities.iter().filter(|e| crate::identity::view_of(e).is_none()).copied().collect());
+        let mut shown: Vec<EntityType> = entities.iter().filter(|e| plan_view(e)).map(|e| (*e).clone()).collect();
+        for (copy, parts) in copies.iter().filter(|_| !setup.frozen) {
+            let Some(placed) = views::plan::placed_of(parts) else { continue };
+            let all = shown.clone();
+            shown.retain(|v| {
+                let gone = views::plan::went_with(v, &placed) || views::plan::twin(v, &all, &placed);
+                if gone {
+                    handed.push(views::plan::handed_over(v, *copy, &placed));
+                }
+                !gone
+            });
+        }
+        let mut parts: BTreeMap<u32, &EntityType> = BTreeMap::new();
+        let mut fragments = false;
+        for e in own {
+            let Some((_, part)) = crate::identity::part_of(e) else { continue };
+            fragments |= shape::is_fragment(e) && crate::identity::ring_of(e).is_some();
+            let slot = parts.entry(part).or_insert(e);
+            if e.common().handle.value() < slot.common().handle.value() {
+                *slot = e;
+            }
+        }
+        if fragments {
+            continue;
+        }
+        if parts.is_empty() {
+            gone = true;
+            if !setup.frozen {
+                remove.extend(shown.iter().map(|v| v.common().handle));
+            }
+            continue;
+        }
+        let Some(r) = parts.values().find_map(|e| match Record::decode(e.common().extended_data.get_record(record::APP)?) {
+            Read::Thing(r) => Some(r),
+            _ => None,
+        }) else { continue };
+        kinds_touched.insert(r.kind.clone());
+        if !parts.values().any(|e| changed.contains(&e.common().handle)) {
+            for (_, pieces) in &copies {
+                if pieces.len() == parts.len() && pieces.iter().all(|(.., e)| crate::identity::copied_from(e).is_none()) {
+                    update.extend(pieces.iter().map(|(.., e)| {
+                        let mut e = e.clone();
+                        crate::identity::mark_copied(&mut e, *thing);
+                        e
+                    }));
+                }
+            }
+        }
+        if setup.frozen {
+            continue;
+        }
+        let restoring = shown.is_empty();
+        if restoring {
+            let Some(saved) = TABS.lock().unwrap().get(&tab).and_then(|t| t.removed.plan.get(thing).cloned()) else { continue };
+            shown = saved;
+        }
+        let Some(kind) = setup.kinds.get(&r.kind) else { continue };
+        let shapes: Vec<(u32, Option<Ring>, EntityType)> = parts.iter().map(|(part, e)| (*part, crate::identity::ring_of(e), (*e).clone())).collect();
+        let value = |n: &str| r.value(kind, n);
+        let f = views::plan::follow(kind, &looks, *thing, place::status_of(&r), &value, &shapes, &shown, &|h| views_changed.contains(&h));
+        if !f.is_empty() {
+            followed += 1;
+        }
+        if restoring {
+            let mut replaced: HashSet<_> = f.remove.into_iter().collect();
+            replaced.extend(f.update.iter().map(|e| e.common().handle));
+            add.extend(shown.into_iter().filter(|e| !replaced.contains(&e.common().handle)));
+            add.extend(f.update);
+        } else {
+            update.extend(f.update);
+            remove.extend(f.remove);
+        }
+        add.extend(f.add);
+        layers.extend(f.layers);
+    }
+    let handed_over = handed.len();
+    update.extend(handed);
+    let plan_ms = started.elapsed().as_millis() as u64;
+    let redraw = match (gone || !returned.is_empty(), kinds_touched.is_empty()) {
+        _ if terrain_changed => redraw(tab, &setup, None, &due, &mut drawn, &update, Redraw::Terrain)?,
+        (true, _) => redraw(tab, &setup, None, &due, &mut drawn, &update, Redraw::Objects)?,
+        (false, true) => Some(views::Redraw::default()),
+        (false, false) => redraw(tab, &setup, Some(&kinds_touched), &due, &mut drawn, &update, Redraw::Objects)?,
+    };
+    let Some(redraw) = redraw else {
+        stale(tab);
+        retry(tab, &revision, changed, deleted, everything, terrain_changed, due);
+        wake();
+        return Ok(None);
+    };
+    let finished = |remove: &[Handle]| {
+        if returned.is_empty() && remove.is_empty() {
+            return;
+        }
+        if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
+            for h in returned.keys() {
+                t.removed.detached.remove(h);
+            }
+            for h in remove {
+                if let Some(e) = drawn.get(h) {
+                    t.removed.keep(e);
+                }
+            }
+        }
+    };
+    if update.is_empty() && add.is_empty() && remove.is_empty() && redraw.views == 0 {
+        finished(&[]);
+        return Ok(Some(json!({"things": due.len(), "followed": 0, "read_ms": read_ms, "ms": started.elapsed().as_millis() as u64})));
+    }
+    if sheet {
+        retry(tab, &revision, changed, deleted, everything, terrain_changed, due);
+        return Ok(None);
+    }
+    let written = (update.len(), add.len(), remove.len());
+    layers.extend(redraw.layers);
+    update.extend(redraw.update);
+    add.extend(redraw.add);
+    remove.extend(redraw.remove);
+    let applied = bridge::with_writes_held(|| {
+        if !current(tab, &revision) {
+            return Ok(false);
+        }
+        if let Some(t) = TABS.lock().unwrap().get(&tab) {
+            t.removed.restore(&mut add);
+        }
+        bridge::known_in_model_space(|| write_views(tab, None, layers, update, add, &remove)).map(|_| true)
+    });
+    if !matches!(applied, Ok(true)) {
+        retry(tab, &revision, changed, deleted, everything, terrain_changed, due);
+        applied?;
+        wake();
+        return Ok(None);
+    }
+    finished(&remove);
+    Ok(Some(json!({
+        "things": due.len(),
+        "followed": followed,
+        "handed_over": handed_over,
+        "updated": written.0,
+        "added": written.1,
+        "removed": written.2,
+        "sections": redraw.views,
+        "read_ms": read_ms,
+        "plan_ms": plan_ms,
+        "ms": started.elapsed().as_millis() as u64,
+    })))
+}

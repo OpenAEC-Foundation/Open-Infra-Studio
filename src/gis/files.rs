@@ -116,15 +116,29 @@ pub fn kind(path: &Path) -> Kind {
     }
 }
 
-fn names_axis_order(srs_name: &str) -> bool {
+fn wfs_1_1(root: roxmltree::Node) -> bool {
+    if !root.has_tag_name(("http://www.opengis.net/wfs", "FeatureCollection")) {
+        return false;
+    }
+    if let Some(version) = root.attribute("version") {
+        return version == "1.1" || version.starts_with("1.1.");
+    }
+    let schema = root.attribute(("http://www.w3.org/2001/XMLSchema-instance", "schemaLocation")).unwrap_or_default();
+    if let Some(url) = schema.split_whitespace().find(|url| url.contains("/wfs/1.")) {
+        return url.contains("/wfs/1.1.");
+    }
+    root.has_attribute("numberOfFeatures") || root.has_attribute("timeStamp")
+}
+
+fn names_axis_order(srs_name: &str, wfs_1_1: bool) -> bool {
     let name = srs_name.trim().to_ascii_lowercase();
-    name.starts_with("urn:ogc:def:crs") || name.contains("opengis.net/def/crs/")
+    name.starts_with("urn:ogc:def:crs") || name.contains("opengis.net/def/crs/") || (wfs_1_1 && name.starts_with("epsg:"))
 }
 
 fn epsg_from_name(name: &str) -> Option<String> {
     let name = name.trim().to_ascii_uppercase();
     let last = name.rsplit([':', '/', '#']).next()?;
-    if last == "CRS84" {
+    if last == "CRS84" || name == "CRS:84" {
         return Some("EPSG:4326".into());
     }
     let legacy = name.rsplit_once('#').is_some_and(|(head, _)| head.rsplit('/').next() == Some("EPSG.XML"));
@@ -210,7 +224,7 @@ fn without_restore_fields(props: &mut Map<String, Value>, renamed: &Map<String, 
     }
 }
 
-fn dbf_value(v: &shapefile::dbase::FieldValue) -> Value {
+pub(crate) fn dbf_value(v: &shapefile::dbase::FieldValue) -> Value {
     use shapefile::dbase::FieldValue as F;
     match v {
         F::Character(Some(s)) | F::Memo(s) => Value::String(s.trim().to_string()),
@@ -648,19 +662,19 @@ fn gml_text(node: roxmltree::Node) -> String {
     node.children().filter(|n| n.is_text()).filter_map(|n| n.text()).collect()
 }
 
-fn gml_coords(node: roxmltree::Node, dim: usize) -> Result<Vec<XY>, String> {
+fn gml_coords(node: roxmltree::Node, wfs_1_1: bool) -> Result<Vec<XY>, String> {
     if let Some(list) = node.descendants().find(|d| d.has_tag_name("posList")) {
-        let d = gml_dimension(list, dim)?;
+        let d = gml_dimension(list, 2)?;
         let v = gml_numbers(gml_text(list).trim(), None)?;
         if v.len() % d != 0 { return Err(tr("GML: onvolledige coördinaat in posList", "GML: incomplete coordinate in posList").into()); }
-        return Ok(gml_east_north(list, v.chunks_exact(d).map(|c| [c[0], c[1]]).collect()));
+        return Ok(gml_east_north(list, wfs_1_1, v.chunks_exact(d).map(|c| [c[0], c[1]]).collect()));
     }
     let mut pos = Vec::new();
     for p in node.descendants().filter(|d| d.has_tag_name("pos")) {
         let v = gml_numbers(gml_text(p).trim(), None)?;
         let d = gml_dimension(p, v.len())?;
         if d < 2 || v.len() != d { return Err(tr("GML: onvolledige coördinaat in pos", "GML: incomplete coordinate in pos").into()); }
-        pos.extend(gml_east_north(p, vec![[v[0], v[1]]]));
+        pos.extend(gml_east_north(p, wfs_1_1, vec![[v[0], v[1]]]));
     }
     if !pos.is_empty() { return Ok(pos); }
     if let Some(c) = node.descendants().find(|d| d.has_tag_name("coordinates")) {
@@ -671,12 +685,13 @@ fn gml_coords(node: roxmltree::Node, dim: usize) -> Result<Vec<XY>, String> {
             if d < 2 || v.len() != d { return Err(tr("GML: onvolledige coordinates-tuple", "GML: incomplete coordinates tuple").into()); }
             Ok([v[0], v[1]])
         }).collect::<Result<_, String>>()?;
-        return Ok(gml_east_north(c, points));
+        return Ok(gml_east_north(c, wfs_1_1, points));
     }
     Ok(Vec::new())
 }
 
 struct GmlDoc<'a, 'i, 'm> {
+    wfs_1_1: bool,
     ids: std::collections::HashMap<&'a str, Option<roxmltree::Node<'a, 'i>>>,
     metres: &'m dyn Fn() -> Result<bool, String>,
 }
@@ -690,21 +705,32 @@ fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) ->
             None => Err(format!("GML: {} '{id}'", tr("ontbrekende geometrie", "missing geometry"))),
         }
     };
-    super::gml_curve::curve(root, &|n| gml_coords(n, 2), &resolve, doc.metres)
+    super::gml_curve::curve(root, &|n| gml_coords(n, doc.wfs_1_1), &resolve, doc.metres)
 }
 
-fn gml_declared_srs<'a>(node: roxmltree::Node<'a, '_>) -> Option<&'a str> {
+fn gml_northing_first(node: roxmltree::Node, wfs_1_1: bool) -> bool {
+    let order = |n: roxmltree::Node| {
+        if let Some(labels) = n.attribute("axisLabels") {
+            let labels = labels.to_ascii_lowercase();
+            let mut axes = labels.split_whitespace();
+            match (axes.next(), axes.next()) {
+                (Some("long" | "lon" | "longitude"), Some("lat" | "latitude")) => return Some(false),
+                (Some("lat" | "latitude"), Some("long" | "lon" | "longitude")) => return Some(true),
+                _ => {}
+            }
+        }
+        n.attribute("srsName").map(|name| names_axis_order(name, wfs_1_1) && super::crs::northing_first(name))
+    };
     node.ancestors().find_map(|n| {
-        n.attribute("srsName").or_else(|| {
+        order(n).or_else(|| {
             let bounds = n.children().find(|c| c.is_element() && c.tag_name().name() == "boundedBy")?;
-            bounds.children().find(|c| c.is_element() && c.tag_name().name() == "Envelope")?.attribute("srsName")
+            bounds.children().find(|c| c.is_element() && c.tag_name().name() == "Envelope").and_then(order)
         })
-    })
+    }).unwrap_or(false)
 }
 
-fn gml_east_north(node: roxmltree::Node, points: Vec<XY>) -> Vec<XY> {
-    let declared = gml_declared_srs(node);
-    if declared.is_some_and(|name| names_axis_order(name) && super::crs::northing_first(name)) {
+fn gml_east_north(node: roxmltree::Node, wfs_1_1: bool, points: Vec<XY>) -> Vec<XY> {
+    if gml_northing_first(node, wfs_1_1) {
         points.into_iter().map(|p| [p[1], p[0]]).collect()
     } else {
         points
@@ -718,7 +744,7 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>,
         let name = node.tag_name().name();
         match name {
             "Point" => {
-                let points = gml_coords(node, 2)?;
+                let points = gml_coords(node, doc.wfs_1_1)?;
                 if points.len() != 1 { return Err(tr("GML: Point verwacht één coördinaat", "GML: Point expects one coordinate").into()); }
                 f.points.extend(points);
             }
@@ -761,7 +787,7 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     }
     let source_crs = source.resolve(crs.as_deref());
     let metres = metres_once(source_crs.clone());
-    let curves = GmlDoc { ids, metres: &metres };
+    let curves = GmlDoc { wfs_1_1: wfs_1_1(root), ids, metres: &metres };
     let members: Vec<roxmltree::Node> = root
         .children()
         .filter(|c| c.is_element())
@@ -901,42 +927,251 @@ fn number(s: &str) -> Option<f64> {
     t.parse().ok().or_else(|| if t.matches(',').count() == 1 && !t.contains('.') { t.replace(',', ".").parse().ok() } else { None })
 }
 
+const LONGITUDE: &[&str] = &["lon", "lng", "long", "longitude", "longitud", "lengtegraad"];
+const LATITUDE: &[&str] = &["lat", "latitude", "latitud", "breedtegraad"];
+const EASTING: &[&str] = &["x", "easting", "east", "e", "este", "rechtswert", "xcoord"];
+const NORTHING: &[&str] = &["y", "northing", "north", "n", "norte", "hochwert", "ycoord"];
+
+fn words(name: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start = None;
+    for (i, ch) in name.char_indices() {
+        if ch.is_alphanumeric() {
+            start.get_or_insert(i);
+        } else if let Some(s) = start.take() {
+            spans.push((s, i));
+        }
+    }
+    spans.extend(start.map(|s| (s, name.len())));
+    spans
+}
+
+fn coordinate_pair(cols: &[String], first: &[&str], second: &[&str]) -> Option<(usize, usize)> {
+    let lower: Vec<String> = cols.iter().map(|c| c.to_lowercase()).collect();
+    let at = |name: &str| lower.iter().position(|c| c == name);
+    let whole = first.iter().find_map(|a| at(a)).zip(second.iter().find_map(|b| at(b)));
+    whole.or_else(|| {
+        lower.iter().enumerate().find_map(|(i, name)| {
+            words(name).into_iter().filter(|(s, e)| first.contains(&&name[*s..*e])).find_map(|(s, e)| {
+                second.iter().find_map(|b| at(&format!("{}{b}{}", &name[..s], &name[e..]))).filter(|j| *j != i).map(|j| (i, j))
+            })
+        })
+    })
+}
+
+fn cell(text: &str) -> Value {
+    let t = text.trim();
+    let digits = t.trim_start_matches('-');
+    if digits.len() > 1 && digits.starts_with('0') && !digits[1..].starts_with(['.', ',']) {
+        return Value::String(text.to_owned());
+    }
+    match t.parse::<i64>() {
+        Ok(n) => Value::from(n),
+        Err(_) => number(t).and_then(serde_json::Number::from_f64).map(Value::Number).unwrap_or_else(|| Value::String(text.to_owned())),
+    }
+}
+
+const GEOMETRY: &[&str] = &["geometry", "wkt", "the_geom", "geom", "shape", "geometria", "geometrie", "géométrie"];
+
+fn wkt_column(cols: &[String]) -> Option<usize> {
+    cols.iter().position(|c| GEOMETRY.contains(&c.to_lowercase().as_str()))
+}
+
+enum Nest {
+    At(XY),
+    List(Vec<Nest>),
+}
+
+struct Wkt<'a> {
+    text: &'a [u8],
+    at: usize,
+}
+
+impl Wkt<'_> {
+    fn skip(&mut self) {
+        while self.text.get(self.at).is_some_and(u8::is_ascii_whitespace) {
+            self.at += 1;
+        }
+    }
+
+    fn word(&mut self) -> String {
+        self.skip();
+        let start = self.at;
+        while self.text.get(self.at).is_some_and(u8::is_ascii_alphabetic) {
+            self.at += 1;
+        }
+        String::from_utf8_lossy(&self.text[start..self.at]).to_ascii_uppercase()
+    }
+
+    fn eat(&mut self, c: u8) -> bool {
+        self.skip();
+        let found = self.text.get(self.at) == Some(&c);
+        self.at += usize::from(found);
+        found
+    }
+
+    fn nest(&mut self) -> Option<Nest> {
+        if self.eat(b'(') {
+            let mut items = vec![self.nest()?];
+            while self.eat(b',') {
+                items.push(self.nest()?);
+            }
+            return self.eat(b')').then_some(Nest::List(items));
+        }
+        let mut numbers = Vec::new();
+        loop {
+            self.skip();
+            let start = self.at;
+            while self.text.get(self.at).is_some_and(|c| c.is_ascii_digit() || b"+-.eE".contains(c)) {
+                self.at += 1;
+            }
+            if start == self.at {
+                break;
+            }
+            numbers.push(std::str::from_utf8(&self.text[start..self.at]).ok()?.parse::<f64>().ok()?);
+        }
+        match numbers[..] {
+            [x, y, ..] => Some(Nest::At([x, y])),
+            _ => None,
+        }
+    }
+
+    fn geometry(&mut self, f: &mut Feature) -> Option<()> {
+        let kind = self.word();
+        let mut next = self.word();
+        if matches!(next.as_str(), "Z" | "M" | "ZM") {
+            next = self.word();
+        }
+        match next.as_str() {
+            "EMPTY" => return Some(()),
+            "" => {}
+            _ => return None,
+        }
+        if kind == "GEOMETRYCOLLECTION" {
+            self.eat(b'(').then_some(())?;
+            self.geometry(f)?;
+            while self.eat(b',') {
+                self.geometry(f)?;
+            }
+            return self.eat(b')').then_some(());
+        }
+        let Nest::List(items) = self.nest()? else { return None };
+        let at = |n: &Nest| match n {
+            Nest::At(p) => Some(*p),
+            Nest::List(l) => match &l[..] {
+                [Nest::At(p)] => Some(*p),
+                _ => None,
+            },
+        };
+        let path = |n: &Nest| match n {
+            Nest::List(l) => l.iter().map(at).collect::<Option<Vec<XY>>>(),
+            Nest::At(_) => None,
+        };
+        let rings = |n: &Nest| match n {
+            Nest::List(l) => l.iter().map(path).collect::<Option<Vec<_>>>(),
+            Nest::At(_) => None,
+        };
+        let whole = Nest::List(items);
+        let Nest::List(items) = &whole else { return None };
+        match kind.as_str() {
+            "POINT" => f.points.push(at(&whole)?),
+            "MULTIPOINT" => f.points.extend(items.iter().map(at).collect::<Option<Vec<_>>>()?),
+            "LINESTRING" => f.lines.push((path(&whole)?, false)),
+            "MULTILINESTRING" => f.lines.extend(items.iter().map(path).collect::<Option<Vec<_>>>()?.into_iter().map(|l| (l, false))),
+            "POLYGON" => f.push_area(rings(&whole)?),
+            "MULTIPOLYGON" => {
+                for polygon in items.iter().map(rings).collect::<Option<Vec<_>>>()? {
+                    f.push_area(polygon);
+                }
+            }
+            _ => return None,
+        }
+        f.point_geometry = kind == "POINT";
+        Some(())
+    }
+}
+
+fn wkt(text: &str, f: &mut Feature) -> bool {
+    let text = text.trim();
+    let text = text.split_once(';').filter(|(srid, _)| srid.to_ascii_uppercase().starts_with("SRID=")).map_or(text, |(_, rest)| rest);
+    let mut reader = Wkt { text: text.as_bytes(), at: 0 };
+    reader.geometry(f).is_some() && { reader.skip(); reader.at == reader.text.len() } && !(f.points.is_empty() && f.lines.is_empty())
+}
+
+pub(crate) fn csv_with_coordinates(header: &str) -> bool {
+    let sep = [';', '\t', ','].into_iter().max_by_key(|s| header.matches(*s).count()).unwrap_or(',');
+    let cols: Vec<String> = header.split(sep).map(|c| c.trim().trim_start_matches('\u{feff}').trim_matches('"').to_string()).collect();
+    cols.len() > 1 && (coordinate_pair(&cols, LONGITUDE, LATITUDE).is_some() || coordinate_pair(&cols, EASTING, NORTHING).is_some() || wkt_column(&cols).is_some())
+}
+
 pub fn csv(text: &str) -> Result<FileData, String> {
+    csv_preferring(text, false)
+}
+
+pub fn csv_preferring(text: &str, projected: bool) -> Result<FileData, String> {
     let head = text.lines().find(|line| !line.trim().is_empty()).ok_or("CSV: empty file")?;
     let sep = [';', '\t', ','].into_iter().max_by_key(|s| head.matches(*s).count()).unwrap_or(',');
     let mut warnings = Vec::new();
     let mut records = csv_records(text, sep, &mut warnings).into_iter();
     let (_, head) = records.next().ok_or("CSV: empty file")?;
     let cols: Vec<String> = head.into_iter().map(|c| c.trim().trim_start_matches('\u{feff}').to_string()).collect();
-    let find = |names: &[&str]| cols.iter().position(|c| names.iter().any(|n| c.eq_ignore_ascii_case(n)));
-    let (ix, iy, geographic) = if let (Some(x), Some(y)) = (find(&["lon", "lng", "long", "longitude", "lengtegraad"]), find(&["lat", "latitude", "breedtegraad"])) {
-        (x, y, true)
-    } else if let (Some(x), Some(y)) = (find(&["x", "easting", "east", "e", "x_rd", "rd_x", "xcoord", "x_coord"]), find(&["y", "northing", "north", "n", "y_rd", "rd_y", "ycoord", "y_coord"])) {
-        (x, y, false)
-    } else {
-        return Err(format!("CSV: no coordinate columns (x/y, easting/northing or lon/lat) in {}", cols.join(", ")));
+    let pair = match (coordinate_pair(&cols, LONGITUDE, LATITUDE), coordinate_pair(&cols, EASTING, NORTHING)) {
+        (_, Some((x, y))) if projected => Some((x, y, false)),
+        (Some((x, y)), _) => Some((x, y, true)),
+        (None, Some((x, y))) => Some((x, y, false)),
+        (None, None) => None,
     };
+    let shape = wkt_column(&cols);
+    if pair.is_none() && shape.is_none() {
+        return Err(format!("CSV: no coordinate columns (x/y, easting/northing, lon/lat or a WKT geometry) in {}", cols.join(", ")));
+    }
+    let geographic = pair.is_some_and(|(_, _, g)| g);
+    let mut beyond_degrees = false;
     let mut features = Vec::new();
     let mut skipped = 0;
     for (line_number, vals) in records {
+        let skip = |what: &str| format!("CSV: {} {line_number}: {what}; {}", crate::lang::tr("regel", "line"), crate::lang::tr("rij overgeslagen", "row skipped"));
         let coordinate = |index: usize| {
-            vals.get(index).and_then(|v| number(v)).filter(|v| v.is_finite()).ok_or_else(|| format!("CSV: {} {line_number}: {} {}; {}", crate::lang::tr("regel", "line"), crate::lang::tr("ontbrekende of ongeldige coördinaat in kolom", "missing or invalid coordinate in column"), cols[index], crate::lang::tr("rij overgeslagen", "row skipped")))
+            vals.get(index).and_then(|v| number(v)).filter(|v| v.is_finite()).ok_or_else(|| skip(&format!("{} {}", crate::lang::tr("ontbrekende of ongeldige coördinaat in kolom", "missing or invalid coordinate in column"), cols[index])))
         };
-        let (x, y) = match coordinate(ix).and_then(|x| coordinate(iy).map(|y| (x, y))) {
-            Ok(xy) => xy,
-            Err(error) => { skipped += 1; warnings.push(error); continue; }
+        let mut f = Feature::default();
+        let written = shape.and_then(|i| Some((i, vals.get(i)?.trim()))).filter(|(_, v)| !v.is_empty());
+        let used: Vec<usize> = match (written, pair) {
+            (Some((i, text)), _) if wkt(text, &mut f) => {
+                beyond_degrees |= f.points.iter().chain(f.lines.iter().flat_map(|(l, _)| l)).any(|[x, y]| x.abs() > 180.0 || y.abs() > 90.0);
+                vec![i]
+            }
+            (Some((i, _)), _) => {
+                skipped += 1;
+                warnings.push(skip(&format!("{} {}", crate::lang::tr("onleesbare WKT-geometrie in kolom", "unreadable WKT geometry in column"), cols[i])));
+                continue;
+            }
+            (None, Some((ix, iy, _))) => match coordinate(ix).and_then(|x| coordinate(iy).map(|y| [x, y])) {
+                Ok(xy) => {
+                    f.points.push(xy);
+                    vec![ix, iy]
+                }
+                Err(error) => { skipped += 1; warnings.push(error); continue; }
+            },
+            (None, None) => {
+                skipped += 1;
+                warnings.push(skip(crate::lang::tr("geen geometrie", "no geometry")));
+                continue;
+            }
         };
-        let mut f = Feature { points: vec![[x, y]], ..Default::default() };
         for (i, c) in cols.iter().enumerate() {
-            if i != ix && i != iy {
+            if !used.contains(&i) {
                 if let Some(v) = vals.get(i) {
-                    f.props.insert(c.clone(), number(v).and_then(serde_json::Number::from_f64).map(Value::Number).unwrap_or_else(|| Value::String(v.clone())));
+                    f.props.insert(c.clone(), cell(v));
                 }
             }
         }
         features.push(f);
     }
-    Ok(FileData { format: "CSV", features, crs: geographic.then(|| "EPSG:4326".to_string()), warnings, skipped, ..Default::default() })
+    if geographic && beyond_degrees {
+        warnings.push(format!("CSV: {}", crate::lang::tr("de WKT-geometrie ligt buiten lengte- en breedtegraden; het coördinatenstelsel is onbekend", "the WKT geometry lies outside longitude and latitude; the coordinate system is unknown")));
+    }
+    Ok(FileData { format: "CSV", features, crs: (geographic && !beyond_degrees).then(|| "EPSG:4326".to_string()), warnings, skipped, ..Default::default() })
 }
 
 #[cfg(test)]

@@ -1,0 +1,16 @@
+{
+  "kind": "green_area",
+  "revision": 1,
+  "name": {"en": "Green area", "nl": "Groenvlak", "fr": "Espace vert", "de": "Grünfläche", "es": "Zona verde"},
+  "shape": "area",
+  "subject": "vegetation",
+  "properties": {
+    "cover": {"type": "term", "terms": ["grass", "shrubs", "flower_bed", "woodland", "trees", "meadow", "reed", "garden", "bare"], "names": {"en": {"grass": "grass", "shrubs": "shrubs", "flower_bed": "flower bed", "woodland": "woodland", "trees": "trees", "meadow": "meadow", "reed": "reed", "garden": "garden", "bare": "bare soil"}, "nl": {"grass": "gras", "shrubs": "heesters", "flower_bed": "perk", "woodland": "bos", "trees": "bomen", "meadow": "ruigte", "reed": "riet", "garden": "tuin", "bare": "kale grond"}}, "name": {"en": "Cover", "nl": "Begroeiing"}, "words": [["cover", "begroeiing", "vegetation", "vegetatie", "landcover", "couvert", "type", "soort", "class", "fysiek", "voorkomen"]]},
+    "name": {"type": "text", "name": {"en": "Name", "nl": "Naam"}, "words": [["name", "naam", "nom", "nombre", "nome", "label", "bezeichnung"]], "against": ["type", "code"]}
+  },
+  "plan": [{"recipe": "hatch"}],
+  "section": {"recipe": "mark", "base": "existing_ground"},
+  "count": [{"rule": "area", "by": ["cover", "status"]}],
+  "ifc": {"class": "IfcGeographicElement", "predefined": "VEGETATION", "body": "mark"},
+  "cut_at_area": true
+}

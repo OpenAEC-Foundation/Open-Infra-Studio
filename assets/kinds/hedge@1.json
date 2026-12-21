@@ -1,0 +1,18 @@
+{
+  "kind": "hedge",
+  "revision": 1,
+  "name": {"en": "Hedge", "nl": "Haag", "fr": "Haie", "de": "Hecke", "es": "Seto"},
+  "shape": "line",
+  "subject": "vegetation",
+  "properties": {
+    "species": {"type": "text", "name": {"en": "Species", "nl": "Soort"}, "words": [["species", "essence", "soort", "art", "especie", "specie", "taxon", "botanical", "latin", "plant"]]},
+    "height": {"quantity": "length", "name": {"en": "Height", "nl": "Hoogte"}, "words": [["height", "hauteur", "hoogte", "hohe", "hoehe", "altura", "altezza", "hgt", "ht"]], "defined": {"en": "Height above the ground"}},
+    "width": {"quantity": "length", "name": {"en": "Width", "nl": "Breedte"}, "words": [["width", "breedte", "largeur", "breite", "ancho", "anchura", "larghezza", "largura", "wdth"]], "defined": {"en": "Total width of the hedge"}}
+  },
+  "plan": [{"recipe": "label", "text": "{species}"}],
+  "section": {"recipe": "line_box", "height": "height", "width": "width", "base": "existing_ground"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["status"]}],
+  "ifc": {"class": "IfcGeographicElement", "predefined": "VEGETATION", "body": "line_box"},
+  "geometry_defined": {"en": "The hedge's centre line"},
+  "cut_at_area": true
+}

@@ -1,0 +1,16 @@
+{
+  "kind": "building",
+  "revision": 1,
+  "name": {"en": "Building", "nl": "Gebouw", "fr": "Bâtiment"},
+  "shape": "area",
+  "subject": "buildings",
+  "properties": {
+    "ground_level": {"quantity": "elevation", "name": {"en": "Ground level", "nl": "Maaiveldhoogte"}, "words": [["ground", "sol", "terrain", "maaiveld", "boden", "gelande", "suelo", "elevation", "elev"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl"]]},
+    "roof_height": {"quantity": "length", "name": {"en": "Roof height above ground", "nl": "Dakhoogte boven maaiveld"}, "words": [["roof", "toit", "dak", "dach", "techo", "tetto"], ["height", "hauteur", "hoogte", "hohe", "hoehe", "altura", "altezza", "total", "totale", "totaal"]]},
+    "roof_level": {"quantity": "elevation", "sum_of": ["ground_level", "roof_height"], "name": {"en": "Roof level", "nl": "Dakhoogte"}, "words": [["roof", "toit", "dak", "dach", "techo", "tetto"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl"]]}
+  },
+  "plan": [{"recipe": "hatch"}],
+  "section": {"recipe": "area_extrusion", "bottom": "ground_level", "top": "roof_level", "base": "existing_ground"},
+  "count": [{"rule": "count"}, {"rule": "area"}],
+  "ifc": {"class": "IfcBuilding", "body": "area_extrusion"}
+}

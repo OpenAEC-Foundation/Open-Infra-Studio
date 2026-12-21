@@ -14,6 +14,11 @@ pub(crate) fn path() -> PathBuf {
     crate::gis::servers::config_dir().join("settings.json")
 }
 
+pub(crate) fn things() -> bool {
+    std::env::var("OIS_THINGS").as_deref() == Ok("1")
+        || std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).is_some_and(|settings| settings["things"] == true)
+}
+
 fn lock_imports(settings: &Value) -> bool {
     settings["lock_imported_layers"].as_bool().unwrap_or(true)
 }

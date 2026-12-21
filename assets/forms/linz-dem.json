@@ -1,0 +1,149 @@
+{
+  "form": 1,
+  "id": "linz-dem",
+  "revision": 1,
+  "name": {
+    "en": "LINZ LiDAR 1m ground model (New Zealand)",
+    "nl": "LINZ LiDAR 1 m maaiveld (Nieuw-Zeeland)"
+  },
+  "provider": "Toitū Te Whenua Land Information New Zealand (LINZ)",
+  "subject": "height",
+  "coverage": {
+    "box": [
+      166.9,
+      -47.3,
+      178.9,
+      -34.0
+    ]
+  },
+  "attribution": "Sourced from Toitū Te Whenua Land Information New Zealand (NZ Elevation), licensed for re-use under CC BY 4.0",
+  "terms": {
+    "read": [
+      "https://nz-elevation.s3.ap-southeast-2.amazonaws.com/new-zealand/new-zealand/dem_1m/2193/collection.json",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ],
+    "commercial": "yes",
+    "automated": "yes",
+    "copies": "yes",
+    "public_sample": "yes",
+    "applies": [
+      {
+        "says": "license CC-BY-4.0",
+        "at": "page https://nz-elevation.s3.ap-southeast-2.amazonaws.com/new-zealand/new-zealand/dem_1m/2193/collection.json"
+      }
+    ],
+    "evidence": {
+      "automated": {
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so.",
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en"
+      },
+      "commercial": {
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material",
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en"
+      },
+      "copies": {
+        "says": "reproduce and Share the Licensed Material, in whole or in part",
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en"
+      },
+      "public_sample": {
+        "says": "reproduce and Share the Licensed Material, in whole or in part",
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en"
+      }
+    }
+  },
+  "technique": "cog",
+  "url": "https://nz-elevation.s3.ap-southeast-2.amazonaws.com/new-zealand/new-zealand/dem_1m/2193/collection.json",
+  "layers": [
+    {
+      "name": "dem_1m",
+      "meaning": {
+        "identity": "unknown",
+        "complete": "unknown",
+        "properties": {
+          "height": {
+            "band": 1,
+            "unit": "m",
+            "datum": "EPSG:7839"
+          }
+        },
+        "position": null,
+        "evidence": {
+          "model": {
+            "says": "Digital Elevation Models are a representation of the bare ground topographic surface devoid of buildings, vegetation, towers and other surface objects.",
+            "at": "page https://raw.githubusercontent.com/linz/elevation/master/README.md"
+          },
+          "properties.height": {
+            "says": "Digital Elevation Model within the New Zealand region",
+            "at": "layer"
+          },
+          "properties.height.datum": {
+            "says": "Data provided in the NZTM2000 coordinate system and the NZVD2016 vertical datum.",
+            "at": "page https://raw.githubusercontent.com/linz/elevation/master/docs/tiff-specification.md"
+          },
+          "properties.height.unit": {
+            "says": "Vertical Datum | New Zealand Vertical Datum 2016 (NZVD2016) | 7839",
+            "at": "page https://raw.githubusercontent.com/linz/elevation/master/docs/tiff-specification.md"
+          }
+        },
+        "model": "ground"
+      }
+    }
+  ],
+  "axis_order": "auto",
+  "limits": {},
+  "encoding": {
+    "band": {
+      "index": 1,
+      "scale": 1.0,
+      "offset": 0.0,
+      "nodata": -9999.0
+    }
+  },
+  "crs": "EPSG:2193",
+  "cell": 1.0,
+  "delivery": "heights",
+  "filled_by": "filler",
+  "check": {
+    "sample": {
+      "area": [
+        1757257.86,
+        5916172.122,
+        1759348.332,
+        5920420.27
+      ],
+      "crs": "EPSG:2193"
+    },
+    "expect": {
+      "values": [
+        {
+          "layer": "dem_1m",
+          "id": "1759248.332 5916272.122",
+          "property": "height",
+          "equals": 74.43,
+          "tolerance": 0.3,
+          "datum": "EPSG:7839"
+        },
+        {
+          "layer": "dem_1m",
+          "id": "1757357.860 5920320.270",
+          "property": "height",
+          "equals": 13.13,
+          "tolerance": 0.3,
+          "datum": "EPSG:7839"
+        },
+        {
+          "layer": "dem_1m",
+          "id": "1758256.982 5916606.094",
+          "property": "height",
+          "equals": 74.0,
+          "tolerance": 0.3,
+          "datum": "EPSG:7839"
+        }
+      ]
+    },
+    "checked": "2026-12-16T13:26:28.292311527+01:00",
+    "result": "19899 objects, 4 pieces of evidence found",
+    "by": "checker",
+    "digest": "378fc85f5bad0655"
+  }
+}

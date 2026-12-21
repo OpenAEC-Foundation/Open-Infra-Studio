@@ -103,7 +103,7 @@ pub fn parse(xml: &str) -> Result<Vec<Connection>, String> {
     Ok(out)
 }
 
-fn url_needs_auth(url: &str) -> bool {
+pub(crate) fn url_needs_auth(url: &str) -> bool {
     let raw_authority = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or("");
     let authority = decode_url_component(raw_authority).unwrap_or_default();
     if raw_authority.contains('@') || authority.contains('@') {

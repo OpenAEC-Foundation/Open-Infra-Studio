@@ -23,7 +23,6 @@ struct Read {
     bounds: Option<[f64; 4]>,
     fields: Vec<String>,
     restore: Restore,
-    given: Option<String>,
 }
 
 struct Restore {
@@ -53,7 +52,7 @@ pub struct FilesPage {
     fitting: Option<Result<Vec<Description>, String>>,
     checked_crs: Option<String>,
     survey_browse: Browse,
-    crs_edited: bool,
+    chosen_crs: Option<String>,
     crs_typing: bool,
     gpkg_layer: Option<String>,
     data: Option<Arc<FileData>>,
@@ -77,19 +76,23 @@ impl FilesPage {
         self.path = path.to_string_lossy().into_owned();
         self.gpkg_layer = None;
         self.keep_mode = false;
-        if let Some(code) = &chosen {
-            self.source = code.clone();
-        }
         self.read_as(chosen);
+    }
+
+    fn same_file(&self) -> bool {
+        let path = Path::new(self.path.trim().trim_matches('"'));
+        self.loaded.as_ref().is_some_and(|(loaded, _)| loaded == path)
     }
 
     fn load(&mut self, keep_mode: bool) {
         self.keep_mode = keep_mode;
-        let path = PathBuf::from(self.path.trim().trim_matches('"'));
-        if self.loaded.as_ref().is_none_or(|(p, _)| *p != path) {
+        let chosen = if self.same_file() {
+            self.chosen_crs.take()
+        } else {
             self.gpkg_layer = None;
-        }
-        self.read_as(None);
+            None
+        };
+        self.read_as(chosen);
     }
 
     fn read_as(&mut self, chosen: Option<String>) {
@@ -102,7 +105,9 @@ impl FilesPage {
         self.fitting = None;
         self.checked_crs = None;
         self.survey_browse = Browse::default();
-        self.crs_edited = false;
+        self.source = chosen.clone().unwrap_or_default();
+        self.chosen_crs = chosen.as_deref().map(crate::gis::crs::normalize);
+        self.crs_typing = false;
         self.export = None;
         self.restore_crs = None;
         self.recheck = None;
@@ -113,11 +118,11 @@ impl FilesPage {
         self.read = Some(Job::spawn(tr("Bestand lezen…", "Reading the file…"), move |_| {
             let data = files::read_in(&p, layer.as_deref(), files::Source { chosen: chosen.as_deref(), fallback: Some(&fallback) })?;
             let restore = Restore::check(&p, crs);
-            Ok(Read { bounds: data.bounds(), fields: data.fields(), data, restore, given: chosen })
+            Ok(Read { bounds: data.bounds(), fields: data.fields(), data, restore })
         }));
     }
 
-    fn survey_choice(&mut self, ui: &mut egui::Ui, data: &Arc<FileData>, chosen: Option<String>) {
+    fn survey_choice(&mut self, ui: &mut egui::Ui, data: &Arc<FileData>) {
         if !data.features.first().is_some_and(|f| f.point_geometry) {
             return;
         }
@@ -142,11 +147,11 @@ impl FilesPage {
                 Ok((description, outcome))
             })
         };
-        if self.checked_crs != chosen && !self.crs_typing {
-            self.checked_crs = chosen.clone();
+        if self.checked_crs != self.chosen_crs && !self.crs_typing && self.inspecting.is_none() {
+            self.checked_crs.clone_from(&self.chosen_crs);
             self.fitting = None;
             if let Some(description) = self.selected.clone() {
-                self.inspecting = Some(check(description, chosen.clone()));
+                self.inspecting = Some(check(description, self.chosen_crs.clone()));
                 self.survey = None;
             }
         }
@@ -205,7 +210,7 @@ impl FilesPage {
             }
         });
         ui.end_row();
-        if let Some(outcome) = &self.survey {
+        if let Some(outcome) = self.survey.as_ref().filter(|_| settled == self.chosen_crs) {
             ui.label(RichText::new(tr("Meetpunten", "Survey points")).weak());
             ui.vertical(|ui| {
                 match outcome {
@@ -246,10 +251,10 @@ impl FilesPage {
     pub fn page(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.read) {
             match r {
-                Ok(Read { data: d, bounds, fields, restore, given }) => {
+                Ok(Read { data: d, bounds, fields, restore }) => {
                     let site = bridge::site().unwrap_or_default();
                     let path = self.loaded.as_ref().map(|(p, _)| p.clone()).unwrap_or_default();
-                    self.opt = Some(FileOptions::for_file(&path, &d, &site, given.as_deref()));
+                    self.opt = Some(FileOptions::for_file(&path, &d, &site, self.chosen_crs.as_deref()));
                     self.data = Some(Arc::new(d));
                     self.fields = fields;
                     self.bounds = bounds;
@@ -300,7 +305,7 @@ impl FilesPage {
             });
         }
         let Some(data) = self.data.clone() else {
-            if self.read.is_none() && matches!(self.message, Some((false, _))) && self.loaded.is_some() {
+            if self.read.is_none() && matches!(self.message, Some((false, _))) && self.same_file() {
                 ui.add_space(6.0);
                 let mut again = false;
                 ui.horizontal(|ui| {
@@ -373,9 +378,11 @@ impl FilesPage {
                 ui.label(RichText::new(tr("Coördinatenstelsel", "Coordinate system")).weak());
                 ui.horizontal(|ui| {
                     let edit = ui.add(egui::TextEdit::singleline(&mut opt.crs).desired_width(140.0));
-                    self.crs_edited |= edit.changed();
+                    if edit.changed() {
+                        self.chosen_crs = Some(opt.crs.trim().to_owned());
+                    }
                     self.crs_typing = edit.has_focus();
-                    if self.crs_edited {
+                    if self.chosen_crs.is_some() {
                         ui.weak(tr("handmatig ingesteld", "entered manually"));
                     } else if data.format == "GeoJSON" && data.source_crs.is_some() {
                         ui.weak(tr("GeoJSON-standaard (WGS 84)", "GeoJSON default (WGS 84)"));
@@ -387,7 +394,7 @@ impl FilesPage {
                 });
                 ui.end_row();
                 if data.format == "GeoJSON" && self.export.is_none() {
-                    self.survey_choice(ui, &data, self.crs_edited.then(|| opt.crs.trim().to_owned()));
+                    self.survey_choice(ui, &data);
                     if self.selected.is_some() || self.survey.is_some() || self.inspecting.is_some() {
                         return;
                     }
@@ -443,7 +450,8 @@ impl FilesPage {
             return;
         }
         ui.add_space(8.0);
-        let can = self.run.is_none() && self.recheck.is_none() && self.inspecting.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));
+        let current = self.selected.is_none() || self.checked_crs == self.chosen_crs;
+        let can = current && self.run.is_none() && self.recheck.is_none() && self.inspecting.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));
         let action = if self.selected.is_some() || self.survey.is_some() { tr("Meetpunten importeren", "Import survey points") } else { tr("OK en importeren", "OK and import") };
         let b = egui::Button::new(RichText::new(action).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
         if ui.add_enabled(can, b).clicked() {
@@ -454,7 +462,7 @@ impl FilesPage {
                 None if self.selected.is_some() || self.survey.is_some() => {
                     if let (Some(description), Some(Ok(_))) = (&self.selected, &self.survey) {
                         let description = description.clone();
-                        let chosen = self.crs_edited.then(|| o.crs.trim().to_owned());
+                        let chosen = self.chosen_crs.clone();
                         self.run = Some(Job::spawn(tr("Meetpunten importeren…", "Importing survey points…"), move |_| {
                             description.place_file(&site, &path, &d, chosen.as_deref())
                         }));

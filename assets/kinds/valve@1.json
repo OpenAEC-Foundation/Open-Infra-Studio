@@ -1,0 +1,17 @@
+{
+  "kind": "valve",
+  "revision": 1,
+  "name": {"en": "Valve", "nl": "Afsluiter", "fr": "Vanne", "de": "Absperrschieber", "es": "Válvula"},
+  "shape": "point",
+  "subject": "utilities",
+  "properties": {
+    "network": {"type": "term", "terms": ["water", "gas", "sewer", "heat"], "names": {"en": {"water": "water", "gas": "gas", "sewer": "sewer", "heat": "district heat"}, "nl": {"water": "water", "gas": "gas", "sewer": "riool", "heat": "warmte"}}, "name": {"en": "Network", "nl": "Net"}, "words": [["network", "net", "reseau", "netz", "red", "system", "utility", "service"]]},
+    "valve_type": {"type": "term", "terms": ["gate", "butterfly", "check", "air", "pressure_reducing", "ball", "hydrant", "service"], "names": {"en": {"gate": "gate", "butterfly": "butterfly", "check": "check", "air": "air release", "pressure_reducing": "pressure reducing", "ball": "ball", "hydrant": "hydrant valve", "service": "service"}, "nl": {"gate": "schuif", "butterfly": "vlinderklep", "check": "terugslagklep", "air": "ontluchter", "pressure_reducing": "drukregelaar", "ball": "kogelkraan", "hydrant": "brandkraanafsluiter", "service": "huisaansluitafsluiter"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use"]]},
+    "diameter": {"quantity": "length", "name": {"en": "Diameter", "nl": "Diameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "nominal", "nomdia", "pipesize", "bore", "size"]], "defined": {"en": "Nominal size (DN) of the valve"}, "plausible": [0.02, 3.0], "possible": [0.005, 15.0]},
+    "position": {"type": "term", "terms": ["open", "closed"], "names": {"en": {"open": "open", "closed": "closed"}, "nl": {"open": "open", "closed": "dicht"}}, "name": {"en": "Normal position", "nl": "Normale stand"}, "words": [["normal", "normally", "position", "stand", "open", "opened", "closed"]], "against": ["type"]}
+  },
+  "plan": [{"recipe": "label", "text": "{diameter:mm}"}],
+  "section": {"recipe": "mark", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["network", "valve_type", "status"]}],
+  "ifc": {"class": "IfcValve", "predefined": "NOTDEFINED", "body": "mark"}
+}

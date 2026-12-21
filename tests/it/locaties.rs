@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use open_infra::gis::crs::{self, Transformer};
 use open_infra::gis::site::Site;
-use open_infra::gis::{ahn, bgt, geocode, klic, osm, pointcloud, raster, servers, vector};
+use open_infra::gis::{bgt, geocode, klic, osm, pointcloud, raster, servers, terrain, vector};
 use open_infra::{basisdata, nlcs, tekenblad};
 
 #[derive(Clone, Debug)]
@@ -248,7 +248,7 @@ fn klic_levering_naar_nlcs_en_imkl() {
 #[test]
 fn hoogtelijnen_en_profiel_op_een_dijk() {
     let (w, h, cel) = (120usize, 80usize, 0.5);
-    let mut g = ahn::Grid { x0: 100_000.0, y1: 400_040.0, cell: cel, w, h, z: vec![-2.0; w * h] };
+    let mut g = terrain::Grid { x0: 100_000.0, y1: 400_040.0, cell: cel, w, h, z: vec![-2.0; w * h] };
     for r in 0..h {
         let y = g.y1 - (r as f64 + 0.5) * cel;
         let afstand = (y - 400_020.0).abs();
@@ -264,9 +264,9 @@ fn hoogtelijnen_en_profiel_op_een_dijk() {
     }
     let (lo, hi) = g.range().unwrap();
     assert_eq!((lo, hi), (-2.0, 3.0));
-    let niveaus = ahn::levels((lo, hi), 1.0);
+    let niveaus = terrain::levels((lo, hi), 1.0);
     assert_eq!(niveaus, vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0]);
-    let lijnen = ahn::contours(&g, &niveaus, 5.0);
+    let lijnen = terrain::contours(&g, &niveaus, 5.0);
     for (niveau, verwacht_y) in [(-1.0, [400_009.0, 400_031.0]), (0.0, [400_011.0, 400_029.0]), (1.0, [400_013.0, 400_027.0])] {
         let (_, l) = lijnen.iter().find(|(n, _)| *n == niveau).unwrap_or_else(|| panic!("geen hoogtelijn {niveau}"));
         for (pts, _) in l {
@@ -277,7 +277,7 @@ fn hoogtelijnen_en_profiel_op_een_dijk() {
         }
     }
     let route = [[100_030.0, 400_000.0], [100_030.0, 400_040.0]];
-    let st = ahn::stations(&route, 1.0);
+    let st = terrain::stations(&route, 1.0);
     assert_eq!(st.len(), 41);
     let kruin = st.iter().map(|(_, p)| g.sample(p[0], p[1]).unwrap_or(f64::MIN)).fold(f64::MIN, f64::max);
     assert!((kruin - 3.0).abs() < 1e-6, "kruin {kruin}");
@@ -501,8 +501,8 @@ fn locaties_online() {
 
         let rd = basisdata::rd_bbox(&s);
         rapport.bron(&l, "ahn", in_nl, || {
-            let b = rd.clone()?;
-            let g = ahn::fetch(b, ahn::Model::Dtm, 1.0, &|_| {})?;
+            let src = terrain::Source::for_site(&s, terrain::Model::Ground)?;
+            let g = src.fetch(src.bbox(&s)?, 1.0, &|_| {})?;
             if g.coverage() < 0.05 {
                 return Ok((0, format!("{:.0} % dekking", g.coverage() * 100.0)));
             }
@@ -512,15 +512,16 @@ fn locaties_online() {
                     return Err(format!("hoogtes {lo:.2} – {hi:.2} m NAP buiten het verwachte bereik {min} – {max}"));
                 }
             }
-            let lijnen = ahn::contours(&g.smoothed(), &ahn::levels((lo, hi), 0.5), 10.0);
+            let lijnen = terrain::contours(&g.smoothed(), &terrain::levels((lo, hi), 0.5), 10.0);
             let n: usize = lijnen.iter().map(|(_, v)| v.len()).sum();
             Ok((g.w * g.h, format!("{lo:.2} – {hi:.2} m NAP, {:.0} % dekking, {n} hoogtelijnen (0,5 m)", g.coverage() * 100.0)))
         });
 
         rapport.bron(&l, "profiel", in_nl, || {
-            let b = rd.clone()?;
+            let src = terrain::Source::for_site(&s, terrain::Model::Ground)?;
+            let b = src.bbox(&s)?;
             let y = (b[1] + b[3]) / 2.0;
-            let st = ahn::profile(&[[b[0] + 10.0, y], [b[2] - 10.0, y]], 2.0, true, 0.5, &|_| {})?;
+            let st = src.profile(&[[b[0] + 10.0, y], [b[2] - 10.0, y]], 2.0, terrain::Source::surface_for(&s, &src).as_ref(), &|_| {})?;
             let met = st.iter().filter(|s| s.ground.is_some()).count();
             Ok((met, format!("{} stations, {met} met maaiveld, {} met oppervlak", st.len(), st.iter().filter(|s| s.surface.is_some()).count())))
         });
