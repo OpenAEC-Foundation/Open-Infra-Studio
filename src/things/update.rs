@@ -559,7 +559,35 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 let placed_in = here.headers.get(&t.record.as_ref()?.origin.as_ref()?.delivery).map(|h| areas_of(&h.area)).filter(|a| !a.is_empty())?;
                 Some((t.id, placed_in))
             })
-            .collect();
+            .collect::<HashMap<Uuid, Vec<Area>>>();
+        let mut beyond = Vec::new();
+        for it in &mut items {
+            let rebuilt = match it.what {
+                What::New => true,
+                What::Changed => it.difference.moved.is_some(),
+                _ => false,
+            };
+            let (Some(j), Some(kind)) = (it.new, here.kinds.get(&it.kind)) else { continue };
+            if !rebuilt || !kind.cut_at_area {
+                continue;
+            }
+            let placed = placed_of(&shapes[j], &site, here.unit_factor);
+            let within = it.thing.and_then(|t| bounds.get(&t)).map_or(areas.as_slice(), Vec::as_slice);
+            let area = reached(&placed, &drawing_rects(&boxes(within, &site)?, &site, here.unit_factor));
+            if place::fitted(placed, area, true).is_ok() {
+                continue;
+            }
+            if it.what == What::New {
+                beyond.push(j);
+            } else {
+                *it = Item { what: What::LeftOut, new: None, difference: Difference::default(), conflicts: Vec::new(), designed: Vec::new(), ..it.clone() };
+            }
+        }
+        if !beyond.is_empty() {
+            let names: Vec<String> = beyond.iter().take(5).map(|&j| news[j].identifier.clone().unwrap_or_else(|| j.to_string())).collect();
+            notes.push(format!("{form_id}: {}: {}: {}{}", tr("nieuw bij de bron maar zonder deel binnen het gebied, dus niet geplaatst", "new at the source but with no part inside the area, so not placed"), objects(beyond.len()), names.join("; "), if beyond.len() > names.len() { " …" } else { "" }));
+            items.retain(|it| !(it.what == What::New && it.new.is_some_and(|j| beyond.contains(&j))));
+        }
         groups.push(Group { form, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features: kept_features, things: outcome.things, shapes, bounds, items });
     }
     if groups.is_empty() {
@@ -924,7 +952,8 @@ fn reached(placed: &Placed, rects: &[Rect]) -> Option<Rect> {
         Placed::Areas(polygons) => polygons.iter().flatten().flatten().copied().collect(),
     };
     let e = points.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |e, p| [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])]);
-    rects.iter().filter(|r| in_any(e, std::slice::from_ref(*r))).copied().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+    let union = |a: Rect, b: Rect| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+    rects.iter().filter(|r| in_any(e, std::slice::from_ref(*r))).copied().reduce(union).or_else(|| rects.iter().copied().reduce(union))
 }
 
 fn build(kind: &Kind, id: Uuid, r: &mut Record, g: &Group, j: usize, looks: &Looks, site: &Site, unit: f64) -> Result<place::Built, String> {
@@ -971,7 +1000,7 @@ fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Rows {
     of_group: BTreeMap<usize, (Uuid, Vec<usize>, Vec<Area>)>,
 }
@@ -1196,36 +1225,44 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let mut rows = Rows::default();
     let mut writes = Vec::new();
     let mut asked = 0usize;
+    let mut failed: Vec<String> = Vec::new();
     for (gi, g) in look.groups.iter().enumerate() {
         for it in g.items.iter().filter(|it| choice.takes(&here.kinds, g, it)) {
-            match it.what {
-                What::Changed => {
-                    if let Some(w) = changed(&here, g, gi, it, &choice, &source_wins, let_go, &looks, &site, view.0, &mut rows)? {
-                        writes.push(w);
-                    }
-                }
-                What::New if !choice.aspects_only() || choice.all => {
-                    let j = it.new.ok_or("new")?;
-                    let id = Uuid::new_v4();
+            let before = rows.clone();
+            let written = match it.what {
+                What::Changed => changed(&here, g, gi, it, &choice, &source_wins, let_go, &looks, &site, view.0, &mut rows),
+                What::New if !choice.aspects_only() || choice.all => it.new.ok_or_else(|| "new".to_string()).and_then(|j| {
                     let (delivery, row) = rows.row(gi, j, &g.areas);
-                    let mut w = placed_new(&here, g, j, id, origin_of(g, j, delivery, row), &looks, &site, view)?;
+                    let mut w = placed_new(&here, g, j, Uuid::new_v4(), origin_of(g, j, delivery, row), &looks, &site, view)?;
                     w.row = Some((gi, j));
-                    writes.push(w);
+                    Ok(Some(w))
+                }),
+                What::Gone if it.own && !gone_too => {
+                    asked += 1;
+                    Ok(None)
                 }
-                What::Gone if it.own && !gone_too => asked += 1,
-                What::Gone if !choice.aspects_only() || choice.all => writes.push(removed(&here, it)?),
-                _ => {}
+                What::Gone if !choice.aspects_only() || choice.all => removed(&here, it).map(Some),
+                _ => Ok(None),
+            };
+            match written {
+                Ok(w) => writes.extend(w),
+                Err(e) => {
+                    rows = before;
+                    failed.push(format!("{}: {e}", item_name(&here, it)));
+                }
             }
         }
     }
+    let failed_says = (!failed.is_empty()).then(|| format!(" {}: {}: {}{}", tr("Niet overgenomen", "Not taken over"), objects(failed.len()), failed.iter().take(5).cloned().collect::<Vec<_>>().join("; "), if failed.len() > 5 { " …" } else { "" }));
     if writes.is_empty() {
-        let says = if asked > 0 {
+        let mut says = if asked > 0 {
             format!("{}: {}. {}", tr("Weg bij de bron maar door jou veranderd, en dus blijven staan", "Gone at the source but changed by you, and so kept"), objects(asked), tr("WEG=verwijderen haalt ze toch weg.", "GONE=remove removes them anyway."))
         } else {
             tr("Niets gekozen om over te nemen.", "Nothing chosen to take over.").into()
         };
+        says.push_str(failed_says.as_deref().unwrap_or_default());
         LOOKED.lock().unwrap().insert(tab, look);
-        return Ok((json!({"taken": 0, "asked": asked, "says": says}), says));
+        return Ok((json!({"taken": 0, "asked": asked, "failed": failed, "says": says}), says));
     }
     let mut puts: Vec<(Vec<String>, journal::Named)> = Vec::new();
     let mut added_bytes = 0usize;
@@ -1333,7 +1370,8 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     } else {
         says.push('.');
     }
-    Ok((json!({"taken": n, "new": new_n, "changed": changed_n, "gone": gone_n, "asked": asked, "change": seq, "deliveries": rows.deliveries(), "released": released, "added_bytes": added_bytes, "released_bytes": released_bytes, "followed": followed, "ms": started.elapsed().as_millis() as u64, "timings": {"read_ms": read_ms, "build_ms": built_ms - read_ms, "write_ms": started.elapsed().as_millis() as u64 - built_ms}, "says": says}), says))
+    says.push_str(failed_says.as_deref().unwrap_or_default());
+    Ok((json!({"failed": failed, "taken": n, "new": new_n, "changed": changed_n, "gone": gone_n, "asked": asked, "change": seq, "deliveries": rows.deliveries(), "released": released, "added_bytes": added_bytes, "released_bytes": released_bytes, "followed": followed, "ms": started.elapsed().as_millis() as u64, "timings": {"read_ms": read_ms, "build_ms": built_ms - read_ms, "write_ms": started.elapsed().as_millis() as u64 - built_ms}, "says": says}), says))
 }
 
 pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
