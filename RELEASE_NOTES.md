@@ -1,3 +1,12 @@
+**New in 2026.52.0 — Open CAD Studio v2026.52**
+
+- **Requires Open CAD Studio v2026.52** (plugin API 81), the release it is built and tested against; neither the GIS nor the Civiel plugin loads in older versions. For other versions, see the compatibility table in the [README](https://github.com/OpenAEC-Foundation/Open-Infra-Studio#readme). For Open CAD Studio v2026.51, download [Open Infra Studio v2026.51.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.51.1).
+- Keep the identity of sewer objects through GWSW and back (#239).
+- Draw in model space while a sheet is active, and bring the person back to the sheet (#243).
+- Convert between every EPSG and Esri system offline, and say how accurate each result is (#241).
+- Load the Windows plugins without Microsoft's runtime installed (#244).
+- Compare the drawing with another version or a returned GWSW file (#242).
+
 **New in 2026.51.1 — Open CAD Studio v2026.51**
 
 - **Loads in Open CAD Studio v2026.51.** That release was built with rustc 1.100.1 and loads only plugins built with the same compiler, so it refused v2026.51.0 (built with 1.99.1) and kept the older plugin. `rust-toolchain.toml` now holds the host's compiler, read from its released binary when a new host is pinned, and a release with another compiler stops before it is built.
@@ -93,11 +102,11 @@
 - **MCP over HTTP** (#101): binding outside loopback requires a token. Requests check Host, Origin and JSON content type; loopback detection no longer resolves hostnames twice. External deployments must set `OI_MCP_TOKEN` and any required `OI_MCP_HOSTS` or `OI_MCP_ORIGINS` entries.
 - **Known limitations** (#115 and the fixes above): review follow-ups are recorded in `knownbugs.md`.
 
-Open Infra Studio — open-source GIS and civil design for **Open CAD Studio v2026.51** (plugin API 66), for infrastructure and civil engineering anywhere in the world. It is a free alternative to commercial civil-CAD and desktop-GIS suites: project location and coordinate systems worldwide, web map services and OpenStreetMap, and civil design from survey points and TIN to alignments, corridors and earthworks, all scriptable and agent-ready. Plus deep integration with Dutch base data (BGT, BRK, KLIC, AHN, 3D BAG) and the NLCS drawing standard. Two plugins: the **GIS** ribbon tab and the **Civiel** (civil) ribbon tab.
+Open Infra Studio — open-source GIS and civil design for **Open CAD Studio v2026.52** (plugin API 81), for infrastructure and civil engineering anywhere in the world. It is a free alternative to commercial civil-CAD and desktop-GIS suites: project location and coordinate systems worldwide, web map services and OpenStreetMap, and civil design from survey points and TIN to alignments, corridors and earthworks, all scriptable and agent-ready. Plus deep integration with Dutch base data (BGT, BRK, KLIC, AHN, 3D BAG) and the NLCS drawing standard. Two plugins: the **GIS** ribbon tab and the **Civiel** (civil) ribbon tab.
 
 **Installing**
 
-1. Update Open CAD Studio to [v2026.51](https://github.com/HakanSeven12/OpenCADStudio/releases/tag/v2026.51) or a newer version with the same plugin compatibility.
+1. Update Open CAD Studio to [v2026.52](https://github.com/HakanSeven12/OpenCADStudio/releases/tag/v2026.52) or a newer version with the same plugin compatibility.
 2. **GIS plugin:** in Open CAD Studio, run `PLUGINS` (Plugin Manager), pick **Open Infra Studio** from the list (or choose *Add a repository* and enter `OpenAEC-Foundation/Open-Infra-Studio`), pick this release and click *Install*. By hand: put `openaec.open-infra-<platform>` and `plugin.toml` from this release in `<config>/OpenCADStudio/plugins/openaec.open-infra/`.
 3. **Civiel plugin:** unzip `open-infra-civiel-<platform>.zip` into `<config>/OpenCADStudio/plugins/`. That gives the folder `openaec.open-infra-civiel` with its library and `plugin.toml`.
 4. Restart Open CAD Studio. The ribbon shows the tabs **GIS** and **Civiel**.
