@@ -380,6 +380,11 @@ fn status(meaning: &Meaning, unproven: &BTreeSet<String>, reader: &mut Reader, u
     None
 }
 
+pub fn identifier_of(form: &Form, layer: &str, feature: &Json) -> Option<String> {
+    let meaning = form.meaning(layer)?;
+    identifier(meaning, &meaning.unproven(), |field| feature["properties"][field].clone())
+}
+
 fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMut(&str) -> Json) -> Option<String> {
     let parts: Vec<Option<String>> = meaning.identifier.iter().map(|field| text(&get(field))).collect();
     if parts.is_empty() || parts.iter().any(Option::is_none) || unproven.contains("identifier") {
