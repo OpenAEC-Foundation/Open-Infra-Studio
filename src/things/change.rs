@@ -17,6 +17,7 @@ use crate::nlcs::LayerSpec;
 
 pub const SHAPE: &str = "shape";
 pub const STATUS: &str = "status";
+pub const RELATION: &str = "@";
 const EDITED: &str = "edited";
 const COPY_OF: &str = "copy_of";
 const BROKEN_OFF: &str = "broken_off_from";
@@ -235,6 +236,7 @@ fn property_word(kind: Option<&Kind>, property: &str) -> String {
         (STATUS, _) => tr("status", "status").into(),
         (COPY_OF, _) => tr("kopie van", "copy of").into(),
         (BROKEN_OFF, _) => tr("afgebroken van", "broken off from").into(),
+        (p, _) if p.starts_with(RELATION) => format!("{} {}", tr("koppeling", "link"), &p[RELATION.len()..]),
         (other, Some(kind)) => kind.property_name(other, language()).to_lowercase(),
         (other, None) => other.replace('_', " "),
     }
@@ -678,6 +680,12 @@ pub fn back(id: Uuid, to: u32) -> Result<(Json, String), String> {
             }
             let old = if p.property == STATUS {
                 set_status(r, p.layer, status_term(&p.old))
+            } else if let Some(role) = p.property.strip_prefix(RELATION) {
+                r.supply_relation(role, match &p.old {
+                    Some(Value::Text(to)) => Some(to.clone()),
+                    _ => None,
+                })
+                .map(Value::Text)
             } else {
                 match &p.old {
                     Some(v) => r.set(&p.property, p.layer, v.clone()),

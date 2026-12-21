@@ -172,6 +172,21 @@ impl Record {
         [Layer::Designed, Layer::Corrected, Layer::Supplied].iter().find_map(|l| values.iter().find(|(at, _)| at == l).map(|(_, v)| v))
     }
 
+    pub fn supplied_relations(&self) -> BTreeMap<String, String> {
+        self.relations.iter().filter_map(|(role, target)| if let Target::Source(to) = target { Some((role.clone(), to.clone())) } else { None }).collect()
+    }
+
+    pub fn supply_relation(&mut self, role: &str, to: Option<String>) -> Option<String> {
+        let old = self.relations.iter().position(|(r, t)| r == role && matches!(t, Target::Source(_))).map(|at| self.relations.remove(at).1);
+        if let Some(to) = to {
+            self.relations.push((role.to_string(), Target::Source(to)));
+        }
+        match old {
+            Some(Target::Source(s)) => Some(s),
+            _ => None,
+        }
+    }
+
     pub fn set(&mut self, property: &str, layer: Layer, value: Value) -> Option<Value> {
         let values = self.properties.entry(property.into()).or_default();
         match values.iter_mut().find(|(at, _)| *at == layer) {

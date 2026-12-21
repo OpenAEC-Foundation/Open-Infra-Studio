@@ -296,7 +296,7 @@ fn olds(here: &Here, members: &[usize], layer: &str, site: &Site, fallback_crs: 
             let r = here.things[i].record.as_ref().ok_or("record")?;
             let (status, properties) = supplied(r);
             let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
-            out.push(Old { index: i, supplied: Supplied { kind: r.kind.clone(), identifier: r.origin.as_ref().and_then(|o| o.source.clone()), quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, shape } });
+            out.push(Old { index: i, supplied: Supplied { kind: r.kind.clone(), identifier: r.origin.as_ref().and_then(|o| o.source.clone()), quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape } });
         }
     }
     Ok(out)
@@ -449,7 +449,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             let shape = compare::shape_of(t, &|x, y| transform.apply([x, y]))?;
             placement.end_object(true);
             shapes.push(shape.clone());
-            news.push(Supplied { kind: t.kind.clone(), identifier: t.identifier.clone(), quality: t.quality.clone(), status: t.status, properties: t.properties.clone(), shape });
+            news.push(Supplied { kind: t.kind.clone(), identifier: t.identifier.clone(), quality: t.quality.clone(), status: t.status, properties: t.properties.clone(), relations: t.relations.iter().map(|(role, to)| (role.clone(), to.trim_start_matches("src:").to_string())).collect(), shape });
         }
         let clock = Instant::now();
         let old_list = olds(&here, list, layer, &site, &crs_new)?;
@@ -626,6 +626,7 @@ fn item_json(here: &Here, g: &Group, it: &Item) -> Json {
         "kind": it.kind,
         "source": it.source,
         "properties": it.difference.properties.iter().map(|(p, old, new)| json!({"property": p, "name": property_word(kind, p), "old": old, "new": new, "says": format!("{} → {}", said(kind, p, old.as_ref()), said(kind, p, new.as_ref()))})).collect::<Vec<_>>(),
+        "relations": it.difference.relations.iter().map(|(role, old, new)| json!({"role": role, "old": old, "new": new})).collect::<Vec<_>>(),
         "status": it.difference.status,
         "quality": it.difference.quality,
         "moved": it.difference.moved,
@@ -696,6 +697,10 @@ fn item_line(here: &Here, it: &Item) -> String {
                     part
                 })
                 .collect();
+            for (role, old, new) in &it.difference.relations {
+                let to = |t: &Option<String>| t.clone().unwrap_or_else(|| tr("niets", "nothing").to_owned());
+                parts.push(format!("{} {role} {} → {}", tr("koppeling", "link"), to(old), to(new)));
+            }
             if let Some((a, b)) = it.difference.status {
                 parts.push(format!("{} {} → {}", tr("status", "status"), said(kind, change::STATUS, Some(&status_value(a))), said(kind, change::STATUS, Some(&status_value(b)))));
             }
@@ -999,6 +1004,10 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
         r.status.push((Layer::Supplied, now));
         r.status.sort_by_key(|(l, _)| *l);
         patch.push(Patch { property: change::STATUS.into(), layer: Layer::Supplied, old: old.map(status_value), new: Some(status_value(now)) });
+    }
+    for (role, old, new) in it.difference.relations.iter().filter(|_| !choice.aspects_only()) {
+        let was = r.supply_relation(role, new.clone());
+        patch.push(Patch { property: format!("{}{role}", change::RELATION), layer: Layer::Supplied, old: was.or_else(|| old.clone()).map(Value::Text), new: new.clone().map(Value::Text) });
     }
     for c in &it.conflicts {
         let drop = (source_wins(&c.property) && c.needed) || (let_go && !c.needed);

@@ -21,6 +21,7 @@ pub struct Supplied {
     pub quality: Option<String>,
     pub status: Status,
     pub properties: BTreeMap<String, Value>,
+    pub relations: BTreeMap<String, String>,
     pub shape: Shape,
 }
 
@@ -34,6 +35,7 @@ pub enum Moved {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Difference {
     pub properties: Vec<(String, Option<Value>, Option<Value>)>,
+    pub relations: Vec<(String, Option<String>, Option<String>)>,
     pub status: Option<(Status, Status)>,
     pub quality: Option<(Option<String>, Option<String>)>,
     pub moved: Option<Moved>,
@@ -41,7 +43,7 @@ pub struct Difference {
 
 impl Difference {
     pub fn none(&self) -> bool {
-        self.properties.is_empty() && self.status.is_none() && self.quality.is_none() && self.moved.is_none()
+        self.properties.is_empty() && self.relations.is_empty() && self.status.is_none() && self.quality.is_none() && self.moved.is_none()
     }
 }
 
@@ -123,9 +125,11 @@ pub fn differences(old: &Supplied, new: &Supplied, tolerance: f64) -> Difference
             properties.push((name.clone(), a.cloned(), b.cloned()));
         }
     }
+    let roles: std::collections::BTreeSet<&String> = old.relations.keys().chain(new.relations.keys()).collect();
+    let relations = roles.into_iter().filter(|role| old.relations.get(*role) != new.relations.get(*role)).map(|role| (role.clone(), old.relations.get(role).cloned(), new.relations.get(role).cloned())).collect();
     let status = (old.status != new.status).then_some((old.status, new.status));
     let quality = (old.quality != new.quality).then(|| (old.quality.clone(), new.quality.clone()));
-    Difference { properties, status, quality, moved: moved(&old.shape, &new.shape, tolerance) }
+    Difference { properties, relations, status, quality, moved: moved(&old.shape, &new.shape, tolerance) }
 }
 
 fn rings(s: &Shape) -> Vec<(Vec<XY>, bool)> {
@@ -334,7 +338,7 @@ mod tests {
     use super::*;
 
     fn tree(x: f64, y: f64, height: f64) -> Supplied {
-        Supplied { kind: "tree@1".into(), identifier: None, quality: None, status: Status::Existing, properties: [("height".to_string(), Value::Number(height))].into(), shape: Shape::Point([x, y]) }
+        Supplied { kind: "tree@1".into(), identifier: None, quality: None, status: Status::Existing, properties: [("height".to_string(), Value::Number(height))].into(), relations: BTreeMap::new(), shape: Shape::Point([x, y]) }
     }
 
     #[test]
