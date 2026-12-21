@@ -415,18 +415,17 @@ fn shared() -> &'static Mutex<Shared> {
 const SITE_DICT: &[&str] = &["OPENINFRA"];
 const SITE_RECORD: &str = "SITE";
 
+fn stored_site(entries: Vec<XRecordEntry>) -> Option<Site> {
+    entries.into_iter().find_map(|e| match e.value {
+        XRecordValue::String(s) if e.code == 1 => Site::from_record(&s),
+        _ => None,
+    })
+}
+
 pub fn attach(host: &mut dyn HostApi) {
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
-    let stored = host
-        .read_xrecord(SITE_DICT, SITE_RECORD)
-        .ok()
-        .and_then(|entries| {
-            entries.into_iter().find_map(|e| match e.value {
-                XRecordValue::String(s) if e.code == 1 => Site::from_record(&s),
-                _ => None,
-            })
-        });
+    let stored = host.read_xrecord(SITE_DICT, SITE_RECORD).ok().and_then(stored_site);
     let doc_path = host.document_path(tab_id);
     while let Some((_, notification)) = host.try_recv_notification() {
         match LISTENER.get() {
@@ -463,12 +462,13 @@ pub fn attach(host: &mut dyn HostApi) {
 pub fn front(host: &mut dyn HostApi) {
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
-    let mut s = shared().lock().unwrap();
-    if s.target.as_ref().is_some_and(|t| t.tab_id == tab_id) {
+    if shared().lock().unwrap().target.as_ref().is_some_and(|t| t.tab_id == tab_id) {
         return;
     }
+    let doc_path = host.document_path(tab_id);
+    let mut s = shared().lock().unwrap();
     let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id })).clone();
-    s.target = Some(Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace });
+    s.target = Some(Target { sender, tab_id, unit_factor: 1.0, doc_path, writes: Writes::Replace });
     s.site = None;
     s.unsettled = Some(tab_id);
 }
@@ -482,30 +482,32 @@ pub fn settle() {
 
 fn settle_tab(tab: u64) {
     let Some(t) = target().filter(|t| t.tab_id == tab) else { return };
+    let sender = t.sender.clone();
     let (site, unit_factor) = with_command_context(t, None, None, || {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-        let site = xrecords_read(&path, &[SITE_RECORD]).ok().into_iter().flatten().flat_map(|(_, entries)| entries).find_map(|e| match e.value {
-            XRecordValue::String(s) if e.code == 1 => serde_json::from_str::<Site>(&s).ok(),
-            _ => None,
-        });
+        let site = stored_site(xrecords_read(&path, &[SITE_RECORD]).ok().into_iter().flatten().flat_map(|(_, entries)| entries).collect());
         let unit_factor = match request(PluginRequest::GetSystemVariable { name: "INSUNITS".into() }) {
             Ok(PluginResponse::SystemVariable(value)) => value.and_then(unit_factor_from_variable),
             _ => None,
         };
         (site, unit_factor)
     });
-    if let Some(site) = &site {
-        site.register_crs();
-    }
-    let mut s = shared().lock().unwrap();
-    if s.target.as_ref().is_none_or(|t| t.tab_id != tab) {
-        return;
-    }
-    if let (Some(f), Some(t)) = (unit_factor, s.target.as_mut()) {
-        t.unit_factor = f;
-    }
-    if site.is_some() {
-        s.site = site;
+    let scale_notice = {
+        let mut s = shared().lock().unwrap();
+        if s.target.as_ref().is_none_or(|t| t.tab_id != tab) {
+            return;
+        }
+        if let (Some(f), Some(t)) = (unit_factor, s.target.as_mut()) {
+            t.unit_factor = f;
+        }
+        let notice = site.as_ref().and_then(Site::scale_notice).filter(|_| s.site.as_ref().and_then(Site::scale_notice).is_none());
+        if site.is_some() {
+            s.site = site;
+        }
+        notice
+    };
+    if let Some(notice) = scale_notice {
+        let _ = sender.post(PluginRequest::PushInfo(format!("[Open Infra] {notice}")));
     }
 }
 
