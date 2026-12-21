@@ -1654,7 +1654,14 @@ mod gis_worker_tests;
 #[cfg(test)]
 #[test]
 fn released_host_wire_schema() {
-    assert_eq!(ocs_plugin_api::version_info::wire_schema(), "5a27ddbe4ef52f3a");
+    for manifest in [include_str!("../plugin.toml"), include_str!("../civiel/plugin.toml")] {
+        let declared = manifest
+            .lines()
+            .find_map(|line| line.strip_prefix("wire_schema = \""))
+            .and_then(|value| value.strip_suffix('"'))
+            .unwrap_or_default();
+        assert_eq!(ocs_plugin_api::version_info::wire_schema(), declared);
+    }
 }
 
 #[cfg(test)]
