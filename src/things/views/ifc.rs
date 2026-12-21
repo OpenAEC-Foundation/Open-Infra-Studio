@@ -297,31 +297,41 @@ fn rings(shapes: &[&EntityType], to_map: &dyn Fn(f64, f64) -> [f64; 2]) -> Vec<(
     outers.into_iter().map(|(_, o, h)| (o, h)).collect()
 }
 
-fn path(shapes: &[&EntityType], to_map: &dyn Fn(f64, f64) -> [f64; 2]) -> Vec<[f64; 2]> {
-    let mut out: Vec<[f64; 2]> = Vec::new();
+fn paths(shapes: &[&EntityType], to_map: &dyn Fn(f64, f64) -> [f64; 2]) -> Vec<Vec<[f64; 2]>> {
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) <= 1e-9;
+    let mut out: Vec<Vec<[f64; 2]>> = Vec::new();
     for e in shapes {
         let pts: Vec<[f64; 2]> = match e {
             EntityType::Line(l) => vec![to_map(l.start.x, l.start.y), to_map(l.end.x, l.end.y)],
             EntityType::LwPolyline(l) => l.vertices.iter().map(|v| to_map(v.location.x, v.location.y)).collect(),
             _ => continue,
         };
+        let Some(&first) = pts.first() else { continue };
+        if !out.last().and_then(|part| part.last()).is_some_and(|&q| near(q, first)) {
+            out.push(Vec::new());
+        }
+        let part = out.last_mut().expect("a part was just opened");
         for p in pts {
-            if out.last().is_none_or(|q| (q[0] - p[0]).hypot(q[1] - p[1]) > 1e-9) {
-                out.push(p);
+            if part.last().is_none_or(|&q| !near(q, p)) {
+                part.push(p);
             }
         }
     }
+    out.retain(|part| part.len() > 1);
     out
 }
 
-fn along(line: &[[f64; 2]]) -> Vec<f64> {
-    let total: f64 = line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+fn along(parts: &[Vec<[f64; 2]>]) -> Vec<Vec<f64>> {
+    let length = |w: &[[f64; 2]]| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+    let total: f64 = parts.iter().flat_map(|part| part.windows(2)).map(length).sum();
     let mut run = 0.0;
-    line.iter().enumerate().map(|(i, p)| {
-        if i > 0 {
-            run += (p[0] - line[i - 1][0]).hypot(p[1] - line[i - 1][1]);
-        }
-        if total > 0.0 { run / total } else { 0.0 }
+    parts.iter().map(|part| {
+        part.iter().enumerate().map(|(i, _)| {
+            if i > 0 {
+                run += length(&part[i - 1..=i]);
+            }
+            if total > 0.0 { run / total } else { 0.0 }
+        }).collect()
     }).collect()
 }
 
@@ -449,42 +459,50 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
                 if d <= 0.0 {
                     return Err(missing(format!("{size} {}", tr("is geen maat", "is no size")), kind.property_name(size, language)));
                 }
-                let drawn = path(shapes, &|x, y| [x, y]);
-                if drawn.len() < 2 {
+                let drawn = paths(shapes, &|x, y| [x, y]);
+                if drawn.is_empty() {
                     return Err(missing(tr("geen lijn", "no line").into(), tr("een lijn", "a line").into()));
                 }
-                let bottoms: Vec<f64> = match (invert, cover) {
+                let bottoms: Vec<Vec<f64>> = match (invert, cover) {
                     (Some([first, last]), _) => {
                         let start = known(kind, first, language, known_level(kind, r, first, cx.datum))?;
                         let end = known(kind, last, language, known_level(kind, r, last, cx.datum))?;
-                        along(&drawn).into_iter().map(|t| start + (end - start) * t).collect()
+                        along(&drawn).into_iter().map(|part| part.into_iter().map(|t| start + (end - start) * t).collect()).collect()
                     }
                     (None, Some(cover)) => {
                         let c = known(kind, cover, language, known_length(kind, r, cover))?;
-                        let grounds = drawn.iter().map(|p| ground::at_ground(*base, cx.ground, cx.datum, *p).map_err(|l| missing(lacking_words(kind, &l, language), ground::needed(kind, None, *base, language)))).collect::<Result<Vec<f64>, Missing>>()?;
-                        grounds.into_iter().map(|g| g - c - d).collect()
+                        let ground = |p: &[f64; 2]| ground::at_ground(*base, cx.ground, cx.datum, *p).map(|g| g - c - d).map_err(|l| missing(lacking_words(kind, &l, language), ground::needed(kind, None, *base, language)));
+                        drawn.iter().map(|part| part.iter().map(ground).collect::<Result<Vec<f64>, Missing>>()).collect::<Result<_, _>>()?
                     }
                     (None, None) => return Err(missing(tr("geen hoogte", "no level").into(), tr("een hoogte", "a level").into())),
                 };
-                let out = drawn.iter().zip(bottoms).map(|(p, z)| {
-                    let m = (cx.to_map)(p[0], p[1]);
-                    [m[0], m[1], z + d / 2.0]
-                }).collect();
-                Ok(vec![Solid::Disk { path: out, radius: d / 2.0 }])
+                Ok(drawn.iter().zip(bottoms).map(|(part, levels)| {
+                    let path = part.iter().zip(levels).map(|(p, z)| {
+                        let m = (cx.to_map)(p[0], p[1]);
+                        [m[0], m[1], z + d / 2.0]
+                    }).collect();
+                    Solid::Disk { path, radius: d / 2.0 }
+                }).collect())
             })();
             (solids, None)
         }
         Section::LineBox { bottom, top, height, width, base } => {
             let solids = (|| {
-                let drawn = path(shapes, &|x, y| [x, y]);
-                if drawn.len() < 2 {
+                let drawn = paths(shapes, &|x, y| [x, y]);
+                if drawn.is_empty() {
                     return Err(missing(tr("geen lijn", "no line").into(), tr("een lijn", "a line").into()));
                 }
                 let w = match width {
                     Some(w) => known(kind, w, language, known_length(kind, r, w))?,
                     None => return Ok(Vec::new()),
                 };
-                let fractions = along(&drawn);
+                let fractions: Vec<f64> = along(&drawn).concat();
+                let segment_ends: Vec<usize> = drawn.iter().scan(0, |start, part| {
+                    let first = *start;
+                    *start += part.len();
+                    Some(first + 1..*start)
+                }).flatten().collect();
+                let drawn: Vec<[f64; 2]> = drawn.concat();
                 let levels = |names: &[String]| -> Option<Vec<f64>> {
                     let at = |n: &String| known_level(kind, r, n, cx.datum).ok();
                     match names {
@@ -513,7 +531,7 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
                     return Ok(Vec::new());
                 }
                 let mut out = Vec::new();
-                for i in 1..drawn.len() {
+                for i in segment_ends {
                     let (a, b) = (drawn[i - 1], drawn[i]);
                     let length = (b[0] - a[0]).hypot(b[1] - a[1]);
                     if length <= 0.0 {
