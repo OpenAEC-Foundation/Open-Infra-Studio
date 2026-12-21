@@ -261,6 +261,14 @@ def buildings_updated_from_the_source(root):
             short = command(f"GIS_UPDATE FORM={root / 'capped' / 'buildings.json'}", "short", part="things", wait=120)
             print("incomplete answer:", short["says"])
             assert short["gone"] == 0 and any(localized("not complete", "niet compleet") in n for n in short["notes"]), short["notes"]
+            by[unreadable]["attributes"]["top_above_ground_ft"] = 0
+            replay.sources["buildings"] = Arcgis(v2["layer"], v2["features"])
+            filtered = json.loads(path.read_text())
+            filtered["layers"] = [{"name": "0", "filter": [{"field": "top_above_ground_ft", "op": ">", "value": 1}]}]
+            (root / "filtered").mkdir()
+            (root / "filtered" / "buildings.json").write_text(json.dumps(filtered))
+            low = command(f"GIS_UPDATE FORM={root / 'filtered' / 'buildings.json'}", "filtered", part="things", wait=120)
+            assert low["gone"] == 0, ("a building still delivered, outside the filter and unreadable, is not gone", low["says"])
     finally:
         replay.close()
 
@@ -440,6 +448,11 @@ def two_forms_updated_each_from_its_own_delivery(root):
             again = command("GIS_UPDATE", "again", part="things", wait=120)
             assert (again["new"], again["changed"], again["gone"]) == (0, 0, 0), again["says"]
             command(f"GIS_IFC BESTAND={root / 'two.ifc'}", "ifc", part=None, wait=120)
+            next(f for f in v2["features"] if str(f["attributes"]["structure_no"]) == pick)["attributes"]["top_above_ground_ft"] += 10
+            replay.sources["north"] = Arcgis(v2["layer"], v2["features"])
+            replay.sources.pop("south")
+            one_down = command("GIS_UPDATE", "south_gone", part="things", wait=120)
+            assert one_down["changed"] == 1 and any("south" in n for n in one_down["notes"]), ("one form whose source is gone does not stop the update of the other", one_down["says"])
         ifc, _ = ifc_things(root / "two.ifc")
         credit = {f.split("@")[0]: t["source"].get("Attribution", "").split(" · ")[0] for (f, s), t in ifc.items() if s == pick}
         assert credit == {"north-buildings": "North", "south-buildings": "South"}, credit
@@ -476,6 +489,48 @@ def lines_updated_stay_cut_at_the_area(root):
             now = originals_by_source(inspect_things(command, "now"))
             lengths = {s: round(sum(path_length(points(e)) for e in drawn(send, handles(t))), 6) for s, t in now.items()}
             assert lengths == {"1": 10.0, "2": 10.0}, ("a line taken from the source is cut at the area as when it was placed", lengths)
+            replay.sources["edges"] = edges([[[x - 10, y + 7], [x + 20, y + 7]], [[x + 8, y + 13], [x + 13, y + 8]]])
+            command("GIS_UPDATE", "one_outside", part="things", wait=120)
+            command("GIS_UPDATE TAKE=all", "take_one_outside", part="things", wait=120)
+            replay.sources["edges"] = edges([[[x - 10, y + 8], [x + 20, y + 8]], [[x + 8, y + 13], [x + 13, y + 8]]])
+            command(f"GIS_UPDATE AREA={area_text([x, y, x + 2, y + 10], 'EPSG:2154')}", "narrow", part="things", wait=120)
+            command("GIS_UPDATE TAKE=all", "take_narrow", part="things", wait=120)
+            send("save", path=str(root / "edges.dwg"))
+        with drawing(root, root / "edges.dwg") as (send, command):
+            now = originals_by_source(inspect_things(command, "reopened"))
+            first = [points(e) for e in drawn(send, handles(now["1"]))]
+            lengths = {s: round(sum(path_length(points(e)) for e in drawn(send, handles(t))), 6) for s, t in now.items()}
+            assert lengths == {"1": 10.0, "2": 10.0} and abs(first[0][0][1] - (y + 8)) < 1e-6, ("a line now outside the area stops nothing, and a narrower look keeps the area it was placed with", lengths, first)
+    finally:
+        replay.close()
+
+
+class ByLayer(Arcgis):
+    def __init__(self, layers):
+        self.layers = layers
+
+    def answer(self, replay, base, path, query):
+        return self.layers[path.split("/FeatureServer/")[1].split("/")[0]].answer(replay, base, path, query)
+
+
+def erased_object_drawn_again_as_what_it_was(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        form = copy.deepcopy(EDGES)
+        form["layers"].append({"name": "1", "meaning": {**form["meaning"], "kind": "kerb", "identifier": ["kerb_id"]}})
+        with drawing(root) as (send, command):
+            site = command(AREAS["lyon-trees"]["site"], "site", part=None)["projectlocatie"]
+            x, y = site["x"], site["y"]
+            kerbs = Arcgis.of({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"kerb_id": 7}, "geometry": {"type": "LineString", "coordinates": [[x + 1, y + 5], [x + 4, y + 5]]}}]}, 2154)
+            path = replay.form(form, "edges", ByLayer({"0": edges([[[x + 1, y + 1], [x + 4, y + 1]]]), "1": kerbs}), root / "forms")
+            place(command, path, area=area_text([x, y, x + 10, y + 10], "EPSG:2154"))
+            kerb = originals_by_source(inspect_things(command, "placed"))["7"]
+            run_on(send, handles(kerb), "ERASE")
+            command(f"GIS_CHANGES QUESTION=gone ANSWER=redraw THING={kerb['id']}", "redraw", part="things")
+            back = {t["id"]: t["record"] for t in inspect_things(command, "back")["things"] if t.get("record")}[kerb["id"]]
+            assert (back["kind"], back["origin"]["source"]) == (kerb["record"]["kind"], "7"), ("an erased object is drawn again as what it was", back["kind"], back["origin"]["source"])
     finally:
         replay.close()
 
@@ -517,7 +572,7 @@ def pipe_links_updated_from_the_source(root):
 
 
 SCENARIOS = (lyon_updated_from_the_source, buildings_updated_from_the_source, pipes_updated_without_lasting_identifiers, overlapping_deliveries_updated_once, refused_when_the_source_can_no_longer_answer,
-             two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, pipe_links_updated_from_the_source)
+             two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, erased_object_drawn_again_as_what_it_was, pipe_links_updated_from_the_source)
 
 
 if __name__ == "__main__":
