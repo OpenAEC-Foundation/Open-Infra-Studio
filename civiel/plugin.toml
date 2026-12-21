@@ -12,6 +12,7 @@ api_version = 81
 # Filled at build time (scripts/install.sh, release workflow), like the GIS plugin.
 rustc_version = "__RUSTC_VERSION__"
 acadrust_source = "__ACADRUST_SOURCE__"
+wire_schema = "5a27ddbe4ef52f3a"
 ribbon_order = 61
 command_prefixes = ["CIV_"]
 xdata_apps = ["OPENINFRA"]

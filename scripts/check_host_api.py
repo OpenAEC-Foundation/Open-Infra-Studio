@@ -63,16 +63,20 @@ def host_rustc(release):
         return version_info(iter(lambda: response.read(1 << 20), b''))['rustc_version']
 
 
-def latest_host():
+def host_at(ref):
     import base64
-    release = gh('releases/latest')['tag_name']
-    revision = gh(f'commits/{release}')['sha']
+    revision = gh(f'commits/{ref}')['sha']
     content = gh(f'contents/Cargo.lock?ref={revision}')['content']
     host_lock = tomllib.loads(base64.b64decode(content).decode())
     source = gh(f'contents/crates/ocs_plugin_api/src/manifest.rs?ref={revision}')['content']
     source = base64.b64decode(source).decode()
     api_version = int(re.search(r'^pub const API_VERSION: u32 = (\d+);$', source, re.M)[1])
-    return {'release': release, 'revision': revision, 'host_lock': host_lock, 'api_version': api_version}
+    return {'revision': revision, 'host_lock': host_lock, 'api_version': api_version}
+
+
+def latest_host():
+    release = gh('releases/latest')['tag_name']
+    return {'release': release, **host_at(release)}
 
 
 def main():
