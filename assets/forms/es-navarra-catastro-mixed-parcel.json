@@ -1,0 +1,167 @@
+{
+  "attribution": "Información geográfica propiedad del Gobierno de Navarra, CC BY 4.0",
+  "axis_order": "east-north",
+  "check": {
+    "by": "checker-west22",
+    "checked": "2026-12-22T19:22:31.655633964+01:00",
+    "digest": "e3ea23e852c59692",
+    "expect": {
+      "values": [
+        {
+          "equals": "1147",
+          "id": "15031147",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "5",
+          "id": "15050051",
+          "property": "district",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "59 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        585946,
+        4690393,
+        589163,
+        4693386
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -2.5,
+      41.91,
+      -0.73,
+      43.31
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-navarra-catastro-mixed-parcel",
+  "label": {
+    "en": "Cadastral parcels, mixed (Navarre)",
+    "nl": "Kadastrale percelen, gemengd (Navarra)"
+  },
+  "layers": [
+    {
+      "name": "IDENA:CATAST_Pol_ParcelaMixta"
+    }
+  ],
+  "limits": {
+    "page_size": 1000,
+    "requests_per_minute": 60
+  },
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaMixta.xml",
+        "says": "Delimitación de las parcelas mixtas de Navarra en catastro."
+      },
+      "identifier": {
+        "at": "field IDCATASTRO",
+        "says": "IDCATASTRO"
+      },
+      "kind": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaMixta.xml",
+        "says": "Delimitación de las parcelas mixtas de Navarra en catastro."
+      },
+      "properties.district": {
+        "at": "field POLIGONO",
+        "says": "POLIGONO"
+      },
+      "properties.district.missing": {
+        "at": "field POLIGONO",
+        "says": "0"
+      },
+      "properties.number": {
+        "at": "field PARCELA",
+        "says": "PARCELA"
+      },
+      "properties.number.missing": {
+        "at": "field PARCELA",
+        "says": "0"
+      },
+      "status": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaMixta.xml",
+        "says": "Delimitación de las parcelas mixtas de Navarra en catastro."
+      }
+    },
+    "identifier": [
+      "IDCATASTRO"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "district": {
+        "from": "POLIGONO",
+        "missing": [
+          0
+        ]
+      },
+      "number": {
+        "from": "PARCELA",
+        "missing": [
+          0
+        ]
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Cadastral parcels of Navarre, mixed",
+    "es": "Parcelas catastrales de Navarra, mixta"
+  },
+  "provider": "Gobierno de Navarra (IDENA)",
+  "request_crs": "EPSG:25830",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaMixta.xml",
+        "says": "Esta capa se publica bajo los términos de la licencia Creative Commons Reconocimiento 4.0 Internacional (CC BY 4.0)."
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaMixta.xml",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://idena.navarra.es/ogc/wfs?service=WFS"
+}

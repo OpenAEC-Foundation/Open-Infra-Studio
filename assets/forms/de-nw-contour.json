@@ -1,0 +1,148 @@
+{
+  "attribution": "Geobasis NRW, dl-de/zero-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east12",
+    "checked": "2026-12-22T20:06:42.473470707+01:00",
+    "digest": "e31d3f24e1cf6bc3",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:7837",
+          "equals": 81.0,
+          "id": "DENWHL0500988778",
+          "layer": "hlhp:nw_hl_hp_hl_tk_5",
+          "property": "elevation",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:7837",
+          "equals": 80.0,
+          "id": "DENWHL0501152952",
+          "layer": "hlhp:nw_hl_hp_hl_tk_5",
+          "property": "elevation",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "365976.097 5650306.865",
+          "id": "DENWHL0500988778",
+          "layer": "hlhp:nw_hl_hp_hl_tk_5",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "34 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        366000,
+        5650000,
+        366400,
+        5650400
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      5.7,
+      50.13,
+      9.55,
+      52.62
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-nw-contour",
+  "label": {
+    "nl": "Hoogtelijnen 1:5.000 (Noordrijn-Westfalen)"
+  },
+  "layers": [
+    {
+      "name": "hlhp:nw_hl_hp_hl_tk_5"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJID",
+        "says": "OBJID"
+      },
+      "kind": {
+        "at": "page https://www.wfs.nrw.de/geobasis/wfs_nw_hl_hp?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Die Höhenlinien sind aus dem Digitalen Geländemodell (DGM) 1 abgeleitet"
+      },
+      "properties.elevation": {
+        "at": "page https://www.bezreg-koeln.nrw.de/system/files/media/document/file/geobasis_landschaftsmodelle_aktuell_basis_dlm_objektartenkatalog_nrw_6-0-1.pdf",
+        "says": "'Höhe der Höhenlinie' ist der vertikale Abstand von 'Höhenlinie' zum amtlichen"
+      },
+      "properties.elevation.datum": {
+        "at": "page https://www.bezreg-koeln.nrw.de/geobasis-nrw/produkte-und-dienste/hoehenmodelle/digitale-gelaendemodelle/digitales-gelaendemodell",
+        "says": "DHHN2016 (EPSG 7837)"
+      },
+      "properties.elevation.unit": {
+        "at": "page https://www.bezreg-koeln.nrw.de/system/files/media/document/file/geobasis_landschaftsmodelle_aktuell_basis_dlm_objektartenkatalog_nrw_6-0-1.pdf",
+        "says": "Bezugssystem für die Höhe in [m] auf cm gerundet"
+      }
+    },
+    "identifier": [
+      "OBJID"
+    ],
+    "identity": "unknown",
+    "kind": "contour",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "datum": "EPSG:7837",
+        "from": "HHL",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "de": "Höhenlinien 1:5.000 (Nordrhein-Westfalen)",
+    "en": "Contour lines 1:5,000 (North Rhine-Westphalia)"
+  },
+  "provider": "Geobasis NRW, Bezirksregierung Köln",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.wfs.nrw.de/geobasis/wfs_nw_hl_hp?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "„Datenlizenz Deutschland – Zero“"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.wfs.nrw.de/geobasis/wfs_nw_hl_hp?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://www.govdata.de/dl-de/zero-2-0"
+    ]
+  },
+  "url": "https://www.wfs.nrw.de/geobasis/wfs_nw_hl_hp"
+}

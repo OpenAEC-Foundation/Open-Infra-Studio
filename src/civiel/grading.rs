@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use ocs_plugin_api::host::codec::entities::{Polyline3D, TextHorizontalAlignment, TextVerticalAlignment, Vertex3DPolyline};
 use ocs_plugin_api::host::codec::{EntityType, Handle, Line};
 
+use super::afgeleid;
 use super::as_profiel::Seg;
 use super::terrein::{self, area_centroid, clip_half, clip_to_triangle, minus_triangle, Plane, Tin, P3};
 use super::{api, record, v3, Ctx, Maaiveld, Out};
@@ -1813,16 +1814,23 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["tin"], req.ground.as_slice())?;
+    let mut graded = None;
     let (against, bouwrijp) = match req.design {
         DesignPick::Auto => (terrein::Against::Selection, None),
         DesignPick::Level => (terrein::Against::Level, None),
         DesignPick::Bouwrijp => {
-            let (tris, _, names) = read_bouwrijp()?;
+            let (tris, faces, names) = read_bouwrijp()?;
             let design = tin_of(&tris).ok_or(tr("geen ontwerpoppervlak gevonden", "no design surface found"))?;
+            graded = Some(faces);
             (terrein::Against::Surface(design), Some(tf!("bouwrijp ontwerp ({})", "site grading design ({})", names.join(", "))))
         }
     };
-    let terrein::Comparison { ground, design, selected, order, said, ground_faces, design_faces, .. } = terrein::volume_surfaces(&doc, against, req.ground)?;
+    let mut compared = terrein::volume_surfaces(&doc, against, req.ground)?;
+    if graded.is_some() {
+        compared.design_faces = graded;
+    }
+    let sources = afgeleid::sources(&doc, &compared.sources());
+    let terrein::Comparison { ground, design, selected, order, said, ground_faces, design_faces, .. } = compared;
     let side = if order.is_some() { 'B' } else { 'N' };
     let (design_key, mut tag) = match (&design, req.design, &design_faces) {
         (_, DesignPick::Bouwrijp, _) => ("BOUWRIJP".to_string(), "BOUWRIJP".to_string()),
@@ -2003,7 +2011,11 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         left_before.set(before.len());
         Ok(Vec::new())
     };
-    let n = super::rerun::replace(label, Some(&run), earlier, || out.write_handles(label))?.1.len();
+    let draw = || {
+        let handles = out.write_handles(label)?;
+        afgeleid::register(afgeleid::EARTHWORK, lines[0].as_str(), handles.first(), &[], sources)
+    };
+    let n = super::rerun::replace(label, Some(&run), earlier, draw)?.1.len();
     let left_before = left_before.get();
     if left_before > 0 {
         api::note("eerdere_niet_herkend", left_before);
@@ -2053,7 +2065,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     })
 }
 
-const VOLUME_TOOL: &str = "grondverzet-tin";
+pub(super) const VOLUME_TOOL: &str = "grondverzet-tin";
 
 fn volume_drawn_before(text_layer: &str, k: f64) -> Result<Vec<Handle>, String> {
     let mut found = super::rerun::drawn(&super::rerun::key(VOLUME_TOOL, ""));

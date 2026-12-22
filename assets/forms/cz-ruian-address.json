@@ -1,0 +1,154 @@
+{
+  "attribution": "© ČÚZK, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east18",
+    "checked": "2026-12-22T20:32:13.225797818+01:00",
+    "digest": "00a65732187dfdab",
+    "expect": {
+      "values": [
+        {
+          "equals": "92/4b",
+          "id": "25487892",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "92/4a",
+          "id": "25487884",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "-598249.040 -1160779.100",
+          "id": "25487892",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "5 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        -598279,
+        -1160809,
+        -598219,
+        -1160747
+      ],
+      "crs": "EPSG:5514"
+    }
+  },
+  "countries": [
+    "CZ"
+  ],
+  "coverage": {
+    "box": [
+      12.09,
+      48.55,
+      18.87,
+      51.06
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "cz-ruian-address",
+  "label": {
+    "nl": "Huisnummers (Tsjechië, RÚIAN)"
+  },
+  "layers": [
+    {
+      "name": "1"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field kod",
+        "says": "kod"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "AdresniMisto"
+      },
+      "properties.text": {
+        "at": "field cislodomovni",
+        "says": "Číslo domovní"
+      },
+      "properties.text_type": {
+        "at": "field cislodomovni",
+        "says": "Číslo domovní"
+      },
+      "status": {
+        "at": "layer",
+        "says": "AdresniMisto"
+      }
+    },
+    "identifier": [
+      "kod"
+    ],
+    "identity": "unknown",
+    "kind": "map_text",
+    "position": null,
+    "properties": {
+      "text": {
+        "template": "{cislodomovni}[/{cisloorientacni}][{cisloorientacnipismeno}]"
+      },
+      "text_type": {
+        "value": "house_number"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Address numbers (Czechia, RÚIAN)"
+  },
+  "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
+  "revision": 1,
+  "subject": "basemap",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+        "says": "data vedená v Registru územní identifikace, adres a nemovitostí (RÚIAN)"
+      },
+      {
+        "at": "page https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+        "says": "bezúplatně na základě licence Creative Commons CC-BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+      "https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://ags.cuzk.gov.cz/arcgis/rest/services/RUIAN/MapServer"
+}

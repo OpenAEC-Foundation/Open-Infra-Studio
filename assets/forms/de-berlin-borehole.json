@@ -1,0 +1,149 @@
+{
+  "attribution": "Geoportal Berlin, dl-de/zero-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east10",
+    "checked": "2026-12-22T19:58:40.266632819+01:00",
+    "digest": "b39ed99f87ab1733",
+    "expect": {
+      "values": [
+        {
+          "equals": 10.0,
+          "id": "423D00017",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "1974-05-24",
+          "id": "423D00017",
+          "property": "drilled",
+          "tolerance": 0
+        },
+        {
+          "equals": "391298.540 5819019.140",
+          "id": "423D00017",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "147 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        391000,
+        5819000,
+        391500,
+        5819400
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      13.07,
+      52.32,
+      13.78,
+      52.69
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-berlin-borehole",
+  "label": {
+    "nl": "Boringen (Berlijn)"
+  },
+  "layers": [
+    {
+      "name": "bohrdaten:bohrpunkte"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field schluessel",
+        "says": "schluessel"
+      },
+      "kind": {
+        "at": "page https://gdi.berlin.de/geonetwork/srv/ger/csw?service=CSW&request=GetRecordById&version=2.0.2&outputschema=http://www.isotc211.org/2005/gmd&elementsetname=full&id=bb30f2e3-f41e-3d60-972b-3b9240fac94a",
+        "says": "Der Datenbestand der geologischen Bohrungen umfasst die Ergebnisse von nahezu 160.000 Bohrungen"
+      },
+      "properties.depth": {
+        "at": "page https://gdi.berlin.de/geonetwork/srv/ger/csw?service=CSW&request=GetRecordById&version=2.0.2&outputschema=http://www.isotc211.org/2005/gmd&elementsetname=full&id=bb30f2e3-f41e-3d60-972b-3b9240fac94a",
+        "says": "Die Endteufe der tiefsten Bohrung erreicht 1.888 Meter"
+      },
+      "properties.depth.defined": {
+        "at": "page https://gdi.berlin.de/geonetwork/srv/ger/csw?service=CSW&request=GetRecordById&version=2.0.2&outputschema=http://www.isotc211.org/2005/gmd&elementsetname=full&id=bb30f2e3-f41e-3d60-972b-3b9240fac94a",
+        "says": "Die Endteufe der tiefsten Bohrung erreicht 1.888 Meter"
+      },
+      "properties.depth.unit": {
+        "at": "page https://gdi.berlin.de/geonetwork/srv/ger/csw?service=CSW&request=GetRecordById&version=2.0.2&outputschema=http://www.isotc211.org/2005/gmd&elementsetname=full&id=bb30f2e3-f41e-3d60-972b-3b9240fac94a",
+        "says": "Die Endteufe der tiefsten Bohrung erreicht 1.888 Meter"
+      },
+      "properties.drilled": {
+        "at": "field bohrende",
+        "says": "bohrende"
+      }
+    },
+    "identifier": [
+      "schluessel"
+    ],
+    "identity": "unknown",
+    "kind": "borehole",
+    "position": null,
+    "properties": {
+      "depth": {
+        "from": "endteufe",
+        "unit": "m"
+      },
+      "drilled": {
+        "from": "bohrende"
+      }
+    }
+  },
+  "name": {
+    "de": "Bohrungen (Berlin)",
+    "en": "Boreholes (Berlin)"
+  },
+  "provider": "Senatsverwaltung für Mobilität, Verkehr, Klimaschutz und Umwelt Berlin",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "subsurface",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://gdi.berlin.de/services/wfs/bohrdaten?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Datenlizenz Deutschland - Zero - Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://gdi.berlin.de/services/wfs/bohrdaten?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://www.govdata.de/dl-de/zero-2-0"
+    ]
+  },
+  "url": "https://gdi.berlin.de/services/wfs/bohrdaten"
+}

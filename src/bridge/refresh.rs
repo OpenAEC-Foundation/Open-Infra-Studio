@@ -1,5 +1,6 @@
 use super::*;
 use crate::gis::vector::{clip_area, clip_line};
+use crate::object_data::PART_APP;
 use std::mem::Discriminant;
 
 #[derive(Clone, Debug, Default)]
@@ -14,6 +15,7 @@ pub(crate) enum Service {
 pub(crate) struct Delivery {
     pub(crate) service: Service,
     pub(crate) asked: Vec<String>,
+    pub(crate) only_labelled: Option<String>,
     pub(crate) complete: bool,
     pub(crate) labels: bool,
     pub(crate) area: Option<Rect>,
@@ -23,7 +25,7 @@ pub(crate) struct Delivery {
 
 impl Default for Delivery {
     fn default() -> Self {
-        Self { service: Service::Only, asked: Vec::new(), complete: true, labels: true, area: None, clipped: false, one_object_around: None }
+        Self { service: Service::Only, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None }
     }
 }
 
@@ -746,16 +748,19 @@ impl<'a> Rule<'a> {
 }
 
 fn brought_up_to_date(now: &EntityType, arriving: &EntityType) -> Option<EntityType> {
-    let values = arriving.common().extended_data.get_record(XDATA_APP);
-    let present = now.common().extended_data.get_record(XDATA_APP);
-    let new_values = values.filter(|values| present.is_none_or(|present| present.values != values.values));
+    let differs = |app: &str| {
+        let values = arriving.common().extended_data.get_record(app)?;
+        let present = now.common().extended_data.get_record(app);
+        present.is_none_or(|present| present.values != values.values).then(|| values.clone())
+    };
+    let new_values: Vec<_> = [XDATA_APP, PART_APP].into_iter().filter_map(differs).collect();
     let new_look = !Look::of(now).matches(&Look::of(arriving));
-    if new_values.is_none() && !new_look {
+    if new_values.is_empty() && !new_look {
         return None;
     }
     let mut updated = now.clone();
-    if let Some(values) = new_values {
-        updated.common_mut().extended_data.upsert_record(values.clone());
+    for values in new_values {
+        updated.common_mut().extended_data.upsert_record(values);
     }
     if new_look {
         Look::put_on(&mut updated, arriving);
@@ -853,6 +858,9 @@ impl Judged {
         let source = source.trim();
         let imports: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(|import| import.source == source).collect();
         let mut earlier = Earlier::all(&imports)?;
+        if let Some(label) = &delivery.only_labelled {
+            earlier.retain(|old| value_of(&old.now, &["bron", "source"]).as_ref() == Some(label));
+        }
         let arriving = crate::parallel::map(entities, Piece::of);
         claim_older_looks(&mut earlier, &arriving, delivery);
         let relations = relations(&imports, &earlier, &arriving, delivery);

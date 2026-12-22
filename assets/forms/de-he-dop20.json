@@ -1,0 +1,94 @@
+{
+  "attribution": "Geobasisdaten © Hessische Verwaltung für Bodenmanagement und Geoinformation",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east1",
+    "checked": "2026-12-22T19:36:09.454119820+01:00",
+    "digest": "5c9dcd9839cfa692",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=he_dop20_rgb&STYLES=&CRS=EPSG:25832&BBOX=476500,5551000,476756,5551256&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "476500 5551000 476756 5551256",
+          "property": "image",
+          "tolerance": 24
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        476500,
+        5551000,
+        476756,
+        5551256
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      7.4,
+      49.23,
+      10.52,
+      51.78
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-he-dop20",
+  "label": {
+    "nl": "Luchtfoto 20 cm (Hessen, DOP20)"
+  },
+  "layers": [
+    {
+      "name": "he_dop20_rgb"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "de": "Digitale Orthophotos DOP20 (Hessen)",
+    "en": "Aerial photo 20 cm (Hesse, DOP20)"
+  },
+  "provider": "Hessische Verwaltung für Bodenmanagement und Geoinformation (HVBG)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "Jede Nutzung der Geobasisdaten und zugehörigen Metadaten ist ohne Einschränkung oder Bedingung erlaubt"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows"
+}

@@ -1,0 +1,125 @@
+{
+  "attribution": "Bron: Grootschalig Referentie Bestand Vlaanderen, Digitaal Vlaanderen",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west19",
+    "checked": "2026-12-22T18:51:44.043214723+01:00",
+    "digest": "34c7b77ba0c9cbd6",
+    "expect": {
+      "values": [
+        {
+          "equals": "104161.837 193135.038",
+          "id": "1377875",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "125 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        104000,
+        193000,
+        104200,
+        193200
+      ],
+      "crs": "EPSG:31370"
+    }
+  },
+  "countries": [
+    "BE"
+  ],
+  "coverage": {
+    "box": [
+      2.53,
+      50.67,
+      5.92,
+      51.51
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "be-vlaanderen-grb-building",
+  "label": {
+    "en": "Buildings GRB (Flanders)",
+    "nl": "Gebouwen GRB (Vlaanderen)"
+  },
+  "layers": [
+    {
+      "name": "GRB:GBG"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1711701848/Data_GRBgis_7.1.0_DigitaalVlaanderen_xn7eta.pdf",
+        "says": "een unieke objectID"
+      },
+      "identity": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1711701848/Data_GRBgis_7.1.0_DigitaalVlaanderen_xn7eta.pdf",
+        "says": "De waarde voor deze ID blijft steeds dezelfde tussen verschillende productversies."
+      },
+      "kind": {
+        "at": "layer",
+        "says": "is een duurzaam bouwsel, vast met het aardoppervlak verbonden, dat een voor mensen toegankelijke ruimte omsluit"
+      },
+      "status": {
+        "at": "layer",
+        "says": "is een duurzaam bouwsel, vast met het aardoppervlak verbonden, dat een voor mensen toegankelijke ruimte omsluit"
+      }
+    },
+    "identifier": [
+      "OIDN"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind": "building",
+    "position": null,
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "GRB buildings (Flanders)",
+    "nl": "GRB gebouwen aan de grond (Vlaanderen)"
+  },
+  "provider": "Digitaal Vlaanderen",
+  "request_crs": "EPSG:31370",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://metadata.vlaanderen.be/srv/dut/csw?request=GetRecordById&service=CSW&constraintLanguage=CQL_TEXT&version=2.0.2&resultType=results&ElementSetName=full&typenames=csw:Record&id=7C823055-7BBF-4D62-B55E-F85C30D53162&OUTPUTSCHEMA=http://www.isotc211.org/2005/gmd",
+        "says": "Modellicentie voor gratis hergebruik"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      },
+      "copies": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      },
+      "public_sample": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://metadata.vlaanderen.be/srv/dut/csw?request=GetRecordById&service=CSW&constraintLanguage=CQL_TEXT&version=2.0.2&resultType=results&ElementSetName=full&typenames=csw:Record&id=7C823055-7BBF-4D62-B55E-F85C30D53162&OUTPUTSCHEMA=http://www.isotc211.org/2005/gmd",
+      "https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik"
+    ]
+  },
+  "url": "https://geo.api.vlaanderen.be/GRB/wfs?service=WFS"
+}

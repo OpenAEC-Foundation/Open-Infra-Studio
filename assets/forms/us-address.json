@@ -1,0 +1,192 @@
+{
+  "attribution": "United States Department of Transportation (National Address Database), U.S. Census Bureau, Geography Division, and partners",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na11",
+    "checked": "2026-12-22T20:49:12.012040318+01:00",
+    "digest": "635a030568e3048a",
+    "expect": {
+      "count": [
+        65,
+        65
+      ],
+      "values": [
+        {
+          "equals": "172",
+          "id": "7e19c0f6-da51-4074-aacd-6eb7ac510e11",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "101 1/2",
+          "id": "8418f07b-6500-4e61-927e-ce1922d13cb7",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "33",
+          "id": "1a63ab4f-3cd8-42e6-a1ec-83807908d06a",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "141",
+          "id": "d62badf3-6a55-416b-af53-a627e552d56a",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "44",
+          "id": "c818376f-7040-479a-929b-f2f81452c188",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "108",
+          "id": "bbeeccc8-b375-4f0d-b53f-6817df963cf5",
+          "property": "text",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "65 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        -84.392,
+        33.748,
+        -84.388,
+        33.752
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -179.3,
+      17.6,
+      -64.5,
+      71.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-address",
+  "label": {
+    "en": "House numbers (United States, part)",
+    "nl": "Huisnummers (Verenigde Staten, deel)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "Lifecycle",
+          "op": "!=",
+          "value": "Retired"
+        },
+        {
+          "field": "Lifecycle",
+          "op": "!=",
+          "value": "Proposed"
+        },
+        {
+          "field": "Lifecycle",
+          "op": "!=",
+          "value": "Potential"
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "no",
+    "evidence": {
+      "complete": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/9490f773f65d4c6aa8b79facc528a661/data?f=json",
+        "says": "the National Address Database remains incomplete"
+      },
+      "identifier": {
+        "at": "field UUID",
+        "says": "UUID"
+      },
+      "kind": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/6350fad7a91b4874a2f2ff8150fd7ecf?f=json",
+        "says": "The National Address Database (NAD) is a spatial database containing address data, point location coordinates"
+      },
+      "properties.text": {
+        "at": "field AddNo_Full",
+        "says": "AddNo_Full"
+      },
+      "properties.text_type": {
+        "at": "field AddNo_Full",
+        "says": "AddNo_Full"
+      },
+      "quality": {
+        "at": "field Placement",
+        "says": "Placement"
+      }
+    },
+    "identifier": [
+      "UUID"
+    ],
+    "identity": "unknown",
+    "kind": "map_text",
+    "position": null,
+    "properties": {
+      "text": {
+        "from": "AddNo_Full"
+      },
+      "text_type": {
+        "value": "house_number"
+      }
+    },
+    "quality": {
+      "from": "Placement"
+    }
+  },
+  "name": {
+    "en": "Address points of the National Address Database, United States (house number); only where state or local government takes part"
+  },
+  "provider": "United States Department of Transportation",
+  "revision": 1,
+  "subject": "basemap",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/6350fad7a91b4874a2f2ff8150fd7ecf?f=json",
+        "says": "The NAD is a work of the federal government and as such is not subject to copyright protection"
+      },
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/6350fad7a91b4874a2f2ff8150fd7ecf?f=json",
+        "says": "it is not intended for use as a mailing list and is subject to individual state statutes that prohibit its use as a mailing list"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/6350fad7a91b4874a2f2ff8150fd7ecf?f=json",
+        "says": "It is available for re-use without limitation or restriction."
+      },
+      "copies": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/6350fad7a91b4874a2f2ff8150fd7ecf?f=json",
+        "says": "It is available for re-use without limitation or restriction."
+      },
+      "public_sample": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/6350fad7a91b4874a2f2ff8150fd7ecf?f=json",
+        "says": "It is available for re-use without limitation or restriction."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/6350fad7a91b4874a2f2ff8150fd7ecf?f=json"
+    ]
+  },
+  "url": "https://services.arcgis.com/xOi1kZaI0eWDREZv/ArcGIS/rest/services/Address_Points_from_National_Address_Database_view/FeatureServer"
+}

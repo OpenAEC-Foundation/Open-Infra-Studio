@@ -1,0 +1,159 @@
+{
+  "attribution": "source : Points eau incendie - Rennes Métropole (ODbL)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west24",
+    "checked": "2026-12-22T20:11:08.308436033+01:00",
+    "digest": "c0aa03cf135034eb",
+    "expect": {
+      "values": [
+        {
+          "equals": "pillar",
+          "id": "1921",
+          "property": "hydrant_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "underground",
+          "id": "1874",
+          "property": "hydrant_type",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "147 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        1350000,
+        7222000,
+        1351500,
+        7223500
+      ],
+      "crs": "EPSG:3948"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -1.97,
+      47.93,
+      -1.46,
+      48.31
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-rennes-hydrant",
+  "label": {
+    "en": "Fire hydrants (Rennes)",
+    "nl": "Brandkranen (Rennes)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "type",
+          "op": "in",
+          "value": [
+            "Poteau incendie de 80mm",
+            "Poteau incendie de 100mm",
+            "Poteau incendie de 150mm",
+            "Bouche incendie de 100mm",
+            "Bouche incendie de 30m³/h"
+          ]
+        }
+      ],
+      "name": "sec_civile:deci_pei"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+        "says": "Cette couche de points localise les Points Eau Incendie (PEI)"
+      },
+      "identifier": {
+        "at": "field id_pei_rm",
+        "says": "id_pei_rm"
+      },
+      "kind": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+        "says": "Cette couche de points localise les Points Eau Incendie (PEI)"
+      },
+      "properties.hydrant_type": {
+        "at": "field type",
+        "says": "Poteau incendie de 100mm"
+      },
+      "status": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+        "says": "Cette couche de points localise les Points Eau Incendie (PEI)"
+      }
+    },
+    "identifier": [
+      "id_pei_rm"
+    ],
+    "identity": "unknown",
+    "kind": "hydrant",
+    "position": null,
+    "properties": {
+      "hydrant_type": {
+        "from": "type",
+        "map": {
+          "Bouche incendie de 100mm": "underground",
+          "Bouche incendie de 30m³/h": "underground",
+          "Poteau incendie de 100mm": "pillar",
+          "Poteau incendie de 150mm": "pillar",
+          "Poteau incendie de 80mm": "pillar"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Fire hydrants, Rennes Métropole",
+    "fr": "Poteaux et bouches incendie, Rennes Métropole"
+  },
+  "provider": "Rennes Métropole",
+  "request_crs": "EPSG:3948",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+        "says": "Licence ODbL 1.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "These rights explicitly include commercial use, and do not exclude any field of endeavour."
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+      "https://opendatacommons.org/licenses/odbl/1-0/"
+    ]
+  },
+  "url": "https://public.sig.rennesmetropole.fr/geoserver/ows?service=WFS"
+}

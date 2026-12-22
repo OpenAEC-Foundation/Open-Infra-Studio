@@ -184,6 +184,7 @@ impl Geo {
     fn is_3d(&self) -> bool {
         match self {
             Geo::Curve { pts, mids, .. } => pts.iter().chain(mids.iter().flatten()).any(|p| p[2].abs() > 1e-9),
+            Geo::Mesh { verts, .. } => verts.iter().any(|p| p[2].abs() > 1e-9),
             _ => true,
         }
     }
@@ -1105,6 +1106,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let things_on = opt.things;
         let mut skip = |r: &str| *report.skipped.entry(r.to_string()).or_insert(0) += 1;
         let library_part = host::output_parts(doc, fr.f);
+        let road_lines = crate::hoeveelheden::RoadLines::of(doc, fr.f, &|_| true);
         for e in doc.model_space_entities() {
             let h = e.common().handle;
             if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) || crate::compare::is_overlay(e) || (things_on && things_ifc::is_thing(e)) {
@@ -1178,7 +1180,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 cl = annotation("USERDEFINED", cl.object_type.clone());
             }
             let elevations = match &geo {
-                Geo::Mesh { .. } => true,
+                Geo::Mesh { .. } => geo.is_3d() || HeightReference::from_object(e).known(),
                 Geo::Curve { .. } => get(&data, "corridor").is_some()
                     || (geo.is_3d() && !crate::civiel::landmeten::is_cross(e)),
                 Geo::Point(_, Some(z)) => matches!(e, EntityType::Point(_)) || *z != 0.0,
@@ -1186,7 +1188,11 @@ impl<'a, W: Write> Exporter<'a, W> {
             };
             let sewer = matches!(cl.ifc, "IfcPipeSegment" | "IfcDistributionChamberElement");
             if elevations && !sewer {
-                heights.include(e);
+                if road_lines.designed(e) {
+                    heights.add(HeightReference::as_ground());
+                } else {
+                    heights.include(e);
+                }
             }
             let id = get(&data, "identificatie").or_else(|| get(&data, "lokaal_id")).map(str::to_string);
             let bro = get(&data, "bro_id").map(str::to_string);
@@ -1287,7 +1293,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             let pvis = if al.name.is_empty() { None } else { crate::civiel::corridor::profile_of(doc, e.common().handle, &al.name) };
             if let Some(id) = self.alignment(e, &al, data, pvis.as_deref())? {
                 if pvis.is_some() {
-                    heights.unspecified();
+                    heights.add(HeightReference::as_ground());
                 }
                 alignments.push(id);
                 alignment_ids.insert(al.name.clone(), id);
@@ -1542,7 +1548,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
         let mut sayings = crate::things::originals::Sayings::new(store);
         let said: std::collections::BTreeMap<_, _> = found.iter().map(|t| (t.id, sayings.of(&t.record))).filter(|(_, s)| !s.is_empty()).collect();
-        let cx = things_ifc::Context { kinds: &kinds, to_map: &to_map, datum, language, deliveries: &deliveries, ground: ground.as_ref(), said: &said };
+        let cx = things_ifc::Context { kinds: &kinds, to_map: &to_map, datum, language, unit_factor: self.src.f, deliveries: &deliveries, ground: ground.as_ref(), said: &said };
         let mut out = Vec::with_capacity(found.len());
         for t in &found {
             match things_ifc::element(t, &cx) {
@@ -1633,6 +1639,25 @@ impl<'a, W: Write> Exporter<'a, W> {
         self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({owner}),{set}")).map(|_| ())
     }
 
+    fn quantities(&mut self, object: Uuid, amounts: &[things_ifc::Property], owner: Id) -> io::Result<()> {
+        let mut ids = Vec::with_capacity(amounts.len());
+        for amount in amounts {
+            let (class, value) = match amount.value {
+                Some(Measure::Length(v)) => ("IFCQUANTITYLENGTH", v),
+                Some(Measure::Area(v)) => ("IFCQUANTITYAREA", v),
+                _ => continue,
+            };
+            ids.push(self.step.add(class, &format!("{},$,$,{},$", text(&amount.name), real(value)))?);
+        }
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let g = self.guid(object, "quantities");
+        let set = self.step.add("IFCELEMENTQUANTITY", &format!("{g},$,'OpenInfra_Quantities',$,'measured in plan',{}", refs(&ids)))?;
+        let g = self.guid(object, "rel:quantities");
+        self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({owner}),{set}")).map(|_| ())
+    }
+
     fn thing(&mut self, el: &things_ifc::Element, report: &mut Report) -> io::Result<(Id, bool)> {
         let doc = self.src.doc;
         let shapes: Vec<&EntityType> = el.handles.iter().filter_map(|h| doc.get_entity(*h)).collect();
@@ -1717,6 +1742,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         *report.things.entry(el.kind.clone()).or_insert(0) += 1;
         self.typed_pset(el.id, "kind", &el.pset, &el.values, id)?;
         self.typed_pset(el.id, "source", "OpenInfra_Source", &el.source, id)?;
+        self.quantities(el.id, &el.quantities, id)?;
         Ok((id, spatial.is_some()))
     }
 

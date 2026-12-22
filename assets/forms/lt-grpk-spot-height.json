@@ -1,0 +1,202 @@
+{
+  "attribution": "Georeferencinio pagrindo kadastras © Lietuvos Respublikos aplinkos ministerija, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nord5",
+    "checked": "2026-12-22T18:58:48.972759686+01:00",
+    "digest": "f5f15037deddb994",
+    "expect": {
+      "count": [
+        34,
+        38
+      ],
+      "values": [
+        {
+          "datum": "EPSG:9666",
+          "equals": 59.165,
+          "id": "36C7A430-63C2-4403-8AAC-20F0F052C678",
+          "layer": "1",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:9666",
+          "equals": 33.335,
+          "id": "DE96A803-54E7-49F1-8445-475C37FAEE89",
+          "layer": "1",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:9666",
+          "equals": 56.495,
+          "id": "F885BD39-6D0E-4ED1-B646-8BB5EEA909A1",
+          "layer": "1",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:9666",
+          "equals": 37.327,
+          "id": "2F1B53C9-8B16-4E85-960F-4AC392C801A1",
+          "layer": "1",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": "500406.740 6150165.091",
+          "id": "36C7A430-63C2-4403-8AAC-20F0F052C678",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "503932.747 6150167.272",
+          "id": "DE96A803-54E7-49F1-8445-475C37FAEE89",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "36 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        500000,
+        6150000,
+        506000,
+        6156000
+      ],
+      "crs": "EPSG:3346"
+    }
+  },
+  "countries": [
+    "LT"
+  ],
+  "coverage": {
+    "box": [
+      20.9,
+      53.85,
+      26.9,
+      56.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-nordics",
+  "form": 1,
+  "id": "lt-grpk-spot-height",
+  "label": {
+    "en": "Spot heights",
+    "nl": "Hoogtepunten"
+  },
+  "layers": [
+    {
+      "name": "1"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Objekto identifikavimo kodas"
+      },
+      "kind": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Žemės paviršiaus aukščio taškas"
+      },
+      "properties.elevation": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Žemės paviršiaus taško normalinis aukštis LAS07 metrais"
+      },
+      "properties.elevation.datum": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Žemės paviršiaus taško normalinis aukštis LAS07 metrais"
+      },
+      "properties.elevation.defined": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Žemės paviršiaus taško normalinis aukštis LAS07 metrais"
+      },
+      "properties.elevation.missing": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "įrašoma reikšmė „-2999“"
+      },
+      "properties.elevation.unit": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Žemės paviršiaus taško normalinis aukštis LAS07 metrais"
+      },
+      "properties.point_type": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Žemės paviršiaus aukščio taškas"
+      },
+      "status": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "objektų ir mažiausiai kintančių Žemės paviršiaus gamtinių ir antropogeninių objektų erdviniai duomenys"
+      }
+    },
+    "identifier": [
+      "TOP_ID"
+    ],
+    "identity": "unknown",
+    "kind": "spot_height",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "datum": "EPSG:9666",
+        "from": "Z",
+        "missing": [
+          -2999
+        ],
+        "unit": "m"
+      },
+      "point_type": {
+        "value": "spot"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Spot heights of Lithuania (reference base cadastre GRPK)",
+    "lt": "Žemės paviršiaus aukščio taškai (GRPK)"
+  },
+  "provider": "VšĮ Statybos sektoriaus vystymo agentūra / Lietuvos Respublikos aplinkos ministerija",
+  "revision": 1,
+  "subject": "height",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geoportal.lt/geoportal/web/en/open-data",
+        "says": "License: CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geoportal.lt/geoportal/web/en/open-data",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://www.geoportal.lt/mapproxy/gisc_grpk/MapServer"
+}

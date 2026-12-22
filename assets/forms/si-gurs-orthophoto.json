@@ -1,0 +1,102 @@
+{
+  "attribution": "Geodetska uprava Republike Slovenije, DOF025",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-one",
+    "checked": "2026-12-22T19:54:30.293827540+01:00",
+    "digest": "c75f1c426451ae85",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://ipi.eprostor.gov.si/wms-si-gurs-dts/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=SI.GURS.ZPDZ:DOF025&STYLES=&CRS=EPSG:3794&BBOX=461800,100900,461928,101028&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "461800 100900 461928 101028",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        461800,
+        100900,
+        461928,
+        101028
+      ],
+      "crs": "EPSG:3794"
+    }
+  },
+  "countries": [
+    "SI"
+  ],
+  "coverage": {
+    "box": [
+      13.3,
+      45.4,
+      16.7,
+      46.9
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "si-gurs-orthophoto",
+  "label": {
+    "nl": "Luchtfoto 25 cm (Slovenië)"
+  },
+  "layers": [
+    {
+      "name": "SI.GURS.ZPDZ:DOF025"
+    }
+  ],
+  "limits": {},
+  "meaning": null,
+  "name": {
+    "en": "Orthophoto 25 cm (Slovenia)",
+    "sl": "Ortofoto DOF025"
+  },
+  "provider": "Geodetska uprava Republike Slovenije (GURS)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+        "says": "na voljo pod pogoji mednarodne licence Creative Commons 4.0. (priznanje avtorstva)"
+      },
+      {
+        "at": "page https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+        "says": "Javni spletni servisi so dostopni brez prijave in registracije in so na voljo brezplačno."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+        "says": "V skladu s to licenco je dovoljeno vsakomur, da podatke iz evidenc Geodetske uprave, nekomercialno in komercialno, uporablja pod pogojem navedbe vira podatkov."
+      },
+      "copies": {
+        "at": "page https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+        "says": "Dovoljeno je tako deljenje kot predelovanje podatkov."
+      },
+      "public_sample": {
+        "at": "page https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+        "says": "Dovoljeno je tako deljenje kot predelovanje podatkov."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+      "https://creativecommons.org/licenses/by/4.0/",
+      "https://ipi.eprostor.gov.si/wms-si-gurs-dts/wms?service=WMS&version=1.3.0&request=GetCapabilities",
+      "https://www.e-prostor.gov.si/podrocja/drzavni-topografski-sistem/daljinsko-zaznavanje/"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://ipi.eprostor.gov.si/wms-si-gurs-dts/wms"
+}

@@ -1,0 +1,155 @@
+{
+  "attribution": "© ČÚZK, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east18",
+    "checked": "2026-12-22T20:32:22.909072543+01:00",
+    "digest": "8b1399f4e8b08544",
+    "expect": {
+      "values": [
+        {
+          "equals": "Brno",
+          "id": "582786",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "582786",
+          "id": "582786",
+          "property": "code",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "1 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        -598212,
+        -1160815,
+        -598112,
+        -1160715
+      ],
+      "crs": "EPSG:5514"
+    }
+  },
+  "countries": [
+    "CZ"
+  ],
+  "coverage": {
+    "box": [
+      12.09,
+      48.55,
+      18.87,
+      51.06
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "cz-ruian-municipality",
+  "label": {
+    "nl": "Gemeenten (Tsjechië, RÚIAN)"
+  },
+  "layers": [
+    {
+      "name": "12"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field kod",
+        "says": "kod"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Obec"
+      },
+      "properties.code": {
+        "at": "field kod",
+        "says": "Kód"
+      },
+      "properties.level": {
+        "at": "layer",
+        "says": "Obec"
+      },
+      "properties.name": {
+        "at": "field nazev",
+        "says": "Název"
+      },
+      "status": {
+        "at": "layer",
+        "says": "Obec"
+      }
+    },
+    "identifier": [
+      "kod"
+    ],
+    "identity": "unknown",
+    "kind": "boundary",
+    "position": null,
+    "properties": {
+      "code": {
+        "from": "kod"
+      },
+      "level": {
+        "value": "municipality"
+      },
+      "name": {
+        "from": "nazev"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Municipalities (Czechia, RÚIAN)"
+  },
+  "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
+  "revision": 1,
+  "subject": "admin",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+        "says": "data vedená v Registru územní identifikace, adres a nemovitostí (RÚIAN)"
+      },
+      {
+        "at": "page https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+        "says": "bezúplatně na základě licence Creative Commons CC-BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+      "https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://ags.cuzk.gov.cz/arcgis/rest/services/RUIAN/MapServer"
+}

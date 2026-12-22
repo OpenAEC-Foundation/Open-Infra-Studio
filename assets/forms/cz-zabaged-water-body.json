@@ -1,0 +1,171 @@
+{
+  "attribution": "© ČÚZK, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east21",
+    "checked": "2026-12-22T20:58:27.352244919+01:00",
+    "digest": "5e62001259973b68",
+    "expect": {
+      "values": [
+        {
+          "equals": "Přední Kouty",
+          "id": "480588908",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "pond",
+          "id": "480588908",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Zadní Kouty",
+          "id": "480592556",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "pond",
+          "id": "480592556",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "-733056.660 -1164016.480",
+          "id": "480588908",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "6 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        -733127,
+        -1164093,
+        -732813,
+        -1163661
+      ],
+      "crs": "EPSG:5514"
+    }
+  },
+  "countries": [
+    "CZ"
+  ],
+  "coverage": {
+    "box": [
+      12.09,
+      48.55,
+      18.87,
+      51.06
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "cz-zabaged-water-body",
+  "label": {
+    "nl": "Wateroppervlakken (Tsjechië, ZABAGED)"
+  },
+  "layers": [
+    {
+      "name": "132"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/intro.html",
+        "says": "a unique identifier of the feature in ZABAGED"
+      },
+      "identity": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/intro.html",
+        "says": "therefore FID_ZBG of a spatially and attribute-identical derived feature may not be identical in two versions of ZABAGED® data"
+      },
+      "kind": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/4_Vodstvo/ft_bh080.html",
+        "says": "This includes an artificial or natural water reservoir and a watercourse wider than 4 m."
+      },
+      "properties.name": {
+        "at": "field jmeno",
+        "says": "jmeno"
+      },
+      "properties.water_type": {
+        "at": "field typ_vp_p",
+        "says": "rybník"
+      },
+      "status": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/4_Vodstvo/ft_bh080.html",
+        "says": "This includes an artificial or natural water reservoir and a watercourse wider than 4 m."
+      }
+    },
+    "identifier": [
+      "fid_zbg"
+    ],
+    "identity": "unique_in_delivery",
+    "kind": "water_body",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "jmeno"
+      },
+      "water_type": {
+        "from": "typ_vp_p",
+        "map": {
+          "antropogenní jezero": "lake",
+          "jezero přírodního původu": "lake",
+          "přehradní nádrž": "reservoir",
+          "rybník": "pond"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Water areas (Czechia, ZABAGED)"
+  },
+  "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=CZ&mode=TextMeta&text=dSady_zabaged&side=zabaged&menu=24",
+        "says": "bezplatně na základě licence Creative Commons CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=CZ&mode=TextMeta&text=dSady_zabaged&side=zabaged&menu=24",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://ags.cuzk.gov.cz/arcgis/rest/services/ZABAGED_POLOHOPIS/MapServer"
+}

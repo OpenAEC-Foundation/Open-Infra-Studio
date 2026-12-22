@@ -1,0 +1,162 @@
+{
+  "attribution": "Geoportal Berlin, dl-de/zero-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east10",
+    "checked": "2026-12-22T19:58:23.376393761+01:00",
+    "digest": "d4806ba1afed8ae7",
+    "expect": {
+      "values": [
+        {
+          "equals": 15943.0,
+          "id": "DEBE00YY2p90000x",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "506",
+          "id": "DEBE00YY2p90000x",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 2700.0,
+          "id": "DEBE01YYK0000FAj",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "391105.485 5819038.441",
+          "id": "DEBE01YYK0000FAj",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "55 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        391000,
+        5819000,
+        391300,
+        5819300
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      13.07,
+      52.32,
+      13.78,
+      52.69
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-be-alkis-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (Berlijn, ALKIS)"
+  },
+  "layers": [
+    {
+      "name": "alkis_flurstuecke:flurstuecke"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://gdi.berlin.de/data/alkis/docs/datenformatbeschreibung_alkis_berlin.pdf",
+        "says": "Objekt-ID"
+      },
+      "kind": {
+        "at": "page https://gdi.berlin.de/geonetwork/srv/ger/csw?service=CSW&request=GetRecordById&version=2.0.2&outputschema=http://www.isotc211.org/2005/gmd&elementsetname=full&id=1bc014d7-0ba1-3260-ae10-77e2801fce35",
+        "says": "Das Flurstück ist als geometrisch eindeutig begrenzter Teil der Erdoberfläche Buchungseinheit des Liegenschaftskatasters"
+      },
+      "properties.district": {
+        "at": "page https://gdi.berlin.de/data/alkis/docs/datenformatbeschreibung_alkis_berlin.pdf",
+        "says": "Gemarkungsname"
+      },
+      "properties.number": {
+        "at": "page https://gdi.berlin.de/data/alkis/docs/datenformatbeschreibung_alkis_berlin.pdf",
+        "says": "Flurstückskennzeichen (Zähler)"
+      },
+      "properties.official_area": {
+        "at": "page https://gdi.berlin.de/data/alkis/docs/datenformatbeschreibung_alkis_berlin.pdf",
+        "says": "Amtliche Fläche (in m²)"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://gdi.berlin.de/data/alkis/docs/datenformatbeschreibung_alkis_berlin.pdf",
+        "says": "Amtliche Fläche (in m²)"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://gdi.berlin.de/data/alkis/docs/datenformatbeschreibung_alkis_berlin.pdf",
+        "says": "Amtliche Fläche (in m²)"
+      }
+    },
+    "identifier": [
+      "uuid"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "district": {
+        "template": "{namgmk}[, Flur {fln}]"
+      },
+      "number": {
+        "template": "{zae}[/{nen}]"
+      },
+      "official_area": {
+        "from": "afl",
+        "unit": "m2"
+      }
+    }
+  },
+  "name": {
+    "de": "Flurstücke (Berlin, ALKIS)",
+    "en": "Cadastral parcels (Berlin, ALKIS)"
+  },
+  "provider": "Senatsverwaltung für Stadtentwicklung, Bauen und Wohnen Berlin",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://gdi.berlin.de/services/wfs/alkis_flurstuecke?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Datenlizenz Deutschland - Zero - Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://gdi.berlin.de/services/wfs/alkis_flurstuecke?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://www.govdata.de/dl-de/zero-2-0"
+    ]
+  },
+  "url": "https://gdi.berlin.de/services/wfs/alkis_flurstuecke"
+}

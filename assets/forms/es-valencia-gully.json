@@ -1,0 +1,146 @@
+{
+  "attribution": "Ajuntament de València (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west27",
+    "checked": "2026-12-22T20:20:24.872819923+01:00",
+    "digest": "52be82cb308ef7e0",
+    "expect": {
+      "values": [
+        {
+          "equals": "grated_inlet",
+          "id": "14911",
+          "property": "gully_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "726217.196 4372549.198",
+          "id": "13462",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "237 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        726100,
+        4372300,
+        726400,
+        4372600
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -0.44,
+      39.27,
+      -0.27,
+      39.57
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-valencia-gully",
+  "label": {
+    "en": "Gullies (Valencia)",
+    "nl": "Kolken (Valencia)"
+  },
+  "layers": [
+    {
+      "name": "221"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=embornals-imbornales",
+        "says": "referentes a imbornales"
+      },
+      "identifier": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=embornals-imbornales",
+        "says": "Identificador interno único para cada entidad"
+      },
+      "kind": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=embornals-imbornales",
+        "says": "referentes a imbornales"
+      },
+      "properties.gully_type": {
+        "at": "field tipo",
+        "says": "REJILLA NO ESTANDAR"
+      },
+      "status": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=embornals-imbornales",
+        "says": "referentes a imbornales"
+      }
+    },
+    "identifier": [
+      "objectid"
+    ],
+    "identity": "unknown",
+    "kind": "gully",
+    "position": null,
+    "properties": {
+      "gully_type": {
+        "from": "tipo",
+        "map": {
+          "REJILLA NO ESTANDAR": "grated_inlet"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "ca": "Embornals de València",
+    "en": "Gullies of Valencia",
+    "es": "Imbornales de València"
+  },
+  "provider": "Ajuntament de València",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=embornals-imbornales",
+        "says": "CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.vlci.valencia.es/api/3/action/package_show?id=embornals-imbornales",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://geoportal.valencia.es/server/rest/services/OPENDATA/UrbanismoEInfraestructuras/MapServer"
+}
