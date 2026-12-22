@@ -2,7 +2,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
-use super::downloads::{side_by_side, CONNECTIONS};
+use super::downloads::{side_by_side, still_wanted, CONNECTIONS};
 use super::http;
 use super::vector::{parse_geojson, Feature};
 use crate::lang::tr;
@@ -67,7 +67,7 @@ pub fn fetch_collections(base: &str, collections: &[&str], area: [f64; 4], filte
     };
     let mut found: Vec<BTreeMap<u64, Feature>> = collections.iter().map(|_| BTreeMap::new()).collect();
     let whole_area = (0..collections.len()).map(|collection| Job { collection, area, next_page: None, second_attempt: false }).collect();
-    side_by_side(CONNECTIONS, whole_area, read, |job, page| match page {
+    side_by_side(CONNECTIONS, whole_area, read, |job, page| still_wanted().and_then(|()| match page {
         Ok(page) => {
             let (name, features) = (collections[job.collection], &mut found[job.collection]);
             features.extend(page.features);
@@ -83,6 +83,6 @@ pub fn fetch_collections(base: &str, collections: &[&str], area: [f64; 4], filte
         }
         Err(_) if !job.second_attempt => Ok(vec![Job { second_attempt: true, ..job }]),
         Err(e) => Err(e),
-    })?;
+    }))?;
     Ok(collections.iter().zip(found).map(|(name, features)| (name.to_string(), features.into_values().collect())).collect())
 }

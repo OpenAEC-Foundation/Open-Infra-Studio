@@ -1111,7 +1111,8 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
         return Some((Vec::new(), Vec::new(), size));
     }
     let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
-    Some((printed(&p.entities.iter().map(|e| e.data.as_slice()).collect::<Vec<_>>()).into_iter().map(|(e, _)| e).collect(), layers, size))
+    let entities = crate::parallel::map(&p.entities, |e| bincode::deserialize(e.data.as_slice()).ok()).into_iter().flatten().collect();
+    Some((entities, layers, size))
 }
 
 fn print(bytes: &[u8]) -> u64 {
@@ -1122,18 +1123,8 @@ pub(crate) fn print_of(e: &EntityType) -> u64 {
     print(&bincode::serialize(e).unwrap_or_default())
 }
 
-fn printed(all: &[&[u8]]) -> Vec<(EntityType, u64)> {
-    printed_where(all, |_| true)
-}
-
 fn printed_where(all: &[&[u8]], wanted: impl Fn(&[u8]) -> bool + Sync) -> Vec<(EntityType, u64)> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
-    let part = all.len().div_ceil(threads).max(4096);
-    let wanted = &wanted;
-    std::thread::scope(|scope| {
-        let parts: Vec<_> = all.chunks(part).map(|chunk| scope.spawn(move || chunk.iter().filter(|b| wanted(b)).filter_map(|b| bincode::deserialize::<EntityType>(b).ok().map(|e| (e, print(b)))).collect::<Vec<_>>())).collect();
-        parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
-    })
+    crate::parallel::map(all, |bytes| wanted(bytes).then(|| Some((bincode::deserialize::<EntityType>(bytes).ok()?, print(bytes)))).flatten()).into_iter().flatten().collect()
 }
 
 pub(crate) fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::host::codec::CadDocument {
@@ -1150,7 +1141,7 @@ pub(crate) fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_p
 
 pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: EntityType) {
     let owner = std::mem::replace(&mut e.common_mut().owner_handle, Handle::NULL);
-    if !doc.layers.iter().any(|l| l.name == e.common().layer) {
+    if !doc.layers.contains(&e.common().layer) {
         let _ = doc.layers.add(ocs_plugin_api::host::codec::tables::Layer::new(e.common().layer.as_str()));
     }
     if let Ok(handle) = doc.add_entity(e) {
@@ -1958,9 +1949,33 @@ struct LeftBehind {
     handles: String,
 }
 
+impl LeftBehind {
+    fn holds_a_folder(&self) -> bool {
+        self.credits.iter().any(|credit| names_a_folder(credit))
+    }
+
+    fn drop_folders(&mut self) {
+        self.credits = by_file(&self.credits);
+    }
+}
+
+fn by_file(credits: &[String]) -> Vec<String> {
+    let mut named = Vec::new();
+    add_credits(&mut named, credits.iter().map(|credit| without_folder(credit).to_owned()));
+    named
+}
+
 impl OtherCredits {
     fn read() -> Self {
         json_record_read(CREDITS_RECORD).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+    }
+
+    fn write(&self) -> Result<(), String> {
+        json_record_write(CREDITS_RECORD, &serde_json::to_string(self).map_err(|e| e.to_string())?)
+    }
+
+    fn holds_a_folder(&self) -> bool {
+        self.noted.iter().any(|credit| names_a_folder(credit)) || self.left_behind.iter().any(LeftBehind::holds_a_folder)
     }
 
     fn change(edit: impl FnOnce(&mut Self)) {
@@ -1970,8 +1985,7 @@ impl OtherCredits {
         if after == before {
             return;
         }
-        let written = serde_json::to_string(&after).map_err(|e| e.to_string()).and_then(|json| json_record_write(CREDITS_RECORD, &json));
-        if let Err(error) = written {
+        if let Err(error) = after.write() {
             push_info(&format!("{} {error}", crate::lang::tr(
                 "Open Infra kon de bronvermelding niet vastleggen; vul haar zelf in op het tekenblad:",
                 "Open Infra could not record the source credit; add it to the drawing sheet yourself:",
@@ -2058,7 +2072,7 @@ pub fn sources() -> Vec<String> {
     if let Err(e) = crate::survey::append_credits(&mut credits) {
         push_info(&format!("{} · {e}", crate::lang::tr("Controleer de bronvermelding van de meetpunten", "Check the survey credits")));
     }
-    credits
+    by_file(&credits)
 }
 
 pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
@@ -2462,12 +2476,18 @@ fn remove_each(handles: &[Handle]) -> Vec<Handle> {
 
 pub(crate) fn entity_batches(
     entities: Vec<EntityType>,
+    send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
+) -> Result<(), String> {
+    sized_batches(entities.into_iter().map(|entity| (estimated_size(&entity), entity)), send)
+}
+
+fn sized_batches(
+    entities: impl IntoIterator<Item = (usize, EntityType)>,
     mut send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut chunk = Vec::new();
     let mut bytes = 0;
-    for entity in entities {
-        let size = estimated_size(&entity);
+    for (size, entity) in entities {
         if !chunk.is_empty() && (bytes + size > BATCH_BYTES || chunk.len() >= 2000) {
             send(std::mem::take(&mut chunk))?;
             bytes = 0;
@@ -2839,6 +2859,32 @@ fn listed<'a>(handles: impl Iterator<Item = &'a Handle>) -> String {
 }
 
 impl ImportRecord {
+    pub(crate) fn name(&self) -> String {
+        match self.label.strip_prefix("GIS ") {
+            Some(source) => format!("GIS {}", without_folder(source)),
+            None => self.label.clone(),
+        }
+    }
+
+    fn holds_a_folder(&self) -> bool {
+        self.name() != self.label || self.credits.iter().any(|credit| names_a_folder(credit))
+    }
+
+    fn follow(&mut self, renamed: &HashMap<Handle, Renamed>) {
+        let mut elements = self.elements();
+        for (handle, print) in &mut elements {
+            if let (Some((expected, _)), Some(renamed)) = (*print, renamed.get(handle)) {
+                *print = Some((if expected == renamed.old_print { renamed.print } else { expected }, renamed.size));
+            }
+        }
+        self.set_elements(&elements);
+    }
+
+    fn drop_folders(&mut self) {
+        self.label = self.name();
+        self.credits = by_file(&self.credits);
+    }
+
     pub(crate) fn handles(&self) -> Vec<Handle> {
         handles_of(&self.handles)
     }
@@ -2895,9 +2941,92 @@ pub(crate) struct Removal {
     pub(crate) refused: Vec<Handle>,
 }
 
+pub(crate) fn folders_still_inside() -> Option<String> {
+    let imports = ImportRecord::all();
+    let first: Vec<(Handle, usize)> = imports.iter().filter_map(|import| import.elements().first().map(|(handle, print)| (*handle, print.map_or(UNKNOWN_SIZE, |(_, size)| size)))).collect();
+    let showing: HashSet<Handle> = entities_bounded(&first).unwrap_or_default().into_iter().flatten().filter(shows_a_folder).map(|entity| entity.common().handle).collect();
+    let mut places: Vec<String> = imports.iter()
+        .filter(|import| import.holds_a_folder() || import.handles().first().is_some_and(|handle| showing.contains(handle)))
+        .map(|import| format!("{} ({})", import.name(), import.id))
+        .collect();
+    let mut lines = 0;
+    let _ = visit_query_pages(serde_json::json!({ "type": "TEXT", "layer": format!("*{TITLE_BLOCK}*") }), 10_000, |text| {
+        lines += usize::from(shows_a_folder(&text));
+        Ok(())
+    });
+    if lines > 0 {
+        places.push(crate::lang::tr_format!("bronregels op tekenbladen: {lines}", "source lines on sheets: {lines}"));
+    }
+    if OtherCredits::read().holds_a_folder() {
+        places.push(crate::lang::tr("de bronvermelding", "the source credits").into());
+    }
+    let named = places.join(", ");
+    (!places.is_empty()).then(|| crate::lang::tr_format!(
+        "In deze tekening staat nog in welke map op de pc een bestand stond: {named}. GIS_IMPORT_REMOVE MAPPEN haalt alleen die mapnamen weg; de rest van de tekening blijft zoals hij is.",
+        "This drawing still says in which folder on the PC a file was: {named}. GIS_IMPORT_REMOVE FOLDERS takes out only those folder names; the rest of the drawing stays as it is.",
+    ))
+}
+
+pub(crate) fn take_folders_out() -> Result<usize, String> {
+    let label = crate::lang::tr("Mapnamen weghalen", "Take out folder names");
+    with_import_undo(label, || {
+        let unread = || crate::lang::tr("Open CAD Studio gaf de tekening niet; er is niets gewijzigd.", "Open CAD Studio did not give the drawing; nothing was changed.");
+        let reader = document_reader().ok_or_else(unread)?;
+        let written: Vec<&[u8]> = reader.payload().ok_or_else(unread)?.entities.iter().map(|entity| entity.data.as_slice()).collect();
+        let marks = [format!("{}=", crate::plannen::SOURCE), crate::plannen::PART.to_owned(), TITLE_BLOCK.to_owned()];
+        let ours = |bytes: &[u8]| marks.iter().any(|mark| bytes.windows(mark.len()).any(|window| window == mark.as_bytes()));
+        let found = printed_where(&written, ours).into_iter().map(|(entity, _)| entity).filter(shows_a_folder).collect();
+        let renamed = name_by_file(label, found)?;
+        let mut places = renamed.len();
+        for before in ImportRecord::all() {
+            let mut import = before.clone();
+            import.follow(&renamed);
+            import.drop_folders();
+            if import != before {
+                import.write()?;
+                places += usize::from(before.holds_a_folder());
+            }
+        }
+        let mut credits = OtherCredits::read();
+        if credits.holds_a_folder() {
+            credits.noted = by_file(&credits.noted);
+            credits.left_behind.iter_mut().for_each(LeftBehind::drop_folders);
+            credits.write()?;
+            places += 1;
+        }
+        Ok(places)
+    })
+}
+
+struct Renamed {
+    old_print: u64,
+    print: u64,
+    size: usize,
+}
+
+fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, Renamed>, String> {
+    let mut renamed = HashMap::new();
+    if found.is_empty() {
+        return Ok(renamed);
+    }
+    let sized: Vec<(usize, EntityType)> = found.iter().map(|old| {
+        let new = named_by_file(old);
+        let size = bincode::serialized_size(&new).map_or(UNKNOWN_SIZE, |size| size as usize);
+        renamed.insert(old.common().handle, Renamed { old_print: geometry_print(old), print: geometry_print(&new), size });
+        (size, new)
+    }).collect();
+    with_layer_writes(label, false, Locks::Open, None, |layers| {
+        layers.unlock(found.iter().map(|entity| entity.common().layer.clone()))?;
+        sized_batches(sized, |batch| update_in_place(label, batch).map(drop))
+    })?;
+    Ok(renamed)
+}
+
 pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
+    let mut import = import.clone();
+    import.drop_folders();
     let elements = import.elements();
-    let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.label);
+    let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
     with_import_undo(&label, || {
         let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| erase_unchanged(Some(layers), &elements))?;
         let mut removal = Removal {
@@ -2916,6 +3045,14 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
             let left = LeftBehind { credits: import.credits.clone(), handles: listed(removal.changed.iter()) };
             OtherCredits::change(|other| other.left_behind.push(left));
         }
+        let mut credits = OtherCredits::read();
+        let left_before = credits.left_behind.iter().filter(|left| left.holds_a_folder()).flat_map(|left| handles_of(&left.handles));
+        let staying: Vec<(Handle, usize)> = removal.changed.iter().chain(&removal.linked).chain(&removal.refused).copied().chain(left_before).collect::<BTreeSet<_>>().into_iter().map(|handle| (handle, UNKNOWN_SIZE)).collect();
+        let renamed = name_by_file(&label, entities_bounded(&staying)?.into_iter().flatten().filter(shows_a_folder).collect())?;
+        if credits.left_behind.iter().any(LeftBehind::holds_a_folder) {
+            credits.left_behind.iter_mut().for_each(LeftBehind::drop_folders);
+            credits.write()?;
+        }
         let left: Vec<(Handle, Option<(u64, usize)>)> = erased.linked.into_iter().chain(erased.refused).collect();
         let kept: HashSet<Handle> = left.iter().map(|(handle, _)| *handle).collect();
         index_drop("codes", &elements.iter().map(|(handle, _)| *handle).filter(|handle| !kept.contains(handle)).collect());
@@ -2924,6 +3061,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
         } else {
             let mut rest = import.clone();
             rest.set_elements(&left);
+            rest.follow(&renamed);
             rest.write()?;
         }
         Ok(removal)
@@ -2938,45 +3076,86 @@ struct Erased {
     refused: Vec<(Handle, Option<(u64, usize)>)>,
 }
 
+const HELD_AT_ONCE: usize = 20_000;
+
+type Recorded = (Handle, (u64, usize));
+
+enum Compared<T> {
+    Gone,
+    Same(T),
+    Changed,
+}
+
+fn compared<T: Send>(elements: &[Recorded], keep: impl Fn(&EntityType) -> T + Sync) -> Result<Vec<Compared<T>>, String> {
+    let mut out = Vec::with_capacity(elements.len());
+    for group in elements.chunks(HELD_AT_ONCE) {
+        let sized: Vec<(Handle, usize)> = group.iter().map(|(handle, (_, size))| (*handle, *size)).collect();
+        let now: Vec<(&Recorded, Option<EntityType>)> = group.iter().zip(entities_bounded(&sized)?).collect();
+        out.extend(crate::parallel::map(&now, |((_, (print, _)), entity)| match entity {
+            None => Compared::Gone,
+            Some(entity) if geometry_print(entity) == *print => Compared::Same(keep(entity)),
+            Some(_) => Compared::Changed,
+        }));
+    }
+    Ok(out)
+}
+
+struct Links {
+    layer: String,
+    reactors: Vec<Handle>,
+    annotation: Option<Handle>,
+}
+
+impl Links {
+    fn of(entity: &EntityType) -> Self {
+        let annotation = match entity {
+            EntityType::Leader(leader) if !leader.annotation_handle.is_null() => Some(leader.annotation_handle),
+            _ => None,
+        };
+        let common = entity.common();
+        Links { layer: common.layer.clone(), reactors: common.reactors.iter().copied().filter(|r| !r.is_null()).collect(), annotation }
+    }
+}
+
 fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Option<(u64, usize)>)]) -> Result<Erased, String> {
-    let recorded: Vec<(Handle, usize)> = elements.iter().filter_map(|(handle, print)| print.map(|(_, size)| (*handle, size))).collect();
-    let read = entities_bounded(&recorded).map_err(|error| crate::lang::tr_format!(
+    let recorded: Vec<Recorded> = elements.iter().filter_map(|(handle, print)| Some((*handle, (*print)?))).collect();
+    let read = compared(&recorded, Links::of).map_err(|error| crate::lang::tr_format!(
         "OCS gaf de elementen niet terug ({error}); er is niets verwijderd.",
         "OCS did not give back the elements ({error}); nothing was removed.",
     ))?;
     let mut read = read.into_iter();
     let mut erased = Erased::default();
-    let mut found: Vec<(Handle, Option<(u64, usize)>, EntityType)> = Vec::new();
+    let mut found: Vec<(Recorded, Links)> = Vec::new();
     for (handle, print) in elements {
-        let Some((expected, _)) = print else {
+        let Some(print) = print else {
             erased.changed.push(*handle);
             continue;
         };
-        match read.next().flatten() {
-            None => {}
-            Some(entity) if geometry_print(&entity) == *expected => found.push((*handle, *print, entity)),
-            Some(_) => erased.changed.push(*handle),
+        match read.next().unwrap_or(Compared::Gone) {
+            Compared::Gone => {}
+            Compared::Same(links) => found.push(((*handle, *print), links)),
+            Compared::Changed => erased.changed.push(*handle),
         }
     }
     let linked = linked_elements(&found)?;
-    let (linked, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|(handle, ..)| linked.contains(handle));
-    erased.linked = linked.into_iter().map(|(handle, print, _)| (handle, print)).collect();
+    let (linked, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|((handle, _), _)| linked.contains(handle));
+    erased.linked = linked.into_iter().map(|((handle, print), _)| (handle, Some(print))).collect();
     if let Some(layers) = layers {
-        layers.unlock(found.iter().map(|(_, _, entity)| entity.common().layer.clone()))?;
+        layers.unlock(found.iter().map(|(_, links)| links.layer.clone()))?;
     }
-    let sized: Vec<(Handle, usize)> = found.iter().map(|(handle, print, _)| (*handle, print.map_or(0, |(_, size)| size))).collect();
+    let found: Vec<Recorded> = found.into_iter().map(|(element, _)| element).collect();
     let mut doomed: Vec<(Handle, Option<(u64, usize)>, String)> = Vec::new();
-    match entities_bounded(&sized) {
+    match compared(&found, |entity| entity.common().layer.clone()) {
         Ok(now) => {
-            for ((handle, print, _), now) in found.into_iter().zip(now) {
+            for ((handle, print), now) in found.into_iter().zip(now) {
                 match now {
-                    None => {}
-                    Some(now) if print.map(|(expected, _)| expected) != Some(geometry_print(&now)) => erased.changed.push(handle),
-                    Some(now) => doomed.push((handle, print, now.common().layer.clone())),
+                    Compared::Gone => {}
+                    Compared::Same(layer) => doomed.push((handle, Some(print), layer)),
+                    Compared::Changed => erased.changed.push(handle),
                 }
             }
         }
-        Err(_) => erased.refused.extend(found.into_iter().map(|(handle, print, _)| (handle, print))),
+        Err(_) => erased.refused.extend(found.into_iter().map(|(handle, print)| (handle, Some(print)))),
     }
     let handles: Vec<Handle> = doomed.iter().map(|(handle, ..)| *handle).collect();
     let retiring = crate::identity::Retiring::read(&handles);
@@ -3060,11 +3239,11 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle], as_drawn: impl Fn
     })
 }
 
-fn linked_elements(elements: &[(Handle, Option<(u64, usize)>, EntityType)]) -> Result<HashSet<Handle>, String> {
-    let ours: HashSet<Handle> = elements.iter().map(|(handle, ..)| *handle).collect();
+fn linked_elements(elements: &[(Recorded, Links)]) -> Result<HashSet<Handle>, String> {
+    let ours: HashSet<Handle> = elements.iter().map(|((handle, _), _)| *handle).collect();
     let mut linked = HashSet::new();
     let reactors: std::collections::BTreeSet<String> = elements.iter()
-        .flat_map(|(_, _, entity)| entity.common().reactors.iter().filter(|r| !r.is_null() && !ours.contains(r)))
+        .flat_map(|(_, links)| links.reactors.iter().filter(|r| !ours.contains(r)))
         .map(|r| format!("{:X}", u64::from(*r)))
         .collect();
     if !reactors.is_empty() {
@@ -3076,13 +3255,7 @@ fn linked_elements(elements: &[(Handle, Option<(u64, usize)>, EntityType)]) -> R
             }
         }
     }
-    for (handle, _, entity) in elements {
-        if let EntityType::Leader(leader) = entity {
-            if !leader.annotation_handle.is_null() && !ours.contains(&leader.annotation_handle) {
-                linked.insert(*handle);
-            }
-        }
-    }
+    linked.extend(elements.iter().filter(|(_, links)| links.annotation.is_some_and(|a| !ours.contains(&a))).map(|((handle, _), _)| *handle));
     if !elements.is_empty() {
         for leader in query(serde_json::json!({ "type": "LEADER" }))? {
             if let EntityType::Leader(leader) = leader {
@@ -3259,13 +3432,13 @@ impl StepImports {
 }
 
 fn drawn_prints(drawn: &[(Handle, usize)]) -> Vec<(Handle, Option<(u64, usize)>)> {
-    let read = entities_bounded(drawn).unwrap_or_default();
-    drawn.iter().enumerate().map(|(i, (handle, _))| {
-        let print = read.get(i).cloned().flatten().map(|entity| {
-            let size = bincode::serialized_size(&entity).map_or(0, |size| size as usize);
-            (geometry_print(&entity), size)
+    drawn.chunks(HELD_AT_ONCE).flat_map(|group| {
+        let read = entities_bounded(group).unwrap_or_default();
+        let prints = crate::parallel::map(&read, |entity| {
+            let entity = entity.as_ref()?;
+            Some((geometry_print(entity), bincode::serialized_size(entity).map_or(0, |size| size as usize)))
         });
-        (*handle, print)
+        group.iter().zip(prints.into_iter().chain(std::iter::repeat(None))).map(|((handle, _), print)| (*handle, print)).collect::<Vec<_>>()
     }).collect()
 }
 
@@ -3381,8 +3554,62 @@ pub(crate) fn layer_group_name(raw: &str) -> String {
     if name.chars().count() <= GROUP_NAME_LEN { name } else { coded(&name, raw, GROUP_NAME_LEN) }
 }
 
+pub(crate) fn file_name(path: &std::path::Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 pub(crate) fn file_source(path: &std::path::Path) -> String {
-    format!("Bestand-{}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
+    format!("Bestand-{}", file_name(path))
+}
+
+fn names_a_folder(source: &str) -> bool {
+    without_folder(source) != source
+}
+
+const TITLE_BLOCK: &str = "TEKENBLAD_TITELBLOK";
+
+fn source_line(entity: &EntityType) -> Option<&str> {
+    use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment::Left, TextVerticalAlignment::Middle};
+    match entity {
+        EntityType::Text(text) if text.common.layer.contains(TITLE_BLOCK) && (text.horizontal_alignment, text.vertical_alignment) == (Left, Middle) => Some(&text.value),
+        _ => None,
+    }
+}
+
+fn line_by_file(line: &str) -> String {
+    line.split(" · ").map(|source| match without_folder(source) {
+        named if named != source && source.ends_with('…') => "…",
+        named => named,
+    }).collect::<Vec<_>>().join(" · ")
+}
+
+fn shows_a_folder(entity: &EntityType) -> bool {
+    source_line(entity).is_some_and(|line| line_by_file(line) != line)
+        || entity.common().extended_data.get_record(XDATA_APP).is_some_and(|record| crate::plannen::sources(&record.values).iter().any(|source| names_a_folder(source)))
+}
+
+fn named_by_file(entity: &EntityType) -> EntityType {
+    let mut named = entity.clone();
+    let line = source_line(entity).map(line_by_file);
+    if let (EntityType::Text(text), Some(line)) = (&mut named, line) {
+        text.value = line;
+    }
+    if let Some(mut record) = entity.common().extended_data.get_record(XDATA_APP).cloned() {
+        crate::plannen::rename_source(&mut record.values, without_folder);
+        named.common_mut().extended_data.upsert_record(record);
+    }
+    named
+}
+
+fn without_folder(source: &str) -> &str {
+    let on_windows = source.starts_with(r"\\") || source.chars().nth(1) == Some(':') && source.chars().nth(2).is_some_and(|c| c == '\\' || c == '/');
+    if on_windows {
+        source.rsplit(['\\', '/']).next().unwrap_or(source)
+    } else if source.starts_with('/') {
+        source.rsplit('/').next().unwrap_or(source)
+    } else {
+        source
+    }
 }
 
 fn queue_layer_group(name: &str, layers: impl IntoIterator<Item = (String, Handle)>) {

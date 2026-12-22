@@ -35,6 +35,7 @@ pub mod output;
 pub mod profielkader;
 pub mod tekenblad;
 pub mod things;
+mod parallel;
 pub mod xmldoc;
 pub mod ui;
 pub mod sources;
@@ -852,7 +853,9 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             let styles = geoexport::styles(&doc, &feats, t.unit_factor);
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             let path = if geojson {
-                output::write(&path, geoexport::geojson(&feats, &site, &styles)?)?
+                let mut out = output::create(&path)?;
+                geoexport::geojson(&feats, &site, &styles, &mut out).map_err(|e| format!("{}: {e}", path.display()))?;
+                out.finish()?
             } else {
                 geoexport::geopackage(&feats, &site, &path, &styles)?;
                 path
@@ -1295,6 +1298,19 @@ fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
     match cmd.split_whitespace().nth(1).map(str::to_owned) {
         None => bridge::start_interactive(host, Box::new(ImportPickCmd)),
         Some(word) if word.eq_ignore_ascii_case("LIST") || word.eq_ignore_ascii_case("LIJST") => bridge::spawn_command(|| bridge::info(&import_list())),
+        Some(word) if word.eq_ignore_ascii_case("FOLDERS") || word.eq_ignore_ascii_case("MAPPEN") => bridge::spawn_command(|| match bridge::take_folders_out() {
+            Ok(0) => bridge::info(&lang::tr_format!(
+                "Open Infra vond in deze tekening geen mapnamen van geïmporteerde bestanden. {}",
+                "Open Infra found no folder names of imported files in this drawing. {}",
+                linked_files_note(),
+            )),
+            Ok(n) => bridge::info(&lang::tr_format!(
+                "De mapnamen van geïmporteerde bestanden zijn weggehaald (plaatsen: {n}); de bestandsnamen staan er nog. {} Sla de tekening op.",
+                "The folder names of imported files were taken out (places: {n}); the file names are still there. {} Save the drawing.",
+                linked_files_note(),
+            )),
+            Err(e) => bridge::error(&format!("{}: {e}", lang::tr("De mapnamen zijn niet weggehaald", "The folder names were not taken out"))),
+        }),
         Some(id) => bridge::spawn_command(move || {
             let import = bridge::ImportRecord::all().into_iter().find(|import| import.id.eq_ignore_ascii_case(&id));
             match import {
@@ -1306,6 +1322,13 @@ fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
             }
         }),
     }
+}
+
+fn linked_files_note() -> &'static str {
+    lang::tr(
+        "Gekoppelde afbeeldingen, puntenwolken en tekeningen houden hun map; anders vindt Open CAD Studio ze niet.",
+        "Linked images, point clouds and drawings keep their folder; without it Open CAD Studio cannot find them.",
+    )
 }
 
 struct ImportPickCmd;
@@ -1338,7 +1361,8 @@ impl InteractiveCommand for ImportPickCmd {
 fn import_list() -> String {
     let all = bridge::ImportRecord::all();
     if all.is_empty() {
-        return lang::tr("Deze tekening heeft geen imports die Open Infra kan verwijderen.", "This drawing has no imports Open Infra can remove.").into();
+        return std::iter::once(lang::tr("Deze tekening heeft geen imports die Open Infra kan verwijderen.", "This drawing has no imports Open Infra can remove.").to_owned())
+            .chain(bridge::folders_still_inside()).collect::<Vec<_>>().join("\n");
     }
     let mut lines = vec![lang::tr("Imports in deze tekening (verwijder er een met GIS_IMPORT_REMOVE <id>):", "Imports in this drawing (remove one with GIS_IMPORT_REMOVE <id>):").to_string()];
     for import in &all {
@@ -1349,9 +1373,10 @@ fn import_list() -> String {
         lines.push(lang::tr_format!(
             "{}  {}, {count} elementen, laaggroep {}, {when}",
             "{}  {}, {count} elements, layer group {}, {when}",
-            import.id, import.label, import.group,
+            import.id, import.name(), import.group,
         ));
     }
+    lines.extend(bridge::folders_still_inside());
     lines.join("\n")
 }
 
@@ -1362,7 +1387,7 @@ fn import_remove_report(import: &bridge::ImportRecord) {
             let mut message = lang::tr_format!(
                 "Import {} ({}): {count} elementen verwijderd. Ander werk op dezelfde lagen blijft staan.",
                 "Import {} ({}): {count} elements removed. Other work on the same layers stays.",
-                import.label, import.id,
+                import.name(), import.id,
             );
             if !removal.layers.is_empty() {
                 message.push_str(&lang::tr_format!(" Lege lagen verwijderd: {}.", " Empty layers removed: {}.", removal.layers.join(", ")));
@@ -1711,7 +1736,7 @@ impl OpenInfra {
                  GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                  bestanden / files: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=description], \
                  GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
-                 import verwijderen / remove an import: GIS_IMPORT_REMOVE [<id> | LIST] (alleen wat die import tekende / only what that import drew); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
+                 import verwijderen / remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (alleen wat die import tekende / only what that import drew); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
             ),
             v => match QUICK.iter().find(|(c, ..)| *c == v) {
                 Some((_, label, q)) => quick(host, q, ql(label)),

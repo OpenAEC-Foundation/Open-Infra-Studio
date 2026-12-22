@@ -104,7 +104,7 @@ fn export_in(doc: &CadDocument, ext: &str, s: &Site, unit_factor: f64) -> PathBu
     if ext == "gpkg" {
         geoexport::geopackage(&feats, s, &path, &styles).unwrap();
     } else {
-        std::fs::write(&path, geoexport::geojson(&feats, s, &styles).unwrap()).unwrap();
+        geoexport::geojson(&feats, s, &styles, &mut std::fs::File::create(&path).unwrap()).unwrap();
     }
     path
 }
