@@ -19,7 +19,7 @@ const DEEPEST: u32 = 12;
 const UNDER_A_USED_NUMBER: char = '\u{1d}';
 const WITHOUT_ITS_NUMBER: char = '\u{1c}';
 const ATTEMPTS: u32 = 3;
-const LONGEST_WAIT_WORTH_REPEATING: Duration = Duration::from_secs(15);
+const LONGEST_SILENCE_WORTH_REPEATING: Duration = Duration::from_secs(15);
 const PAGE: u64 = 10_000;
 const PROBES: usize = 2;
 
@@ -133,6 +133,7 @@ pub enum Note {
     PassingIds { example: String },
     NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize },
     EnclosingAreaUnseen,
+    CompanionsRefused { files: Vec<String> },
 }
 
 impl Delivery {
@@ -150,6 +151,15 @@ impl Delivery {
                 tr("Het gebied ligt buiten de bron. Die beslaat", "The area lies outside the source, which covers"), tr("west, zuid, oost, noord in graden", "west, south, east, north in degrees"))),
             Note::NothingHere { covers: None, .. } => Some(tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned()),
             Note::EnclosingAreaUnseen => Some(tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned()),
+            _ => None,
+        })
+    }
+
+    pub fn companions_refused(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| match note {
+            Note::CompanionsRefused { files } => Some(format!("{}: {}", files.join(", "), tr(
+                "de server weigert dit of heeft het niet. Wat erin hoort (.dbf de eigenschappen, .prj het coördinatenstelsel, .cpg de tekenset) ontbreekt hier.",
+                "the server refuses this or does not have it. What belongs in it (.dbf the properties, .prj the coordinate system, .cpg the character set) is missing here."))),
             _ => None,
         })
     }
@@ -257,7 +267,7 @@ pub trait Technique: Sync {
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)>;
     fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault>;
     fn describe(&self, server: &Server) -> Result<Offered, Fault>;
-    fn count(&self, _server: &Server) -> Option<Result<u64, Fault>> {
+    fn count(&self, _server: &Server) -> Option<Result<Counted, Fault>> {
         None
     }
     fn key(&self) -> Option<form::Key> {
@@ -679,7 +689,7 @@ impl<'a> Server<'a> {
         Ok(())
     }
 
-    fn asked<T>(&self, url: &str, attempts: u32, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
+    fn asked<T>(&self, url: &str, attempts: u32, worth_repeating: fn(&http::Error) -> bool, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
         self.urls.borrow_mut().push(self.clean(url));
         let mut attempt = 0;
         loop {
@@ -688,15 +698,13 @@ impl<'a> Server<'a> {
                 return Err(Fault::Cancelled);
             }
             self.requests.set(self.requests.get() + 1);
-            let asked_at = Instant::now();
             let error = match ask() {
                 Ok(answer) => return Ok(answer),
                 Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
                 Err(error) => error,
             };
             attempt += 1;
-            let waited_long = asked_at.elapsed() > LONGEST_WAIT_WORTH_REPEATING;
-            if attempt == attempts || waited_long || !error.is_passing() {
+            if attempt == attempts || !worth_repeating(&error) {
                 return Err(error.into());
             }
             self.wait(Duration::from_millis(250 << attempt))?;
@@ -705,7 +713,7 @@ impl<'a> Server<'a> {
 
     pub fn get(&self, url: &str) -> Result<http::Fetched, Fault> {
         const WANTED: &str = "application/geo+json, application/json;q=0.9, */*;q=0.1";
-        let answer = self.asked(url, ATTEMPTS, || match self.caller.get(url, &[("Accept", WANTED)]) {
+        let answer = self.asked(url, ATTEMPTS, broke_off, || match self.caller.get(url, &[("Accept", WANTED)]) {
             Err(e) if matches!(e.status, Some(404 | 406)) => self.caller.get(url, &[("Accept", "application/json")]).map_err(|_| e),
             other => other,
         });
@@ -716,15 +724,15 @@ impl<'a> Server<'a> {
     }
 
     pub fn once(&self, url: &str) -> Result<http::Fetched, Fault> {
-        self.asked(url, 1, || self.caller.get(url, &[("Accept", "application/json, */*;q=0.1")]))
+        self.asked(url, 1, broke_off, || self.caller.get(url, &[("Accept", "application/json, */*;q=0.1")]))
     }
 
     pub fn post_once(&self, url: &str, form: &[(&str, String)]) -> Result<http::Fetched, Fault> {
-        self.asked(&http::with_params(url, form), 1, || self.caller.post_form(url, form))
+        self.asked(&http::with_params(url, form), 1, broke_off, || self.caller.post_form(url, form))
     }
 
     pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path) -> Result<http::Downloaded, Fault> {
-        self.asked(url, ATTEMPTS, || self.caller.download_to(url, headers, to, self.cancelled))
+        self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, self.cancelled))
     }
 
     pub fn json(&self, url: &str) -> Result<Json, Fault> {
@@ -739,6 +747,10 @@ impl<'a> Server<'a> {
         }
         Ok(to)
     }
+}
+
+fn broke_off(error: &http::Error) -> bool {
+    error.is_passing() && error.silence <= LONGEST_SILENCE_WORTH_REPEATING
 }
 
 fn literal(value: &Json) -> String {
@@ -1411,11 +1423,27 @@ fn server<'a>(request: &Request<'a>) -> Result<Server<'a>, Fault> {
     Ok(Server::new(form, layer, request.key, request.cancelled).within(Some(request.area.clone())).sharing(request.together))
 }
 
-pub fn count(request: Request) -> Result<Option<u64>, Fault> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Counted {
+    pub objects: Option<u64>,
+    pub before_filter: bool,
+}
+
+impl Counted {
+    pub fn with(self, other: Counted) -> Counted {
+        Counted { objects: self.objects.zip(other.objects).map(|(a, b)| a + b), before_filter: self.before_filter || other.before_filter }
+    }
+}
+
+pub fn count(request: Request) -> Result<Counted, Fault> {
     let server = server(&request)?;
     match server.technique()?.count(&server) {
-        Some(counted) => counted.map(Some).map_err(|fault| server.told(fault)),
-        None => fetch(Request { most: Some(1), ..request }).map(|delivery| delivery.count),
+        Some(counted) => counted.map_err(|fault| server.told(fault)),
+        None => fetch(Request { most: Some(1), ..request }).map(|delivery| {
+            let there = |filter: &Filter| delivery.notes.iter().any(|n| matches!(n, Note::FilteredThere { fields } if fields.contains(&filter.field)));
+            let counted_all = !delivery.short.iter().any(|s| matches!(s, Short::Limit { .. }));
+            Counted { objects: delivery.count, before_filter: !counted_all && !delivery.asked.filter.iter().all(there) }
+        }),
     }
 }
 

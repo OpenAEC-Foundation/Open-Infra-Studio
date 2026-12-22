@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value as Json};
 use crate::gis::crs::XY;
 use crate::gis::{http, vector};
 use crate::lang::tr;
-use crate::sources::fetch::{date, passes, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
+use crate::sources::fetch::{date, passes, Answer, Area, Counted, End, Fault, Field, Offered, Part, Server, Session, Technique};
 use crate::sources::form::{Filter, Form, Layer, Op};
 use crate::sources::meaning;
 use crate::things::kinds::Shape;
@@ -77,16 +77,17 @@ fn answer_of(server: &Server, query: String) -> Result<Rc<Json>, Fault> {
     server.shared(&http::with_params(&server.form.url, &question), || answered(server, &question))
 }
 
-fn counts(server: &Server) -> Result<u64, Fault> {
+fn counts(server: &Server) -> Result<Counted, Fault> {
     let mut layers = server.layers_together();
     layers.sort_by(|a, b| a.name.cmp(&b.name));
     let own = layers.iter().position(|layer| layer.name == server.layer.name).unwrap_or_default();
     let questions: String = layers.iter().map(|layer| format!("({});out count;", statements(&filters_of(server.form, layer)).concat())).collect();
-    server.boxes(LONLAT)?.into_iter().map(|bbox| {
+    let objects = server.boxes(LONLAT)?.into_iter().map(|bbox| {
         let answer = answer_of(server, asked_within(bbox, &questions))?;
         let total = &answer["elements"][own]["tags"]["total"];
         meaning::number(total).map(|n| n as u64).ok_or_else(|| tr("de server telt niet", "the server does not count").into())
-    }).sum()
+    }).sum::<Result<u64, Fault>>()?;
+    Ok(Counted { objects: Some(objects), before_filter: !server.filters().into_iter().all(decided_there) })
 }
 
 fn filters_of<'a>(form: &'a Form, layer: &'a Layer) -> Vec<&'a Filter> {
@@ -256,7 +257,7 @@ impl Technique for Reader {
         })
     }
 
-    fn count(&self, server: &Server) -> Option<Result<u64, Fault>> {
+    fn count(&self, server: &Server) -> Option<Result<Counted, Fault>> {
         Some(counts(server))
     }
 
