@@ -945,7 +945,7 @@ impl Choice {
         self.all
             || self.whats.contains(what)
             || kind_hit()
-            || self.keys.iter().any(|k| *k == key || it.source.as_deref() == Some(k.as_str()) || format!("new:{k}") == key)
+            || self.keys.iter().any(|k| *k == key || it.source.as_deref().is_some_and(|id| meaning::names(k, id)) || format!("new:{k}") == key)
             || (self.aspects_only() && it.what == What::Changed)
     }
 

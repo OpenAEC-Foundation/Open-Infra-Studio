@@ -115,13 +115,16 @@ pub fn text(raw: &Json) -> Option<String> {
     }
 }
 
-pub fn whole_numbers_undotted(id: &str) -> String {
-    let undotted = |part: &str| part.strip_suffix(".0").filter(|whole| !whole.is_empty() && whole.bytes().all(|b| b.is_ascii_digit())).unwrap_or(part).to_owned();
-    id.split('/').map(undotted).collect::<Vec<_>>().join("/")
+fn undotted(number: &str) -> &str {
+    number.strip_suffix(".0").unwrap_or(number)
 }
 
 pub fn id(raw: &Json) -> Option<String> {
-    text(raw).map(|id| whole_numbers_undotted(&id))
+    text(raw).map(|id| if raw.is_number() { undotted(&id).to_owned() } else { id })
+}
+
+pub fn names(given: &str, identifier: &str) -> bool {
+    given == identifier || given.split('/').map(undotted).eq(identifier.split('/'))
 }
 
 pub(crate) fn number(raw: &Json) -> Option<f64> {
@@ -727,8 +730,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
     for expected in check.expect.values.iter().filter(|e| e.property != POSITION) {
         let layer = expected.layer.clone().unwrap_or_else(|| form.layers[0].name.clone());
         let at = |what: String| format!("{layer} · {} · {} · {what}", expected.id, expected.property);
-        let wanted = whole_numbers_undotted(&expected.id);
-        let Some(thing) = outcomes.get(&layer).and_then(|o| o.things.iter().find(|t| t.identifier.as_ref() == Some(&wanted))) else {
+        let Some(thing) = outcomes.get(&layer).and_then(|o| o.things.iter().find(|t| t.identifier.as_deref().is_some_and(|id| names(&expected.id, id)))) else {
             failures.push(at(tr("geen object met dit id; id is de waarde van het identifier-veld van het formulier", "no object with this id; id is the value of the form's identifier field").into()));
             continue;
         };

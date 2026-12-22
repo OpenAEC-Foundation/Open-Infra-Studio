@@ -165,8 +165,7 @@ fn misplaced(form: &Form, check: &Check, outcomes: &BTreeMap<String, meaning::Ou
     check.expect.values.iter().filter(|e| e.property == meaning::POSITION).filter_map(|expected| {
         let layer = expected.layer.as_ref().unwrap_or(&form.layers[0].name);
         let at = |what: String| Some(format!("{layer} · {} · position · {what}", expected.id));
-        let wanted = meaning::whole_numbers_undotted(&expected.id);
-        let Some(thing) = outcomes.get(layer)?.things.iter().find(|t| t.identifier.as_ref() == Some(&wanted)) else {
+        let Some(thing) = outcomes.get(layer)?.things.iter().find(|t| t.identifier.as_deref().is_some_and(|id| meaning::names(&expected.id, id))) else {
             return at(tr("geen object met dit id; id is de waarde van het identifier-veld van het formulier", "no object with this id; id is the value of the form's identifier field").into());
         };
         let to_sample = match form.placing(layer, &Placement::default(), &delivered[layer], &sample.crs) {

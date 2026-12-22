@@ -161,11 +161,11 @@ impl Delivery {
     }
 
     pub fn without_position(&self) -> Option<String> {
-        self.notes.iter().find_map(|note| match note {
-            Note::WithoutPosition { rows: 1 } => Some(tr("1 rij in het bestand heeft geen leesbare positie en is niet geplaatst: nergens staat waar die ligt.", "1 row in the file has no readable position and was not placed: nothing says where it lies.").to_owned()),
-            Note::WithoutPosition { rows } => Some(format!("{rows} {}", tr("rijen in het bestand hebben geen leesbare positie en zijn niet geplaatst: nergens staat waar ze liggen.", "rows in the file have no readable position and were not placed: nothing says where they lie."))),
-            _ => None,
-        })
+        match self.notes.iter().map(|note| if let Note::WithoutPosition { rows } = note { *rows } else { 0 }).sum() {
+            0 => None,
+            1 => Some(tr("1 rij van de leverancier is niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "1 row of the supplier was not placed: its position is missing, or a kind of shape that cannot be read.").to_owned()),
+            rows => Some(format!("{rows} {}", tr("rijen van de leverancier zijn niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "rows of the supplier were not placed: their position is missing, or a kind of shape that cannot be read."))),
+        }
     }
 
     pub fn code_page_assumed(&self) -> Option<String> {
