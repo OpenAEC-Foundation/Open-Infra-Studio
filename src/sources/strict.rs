@@ -2,8 +2,8 @@ use serde::Serialize;
 
 use crate::lang::tr;
 
-const MOST_OUTSIDE_THE_LAYER: f64 = 0.5;
-const MOST_OUTSIDE_THE_FORM: f64 = 0.5;
+const MOST_OUTSIDE: f64 = 0.5;
+const MUCH_TOO_LARGE: f64 = 0.8;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Covers {
@@ -36,6 +36,13 @@ pub fn covers(form: [f64; 4], layers: &[Option<[f64; 4]>]) -> Option<Covers> {
     Some(Covers { form, supplier, of_the_form_outside_the_supplier: outside(form), of_the_supplier_outside_the_form: outside(supplier) })
 }
 
+pub fn sample_outside(form: [f64; 4], sample: [f64; 4]) -> Option<String> {
+    let [w, s, e, n] = shared(form, sample);
+    let written = |b: [f64; 4]| b.map(|x| format!("{x:.3}")).join(", ");
+    (w > e || s > n).then(|| format!("coverage.box [{}] · {} [{}]", written(form),
+        tr("het voorbeeld ligt erbuiten, dus de bron wordt daar niet aangeboden:", "the sample lies outside it, so the source is not offered there:"), written(sample)))
+}
+
 impl Covers {
     fn boxes(&self) -> String {
         let written = |b: [f64; 4]| b.map(|x| format!("{x:.3}")).join(", ");
@@ -43,12 +50,21 @@ impl Covers {
     }
 
     pub fn wrong(&self) -> Option<String> {
-        (self.of_the_form_outside_the_supplier > MOST_OUTSIDE_THE_LAYER).then(|| format!("{} · {:.0} % {}", self.boxes(), self.of_the_form_outside_the_supplier * 100.0,
-            tr("van het vak van het formulier ligt buiten de laag", "of the form's box lies outside the layer")))
+        (self.of_the_form_outside_the_supplier > MOST_OUTSIDE && self.of_the_supplier_outside_the_form > MOST_OUTSIDE).then(|| format!("{} · {}", self.boxes(),
+            tr("de twee vakken overlappen nauwelijks", "the two boxes hardly overlap")))
     }
 
     pub fn doubtful(&self) -> Option<String> {
-        (self.of_the_supplier_outside_the_form > MOST_OUTSIDE_THE_FORM).then(|| format!("{} · {:.0} % {}", self.boxes(), self.of_the_supplier_outside_the_form * 100.0,
-            tr("van de laag ligt buiten het vak van het formulier; daar wordt de bron niet aangeboden", "of the layer lies outside the form's box; the source is not offered there")))
+        if self.wrong().is_some() {
+            return None;
+        }
+        let (part, says) = if self.of_the_supplier_outside_the_form > MOST_OUTSIDE {
+            (self.of_the_supplier_outside_the_form, tr("van de laag ligt buiten het vak van het formulier; daar wordt de bron niet aangeboden", "of the layer lies outside the form's box; the source is not offered there"))
+        } else if self.of_the_form_outside_the_supplier > MUCH_TOO_LARGE {
+            (self.of_the_form_outside_the_supplier, tr("van het vak van het formulier ligt buiten de laag; daar wordt een lege bron aangeboden", "of the form's box lies outside the layer; an empty source is offered there"))
+        } else {
+            return None;
+        };
+        Some(format!("{} · {:.0} % {says}", self.boxes(), part * 100.0))
     }
 }

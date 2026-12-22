@@ -1009,8 +1009,6 @@ pub struct Form {
     pub note: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finest: Option<f64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub first_choice: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

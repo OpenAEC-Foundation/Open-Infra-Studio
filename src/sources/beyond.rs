@@ -464,7 +464,7 @@ impl Look<'_> {
                 let Some(becomes) = &code.becomes else { continue };
                 let words = code.label.as_ref().unwrap_or(&code.value);
                 let reads = match property {
-                    Some(property) => propose::term(words, property).filter(|_| propose::words_naming(words, property, becomes).is_none()),
+                    Some(property) => propose::term(words, property).filter(|t| propose::words_naming(words, property, t, true).is_some() && propose::words_naming(words, property, becomes, false).is_none()),
                     None if status => propose::status(words).and_then(|s| meaning::text(&serde_json::to_value(s).ok()?)),
                     None => None,
                 };

@@ -779,6 +779,8 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         }
     }
     let covers = form.coverage.as_ref().and_then(|c| strict::covers(c.bbox, &extents));
+    let sampled = Area { crs: sample.crs.clone(), bbox: sample.area }.lonlat();
+    failures.extend(form.coverage.as_ref().zip(sampled).and_then(|(c, sampled)| strict::sample_outside(c.bbox, sampled)));
     failures.extend(covers.as_ref().and_then(strict::Covers::wrong));
     doubts.extend(covers.as_ref().and_then(strict::Covers::doubtful));
     if clock.is_over() {

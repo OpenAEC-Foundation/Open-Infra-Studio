@@ -182,11 +182,19 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         }));
     }
     let label = format!("GIS {source}");
-    let handles = bridge::credited(&label, [source.to_owned()], || {
+    let refreshed = bridge::credited(&label, [source.to_owned()], || {
         for l in &layers {
             bridge::ensure_layer(l, Color::from_index(opt.aci));
         }
-        bridge::add_imported_entities(&label, &group, out)
+        bridge::refresh_import(&label, &group, out, &bridge::Delivery {
+            service: bridge::Service::File,
+            asked: data.features.iter().filter_map(|feat| feat.table.clone()).collect::<BTreeSet<_>>().into_iter().collect(),
+            complete: data.skipped == 0 && data.warnings.is_empty(),
+            labels: opt.label_field.is_some(),
+            area: opt.clip.then(|| site.drawing_rect(f)),
+            clipped: opt.clip,
+            ..bridge::Delivery::default()
+        })
     })?;
     bridge::zoom_extents();
     let summary = format!(
@@ -195,11 +203,11 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         tr("objecten", "features"),
         opt.crs,
         source,
-        handles.len(),
+        refreshed.in_drawing(),
         tr("elementen op", "entities on"),
         if layers.len() == 1 { layers[0].clone() } else { format!("{} {}", layers.len(), tr("lagen", "layers")) }
     );
-    Ok(data.report(crate::import::with_note(summary, &placement, site)))
+    Ok(data.report(crate::import::with_note(refreshed.tell(summary), &placement, site)))
 }
 
 fn value_of(feat: &vector::Feature, split_by: Option<&str>) -> Option<String> {
@@ -767,7 +775,7 @@ mod tests {
                 let doc = drawing.doc.lock().unwrap();
                 let on = |layer: &str, value: &str| {
                     let drawn: Vec<&EntityType> = doc.model_space_entities().filter(|e| e.common().layer == layer).collect();
-                    drawn.len() == round + 1 && drawn.iter().all(|e| crate::civiel::data_value(e, "soort").as_deref() == Some(value))
+                    drawn.len() == 1 && drawn.iter().all(|e| crate::civiel::data_value(e, "soort").as_deref() == Some(value))
                 };
                 assert!(on("GIS-WEGEN-DICHT_ASFALT", "dicht_asfalt"), "{values:?} round {round}");
                 assert!(on(&coded, "dicht asfalt"), "{values:?} round {round}");
@@ -792,7 +800,7 @@ mod tests {
             let doc = drawing.doc.lock().unwrap();
             for (layer, value) in [("GIS-WEGEN-DICHT_ASFALT", first), (coded.as_str(), second)] {
                 let drawn: Vec<&EntityType> = doc.model_space_entities().filter(|e| e.common().layer == layer).collect();
-                assert_eq!(drawn.len(), 2, "{layer} {first:?} first");
+                assert_eq!(drawn.len(), 1, "{layer} {first:?} first");
                 assert!(drawn.iter().all(|e| crate::civiel::data_value(e, "soort").as_deref() == Some(value)), "{layer} {first:?} first");
             }
             assert_eq!(doc.layers.iter().filter(|l| l.name.starts_with("GIS-")).count(), 2, "{first:?} first");

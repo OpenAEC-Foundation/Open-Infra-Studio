@@ -128,7 +128,6 @@
   "filled_by": "OpenAI GPT-6",
   "form": 1,
   "id": "nyc-buildings",
-  "first_choice": true,
   "label": {
     "en": "Buildings",
     "nl": "Gebouwen"

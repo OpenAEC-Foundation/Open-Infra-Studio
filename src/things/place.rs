@@ -356,6 +356,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "crs": delivery.crs,
         });
         let left_out: usize = delivery.notes.iter().map(|n| if let fetch::Note::FilteredHere { dropped, .. } = n { *dropped } else { 0 }).sum();
+        if let Some(missing) = delivery.companions_refused() {
+            report["companions_refused"] = json!(missing);
+        }
         if let Some(why) = delivery.nothing_here() {
             report["nothing_here"] = json!(why);
         }
@@ -805,6 +808,23 @@ pub fn nothing_here(report: &Json) -> Vec<String> {
     }).collect()
 }
 
+pub fn left_out_for_being_empty(report: &Json) -> Vec<String> {
+    let mut fields: BTreeMap<&str, Option<u64>> = BTreeMap::new();
+    for note in report["layers"].as_array().into_iter().flatten().flat_map(|l| l["notes"].as_array().into_iter().flatten()).filter(|n| n["note"] == "empty-filtered") {
+        let so_far = fields.entry(note["field"].as_str().unwrap_or_default()).or_insert(Some(0));
+        *so_far = so_far.zip(note["count"].as_u64()).map(|(a, b)| a + b);
+    }
+    fields.into_iter().map(|(field, count)| match count {
+        Some(1) => format!("{} «{field}» {}", tr("1 object heeft geen waarde in", "1 object has no value in"), tr("en is daarom weggelaten door het filter van het formulier.", "and was therefore left out by the form's filter.")),
+        Some(count) => format!("{count} {} «{field}» {}", tr("objecten hebben geen waarde in", "objects have no value in"), tr("en zijn daarom weggelaten door het filter van het formulier.", "and were therefore left out by the form's filter.")),
+        None => format!("{} «{field}» {}", tr("Objecten zonder waarde in", "Objects without a value in"), tr("laat het filter van het formulier ook weg; of ze er zijn en hoeveel, zegt de leverancier niet.", "are left out by the form's filter too; whether there are any, and how many, the supplier does not say.")),
+    }).collect()
+}
+
+pub fn companions_refused(report: &Json) -> Vec<String> {
+    distinct(report["layers"].as_array().into_iter().flatten().filter_map(|l| l["companions_refused"].as_str()))
+}
+
 pub fn says(report: &Json) -> String {
     let n = |k: &str| report[k].as_u64().unwrap_or(0);
     let mut parts = vec![format!("{}: {} {}", report["form"].as_str().unwrap_or(""), n("placed"), tr("geplaatst", "placed"))];
@@ -829,6 +849,8 @@ pub fn says(report: &Json) -> String {
         parts.push(late.to_string());
     }
     parts.extend(nothing_here(report));
+    parts.extend(left_out_for_being_empty(report));
+    parts.extend(companions_refused(report));
     let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
     let total = |key: &str| layers.iter().filter_map(|l| l[key].as_u64()).sum::<u64>();
     let once = |key: &str| distinct(layers.iter().filter_map(|l| l[key].as_str()));
@@ -838,7 +860,8 @@ pub fn says(report: &Json) -> String {
         }
     }
     let counted = |key: &str, what: &str| Some(total(key)).filter(|n| *n > 0).map(|n| format!("{n} {what}"));
-    parts.extend(counted("left_out", tr("weggelaten door het filter van het formulier", "left out by the form's filter")));
+    let untold: u64 = layers.iter().filter(|l| l["nothing_here"].is_null()).filter_map(|l| l["left_out"].as_u64()).sum();
+    parts.extend((untold > 0).then(|| format!("{untold} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter"))));
     if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
         parts.push(tr("het filter van het formulier liep bij de leverancier; hoeveel het uitsloot zegt hij niet", "the form's filter ran at the supplier, which does not say how many it excluded").to_string());
     }

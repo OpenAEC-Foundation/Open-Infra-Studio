@@ -67,7 +67,6 @@ pub fn start(spot: &Spot) -> Form {
         url: spot.url.clone(),
         layers: Vec::new(),
         alternatives: Vec::new(),
-        first_choice: false,
         note: Default::default(),
         filter: Vec::new(),
         request_crs: None,

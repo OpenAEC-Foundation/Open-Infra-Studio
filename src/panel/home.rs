@@ -206,24 +206,24 @@ pub fn count_now(host: &mut dyn HostApi) {
     let key = store::own_key(&kept.id).released();
     spawn(Some(host), tr("Vragen hoeveel het er zijn…", "Asking how many there are…").into(), move |cancelled| {
         let counted = store::open(&kept.id).map(|(form, _)| form).map(|form| {
-            let mut total = Some(0u64);
+            let mut total: Option<fetch::Counted> = None;
             let mut failed = None;
             let layers = layers_of(&form);
             let together = fetch::Together::of(&layers);
             for layer in &layers {
                 match fetch::count(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: None, cancelled }) {
-                    Ok(count) => total = total.zip(count).map(|(a, b)| a + b),
+                    Ok(counted) => total = Some(total.map_or(counted, |sum| sum.with(counted))),
                     Err(e) => failed = Some(e.message()),
                 }
             }
-            (total, failed, !left_out(&form).is_empty())
+            (total, failed)
         });
         Box::new(move |panel: &mut Panel| {
             panel.counted = Some(match counted {
-                Ok((_, Some(e), _)) | Err(e) => (TextStyle::Warning, e),
-                Ok((Some(n), None, filtered)) => (TextStyle::Normal, format!("{} {n} {} {}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"), area_name(at),
-                    if filtered { tr(", vóór wat je weglaat", ", before what you leave out") } else { "" })),
-                Ok((None, None, _)) => (TextStyle::Muted, tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.").into()),
+                Ok((_, Some(e))) | Err(e) => (TextStyle::Warning, e),
+                Ok((Some(fetch::Counted { objects: Some(n), before_filter }), None)) => (TextStyle::Normal, format!("{} {n} {} {}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"), area_name(at),
+                    if before_filter { tr(", geteld vóór het filter van de bron; er kunnen er minder in de tekening komen", ", counted before the source's filter; fewer may come into the drawing") } else { "" })),
+                Ok((_, None)) => (TextStyle::Muted, tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.").into()),
             });
         }) as Apply
     });
@@ -461,7 +461,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         }
     }
     lines.extend(crate::things::place::unfinished(report).into_iter().map(|said| (TextStyle::Warning, said)));
-    lines.extend(crate::things::place::nothing_here(report).into_iter().map(|why| (TextStyle::Warning, why)));
+    lines.extend(crate::things::place::nothing_here(report).into_iter().chain(crate::things::place::companions_refused(report)).map(|why| (TextStyle::Warning, why)));
     if let Some(late) = report["views_follow"].as_str() {
         lines.push((TextStyle::Warning, format!("{late}.")));
     }
@@ -469,7 +469,8 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         lines.push((TextStyle::Warning, format!("{says}.")));
     }
     let layers = report["layers"].as_array().cloned().unwrap_or_default();
-    let left: u64 = layers.iter().filter_map(|l| l["left_out"].as_u64()).sum();
+    let counts_untold: Vec<&Json> = layers.iter().filter(|l| l["nothing_here"].is_null()).collect();
+    let left: u64 = counts_untold.iter().filter_map(|l| l["left_out"].as_u64()).sum();
     if left > 0 {
         let what = words.kind.as_ref().map(|k| k.name.get(draft::language()).or_else(|| k.name.get("en")).cloned().unwrap_or_else(|| k.kind.clone()).to_lowercase());
         let why = match (what, words.left_out.is_empty()) {
@@ -478,9 +479,11 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         };
         lines.push((TextStyle::Normal, format!("{left} {} {why}.", tr("weggelaten,", "left out,"))));
     }
-    let noted = |which: &str| -> u64 { layers.iter().flat_map(|l| l["notes"].as_array().into_iter().flatten()).filter(|n| n["note"] == which).filter_map(|n| n["dropped"].as_u64()).sum() };
-    if noted("outside") > 0 {
-        lines.push((TextStyle::Normal, format!("{} {}", noted("outside"), tr("objecten vielen buiten het gebied; de leverancier stuurde ze mee, ze zijn niet geplaatst.", "objects fell outside the area; the supplier sent them along, they were not placed."))));
+    let dropped = |layer: &Json, which: &str| -> u64 { layer["notes"].as_array().into_iter().flatten().filter(|n| n["note"] == which).filter_map(|n| n["dropped"].as_u64()).sum() };
+    let noted = |which: &str| -> u64 { layers.iter().map(|l| dropped(l, which)).sum() };
+    let outside: u64 = counts_untold.iter().map(|l| dropped(l, "outside")).sum();
+    if outside > 0 {
+        lines.push((TextStyle::Normal, format!("{outside} {}", tr("objecten vielen buiten het gebied; de leverancier stuurde ze mee, ze zijn niet geplaatst.", "objects fell outside the area; the supplier sent them along, they were not placed."))));
     }
     if noted("duplicates") > 0 {
         lines.push((TextStyle::Normal, format!("{} {}", noted("duplicates"), tr("objecten kwamen dubbel binnen en staan er één keer in.", "objects arrived twice and are placed once."))));
@@ -491,6 +494,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
     if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
         lines.push((TextStyle::Muted, tr("De leverancier liet zelf weg wat je weglaat; hoeveel zegt hij niet.", "The supplier itself left out what you leave out; it does not say how many.").into()));
     }
+    lines.extend(crate::things::place::left_out_for_being_empty(report).into_iter().map(|why| (TextStyle::Warning, why)));
     let refusals: Vec<&Json> = layers.iter().flat_map(|l| l["refusals"].as_array().into_iter().flatten()).collect();
     if n("refused") > 0 {
         let mut reasons: BTreeMap<String, usize> = BTreeMap::new();

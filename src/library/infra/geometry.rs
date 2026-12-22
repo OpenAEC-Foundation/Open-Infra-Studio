@@ -1,6 +1,8 @@
 use super::{Item, Placement};
 use serde::{Deserialize, Serialize};
 
+pub(super) const MOST_POINTS: usize = 4096;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Primitive {
@@ -120,7 +122,7 @@ pub fn polygon_area(points: &[[f64; 2]]) -> Result<f64, String> {
         pts.pop();
     }
     let n = pts.len();
-    if !(3..=4096).contains(&n) {
+    if !(3..=MOST_POINTS).contains(&n) {
         return Err("vlak: 3 t/m 4096 hoekpunten vereist".into());
     }
     for i in 0..n {
@@ -219,7 +221,7 @@ pub(super) fn build_at(item: &Item, p: &Placement, metres_per_unit: f64) -> Resu
     if item.kind == "area" && p.path.is_empty() {
         path = rect(0., 0., l, w)
     }
-    if path.len() > 4096 {
+    if path.len() > MOST_POINTS {
         return Err("maximaal 4096 padpunten".into());
     }
     if item.kind == "line" {

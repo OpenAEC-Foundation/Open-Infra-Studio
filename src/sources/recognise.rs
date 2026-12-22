@@ -129,11 +129,11 @@ pub fn clean(text: &str) -> (Vec<String>, Option<String>) {
 
 fn refused(error: http::Error) -> Found {
     match error.status {
-        _ if error.withheld => Found::Elsewhere(error.into()),
+        _ if error.withheld => Found::Elsewhere(error.in_plain_words()),
         Some(code) if error.is_closed_page() => Found::Closed(code),
         Some(code @ (404 | 410)) => Found::Missing(code),
         Some(code) => Found::Failed(code),
-        None => Found::Unreachable(error.into()),
+        None => Found::Unreachable(error.in_plain_words()),
     }
 }
 

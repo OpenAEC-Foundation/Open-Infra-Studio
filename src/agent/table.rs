@@ -464,7 +464,7 @@ pub static COMMANDS: &[Cmd] = &[
             f("stop", "STOP", "true: cancel the source that is being placed"),
             k("form", "FORM", Ty::Text, "Id of a source from GIS_FORM_LIST, or the path of a form file"),
             k("layer", "LAYER", Ty::Text, "Only these layers of the form, with ; between them; default every layer with a meaning"),
-            k("area", "AREA", Ty::Text, "Area minx,miny,maxx,maxy[,EPSG:code]; without a code in the drawing's coordinate system; default the project area. Not for an image"),
+            k("area", "AREA", Ty::Text, "Area minx,miny,maxx,maxy[,EPSG:code]; without a code in the drawing's coordinate system; default the project area. Images: cuts the image to that part of the project area"),
             k("key", "KEY", Ty::Text, "Key, only when the service asks for one"),
             k("incomplete", "INCOMPLETE", Ty::Bool, "Objects: true places a delivery that is not complete, marked as such"),
             k("again", "AGAIN", Ty::Bool, "Objects: true places what is already there a second time"),
