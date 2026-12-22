@@ -198,7 +198,8 @@ pub fn carried<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
 #[derive(Default)]
 struct Sheet {
     chosen: bool,
-    left: Option<String>,
+    away_from: Option<String>,
+    back_on: Option<String>,
     drawn: bool,
     in_model_space: bool,
 }
@@ -233,16 +234,32 @@ impl Drop for SheetKept {
 }
 
 pub(crate) fn back_to_the_sheet() {
-    let left = SHEET.with(|s| {
+    back_to_the_sheet_before_the_step_ends();
+    let announced = SHEET.with(|s| {
         let mut s = s.borrow_mut();
         let state = s.as_mut()?;
-        let sheet = state.left.take()?;
-        state.in_model_space = false;
-        Some((sheet, std::mem::take(&mut state.drawn)))
+        let sheet = state.back_on.take()?;
+        std::mem::take(&mut state.drawn).then_some(sheet)
     });
-    if let (Some((sheet, drawn)), Some(t)) = (left, target()) {
-        with_writes_held(|| back_to_sheet(&t, &sheet, drawn));
+    if let (Some(sheet), Some(t)) = (announced, target()) {
+        announce_back_on(&t, &sheet);
     }
+}
+
+fn back_to_the_sheet_before_the_step_ends() {
+    let away_from = SHEET.with(|s| {
+        let mut s = s.borrow_mut();
+        let state = s.as_mut()?;
+        state.in_model_space = false;
+        state.away_from.take()
+    });
+    let (Some(sheet), Some(t)) = (away_from, target()) else { return };
+    let back = with_writes_held(|| back_from_model_space(&t, &sheet));
+    SHEET.with(|s| {
+        if let Some(state) = s.borrow_mut().as_mut() {
+            state.back_on = back.then_some(sheet);
+        }
+    });
 }
 
 pub(crate) fn drew_in_model_space() {
@@ -262,13 +279,21 @@ fn layout_set(t: &Target, name: &str) -> Result<(), String> {
 }
 
 fn back_to_sheet(t: &Target, sheet: &str, drawn: bool) {
-    let still_in_model_space = matches!(system_variable(t, "CTAB"), Some(HostSettingValue::Text(tab)) if tab.eq_ignore_ascii_case("Model"));
-    if still_in_model_space && layout_set(t, sheet).is_ok() && drawn {
-        let _ = send_on(t, PluginRequest::PushInfo(format!("[Open Infra] {}", crate::lang::tr_format!(
-            "Getekend in de modelruimte; u staat weer op blad {sheet}.",
-            "Drawn in model space; you are back on sheet {sheet}.",
-        ))));
+    if back_from_model_space(t, sheet) && drawn {
+        announce_back_on(t, sheet);
     }
+}
+
+fn back_from_model_space(t: &Target, sheet: &str) -> bool {
+    let still_in_model_space = matches!(system_variable(t, "CTAB"), Some(HostSettingValue::Text(tab)) if tab.eq_ignore_ascii_case("Model"));
+    still_in_model_space && layout_set(t, sheet).is_ok()
+}
+
+fn announce_back_on(t: &Target, sheet: &str) {
+    let _ = send_on(t, PluginRequest::PushInfo(format!("[Open Infra] {}", crate::lang::tr_format!(
+        "Getekend in de modelruimte; u staat weer op blad {sheet}.",
+        "Drawn in model space; you are back on sheet {sheet}.",
+    ))));
 }
 
 fn system_variable(t: &Target, name: &str) -> Option<HostSettingValue> {
@@ -314,8 +339,9 @@ fn into_model_space(t: &Target) -> Result<Option<String>, String> {
     Ok(SHEET.with(|s| match s.borrow_mut().as_mut() {
         Some(state) => {
             state.in_model_space = true;
+            state.back_on = None;
             if sheet.is_some() {
-                state.left = sheet;
+                state.away_from = sheet;
             }
             None
         }
@@ -1088,6 +1114,14 @@ pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: E
             e.common_mut().owner_handle = owner;
         }
     }
+}
+
+pub(crate) fn view_of(handles: &[Handle]) -> Option<Vec<Option<EntityType>>> {
+    let reader = document_reader()?;
+    let p = reader.payload()?;
+    let wanted: HashSet<u64> = handles.iter().map(|h| h.value()).collect();
+    let found: HashMap<u64, EntityType> = p.entities.iter().filter(|e| wanted.contains(&e.handle)).filter_map(|e| Some((e.handle, bincode::deserialize::<EntityType>(e.data.as_slice()).ok()?))).collect();
+    Some(handles.iter().map(|h| found.get(&h.value()).cloned()).collect())
 }
 
 pub fn view_list() -> Option<Vec<EntityType>> {
@@ -1956,6 +1990,7 @@ fn finish_step() -> Result<(), String> {
         imports.finish(credits);
     }
     flush_layer_groups(false);
+    back_to_the_sheet_before_the_step_ends();
     let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
         PluginResponse::Ok => Ok(()),
         other => Err(format!("EndUndoGroup: {other:?}")),
@@ -2693,25 +2728,33 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     if let Some(layers) = layers {
         layers.unlock(found.iter().map(|(_, _, entity)| entity.common().layer.clone()))?;
     }
-    let retiring = crate::identity::Retiring::read(&found.iter().map(|(handle, ..)| *handle).collect::<Vec<_>>());
-    for (handle, print, _) in found {
-        let Some((expected, _)) = print else { continue };
-        let layer = match entities(&[handle]).map(|mut now| now.pop().flatten()) {
-            Ok(None) => continue,
-            Ok(Some(now)) if geometry_print(&now) != expected => {
-                erased.changed.push(handle);
-                continue;
+    let sized: Vec<(Handle, usize)> = found.iter().map(|(handle, print, _)| (*handle, print.map_or(0, |(_, size)| size))).collect();
+    let mut doomed: Vec<(Handle, Option<(u64, usize)>, String)> = Vec::new();
+    match entities_bounded(&sized) {
+        Ok(now) => {
+            for ((handle, print, _), now) in found.into_iter().zip(now) {
+                match now {
+                    None => {}
+                    Some(now) if print.map(|(expected, _)| expected) != Some(geometry_print(&now)) => erased.changed.push(handle),
+                    Some(now) => doomed.push((handle, print, now.common().layer.clone())),
+                }
             }
-            Ok(Some(now)) => now.common().layer.clone(),
-            Err(_) => {
-                erased.refused.push((handle, print));
-                continue;
-            }
-        };
-        match request(PluginRequest::RemoveEntity { handle })? {
-            PluginResponse::Bool(true) => erased.removed.push((handle, layer)),
-            _ if entities(&[handle]).is_ok_and(|now| now.first().is_some_and(Option::is_none)) => {}
-            _ => erased.refused.push((handle, print)),
+        }
+        Err(_) => erased.refused.extend(found.into_iter().map(|(handle, print, _)| (handle, print))),
+    }
+    let handles: Vec<Handle> = doomed.iter().map(|(handle, ..)| *handle).collect();
+    let retiring = crate::identity::Retiring::read(&handles);
+    let removed: HashSet<Handle> = remove_each(&handles).into_iter().collect();
+    let left: Vec<Handle> = handles.into_iter().filter(|handle| !removed.contains(handle)).collect();
+    let gone_anyway: HashSet<Handle> = match left.is_empty() {
+        true => HashSet::new(),
+        false => entities(&left).map_or_else(|_| HashSet::new(), |now| left.iter().zip(now).filter(|(_, now)| now.is_none()).map(|(handle, _)| *handle).collect()),
+    };
+    for (handle, print, layer) in doomed {
+        if removed.contains(&handle) {
+            erased.removed.push((handle, layer));
+        } else if !gone_anyway.contains(&handle) {
+            erased.refused.push((handle, print));
         }
     }
     retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
@@ -3211,9 +3254,7 @@ pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<Enti
 
 pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<EntityType>, originals: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
     with_layer_writes(label, false, Locks::Open, group, |layers| {
-        let handles = layers.write_entities_inner(entities, Some(label))?;
-        layers.remove_originals(originals)?;
-        Ok(handles)
+        layers.replace_originals(originals, |layers| layers.write_entities_inner(entities, Some(label)))
     })
 }
 
@@ -3304,30 +3345,39 @@ fn write_import(label: &str, group: &str, entities: Vec<EntityType>, map: bool) 
 
 impl ImportLayers {
     pub(crate) fn remove_originals(&mut self, originals: &[(Handle, String)]) -> Result<(), String> {
-        self.unlock(originals.iter().map(|(_, layer)| layer.clone()))?;
+        self.replace_originals(originals, |_| Ok(()))
+    }
+
+    fn replace_originals<R>(&mut self, originals: &[(Handle, String)], add: impl FnOnce(&mut Self) -> Result<R, String>) -> Result<R, String> {
         let handles: Vec<Handle> = originals.iter().map(|(handle, _)| *handle).collect();
         let retiring = crate::identity::Retiring::read(&handles);
+        retiring.announce();
         let mut removed = Vec::new();
-        let result = (|| -> Result<(), String> {
-            for handle in &handles {
-                match request(PluginRequest::RemoveEntity { handle: *handle })? {
-                    PluginResponse::Bool(true) => removed.push(*handle),
-                    _ if entities(&[*handle])?.first().is_some_and(Option::is_none) => {}
-                    _ => return Err(crate::lang::tr(
+        let result = (|| -> Result<R, String> {
+            let added = add(self)?;
+            self.unlock(originals.iter().map(|(_, layer)| layer.clone()))?;
+            removed = remove_each(&handles);
+            let gone: HashSet<Handle> = removed.iter().copied().collect();
+            let left: Vec<Handle> = handles.iter().copied().filter(|h| !gone.contains(h)).collect();
+            if !left.is_empty() {
+                let remaining = entities(&left)?;
+                removed.extend(left.iter().zip(&remaining).filter(|(_, e)| e.is_none()).map(|(&h, _)| h));
+                if remaining.iter().any(Option::is_some) {
+                    return Err(crate::lang::tr(
                         "OCS kon een origineel object niet verwijderen.",
                         "OCS could not remove an original entity.",
-                    ).into()),
+                    ).into());
                 }
             }
-            Ok(())
+            Ok(added)
         })();
         retiring.done(removed);
-        result?;
+        let added = result?;
         if !originals.is_empty() {
             let _ = request(PluginRequest::SetDirty);
             let _ = request(PluginRequest::BumpGeometry);
         }
-        Ok(())
+        Ok(added)
     }
 
     pub(crate) fn write_entities(&mut self, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
@@ -3820,6 +3870,9 @@ mod tests {
         }
         impl PluginRequestSender for Host {
             fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+                if let PluginRequest::RemoveEntities { handles } = req {
+                    return Ok(PluginResponse::Bools(handles.into_iter().map(|handle| matches!(self.request(PluginRequest::RemoveEntity { handle }), Ok(PluginResponse::Bool(true)))).collect()));
+                }
                 Ok(match req {
                     PluginRequest::RunCommand { request: CommandRequest::RunQuiet { line } } => {
                         self.lines.lock().unwrap().push(line);
@@ -3934,6 +3987,9 @@ mod tests {
         }
         impl PluginRequestSender for Host {
             fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+                if let PluginRequest::RemoveEntities { handles } = req {
+                    return Ok(PluginResponse::Bools(handles.into_iter().map(|handle| matches!(self.request(PluginRequest::RemoveEntity { handle }), Ok(PluginResponse::Bool(true)))).collect()));
+                }
                 let me = std::thread::current().name().unwrap_or_default().to_string();
                 Ok(match req {
                     PluginRequest::RunCommand { request: CommandRequest::RunQuiet { line } } => {

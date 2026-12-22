@@ -58,14 +58,9 @@ pub fn fetch(site: &Site, collections: &[&str], progress: &dyn Fn(String)) -> Re
     } else {
         super::site::envelope(site.bbox(), &super::crs::Transformer::new(&site.crs, "EPSG:28992")?)?
     };
-    let mut out = Vec::new();
-    for c in collections {
-        let (mut features, _) = match ogcapi::fetch_items(API, c, b, 28992, Some(CURRENT), 50_000, progress) {
-            Ok(r) => r,
-            Err(_) => ogcapi::fetch_items(API, c, b, 28992, None, 50_000, progress)?,
-        };
+    let mut out = ogcapi::fetch_collections(API, collections, b, Some(CURRENT), progress)?;
+    for (_, features) in &mut out {
         features.retain(is_current);
-        out.push((c.to_string(), features));
     }
     Ok(out)
 }

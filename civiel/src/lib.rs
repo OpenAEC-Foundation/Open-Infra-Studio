@@ -1345,6 +1345,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
     let scripted = !args.is_empty() || id.is_some();
     let base = civiel::settings();
     let opt = |own: &[&str]| args.apply(&base, own);
+    let keeping_profile_scale = |own: &[&str]| -> Result<_, String> {
+        let o = opt(own)?;
+        let exaggeration = args.str("OVERHOGING").map(|_| o.exaggeration);
+        Ok((o, exaggeration))
+    };
     let path = || args.words.iter().find(|w| !w.contains(',') || std::path::Path::new(w).exists()).cloned();
     if run_grading(host, verb, args, id.clone())? {
         return Ok(());
@@ -1990,13 +1995,13 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, tr("Riool ontwerpen", "Design sewer"), id, move |p| riool::ontwerp(&o, input, design, p));
         }
         "CIV_SEWER_UPDATE" => {
-            let mut o = opt(riool::BIJWERKEN_ARGS)?;
+            let (mut o, exaggeration) = keeping_profile_scale(riool::BIJWERKEN_ARGS)?;
             if args.str("STATUS").is_none() {
                 o.nlcs.status = open_infra::nlcs::Status::N;
             }
             let w = riool::Wijziging::from_args(args)?;
             let naam = args.str("RIOOL").map(str::to_string);
-            job(host, open_infra::lang::tr("Riool bijwerken", "Update sewer"), id, move |p| riool::bijwerken(&o, naam, w, p));
+            job(host, open_infra::lang::tr("Riool bijwerken", "Update sewer"), id, move |p| riool::bijwerken(&o, naam, w, exaggeration, p));
         }
         "CIV_SEWER_PROFILE" => {
             let o = opt(&["RIOOL", "VAN", "NAAR", "PLAATS"])?;
@@ -2027,9 +2032,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, open_infra::lang::tr("GWSW-bestand", "GWSW file"), id, move |_| riool::import(&o, std::path::Path::new(&file)));
         }
         "CIV_SEWER_GWSW" => {
-            let o = opt(&["NAAM"])?;
+            let (o, exaggeration) = keeping_profile_scale(&["NAAM"])?;
             let naam = args.str("NAAM").map(str::to_string);
-            job(host, open_infra::lang::tr("GWSW overnemen", "Take over GWSW"), id, move |p| riool::van_gwsw(&o, naam, p));
+            job(host, open_infra::lang::tr("GWSW overnemen", "Take over GWSW"), id, move |p| riool::van_gwsw(&o, naam, exaggeration, p));
         }
         "CIV_COMPARE" => {
             let o = opt(&["MET", "TEKENEN", "WISSEN"])?;

@@ -36,6 +36,17 @@ fn qualified(f: &Feature, key: &str) -> Option<String> {
     Some(gwsw::resolve(dataset, &format!("#{id}")))
 }
 
+fn described(collection: &str, f: &Feature, times: &mut HashMap<String, usize>) -> uuid::Uuid {
+    let stated = |k: &str| f.props.get(k).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).unwrap_or_default();
+    let network = Some(stated("stelsel_uri")).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("[{}] {}", stated("dataset"), stated("stelsel")));
+    let mm = |p: &XY| p.map(|v| (v * 1000.0).round() as i64);
+    let place: Vec<Vec<[i64; 2]>> = f.lines.iter().map(|(line, _)| line.iter().map(mm).collect()).chain([f.points.iter().map(mm).collect()]).collect();
+    let description = format!("{:?}", (collection, network, stated("type"), stated("naam"), place));
+    let nth = times.entry(description.clone()).or_default();
+    *nth += 1;
+    identity::derive(uuid::Uuid::nil(), &format!("{description}#{nth}"))
+}
+
 fn record(f: &Feature) -> ExtendedDataRecord {
     let value = |k: &str, v: &serde_json::Value| if matches!(k, "stelsel_uri" | "dataset") { v.as_str().map(str::to_string) } else { text(v) };
     let ends = [("beginpunt_id", "uri_b"), ("eindpunt_id", "uri_e")].into_iter().filter_map(|(k, from)| qualified(f, from).map(|s| (k, identity::from_source(&s).to_string())));
@@ -117,6 +128,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
         .map(|doc| Identities::read(doc, uuid::Uuid::nil()).holders().into_iter().map(|(id, hs)| (id, hs.into_iter().filter_map(|h| doc.get_entity(h)).collect())).collect())
         .unwrap_or_default();
     let mut seen: HashSet<uuid::Uuid> = HashSet::new();
+    let mut times = HashMap::new();
     let mut outgrown: Vec<(Vec<(Handle, String)>, std::ops::Range<usize>)> = Vec::new();
     let (mut skipped, mut unstated, mut kept_as_drawn) = (0usize, 0usize, 0usize);
     let ensure = |s: &LayerSpec, layers: &mut Vec<LayerSpec>| {
@@ -133,12 +145,12 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
                 continue;
             }
             let source = qualified(feat, "uri");
-            let id = source.as_deref().map(identity::from_source);
-            if id.is_some_and(|id| !seen.insert(id)) {
+            let id = source.as_deref().map(identity::from_source).unwrap_or_else(|| described(collection, feat, &mut times));
+            if !seen.insert(id) {
                 skipped += 1;
                 continue;
             }
-            let there: &[&EntityType] = id.and_then(|id| held.get(&id)).map(Vec::as_slice).unwrap_or_default();
+            let there: &[&EntityType] = held.get(&id).map(Vec::as_slice).unwrap_or_default();
             let label = |e: &&EntityType| matches!(e, EntityType::Text(_) | EntityType::MText(_));
             let drawn: Vec<&EntityType> = there.iter().filter(|e| !label(e)).copied().collect();
             let labelled = there.iter().any(label);
@@ -191,10 +203,8 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
                     }
                 }
             }
-            if let Some(source) = &source {
-                for (part, e) in entities[first..].iter_mut().enumerate() {
-                    e.common_mut().extended_data.add_record(identity::from_file(source, part as u32));
-                }
+            for (part, e) in entities[first..].iter_mut().enumerate() {
+                e.common_mut().extended_data.add_record(identity::imported(id, part as u32, source.as_deref()));
             }
             if outgrows {
                 outgrown.push((drawn.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect(), first..entities.len()));

@@ -2,6 +2,7 @@ use roxmltree::{Document, Node};
 use crate::lang::tr;
 
 use super::crs::XY;
+use super::downloads::{side_by_side, CONNECTIONS};
 
 pub const CPT_API: &str = "https://publiek.broservices.nl/sr/cpt/v1";
 pub const BHR_API: &str = "https://publiek.broservices.nl/sr/bhrgt/v2";
@@ -554,28 +555,15 @@ pub fn fetch_bhr(id: &str) -> Result<Bhr, String> {
 }
 
 pub fn fetch_many<T: Send>(ids: &[String], f: fn(&str) -> Result<T, String>, progress: &dyn Fn(String)) -> Vec<Result<T, String>> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let done = std::sync::atomic::AtomicUsize::new(0);
-    let slots: Vec<std::sync::Mutex<Option<Result<T, String>>>> = ids.iter().map(|_| std::sync::Mutex::new(None)).collect();
-    std::thread::scope(|s| {
-        for _ in 0..6.min(ids.len()) {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let Some(id) = ids.get(i) else { break };
-                *slots[i].lock().unwrap() = Some(f(id));
-                done.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            });
-        }
-        loop {
-            let d = done.load(std::sync::atomic::Ordering::SeqCst);
-            progress(format!("BRO: {d}/{} objecten…", ids.len()));
-            if d >= ids.len() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(250));
-        }
+    let mut found: Vec<Result<T, String>> = ids.iter().map(|_| Err("niet opgehaald".into())).collect();
+    let mut done = 0;
+    let _ = side_by_side(CONNECTIONS, (0..ids.len()).collect(), |&i| f(&ids[i]), |i, answer| {
+        found[i] = answer;
+        done += 1;
+        progress(format!("BRO: {done}/{} objecten…", ids.len()));
+        Ok::<_, std::convert::Infallible>(Vec::new())
     });
-    slots.into_iter().map(|m| m.into_inner().unwrap().unwrap_or_else(|| Err("niet opgehaald".into()))).collect()
+    found
 }
 
 #[cfg(test)]
