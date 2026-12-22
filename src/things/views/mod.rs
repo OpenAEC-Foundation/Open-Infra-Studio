@@ -368,7 +368,7 @@ pub fn counted(doc: &CadDocument) -> Vec<(Uuid, Shown)> {
     let ids = Identities::read(doc, Uuid::nil());
     let mut groups: BTreeMap<Uuid, (Uuid, Vec<(u32, Option<Ring>, &EntityType)>)> = BTreeMap::new();
     for e in doc.entities() {
-        if crate::identity::view_of(e).is_some() || e.common().extended_data.get_record(record::APP).is_none() {
+        if crate::identity::view_of(e).is_some() || !record::carried_by(e) {
             continue;
         }
         let id = ids.get(e.common().handle);
@@ -393,7 +393,7 @@ pub(super) fn fractions(parts: &[Vec<XY>]) -> Vec<Vec<f64>> {
 }
 
 pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) -> Option<Shown> {
-    let record = parts.iter().find_map(|(_, _, e)| match Record::decode(e.common().extended_data.get_record(record::APP)?) {
+    let record = parts.iter().find_map(|(_, _, e)| match record::of(e)? {
         Read::Thing(r) => Some(r),
         _ => None,
     })?;

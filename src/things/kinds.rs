@@ -167,6 +167,10 @@ impl Property {
         self.value_type.unwrap_or(ValueType::Number)
     }
 
+    pub fn text_name(&self, text: &str, language: &str) -> String {
+        if self.value_type() == ValueType::Term { self.term_name(text, language) } else { text.to_string() }
+    }
+
     pub fn term_name(&self, term: &str, language: &str) -> String {
         self.names.get(language).or_else(|| self.names.get("en")).and_then(|n| n.get(term)).cloned().unwrap_or_else(|| term.replace('_', " "))
     }
@@ -817,7 +821,7 @@ impl Kind {
         let along = rotation.as_deref().and_then(|r| value(r).number()).map(|(v, _)| v).filter(|v| v.is_finite());
         let metres = |n: &Option<String>| n.as_deref().and_then(|n| value(n).number()).map(|(v, _)| v).filter(|v| v.is_finite() && *v > 0.0);
         let shape = outline.as_deref().and_then(|o| match value(o) {
-            crate::things::record::Value::Term(t) => Some(t),
+            crate::things::record::Value::Text(t) => Some(t),
             _ => None,
         });
         match shape.as_deref() {

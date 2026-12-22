@@ -41,8 +41,7 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
         out.push_str(&match found {
             Value::Number(n) => super::number(n / unit.map_or(1.0, Unit::to_si), language),
             Value::Elevation(e) => super::number(e.metres() / unit.map_or(1.0, Unit::to_si), language),
-            Value::Text(t) => t,
-            Value::Term(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.term_name(&t, language)),
+            Value::Text(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),
             Value::Table(_) | Value::Unknown(_) => "?".into(),
         });
         rest = &rest[open + close + 1..];
@@ -166,7 +165,7 @@ pub fn followed(tag: &str) -> bool {
 
 pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
     let term = |p: &str| match value(p) {
-        Value::Term(t) => Some(t),
+        Value::Text(t) => Some(t),
         _ => None,
     };
     let mut out = Vec::new();

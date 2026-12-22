@@ -77,12 +77,12 @@ fn step_one_sources_give_values_known_from_outside() {
     assert!(matches!(plastic.properties["invert_start"], Value::Elevation(e) if (e.in_datum(7839).unwrap() - 3.258).abs() < 0.0005));
     assert!((metres(&plastic.properties["diameter"]) - 0.150).abs() < 1e-9);
     assert!(plastic.properties.get("inside_diameter").is_none_or(|v| matches!(v, Value::Unknown(_))), "the bore of a relined pipe is not the old pipe's");
-    assert_eq!(plastic.properties["flow"], Value::Term("gravity".into()));
-    assert_eq!(one(&sewers, "73098").properties["flow"], Value::Term("pressure".into()), "a rising main is not drawn as a gravity sewer");
+    assert_eq!(plastic.properties["flow"], Value::Text("gravity".into()));
+    assert_eq!(one(&sewers, "73098").properties["flow"], Value::Text("pressure".into()), "a rising main is not drawn as a gravity sewer");
     assert_eq!(one(&sewers, "67098").properties["system"], Value::Unknown(Reason::Unmapped), "an overflow may not carry wastewater");
     let chambers = delivered("christchurch-wastewater-manholes", &kinds);
     assert!((metres(&one(&chambers, "13396").properties["depth"]) - 1.399).abs() < 0.0005);
-    assert_eq!(one(&chambers, "42911").properties["outline"], Value::Term("rectangular".into()), "a rectangular chamber is not drawn round");
+    assert_eq!(one(&chambers, "42911").properties["outline"], Value::Text("rectangular".into()), "a rectangular chamber is not drawn round");
 
     let pipes = delivered("invented-sewer-pipes", &kinds);
     let both = one(&pipes, "P01036");

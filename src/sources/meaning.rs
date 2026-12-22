@@ -171,10 +171,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
         return Value::Text(out);
     }
     if let Some(value) = &source.value {
-        return match property.value_type() {
-            ValueType::Term => Value::Term(value.as_str().unwrap_or_default().to_owned()),
-            _ => Value::Text(value.as_str().unwrap_or_default().to_owned()),
-        };
+        return Value::Text(value.as_str().unwrap_or_default().to_owned());
     }
     for missing in &source.missing {
         if let Missing::When(when) = missing {
@@ -206,7 +203,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
                 word = word.rsplit(['/', '#']).next().unwrap_or_default().to_owned();
             }
             let term = if source.map.is_empty() { property.terms.iter().find(|t| **t == word).cloned() } else { source.map.get(&word).cloned() };
-            term.map(Value::Term).unwrap_or(Value::Unknown(Reason::Unmapped))
+            term.map(Value::Text).unwrap_or(Value::Unknown(Reason::Unmapped))
         }
         ValueType::Table => Value::Unknown(Reason::Absent),
         ValueType::Number => {
@@ -660,7 +657,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
         };
         let Some(kind) = kinds.get(&thing.kind) else { continue };
         let found = if expected.property == STATUS {
-            serde_json::to_value(thing.status).ok().and_then(|s| s.as_str().map(|s| Value::Term(s.to_owned()))).unwrap_or(Value::Unknown(Reason::Unreadable))
+            serde_json::to_value(thing.status).ok().and_then(|s| s.as_str().map(|s| Value::Text(s.to_owned()))).unwrap_or(Value::Unknown(Reason::Unreadable))
         } else {
             thing.value(kind, &expected.property)
         };
@@ -673,7 +670,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
                 };
                 value.is_some_and(|value| (want - value).abs() <= expected.tolerance)
             }
-            (Expectation::Text(want), Value::Text(got) | Value::Term(got)) => want == got,
+            (Expectation::Text(want), Value::Text(got)) => want == got,
             (Expectation::Unknown { unknown }, Value::Unknown(reason)) => unknown == reason,
             _ => false,
         };
@@ -691,7 +688,7 @@ fn as_expected(found: &Value) -> String {
             Some(datum) => format!("{} {}", e.metres(), tr(&format!("met \"datum\": \"EPSG:{datum}\""), &format!("with \"datum\": \"EPSG:{datum}\""))),
             None => e.metres().to_string(),
         },
-        Value::Text(t) | Value::Term(t) => json!(t).to_string(),
+        Value::Text(t) => json!(t).to_string(),
         Value::Table(_) => tr("een tabel", "a table").into(),
         Value::Unknown(reason) => json!({ "unknown": reason }).to_string(),
     }

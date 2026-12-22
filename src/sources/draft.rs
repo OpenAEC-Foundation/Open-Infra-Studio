@@ -138,8 +138,7 @@ pub fn says(value: &Value, property: Option<&Property>) -> String {
             Some(d) => format!("{} m {}", number(e.in_datum(d).unwrap_or_default()), datum_name(&format!("EPSG:{d}"))),
             None => format!("{} m {}", number(e.without_reference().unwrap_or_default()), tr("zonder peil", "without reference")),
         },
-        Value::Text(t) => t.clone(),
-        Value::Term(t) => property.map_or_else(|| t.clone(), |p| term_name(p, t)),
+        Value::Text(t) => property.map_or_else(|| t.clone(), |p| p.text_name(t, language())),
         Value::Table(rows) => format!("{} {}", rows.len(), tr("rijen", "rows")),
         Value::Unknown(r) => format!("{} ({})", tr("onbekend", "unknown"), reason(r)),
     }

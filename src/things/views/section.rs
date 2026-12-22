@@ -839,7 +839,7 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
     for item in &items {
         let status = status_of(&item.shown.record);
         let term = |p: &str| match item.shown.record.value(item.kind, p) {
-            Value::Term(t) => Some(t),
+            Value::Text(t) => Some(t),
             _ => None,
         };
         let look = looks.look(&item.kind.kind, View::Section, status, &term);
