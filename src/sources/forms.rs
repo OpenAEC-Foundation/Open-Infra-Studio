@@ -935,7 +935,7 @@ fn levels_and_numbers() -> Json {
 fn kinds_answer() -> Json {
     let mut answer = json!({
         "kinds": kinds().iter().map(kind_json).collect::<Vec<_>>(),
-        "subjects": form::subjects(),
+        "subject": {"when": "only in a form for images or heights; a source of objects has the subject of its kind", "one_of": form::subjects()},
         "statuses": {
             "existing": "there now, and the design keeps it",
             "planned": "not there yet: the supplier or the design means to build it",
@@ -1398,10 +1398,6 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     if form.attribution.is_empty() {
         form.questions.push(question("attribution", tr("Hoe wil de leverancier genoemd worden?", "How does the supplier want to be credited?"), attribution.iter().map(|s| Evidence::words(s.clone(), "layer")).collect()));
     }
-    form.subject = form.subject.or(kind.subject);
-    if form.subject.is_none() {
-        form.questions.push(question("subject", format!("{} {}", tr("Wat bevat de bron? Eén van", "What does the source hold? One of"), serde_json::to_value(form::subjects()).unwrap_or_default().as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")), Vec::new()));
-    }
     form.questions.push(question("check.expect.values", tr("Reken voor één object uit het voorbeeld met de hand uit wat er in de tekening moet komen (eenheid, leeg, term) en zet dat in check.expect.values.", "Work out by hand, for one object of the sample, what must come into the drawing (unit, empty, term) and put it in check.expect.values."), Vec::new()));
     let n = sample.len();
     form.check = Some(Check { sample: Some(Sample { area: area.bbox, crs: area.crs.clone() }), expect: Expect { count: count.map(|c| [c as usize; 2]).or(whole.then_some([n, n])), values: Vec::new() }, ..Check::default() });
@@ -1458,7 +1454,7 @@ fn list() -> Json {
             "finished": k.finished,
             "terms": k.terms,
             "note": k.note,
-            "subject": form.as_ref().and_then(|f| f.subject),
+            "subject": k.subject,
             "coverage": form.as_ref().and_then(|f| f.coverage.clone()),
             "filled_by": form.as_ref().and_then(|f| f.filled_by.clone()),
             "checked_by": form.as_ref().and_then(|f| f.check.as_ref()).and_then(|c| c.by.clone()),
