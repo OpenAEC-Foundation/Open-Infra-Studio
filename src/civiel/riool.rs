@@ -569,11 +569,11 @@ impl Net {
             let arriving: Vec<Option<f64>> = self.incoming(naar).map(|k| &self.leidingen[k]).filter(|o| o.bestaand).map(|o| o.bob_naar).collect();
             let existing = match (onward.is_empty(), self.outgoing(naar).next()) {
                 (false, _) => onward,
-                (true, None) if arriving.iter().any(Option::is_some) => vec![arriving.into_iter().flatten().reduce(f64::min)],
-                (true, None) => arriving.into_iter().take(1).collect(),
+                (true, None) => arriving,
                 (true, Some(_)) => Vec::new(),
             };
-            for bob in existing {
+            if !existing.is_empty() {
+                let bob = existing.into_iter().flatten().reduce(f64::min);
                 match bob {
                     Some(bob) if arrive < bob - 1e-3 => warn.push(t!(
                         "leiding {} komt in put {} {} m onder de BOB van de bestaande leiding ({})",
