@@ -356,6 +356,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "crs": delivery.crs,
         });
         let left_out: usize = delivery.notes.iter().map(|n| if let fetch::Note::FilteredHere { dropped, .. } = n { *dropped } else { 0 }).sum();
+        if let Some(nowhere) = delivery.without_position() {
+            report["without_position"] = json!(nowhere);
+        }
         if let Some(missing) = delivery.companions_refused() {
             report["companions_refused"] = json!(missing);
         }
@@ -821,8 +824,9 @@ pub fn left_out_for_being_empty(report: &Json) -> Vec<String> {
     }).collect()
 }
 
-pub fn companions_refused(report: &Json) -> Vec<String> {
-    distinct(report["layers"].as_array().into_iter().flatten().filter_map(|l| l["companions_refused"].as_str()))
+pub fn said_of_the_file(report: &Json) -> Vec<String> {
+    let layers = || report["layers"].as_array().into_iter().flatten();
+    distinct(["companions_refused", "without_position"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
 }
 
 pub fn says(report: &Json) -> String {
@@ -850,7 +854,7 @@ pub fn says(report: &Json) -> String {
     }
     parts.extend(nothing_here(report));
     parts.extend(left_out_for_being_empty(report));
-    parts.extend(companions_refused(report));
+    parts.extend(said_of_the_file(report));
     let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
     let total = |key: &str| layers.iter().filter_map(|l| l[key].as_u64()).sum::<u64>();
     let once = |key: &str| distinct(layers.iter().filter_map(|l| l[key].as_str()));

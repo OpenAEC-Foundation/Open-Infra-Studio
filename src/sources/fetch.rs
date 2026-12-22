@@ -135,6 +135,7 @@ pub enum Note {
     NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize },
     EnclosingAreaUnseen,
     CompanionsRefused { files: Vec<String> },
+    WithoutPosition { rows: u64 },
 }
 
 impl Delivery {
@@ -156,6 +157,14 @@ impl Delivery {
         let unseen = self.notes.iter().any(|note| matches!(note, Note::EnclosingAreaUnseen)).then(|| tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned());
         let why: Vec<String> = outside.into_iter().chain(sent).chain(unseen).collect();
         Some(if why.is_empty() { tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned() } else { why.join(" ") })
+    }
+
+    pub fn without_position(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| match note {
+            Note::WithoutPosition { rows: 1 } => Some(tr("1 rij in het bestand heeft geen leesbare positie en is niet geplaatst: nergens staat waar die ligt.", "1 row in the file has no readable position and was not placed: nothing says where it lies.").to_owned()),
+            Note::WithoutPosition { rows } => Some(format!("{rows} {}", tr("rijen in het bestand hebben geen leesbare positie en zijn niet geplaatst: nergens staat waar ze liggen.", "rows in the file have no readable position and were not placed: nothing says where they lie."))),
+            _ => None,
+        })
     }
 
     pub fn companions_refused(&self) -> Option<String> {
