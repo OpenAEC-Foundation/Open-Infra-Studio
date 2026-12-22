@@ -69,6 +69,7 @@ las = { version = "0.9.5", features = ["laz"] }
 las-crs = "0.1"
 # Civil: TIN (Delaunay) for terrain from survey points
 delaunator = "1"
+spade = "2.15.1"
 # 3D: triangulating planar polygons with holes (3D BAG surfaces, BGT areas)
 earcutr = "0.4"
 # Point clouds (Civiel → Puntenwolk): the E57, PLY, PTS and XYZ readers and

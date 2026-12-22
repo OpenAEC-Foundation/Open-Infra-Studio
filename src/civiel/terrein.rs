@@ -10,6 +10,8 @@ use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::nlcs::Element;
 
+mod roles;
+
 pub type P3 = [f64; 3];
 
 #[derive(Clone)]
@@ -446,6 +448,7 @@ pub enum TinSource {
     Ahn,
     Selection,
     Points,
+    Coded { selected: bool, roles: String, table: Option<std::path::PathBuf> },
     Layer(String),
     Puntenwolk(super::puntenwolk::TinVraag),
     Form(Box<Heights>),
@@ -473,6 +476,12 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let mut sel: HashSet<Handle> = match &source {
         TinSource::Auto | TinSource::Selection => crate::bridge::selection().unwrap_or_default().into_iter().collect(),
         TinSource::Ahn | TinSource::Form(_) | TinSource::Puntenwolk(_) => HashSet::new(),
+        TinSource::Coded { selected, .. } => {
+            let only = if *selected { Some(crate::bridge::selection()?.into_iter().collect::<HashSet<_>>()) } else { None };
+            doc.model_space_entities()
+                .filter(|e| only.as_ref().is_none_or(|set| set.contains(&e.common().handle)) && crate::object_data::DrawingPoint::is_survey(e))
+                .map(|e| e.common().handle).collect()
+        }
         TinSource::Points => doc
             .model_space_entities()
             .filter(|e| {
@@ -483,6 +492,9 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
             .collect(),
         TinSource::Layer(name) => doc.model_space_entities().filter(|e| e.common().layer.eq_ignore_ascii_case(name)).map(|e| e.common().handle).collect(),
     };
+    if sel.is_empty() && matches!(source, TinSource::Coded { .. }) {
+        return Err(crate::lang::tr("geen meetpunten voor ROLLEN", "no survey points for ROLLEN").into());
+    }
     if sel.is_empty() && matches!(source, TinSource::Selection | TinSource::Points | TinSource::Layer(_)) {
         return Err(match source {
             TinSource::Points => "geen meetpunten (OG-HOOGTEPUNT) of breuklijnen in de tekening".into(),
@@ -498,6 +510,8 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let mut claims = Vec::new();
     let mut spacing = opt.ahn_spacing;
     let mut site_edge = None;
+    let mut lines = Vec::new();
+    let mut report = String::new();
     let (points, source, provider, vertical) = if sel.is_empty() {
         let (bron, area) = match &source {
             TinSource::Form(h) => (super::Hoogtebron::of_form(&ctx, &h.form, h.layer.as_deref())?, h.area),
@@ -534,7 +548,14 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         (pts, format!("{} om de {} m", bron.label(), spacing), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
-        let points = points_from_in(&doc, &sel, ctx.f, &mut references);
+        let points = if let TinSource::Coded { roles, table, .. } = &source {
+            let input = roles::survey(&doc, &sel, ctx.f, &mut references, roles, table.as_deref())?;
+            lines = input.lines;
+            report = input.report;
+            input.points
+        } else {
+            points_from_in(&doc, &sel, ctx.f, &mut references)
+        };
         let reference = references.for_calculation().map_err(|why| format!("{why}. {}", crate::lang::tr(
             "Selecteer punten met dezelfde hoogtereferentie.", "Select points with a common height reference.",
         )))?;
@@ -542,7 +563,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     };
     progress(format!("Driehoeken maken van {} punten…", points.len()));
     let max_edge = if sel.is_empty() { spacing * 3.0 } else { opt.max_edge } * ctx.f;
-    let tin = Tin::build(&points, max_edge)?;
+    let tin = if lines.is_empty() { Tin::build(&points, max_edge)? } else { roles::constrained(&points, &lines, max_edge)? };
     let tin = match site_edge {
         Some(rect) => tin.cut_to(rect).ok_or_else(|| crate::lang::tr("de bron heeft geen hoogtes binnen het projectgebied", "the source has no heights inside the project area").to_owned())?,
         None => tin,
@@ -592,7 +613,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let (handles, replaced) = handles;
     let written = handles.len();
     Ok(format!(
-        "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}",
+        "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}{report}",
         tin.points.len(),
         tin.triangles.len(),
         nap(zmin / ctx.f, 2),

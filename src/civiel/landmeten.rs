@@ -503,6 +503,8 @@ fn yes() -> bool {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CodeDef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tin: Option<String>,
     pub code: String,
     pub soort: String,
     #[serde(default)]
@@ -731,9 +733,13 @@ pub struct Linework {
 }
 
 pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
+    collect_lines(table, points, None)
+}
+
+pub(super) fn collect_lines(table: &CodeTable, points: &[SurveyPoint], gaps: Option<&HashSet<usize>>) -> Linework {
     let mut lw = Linework::default();
     let mut open: HashMap<(usize, String), usize> = HashMap::new();
-    let mut done: Vec<bool> = Vec::new();
+    let mut interrupted = HashSet::new();
     for (i, p) in points.iter().enumerate() {
         let Some(c) = table.read(&p.code) else {
             if let Some(w) = p.code.split_whitespace().next() {
@@ -748,14 +754,25 @@ pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
             CodeKind::Line => {
                 let key = (c.def, c.line.clone());
                 let has = |k: Control| c.controls.contains(&k);
+                let omitted = gaps.is_some_and(|indices| indices.contains(&i));
                 if has(Control::Begin) {
                     open.remove(&key);
+                    interrupted.remove(&key);
+                }
+                if omitted || (gaps.is_some() && p.z.is_none()) {
+                    if has(Control::End) || has(Control::Close) {
+                        open.remove(&key);
+                        interrupted.remove(&key);
+                    } else if omitted || has(Control::Begin) {
+                        open.remove(&key);
+                        interrupted.insert(key);
+                    }
+                    continue;
                 }
                 let f = match open.get(&key) {
                     Some(&f) => f,
                     None => {
                         lw.figures.push(Figure { def: c.def, line: c.line.clone(), nodes: Vec::new(), indices: Vec::new(), names: Vec::new(), closed: false });
-                        done.push(false);
                         open.insert(key.clone(), lw.figures.len() - 1);
                         lw.figures.len() - 1
                     }
@@ -766,9 +783,10 @@ pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
                 fig.nodes.push(([p.e, p.n, p.z.unwrap_or(0.0)], mark));
                 fig.names.push(p.name.clone());
                 if has(Control::Close) {
-                    fig.closed = true;
+                    fig.closed = !interrupted.remove(&key);
                     open.remove(&key);
                 } else if has(Control::End) {
+                    interrupted.remove(&key);
                     open.remove(&key);
                 }
             }
@@ -786,10 +804,12 @@ pub fn arc3(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Vec<[f64; 3]> {
     if cross.abs() < 1e-6 * span * span {
         return vec![b, c];
     }
-    let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
-    let sq = |p: [f64; 3]| p[0] * p[0] + p[1] * p[1];
-    let ux = (sq(a) * (b[1] - c[1]) + sq(b) * (c[1] - a[1]) + sq(c) * (a[1] - b[1])) / d;
-    let uy = (sq(a) * (c[0] - b[0]) + sq(b) * (a[0] - c[0]) + sq(c) * (b[0] - a[0])) / d;
+    let (bx, by) = (b[0] - a[0], b[1] - a[1]);
+    let (cx, cy) = (c[0] - a[0], c[1] - a[1]);
+    let bb = bx * bx + by * by;
+    let cc = cx * cx + cy * cy;
+    let ux = a[0] + (bb * cy - cc * by) / (2.0 * cross);
+    let uy = a[1] + (bx * cc - cx * bb) / (2.0 * cross);
     let r = (a[0] - ux).hypot(a[1] - uy);
     let ang = |p: [f64; 3]| (p[1] - uy).atan2(p[0] - ux);
     let ccw = cross > 0.0;
@@ -1622,7 +1642,7 @@ mod tests {
                 scheiding: "/".into(),
                 lijnnummers: true,
             };
-            let def = |code: &str| CodeDef { code: code.into(), soort: "punt".into(), omschrijving: String::new(), nlcs: None, laag: Some("OI-TEST".into()), symbool: None, attributen: Vec::new() };
+            let def = |code: &str| CodeDef { tin: None, code: code.into(), soort: "punt".into(), omschrijving: String::new(), nlcs: None, laag: Some("OI-TEST".into()), symbool: None, attributen: Vec::new() };
             let table = CodeTable { versie: 1, toelichting: String::new(), stuurcodes, codes: vec![def(""), def("SBM")], bron: "test".into(), waarschuwingen: Vec::new() };
             let points = vec![
                 SurveyPoint { name: "".into(), e: 105000.0, n: 425000.0, z: Some(1.0), code: "123".into() },
