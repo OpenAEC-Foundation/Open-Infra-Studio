@@ -474,14 +474,10 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let drawing = project::file()?;
     let chosen = chosen_file(ch, &drawing)?;
     project::save(&drawing)?;
-    let revised = if ch.revision {
-        let (revised, _) = new_revision()?;
-        project::save(&drawing)?;
-        Some(revised)
-    } else {
-        None
-    };
     let mut doc = project::read(&drawing)?;
+    if ch.revision {
+        revise_copy(&mut doc)?;
+    }
     let drawing_id = DrawingId::read().id;
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
@@ -531,12 +527,13 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     drop(back);
     let time = now();
     let frozen_views: Vec<Named> = c.views.iter().cloned().map(|v| with_frozen(v, true)).collect();
-    bridge::as_one_step(tr("Open Infra: uitgeven", "Open Infra: issue"), || {
+    let revised = bridge::as_one_step(tr("Open Infra: uitgeven", "Open Infra: issue"), || {
+        let revised = if ch.revision { Some(new_revision()?.0) } else { None };
         bridge::xrecords_write(&owned(PATH), record(n, &time, &c, ch, &sent, &files))?;
         if !frozen_views.is_empty() {
             bridge::xrecords_write(&owned(place::VIEW_PATH), frozen_views)?;
         }
-        Ok::<_, String>(())
+        Ok::<_, String>(revised)
     })?;
     super::follow::forget_here();
     let unsaved = project::save(&drawing).err();
@@ -650,6 +647,18 @@ fn labels(n: usize) -> String {
         1 => tr("1 label", "1 label").to_string(),
         n => format!("{} {}", grouped(n), tr("labels", "labels")),
     }
+}
+
+fn revise_copy(doc: &mut CadDocument) -> Result<(), String> {
+    let updated = stale(doc)?.labels;
+    let layers: Vec<String> = updated.iter().map(|e| e.common().layer.clone()).collect();
+    bridge::refuse_locked(tr("Open Infra: nieuwe revisie", "Open Infra: new revision"), &layers)?;
+    for label in updated {
+        if let Some(e) = doc.get_entity_mut(label.common().handle) {
+            *e = label;
+        }
+    }
+    Ok(())
 }
 
 pub fn new_revision() -> Result<(Json, String), String> {
