@@ -781,7 +781,7 @@ mod tests {
         assert!((asfalt.area - 0.0002).abs() < 1e-9, "{}", asfalt.area);
         assert_eq!(asfalt.main().1, "m²");
         assert!(!q.rows[1].nlcs());
-        assert!(csv(&q).lines().nth(1).unwrap().starts_with("N-WE-VH-GESLOTENVERHARDING_ASFALT-G;N;WE;VH;Geslotenverharding asfalt;G;2;2;"));
+        assert!(csv(&q).lines().nth(1).unwrap().starts_with(crate::lang::tr("N-WE-VH-GESLOTENVERHARDING_ASFALT-G;N;WE;VH;Geslotenverharding asfalt;G;2;2;", "N-WE-VH-GESLOTENVERHARDING_ASFALT-G,N,WE,VH,Geslotenverharding asfalt,G,2,2,")));
         assert_eq!(per_object(&q).len(), 1);
     }
 
@@ -929,7 +929,7 @@ mod tests {
         assert!((r.duplicate_length - (40.0 + 10.0 + 10.0 + 10.0004)).abs() < 1e-3, "{}", r.duplicate_length);
         assert!((r.area - 100.0).abs() < 1e-9);
         assert!(q.duplicates_note().unwrap().contains(L));
-        assert!(csv(&q).lines().find(|l| l.starts_with(L)).unwrap().ends_with(";4;70,00"));
+        assert!(csv(&q).lines().find(|l| l.starts_with(L)).unwrap().ends_with(crate::lang::tr(";4;70,00", ",4,70.00")));
         assert_eq!(per_object(&q)[0].duplicates, 4);
     }
 }

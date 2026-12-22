@@ -8,6 +8,7 @@ use serde::Deserialize;
 use super::as_profiel::{self, Alignment, AxisInput, Seg};
 use super::ontwerpcriteria::Value;
 use super::{record, station, Ctx, Out};
+use crate::lang::DecimalMark;
 use crate::gis::crs::XY;
 use crate::nlcs::{Element, LayerSpec};
 
@@ -276,7 +277,7 @@ fn tx(nl_text: String, en_text: String) -> String {
 }
 
 fn comma(v: f64, d: usize) -> String {
-    format!("{v:.d$}").replace('.', ",")
+    format!("{v:.d$}").with_decimal_mark()
 }
 
 fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignment) -> EntityType {

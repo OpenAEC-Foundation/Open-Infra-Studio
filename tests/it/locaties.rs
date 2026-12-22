@@ -297,9 +297,9 @@ fn tekenblad_kiest_het_formaat() {
 #[test]
 fn nap_notatie() {
     use open_infra::hoogte::nap;
-    assert_eq!(nap(2.434, 2), "+2,43");
-    assert_eq!(nap(-6.1, 2), "-6,10");
-    assert_eq!(nap(322.5, 1), "+322,5");
+    assert_eq!(nap(2.434, 2), open_infra::lang::tr("+2,43", "+2.43"));
+    assert_eq!(nap(-6.1, 2), open_infra::lang::tr("-6,10", "-6.10"));
+    assert_eq!(nap(322.5, 1), open_infra::lang::tr("+322,5", "+322.5"));
 }
 
 #[derive(Debug, Clone, PartialEq)]

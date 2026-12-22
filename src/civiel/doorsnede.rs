@@ -260,6 +260,15 @@ impl Things {
         things_fingerprint(&self.shown)
     }
 
+    pub fn heights_said(&self, surface: &Maaiveld) -> String {
+        let ground = surface.reference();
+        match self.datum.filter(|_| !self.shown.is_empty()) {
+            _ if ground.known() => tr_format!("hoogtes in {}", "heights in {}", ground.label()),
+            Some(objects) => tr_format!("maaiveld zonder genoemd peil, objecten in {}", "ground without a named height datum, objects in {}", crate::things::views::datum_name(objects)),
+            None => tr("maaiveld zonder genoemd peil", "ground without a named height datum").to_string(),
+        }
+    }
+
     pub fn trace(&self, line: &[XY], near: Nearby) -> (Vec<Trace>, Vec<Untraced>) {
         if self.shown.is_empty() {
             return Default::default();

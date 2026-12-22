@@ -6,6 +6,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use super::heights::{HeightReference, HeightReferences};
 use super::levering::Delivery;
 use super::{record, v3, Ctx, Out};
+use crate::lang::{tr, tr_format};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::nlcs::Element;
@@ -87,7 +88,7 @@ impl Tin {
         let mut seen = HashSet::new();
         let pts: Vec<P3> = points.iter().copied().filter(|p| seen.insert(((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64))).collect();
         if pts.len() < 3 {
-            return Err(format!("een terrein heeft minstens drie punten met een hoogte nodig ({} gevonden)", pts.len()));
+            return Err(tr_format!("een terrein heeft minstens drie punten met een hoogte nodig ({} gevonden)", "a terrain needs at least three points with a level ({} found)", pts.len()));
         }
         let c = [pts.iter().map(|p| p[0]).sum::<f64>() / pts.len() as f64, pts.iter().map(|p| p[1]).sum::<f64>() / pts.len() as f64];
         let d: Vec<delaunator::Point> = pts.iter().map(|p| delaunator::Point { x: p[0] - c[0], y: p[1] - c[1] }).collect();
@@ -107,7 +108,7 @@ impl Tin {
             triangles.push([t[0], t[1], t[2]]);
         }
         if triangles.is_empty() {
-            return Err("geen driehoeken: liggen de punten op één lijn, of is de maximale ribbe te kort?".into());
+            return Err(tr("geen driehoeken: liggen de punten op één lijn, of is de maximale ribbe te kort?", "no triangles: are the points on one line, or is the longest edge too short?").into());
         }
         Ok(Tin::assemble(pts, triangles))
     }
@@ -392,7 +393,7 @@ const MAX_TRIANGLES: usize = 120_000;
 static TERRAINS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub(crate) fn next_name() -> String {
-    format!("Terrein {}", TERRAINS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)
+    format!("{} {}", tr("Terrein", "Terrain"), TERRAINS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)
 }
 
 pub fn draw(ctx: &Ctx, tin: &Tin, name: &str, source: &str, max_edge_m: f64, place: &[(&'static str, String)], out: &mut Out) -> Result<(crate::nlcs::LayerSpec, usize), String> {
@@ -485,9 +486,9 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     };
     if sel.is_empty() && matches!(source, TinSource::Selection | TinSource::Points | TinSource::Layer(_)) {
         return Err(match source {
-            TinSource::Points => "geen meetpunten (OG-HOOGTEPUNT) of breuklijnen in de tekening".into(),
-            TinSource::Layer(n) => format!("niets op laag {n}"),
-            _ => "niets geselecteerd".into(),
+            TinSource::Points => tr("geen meetpunten (OG-HOOGTEPUNT) of breuklijnen in de tekening", "no survey points (OG-HOOGTEPUNT) or breaklines in the drawing").into(),
+            TinSource::Layer(n) => tr_format!("niets op laag {n}", "nothing on layer {n}"),
+            _ => tr("niets geselecteerd", "nothing selected").into(),
         });
     }
     if fetched {
@@ -505,7 +506,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         };
         let area = match area {
             Some(a) => a,
-            None => ctx.site.as_ref().map(|s| s.bbox()).ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?,
+            None => ctx.site.as_ref().map(|s| s.bbox()).ok_or(tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?,
         };
         let (used, note) = if crate::settings::things() {
             bron.source().thinned(bron.in_source(area)?, opt.ahn_spacing.max(0.5), MOST_POINTS)
@@ -531,16 +532,16 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         }
         site_edge = crate::settings::things().then(|| bron.drawing_rect_of(area));
         let pts = bron.grid_points_in(&ctx, area, used, site_edge.is_some(), progress)?;
-        (pts, format!("{} om de {} m", bron.label(), spacing), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
+        (pts, tr_format!("{} om de {} m", "{} every {} m", bron.label(), spacing), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
         let points = points_from_in(&doc, &sel, ctx.f, &mut references);
         let reference = references.for_calculation().map_err(|why| format!("{why}. {}", crate::lang::tr(
             "Selecteer punten met dezelfde hoogtereferentie.", "Select points with a common height reference.",
         )))?;
-        (points, format!("{} geselecteerde elementen", sel.len()), None, reference)
+        (points, tr_format!("{} geselecteerde elementen", "{} selected elements", sel.len()), None, reference)
     };
-    progress(format!("Driehoeken maken van {} punten…", points.len()));
+    progress(tr_format!("Driehoeken maken van {} punten…", "Making triangles from {} points…", points.len()));
     let max_edge = if sel.is_empty() { spacing * 3.0 } else { opt.max_edge } * ctx.f;
     let tin = Tin::build(&points, max_edge)?;
     let tin = match site_edge {
@@ -548,7 +549,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         None => tin,
     };
     if tin.triangles.len() > MAX_TRIANGLES {
-        return Err(format!("{} driehoeken is te veel voor de tekening; kies een grotere puntafstand of een kleiner gebied", tin.triangles.len()));
+        return Err(tr_format!("{} driehoeken is te veel voor de tekening; kies een grotere puntafstand of een kleiner gebied", "{} triangles is too many for the drawing; choose a larger point spacing or a smaller area", tin.triangles.len()));
     }
     use super::levering::{Origin, Placement};
     let origin = if provider.is_some() { Origin::Model } else { Origin::Survey };
@@ -576,7 +577,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     super::api::note("laag", faces.name.clone());
     super::api::note("hoogte_min", zmin / ctx.f);
     super::api::note("hoogte_max", zmax / ctx.f);
-    progress("Terrein tekenen…".into());
+    progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
     let status = faces.name.chars().next().unwrap_or('B').to_string();
     let credit = provider.as_ref().map(|(_, attribution)| attribution.clone());
     let handles = crate::bridge::credited(&name, credit, || {
@@ -591,8 +592,9 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     })?;
     let (handles, replaced) = handles;
     let written = handles.len();
-    Ok(format!(
+    Ok(tr_format!(
         "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}",
+        "{name}: {} points, {} triangles, {} to {} m{} ({source}) — {written} elements on {}.{}{}",
         tin.points.len(),
         tin.triangles.len(),
         nap(zmin / ctx.f, 2),
@@ -711,15 +713,15 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
-    let (tin, said, _) = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken")?;
+    let (tin, said, _) = surface_tin(&doc, which)?.ok_or(tr("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken", "no terrain: make a TIN first (Surface → Make TIN) or select 3D faces"))?;
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / ctx.f, hi / ctx.f);
     let interval = opt.interval.max(0.01);
     let levels = crate::gis::terrain::levels((lo, hi), interval);
     if levels.len() > 2000 {
-        return Err(format!("{} hoogtelijnen is te veel: kies een groter interval", levels.len()));
+        return Err(tr_format!("{} hoogtelijnen is te veel: kies een groter interval", "{} contours is too many: choose a larger interval", levels.len()));
     }
-    progress(format!("{} hoogtelijnen berekenen…", levels.len()));
+    progress(tr_format!("{} hoogtelijnen berekenen…", "Computing {} contours…", levels.len()));
     let minor = ctx.layer("OG", "HOOGTELIJN_MINOR", Element::G)?;
     let major = ctx.layer("OG", "HOOGTELIJN_MAJOR", Element::G)?;
     let major_t = ctx.layer("OG", "HOOGTELIJN_MAJOR", Element::T)?;
@@ -731,7 +733,9 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     for level in levels {
         let big = is_major(level);
         let spec = if big { &major } else { &minor };
-        let d = record(&[("bron", "TIN".into()), ("hoogte", format!("{level:.3}")), ("interval", format!("{interval}"))]);
+        let mut fields = vec![("bron", "TIN".into()), ("hoogte", format!("{level:.3}")), ("interval", format!("{interval}"))];
+        tin.reference.write(&mut fields);
+        let d = record(&fields);
         for (pts, closed) in tin.contour(level * ctx.f) {
             if pts.len() < 2 {
                 continue;
@@ -760,10 +764,10 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
         }
     }
     if count == 0 {
-        return Err(format!("geen hoogtelijnen met interval {interval} m (hoogteverschil {:.2} m)", hi - lo));
+        return Err(tr_format!("geen hoogtelijnen met interval {interval} m (hoogteverschil {:.2} m)", "no contours at an interval of {interval} m (height difference {:.2} m)", hi - lo));
     }
     let written = out.write("Hoogtelijnen terrein")?;
-    Ok(format!("{count} hoogtelijnen van het terrein ({} driehoeken){said}, {} tot {} m om de {} m — {written} elementen.", tin.triangles.len(), nap(lo, 2), nap(hi, 2), interval))
+    Ok(tr_format!("{count} hoogtelijnen van het terrein ({} driehoeken){said}, {} tot {} m om de {} m — {written} elementen.", "{count} contours of the terrain ({} triangles){said}, {} to {} m every {} m — {written} elements.", tin.triangles.len(), nap(lo, 2), nap(hi, 2), interval))
 }
 
 pub(crate) const TERRAIN_ID: &str = "oi.terrain.v1.id";
@@ -1010,7 +1014,7 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
     };
     let (mut design, design_refs) = design.unzip();
     let (mut ground, mut references, said) = super::levering::ground_side(ground, &design.iter().collect::<Vec<_>>())?
-        .ok_or("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN")?;
+        .ok_or(tr("geen bestaand terrein (B-…-OG-TRIANGULATIE): maak eerst een TIN", "no existing terrain (B-…-OG-TRIANGULATIE): make a TIN first"))?;
     references.extend(&design_refs.unwrap_or_default());
     let reference = references.for_calculation()?;
     ground.reference = reference.clone();
@@ -1095,10 +1099,10 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let what = if picked.is_some() {
         match &order {
             Some(pair) => pair_label(pair),
-            None => if selected { "ontwerp (selectie) t.o.v. terrein" } else { "ontwerpoppervlak (N) t.o.v. bestaand terrein (B)" }.to_string(),
+            None => if selected { tr("ontwerp (selectie) t.o.v. terrein", "design (selection) against terrain") } else { tr("ontwerpoppervlak (N) t.o.v. bestaand terrein (B)", "design surface (N) against existing terrain (B)") }.to_string(),
         }
     } else {
-        format!("terrein t.o.v. peil {} m", nap(opt.level, 2))
+        tr_format!("terrein t.o.v. peil {} m", "terrain against level {} m", nap(opt.level, 2))
     } + &said;
     let bbox = match &picked {
         Some(d) => tin_bbox(d),
@@ -1107,9 +1111,9 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let cell = opt.volume_cell.max(0.1) * f;
     let cells = ((bbox[2] - bbox[0]) / cell) * ((bbox[3] - bbox[1]) / cell);
     if cells > 4.0e6 {
-        return Err(format!("{cells:.0} rastercellen is te veel: kies een grotere cel dan {} m", opt.volume_cell));
+        return Err(tr_format!("{cells:.0} rastercellen is te veel: kies een grotere cel dan {} m", "{cells:.0} grid cells is too many: choose a cell larger than {} m", opt.volume_cell));
     }
-    progress("Grondverzet berekenen…".into());
+    progress(tr("Grondverzet berekenen…", "Computing the earthwork…").into());
     let design_at = |p: XY| match &picked {
         Some(d) => d.height(p),
         None => Some(level),
@@ -1150,10 +1154,10 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     }
     let k = ctx.k;
     let lines = [
-        format!("Grondverzet — {what}"),
-        format!("Afgraven {} m³ over {} m²", m3(w.cut), m3(w.cut_area)),
-        format!("Ophogen {} m³ over {} m²", m3(w.fill), m3(w.fill_area)),
-        format!("Netto {} {} m³ · raster {} m", if w.fill >= w.cut { "tekort" } else { "overschot" }, m3((w.fill - w.cut).abs()), opt.volume_cell),
+        tr_format!("Grondverzet — {what}", "Earthwork — {what}"),
+        tr_format!("Afgraven {} m³ over {} m²", "Cut {} m³ over {} m²", m3(w.cut), m3(w.cut_area)),
+        tr_format!("Ophogen {} m³ over {} m²", "Fill {} m³ over {} m²", m3(w.fill), m3(w.fill_area)),
+        tr_format!("Netto {} {} m³ · raster {} m", "Net {} {} m³ · grid {} m", if w.fill >= w.cut { tr("tekort", "shortage") } else { tr("overschot", "surplus") }, m3((w.fill - w.cut).abs()), opt.volume_cell),
     ];
     for (i, l) in lines.iter().enumerate() {
         let mut t = ctx.text([bbox[0], bbox[3] + (6.0 + (lines.len() - 1 - i) as f64 * 4.0) * k], l, if i == 0 { 2.5 } else { 1.8 }, 0.0, &text_l, None);
@@ -1168,7 +1172,7 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     super::api::note("afgraven_m2", w.cut_area);
     super::api::note("ophogen_m2", w.fill_area);
     super::api::note("vergelijking", what.clone());
-    Ok(format!("{}: afgraven {} m³, ophogen {} m³ — {n} elementen.", lines[0], m3(w.cut), m3(w.fill)))
+    Ok(tr_format!("{}: afgraven {} m³, ophogen {} m³ — {n} elementen.", "{}: cut {} m³, fill {} m³ — {n} elements.", lines[0], m3(w.cut), m3(w.fill)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
