@@ -361,7 +361,8 @@ def pr_text(result, run_url):
         'This stays a draft until somebody has checked, on the released host and not on a build of its source:', '',
         f"- [ ] {result['release']} loads both add-ons built from this branch, and a command of each works.",
         '- [ ] Writing object data (`WriteRecord`) takes no longer than on the host main is pinned to now: the same '
-        'drawing with some thousands of objects, both times here.', '',
+        'drawing with some thousands of objects, both times here.',
+        '- [ ] The release notes name what main merged since this opened.', '',
         f"Until this merges, {result['release']} refuses the add-ons already released when its wire schema differs. "
         'Main keeps its checks and can still release for the host it is pinned to.']
     body = result['body'] + '\n'.join(checks + by_hand) + '\n\nOpened by `.github/workflows/host-pin.yml`.\n'

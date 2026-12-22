@@ -147,7 +147,7 @@ jobs:
             echo "::warning::HOST_PIN_TOKEN is not set: the branch is pushed, an issue asks for the pull request"
             link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1"
             {
-              echo "The branch \`$BRANCH\` is ready, but this repository has no \`HOST_PIN_TOKEN\`, so the workflow cannot open a pull request that gets CI. [Open it here]($link) with the title and body below."
+              echo "The branch \`$BRANCH\` holds the pin, but this repository has no \`HOST_PIN_TOKEN\`, so the workflow cannot open a pull request that gets CI. [Open it here]($link) as a draft, with the title and body below."
               echo
               echo "**$TITLE**"
               echo

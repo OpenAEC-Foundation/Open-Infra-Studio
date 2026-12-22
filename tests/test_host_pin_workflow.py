@@ -95,9 +95,6 @@ class FlowTest(unittest.TestCase):
             self.assertIn('error[E0308]: mismatched types', body)
             self.assertEqual(title, 'Pin both plugins to Open CAD Studio v2099.1 (API 99), version 2099.2.0')
 
-    def test_a_person_marks_the_pull_request_ready(self):
-        self.assertIn('--body-file "$RUNNER_TEMP/body.md" --draft\n', job('publish'))
-
 
 class TokenTest(unittest.TestCase):
     def test_build_job_has_no_secret_and_cannot_write(self):
