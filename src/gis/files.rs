@@ -795,6 +795,28 @@ fn gml_east_north(node: roxmltree::Node, wfs_1_1: bool, points: Vec<XY>) -> Vec<
     }
 }
 
+fn gml_ring<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) -> Result<Vec<XY>, String> {
+    let points = gml_curve(node, doc)?;
+    if points.len() < 3 { return Err(format!("GML: {} {}", tr("te weinig coördinaten in", "too few coordinates in"), node.tag_name().name())); }
+    Ok(points)
+}
+
+fn gml_areas<'a, 'i>(surface: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>, f: &mut Feature) -> Result<(), String> {
+    let side_of = |ring: &roxmltree::Node<'a, 'i>| ring.parent().map_or("", |side| side.tag_name().name());
+    let polygon_of = |ring: &roxmltree::Node<'a, 'i>| ring.parent().and_then(|side| side.parent());
+    let mut rings: Vec<_> = surface.descendants().filter(|d| d.has_tag_name("LinearRing") || d.has_tag_name("Ring")).collect();
+    rings.sort_by_key(|ring| (polygon_of(ring).map(|polygon| polygon.id().get_usize()), !matches!(side_of(ring), "exterior" | "outerBoundaryIs")));
+    for polygon in rings.chunk_by(|a, b| polygon_of(a) == polygon_of(b)) {
+        let read = polygon.iter().map(|ring| gml_ring(*ring, doc)).collect::<Result<Vec<_>, _>>()?;
+        if matches!(side_of(&polygon[0]), "exterior" | "outerBoundaryIs") {
+            f.push_area(read);
+        } else {
+            f.lines.extend(read.into_iter().map(|ring| (ring, true)));
+        }
+    }
+    Ok(())
+}
+
 fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>, f: &mut Feature) -> Result<bool, String> {
     let mut pending = vec![node];
     let mut recognized = false;
@@ -806,16 +828,12 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>,
                 if points.len() != 1 { return Err(tr("GML: Point verwacht één coördinaat", "GML: Point expects one coordinate").into()); }
                 f.points.extend(points);
             }
-            "LineString" | "Curve" | "LineStringSegment" | "LinearRing" | "Ring" | "CompositeCurve" | "OrientableCurve" => {
-                let ring = matches!(name, "LinearRing" | "Ring");
+            "LinearRing" | "Ring" => f.lines.push((gml_ring(node, doc)?, true)),
+            "LineString" | "Curve" | "LineStringSegment" | "CompositeCurve" | "OrientableCurve" => {
                 let points = gml_curve(node, doc)?;
-                if ring && points.len() < 3 { return Err(format!("GML: {} {name}", tr("te weinig coördinaten in", "too few coordinates in"))); }
-                if !points.is_empty() { f.lines.push((points, ring)); }
+                if !points.is_empty() { f.lines.push((points, false)); }
             }
-            "Polygon" | "Surface" | "PolygonPatch" => {
-                let rings: Vec<_> = node.descendants().filter(|d| d.has_tag_name("LinearRing") || d.has_tag_name("Ring")).collect();
-                pending.extend(rings.into_iter().rev());
-            }
+            "Polygon" | "Surface" | "PolygonPatch" => gml_areas(node, doc, f)?,
             "MultiPoint" | "MultiCurve" | "MultiLineString" | "MultiSurface" | "MultiPolygon" | "MultiGeometry" | "CompositeSurface" => {
                 let parts: Vec<_> = node.children().filter(|c| c.is_element()).flat_map(|m| m.children().filter(|c| c.is_element())).collect();
                 pending.extend(parts.into_iter().rev());

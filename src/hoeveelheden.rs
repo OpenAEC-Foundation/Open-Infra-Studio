@@ -7,6 +7,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
 use crate::lang::tr;
+use crate::gis::vector::AreaId;
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
 use crate::things::record::{self, Read, Record};
@@ -733,19 +734,33 @@ fn gather(outlines: &mut Outlines, handle: Handle, ring: Ring, f: f64) {
     outlines.entry(ring_key(&ring, f)).or_insert_with(|| Outline { handles: Vec::new(), ring, area, extent }).handles.push(handle);
 }
 
-fn take_off_marked_holes<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
-    let mut layers: HashMap<&str, (Outlines, Outlines)> = HashMap::new();
-    for e in entities {
-        let (Some(part @ (Part::Outline | Part::Hole)), Some(ring)) = (Part::of(e), closed_ring(e).filter(|r| r.len() > 2)) else { continue };
-        let (outlines, holes) = layers.entry(&e.common().layer).or_default();
-        gather(if part == Part::Hole { holes } else { outlines }, e.common().handle, ring, f);
+fn hash_of_data(e: &EntityType) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for record in e.common().extended_data.records().iter().filter(|r| r.application_name != identity::APP) {
+        format!("{record:?}").hash(&mut h);
     }
-    for (outlines, holes) in layers.into_values().filter(|(_, holes)| !holes.is_empty()) {
+    h.finish()
+}
+
+fn take_off_marked_holes<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
+    let mut objects: HashMap<(&str, AreaId), (Outlines, Outlines)> = HashMap::new();
+    for e in entities {
+        let (is_hole, area) = match Part::of(e) {
+            Some(Part::Outline(area)) => (false, area),
+            Some(Part::Hole(area)) => (true, area),
+            _ => continue,
+        };
+        let Some(ring) = closed_ring(e).filter(|r| r.len() > 2) else { continue };
+        let (outlines, holes) = objects.entry((&e.common().layer, area)).or_default();
+        gather(if is_hole { holes } else { outlines }, e.common().handle, ring, f);
+    }
+    let filled: HashSet<Handle> = found.net.keys().copied().collect();
+    for (outlines, holes) in objects.into_values().filter(|(_, holes)| !holes.is_empty()) {
         let mut outlines: Vec<Outline> = outlines.into_values().collect();
         outlines.sort_by(|a, b| a.area.total_cmp(&b.area));
-        let filled: HashSet<Handle> = found.net.keys().copied().collect();
         for hole in holes.into_values() {
-            let around = outlines.iter().find(|o| o.holds(&hole));
+            let around = if outlines.len() == 1 { outlines.first() } else { outlines.iter().find(|o| o.holds(&hole)) };
             if let Some(outline) = around.filter(|o| !o.handles.iter().any(|h| filled.contains(h))) {
                 *found.net.entry(outline.handles[0]).or_insert(outline.area) -= hole.area;
             }
@@ -965,13 +980,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             _ => shape_key(e, f),
         };
         if let Some(key) = key {
-            let data = {
-                use std::hash::{Hash, Hasher};
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                format!("{:?}", c.extended_data).hash(&mut h);
-                h.finish()
-            };
-            match seen.entry((c.layer.clone(), key, data)) {
+            match seen.entry((c.layer.clone(), key, hash_of_data(e))) {
                 std::collections::hash_map::Entry::Occupied(first) => {
                     row.duplicates += 1;
                     row.duplicate_length += len / f;
@@ -1354,7 +1363,12 @@ mod tests {
             line((20.0, 0.0), (30.0004, 0.0), L),
             line((20.0, 0.0), (30.0, 0.0), "OTHER"),
             line((20.0, 0.0), (31.0, 0.0), L),
-        ] {
+        ].into_iter().enumerate().map(|(n, mut e)| {
+            let mut own = ocs_plugin_api::host::ExtendedDataRecord::new(identity::APP);
+            own.add_value(ocs_plugin_api::host::XDataValue::String(format!("oi.part={n}")));
+            e.common_mut().extended_data.add_record(own);
+            e
+        }) {
             let _ = doc.add_entity(e);
         }
         for id in ["KL1010.kabel_1", "KL1010.kabel_2"] {
