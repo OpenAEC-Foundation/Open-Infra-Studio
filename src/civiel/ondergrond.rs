@@ -124,8 +124,8 @@ pub fn overview(opt: &CivielOptions, kinds: &[Kind], progress: &dyn Fn(String)) 
     if ids.is_empty() {
         return Err("geen sonderingen of boringen in de BRO voor het projectgebied (alleen Nederland)".into());
     }
-    let n = out.write_import("BRO sonderingen en boringen", "BRO")?.len();
     crate::bridge::note_source("BRO sonderingen en boringen (TNO / BRO, CC0)");
+    let n = out.write_import("BRO sonderingen en boringen", "BRO")?.len();
     super::api::note("objecten", ids);
     Ok(format!("BRO: {} — {n} elementen op MO-ONDERZOEK_SONDERING en _BORING.", counts.join(", ")))
 }

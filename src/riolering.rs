@@ -228,6 +228,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
         return Err(tr("geen GWSW-riolering in het importgebied (niet elke gemeente publiceert haar stelsel)", "no GWSW sewer data in the import area (not every municipality publishes its network)").into());
     }
     let label = tr("GWSW-riolering", "GWSW sewers");
+    bridge::note_source("GWSW (Stichting RIONED / PDOK, CC0)");
     let (handles, completed) = bridge::with_import_undo(label, || {
         for spec in &layers {
             bridge::ensure_nlcs_layer(spec);
@@ -239,7 +240,6 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
         let entities: Vec<EntityType> = entities.into_iter().enumerate().filter(|(i, _)| !kept.iter().any(|r| r.contains(i))).map(|(_, e)| e).collect();
         Ok((bridge::add_imported_entities(label, "GWSW", entities)?, completed))
     })?;
-    bridge::note_source("GWSW (Stichting RIONED / PDOK, CC0)");
     bridge::zoom_extents();
     crate::civiel::api::note("aangevuld", completed);
     let parts: Vec<String> = counts.iter().filter(|(_, n)| *n > 0).map(|(t, n)| format!("{t}: {n}")).collect();

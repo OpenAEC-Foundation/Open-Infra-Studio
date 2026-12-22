@@ -871,7 +871,7 @@ fn existing_or_design(doc: &ocs_plugin_api::host::codec::CadDocument, from: &[XY
 
 enum DropGround {
     Drawing(ocs_plugin_api::host::codec::CadDocument),
-    Fetched(Flow, String),
+    Fetched { flow: Flow, source: String, credit: String },
 }
 
 pub struct DropSession {
@@ -891,16 +891,19 @@ impl DropSession {
             let bron = super::hoogtebron(&ctx)?;
             progress(t!("{} ophalen…", "Fetching {}…", bron.label()));
             let pts = bron.grid_points(&ctx, spacing, progress)?;
-            crate::bridge::note_source(bron.attribution());
             let tin = Tin::build(&pts, spacing * 3.0 * ctx.f)?;
-            DropGround::Fetched(Flow::new(tin), t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.label()))
+            DropGround::Fetched {
+                flow: Flow::new(tin),
+                source: t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.label()),
+                credit: bron.attribution().to_owned(),
+            }
         };
         Ok(DropSession { ctx, ground, count: 0 })
     }
 
     pub fn run(&mut self, starts: &[XY]) -> Result<String, String> {
         let (paths, source) = match &self.ground {
-            DropGround::Fetched(flow, source) => (starts.iter().map(|p| flow.drop_path(*p)).collect::<Vec<_>>(), source.clone()),
+            DropGround::Fetched { flow, source, .. } => (starts.iter().map(|p| flow.drop_path(*p)).collect::<Vec<_>>(), source.clone()),
             DropGround::Drawing(doc) => {
                 let mut terrain = existing_or_design(doc, starts)?.ok_or(tr("geen terrein in de tekening", "no terrain in the drawing"))?;
                 let flow = Flow::new(terrain.tin().clone());
@@ -970,6 +973,9 @@ impl DropSession {
         }
         if out.is_empty() {
             return Err(t!("geen waterdruppel: {}", "no water drop: {}", texts.join("; ")));
+        }
+        if let DropGround::Fetched { credit, .. } = &self.ground {
+            crate::bridge::note_source(credit);
         }
         out.write(crate::lang::tr("Waterdruppel", "Water drop"))?;
         super::api::note("druppels", rows);

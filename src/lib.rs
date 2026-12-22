@@ -1030,11 +1030,9 @@ fn adopt_geodata(host: &mut dyn HostApi) {
         return;
     }
     let tab = host.tab_id();
-    static TRIED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
-    if TRIED.lock().unwrap().contains(&tab) {
+    if !bridge::first_try_at_geodata(tab) {
         return;
     }
-    TRIED.lock().unwrap().push(tab);
     let Some(target) = bridge::target() else { return };
     std::thread::spawn(move || bridge::with_command_context(target, None, None, || {
         let Some(doc) = bridge::small_drawing() else { return };

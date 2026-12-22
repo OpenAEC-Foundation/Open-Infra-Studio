@@ -178,13 +178,13 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         }));
     }
     let label = format!("GIS {source}");
+    bridge::note_source(source);
     let handles = bridge::with_import_undo(&label, || {
         for l in &layers {
             bridge::ensure_layer(l, Color::from_index(opt.aci));
         }
         bridge::add_imported_entities(&label, &group, out)
     })?;
-    bridge::note_source(source);
     bridge::zoom_extents();
     let summary = format!(
         "{} {n_features} {} ({}, {}) — {} {} {}.",
@@ -251,6 +251,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
     }
     let label = format!("GIS {source}");
     let n = rebuilt.entities.len();
+    bridge::note_source(source);
     let (handles, n_layers, notes) = bridge::with_import_undo(&label, || {
         let mut notes: Vec<String> = Vec::new();
         let mut made = HashSet::new();
@@ -374,7 +375,6 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
         let handles = bridge::add_imported_entities(&label, &bridge::file_source(Path::new(source)), std::mem::take(&mut rebuilt.entities))?;
         Ok((handles, layers.len(), notes))
     })?;
-    bridge::note_source(source);
     bridge::zoom_extents();
     let mut message = format!(
         "{source}: {} ({} {}) — {} {} {} {}.",

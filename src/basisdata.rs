@@ -170,12 +170,12 @@ pub(crate) fn bgt_place_with(
         }
     }
     let total: usize = data.iter().map(|(_, v)| v.len()).sum();
+    bridge::note_source("BGT (PDOK, CC0)");
     let (n, layers) = if batch.entities.is_empty() {
         (0, 0)
     } else {
         batch.write_with("BGT (NLCS)", "BGT", |layers| finish(layers, &prepared))?
     };
-    bridge::note_source("BGT (PDOK, CC0)");
     let mut msg = format!("BGT: {total} objecten → {n} elementen op {layers} NLCS-lagen.");
     if unmapped > 0 {
         msg.push_str(&format!(" {unmapped} zonder NLCS-object overgeslagen."));
@@ -241,8 +241,8 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
         let d = data_pairs(opt.object_data, &[("bron", "BRK".into()), ("objecttype", "perceel".into()), ("kadastrale_aanduiding", aanduiding), ("gemeente", get("kadastrale_gemeente_waarde")), ("grootte_m2", get("kadastrale_grootte_waarde")), ("lokaal_id", get("identificatie_lokaal_id"))]);
         batch.push(&text_spec, vec![emit::text(at, &number, opt.paper(1.8, f), emit::readable(rot), &text_spec.name, d.as_ref())]);
     }
-    let (n, _) = batch.write("Kadastrale kaart (NLCS)", "Kadaster")?;
     bridge::note_source("BRK kadastrale kaart (Kadaster, CC BY 4.0)");
+    let (n, _) = batch.write("Kadastrale kaart (NLCS)", "Kadaster")?;
     Ok(format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({n} elementen) op {}.", data.boundaries.len(), data.parcels.len(), line_spec.name))
 }
 
@@ -338,8 +338,8 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     }
     let (ev, details) = klic_extras(site, lev, opt, &*to_site, &mut batch);
     drawn += ev + details;
-    let (n, layers) = batch.write(&format!("KLIC {}", lev.meldnummer), "KLIC")?;
     bridge::note_source(&format!("KLIC-levering {} (Kadaster)", lev.meldnummer));
+    let (n, layers) = batch.write(&format!("KLIC {}", lev.meldnummer), "KLIC")?;
     let mut extra = String::new();
     if ev > 0 {
         extra.push_str(&format!(" {ev} {}.", crate::lang::tr("gebieden met een eis voorzorgsmaatregel (gearceerd op ZZ-GRENS)", "areas with a precaution requirement (hatched on ZZ-GRENS)")));
