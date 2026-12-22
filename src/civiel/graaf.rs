@@ -296,7 +296,7 @@ fn reasons(p: &Product, now: &[(String, String)]) -> Option<String> {
 
 pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress: &dyn Fn(String)) -> Result<String, String> {
     let products = read();
-    let named: Vec<Handle> = products.iter().filter_map(|p| handle(&p.as_handle)).chain(afgeleid::axes_and_targets()).collect();
+    let named: Vec<Handle> = products.iter().filter_map(|p| handle(&p.as_handle)).chain(afgeleid::objects_drawn_from()).collect();
     let doc = std::sync::Arc::new(super::document(&["tin", "ontwerpprofiel", "corridor", "kruispunt", "rotonde", "riool"], &named)?);
     let others = afgeleid::state(&doc, opt)?;
     let total = products.len() + others.total;

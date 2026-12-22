@@ -353,10 +353,28 @@ fn near(ground: &mut dyn FnMut(Metric) -> Option<f64>, p: Metric) -> Vec<(Metric
     Vec::new()
 }
 
-fn laid_under(highest: f64, limits: &[(f64, f64)], len: f64, least: f64) -> (f64, f64) {
-    let end = limits.iter().map(|(x, z)| z + least * x).fold(highest, f64::min) - least * len;
-    let slope = limits.iter().filter(|(x, _)| *x < len - 1e-6).map(|(x, z)| (z - end) / (len - x)).fold((highest - end) / len, f64::min).max(least);
-    (end + slope * len, slope)
+fn joins_unknown(pipe: &str, manhole: &str) -> String {
+    t!(
+        "leiding {} sluit in put {} aan op een bestaande leiding zonder BOB: of het water verder kan is niet te controleren",
+        "pipe {} joins an existing pipe without an invert in manhole {}: whether the water can flow on cannot be checked",
+        pipe,
+        manhole
+    )
+}
+
+fn laid_under(highest: f64, limits: &[(f64, f64)], least: f64) -> (f64, f64) {
+    let touching = |slope: f64| limits.iter().map(|(x, z)| (z + slope * x, *x)).fold((highest, 0.0), |low, at| if at.0 < low.0 { at } else { low });
+    let digs_more_downstream = |slope: f64| {
+        let (start, touch) = touching(slope);
+        limits.iter().map(|(x, z)| (z + slope * x - start) * (x - touch)).sum::<f64>() >= 0.0
+    };
+    let steepest = limits.iter().filter(|(x, _)| *x > 1e-6).map(|(x, z)| (highest - z) / x).fold(least, f64::max);
+    let (mut flat, mut steep) = (least, if digs_more_downstream(least) { least } else { steepest });
+    for _ in 0..60 {
+        let middle = (flat + steep) / 2.0;
+        if digs_more_downstream(middle) { steep = middle } else { flat = middle }
+    }
+    (touching(steep).0, steep)
 }
 
 impl Net {
@@ -524,6 +542,9 @@ impl Net {
             }
             let h = l.hoogte();
             let lim: Vec<(f64, f64)> = l.grond.iter().map(|(x, g)| (*x, g - l.dekking_min - h)).collect();
+            if self.incoming(van).any(|j| self.leidingen[j].bob_naar.is_none()) {
+                warn.push(joins_unknown(&name, &self.putten[van].naam));
+            }
             let from_in = self
                 .incoming(van)
                 .filter_map(|j| {
@@ -555,7 +576,7 @@ impl Net {
                 v
             } else {
                 let highest = start.into_iter().chain(from_in).reduce(f64::min).ok_or_else(|| t!("geen maaiveld langs leiding {}: geef de put een maaiveld (MAAIVELD=) of een BOB", "no ground level along pipe {}: give the manhole a ground level (MAAIVELD=) or an invert level (BOB)", name))?;
-                let (start, along) = laid_under(highest, &lim, len, slope);
+                let (start, along) = laid_under(highest, &lim, slope);
                 slope = along;
                 start
             };
@@ -584,12 +605,7 @@ impl Net {
                         nap(bob, 2)
                     )),
                     Some(_) => {}
-                    None => warn.push(t!(
-                        "leiding {} sluit in put {} aan op een bestaande leiding zonder BOB: of het water verder kan is niet te controleren",
-                        "pipe {} joins an existing pipe without an invert in manhole {}: whether the water can flow on cannot be checked",
-                        name,
-                        self.putten[naar].naam
-                    )),
+                    None => warn.push(joins_unknown(&name, &self.putten[naar].naam)),
                 }
             }
         }
@@ -795,6 +811,7 @@ pub struct Grond {
     tins: super::levering::Ground,
     bron: Option<Hoogtebron>,
     bron_err: Option<String>,
+    referentie: Referentie,
     fill: Option<bool>,
     used: BTreeSet<String>,
     references: HeightReferences,
@@ -839,15 +856,11 @@ impl Referentie {
 impl Grond {
     pub fn new(ctx: &Ctx, doc: &CadDocument, r: Referentie) -> Result<Grond, String> {
         let tins = super::levering::Ground::read(doc, r.statuses())?;
-        let (bron, bron_err) = if r == Referentie::Ahn {
-            (Some(super::hoogtebron_ahn(ctx)?), None)
-        } else {
-            match hoogtebron(ctx) {
-                Ok(b) => (Some(b), None),
-                Err(e) => (None, Some(e)),
-            }
+        let (bron, bron_err) = match if r == Referentie::Ahn { super::hoogtebron_ahn_recorded(ctx) } else { hoogtebron(ctx) } {
+            Ok(b) => (Some(b), None),
+            Err(e) => (None, Some(e)),
         };
-        Ok(Grond { tins, bron, bron_err, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
+        Ok(Grond { tins, bron, bron_err, referentie: r, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
     }
 
     fn reset(&mut self) {
@@ -917,6 +930,27 @@ impl Grond {
         }
         net.references = self.validate(inputs)?.into();
         Ok(findings.into_iter().map(|b| b.tekst).collect())
+    }
+
+    fn unread(&self, sewer: &str) -> Option<String> {
+        if self.referentie != Referentie::Ahn {
+            return None;
+        }
+        let why = self.bron_err.clone().or_else(|| self.bron.as_ref()?.error())?;
+        Some(t!(
+            "het maaiveld van {} komt uit het AHN (REFERENTIE=AHN) en dat is niet te lezen: {}; een andere bron kies je met CIV_SEWER_UPDATE RIOOL={} REFERENTIE=AUTO of REFERENTIE=ONTWERP",
+            "the ground of {} comes from AHN (REFERENTIE=AHN), which cannot be read: {}; choose another source with CIV_SEWER_UPDATE RIOOL={} REFERENTIE=AUTO or REFERENTIE=ONTWERP",
+            sewer,
+            why.trim_end_matches('.'),
+            sewer
+        ))
+    }
+
+    fn unread_for(&self, net: &Net) -> Result<Option<String>, String> {
+        match self.unread(&net.naam) {
+            Some(why) if net.putten.iter().any(|p| p.maaiveld.is_none()) => Err(why),
+            why => Ok(why),
+        }
     }
 
     pub fn label(&self) -> String {
@@ -1749,11 +1783,13 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     let mut ground = Grond::new(&ctx, &doc, if joined.is_some() { g.referentie } else { o.referentie })?;
     g.referentie = if joined.is_some() { g.referentie } else { o.referentie };
     let step = opt.step.max(0.5);
-    let notes = ground.recalculate(&mut g.net, step)?;
+    let mut warnings = ground.recalculate(&mut g.net, step)?;
+    if joined.is_some() {
+        warnings.extend(ground.unread_for(&g.net)?);
+    }
     if g.net.putten.iter().any(|p| p.maaiveld.is_none()) && g.net.leidingen.iter().all(|l| l.grond.is_empty()) {
         return Err(t!("geen maaiveld langs het riool: {}", "no ground level along the sewer: {}", ground.error()));
     }
-    let mut warnings = notes;
     warnings.extend(g.net.bereken()?);
     let label = g.net.naam.clone();
     let originals = original_layers(&doc, old)?;
@@ -2003,6 +2039,7 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     }
     let mut msgs = Vec::new();
     let mut all_warnings = Vec::new();
+    let mut skipped = Vec::new();
     let mut views = sewer_views(&doc);
     for mut g in chosen {
         progress(t!("{} bijwerken …", "Updating {} …", g.net.naam));
@@ -2010,6 +2047,13 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         changes.extend(apply(&ctx, &mut g, &w)?);
         let mut ground = Grond::new(&ctx, &doc, g.referentie)?;
         let mut warnings = ground.recalculate(&mut g.net, opt.step.max(0.5))?;
+        match ground.unread_for(&g.net) {
+            Ok(note) => warnings.extend(note),
+            Err(why) => {
+                skipped.push(t!("{} is niet bijgewerkt: {}", "{} has not been updated: {}", g.net.naam, why));
+                continue;
+            }
+        }
         warnings.extend(g.net.bereken()?);
         let view = views.remove(&g.net.naam).unwrap_or_default();
         let mut plan = Uit::default();
@@ -2051,6 +2095,10 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         ));
         all_warnings.extend(warnings);
     }
+    if msgs.is_empty() && !skipped.is_empty() {
+        return Err(skipped.join("; "));
+    }
+    all_warnings.extend(skipped);
     let mut msg = msgs.join(" ");
     if !all_warnings.is_empty() {
         msg.push_str(&t!(" Let op: {}.", " Note: {}.", all_warnings.join("; ")));
@@ -2356,7 +2404,7 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
         dec(len, 1),
         ground.label(),
         hs.len()
-    ))
+    ) + &ground.unread(&g.net.naam).map(|why| t!(" Let op: {}.", " Note: {}.", why)).unwrap_or_default())
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2551,6 +2599,10 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         let mut add = |b: Bevinding| findings.push((net.naam.clone(), b));
         for b in ground_findings {
             add(b);
+        }
+        if let Some(why) = ground.unread(&net.naam) {
+            let xy = net.putten.first().map(|p| p.xy).unwrap_or_default();
+            add(Bevinding { soort: "maaiveld", ernst: "waarschuwing", object: net.naam.clone(), xy, tekst: why, kort: tr("AHN niet te lezen", "AHN cannot be read").into() });
         }
         if !g.changes.is_empty() {
             let xy = net.putten.first().map(|p| p.xy).unwrap_or_default();
@@ -3841,6 +3893,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             net.leidingen[i].bestaand = true;
         }
         let mut warnings = ground.recalculate(&mut net, opt.step.max(0.5))?;
+        warnings.extend(ground.unread_for(&net)?);
         sources.extend(ground.attribution());
         warnings.extend(net.bereken()?);
         for &i in &given {
@@ -4108,6 +4161,9 @@ mod tests {
                 assert!((c - 0.8).abs() < 1e-6, "{c}");
             }
         }
+        let mut net = run(2, 40.0, 315.0, Materiaal::Pvc, |x| 2.0 - x / 50.0 - if x == 39.0 { 0.04 } else { 0.0 });
+        net.bereken().unwrap();
+        assert!((net.dekking(0)[0].1 - 0.8).abs() < 1e-6 && (net.verhang(0).unwrap() - 0.82 / 39.0).abs() < 1e-6);
         for dip in [2.0, 20.0] {
             let mut net = run(2, 40.0, 315.0, Materiaal::Pvc, |x| if (x - dip).abs() < 1.0 { -1.0 } else { 0.0 });
             net.bereken().unwrap();

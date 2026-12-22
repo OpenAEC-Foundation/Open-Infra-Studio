@@ -53,7 +53,7 @@ Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
 - one pipe, `LEIDING=P103-P104` (or its sequence number): `DIAMETER=`, `MATERIAAL=`, `VERHANG=`, `DEKKING=`, `STELSEL=`;
 - without `PUTNR=` or `LEIDING=`: the pipe properties for every design pipe of the network, `PUT=` for every manhole;
 - `INVOEGEN=x,y`: a new manhole on the nearest pipe, which is split;
-- `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source.
+- `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source. When a sewer is set to AHN and AHN cannot be read, no other source takes its place: the check and the length profile go on without ground and say so, and a sewer whose ground is unknown is not updated.
 
 The levels are computed again, the network is redrawn, its length profile is redrawn in its place, and old check markers are removed (run the check again). The update is one undo step.
 
@@ -183,7 +183,9 @@ The network is a graph of manholes and pipes pointing downstream. The design pip
    - the ground at the upstream manhole minus the minimum cover minus the pipe's height (inner diameter plus one wall);
    - the BOB of each pipe flowing in, lowered by the difference in inner diameter when this pipe is larger (crown on crown);
    - a fixed BOB at the manhole (`BOB=`), which overrides and is warned about when it is too shallow or above an incoming pipe.
-3. The slope is the minimum slope, or steeper where the ground falls faster: the smallest slope that keeps the minimum cover at every sample. So the pipe stays as shallow as the rules allow; where the ground falls steeply it follows the ground at minimum cover.
+
+   When an existing pipe flows in without a known BOB, the result names the pipe and the manhole: whether the water can flow on is then not checked.
+3. The pipe is laid with the least digging: the start and the slope for which the pipe lies closest to its minimum cover over its whole length, never above it at any sample, never above the highest allowed start and never flatter than the minimum slope. Depth counts squared, as a deeper trench is also wider. So where the ground falls steeply the pipe follows it at minimum cover; one low point close to the upstream manhole lowers the start, instead of making the whole pipe steep; and a small change in the ground gives a small change in the levels. With a fixed BOB the start stays where it is, and the slope is the smallest one that keeps the minimum cover at every sample.
 4. The end level follows from the slope and the length.
 
 A loop of design pipes is refused.

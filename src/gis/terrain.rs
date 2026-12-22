@@ -110,25 +110,35 @@ impl Source {
         Ok(heights::chosen(lonlat, model))
     }
 
-    pub fn ahn(site: &Site, model: Model) -> Result<Source, String> {
-        let Some((form, layer)) = Self::candidates(site, model)?.into_iter().find(|(form, _)| form.id.starts_with("ahn")) else {
-            return Err(tr(
-                "AHN dekt deze plek niet, alleen Nederland. Laat AHN weg, dan kiest het programma een hoogtebron en zegt het welke.",
-                "AHN does not cover this place, only the Netherlands. Leave AHN out and the program chooses a height source and says which one.",
-            )
-            .into());
+    fn find_ahn(site: &Site, model: Model) -> Result<Source, (String, &'static str)> {
+        let Some((form, layer)) = Self::candidates(site, model).map_err(|e| (e, ""))?.into_iter().find(|(form, _)| form.id.starts_with("ahn")) else {
+            return Err((
+                tr("AHN dekt deze plek niet, alleen Nederland.", "AHN does not cover this place, only the Netherlands.").into(),
+                tr(" Laat AHN weg, dan kiest het programma een hoogtebron en zegt het welke.", " Leave AHN out and the program chooses a height source and says which one."),
+            ));
         };
         let silent = |e: String| {
-            format!("{} ({e}). {}", tr("AHN is nu niet te bereiken", "AHN cannot be reached now"), tr(
-                "Er is geen andere hoogtebron voor in de plaats genomen. Probeer het later opnieuw, of laat AHN weg: dan kiest het programma een hoogtebron en zegt het welke.",
-                "No other height source was used in its place. Try again later, or leave AHN out: then the program chooses a height source and says which one.",
-            ))
+            (
+                format!("{} ({e}). {}", tr("AHN is nu niet te bereiken", "AHN cannot be reached now"), tr("Er is geen andere hoogtebron voor in de plaats genomen.", "No other height source was used in its place.")),
+                tr(
+                    " Probeer het later opnieuw, of laat AHN weg: dan kiest het programma een hoogtebron en zegt het welke.",
+                    " Try again later, or leave AHN out: then the program chooses a height source and says which one.",
+                ),
+            )
         };
         let src = Source::open(&form, &layer, site, model).map_err(silent)?;
         match src.holds_data(site).map_err(silent)? {
             true => Ok(src),
-            false => Err(format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area"))),
+            false => Err((format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area")), "")),
         }
+    }
+
+    pub fn ahn(site: &Site, model: Model) -> Result<Source, String> {
+        Self::find_ahn(site, model).map_err(|(why, advice)| why + advice)
+    }
+
+    pub fn ahn_recorded(site: &Site, model: Model) -> Result<Source, String> {
+        Self::find_ahn(site, model).map_err(|(why, _)| why)
     }
 
     pub fn for_site(site: &Site, model: Model) -> Result<Source, String> {

@@ -425,6 +425,10 @@ pub fn hoogtebron_ahn(ctx: &Ctx) -> Result<Hoogtebron, String> {
     hoogtebron_from(ctx, Source::ahn)
 }
 
+fn hoogtebron_ahn_recorded(ctx: &Ctx) -> Result<Hoogtebron, String> {
+    hoogtebron_from(ctx, Source::ahn_recorded)
+}
+
 fn hoogtebron_from(ctx: &Ctx, pick: fn(&Site, Model) -> Result<Source, String>) -> Result<Hoogtebron, String> {
     let site = ctx.site.clone().ok_or_else(|| crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie): daar hangen de hoogtes aan", "set the project location first (GIS → Location): the heights depend on it").to_string())?;
     let src = pick(&site, Model::Ground)?;

@@ -72,7 +72,7 @@ fn reason(key: &str) -> &'static str {
         "secties" => tr("corridor gewijzigd", "corridor changed"),
         "status" if key.ends_with('B') => tr("maaiveld gewijzigd", "ground changed"),
         "status" => tr("ontwerpoppervlak gewijzigd", "design surface changed"),
-        _ => tr("gebruikt oppervlak gewijzigd of verwijderd", "surface used is changed or removed"),
+        _ => tr("gebruikt oppervlak gewijzigd", "surface used is changed"),
     }
 }
 
@@ -136,6 +136,7 @@ impl<'a> Reader<'a> {
             let why = match self.value(key) {
                 None if key.starts_with("profieltype:") => continue,
                 None if key.starts_with("as:") => tr("as verwijderd", "axis removed").to_string(),
+                None if key.starts_with("vlakken:") => tr("gebruikt oppervlak verwijderd", "surface used is removed").to_string(),
                 Some(now) if now == *then => continue,
                 Some(now) if now.starts_with(UNREADABLE) => now[UNREADABLE.len()..].to_string(),
                 _ => reason(key).to_string(),
@@ -207,8 +208,17 @@ pub fn register(soort: &str, naam: &str, first: Option<&Handle>, surfaces: &[Han
     bridge::json_record_write(RECORD, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
 }
 
-pub fn axes_and_targets() -> Vec<Handle> {
-    let recorded = read().into_iter().flat_map(|d| d.bronnen).filter_map(|(k, _)| k.strip_prefix("as:").or(k.strip_prefix("doel:")).and_then(|h| api::parse_handle(h).ok()));
+fn objects_of(key: &str) -> Vec<Handle> {
+    let handles = match key.split_once(':') {
+        Some(("as" | "doel" | "profiel" | "vlakken", handles)) => handles,
+        Some(("maaiveld", strip)) => strip.split(':').next().unwrap_or_default(),
+        _ => return Vec::new(),
+    };
+    handles.split(',').filter_map(|h| api::parse_handle(h).ok()).collect()
+}
+
+pub fn objects_drawn_from() -> Vec<Handle> {
+    let recorded = read().into_iter().flat_map(|d| d.bronnen).flat_map(|(key, _)| objects_of(&key));
     recorded.chain(corridor::standing_axes()).collect()
 }
 

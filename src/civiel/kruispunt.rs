@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::f64::consts::{PI, TAU};
 
 use ocs_plugin_api::host::codec::entities::Polyline3D;
@@ -440,16 +441,40 @@ fn clear_of(mouth: f64, dir: f64) -> f64 {
     (if dir > 0.0 { (hundredths - 1e-4).ceil() } else { (hundredths + 1e-4).floor() }) / 100.0
 }
 
+struct Place {
+    run: String,
+    drawn_here: Vec<Handle>,
+    drawn_elsewhere: HashSet<Handle>,
+}
+
+fn place(tool: &str, axes: &[Handle], centre: XY, outline: &Vec<XY>, f: f64) -> Place {
+    let mut axes: Vec<String> = axes.iter().map(|h| super::api::handle_text(*h)).collect();
+    axes.sort();
+    let of_these_axes = super::rerun::key(tool, &format!("{} ", axes.join(" ")));
+    let mut found = Place { run: format!("{of_these_axes}{:.2},{:.2}", centre[0] / f, centre[1] / f), drawn_here: Vec::new(), drawn_elsewhere: HashSet::new() };
+    for (run, handles) in super::rerun::runs(tool) {
+        let at = run.strip_prefix(&of_these_axes).and_then(|at| at.split_once(',')).and_then(|(x, y)| Some([x.parse::<f64>().ok()? * f, y.parse::<f64>().ok()? * f]));
+        match at {
+            Some(at) if inside(std::slice::from_ref(outline), at) => found.drawn_here.extend(handles),
+            Some(_) => found.drawn_elsewhere.extend(handles),
+            None => {}
+        }
+    }
+    found
+}
+
 struct Earlier {
     drawn: Vec<Handle>,
     origin_unknown: Vec<Handle>,
 }
 
-fn earlier_at(outline: &[XY], same: &dyn Fn(&EntityType) -> bool) -> Result<Earlier, String> {
+fn earlier_at(outline: &[XY], elsewhere: &HashSet<Handle>, same: &dyn Fn(&EntityType) -> bool) -> Result<Earlier, String> {
     let area = outline.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
     let mut there = Vec::new();
     crate::bridge::visit_query_pages(serde_json::json!({ "bounds": area }), 500, |e| {
-        there.push(e);
+        if !elsewhere.contains(&e.common().handle) {
+            there.push(e);
+        }
         Ok(())
     })?;
     let mine: Vec<&EntityType> = there.iter().filter(|e| same(e)).collect();
@@ -674,15 +699,12 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
         let theirs = [theirs[0].as_deref(), theirs[1].as_deref()];
         theirs == names.map(Some) || theirs == [Some(names[1]), Some(names[0])]
     };
-    let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.boundary, &same_roads)?;
+    let Place { run, drawn_here: ours, drawn_elsewhere } = place("kruispunt", &[req.main, req.side], plan.x, &plan.boundary, f);
+    let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.boundary, &drawn_elsewhere, &same_roads)?;
     let told_apart = names.iter().all(|n| as_profiel::axes_named(&doc, n).len() == 1);
-    let mut axes = [super::api::handle_text(req.main), super::api::handle_text(req.side)];
-    axes.sort();
-    let run = super::rerun::key("kruispunt", &axes.join(" "));
-    let ours: Vec<Handle> = super::rerun::drawn(&run);
     let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
     let sources = afgeleid::sources(&doc, &drawn_from(&[req.main, req.side], &roads));
-    let (handles, replaced) = draw_again(&name, &run, if told_apart { earlier } else { Vec::new() }, || {
+    let (handles, replaced) = draw_again(&name, &run, ours.iter().copied().chain(earlier.into_iter().filter(|_| told_apart)).collect(), || {
         let handles = out.write_handles(&name)?;
         crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
         crate::bridge::index_add("kruispunt", &name, &handles[..1.min(handles.len())], true);
@@ -1141,15 +1163,12 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
             teeth += 1;
         }
     }
-    let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.outline, &|e| super::data_value(e, "rotonde").is_some() && super::data_value(e, "assen").as_deref() == Some(arms_of.as_str()))?;
+    let Place { run, drawn_here: ours, drawn_elsewhere } = place("rotonde", &req.axes, c, &plan.outline, f);
+    let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.outline, &drawn_elsewhere, &|e| super::data_value(e, "rotonde").is_some() && super::data_value(e, "assen").as_deref() == Some(arms_of.as_str()))?;
     let told_apart = roads.iter().all(|r| as_profiel::axes_named(&doc, &r.al.name).len() == 1);
-    let mut axes: Vec<String> = req.axes.iter().map(|h| super::api::handle_text(*h)).collect();
-    axes.sort();
-    let run = super::rerun::key("rotonde", &format!("{} {:.0},{:.0}", axes.join(" "), c[0] / f, c[1] / f));
-    let ours = super::rerun::drawn(&run);
     let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
     let sources = afgeleid::sources(&doc, &drawn_from(&req.axes, &roads));
-    let (handles, replaced) = draw_again(&name, &run, if told_apart { earlier } else { Vec::new() }, || {
+    let (handles, replaced) = draw_again(&name, &run, ours.iter().copied().chain(earlier.into_iter().filter(|_| told_apart)).collect(), || {
         let handles = out.write_handles(&name)?;
         crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
         crate::bridge::index_add("rotonde", &name, &handles[..1.min(handles.len())], true);
