@@ -2,60 +2,48 @@
   "attribution": "City of Boston, BPRD Trees (PDDL)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-na10",
-    "checked": "2026-12-22T20:34:23.553900196+01:00",
-    "digest": "fa10e45a189beb3c",
+    "by": "check-forms",
+    "checked": "2026-12-22T23:14:12.160852700+01:00",
+    "digest": "53daa77c4ace04d0",
     "expect": {
       "count": [
-        506,
-        506
+        401,
+        401
       ],
       "values": [
         {
+          "equals": "Zelkova serrata",
+          "id": "578",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Tilia cordata",
+          "id": "2393",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
           "equals": "Fraxinus pennsylvanica",
-          "id": "51891",
+          "id": "29027",
           "property": "species",
           "tolerance": 0
         },
         {
-          "equals": "Styphnolobium japonicum",
-          "id": "51442",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "Ulmus minor 'Christine Buisman'",
-          "id": "51866",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "Carpinus caroliniana",
-          "id": "900092984",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "Ulmus carpinifolia 'accolade'",
-          "id": "7420",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "Celtis occidentalis",
-          "id": "51862",
+          "equals": "Pyrus calleryana",
+          "id": "28776",
           "property": "species",
           "tolerance": 0
         }
       ]
     },
-    "result": "506 objects, 3 pieces of evidence found",
+    "result": "401 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
-        -71.0746,
-        42.3503,
-        -71.0689,
-        42.3548
+        -71.07649,
+        42.3411065,
+        -71.07102,
+        42.344411
       ],
       "crs": "EPSG:4326"
     }

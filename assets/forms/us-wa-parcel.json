@@ -2,60 +2,58 @@
   "attribution": "Washington Technology Solutions (WaTech), Washington State Counties",
   "axis_order": "auto",
   "check": {
-    "by": "checker-na4",
-    "checked": "2026-12-22T19:55:48.414605122+01:00",
-    "digest": "e93914f98b416114",
+    "by": "check-forms",
+    "checked": "2026-12-22T23:10:33.772048220+01:00",
+    "digest": "0d76d71a58dccbfe",
     "expect": {
       "count": [
-        32,
-        32
+        30,
+        30
       ],
       "values": [
         {
-          "equals": "09850005000",
-          "id": "2901368",
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "3028060",
           "property": "number",
           "tolerance": 0
         },
         {
-          "equals": "09850005000",
-          "id": "2901374",
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "3028061",
           "property": "number",
           "tolerance": 0
         },
         {
-          "equals": "09850005000",
-          "id": "2901379",
+          "equals": "78206100402",
+          "id": "3007435",
           "property": "number",
           "tolerance": 0
         },
         {
-          "equals": "09850005000",
-          "id": "2901384",
+          "equals": "78306100800",
+          "id": "3007521",
           "property": "number",
           "tolerance": 0
         },
         {
-          "equals": "31300100100",
-          "id": "2933363",
-          "property": "number",
-          "tolerance": 0
-        },
-        {
-          "equals": "31300300100",
-          "id": "2933369",
+          "equals": "78306101800",
+          "id": "3007531",
           "property": "number",
           "tolerance": 0
         }
       ]
     },
-    "result": "32 objects, 4 pieces of evidence found",
+    "result": "30 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
-        -122.905,
+        -122.8925,
         47.035,
-        -122.9,
-        47.038
+        -122.8895,
+        47.0368
       ],
       "crs": "EPSG:4326"
     }
@@ -115,7 +113,11 @@
       "number": {
         "from": "ORIG_PARCEL_ID",
         "missing": [
-          "UNKNOWN"
+          "UNKNOWN",
+          "Unknown",
+          "unknown",
+          "UnKnown",
+          "NO PARCNO"
         ]
       }
     },

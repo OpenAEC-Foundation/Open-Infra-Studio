@@ -2,32 +2,60 @@
   "attribution": "source : Arbres dans Rennes Métropole - Rennes Métropole (ODbL)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west29",
-    "checked": "2026-12-22T20:24:36.555496819+01:00",
-    "digest": "9076df58da0c9089",
+    "by": "check-forms",
+    "checked": "2026-12-22T23:10:29.563233887+01:00",
+    "digest": "359dace8fa1e8689",
     "expect": {
+      "count": [
+        189,
+        189
+      ],
       "values": [
         {
+          "equals": "Malus",
+          "id": "177944",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Malus",
+          "id": "177954",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Malus",
+          "id": "177972",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Platanus x hispanica",
+          "id": "191769",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
           "equals": 15,
-          "id": "167919",
+          "id": "191769",
           "property": "height",
           "tolerance": 0
         },
         {
-          "equals": 1.35,
-          "id": "167916",
+          "equals": 1.2,
+          "id": "191769",
           "property": "trunk_circumference",
-          "tolerance": 0
+          "tolerance": 1e-6
         }
       ]
     },
-    "result": "206 objects, 11 pieces of evidence found",
+    "result": "189 objects, 12 pieces of evidence found",
     "sample": {
       "area": [
-        1350800,
-        7222800,
-        1351100,
-        7223100
+        1351950,
+        7220550,
+        1352100,
+        7220700
       ],
       "crs": "EPSG:3948"
     }

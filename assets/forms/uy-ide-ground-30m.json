@@ -3,9 +3,9 @@
   "axis_order": "auto",
   "cell": 0.0002942436845474556,
   "check": {
-    "by": "opus-check-ground",
-    "checked": "2026-12-22T20:36:29.848282418+01:00",
-    "digest": "3d16fe90409db143",
+    "by": "check-forms",
+    "checked": "2026-12-22T23:10:25.522070115+01:00",
+    "digest": "eec6497871e1c105",
     "expect": {
       "values": [
         {

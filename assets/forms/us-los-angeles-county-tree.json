@@ -2,168 +2,54 @@
   "attribution": "Los Angeles County Public Works, Road Maintenance Division",
   "axis_order": "auto",
   "check": {
-    "by": "checker-na14",
-    "checked": "2026-12-22T21:05:31.570470260+01:00",
-    "digest": "ae6931a013b77d1f",
+    "by": "check-forms",
+    "checked": "2026-12-22T23:10:59.463213099+01:00",
+    "digest": "6edd218344e9013e",
     "expect": {
       "count": [
-        218,
-        218
+        66,
+        66
       ],
       "values": [
         {
-          "equals": "385893.565 3787540.491",
-          "id": "51254cf1-69e8-4586-a551-5695758f8060",
-          "property": "position",
-          "tolerance": 0.05
+          "equals": "FERN PINE",
+          "id": "fba52f9e-02d6-4190-ac84-ce457bfc84a1",
+          "property": "species",
+          "tolerance": 0
         },
         {
-          "equals": "385773.617 3787628.610",
-          "id": "f3898869-e347-4409-980e-3305f9615c3a",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "385994.902 3787642.849",
-          "id": "2608f58d-b638-4e3c-98cd-f89ebb6fe3ab",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "385894.547 3787542.760",
-          "id": "26209c90-178a-4785-9da1-d8a491fab680",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "385799.664 3787438.717",
-          "id": "9d459a1a-ae59-4cc9-997d-4d3ef6e2bcd7",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "385847.716 3787551.158",
-          "id": "f7b1e16a-747c-4be9-9a82-efed282a5e22",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "385594.105 3787374.240",
-          "id": "0d9fe0a7-842f-43e4-b027-031476415281",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "386042.190 3787528.031",
-          "id": "bed608fe-54e2-4c0c-be8e-ef4f2c7eb17f",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "385722.371 3787544.910",
-          "id": "81b90dc1-75b5-430b-a70c-b66caa7837f9",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "386005.701 3787620.200",
-          "id": "17d1a9a8-6c89-4c40-9510-9f3cae4c99db",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "385893.920 3787552.561",
-          "id": "544c603c-e349-49be-b24a-9729b77fd2d3",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "385893.215 3787483.943",
-          "id": "ce45344c-60dd-4e2c-ae55-62c99db0cbb6",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "CALIFORNIA PEPPER",
-          "id": "51254cf1-69e8-4586-a551-5695758f8060",
+          "equals": "LEMON",
+          "id": "7a8a6e6b-e78d-4a85-b670-eb3ee8c1259a",
           "property": "species",
           "tolerance": 0
         },
         {
           "equals": "CRAPE MYRTLE (INCLUDING HYBRIDS)",
-          "id": "f3898869-e347-4409-980e-3305f9615c3a",
+          "id": "0b61edc4-a0f7-46b0-b249-de4c29b9e686",
           "property": "species",
           "tolerance": 0
         },
         {
-          "equals": "POMEGRANATE",
-          "id": "2608f58d-b638-4e3c-98cd-f89ebb6fe3ab",
-          "property": "species",
-          "tolerance": 0
+          "equals": "372743.218 3754552.821",
+          "id": "41bee318-6794-4f10-a3b5-9dbfadd8366b",
+          "property": "position",
+          "tolerance": 0.05
         },
         {
-          "equals": "CALIFORNIA PEPPER",
-          "id": "26209c90-178a-4785-9da1-d8a491fab680",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "HOLLY OAK",
-          "id": "9d459a1a-ae59-4cc9-997d-4d3ef6e2bcd7",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "HOLLYWOOD JUNIPER",
-          "id": "f7b1e16a-747c-4be9-9a82-efed282a5e22",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "MEXICAN FAN PALM",
-          "id": "0d9fe0a7-842f-43e4-b027-031476415281",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "CRAPE MYRTLE (INCLUDING HYBRIDS)",
-          "id": "bed608fe-54e2-4c0c-be8e-ef4f2c7eb17f",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "LONDON PLANE",
-          "id": "81b90dc1-75b5-430b-a70c-b66caa7837f9",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "ITALIAN CYPRESS",
-          "id": "17d1a9a8-6c89-4c40-9510-9f3cae4c99db",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "COAST LIVE OAK",
-          "id": "544c603c-e349-49be-b24a-9729b77fd2d3",
-          "property": "species",
-          "tolerance": 0
-        },
-        {
-          "equals": "CRAPE MYRTLE (INCLUDING HYBRIDS)",
-          "id": "ce45344c-60dd-4e2c-ae55-62c99db0cbb6",
-          "property": "species",
-          "tolerance": 0
+          "equals": "372748.525 3754615.137",
+          "id": "4ba5fe5a-6036-46c8-81f1-56021634423f",
+          "property": "position",
+          "tolerance": 0.05
         }
       ]
     },
-    "result": "218 objects, 4 pieces of evidence found",
+    "result": "66 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
-        385580,
-        3787188,
-        386080,
-        3787688
+        372502,
+        3754501,
+        372802,
+        3754801
       ],
       "crs": "EPSG:26911"
     }
