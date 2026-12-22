@@ -16,6 +16,7 @@ use crate::sources::{heights, image, meaning, store, techniques};
 use crate::things::kinds::Shape;
 
 const DEEPEST: u32 = 12;
+const SPLITS_WITHOUT_GAIN: u32 = 4 * DEEPEST;
 const UNDER_A_USED_NUMBER: char = '\u{1d}';
 const WITHOUT_ITS_NUMBER: char = '\u{1c}';
 const ATTEMPTS: u32 = 3;
@@ -89,6 +90,7 @@ pub enum Short {
     More { expected: u64, received: u64 },
     Capped { received: u64 },
     Repeated { received: u64 },
+    NothingNew { received: u64 },
     Failed { error: Fault },
     Cancelled,
     Limit { most: u64 },
@@ -103,6 +105,7 @@ impl Short {
             Short::More { expected, received } => fill(tr("Er kwamen {r} objecten, maar de server telde er {e}.", "{r} objects arrived, but the server counted {e}."), &[("{e}", expected.to_string()), ("{r}", received.to_string())]),
             Short::Capped { received } => fill(tr("De server stopte na {r} objecten zonder te zeggen hoeveel er zijn.", "The server stopped after {r} objects without saying how many there are."), &[("{r}", received.to_string())]),
             Short::Repeated { received } => fill(tr("De server stuurde na {r} objecten dezelfde pagina opnieuw; hij negeert waar een pagina begint.", "The server sent the same page again after {r} objects; it ignores where a page starts."), &[("{r}", received.to_string())]),
+            Short::NothingNew { received } => fill(tr("Gestopt na {r} objecten: de server telt er meer, maar stuurt voor kleinere stukken van het gebied niets nieuws.", "Stopped after {r} objects: the server has more, but sends nothing new for smaller parts of the area."), &[("{r}", received.to_string())]),
             Short::Failed { error } => format!("{} {error}", tr("Een verzoek mislukte:", "A request failed:")),
             Short::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Short::Limit { most } => fill(tr("Gestopt bij de grens van {m} objecten.", "Stopped at the limit of {m} objects."), &[("{m}", most.to_string())]),
@@ -1106,6 +1109,8 @@ struct Run<'s> {
     duplicates: usize,
     joined: usize,
     splits: usize,
+    gained: usize,
+    without_gain: u32,
     largest_answered: f64,
     answered: bool,
     silent: bool,
@@ -1266,6 +1271,13 @@ impl Run<'_> {
         });
     }
 
+    fn stuck(&mut self) -> bool {
+        let gained = self.features.len() + self.joined;
+        self.without_gain = if gained > self.gained { 0 } else { self.without_gain + 1 };
+        self.gained = gained;
+        self.without_gain > SPLITS_WITHOUT_GAIN
+    }
+
     fn split(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, counted: bool, ids: &mut BTreeSet<String>) {
         self.splits += 1;
         for quarter in quarters(bbox) {
@@ -1371,7 +1383,9 @@ impl Run<'_> {
                 false
             }
         };
-        if split {
+        if split && !empty && self.stuck() {
+            self.stop(Short::NothingNew { received: self.features.len() as u64 });
+        } else if split {
             self.split(session, bbox, depth, counted || matched.is_some(), &mut ids);
         }
         let received = ids.len() as u64;
@@ -1431,6 +1445,8 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         duplicates: 0,
         joined: 0,
         splits: 0,
+        gained: 0,
+        without_gain: 0,
         largest_answered: 0.0,
         answered: false,
         silent: false,
