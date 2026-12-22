@@ -143,7 +143,7 @@ fn deliver(mut message: Message) -> Result<(), (String, Option<Fallback>)> {
                 request_repaint(&handle);
                 Ok(())
             }
-            Err(mut e) => Err(("de GIS-workbench is gestopt".into(), e.0.fallback.take())),
+            Err(mut e) => Err((crate::lang::tr("de GIS-workbench is gestopt", "the GIS workbench has stopped").into(), e.0.fallback.take())),
         };
     }
     if cfg!(target_os = "macos") {
