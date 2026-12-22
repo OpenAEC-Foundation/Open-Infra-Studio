@@ -30,6 +30,7 @@ struct Subgrid {
     width: usize,
     height: usize,
     layout: Layout,
+    biquadratic: bool,
     tiles: Mutex<HashMap<usize, Option<Arc<Tile>>>>,
 }
 
@@ -39,6 +40,7 @@ struct Metadata {
     lat_band: usize,
     lon_band: usize,
     lon_sign: f64,
+    biquadratic: bool,
 }
 
 fn metadata_items(xml: &str) -> Vec<(&str, Option<&str>, &str)> {
@@ -48,6 +50,14 @@ fn metadata_items(xml: &str) -> Vec<(&str, Option<&str>, &str)> {
         let attribute = |key: &str| attributes.split(&format!("{key}=\"")).nth(1).and_then(|s| s.split('"').next());
         Some((attribute("name")?, attribute("sample"), value))
     }).collect()
+}
+
+fn holds_only_heights(xml: &str) -> bool {
+    metadata_items(xml).iter().any(|(name, _, value)| *name == "TYPE" && *value == "ELLIPSOIDAL_HEIGHT_OFFSET")
+}
+
+fn quadratic(at: f64, [first, second, third]: [f64; 3]) -> f64 {
+    first + at * (second - first) + 0.5 * at * (at - 1.0) * (third - 2.0 * second + first)
 }
 
 fn read_metadata(xml: &str, inherited: Option<&Metadata>) -> Result<Metadata, String> {
@@ -66,6 +76,7 @@ fn read_metadata(xml: &str, inherited: Option<&Metadata>) -> Result<Metadata, St
         lat_band: band("latitude_offset").or(inherited.map(|m| m.lat_band)).unwrap_or(0),
         lon_band: band("longitude_offset").or(inherited.map(|m| m.lon_band)).unwrap_or(1),
         lon_sign: if west { -1.0 } else { inherited.map_or(1.0, |m| m.lon_sign) },
+        biquadratic: named("interpolation_method").map_or(inherited.is_some_and(|m| m.biquadratic), |method| method == "biquadratic"),
     })
 }
 
@@ -158,6 +169,13 @@ impl ShiftGrid {
                 return Err(std::io::ErrorKind::UnexpectedEof.to_string());
             }
             let xml = dec.get_tag_ascii_string(Tag::Unknown(GDAL_METADATA)).unwrap_or_default();
+            if holds_only_heights(&xml) {
+                if !dec.more_images() {
+                    break;
+                }
+                dec.next_image().map_err(err)?;
+                continue;
+            }
             let meta = read_metadata(&xml, first.as_ref())?;
             let (width, height) = dec.dimensions().map_err(err)?;
             let scale = dec.get_tag_f64_vec(Tag::ModelPixelScaleTag).map_err(err)?;
@@ -178,6 +196,7 @@ impl ShiftGrid {
                 width: width as usize,
                 height: height as usize,
                 layout: Layout::read(&mut dec, image, &meta)?,
+                biquadratic: meta.biquadratic,
                 tiles: Mutex::new(HashMap::new()),
             });
             first.get_or_insert(meta);
@@ -270,9 +289,25 @@ impl Subgrid {
         Some([f64::from(*tile.lon.get(i)?), f64::from(*tile.lat.get(i)?)])
     }
 
+    fn biquadratic_offset(&self, path: &Path, x: f64, y: f64) -> Option<[f64; 2]> {
+        let start = |at: f64, count: usize| ((at.round() as usize).saturating_sub(1)).min(count - 3);
+        let (c, r) = (start(x, self.width), start(y, self.height));
+        let mut rows = [[0.0; 3]; 2];
+        for i in 0..3 {
+            let nodes = [self.value(path, r + i, c)?, self.value(path, r + i, c + 1)?, self.value(path, r + i, c + 2)?];
+            for (k, row) in rows.iter_mut().enumerate() {
+                row[i] = quadratic(x - c as f64, nodes.map(|node| node[k]));
+            }
+        }
+        Some(rows.map(|row| quadratic(y - r as f64, row) / ARC_SECONDS_PER_DEGREE))
+    }
+
     fn offset(&self, path: &Path, lon: f64, lat: f64) -> Option<[f64; 2]> {
         let x = ((lon - self.west) / self.step_lon).clamp(0.0, (self.width - 1) as f64);
         let y = ((self.north - lat) / self.step_lat).clamp(0.0, (self.height - 1) as f64);
+        if self.biquadratic && self.width > 2 && self.height > 2 {
+            return self.biquadratic_offset(path, x, y);
+        }
         let (c, r) = ((x.floor() as usize).min(self.width - 2), (y.floor() as usize).min(self.height - 2));
         let (fx, fy) = (x - c as f64, y - r as f64);
         let [nw, ne, sw, se] = [(r, c), (r, c + 1), (r + 1, c), (r + 1, c + 1)].map(|(r, c)| self.value(path, r, c));
