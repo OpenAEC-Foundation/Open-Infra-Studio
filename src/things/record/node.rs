@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 use uuid::Uuid;
 
+use crate::lang::tr;
+
 use super::{packed, Cell, Elevation, Layer, Origin, Read, Reason, Record, Status, Target, Value};
 
 pub const APP: &str = "IFCX";
@@ -123,24 +125,28 @@ pub fn of(e: &EntityType) -> Option<Read> {
 
 pub fn take_from(e: &mut EntityType) {
     e.common_mut().extended_data.remove_record(packed::APP);
-    let Some(text) = data(e) else { return };
+    let Some(text) = data(e).filter(|text| text.contains(KIND)) else { return };
     let mut carried: Carried = serde_json::from_str(&text).unwrap_or_default();
     carried.attributes.remove(SUBJECT);
     carried.subject = None;
     if carried.attributes.is_empty() && carried.own.is_empty() {
         e.common_mut().extended_data.remove_record(APP);
-    } else if let Ok(r) = groups(&carried) {
-        e.common_mut().extended_data.upsert_record(r);
+    } else if let Ok(text) = serde_json::to_string(&carried) {
+        e.common_mut().extended_data.upsert_record(groups(&text));
     }
 }
 
-fn groups(carried: &Carried) -> Result<ExtendedDataRecord, String> {
+fn fitting(carried: &Carried) -> Result<ExtendedDataRecord, String> {
     let text = serde_json::to_string(carried).map_err(|e| e.to_string())?;
     if text.len() > BUDGET {
         return Err(format!("record of {} bytes, more than {BUDGET}", text.len()));
     }
+    Ok(groups(&text))
+}
+
+fn groups(text: &str) -> ExtendedDataRecord {
     let mut r = ExtendedDataRecord::new(APP);
-    let mut rest = text.as_str();
+    let mut rest = text;
     while !rest.is_empty() {
         let mut end = rest.len().min(GROUP);
         while !rest.is_char_boundary(end) {
@@ -150,14 +156,18 @@ fn groups(carried: &Carried) -> Result<ExtendedDataRecord, String> {
         r.add_value(XDataValue::String(group.into()));
         rest = after;
     }
-    Ok(r)
+    r
 }
 
 pub struct Node(ExtendedDataRecord);
 
 impl Node {
     pub fn onto(&self, e: &mut EntityType) -> Result<(), String> {
-        let own = data(e).and_then(|text| serde_json::from_str::<Carried>(&text).ok()).filter(|c| !c.own.is_empty() || c.attributes.keys().any(|k| k != SUBJECT));
+        let own = match data(e).map(|text| (text.contains(KIND), serde_json::from_str::<Carried>(&text))) {
+            Some((false, Err(why))) => return Err(format!("{}: {why}", tr("IFCX-inhoud van een ander programma is niet te lezen", "IFCX content of another program cannot be read"))),
+            carried => carried.and_then(|(_, carried)| carried.ok()),
+        }
+        .filter(|c| !c.own.is_empty() || c.attributes.keys().any(|k| k != SUBJECT));
         let x = &mut e.common_mut().extended_data;
         x.remove_record(packed::APP);
         x.upsert_record(match own {
@@ -166,7 +176,7 @@ impl Node {
                 let node: Carried = serde_json::from_str(&text_of(&self.0)).map_err(|e| e.to_string())?;
                 carried.attributes.extend(node.attributes);
                 carried.subject = node.subject;
-                groups(&carried)?
+                fitting(&carried)?
             }
         });
         Ok(())
@@ -292,7 +302,7 @@ impl Record {
         let subject = Subject { attributes: self.attributes()?, members: self.members.clone() };
         let mut carried = Carried { subject: Some(subject), ..Carried::default() };
         carried.attributes.insert(SUBJECT.into(), json!(thing));
-        groups(&carried).map(Node)
+        fitting(&carried).map(Node)
     }
 
     fn attributes(&self) -> Result<Map<String, Json>, String> {
