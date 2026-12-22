@@ -7,6 +7,7 @@ pub mod civiel;
 pub mod emit;
 pub mod geoexport;
 pub mod geoimport;
+mod georest;
 pub mod nlcspp_host;
 pub mod hoeveelheden;
 pub mod hoogte;
@@ -539,8 +540,8 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
     bridge::spawn_command(move || {
         let result = || -> Result<String, String> {
             let t = bridge::target().ok_or("geen tekening actief")?;
-            let (doc, partial) = bridge::snapshot_with_partial()?;
-            let opt = nlcs_check::Options { unit_factor: t.unit_factor, layer_props: !partial, ..Default::default() };
+            let doc = bridge::snapshot()?;
+            let opt = nlcs_check::Options { unit_factor: t.unit_factor, ..Default::default() };
             match verb.as_str() {
                 "GIS_NLCS_REPAIR" => {
                     let r = nlcs_check::check(&doc, &opt);
@@ -635,13 +636,7 @@ fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
     bridge::spawn_command(move || {
         let run = || -> Result<String, String> {
             let t = bridge::target().ok_or("geen tekening actief")?;
-            let (mut doc, partial) = bridge::snapshot_with_partial()?;
-            if partial {
-                return Err(lang::tr(
-                    "De tekening is te groot voor een volledige kopie met GEODATA. Er is geen kopie gemaakt.",
-                    "The drawing is too large for a complete copy with GEODATA. No copy was written.",
-                ).into());
-            }
+            let mut doc = bridge::snapshot()?;
             gis::geodata::set_geodata(&mut doc, &site, t.unit_factor)?;
             let path = if arg.is_empty() { bridge::beside_drawing("geodata.dwg") } else { std::path::PathBuf::from(&arg) };
             let dxf = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dxf"));
@@ -771,6 +766,19 @@ fn hatches_left_out(left_out: &[(String, &str)]) -> String {
     )
 }
 
+fn kinds_left_out(left_out: &std::collections::BTreeMap<&str, usize>) -> String {
+    if left_out.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = left_out.iter().map(|(kind, n)| format!("{n} {kind}")).collect();
+    format!(
+        " {} {}. {}",
+        lang::tr("Niet geëxporteerd, want geodata kent deze soorten niet:", "Not exported, as geodata does not have these kinds:"),
+        list.join(", "),
+        lang::tr("Bewaar daarvoor de tekening zelf.", "Keep the drawing itself for those.")
+    )
+}
+
 fn unmarked_in_frames(handles: &[String]) -> String {
     if handles.is_empty() {
         return String::new();
@@ -803,16 +811,16 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     bridge::spawn_command(move || {
         let run = || -> Result<String, String> {
             let t = bridge::target().ok_or("geen tekening actief")?;
-            let (doc, partial) = bridge::snapshot_with_partial()?;
+            let doc = bridge::snapshot()?;
             let mut opt = opt;
             if selection {
                 opt.selection = Some(bridge::selection()?.into_iter().collect());
             }
-            let geoexport::Report { features: feats, hatches_left_out: left_out, unmarked_in_frames: unmarked } = geoexport::features_reporting(&doc, &site, t.unit_factor, &opt);
+            let geoexport::Report { features: feats, hatches_left_out: left_out, kinds_left_out: kinds, unmarked_in_frames: unmarked } = geoexport::features_reporting(&doc, &site, t.unit_factor, &opt);
             if feats.is_empty() {
-                return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").to_string() + &hatches_left_out(&left_out));
+                return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").to_string() + &hatches_left_out(&left_out) + &kinds_left_out(&kinds));
             }
-            let styles = if partial { geoexport::Styles::default() } else { geoexport::styles(&doc, &feats, t.unit_factor) };
+            let styles = geoexport::styles(&doc, &feats, t.unit_factor);
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             if geojson {
                 std::fs::write(&path, geoexport::geojson(&feats, &site, &styles)?).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -831,7 +839,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
                 lang::tr("lijnen", "lines"),
                 lang::tr("vlakken", "areas"),
                 if geojson { "WGS 84".to_string() } else { site.crs.clone() }
-            ) + &hatches_left_out(&left_out) + &unmarked_in_frames(&unmarked))
+            ) + &hatches_left_out(&left_out) + &kinds_left_out(&kinds) + &unmarked_in_frames(&unmarked))
         };
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|p| Err(panic_text(p.as_ref()))) {
             Ok(m) => bridge::info(&m),
