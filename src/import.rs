@@ -1,6 +1,6 @@
 use ocs_plugin_api::host::codec::{Color, Handle};
 
-use crate::bridge::{self, Target};
+use crate::bridge::{self, Delivery, Service, Target};
 use crate::emit;
 use crate::gis::caps::{WfsCaps, WfsType, WmsCaps, WmsLayer};
 use crate::gis::foto::Photo;
@@ -33,17 +33,18 @@ pub(crate) struct MapDestination {
     former: Option<String>,
     group: String,
     owner: Option<String>,
+    delivery: Delivery,
 }
 
 impl MapDestination {
     fn xyz(server: &MapServer) -> Self {
         let (layer, former) = bridge::map_layer("GIS", &server.name);
-        Self { layer, former, group: format!("XYZ-{}", server.name), owner: None }
+        Self { layer, former, group: format!("XYZ-{}", server.name), owner: None, delivery: Delivery::default() }
     }
 
     fn named(name: &str, group: String) -> Self {
         let (layer, former) = bridge::map_layer("GIS", name);
-        Self { layer, former, group, owner: None }
+        Self { layer, former, group, owner: None, delivery: Delivery::default() }
     }
 
     fn reserve(&mut self) -> Result<(), String> {
@@ -56,14 +57,26 @@ impl MapDestination {
     }
 }
 
-fn wms_destination(server: &MapServer, layer: &WmsLayer) -> MapDestination {
+fn asked_of(name: &str, narrowed: Option<String>) -> Vec<String> {
+    vec![format!("{name}{}", narrowed.unwrap_or_default())]
+}
+
+fn wms_destination(server: &MapServer, layer: &WmsLayer, complete: bool) -> MapDestination {
+    let mut destination = wms_destination_of(server, layer);
+    destination.delivery.complete = complete;
+    destination
+}
+
+fn wms_destination_of(server: &MapServer, layer: &WmsLayer) -> MapDestination {
     if layer.name.contains(',') {
         let (name, owner) = combination(&server.url, layer);
         let group = name.trim_start_matches("GIS-").to_owned();
-        MapDestination { layer: name, former: None, group, owner: Some(owner) }
+        MapDestination { layer: name, former: None, group, owner: Some(owner), delivery: Delivery::default() }
     } else {
         let (name, former) = bridge::map_layer("GIS-WMS", &layer.title);
-        MapDestination { layer: name, former, group: format!("WMS-{}", layer.title), owner: None }
+        let (service, narrowed) = crate::gis::http::service_identity(&server.url);
+        let delivery = Delivery { service: Service::Named(service), asked: asked_of(&layer.name, narrowed), ..Delivery::default() };
+        MapDestination { layer: name, former, group: format!("WMS-{}", layer.title), owner: None, delivery }
     }
 }
 
@@ -71,7 +84,7 @@ pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, op
     let t = target()?;
     let placement = crs::Placement::start();
     let result = raster::import_wms(&Caller::ANONYMOUS, &placement, site, caps, layer, opt, &bridge::image_dir(), progress)?;
-    let destination = wms_destination(server, layer);
+    let destination = wms_destination(server, layer, result.missing.is_empty());
     let label = format!("GIS WMS {}", layer.title);
     let (layer_name, refreshed) = place_map(site, std::slice::from_ref(&result.image), destination, t.unit_factor, fade, &label)?;
     bridge::zoom_extents();
@@ -135,7 +148,7 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
         entities.extend(emit::images(site, &legend_images, &destination.layer, t.unit_factor, 0));
         let at = site.to_drawing([span[0], span[1] - text_m * 1.5], t.unit_factor);
         entities.push(emit::text(at, &form.attribution, text_m * t.unit_factor, 0.0, &destination.layer, None));
-        let refreshed = bridge::refresh_map(&label, &destination.group, entities)?;
+        let refreshed = bridge::refresh_map(&label, &destination.group, entities, &destination.delivery)?;
         Ok((destination.layer.clone(), refreshed))
     })?;
     bridge::zoom_extents();
@@ -177,13 +190,13 @@ fn place_map(site: &Site, images: &[raster::PlacedImage], mut destination: MapDe
     bridge::with_import_undo(label, || {
         destination.reserve()?;
         let entities = emit::images(site, images, &destination.layer, unit_factor, fade);
-        let refreshed = bridge::refresh_map(label, &destination.group, entities)?;
+        let refreshed = bridge::refresh_map(label, &destination.group, entities, &destination.delivery)?;
         Ok((destination.layer, refreshed))
     })
 }
 
 #[allow(clippy::too_many_arguments)]
-fn place_features(placement: &crs::Placement, site: &Site, features: &[Feature], data_crs: &str, layer: &str, label: &str, group: &str, style: &VectorStyle, with_data: bool, complete: bool) -> Result<bridge::Refreshed, String> {
+fn place_features(placement: &crs::Placement, site: &Site, features: &[Feature], data_crs: &str, layer: &str, label: &str, group: &str, style: &VectorStyle, with_data: bool, delivery: Delivery) -> Result<bridge::Refreshed, String> {
     let t = target()?;
     let to_site = vector::data_to_site_in(placement, site, data_crs, features)?;
     let text_h = style.text_m * t.unit_factor;
@@ -215,7 +228,12 @@ fn place_features(placement: &crs::Placement, site: &Site, features: &[Feature],
     }
     bridge::with_import_undo(label, || {
         bridge::ensure_layer(layer, Color::from_index(style.aci));
-        bridge::refresh_import(label, group, polylines, complete.then(|| site.drawing_rect(t.unit_factor)))
+        bridge::refresh_import(label, group, polylines, &Delivery {
+            area: Some(site.drawing_rect(t.unit_factor)),
+            clipped: style.clip,
+            labels: style.label_field.is_some(),
+            ..delivery
+        })
     })
 }
 
@@ -233,7 +251,9 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let name = ft.name.rsplit(':').next().unwrap_or(&ft.name);
     let group = format!("WFS-{name}");
     let layer = bridge::gis_layer("GIS", name);
-    let refreshed = place_features(&result.placement, site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true, !result.truncated)?;
+    let (service, narrowed) = crate::gis::http::service_identity(&result.address);
+    let delivery = Delivery { service: Service::Named(service), asked: asked_of(&ft.name, narrowed), complete: !result.truncated, ..Delivery::default() };
+    let refreshed = place_features(&result.placement, site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true, delivery)?;
     let message = refreshed.tell(format!("{} objecten van {} op laag {layer}.", refreshed.in_drawing(), ft.title));
     Ok(with_note(message, &result.placement, site))
 }
@@ -309,7 +329,7 @@ pub fn osm_place(site: &Site, theme_ids: &[&str], fetched: &osm::Fetched, labels
         for (id, features) in theme_ids.iter().zip(&fetched.per_theme) {
             let Some(theme) = osm::THEMES.iter().find(|t| t.id == *id) else { continue };
             let style = VectorStyle { aci: theme.aci, label_field: labels.then(|| theme.label_tag.map(str::to_string)).flatten(), text_m, clip };
-            let refreshed = place_features(&placement, site, features, "EPSG:4326", theme.layer, &format!("GIS OSM {}", theme.label), "OSM", &style, false, true)?;
+            let refreshed = place_features(&placement, site, features, "EPSG:4326", theme.layer, &format!("GIS OSM {}", theme.label), "OSM", &style, false, Delivery { asked: vec![theme.id.to_owned()], ..Delivery::default() })?;
             summary.push(format!("{}: {}", crate::lang::tr(theme.label, theme.label_en), refreshed.in_drawing()));
             placed.include(refreshed);
         }
@@ -398,7 +418,7 @@ impl PreparedDataset {
                 }
                 let entities = emit::images(site, &images, &destination.layer, target()?.unit_factor, 0);
                 let other = layers.group.replace(destination.group);
-                let refreshed = layers.refresh_map_entities(entities);
+                let refreshed = layers.refresh_map_entities(entities, &destination.delivery);
                 layers.group = other;
                 let refreshed = refreshed?;
                 rasters.extend(refreshed.drawn.iter().copied());
@@ -446,7 +466,7 @@ fn prepare_wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer
 }
 
 fn prepared_wms(site: &Site, server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial: bool) -> PreparedDataset {
-    let destination = wms_destination(server, layer);
+    let destination = wms_destination(server, layer, result.missing.is_empty());
     let label = format!("GIS WMS {}", layer.title);
     let summary = map_summary(site, aerial, &result.image, &wms_summary(server, &destination.layer, &result));
     PreparedDataset::Map { images: vec![result.image], destination, label, summary }
@@ -593,7 +613,7 @@ mod import_layer_tests {
         let site = Site::default();
         let feature = Feature { points: vec![[site.lon, site.lat]], ..Default::default() };
         let style = VectorStyle { aci: 7, label_field: None, text_m: 1.0, clip: false };
-        place_features(&crs::Placement::default(), &site, &[feature], "EPSG:4326", layer, "WFS", "WFS", &style, false, true).map(|placed| placed.in_drawing())
+        place_features(&crs::Placement::default(), &site, &[feature], "EPSG:4326", layer, "WFS", "WFS", &style, false, Delivery::default()).map(|placed| placed.in_drawing())
     }
 
     #[test]
@@ -606,7 +626,7 @@ mod import_layer_tests {
                 let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10] };
                 let map = PreparedDataset::Map {
                     images: vec![image],
-                    destination: MapDestination { layer: "GIS-WMS-LUCHTFOTO".into(), former: None, group: "Luchtfoto".into(), owner: None },
+                    destination: MapDestination { layer: "GIS-WMS-LUCHTFOTO".into(), former: None, group: "Luchtfoto".into(), owner: None, delivery: Delivery::default() },
                     label: "GIS WMS Luchtfoto".into(),
                     summary: String::new(),
                 };
@@ -627,7 +647,7 @@ mod import_layer_tests {
             bridge::with_command_context(target, None, None, || {
                 let ft = WfsType { name: "bgt:bgt".into(), title: "BGT".into(), crs: vec![], bbox: None };
                 let feature = Feature { points: vec![[site.lon, site.lat]], ..Default::default() };
-                let result = wfs::WfsResult { features: vec![feature], data_crs: "EPSG:4326".into(), truncated: false, placement: Default::default() };
+                let result = wfs::WfsResult { features: vec![feature], data_crs: "EPSG:4326".into(), truncated: false, address: String::new(), placement: Default::default() };
                 write_wfs(&site, &ft, &result, &VectorStyle { aci: 7, label_field: None, text_m: 1.0, clip: false }).unwrap();
             });
             let groups = host.groups.lock().unwrap().clone();
@@ -918,7 +938,7 @@ mod tests {
         });
         let site = Site { origin_e: 105000.0, origin_n: 425000.0, ..Site::default() };
         let ft = WfsType { name: "bag:pand".into(), title: "Pand".into(), crs: vec![site.crs.clone()], bbox: None };
-        let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false, placement: Default::default() };
+        let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false, address: String::new(), placement: Default::default() };
         let style = VectorStyle { aci: 30, label_field: None, text_m: 1.0, clip: true };
         let drawing = Arc::new(Drawing::default());
         let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None, writes: Default::default() };
@@ -965,7 +985,7 @@ mod tests {
         });
         let site = Site { origin_e: 5.0, origin_n: 5.0, width: 10.0, height: 10.0, ..Site::default() };
         let ft = WfsType { name: "test:features".into(), title: "Test".into(), crs: vec![site.crs.clone()], bbox: None };
-        let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false, placement: Default::default() };
+        let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false, address: String::new(), placement: Default::default() };
         let style = VectorStyle { aci: 2, label_field: Some("name".into()), text_m: 1.0, clip: true };
         let drawing = Arc::new(Drawing::default());
         let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None, writes: Default::default() };

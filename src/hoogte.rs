@@ -104,14 +104,14 @@ impl Out {
             None => self.layers.push((spec.clone(), e)),
         }
     }
-    fn refresh(self, label: &str, group: &str, credit: &str, area: vector::Rect) -> Result<bridge::Refreshed, bridge::ImportError> {
+    fn refresh(self, label: &str, group: &str, credit: &str, asked: String, o: &NlcsOptions, area: vector::Rect) -> Result<bridge::Refreshed, bridge::ImportError> {
         bridge::credited(label, [credit.to_owned()], || {
             let mut all = Vec::new();
             for (spec, e) in self.layers {
                 bridge::ensure_nlcs_layer(&spec);
                 all.extend(e);
             }
-            bridge::refresh_import(label, group, all, Some(area))
+            bridge::refresh_import(label, group, all, &bridge::Delivery { asked: vec![asked], labels: o.labels, area: Some(area), clipped: o.clip, ..bridge::Delivery::default() })
         })
         .map_err(|message| bridge::ImportError { message, left_output: true })
     }
@@ -219,7 +219,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
     if n == 0 {
         return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")).into());
     }
-    let written = out.refresh(tr("Hoogtepunten", "Spot heights"), src.short(), src.attribution(), rect)?;
+    let written = out.refresh(tr("Hoogtepunten", "Spot heights"), src.short(), src.attribution(), format!("hoogtepunten {step}"), o, rect)?;
     Ok(written.tell(format!("{n} {} ({} m {}, {}) — {} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), written.in_drawing(), tr("elementen op", "entities on"), s_spec.name)))
 }
 
@@ -291,7 +291,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
     if count == 0 {
         return Err(format!("{} {interval} m ({} {:.2} m)", tr("geen hoogtelijnen met interval", "no contour lines at an interval of"), tr("hoogteverschil", "height range"), range.1 - range.0).into());
     }
-    let written = out.refresh(tr("Hoogtelijnen", "Contour lines"), src.short(), src.attribution(), rect)?;
+    let written = out.refresh(tr("Hoogtelijnen", "Contour lines"), src.short(), src.attribution(), format!("hoogtelijnen {interval}"), o, rect)?;
     Ok(written.tell(format!(
         "{count} {}, {} – {} m {} {} {} m ({} m {}, {}{}) — {} {}.",
         tr("hoogtelijnen", "contour lines"),
@@ -673,7 +673,7 @@ mod tests {
         out.put(&spec, crosses);
         let host = Arc::new(Host::default());
         let target = bridge::Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None, writes: Default::default() };
-        let result = bridge::with_command_context(target, None, None, || out.refresh("Hoogtepunten", "AHN", "AHN", [0.0; 4]));
+        let result = bridge::with_command_context(target, None, None, || out.refresh("Hoogtepunten", "AHN", "AHN", String::new(), &NlcsOptions::default(), [0.0; 4]));
         let error: bridge::ImportError = result.unwrap_err().into();
         assert_eq!(host.batches.lock().unwrap().len(), 2, "the first batch was accepted before the error");
         assert!(error.left_output, "a writer error is taken as having left output: {}", error.message);

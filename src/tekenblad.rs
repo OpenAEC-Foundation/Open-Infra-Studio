@@ -566,7 +566,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
             bridge::ensure_nlcs_layer(&spec);
             entities.extend(parts);
         }
-        bridge::refresh_import(label, "Tekenblad", entities, Some([x0, y0, x1, y1]))
+        bridge::refresh_own(label, "Tekenblad", entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), ..bridge::Delivery::default() })
     })?;
     let n = refreshed.in_drawing();
     let mut msg = if shown < total {

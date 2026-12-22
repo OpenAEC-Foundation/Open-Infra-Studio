@@ -57,7 +57,7 @@ fn count(kind: &str) -> Result<u64, String> {
     Ok(bridge::query_page(&serde_json::json!({"type": kind, "limit": 1}))?.count)
 }
 
-pub fn drawn_by_hand(command: &'static str, answers: &[&str], kind: &str) -> Result<Option<EntityType>, String> {
+pub fn drawn_by_hand<T>(command: &'static str, answers: &[&str], kind: &str, read: impl FnOnce(&EntityType) -> Result<T, String>) -> Result<Option<T>, String> {
     let end = start_instead_of_running(command)?;
     let before = count(kind)?;
     for answer in answers {
@@ -69,8 +69,9 @@ pub fn drawn_by_hand(command: &'static str, answers: &[&str], kind: &str) -> Res
     let Some(drawn) = bridge::query_page(&serde_json::json!({"type": kind, "offset": before, "limit": 1}))?.entities.pop() else {
         return Ok(None);
     };
+    let read = read(&drawn)?;
     take_back(drawn.common().handle, kind, before)?;
-    Ok(Some(drawn))
+    Ok(Some(read))
 }
 
 fn take_back(drawn: Handle, kind: &str, before: u64) -> Result<(), String> {

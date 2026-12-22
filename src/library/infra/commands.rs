@@ -2,6 +2,7 @@ use super::{host, Link, Placement};
 use crate::{
     bridge,
     civiel::api::{self, Args},
+    lang::tr,
     pointing,
 };
 use ocs_plugin_api::host::{codec::EntityType, CommandStep, HostApi, InteractiveCommand, PreviewWire};
@@ -185,11 +186,31 @@ fn place(text: &str) -> Result<Option<Insert>, String> {
 
 pub fn place_by_hand(text: &str) -> Result<(), String> {
     let Some(mut insert) = place(text)? else { return Ok(()) };
-    if let Some(EntityType::LwPolyline(drawn)) = pointing::drawn_by_hand("PLINE", &[], "LWPOLYLINE")? {
-        insert.points = drawn.vertices.iter().map(|v| insert.project([v.location.x, v.location.y, 0.])).collect();
+    let kind = super::find(&insert.p.item)?.kind.clone();
+    if let Some(points) = pointing::drawn_by_hand("PLINE", &[], "LWPOLYLINE", |drawn| pointed(&kind, drawn))? {
+        insert.points = points.into_iter().map(|p| insert.project(p)).collect();
         insert.finish();
     }
     Ok(())
+}
+
+fn pointed(kind: &str, drawn: &EntityType) -> Result<Vec<[f64; 3]>, String> {
+    let EntityType::LwPolyline(line) = drawn else { return Err(tr("dit is geen polylijn", "this is not a polyline").into()) };
+    let corners: Vec<([f64; 3], f64)> = line.vertices.iter().map(|v| ([v.location.x, v.location.y, 0.], v.bulge)).collect();
+    if !matches!(kind, "line" | "area") {
+        return Ok(corners.into_iter().map(|(at, _)| at).collect());
+    }
+    let mut points = crate::geoexport::bulged(&corners, line.is_closed);
+    if line.is_closed && kind == "area" {
+        points.pop();
+    }
+    if points.len() > super::geometry::MOST_POINTS {
+        return Err(tr(
+            "deze lijn heeft te veel punten voor dit object; de getekende lijn blijft staan",
+            "this line has too many points for this object; the drawn line stays",
+        ).into());
+    }
+    Ok(points)
 }
 
 pub struct Insert {

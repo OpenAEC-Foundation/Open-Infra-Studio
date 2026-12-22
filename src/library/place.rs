@@ -124,7 +124,7 @@ fn draw_vehicle(v: &Vehicle, view: View, block: &str, at: [f64; 2], rotation: f6
 pub fn place_by_hand(v: &Vehicle, view: View) -> Result<(), String> {
     let block = ensure_block(v, view)?;
     ensure_layer();
-    let Some(EntityType::Insert(drawn)) = pointing::drawn_by_hand("-INSERT", &[&block, "S", "1", "R", "0"], "INSERT")? else { return Ok(()) };
+    let Some(EntityType::Insert(drawn)) = pointing::drawn_by_hand("-INSERT", &[&block, "S", "1", "R", "0"], "INSERT", |drawn| Ok(drawn.clone()))? else { return Ok(()) };
     let front = drawn.insert_point;
     let (placed, message) = draw_vehicle(v, view, &block, [front.x, front.y], 0.0, false)?;
     let turned = match view {
@@ -136,7 +136,7 @@ pub fn place_by_hand(v: &Vehicle, view: View) -> Result<(), String> {
 }
 
 pub fn catalogue_by_hand(list: &[&'static Vehicle], view: View) -> Result<(), String> {
-    let Some(EntityType::Point(corner)) = pointing::drawn_by_hand("POINT", &[], "POINT")? else { return Ok(()) };
+    let Some(EntityType::Point(corner)) = pointing::drawn_by_hand("POINT", &[], "POINT", |drawn| Ok(drawn.clone()))? else { return Ok(()) };
     bridge::info(&catalogue(list, view, [corner.location.x, corner.location.y], &|_| {})?);
     Ok(())
 }

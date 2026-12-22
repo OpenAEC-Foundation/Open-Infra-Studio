@@ -186,7 +186,14 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         for l in &layers {
             bridge::ensure_layer(l, Color::from_index(opt.aci));
         }
-        bridge::refresh_import(&label, &group, out, None)
+        bridge::refresh_import(&label, &group, out, &bridge::Delivery {
+            service: bridge::Service::File,
+            asked: data.features.iter().filter_map(|feat| feat.table.clone()).collect::<BTreeSet<_>>().into_iter().collect(),
+            complete: data.skipped == 0 && data.warnings.is_empty(),
+            labels: opt.label_field.is_some(),
+            area: opt.clip.then(|| site.drawing_rect(f)),
+            clipped: opt.clip,
+        })
     })?;
     bridge::zoom_extents();
     let summary = format!(

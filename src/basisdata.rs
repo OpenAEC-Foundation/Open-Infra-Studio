@@ -29,6 +29,10 @@ impl Default for NlcsOptions {
 }
 
 impl NlcsOptions {
+    fn delivery(&self, area: vector::Rect, asked: Vec<String>) -> bridge::Delivery {
+        bridge::Delivery { asked, labels: self.labels, area: Some(area), clipped: self.clip, ..bridge::Delivery::default() }
+    }
+
     fn paper(&self, mm: f64, unit_factor: f64) -> f64 {
         mm * self.scale / 1000.0 * unit_factor
     }
@@ -56,7 +60,7 @@ impl Batch {
         self.entities.extend(ents);
     }
 
-    fn refresh(self, label: &str, group: &str, credit: String, area: Option<vector::Rect>) -> Result<(bridge::Refreshed, usize), String> {
+    fn refresh(self, label: &str, group: &str, credit: String, delivery: &bridge::Delivery) -> Result<(bridge::Refreshed, usize), String> {
         if self.entities.is_empty() {
             return Ok((bridge::Refreshed::default(), 0));
         }
@@ -64,16 +68,17 @@ impl Batch {
             for spec in self.layers.values() {
                 bridge::ensure_nlcs_layer(spec);
             }
-            bridge::refresh_import(label, group, self.entities, area)
+            bridge::refresh_import(label, group, self.entities, delivery)
         }))?;
         Ok((refreshed, self.layers.len()))
     }
 
-    pub(crate) fn write_with(self, label: &str, group: &str, credit: String, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(usize, usize), String> {
+    pub(crate) fn write_with(self, label: &str, group: &str, credit: String, asked: Vec<String>, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(usize, usize), String> {
         bridge::credited(label, [credit], || bridge::with_import_layers(label, Some(group), |layers| {
             for spec in self.layers.values() {
                 bridge::ensure_nlcs_layer(spec);
             }
+            layers.asks(&asked);
             let handles = layers.write_entities(self.entities)?;
             finish(layers)?;
             Ok((handles.len(), self.layers.len()))
@@ -112,9 +117,13 @@ pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn 
 
 pub fn bgt_place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
     let drawn = bgt_draw(site, data, opt)?;
-    let area = site.drawing_rect(target()?.unit_factor);
-    let (refreshed, layers) = drawn.batch.refresh(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), opt.object_data.then_some(area))?;
+    let delivery = opt.delivery(site.drawing_rect(target()?.unit_factor), bgt_asked(data, opt));
+    let (refreshed, layers) = drawn.batch.refresh(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), &delivery)?;
     Ok(refreshed.tell(bgt_summary(data, refreshed.in_drawing(), layers, drawn.unmapped)))
+}
+
+fn bgt_asked(data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Vec<String> {
+    data.iter().map(|(collection, _)| collection.clone()).filter(|collection| opt.labels || !bgt::is_label(collection)).collect()
 }
 
 const BGT_LABEL: &str = "BGT (NLCS)";
@@ -148,7 +157,7 @@ pub(crate) fn bgt_place_with(
     let (n, layers) = if batch.entities.is_empty() {
         (0, 0)
     } else {
-        batch.write_with(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), |layers| finish(layers, &prepared))?
+        batch.write_with(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), bgt_asked(data, opt), |layers| finish(layers, &prepared))?
     };
     Ok(bgt_summary(data, n, layers, unmapped))
 }
@@ -271,7 +280,8 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
         let d = data_pairs(opt.object_data, &[("bron", "BRK".into()), ("objecttype", "perceel".into()), ("kadastrale_aanduiding", aanduiding), ("gemeente", get("kadastrale_gemeente_waarde")), ("grootte_m2", get("kadastrale_grootte_waarde")), ("lokaal_id", get("identificatie_lokaal_id"))]);
         batch.push(&text_spec, vec![emit::text(at, &number, opt.paper(1.8, f), emit::readable(rot), &text_spec.name, d.as_ref())]);
     }
-    let (refreshed, _) = batch.refresh("Kadastrale kaart (NLCS)", "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into(), Some(site.drawing_rect(f)))?;
+    let asked = ["kadastralegrens", "perceel"].into_iter().take(if opt.labels { 2 } else { 1 }).map(str::to_owned).collect();
+    let (refreshed, _) = batch.refresh("Kadastrale kaart (NLCS)", "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into(), &opt.delivery(site.drawing_rect(f), asked))?;
     Ok(refreshed.tell(format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({} elementen) op {}.", data.boundaries.len(), data.parcels.len(), refreshed.in_drawing(), line_spec.name)))
 }
 
@@ -367,7 +377,16 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     }
     let (ev, details) = klic_extras(site, lev, opt, &*to_site, &mut batch);
     drawn += ev + details;
-    let (refreshed, layers) = batch.refresh(&format!("KLIC {}", lev.meldnummer), "KLIC", format!("KLIC-levering {} (Kadaster)", lev.meldnummer), None)?;
+    let label = format!("KLIC {}", lev.meldnummer);
+    let delivery = bridge::Delivery {
+        service: bridge::Service::Named(label.clone()),
+        asked: if opt.themes.is_empty() { vec![bridge::EVERYTHING.to_owned()] } else { opt.themes.clone() },
+        complete: lev.skipped == 0,
+        labels: o.labels,
+        area: (o.clip || !lev.extras.areas.is_empty()).then(|| site.drawing_rect(f)),
+        clipped: o.clip,
+    };
+    let (refreshed, layers) = batch.refresh(&label, bridge::KLIC_GROUP, format!("KLIC-levering {} (Kadaster)", lev.meldnummer), &delivery)?;
     let mut extra = String::new();
     if ev > 0 {
         extra.push_str(&format!(" {ev} {}.", crate::lang::tr("gebieden met een eis voorzorgsmaatregel (gearceerd op ZZ-GRENS)", "areas with a precaution requirement (hatched on ZZ-GRENS)")));
