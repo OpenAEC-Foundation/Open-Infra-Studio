@@ -474,13 +474,20 @@ struct Shared {
 }
 
 impl Shared {
-    fn measure(&mut self, tab: u64, insunits_per_metre: f64) {
-        let metres_drawn_as_one = self.site.as_ref().map_or(1.0, Site::metres_drawn_as_one);
+    fn measure_front(&mut self, tab: u64, insunits_per_metre: f64) {
+        if self.target.as_ref().is_some_and(|t| t.tab_id == tab) {
+            let site = self.site.clone();
+            self.measure(tab, site.as_ref(), insunits_per_metre);
+        }
+    }
+
+    fn measure(&mut self, tab: u64, site: Option<&Site>, insunits_per_metre: f64) {
+        let metres_drawn_as_one = site.map_or(1.0, Site::metres_drawn_as_one);
         if let Some(sender) = self.drawing_senders.get(&tab) {
             sender.metres_drawn_as_one.store(metres_drawn_as_one.to_bits(), Ordering::Release);
         }
         if let Some(target) = self.target.as_mut().filter(|t| t.tab_id == tab) {
-            target.unit_factor = self.site.as_ref().map_or(insunits_per_metre, |s| s.units_per_metre(insunits_per_metre));
+            target.unit_factor = site.map_or(insunits_per_metre, |s| s.units_per_metre(insunits_per_metre));
         }
     }
 }
@@ -565,7 +572,7 @@ pub fn attach(host: &mut dyn HostApi) {
     }
     if require_work_folder().is_err() { return; }
     let f = units(host, tab_id);
-    shared().lock().unwrap().measure(tab_id, f);
+    shared().lock().unwrap().measure_front(tab_id, f);
 }
 
 pub fn front(host: &mut dyn HostApi) {
@@ -611,7 +618,7 @@ fn settle_tab(tab: u64) {
             s.site = site;
         }
         if let Some(f) = unit_factor {
-            s.measure(tab, f);
+            s.measure_front(tab, f);
         }
         notice
     };
@@ -821,7 +828,7 @@ pub fn save_site(site: &Site) -> Result<Site, String> {
                 target.unit_factor = site.units_per_metre(f);
             }
         });
-        shared().lock().unwrap().measure(tab, f);
+        shared().lock().unwrap().measure(tab, Some(site), f);
         match ask(PluginRequest::RemoveGeoLocation)? {
             PluginResponse::GeoLocationRemoved(r) => r.map(|_| ()),
             PluginResponse::Error(e) => Err(e),
