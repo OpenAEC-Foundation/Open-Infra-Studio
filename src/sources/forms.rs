@@ -51,6 +51,9 @@ pub fn verdict(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, togeth
         return red(e);
     }
     let mut verdict = offered(form, kinds, area, key, together, cancelled);
+    if let Some(note) = form.reading_note() {
+        verdict.lines.push((TextStyle::Warning, note.to_owned()));
+    }
     if let Some(note) = form.terms_note() {
         verdict.lines.push((TextStyle::Warning, note));
     }
@@ -108,7 +111,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
         }
         for field in &outcome.absent_fields {
             green = false;
-            lines.push((TextStyle::Danger, at(format!("{field} · {}", tr("dit veld komt in geen enkel object voor", "no object has this field")))));
+            lines.push((TextStyle::Danger, at(outcome.without(field))));
         }
         for (why, count) in outcome.without_start() {
             lines.push((TextStyle::Warning, at(why.says(count))));
@@ -229,18 +232,6 @@ pub fn checked(form: &Form, text: &str) -> bool {
     form.check.as_ref().is_some_and(|c| {
         c.by.as_deref().zip(form.filled_by.as_deref()).is_some_and(|(by, filler)| !same_person(by, filler)) && c.digest.is_some() && c.digest == form_file::digest(text)
     })
-}
-
-fn area_of(text: &str, site: Option<&Area>) -> Result<Area, String> {
-    let wrong = || format!("AREA={text}: minx,miny,maxx,maxy[,EPSG:code]");
-    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
-    let numbers: Vec<f64> = parts.iter().take(4).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| wrong())?;
-    let [x0, y0, x1, y1] = numbers[..] else { return Err(wrong()) };
-    let crs = match parts.get(4) {
-        Some(code) => code.to_ascii_uppercase(),
-        None => site.map(|s| s.crs.clone()).ok_or_else(|| format!("{}: {}", wrong(), tr("geef het stelsel: de tekening heeft geen locatie", "give the CRS: the drawing has no location")))?,
-    };
-    Ok(Area { crs, bbox: [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)] })
 }
 
 fn middle_of(extent: Option<[f64; 4]>) -> Option<Area> {
@@ -532,7 +523,8 @@ fn evidence_verdict(claim: &str, evidence: &Evidence, meaning: &form::Meaning, d
         },
         Some(Place::Field(name)) => {
             let claimed = fields_of_claim(meaning, claim);
-            if !claimed.is_empty() && !claimed.iter().any(|f| f == name) {
+            let names_own_id = claim == "identifier" && meaning.numbered_by_own_id() && described.as_ref().is_ok_and(|l| l.identifier.as_deref() == Some(name));
+            if !names_own_id && !claimed.is_empty() && !claimed.iter().any(|f| f == name) {
                 return (false, format!("{} {}", tr("de bewering leest veld", "the claim reads field"), claimed.join(", ")));
             }
             let described_field = described.as_ref().ok().and_then(|l| l.fields.iter().find(|f| f.name == name)).cloned();
@@ -943,6 +935,7 @@ fn kinds_answer() -> Json {
         "second_field": "for text or a term: \"otherwise\": {\"from\": \"<second field>\", \"map\": {…}} beside from and map. It is read only where the first field is empty or holds one of its missing values, and needs evidence of its own at properties.<name>.otherwise",
         "composed_text": "for text: \"template\": \"{number}[/{part}]\" instead of from. A piece between [ ] is left out where its field is empty; without brackets one empty field makes the whole value unknown",
         "empty_heights": "encoding.band.nodata is a number or a list of numbers that mean nothing was measured here; they are added to the marker the file or service names itself",
+        "own_id": "when the only number is the feature's own id (the id beside properties in GeoJSON, gml:id in a WFS), write identifier: [\"@id\"], with evidence at \"field @id\" or at the field the service names as its id",
         "delivered_twice": "areas that equal another one in all but the identifier are taken as one by themselves. For points and lines the answer notes how many lie on an equal one (same-place); say layers[].one_per_place: true only when the supplier delivers one thing twice, not where two things can stand on one place, such as two lamps on a mast",
         "beyond_the_sample": "GIS_FORM_CHECK asks the service, outside the sample too, which words the mapped fields and the filters hold and which numbers and days lie below or above those of the sample. Give a word that means something its place in the map; a number that stands for nothing (999, 1900-01-01) belongs in missing. A word that stays out of the form stays unknown in the drawing",
         "large_areas": "the program splits an area by itself when the service refuses it, cuts it off or stays silent. limits.max_area (m2) is only needed when a service leaves things out of a large area without a sign",
@@ -957,7 +950,7 @@ fn kinds_answer() -> Json {
             "measured": {
                 "when": "only where the supplier is silent; instead of says and at. The drawing then says measured, never stated by the supplier",
                 "shape": {"accuracy": "metres within which a level or datum holds; required for a level", "first": "<measurement>", "repeated": "<measurement by somebody else, in another area or on other objects>"},
-                "measurement": {"by": "who", "on": "YYYY-MM-DD", "against": {"address": "https://… the other source", "unit": "its unit", "datum": "EPSG:<its vertical datum>", "said": {"says": "its owner's words for that unit and datum", "at": "page https://…"}}, "sample": {"area": [0, 0, 0, 0], "crs": "EPSG:<code>"}, "objects": 0, "result": "what was found, in numbers", "rows": [{"id": "<identifier>", "value": "<the supplier's number as delivered>", "reference": "<the other source at that object, metres; for an angle, the direction measured in degrees clockwise from north>"}], "expect": "[low, high]: reference minus value in metres, for a row that fits; for an angle in degrees, compared modulo 180°, so a rectangle fits either way round, and every other unit, direction and zero must fit at most half as well", "alternatives": [{"name": "another datum", "offset": "metres from the claimed one"}], "points": [{"id": "<identifier>", "value": "[x, y] of a point as delivered", "reference": "[x, y] of the same point in the supplier's own copy, in meaning.position.kept_in"}]},
+                "measurement": {"by": "who", "on": "YYYY-MM-DD", "against": {"address": "https://… the other source", "unit": "its unit", "datum": "EPSG:<its vertical datum>", "said": {"says": "its owner's words for that unit and datum", "at": "page https://…"}}, "sample": {"area": [0, 0, 0, 0], "crs": "EPSG:<code>"}, "objects": 0, "result": "what was found, in numbers", "rows": [{"id": "<identifier>", "value": "<the supplier's number as delivered>", "reference": "<the other source at that object, metres; for an angle, the direction measured in degrees clockwise from north>"}], "expect": "[low, high]: reference minus value in metres, for a row that fits; for an angle in degrees, compared modulo 180° when zero is north or east, so a rectangle fits either way round, and all the way round when zero is south or west; every other unit, direction and zero must fit at most half as well", "alternatives": [{"name": "another datum", "offset": "metres from the claimed one"}], "points": [{"id": "<identifier>", "value": "[x, y] of a point as delivered", "reference": "[x, y] of the same point in the supplier's own copy, in meaning.position.kept_in"}]},
                 "recomputed": "the check recomputes rows and points. For position: at least 20 points, 80% within expect metres after undoing published_by, while copied numbers and the usual conversion fit at most half as well. For rows: at least 20, 80% within expect, every other length unit and every alternative at most half as good. For a missing value (properties.<name>.missing): at least 20 rows holding it and 20 holding other values; the others fit 80% within expect, the missing value at most half as well. Each marker with 20 rows or more is judged alone. A marker that means empty only together with another field is {\"value\": 0, \"where\": {\"other_field\": [0, 0]}} (from and to) or {\"other_field\": [\"a text\", null]}, null meaning empty; give only its rows where that holds. Without rows it tests what the sample itself shows: a size against the kind's plausible range, the line's start by where neighbouring lines meet",
             },
             "except": "beside the supplier's words, where a measurement showed some objects do not follow them: {says, at, except: <measurement>}. The claim stays; the next checker sees what was found and does not fail the form for it again",
@@ -1228,6 +1221,11 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             }
             meaning.identifier = vec![found.field];
         }
+        None if fetch::numbered(&d.sample) => {
+            let named = d.described.identifier.as_deref().unwrap_or(form::OWN_ID);
+            meaning.evidence.insert("identifier".into(), Evidence::words(named, format!("field {named}")));
+            meaning.identifier = vec![form::OWN_ID.into()];
+        }
         None => questions.push(question("identifier", tr("Welk veld nummert de objecten bij de leverancier? Geen veld is uniek en heet zo.", "Which field numbers the objects at the supplier? No field is unique and named so."), Vec::new())),
     }
     form.questions.extend(questions);
@@ -1342,10 +1340,17 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         form.name.insert("en".into(), title);
     }
     let area = match args.str("AREA") {
-        Some(text) => area_of(text, here.as_ref()).map_err(failed)?,
+        Some(text) => Area::given(text, here.as_ref()).map_err(failed)?,
         None => here.clone().or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
     };
-    let delivery = fetch::fetch(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled }).map_err(failed)?;
+    let mut delivery = fetch::fetch(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled }).map_err(failed)?;
+    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled }, &delivery) {
+        form.request_crs = Some(grid);
+        delivery = sharper;
+    }
+    if let Some(why) = delivery.nothing_here() {
+        return Err(Failed { message: format!("{why} {}", tr("Geef met AREA=… een gebied waar objecten liggen: het formulier wordt uit een voorbeeld geschreven.", "Give an area with objects by AREA=…: the form is written from a sample.")), data: json!({"area": area, "extent": described.extent}) });
+    }
     if let Err(e) = reaches(&form, &layer_name, &delivery, &area) {
         form.questions.push(question("request_crs", format!("{e} {}", tr("als de leverancier in dat stelsel kan leveren, en draai GIS_FORM_DRAFT dan opnieuw met dezelfde FORM.", "if the supplier can deliver in that CRS, and run GIS_FORM_DRAFT again with the same FORM.")), Vec::new()));
     }
@@ -1431,6 +1436,7 @@ fn list() -> Json {
             "name": k.name,
             "finished": k.finished,
             "terms": k.terms,
+            "note": k.note,
             "subject": form.as_ref().and_then(|f| f.subject),
             "coverage": form.as_ref().and_then(|f| f.coverage.clone()),
             "filled_by": form.as_ref().and_then(|f| f.filled_by.clone()),

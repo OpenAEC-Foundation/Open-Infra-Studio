@@ -87,7 +87,10 @@
       }
     }
   },
-  "label": {"nl": "DGM1-hoogtemodel 1 m (Noordrijn-Westfalen)"},
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "name": {
     "de": "Digitales Geländemodell DGM1 (NRW)",
     "en": "NRW DGM1 terrain model 1 m"

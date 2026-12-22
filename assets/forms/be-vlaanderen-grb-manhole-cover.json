@@ -50,6 +50,10 @@
   "filled_by": "agent-west",
   "form": 1,
   "id": "be-vlaanderen-grb-manhole-cover",
+  "label": {
+    "en": "Manhole covers with level",
+    "nl": "Putdeksels met hoogte"
+  },
   "layers": [
     {
       "name": "GRB:WRI"

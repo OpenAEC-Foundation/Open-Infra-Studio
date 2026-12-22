@@ -134,7 +134,8 @@
   "form": 1,
   "id": "br-saopaulo-spot-height",
   "label": {
-    "nl": "Hoogtepunten (São Paulo)"
+    "en": "Spot heights",
+    "nl": "Hoogtepunten"
   },
   "layers": [
     {

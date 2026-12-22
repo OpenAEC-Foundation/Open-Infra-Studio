@@ -2,7 +2,10 @@
   "form": 1,
   "id": "ign-parcels",
   "revision": 1,
-  "label": {"en": "IGN parcels", "nl": "IGN kadastrale percelen (Frankrijk)"},
+  "label": {
+    "en": "Cadastral map",
+    "nl": "Kadastrale kaart"
+  },
   "name": {
     "en": "IGN Parcellaire Express cadastral parcels (France)"
   },

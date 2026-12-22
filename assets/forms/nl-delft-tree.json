@@ -87,6 +87,10 @@
   "filled_by": "forms-nl",
   "form": 1,
   "id": "nl-delft-tree",
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
   "layers": [
     {
       "filter": [

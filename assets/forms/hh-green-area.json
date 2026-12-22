@@ -91,7 +91,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Openbaar groen (Hamburg)"},
+  "label": {
+    "en": "Public green",
+    "nl": "Openbaar groen"
+  },
   "name": {
     "en": "Verzeichnis öffentlicher Grünanlagen"
   },

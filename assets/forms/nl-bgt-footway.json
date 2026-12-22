@@ -39,6 +39,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-footway",
+  "label": {
+    "en": "Footways",
+    "nl": "Voetpaden"
+  },
   "layers": [
     {
       "filter": [

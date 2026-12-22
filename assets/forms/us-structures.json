@@ -52,7 +52,8 @@
   "form": 1,
   "id": "us-structures",
   "label": {
-    "nl": "Gebouwen groter dan 42 m² (VS)"
+    "en": "Buildings over 42 m²",
+    "nl": "Gebouwen groter dan 42 m²"
   },
   "layers": [
     {

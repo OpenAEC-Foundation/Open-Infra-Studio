@@ -48,10 +48,10 @@ nlcs	*	material=ductile_iron	word	GIETIJZER
 nlcs	*	material=steel	word	STAAL
 nlcs	*	material=asbestos_cement	word	ASBESTCEMENT
 nlcs	*	material=masonry	word	METSELWERK
-neutral	tree		shape	TREE		3	0.18	CONTINUOUS
-neutral	tree		label	TREE	1.8	3	0.13	CONTINUOUS
-neutral	building		shape	BUILDING		7	0.35	CONTINUOUS
-neutral	building		hatch	BUILDING	2.5	8	0.09	CONTINUOUS
+neutral	tree		shape	TREE		92	0.18	CONTINUOUS
+neutral	tree		label	TREE	1.8	92	0.13	CONTINUOUS
+neutral	building		shape	BUILDING		32	0.35	CONTINUOUS
+neutral	building		hatch	BUILDING	2.5	32	0.09	CONTINUOUS
 neutral	sewer_pipe	system=foul	shape	SEWER-FOUL		30	0.35	CONTINUOUS
 neutral	sewer_pipe	system=storm	shape	SEWER-STORM		150	0.35	CONTINUOUS
 neutral	sewer_pipe	system=combined	shape	SEWER-COMBINED		210	0.35	CONTINUOUS
@@ -257,43 +257,43 @@ nlcs	map_text		label	OG/BEBOUWING	1.8
 nlcs	map_text	text_type=street_name	shape	OG/BEBOUWING_STRAATNAAM	
 nlcs	map_text	text_type=house_number	shape	OG/BEBOUWING_HUISNUMMER	
 nlcs	map_text		shape	OG/BEBOUWING	
-neutral	parcel		shape	PARCEL		1	0.18	CONTINUOUS
-neutral	parcel		label	PARCEL	1.8	1	0.13	CONTINUOUS
-neutral	road_surface		shape	ROAD-SURFACE		8	0.18	CONTINUOUS
-neutral	road_surface		hatch	ROAD-SURFACE	4.0	9	0.09	CONTINUOUS
-neutral	road_edge		shape	ROAD-EDGE		7	0.25	CONTINUOUS
-neutral	road_centreline		shape	ROAD-CENTRELINE		10	0.18	CONTINUOUS
-neutral	road_centreline		label	ROAD-CENTRELINE	1.8	10	0.13	CONTINUOUS
-neutral	kerb		shape	KERB		7	0.35	CONTINUOUS
-neutral	kerb		label	KERB	1.8	7	0.13	CONTINUOUS
-neutral	footway		shape	FOOTWAY		8	0.18	CONTINUOUS
-neutral	footway		hatch	FOOTWAY	2.0	9	0.09	CONTINUOUS
-neutral	open_ground		shape	OPEN-GROUND		33	0.18	CONTINUOUS
-neutral	water_course	water_type=ditch	shape	WATERCOURSE		5	0.25	CONTINUOUS
-neutral	water_course	water_type=canal	shape	WATERCOURSE		5	0.25	CONTINUOUS
-neutral	water_course	water_type=river	shape	WATERCOURSE		5	0.25	CONTINUOUS
-neutral	water_course	water_type=stream	shape	WATERCOURSE		5	0.25	CONTINUOUS
-neutral	water_course		shape	WATERCOURSE		5	0.25	CONTINUOUS
-neutral	water_course		label	WATERCOURSE	1.8	5	0.13	CONTINUOUS
-neutral	water_body	water_type=sea	shape	WATER		5	0.18	CONTINUOUS
-neutral	water_body	water_type=lake	shape	WATER		5	0.18	CONTINUOUS
-neutral	water_body	water_type=pond	shape	WATER		5	0.18	CONTINUOUS
-neutral	water_body	water_type=river	shape	WATER		5	0.18	CONTINUOUS
-neutral	water_body	water_type=canal	shape	WATER		5	0.18	CONTINUOUS
-neutral	water_body	water_type=ditch	shape	WATER		5	0.18	CONTINUOUS
-neutral	water_body	water_type=stream	shape	WATER		5	0.18	CONTINUOUS
-neutral	water_body	water_type=harbour	shape	WATER		5	0.18	CONTINUOUS
-neutral	water_body		shape	WATER		5	0.18	CONTINUOUS
-neutral	water_body		hatch	WATER	2.0	151	0.09	CONTINUOUS
-neutral	water_body		label	WATER	1.8	5	0.13	CONTINUOUS
-neutral	bank		shape	BANK		32	0.18	CONTINUOUS
-neutral	bank		hatch	BANK	3.0	33	0.09	CONTINUOUS
-neutral	rail_track	rail_type=tram	shape	RAIL		6	0.35	CONTINUOUS
-neutral	rail_track	rail_type=light_rail	shape	RAIL		6	0.35	CONTINUOUS
-neutral	rail_track	rail_type=metro	shape	RAIL		6	0.35	CONTINUOUS
-neutral	rail_track	rail_type=train	shape	RAIL		6	0.35	CONTINUOUS
-neutral	rail_track		shape	RAIL		6	0.35	CONTINUOUS
-neutral	rail_track		label	RAIL	1.8	6	0.13	CONTINUOUS
+neutral	parcel		shape	PARCEL		212	0.18	CONTINUOUS
+neutral	parcel		label	PARCEL	1.8	212	0.13	CONTINUOUS
+neutral	road_surface		shape	ROAD-SURFACE		252	0.18	CONTINUOUS
+neutral	road_surface		hatch	ROAD-SURFACE	4.0	252	0.09	CONTINUOUS
+neutral	road_edge		shape	ROAD-EDGE		252	0.25	CONTINUOUS
+neutral	road_centreline		shape	ROAD-CENTRELINE		252	0.18	CONTINUOUS
+neutral	road_centreline		label	ROAD-CENTRELINE	1.8	252	0.13	CONTINUOUS
+neutral	kerb		shape	KERB		252	0.35	CONTINUOUS
+neutral	kerb		label	KERB	1.8	252	0.13	CONTINUOUS
+neutral	footway		shape	FOOTWAY		252	0.18	CONTINUOUS
+neutral	footway		hatch	FOOTWAY	2.0	252	0.09	CONTINUOUS
+neutral	open_ground		shape	OPEN-GROUND		62	0.18	CONTINUOUS
+neutral	water_course	water_type=ditch	shape	WATERCOURSE		152	0.25	CONTINUOUS
+neutral	water_course	water_type=canal	shape	WATERCOURSE		152	0.25	CONTINUOUS
+neutral	water_course	water_type=river	shape	WATERCOURSE		152	0.25	CONTINUOUS
+neutral	water_course	water_type=stream	shape	WATERCOURSE		152	0.25	CONTINUOUS
+neutral	water_course		shape	WATERCOURSE		152	0.25	CONTINUOUS
+neutral	water_course		label	WATERCOURSE	1.8	152	0.13	CONTINUOUS
+neutral	water_body	water_type=sea	shape	WATER		152	0.18	CONTINUOUS
+neutral	water_body	water_type=lake	shape	WATER		152	0.18	CONTINUOUS
+neutral	water_body	water_type=pond	shape	WATER		152	0.18	CONTINUOUS
+neutral	water_body	water_type=river	shape	WATER		152	0.18	CONTINUOUS
+neutral	water_body	water_type=canal	shape	WATER		152	0.18	CONTINUOUS
+neutral	water_body	water_type=ditch	shape	WATER		152	0.18	CONTINUOUS
+neutral	water_body	water_type=stream	shape	WATER		152	0.18	CONTINUOUS
+neutral	water_body	water_type=harbour	shape	WATER		152	0.18	CONTINUOUS
+neutral	water_body		shape	WATER		152	0.18	CONTINUOUS
+neutral	water_body		hatch	WATER	2.0	152	0.09	CONTINUOUS
+neutral	water_body		label	WATER	1.8	152	0.13	CONTINUOUS
+neutral	bank		shape	BANK		62	0.18	CONTINUOUS
+neutral	bank		hatch	BANK	3.0	62	0.09	CONTINUOUS
+neutral	rail_track	rail_type=tram	shape	RAIL		22	0.35	CONTINUOUS
+neutral	rail_track	rail_type=light_rail	shape	RAIL		22	0.35	CONTINUOUS
+neutral	rail_track	rail_type=metro	shape	RAIL		22	0.35	CONTINUOUS
+neutral	rail_track	rail_type=train	shape	RAIL		22	0.35	CONTINUOUS
+neutral	rail_track		shape	RAIL		22	0.35	CONTINUOUS
+neutral	rail_track		label	RAIL	1.8	22	0.13	CONTINUOUS
 neutral	water_main		shape	WATER-MAIN		4	0.35	CONTINUOUS
 neutral	water_main		label	WATER-MAIN	1.8	4	0.13	CONTINUOUS
 neutral	gas_main	pressure=low	shape	GAS		2	0.35	CONTINUOUS
@@ -339,31 +339,31 @@ neutral	furniture	furniture_type=play_equipment	shape	FURNITURE		7	0.25	CONTINUO
 neutral	furniture	furniture_type=post_box	shape	FURNITURE		7	0.25	CONTINUOUS
 neutral	furniture		shape	FURNITURE		7	0.25	CONTINUOUS
 neutral	furniture		label	FURNITURE	1.8	7	0.13	CONTINUOUS
-neutral	hedge		shape	HEDGE		3	0.35	CONTINUOUS
-neutral	hedge		label	HEDGE	1.8	3	0.13	CONTINUOUS
-neutral	green_area	cover=grass	shape	GREEN		3	0.18	CONTINUOUS
-neutral	green_area	cover=shrubs	shape	GREEN		3	0.18	CONTINUOUS
-neutral	green_area	cover=flower_bed	shape	GREEN		3	0.18	CONTINUOUS
-neutral	green_area	cover=woodland	shape	GREEN		3	0.18	CONTINUOUS
-neutral	green_area		shape	GREEN		3	0.18	CONTINUOUS
-neutral	green_area		hatch	GREEN	3.0	83	0.09	CONTINUOUS
-neutral	fence		shape	FENCE		7	0.25	CONTINUOUS
-neutral	wall	wall_type=retaining	shape	WALL		7	0.5	CONTINUOUS
-neutral	wall	wall_type=sheet_pile	shape	WALL		7	0.5	CONTINUOUS
-neutral	wall	wall_type=noise_barrier	shape	WALL		7	0.5	CONTINUOUS
-neutral	wall		shape	WALL		7	0.5	CONTINUOUS
-neutral	wall_area		shape	WALL		7	0.5	CONTINUOUS
-neutral	bridge		shape	BRIDGE		7	0.35	CONTINUOUS
-neutral	bridge		hatch	BRIDGE	2.0	8	0.09	CONTINUOUS
-neutral	bridge		label	BRIDGE	2.5	7	0.13	CONTINUOUS
-neutral	culvert		shape	CULVERT		5	0.35	CONTINUOUS
-neutral	culvert		label	CULVERT	1.8	5	0.13	CONTINUOUS
-neutral	contour	interval=major	shape	CONTOUR-MAJOR		32	0.25	CONTINUOUS
-neutral	contour	interval=minor	shape	CONTOUR		32	0.13	CONTINUOUS
-neutral	contour		shape	CONTOUR		32	0.13	CONTINUOUS
-neutral	contour		label	CONTOUR	1.8	32	0.13	CONTINUOUS
-neutral	spot_height		shape	SPOT-HEIGHT		32	0.18	CONTINUOUS
-neutral	spot_height		label	SPOT-HEIGHT	1.8	32	0.13	CONTINUOUS
+neutral	hedge		shape	HEDGE		92	0.35	CONTINUOUS
+neutral	hedge		label	HEDGE	1.8	92	0.13	CONTINUOUS
+neutral	green_area	cover=grass	shape	GREEN		92	0.18	CONTINUOUS
+neutral	green_area	cover=shrubs	shape	GREEN		92	0.18	CONTINUOUS
+neutral	green_area	cover=flower_bed	shape	GREEN		92	0.18	CONTINUOUS
+neutral	green_area	cover=woodland	shape	GREEN		92	0.18	CONTINUOUS
+neutral	green_area		shape	GREEN		92	0.18	CONTINUOUS
+neutral	green_area		hatch	GREEN	3.0	92	0.09	CONTINUOUS
+neutral	fence		shape	FENCE		172	0.25	CONTINUOUS
+neutral	wall	wall_type=retaining	shape	WALL		172	0.5	CONTINUOUS
+neutral	wall	wall_type=sheet_pile	shape	WALL		172	0.5	CONTINUOUS
+neutral	wall	wall_type=noise_barrier	shape	WALL		172	0.5	CONTINUOUS
+neutral	wall		shape	WALL		172	0.5	CONTINUOUS
+neutral	wall_area		shape	WALL		172	0.5	CONTINUOUS
+neutral	bridge		shape	BRIDGE		172	0.35	CONTINUOUS
+neutral	bridge		hatch	BRIDGE	2.0	172	0.09	CONTINUOUS
+neutral	bridge		label	BRIDGE	2.5	172	0.13	CONTINUOUS
+neutral	culvert		shape	CULVERT		152	0.35	CONTINUOUS
+neutral	culvert		label	CULVERT	1.8	152	0.13	CONTINUOUS
+neutral	contour	interval=major	shape	CONTOUR-MAJOR		42	0.25	CONTINUOUS
+neutral	contour	interval=minor	shape	CONTOUR		42	0.13	CONTINUOUS
+neutral	contour		shape	CONTOUR		42	0.13	CONTINUOUS
+neutral	contour		label	CONTOUR	1.8	42	0.13	CONTINUOUS
+neutral	spot_height		shape	SPOT-HEIGHT		42	0.18	CONTINUOUS
+neutral	spot_height		label	SPOT-HEIGHT	1.8	42	0.13	CONTINUOUS
 neutral	boundary	level=municipality	shape	BOUNDARY		6	0.35	CONTINUOUS
 neutral	boundary	level=region	shape	BOUNDARY		6	0.35	CONTINUOUS
 neutral	boundary	level=country	shape	BOUNDARY		6	0.5	CONTINUOUS

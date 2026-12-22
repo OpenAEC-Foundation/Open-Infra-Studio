@@ -1,0 +1,233 @@
+{
+  "attribution": "Contains information licensed under the Open Government Licence – Toronto.",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-w2-toronto-denver",
+    "checked": "2026-12-22T13:35:08.040233178+01:00",
+    "digest": "e4c19b2aac2fb317",
+    "expect": {
+      "values": [
+        {
+          "equals": 0.4,
+          "id": "LN1024284/AVENUE RD",
+          "property": "diameter",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": "cast_iron",
+          "id": "LN1024284/AVENUE RD",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.4,
+          "id": "LN1024283/AVENUE RD",
+          "property": "diameter",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": "cast_iron",
+          "id": "LN1024283/AVENUE RD",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.3,
+          "id": "LN1011072/POPLAR PLAINS RD",
+          "property": "diameter",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": "cast_iron",
+          "id": "LN1011072/POPLAR PLAINS RD",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.3,
+          "id": "LN1011653/CLARENDON AVE",
+          "property": "diameter",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": "cast_iron",
+          "id": "LN1011653/CLARENDON AVE",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.25,
+          "id": "LN1356895/AVENUE RD",
+          "property": "diameter",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": "cast_iron",
+          "id": "LN1356895/AVENUE RD",
+          "property": "material",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "45 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        312600,
+        4838000,
+        313100,
+        4838500
+      ],
+      "crs": "EPSG:2952"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -79.65,
+      43.57,
+      -79.11,
+      43.86
+    ]
+  },
+  "crs": "EPSG:2952",
+  "delivery": "objects",
+  "filled_by": "agent-north-america",
+  "form": 1,
+  "id": "ca-toronto-water-main",
+  "label": {
+    "en": "Water mains",
+    "nl": "Waterleidingen"
+  },
+  "layers": [
+    {
+      "name": "Distribution Watermain - 2952"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=7b685ae1-648c-4083-ab87-cb18ab66048b&limit=0",
+        "says": "Identification number assigned by the City of Toronto"
+      },
+      "kind": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=watermains",
+        "says": "location of water system pipes"
+      },
+      "properties.diameter": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=7b685ae1-648c-4083-ab87-cb18ab66048b&limit=0",
+        "says": "Pipe diameter (millimetres)"
+      },
+      "properties.diameter.defined": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=7b685ae1-648c-4083-ab87-cb18ab66048b&limit=0",
+        "says": "Pipe diameter (millimetres)"
+      },
+      "properties.diameter.unit": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=7b685ae1-648c-4083-ab87-cb18ab66048b&limit=0",
+        "says": "Pipe diameter (millimetres)"
+      },
+      "properties.material": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=7b685ae1-648c-4083-ab87-cb18ab66048b&limit=0",
+        "says": "CICL - Cast Iron Cement Lined"
+      },
+      "properties.material.missing": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=7b685ae1-648c-4083-ab87-cb18ab66048b&limit=0",
+        "says": "UNK - Unknown/Other"
+      },
+      "properties.pipe_use": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=watermains",
+        "says": "Distribution Watermain"
+      }
+    },
+    "identifier": [
+      "Watermain Asset Identification",
+      "Watermain Location Description"
+    ],
+    "identity": "unknown",
+    "kind": "water_main",
+    "properties": {
+      "diameter": {
+        "from": "Watermain Diameter",
+        "unit": "mm"
+      },
+      "material": {
+        "from": "Watermain Material",
+        "map": {
+          "AC": "asbestos_cement",
+          "CI": "cast_iron",
+          "CICL": "cast_iron",
+          "COP": "copper",
+          "CP": "concrete",
+          "DICL": "ductile_iron",
+          "DIP": "ductile_iron",
+          "HDPE": "pe",
+          "PE": "pe",
+          "PVC": "pvc",
+          "PVCO": "pvc",
+          "SP": "steel",
+          "SPCL": "steel"
+        },
+        "missing": [
+          "UNK",
+          "None"
+        ]
+      },
+      "pipe_use": {
+        "value": "distribution"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=watermains",
+          "says": "may be manually transcribed and include transcription errors"
+        }
+      ]
+    }
+  },
+  "name": {
+    "en": "Distribution water mains, Toronto"
+  },
+  "provider": "City of Toronto, Toronto Water",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=watermains",
+        "says": "open-government-licence-toronto"
+      },
+      {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=watermains",
+        "says": "cannot be presented as part of a development, infrastructure or engineering planning or design application"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive licence to use the Information, including for commercial purposes, subject to the terms below."
+      },
+      "copies": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      },
+      "public_sample": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=watermains",
+      "https://open.toronto.ca/open-data-licence/"
+    ]
+  },
+  "url": "https://ckan0.cf.opendata.inter.prod-toronto.ca/dataset/4e0989b8-57b9-4629-a5bd-cc672f537593/resource/b5f2bcb6-d0fc-46f3-a7ba-2563369c6883/download/distribution-watermain-2952.gpkg"
+}
