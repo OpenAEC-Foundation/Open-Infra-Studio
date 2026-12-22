@@ -1562,6 +1562,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             own.extend(civiel::puntenwolk::Grondbron::ARGS);
             let mut o = opt(&own)?;
             o.puntenwolk = civiel::puntenwolk::Grondbron::from_args(args)?;
+            o.grond = civiel::GivenGround::from_args(args);
             let (h, at) = (args.handle("AS")?, place_arg(args)?);
             if verb == "CIV_LONG_PROFILE" {
                 job(host, tr("Lengteprofiel", "Long profile"), id, move |p| as_profiel::length_profile(&o, h, at, p));

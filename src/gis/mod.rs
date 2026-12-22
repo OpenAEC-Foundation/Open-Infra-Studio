@@ -13,6 +13,7 @@ pub mod foto;
 pub mod geocode;
 pub mod geodata;
 pub mod gml_curve;
+pub mod ground_claim;
 pub mod gwsw;
 pub mod http;
 pub mod klic;

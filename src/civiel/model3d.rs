@@ -555,7 +555,7 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         }
     }
     let layer = spec(ctx, "OG", "DTM")?;
-    let d = record(&[("bron", format!("{} + {}", bron.label(), foto.label())), ("cel_m", format!("{}", grid.cell))]);
+    let d = record(&[("bron", format!("{} + {}", bron.described(), foto.label())), ("cel_m", format!("{}", grid.cell))]);
     let mut out = Out::default();
     let mut quads = 0;
     let colours = buckets.len();
@@ -578,7 +578,7 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         tr("in", "in"),
         tr("kleuren", "colours"),
         tr("tot", "to"),
-        bron.label(),
+        bron.described(),
         foto.label(),
         tr("elementen op", "elements on"),
         layer.name

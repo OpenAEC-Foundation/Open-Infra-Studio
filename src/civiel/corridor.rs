@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use ocs_plugin_api::host::codec::entities::Polyline3D;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
+use super::afgeleid::{self, Source};
 use super::as_profiel::{self, Alignment, Pvi, Seg, SectionView};
 use super::model3d::MeshBuilder;
 use super::terrein::{Tin, P3};
@@ -65,6 +66,8 @@ pub fn material_nlcs(material: &str) -> NlcsId {
         } else {
             "GESLOTENVERHARDING_ASFALT"
         }
+    } else if has("grasbeton") {
+        "HALFVERHARDING_GRASBETONSTEEN"
     } else if has("betonstraatsteen") || has("klinker") || has("bss") {
         "OPENVERHARDING_BETONSTRAATSTEEN"
     } else if has("straatbaksteen") || has("gebakken") {
@@ -472,6 +475,97 @@ fn keep_sections(new: RunSections) -> Result<(), String> {
     all.retain(|r| r.run != new.run);
     all.push(new);
     crate::bridge::json_record_write(SECTIONS, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
+}
+
+impl RunSections {
+    fn span(&self) -> (f64, f64) {
+        let at = |row: Option<&[f64; 3]>| row.map_or(0.0, |r| r[0]);
+        (at(self.rows.first()), at(self.rows.last()))
+    }
+}
+
+struct Neighbours {
+    replaced: Vec<RunSections>,
+    touching: Vec<RunSections>,
+}
+
+fn neighbours(run: &str, axis: Handle, lo: f64, hi: f64) -> Result<Neighbours, String> {
+    let shared = |r: &RunSections| hi.min(r.span().1) - lo.max(r.span().0);
+    let overlapping = standing_sections()?.into_iter().filter(|r| r.run != run && super::api::parse_handle(&r.axis).ok() == Some(axis) && shared(r) > 0.001);
+    let (replaced, touching) = overlapping.partition(|r| shared(r) >= 0.5 * (r.span().1 - r.span().0));
+    Ok(Neighbours { replaced, touching })
+}
+
+fn uncovered(span: (f64, f64), by: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut by = by.to_vec();
+    by.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut from = span.0;
+    let mut open = Vec::new();
+    for (a, b) in by.into_iter().chain([(span.1, span.1)]) {
+        if a.min(span.1) - from > 0.05 {
+            open.push((from, a.min(span.1)));
+        }
+        from = from.max(b);
+    }
+    open
+}
+
+fn stretch(al: &Alignment, (lo, hi): (f64, f64)) -> String {
+    format!("{} – {}", station(al.start + lo), station(al.start + hi))
+}
+
+pub(super) struct Standing {
+    pub name: String,
+    pub axis: Option<Handle>,
+    pub first: Handle,
+    pub drawn: Vec<Handle>,
+}
+
+fn stretch_name(corridor: &str, al: Option<&Alignment>, whole: bool, span: (f64, f64)) -> String {
+    match al {
+        Some(al) if !whole => format!("{corridor} {}", stretch(al, span)),
+        _ => corridor.to_string(),
+    }
+}
+
+pub(super) fn standing_axes() -> Vec<Handle> {
+    standing_sections().unwrap_or_default().iter().filter_map(|r| super::api::parse_handle(&r.axis).ok()).collect()
+}
+
+pub(super) fn standing_corridors(doc: &CadDocument) -> Result<Vec<Standing>, String> {
+    let mut out: Vec<Standing> = Vec::new();
+    for r in standing_sections()? {
+        let Ok(first) = super::api::parse_handle(&r.first) else { continue };
+        let axis = super::api::parse_handle(&r.axis).ok();
+        let al = axis.and_then(|h| doc.get_entity(h)).and_then(Alignment::from_entity);
+        out.push(Standing { name: stretch_name(&r.corridor, al.as_ref(), r.whole, r.span()), axis, first, drawn: super::rerun::drawn(&r.run) });
+    }
+    let with_sections: HashSet<Handle> = out.iter().flat_map(|c| c.drawn.iter().copied()).collect();
+    for (kind, key, handles) in crate::bridge::index_read() {
+        if kind != "corridor" || handles.iter().any(|h| with_sections.contains(h)) {
+            continue;
+        }
+        let Some((first, line)) = handles.iter().find_map(|h| doc.get_entity(*h).filter(|e| super::data_value(e, "corridor").is_some()).map(|e| (*h, e))) else { continue };
+        let named = || match as_profiel::axes_named(doc, &super::data_value(line, "as")?).as_slice() {
+            [(h, _, _)] => Some(*h),
+            _ => None,
+        };
+        let axis = super::data_value(line, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()).or_else(named);
+        out.push(Standing { name: from_index_key(&key).0.to_string(), axis, first, drawn: handles });
+    }
+    Ok(out)
+}
+
+fn list_name(name: &str, axis: Option<&str>, range: Option<(f64, f64)>) -> String {
+    let mut file = name.replace(' ', "_").to_lowercase();
+    if let Some(hex) = axis {
+        file.push_str(&format!("_{}", hex.to_lowercase()));
+    }
+    if let Some((from, to)) = range {
+        let short = |v: f64| format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
+        file.push_str(&format!("_{}-{}", short(from), short(to)));
+    }
+    file
 }
 
 pub fn sections_of(axis: Handle) -> Result<Option<(String, Vec<[f64; 3]>)>, String> {
@@ -1381,9 +1475,20 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let range = if whole { String::new() } else { format!(" {}-{}", station(al.start + lo), station(al.start + hi)) };
     let run = super::rerun::key("corridor", &format!("{corridor} {axis_hex}{range}"));
     let mut earlier = super::rerun::drawn(&run);
+    let Neighbours { replaced, touching } = neighbours(&run, axis_h, lo, hi)?;
+    let standing: Vec<(f64, f64)> = standing_sections()?
+        .iter()
+        .filter(|r| r.run != run && super::api::parse_handle(&r.axis).ok() == Some(axis_h) && replaced.iter().all(|x| x.run != r.run))
+        .map(RunSections::span)
+        .chain([(lo, hi)])
+        .collect();
     let mut unknown = None;
     let mut before_runs = false;
+    let mut older_whole = false;
     let namesakes = as_profiel::axes_named(&doc, &al.name).len() > 1;
+    if earlier.is_empty() && !whole {
+        older_whole = crate::bridge::index_read().iter().any(|(k, n, _)| k == "corridor" && *n == corridor);
+    }
     if earlier.is_empty() && whole {
         let mut named = doc
             .model_space_entities()
@@ -1401,7 +1506,13 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let mut view_rows = 0;
     let mut vout = Out::default();
     let views_at = match req.views {
-        Some(at) if at[0].is_nan() => Some(earlier_views(&earlier, k).unwrap_or(at)),
+        Some(at) if at[0].is_nan() => Some(
+            [earlier.clone()]
+                .into_iter()
+                .chain(replaced.iter().map(|r| super::rerun::drawn(&r.run)))
+                .find_map(|hs| earlier_views(&hs, k))
+                .unwrap_or(at),
+        ),
         other => other,
     };
     if let Some(at) = views_at {
@@ -1445,7 +1556,17 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         super::api::note("dwarsprofielen_plaats", serde_json::json!([at[0], at[1]]));
         as_profiel::SECTION_OUTLINES.with(|o| o.borrow_mut().clear());
     }
-    let ((handles, body_count, view_count), _, _) = super::rerun::replace(&corridor, Some(&run), |last| Ok(if last.is_empty() { earlier } else { last }), || {
+    let mut sources = vec![Source::Axis(axis_h), Source::Assembly(&asm), Source::Ground { axis: axis_h, span: (lo, hi), reach: asm.half_width() + asm.reach }];
+    sources.extend(req.targets.iter().map(|(_, h)| Source::Target(*h)));
+    if matches!(grade, Grade::Profile(_)) {
+        sources.push(Source::Profile(axis_h));
+    }
+    let sources = afgeleid::sources(&doc, &sources);
+    let ((handles, body_count, view_count), _, _) = super::rerun::replace(&corridor, Some(&run), |last| {
+        let mut all = if last.is_empty() { earlier } else { last };
+        all.extend(replaced.iter().flat_map(|r| super::rerun::drawn(&r.run)));
+        Ok(all)
+    }, || {
         let handles = out.write_handles(&corridor)?;
         let body_count = if bout.is_empty() { 0 } else { bout.write(&trf!("Corridor {} in 3D", "Corridor {} in 3D", name))? };
         let view_count = if vout.is_empty() { 0 } else { vout.write(&trf!("Dwarsprofielen corridor {}", "Cross sections corridor {}", name))? };
@@ -1455,6 +1576,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         let rows = sections.iter().zip(&vols).map(|(sct, v)| [rounded(sct.s), rounded(v.0), rounded(v.1)]).collect();
         let first = handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default();
         keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows })?;
+        afgeleid::register(afgeleid::CORRIDOR, &stretch_name(&corridor, Some(&al), whole, (lo, hi)), handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
         Ok((handles, body_count, view_count))
     })?;
     super::api::note("lichamen", body_count);
@@ -1478,8 +1600,10 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             dec(vd.1, 1)
         ));
     }
-    let file = name.replace(' ', "_").to_lowercase();
-    let file = if namesakes { format!("{file}_{}", axis_hex.to_lowercase()) } else { file };
+    let file_of = |whole: bool, (from, to): (f64, f64)| {
+        list_name(&name, namesakes.then_some(axis_hex.as_str()), (!whole).then_some((al.start + from, al.start + to)))
+    };
+    let file = file_of(whole, (lo, hi));
     let csv_path = crate::bridge::beside_drawing(&format!("corridor_{file}.csv"));
     let csv_path = crate::output::write(&csv_path, csv);
     let layer_name = |id: NlcsId| nlcs_layer(&ctx, id, Element::G).map(|s| s.name).unwrap_or_default();
@@ -1559,6 +1683,47 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     if let Maaiveld::Tin(g) = &ground {
         super::api::note("maaiveld_leveringen", g.name_list());
     }
+    let mut overlap_t = String::new();
+    for r in &replaced {
+        overlap_t.push_str(&trf!(
+            " De corridor {} die hier al lag is vervangen.",
+            " The corridor {} that was already here has been replaced.",
+            stretch(&al, r.span())
+        ));
+        let open: Vec<String> = uncovered(r.span(), &standing).into_iter().map(|part| stretch(&al, part)).collect();
+        if !open.is_empty() {
+            overlap_t.push_str(&trf!(
+                " Op {} ligt nu geen corridor meer: teken dat deel opnieuw als het erbij hoort (VAN=, TOT=).",
+                " There is no corridor left on {}: draw that part again if it belongs to the road (VAN=, TOT=).",
+                open.join(crate::lang::tr(" en ", " and "))
+            ));
+        }
+        let old_list = crate::bridge::beside_drawing(&format!("corridor_{}.csv", file_of(r.whole, r.span())));
+        if old_list.exists() {
+            overlap_t.push_str(&trf!(" De lijst {} hoort bij de oude corridor.", " The list {} belongs to the old corridor.", old_list.display()));
+        }
+    }
+    for r in &touching {
+        overlap_t.push_str(&trf!(
+            " Let op: de corridor {} ligt er ook nog en overlapt deze over {} m. Wat daar ligt telt dubbel; pas VAN= of TOT= aan.",
+            " Note: the corridor {} is still there and overlaps this one over {} m. What lies there counts twice; change VAN= or TOT=.",
+            stretch(&al, r.span()),
+            num(hi.min(r.span().1) - lo.max(r.span().0), 2)
+        ));
+    }
+    if older_whole {
+        overlap_t.push_str(&trf!(
+            " Er ligt ook nog een {} van vóór versie 2026.51; over welk deel van de as die loopt staat niet in de tekening. Wis hem zelf als hij niet meer geldt.",
+            " A {} from before version 2026.51 is also still there; which part of the alignment it covers is not in the drawing. Erase it yourself if it no longer holds.",
+            corridor
+        ));
+    }
+    if !replaced.is_empty() {
+        super::api::note("vervangen_corridors", replaced.iter().map(|r| [al.start + r.span().0, al.start + r.span().1]).collect::<Vec<_>>());
+    }
+    if !touching.is_empty() {
+        super::api::note("overlappende_corridors", touching.iter().map(|r| [al.start + r.span().0, al.start + r.span().1]).collect::<Vec<_>>());
+    }
     let unknown_t = match unknown {
         Some(n) => {
             super::api::note("niet_vervangen", corridor.clone());
@@ -1603,7 +1768,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             Ok(p) => p.display().to_string(),
             Err(e) => trf!("niet geschreven ({})", "not written ({})", e),
         },
-        unknown_t
+        unknown_t + &overlap_t
     ))
 }
 
