@@ -249,6 +249,9 @@ impl Simulator {
             if self.quirks.ignore_filter || where_clause == "1=1" {
                 return true;
             }
+            if let Some(field) = where_clause.strip_suffix(" IS NULL") {
+                return r.served["attributes"][field].is_null();
+            }
             let (field, value) = where_clause.split_once(" > ").unwrap();
             r.served["attributes"][field].as_f64().is_some_and(|v| v > value.parse::<f64>().unwrap())
         };
