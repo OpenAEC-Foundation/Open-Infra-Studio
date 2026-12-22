@@ -402,33 +402,236 @@ impl Drop for BackToModel {
 
 const SHEETS_RECORD: &str = "BLADEN";
 
-fn sheets_read() -> Vec<(String, String, String)> {
+type SheetRow = (String, String, String);
+
+fn sheets_read() -> Result<Option<Vec<SheetRow>>, String> {
     let path = vec!["OPENINFRA".to_string()];
-    let Ok(PluginResponse::XRecordEntries(Ok(entries))) = bridge::request(PluginRequest::ReadXRecord { dictionary_path: path, name: SHEETS_RECORD.into() }) else {
-        return Vec::new();
+    let entries = match bridge::request(PluginRequest::ReadXRecord { dictionary_path: path, name: SHEETS_RECORD.into() })? {
+        PluginResponse::XRecordEntries(Ok(entries)) => entries,
+        PluginResponse::XRecordEntries(Err(e)) if e == "dictionary \"OPENINFRA\" does not exist" || e == format!("XRecord {SHEETS_RECORD:?} does not exist") => return Ok(None),
+        PluginResponse::XRecordEntries(Err(e)) => return Err(e),
+        other => return Err(format!("{SHEETS_RECORD}: {other:?}")),
     };
-    entries
-        .into_iter()
-        .filter_map(|e| match e.value {
-            XRecordValue::String(s) => {
-                let mut p = s.split('\t');
-                Some((p.next()?.to_string(), p.next()?.to_string(), p.next().unwrap_or("A1").to_string()))
-            }
-            _ => None,
-        })
-        .collect()
+    let invalid = || tr("Ongeldig bladregister.", "Invalid sheet register.").to_string();
+    let mut rows = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for entry in entries {
+        let XRecordValue::String(text) = entry.value else { return Err(invalid()) };
+        let mut fields = text.split('\t');
+        let axis = fields.next().ok_or_else(invalid)?;
+        let layout = fields.next().ok_or_else(invalid)?;
+        let paper = fields.next().unwrap_or("A1");
+        if fields.next().is_some() || axis.is_empty() || layout.is_empty() || paper.is_empty() {
+            return Err(invalid());
+        }
+        if (axis, layout, paper) == ("-", "-", "-") {
+            continue;
+        }
+        if layout.eq_ignore_ascii_case("Model") || !seen.insert(layout.to_ascii_lowercase()) {
+            return Err(invalid());
+        }
+        rows.push((axis.to_owned(), layout.to_owned(), paper.to_owned()));
+    }
+    Ok(Some(rows))
 }
 
-fn sheets_write(all: &[(String, String, String)]) {
-    let path = vec!["OPENINFRA".to_string()];
-    let mut entries: Vec<XRecordEntry> = all.iter().map(|(a, l, p)| XRecordEntry::string(1, format!("{a}\t{l}\t{p}"))).collect();
-    if entries.is_empty() {
-        entries.push(XRecordEntry::string(1, "-\t-\t-".to_string()));
+fn sheets_write(rows: &[SheetRow], existing: bool) -> Result<(), String> {
+    let dictionary_path = vec!["OPENINFRA".to_string()];
+    let name = SHEETS_RECORD.into();
+    let entries = rows.iter().map(|(a, l, p)| XRecordEntry::string(1, format!("{a}\t{l}\t{p}"))).collect();
+    let request = if existing {
+        PluginRequest::UpdateXRecord { dictionary_path, name, entries }
+    } else {
+        PluginRequest::CreateXRecord { dictionary_path, name, entries }
+    };
+    match bridge::request(request)? {
+        PluginResponse::XRecordUpdateResult(r) | PluginResponse::XRecordCreateResult(r) => r.map(drop),
+        other => Err(format!("{SHEETS_RECORD}: {other:?}")),
     }
-    let update = PluginRequest::UpdateXRecord { dictionary_path: path.clone(), name: SHEETS_RECORD.into(), entries: entries.clone() };
-    if !matches!(bridge::request(update), Ok(PluginResponse::XRecordUpdateResult(Ok(_)))) {
-        let _ = bridge::request(PluginRequest::CreateXRecord { dictionary_path: path, name: SHEETS_RECORD.into(), entries });
+}
+
+enum PublicationError {
+    Refused(String),
+    Uncertain(String),
+}
+
+fn visit_layout(layout: &str, tagged: bool, mut visit: impl FnMut(EntityType) -> Result<(), String>) -> Result<(), String> {
+    let mut query = serde_json::json!({"layout": layout, "limit": 500});
+    if tagged { query["xdata_app"] = bridge::XDATA_APP.into(); }
+    let mut offset = 0u64;
+    let mut total = None;
+    let mut owner = None;
+    let invalid = || format!("{} {layout}", tr("Onvolledige bladgegevens:", "Incomplete layout data:"));
+    loop {
+        query["offset"] = offset.into();
+        let page = bridge::query_page(&query).map_err(|e| format!("layout {layout}: {e}"))?;
+        let end = offset + page.entities.len() as u64;
+        if total.replace(page.count).is_some_and(|n| n != page.count) || end > page.count
+            || page.next_offset != (end < page.count).then_some(end) || (end == offset && end < page.count) {
+            return Err(invalid());
+        }
+        for entity in page.entities {
+            let block = entity.common().owner_handle;
+            if block == Handle::NULL || owner.replace(block).is_some_and(|b| b != block) {
+                return Err(invalid());
+            }
+            visit(entity)?;
+        }
+        if end == page.count { return Ok(()); }
+        offset = end;
     }
+}
+
+fn old_paper(
+    set: &str, old: &[SheetRow], drawn: &[(String, Vec<Handle>)],
+) -> Result<Vec<(Handle, String)>, String> {
+    use std::collections::HashSet;
+    let invalid = |layout: &str| format!("{} {layout}", tr("Controleer het blad:", "Check sheet:"));
+    let mut index: HashSet<_> = indexed(set).into_iter().collect();
+    if !old.is_empty() && index.is_empty() { return Err(invalid(set)); }
+    visit_layout("Model", true, |e| {
+        if crate::object_data::value(&e, "bladen") == Some(set) && !index.remove(&e.common().handle) {
+            return Err(invalid(set));
+        }
+        Ok(())
+    })?;
+    if !index.is_empty() { return Err(invalid(set)); }
+
+    let mut remove = Vec::new();
+    for (layout, handles) in drawn {
+        let mut added: HashSet<_> = handles.iter().copied().collect();
+        if added.is_empty() || added.len() != handles.len() { return Err(invalid(layout)); }
+        let previous = old.iter().any(|(_, name, _)| name == layout);
+        let mut found = false;
+        visit_layout(layout, true, |e| {
+            if crate::object_data::value(&e, "bladen") == Some(set) && !added.remove(&e.common().handle) {
+                if !previous { return Err(invalid(layout)); }
+                found = true;
+                remove.push((e.common().handle, e.common().layer.clone()));
+            }
+            Ok(())
+        })?;
+        if !added.is_empty() || found != previous { return Err(invalid(layout)); }
+    }
+    for (_, layout, _) in old {
+        if drawn.iter().any(|(name, _)| name == layout) { continue; }
+        let mut found = false;
+        visit_layout(layout, false, |e| {
+            if crate::object_data::value(&e, "bladen") == Some(set) {
+                found = true;
+            } else if !matches!(e, EntityType::Viewport(v) if v.id == 1) {
+                return Err(invalid(layout));
+            }
+            Ok(())
+        })?;
+        if !found { return Err(invalid(layout)); }
+    }
+    Ok(remove)
+}
+
+fn discard_empty_layout(id: Handle, name: String) -> Result<(), String> {
+    let _back = BackToModel;
+    if table(TableOperation::LayoutSetCurrent { name: name.clone() })? != id {
+        return Err(name);
+    }
+    visit_layout(&name, false, |e| match e {
+        EntityType::Viewport(v) if v.id == 1 => Ok(()),
+        _ => Err(name.clone()),
+    })?;
+    table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
+    table(TableOperation::LayoutDelete { name }).map(drop)
+}
+
+fn replace_set(
+    model: Sheets, axis: Handle, name: &str, paper: &str, count: usize,
+    mut draw: impl FnMut(usize, &str, bool) -> Result<Vec<Handle>, String>,
+) -> Result<(Vec<Handle>, Vec<String>), String> {
+    let label = t2(format!("Bladen {name}"), format!("Sheets {name}"));
+    if count == 0 || name.is_empty() || name.contains(['\t', '\n', '\r']) {
+        return Err(tr("Ongeldige bladenset.", "Invalid sheet set.").into());
+    }
+    let set = format!("{name} {paper}");
+    let undo = tr("Controleer de tekening en maak zo nodig de bladenstap ongedaan.", "Check the drawing and undo the Sheets step if needed.");
+    bridge::with_import_undo(&label, || {
+        let before = sheets_read()?;
+        let (old, mut next): (Vec<_>, Vec<_>) = before.iter().flatten().cloned()
+            .partition(|(a, _, p)| a == name && p == paper);
+        let layouts: Vec<_> = (1..=count).map(|i| layout_name(name, paper, i)).collect();
+        let expected: std::collections::HashSet<_> = (1..=count.max(old.len())).map(|i| layout_name(name, paper, i)).collect();
+        if old.iter().any(|(_, l, _)| !expected.contains(l)) || next.iter().any(|(_, l, _)| layouts.iter().any(|n| n.eq_ignore_ascii_case(l))) {
+            return Err(tr("Controleer het bladregister.", "Check the sheet register.").into());
+        }
+        let mut created = Vec::new();
+        let mut drawn = Vec::new();
+        let mut discard = true;
+        let mut checking = false;
+        let result: Result<_, String> = (|| {
+            let _back = BackToModel;
+            for (i, layout) in layouts.iter().enumerate() {
+                let fresh = !old.iter().any(|(_, l, _)| l == layout);
+                if fresh {
+                    let id = table(TableOperation::LayoutCreate { name: layout.clone() }).map_err(|e| format!("layout {layout}: {e}"))?;
+                    created.push((id, layout.clone()));
+                }
+                drawn.push((layout.clone(), draw(i, layout, fresh)?));
+                next.push((name.to_owned(), layout.clone(), paper.to_owned()));
+            }
+            table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
+            checking = true;
+            let originals = old_paper(&set, &old, &drawn)?;
+            checking = false;
+            let handles = replace_and_publish(model, &set, &label, axis, || {
+                use PublicationError::*;
+                table(TableOperation::LayoutSetCurrent { name: "Model".into() }).map_err(Refused)?;
+                if sheets_read().map_err(Refused)? != before {
+                    return Err(Refused(tr("Het bladregister is gewijzigd.", "The sheet register changed.").into()));
+                }
+                if let Err(error) = sheets_write(&next, before.is_some()) {
+                    match sheets_read() {
+                        Ok(current) if current == before => return Err(Refused(error)),
+                        Ok(Some(current)) if current == next => {}
+                        _ => {
+                            discard = false;
+                            return Err(Uncertain(error));
+                        }
+                    }
+                }
+                discard = false;
+                Ok(())
+            })?;
+            if indexed(&set) != handles {
+                return Err(tr("Controleer de bladindex.", "Check the sheet index.").into());
+            }
+            bridge::remove_replaced(&label, &originals)?;
+            for (_, layout, _) in old {
+                if !layouts.contains(&layout) {
+                    table(TableOperation::LayoutDelete { name: layout })?;
+                }
+            }
+            Ok(handles)
+        })();
+        match result {
+            Ok(handles) => Ok((handles, layouts)),
+            Err(error) => {
+                let mut incomplete = !discard;
+                if discard {
+                    let added: Vec<_> = drawn.into_iter().flat_map(|(_, h)| h).collect();
+                    incomplete = bridge::take_back_drawn(&label, &added).is_err();
+                    for (id, name) in created {
+                        if checking || incomplete || discard_empty_layout(id, name).is_err() {
+                            incomplete = true;
+                            break;
+                        }
+                    }
+                }
+                if incomplete {
+                    let partial = tr("De tekening kan gedeeltelijk zijn gewijzigd.", "The drawing may contain partial changes.");
+                    return Err(format!("{error} {partial} {undo}"));
+                }
+                Err(format!("{error} {undo}"))
+            }
+        }
+    })
 }
 
 pub(crate) fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignment) -> EntityType {
@@ -465,7 +668,12 @@ fn indexed(set: &str) -> Vec<Handle> {
     bridge::index_read().into_iter().filter(|(kind, key, _)| kind == "bladen" && key == set).flat_map(|(_, _, h)| h).collect()
 }
 
+#[cfg(test)]
 fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<Vec<Handle>, String> {
+    replace_and_publish(model, set, label, axis, || Ok(()))
+}
+
+fn replace_and_publish(model: Sheets, set: &str, label: &str, axis: Handle, publish: impl FnOnce() -> Result<(), PublicationError>) -> Result<Vec<Handle>, String> {
     let space = bridge::owner(axis)?;
     bridge::with_writes_held(|| {
         table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
@@ -479,6 +687,14 @@ fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<
                 "OCS did not put the sheets in model space, where the alignment is (is a block being edited?). Close the block editor and try again.",
             );
             let handles = bridge::append_in(label, model.out.into_entities(), space, elsewhere)?;
+            match publish() {
+                Ok(()) => {}
+                Err(PublicationError::Refused(e)) => {
+                    bridge::take_back_drawn(label, &handles)?;
+                    return Err(e);
+                }
+                Err(PublicationError::Uncertain(e)) => return Err(e),
+            }
             let removed = bridge::remove_replaced(label, &originals);
             let mut index = handles.clone();
             if removed.is_err() {
@@ -490,10 +706,10 @@ fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<
     })
 }
 
-fn write_sheet(paper: Sheets, label: &str, layout: &str) -> Result<(), String> {
+fn write_sheet(paper: Sheets, label: &str, layout: &str) -> Result<Vec<Handle>, String> {
     bridge::with_writes_held(|| {
         table(TableOperation::LayoutSetCurrent { name: layout.into() }).map_err(|e| format!("layout {layout}: {e}"))?;
-        paper.out.append(label).map(drop)
+        paper.out.append(label)
     })
 }
 
@@ -532,12 +748,42 @@ struct View {
     size: [f64; 2],
 }
 
+fn sheet_inputs<'a>(
+    entities: impl Iterator<Item = (u64, &'a [u8])>, axes: &[Handle],
+) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+    let selected: std::collections::HashSet<_> = axes.iter().map(|h| h.value()).collect();
+    let mut doc = ocs_plugin_api::host::codec::CadDocument::new();
+    for (handle, data) in entities {
+        let entity: EntityType = bincode::deserialize(data).map_err(|e| format!("{handle:X}: {e}"))?;
+        let xdata = &entity.common().extended_data;
+        if selected.contains(&handle) || super::terrein::terrain_status(&entity).is_some()
+            || xdata.get_record(bridge::XDATA_APP).is_some() || xdata.get_record(crate::identity::APP).is_some() {
+            bridge::adopt(&mut doc, entity);
+        }
+    }
+    Ok(doc)
+}
+
+fn sheet_document(axis: Option<Handle>) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+    if let Some(reader) = bridge::view_reader() {
+        if let Some(view) = reader.payload() {
+            let axes = match axis { Some(h) => vec![h], None => bridge::selection()? };
+            return sheet_inputs(view.entities.iter().map(|e| (e.handle, e.data.as_slice())), &axes);
+        }
+    }
+    super::document(&["tin", "as", "ontwerpprofiel"], &axis.into_iter().collect::<Vec<_>>())
+}
+
 pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
+    bridge::as_one_step(tr("Bladen", "Sheets"), || create_in_step(opt, req, progress))
+}
+
+fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
     let mut opt = opt.clone();
     opt.nlcs.scale = req.scale;
     let ctx = Ctx::new(&opt)?;
     let (f, k) = (ctx.f, ctx.k);
-    let doc = super::document(&["tin", "as", "ontwerpprofiel"], &req.axis.into_iter().collect::<Vec<_>>())?;
+    let doc = sheet_document(req.axis)?;
     let (al, axis, _) = as_profiel::axis(&doc, req.axis)?;
     let name = if al.name.is_empty() { "As".to_string() } else { al.name.clone() };
     let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, axis, &al.name);
@@ -566,6 +812,9 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         return Err(ground.error().unwrap_or_else(|| t2(format!("geen hoogtes langs de as ({})", ground.label()), format!("no heights along the alignment ({})", ground.label()))));
     }
     ground.confirm()?;
+    drop(ground);
+    let sources = afgeleid::sources(&doc, &[Source::Axis(axis), Source::Profile(axis), Source::Ground { axis, span: (0.0, al.length() / f), reach: 0.0 }]);
+    drop(doc);
     let heights: Vec<Option<(f64, f64)>> = spans.iter().map(|sp| height_range(&samples, design.as_deref(), sp.s0, sp.s1, f)).collect();
     let avail = lay.profile.h() - bands_mm - 6.0;
     let mut vert = fit_vertical(&heights, avail, req.scale, req.exaggeration);
@@ -578,7 +827,6 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let source = tekenblad::legend_source();
     bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }))?;
 
-    let sources = afgeleid::sources(&doc, &[Source::Axis(axis), Source::Profile(axis), Source::Ground { axis, span: (0.0, al.length() / f), reach: 0.0 }]);
     let set = format!("{name} {}", req.paper.name);
     let mut out = Sheets::new(&set);
     let frame = Frame { h: lay.plan.h() * k, ..frame };
@@ -616,6 +864,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let wb = windows.iter().flatten().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
     let ca = as_profiel::clear_area(&ctx, &al);
     let area = [ca[0].min(wb[0]), ca[1].min(wb[1]), ca[2].max(wb[2]), ca[3].max(wb[3])];
+    bridge::open_step(tr("Bladen", "Sheets"))?;
     let mut spot = bridge::layout_spot("onder", total, area, 30.0 * k);
     let lowest = wb[1] - 30.0 * k;
     if spot[1] + total[1] > lowest {
@@ -633,51 +882,35 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         draw_profile(&ctx, &al, &samples, design.as_deref(), &view, &rows, &vert, &title, &mut out)?;
         views.push(view);
     }
-    let handles = replace_model(out, &set, &t2(format!("Bladen {name}"), format!("Sheets {name}")), axis)?;
-    afgeleid::register(afgeleid::SHEETS, &format!("{} {set}", tr("Bladen", "Sheets")), handles.first(), &[], sources)?;
+    progress(t2(format!("{name}: {n} layouts …"), format!("{name}: {n} layouts …")));
+    let crs = ctx.site.as_ref().map(|s| s.crs.clone()).unwrap_or_else(|| "—".into());
+    let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
+    let legend = tekenblad::legend_layers(&windows, source.as_ref());
+    drop(source);
+    let mut overflow: Option<(usize, usize)> = None;
+    let (handles, layouts) = replace_set(out, axis, &name, req.paper.name, views.len(), |i, lname, fresh| {
+        let view = &views[i];
+        if fresh {
+            table(TableOperation::LayoutSetPage { name: lname.into(), paper_size: Some([req.paper.w, req.paper.h]), rotation: Some(0), scale: Some([1.0, 1.0]) })
+                .map_err(|e| format!("layout {lname}: {e}"))?;
+        }
+        let info = SheetInfo {
+            project: req.project.clone().unwrap_or_default(),
+            subject: req.subject.clone().unwrap_or_else(|| t2(format!("{name} — situatie en lengteprofiel"), format!("{name} — plan and profile"))),
+            number: format!("{}-{:02}", req.number.clone().unwrap_or_else(|| "OI-BL".into()), i + 1),
+            ..SheetInfo::default()
+        };
+        let mut paper = Sheets::new(&set);
+        let (shown, total) = sheet(&ctx, &req, &lay, &al, &spans, i, view, &vert, &info, &crs, &place, &legend.layers, &mut paper)?;
+        if shown < total {
+            overflow = Some((overflow.map_or(shown, |(s, _)| s.min(shown)), total));
+        }
+        write_sheet(paper, &t2(format!("Blad {} {name}", i + 1), format!("Sheet {} {name}", i + 1)), lname)
+    })?;
+    afgeleid::register(afgeleid::SHEETS, &format!("{} {set}", tr("Bladen", "Sheets")), handles.first(), &[], sources).map_err(|e| format!("{} {e}", tr("Bladen gemaakt, bronregistratie mislukt.", "Sheets created, source registration failed.")))?;
     for spec in [&grens, &grens_t] {
         let _ = bridge::request(PluginRequest::ModifyLayer(ocs_plugin_api::host::LayerConfig { name: spec.name.clone(), plottable: Some(false), ..Default::default() }));
     }
-
-    progress(t2(format!("{name}: {n} layouts …"), format!("{name}: {n} layouts …")));
-    let mut record_all = sheets_read();
-    let same = |a: &str, p: &str| a == name && p == req.paper.name;
-    for (_, l, _) in record_all.iter().filter(|(a, _, p)| same(a, p)) {
-        let _ = table(TableOperation::LayoutDelete { name: l.clone() });
-    }
-    record_all.retain(|(a, _, p)| !same(a, p) && a != "-");
-    let crs = ctx.site.as_ref().map(|s| s.crs.clone()).unwrap_or_else(|| "—".into());
-    let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
-    let mut layouts = Vec::new();
-    let legend = tekenblad::legend_layers(&windows, source.as_ref());
-    let mut overflow: Option<(usize, usize)> = None;
-    let made = (|| -> Result<(), String> {
-        let _back = BackToModel;
-        for (i, view) in views.iter().enumerate() {
-            let lname = layout_name(&name, req.paper.name, i + 1);
-            let _ = table(TableOperation::LayoutDelete { name: lname.clone() });
-            table(TableOperation::LayoutCreate { name: lname.clone() }).map_err(|e| format!("layout {lname}: {e}"))?;
-            record_all.push((name.clone(), lname.clone(), req.paper.name.to_string()));
-            layouts.push(lname.clone());
-            table(TableOperation::LayoutSetPage { name: lname.clone(), paper_size: Some([req.paper.w, req.paper.h]), rotation: Some(0), scale: Some([1.0, 1.0]) })
-                .map_err(|e| format!("layout {lname}: {e}"))?;
-            let info = SheetInfo {
-                project: req.project.clone().unwrap_or_default(),
-                subject: req.subject.clone().unwrap_or_else(|| t2(format!("{name} — situatie en lengteprofiel"), format!("{name} — plan and profile"))),
-                number: format!("{}-{:02}", req.number.clone().unwrap_or_else(|| "OI-BL".into()), i + 1),
-                ..SheetInfo::default()
-            };
-            let mut paper = Sheets::new(&set);
-            let (shown, total) = sheet(&ctx, &req, &lay, &al, &spans, i, view, &vert, &info, &crs, &place, &legend.layers, &mut paper)?;
-            if shown < total {
-                overflow = Some((overflow.map_or(shown, |(s, _)| s.min(shown)), total));
-            }
-            write_sheet(paper, &t2(format!("Blad {} {name}", i + 1), format!("Sheet {} {name}", i + 1)), &lname)?;
-        }
-        Ok(())
-    })();
-    sheets_write(&record_all);
-    made?;
 
     api::note("bladen", n);
     api::note("set", set.clone());
@@ -1073,7 +1306,7 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
 }
 
 pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let sheets: Vec<(String, String, String)> = sheets_read().into_iter().filter(|(a, l, _)| a != "-" && l != "-" && axis.as_ref().is_none_or(|x| x == a)).collect();
+    let sheets: Vec<(String, String, String)> = sheets_read()?.unwrap_or_default().into_iter().filter(|(a, l, _)| a != "-" && l != "-" && axis.as_ref().is_none_or(|x| x == a)).collect();
     if sheets.is_empty() {
         return Err(match axis {
             Some(a) => t2(format!("geen bladen van {a}: maak ze eerst met CIV_SHEETS"), format!("no sheets of {a}: make them first with CIV_SHEETS")),
