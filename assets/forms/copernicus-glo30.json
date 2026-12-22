@@ -30,6 +30,7 @@
     }
   },
   "crs": "EPSG:4326",
+  "countries": ["world"],
   "delivery": "heights",
   "filled_by": "filler",
   "form": 1,

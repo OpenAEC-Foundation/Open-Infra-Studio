@@ -625,7 +625,7 @@ fn holds(outer: &[P], inner: &[P]) -> bool {
     inner.iter().all(|p| point_in_ring(*p, outer) || on_outline(*p))
 }
 
-fn point_in_ring(p: P, r: &[P]) -> bool {
+pub(crate) fn point_in_ring(p: P, r: &[P]) -> bool {
     let mut inside = false;
     for i in 0..r.len() {
         let (a, b) = (r[i], r[(i + 1) % r.len()]);

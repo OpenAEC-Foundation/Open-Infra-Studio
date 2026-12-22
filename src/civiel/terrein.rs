@@ -456,11 +456,12 @@ pub struct Heights {
     pub form: crate::sources::form::Form,
     pub layer: Option<String>,
     pub area: Option<[f64; 4]>,
+    pub resolution: Option<f64>,
 }
 
 pub(crate) const FORM: &str = "oi.terrain.v1.form";
 pub(crate) const CLAIMS: &str = "oi.terrain.v1.claims";
-const MOST_POINTS: u64 = (MAX_TRIANGLES / 2) as u64;
+pub(crate) const MOST_POINTS: u64 = (MAX_TRIANGLES / 2) as u64;
 
 pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     if let TinSource::Puntenwolk(v) = &source {
@@ -507,8 +508,12 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
             Some(a) => a,
             None => ctx.site.as_ref().map(|s| s.bbox()).ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?,
         };
+        let asked = match &source {
+            TinSource::Form(h) => h.resolution.unwrap_or(0.0),
+            _ => opt.ahn_spacing.max(0.5),
+        };
         let (used, note) = if crate::settings::things() {
-            bron.source().thinned(bron.in_source(area)?, opt.ahn_spacing.max(0.5), MOST_POINTS)
+            bron.source().thinned(bron.in_source(area)?, asked, MOST_POINTS)
         } else {
             (opt.ahn_spacing.max(0.5), None)
         };

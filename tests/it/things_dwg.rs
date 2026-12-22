@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::{tables::AppId, CadDocument, DwgReader, DwgWriter, DxfVersion, EntityType, Handle};
+use ocs_plugin_api::host::XDataValue;
 use uuid::Uuid;
 
 use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingChange};
@@ -227,4 +228,21 @@ fn things_survive_in_an_autocad_drawing() {
         assert_eq!(back.entities().count(), lines_before + drawn.things.iter().map(|t| t.handles.len()).sum::<usize>(), "{version:?}");
         check(&back, &drawn, version);
     }
+}
+
+#[test]
+fn things_of_a_newer_version_are_still_in_the_drawing() {
+    let mut doc = CadDocument::new();
+    let drawn = draw(&mut doc);
+    for e in doc.entities_mut() {
+        let data = &mut e.common_mut().extended_data;
+        if let Some(mut record) = data.remove_record(open_infra::things::record::APP) {
+            record.values[0] = XDataValue::String("OIT9".into());
+            data.add_record(record);
+        }
+    }
+    let back = save_and_read(&doc, DxfVersion::AC1032, "newer");
+    let report = reconcile(&back, &drawn.journal.checkpoint, &HashMap::new(), &HashSet::from([drawn.delivery]));
+    assert_eq!(report.counts, BTreeMap::from([("newer".to_string(), drawn.things.len())]));
+    assert_eq!((report.things.len(), report.asks), (drawn.things.len(), 0));
 }

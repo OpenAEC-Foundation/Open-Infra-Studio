@@ -129,7 +129,7 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
 pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster::PlacedImage], legends: &[(std::path::PathBuf, [u32; 2])], fade: u8, placement: &crs::Placement) -> Result<String, String> {
     let t = target()?;
     let first = images.first().ok_or_else(|| crate::lang::tr("geen beeld", "no image").to_string())?;
-    let name = form.name.get("en").cloned().unwrap_or_else(|| form.id.clone());
+    let name = form.lasting_name().to_owned();
     let span = images.iter().fold(first.bbox, |b, i| [b[0].min(i.bbox[0]), b[1].min(i.bbox[1]), b[2].max(i.bbox[2]), b[3].max(i.bbox[3])]);
     let pixel = ((first.bbox[2] - first.bbox[0]) / f64::from(first.px[0])).max(site.height / 800.0);
     let gap = (span[2] - span[0]) * 0.02;

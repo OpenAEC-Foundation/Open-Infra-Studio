@@ -1,0 +1,874 @@
+{
+  "attribution": "Município de Lisboa",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-datum",
+    "checked": "2026-12-22T15:26:17.697870012+01:00",
+    "digest": "fcfa90da9f403823",
+    "expect": {
+      "count": [
+        2,
+        2
+      ],
+      "values": [
+        {
+          "equals": "Santa Maria Maior",
+          "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+          "layer": "0",
+          "property": "name",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "121",
+          "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+          "layer": "0",
+          "property": "code",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "district",
+          "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+          "layer": "0",
+          "property": "level",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "2 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        -87367.958,
+        -105374.255,
+        -87167.958,
+        -105174.255
+      ],
+      "crs": "EPSG:3763"
+    }
+  },
+  "countries": [
+    "PT"
+  ],
+  "coverage": {
+    "box": [
+      -9.239684033773052,
+      38.679954512581894,
+      -9.084806201270204,
+      38.79683838292769
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-lyon",
+  "form": 1,
+  "id": "lisbon-parish",
+  "label": {
+    "nl": "Deelgemeenten, freguesias (Lissabon)"
+  },
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field GlobalID",
+        "says": "GlobalID"
+      },
+      "kind": {
+        "at": "page https://dados.gov.pt/datasets/freguesias-2012",
+        "says": "Conjunto de dados referentes ao \"Limite das Freguesias\" de Lisboa."
+      },
+      "position": {
+        "measured": {
+          "accuracy": 0.02,
+          "first": {
+            "against": {
+              "address": "https://ogcapi.dgterritorio.gov.pt/collections/freguesias/items?f=json&limit=20&bbox=-9.165%2C38.71%2C-9.14%2C38.73&crs=http%3A%2F%2Fwww.opengis.net%2Fdef%2Fcrs%2FEPSG%2F0%2F3763"
+            },
+            "by": "datum-audit",
+            "expect": [
+              0.0,
+              0.02
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "42102fca-2f69-4e01-b1b8-59255be77845",
+                "reference": [
+                  -87871.993,
+                  -105338.816
+                ],
+                "value": [
+                  -1017842.62808059,
+                  4680937.97644343
+                ]
+              },
+              {
+                "id": "42102fca-2f69-4e01-b1b8-59255be77845",
+                "reference": [
+                  -87856.757,
+                  -105589.936
+                ],
+                "value": [
+                  -1017819.5861604,
+                  4680615.51161942
+                ]
+              },
+              {
+                "id": "42102fca-2f69-4e01-b1b8-59255be77845",
+                "reference": [
+                  -87670.228,
+                  -106169.439
+                ],
+                "value": [
+                  -1017572.72630109,
+                  4679873.54813469
+                ]
+              },
+              {
+                "id": "42102fca-2f69-4e01-b1b8-59255be77845",
+                "reference": [
+                  -88242.28,
+                  -105199.698
+                ],
+                "value": [
+                  -1018318.46883469,
+                  4681111.48259939
+                ]
+              },
+              {
+                "id": "42102fca-2f69-4e01-b1b8-59255be77845",
+                "reference": [
+                  -87877.032,
+                  -105339.37
+                ],
+                "value": [
+                  -1017849.06948401,
+                  4680937.19287507
+                ]
+              },
+              {
+                "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+                "reference": [
+                  -86919.201,
+                  -105169.052
+                ],
+                "value": [
+                  -1016625.67396206,
+                  4681169.55558394
+                ]
+              },
+              {
+                "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+                "reference": [
+                  -86774.667,
+                  -105434.447
+                ],
+                "value": [
+                  -1016437.00444254,
+                  4680830.5472704
+                ]
+              },
+              {
+                "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+                "reference": [
+                  -86549.848,
+                  -105474.763
+                ],
+                "value": [
+                  -1016148.73660346,
+                  4680781.88516471
+                ]
+              },
+              {
+                "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+                "reference": [
+                  -87653.474,
+                  -106167.69
+                ],
+                "value": [
+                  -1017551.31256073,
+                  4679876.03125146
+                ]
+              },
+              {
+                "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+                "reference": [
+                  -87834.245,
+                  -105682.525
+                ],
+                "value": [
+                  -1017789.47209488,
+                  4680496.85933301
+                ]
+              },
+              {
+                "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+                "reference": [
+                  -87856.601,
+                  -105356.698
+                ],
+                "value": [
+                  -1017822.67841337,
+                  4680915.21698945
+                ]
+              },
+              {
+                "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+                "reference": [
+                  -87554.877,
+                  -105217.363
+                ],
+                "value": [
+                  -1017438.51204573,
+                  4681098.52930054
+                ]
+              },
+              {
+                "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+                "reference": [
+                  -87414.985,
+                  -105324.111
+                ],
+                "value": [
+                  -1017257.98483519,
+                  4680963.33288181
+                ]
+              },
+              {
+                "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+                "reference": [
+                  -87283.721,
+                  -105043.759
+                ],
+                "value": [
+                  -1017093.93148477,
+                  4681325.43825581
+                ]
+              },
+              {
+                "id": "d85dd5a0-47ce-4a97-9c5e-ed037cd344fb",
+                "reference": [
+                  -87109.634,
+                  -104799.048
+                ],
+                "value": [
+                  -1016874.56325259,
+                  4681642.35494721
+                ]
+              },
+              {
+                "id": "8490cece-e8e3-467c-9897-faf06d459074",
+                "reference": [
+                  -86599.356,
+                  -105562.173
+                ],
+                "value": [
+                  -1016210.87731315,
+                  4680668.87463395
+                ]
+              },
+              {
+                "id": "8490cece-e8e3-467c-9897-faf06d459074",
+                "reference": [
+                  -86804.587,
+                  -105415.838
+                ],
+                "value": [
+                  -1016475.55360846,
+                  4680854.0411302
+                ]
+              },
+              {
+                "id": "8490cece-e8e3-467c-9897-faf06d459074",
+                "reference": [
+                  -86996.832,
+                  -105062.674
+                ],
+                "value": [
+                  -1016726.51095586,
+                  4681305.16516339
+                ]
+              },
+              {
+                "id": "8490cece-e8e3-467c-9897-faf06d459074",
+                "reference": [
+                  -86992.606,
+                  -104917.573
+                ],
+                "value": [
+                  -1016723.13032588,
+                  4681491.68578209
+                ]
+              },
+              {
+                "id": "8490cece-e8e3-467c-9897-faf06d459074",
+                "reference": [
+                  -86828.163,
+                  -104547.134
+                ],
+                "value": [
+                  -1016517.84254161,
+                  4681970.03872534
+                ]
+              },
+              {
+                "id": "fabe9a31-a12f-4220-b337-9d46636dc96d",
+                "reference": [
+                  -87930.132,
+                  -105266.58
+                ],
+                "value": [
+                  -1017918.05146548,
+                  4681029.97544311
+                ]
+              },
+              {
+                "id": "fabe9a31-a12f-4220-b337-9d46636dc96d",
+                "reference": [
+                  -88248.278,
+                  -105192.41
+                ],
+                "value": [
+                  -1018326.2490227,
+                  4681120.76221194
+                ]
+              },
+              {
+                "id": "fabe9a31-a12f-4220-b337-9d46636dc96d",
+                "reference": [
+                  -87684.186,
+                  -104757.213
+                ],
+                "value": [
+                  -1017610.47822997,
+                  4681688.01574542
+                ]
+              },
+              {
+                "id": "fabe9a31-a12f-4220-b337-9d46636dc96d",
+                "reference": [
+                  -87719.992,
+                  -105029.375
+                ],
+                "value": [
+                  -1017652.46811907,
+                  4681337.76461399
+                ]
+              },
+              {
+                "id": "fc19fad0-99dc-4f55-8dfc-ec705f762896",
+                "reference": [
+                  -86864.659,
+                  -104737.734
+                ],
+                "value": [
+                  -1016561.89261631,
+                  4681724.58724541
+                ]
+              },
+              {
+                "id": "fc19fad0-99dc-4f55-8dfc-ec705f762896",
+                "reference": [
+                  -87077.895,
+                  -104907.306
+                ],
+                "value": [
+                  -1016832.42689846,
+                  4681503.68168135
+                ]
+              },
+              {
+                "id": "fc19fad0-99dc-4f55-8dfc-ec705f762896",
+                "reference": [
+                  -87310.333,
+                  -104900.211
+                ],
+                "value": [
+                  -1017130.00331896,
+                  4681509.53040191
+                ]
+              },
+              {
+                "id": "fc19fad0-99dc-4f55-8dfc-ec705f762896",
+                "reference": [
+                  -87389.895,
+                  -105305.519
+                ],
+                "value": [
+                  -1017226.1372596,
+                  4680987.57654577
+                ]
+              },
+              {
+                "id": "fc19fad0-99dc-4f55-8dfc-ec705f762896",
+                "reference": [
+                  -87504.596,
+                  -105286.233
+                ],
+                "value": [
+                  -1017373.19571288,
+                  4681010.74212802
+                ]
+              },
+              {
+                "id": "fc19fad0-99dc-4f55-8dfc-ec705f762896",
+                "reference": [
+                  -87707.548,
+                  -105024.347
+                ],
+                "value": [
+                  -1017636.6131782,
+                  4681344.40147806
+                ]
+              }
+            ],
+            "result": "The parish borders are also in the national administrative map (CAOP) of the Direção-Geral do Território, delivered in EPSG 3763. 832 of the 902 corners in this area have a CAOP corner within 1.5 m; half of those lie within 0.000 m and nine in ten within 0.000 m. ETRS89 was copied into the web coordinates without a shift. Reference points of both measurements: Fonte: Direção-Geral do Território (DGT), CAOP2025, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); changed: a selection of corners, rounded to a millimetre or a tenth of one.",
+            "sample": {
+              "area": [
+                -88400.0,
+                -106400.0,
+                -86400.0,
+                -104400.0
+              ],
+              "crs": "EPSG:3763"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://ogcapi.dgterritorio.gov.pt/collections/freguesias/items"
+            },
+            "by": "checker-datum",
+            "expect": [
+              0.0,
+              0.02
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "9bbfa641-3dc9-4028-95d5-8e67baa5500b",
+                "reference": [
+                  -91692.7903,
+                  -101231.3252
+                ],
+                "value": [
+                  -1022792.74570305,
+                  4686161.96367033
+                ]
+              },
+              {
+                "id": "9bbfa641-3dc9-4028-95d5-8e67baa5500b",
+                "reference": [
+                  -90532.3477,
+                  -103173.0336
+                ],
+                "value": [
+                  -1021278.66733413,
+                  4683683.03855949
+                ]
+              },
+              {
+                "id": "9bbfa641-3dc9-4028-95d5-8e67baa5500b",
+                "reference": [
+                  -92048.715,
+                  -104142.8314
+                ],
+                "value": [
+                  -1023205.360187,
+                  4682414.27784076
+                ]
+              },
+              {
+                "id": "9bbfa641-3dc9-4028-95d5-8e67baa5500b",
+                "reference": [
+                  -93317.6113,
+                  -102983.4954
+                ],
+                "value": [
+                  -1024846.80778723,
+                  4683885.31802679
+                ]
+              },
+              {
+                "id": "9bbfa641-3dc9-4028-95d5-8e67baa5500b",
+                "reference": [
+                  -93367.0381,
+                  -100669.2922
+                ],
+                "value": [
+                  -1024944.84014594,
+                  4686859.5102092
+                ]
+              },
+              {
+                "id": "e14ba2a7-0f8f-47be-a55a-9e6fd6f4a37a",
+                "reference": [
+                  -84306.2366,
+                  -100863.2233
+                ],
+                "value": [
+                  -1013340.03757704,
+                  4686740.26730691
+                ]
+              },
+              {
+                "id": "e14ba2a7-0f8f-47be-a55a-9e6fd6f4a37a",
+                "reference": [
+                  -85377.1014,
+                  -102955.1187
+                ],
+                "value": [
+                  -1014682.51736684,
+                  4684036.34578331
+                ]
+              },
+              {
+                "id": "e14ba2a7-0f8f-47be-a55a-9e6fd6f4a37a",
+                "reference": [
+                  -86436.7526,
+                  -101947.7748
+                ],
+                "value": [
+                  -1016053.0144193,
+                  4685316.54452884
+                ]
+              },
+              {
+                "id": "e14ba2a7-0f8f-47be-a55a-9e6fd6f4a37a",
+                "reference": [
+                  -86563.5011,
+                  -101487.9022
+                ],
+                "value": [
+                  -1016221.69419757,
+                  4685905.97366423
+                ]
+              },
+              {
+                "id": "e14ba2a7-0f8f-47be-a55a-9e6fd6f4a37a",
+                "reference": [
+                  -86593.4577,
+                  -100514.3337
+                ],
+                "value": [
+                  -1016273.61835255,
+                  4687157.26050233
+                ]
+              },
+              {
+                "id": "8e2ab6a3-5e6c-411f-b2ea-5c01e679b4cd",
+                "reference": [
+                  -90555.5159,
+                  -98079.2305
+                ],
+                "value": [
+                  -1021382.57655688,
+                  4690231.92182468
+                ]
+              },
+              {
+                "id": "8e2ab6a3-5e6c-411f-b2ea-5c01e679b4cd",
+                "reference": [
+                  -90700.8331,
+                  -99242.6406
+                ],
+                "value": [
+                  -1021551.71003112,
+                  4688733.60184776
+                ]
+              },
+              {
+                "id": "8e2ab6a3-5e6c-411f-b2ea-5c01e679b4cd",
+                "reference": [
+                  -90867.4095,
+                  -100612.8194
+                ],
+                "value": [
+                  -1021744.99577749,
+                  4686969.33463654
+                ]
+              },
+              {
+                "id": "8e2ab6a3-5e6c-411f-b2ea-5c01e679b4cd",
+                "reference": [
+                  -92768.5117,
+                  -100003.2786
+                ],
+                "value": [
+                  -1024188.40265966,
+                  4687724.84382093
+                ]
+              },
+              {
+                "id": "8e2ab6a3-5e6c-411f-b2ea-5c01e679b4cd",
+                "reference": [
+                  -92124.6806,
+                  -98937.9077
+                ],
+                "value": [
+                  -1023379.74315652,
+                  4689104.42526346
+                ]
+              },
+              {
+                "id": "e8c31438-0605-4c9e-89ac-263b6085eb6f",
+                "reference": [
+                  -87732.0365,
+                  -98498.4803
+                ],
+                "value": [
+                  -1017760.06958975,
+                  4689733.44677177
+                ]
+              },
+              {
+                "id": "e8c31438-0605-4c9e-89ac-263b6085eb6f",
+                "reference": [
+                  -90873.4126,
+                  -100306.9365
+                ],
+                "value": [
+                  -1021757.15743289,
+                  4687362.5347612
+                ]
+              },
+              {
+                "id": "e8c31438-0605-4c9e-89ac-263b6085eb6f",
+                "reference": [
+                  -91034.4407,
+                  -98704.0503
+                ],
+                "value": [
+                  -1021986.85838657,
+                  4689421.31817479
+                ]
+              },
+              {
+                "id": "e8c31438-0605-4c9e-89ac-263b6085eb6f",
+                "reference": [
+                  -89637.9667,
+                  -97788.5311
+                ],
+                "value": [
+                  -1020211.49794075,
+                  4690619.18515186
+                ]
+              },
+              {
+                "id": "e8c31438-0605-4c9e-89ac-263b6085eb6f",
+                "reference": [
+                  -89325.8348,
+                  -98226.938
+                ],
+                "value": [
+                  -1019805.36458568,
+                  4690059.84782655
+                ]
+              },
+              {
+                "id": "35bf925d-2291-41ad-93f5-7918ddd86c22",
+                "reference": [
+                  -87411.7981,
+                  -97538.4986
+                ],
+                "value": [
+                  -1017363.42021671,
+                  4690972.67554137
+                ]
+              },
+              {
+                "id": "35bf925d-2291-41ad-93f5-7918ddd86c22",
+                "reference": [
+                  -89212.0763,
+                  -98434.2264
+                ],
+                "value": [
+                  -1019656.67482135,
+                  4689794.89737961
+                ]
+              },
+              {
+                "id": "35bf925d-2291-41ad-93f5-7918ddd86c22",
+                "reference": [
+                  -89527.7663,
+                  -97852.1287
+                ],
+                "value": [
+                  -1020069.42028326,
+                  4690538.98488297
+                ]
+              },
+              {
+                "id": "35bf925d-2291-41ad-93f5-7918ddd86c22",
+                "reference": [
+                  -89565.442,
+                  -97286.8053
+                ],
+                "value": [
+                  -1020125.84199258,
+                  4691265.56906801
+                ]
+              },
+              {
+                "id": "35bf925d-2291-41ad-93f5-7918ddd86c22",
+                "reference": [
+                  -88674.8296,
+                  -96505.8284
+                ],
+                "value": [
+                  -1018996.11405527,
+                  4692283.01416712
+                ]
+              },
+              {
+                "id": "18072386-147d-4631-889b-f3386261ede3",
+                "reference": [
+                  -82982.3504,
+                  -97850.0896
+                ],
+                "value": [
+                  -1011685.10071529,
+                  4690632.97697495
+                ]
+              },
+              {
+                "id": "18072386-147d-4631-889b-f3386261ede3",
+                "reference": [
+                  -84055.0813,
+                  -97689.3529
+                ],
+                "value": [
+                  -1013061.41094509,
+                  4690825.22031967
+                ]
+              },
+              {
+                "id": "18072386-147d-4631-889b-f3386261ede3",
+                "reference": [
+                  -83759.2345,
+                  -96348.1629
+                ],
+                "value": [
+                  -1012700.5473126,
+                  4692554.4705172
+                ]
+              },
+              {
+                "id": "18072386-147d-4631-889b-f3386261ede3",
+                "reference": [
+                  -83617.3641,
+                  -96313.6495
+                ],
+                "value": [
+                  -1012519.24733856,
+                  4692600.79328009
+                ]
+              },
+              {
+                "id": "18072386-147d-4631-889b-f3386261ede3",
+                "reference": [
+                  -83536.7973,
+                  -96330.3849
+                ],
+                "value": [
+                  -1012415.79854755,
+                  4692580.35440019
+                ]
+              }
+            ],
+            "result": "All 7622 corners of all 24 parishes lie within 2 mm of a corner of the CAOP 2025; these 30 are of the six parishes along the edge of the city. The two are copies of the same line, so the agreement is no second survey. Apart from the CAOP: read without a shift, every corner falls on whole tenths of a millimetre in EPSG 3763, which a shifted copy would not.",
+            "sample": {
+              "area": [
+                -93400,
+                -104200,
+                -82900,
+                -96300
+              ],
+              "crs": "EPSG:3763"
+            }
+          }
+        }
+      },
+      "properties.code": {
+        "at": "field COD_SIG",
+        "says": "Código SIG"
+      },
+      "properties.level": {
+        "at": "page https://dados.gov.pt/datasets/freguesias-2012",
+        "says": "Conjunto de dados referentes ao \"Limite das Freguesias\" de Lisboa."
+      },
+      "properties.name": {
+        "at": "field NOME",
+        "says": "Nome"
+      },
+      "status": {
+        "at": "page https://dados.gov.pt/datasets/freguesias-2012",
+        "says": "Conjunto de dados referentes ao \"Limite das Freguesias\" de Lisboa."
+      }
+    },
+    "identifier": [
+      "GlobalID"
+    ],
+    "identity": "unknown",
+    "kind": "boundary",
+    "position": {
+      "kept_in": "EPSG:3763",
+      "published_by": "none"
+    },
+    "properties": {
+      "code": {
+        "from": "COD_SIG"
+      },
+      "level": {
+        "value": "district"
+      },
+      "name": {
+        "from": "NOME"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Freguesias-2012"
+  },
+  "revision": 2,
+  "subject": "admin",
+  "technique": "arcgis_layer",
+  "terms": {
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://dados.gov.pt/pt/datasets/freguesias-2012",
+      "https://dados.gov.pt/pt/termos-de-utilizacao",
+      "https://www.arcgis.com/sharing/rest/content/items/7322f3fe2a574a97a9accfd4dcec81e0?f=json",
+      "https://creativecommons.org/publicdomain/zero/1.0/"
+    ]
+  },
+  "url": "https://services.arcgis.com/1dSrzEWVQn5kHHyK/arcgis/rest/services/Limite_Cartografia/FeatureServer"
+}
