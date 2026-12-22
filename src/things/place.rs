@@ -359,6 +359,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if left_out > 0 {
             report["left_out"] = json!(left_out);
         }
+        if delivery.notes.contains(&fetch::Note::EnclosingAreaUnseen) {
+            report["nothing_found"] = json!(tr("niets gevonden; dat bewijst niet dat het er niet is, want een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet", "nothing found; that does not prove it is not there, because this server does not report an area that encloses the whole site, such as a large lake"));
+        }
         if delivery.notes.iter().any(|n| matches!(n, fetch::Note::FilteredThere { .. })) {
             report["left_out_at_supplier"] = json!(true);
         }
@@ -799,6 +802,9 @@ pub fn says(report: &Json) -> String {
     for layer in report["layers"].as_array().into_iter().flatten() {
         if let Some(held) = layer["held_back"].as_str() {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
+        }
+        if let Some(nothing) = layer["nothing_found"].as_str() {
+            parts.push(format!("{}: {nothing}", layer["called"].as_str().or(layer["layer"].as_str()).unwrap_or_default()));
         }
         if let Some(n) = layer["left_out"].as_u64() {
             parts.push(format!("{n} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter")));
