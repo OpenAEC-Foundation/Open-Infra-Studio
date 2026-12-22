@@ -186,8 +186,8 @@ fn fragment(e: &EntityType) -> bool {
     crate::things::shape::is_fragment(e) && e.common().extended_data.get_record(crate::things::record::APP).is_some() && e.common().extended_data.get_record(APP).is_some_and(|r| field(r, RING).is_some() || field(r, PATH).is_some())
 }
 
-pub fn from_file(source: &str, part: u32) -> ExtendedDataRecord {
-    Identity { object: from_source(source), part, state: State::Stored }.record_from(Some(source.trim()))
+pub fn imported(object: Uuid, part: u32, source: Option<&str>) -> ExtendedDataRecord {
+    Identity { object, part, state: State::Stored }.record_from(source.map(str::trim))
 }
 
 pub struct Identities {
