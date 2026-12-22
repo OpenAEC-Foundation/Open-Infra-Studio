@@ -900,6 +900,14 @@ impl Planned {
     }
 }
 
+pub fn later(due: &BTreeSet<Uuid>) {
+    let Some(target) = bridge::target() else { return };
+    if let Some(t) = TABS.lock().unwrap().get_mut(&target.tab_id) {
+        t.lost.extend(due.iter().copied());
+    }
+    wake();
+}
+
 pub fn unsure_here() {
     if let Some(target) = bridge::target() {
         unsure(target.tab_id);
