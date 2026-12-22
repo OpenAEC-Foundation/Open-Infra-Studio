@@ -4213,7 +4213,7 @@ impl App {
                 ui.label(RichText::new(crate::lang::tr("PROJECTLOCATIE","PROJECT LOCATION")).small().strong().color(ACCENT));
                 if let Some(s) = bridge::site() {
                     ui.label(RichText::new(&s.label).small());
-                    ui.label(RichText::new(s.region.label()).small().strong());
+                    self.project_region(ui, "menu");
                     if let Some(notice) = s.scale_notice() {
                         ui.label(RichText::new(notice).small().color(WARN));
                     }

@@ -4,6 +4,33 @@ use crate::{
     localisation::{self, Region},
 };
 impl App {
+    pub(super) fn project_region(&mut self, ui: &mut egui::Ui, id: &str) {
+        let site = bridge::site();
+        let before = site.as_ref().map_or(localisation::current(), |s| s.region);
+        let mut region = before;
+        ui.add_enabled_ui(site.is_some(), |ui| {
+            egui::ComboBox::from_id_salt(("project-region", id))
+                .selected_text(region.label())
+                .show_ui(ui, |ui| {
+                    for choice in localisation::REGIONS {
+                        ui.selectable_value(&mut region, choice, choice.label());
+                    }
+                });
+        });
+        let Some(site) = site.filter(|_| before != region) else { return };
+        match bridge::save_site(&Site { region, region_chosen: true, ..site }) {
+            Ok(()) => {
+                self.draft.region = region;
+                self.draft.region_chosen = true;
+                self.ok(tr(
+                    "Projectregio opgeslagen in de tekening.",
+                    "Project region stored in the drawing.",
+                ));
+            }
+            Err(e) => self.err(e),
+        }
+    }
+
     pub(super) fn localisation_page(&mut self, ui: &mut egui::Ui) {
         page_header(
             ui,
@@ -31,21 +58,8 @@ impl App {
             ui.label(tr("De standaardregio bepaalt het lint na herstart. Taal en regio zijn onafhankelijk.","The default region sets the ribbon after restart. Language and region are independent."));
         });
         let site = bridge::site();
-        let mut region = site
-            .as_ref()
-            .map(|s| s.region)
-            .unwrap_or(localisation::current());
-        let before = region;
         group(ui, tr("Projectregio", "Project region"), |ui| {
-            ui.add_enabled_ui(site.is_some(), |ui| {
-                egui::ComboBox::from_id_salt("project-region")
-                    .selected_text(region.label())
-                    .show_ui(ui, |ui| {
-                        for choice in localisation::REGIONS {
-                            ui.selectable_value(&mut region, choice, choice.label());
-                        }
-                    });
-            });
+            self.project_region(ui, "page");
             if let Some(site) = &site {
                 ui.label(format!("{} · {}", site.label, site.crs));
             } else {
@@ -56,23 +70,7 @@ impl App {
             }
             ui.label(tr("Een regiowijziging verplaatst geen geometrie en wijzigt geen CRS, tekeneenheden of hoogtedatum.","Changing region does not move geometry or change the CRS, drawing units or vertical datum."));
         });
-        if before != region {
-            if let Some(mut site) = site {
-                site.region = region;
-                site.region_chosen = true;
-                match bridge::save_site(&site) {
-                    Ok(()) => {
-                        self.draft.region = region;
-                        self.draft.region_chosen = true;
-                        self.ok(tr(
-                            "Projectregio opgeslagen in de tekening.",
-                            "Project region stored in the drawing.",
-                        ));
-                    }
-                    Err(e) => self.err(e),
-                }
-            }
-        }
+        let region = bridge::site().map_or(localisation::current(), |s| s.region);
         group(ui, region.label(), |ui| {
             ui.label(region.guidance());
             ui.label(format!(
