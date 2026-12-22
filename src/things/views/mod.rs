@@ -214,7 +214,7 @@ impl Looks {
         let nlcs_object = row.filter(|_| self.standard == Standard::Nlcs).and_then(|r| r.layer.split_once('/')).and_then(|(g, o)| nlcs::object_by_name(g, o));
         if let (Some(object), Some(status)) = (nlcs_object, nlcs::Status::from_code(&code)) {
             let discipline = crate::basisdata::NlcsOptions::default().discipline;
-            return Look { layer: nlcs::layer(object, status, &discipline, view.element()), paper, listed: true, linetype: status_linetype };
+            return Look { layer: nlcs::layer(object, status, &discipline, nlcs::element_for(object, view.element())), paper, listed: true, linetype: status_linetype };
         }
         let base = row.filter(|_| self.standard == Standard::Neutral).map(|r| r.layer.clone()).unwrap_or_else(|| name.to_uppercase());
         let color = row.and_then(|r| r.color).unwrap_or(7);
