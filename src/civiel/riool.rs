@@ -294,6 +294,7 @@ pub struct Leiding {
     pub bestaand: bool,
     pub bob_referentie: HeightReference,
     pub grond: Vec<(f64, f64)>,
+    pub grond_onvolledig: bool,
     pub opgeslagen_dekking: Option<f64>,
     pub stelsel_iri: Option<String>,
     pub bob_geschat: [bool; 2],
@@ -302,7 +303,7 @@ pub struct Leiding {
 
 impl Leiding {
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { van, naar, dn, materiaal, stelsel, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2] }
+        Leiding { van, naar, dn, materiaal, stelsel, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2] }
     }
 
     pub fn d(&self) -> f64 {
@@ -497,6 +498,7 @@ impl Net {
                 });
             }
             self.leidingen[i].grond = g;
+            self.leidingen[i].grond_onvolledig = first_gap.is_some();
             self.leidingen[i].opgeslagen_dekking = None;
         }
         for k in 0..self.putten.len() {
@@ -528,6 +530,11 @@ impl Net {
             });
         }
         findings
+    }
+
+    fn lacks_ground(&self) -> bool {
+        self.putten.iter().any(|p| p.direct_ground().is_none())
+            || self.leidingen.iter().any(|l| !l.bestaand && l.grond_onvolledig && l.bob_gegeven.iter().any(Option::is_none))
     }
 
     pub fn bereken(&mut self) -> Result<Vec<String>, String> {
@@ -949,7 +956,7 @@ impl Grond {
 
     fn unread_for(&self, net: &Net) -> Result<Option<String>, String> {
         match self.unread(&net.naam) {
-            Some(why) if net.putten.iter().any(|p| p.maaiveld.is_none()) => Err(why),
+            Some(why) if net.lacks_ground() => Err(why),
             why => Ok(why),
         }
     }
@@ -1785,8 +1792,10 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     g.referentie = if joined.is_some() { g.referentie } else { o.referentie };
     let step = opt.step.max(0.5);
     let mut warnings = ground.recalculate(&mut g.net, step)?;
-    if joined.is_some() {
-        warnings.extend(ground.unread_for(&g.net)?);
+    match ground.unread_for(&g.net) {
+        Ok(note) => warnings.extend(note.filter(|_| joined.is_some())),
+        Err(why) if joined.is_some() => return Err(why),
+        Err(_) => return Err(t!("geen maaiveld langs het riool: {}", "no ground level along the sewer: {}", ground.error())),
     }
     if g.net.putten.iter().any(|p| p.maaiveld.is_none()) && g.net.leidingen.iter().all(|l| l.grond.is_empty()) {
         return Err(t!("geen maaiveld langs het riool: {}", "no ground level along the sewer: {}", ground.error()));
