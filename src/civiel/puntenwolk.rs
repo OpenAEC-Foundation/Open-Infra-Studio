@@ -426,7 +426,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     }
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
     let status = faces_l.name.chars().next().unwrap_or('B').to_string();
-    let handles = bridge::with_import_undo(&name, || {
+    let handles = bridge::credited(&name, bron.attribution(), || {
         let handles = out.write_from(&name, &bron.invoer.group())?;
         let new = &handles[..meshes.min(handles.len())];
         bridge::index_add("tin", &status, new, false);
@@ -435,9 +435,6 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     })?;
     let (handles, replaced) = handles;
     let written = handles.len();
-    if let Some(a) = bron.attribution() {
-        bridge::note_source(&a);
-    }
     let capped = if t.capped {
         trf!(", begrensd op {} driehoeken: grootste afwijking {} m", ", capped at {} triangles: largest deviation {} m", v.max_driehoeken, fmt((t.max_error / f * 100.0).round() / 100.0))
     } else {

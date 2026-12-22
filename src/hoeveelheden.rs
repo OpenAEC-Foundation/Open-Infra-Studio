@@ -54,12 +54,22 @@ impl Row {
 #[derive(Clone, Debug, Default)]
 pub struct Quantities {
     pub rows: Vec<Row>,
-    pub entities: usize,
     pub from_selection: bool,
     pub duplicates: Vec<(String, Handle, Handle)>,
 }
 
 impl Quantities {
+    pub fn without_annotation(mut self) -> Quantities {
+        self.rows.retain(|r| !r.annotation());
+        let layers: HashSet<&str> = self.rows.iter().map(|r| r.layer.as_str()).collect();
+        self.duplicates.retain(|(layer, ..)| layers.contains(layer.as_str()));
+        self
+    }
+
+    pub fn entities(&self) -> usize {
+        self.rows.iter().map(|r| r.count).sum()
+    }
+
     pub fn duplicates_note(&self) -> Option<String> {
         if self.duplicates.is_empty() {
             return None;
@@ -392,7 +402,6 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             row.count += 1;
             if p.unit() == "m" { row.length += quantity; }
             if p.unit() == "m2" { row.area += quantity; row.closed += 1; }
-            q.entities += 1;
             continue;
         }
         row.count += 1;
@@ -401,7 +410,6 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         if closed {
             row.closed += 1;
         }
-        q.entities += 1;
     }
     q.rows = rows.into_values().collect();
     q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element)));

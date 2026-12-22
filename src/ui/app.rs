@@ -1717,12 +1717,15 @@ impl App {
             }
         }
         let mut event = None;
+        let draws_area = self.tab == Tab::Location;
         group(ui, tr("Kaart", "Map"), |ui| {
             ui.horizontal(|ui| {
-                ui.add(egui::Button::image_and_text(icon("area"), tr("Gebied tekenen", "Draw area")).selected(self.map.area_mode))
-                    .on_hover_text(tr("Sleep op de kaart een rechthoek als importgebied (of houd Shift ingedrukt)", "Drag a rectangle on the map to set the import area (or hold Shift)"))
-                    .clicked()
-                    .then(|| self.map.area_mode = !self.map.area_mode);
+                if draws_area {
+                    ui.add(egui::Button::image_and_text(icon("area"), tr("Gebied tekenen", "Draw area")).selected(self.map.area_mode))
+                        .on_hover_text(tr("Sleep op de kaart een rechthoek als importgebied (of houd Shift ingedrukt)", "Drag a rectangle on the map to set the import area (or hold Shift)"))
+                        .clicked()
+                        .then(|| self.map.area_mode = !self.map.area_mode);
+                }
                 if ui.add_enabled(ring.is_some(), egui::Button::new(tr("Zoom naar gebied", "Zoom to area"))).clicked() {
                     if let Some(r) = &ring {
                         self.map.fit(r, Vec2::new(ui.available_width(), map_h));
@@ -1740,7 +1743,7 @@ impl App {
                     });
                 }
             });
-            event = self.map.show(ui, map_h, Overlay { marker, bbox: ring.clone(), image: image.map(|(t, c)| (t, *c)), lines });
+            event = self.map.show(ui, map_h, Overlay { marker, bbox: ring.clone(), image: image.map(|(t, c)| (t, *c)), lines }, draws_area);
         });
         event
     }
@@ -2411,7 +2414,15 @@ impl App {
                 }
                 ui.end_row();
                 ui.label(tr("Begrenzing", "Bounds"));
-                ui.checkbox(&mut self.wfs.clip, tr("Bijsnijden op het importgebied", "Clip to the import area"));
+                if ui.checkbox(&mut self.wfs.clip, tr("Bijsnijden op het importgebied", "Clip to the import area")).changed() {
+                    if let Some(result) = &self.wfs.result {
+                        let color = aci_color(self.wfs.aci);
+                        match vector::preview_lines(&site, &result.data_crs, &result.features, self.wfs.clip) {
+                            Ok(lines) => self.wfs.preview = lines.into_iter().map(|l| (l, color)).collect(),
+                            Err(e) => self.message = Some((false, e)),
+                        }
+                    }
+                }
                 ui.end_row();
             });
         });
@@ -2691,10 +2702,10 @@ impl App {
                 }));
             }
             if ui.add_enabled(can, egui::Button::new(tr("Test — ophalen en tonen", "Test — fetch and display"))).clicked() {
-                let (s, c, t, n) = (site.clone(), self.wfs.caps.clone().unwrap(), self.wfs.ft.clone().unwrap(), self.wfs.limit);
+                let (s, c, t, n, clip) = (site.clone(), self.wfs.caps.clone().unwrap(), self.wfs.ft.clone().unwrap(), self.wfs.limit, self.wfs.clip);
                 self.wfs.fetch = Some(Job::spawn(tr("Objecten ophalen…", "Fetching features…"), move |p| {
                     let res = import::wfs_fetch(&s, &c, &t, n, p)?;
-                    let lines = vector::preview_lines(&s, &res.data_crs, &res.features)?;
+                    let lines = vector::preview_lines(&s, &res.data_crs, &res.features, clip)?;
                     Ok((res, lines))
                 }));
             }
@@ -2727,7 +2738,7 @@ impl App {
                     let mut lines = Vec::new();
                     for (id, feats) in ids.iter().zip(&fetched.per_theme) {
                         let color = THEMES.iter().find(|t| t.id == *id).map(|t| aci_color(t.aci)).unwrap_or(Color32::GRAY);
-                        lines.extend(vector::preview_lines(s, "EPSG:4326", feats)?.into_iter().map(|l| (l, color)));
+                        lines.extend(vector::preview_lines(s, "EPSG:4326", feats, *clip)?.into_iter().map(|l| (l, color)));
                     }
                     Ok((key, fetched, lines))
                 }));
@@ -3517,11 +3528,7 @@ impl App {
         if let Some(r) = poll(&mut self.hoev.job) {
             match r {
                 Ok(q) => {
-                    let mut m = tr_format!("Hoeveelheden van {} elementen op {} lagen.", "Quantities for {} entities on {} layers.", q.entities, q.rows.len());
-                    if let Some(note) = q.duplicates_note() {
-                        m.push_str(&format!(" {note}."));
-                    }
-                    self.message = Some((true, m));
+                    self.ok(tr("Hoeveelheden berekend.", "Quantities calculated."));
                     self.hoev.result = Some(q);
                 }
                 Err(e) => self.err(e),
@@ -3545,11 +3552,11 @@ impl App {
             });
             return;
         };
+        let q = if self.hoev.annotation && !self.hoev.per_object { q } else { q.without_annotation() };
         let rows = if self.hoev.per_object { hoeveelheden::per_object(&q) } else { q.rows.clone() };
         let filter = self.hoev.filter.trim().to_lowercase();
-        let annotation = self.hoev.annotation;
-        let rows: Vec<_> = rows.into_iter().filter(|r| annotation || !r.annotation()).filter(|r| filter.is_empty() || r.layer.to_lowercase().contains(&filter) || r.object_label().to_lowercase().contains(&filter)).collect();
-        group(ui, &tr_format!("Resultaat — {} regels{}", "Result — {} rows{}", rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
+        let rows: Vec<_> = rows.into_iter().filter(|r| filter.is_empty() || r.layer.to_lowercase().contains(&filter) || r.object_label().to_lowercase().contains(&filter)).collect();
+        group(ui, &tr_format!("Resultaat — {} elementen in {} regels{}", "Result — {} entities in {} rows{}", rows.iter().map(|r| r.count).sum::<usize>(), rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
             list_frame(ui, 520.0, "quantities", |ui| {
                 egui::Grid::new("q").num_columns(7).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
                     for h in ["Object", "Status", tr("Laag", "Layer"), tr("Aantal", "Count"), tr("Lengte (m)", "Length (m)"), tr("Opp. (m²)", "Area (m²)"), tr("Hoofdmaat", "Main dimension")] {

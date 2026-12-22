@@ -1160,9 +1160,10 @@ impl InteractiveCommand for RioolCmd {
     fn on_enter(&mut self) -> CommandStep {
         if self.pts.len() >= 2 {
             let (pts, design, opt) = (std::mem::take(&mut self.pts), self.design.clone(), self.opt.clone());
-            bridge::spawn_command(move || match riool::ontwerp(&opt, riool::Invoer::Punten(pts), design, &|_| {}) {
+            let label = open_infra::lang::tr("Riool ontwerpen", "Design sewer");
+            bridge::spawn_command(move || match bridge::as_one_step(label, || riool::ontwerp(&opt, riool::Invoer::Punten(pts), design, &|_| {})) {
                 Ok(m) => bridge::info(&m),
-                Err(e) => bridge::error(&format!("{}: {e}", open_infra::lang::tr("Riool ontwerpen", "Design sewer"))),
+                Err(e) => bridge::error(&format!("{label}: {e}")),
             });
         }
         CommandStep::Done
