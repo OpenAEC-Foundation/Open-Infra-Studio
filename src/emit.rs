@@ -146,6 +146,14 @@ pub fn text(at: XY, value: &str, height: f64, rotation: f64, layer: &str, data: 
     styled(EntityType::Text(t), layer, 1.0, data)
 }
 
+pub fn text_anchor(text: &Text) -> Vector3 {
+    use TextHorizontalAlignment::{Aligned, Fit, Left};
+    match (text.horizontal_alignment, text.vertical_alignment) {
+        (Aligned | Fit, _) | (Left, TextVerticalAlignment::Baseline) => text.insertion_point,
+        _ => text.alignment_point.unwrap_or(text.insertion_point),
+    }
+}
+
 pub fn readable(angle: f64) -> f64 {
     let a = angle.rem_euclid(std::f64::consts::TAU);
     if a > std::f64::consts::FRAC_PI_2 && a <= 3.0 * std::f64::consts::FRAC_PI_2 {

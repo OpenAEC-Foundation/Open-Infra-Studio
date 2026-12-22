@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
@@ -512,8 +511,7 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
             s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
         }
         EntityType::Text(t) => {
-            let aligned = !matches!((&t.horizontal_alignment, &t.vertical_alignment), (TextHorizontalAlignment::Left, TextVerticalAlignment::Baseline));
-            let p = m(t.alignment_point.as_ref().filter(|_| aligned).unwrap_or(&t.insertion_point));
+            let p = m(&crate::emit::text_anchor(t));
             s.points = vec![p, [p[0] + t.rotation.cos() * t.height / f, p[1] + t.rotation.sin() * t.height / f, p[2]]];
             s.texts = vec![t.value.trim().to_string()];
             s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
