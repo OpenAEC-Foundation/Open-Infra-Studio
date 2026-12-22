@@ -399,6 +399,11 @@ pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) ->
         _ => None,
     })?;
     parts.sort_by_key(|(part, ..)| *part);
+    let (length, area) = amounts(parts);
+    Some(Shown { id, record, geometry: geometry(parts)?, length, area })
+}
+
+pub(super) fn amounts(parts: &[(u32, Option<Ring>, &EntityType)]) -> (f64, f64) {
     let outers: Vec<u32> = parts.iter().filter(|(_, ring, _)| *ring == Some(Ring::Outer)).map(|(part, ..)| *part).collect();
     let (mut length, mut area) = (0.0, 0.0);
     for (_, ring, e) in parts.iter() {
@@ -410,7 +415,7 @@ pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) ->
             _ => {}
         }
     }
-    Some(Shown { id, record, geometry: geometry(parts)?, length, area })
+    (length, area)
 }
 
 fn geometry(parts: &[(u32, Option<Ring>, &EntityType)]) -> Option<Geometry> {
