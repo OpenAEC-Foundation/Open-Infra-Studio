@@ -27,6 +27,7 @@ pub mod riolering;
 mod settings;
 pub mod bgt_mutatie;
 pub mod planning_commands;
+mod pointing;
 mod project;
 pub mod nlcs;
 mod object_data;
