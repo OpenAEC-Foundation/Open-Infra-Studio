@@ -444,7 +444,7 @@ pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Resul
     place_with_text(
         site,
         &Data::from_file_data(&file)?,
-        &path.display().to_string(),
+        &bridge::file_name(path),
         &bridge::file_source(path),
         1.,
         progress,

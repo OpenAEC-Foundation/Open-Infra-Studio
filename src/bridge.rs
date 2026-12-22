@@ -2045,7 +2045,9 @@ pub fn sources() -> Vec<String> {
     if let Err(e) = crate::survey::append_credits(&mut credits) {
         push_info(&format!("{} · {e}", crate::lang::tr("Controleer de bronvermelding van de meetpunten", "Check the survey credits")));
     }
-    credits
+    let mut shown = Vec::new();
+    add_credits(&mut shown, credits.iter().map(|credit| without_folder(credit).to_owned()));
+    shown
 }
 
 pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
@@ -2826,6 +2828,13 @@ fn listed<'a>(handles: impl Iterator<Item = &'a Handle>) -> String {
 }
 
 impl ImportRecord {
+    pub(crate) fn name(&self) -> String {
+        match self.label.strip_prefix("GIS ") {
+            Some(source) => format!("GIS {}", without_folder(source)),
+            None => self.label.clone(),
+        }
+    }
+
     pub(crate) fn handles(&self) -> Vec<Handle> {
         handles_of(&self.handles)
     }
@@ -2884,7 +2893,7 @@ pub(crate) struct Removal {
 
 pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let elements = import.elements();
-    let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.label);
+    let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
     with_import_undo(&label, || {
         let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| erase_unchanged(Some(layers), &elements))?;
         let mut removal = Removal {
@@ -3368,8 +3377,23 @@ pub(crate) fn layer_group_name(raw: &str) -> String {
     if name.chars().count() <= GROUP_NAME_LEN { name } else { coded(&name, raw, GROUP_NAME_LEN) }
 }
 
+pub(crate) fn file_name(path: &std::path::Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 pub(crate) fn file_source(path: &std::path::Path) -> String {
-    format!("Bestand-{}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
+    format!("Bestand-{}", file_name(path))
+}
+
+fn without_folder(source: &str) -> &str {
+    let on_windows = source.starts_with(r"\\") || source.chars().nth(1) == Some(':') && source.chars().nth(2).is_some_and(|c| c == '\\' || c == '/');
+    if on_windows {
+        source.rsplit(['\\', '/']).next().unwrap_or(source)
+    } else if source.starts_with('/') {
+        source.rsplit('/').next().unwrap_or(source)
+    } else {
+        source
+    }
 }
 
 fn queue_layer_group(name: &str, layers: impl IntoIterator<Item = (String, Handle)>) {

@@ -1298,7 +1298,7 @@ fn import_list() -> String {
         lines.push(lang::tr_format!(
             "{}  {}, {count} elementen, laaggroep {}, {when}",
             "{}  {}, {count} elements, layer group {}, {when}",
-            import.id, import.label, import.group,
+            import.id, import.name(), import.group,
         ));
     }
     lines.join("\n")
@@ -1311,7 +1311,7 @@ fn import_remove_report(import: &bridge::ImportRecord) {
             let mut message = lang::tr_format!(
                 "Import {} ({}): {count} elementen verwijderd. Ander werk op dezelfde lagen blijft staan.",
                 "Import {} ({}): {count} elements removed. Other work on the same layers stays.",
-                import.label, import.id,
+                import.name(), import.id,
             );
             if !removal.layers.is_empty() {
                 message.push_str(&lang::tr_format!(" Lege lagen verwijderd: {}.", " Empty layers removed: {}.", removal.layers.join(", ")));
