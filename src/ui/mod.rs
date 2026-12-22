@@ -294,8 +294,8 @@ impl eframe::App for Window<'_> {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "plugin"))]
-pub(crate) fn run_macos_plugin(socket: String) -> Result<(), String> {
+#[cfg(target_os = "macos")]
+pub fn run_macos_plugin(socket: String) -> Result<(), String> {
     let (tx, rx) = channel();
     HANDLE.lock().unwrap().tx = Some(tx);
     std::thread::Builder::new()
