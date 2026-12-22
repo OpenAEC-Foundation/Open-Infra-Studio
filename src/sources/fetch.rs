@@ -16,6 +16,7 @@ use crate::things::kinds::Shape;
 
 const DEEPEST: u32 = 12;
 const UNDER_A_USED_NUMBER: char = '\u{1d}';
+const WITHOUT_ITS_NUMBER: char = '\u{1c}';
 const ATTEMPTS: u32 = 3;
 const PAGE: u64 = 10_000;
 const PROBES: usize = 2;
@@ -504,6 +505,16 @@ impl<'a> Server<'a> {
         }
     }
 
+    fn known_as(&self, feature: &Json) -> String {
+        let fields = self.form.meaning(&self.layer.name).map(|m| m.identifier.as_slice()).unwrap_or_default();
+        let parts: Option<Vec<String>> = fields.iter().map(|f| meaning::text(&feature["properties"][f])).collect();
+        match parts {
+            Some(parts) if !parts.is_empty() => parts.join("\u{1f}"),
+            _ if fields.is_empty() => self.identity(feature),
+            _ => format!("{WITHOUT_ITS_NUMBER}{}", self.identity(feature)),
+        }
+    }
+
     pub fn objects_only(&self) -> Result<(), String> {
         let form = self.form;
         let unused = [
@@ -983,13 +994,21 @@ fn join(held: &mut Json, other: &Json) -> Option<Joined> {
     Some(Joined::Added)
 }
 
+struct Held {
+    at: usize,
+    answer: usize,
+}
+
 struct Run<'s> {
     server: &'s Server<'s>,
     north_first: bool,
     most: u64,
     features: Vec<Json>,
-    seen: BTreeMap<String, usize>,
-    pieces: BTreeSet<String>,
+    seen: BTreeMap<String, Held>,
+    copies: BTreeMap<String, usize>,
+    told: BTreeMap<String, Vec<Option<String>>>,
+    crowded: BTreeSet<String>,
+    answers: usize,
     conflicts: BTreeSet<String>,
     duplicates: usize,
     joined: usize,
@@ -1022,21 +1041,45 @@ impl Run<'_> {
                 swap(coordinates);
             }
         }
-        let id = self.server.identity(&feature);
-        let Some(&at) = self.seen.get(&id) else {
-            self.seen.insert(id.clone(), self.features.len());
+        let id = self.server.known_as(&feature);
+        let Some(known) = self.seen.get_mut(&id) else {
+            self.seen.insert(id.clone(), Held { at: self.features.len(), answer: self.answers });
             self.features.push(feature);
             return id;
         };
-        let held = &mut self.features[at];
-        if *held == feature {
+        let held = &mut self.features[known.at];
+        if *held == feature && !self.crowded.contains(&id) {
+            known.answer = self.answers;
             self.duplicates += 1;
             return id;
         }
+        let own = meaning::text(&feature["id"]);
+        let holds_this = held["geometry"] == feature["geometry"] && held["properties"] == feature["properties"];
         let piece = format!("{id}\u{1e}{}\u{1e}{}", feature["geometry"], feature["properties"]);
-        if self.pieces.contains(&piece) {
+        let told = self.told.entry(piece.clone()).or_default();
+        if holds_this && told.is_empty() && known.answer == self.answers {
+            told.push(meaning::text(&held["id"]));
+        }
+        let nth = told.iter().position(|o| *o == own).unwrap_or_else(|| {
+            told.push(own.clone());
+            told.len() - 1
+        });
+        let copies = self.copies.entry(piece.clone()).or_insert(usize::from(holds_this));
+        let called = match nth {
+            0 if holds_this => id.clone(),
+            0 => piece.clone(),
+            nth => format!("{piece}\u{1e}{nth}"),
+        };
+        if nth < *copies {
             self.duplicates += 1;
-            return piece;
+            return called;
+        }
+        let another = own.is_some() && held["id"] != feature["id"] && !held["id"].is_null();
+        if nth > 0 || another {
+            *copies += 1;
+            self.crowded.insert(id);
+            self.features.push(feature);
+            return called;
         }
         let joined = if held["properties"] == feature["properties"] { join(&mut held["geometry"], &feature["geometry"]) } else { None };
         match joined {
@@ -1050,12 +1093,12 @@ impl Run<'_> {
             }
             Some(Joined::Added) => {
                 self.joined += 1;
-                self.pieces.insert(piece.clone());
+                *copies = 1;
                 piece
             }
             None => {
                 if self.conflicts.insert(id.clone()) {
-                    self.short.push(Short::Conflict { id: id.replace('\u{1f}', "/") });
+                    self.short.push(Short::Conflict { id: id.trim_start_matches(WITHOUT_ITS_NUMBER).replace('\u{1f}', "/") });
                 }
                 format!("{UNDER_A_USED_NUMBER}{feature}")
             }
@@ -1110,6 +1153,8 @@ impl Run<'_> {
         }
         let part = session.fetch(bbox, self.room()).told(self.server);
         self.north_first = session.north_first();
+        self.answers += 1;
+        self.told.clear();
         for feature in part.features {
             ids.insert(self.take(feature));
         }
@@ -1193,7 +1238,10 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         most: [request.most, form.limits.max_objects].into_iter().flatten().min().unwrap_or(u64::MAX),
         features: Vec::new(),
         seen: BTreeMap::new(),
-        pieces: BTreeSet::new(),
+        copies: BTreeMap::new(),
+        told: BTreeMap::new(),
+        crowded: BTreeSet::new(),
+        answers: 0,
         conflicts: BTreeSet::new(),
         duplicates: 0,
         joined: 0,
