@@ -1786,7 +1786,7 @@ impl App {
             match r {
                 Ok(info) if info.proj4.contains("+proj=longlat") => self.err(tr("Kies een geprojecteerd stelsel (in meters) als projectstelsel.", "Choose a projected coordinate system (in metres) for the project.")),
                 Ok(info) => {
-                    if let Err(e) = self.draft.use_crs(&info.code) {
+                    if let Err(e) = crs::Placement::for_interactive_step(|| self.draft.use_crs(&info.code)) {
                         self.err(e);
                     }
                 }
@@ -1904,7 +1904,7 @@ impl App {
                         }
                     });
                     if let Some(c) = chosen {
-                        if let Err(e) = self.draft.use_crs(&c) {
+                        if let Err(e) = crs::Placement::for_interactive_step(|| self.draft.use_crs(&c)) {
                             self.err(e);
                         }
                     }
