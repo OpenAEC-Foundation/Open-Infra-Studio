@@ -7,10 +7,14 @@ use ocs_plugin_api::host::codec::types::Matrix3;
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, LineWeight, Vector3};
 use serde_json::json;
 
+use crate::geoimport;
+use crate::georest::{self, Frame, REST};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::site::Site;
+use crate::identity;
 use crate::lang::tr;
 use crate::profielkader::{self, Bounds, Frames};
+use crate::things::shape::Ring;
 
 pub type P3 = [f64; 3];
 
@@ -62,6 +66,7 @@ pub const FORMAT_VERSION: u32 = 1;
 pub const MARKER_URI: &str = "https://github.com/OpenAEC-Foundation/Open-Infra-Studio#open-infra-tekening";
 
 pub const CAD_EXTRA: &str = "cad_extra";
+pub(crate) const HOLES: &str = "gaten";
 
 pub const NLCS_FIELDS: [&str; 5] = ["nlcs_status", "nlcs_discipline", "nlcs_hoofdgroep", "nlcs_object", "nlcs_element"];
 
@@ -130,6 +135,7 @@ pub struct LinetypeDef {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Styles {
+    pub unit_factor: Option<f64>,
     pub layers: Layers,
     pub linetypes: BTreeMap<String, LinetypeDef>,
 }
@@ -141,7 +147,13 @@ pub(crate) fn builtin_linetype(name: &str) -> bool {
 
 pub fn styles(doc: &CadDocument, feats: &[GeoFeature], unit_factor: f64) -> Styles {
     let f = unit_factor.max(1e-9);
-    let used: BTreeSet<&str> = feats.iter().filter_map(|f| f.props.get("laag").map(String::as_str)).collect();
+    let holes: Vec<BTreeMap<String, String>> = feats.iter().flat_map(|f| holes_of(&f.props)).collect();
+    let props = || feats.iter().map(|f| &f.props).chain(&holes);
+    let handles: HashSet<&str> = props().filter_map(|p| p.get("cad_handle").map(String::as_str)).collect();
+    let exported: Vec<&EntityType> = doc.model_space_entities().filter(|e| handles.contains(format!("{:X}", e.common().handle.value()).as_str())).collect();
+    let attributes = || exported.iter().filter_map(|e| if let EntityType::Insert(i) = e { Some(&i.attributes) } else { None }).flatten().map(|a| &a.common);
+    let mut used: BTreeSet<&str> = props().filter_map(|p| p.get("laag").map(String::as_str)).collect();
+    used.extend(attributes().map(|c| c.layer.as_str()));
     let layers: Layers = used
         .iter()
         .filter_map(|name| {
@@ -156,14 +168,8 @@ pub fn styles(doc: &CadDocument, feats: &[GeoFeature], unit_factor: f64) -> Styl
             }))
         })
         .collect();
-    let handles: HashSet<&str> = feats.iter().filter_map(|f| f.props.get("cad_handle").map(String::as_str)).collect();
     let mut names: BTreeSet<String> = layers.values().map(|s| s.linetype.clone()).collect();
-    for e in doc.model_space_entities() {
-        let c = e.common();
-        if handles.contains(format!("{:X}", c.handle.value()).as_str()) {
-            names.insert(c.linetype.clone());
-        }
-    }
+    names.extend(exported.iter().map(|e| e.common()).chain(attributes()).map(|c| c.linetype.clone()));
     let linetypes = names
         .into_iter()
         .filter(|n| !builtin_linetype(n))
@@ -173,16 +179,19 @@ pub fn styles(doc: &CadDocument, feats: &[GeoFeature], unit_factor: f64) -> Styl
             (!pattern.is_empty()).then(|| (n, LinetypeDef { description: lt.description.clone(), pattern, simplified: lt.elements.iter().any(|e| e.complex.is_some()) }))
         })
         .collect();
-    Styles { layers, linetypes }
+    Styles { unit_factor: Some(f), layers, linetypes }
 }
 
-fn marker(crs: &str, styles: &Styles, columns: &BTreeMap<String, BTreeMap<String, String>>) -> serde_json::Value {
+fn marker(site: &Site, styles: &Styles, columns: &BTreeMap<String, BTreeMap<String, String>>) -> serde_json::Value {
     let layers: serde_json::Map<String, serde_json::Value> = styles
         .layers
         .iter()
         .map(|(name, s)| (name.clone(), json!({"kleur": s.color, "lijntype": s.linetype, "lijndikte": s.lineweight})))
         .collect();
-    let mut m = json!({"programma": "Open Infra", "formaat": FORMAT, "versie": FORMAT_VERSION, "crs": crs, "lagen": layers, "punt_z_optioneel": true});
+    let mut m = json!({"programma": "Open Infra", "formaat": FORMAT, "versie": FORMAT_VERSION, "crs": site.crs, "lagen": layers, "punt_z_optioneel": true});
+    if let Some(f) = styles.unit_factor {
+        m["tekening"] = Frame::marker(site, f);
+    }
     if !styles.linetypes.is_empty() {
         let linetypes: serde_json::Map<String, serde_json::Value> = styles
             .linetypes
@@ -535,7 +544,35 @@ fn to_world(normal: Vector3, pts: Vec<P3>) -> Vec<P3> {
     }).collect()
 }
 
+fn plane(e: &EntityType) -> Vector3 {
+    match e {
+        EntityType::LwPolyline(p) => p.normal,
+        EntityType::Polyline2D(p) => p.normal,
+        EntityType::Arc(a) => a.normal,
+        EntityType::Circle(c) => c.normal,
+        EntityType::Text(t) => t.normal,
+        EntityType::Insert(i) => i.normal,
+        EntityType::Solid(s) => s.normal,
+        EntityType::Hatch(h) => h.normal,
+        _ => Vector3::UNIT_Z,
+    }
+}
+
 fn geometry(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
+    let drawn = geometry_in_plane(e, units_per_metre)?;
+    let normal = plane(e);
+    if normal == Vector3::UNIT_Z {
+        return Some(drawn);
+    }
+    Some(match drawn {
+        Geom::Point2D(p) => Geom::Point2D(p),
+        Geom::Point(p) => Geom::Point(to_world(normal, vec![p])[0]),
+        Geom::Line(v) => Geom::Line(to_world(normal, v)),
+        Geom::Polygon(rings) => Geom::Polygon(rings.into_iter().map(|r| to_world(normal, r)).collect()),
+    })
+}
+
+fn geometry_in_plane(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
     let line_or_area = |pts: Vec<P3>, closed: bool| -> Option<Geom> {
         if pts.len() < 2 {
             return None;
@@ -628,21 +665,21 @@ fn kind_name(e: &EntityType) -> &'static str {
 }
 
 pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Vec<GeoFeature> {
-    convert(doc, site, unit_factor, opt, false).0
+    convert(doc, site, unit_factor, opt, false).features
 }
 
 pub struct Report {
     pub features: Vec<GeoFeature>,
     pub hatches_left_out: Vec<(String, &'static str)>,
+    pub kinds_left_out: BTreeMap<&'static str, usize>,
     pub unmarked_in_frames: Vec<String>,
 }
 
 pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Report {
-    let (features, hatches_left_out, unmarked_in_frames) = convert(doc, site, unit_factor, opt, true);
-    Report { features, hatches_left_out, unmarked_in_frames }
+    convert(doc, site, unit_factor, opt, true)
 }
 
-fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elliptic: bool) -> (Vec<GeoFeature>, Vec<(String, &'static str)>, Vec<String>) {
+fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elliptic: bool) -> Report {
     let f = unit_factor.max(1e-9);
     let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
     let frames = Frames::new(doc.model_space_entities(), |e| geometry(e, f).map(|g| g.bounds()));
@@ -657,7 +694,10 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
         .collect();
     let mut out = Vec::new();
     let mut left_out = Vec::new();
+    let mut kinds_left_out = BTreeMap::new();
     let mut unmarked = Vec::new();
+    let mut rings = Vec::new();
+    let mut extras = Vec::new();
     for e in doc.model_space_entities() {
         let c = e.common();
         if opt.selection.as_ref().is_some_and(|s| !s.contains(&c.handle)) || crate::compare::is_overlay(e) {
@@ -683,7 +723,13 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
                     None
                 }
             },
-            _ => geometry(e, f),
+            _ => {
+                let g = geometry(e, f);
+                if g.is_none() {
+                    *kinds_left_out.entry(e.as_entity().entity_type()).or_default() += 1;
+                }
+                g
+            }
         };
         let Some(g) = g else { continue };
         if !opt.annotation && frames.unmarked_in_frame(e, &g.bounds()) {
@@ -726,11 +772,17 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             for (k, v) in data {
                 props.entry(k).or_insert(v);
             }
+            rings.push((c.handle, identity::ring_of(e)));
             out.push(GeoFeature { geom, props });
             continue;
         }
         let mut extra = serde_json::Map::new();
         cad_fields(e, site, f, &mut props, &mut extra);
+        if plane(e) != Vector3::UNIT_Z {
+            if let Some(shape) = extra.get_mut("vorm") {
+                geoimport::without_shape_positions(shape);
+            }
+        }
         if let Some(k) = sort_keys.get(&c.handle) {
             extra.insert("volgorde".into(), json!(format!("{k:X}")));
         }
@@ -745,12 +797,91 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
         if !apart.is_empty() {
             extra.insert("attributen".into(), serde_json::Value::Object(apart));
         }
-        if !extra.is_empty() {
-            props.insert(CAD_EXTRA.into(), serde_json::Value::Object(extra).to_string());
-        }
+        extras.push((e, extra));
+        rings.push((c.handle, identity::ring_of(e)));
         out.push(GeoFeature { geom, props });
     }
-    (out, left_out, unmarked)
+    if opt.round_trip {
+        keep_the_rest(&mut out, extras, site, f);
+    }
+    Report { features: with_holes(doc, out, &rings, opt.round_trip), hatches_left_out: left_out, kinds_left_out, unmarked_in_frames: unmarked }
+}
+
+fn keep_the_rest(feats: &mut [GeoFeature], extras: Vec<(&EntityType, serde_json::Map<String, serde_json::Value>)>, site: &Site, f: f64) {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let part = feats.len().div_ceil(threads).max(256);
+    let mut extras = extras.into_iter();
+    std::thread::scope(|scope| {
+        for feats in feats.chunks_mut(part) {
+            let extras: Vec<_> = extras.by_ref().take(feats.len()).collect();
+            scope.spawn(move || {
+                for (feat, (e, extra)) in feats.iter_mut().zip(extras) {
+                    let (rebuilt, mut extra) = geoimport::rebuilt_in_place(feat, serde_json::Value::Object(extra), site, f);
+                    let anchor = match feat.geom {
+                        Geom::Point2D([x, y]) => Some([x, y, 0.0]),
+                        Geom::Point(p) => Some(p),
+                        _ => None,
+                    };
+                    if let Some(rest) = georest::left_by(rebuilt.as_ref(), e, anchor, f) {
+                        extra[REST] = rest;
+                    }
+                    if extra.as_object().is_some_and(|x| !x.is_empty()) {
+                        feat.props.insert(CAD_EXTRA.into(), extra.to_string());
+                    }
+                }
+            });
+        }
+    });
+}
+
+fn with_holes(doc: &CadDocument, feats: Vec<GeoFeature>, rings: &[(Handle, Option<Ring>)], keep_own_data: bool) -> Vec<GeoFeature> {
+    if !rings.iter().any(|r| matches!(r.1, Some(Ring::Hole(_)))) {
+        return feats;
+    }
+    let ids = identity::Identities::read(doc, uuid::Uuid::nil());
+    let ring = |i: usize| match &feats[i].geom {
+        Geom::Polygon(r) if r.len() == 1 => Some(r[0].iter().map(|p| [p[0], p[1]]).collect::<Vec<_>>()),
+        _ => None,
+    };
+    let area = |r: &[[f64; 2]]| r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs();
+    let identity = |i: usize| ids.get(rings[i].0);
+    let original = |i: usize| doc.get_entity(rings[i].0).and_then(identity::stored_id);
+    let mut outers: std::collections::HashMap<Option<uuid::Uuid>, Vec<(usize, Vec<[f64; 2]>)>> = Default::default();
+    for (i, _) in rings.iter().enumerate().filter(|(_, r)| r.1 == Some(Ring::Outer)) {
+        outers.entry(original(i)).or_default().extend(ring(i).map(|r| (i, r)));
+    }
+    let mut holes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut loose: Vec<usize> = (0..rings.len()).filter(|i| matches!(rings[*i].1, Some(Ring::Hole(_)))).collect();
+    for in_the_same_copy in [true, false] {
+        loose.retain(|&i| {
+            let Some(hole) = ring(i) else { return true };
+            let fits = |outer: usize| match in_the_same_copy {
+                true => identity(outer).object == identity(i).object,
+                false => !holes.get(&outer).into_iter().flatten().any(|held| identity(*held).part == identity(i).part),
+            };
+            let around = outers.get(&original(i)).into_iter().flatten().filter(|(outer, o)| fits(*outer) && hole.iter().all(|p| crate::gis::vector::point_in_ring(*p, o)));
+            let Some((outer, _)) = around.min_by(|a, b| area(&a.1).total_cmp(&area(&b.1))) else { return true };
+            holes.entry(*outer).or_default().push(i);
+            false
+        });
+    }
+    let mut feats: Vec<Option<GeoFeature>> = feats.into_iter().map(Some).collect();
+    for (outer, holes) in holes {
+        let holes: Vec<GeoFeature> = holes.into_iter().filter_map(|i| feats[i].take()).collect();
+        let Some(GeoFeature { geom: Geom::Polygon(rings), props }) = &mut feats[outer] else { continue };
+        if keep_own_data {
+            let mut extra = props.get(CAD_EXTRA).and_then(|t| serde_json::from_str(t).ok()).unwrap_or_else(|| json!({}));
+            extra[HOLES] = json!(holes.iter().map(|h| &h.props).collect::<Vec<_>>());
+            props.insert(CAD_EXTRA.into(), extra.to_string());
+        }
+        rings.extend(holes.into_iter().filter_map(|h| if let Geom::Polygon(mut r) = h.geom { r.pop() } else { None }));
+    }
+    feats.into_iter().flatten().collect()
+}
+
+pub(crate) fn holes_of(props: &BTreeMap<String, String>) -> Vec<BTreeMap<String, String>> {
+    let extra = props.get(CAD_EXTRA).filter(|t| t.contains(HOLES)).and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok());
+    extra.and_then(|mut x| serde_json::from_value(x[HOLES].take()).ok()).unwrap_or_default()
 }
 
 pub fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<String, String> {
@@ -819,7 +950,7 @@ pub fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<Str
     serde_json::to_string_pretty(&serde_json::json!({
         "type": "FeatureCollection",
         "name": "Open Infra",
-        "openinfra": marker(&site.crs, styles, &BTreeMap::new()),
+        "openinfra": marker(site, styles, &BTreeMap::new()),
         "openaec:project_z_property": height_property,
         "features": list,
     }))
@@ -974,7 +1105,7 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Style
         .map_err(err)?;
         db.execute(
             "INSERT INTO gpkg_metadata (id, md_scope, md_standard_uri, mime_type, metadata) VALUES (1, 'dataset', ?1, 'application/json', ?2)",
-            rusqlite::params![MARKER_URI, marker(&site.crs, styles, &renamed).to_string()],
+            rusqlite::params![MARKER_URI, marker(site, styles, &renamed).to_string()],
         )
         .map_err(err)?;
         db.execute("INSERT INTO gpkg_metadata_reference (reference_scope, md_file_id) VALUES ('geopackage', 1)", []).map_err(err)?;

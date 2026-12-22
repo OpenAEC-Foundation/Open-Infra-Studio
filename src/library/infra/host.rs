@@ -890,7 +890,7 @@ fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
         (EntityType::Text(a), EntityType::Text(b)) => {
             a.value == b.value
                 && (a.horizontal_alignment, a.vertical_alignment) == (b.horizontal_alignment, b.vertical_alignment)
-                && crate::emit::text_anchor(a) == crate::emit::text_anchor(b)
+                && (crate::emit::text_anchor(a) - crate::emit::text_anchor(b)).length() <= units / 1000.
                 && a.rotation == b.rotation
                 && a.height == b.height
         }

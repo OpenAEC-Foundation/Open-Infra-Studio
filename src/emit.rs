@@ -63,6 +63,19 @@ pub(crate) fn value_layer_name(base: &str, value: &str) -> String {
     cut(format!("{base}-{}", clean_name(value)).to_uppercase())
 }
 
+pub(crate) fn overlong_value_layer(base: &str, value: &str) -> Option<String> {
+    const VALUE_ROOM: usize = 30;
+    let own = format!("{base}-{value}").to_uppercase();
+    let value = clean_name(value);
+    (format!("{base}-{value}").to_uppercase().len() > LAYER_NAME_LEN).then(|| {
+        let mut tail = format!("-{value}").to_uppercase();
+        tail.truncate(tail.floor_char_boundary(VALUE_ROOM));
+        let head = base.to_uppercase();
+        let head = &head[..head.floor_char_boundary(LAYER_NAME_LEN - crate::bridge::CODE_LEN - tail.len())];
+        crate::bridge::coded(&format!("{head}{tail}"), &own, LAYER_NAME_LEN)
+    })
+}
+
 pub(crate) fn spaced_layer_name(prefix: &str, name: &str) -> String {
     cut(format!("{prefix}-{}", clean(name, true, true)).to_uppercase())
 }
@@ -92,8 +105,10 @@ fn clean(name: &str, decimal_point: bool, keep_spaces: bool) -> String {
         .collect()
 }
 
+const LAYER_NAME_LEN: usize = 60;
+
 fn cut(mut s: String) -> String {
-    s.truncate(s.floor_char_boundary(60));
+    s.truncate(s.floor_char_boundary(LAYER_NAME_LEN));
     s
 }
 
