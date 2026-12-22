@@ -148,6 +148,7 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
     doc.add_entity(EntityType::Point(legacy)).unwrap();
     let mut doc = dwg::reopen(doc);
 
+    use open_infra::lang::tr;
     let mut labels: Vec<_> = doc
         .model_space_entities()
         .filter_map(|e| match e {
@@ -156,7 +157,7 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
         })
         .collect();
     labels.sort_unstable();
-    assert_eq!(labels, ["+0,00", "+0,30", "+0,61", "A", "B", "C", "D"]);
+    assert_eq!(labels, [tr("+0,00", "+0.00"), tr("+0,30", "+0.30"), tr("+0,61", "+0.61"), "A", "B", "C", "D"]);
 
     let check_terrain = |tin: terrein::Tin| {
         let z = tin.height([609.6, 609.6]).unwrap();

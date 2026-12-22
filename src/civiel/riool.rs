@@ -15,7 +15,7 @@ use crate::gis::gwsw;
 use crate::gis::site::Metric;
 use crate::gis::vector::Feature;
 use crate::hoogte::nap;
-use crate::lang::tr;
+use crate::lang::{tr, DecimalMark};
 use crate::nlcs::{self, Element, LayerSpec};
 
 macro_rules! t {
@@ -740,7 +740,7 @@ pub fn putnummers(start: &str, n: usize) -> Vec<String> {
 }
 
 fn dec(v: f64, n: usize) -> String {
-    format!("{v:.n$}").replace('.', ",")
+    format!("{v:.n$}").with_decimal_mark()
 }
 
 fn m(v: f64) -> String {
@@ -4133,6 +4133,6 @@ mod tests {
         let (puts, pipes) = csv_of(&[&net], &|p| Ok(p.metres())).unwrap();
         assert_eq!(puts.lines().count(), 4);
         assert_eq!(pipes.lines().count(), 3);
-        assert!(pipes.contains("P101-P102;P101;P102;DWA;PVC;250;235,4;7,3;45,000"), "{pipes}");
+        assert!(pipes.contains(tr("P101-P102;P101;P102;DWA;PVC;250;235,4;7,3;45,000", "P101-P102;P101;P102;DWA;PVC;250;235.4;7.3;45.000")), "{pipes}");
     }
 }

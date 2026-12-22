@@ -1,5 +1,6 @@
 use super::*;
 use crate::gis::vector::{clip_area, clip_line};
+use crate::object_data::PART_APP;
 use std::mem::Discriminant;
 
 #[derive(Clone, Debug, Default)]
@@ -746,16 +747,19 @@ impl<'a> Rule<'a> {
 }
 
 fn brought_up_to_date(now: &EntityType, arriving: &EntityType) -> Option<EntityType> {
-    let values = arriving.common().extended_data.get_record(XDATA_APP);
-    let present = now.common().extended_data.get_record(XDATA_APP);
-    let new_values = values.filter(|values| present.is_none_or(|present| present.values != values.values));
+    let differs = |app: &str| {
+        let values = arriving.common().extended_data.get_record(app)?;
+        let present = now.common().extended_data.get_record(app);
+        present.is_none_or(|present| present.values != values.values).then(|| values.clone())
+    };
+    let new_values: Vec<_> = [XDATA_APP, PART_APP].into_iter().filter_map(differs).collect();
     let new_look = !Look::of(now).matches(&Look::of(arriving));
-    if new_values.is_none() && !new_look {
+    if new_values.is_empty() && !new_look {
         return None;
     }
     let mut updated = now.clone();
-    if let Some(values) = new_values {
-        updated.common_mut().extended_data.upsert_record(values.clone());
+    for values in new_values {
+        updated.common_mut().extended_data.upsert_record(values);
     }
     if new_look {
         Look::put_on(&mut updated, arriving);
