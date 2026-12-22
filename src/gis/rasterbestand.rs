@@ -354,6 +354,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
     let (crs, crs_from) = point_file_crs(site, path, chosen)?;
     let placement = super::crs::Placement::start();
     let to = super::vector::data_to_site_in(&placement, site, &crs, &[])?;
+    let place = site.placing(f);
     let mut stride = 1u64;
     let mut seen = 0u64;
     let (mut xyz, mut rgb, mut class, mut inten) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -365,7 +366,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
             return true;
         }
         let Some(q) = to([s.xyz[0], s.xyz[1]]) else { return true };
-        let d = site.to_drawing(q, f);
+        let d = place(q);
         xyz.push([d[0], d[1], s.xyz[2] * f]);
         any_rgb |= s.rgb.is_some_and(|c| c != [0; 3]);
         rgb.push(s.rgb.unwrap_or([180, 180, 180]));

@@ -682,6 +682,7 @@ fn ramp(t: f64) -> [u8; 3] {
 
 const NODE_EDGE: f64 = 200.0;
 const NODE_RECORD: usize = 368;
+const POINT_RECORD: usize = 20;
 const HEADER: usize = 0x200;
 
 pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: &[u16]) -> Result<std::path::PathBuf, String> {
@@ -706,13 +707,13 @@ pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], 
     let mut keys: Vec<_> = nodes.keys().copied().collect();
     keys.sort();
 
-    let mut data: Vec<u8> = Vec::with_capacity(xyz.len() * 20);
     let mut directory: Vec<u8> = Vec::with_capacity(8 + keys.len() * NODE_RECORD);
     directory.extend_from_slice(&(keys.len() as u64).to_le_bytes());
-    for k in &keys {
-        let members = &nodes[k];
-        let cube = [lo[0] + k.0 as f64 * NODE_EDGE, lo[1] + k.1 as f64 * NODE_EDGE, lo[2] + k.2 as f64 * NODE_EDGE];
-        let start = data.len();
+    let corner = |k: &(i64, i64, i64)| [lo[0] + k.0 as f64 * NODE_EDGE, lo[1] + k.1 as f64 * NODE_EDGE, lo[2] + k.2 as f64 * NODE_EDGE];
+    let packed_points = |n: usize| {
+        let members = &nodes[&keys[n]];
+        let cube = corner(&keys[n]);
+        let mut data: Vec<u8> = Vec::with_capacity(members.len() * POINT_RECORD);
         for i in 0..members.len() as u32 {
             data.extend_from_slice(&i.to_le_bytes());
         }
@@ -727,14 +728,17 @@ pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], 
             data.extend_from_slice(&u16::MAX.to_le_bytes());
             data.extend_from_slice(&[0, 0]);
         }
-        let size = data.len() - start;
+        data
+    };
+    for k in &keys {
+        let members = &nodes[k];
         let mut record = vec![0u8; NODE_RECORD];
-        for (j, v) in cube.iter().enumerate() {
+        for (j, v) in corner(k).iter().enumerate() {
             record[j * 8..j * 8 + 8].copy_from_slice(&v.to_le_bytes());
         }
         record[96..100].copy_from_slice(&1u32.to_le_bytes());
         record[100..104].copy_from_slice(&(members.len() as u32).to_le_bytes());
-        record[104..108].copy_from_slice(&(size as u32).to_le_bytes());
+        record[104..108].copy_from_slice(&((members.len() * POINT_RECORD) as u32).to_le_bytes());
         record[236..240].copy_from_slice(&(members.len() as u32).to_le_bytes());
         directory.extend_from_slice(&record);
     }
@@ -758,21 +762,26 @@ pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], 
     let id = scan_id(xyz.len(), lo);
     header[0xE3..0xE3 + id.len()].copy_from_slice(id.as_bytes());
     let data_at = HEADER as u64;
-    let dir_at = data_at + data.len() as u64;
+    let data_size = (xyz.len() * POINT_RECORD) as u64;
+    let dir_at = data_at + data_size;
     header[0x129..0x12D].copy_from_slice(&2u32.to_le_bytes());
     let entry = |h: &mut Vec<u8>, at: usize, kind: u64, offset: u64, size: u64| {
         h[at..at + 8].copy_from_slice(&kind.to_le_bytes());
         h[at + 8..at + 16].copy_from_slice(&offset.to_le_bytes());
         h[at + 16..at + 24].copy_from_slice(&size.to_le_bytes());
     };
-    entry(&mut header, 0x12D, 1, data_at, data.len() as u64);
+    entry(&mut header, 0x12D, 1, data_at, data_size);
     entry(&mut header, 0x12D + 24, 2, dir_at, directory.len() as u64);
 
     write_scan(dir, stem, |f| {
-        for part in [&header, &data, &directory] {
-            f.write_all(part)?;
-        }
-        Ok(())
+        f.write_all(&header)?;
+        let mut written = Ok(());
+        cores::in_order(keys.len(), cores::count(), || packed_points, |data| {
+            written = f.write_all(&data);
+            written.is_ok()
+        });
+        written?;
+        f.write_all(&directory)
     })
 }
 

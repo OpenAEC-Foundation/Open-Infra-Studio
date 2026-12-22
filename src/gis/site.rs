@@ -256,9 +256,13 @@ impl Site {
         self.height = height / unit;
     }
 
-    pub fn to_drawing(&self, p: XY, unit_factor: f64) -> XY {
+    pub fn placing(&self, unit_factor: f64) -> impl Fn(XY) -> XY {
         let (o, f) = (self.offset(), unit_factor * self.drawing_metres_per_unit());
-        [(p[0] - o[0]) * f, (p[1] - o[1]) * f]
+        move |p| [(p[0] - o[0]) * f, (p[1] - o[1]) * f]
+    }
+
+    pub fn to_drawing(&self, p: XY, unit_factor: f64) -> XY {
+        self.placing(unit_factor)(p)
     }
 
     pub fn from_drawing(&self, p: XY, unit_factor: f64) -> XY {
