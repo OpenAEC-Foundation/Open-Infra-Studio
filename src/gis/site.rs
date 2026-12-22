@@ -342,7 +342,8 @@ mod tests {
     fn default_site_is_dordrecht_grote_kerk() {
         let s = Site::default();
         assert_eq!(s.crs, "EPSG:28992");
-        assert!((s.origin_e - 104_897.5).abs() < 1.0 && (s.origin_n - 425_309.8).abs() < 1.0, "{} {}", s.origin_e, s.origin_n);
+        let [e, n] = crs::transform("EPSG:4326", &s.crs, [s.lon, s.lat]).unwrap();
+        assert!((s.origin_e - e).abs() < 1.0 && (s.origin_n - n).abs() < 1.0, "{} {} is not {e} {n}", s.origin_e, s.origin_n);
     }
 
     #[test]

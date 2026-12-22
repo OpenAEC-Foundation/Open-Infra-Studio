@@ -177,7 +177,7 @@ def _alive(pid):
 
 
 def _pause(since):
-    time.sleep(min(0.25, 0.005 + (time.time() - since) / 10))
+    time.sleep(min(0.25, 0.005 + (time.monotonic() - since) / 10))
 
 
 def _exchange(desc, request, timeout=120):
@@ -331,6 +331,13 @@ class Ocs:
             raise OcsError(f"{cmd}: {r.get('error')}")
         return r
 
+    def finished(self, answer, timeout=60):
+        t0 = time.monotonic()
+        while answer.get("status") in ("accepted", "running") and time.monotonic() - t0 < timeout:
+            _pause(t0)
+            answer = self.request("operation", {"request_id": answer["request_id"]})
+        return answer
+
     def run(self, cmd, timeout=900):
         rid = "mcp" + uuid.uuid4().hex[:12]
         with self.lock:
@@ -339,8 +346,8 @@ class Ocs:
         busy = "may continue" in str(r.get("error") or "") or r.get("status") in ("pending", "running", "accepted")
         if r.get("ok") is False and not busy:
             raise OcsError(f"{cmd.split()[0]}: {r.get('error')}")
-        t0 = time.time()
-        while time.time() - t0 < timeout:
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout:
             if os.path.exists(path):
                 with open(path) as f:
                     out = json.load(f)
@@ -348,7 +355,7 @@ class Ocs:
                     os.remove(path)
                 except OSError:
                     pass
-                out["seconds"] = round(time.time() - t0, 1)
+                out["seconds"] = round(time.monotonic() - t0, 1)
                 return out
             _pause(t0)
         raise OcsError(f"{cmd.split()[0]}: geen antwoord binnen {timeout} s (draait het nog? zie de opdrachtregel)")
@@ -1016,10 +1023,6 @@ def t_view(a):
     return {"ok": True, "message": ", ".join(done)}
 
 
-def _has_content(path):
-    return os.path.exists(path) and os.path.getsize(path) > 0
-
-
 @tool("oi_capture", "Capture the drawing viewport as PNG (returned as an image). region = [xmin, ymin, xmax, ymax] in drawing coordinates.",
       {"region": {"type": "array", "items": NUM, "minItems": 4, "maxItems": 4}, "max_dimension": NUM, "path": STR})
 def t_capture(a):
@@ -1031,16 +1034,11 @@ def t_capture(a):
             body.update({"view": "region", "bounds": [float(v) for v in a["region"]]})
         if a.get("max_dimension"):
             body["max_dimension"] = int(a["max_dimension"])
-        r = OCS.request_active("capture", body, timeout=180)
+        r = OCS.finished(OCS.request_active("capture", body, timeout=180))
     if r.get("ok") is False:
         raise OcsError(f"capture: {r.get('error')}")
-    if not _has_content(path):
-        t0 = time.time()
-        while not _has_content(path) and time.time() - t0 < 60:
-            _pause(t0)
-        if not os.path.exists(path):
-            raise OcsError("capture: geen afbeelding ontvangen (is het venster zichtbaar?)")
-        time.sleep(0.3)
+    if r.get("status") in ("accepted", "running") or not os.path.exists(path):
+        raise OcsError("capture: geen afbeelding ontvangen (is het venster zichtbaar?)")
     with open(path, "rb") as f:
         png = base64.b64encode(f.read()).decode()
     return {"__image__": png, "ok": True, "message": f"capture: {path}"}
