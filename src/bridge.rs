@@ -2911,10 +2911,11 @@ const UNKNOWN_SIZE: usize = 20_000;
 pub(crate) struct Replaced {
     pub(crate) removed: usize,
     pub(crate) changed: Vec<Handle>,
+    pub(crate) unsure: Vec<Handle>,
     pub(crate) kept: Vec<Handle>,
 }
 
-pub(crate) fn remove_recorded(label: &str, handles: &[Handle], redrawn: &[Handle]) -> Result<Replaced, String> {
+pub(crate) fn remove_recorded(label: &str, handles: &[Handle], as_drawn: impl FnOnce(&[EntityType]) -> HashSet<Handle>) -> Result<Replaced, String> {
     with_import_undo(label, || {
         let wanted: HashSet<Handle> = handles.iter().copied().collect();
         let imports = ImportRecord::all();
@@ -2929,14 +2930,17 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle], redrawn: &[Handle
         let mut seen = HashSet::new();
         let unique: Vec<Handle> = handles.iter().copied().filter(|handle| seen.insert(*handle)).collect();
         let unrecorded: Vec<(Handle, usize)> = unique.iter().filter(|handle| !prints.contains_key(handle)).map(|handle| (*handle, UNKNOWN_SIZE)).collect();
+        let mut unsure = Vec::new();
         if !unrecorded.is_empty() {
-            let redrawn: Vec<(Handle, usize)> = redrawn.iter().map(|handle| (*handle, UNKNOWN_SIZE)).collect();
-            let as_drawn: HashSet<u64> = entities_bounded(&redrawn)?.iter().flatten().map(geometry_print).collect();
-            for ((handle, _), entity) in unrecorded.iter().zip(entities_bounded(&unrecorded)?) {
-                if let Some(entity) = entity {
-                    let size = bincode::serialized_size(&entity).map_or(0, |size| size as usize);
-                    let print = geometry_print(&entity);
-                    prints.insert(*handle, as_drawn.contains(&print).then_some((print, size)));
+            let found: Vec<EntityType> = entities_bounded(&unrecorded)?.into_iter().flatten().collect();
+            let as_drawn = as_drawn(&found);
+            for entity in &found {
+                let handle = entity.common().handle;
+                if as_drawn.contains(&handle) {
+                    let size = bincode::serialized_size(entity).map_or(0, |size| size as usize);
+                    prints.insert(handle, Some((geometry_print(entity), size)));
+                } else {
+                    unsure.push(handle);
                 }
             }
         }
@@ -2954,6 +2958,7 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle], redrawn: &[Handle
         Ok(Replaced {
             removed: erased.removed.len(),
             changed: erased.changed,
+            unsure,
             kept: erased.linked.into_iter().chain(erased.refused).map(|(handle, _)| handle).collect(),
         })
     })
