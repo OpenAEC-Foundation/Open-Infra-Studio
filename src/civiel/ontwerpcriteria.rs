@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::as_profiel::{self, Alignment, Pvi, Seg};
 use super::{record, station, Ctx, Out};
+use crate::lang::DecimalMark;
 use crate::gis::crs::XY;
 use crate::nlcs::Element;
 
@@ -168,7 +169,7 @@ pub struct Finding {
 }
 
 fn comma(v: f64, d: usize) -> String {
-    format!("{v:.d$}").replace('.', ",")
+    format!("{v:.d$}").with_decimal_mark()
 }
 
 pub fn check_plan(al: &Alignment, f: f64, g: &Guideline, l: &Limits) -> Vec<Finding> {
