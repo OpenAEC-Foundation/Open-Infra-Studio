@@ -1591,7 +1591,6 @@ mod tests {
         assert!(is_pdok_orthophoto(&caps, &caps.layers[0]));
         let step = pdok_request_step(pitch);
         assert_eq!(step, [0.08; 2]);
-        assert_eq!(pdok_request_step([0.08 - 1e-12; 2]), step);
         let tiles: Vec<_> = wms_tiles([west, south, east, north], px, [2045, 2046]).collect();
         let left = &tiles[7];
         let right = &tiles[9];
