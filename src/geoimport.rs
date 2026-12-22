@@ -815,6 +815,7 @@ impl Builder<'_> {
                 let c = |i: usize| self.at(r[i.min(r.len() - 1)]);
                 EntityType::Solid(Solid::new(c(0), c(1), c(3), c(2)))
             }
+            _ if matches!(g, Geom::Point(_) | Geom::Point2D(_)) => EntityType::Point(Point::at(self.at(point(g)?))),
             _ => self.polyline(shape)?,
         };
         Some((e, None))

@@ -833,7 +833,8 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let given = args.words.iter().find(|w| w.contains('.') || w.contains('/') || w.contains('\\')).cloned();
     let ext = if verb == "GIS_EXPORT_GEOJSON" { "geojson" } else { "gpkg" };
     let path = given.map(std::path::PathBuf::from).unwrap_or_else(|| bridge::beside_drawing(&format!("export.{ext}")));
-    let opt = geoexport::Options { selection: None, layers: args.str("LAGEN").map(str::to_string), annotation: flag("ALLES") || flag("ALL"), round_trip: true };
+    let everything = flag("ALLES") || flag("ALL");
+    let opt = geoexport::Options { selection: None, layers: args.str("LAGEN").map(str::to_string), annotation: everything, round_trip: true, whole_things: settings::things() && !everything };
     let selection = flag("SELECTIE") || flag("SELECTION");
     host.push_info(&format!("[Open Infra] {} {} …", lang::tr("Exporteren naar", "Exporting to"), path.display()));
     bridge::spawn_command(move || {
@@ -844,21 +845,21 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             if selection {
                 opt.selection = Some(bridge::selection()?.into_iter().collect());
             }
-            let geoexport::Report { features: feats, hatches_left_out: left_out, kinds_left_out: kinds, unmarked_in_frames: unmarked } = geoexport::features_reporting(&doc, &site, t.unit_factor, &opt);
-            if feats.is_empty() {
+            let geoexport::Report { features: feats, things, hatches_left_out: left_out, kinds_left_out: kinds, unmarked_in_frames: unmarked } = geoexport::features_reporting(&doc, &site, t.unit_factor, &opt)?;
+            if feats.is_empty() && things.is_empty() {
                 return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").to_string() + &hatches_left_out(&left_out) + &kinds_left_out(&kinds));
             }
-            let styles = geoexport::styles(&doc, &feats, t.unit_factor);
+            let styles = geoexport::styles(&doc, &feats, &things, t.unit_factor);
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             let path = if geojson {
                 let mut out = output::create(&path)?;
-                geoexport::geojson(&feats, &site, &styles, &mut out).map_err(|e| format!("{}: {e}", path.display()))?;
+                geoexport::geojson(&feats, &things, &site, &styles, &mut out).map_err(|e| format!("{}: {e}", path.display()))?;
                 out.finish()?
             } else {
-                geoexport::geopackage(&feats, &site, &path, &styles)?;
+                geoexport::geopackage(&feats, &things, &site, &path, &styles)?;
                 path
             };
-            let (p, l, a) = geoexport::counts(&feats);
+            let (p, l, a) = geoexport::counts(&feats, &things);
             civiel::api::note("punten", p);
             civiel::api::note("lijnen", l);
             civiel::api::note("vlakken", a);

@@ -1714,11 +1714,16 @@ impl<'a, W: Write> Exporter<'a, W> {
             Err(why) if el.standing.is_some() => *report.without_body.entry(format!("{why}; {}", crate::lang::tr("de vorm boven de voet staat in het type", "its shape above its foot is in its type"))).or_insert(0) += 1,
             Err(why) => *report.without_body.entry(why.clone()).or_insert(0) += 1,
         }
+        let flat = !reps.contains_key(&("Axis", "Curve3D")) && !reps.contains_key(&("FootPrint", "Curve3D"));
+        let placement = match el.symbol.as_ref().filter(|_| flat) {
+            Some(at) => self.placement_at(at.level)?,
+            None => self.c.placement,
+        };
         let plan = self.c.plan;
         let shape = self.shape_in(&reps, plan)?;
         let g = self.gid(el.id);
         let description = format!("DWG {}", el.handles.iter().take(8).map(|h| handle_text(*h)).collect::<Vec<_>>().join(" "));
-        let head = format!("{g},$,{},{},{},{},{shape}", text(&el.name), text(&description), text(&el.object_type), self.c.placement);
+        let head = format!("{g},$,{},{},{},{},{shape}", text(&el.name), text(&description), text(&el.object_type), placement);
         let predefined = el.predefined.as_ref().map_or_else(|| "$".to_string(), |p| format!(".{p}."));
         let spatial = facility(&el.class, &predefined);
         let id = match &spatial {
@@ -1744,6 +1749,12 @@ impl<'a, W: Write> Exporter<'a, W> {
         self.typed_pset(el.id, "source", "OpenInfra_Source", &el.source, id)?;
         self.quantities(el.id, &el.quantities, id)?;
         Ok((id, spatial.is_some()))
+    }
+
+    fn placement_at(&mut self, level: f64) -> io::Result<Id> {
+        let origin = self.step.add("IFCCARTESIANPOINT", &format!("(0.,0.,{})", coord(level)))?;
+        let axes = self.step.add("IFCAXIS2PLACEMENT3D", &format!("{origin},$,$"))?;
+        self.step.add("IFCLOCALPLACEMENT", &format!("{},{axes}", self.c.placement))
     }
 
     fn stand(&mut self, el: &things_ifc::Element, solids: &[things_ifc::Solid], occurrence: Id, rgb: (u8, u8, u8), layer: &str) -> io::Result<()> {

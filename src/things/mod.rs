@@ -3,6 +3,7 @@ pub mod check;
 mod border;
 pub mod copies;
 pub mod follow;
+pub mod geodata;
 pub mod ground;
 pub mod issue;
 pub mod journal;
