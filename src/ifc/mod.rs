@@ -180,6 +180,7 @@ impl Geo {
     fn is_3d(&self) -> bool {
         match self {
             Geo::Curve { pts, mids, .. } => pts.iter().chain(mids.iter().flatten()).any(|p| p[2].abs() > 1e-9),
+            Geo::Mesh { verts, .. } => verts.iter().any(|p| p[2].abs() > 1e-9),
             _ => true,
         }
     }
@@ -1180,7 +1181,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 cl = annotation("USERDEFINED", cl.object_type.clone());
             }
             let elevations = match &geo {
-                Geo::Mesh { .. } => true,
+                Geo::Mesh { .. } => geo.is_3d() || HeightReference::from_object(e).known(),
                 Geo::Curve { .. } => get(&data, "corridor").is_some()
                     || (geo.is_3d() && !crate::civiel::landmeten::is_cross(e)),
                 Geo::Point(_, Some(z)) => matches!(e, EntityType::Point(_)) || *z != 0.0,
