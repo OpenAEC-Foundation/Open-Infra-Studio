@@ -1176,6 +1176,17 @@ impl Form {
         std::iter::once(&self.url).chain(self.key.iter().flat_map(|k| &k.origins)).filter_map(|address| crate::gis::http::origin(address)).collect()
     }
 
+    pub fn about(&self, kinds: &Kinds) -> Option<Subject> {
+        if self.delivery != Delivery::Objects {
+            return self.subject;
+        }
+        let meanings = self.meaning.iter().chain(self.layers.iter().filter_map(|l| l.meaning.as_ref()));
+        let named = meanings.flat_map(|m| m.kind.iter().chain(m.kind_from.iter().flat_map(|f| f.map.values())));
+        let mut subjects = named.filter_map(|kind| kinds.get(kind)?.subject);
+        let first = subjects.next();
+        if subjects.all(|s| Some(s) == first) { first.or(self.subject) } else { self.subject.or(first) }
+    }
+
     pub fn called(&self, language: &str) -> &str {
         [&self.label, &self.name].into_iter().find_map(|names| names.get(language))
             .or_else(|| [&self.label, &self.name].into_iter().find_map(|names| names.get("en")))
@@ -1337,7 +1348,7 @@ impl Form {
         if !self.name.get("en").is_some_and(|n| !n.trim().is_empty()) {
             p.add("name.en", tr("ontbreekt", "missing"), tr("een Engelse naam", "an English name"));
         }
-        if self.subject.is_none() {
+        if self.delivery != Delivery::Objects && self.subject.is_none() {
             p.add("subject", tr("ontbreekt", "missing"), format!("{} {}", tr("één van", "one of"), words(&SUBJECTS)));
         }
         if let Some(terms) = &self.terms {
