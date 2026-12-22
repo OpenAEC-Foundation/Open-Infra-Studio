@@ -359,8 +359,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if left_out > 0 {
             report["left_out"] = json!(left_out);
         }
-        if delivery.notes.contains(&fetch::Note::EnclosingAreaUnseen) {
-            report["nothing_found"] = json!(tr("niets gevonden; dat bewijst niet dat het er niet is, want een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet", "nothing found; that does not prove it is not there, because this server does not report an area that encloses the whole site, such as a large lake"));
+        if let Some(why) = delivery.nothing_here() {
+            report["nothing_here"] = json!(why);
         }
         if delivery.notes.iter().any(|n| matches!(n, fetch::Note::FilteredThere { .. })) {
             report["left_out_at_supplier"] = json!(true);
@@ -776,6 +776,23 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     Ok((report, drawn))
 }
 
+fn called(layer: &Json) -> &str {
+    layer["called"].as_str().or(layer["layer"].as_str()).unwrap_or_default()
+}
+
+fn distinct<'a>(said: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut told = HashSet::new();
+    said.filter(|text| told.insert(*text)).map(str::to_owned).collect()
+}
+
+pub fn nothing_here(report: &Json) -> Vec<String> {
+    let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
+    distinct(layers.iter().filter_map(|l| l["nothing_here"].as_str())).into_iter().map(|why| {
+        let names: Vec<&str> = layers.iter().filter(|l| l["nothing_here"] == *why).map(|l| called(l)).collect();
+        if layers.len() > 1 { format!("{}: {why}", names.join(", ")) } else { why }
+    }).collect()
+}
+
 pub fn says(report: &Json) -> String {
     let n = |k: &str| report[k].as_u64().unwrap_or(0);
     let mut parts = vec![format!("{}: {} {}", report["form"].as_str().unwrap_or(""), n("placed"), tr("geplaatst", "placed"))];
@@ -799,55 +816,37 @@ pub fn says(report: &Json) -> String {
     if let Some(late) = report["views_follow"].as_str() {
         parts.push(late.to_string());
     }
-    let empty: Vec<&Json> = report["layers"].as_array().into_iter().flatten().filter(|l| l["nothing_found"].is_string()).collect();
-    if let Some(nothing) = empty.first().and_then(|l| l["nothing_found"].as_str()) {
-        let names: Vec<&str> = empty.iter().filter_map(|l| l["called"].as_str().or(l["layer"].as_str())).collect();
-        parts.push(format!("{}: {nothing}", names.join(", ")));
-    }
-    for layer in report["layers"].as_array().into_iter().flatten() {
+    parts.extend(nothing_here(report));
+    let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
+    let total = |key: &str| layers.iter().filter_map(|l| l[key].as_u64()).sum::<u64>();
+    let once = |key: &str| distinct(layers.iter().filter_map(|l| l[key].as_str()));
+    for layer in &layers {
         if let Some(held) = layer["held_back"].as_str() {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
         }
-        if let Some(n) = layer["left_out"].as_u64() {
-            parts.push(format!("{n} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter")));
-        }
-        if layer["left_out_at_supplier"] == true {
-            parts.push(tr("het filter van het formulier liep bij de leverancier; hoeveel het uitsloot zegt hij niet", "the form's filter ran at the supplier, which does not say how many it excluded").to_string());
-        }
-        if let Some(n) = layer["copies"].as_u64() {
-            parts.push(format!("{n} {}", tr("keer stuurde de leverancier een object dat er al was, gelijk in alles; één keer geplaatst", "times the supplier sent an object that was already there, equal in everything; placed once")));
-        }
-        parts.extend(meaning::NoStart::ALL.into_iter().filter_map(|why| Some(why.says(layer[why.field()].as_u64()? as usize))));
-        if let Some(n) = layer["repeated_identifiers"].as_u64() {
-            parts.push(format!("{n} {}", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
-        }
-        if let Some(n) = layer["without_identifier"].as_u64() {
-            parts.push(format!("{n} {}", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
-        }
-        if let Some(answered) = layer["use_answered_by"].as_str() {
-            parts.push(answered.to_string());
-        }
-        if let Some(terms) = layer["terms"].as_str() {
-            parts.push(terms.to_string());
-        }
-        if let Some(unstated) = layer["status_unstated"].as_str() {
-            parts.push(unstated.to_string());
-        }
-        for s in layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str) {
-            parts.push(s.to_string());
-        }
-        if let Some(position) = layer["position"]["says"].as_str().filter(|_| layer["position"]["metres"] != 0.0) {
-            parts.push(position.to_string());
-        }
-        let datum = &layer["datum"];
-        if datum["differs"].as_u64().unwrap_or(0) + datum["missing"].as_u64().unwrap_or(0) > 0 {
-            parts.push(format!("{} {} {}, {} {}", tr("hoogtes:", "elevations:"), datum["differs"], tr("in een ander peil dan het project", "in another datum than the project's"), datum["missing"], tr("zonder peil", "without datum")));
-        }
+    }
+    let counted = |key: &str, what: &str| Some(total(key)).filter(|n| *n > 0).map(|n| format!("{n} {what}"));
+    parts.extend(counted("left_out", tr("weggelaten door het filter van het formulier", "left out by the form's filter")));
+    if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
+        parts.push(tr("het filter van het formulier liep bij de leverancier; hoeveel het uitsloot zegt hij niet", "the form's filter ran at the supplier, which does not say how many it excluded").to_string());
+    }
+    parts.extend(counted("copies", tr("keer stuurde de leverancier een object dat er al was, gelijk in alles; één keer geplaatst", "times the supplier sent an object that was already there, equal in everything; placed once")));
+    parts.extend(meaning::NoStart::ALL.into_iter().filter(|why| total(why.field()) > 0).map(|why| why.says(total(why.field()) as usize)));
+    parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
+    parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
+    parts.extend(["use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
+    for layer in &layers {
+        let named = if layers.len() > 1 { format!("{}: ", called(layer)) } else { String::new() };
+        parts.extend(layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|short| format!("{named}{short}")));
+    }
+    parts.extend(distinct(layers.iter().filter(|l| l["position"]["metres"] != 0.0).filter_map(|l| l["position"]["says"].as_str())));
+    let elevations = |key: &str| layers.iter().filter_map(|l| l["datum"][key].as_u64()).sum::<u64>();
+    let (differs, missing) = (elevations("differs"), elevations("missing"));
+    if differs + missing > 0 {
+        parts.push(format!("{} {differs} {}, {missing} {}", tr("hoogtes:", "elevations:"), tr("in een ander peil dan het project", "in another datum than the project's"), tr("zonder peil", "without datum")));
     }
     parts.extend(report["levels_conflict"]["says"].as_str().map(str::to_string));
     parts.extend(report["ground_under_part"]["says"].as_str().map(str::to_string));
-    let mut told = HashSet::new();
-    parts.retain(|part| told.insert(part.clone()));
     parts.join("; ")
 }
 

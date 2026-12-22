@@ -207,8 +207,8 @@ pub fn count_now(host: &mut dyn HostApi) {
             let layers = layers_of(&form);
             let together = fetch::Together::of(&layers);
             for layer in &layers {
-                match fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(1), cancelled }) {
-                    Ok(d) => total = total.zip(d.count).map(|(a, b)| a + b),
+                match fetch::count(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: None, cancelled }) {
+                    Ok(count) => total = total.zip(count).map(|(a, b)| a + b),
                     Err(e) => failed = Some(e.message()),
                 }
             }
@@ -452,6 +452,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
             lines.extend(already.map(|a| (TextStyle::Normal, a)));
         }
     }
+    lines.extend(crate::things::place::nothing_here(report).into_iter().map(|why| (TextStyle::Warning, why)));
     if let Some(late) = report["views_follow"].as_str() {
         lines.push((TextStyle::Warning, format!("{late}.")));
     }
