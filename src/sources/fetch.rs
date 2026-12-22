@@ -135,6 +135,8 @@ pub enum Note {
     NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize },
     EnclosingAreaUnseen,
     CompanionsRefused { files: Vec<String> },
+    AxesUnlikeDeclared { crs: String, asked_north_first: bool, answered_north_first: bool },
+    AxesUndecided { crs: String },
 }
 
 impl Delivery {

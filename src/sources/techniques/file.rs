@@ -371,7 +371,7 @@ fn feature_json(f: Feature) -> Json {
     json!({"type": "Feature", "properties": Json::Object(f.props), "geometry": shape_json(points, lines, polygons)})
 }
 
-fn meets(e: Option<[f64; 4]>, b: [f64; 4]) -> bool {
+pub(super) fn meets(e: Option<[f64; 4]>, b: [f64; 4]) -> bool {
     e.is_some_and(|e| e[0] <= b[2] && e[2] >= b[0] && e[1] <= b[3] && e[3] >= b[1])
 }
 
@@ -385,7 +385,7 @@ fn extent(coordinates: &Json, into: &mut Option<[f64; 4]>) {
     items.iter().for_each(|item| extent(item, into));
 }
 
-fn bounds(geometry: &Json) -> Option<[f64; 4]> {
+pub(super) fn bounds(geometry: &Json) -> Option<[f64; 4]> {
     let mut e = None;
     extent(&geometry["coordinates"], &mut e);
     for g in geometry["geometries"].as_array().into_iter().flatten() {
