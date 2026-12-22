@@ -53,7 +53,7 @@ Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
 - one pipe, `LEIDING=P103-P104` (or its sequence number): `DIAMETER=`, `MATERIAAL=`, `VERHANG=`, `DEKKING=`, `STELSEL=`;
 - without `PUTNR=` or `LEIDING=`: the pipe properties for every design pipe of the network, `PUT=` for every manhole;
 - `INVOEGEN=x,y`: a new manhole on the nearest pipe, which is split;
-- `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source.
+- `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source. When a sewer is set to AHN and AHN cannot be read, no other source takes its place: the check and the length profile go on without ground and say so, and a sewer is not updated when the ground at a manhole, or anywhere along a design pipe, is unknown.
 
 The levels are computed again, the network is redrawn, its length profile is redrawn in its place, and old check markers are removed (run the check again). The update is one undo step.
 
@@ -164,8 +164,8 @@ Takes the GWSW pipes and manholes in the drawing (the selected ones, else all), 
 - a pipe the import area cut off is skipped and reported: enlarge the area and import again to get the whole pipe;
 - a manhole keeps the system its file gave it, and so its layer; a manhole whose file names no system (PDOK) takes the system of its pipe;
 - a pipe that rises from begin to end is turned, so pipes point downstream;
-- each object stays what the import read (`ontwerp`): an existing one keeps its measured BOB and ground level (`bestaand=ja`, status B), never recomputed; an existing pipe without BOB stays existing and gets one calculated by the design rules, marked `bob_van_geschat=ja` and `bob_naar_geschat=ja`; a BOB its file says was estimated (`Schatting`) is marked at its own end (an older `bob_geschat=ja` means both ends); a design one keeps the BOBs the file gives at the takeover and is design (status N); its manholes take the ground level of this drawing; what states nothing is existing;
-- a pipe with one BOB keeps it and gets the other calculated (`bob_van_geschat` or `bob_naar_geschat` on an existing pipe);
+- each object stays what the import read (`ontwerp`): an existing one keeps its measured BOB and ground level (`bestaand=ja`, status B), never recomputed; an existing pipe without BOB stays existing and its BOB stays unknown (`?` on the plan, empty in the exports), and the message says how many there are;
+- an existing pipe with one BOB keeps it, and the other end stays unknown; a design pipe gets what is missing calculated by the design rules;
 - design pipes without a BOB get one by the design rules (reported);
 - every manhole and pipe keeps its identity (`oi.id`, with the IRI its file gave it) and so its IFC GlobalId, and its network (`stelsel_uri`: the network's IRI, or `[delivery] label` for a network without one): a design exported as GWSW, read into another drawing and taken over, gives the same GlobalIds in `CIV_IFC` and the same subjects in the next GWSW export;
 - the GWSW entities and their manhole labels are replaced.
@@ -183,7 +183,9 @@ The network is a graph of manholes and pipes pointing downstream. The design pip
    - the ground at the upstream manhole minus the minimum cover minus the pipe's height (inner diameter plus one wall);
    - the BOB of each pipe flowing in, lowered by the difference in inner diameter when this pipe is larger (crown on crown);
    - a fixed BOB at the manhole (`BOB=`), which overrides and is warned about when it is too shallow or above an incoming pipe.
-3. The slope is the minimum slope, or steeper where the ground falls faster: the smallest slope that keeps the minimum cover at every sample. So the pipe stays as shallow as the rules allow; where the ground falls steeply it follows the ground at minimum cover.
+
+   When an existing pipe flows in without a known BOB, the result names the pipe and the manhole: whether the water can flow on is then not checked.
+3. The pipe is laid with the least digging: the start and the slope for which the pipe lies closest to its minimum cover over its whole length, never above it at any sample, never above the highest allowed start and never flatter than the minimum slope. Depth counts squared, as a deeper trench is also wider. So where the ground falls steeply the pipe follows it at minimum cover; one low point close to the upstream manhole lowers the start, instead of making the whole pipe steep; and a small change in the ground gives a small change in the levels. With a fixed BOB the start stays where it is, and the slope is the smallest one that keeps the minimum cover at every sample.
 4. The end level follows from the slope and the length.
 
 A loop of design pipes is refused.
