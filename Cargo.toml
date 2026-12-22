@@ -13,6 +13,7 @@ ui-test = ["eframe/accesskit"]
 
 [workspace]
 members = [".", "gis", "civiel", "nlcspp"]
+default-members = [".", "gis", "civiel"]
 
 [dependencies]
 # Stable host contract, pinned to the Open CAD Studio v2026.52 release tag (API 81).

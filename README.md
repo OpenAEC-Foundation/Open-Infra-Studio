@@ -573,16 +573,17 @@ src/emit.rs       engine output → DWG entities (LWPOLYLINE, TEXT, CIRCLE, IMAG
 src/bridge.rs     host requests from worker/window threads, NLCS layers and linetypes, site in the DWG
 src/import.rs     import flows shared by the window and the ribbon quick buttons
 src/ui/           workbench window (egui), runs in the plugin process beside the CAD window
-src/lib.rs        manifest, ribbon, commands (GIS_*), click interaction (Gebied, Punt info)
+src/lib.rs        the GIS plugin's manifest, ribbon, commands (GIS_*), click interaction (Gebied, Punt info)
 src/civiel/       civil engine: landmeten (points), terrein (TIN, contours, analysis, earthwork),
                   as_profiel (alignments, profiles, sections), corridor, landxml, model3d (3D BAG,
                   photo terrain, BGT in 3D), ondergrond (BRO columns), api (arguments, JSON results)
 src/gis/bag3d.rs  3D BAG client (CityJSON 2.0), rasterbestand.rs (GeoTIFF, ASC, world files, LAS/LAZ)
+gis/              the GIS plugin's entry points, on the shared engine
 civiel/           the Civiel plugin: its ribbon tab and CIV_ commands, on the shared engine
 mcp/              MCP server for AI agents
 ```
 
-The repository is a Cargo workspace with two plugins. The GIS plugin is the root crate, with its entry points behind the default feature `plugin`. The Civiel plugin links the same crate without that feature. Build them with separate `cargo build -p …` runs; `scripts/install.sh` does both.
+The repository is a Cargo workspace: the root crate `open-infra` is the engine, and the two plugins, `open-infra-gis` in `gis/` and `open-infra-civiel` in `civiel/`, link it. `cargo build` builds the engine once and both plugins; `scripts/install.sh` also installs them.
 
 Open CAD Studio runs plugins out-of-process and has no dialog API for plugins, so the plugin opens its own window. Network work runs on worker threads, so the CAD window stays responsive and the plugin call timeout is never reached.
 

@@ -17,5 +17,5 @@ open-infra = { path = ".." }
 serde_json = "1"
 
 [features]
-# See the GIS plugin's Cargo.toml.
+# See the engine's Cargo.toml.
 ui-test = ["open-infra/ui-test"]

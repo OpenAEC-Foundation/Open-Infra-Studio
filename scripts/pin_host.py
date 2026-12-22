@@ -44,7 +44,7 @@ HOST = gate.HOST
 REPO = os.environ.get('GITHUB_REPOSITORY', 'OpenAEC-Foundation/Open-Infra-Studio')
 PATCH_BUDGET = 50000
 CONTRACT = ('src/manifest.rs', 'src/host.rs', 'src/version_info.rs', 'src/lib.rs', 'src/ipc/protocol.rs')
-ALLOWED = ('Cargo.toml', 'civiel/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'plugin.toml', 'civiel/plugin.toml',
+ALLOWED = ('Cargo.toml', 'gis/Cargo.toml', 'civiel/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'plugin.toml', 'civiel/plugin.toml',
            'README.md', 'RELEASE_NOTES.md', 'mcp/open_infra_mcp.py')
 MAX_FILE = 1_000_000
 FIELDS = {
