@@ -356,6 +356,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "crs": delivery.crs,
         });
         let left_out: usize = delivery.notes.iter().map(|n| if let fetch::Note::FilteredHere { dropped, .. } = n { *dropped } else { 0 }).sum();
+        if let Some(assumed) = delivery.code_page_assumed() {
+            report["code_page_assumed"] = json!(assumed);
+        }
         if let Some(missing) = delivery.companions_refused() {
             report["companions_refused"] = json!(missing);
         }
@@ -796,6 +799,10 @@ pub fn nothing_here(report: &Json) -> Vec<String> {
     }).collect()
 }
 
+pub fn code_page_assumed(report: &Json) -> Vec<String> {
+    distinct(report["layers"].as_array().into_iter().flatten().filter_map(|l| l["code_page_assumed"].as_str()))
+}
+
 pub fn companions_refused(report: &Json) -> Vec<String> {
     distinct(report["layers"].as_array().into_iter().flatten().filter_map(|l| l["companions_refused"].as_str()))
 }
@@ -825,6 +832,7 @@ pub fn says(report: &Json) -> String {
     }
     parts.extend(nothing_here(report));
     parts.extend(companions_refused(report));
+    parts.extend(code_page_assumed(report));
     let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
     let total = |key: &str| layers.iter().filter_map(|l| l[key].as_u64()).sum::<u64>();
     let once = |key: &str| distinct(layers.iter().filter_map(|l| l[key].as_str()));

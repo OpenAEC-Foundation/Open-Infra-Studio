@@ -5,7 +5,7 @@ use serde_json::{value::RawValue, Map, Value};
 
 use crate::lang::tr;
 
-use super::crs::XY;
+use super::{crs::XY, shapefile_text};
 
 type P3 = [f64; 3];
 use super::vector::{self, Feature};
@@ -273,36 +273,19 @@ fn without_restore_fields(props: &mut Map<String, Value>, renamed: &Map<String, 
     }
 }
 
-pub(crate) fn dbf_value(v: &shapefile::dbase::FieldValue) -> Value {
-    use shapefile::dbase::FieldValue as F;
-    match v {
-        F::Character(Some(s)) | F::Memo(s) => Value::String(s.trim().to_string()),
-        F::Numeric(Some(n)) | F::Double(n) | F::Currency(n) => serde_json::Number::from_f64(*n).map(Value::Number).unwrap_or(Value::Null),
-        F::Float(Some(n)) => serde_json::Number::from_f64(*n as f64).map(Value::Number).unwrap_or(Value::Null),
-        F::Integer(i) => Value::from(*i),
-        F::Logical(Some(b)) => Value::Bool(*b),
-        F::Date(Some(d)) => Value::String(format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())),
-        _ => Value::Null,
-    }
-}
-
 pub fn shapefile(path: &Path) -> Result<FileData, String> {
     use shapefile::Shape;
-    let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("Shapefile {}: {e}", path.display()))?;
+    let mut reader = shapefile_text::open(path).map_err(|e| format!("Shapefile {}: {e}", path.display()))?;
     let (crs, unread_crs) = match prj_beside(path) {
         Ok(crs) => (crs, None),
         Err(name) => (None, Some(name)),
     };
-    let warnings = unread_crs.iter().map(|name| unread_warning("Shapefile", name)).collect();
+    let text = shapefile_text::Text::of(path);
+    let warnings = unread_crs.iter().map(|name| unread_warning("Shapefile", name)).chain(text.assumed.clone()).collect();
     let mut features = Vec::new();
     for item in reader.iter_shapes_and_records() {
         let (shape, record) = item.map_err(|e| format!("Shapefile: {e}"))?;
-        let mut f = Feature::default();
-        let mut props = Map::new();
-        for (k, v) in record {
-            props.insert(k, dbf_value(&v));
-        }
-        f.props = props;
+        let mut f = Feature { props: text.properties(record), ..Feature::default() };
         let p2 = |x: f64, y: f64| -> XY { [x, y] };
         match shape {
             Shape::NullShape => {}

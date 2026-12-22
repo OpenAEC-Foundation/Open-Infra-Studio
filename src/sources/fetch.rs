@@ -107,12 +107,20 @@ pub enum Note {
     UpdatedUnread { error: Fault },
     EnclosingAreaUnseen,
     CompanionsRefused { files: Vec<String> },
+    CodePageAssumed { says: String },
 }
 
 impl Delivery {
     pub fn nothing_here(&self) -> Option<String> {
         self.notes.iter().find_map(|note| match note {
             Note::EnclosingAreaUnseen => Some(tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned()),
+            _ => None,
+        })
+    }
+
+    pub fn code_page_assumed(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| match note {
+            Note::CodePageAssumed { says } => Some(says.clone()),
             _ => None,
         })
     }
