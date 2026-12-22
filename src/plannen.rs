@@ -362,11 +362,12 @@ fn render_with_source(
             }
             let lines: Vec<_> = rings
                 .into_iter()
-                .map(|mut r| {
+                .enumerate()
+                .map(|(i, mut r)| {
                     if r.first() == r.last() {
                         r.pop();
                     }
-                    (r, true)
+                    (r, vector::Stroke::of_ring(i))
                 })
                 .collect();
             outlines.extend(
@@ -524,21 +525,24 @@ pub(crate) fn place_with_text(
     if rendered.entities.is_empty() {
         return Err(crate::lang::tr("Geen tekenbare IMRO-objecten gevonden", "No drawable IMRO objects found").into());
     }
-    let count = bridge::credited("IMRO-plangegevens", [source.to_owned()], || write_plan(&target, &rendered.layers, rendered.entities, group))?;
+    let service = if group == SERVICE_GROUP { bridge::Service::Named(source.to_owned()) } else { bridge::Service::File };
+    let delivery = bridge::Delivery { service, complete: data.skipped == 0, ..bridge::Delivery::default() };
+    let refreshed = bridge::credited("IMRO-plangegevens", [source.to_owned()], || write_plan(&target, &rendered.layers, rendered.entities, group, &delivery))?;
+    let count = refreshed.in_drawing();
     bridge::zoom_extents();
     for warning in &data.warnings {
         progress(warning.clone());
     }
     Ok(files::report(
-        format!("IMRO: {} {}, {count} {} {} {} {}. {}",
+        refreshed.tell(format!("IMRO: {} {}, {count} {} {} {} {}. {}",
             rendered.objects, tr("objecten", "features"), tr("elementen", "entities"),
             tr("op", "on"), rendered.layers.len(), tr("lagen", "layers"),
-            tr("Kaartgegevens; controleer actuele regels en rechtsgeldigheid.", "Map data; check current rules and legal validity.")),
+            tr("Kaartgegevens; controleer actuele regels en rechtsgeldigheid.", "Map data; check current rules and legal validity."))),
         &data.warnings,
     ))
 }
 
-fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entities: Vec<EntityType>, group: &str) -> Result<usize, String> {
+fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entities: Vec<EntityType>, group: &str, delivery: &bridge::Delivery) -> Result<bridge::Refreshed, String> {
     if entities
         .iter()
         .any(|e| e.common().linetype == DASH)
@@ -570,5 +574,5 @@ fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entit
             },
         );
     }
-    Ok(bridge::add_imported_entities("IMRO-plangegevens", group, entities)?.len())
+    bridge::refresh_import("IMRO-plangegevens", group, entities, delivery)
 }

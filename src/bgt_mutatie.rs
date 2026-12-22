@@ -804,17 +804,17 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
         });
     }
 
-    let mut by_id: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut by_id: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     for (i, p) in pieces.iter().enumerate() {
         if p.data.get("bron").is_some_and(|b| b == "BGT") {
             if let Some(id) = p.data.get("lokaal_id") {
-                by_id.entry(id.clone()).or_default().push(i);
+                by_id.entry((p.data.get("objecttype").cloned().unwrap_or_default(), id.clone())).or_default().push(i);
             }
         }
     }
     let mut existing: Vec<Existing> = Vec::new();
     let mut used = vec![false; pieces.len()];
-    for (id, idx) in &by_id {
+    for ((_, id), idx) in &by_id {
         let first = &pieces[idx[0]];
         let class = first.data.get("objecttype").and_then(|t| Class::from_name(t));
         let geometry = geometry_of(idx.iter().map(|&i| &pieces[i]), class.map(Class::shape));
@@ -831,7 +831,7 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
 
     let mut on_new: Vec<Handle> = Vec::new();
     for ex in &existing {
-        let idx = &by_id[&ex.lokaal_id];
+        let idx = &by_id[&(ex.data.get("objecttype").cloned().unwrap_or_default(), ex.lokaal_id.clone())];
         let handles: Vec<Handle> = idx.iter().map(|&i| pieces[i].handle).collect();
         let layer = pieces[idx[0]].layer.clone();
         let kind = match ex.status {

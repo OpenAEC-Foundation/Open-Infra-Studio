@@ -407,6 +407,12 @@ pub fn in_netherlands(lon: f64, lat: f64) -> bool {
     in_polygon(lon, lat, netherlands())
 }
 
+pub fn in_united_states(lon: f64, lat: f64) -> bool {
+    static OUTLINES: OnceLock<Vec<Vec<[f64; 2]>>> = OnceLock::new();
+    let outlines = OUTLINES.get_or_init(|| serde_json::from_str(include_str!("../../assets/crs/united-states.json")).expect("the outline of the United States is built in"));
+    outlines.iter().any(|outline| in_polygon(lon, lat, outline))
+}
+
 pub fn suggest(lon: f64, lat: f64) -> String {
     let inside = |w: f64, s: f64, e: f64, n: f64| lon > w && lon < e && lat > s && lat < n;
     if in_netherlands(lon, lat) { return "EPSG:28992".into(); }

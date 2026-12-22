@@ -7,7 +7,8 @@ use ocs_plugin_api::host::ExtendedDataRecord;
 use crate::gis::raster::PlacedImage;
 use crate::gis::site::Site;
 use crate::gis::crs::XY;
-use crate::gis::vector::Feature;
+use crate::gis::vector::{Feature, Stroke};
+use crate::object_data::Part;
 
 fn on_layer(mut e: EntityType, layer: &str) -> EntityType {
     let c = e.common_mut();
@@ -123,27 +124,41 @@ fn styled(mut e: EntityType, layer: &str, ltscale: f64, data: Option<&ExtendedDa
     e
 }
 
-pub fn polylines(lines: &[(Vec<XY>, bool)], layer: &str, ltscale: f64, data: Option<&ExtendedDataRecord>) -> Vec<EntityType> {
+pub fn polylines<S: Copy + Into<Stroke>>(lines: &[(Vec<XY>, S)], layer: &str, ltscale: f64, data: Option<&ExtendedDataRecord>) -> Vec<EntityType> {
     lines
         .iter()
-        .map(|(pts, closed)| polyline(pts, *closed, !*closed, layer, ltscale, data))
+        .map(|(pts, stroke)| {
+            let stroke: Stroke = (*stroke).into();
+            polyline(pts, stroke, !stroke.is_closed(), layer, ltscale, data)
+        })
         .collect()
 }
 
-pub(crate) fn polyline(pts: &[XY], closed: bool, plinegen: bool, layer: &str, ltscale: f64, data: Option<&ExtendedDataRecord>) -> EntityType {
+pub(crate) fn polyline(pts: &[XY], stroke: impl Into<Stroke>, plinegen: bool, layer: &str, ltscale: f64, data: Option<&ExtendedDataRecord>) -> EntityType {
     let mut lw = LwPolyline::new();
     for p in pts {
         lw.add_point_with_bulge(Vector2::new(p[0], p[1]), 0.0);
     }
-    lw.is_closed = closed;
+    let stroke = stroke.into();
+    lw.is_closed = stroke.is_closed();
     lw.plinegen = plinegen;
-    styled(EntityType::LwPolyline(lw), layer, ltscale, data)
+    let mut e = styled(EntityType::LwPolyline(lw), layer, ltscale, data);
+    match stroke {
+        Stroke::Outline => Part::Outline.mark(&mut e),
+        Stroke::Hole => Part::Hole.mark(&mut e),
+        Stroke::Open | Stroke::Closed => {}
+    }
+    e
 }
 
 pub fn markers(points: &[XY], layer: &str, radius: f64, data: Option<&ExtendedDataRecord>) -> Vec<EntityType> {
     points
         .iter()
-        .map(|&p| marker(p, layer, radius, data))
+        .map(|&p| {
+            let mut e = marker(p, layer, radius, data);
+            Part::Symbol.mark(&mut e);
+            e
+        })
         .collect()
 }
 

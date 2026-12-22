@@ -2,8 +2,10 @@ use super::{host, Link, Placement};
 use crate::{
     bridge,
     civiel::api::{self, Args},
+    lang::tr,
+    pointing,
 };
-use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, PreviewWire};
+use ocs_plugin_api::host::{codec::EntityType, CommandStep, HostApi, InteractiveCommand, PreviewWire};
 use std::collections::BTreeMap;
 
 fn unique() -> String {
@@ -127,61 +129,102 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
             let objects = host::inspect(&doc, a.str("INSTANCE"), units)?;
             Ok(serde_json::json!({"objects":objects}))
         }),
-        "GIS_INFRA_UPDATE" => {
-            worker(move || {
-                let instance = a.str("INSTANCE").ok_or(crate::lang::tr("INSTANCE ontbreekt", "INSTANCE is missing"))?;
-                let doc = bridge::snapshot()?;
-                let scene = host::scene(&doc)?;
-                let p = scene
-                    .iter()
-                    .find(|p| p.instance == instance)
-                    .ok_or(crate::lang::tr("instantie niet gevonden", "instance not found"))?;
-                let item = super::find(&p.item)?;
-                let mut values = BTreeMap::new();
-                for key in a.keys() {
-                    if key == "INSTANCE" || key == "PATH" {
-                        continue;
-                    }
-                    let param = item
-                        .parameters
-                        .iter()
-                        .find(|p| p.key.to_uppercase() == key)
-                        .ok_or_else(|| crate::lang::tr_format!("onbekende parameter {key}", "unknown parameter {key}"))?;
-                    values.insert(param.key.clone(), a.f64(key)?.ok_or("waarde")?);
-                }
-                host::update(instance, values, a.points("PATH")?)
-            });
-        }
-        _ => match parse(text) {
-            Ok(p) => {
-                let item = super::find(&p.item).expect("validated item");
-                if !item.conflicts.is_empty() && !a.str("CONFIRM").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "ja" | "yes" | "1")) {
-                    let e=crate::lang::tr_format!("{}: bronconflict; controleer catalogus en geef CONFIRM=true met expliciete parameters", "{}: sources contradict each other; check the catalogue and give CONFIRM=true with explicit parameters",item.name());
-                    host_api.push_error(&e);
-                    bridge::reply(false, &e);
-                    return;
-                }
-                if !item.conflicts.is_empty()
-                    && item.parameters.iter().any(|v| v.key == "slope")
-                    && a.str("SLOPE").is_none()
-                {
-                    let e=crate::lang::tr("bronconflict: geef SLOPE expliciet op; de cataloguswaarde nul is geen ontwerpafschot", "sources contradict each other: give SLOPE explicitly; the catalogue value zero is no design fall");
-                    host_api.push_error(e);
-                    bridge::reply(false, e);
-                    return;
-                }
-                if a.str("AT").is_some() || a.str("PATH").is_some() || p.link.is_some() {
-                    worker(move || host::place(p));
-                } else {
-                    crate::bridge::start_interactive(host_api, Box::new(Insert::new(p)));
-                }
-            }
+        "GIS_INFRA_UPDATE" => update(a),
+        _ => match place(text) {
+            Ok(None) => {}
+            Ok(Some(insert)) => bridge::start_interactive(host_api, Box::new(insert)),
             Err(e) => {
                 host_api.push_error(&e);
                 bridge::reply(false, &e);
             }
         },
     }
+}
+
+pub fn update(a: Args) {
+    worker(move || {
+        let instance = a.str("INSTANCE").ok_or(crate::lang::tr("INSTANCE ontbreekt", "INSTANCE is missing"))?;
+        let doc = bridge::snapshot()?;
+        let scene = host::scene(&doc)?;
+        let p = scene
+            .iter()
+            .find(|p| p.instance == instance)
+            .ok_or(crate::lang::tr("instantie niet gevonden", "instance not found"))?;
+        let item = super::find(&p.item)?;
+        let mut values = BTreeMap::new();
+        for key in a.keys() {
+            if key == "INSTANCE" || key == "PATH" {
+                continue;
+            }
+            let param = item
+                .parameters
+                .iter()
+                .find(|p| p.key.to_uppercase() == key)
+                .ok_or_else(|| crate::lang::tr_format!("onbekende parameter {key}", "unknown parameter {key}"))?;
+            values.insert(param.key.clone(), a.f64(key)?.ok_or(crate::lang::tr("waarde", "value"))?);
+        }
+        host::update(instance, values, a.points("PATH")?)
+    });
+}
+
+fn place(text: &str) -> Result<Option<Insert>, String> {
+    let a = Args::parse(text);
+    let p = parse(text)?;
+    let item = super::find(&p.item)?;
+    if !item.conflicts.is_empty() && !a.str("CONFIRM").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "ja" | "yes" | "1")) {
+        return Err(crate::lang::tr_format!("{}: bronconflict; controleer catalogus en geef CONFIRM=true met expliciete parameters", "{}: sources contradict each other; check the catalogue and give CONFIRM=true with explicit parameters", item.name()));
+    }
+    if !item.conflicts.is_empty() && item.parameters.iter().any(|v| v.key == "slope") && a.str("SLOPE").is_none() {
+        return Err(crate::lang::tr("bronconflict: geef SLOPE expliciet op; de cataloguswaarde nul is geen ontwerpafschot", "sources contradict each other: give SLOPE explicitly; the catalogue value zero is no design fall").into());
+    }
+    if a.str("AT").is_some() || a.str("PATH").is_some() || p.link.is_some() {
+        worker(move || host::place(p));
+        return Ok(None);
+    }
+    Ok(Some(Insert::new(p)))
+}
+
+pub fn place_by_hand(text: &str) -> Result<(), String> {
+    let Some(mut insert) = place(text)? else { return Ok(()) };
+    let item = super::find(&insert.p.item)?;
+    let placement = pointing::drawn_by_hand("PLINE", &[], "LWPOLYLINE", |drawn| {
+        insert.drawn(item, drawn).map_err(|error| format!("{error}; {}", tr("de getekende lijn blijft staan", "the drawn line stays")))
+    })?;
+    if let Some(placement) = placement {
+        worker(move || host::place(placement));
+    }
+    Ok(())
+}
+
+const SAME_POINT: f64 = 1e-6;
+
+fn without_repeats(points: Vec<[f64; 3]>) -> Vec<[f64; 3]> {
+    let mut out: Vec<[f64; 3]> = Vec::with_capacity(points.len());
+    for at in points {
+        if out.last().is_none_or(|last| (last[0] - at[0]).hypot(last[1] - at[1]) > SAME_POINT) {
+            out.push(at);
+        }
+    }
+    out
+}
+
+fn pointed(kind: &str, drawn: &EntityType) -> Result<Vec<[f64; 3]>, String> {
+    let EntityType::LwPolyline(line) = drawn else { return Err(tr("dit is geen polylijn", "this is not a polyline").into()) };
+    let corners: Vec<([f64; 3], f64)> = line.vertices.iter().map(|v| ([v.location.x, v.location.y, 0.], v.bulge)).collect();
+    if !matches!(kind, "line" | "area") {
+        return Ok(corners.into_iter().map(|(at, _)| at).collect());
+    }
+    let mut points = without_repeats(crate::geoexport::bulged(&corners, line.is_closed));
+    if kind == "area" && points.len() > 1 && without_repeats(vec![points[0], points[points.len() - 1]]).len() == 1 {
+        points.pop();
+    }
+    if points.len() > super::geometry::MOST_POINTS {
+        return Err(tr(
+            "deze lijn heeft te veel punten voor dit object",
+            "this line has too many points for this object",
+        ).into());
+    }
+    Ok(points)
 }
 
 pub struct Insert {
@@ -199,18 +242,33 @@ impl Insert {
             .unwrap_or([pt[0] / u, pt[1] / u])
     }
     fn finish(&self) -> CommandStep {
-        let mut p = self.p.clone();
-        let item = match super::find(&p.item) {
-            Ok(i) => i,
-            Err(_) => return CommandStep::Cancel,
-        };
         if self.points.is_empty() {
             return CommandStep::Cancel;
         }
+        match super::find(&self.p.item).and_then(|item| self.placement(item)) {
+            Ok(p) => {
+                worker(move || host::place(p));
+                CommandStep::Done
+            }
+            Err(error) => {
+                bridge::error(&error);
+                CommandStep::Cancel
+            }
+        }
+    }
+
+    fn drawn(&mut self, item: &super::Item, line: &EntityType) -> Result<Placement, String> {
+        self.points = pointed(&item.kind, line)?.into_iter().map(|p| self.project(p)).collect();
+        let placement = self.placement(item)?;
+        super::geometry::build(item, &placement)?;
+        Ok(placement)
+    }
+
+    fn placement(&self, item: &super::Item) -> Result<Placement, String> {
+        let mut p = self.p.clone();
         if matches!(item.kind.as_str(), "line" | "area") {
             if self.points.len() < if item.kind == "area" { 3 } else { 2 } {
-                bridge::error(crate::lang::tr("onvoldoende punten", "not enough points"));
-                return CommandStep::Cancel;
+                return Err(crate::lang::tr("onvoldoende punten", "not enough points").into());
             }
             p.at[0] = self.points[0][0];
             p.at[1] = self.points[0][1];
@@ -222,8 +280,7 @@ impl Insert {
                 p.rotation = (self.points[1][1] - p.at[1]).atan2(self.points[1][0] - p.at[0]);
             }
         }
-        worker(move || host::place(p));
-        CommandStep::Done
+        Ok(p)
     }
 }
 impl InteractiveCommand for Insert {

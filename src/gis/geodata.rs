@@ -181,7 +181,7 @@ pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
     let mut site = Site::default();
     let projected = matches!(g.coordinate_type, 1 | 2) && !crs::is_geographic(&code);
     if projected {
-        site.use_crs(&code)?;
+        site.choose_crs(&code)?;
         let per = f * site.crs_unit_in_metres();
         let o = [g.reference_point[0] - g.design_point[0] / per, g.reference_point[1] - g.design_point[1] / per];
         site.absolute = o[0].abs() < 1e-3 && o[1].abs() < 1e-3;

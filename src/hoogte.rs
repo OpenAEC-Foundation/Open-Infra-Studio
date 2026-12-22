@@ -103,19 +103,27 @@ impl Out {
             None => self.layers.push((spec.clone(), e)),
         }
     }
-    fn write(self, label: &str, group: Option<&str>, credit: &str) -> Result<usize, bridge::ImportError> {
+    fn refresh(self, label: &str, group: &str, credit: &str, asked: String, o: &NlcsOptions, area: vector::Rect) -> Result<bridge::Refreshed, bridge::ImportError> {
+        bridge::credited(label, [credit.to_owned()], || {
+            let mut all = Vec::new();
+            for (spec, e) in self.layers {
+                bridge::ensure_nlcs_layer(&spec);
+                all.extend(e);
+            }
+            bridge::refresh_import(label, group, all, &bridge::Delivery { asked: vec![asked], labels: o.labels, area: Some(area), clipped: o.clip, ..bridge::Delivery::default() })
+        })
+        .map_err(|message| bridge::ImportError { message, left_output: true })
+    }
+    fn write(self, label: &str, credit: &str) -> Result<usize, bridge::ImportError> {
         bridge::credited(label, [credit.to_owned()], || {
             let mut all = Vec::new();
             let mut first_data = None;
             for (spec, e) in self.layers {
                 bridge::ensure_nlcs_layer(&spec);
-                if group.is_none() && first_data.is_none() {
+                if first_data.is_none() {
                     first_data = e.iter().find_map(|x| x.common().extended_data.get_record(bridge::XDATA_APP).cloned());
                 }
                 all.extend(e);
-            }
-            if let Some(group) = group {
-                return bridge::add_imported_entities(label, group, all).map(|h| h.len());
             }
             let handles = bridge::add_entities_handles(label, all)?;
             if let (Some(h), Some(r)) = (handles.first(), first_data) {
@@ -210,8 +218,8 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
     if n == 0 {
         return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")).into());
     }
-    let written = out.write(tr("Hoogtepunten", "Spot heights"), Some(src.short()), src.attribution())?;
-    Ok(format!("{n} {} ({} m {}, {}) — {written} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), tr("elementen op", "entities on"), s_spec.name))
+    let written = out.refresh(tr("Hoogtepunten", "Spot heights"), src.short(), src.attribution(), format!("hoogtepunten {step}"), o, rect)?;
+    Ok(written.tell(format!("{n} {} ({} m {}, {}) — {} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), written.in_drawing(), tr("elementen op", "entities on"), s_spec.name)))
 }
 
 pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
@@ -282,9 +290,9 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
     if count == 0 {
         return Err(format!("{} {interval} m ({} {:.2} m)", tr("geen hoogtelijnen met interval", "no contour lines at an interval of"), tr("hoogteverschil", "height range"), range.1 - range.0).into());
     }
-    let written = out.write(tr("Hoogtelijnen", "Contour lines"), Some(src.short()), src.attribution())?;
-    Ok(format!(
-        "{count} {}, {} – {} m {} {} {} m ({} m {}, {}{}) — {written} {}.",
+    let written = out.refresh(tr("Hoogtelijnen", "Contour lines"), src.short(), src.attribution(), format!("hoogtelijnen {interval}"), o, rect)?;
+    Ok(written.tell(format!(
+        "{count} {}, {} – {} m {} {} {} m ({} m {}, {}{}) — {} {}.",
         tr("hoogtelijnen", "contour lines"),
         height_text(range.0, 2, &src),
         height_text(range.1, 2, &src),
@@ -295,8 +303,9 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
         tr("raster", "grid"),
         src.label(),
         if opt.smooth { tr(", gladgestreken", ", smoothed") } else { "" },
+        written.in_drawing(),
         tr("elementen", "entities")
-    ))
+    )))
 }
 
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
@@ -482,7 +491,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         let t = txt(at, &label, 3.5, 0.0, &section_t, false);
         out.put(&section_t, vec![t]);
     }
-    let n = out.write(&format!("{} {name}", tr("Lengteprofiel", "Longitudinal profile")), None, src.attribution())?;
+    let n = out.write(&format!("{} {name}", tr("Lengteprofiel", "Longitudinal profile")), src.attribution())?;
     let missing = stations.iter().filter(|s| s.ground.is_none()).count();
     let mut msg = format!(
         "{} {name}–{name}': {:.1} m, {} stations, {} – {} m {} ({n} {}).",
@@ -645,6 +654,7 @@ mod tests {
                     PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
                     PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
                     PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
+                    PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
                     PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::new(2))),
                     PluginRequest::GetSystemVariable { .. } => PluginResponse::SystemVariable(None),
                     other => panic!("unexpected request: {other:?}"),
@@ -662,7 +672,7 @@ mod tests {
         out.put(&spec, crosses);
         let host = Arc::new(Host::default());
         let target = bridge::Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None, writes: Default::default() };
-        let result = bridge::with_command_context(target, None, None, || out.write("Hoogtepunten", Some("AHN"), "AHN"));
+        let result = bridge::with_command_context(target, None, None, || out.refresh("Hoogtepunten", "AHN", "AHN", String::new(), &NlcsOptions::default(), [0.0; 4]));
         let error: bridge::ImportError = result.unwrap_err().into();
         assert_eq!(host.batches.lock().unwrap().len(), 2, "the first batch was accepted before the error");
         assert!(error.left_output, "a writer error is taken as having left output: {}", error.message);
