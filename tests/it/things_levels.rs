@@ -73,7 +73,7 @@ fn levels_that_contradict_each_other_are_marked_and_a_marked_depth_is_not_counte
     let by_depth = include_str!("../../assets/kinds/manhole@1.json").replace("\"revision\": 1", "\"revision\": 99").replace(r#""by": ["status", "material"]"#, r#""by": ["depth"]"#);
     let kinds = Kinds::shipped().unwrap().with(vec![Kind::parse(&by_depth).unwrap()]).unwrap();
     let mut doc = CadDocument::new();
-    for app in [open_infra::identity::APP, open_infra::things::record::APP] {
+    for app in [open_infra::identity::APP, open_infra::identity::VIEW_APP, open_infra::things::record::APP] {
         let mut a = ocs_plugin_api::host::codec::tables::AppId::new(app);
         a.handle = doc.allocate_handle();
         doc.app_ids.add(a).unwrap();

@@ -93,7 +93,7 @@ pub(crate) struct Drawn {
 }
 
 pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
-    for app in [open_infra::identity::APP, open_infra::things::record::APP] {
+    for app in [open_infra::identity::APP, open_infra::identity::VIEW_APP, open_infra::things::record::APP] {
         register(doc, app);
     }
     let delivery = Uuid::new_v4();
