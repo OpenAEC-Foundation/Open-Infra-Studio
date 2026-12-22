@@ -527,8 +527,12 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     drop(back);
     let time = now();
     let frozen_views: Vec<Named> = c.views.iter().cloned().map(|v| with_frozen(v, true)).collect();
-    let revised = bridge::as_one_step(tr("Open Infra: uitgeven", "Open Infra: issue"), || {
-        let revised = if ch.revision { Some(new_revision()?.0) } else { None };
+    let (revised, unrevised) = bridge::as_one_step(tr("Open Infra: uitgeven", "Open Infra: issue"), || {
+        let revised = match ch.revision.then(new_revision) {
+            Some(Ok((revised, _))) => (Some(revised), None),
+            Some(Err(why)) => (None, Some(why)),
+            None => (None, None),
+        };
         bridge::xrecords_write(&owned(PATH), record(n, &time, &c, ch, &sent, &files))?;
         if !frozen_views.is_empty() {
             bridge::xrecords_write(&owned(place::VIEW_PATH), frozen_views)?;
@@ -560,6 +564,7 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         "watched": {"names": watch.names.len(), "paths": watch.paths.len()},
         "shown": shown.json(),
         "revision": revised,
+        "unrevised": unrevised,
         "unsaved": unsaved,
     });
     let in_sight = if shown.is_empty() { String::new() } else { format!(" {} {}.", tr("Zichtbaar meegegaan:", "Sent along in plain sight:"), shown.says()) };
@@ -575,15 +580,18 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         ),
         frozen_says(c.views.len()),
     );
-    let says = match report["unsaved"].as_str() {
-        Some(why) => format!("{says} {} {why}", keep_the_record()),
-        None => says,
-    };
+    let says = [says].into_iter().chain(still_to_do(&report)).collect::<Vec<_>>().join(" ");
     Ok((report, says))
 }
 
-fn keep_the_record() -> &'static str {
-    tr("De tekening zelf is daarna niet opgeslagen. Sla die alsnog op, anders staat deze uitgifte er niet in:", "The drawing itself was not saved afterwards. Save it, or it will not remember this issue:")
+fn still_to_do(report: &Json) -> Vec<String> {
+    [
+        ("unrevised", tr("De labels in de tekening zelf zijn niet bijgewerkt, in de kopie wel. Kies later opnieuw een nieuwe revisie:", "The labels in the drawing itself were not brought up to date, those in the copy were. Choose a new revision again later:")),
+        ("unsaved", tr("De tekening zelf is daarna niet opgeslagen. Sla die alsnog op, anders staat deze uitgifte er niet in:", "The drawing itself was not saved afterwards. Save it, or it will not remember this issue:")),
+    ]
+    .into_iter()
+    .filter_map(|(what, says)| Some(format!("{says} {}", report[what].as_str()?)))
+    .collect()
 }
 
 fn frozen_says(n: usize) -> String {
@@ -741,9 +749,9 @@ fn issued(outcome: Result<(Json, String), String>) {
             let name = |p: &Json| p.as_str().map(Path::new).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
             let files: Vec<String> = [name(&v["file"]), name(&v["ifc"]["file"])].into_iter().flatten().collect();
             let done = format!("{} {}: {}", tr("Uitgifte", "Issue"), v["issue"], files.join(&format!(" {} ", tr("en", "and"))));
-            match v["unsaved"].as_str() {
-                Some(why) => (TextStyle::Warning, format!("{done}. {} {why}", keep_the_record())),
-                None => (TextStyle::Success, done),
+            match still_to_do(v) {
+                left if left.is_empty() => (TextStyle::Success, done),
+                left => (TextStyle::Warning, format!("{done}. {}", left.join(" "))),
             }
         }
         Err(e) => (TextStyle::Danger, e.clone()),

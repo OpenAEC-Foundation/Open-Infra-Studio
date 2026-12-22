@@ -98,7 +98,7 @@ pub fn write(doc: &CadDocument, path: &Path) -> Result<Format, String> {
 }
 
 pub fn same_file(a: &Path, b: &Path) -> bool {
-    a.canonicalize().ok().is_some_and(|a| b.canonicalize().ok() == Some(a))
+    a == b || a.canonicalize().ok().is_some_and(|a| b.canonicalize().ok() == Some(a))
 }
 
 fn convert(from: &Path, to: &Path) -> Result<(), String> {
