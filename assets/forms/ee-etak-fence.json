@@ -1,0 +1,139 @@
+{
+  "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east19",
+    "checked": "2026-12-22T20:34:36.060555109+01:00",
+    "digest": "c3e892e6496a5562",
+    "expect": {
+      "values": [
+        {
+          "equals": "659572.740 6474858.432",
+          "id": "1916910",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "5 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        659512,
+        6474798,
+        659643,
+        6474932
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "countries": [
+    "EE"
+  ],
+  "coverage": {
+    "box": [
+      21.7,
+      57.5,
+      28.3,
+      59.8
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "ee-etak-fence",
+  "label": {
+    "nl": "Hekwerken (Estland, ETAK)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "tyyp",
+          "op": "=",
+          "value": 10
+        }
+      ],
+      "name": "etak:e_405_piire_j"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "unique object ID of Estonian topographic database"
+      },
+      "kind": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "LAYER E_405_piire_j kood 405 – barrier"
+      },
+      "properties.fence_type": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "10 – fence"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "LAYER E_405_piire_j kood 405 – barrier"
+      }
+    },
+    "identifier": [
+      "etak_id"
+    ],
+    "identity": "unknown",
+    "kind": "fence",
+    "position": null,
+    "properties": {
+      "fence_type": {
+        "value": "fence"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Fences (Estonia, ETAK)",
+    "et": "Piirdeaiad (ETAK)"
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 1,
+  "subject": "structures",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+        "says": "ETAK andmed on avaandmed"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "Lepinguga nõustumine annab litsentsisaajale õiguse andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/etak/wfs"
+}

@@ -1,0 +1,136 @@
+{
+  "attribution": "Eurométropole de Strasbourg, points d'eau incendie (Licence Ouverte 2.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west30",
+    "checked": "2026-12-22T20:27:14.029061897+01:00",
+    "digest": "0a26183e8c9ccd65",
+    "expect": {
+      "values": [
+        {
+          "equals": "7.74412574 48.57891686",
+          "id": "CV1443",
+          "property": "position",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": "7.74680189 48.58046092",
+          "id": "CV1317",
+          "property": "position",
+          "tolerance": 1e-6
+        }
+      ]
+    },
+    "result": "151 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        7.74,
+        48.575,
+        7.755,
+        48.585
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      7.55,
+      48.42,
+      7.86,
+      48.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-strasbourg-hydrant",
+  "label": {
+    "en": "Fire hydrants (Strasbourg)",
+    "nl": "Brandkranen (Straatsburg)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "identifiant",
+          "op": "notnull"
+        }
+      ],
+      "name": "deci_pei"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/deci_pei",
+        "says": "les informations concernant les Points d’Eau Incendie"
+      },
+      "identifier": {
+        "at": "field identifiant",
+        "says": "identifiant"
+      },
+      "kind": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/deci_pei",
+        "says": "les informations concernant les Points d’Eau Incendie"
+      },
+      "status": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/deci_pei",
+        "says": "les informations concernant les Points d’Eau Incendie"
+      }
+    },
+    "identifier": [
+      "identifiant"
+    ],
+    "identity": "unknown",
+    "kind": "hydrant",
+    "position": null,
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Public fire hydrants of Strasbourg",
+    "fr": "Points d'eau incendie publics de l'Eurométropole de Strasbourg"
+  },
+  "provider": "Ville et Eurométropole de Strasbourg",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/deci_pei",
+        "says": "Licence Ouverte v2.0 (Etalab)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de l’exploiter à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la communiquer, la reproduire, la copier"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/deci_pei",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+    ]
+  },
+  "url": "https://data.strasbourg.eu"
+}

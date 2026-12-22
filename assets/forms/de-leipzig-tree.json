@@ -1,0 +1,162 @@
+{
+  "attribution": "Stadt Leipzig, dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east14",
+    "checked": "2026-12-22T20:15:22.440960169+01:00",
+    "digest": "7ac15ac6dabd05db",
+    "expect": {
+      "values": [
+        {
+          "equals": "Tilia species",
+          "id": "146431/Zweenfurther Straße 021 (002800)",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "146437/Zweenfurther Straße 021 (002800)",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "321321.858 5690810.026",
+          "id": "146431/Zweenfurther Straße 021 (002800)",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "42 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        321270,
+        5690800,
+        321330,
+        5690870
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      12.23,
+      51.23,
+      12.55,
+      51.45
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-leipzig-tree",
+  "label": {
+    "nl": "Gemeentelijke bomen (Leipzig)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "ga_lang_wiss",
+          "op": "!=",
+          "value": "Bestandsfläche"
+        },
+        {
+          "field": "ga_lang_wiss",
+          "op": "!=",
+          "value": "waldartiger Bestand"
+        },
+        {
+          "field": "strasse",
+          "op": "!=",
+          "value": ""
+        }
+      ],
+      "name": "OpenData:Baeume"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field baumnummer",
+        "says": "baumnummer"
+      },
+      "kind": {
+        "at": "page https://opendata.leipzig.de/api/3/action/package_show?id=baumkataster-stadt-leipzig1",
+        "says": "Das Baumkataster enthält Baumstandorte im öffentlichen Straßenraum und Bäume auf Liegenschaften der Stadt Leipzig"
+      },
+      "properties.species": {
+        "at": "field ga_lang_wiss",
+        "says": "ga_lang_wiss"
+      },
+      "properties.species.missing": {
+        "at": "field ga_lang_wiss",
+        "says": "unbekannt"
+      }
+    },
+    "identifier": [
+      "baumnummer",
+      "strasse"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "from": "ga_lang_wiss",
+        "missing": [
+          "unbekannt",
+          "nicht bestimmt",
+          "Unklar"
+        ]
+      }
+    }
+  },
+  "name": {
+    "de": "Baumkataster (Leipzig)",
+    "en": "City trees (Leipzig)"
+  },
+  "provider": "Stadt Leipzig",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.leipzig.de/api/3/action/package_show?id=baumkataster-stadt-leipzig1",
+        "says": "http://dcat-ap.de/def/licenses/dl-by-de/2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.leipzig.de/api/3/action/package_show?id=baumkataster-stadt-leipzig1",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://geodienste.leipzig.de/l3/OpenData/wfs"
+}
