@@ -1,0 +1,161 @@
+{
+  "attribution": "Natura 2000, Ministerie van LVVN / RVO, via PDOK",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nlc",
+    "checked": "2026-12-22T11:32:42.717247257+01:00",
+    "digest": "51349a700f2d7efc",
+    "expect": {
+      "values": [
+        {
+          "equals": "Norgerholt",
+          "id": "451",
+          "property": "name",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "22",
+          "id": "451",
+          "property": "code",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "protected",
+          "id": "451",
+          "property": "level",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "1 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        226061,
+        563463,
+        226718,
+        564224
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "forms-nl",
+  "form": 1,
+  "id": "nl-natura2000",
+  "layers": [
+    {
+      "name": "natura2000"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field objectid",
+        "says": "objectid"
+      },
+      "kind": {
+        "at": "page https://api.pdok.nl/rvo/natura2000/ogc/v1?f=json",
+        "says": "Natura 2000 is het samenhangend netwerk van beschermde natuurgebieden in de Europese Unie bestaande uit Vogelrichtlijn- en Habitatrichtlijngebieden."
+      },
+      "properties.code": {
+        "at": "field nr",
+        "says": "nr"
+      },
+      "properties.level": {
+        "at": "page https://api.pdok.nl/rvo/natura2000/ogc/v1?f=json",
+        "says": "Natura 2000 is het samenhangend netwerk van beschermde natuurgebieden in de Europese Unie bestaande uit Vogelrichtlijn- en Habitatrichtlijngebieden."
+      },
+      "properties.name": {
+        "at": "field naam_n2k",
+        "says": "naam_n2k"
+      },
+      "status": {
+        "at": "page https://api.pdok.nl/rvo/natura2000/ogc/v1?f=json",
+        "says": "Grenswijzigingen zijn bijgewerkt tot de datum van uitgifte van dit bestand."
+      }
+    },
+    "identifier": [
+      "objectid"
+    ],
+    "identity": "unknown",
+    "kind": "boundary",
+    "properties": {
+      "code": {
+        "from": "nr"
+      },
+      "level": {
+        "value": "protected"
+      },
+      "name": {
+        "from": "naam_n2k"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://api.pdok.nl/rvo/natura2000/ogc/v1?f=json",
+          "says": "In gebieden waar nog geen definitief Natura 2000-aanwijzingsbesluit van kracht is, is de grens van het ontwerpbesluit gehanteerd."
+        }
+      ]
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "countries": ["NL"],
+  "name": {
+    "en": "Natura 2000 areas",
+    "nl": "Natura 2000-gebieden"
+  },
+  "provider": "RVO",
+  "request_crs": "EPSG:28992",
+  "revision": 1,
+  "subject": "admin",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://api.pdok.nl/rvo/natura2000/ogc/v1?f=json",
+        "says": "Open data (publiek)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data",
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/mark/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/mark/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/mark/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://api.pdok.nl/rvo/natura2000/ogc/v1?f=json",
+      "https://creativecommons.org/publicdomain/mark/1.0/",
+      "https://www.pdok.nl/pdc-afnemers-van-data"
+    ]
+  },
+  "url": "https://api.pdok.nl/rvo/natura2000/ogc/v1"
+}

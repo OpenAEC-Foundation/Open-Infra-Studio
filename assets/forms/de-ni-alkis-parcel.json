@@ -1,0 +1,162 @@
+{
+  "attribution": "LGLN, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-alkis",
+    "checked": "2026-12-22T11:30:04.958446670+01:00",
+    "digest": "8986e560048c7826",
+    "expect": {
+      "values": [
+        {
+          "equals": 1628,
+          "id": "DENIAL4300009A0YFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": 62,
+          "id": "DENIAL4300009ABxFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "034880047002000038__",
+          "id": "DENIAL4300009A0YFL",
+          "property": "number",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "96 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        550000,
+        5802500,
+        550200,
+        5802700
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "coverage": {
+    "box": [
+      6.6,
+      51.2,
+      11.7,
+      54.0
+    ]
+  },
+  "countries": ["DE"],
+  "delivery": "objects",
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "de-ni-alkis-parcel",
+  "layers": [
+    {
+      "name": "ave:Flurstueck"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Multipolygon des Objekts"
+      },
+      "identifier": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstueck: OID des ALKIS-Flurstücks + Suffix „FL“"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Flurstueck"
+      },
+      "properties.district": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Gemarkung - Bezeichnung"
+      },
+      "properties.number": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstückskennzeichen NOTE Verbindung zum AAA-Objekt: AX_Flurstueck/flurstueckskennzeichen"
+      },
+      "properties.official_area": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.defined": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.unit": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
+      },
+      "status": {
+        "at": "page https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "from": "gemarkung"
+      },
+      "number": {
+        "from": "flstkennz"
+      },
+      "official_area": {
+        "from": "flaeche",
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {"nl": "Kadastrale percelen (Nedersaksen, ALKIS)"},
+  "name": {
+    "de": "Flurstücke (Niedersachsen, ALKIS)",
+    "en": "Cadastral parcels (Lower Saxony, ALKIS)"
+  },
+  "provider": "Landesamt für Geoinformation und Landesvermessung Niedersachsen (LGLN)",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Creative Commons Namensnennung – 4.0 International (CC BY 4.0)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach"
+}

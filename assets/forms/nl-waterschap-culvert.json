@@ -1,0 +1,275 @@
+{
+  "attribution": "Waterschappen, via Het Waterschapshuis en PDOK, CC BY-SA 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nlg",
+    "checked": "2026-12-22T12:09:14.942617504+01:00",
+    "digest": "e3dcf2f92bd33f3e",
+    "expect": {
+      "values": [
+        {
+          "equals": 0.7,
+          "id": "NL.WBHCODE.13.Duikersifonhevel.6304",
+          "property": "width",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "concrete",
+          "id": "NL.WBHCODE.13.Duikersifonhevel.6304",
+          "property": "material",
+          "tolerance": 0.0
+        },
+        {
+          "equals": 0.16,
+          "id": "NL.WBHCODE.13.Duikersifonhevel.15510",
+          "property": "width",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "plastic",
+          "id": "NL.WBHCODE.13.Duikersifonhevel.15510",
+          "property": "material",
+          "tolerance": 0.0
+        },
+        {
+          "equals": 0.16,
+          "id": "NL.WBHCODE.13.Duikersifonhevel.15511",
+          "property": "width",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "plastic",
+          "id": "NL.WBHCODE.13.Duikersifonhevel.15511",
+          "property": "material",
+          "tolerance": 0.0
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "NL.WBHCODE.13.Duikersifonhevel.15502",
+          "property": "width",
+          "tolerance": 0.0
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "NL.WBHCODE.13.Duikersifonhevel.15502",
+          "property": "culvert_shape",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "66 objects, 14 pieces of evidence found",
+    "sample": {
+      "area": [
+        96976,
+        472242,
+        97974,
+        473302
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "forms-nl",
+  "form": 1,
+  "id": "nl-waterschap-culvert",
+  "layers": [
+    {
+      "name": "duiker"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field nen3610id",
+        "says": "nen3610id"
+      },
+      "kind": {
+        "at": "page https://api.pdok.nl/hwh/waterschappen-kunstwerken-imwa/ogc/v2/collections/duiker?f=json",
+        "says": "Een kokervormige constructie, eventueel met een verhoogd/verlaagd middengedeelte, met als doel de wederzijdse verbinding tussen oppervlaktewater te waarborgen"
+      },
+      "properties.culvert_shape": {
+        "at": "page https://damo.hetwaterschapshuis.nl/DAMO%202.6/Objectenhandboek%20DAMO%202.6/html/DuikerSifonHevel.html",
+        "says": "Een aanduiding voor de vorm van de koker van de duiker, sifon of hevel."
+      },
+      "properties.culvert_shape.missing": {
+        "at": "page https://api.pdok.nl/hwh/waterschappen-kunstwerken-imwa/ogc/v2/collections/duiker/items?f=html&limit=100&bbox=4.5375,52.235,4.5525,52.245",
+        "says": "vormkoker Onbekend"
+      },
+      "properties.height": {
+        "at": "page https://damo.hetwaterschapshuis.nl/DAMO%202.6/Objectenhandboek%20DAMO%202.6/html/DuikerSifonHevel.html",
+        "says": "De maatgevende (inwendige) hoogte van de opening van het object."
+      },
+      "properties.height.defined": {
+        "at": "page https://damo.hetwaterschapshuis.nl/DAMO%202.6/Objectenhandboek%20DAMO%202.6/html/DuikerSifonHevel.html",
+        "says": "De maatgevende (inwendige) hoogte van de opening van het object."
+      },
+      "properties.height.missing": {
+        "at": "page https://api.pdok.nl/hwh/waterschappen-kunstwerken-imwa/ogc/v2/collections/duiker/items?f=html&limit=100&bbox=4.5375,52.235,4.5525,52.245",
+        "says": "hoogteopening 0 indicatiewaterkerend"
+      },
+      "properties.height.unit": {
+        "at": "page https://damo.hetwaterschapshuis.nl/DAMO%202.6/Objectenhandboek%20DAMO%202.6/html/DuikerSifonHevel.html",
+        "says": "De maatgevende (inwendige) hoogte van de opening van het object."
+      },
+      "properties.material": {
+        "at": "page https://damo.hetwaterschapshuis.nl/DAMO%202.6/Objectenhandboek%20DAMO%202.6/html/DuikerSifonHevel.html",
+        "says": "Soort materiaal waarvan de duiker is gemaakt."
+      },
+      "properties.width": {
+        "at": "page https://damo.hetwaterschapshuis.nl/DAMO%202.6/Objectenhandboek%20DAMO%202.6/html/DuikerSifonHevel.html",
+        "says": "De maatgevende (inwendige) breedte van de opening van de constructie."
+      },
+      "properties.width.defined": {
+        "at": "page https://damo.hetwaterschapshuis.nl/DAMO%202.6/Objectenhandboek%20DAMO%202.6/html/DuikerSifonHevel.html",
+        "says": "De maatgevende (inwendige) breedte van de opening van de constructie."
+      },
+      "properties.width.missing": {
+        "at": "page https://api.pdok.nl/hwh/waterschappen-kunstwerken-imwa/ogc/v2/collections/duiker/items?f=html&limit=100&bbox=4.5375,52.235,4.5525,52.245",
+        "says": "breedteopening 0 categoriewaterkering"
+      },
+      "properties.width.unit": {
+        "at": "page https://damo.hetwaterschapshuis.nl/DAMO%202.6/Objectenhandboek%20DAMO%202.6/html/DuikerSifonHevel.html",
+        "says": "De maatgevende (inwendige) breedte van de opening van de constructie."
+      },
+      "status": {
+        "at": "field statusobject",
+        "says": "statusobject"
+      }
+    },
+    "identifier": [
+      "nen3610id"
+    ],
+    "identity": "unknown",
+    "kind": "culvert",
+    "properties": {
+      "culvert_shape": {
+        "from": "vormkoker",
+        "map": {
+          "Eivormig": "egg",
+          "Rechthoekig": "box",
+          "Rond": "round"
+        },
+        "missing": [
+          "Onbekend"
+        ]
+      },
+      "height": {
+        "from": "hoogteopening",
+        "missing": [
+          0,
+          -999,
+          999,
+          99.99,
+          99,
+          9999
+        ],
+        "range": [
+          0.01,
+          14
+        ],
+        "unit": "m"
+      },
+      "material": {
+        "from": "typemateriaal",
+        "map": {
+          "PVC": "plastic",
+          "aluminium": "aluminium",
+          "beton": "concrete",
+          "gegolfd plaatstaal": "steel",
+          "gewapend beton": "concrete",
+          "gietijzer": "cast_iron",
+          "glad staal": "steel",
+          "hout": "timber",
+          "kunststof": "plastic",
+          "metselwerk": "masonry",
+          "plaatstaal": "steel",
+          "roestvrij staal": "steel",
+          "staal": "steel",
+          "voorgespannen beton": "concrete"
+        }
+      },
+      "width": {
+        "from": "breedteopening",
+        "missing": [
+          0,
+          -999,
+          999,
+          99.99,
+          99,
+          9999
+        ],
+        "range": [
+          0.01,
+          14
+        ],
+        "unit": "m"
+      }
+    },
+    "status": {
+      "field": "statusobject",
+      "map": {
+        "gerealiseerd": "existing"
+      }
+    }
+  },
+  "countries": ["NL"],
+  "name": {
+    "en": "Culverts of the water boards (IMWA)",
+    "nl": "Duikers van de waterschappen (IMWA)"
+  },
+  "provider": "Het Waterschapshuis",
+  "request_crs": "EPSG:28992",
+  "revision": 1,
+  "subject": "water",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://api.pdok.nl/hwh/waterschappen-kunstwerken-imwa/ogc/v2?f=json",
+        "says": "Gebruiksvoorwaarden (CC-BY-SA)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data",
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by-sa/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by-sa/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by-sa/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://api.pdok.nl/hwh/waterschappen-kunstwerken-imwa/ogc/v2?f=json",
+      "https://creativecommons.org/licenses/by-sa/4.0/",
+      "https://www.pdok.nl/pdc-afnemers-van-data"
+    ]
+  },
+  "url": "https://api.pdok.nl/hwh/waterschappen-kunstwerken-imwa/ogc/v2"
+}

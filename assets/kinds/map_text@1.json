@@ -1,0 +1,15 @@
+{
+  "kind": "map_text",
+  "revision": 1,
+  "name": {"en": "Map text", "nl": "Kaarttekst", "fr": "Texte de carte", "de": "Kartenschrift", "es": "Texto de mapa"},
+  "shape": "point",
+  "subject": "basemap",
+  "properties": {
+    "text": {"type": "text", "name": {"en": "Text", "nl": "Tekst"}, "words": [["text", "tekst", "texte", "textstring", "label", "name", "naam", "nom", "nombre", "nome", "bezeichnung", "beschriftung", "number", "nummer", "huisnummer"]], "against": ["type", "code"]},
+    "text_type": {"type": "term", "terms": ["street_name", "house_number", "place_name", "water_name", "building_name"], "names": {"en": {"street_name": "street name", "house_number": "house number", "place_name": "place name", "water_name": "water name", "building_name": "building name"}, "nl": {"street_name": "straatnaam", "house_number": "huisnummer", "place_name": "plaatsnaam", "water_name": "waternaam", "building_name": "gebouwnaam"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "class", "klasse", "classe", "style"]]},
+    "rotation": {"quantity": "angle", "name": {"en": "Rotation", "nl": "Draaiing"}, "words": [["rotation", "angle", "hoek", "rotatie", "draaiing", "orientation", "winkel", "angulo"]], "defined": {"en": "Direction in which the text reads"}}
+  },
+  "plan": [{"recipe": "label", "text": "{text}", "rotation": "rotation"}],
+  "count": [{"rule": "count", "by": ["text_type", "status"]}],
+  "text_only": true
+}

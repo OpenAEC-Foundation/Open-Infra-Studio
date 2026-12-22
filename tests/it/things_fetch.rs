@@ -360,10 +360,39 @@ fn area(simulator: &Simulator, source: &str) -> Area {
     }
 }
 
+fn crosses(a: [f64; 2], b: [f64; 2], area: [f64; 4]) -> bool {
+    let (mut from, mut to) = (0.0f64, 1.0f64);
+    (0..2).all(|i| {
+        let (start, step) = (a[i], b[i] - a[i]);
+        if step == 0.0 {
+            return (area[i]..=area[i + 2]).contains(&start);
+        }
+        let (near, far) = ((area[i] - start) / step, (area[i + 2] - start) / step);
+        from = from.max(near.min(far));
+        to = to.min(near.max(far));
+        from <= to
+    })
+}
+
+fn reaches(coordinates: &Json, area: [f64; 4]) -> bool {
+    let items = coordinates.as_array().unwrap();
+    if items[0].is_number() {
+        return meets(extent_of(coordinates), area);
+    }
+    if items[0][0].is_number() {
+        return items.windows(2).any(|pair| crosses(first_vertex(&pair[0]), first_vertex(&pair[1]), area));
+    }
+    items.iter().any(|part| reaches(part, area))
+}
+
 fn expected(simulator: &Simulator, keep: fn(&Json) -> bool) -> BTreeSet<String> {
     let b = served_box(simulator);
-    let lonlat = simulator.quirks.geographic;
-    simulator.records.iter().filter(|r| meets(if lonlat { r.lonlat_extent } else { r.extent }, b) && keep(&r.served))
+    let place = |r: &Record| match &r.lonlat {
+        Some(lonlat) if simulator.quirks.geographic => lonlat.clone(),
+        Some(_) => r.served["geometry"]["coordinates"].clone(),
+        None => esri_coordinates(&r.served["geometry"]),
+    };
+    simulator.records.iter().filter(|r| reaches(&place(r), b) && keep(&r.served))
         .map(|r| r.id.as_str().map_or_else(|| r.id.to_string(), str::to_owned)).collect()
 }
 

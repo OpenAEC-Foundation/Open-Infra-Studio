@@ -24,7 +24,7 @@ pub struct Source {
     attribution: String,
 }
 
-fn scale_at(code: &str, lon: f64, lat: f64) -> Option<f64> {
+pub(super) fn scale_at(code: &str, lon: f64, lat: f64) -> Option<f64> {
     let utm = crs::utm_code_for(lon, lat);
     let centre = crs::transform("EPSG:4326", &utm, [lon, lat]).ok()?;
     let to = Transformer::new(&utm, code).ok()?;
@@ -121,13 +121,27 @@ impl Source {
             }
         }
         if why.is_empty() {
-            return Err(tr(
-                "geen hoogtebron voor deze plek: geen gecontroleerd hoogteformulier dekt haar. Vul er een in (GIS_FORM_DRAFT), laat het controleren (GIS_FORM_CHECK) en bewaar het (GIS_FORM_SAVE), of kies er een met BRON=<formulier>.",
-                "no height source for this place: no checked heights form covers it. Fill one in (GIS_FORM_DRAFT), have it checked (GIS_FORM_CHECK) and save it (GIS_FORM_SAVE), or name one with BRON=<form>.",
-            )
-            .into());
+            return Err(Self::none_here(site, model));
         }
         Err(format!("{} {}", tr("geen hoogtebron voor deze plek:", "no height source for this place:"), why.join("; ")))
+    }
+
+    fn none_here(site: &Site, model: Model) -> String {
+        let fill_in = tr(
+            "Vul er een in (GIS_FORM_DRAFT), laat het controleren (GIS_FORM_CHECK) en bewaar het (GIS_FORM_SAVE).",
+            "Fill one in (GIS_FORM_DRAFT), have it checked (GIS_FORM_CHECK) and save it (GIS_FORM_SAVE).",
+        );
+        let surface = (model == Model::Ground).then(|| Self::candidates(site, Model::Surface).ok()?.into_iter().next()).flatten();
+        match surface {
+            Some((form, _)) => format!(
+                "{} {} {} CIV_TIN BRON={}. {fill_in}",
+                tr("geen hoogtebron voor deze plek: geen gecontroleerd hoogteformulier geeft hier het maaiveld.", "no height source for this place: no checked heights form gives the ground here."),
+                heights::form_name(&form),
+                tr("geeft wel de bovenkant van daken en bomen:", "does give the top of roofs and trees:"),
+                form.id,
+            ),
+            None => format!("{} {fill_in}", tr("geen hoogtebron voor deze plek: geen gecontroleerd hoogteformulier dekt haar.", "no height source for this place: no checked heights form covers it.")),
+        }
     }
 
     pub fn of_form(form: &crate::sources::form::Form, layer: Option<&str>, site: &Site) -> Result<Source, String> {

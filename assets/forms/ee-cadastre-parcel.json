@@ -1,0 +1,144 @@
+{
+  "attribution": "Katastriüksuste piirid: Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-baltic",
+    "checked": "2026-12-22T11:29:37.149809993+01:00",
+    "digest": "8a9a1469d4b47e8b",
+    "expect": {
+      "values": [
+        {
+          "equals": "78401:101:0002",
+          "id": "78401:101:0002",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "Kesklinna linnaosa",
+          "id": "78401:101:0016",
+          "property": "district",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "69 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        542400,
+        6589000,
+        542600,
+        6589200
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "coverage": {
+    "box": [
+      21.7,
+      57.5,
+      28.3,
+      59.8
+    ]
+  },
+  "countries": ["EE"],
+  "delivery": "objects",
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "ee-cadastre-parcel",
+  "layers": [
+    {
+      "name": "kataster:ky_kehtiv"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "Katastriüksuste piirid"
+      },
+      "identifier": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "tunnus Katastriüksuse tunnus"
+      },
+      "kind": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "Katastriüksused on avaandmed"
+      },
+      "properties.district": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "ay_nimi Asustusüksuse nimetus"
+      },
+      "properties.number": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "tunnus Katastriüksuse tunnus"
+      },
+      "status": {
+        "at": "layer",
+        "says": "kehtiv"
+      }
+    },
+    "identifier": [
+      "tunnus"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "from": "ay_nimi"
+      },
+      "number": {
+        "from": "tunnus"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {"nl": "Kadastrale percelen (Estland)"},
+  "name": {
+    "en": "Cadastral units (Estonia)",
+    "et": "Katastriüksused"
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "Katastriüksused on avaandmed"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/kataster/wfs"
+}

@@ -217,7 +217,7 @@ fn kinds_beside(file: &Path, mut known: Kinds) -> Result<Kinds, String> {
 }
 
 fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
-    let named = a.str("FORM").ok_or_else(|| tr("FORM ontbreekt: een formulierbestand of de id van een formulier in deze tekening", "FORM missing: a form file or the id of a form in this drawing").to_string())?;
+    let named = a.str("FORM").ok_or_else(|| tr("FORM ontbreekt: een formulierbestand of de id van een bron (GIS_FORM_LIST noemt ze)", "FORM missing: a form file or the id of a source (GIS_FORM_LIST names them)").to_string())?;
     let file = Path::new(named);
     let (form, kinds) = if file.is_file() {
         let kinds = kinds_beside(file, copies::kinds()?)?;
@@ -225,7 +225,13 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
         (Form::parse(&text, &kinds)?, kinds)
     } else {
         let kinds = copies::kinds()?;
-        let form = copies::form_here(named, &kinds)?.ok_or_else(|| format!("{named} · {}", tr("geen formulierbestand en geen formulier in deze tekening", "no form file and no form in this drawing")))?;
+        let form = match copies::form_here(named, &kinds)? {
+            Some(form) => form,
+            None => match crate::sources::store::open(named)? {
+                (form, true) => form,
+                (_, false) => return Err(crate::sources::store::unfinished()),
+            },
+        };
         (form, kinds)
     };
     let layers: Vec<String> = match a.str("LAYER") {

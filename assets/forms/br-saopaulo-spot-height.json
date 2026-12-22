@@ -1,0 +1,853 @@
+{
+  "attribution": "Prefeitura do Município de São Paulo, GeoSampa (CC BY-SA 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-br-saopaulo-spot-height",
+    "checked": "2026-12-22T15:11:48.058629977+01:00",
+    "digest": "9bb8ae08a5d06e6d",
+    "expect": {
+      "count": [
+        65,
+        66
+      ],
+      "values": [
+        {
+          "datum": "EPSG:5714",
+          "equals": 724.2,
+          "id": "222568",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5714",
+          "equals": 724.57,
+          "id": "226034",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5714",
+          "equals": 724.12,
+          "id": "336871",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5714",
+          "equals": 724.06,
+          "id": "222559",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5714",
+          "equals": 724.2,
+          "id": "222560",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5714",
+          "equals": 724.15,
+          "id": "222562",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5714",
+          "equals": 724.15,
+          "id": "222565",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5714",
+          "equals": 724.27,
+          "id": "222566",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5714",
+          "equals": 724.79,
+          "id": "222580",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5714",
+          "equals": 725.49,
+          "id": "222606",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": "334053.191 7395739.697",
+          "id": "222568",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "334176.001 7395784.907",
+          "id": "226034",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "334131.561 7395735.777",
+          "id": "336871",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "334001.060 7395922.338",
+          "id": "222559",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "66 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        334000.0,
+        7395700.0,
+        334400.0,
+        7396100.0
+      ],
+      "crs": "EPSG:31983"
+    }
+  },
+  "countries": [
+    "BR"
+  ],
+  "coverage": {
+    "box": [
+      -46.8269,
+      -24.0086,
+      -46.3626,
+      -23.3564
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam-africa",
+  "form": 1,
+  "id": "br-saopaulo-spot-height",
+  "label": {
+    "nl": "Hoogtepunten (São Paulo)"
+  },
+  "layers": [
+    {
+      "name": "geoportal:ponto_cotado"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field cd_identificador",
+        "says": "cd_identificador"
+      },
+      "kind": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
+        "says": "Identificação dos Pontos Cotados"
+      },
+      "properties.elevation": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
+        "says": "a indicação da sua altitude"
+      },
+      "properties.elevation.datum": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
+        "says": "altitudes referidas ao nível do mar"
+      },
+      "properties.elevation.defined": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
+        "says": "projeção ortogonal de um ponto do terreno plano sobre a superfície de referência com a indicação da sua altitude"
+      },
+      "properties.elevation.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "agent-latam-africa",
+            "expect": [
+              -20.0,
+              30.0
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "60 spot heights in the east of the city: terrain (Terrarium tiles, zoom 14) minus the value lies within -20.0 to 30.0 m for 100% of 60 read as metres, 0% as feet, 0% as centimetres; median 6.41 m.",
+            "rows": [
+              {
+                "id": "375860",
+                "reference": 771.16,
+                "value": 761.56
+              },
+              {
+                "id": "375938",
+                "reference": 802.05,
+                "value": 795.51
+              },
+              {
+                "id": "375946",
+                "reference": 799.86,
+                "value": 798.1
+              },
+              {
+                "id": "425357",
+                "reference": 771.52,
+                "value": 765.22
+              },
+              {
+                "id": "124750",
+                "reference": 768.3,
+                "value": 761.67
+              },
+              {
+                "id": "124751",
+                "reference": 768.21,
+                "value": 763.46
+              },
+              {
+                "id": "124754",
+                "reference": 767.6,
+                "value": 760.65
+              },
+              {
+                "id": "125055",
+                "reference": 803.75,
+                "value": 799.88
+              },
+              {
+                "id": "125068",
+                "reference": 770.39,
+                "value": 765.24
+              },
+              {
+                "id": "126661",
+                "reference": 771.4,
+                "value": 763.11
+              },
+              {
+                "id": "302979",
+                "reference": 791.71,
+                "value": 786.69
+              },
+              {
+                "id": "302980",
+                "reference": 794.72,
+                "value": 791.28
+              },
+              {
+                "id": "373788",
+                "reference": 798.66,
+                "value": 794.27
+              },
+              {
+                "id": "376385",
+                "reference": 795.12,
+                "value": 790.38
+              },
+              {
+                "id": "376386",
+                "reference": 797.02,
+                "value": 792.69
+              },
+              {
+                "id": "117232",
+                "reference": 799.03,
+                "value": 794.47
+              },
+              {
+                "id": "117233",
+                "reference": 801.23,
+                "value": 794.34
+              },
+              {
+                "id": "117234",
+                "reference": 801.94,
+                "value": 794.5
+              },
+              {
+                "id": "117235",
+                "reference": 800.58,
+                "value": 794.5
+              },
+              {
+                "id": "126674",
+                "reference": 790.69,
+                "value": 785.62
+              },
+              {
+                "id": "126675",
+                "reference": 788.57,
+                "value": 785.62
+              },
+              {
+                "id": "126676",
+                "reference": 796.54,
+                "value": 792.66
+              },
+              {
+                "id": "126677",
+                "reference": 798.28,
+                "value": 793.26
+              },
+              {
+                "id": "302497",
+                "reference": 795.21,
+                "value": 786.57
+              },
+              {
+                "id": "302499",
+                "reference": 778.39,
+                "value": 772.53
+              },
+              {
+                "id": "302500",
+                "reference": 782.37,
+                "value": 775.67
+              },
+              {
+                "id": "302501",
+                "reference": 793.27,
+                "value": 783.89
+              },
+              {
+                "id": "302502",
+                "reference": 789.25,
+                "value": 780.43
+              },
+              {
+                "id": "302507",
+                "reference": 781.69,
+                "value": 774.4
+              },
+              {
+                "id": "302508",
+                "reference": 785.67,
+                "value": 780.54
+              },
+              {
+                "id": "302681",
+                "reference": 780.95,
+                "value": 775.46
+              },
+              {
+                "id": "303542",
+                "reference": 781.16,
+                "value": 772.18
+              },
+              {
+                "id": "303545",
+                "reference": 799.04,
+                "value": 792.52
+              },
+              {
+                "id": "304710",
+                "reference": 768.58,
+                "value": 765.13
+              },
+              {
+                "id": "304711",
+                "reference": 771.54,
+                "value": 765.47
+              },
+              {
+                "id": "306333",
+                "reference": 800.54,
+                "value": 794.3
+              },
+              {
+                "id": "372787",
+                "reference": 798.97,
+                "value": 794.4
+              },
+              {
+                "id": "372788",
+                "reference": 793.93,
+                "value": 787.31
+              },
+              {
+                "id": "372789",
+                "reference": 781.23,
+                "value": 774.44
+              },
+              {
+                "id": "372791",
+                "reference": 782.82,
+                "value": 775.88
+              },
+              {
+                "id": "372792",
+                "reference": 789.58,
+                "value": 783.54
+              },
+              {
+                "id": "372793",
+                "reference": 788.33,
+                "value": 780.82
+              },
+              {
+                "id": "372794",
+                "reference": 791.44,
+                "value": 781.95
+              },
+              {
+                "id": "372798",
+                "reference": 779.36,
+                "value": 773.3
+              },
+              {
+                "id": "372799",
+                "reference": 787.25,
+                "value": 781.49
+              },
+              {
+                "id": "373789",
+                "reference": 799.39,
+                "value": 794.47
+              },
+              {
+                "id": "374827",
+                "reference": 788.82,
+                "value": 780.92
+              },
+              {
+                "id": "374828",
+                "reference": 783.81,
+                "value": 775.9
+              },
+              {
+                "id": "374829",
+                "reference": 781.62,
+                "value": 773.78
+              },
+              {
+                "id": "375947",
+                "reference": 773.64,
+                "value": 765.54
+              },
+              {
+                "id": "375948",
+                "reference": 779.96,
+                "value": 765.93
+              },
+              {
+                "id": "376389",
+                "reference": 777.37,
+                "value": 766.79
+              },
+              {
+                "id": "424759",
+                "reference": 800.1,
+                "value": 792.92
+              },
+              {
+                "id": "424761",
+                "reference": 786.56,
+                "value": 783.32
+              },
+              {
+                "id": "424762",
+                "reference": 788.03,
+                "value": 781.77
+              },
+              {
+                "id": "424764",
+                "reference": 785.27,
+                "value": 775.6
+              },
+              {
+                "id": "424885",
+                "reference": 779.03,
+                "value": 766.12
+              },
+              {
+                "id": "425041",
+                "reference": 782.3,
+                "value": 774.87
+              },
+              {
+                "id": "425042",
+                "reference": 788.55,
+                "value": 780.44
+              },
+              {
+                "id": "425358",
+                "reference": 768.25,
+                "value": 765.54
+              }
+            ],
+            "sample": {
+              "area": [
+                347000.0,
+                7389000.0,
+                347500.0,
+                7389500.0
+              ],
+              "crs": "EPSG:31983"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "checker-north",
+            "expect": [
+              -20.0,
+              30.0
+            ],
+            "objects": 50,
+            "on": "2026-12-22",
+            "result": "50 random spot heights of 450 in the north-west of the city: terrain (Terrarium tiles, zoom 14, bilinear) minus the value lies within -20.0 to 30.0 m for 100% of 50 read as metres, 0% as feet, 0% as centimetres; differences 1.11 to 13.30 m, median 6.27 m. None falls outside. 50 more in the south (331000 7378000 to 331700 7378700) all fit as well, median 5.62 m.",
+            "rows": [
+              {
+                "id": "199664",
+                "reference": 772.616,
+                "value": 766.89
+              },
+              {
+                "id": "400462",
+                "reference": 746.785,
+                "value": 734.59
+              },
+              {
+                "id": "213752",
+                "reference": 774.234,
+                "value": 765.48
+              },
+              {
+                "id": "212086",
+                "reference": 775.098,
+                "value": 768.85
+              },
+              {
+                "id": "332066",
+                "reference": 765.971,
+                "value": 763.64
+              },
+              {
+                "id": "199699",
+                "reference": 733.782,
+                "value": 728.28
+              },
+              {
+                "id": "431173",
+                "reference": 733.313,
+                "value": 728.62
+              },
+              {
+                "id": "213751",
+                "reference": 770.002,
+                "value": 760.62
+              },
+              {
+                "id": "199679",
+                "reference": 759.035,
+                "value": 745.73
+              },
+              {
+                "id": "197982",
+                "reference": 763.153,
+                "value": 760.97
+              },
+              {
+                "id": "207121",
+                "reference": 750.443,
+                "value": 749.26
+              },
+              {
+                "id": "207092",
+                "reference": 741.453,
+                "value": 733.59
+              },
+              {
+                "id": "326956",
+                "reference": 752.733,
+                "value": 743.23
+              },
+              {
+                "id": "397365",
+                "reference": 755.164,
+                "value": 742.68
+              },
+              {
+                "id": "199678",
+                "reference": 758.275,
+                "value": 746.73
+              },
+              {
+                "id": "210512",
+                "reference": 772.69,
+                "value": 764.54
+              },
+              {
+                "id": "400918",
+                "reference": 757.221,
+                "value": 747.71
+              },
+              {
+                "id": "400813",
+                "reference": 751.215,
+                "value": 749.53
+              },
+              {
+                "id": "212093",
+                "reference": 763.244,
+                "value": 760.28
+              },
+              {
+                "id": "207094",
+                "reference": 746.521,
+                "value": 738.92
+              },
+              {
+                "id": "207140",
+                "reference": 769.305,
+                "value": 763.19
+              },
+              {
+                "id": "397363",
+                "reference": 757.252,
+                "value": 749.36
+              },
+              {
+                "id": "212097",
+                "reference": 752.046,
+                "value": 744.8
+              },
+              {
+                "id": "197989",
+                "reference": 758.992,
+                "value": 752.38
+              },
+              {
+                "id": "400460",
+                "reference": 764.245,
+                "value": 756.77
+              },
+              {
+                "id": "198004",
+                "reference": 761.845,
+                "value": 757.4
+              },
+              {
+                "id": "399494",
+                "reference": 738.781,
+                "value": 734.5
+              },
+              {
+                "id": "213747",
+                "reference": 774.988,
+                "value": 773.79
+              },
+              {
+                "id": "326961",
+                "reference": 736.051,
+                "value": 730.64
+              },
+              {
+                "id": "212111",
+                "reference": 751.314,
+                "value": 739.46
+              },
+              {
+                "id": "197971",
+                "reference": 763.453,
+                "value": 761.55
+              },
+              {
+                "id": "396882",
+                "reference": 735.881,
+                "value": 728.49
+              },
+              {
+                "id": "326948",
+                "reference": 760.04,
+                "value": 750.33
+              },
+              {
+                "id": "212102",
+                "reference": 758.886,
+                "value": 755.4
+              },
+              {
+                "id": "401381",
+                "reference": 771.899,
+                "value": 764.78
+              },
+              {
+                "id": "326942",
+                "reference": 771.627,
+                "value": 769.34
+              },
+              {
+                "id": "332067",
+                "reference": 774.149,
+                "value": 768.28
+              },
+              {
+                "id": "210526",
+                "reference": 753.632,
+                "value": 740.89
+              },
+              {
+                "id": "326952",
+                "reference": 759.657,
+                "value": 748.59
+              },
+              {
+                "id": "199662",
+                "reference": 769.784,
+                "value": 767.6
+              },
+              {
+                "id": "330199",
+                "reference": 751.927,
+                "value": 741.41
+              },
+              {
+                "id": "432668",
+                "reference": 755.54,
+                "value": 753.42
+              },
+              {
+                "id": "325135",
+                "reference": 771.267,
+                "value": 763.33
+              },
+              {
+                "id": "204740",
+                "reference": 738.058,
+                "value": 732.91
+              },
+              {
+                "id": "207148",
+                "reference": 772.483,
+                "value": 761.95
+              },
+              {
+                "id": "207123",
+                "reference": 753.432,
+                "value": 752.32
+              },
+              {
+                "id": "399504",
+                "reference": 768.925,
+                "value": 762.66
+              },
+              {
+                "id": "326954",
+                "reference": 755.112,
+                "value": 749.31
+              },
+              {
+                "id": "324947",
+                "reference": 761.578,
+                "value": 758.78
+              },
+              {
+                "id": "324949",
+                "reference": 744.312,
+                "value": 739.77
+              }
+            ],
+            "sample": {
+              "area": [
+                326000.0,
+                7400000.0,
+                327000.0,
+                7401000.0
+              ],
+              "crs": "EPSG:31983"
+            }
+          }
+        }
+      },
+      "properties.point_type": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
+        "says": "Ponto Cotado"
+      },
+      "status": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
+        "says": "projeção ortogonal de um ponto do terreno plano"
+      }
+    },
+    "identifier": [
+      "cd_identificador"
+    ],
+    "identity": "unknown",
+    "kind": "spot_height",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "datum": "EPSG:5714",
+        "from": "cd_altitude",
+        "unit": "m"
+      },
+      "point_type": {
+        "value": "spot"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Spot heights, São Paulo",
+    "pt": "Ponto Cotado, São Paulo"
+  },
+  "provider": "Prefeitura do Município de São Paulo, GeoSampa",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
+        "says": "license"
+      },
+      {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by-sa/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      },
+      "public_sample": {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
+      "https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+      "https://creativecommons.org/licenses/by-sa/4.0/"
+    ]
+  },
+  "url": "http://wms.geosampa.prefeitura.sp.gov.br/geoserver/geoportal/wfs?SERVICE=WFS"
+}

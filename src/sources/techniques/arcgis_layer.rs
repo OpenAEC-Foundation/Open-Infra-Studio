@@ -4,7 +4,7 @@ use serde_json::{json, Value as Json};
 
 use crate::gis::{crs, http};
 use crate::lang::tr;
-use crate::sources::fetch::{condition, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Technique, condition, may_be_cut_off};
 use crate::sources::form;
 use crate::sources::meaning::text;
 
@@ -41,9 +41,10 @@ impl Domains {
     }
 
     fn name(&self, properties: &mut serde_json::Map<String, Json>) {
-        let subtype = self.subtype_field.as_ref().and_then(|f| text(&properties[f.as_str()])).and_then(|code| self.subtypes.get(&code));
+        let subtype_field = self.subtype_field.as_ref().and_then(|wanted| properties.keys().find(|k| k.eq_ignore_ascii_case(wanted)).cloned());
+        let subtype = subtype_field.as_ref().and_then(|f| text(&properties[f.as_str()])).and_then(|code| self.subtypes.get(&code));
         let mut named = Vec::new();
-        if let (Some(field), Some((name, _))) = (&self.subtype_field, subtype) {
+        if let (Some(field), Some((name, _))) = (&subtype_field, subtype) {
             named.push((field.clone(), name.clone()));
         }
         for (field, value) in properties.iter() {
@@ -55,6 +56,12 @@ impl Domains {
         for (field, name) in named {
             properties.insert(format!("{field}{NAMED}"), Json::String(name));
         }
+    }
+
+    fn said(&self) -> String {
+        let coded = self.shared.iter().chain(self.subtypes.values().flat_map(|(_, domains)| domains));
+        let lines: BTreeSet<String> = coded.flat_map(|(field, codes)| codes.iter().map(move |(code, name)| format!("{field}: {code} = {name}"))).collect();
+        lines.into_iter().collect::<Vec<_>>().join("\n")
     }
 
     fn fields(&self) -> Vec<Field> {
@@ -95,7 +102,7 @@ fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
     let json = server.json(url)?;
     match json.get("error") {
         Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked),
-        Some(error) => Err(Fault::Failed(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
+        Some(error) => Err(Fault::Refused(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
         None => Ok(json),
     }
 }
@@ -181,6 +188,10 @@ impl Technique for Reader {
         }
     }
 
+    fn owner_says(&self, form: &crate::sources::form::Form, caller: &http::Caller) -> OwnerSays {
+        super::arcgis::owner_says(form, caller)
+    }
+
     fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault> {
         let root = answer(server, &http::with_params(&server.form.url, &[("f", "json".into())]))?;
         let mut offered: Vec<Offered> = root["layers"].as_array().into_iter().flatten()
@@ -211,7 +222,8 @@ impl Technique for Reader {
                     name,
                 })
             }).collect();
-        fields.extend(Domains::of(&layer).fields());
+        let domains = Domains::of(&layer);
+        fields.extend(domains.fields());
         Ok(Offered {
             name: server.layer.name.clone(),
             title: layer["name"].as_str().unwrap_or_default().to_owned(),
@@ -223,7 +235,7 @@ impl Technique for Reader {
             identifier: layer["objectIdField"].as_str().map(str::to_owned),
             count: None,
             size: None,
-            said: crate::sources::fetch::said(&layer),
+            said: format!("{}\n{}", crate::sources::fetch::said(&layer), domains.said()),
         })
     }
 
@@ -436,7 +448,8 @@ impl Session for Layer<'_> {
             return self.by_ids(bbox, room, &out, count).unwrap_or_else(|| match self.ask(bbox, &out) {
                 Ok(page) => {
                     part.features = page["features"].as_array().into_iter().flatten().map(|f| feature(f, &self.oid, &self.domains)).collect();
-                    Part { end: if exceeded(&page) { End::Capped } else { End::All }, ..part }
+                    let cut_off = exceeded(&page) || count.is_none() && may_be_cut_off(part.features.len() as u64, self.page);
+                    Part { end: if cut_off { End::Capped } else { End::All }, ..part }
                 }
                 Err(fault) => Part { end: fault.into(), ..part },
             });
@@ -462,8 +475,9 @@ impl Session for Layer<'_> {
             if fresh == 0 {
                 return Part { end: End::Repeated, ..part };
             }
+            let cut_off = exceeded(&page) || count.is_none() && may_be_cut_off(features.len() as u64, size);
             part.features.extend(features);
-            if !exceeded(&page) {
+            if !cut_off {
                 return part;
             }
             if part.features.len() as u64 >= room {

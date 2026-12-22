@@ -115,8 +115,8 @@ fn values(result: DecodingResult) -> Result<Vec<f64>, String> {
 }
 
 impl Georef {
-    fn height(&self, raw: f64, nodata: Option<f64>) -> f32 {
-        let missing = nodata.or(self.nodata).is_some_and(|n| raw == n || (n.abs() > 1e30 && (raw - n).abs() <= n.abs() * 1e-6));
+    fn height(&self, raw: f64, nodata: &[f64]) -> f32 {
+        let missing = nodata.iter().copied().chain(self.nodata).any(|n| raw == n || (n.abs() > 1e30 && (raw - n).abs() <= n.abs() * 1e-6));
         if !raw.is_finite() || missing { f32::NAN } else { (raw * self.scale + self.offset) as f32 }
     }
 
@@ -129,29 +129,61 @@ impl Georef {
         Ok(band)
     }
 
-    fn band_of(&self, samples: Vec<f64>, band: u32, nodata: Option<f64>) -> Result<Vec<f32>, String> {
+    fn band_of(&self, samples: Vec<f64>, band: u32, nodata: &[f64]) -> Result<Vec<f32>, String> {
         let band = self.band(band)?;
         Ok(samples.into_iter().skip(band - 1).step_by(usize::from(self.bands.max(1))).map(|v| self.height(v, nodata)).collect())
     }
 }
 
-pub fn decode(bytes: &[u8], band: u32, nodata: Option<f64>) -> Result<(Raw, Georef), String> {
+fn lengths<R: Read + Seek>(dec: &mut Decoder<R>) -> Vec<u64> {
+    let tag = if dec.get_chunk_type() == ChunkType::Tile { Tag::TileByteCounts } else { Tag::StripByteCounts };
+    dec.get_tag_u64_vec(tag).unwrap_or_default()
+}
+
+fn whole<R: Read + Seek>(dec: &mut Decoder<R>) -> Result<Vec<f64>, String> {
+    let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
+    let lengths = lengths(dec);
+    if !lengths.contains(&0) {
+        return values(dec.read_image().map_err(fault)?);
+    }
+    let (w, h) = dec.dimensions().map_err(fault)?;
+    let (cw, ch) = dec.chunk_dimensions();
+    let across = w.div_ceil(cw);
+    if lengths.len() != (across * h.div_ceil(ch)) as usize {
+        return Err(format!("GeoTIFF · {}", tr("lege tegels in losse banden kunnen niet gelezen worden", "empty tiles in separate bands cannot be read")));
+    }
+    let samples = dec.find_tag_unsigned::<u16>(Tag::SamplesPerPixel).ok().flatten().unwrap_or(1) as usize;
+    let mut out = vec![f64::NAN; w as usize * h as usize * samples];
+    for (index, _) in lengths.iter().enumerate().filter(|(_, length)| **length > 0) {
+        let index = index as u32;
+        let (x, y) = ((index % across * cw) as usize, (index / across * ch) as usize);
+        let width = dec.chunk_data_dimensions(index).0 as usize * samples;
+        let read = values(dec.read_chunk(index).map_err(fault)?)?;
+        for (row, line) in read.chunks_exact(width).enumerate() {
+            let at = ((y + row) * w as usize + x) * samples;
+            out[at..at + width].copy_from_slice(line);
+        }
+    }
+    Ok(out)
+}
+
+pub fn decode(bytes: &[u8], band: u32, nodata: &[f64]) -> Result<(Raw, Georef), String> {
     let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
     let mut dec = Decoder::new(Cursor::new(bytes)).map_err(fault)?.with_limits(Limits::unlimited());
     let georef = georef(&mut dec, None)?;
-    let samples = values(dec.read_image().map_err(fault)?)?;
+    let samples = whole(&mut dec)?;
     let z = georef.band_of(samples, band, nodata)?;
     Ok((Raw { at: georef.lattice, z }, georef))
 }
 
-pub fn decode_on(bytes: &[u8], band: u32, nodata: Option<f64>, asked: Lattice) -> Result<Raw, String> {
+pub fn decode_on(bytes: &[u8], band: u32, nodata: &[f64], asked: Lattice) -> Result<Raw, String> {
     let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
     let mut dec = Decoder::new(Cursor::new(bytes)).map_err(fault)?.with_limits(Limits::unlimited());
     let georef = georef(&mut dec, Some(asked))?;
     if (georef.lattice.w, georef.lattice.h) != (asked.w, asked.h) {
         return Err(format!("GeoTIFF {}×{} · {} {}×{}", georef.lattice.w, georef.lattice.h, tr("gevraagd was", "asked was"), asked.w, asked.h));
     }
-    let samples = values(dec.read_image().map_err(fault)?)?;
+    let samples = whole(&mut dec)?;
     let z = georef.band_of(samples, band, nodata)?;
     Ok(Raw { at: georef.lattice, z })
 }
@@ -408,7 +440,7 @@ impl Cog {
         Some(bytes.chunks_exact(4).map(|b| f64::from(if little { f32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { f32::from_be_bytes([b[0], b[1], b[2], b[3]]) })).collect())
     }
 
-    pub fn read(&mut self, bbox: [f64; 4], cell: f64, band: u32, nodata: Option<f64>) -> Result<Raw, String> {
+    pub fn read(&mut self, bbox: [f64; 4], cell: f64, band: u32, nodata: &[f64]) -> Result<Raw, String> {
         let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
         let chosen = self.levels.iter().enumerate().filter(|(_, l)| l.lattice.dx <= cell * 1.0001).max_by(|a, b| a.1.lattice.dx.total_cmp(&b.1.lattice.dx)).map_or(0, |(i, _)| i);
         let level = &self.levels[chosen];

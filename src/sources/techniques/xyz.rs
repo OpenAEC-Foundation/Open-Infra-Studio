@@ -1,6 +1,7 @@
 
 use crate::gis::raster;
 use crate::gis::servers::{MapServer, ServerKind};
+use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::image::{Asked, Pictured, Pictures};
@@ -19,7 +20,7 @@ fn map_server(server: &Server) -> MapServer {
     MapServer {
         id: form.id.clone(),
         kind: ServerKind::Xyz,
-        name: form.name.get("en").cloned().unwrap_or_else(|| form.id.clone()),
+        name: form.lasting_name().to_owned(),
         region: String::new(),
         url: form.url.clone(),
         attribution: form.attribution.clone(),
@@ -32,6 +33,10 @@ fn map_server(server: &Server) -> MapServer {
 }
 
 impl Pictures for Reader {
+    fn finest(&self, server: &Server, site: &Site) -> Result<Option<f64>, Fault> {
+        Ok(raster::stated_pitch(server.caller(), site, &map_server(server))?)
+    }
+
     fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
         let map = map_server(server);
         let resolution = match asked.resolution {

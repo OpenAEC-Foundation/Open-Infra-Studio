@@ -1,0 +1,149 @@
+{
+  "attribution": "Métropole de Lyon",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-eu",
+    "checked": "2026-12-22T10:47:14.009593274+01:00",
+    "digest": "ca2cfe25bb28ba6d",
+    "expect": {
+      "count": [
+        72,
+        75
+      ],
+      "values": [
+        {
+          "equals": "82",
+          "id": "69382000AD0082",
+          "layer": "metropole-de-lyon:cad_cadastre.cadparcelle",
+          "property": "number",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "AD",
+          "id": "69382000AD0082",
+          "layer": "metropole-de-lyon:cad_cadastre.cadparcelle",
+          "property": "district",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "72 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        842566.659,
+        6519824.367,
+        842766.659,
+        6520024.367
+      ],
+      "crs": "EPSG:2154"
+    }
+  },
+  "coverage": {
+    "box": [
+      4.69176483,
+      45.55711368,
+      5.06025506,
+      45.93856053
+    ]
+  },
+  "countries": ["FR"],
+  "delivery": "objects",
+  "filled_by": "agent-lyon",
+  "form": 1,
+  "id": "lyon-parcel",
+  "layers": [
+    {
+      "name": "metropole-de-lyon:cad_cadastre.cadparcelle"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "no",
+    "evidence": {
+      "complete": {
+        "at": "page https://www.data.gouv.fr/datasets/parcelles-cadastrales-de-la-metropole-de-lyon",
+        "says": "Certaines parcelles, incluses dans la voirie et en attente d'une régularisation juridique, ne figurent pas au plan."
+      },
+      "geometry": {
+        "at": "page https://www.data.gouv.fr/datasets/parcelles-cadastrales-de-la-metropole-de-lyon",
+        "says": "Portion du territoire communal d'un seul tenant située dans une subdivision de section et appartenant à un même propriétaire."
+      },
+      "identifier": {
+        "at": "page https://data.grandlyon.com/geoserver/wfs?version=2.0.0&service=WFS&request=DescribeFeatureType&typenames=metropole-de-lyon:cad_cadastre.cadparcelle",
+        "says": "Nom de la parcelle raccourcie"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Parcelles cadastrales de la Métropole de Lyon"
+      },
+      "properties.district": {
+        "at": "page https://data.grandlyon.com/geoserver/wfs?version=2.0.0&service=WFS&request=DescribeFeatureType&typenames=metropole-de-lyon:cad_cadastre.cadparcelle",
+        "says": "Lettres de section de la parcelle"
+      },
+      "properties.number": {
+        "at": "page https://data.grandlyon.com/geoserver/wfs?version=2.0.0&service=WFS&request=DescribeFeatureType&typenames=metropole-de-lyon:cad_cadastre.cadparcelle",
+        "says": "Numéro de la parcelle"
+      },
+      "status": {
+        "at": "page https://www.data.gouv.fr/datasets/parcelles-cadastrales-de-la-metropole-de-lyon",
+        "says": "Portion du territoire communal d'un seul tenant située dans une subdivision de section et appartenant à un même propriétaire."
+      }
+    },
+    "identifier": [
+      "identifiant"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "from": "section"
+      },
+      "number": {
+        "from": "numero"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {"nl": "Kadastrale percelen (Lyon)"},
+  "name": {
+    "en": "Parcelles cadastrales de la Métropole de Lyon"
+  },
+  "request_crs": "EPSG:2154",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "ogcapi_features",
+  "terms": {
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+        "says": "de l’adapter, la modifier, l’extraire et la transformer"
+      },
+      "commercial": {
+        "at": "page https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+        "says": "à des fins commerciales ou non"
+      },
+      "copies": {
+        "at": "page https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+        "says": "de la communiquer, la reproduire, la copier"
+      },
+      "public_sample": {
+        "at": "page https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.grandlyon.com/portail/fr/jeux-de-donnees/parcelles-cadastrales-metropole-lyon/",
+      "https://www.data.gouv.fr/datasets/parcelles-cadastrales-de-la-metropole-de-lyon",
+      "https://data.grandlyon.com/portail/fr/cgu",
+      "https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+      "https://data.grandlyon.com/portail/fr/assets/licences/ETALAB-Licence-Ouverte-v2.0.pdf"
+    ]
+  },
+  "url": "https://data.grandlyon.com/geoserver/ogc/features/v1"
+}

@@ -17,9 +17,37 @@ const ITEMS: usize = 400;
 
 enum Locator {
     File(String),
-    Pattern { template: String, span: f64 },
+    Pattern { template: String, span: f64, index: Option<Index> },
     Stac { items: String },
     Catalogue { collection: String, items: Option<Vec<Item>> },
+}
+
+struct Index {
+    url: String,
+    names: Option<Vec<String>>,
+}
+
+impl Index {
+    fn find(&mut self, server: &Server, pattern: &str) -> Result<Vec<String>, Fault> {
+        let names = match &mut self.names {
+            Some(names) => names,
+            unread => {
+                let text = http::decode_text(server.get(&self.url)?.body);
+                let mut names: Vec<String> = text.split(|c: char| c.is_whitespace() || "\"'<>/=,;".contains(c)).filter(|n| is_file(n)).map(str::to_owned).collect();
+                names.sort_unstable();
+                names.dedup();
+                unread.insert(names)
+            }
+        };
+        let (folder, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
+        let (start, end) = name.split_once('*').unwrap_or((name, ""));
+        let from = names.partition_point(|n| n.as_str() < start);
+        let mut found: Vec<String> = names[from..].iter().take_while(|n| n.starts_with(start))
+            .filter(|n| n.len() >= start.len() + end.len() && n.ends_with(end))
+            .map(|n| format!("{folder}/{n}")).collect();
+        found.reverse();
+        Ok(found)
+    }
 }
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
@@ -164,7 +192,7 @@ struct Files {
     crs: String,
     cell: Option<f64>,
     band: u32,
-    nodata: Option<f64>,
+    nodata: Vec<f64>,
     asset: std::collections::BTreeMap<String, Json>,
     open: HashMap<String, Cog>,
     order: Vec<String>,
@@ -176,7 +204,7 @@ impl Files {
     fn urls(&mut self, server: &Server, b: [f64; 4]) -> Result<Vec<String>, Fault> {
         match &mut self.locator {
             Locator::File(url) => Ok(vec![url.clone()]),
-            Locator::Pattern { template, span } => {
+            Locator::Pattern { template, span, index } => {
                 let span = *span;
                 let (i0, i1) = ((b[0] / span).floor() as i64, ((b[2] / span).ceil() as i64 - 1).max((b[0] / span).floor() as i64));
                 let (j0, j1) = ((b[1] / span).floor() as i64, ((b[3] / span).ceil() as i64 - 1).max((b[1] / span).floor() as i64));
@@ -186,7 +214,11 @@ impl Files {
                 let mut urls = Vec::new();
                 for j in j0..=j1 {
                     for i in i0..=i1 {
-                        urls.push(fill(template, i as f64 * span, j as f64 * span, span));
+                        let url = fill(template, i as f64 * span, j as f64 * span, span);
+                        match index {
+                            Some(index) => urls.extend(index.find(server, &url)?),
+                            None => urls.push(url),
+                        }
                     }
                 }
                 Ok(urls)
@@ -280,13 +312,13 @@ impl Coverage for Files {
 
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
         let mut pieces = Vec::new();
-        let (band, nodata) = (self.band, self.nodata);
+        let (band, nodata) = (self.band, self.nodata.clone());
         for url in self.urls(server, b)? {
             if server.cancelled() {
                 return Err(Fault::Cancelled);
             }
             let Some(cog) = self.cog(server, &url)? else { continue };
-            let raw = cog.read(b, cell, band, nodata).map_err(|e| Fault::Failed(format!("{url} · {e}")))?;
+            let raw = cog.read(b, cell, band, &nodata).map_err(|e| Fault::Failed(format!("{url} · {e}")))?;
             if raw.at.w > 0 {
                 pieces.push(raw);
             }
@@ -305,7 +337,11 @@ fn files(server: &Server) -> Result<Files, Fault> {
         if form.crs.is_none() {
             return Err(Fault::Failed(format!("crs · {}", tr("het stelsel waarin {west} en {south} staan", "the CRS {west} and {south} are given in"))));
         }
-        files.locator = Locator::Pattern { template: url, span };
+        if let Some((_, unknown)) = fill(&url, 0.0, 0.0, span).split_once('{') {
+            return Err(Fault::Failed(format!("url · «{{{unknown}» · {}", tr("ken ik niet; geef {west}, {south}, {east} of {north}, zo nodig als {west:/1000}", "is not known; give {west}, {south}, {east} or {north}, if need be as {west:/1000}"))));
+        }
+        let index = form.tiles.as_ref().and_then(|t| t.index.clone()).map(|url| Index { url, names: None });
+        files.locator = Locator::Pattern { template: url, span, index };
     } else if catalogue(&url) {
         let collection = server.json(&url)?;
         if files.crs.is_empty() {
@@ -361,6 +397,9 @@ impl Technique for Reader {
 
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
         if is_file(address) || patterned(address) {
+            return Some((address.to_owned(), Some("file".to_owned())));
+        }
+        if answer.is_some_and(|a| a.text.starts_with("II*\0") || a.text.starts_with("MM\0*")) {
             return Some((address.to_owned(), Some("file".to_owned())));
         }
         let stac = answer.is_some_and(|a| a.json.get("stac_version").is_some());

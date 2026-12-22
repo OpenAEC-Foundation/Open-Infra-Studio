@@ -34,6 +34,7 @@
       51.6
     ]
   },
+  "countries": ["BE"],
   "delivery": "image",
   "filled_by": "filler",
   "form": 1,
@@ -44,6 +45,7 @@
     }
   ],
   "limits": {},
+  "label": {"en": "Flanders orthophoto", "nl": "Orthofoto Vlaanderen, middenschalig"},
   "name": {
     "en": "Flanders orthophoto, medium scale (Belgian Lambert 72)"
   },

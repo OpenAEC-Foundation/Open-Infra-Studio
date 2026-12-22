@@ -1,0 +1,145 @@
+{
+  "attribution": "Métropole de Lyon, © OpenStreetMap contributors",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-eu",
+    "checked": "2026-12-22T10:47:10.889038620+01:00",
+    "digest": "95213ece08125199",
+    "expect": {
+      "count": [
+        17,
+        18
+      ],
+      "values": [
+        {
+          "equals": "natural_stone",
+          "id": "4639",
+          "layer": "metropole-de-lyon:adr_voie_lieu.adrbanc_latest",
+          "property": "material",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "bench",
+          "id": "4639",
+          "layer": "metropole-de-lyon:adr_voie_lieu.adrbanc_latest",
+          "property": "furniture_type",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "17 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        842566.659,
+        6519824.367,
+        842766.659,
+        6520024.367
+      ],
+      "crs": "EPSG:2154"
+    }
+  },
+  "coverage": {
+    "box": [
+      4.70770829,
+      45.57728334,
+      5.0471784,
+      45.89398945
+    ]
+  },
+  "countries": ["FR"],
+  "delivery": "objects",
+  "filled_by": "agent-lyon",
+  "form": 1,
+  "id": "lyon-bench",
+  "layers": [
+    {
+      "name": "metropole-de-lyon:adr_voie_lieu.adrbanc_latest"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field gid",
+        "says": "gid"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Bancs de la Métropole de Lyon"
+      },
+      "properties.furniture_type": {
+        "at": "page https://www.data.gouv.fr/datasets/bancs-de-la-metropole-de-lyon",
+        "says": "Cette donnée renseigne l’emplacement des bancs dans la Métropole de Lyon."
+      },
+      "properties.material": {
+        "at": "page https://www.data.gouv.fr/datasets/bancs-de-la-metropole-de-lyon",
+        "says": "Les champs saisis sont les suivants : matériau, présence d'un dossier (O/N), code Insee, provenance."
+      },
+      "status": {
+        "at": "page https://www.data.gouv.fr/datasets/bancs-de-la-metropole-de-lyon",
+        "says": "Cette donnée renseigne l’emplacement des bancs dans la Métropole de Lyon."
+      }
+    },
+    "identifier": [
+      "gid"
+    ],
+    "identity": "unknown",
+    "kind": "furniture",
+    "properties": {
+      "furniture_type": {
+        "value": "bench"
+      },
+      "material": {
+        "from": "materiau",
+        "map": {
+          "bois": "timber",
+          "pierre": "natural_stone"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {"nl": "Banken (Lyon)"},
+  "name": {
+    "en": "Bancs de la Métropole de Lyon"
+  },
+  "request_crs": "EPSG:2154",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "ogcapi_features",
+  "terms": {
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "to another medium by any means or in any form"
+      },
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "These rights explicitly include commercial use, and do not exclude any field of endeavour."
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Extraction and Re-utilisation of the whole or a Substantial part of the Contents"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Extraction and Re-utilisation of the whole or a Substantial part of the Contents"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.grandlyon.com/portail/fr/jeux-de-donnees/bancs-metropole-lyon/",
+      "https://www.data.gouv.fr/datasets/bancs-de-la-metropole-de-lyon",
+      "https://opendatacommons.org/licenses/odbl/1-0/",
+      "https://data.grandlyon.com/portail/fr/assets/licences/odbl.pdf",
+      "https://data.grandlyon.com/portail/fr/cgu"
+    ]
+  },
+  "url": "https://data.grandlyon.com/geoserver/ogc/features/v1"
+}
