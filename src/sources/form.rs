@@ -230,6 +230,50 @@ pub struct Tiles {
     pub index: Option<String>,
 }
 
+fn in_a_file() -> String {
+    "file".to_owned()
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Sheets {
+    pub link: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet_crs: Option<FieldMap<String>>,
+    #[serde(default = "in_a_file")]
+    pub technique: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crs: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filter: Vec<Filter>,
+}
+
+impl Sheets {
+    pub fn index_of(&self, form: &Form) -> Form {
+        Form {
+            technique: self.technique.clone(),
+            layers: if self.layers.is_empty() { vec![Layer::default()] } else { self.layers.iter().map(|name| Layer { name: name.clone(), ..Layer::default() }).collect() },
+            filter: self.filter.clone(),
+            crs: self.crs.clone(),
+            request_crs: None,
+            axis_order: AxisOrder::Auto,
+            delivery: Delivery::Objects,
+            limits: Limits { max_pixels: None, ..form.limits.clone() },
+            alternatives: Vec::new(),
+            meaning: None,
+            tiles: None,
+            sheets: None,
+            encoding: None,
+            cell: None,
+            ..form.clone()
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Rgb24 {
@@ -1084,6 +1128,8 @@ pub struct Form {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiles: Option<Tiles>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheets: Option<Sheets>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<Encoding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crs: Option<String>,
@@ -1422,6 +1468,23 @@ impl Form {
         }
         if self.cell.is_some_and(|c| !(c.is_finite() && c > 0.0)) {
             p.add("cell", format!("{:?}", self.cell), tr("meters per cel, boven 0", "metres per cell, above 0"));
+        }
+        if let Some(sheets) = &self.sheets {
+            if !["cog", "file"].contains(&self.technique.as_str()) || self.tiles.is_some() {
+                p.add("sheets", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), tr("alleen bij techniek cog (hoogtes) of file (objecten), zonder tiles; url is dan het adres van de index", "only with technique cog (heights) or file (objects), without tiles; url is then the address of the index"));
+            }
+            if sheets.link.trim().is_empty() {
+                p.add("sheets.link", tr("leeg", "empty"), tr("het veld van de index met het adres van een blad, of een adres met {veld} erin", "the field of the index that holds the address of a sheet, or an address with {field} in it"));
+            }
+            if crate::sources::techniques::find(&sheets.technique).is_err() {
+                p.add("sheets.technique", format!("«{}»", sheets.technique), format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
+            }
+            if let Some(wrong) = sheets.sheet_crs.iter().flat_map(|s| s.map.values()).find(|c| !horizontal(c)) {
+                p.add("sheets.sheet_crs", format!("«{wrong}»"), "EPSG:nnnn");
+            }
+            if sheets.crs.as_ref().is_some_and(|c| !horizontal(c)) {
+                p.add("sheets.crs", format!("{:?}", sheets.crs), "EPSG:nnnn");
+            }
         }
         if let Some(tiles) = &self.tiles {
             if tiles.index.is_some() != self.url.contains('*') || tiles.index.as_ref().is_some_and(|i| !i.starts_with("https://") && !i.starts_with("http://")) {
