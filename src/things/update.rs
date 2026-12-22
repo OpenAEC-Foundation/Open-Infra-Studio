@@ -1348,7 +1348,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let label = tr("Open Infra: bijwerken uit de bron", "Open Infra: update from the source");
     let built_ms = started.elapsed().as_millis() as u64;
     let writes: Vec<change::Write> = writes.into_iter().map(Write::into_change).collect();
-    let (seq, followed) = change::commit_with(label, Cause::Update(rows.deliveries().first().copied().unwrap_or_else(Uuid::new_v4)), writes, || {
+    let (seq, followed) = change::commit_with(label, Cause::Update(rows.deliveries().first().copied()), writes, || {
         let mut by_path: BTreeMap<Vec<String>, Vec<journal::Named>> = BTreeMap::new();
         for (p, named) in puts {
             by_path.entry(p).or_default().push(named);

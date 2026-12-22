@@ -1,5 +1,3 @@
-#![cfg_attr(not(feature = "plugin"), allow(dead_code))]
-
 pub mod agent;
 pub mod bridge;
 pub mod commands;
@@ -29,6 +27,7 @@ pub mod riolering;
 mod settings;
 pub mod bgt_mutatie;
 pub mod planning_commands;
+mod project;
 pub mod nlcs;
 mod object_data;
 pub mod nlcs_check;
@@ -41,6 +40,8 @@ pub mod ui;
 pub mod sources;
 pub(crate) mod memory;
 mod panel;
+
+pub use ocs_plugin_api;
 
 use std::sync::OnceLock;
 
@@ -217,7 +218,7 @@ impl CadModule for GisModule {
                             ("GIS_IFC", "IFC 4x3", I_IFC),
                             ("GIS_EXPORT_GPKG", "GeoPackage", I_FILE),
                             ("GIS_EXPORT_GEOJSON", "GeoJSON", I_FILE),
-                            ("GIS_GEODATA", tr("DWG met GEODATA", "DWG with GEODATA"), I_LOCATION),
+                            if settings::things() { ("GIS_DWG_EXPORT", "DWG", I_FILE) } else { ("GIS_GEODATA", tr("DWG met GEODATA", "DWG with GEODATA"), I_LOCATION) },
                         ], "GIS_IFC"),
                         small("GIS_SERVERS", "Servers", I_SERVER),
                         small("GIS_IMPORT_REMOVE", tr("Import verwijderen", "Remove import"), I_LAYERS),
@@ -288,6 +289,17 @@ impl CadModule for GisModule {
             }
             if settings::things() {
                 groups.insert(1, RibbonGroup { title: tr("Objecten", "Objects"), tools: vec![tool("GIS_SOURCE", tr("Objecten", "Objects"), I_CATALOGUE)] });
+                groups.insert(2, RibbonGroup { title: tr("Project", "Project"), tools: vec![RibbonItem::LargeTool(ToolDef {
+                    id: "GIS_DWG_IMPORT",
+                    label: tr("DWG importeren", "Import DWG"),
+                    icon: I_FILE,
+                    event: ModuleEvent::PluginFileDialog {
+                        command: "GIS_DWG_IMPORT".into(),
+                        title: tr("DWG of DXF importeren als project", "Import a DWG or DXF as a project").into(),
+                        filter_name: "DWG, DXF".into(),
+                        extensions: vec!["dwg".into(), "dxf".into()],
+                    },
+                })] });
             }
             groups
         })
@@ -587,7 +599,7 @@ pub(crate) fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     format!("{} {msg}", lang::tr("interne fout:", "internal error:"))
 }
 
-struct OpenInfra;
+pub struct OpenInfra;
 
 fn mutation_command(host: &mut dyn HostApi, cmd: &str) {
     if require_site(host).is_none() {
@@ -629,6 +641,28 @@ fn ifc_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
+fn exchange_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
+    let given = cmd.split_once(char::is_whitespace).map(|(_, a)| std::path::PathBuf::from(a.trim().trim_matches('"'))).filter(|p| !p.as_os_str().is_empty());
+    let importing = verb == "GIS_DWG_IMPORT";
+    if importing && given.is_none() {
+        host.push_error("[Open Infra] GIS_DWG_IMPORT <.dwg | .dxf>");
+        bridge::reply(false, "GIS_DWG_IMPORT <.dwg | .dxf>");
+        return;
+    }
+    let verb = verb.to_string();
+    bridge::spawn_command(move || {
+        let _ = civiel::api::take();
+        let done = match given {
+            Some(path) if importing => project::import(&path),
+            path => project::export(path),
+        };
+        match done {
+            Ok(m) => bridge::info(&m),
+            Err(e) => bridge::error(&format!("{verb}: {e}")),
+        }
+    });
+}
+
 fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
     let Some(site) = require_site(host) else { return };
     let arg = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim().trim_matches('"').to_string()).unwrap_or_default();
@@ -638,18 +672,13 @@ fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
             let t = bridge::target().ok_or("geen tekening actief")?;
             let mut doc = bridge::snapshot()?;
             gis::geodata::set_geodata(&mut doc, &site, t.unit_factor)?;
-            let path = if arg.is_empty() { bridge::beside_drawing("geodata.dwg") } else { std::path::PathBuf::from(&arg) };
-            let dxf = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dxf"));
-            if dxf {
-                ocs_plugin_api::host::codec::DxfWriter::new(&doc).write_to_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            } else {
-                ocs_plugin_api::host::codec::DwgWriter::write_to_file(&path, &doc).map_err(|e| format!("{}: {e}", path.display()))?;
-            }
+            let path = project::exchange_file(if arg.is_empty() { bridge::beside_drawing("geodata.dwg") } else { std::path::PathBuf::from(&arg) })?;
+            let format = project::write(&doc, &path)?;
             civiel::api::note("bestand", path.to_string_lossy().into_owned());
             Ok(format!(
                 "{} {} ({}, {} {:.3} {:.3}{}): {}",
                 lang::tr("Kopie met GEODATA geschreven", "Copy with GEODATA written"),
-                if dxf { "DXF" } else { "DWG" },
+                if format == project::Format::Dxf { "DXF" } else { "DWG" },
                 site.crs,
                 lang::tr("basispunt", "base point"),
                 site.origin_e,
@@ -744,7 +773,7 @@ fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             let out = path.map(std::path::PathBuf::from).unwrap_or_else(|| bridge::beside_drawing("nlcspp.xml"));
             let out = output::write(&out, xml)?;
             civiel::api::note("bestand", out.to_string_lossy().into_owned());
-            Ok(format!("{summary} Levering: {} (met de DWG, minimaal R2000, als tekening; Handle = CAD-handle).", out.display()))
+            Ok(format!("{summary} Levering: {} (met de tekening als DWG, minimaal R2000; Handle = CAD-handle).", out.display()))
         };
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|p| Err(panic_text(p.as_ref()))) {
             Ok(m) => bridge::info(&m),
@@ -822,11 +851,12 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             }
             let styles = geoexport::styles(&doc, &feats, t.unit_factor);
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
-            if geojson {
-                std::fs::write(&path, geoexport::geojson(&feats, &site, &styles)?).map_err(|e| format!("{}: {e}", path.display()))?;
+            let path = if geojson {
+                output::write(&path, geoexport::geojson(&feats, &site, &styles)?)?
             } else {
                 geoexport::geopackage(&feats, &site, &path, &styles)?;
-            }
+                path
+            };
             let (p, l, a) = geoexport::counts(&feats);
             civiel::api::note("punten", p);
             civiel::api::note("lijnen", l);
@@ -1517,6 +1547,7 @@ impl OpenInfra {
             }
             "GIS_SITE" => site_command(host, cmd),
             "GIS_GEODATA" => geodata_command(host, cmd),
+            "GIS_DWG_IMPORT" | "GIS_DWG_EXPORT" if settings::things() => exchange_command(host, &verb, cmd),
             "GIS_KLIC_REQUEST" => klic_aanvraag_command(host, cmd),
             "GIS_KLIC_FOLDER" | "GIS_KLIC_WATCH" => {
                 let Some(site) = require_site(host) else { return true };
@@ -1670,38 +1701,6 @@ impl OpenInfra {
             },
         }
         true
-    }
-}
-
-#[cfg(all(feature = "plugin", not(target_os = "macos")))]
-ocs_plugin_api::export_plugin!(OpenInfra);
-
-#[cfg(all(feature = "plugin", target_os = "macos"))]
-mod macos_plugin {
-    #[no_mangle]
-    pub extern "C" fn ocs_plugin_api_version() -> u32 {
-        ocs_plugin_api::API_VERSION
-    }
-
-    #[no_mangle]
-    pub extern "C" fn ocs_plugin_run(socket: *const std::os::raw::c_char) -> i32 {
-        if socket.is_null() {
-            return 2;
-        }
-        let socket = unsafe { std::ffi::CStr::from_ptr(socket) }.to_string_lossy().into_owned();
-        match std::panic::catch_unwind(|| crate::ui::run_macos_plugin(socket)) {
-            Ok(Ok(())) => 0,
-            Ok(Err(e)) => {
-                eprintln!("[plugin] {e}");
-                1
-            }
-            Err(_) => 2,
-        }
-    }
-
-    #[no_mangle]
-    pub extern "C" fn ocs_plugin_register() -> *mut Box<dyn ocs_plugin_api::host::BuiltinPlugin> {
-        Box::into_raw(Box::new(Box::new(super::OpenInfra)))
     }
 }
 
